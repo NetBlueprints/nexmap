@@ -377,7 +377,7 @@ impl Render for Canvas {
                     },
                 )
             })
-            .on_scroll_wheel(cx.listener(|this, event, _, cx| this.scroll(event, cx)))
+            .on_scroll(cx.listener(|this, event, _, cx| this.scroll(event, cx)))
             .on_pinch(cx.listener(|this, event: &PinchEvent, _, cx| {
                 this.viewport.zoom(1. + f64::from(event.delta), this.local(event.position));
                 cx.notify();
@@ -453,12 +453,9 @@ impl Render for Canvas {
                         look
                     },
                     move |bounds, look, window, cx| {
-                        window.with_content_mask(
-                            Some(ContentMask { bounds, ..Default::default() }),
-                            |window| {
-                                paint(&document, &look, &mut sprites.borrow_mut(), bounds, window, cx);
-                            },
-                        );
+                        window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                            paint(&document, &look, &mut sprites.borrow_mut(), bounds, window, cx);
+                        });
                     },
                 )
                 .size_full(),
