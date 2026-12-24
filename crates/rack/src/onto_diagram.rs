@@ -1,8 +1,8 @@
 //! Putting racked gear on the network diagram, joined the way it is cabled.
 //!
-//! Only gear with no place on the diagram yet is added. What is drawn already
-//! does not move, and a cable between two drawn devices is left for
-//! [`crate::trace::compare_with_diagram`] to report.
+//! Only gear with no place on the diagram yet is added, and what is drawn already
+//! does not move. Runs between two drawn devices are kept apart from the rest, so
+//! a person can choose to leave them out.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -29,8 +29,10 @@ pub fn waiting(document: &Document) -> impl Iterator<Item = &Device> {
 pub struct DiagramPlan {
     /// Where each device goes.
     pub places: Vec<(Id, Point)>,
-    /// The runs the cabling has and the diagram does not, port to port.
+    /// The runs of that gear, port to port.
     pub links: Vec<Link>,
+    /// Runs between devices that are both drawn already, and not joined there.
+    pub between: Vec<Link>,
 }
 
 /// Plans the addition with a simple layout: the edge of the network on top and
@@ -46,25 +48,23 @@ pub fn plan_with(
     layout: impl FnOnce(&[&Device], &[(usize, usize)]) -> Vec<Point>,
 ) -> DiagramPlan {
     let waiting: Vec<&Device> = waiting(document).collect();
-    if waiting.is_empty() {
-        return DiagramPlan::default();
-    }
     let index: HashMap<&Id, usize> = waiting.iter().enumerate().map(|(i, d)| (&d.id, i)).collect();
     let on_diagram =
         |id: &Id| document.devices.get(id.as_str()).filter(|d| index.contains_key(&d.id) || !is_parked(d));
 
-    let mut links = Vec::new();
+    let (mut links, mut between) = (Vec::new(), Vec::new());
     for run in compare_with_diagram(document).not_drawn {
         let (Some(a), Some(b)) = (on_diagram(&run.a.device_id), on_diagram(&run.b.device_id)) else {
             continue;
         };
-        if a.id == b.id || !(index.contains_key(&a.id) || index.contains_key(&b.id)) {
+        if a.id == b.id {
             continue;
         }
+        let new = index.contains_key(&a.id) || index.contains_key(&b.id);
         let port = |device: &Device, at: &PortRef| device.interface(at.iface_id.as_str()).cloned();
         let (from, to) = (port(a, &run.a), port(b, &run.b));
         let speed = |p: &Option<nexmap_model::Interface>| p.as_ref().and_then(|p| p.speed.clone());
-        links.push(Link {
+        (if new { &mut links } else { &mut between }).push(Link {
             source_iface_id: Some(run.a.iface_id),
             target_iface_id: Some(run.b.iface_id),
             bandwidth: speed(&from).filter(|s| Some(s) == speed(&to).as_ref()),
@@ -74,6 +74,9 @@ pub fn plan_with(
         });
     }
 
+    if waiting.is_empty() {
+        return DiagramPlan { between, ..DiagramPlan::default() };
+    }
     let ends = document.links.iter().chain(&links).map(|l| (&l.source_id, &l.target_id));
     let joined: Vec<(usize, usize)> =
         ends.filter_map(|(a, b)| Some((*index.get(a)?, *index.get(b)?))).filter(|(a, b)| a != b).collect();
@@ -93,10 +96,15 @@ pub fn plan_with(
         .zip(&points)
         .map(|(d, p)| (d.id.clone(), Point { x: snap(p.x - left + origin.x), y: snap(p.y - top + origin.y) }))
         .collect();
-    DiagramPlan { places, links }
+    DiagramPlan { places, links, between }
 }
 
 impl DiagramPlan {
+    /// Whether the diagram has everything it should.
+    pub fn is_empty(&self) -> bool {
+        self.places.is_empty() && self.links.is_empty() && self.between.is_empty()
+    }
+
     /// Makes the change. Returns how many devices were added to the diagram.
     pub fn apply(&self, document: &mut Document) -> usize {
         let layer = home_layer(document);
@@ -105,18 +113,19 @@ impl DiagramPlan {
             let found = document.devices.update(id.as_str(), |d| (d.x, d.y) = (place.x, place.y));
             count += usize::from(found.is_some());
         }
-        document.links.extend(self.links.iter().map(|l| Link { layer_id: layer.clone(), ..l.clone() }));
+        let links = self.links.iter().chain(&self.between);
+        document.links.extend(links.map(|l| Link { layer_id: layer.clone(), ..l.clone() }));
         count
     }
 
     pub fn summary(&self) -> String {
-        if self.places.is_empty() {
-            return "Everything in your racks that belongs on the diagram is on it.".into();
-        }
         let devices = plural(self.places.len(), "device");
-        match self.links.len() {
-            0 => format!("Added {devices}."),
-            n => format!("Added {devices} and {}.", plural(n, "connection")),
+        let links = plural(self.links.len() + self.between.len(), "connection");
+        match (self.places.len(), self.links.len() + self.between.len()) {
+            (0, 0) => "Everything in your racks that belongs on the diagram is on it.".into(),
+            (_, 0) => format!("Added {devices}."),
+            (0, _) => format!("Added {links}."),
+            _ => format!("Added {devices} and {links}."),
         }
     }
 }
@@ -308,9 +317,12 @@ mod tests {
         plan(&doc).apply(&mut doc);
         assert_eq!(place(&doc, "drawn"), (400., 300.));
         assert!(place(&doc, "fw").0 >= 400. + 56. + BESIDE - GRID);
-        // Two drawn devices cabled together are a finding, not something to add.
+        // Two drawn devices cabled together are kept apart, so they can be left out.
         doc.rack_cables.insert(cable("1", ("fw", "fw-0"), ("sw", "sw-1")));
-        assert!(plan(&doc).links.is_empty());
+        let plan = plan(&doc);
+        assert_eq!((plan.places.len(), plan.links.len(), plan.between.len()), (0, 0, 1));
+        assert_eq!((plan.apply(&mut doc), plan.summary().as_str()), (0, "Added 1 connection."));
+        assert!(super::plan(&doc).is_empty() && doc.links.len() == 1);
     }
 
     #[test]

@@ -204,6 +204,12 @@ impl RackDesigner {
         cx.notify();
     }
 
+    /// Selects the devices at both ends of a link, and looks at the first.
+    pub(super) fn show_pair(&mut self, devices: &[Id], cx: &mut Context<Self>) {
+        self.show_objects(devices, None, cx);
+        self.tab = super::view::Tab::Details;
+    }
+
     /// The racks added up, for the strip above the stage.
     pub(super) fn render_summary(&self, cx: &App) -> Option<Div> {
         let work = self.work.as_ref()?;

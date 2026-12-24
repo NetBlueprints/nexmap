@@ -14,7 +14,7 @@ mod ink;
 mod inspector;
 mod library;
 mod menus;
-mod notes;
+pub(crate) mod notes;
 mod paint;
 mod panels;
 mod picker;

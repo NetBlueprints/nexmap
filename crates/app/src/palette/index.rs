@@ -315,10 +315,16 @@ impl Index {
             }
             scope => {
                 let suited: &[&str] = match (scope, self.around.selection.len()) {
-                    (Scope::Racks, 0) => {
-                        &["rack::AddRack", "rack::FlipSide", "rack::ToggleRow", "rack::FailA", "app::Present"]
+                    (Scope::Racks, 0) => &[
+                        "rack::AddRack",
+                        "rack::ConnectPorts",
+                        "rack::FlipSide",
+                        "rack::AddNote",
+                        "app::Present",
+                    ],
+                    (Scope::Racks, _) => {
+                        &["rack::Duplicate", "rack::Unmount", "rack::AddNote", "rack::Delete", "app::Present"]
                     }
-                    (Scope::Racks, _) => &["rack::Unmount", "rack::Delete", "rack::FlipSide", "app::Present"],
                     (_, 0) => &[
                         "canvas::AddDevice",
                         "canvas::TidyUp",

@@ -42,6 +42,7 @@ use crate::{
     editor::Session,
     keys,
     project::Project,
+    rack::Schedule,
     store::Store,
     theme::Signal,
     ui::Tone,
@@ -635,7 +636,16 @@ impl Render for Transfer {
     }
 }
 
-/// The rack an export starts with, from the rack designer.
-pub fn from_racks(rack: Option<Id>) -> Start {
-    Start { kind: Some(Kind::RackDrawing), rack, ..Start::default() }
+/// What an export starts with, from the rack designer: the rack that is shown, and
+/// the list that is open.
+pub fn from_racks(rack: Option<Id>, list: Option<Schedule>) -> Start {
+    let kind = match list {
+        Some(Schedule::Cables) => Kind::Cables,
+        Some(Schedule::Cords) => Kind::PowerCords,
+        Some(Schedule::Sources) => Kind::PowerStrips,
+        Some(Schedule::Materials) => Kind::PartsList,
+        // The comparison is for settling here, and has no file of its own.
+        Some(Schedule::Compare) | None => Kind::RackDrawing,
+    };
+    Start { kind: Some(kind), rack, ..Start::default() }
 }

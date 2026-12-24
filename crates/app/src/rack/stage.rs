@@ -23,6 +23,7 @@ use nexmap_rack::{
 use super::{
     bits::{segments, tool},
     floor::{Hit, distance},
+    notes,
     paint::{self, Look},
     palette::hex,
     view::{Gesture, RackDesigner, Schedule, What},
@@ -97,6 +98,9 @@ impl RackDesigner {
         let camera = self.camera.borrow();
         let (scale, detail) = (camera.view.scale, camera.detail);
         drop(camera);
+        if let Some(note) = self.note_at(at, scale) {
+            return Some(Hit::Note(note));
+        }
         let index = self.floor.row.cabinets.iter().position(|c| c.rect.contains(at));
         let index = index.filter(|i| self.only().is_none_or(|only| only == *i));
         let mut device = None;
@@ -145,6 +149,29 @@ impl RackDesigner {
         device.map(Hit::Device).or(index.map(Hit::Cabinet))
     }
 
+    /// The note under a point, the one drawn last first.
+    fn note_at(&self, at: Point, scale: f64) -> Option<Id> {
+        let index = self.only()?;
+        let (rack, aside) = (self.floor.racks.get(index)?, notes::beside(self.names, scale));
+        nexmap_rack::notes::on_rack(self.document(), rack.as_str())
+            .filter(|n| notes::place(&self.floor, index, n, aside).is_some_and(|r| r.contains(at)))
+            .last()
+            .map(|n| n.id.clone())
+    }
+
+    /// Where a note is on the floor now.
+    fn note_area(&self, id: &Id) -> Option<Rect> {
+        let scale = self.camera.borrow().view.scale;
+        let note = self.document().objects.get(id.as_str())?;
+        notes::place(&self.floor, self.only()?, note, notes::beside(self.names, scale))
+    }
+
+    /// Whether a point is on the edge that changes a note's width.
+    fn on_note_edge(&self, id: &Id, at: Point) -> bool {
+        let reach = 6. / self.camera.borrow().view.scale;
+        self.note_area(id).is_some_and(|r| r.x + r.width - at.x <= reach)
+    }
+
     // ---- the pointer -----------------------------------------------------
 
     pub(super) fn press(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -166,12 +193,30 @@ impl RackDesigner {
             return;
         }
         let hit = self.hit(at);
-        if self.cable_from.is_some() {
-            if let Some(Hit::Port(port)) = hit {
-                self.pick_port(port, cx);
+        if let Some(from) = self.cable_from.clone() {
+            let port = hit.as_ref().and_then(|h| self.port_meant(h, Some(&from)));
+            match (port, &hit) {
+                (Some(port), _) => self.pick_port(port, cx),
+                (None, Some(Hit::Device(id))) if self.cable_tool && *id != from.device_id => {
+                    let name = self.floor.device(id).map(|d| d.name.clone()).unwrap_or_default();
+                    self.refuse(format!("{name} has no free port for this."), cx);
+                }
+                _ => {}
             }
             return;
         }
+        let hit = match hit {
+            // With the tool on, a press anywhere on gear starts from a free port.
+            Some(Hit::Device(id)) if self.cable_tool => match self.port_meant(&Hit::Device(id.clone()), None)
+            {
+                Some(port) => Some(Hit::Port(port)),
+                None => {
+                    let name = self.floor.device(&id).map(|d| d.name.clone()).unwrap_or_default();
+                    return self.refuse(format!("{name} has no free port."), cx);
+                }
+            },
+            hit => hit,
+        };
         let add = event.modifiers.shift || event.modifiers.secondary(cx);
         match &hit {
             Some(Hit::Device(id)) => {
@@ -186,6 +231,10 @@ impl RackDesigner {
                 audio::play(Sound::Select, cx);
             }
             Some(Hit::Port(_)) => {}
+            Some(Hit::Note(note)) => {
+                audio::play(Sound::Select, cx);
+                self.choose_note(note.clone(), cx);
+            }
             Some(Hit::Cable(cable)) => {
                 audio::play(Sound::Select, cx);
                 self.choose_cable(cable.clone(), cx);
@@ -214,6 +263,7 @@ impl RackDesigner {
     pub(super) fn clear_selection(&mut self, cx: &mut Context<Self>) {
         self.keep_fields(cx);
         self.cable = None;
+        self.note = None;
         self.unfollow(cx);
         self.session.update(cx, |session, cx| session.select(HashSet::new(), false, cx));
         cx.notify();
@@ -260,10 +310,15 @@ impl RackDesigner {
                 // The picture in the hand follows the pointer.
                 cx.notify();
             }
-            Gesture::Cable { from, .. } => {
-                self.hover = self.hit(at).filter(|h| matches!(h, Hit::Port(p) if *p != from));
-                self.gesture = Gesture::Cable { from, to: at };
+            Gesture::Cable { from, moving, .. } => {
+                let port = self.hit(at).and_then(|h| self.port_meant(&h, Some(&from)));
+                self.hover = port.filter(|p| *p != from).map(Hit::Port);
+                self.gesture = Gesture::Cable { from, to: at, moving };
                 cx.notify();
+            }
+            Gesture::Note { id, grab, widen, .. } => {
+                let corner = if widen { at } else { Point { x: at.x - grab.x, y: at.y - grab.y } };
+                self.drag_note(&id, corner, widen, cx);
             }
             Gesture::Marquee { from, add, .. } => {
                 self.gesture = Gesture::Marquee { from, to: at, add };
@@ -275,14 +330,23 @@ impl RackDesigner {
     fn start_drag(&mut self, hit: Option<Hit>, from: Point, at: Point, cx: &mut Context<Self>) {
         match hit {
             Some(Hit::Port(port)) => {
-                if self.floor.cabled.contains(&port) {
-                    let (device, name) = self.port_name(&port);
-                    self.gesture = Gesture::None;
-                    self.refuse(format!("{device} port {name} already has a cable. Remove it first."), cx);
-                    return;
-                }
                 self.unfollow(cx);
-                self.gesture = Gesture::Cable { from: port, to: at };
+                // A port in use gives up its end of the cable.
+                let (from, moving) = match self.plug_in(&port) {
+                    Some((moving, far)) => (far, Some(moving)),
+                    None => (port, None),
+                };
+                self.gesture = Gesture::Cable { from, to: at, moving };
+            }
+            Some(Hit::Note(id)) => {
+                let start = self.camera.borrow().view.to_scene(from);
+                let Some(area) = self.note_area(&id) else { return };
+                let widen = self.on_note_edge(&id, start);
+                // The view would shift under the note if it kept fitting itself.
+                self.camera.borrow_mut().auto = false;
+                let grab = Point { x: start.x - area.x, y: start.y - area.y };
+                let was = self.document().objects.get(id.as_str()).map(|o| o.bounds()).unwrap_or_default();
+                self.gesture = Gesture::Note { id, grab, widen, was };
             }
             Some(Hit::Device(id)) => {
                 let Some(device) = self.floor.device(&id) else { return };
@@ -343,6 +407,11 @@ impl RackDesigner {
                 self.placing = None;
                 self.carried.clear();
             }
+            Gesture::Note { .. } => self.session.update(cx, |session, _| session.finish_drag()),
+            Gesture::Press { hit: Some(Hit::Port(port)), .. } if self.cable_tool => {
+                self.pick_port(port, cx);
+                audio::play(Sound::Select, cx);
+            }
             Gesture::Press { hit: Some(Hit::Port(port)), .. } => {
                 if let Some(cable) = self.cable_on(&port).map(|c| c.id.clone()) {
                     self.choose_cable(cable, cx);
@@ -352,11 +421,16 @@ impl RackDesigner {
                 }
                 audio::play(Sound::Select, cx);
             }
-            Gesture::Cable { from, .. } => {
-                if let Some(Hit::Port(to)) = self.hover.take() {
+            Gesture::Cable { from, moving, .. } => match (self.hover.take(), moving) {
+                (Some(Hit::Port(to)), Some(moving)) => {
+                    self.move_plug(&moving, to, cx);
+                }
+                (Some(Hit::Port(to)), None) => {
                     self.connect(from, to, cx);
                 }
-            }
+                // Let go over nothing, a cable stays in the port it was in.
+                _ => {}
+            },
             Gesture::Marquee { from, to, add } => {
                 let area = between(from, to);
                 let scale = self.camera.borrow().view.scale;
@@ -422,14 +496,20 @@ impl RackDesigner {
             if still { 1. } else { (at.elapsed().as_secs_f32() / length).min(1.) }
         };
         let wire = match (&self.gesture, &self.cable_from) {
-            (Gesture::Cable { from, to }, _) => Some((from.clone(), *to)),
-            (_, Some(from)) => Some((from.clone(), self.on_floor(self.pointer))),
+            (Gesture::Cable { from, to, moving }, _) => Some((from.clone(), *to, moving.clone())),
+            (_, Some(from)) => Some((from.clone(), self.on_floor(self.pointer), self.moving.clone())),
             _ => None,
         };
-        let wire = wire.and_then(|(from, to)| {
-            let start = paint::find_port(&self.floor, self.side, self.only(), &from)?.center();
+        let lifted = wire.as_ref().and_then(|(.., moving)| moving.as_ref()).map(|m| m.cable.clone());
+        let cabled = lifted.as_ref().and_then(|c| self.document().rack_cables.get(c.as_str()));
+        let colour = cabled.map_or(self.cable_colour.as_ref(), |c| c.color.as_str());
+        let wire_colour = hex(colour).unwrap_or(Signal::of(cx).spark);
+        let wire = wire.and_then(|(from, to, moving)| {
+            let seen = |port| paint::find_port(&self.floor, self.side, self.only(), port);
+            // The far end may be on the other side, or in a rack that is not shown.
+            let start = seen(&from).or_else(|| seen(&moving.as_ref()?.origin))?.center();
             let ok = match &self.hover {
-                Some(Hit::Port(port)) => self.may_connect(&from, port).is_ok(),
+                Some(Hit::Port(port)) => self.may_end(&from, moving.as_ref(), port),
                 _ => true,
             };
             Some((start, to, ok))
@@ -445,6 +525,8 @@ impl RackDesigner {
             cables: self.cables,
             selection: self.session.read(cx).selection().clone(),
             cable: self.cable.clone(),
+            lifted,
+            note: self.note.clone(),
             hover: self.hover.clone(),
             trace: self.trace.as_ref().map(|(t, ..)| t.clone()),
             traced: self.trace.as_ref().map_or(1., |(.., at)| ease_in_out(since(*at, TRACE))),
@@ -456,7 +538,7 @@ impl RackDesigner {
             failure: self.failure.map(|(feed, at)| (feed, ease_out(since(at, FADE)))),
             tints: Rc::new(self.tints(cx).0),
             wire,
-            wire_colour: hex(&self.cable_colour).unwrap_or(Signal::of(cx).spark),
+            wire_colour,
             marquee: match self.gesture {
                 Gesture::Marquee { from, to, .. } => Some(between(from, to)),
                 _ => None,
@@ -503,9 +585,16 @@ impl RackDesigner {
             Gesture::Carry => CursorStyle::ClosedHand,
             _ if self.space_held => CursorStyle::OpenHand,
             Gesture::Cable { .. } => CursorStyle::Crosshair,
+            Gesture::Note { widen: true, .. } => CursorStyle::ResizeLeftRight,
+            Gesture::Note { .. } => CursorStyle::ClosedHand,
             _ if self.placing.is_some() || self.cable_from.is_some() => CursorStyle::Crosshair,
             _ => match &self.hover {
                 Some(Hit::Port(_)) => CursorStyle::Crosshair,
+                Some(Hit::Device(_)) if self.cable_tool => CursorStyle::Crosshair,
+                Some(Hit::Note(id)) if self.on_note_edge(id, self.on_floor(self.pointer)) => {
+                    CursorStyle::ResizeLeftRight
+                }
+                Some(Hit::Note(_)) => CursorStyle::OpenHand,
                 Some(Hit::Device(_) | Hit::Cable(_)) => CursorStyle::PointingHand,
                 _ => CursorStyle::Arrow,
             },
@@ -603,7 +692,10 @@ impl RackDesigner {
                 .bg(page)
                 .occlude()
         };
-        let narrow = self.camera.borrow().bounds.size.width < px(700.);
+        let stage = f32::from(self.camera.borrow().bounds.size.width);
+        let narrow = stage < 700.;
+        // One thing at a time in the corner.
+        let quiet = self.run.as_ref().is_none_or(|r| r.next.is_empty()) && self.notice.is_none();
         let schedules = self.schedule.is_none().then(|| {
             if narrow {
                 return tool("rack-schedules", Icon::Table, "Schedules", false)
@@ -618,6 +710,7 @@ impl RackDesigner {
                 .bg(page)
                 .on_click(cx.listener(|this, _, _, cx| this.show_schedule(Some(Schedule::Cables), cx)))
         });
+        let tools = self.render_tools(cx);
         let (small_button, wide_button) = if narrow { (schedules, None) } else { (None, schedules) };
         let zoom = (self.camera.borrow().view.scale * 100.).round();
         div()
@@ -632,6 +725,7 @@ impl RackDesigner {
                     .items_center()
                     .gap_2()
                     .children(wide_button)
+                    .children(self.schedule.is_none().then(|| panel().children(tools)))
                     .child(
                         panel()
                             .children(small_button)
@@ -680,12 +774,28 @@ impl RackDesigner {
                     .flex_col()
                     .items_start()
                     .gap_2()
-                    .max_w(relative(0.72))
+                    // Clear of the tools at the other corner.
+                    .max_w(px((stage - if narrow { 326. } else { 440. }).max(160.)))
                     .children(self.render_legend(cx))
                     .children(self.render_trace(cx))
+                    .children(self.render_run(cx))
+                    .when(quiet, |el| el.child(self.offer.clone()))
                     .children(self.render_notice(cx)),
             )
             .children(self.render_tip(cx))
+    }
+
+    /// The tools that change what a press on the racks means.
+    fn render_tools(&self, cx: &mut Context<Self>) -> Vec<Button> {
+        let on = self.cable_tool;
+        vec![
+            tool("rack-cable-tool", Icon::Connect, "Cable tool", on)
+                .on_click(cx.listener(move |this, _, _, cx| this.use_cable_tool(!on, cx))),
+            tool("rack-ports", Icon::Port, "Connect ports from lists", false)
+                .on_click(cx.listener(|this, _, window, cx| this.open_ports(window, cx))),
+            tool("rack-note", Icon::Note, "Add a note", false)
+                .on_click(cx.listener(|this, _, window, cx| this.add_note(window, cx))),
+        ]
     }
 
     /// What is in the hand, and how it will go in.
@@ -711,11 +821,34 @@ impl RackDesigner {
             .label("Cancel")
             .on_click(cx.listener(|this, _, _, cx| this.disarm(cx)));
         if let Some(from) = &self.cable_from {
-            let (device, port) = self.port_name(from);
+            let port = self.moving.as_ref().map_or(from, |m| &m.origin);
+            let (device, port) = self.port_name(port);
+            let hint = match (&self.moving, self.cable_tool) {
+                (Some(_), _) => "Choose the port to move this end to",
+                (None, true) => "Choose the other port, or the gear to plug into",
+                (None, false) => "Choose the port at the other end",
+            };
             return Some(
                 bar.child(div().font_weight(FontWeight::MEDIUM).child(format!("{device} {port}")))
-                    .child(div().text_color(theme.muted_foreground).child("Choose the port at the other end"))
+                    .child(div().text_color(theme.muted_foreground).child(hint))
                     .child(cancel),
+            );
+        }
+        if self.cable_tool && self.placing.is_none() {
+            return Some(
+                bar.child(div().font_weight(FontWeight::MEDIUM).child("Cable tool"))
+                    .child(
+                        div()
+                            .text_color(theme.muted_foreground)
+                            .child("Drag from one unit to another. Each takes its first free port."),
+                    )
+                    .child(
+                        Button::new("rack-tool-done")
+                            .ghost()
+                            .xsmall()
+                            .label("Done")
+                            .on_click(cx.listener(|this, _, _, cx| this.use_cable_tool(false, cx))),
+                    ),
             );
         }
         let placing = self.placing.as_ref()?;
@@ -896,7 +1029,7 @@ impl RackDesigner {
         )
     }
 
-    fn render_notice(&self, cx: &mut Context<Self>) -> Option<Div> {
+    pub(super) fn render_notice(&self, cx: &mut Context<Self>) -> Option<Div> {
         let notice = self.notice.as_ref()?;
         let theme = cx.theme();
         Some(
@@ -946,8 +1079,12 @@ impl RackDesigner {
                 let mut facts = Vec::new();
                 facts.extend(port_of.speed.clone());
                 facts.extend(port_of.vlan.map(|v| format!("VLAN {v}")));
-                let state =
-                    if self.floor.cabled.contains(port) { "In use" } else { "Free. Drag to connect it." };
+                let state = match (self.floor.cabled.contains(port), self.cable_from.is_some()) {
+                    (true, true) => "In use.",
+                    (false, true) => "Free.",
+                    (true, false) => "In use. Drag to move this end.",
+                    (false, false) => "Free. Drag to connect it.",
+                };
                 facts.push(state.to_owned());
                 (format!("{device} {name}"), facts)
             }
@@ -969,6 +1106,17 @@ impl RackDesigner {
                     facts.extend(rack.and_then(|r| r.power.fate(id, failure)).map(|f| f.text));
                 }
                 (device.name.clone(), facts)
+            }
+            Hit::Note(id) => {
+                // From far off the words on the drawing are too small to read.
+                let note = self.document().objects.get(id.as_str())?;
+                if self.camera.borrow().view.scale > 0.7 {
+                    return None;
+                }
+                let (heading, body) = crate::editor::notes::to_plain(&note.content);
+                let mut lines: Vec<String> = body.lines().take(12).map(readable_line).collect();
+                let title = if heading.is_empty() && !lines.is_empty() { lines.remove(0) } else { heading };
+                (title.chars().take(120).collect(), lines)
             }
             Hit::Cable(_) | Hit::Cabinet(_) => return None,
         };
@@ -1041,6 +1189,16 @@ impl RackDesigner {
         }
         busy
     }
+}
+
+/// A line of a note without the colour a legend's line starts with.
+fn readable_line(line: &str) -> String {
+    let words = line.trim_start_matches("- ");
+    let words = match words.split_once(' ') {
+        Some((colour, rest)) if colour.starts_with('#') && hex(colour).is_some() => rest,
+        _ => words,
+    };
+    words.chars().take(160).collect()
 }
 
 /// The badge beside it already says which feed failed.

@@ -747,6 +747,34 @@ fn the_rack_designer_exports_its_racks(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn an_export_from_a_rack_list_opens_on_that_list(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, racked());
+    let shell = bench.shell.clone();
+    cx.update(|window, cx| shell.update(cx, |s, cx| s.turn_to(Side::Racks, window, cx)));
+    settle(cx);
+    for (key, kind) in [
+        ("rack::ShowCables", Kind::Cables),
+        ("rack::ShowCords", Kind::PowerCords),
+        ("rack::ShowStrips", Kind::PowerStrips),
+        ("rack::ShowMaterials", Kind::PartsList),
+    ] {
+        let command = nexmap_app::palette::commands::Command::named(key).unwrap();
+        cx.update(|window, cx| window.dispatch_action((command.action)(), cx));
+        settle(cx);
+        button(cx, "rack-schedule-export");
+        assert_eq!(bench.exporting(cx).read_with(cx, |v, _| v.choices().kind), kind);
+        press(cx, "escape");
+    }
+    // The same windows open from the keyboard here as in the diagram.
+    press(cx, "secondary-i");
+    assert!(bench.shell.read_with(cx, |s, cx| s.transfer().read(cx).import_window().is_some()));
+    press(cx, "escape");
+    cx.dispatch_action(nexmap_app::transfer::SafeCopy);
+    settle(cx);
+    assert_eq!(bench.exporting(cx).read_with(cx, |v, _| v.choices().kind), Kind::SafeCopy);
+}
+
+#[gpui_kit::test]
 fn the_export_starts_as_the_canvas_looks(cx: &mut TestAppContext) {
     let (bench, cx) = open(cx, office());
     cx.dispatch_action(nexmap_app::editor::ToggleIsometric);

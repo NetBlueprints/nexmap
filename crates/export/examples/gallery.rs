@@ -83,6 +83,15 @@ fn main() -> Result<(), Box<dyn Error>> {
     save("bill-of-materials.csv", csv::bill_of_materials(&design, all))?;
 
     let front = ElevationOptions::default();
+    let mut noted = design.clone();
+    use nexmap_rack::notes::{self, Written};
+    let body = "The spare is in the store room.\nCall the night desk first.";
+    notes::add(&mut noted, "ra", Some(&"core-01".into()), "Swap on Friday", body);
+    notes::add(&mut noted, "ra", Some(&"ups-01".into()), "Battery due in May", "");
+    notes::add_written(&mut noted, "ra", Written::TitleBlock);
+    notes::add_written(&mut noted, "ra", Written::Legend);
+    save("rack-notes.png", racks::elevation_png(&noted, all, &front, 0.8)?)?;
+    save("rack-notes.pdf", racks::elevation_pdf(&noted, all, &front, Paper::A4))?;
     save("rack.png", racks::elevation_png(&design, all, &front, 0.8)?)?;
     save("rack.svg", racks::elevation_svg(&design, all, &front))?;
     save("rack.pdf", racks::elevation_pdf(&design, all, &front, Paper::A4))?;

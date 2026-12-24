@@ -8,7 +8,7 @@ use nexmap_model::{Device, Document, Id, Point, PortRef, Rack, RackCable};
 use crate::{
     Fleet,
     faceplate::{Detail, Port, face, port_side},
-    gear::{Side, Width, is_cable_manager},
+    gear::{Side, Width, is_cable_manager, is_power_port},
     layout::{CHANNEL_MM, Row, UNIT_MM, slot_rect},
     placement::{Fixing, Slot},
     trace::Wiring,
@@ -23,6 +23,18 @@ pub const DENSE_CORDS: usize = 12;
 
 /// The colour a cable gets unless another is picked.
 pub const DEFAULT_COLOUR: &str = "#2563eb";
+/// The colours on offer for a cable, with their names.
+pub const COLOURS: [(&str, &str); 9] = [
+    ("#2563eb", "Blue"),
+    ("#0284c7", "Sky"),
+    ("#059669", "Green"),
+    ("#eab308", "Yellow"),
+    ("#ea580c", "Orange"),
+    ("#dc2626", "Red"),
+    ("#9333ea", "Purple"),
+    ("#737373", "Grey"),
+    ("#e5e5e5", "White"),
+];
 
 /// How full a cable manager is.
 #[derive(Clone, Debug, PartialEq)]
@@ -224,18 +236,139 @@ pub enum ConnectError {
 
 /// Checks that a cable can join two ports.
 pub fn check_connect(document: &Document, a: &PortRef, b: &PortRef) -> Result<(), ConnectError> {
+    check_ends(document, a, b, None)
+}
+
+/// `moving` is a cable that is out of its ports, so it is not in its own way.
+fn check_ends(
+    document: &Document,
+    a: &PortRef,
+    b: &PortRef,
+    moving: Option<&Id>,
+) -> Result<(), ConnectError> {
     if a == b {
         return Err(ConnectError::SamePort);
     }
     for end in [a, b] {
         let device = document.devices.get(end.device_id.as_str()).ok_or(ConnectError::NoPort)?;
         let port = device.interface(end.iface_id.as_str()).ok_or(ConnectError::NoPort)?;
-        if let Some(cable) = document.rack_cables.iter().find(|c| c.a_end == *end || c.b_end == *end) {
+        let mut others = document.rack_cables.iter().filter(|c| Some(&c.id) != moving);
+        if let Some(cable) = others.find(|c| c.a_end == *end || c.b_end == *end) {
             let (device, port) = (device.name.clone(), port.name.clone());
             return Err(ConnectError::Taken { cable: cable.id.clone(), device, port });
         }
     }
     Ok(())
+}
+
+/// The end of a cable that is being moved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Plug {
+    A,
+    B,
+}
+
+impl Plug {
+    /// This end's port, then the other's.
+    pub fn of(self, cable: &RackCable) -> (&PortRef, &PortRef) {
+        match self {
+            Self::A => (&cable.a_end, &cable.b_end),
+            Self::B => (&cable.b_end, &cable.a_end),
+        }
+    }
+}
+
+/// Checks that one end of a cable can go to another port.
+pub fn check_move(document: &Document, cable: &str, plug: Plug, to: &PortRef) -> Result<(), ConnectError> {
+    let cable = document.rack_cables.get(cable).ok_or(ConnectError::NoPort)?;
+    let (_, far) = plug.of(cable);
+    // The far port may be gone, which is no reason to leave this end where it is.
+    match check_ends(document, to, far, Some(&cable.id)) {
+        Err(ConnectError::NoPort) if port_exists(document, to) => Ok(()),
+        other => other,
+    }
+}
+
+fn port_exists(document: &Document, at: &PortRef) -> bool {
+    document.devices.get(at.device_id.as_str()).is_some_and(|d| d.interface(at.iface_id.as_str()).is_some())
+}
+
+/// Moves one end of a cable to another port. A length that was estimated is
+/// estimated again; one that somebody measured is kept, and `false` says so.
+pub fn move_end(document: &mut Document, cable: &str, plug: Plug, to: PortRef) -> Result<bool, ConnectError> {
+    check_move(document, cable, plug, &to)?;
+    let fleet = Fleet::new(document);
+    let lengths = Lengths::new(&fleet);
+    let old = document.rack_cables.get(cable).ok_or(ConnectError::NoPort)?;
+    let (from, far) = plug.of(old);
+    let estimated =
+        old.length_ft.is_none() || old.length_ft == lengths.between(&from.device_id, &far.device_id);
+    let length = lengths.between(&to.device_id, &far.device_id);
+    document.rack_cables.update(cable, |c| {
+        match plug {
+            Plug::A => c.a_end = to,
+            Plug::B => c.b_end = to,
+        }
+        if estimated {
+            c.length_ft = length;
+        }
+    });
+    Ok(estimated)
+}
+
+/// Every port with a cable in it.
+pub fn used_ports(document: &Document) -> HashSet<PortRef> {
+    document.rack_cables.iter().flat_map(|c| [c.a_end.clone(), c.b_end.clone()]).collect()
+}
+
+/// The first port of a device without a cable, of the kind that `like` is: a
+/// power lead never lands in a network port.
+pub fn first_free(device: &Device, used: &HashSet<PortRef>, power: bool) -> Option<PortRef> {
+    let ports = device.interfaces.iter().filter(|p| is_power_port(device, p) == power);
+    ports
+        .map(|p| PortRef { device_id: device.id.clone(), iface_id: p.id.clone() })
+        .find(|p| !used.contains(p))
+}
+
+/// The pairs that carry on from a cable: port 1 to port 1 is followed by 2 to 2,
+/// then 3 to 3, until either device runs out. A pair with a port in use is
+/// skipped, so the two stay in step.
+pub fn following(document: &Document, a: &PortRef, b: &PortRef) -> Vec<(PortRef, PortRef)> {
+    if a.device_id == b.device_id {
+        return Vec::new();
+    }
+    let rest = |at: &PortRef| -> Vec<PortRef> {
+        let Some(device) = document.devices.get(at.device_id.as_str()) else { return Vec::new() };
+        let Some(from) = device.interfaces.iter().position(|p| p.id == at.iface_id) else {
+            return Vec::new();
+        };
+        let power = is_power_port(device, &device.interfaces[from]);
+        let side = port_side(device, &device.interfaces[from]);
+        device.interfaces[from + 1..]
+            .iter()
+            .filter(|p| is_power_port(device, p) == power && port_side(device, p) == side)
+            .map(|p| PortRef { device_id: device.id.clone(), iface_id: p.id.clone() })
+            .collect()
+    };
+    let used = used_ports(document);
+    let pairs = rest(a).into_iter().zip(rest(b));
+    pairs.filter(|(a, b)| !used.contains(a) && !used.contains(b)).collect()
+}
+
+/// Joins several pairs of ports in one colour. All of them, or none. Returns the
+/// new cables' ids.
+pub fn connect_all(
+    document: &mut Document,
+    pairs: &[(PortRef, PortRef)],
+    colour: &str,
+) -> Result<Vec<Id>, ConnectError> {
+    let mut next = document.clone();
+    let ids = pairs
+        .iter()
+        .map(|(a, b)| connect(&mut next, a.clone(), b.clone(), colour))
+        .collect::<Result<Vec<_>, _>>()?;
+    *document = next;
+    Ok(ids)
 }
 
 /// Joins two ports with a cable, with its length estimated. Returns its id.
@@ -572,5 +705,63 @@ mod tests {
         assert_eq!(first.points[0], Point { x: rect.x + centre.x, y: rect.y + centre.y });
         let lane = |i: usize| paths[i].points[2].x;
         assert_ne!(lane(0), lane(1), "cables side by side do not share a line");
+    }
+
+    fn two() -> Document {
+        let first = [cable("1", ("a", "a-0"), ("b", "b-0"))];
+        document([rack("r1", 42)], [gear("a", 10), gear("b", 12), gear("c", 30)], first)
+    }
+
+    #[test]
+    fn an_end_moves_to_a_free_port_and_the_other_stays() {
+        let mut doc = two();
+        let old = Lengths::new(&Fleet::new(&doc)).between(&"a".into(), &"b".into());
+        doc.rack_cables.update("1", |c| c.length_ft = old);
+        assert_eq!(move_end(&mut doc, "1", Plug::B, at("c", "c-4")), Ok(true));
+        let moved = doc.rack_cables.get("1").unwrap().clone();
+        assert_eq!((&moved.a_end, &moved.b_end), (&at("a", "a-0"), &at("c", "c-4")));
+        assert!(moved.length_ft > old, "an estimate is made again");
+        // Back where it came from is no move at all, and never in its own way.
+        assert_eq!(check_move(&doc, "1", Plug::B, &at("c", "c-4")), Ok(()));
+    }
+
+    #[test]
+    fn a_measured_length_stays_and_a_port_in_use_is_refused() {
+        let mut doc = two();
+        doc.rack_cables.insert(cable("2", ("c", "c-0"), ("b", "b-1")));
+        doc.rack_cables.update("1", |c| c.length_ft = Some(17.));
+        let taken = move_end(&mut doc, "1", Plug::A, at("c", "c-0"));
+        assert!(matches!(taken, Err(ConnectError::Taken { .. })));
+        assert_eq!(move_end(&mut doc, "1", Plug::A, at("b", "b-0")), Err(ConnectError::SamePort));
+        assert_eq!(move_end(&mut doc, "1", Plug::A, at("c", "nope")), Err(ConnectError::NoPort));
+        assert_eq!(move_end(&mut doc, "1", Plug::A, at("c", "c-1")), Ok(false));
+        assert_eq!(doc.rack_cables.get("1").unwrap().length_ft, Some(17.));
+        // A cable whose far device has gone can still be moved.
+        doc.rack_cables.insert(cable("3", ("a", "a-9"), ("ghost", "x")));
+        assert!(move_end(&mut doc, "3", Plug::A, at("c", "c-9")).is_ok());
+    }
+
+    #[test]
+    fn a_run_carries_on_in_step_past_ports_in_use() {
+        let mut doc = two();
+        doc.rack_cables.insert(cable("2", ("c", "c-0"), ("b", "b-1")));
+        let next = following(&doc, &at("a", "a-0"), &at("b", "b-0"));
+        assert_eq!(next[0], (at("a", "a-2"), at("b", "b-2")));
+        assert_eq!(next.len(), 46);
+        assert!(following(&doc, &at("a", "a-47"), &at("b", "b-0")).is_empty());
+        assert!(following(&doc, &at("a", "a-0"), &at("a", "a-1")).is_empty());
+        assert_eq!(connect_all(&mut doc, &next, "#dc2626").map(|ids| ids.len()), Ok(46));
+        let again = doc.clone();
+        assert!(connect_all(&mut doc, &next[..1], "#dc2626").is_err());
+        assert!(doc == again, "all of them, or none");
+    }
+
+    #[test]
+    fn plugging_into_a_device_takes_its_first_free_port_of_the_same_kind() {
+        let doc = two();
+        let used = used_ports(&doc);
+        let free = |id: &str, power| first_free(doc.devices.get(id).unwrap(), &used, power);
+        assert_eq!(free("a", false), Some(at("a", "a-1")));
+        assert_eq!(free("a", true), None);
     }
 }

@@ -1,16 +1,17 @@
 //! Rack drawings, and the packet an installer takes to the rack.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use nexmap_art::Rgb;
 use nexmap_engine::topology::display_name;
-use nexmap_model::{Block, Device, Document, ObjectContent, Point, Rack, Rect};
+use nexmap_model::{Block, CanvasObject, Device, Document, Id, ObjectContent, Point, Rack, Rect};
 use nexmap_rack::{
     Fleet, Side,
     budget::rack_budget,
     cabling::{CablePath, cable_paths},
     faceplate::{Detail, Faceplate, Light, Material, face_seen},
     layout::{Row, UNIT_MM, cabinet_size, device_rect, unit_top},
+    notes as rack_notes,
     placement::{Fixing, Slot},
     power::kilowatts,
     schedules::{self, Scope},
@@ -19,6 +20,7 @@ use nexmap_rack::{
 use crate::{
     Export, ExportError,
     colour::{self, BODY, INK, MUTED, WHITE, mix},
+    diagram::notes,
     draw::{Affine, Anchor, Drawing, Item, Paint, Text},
     fonts::Font,
     names::{self, filled, line, short},
@@ -196,8 +198,9 @@ fn cabinet(fleet: &Fleet, rack: &Rack, view: Side, cables: &Cables, full: bool) 
     items
 }
 
-/// Names set beside the units they are in, moved down where two would touch.
-fn name_column(fleet: &Fleet, rack: &Rack) -> Vec<Item> {
+/// Names set beside the units they are in, moved down where two would touch, and
+/// the height each name ended up at.
+fn name_column<'a>(fleet: &Fleet<'a>, rack: &Rack) -> (Vec<Item>, HashMap<&'a Id, f64>) {
     let mut gear: Vec<(&Device, Slot)> = fleet
         .gear_in(rack.id.as_str())
         .iter()
@@ -206,6 +209,7 @@ fn name_column(fleet: &Fleet, rack: &Rack) -> Vec<Item> {
         .collect();
     gear.sort_by_key(|(_, s)| (std::cmp::Reverse(s.top()), s.side == Side::Rear));
     let mut items = Vec::new();
+    let mut heights = HashMap::new();
     let mut free = 0f64;
     for (device, slot) in gear {
         let rect = device_rect(rack, device);
@@ -215,6 +219,7 @@ fn name_column(fleet: &Fleet, rack: &Rack) -> Vec<Item> {
         let height = if make.is_some() { 38. } else { 22. };
         let y = (middle - height / 2.).max(free);
         free = y + height + 4.;
+        heights.insert(&device.id, y + 14.);
         let tie = [
             Point { x: 6., y: middle },
             Point { x: 26., y: middle },
@@ -235,7 +240,145 @@ fn name_column(fleet: &Fleet, rack: &Rack) -> Vec<Item> {
         let under = make.into_iter().chain(side.map(str::to_owned)).collect::<Vec<_>>().join(", ");
         items.push(Item::Text(Text::new(54., y + 35., 12.5, under).colour(MUTED).fit(NAMES - 64.)));
     }
-    items
+    (items, heights)
+}
+
+/// Between a note's edge and its text.
+const NOTE_PADDING: f64 = 9.;
+/// Notes on one rack that are drawn. Nobody reads more on one sheet.
+const MOST_NOTES: usize = 200;
+
+/// A note ready to draw, in millimetres from its cabinet's top left corner.
+struct Note<'a> {
+    object: &'a CanvasObject,
+    at: Rect,
+    text: Vec<Item>,
+}
+
+fn notes_on<'a>(document: &'a Document, rack: &'a Rack) -> Vec<Note<'a>> {
+    let drawn = rack_notes::on_rack(document, rack.id.as_str()).take(MOST_NOTES);
+    drawn
+        .filter_map(|object| {
+            let ObjectContent::Text { blocks, font_size, color, .. } = &object.content else { return None };
+            let at = rack_notes::place(rack, object);
+            let size = notes::font_size(*font_size).clamp(6., 96.) * rack_notes::SCALE;
+            let ink = colour::or(color.as_deref(), INK);
+            let corner = Point { x: at.x + NOTE_PADDING, y: at.y + NOTE_PADDING };
+            let room = at.width - 2. * NOTE_PADDING;
+            let (text, height) = match rack_notes::swatches(object) {
+                Some((heading, lines)) => legend(&heading, &lines, corner, room, size, ink),
+                None => notes::text(&notes::rows(blocks, size, room), corner, room, ink, MUTED),
+            };
+            let height = at.height.max(height + 2. * NOTE_PADDING);
+            Some(Note { object, at: Rect { height, ..at }, text })
+        })
+        .collect()
+}
+
+/// A legend's lines, each with its cable's colour in front.
+fn legend(
+    heading: &str,
+    lines: &[(String, String)],
+    at: Point,
+    room: f64,
+    size: f64,
+    ink: Rgb,
+) -> (Vec<Item>, f64) {
+    let title = Text::new(at.x + 4., at.y + size * 1.25, size * 1.25, short(heading, 60));
+    let mut items = vec![Item::Text(title.font(Font::SansSemi).colour(ink).fit(room))];
+    let mut y = at.y + size * 1.8;
+    for (hex, words) in lines.iter().take(60) {
+        let hue = colour::or(Some(hex), [0x6b, 0x72, 0x80]);
+        let shade = Paint::fill(hue).edge(mix(hue, colour::BLACK, 0.45), 1.);
+        items.push(Item::rect(at.x + 4., y + size * 0.36, size * 1.5, size * 0.5, size * 0.25, shade));
+        let words = Text::new(at.x + 4. + size * 2.1, y + size, size, short(words, 80));
+        items.push(Item::Text(words.colour(ink).fit(room - size * 2.1 - 4.)));
+        y += size * 1.45;
+    }
+    (items, y - at.y)
+}
+
+/// Draws the notes of one rack. `beside` is how far a note to the right of the
+/// cabinet moves to clear the column of names.
+fn draw_notes(
+    fleet: &Fleet,
+    rack: &Rack,
+    notes: Vec<Note>,
+    beside: f64,
+    heights: &HashMap<&Id, f64>,
+) -> Vec<Item> {
+    let (width, _) = cabinet_size(rack);
+    let (mut lines, mut cards) = (Vec::new(), Vec::new());
+    for note in notes {
+        let shift = shift_of(&note.at, width, beside);
+        let own = Rect { x: note.at.x + shift, ..note.at };
+        let device = rack_notes::target(fleet.document, note.object)
+            .and_then(|id| fleet.document.devices.get(id.as_str()));
+        let target = match (device, rack_notes::spot(rack, note.object)) {
+            (Some(device), _) => {
+                let rect = device_rect(rack, device);
+                match heights.get(&device.id).filter(|_| shift > 0.) {
+                    // From the right the line ends at the device's name, not across it.
+                    Some(y) => Some(Rect { x: width, y: *y, width: beside - 4., height: 0. }),
+                    None => Some(rect),
+                }
+            }
+            (None, spot) => spot.map(|p| Rect { x: p.x, y: p.y, width: 0., height: 0. }),
+        };
+        if let Some([from, to]) = target.and_then(|t| leader(own, t)) {
+            let ObjectContent::Text { leader: line, .. } = &note.object.content else { continue };
+            let spark = [0x25, 0x63, 0xeb];
+            let (hue, wide, dash) = match line {
+                Some(l) => {
+                    let wide = if l.width.is_finite() { l.width.clamp(0.25, 20.) } else { 1.5 };
+                    (colour::or(Some(&l.color), spark), wide, notes::dashes(&l.dash, wide))
+                }
+                None => (spark, 1.5, Vec::new()),
+            };
+            let paint = Paint::line(hue, wide);
+            let paint = if dash.is_empty() { paint } else { paint.dashed(&dash) };
+            lines.push(Item::line(&[from, to], paint));
+            lines.push(Item::dot(to, 3.4, Paint::fill(hue)));
+        }
+        let paint = Paint::fill(WHITE).edge([0xc8; 3], 1.2);
+        cards.push(Item::rect(own.x, own.y, own.width, own.height, 4., paint));
+        cards.push(Item::placed(Affine::shift(shift, 0.), None, note.text));
+    }
+    lines.extend(cards);
+    lines
+}
+
+/// A line that leaves the side of a note facing its target, level with the target
+/// where it can, so that it reads as a pointer and not as a slash.
+fn leader(from: Rect, to: Rect) -> Option<[Point; 2]> {
+    let y = to.center().y;
+    let level = y.clamp(from.y + 8., (from.y + from.height - 8.).max(from.y + 8.));
+    if to.x + to.width <= from.x {
+        return Some([Point { x: from.x, y: level }, Point { x: to.x + to.width, y }]);
+    }
+    if to.x >= from.x + from.width {
+        return Some([Point { x: from.x + from.width, y: level }, Point { x: to.x, y }]);
+    }
+    notes::leader(from, to)
+}
+
+/// Notes to the right clear the names, and those to the left the unit numbers.
+fn shift_of(at: &Rect, width: f64, beside: f64) -> f64 {
+    if at.x >= width {
+        beside
+    } else if at.x < 0. {
+        -RULER
+    } else {
+        0.
+    }
+}
+
+/// How far a rack's notes reach past its cabinet: left, right, up and down.
+fn reach(notes: &[Note], (width, height): (f64, f64)) -> [f64; 4] {
+    notes.iter().fold([0.; 4], |[left, right, up, down], n| {
+        let r = n.at;
+        [left.max(-r.x), right.max(r.x + r.width - width), up.max(-r.y), down.max(r.y + r.height - height)]
+    })
 }
 
 /// A rack's name over its drawing, with what it holds.
@@ -273,24 +416,30 @@ fn draw_racks(fleet: &Fleet, racks: &[&Rack], options: &ElevationOptions) -> Dra
     let full = racks.len() <= MOST_RACKS_IN_FULL;
     let cables = if options.cables && full { Cables::new(fleet) } else { Cables::default() };
     let tallest = racks.iter().map(|r| cabinet_size(r).1).fold(0., f64::max);
+    let mut notes: Vec<Vec<Note>> = racks.iter().map(|r| notes_on(fleet.document, r)).collect();
+    let reaches: Vec<[f64; 4]> = racks.iter().zip(&notes).map(|(r, n)| reach(n, cabinet_size(r))).collect();
+    // Racks of different heights stand on one floor, so they rise together.
+    let rise = reaches.iter().map(|r| r[2]).fold(0., f64::max);
     let mut items = Vec::new();
     let mut x = PADDING;
     let mut foot = 0f64;
-    for rack in racks {
+    for ((rack, notes), [left, right, up, down]) in racks.iter().zip(&mut notes).zip(&reaches) {
         let (width, height) = cabinet_size(rack);
-        // Racks of different heights stand on one floor.
-        let top = PADDING + HEAD + tallest - height;
+        let top = PADDING + HEAD + rise + tallest - height;
+        x += left;
         let names = if options.names { NAMES } else { 0. };
+        // Notes stand between the names and the back of the rack.
+        let room = if *right > 0. { right + 24. } else { 0. };
         let gap = if options.names { 0. } else { 40. };
-        let span = RULER + width + names + if options.rear { gap + RULER + width } else { 0. };
+        let span = RULER + width + names + room + if options.rear { gap + RULER + width } else { 0. };
         items.push(Item::placed(
-            Affine::shift(x + RULER, top - HEAD),
+            Affine::shift(x + RULER, top - HEAD - up),
             None,
             title(fleet, rack, span - RULER),
         ));
         let mut faces = vec![(x + RULER, Side::Front, "Front")];
         if options.rear {
-            faces.push((x + RULER + width + names + gap + RULER, Side::Rear, "Rear"));
+            faces.push((x + RULER + width + names + room + gap + RULER, Side::Rear, "Rear"));
         }
         for (left, side, word) in faces {
             let word = Text::eyebrow(0., -12., 12., word);
@@ -298,9 +447,17 @@ fn draw_racks(fleet: &Fleet, racks: &[&Rack], options: &ElevationOptions) -> Dra
             face.extend(cabinet(fleet, rack, side, &cables, full));
             items.push(Item::placed(Affine::shift(left, top), None, face));
         }
+        let mut heights = HashMap::new();
         if options.names {
-            items.push(Item::placed(Affine::shift(x + RULER + width, top), None, name_column(fleet, rack)));
+            let (column, at) = name_column(fleet, rack);
+            heights = at;
+            items.push(Item::placed(Affine::shift(x + RULER + width, top), None, column));
         }
+        let drawn = draw_notes(fleet, rack, std::mem::take(notes), names, &heights);
+        if !drawn.is_empty() {
+            items.push(Item::placed(Affine::shift(x + RULER, top), None, drawn));
+        }
+        foot = foot.max(*down);
         let rails: Vec<String> = fleet
             .gear_in(rack.id.as_str())
             .iter()
@@ -314,8 +471,10 @@ fn draw_racks(fleet: &Fleet, racks: &[&Rack], options: &ElevationOptions) -> Dra
             let y = top + height + 26.;
             items.push(Item::Text(Text::eyebrow(x + RULER, y, 12., "Side rails")));
             let text = Text::new(x + RULER + 110., y, 14., rails.join(", ")).colour(BODY);
-            items.push(Item::Text(text.fit(span - RULER - 110.)));
-            foot = 34.;
+            // Notes that hang below the rack keep to the right of this line.
+            let wide = if *down > 0. { width } else { span - RULER };
+            items.push(Item::Text(text.fit(wide - 110.)));
+            foot = foot.max(34.);
         }
         x += span + APART;
     }
@@ -323,7 +482,7 @@ fn draw_racks(fleet: &Fleet, racks: &[&Rack], options: &ElevationOptions) -> Dra
         x: 0.,
         y: 0.,
         width: (x - APART + PADDING).max(480.),
-        height: 2. * PADDING + HEAD + tallest + foot,
+        height: 2. * PADDING + HEAD + rise + tallest + foot,
     };
     if racks.is_empty() {
         view = Rect { x: 0., y: 0., width: 480., height: 240. };
@@ -628,15 +787,7 @@ mod tests {
 
     #[test]
     fn everything_stays_inside_the_picture() {
-        let drawing = elevation(&office(), Scope::All, &ElevationOptions::default());
-        let v = drawing.view;
-        for item in &drawing.items {
-            let b = item.bounds().unwrap();
-            assert!(
-                b.x >= 0. && b.y >= 0. && b.x + b.width <= v.width && b.y + b.height <= v.height,
-                "{b:?}"
-            );
-        }
+        inside(&elevation(&office(), Scope::All, &ElevationOptions::default()));
     }
 
     #[test]
@@ -653,5 +804,60 @@ mod tests {
                 .bytes
                 .is_empty()
         );
+    }
+
+    fn noted() -> Document {
+        let mut d = office();
+        rack_notes::add(&mut d, "ra", Some(&"core-01".into()), "Core switch", "Moves on Friday night")
+            .unwrap();
+        rack_notes::add_written(&mut d, "ra", rack_notes::Written::TitleBlock).unwrap();
+        rack_notes::add_written(&mut d, "ra", rack_notes::Written::Legend).unwrap();
+        d
+    }
+
+    fn inside(drawing: &Drawing) {
+        let v = drawing.view;
+        for item in &drawing.items {
+            let b = item.bounds().unwrap();
+            let fits = b.x >= 0. && b.y >= 0. && b.x + b.width <= v.width && b.y + b.height <= v.height;
+            assert!(fits, "{b:?} in {v:?}");
+        }
+    }
+
+    #[test]
+    fn notes_are_drawn_with_their_own_rack_on_every_elevation() {
+        let d = noted();
+        let says = |scope, options: &ElevationOptions| {
+            words(&elevation(&d, scope, options)).contains(&"Core switch")
+        };
+        let all = ElevationOptions::default();
+        let plain = ElevationOptions { rear: false, names: false, cables: false, ground: None };
+        for options in [&all, &plain] {
+            assert!(says(Scope::Rack("ra"), options) && says(Scope::All, options));
+            assert!(!says(Scope::Rack("rb"), options));
+            inside(&elevation(&d, Scope::All, options));
+        }
+        let drawing = elevation(&d, Scope::Rack("ra"), &all);
+        // The legend's lines are words beside a colour, never the colour's code.
+        assert!(words(&drawing).iter().any(|w| w.starts_with("Blue, ")));
+        assert!(!words(&drawing).iter().any(|w| w.contains('#')));
+        let page = |d: &Document| {
+            let fleet = Fleet::new(d);
+            elevation_page(&fleet, d.racks.get("ra").unwrap(), &all, Paper::A4)
+        };
+        assert!(words(&page(&d)).contains(&"Core switch"));
+        assert!(!words(&page(&office())).contains(&"Core switch"));
+    }
+
+    #[test]
+    fn a_note_put_anywhere_still_fits_the_picture() {
+        let mut d = noted();
+        let ids: Vec<Id> = d.objects.iter().filter(|o| o.y >= 0.).map(|o| o.id.clone()).collect();
+        let places = [(-900., -400.), (2400., 4000.), (100., 100.), (f64::NAN, f64::INFINITY)];
+        for (id, (x, y)) in ids.iter().zip(places.into_iter().cycle()) {
+            d.objects.update(id.as_str(), |o| (o.x, o.y) = (x, y));
+        }
+        inside(&elevation(&d, Scope::All, &ElevationOptions::default()));
+        inside(&elevation(&d, Scope::Rack("ra"), &ElevationOptions { names: false, ..Default::default() }));
     }
 }

@@ -12,7 +12,7 @@ use gpui_kit::{
     component::input::{InputEvent, InputState},
     *,
 };
-use nexmap_model::{Device, Document, Id, Point, PortRef, RackCable};
+use nexmap_model::{Device, Document, Id, Point, PortRef, RackCable, Rect};
 use nexmap_rack::{
     Feed, Side, Width,
     cabling::{DEFAULT_COLOUR, check_connect, connect},
@@ -28,9 +28,12 @@ use nexmap_rack::{
 };
 
 use super::{
+    connect::{Moving, Run},
     dialogs::Dialog,
     floor::{Faces, Floor, Hit, Work},
     inspector::Fields,
+    notes::Writing,
+    onto::Offer,
     paint::{Ghost, Lit, Traced},
     schedules::Table,
 };
@@ -49,8 +52,10 @@ pub enum RackEvent {
     OpenDiagram,
     /// Show one device in the network diagram.
     ShowOnDiagram(Id),
-    /// Hand off one rack, or all of them.
-    Export { rack: Option<Id> },
+    /// Hand off one rack, or all of them: the drawing, or the list that is open.
+    Export { rack: Option<Id>, list: Option<Schedule> },
+    /// Bring something in from a file.
+    Import,
 }
 
 /// What the colours on the gear stand for.
@@ -70,6 +75,8 @@ pub enum Schedule {
     Cords,
     Sources,
     Materials,
+    /// What is drawn on the diagram against what is patched here.
+    Compare,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -126,6 +133,16 @@ pub(super) enum Gesture {
     Cable {
         from: PortRef,
         to: Point,
+        /// Set when an end of a cable is being moved instead of a new one drawn.
+        moving: Option<Moving>,
+    },
+    /// A note in the hand, held `grab` from its corner, or by its right edge.
+    Note {
+        id: Id,
+        grab: Point,
+        widen: bool,
+        /// Its box before, in the file, to tell whether anything has moved.
+        was: Rect,
     },
     Marquee {
         from: Point,
@@ -186,6 +203,15 @@ pub struct RackDesigner {
     pub(super) carried: Vec<Id>,
     /// The first end of a cable, picked from a list or the keyboard.
     pub(super) cable_from: Option<PortRef>,
+    /// The end of a cable that the next port chosen is for.
+    pub(super) moving: Option<Moving>,
+    pub(super) cable_tool: bool,
+    /// The cable just made, with the pairs that could follow it.
+    pub(super) run: Option<Run>,
+    /// The chosen note on the rack's drawing.
+    pub(super) note: Option<Id>,
+    pub(super) writing: Option<Writing>,
+    pub(super) offer: Entity<Offer>,
     pub(super) cable_colour: SharedString,
     pub(super) trace: Option<(Rc<Traced>, Readout, Instant)>,
     pub(super) failure: Option<(Feed, Instant)>,
@@ -252,6 +278,7 @@ impl RackDesigner {
             }),
         ];
         let floor = Rc::new(Floor::new(session.read(cx).document()));
+        let offer = cx.new(|cx| Offer::new(session.clone(), true, cx));
         let mut this = Self {
             rack: floor.racks.first().cloned(),
             single: floor.racks.len() == 1,
@@ -276,6 +303,12 @@ impl RackDesigner {
             placing: None,
             carried: Vec::new(),
             cable_from: None,
+            moving: None,
+            cable_tool: false,
+            run: None,
+            note: None,
+            writing: None,
+            offer,
             cable_colour: DEFAULT_COLOUR.into(),
             trace: None,
             failure: None,
@@ -337,6 +370,16 @@ impl RackDesigner {
         if self.cable.as_ref().is_some_and(|c| !self.document().rack_cables.contains(c.as_str())) {
             self.cable = None;
         }
+        if self.note.as_ref().is_some_and(|n| !self.document().objects.contains(n.as_str())) {
+            self.note = None;
+        }
+        if self.moving.as_ref().is_some_and(|m| !self.document().rack_cables.contains(m.cable.as_str())) {
+            self.disarm(cx);
+        }
+        self.check_run();
+        if matches!(self.dialog, Some(Dialog::Ports(_))) {
+            self.read_ports(cx);
+        }
         if before != self.floor.racks {
             // A first rack is shown close up; a second one makes a row.
             if before.len() <= 1 {
@@ -368,6 +411,7 @@ impl RackDesigner {
         let rack = chosen.first().and_then(|d| d.rack_id.clone());
         if !chosen.is_empty() {
             self.cable = None;
+            self.note = None;
             self.tab = Tab::Details;
         }
         if let Some(rack) = rack.filter(|r| self.floor.place_of(r).is_some()) {
@@ -611,7 +655,7 @@ impl RackDesigner {
         }
     }
 
-    fn arrive(&mut self, rack: Id, cx: &mut Context<Self>) {
+    pub(super) fn arrive(&mut self, rack: Id, cx: &mut Context<Self>) {
         self.dialog = None;
         audio::play(Sound::Place, cx);
         self.session.update(cx, |s, cx| s.select(HashSet::new(), false, cx));
@@ -717,6 +761,7 @@ impl RackDesigner {
     pub(super) fn arm(&mut self, what: What, grab: i32, cx: &mut Context<Self>) {
         let Some(load) = self.load(&what) else { return };
         self.cable_from = None;
+        self.moving = None;
         self.placing = Some(Placing {
             width: load.slot.width,
             what: what.clone(),
@@ -748,7 +793,8 @@ impl RackDesigner {
     }
 
     pub(super) fn disarm(&mut self, cx: &mut Context<Self>) {
-        if self.placing.take().is_some() || self.cable_from.take().is_some() {
+        self.moving = None;
+        if self.placing.take().is_some() | self.cable_from.take().is_some() {
             cx.notify();
         }
     }
@@ -968,6 +1014,15 @@ impl RackDesigner {
             }
             return;
         }
+        if let Some(note) = self.note.take() {
+            if self.edit("Delete note", cx, |d| {
+                d.objects.remove(note.as_str());
+            }) {
+                audio::play(Sound::Delete, cx);
+                self.say_done("Deleted the note.", cx);
+            }
+            return;
+        }
         let count = self.chosen(cx).len();
         if self.session.update(cx, |s, cx| s.delete_selection(cx)) {
             audio::play(Sound::Delete, cx);
@@ -1013,10 +1068,13 @@ impl RackDesigner {
 
     pub fn connect(&mut self, a: PortRef, b: PortRef, cx: &mut Context<Self>) -> Option<Id> {
         self.cable_from = None;
+        self.moving = None;
         let colour = self.cable_colour.clone();
+        let ends = (a.clone(), b.clone());
         let cable = self.attempt("Connect ports", cx, |d| connect(d, a, b, &colour))?;
         audio::play(Sound::Connect, cx);
         self.edited(cx);
+        self.start_run(ends.0, ends.1, colour);
         self.choose_cable(cable.clone(), cx);
         Some(cable)
     }
@@ -1026,6 +1084,7 @@ impl RackDesigner {
         self.session.update(cx, |s, cx| s.select(HashSet::new(), false, cx));
         let end = self.document().rack_cables.get(cable.as_str()).map(|c| c.a_end.clone());
         self.cable = Some(cable);
+        self.note = None;
         self.tab = Tab::Details;
         if let Some(end) = end {
             self.follow(&end, cx);
@@ -1037,7 +1096,16 @@ impl RackDesigner {
     /// one finishes it.
     pub(super) fn pick_port(&mut self, port: PortRef, cx: &mut Context<Self>) {
         match self.cable_from.take() {
-            Some(from) if from == port => cx.notify(),
+            Some(from) if from == port => {
+                self.moving = None;
+                cx.notify();
+            }
+            Some(from) if self.moving.is_some() => {
+                let moving = self.moving.take();
+                if moving.as_ref().is_some_and(|m| !self.move_plug(m, port, cx)) {
+                    (self.cable_from, self.moving) = (Some(from), moving);
+                }
+            }
             Some(from) => {
                 if self.connect(from.clone(), port, cx).is_none() {
                     self.cable_from = Some(from);

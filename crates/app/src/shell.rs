@@ -541,8 +541,11 @@ impl Shell {
                                         design.session.update(cx, |s, cx| s.reveal(vec![id.clone()], cx));
                                     }
                                 }
-                                RackEvent::Export { rack } => {
-                                    let start = transfer::from_racks(rack.clone());
+                                RackEvent::Import => {
+                                    this.transfer.update(cx, |t, cx| t.import(None, window, cx));
+                                }
+                                RackEvent::Export { rack, list } => {
+                                    let start = transfer::from_racks(rack.clone(), *list);
                                     this.transfer.update(cx, |t, cx| t.export(start, window, cx));
                                 }
                             },

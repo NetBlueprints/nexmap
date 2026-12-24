@@ -18,12 +18,14 @@ use nexmap_rack::{
     faceplate::{Detail, Light, Material},
     health::Band,
     layout::{CABINET_END_MM, CHANNEL_MM, UNIT_MM, unit_top},
+    notes as kept,
     placement::{Fixing, Slot, height_of},
     power::kilowatts,
 };
 
 use super::{
     floor::{Faces, Floor, Hit, Plan, Work},
+    notes,
     palette::{Palette, hex},
 };
 use crate::{
@@ -66,6 +68,10 @@ pub struct Look {
     pub cables: bool,
     pub selection: HashSet<Id>,
     pub cable: Option<Id>,
+    /// A cable with one end in the hand. The lead in the hand stands for it.
+    pub lifted: Option<Id>,
+    /// The chosen note.
+    pub note: Option<Id>,
     pub hover: Option<Hit>,
     pub trace: Option<Rc<Traced>>,
     /// How far along the run the light has got, from 0 to 1.
@@ -237,7 +243,134 @@ pub fn paint(
             labels(pen, floor, work, look, index, &colours, &visible);
         }
     });
+    if let Some(index) = look.only {
+        layer(&mut pen, |pen| rack_notes(pen, floor, look, index, &colours, &visible));
+    }
     layer(&mut pen, |pen| overlay(pen, floor, look, &colours));
+}
+
+/// The notes beside a lone rack, each with a line to what it is about.
+fn rack_notes(pen: &mut Pen, floor: &Floor, look: &Look, index: usize, c: &Palette, visible: &Rect) {
+    let (Some(rack), Some(cabinet)) = (floor.rack(index), floor.cabinet(index)) else { return };
+    let s = pen.view.scale;
+    let aside = notes::beside(look.names, s);
+    // Nobody reads more notes than this on one rack.
+    let drawn: Vec<_> = kept::on_rack(&floor.document, rack.id.as_str())
+        .take(200)
+        .filter_map(|n| Some((n, notes::place(floor, index, n, aside)?)))
+        .collect();
+    for (note, at) in &drawn {
+        let chosen = look.note.as_ref() == Some(&note.id);
+        let device = kept::target(&floor.document, note).and_then(|id| floor.device(id));
+        let target = match device {
+            Some(device) => floor.seen_at(index, device, look.side),
+            None => kept::spot(rack, note).map(|p| Rect {
+                x: cabinet.x + p.x,
+                y: cabinet.y + p.y,
+                width: 0.,
+                height: 0.,
+            }),
+        };
+        let Some(target) = target else { continue };
+        let (box_, to) = (pen.rect(*at), pen.rect(target));
+        let y = to.center().y;
+        let level = y.clamp(box_.top() + px(4.), (box_.bottom() - px(4.)).max(box_.top() + px(4.)));
+        // From the right, the line stops where the device's own name starts.
+        let edge = pen.at(Point { x: cabinet.x + cabinet.width, y: 0. }).x + px(18.);
+        let (start, end) = if box_.left() > to.right() {
+            let stop =
+                if aside > 0. { (edge + px((aside * s) as f32) - px(26.)).max(edge) } else { to.right() };
+            (point(box_.left(), level), point(stop, y))
+        } else {
+            (point(box_.right(), level), point(to.left(), y))
+        };
+        let mut line = PathBuilder::stroke(px(if chosen { 1.75 } else { 1.25 }));
+        line.move_to(start);
+        line.line_to(end);
+        if let Ok(line) = line.build() {
+            pen.window.paint_path(line, c.spark.opacity(if chosen { 1. } else { 0.75 }));
+        }
+        let dot = Bounds::centered_at(end, size(px(5.), px(5.)));
+        pen.window.paint_quad(fill(dot, c.spark).corner_radii(px(2.5)));
+    }
+    for (note, at) in drawn {
+        if !at.intersects(visible) {
+            continue;
+        }
+        let area = pen.crisp(at);
+        let chosen = look.note.as_ref() == Some(&note.id);
+        let hovered = look.hover.as_ref().is_some_and(|h| *h == Hit::Note(note.id.clone()));
+        let edge = match (chosen, hovered) {
+            (true, _) => c.spark,
+            (_, true) => c.muted,
+            _ => c.edge,
+        };
+        let width = px(if chosen { 1.5 } else { 1. });
+        let card = fill(area, c.page).corner_radii(px(3.));
+        pen.window.paint_quad(card.border_widths(width).border_color(edge));
+        write_note(pen, note, area, c);
+    }
+}
+
+fn write_note(pen: &mut Pen, note: &nexmap_model::CanvasObject, area: Bounds<Pixels>, c: &Palette) {
+    let zoom = pen.view.scale * kept::SCALE;
+    let nexmap_model::ObjectContent::Text { font_size, .. } = &note.content else { return };
+    let size = font_size.filter(|f| f.is_finite()).unwrap_or(kept::TEXT).clamp(6., 96.) * zoom;
+    if size < 4.5 {
+        // Too far off to read: bars show that there are words, and how many.
+        let (left, right) = (area.left() + px(4.), area.right() - px(4.));
+        let mut y = area.top() + px(5.);
+        let mut first = true;
+        while y < area.bottom() - px(3.) && right > left {
+            let long = if first { 0.55 } else { 0.85 };
+            let bar = Bounds { origin: point(left, y), size: size_of((right - left) * long, px(1.5)) };
+            pen.quad(bar, c.muted.opacity(if first { 0.7 } else { 0.35 }));
+            first = false;
+            y += px(5.);
+        }
+        return;
+    }
+    let ink = match &note.content {
+        // Text in the file's near-black would vanish on a dark page.
+        nexmap_model::ObjectContent::Text { color: Some(own), .. } => {
+            hex(own).filter(|h| h.s > 0.2).map_or(c.ink, |h| readable(h, c))
+        }
+        _ => c.ink,
+    };
+    let mask = ContentMask { bounds: area.intersect(&pen.bounds) };
+    let cx = &mut *pen.cx;
+    if let Some((heading, lines)) = kept::swatches(note) {
+        let (bounds, view) = (pen.bounds, pen.view);
+        pen.window.with_content_mask(Some(mask), |window| {
+            let pen = &mut Pen { bounds, view, window, cx };
+            let size = size as f32;
+            let left = area.left() + px((10. * zoom) as f32);
+            let most = f32::from(area.right() - left) - 4.;
+            let mut y = area.top() + px((10. * zoom) as f32 + size * 0.85);
+            let head = Style { weight: FontWeight::SEMIBOLD, most, ..style(size * 1.25, ink) };
+            pen.text(&heading, point(left, y), head);
+            y += px(size * 1.8);
+            for (colour, words) in lines.iter().take(40) {
+                let bar = Bounds {
+                    origin: point(left, y - px(size * 0.22)),
+                    size: size_of(px(size * 1.5), px(size * 0.44)),
+                };
+                let colour = readable(hex(colour).unwrap_or(c.muted), c);
+                pen.window.paint_quad(fill(bar, colour).corner_radii(px(size * 0.22)));
+                let words_style = Style { most: most - size * 2.1, ..style(size, ink) };
+                pen.text(words, point(left + px(size * 2.1), y), words_style);
+                y += px(size * 1.45);
+            }
+        });
+        return;
+    }
+    pen.window.with_content_mask(Some(mask), |window| {
+        crate::editor::notes::paint(&note.content, area, zoom, ink, c.muted, window, cx);
+    });
+}
+
+fn size_of(width: Pixels, height: Pixels) -> gpui_kit::Size<Pixels> {
+    size(width, height)
 }
 
 fn layer(pen: &mut Pen, draw: impl FnOnce(&mut Pen)) {
@@ -593,7 +726,7 @@ fn cables(pen: &mut Pen, floor: &Floor, look: &Look, paths: &[CablePath], c: &Pa
     let only = look.only.and_then(|i| floor.cabinet(i));
     let near: Vec<(&CablePath, &str)> = paths
         .iter()
-        .filter(|p| p.sides.contains(&look.side))
+        .filter(|p| p.sides.contains(&look.side) && look.lifted.as_ref() != Some(&p.cable))
         .filter(|p| {
             only.is_none_or(|cabinet| {
                 p.points
@@ -910,6 +1043,13 @@ fn labels(
         } else {
             format!("{}/{}U", report.budget.used, report.budget.height)
         };
+        // In a row the notes themselves are not drawn: they would lie on the next rack.
+        let notes = match floor.notes.get(&rack.id).filter(|_| look.only.is_none() && wide > 130.) {
+            Some(1) => " · 1 note".to_owned(),
+            Some(n) => format!(" · {n} notes"),
+            None => String::new(),
+        };
+        let text = text + &notes;
         pen.text(&text, foot + point(px(0.), px(36.)), line);
     }
     // Health as signal strength, with the number beside it.
@@ -1042,7 +1182,27 @@ pub fn fit(floor: &Floor, look: &Look, bounds: Bounds<Pixels>) -> Viewport {
     let (width, height) = (f64::from(bounds.size.width), f64::from(bounds.size.height));
     let only = look.only.and_then(|i| floor.cabinet(i));
     let row = Rect { x: 0., y: 0., width: floor.row.width, height: floor.row.height };
-    let area = only.unwrap_or(row);
+    let area = only.map_or(row, |cabinet| {
+        // Room for the notes beside a lone rack. The names have a place of their own.
+        let index = look.only.unwrap_or(0);
+        let rack = floor.rack(index).map_or("", |r| r.id.as_str());
+        let notes = kept::on_rack(&floor.document, rack).take(200);
+        let all = notes.filter_map(|n| notes::place(floor, index, n, 0.)).fold(cabinet, |a, b| a.union(&b));
+        // One put far away by a slip, or a damaged file, must not shrink the rack to a dot.
+        let most = Rect {
+            x: cabinet.x - 1200.,
+            y: cabinet.y - 400.,
+            width: cabinet.width + 2400.,
+            height: cabinet.height + 800.,
+        };
+        let (x, y) = (all.x.max(most.x), all.y.max(most.y));
+        Rect {
+            x,
+            y,
+            width: (all.x + all.width).min(most.x + most.width) - x,
+            height: (all.y + all.height).min(most.y + most.height) - y,
+        }
+    });
     let small = height < 520.;
     let top = if only.is_some() { 58. } else { 54. } - if small { 16. } else { 0. };
     let bottom = if small { 98. } else { 104. };
@@ -1127,6 +1287,8 @@ impl Look {
             cables: false,
             selection: HashSet::new(),
             cable: None,
+            lifted: None,
+            note: None,
             hover: None,
             trace: None,
             traced: 1.,

@@ -36,6 +36,7 @@ use crate::{
     assets::icon,
     audio::{self, Sound},
     keys,
+    rack::Offer,
     theme::{MONO, Signal},
     ui::{Tone, eyebrow},
 };
@@ -101,6 +102,8 @@ pub struct Workbench {
     /// What the shell says about saving, when it knows more than "not saved yet".
     save_note: Option<(Tone, SharedString)>,
     notice: Option<(Notice, Task<()>)>,
+    /// Rack gear that is not on the diagram.
+    offer: Entity<Offer>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -156,8 +159,10 @@ impl Workbench {
                 PanelEvent::FocusCanvas => this.canvas.focus_handle(cx).focus(window, cx),
             }),
         ];
+        let offer = cx.new(|cx| Offer::new(session.clone(), false, cx));
         Self {
             session,
+            offer,
             canvas,
             library,
             inspector,
@@ -935,6 +940,17 @@ impl Render for Workbench {
                         this.add(carried, at, cx);
                         this.canvas.focus_handle(cx).focus(window, cx);
                     }))
+                    .child(
+                        div()
+                            .absolute()
+                            .bottom_3()
+                            .left_3()
+                            // Clear of the zoom in the corner.
+                            .right(px(148.))
+                            .flex()
+                            .justify_center()
+                            .child(self.offer.clone()),
+                    )
                     .children(self.toast(cx))
                     .children(self.finding.as_ref().map(|(picker, _)| {
                         deferred(

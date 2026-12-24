@@ -13,6 +13,7 @@ actions!(
         OpenFile,
         OpenDiagram,
         OpenRacks,
+        AddRackGear,
         OpenPalette,
         OpenSettings,
         Present,

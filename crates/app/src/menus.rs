@@ -3,7 +3,7 @@
 
 use gpui_kit::{Action, App, Global, Menu, MenuItem, OsAction, SystemMenuType};
 
-use crate::{editor as e, home as h, keys as k, palette::commands::Scope, rack};
+use crate::{editor as e, home as h, keys as k, palette::commands::Scope, rack, transfer};
 
 /// What is on screen, which decides what Undo in the menu undoes.
 struct Shown(Scope);
@@ -73,7 +73,19 @@ pub fn menus(scope: Scope) -> Vec<Menu> {
             item("Export\u{2026}", Box::new(e::Export)),
         ]);
     }
+    if racks {
+        file.extend([
+            rule(),
+            item("Import\u{2026}", Box::new(rack::Import)),
+            item("Export\u{2026}", Box::new(rack::Export)),
+        ]);
+    }
     if design {
+        file.extend([
+            rule(),
+            item("Protect with a Password\u{2026}", Box::new(transfer::SetPassword)),
+            item("Save a Safe Copy\u{2026}", Box::new(transfer::SafeCopy)),
+        ]);
         file.extend([rule(), item("Project Library", Box::new(k::GoHome))]);
     }
     let mut edit = match scope {
@@ -94,6 +106,9 @@ pub fn menus(scope: Scope) -> Vec<Menu> {
             known("Undo", Box::new(rack::Undo), OsAction::Undo),
             known("Redo", Box::new(rack::Redo), OsAction::Redo),
             rule(),
+            known("Copy", Box::new(rack::Copy), OsAction::Copy),
+            known("Paste", Box::new(rack::Paste), OsAction::Paste),
+            item("Duplicate", Box::new(rack::Duplicate)),
             item("Delete", Box::new(rack::Delete)),
             known("Select All", Box::new(rack::SelectAll), OsAction::SelectAll),
             item("Find\u{2026}", Box::new(rack::Find)),
@@ -169,6 +184,32 @@ pub fn menus(scope: Scope) -> Vec<Menu> {
             rule(),
             item("Edit as Text", Box::new(e::OpenNexText)),
             item("Compare Versions", Box::new(e::CompareVersions)),
+            rule(),
+            item("Add Rack Gear\u{2026}", Box::new(k::AddRackGear)),
+        ]));
+    }
+    if racks {
+        all.push(Menu::new("Rack").items([
+            item("Add a Rack\u{2026}", Box::new(rack::AddRack)),
+            item("Clone This Rack", Box::new(rack::CloneRack)),
+            item("Paste a Parts List\u{2026}", Box::new(rack::PasteParts)),
+            rule(),
+            item("Cable Tool", Box::new(rack::UseCableTool)),
+            item("Connect Ports\u{2026}", Box::new(rack::ConnectPorts)),
+            item("Continue the Run", Box::new(rack::ContinueRun)),
+            item("Patch from the Diagram\u{2026}", Box::new(rack::PatchFromDiagram)),
+            rule(),
+            item("Add a Note", Box::new(rack::AddNote)),
+            item("Add a Title Block", Box::new(rack::AddTitleBlock)),
+            item("Add a Legend", Box::new(rack::AddLegend)),
+            rule(),
+            item("Cable Schedule", Box::new(rack::ShowCables)),
+            item("Power Cords", Box::new(rack::ShowCords)),
+            item("Power Strips", Box::new(rack::ShowStrips)),
+            item("Materials", Box::new(rack::ShowMaterials)),
+            item("Drawn Against Patched", Box::new(rack::ShowCompare)),
+            rule(),
+            item("Add Gear to the Diagram\u{2026}", Box::new(k::AddRackGear)),
         ]));
     }
     all.push(

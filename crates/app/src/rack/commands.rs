@@ -1,9 +1,9 @@
 //! What the keyboard can do here.
 
 use gpui_kit::*;
-use nexmap_rack::Feed;
+use nexmap_rack::{Feed, notes::Written};
 
-use super::view::RackDesigner;
+use super::view::{RackDesigner, RackEvent, Schedule};
 use crate::{
     audio::{self, Sound},
     keys,
@@ -38,7 +38,30 @@ actions!(
         RackRight,
         MoveUp,
         MoveDown,
-        AddRack
+        AddRack,
+        Copy,
+        Paste,
+        Duplicate,
+        CloneRack,
+        UseCableTool,
+        ConnectPorts,
+        ContinueRun,
+        AddNote,
+        AddTitleBlock,
+        AddLegend,
+        NoteLeft,
+        NoteRight,
+        PasteParts,
+        PatchFromDiagram,
+        WirePanel,
+        EstimateLengths,
+        ShowCables,
+        ShowCords,
+        ShowStrips,
+        ShowMaterials,
+        ShowCompare,
+        Import,
+        Export
     ]
 );
 
@@ -47,7 +70,13 @@ pub fn init(cx: &mut App) {
     keys::bind(
         cx,
         "RackDesigner",
-        [("secondary-f", Box::new(Find)), ("escape", Box::new(Cancel)), ("secondary-0", Box::new(Fit))],
+        [
+            ("secondary-f", Box::new(Find)),
+            ("escape", Box::new(Cancel)),
+            ("secondary-0", Box::new(Fit)),
+            ("secondary-e", Box::new(Export)),
+            ("secondary-i", Box::new(Import)),
+        ],
     );
     keys::bind(
         cx,
@@ -86,6 +115,15 @@ pub fn init(cx: &mut App) {
             ("alt-up", Box::new(MoveUp)),
             ("alt-down", Box::new(MoveDown)),
             ("shift-a", Box::new(AddRack)),
+            ("secondary-c", Box::new(Copy)),
+            ("secondary-v", Box::new(Paste)),
+            ("secondary-d", Box::new(Duplicate)),
+            ("w", Box::new(UseCableTool)),
+            ("p", Box::new(ConnectPorts)),
+            (".", Box::new(ContinueRun)),
+            ("shift-n", Box::new(AddNote)),
+            ("alt-left", Box::new(NoteLeft)),
+            ("alt-right", Box::new(NoteRight)),
         ],
     );
 }
@@ -108,10 +146,22 @@ impl RackDesigner {
     fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.dialog.is_some() {
             self.close_dialog(window, cx);
+        } else if let super::view::Gesture::Note { id, was, .. } = self.gesture.clone() {
+            self.stop_gesture();
+            let moved = self.document().objects.get(id.as_str()).is_some_and(|o| o.bounds() != was);
+            self.session.update(cx, |session, cx| {
+                session.finish_drag();
+                // The whole drag is one step, if it moved the note at all.
+                if moved {
+                    session.undo(cx);
+                }
+            });
         } else if self.stop_gesture() {
             cx.notify();
         } else if self.placing.is_some() || self.cable_from.is_some() {
             self.disarm(cx);
+        } else if self.cable_tool {
+            self.use_cable_tool(false, cx);
         } else if self.find.read(cx).focus_handle(cx).is_focused(window) {
             self.find.update(cx, |find, cx| find.set_value("", window, cx));
             self.focus.focus(window, cx);
@@ -176,9 +226,67 @@ impl RackDesigner {
             .on_action(cx.listener(|this, _: &ExtendDown, _, cx| this.step(-1, true, cx)))
             .on_action(cx.listener(|this, _: &RackLeft, _, cx| this.step_across(-1, cx)))
             .on_action(cx.listener(|this, _: &RackRight, _, cx| this.step_across(1, cx)))
-            .on_action(cx.listener(|this, _: &MoveUp, _, cx| this.nudge(1, cx)))
-            .on_action(cx.listener(|this, _: &MoveDown, _, cx| this.nudge(-1, cx)))
+            .on_action(cx.listener(|this, _: &MoveUp, _, cx| {
+                if !this.nudge_note(0., -10., cx) {
+                    this.nudge(1, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &MoveDown, _, cx| {
+                if !this.nudge_note(0., 10., cx) {
+                    this.nudge(-1, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &NoteLeft, _, cx| {
+                this.nudge_note(-10., 0., cx);
+            }))
+            .on_action(cx.listener(|this, _: &NoteRight, _, cx| {
+                this.nudge_note(10., 0., cx);
+            }))
             .on_action(cx.listener(|this, _: &AddRack, window, cx| this.open_templates(window, cx)))
+            .on_action(cx.listener(|this, _: &Copy, _, cx| this.copy(cx)))
+            .on_action(cx.listener(|this, _: &Paste, _, cx| this.paste(cx)))
+            .on_action(cx.listener(|this, _: &Duplicate, _, cx| this.duplicate(cx)))
+            .on_action(cx.listener(|this, _: &CloneRack, _, cx| this.clone_rack(cx)))
+            .on_action(cx.listener(|this, _: &UseCableTool, _, cx| this.use_cable_tool(!this.cable_tool, cx)))
+            .on_action(cx.listener(|this, _: &ConnectPorts, window, cx| this.open_ports(window, cx)))
+            .on_action(cx.listener(|this, _: &ContinueRun, _, cx| this.continue_run(1, cx)))
+            .on_action(cx.listener(|this, _: &AddNote, window, cx| this.add_note(window, cx)))
+            .on_action(cx.listener(|this, _: &AddTitleBlock, _, cx| {
+                this.write_note(Written::TitleBlock, cx);
+            }))
+            .on_action(cx.listener(|this, _: &AddLegend, _, cx| this.write_note(Written::Legend, cx)))
+            .on_action(cx.listener(|this, _: &PasteParts, window, cx| this.open_parts_list(window, cx)))
+            .on_action(cx.listener(|this, _: &PatchFromDiagram, window, cx| this.open_patch(window, cx)))
+            .on_action(cx.listener(|this, _: &WirePanel, _, cx| this.wire_selected(cx)))
+            .on_action(cx.listener(|this, _: &EstimateLengths, _, cx| this.estimate_lengths(cx)))
+            .on_action(cx.listener(|this, _: &ShowCables, _, cx| this.open_list(Schedule::Cables, cx)))
+            .on_action(cx.listener(|this, _: &ShowCords, _, cx| this.open_list(Schedule::Cords, cx)))
+            .on_action(cx.listener(|this, _: &ShowStrips, _, cx| this.open_list(Schedule::Sources, cx)))
+            .on_action(cx.listener(|this, _: &ShowMaterials, _, cx| this.open_list(Schedule::Materials, cx)))
+            .on_action(cx.listener(|this, _: &ShowCompare, _, cx| this.open_list(Schedule::Compare, cx)))
+            .on_action(cx.listener(|_, _: &Import, _, cx| cx.emit(RackEvent::Import)))
+            .on_action(cx.listener(|this, _: &Export, _, cx| {
+                let rack = this.rack.clone().filter(|_| this.single);
+                cx.emit(RackEvent::Export { rack, list: this.schedule });
+            }))
+    }
+
+    /// Opens one of the lists. Without a rack there is nothing to list.
+    fn open_list(&mut self, list: Schedule, cx: &mut Context<Self>) {
+        if self.floor.racks.is_empty() {
+            return self.refuse("Add a rack first. Its lists are made from what is in it.", cx);
+        }
+        self.show_schedule(Some(list), cx);
+    }
+
+    /// Wires the faces of the patch panel that is selected.
+    fn wire_selected(&mut self, cx: &mut Context<Self>) {
+        let chosen = self.chosen(cx);
+        let panel = chosen.iter().find(|d| nexmap_rack::gear::passes_through(&d.device_type));
+        match panel.map(|d| d.id.clone()) {
+            Some(id) => self.wire_faces(&id, cx),
+            None => self.refuse("Select a patch panel first.", cx),
+        }
     }
 
     fn step(&mut self, up: i32, add: bool, cx: &mut Context<Self>) {
