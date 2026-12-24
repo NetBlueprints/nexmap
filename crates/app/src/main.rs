@@ -1,3 +1,20 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use gpui_kit::{component::ThemeMode, *};
+use nexmap_app::{audio, intro::Intro, theme};
+
 fn main() {
-    println!("Hello, world!");
+    application().with_assets(assets::Assets).run(|cx| {
+        init(cx);
+        theme::init(ThemeMode::Dark, cx);
+        audio::init(cx);
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::centered(None, size(px(1280.), px(820.)), cx)),
+            window_min_size: Some(size(px(880.), px(600.))),
+            app_id: Some("xyz.nexmap.NexMap".into()),
+            titlebar: Some(TitlebarOptions { title: Some("NexMap".into()), ..Default::default() }),
+            ..Default::default()
+        };
+        open_window(options, cx, |window, cx| cx.new(|cx| Intro::new(window, cx))).detach_and_log_err(cx);
+    });
 }

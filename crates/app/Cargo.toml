@@ -6,7 +6,27 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[lib]
+name = "nexmap_app"
+
+[[bin]]
+name = "nexmap"
+path = "src/main.rs"
+
+[[example]]
+name = "frames"
+required-features = ["frames"]
+
+[features]
+# Draws the interface off screen, for tests and documentation pictures.
+frames = ["gpui-kit/test-support", "dep:gpui_renderer_wgpu", "dep:image"]
+
 [lints]
 workspace = true
 
 [dependencies]
+gpui-kit = "1.1.0"
+gpui_renderer_wgpu = { version = "=0.3.0", optional = true }
+image = { version = "0.25", default-features = false, features = ["png"], optional = true }
+serde_json = "1.0"
+nexmap-sound.workspace = true

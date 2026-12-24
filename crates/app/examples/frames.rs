@@ -1,0 +1,58 @@
+//! Draws the interface to PNG files without opening a window.
+//!
+//! `cargo run -p nexmap-app --features frames --example frames -- <dir> [name]`
+
+use std::{path::PathBuf, sync::Arc};
+
+use gpui_kit::{component::ThemeMode, platform::current_headless_renderer, *};
+use nexmap_app::{intro, theme};
+
+type Shot = (&'static str, ThemeMode, f32, f32, fn(&mut Window, &mut App) -> AnyView);
+
+fn at(moment: intro::Moment, window: &mut Window, cx: &mut App) -> AnyView {
+    cx.new(|cx| intro::Intro::frozen(moment, window, cx)).into()
+}
+
+const SHOTS: &[Shot] = &[
+    ("intro-1-waiting", ThemeMode::Dark, 1440., 900., |w, cx| {
+        at(intro::Moment::Waiting { clock: 4., charge: 0. }, w, cx)
+    }),
+    ("intro-2-charging", ThemeMode::Dark, 1440., 900., |w, cx| {
+        at(intro::Moment::Waiting { clock: 5., charge: 0.7 }, w, cx)
+    }),
+    ("intro-3-wake-0.5", ThemeMode::Dark, 1440., 900., |w, cx| at(intro::Moment::Woken(0.5), w, cx)),
+    ("intro-4-wake-1.6", ThemeMode::Dark, 1440., 900., |w, cx| at(intro::Moment::Woken(1.6), w, cx)),
+    ("intro-5-wake-3.4", ThemeMode::Dark, 1440., 900., |w, cx| at(intro::Moment::Woken(3.4), w, cx)),
+    ("intro-6-gather-4.8", ThemeMode::Dark, 1440., 900., |w, cx| at(intro::Moment::Woken(4.8), w, cx)),
+    ("intro-7-mark-7.2", ThemeMode::Dark, 1440., 900., |w, cx| at(intro::Moment::Woken(7.2), w, cx)),
+    ("intro-8-name", ThemeMode::Dark, 1440., 900., |w, cx| at(intro::Moment::Question(0), w, cx)),
+    ("intro-9-place", ThemeMode::Dark, 1440., 900., |w, cx| at(intro::Moment::Question(1), w, cx)),
+    ("intro-10-look", ThemeMode::Dark, 1440., 900., |w, cx| at(intro::Moment::Question(2), w, cx)),
+];
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut args = std::env::args().skip(1);
+    let dir = PathBuf::from(args.next().ok_or("usage: frames <dir> [name]")?);
+    let wanted = args.next().unwrap_or_default();
+    std::fs::create_dir_all(&dir)?;
+
+    for (name, mode, width, height, build) in SHOTS.iter().filter(|shot| shot.0.contains(&wanted)) {
+        let text = Arc::new(gpui_renderer_wgpu::CosmicTextSystem::new(theme::SANS));
+        let mut cx =
+            HeadlessAppContext::with_platform(text, Arc::new(assets::Assets), current_headless_renderer);
+        cx.update(|cx| {
+            init(cx);
+            theme::init(*mode, cx);
+        });
+        let window = cx.open_window(size(px(*width), px(*height)), |window, cx| {
+            let view = build(window, cx);
+            cx.new(|cx| component::Root::new(view, window, cx))
+        })?;
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))?;
+        let file = dir.join(format!("{name}.png"));
+        cx.capture_screenshot(window.into())?.save(&file)?;
+        println!("{}", file.display());
+    }
+    Ok(())
+}
