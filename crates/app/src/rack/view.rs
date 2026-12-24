@@ -238,7 +238,7 @@ impl RackDesigner {
                 Event::SelectionChanged => this.selection_changed(window, cx),
                 Event::Notice(notice) if notice.refused => this.refuse(notice.text.clone(), cx),
                 Event::Notice(notice) => this.say(notice.text.clone(), Tone::Info, cx),
-                Event::Reveal(_) => {}
+                Event::Reveal(_) | Event::Outgrown => {}
             }),
             cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {

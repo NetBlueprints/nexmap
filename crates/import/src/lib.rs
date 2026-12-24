@@ -19,6 +19,7 @@ mod kinds;
 pub mod limits;
 mod merge;
 mod names;
+mod picture;
 mod preview;
 mod text;
 mod visio;
@@ -31,6 +32,7 @@ pub use csv::{Field, Table, TableKind};
 pub use error::ImportError;
 pub use graph::Graph;
 pub use merge::{Match, MatchedBy, Output, PastedDevice, Target};
+pub use picture::{Picture, is_picture, read_picture};
 pub use preview::{
     Applied, Change, DeviceValue, Edit, Group, LinkValues, PortValues, Preview, Source, Totals,
 };

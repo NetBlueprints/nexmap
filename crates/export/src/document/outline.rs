@@ -18,6 +18,7 @@ use nexmap_plan::colour::parse_vlan_list;
 use nexmap_rack::{Fleet, budget::rack_budget, power::kilowatts, racks_in_order};
 
 use crate::{
+    Stamp,
     names::{filled, line, plural, plural_as, short},
     rules::{self, Status},
 };
@@ -119,11 +120,16 @@ fn category(kind: &DeviceType) -> usize {
 const CATEGORIES: [&str; 7] =
     ["Network", "Compute", "Storage", "Endpoints", "Cloud", "Rack and power", "Other"];
 
-/// Builds the document. `date` is `YYYY-MM-DD`.
-pub fn outline(document: &Document, date: &str) -> Outline {
+/// Builds the document.
+pub fn outline(document: &Document, stamp: impl Into<Stamp>) -> Outline {
     let name = line(&document.project.name, 200);
     let name = if name.is_empty() { "Untitled project".to_owned() } else { name };
-    let date = short(date, 10);
+    let Stamp { date, author } = stamp.into();
+    let mut subtitle = format!("As-built network document, {}", short(&date, 10));
+    let author = short(&author, 80);
+    if !author.is_empty() {
+        subtitle.push_str(&format!(", by {author}"));
+    }
     let empty = document.devices.is_empty()
         && document.links.is_empty()
         && document.subnets.is_empty()
@@ -163,7 +169,7 @@ pub fn outline(document: &Document, date: &str) -> Outline {
     }
     let mut used = HashSet::new();
     sections.iter_mut().for_each(|s| name_ids(s, &mut used));
-    Outline { title: name, subtitle: format!("As-built network document, {date}"), sections }
+    Outline { title: name, subtitle, sections }
 }
 
 /// Gives every section an id made from its title, in reading order.

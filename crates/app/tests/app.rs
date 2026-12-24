@@ -557,3 +557,44 @@ fn five_thousand_devices_can_be_searched_from_the_palette(cx: &mut TestAppContex
         session.read_with(cx, |s, _| s.selected_devices().map(|d| d.name.clone()).collect::<Vec<_>>());
     assert_eq!(chosen, ["SW-4321"]);
 }
+
+#[gpui_kit::test]
+fn settings_go_to_a_file_and_come_back_from_one(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, |_| {});
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("mine.json");
+    cx.update(|_, cx| settings::change(cx, |s| (s.snap, s.name) = (true, "Robin".into())));
+    cx.dispatch_action(keys::SaveSettings);
+    settle(cx);
+    let chosen = file.clone();
+    cx.simulate_new_path_selection(|_| Some(chosen));
+    settle(cx);
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains("nexmapSettings") && !text.contains("Robin"));
+
+    cx.update(|_, cx| settings::change(cx, |s| (s.snap, s.name) = (false, "Sam".into())));
+    press(cx, "escape");
+    cx.dispatch_action(keys::ReadSettings);
+    settle(cx);
+    cx.simulate_path_prompt_response(move |_| Some(vec![file]));
+    settle(cx);
+    let now = cx.update(|_, cx| settings::get(cx));
+    assert!(now.snap && now.name == "Sam");
+    assert_eq!(bench.stored("settings", cx).unwrap()["snap"], true);
+    button(cx, "settings-back");
+    assert!(!cx.update(|_, cx| settings::get(cx).snap));
+}
+
+#[gpui_kit::test]
+fn motion_is_reduced_when_the_person_says_so_whatever_the_system_says(cx: &mut TestAppContext) {
+    let (_bench, cx) = open(cx, |_| {});
+    for (motion, reduced) in [(settings::Motion::Less, true), (settings::Motion::Full, false)] {
+        cx.update(|_, cx| {
+            settings::change(cx, |s| s.motion = motion);
+            // As the kit does when the system answers, or is asked again.
+            gpui_kit::base::apply_system_reduce_motion(cx);
+            settings::system_revisited(cx);
+            assert_eq!(cx.reduce_motion(), reduced);
+        });
+    }
+}

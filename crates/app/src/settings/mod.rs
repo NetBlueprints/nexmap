@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use gpui_kit::{
     App, BorrowAppContext as _, Global, Pixels, WindowAppearance,
+    base::{ReduceMotionPreference, apply_system_reduce_motion, set_reduce_motion_preference},
     component::{Theme, ThemeMode},
     rgb,
 };
@@ -91,6 +92,19 @@ pub fn system_changed(cx: &mut App) {
     }
 }
 
+/// Asks the system again whether motion should be reduced. macOS and Windows do not say
+/// when that changes, so this is for when the person comes back to the window.
+pub fn system_revisited(cx: &mut App) {
+    if with(cx, |s| s.motion) == Motion::System {
+        apply_system_reduce_motion(cx);
+    }
+}
+
+/// Takes over settings from elsewhere, such as a file, and keeps them.
+pub fn replace(settings: Settings, cx: &mut App) {
+    change(cx, |now| *now = settings);
+}
+
 /// Changes a setting, applies it and keeps it.
 pub fn change(cx: &mut App, edit: impl FnOnce(&mut Settings)) {
     let before = get(cx);
@@ -113,8 +127,15 @@ fn set(settings: Settings, cx: &mut App) {
     if first || before.keys != settings.keys {
         keymap::apply(&settings.keys, cx);
     }
-    if first || before.reduce_motion != settings.reduce_motion {
-        cx.set_reduce_motion(settings.reduce_motion);
+    if first || before.motion != settings.motion {
+        // The kit reads and follows the system. Setting its flag directly would let a
+        // late answer, as Linux gives, take the place of what the person chose.
+        let preference = match settings.motion {
+            Motion::System => ReduceMotionPreference::System,
+            Motion::Less => ReduceMotionPreference::Reduce,
+            Motion::Full => ReduceMotionPreference::Allow,
+        };
+        set_reduce_motion_preference(preference, cx);
     }
     audio::with(cx, |player| {
         player.set_muted(!settings.sound);

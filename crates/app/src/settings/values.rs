@@ -162,6 +162,16 @@ choices! {
     }
 }
 
+choices! {
+    /// Whether things move on their way, or are simply there.
+    Motion {
+        #[default]
+        System = "system" "Follow my system",
+        Less = "less" "Reduce",
+        Full = "full" "Allow",
+    }
+}
+
 /// Everything the person has chosen.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
@@ -188,7 +198,7 @@ pub struct Settings {
     pub sound: bool,
     /// 0 to 1.
     pub volume: f32,
-    pub reduce_motion: bool,
+    pub motion: Motion,
 
     /// The person's name, as they gave it.
     pub name: String,
@@ -217,7 +227,7 @@ impl Default for Settings {
             zoom_reversed: false,
             sound: true,
             volume: 1.,
-            reduce_motion: false,
+            motion: Motion::default(),
             name: String::new(),
             keys: BTreeMap::new(),
         }
@@ -277,7 +287,11 @@ impl Settings {
             zoom_reversed: on("zoomReversed", usual.zoom_reversed),
             sound: on("sound", usual.sound),
             volume: number("volume", usual.volume, (0., 1.)),
-            reduce_motion: on("reduceMotion", usual.reduce_motion),
+            // Before there was a choice to follow the system, only "on" had been asked for.
+            motion: match (&stored["motion"], stored["reduceMotion"].as_bool()) {
+                (Value::Null, Some(true)) => Motion::Less,
+                (motion, _) => Motion::read(motion),
+            },
             name: profile["name"].as_str().unwrap_or_default().chars().take(LONGEST_NAME).collect(),
             keys: keys
                 .filter_map(|(action, keys)| Some((action.clone(), keys.as_str()?.to_owned())))
@@ -306,9 +320,27 @@ impl Settings {
             "zoomReversed": self.zoom_reversed,
             "sound": self.sound,
             "volume": self.volume,
-            "reduceMotion": self.reduce_motion,
+            "motion": self.motion.word(),
             "keys": self.keys,
         })
+    }
+
+    /// The settings as a file to take to another computer. The person's name and the
+    /// place of their library belong to this one, so they stay out.
+    pub fn to_file(&self) -> String {
+        let file = json!({ "nexmapSettings": 1, "look": self.look.word(), "settings": self.write() });
+        format!("{file:#}\n")
+    }
+
+    /// Reads such a file, keeping the name given here. `None` if it is something else.
+    pub fn from_file(&self, bytes: &[u8]) -> Option<Self> {
+        let file: Value =
+            serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes)).ok()?;
+        if !file["nexmapSettings"].is_number() || !file["settings"].is_object() {
+            return None;
+        }
+        let profile = json!({ "look": file["look"], "name": self.name });
+        Some(Self::read(Some(&file["settings"]), Some(&profile)))
     }
 
     /// Puts one part back as it comes. The person's name and the place of the library
@@ -334,7 +366,7 @@ impl Settings {
             }
             Section::Sound => {
                 (self.sound, self.volume) = (usual.sound, usual.volume);
-                self.reduce_motion = usual.reduce_motion;
+                self.motion = usual.motion;
             }
             Section::Library => {}
             Section::Shortcuts => self.keys.clear(),
@@ -384,7 +416,7 @@ mod tests {
             zoom_reversed: true,
             sound: false,
             volume: 0.5,
-            reduce_motion: true,
+            motion: Motion::Less,
             name: "Robin".into(),
             keys: [("canvas::Fit".to_owned(), "ctrl-9".to_owned())].into(),
         }
@@ -395,6 +427,27 @@ mod tests {
         let settings = unusual();
         let profile = json!({ "look": "light", "name": "Robin" });
         assert_eq!(Settings::read(Some(&settings.write()), Some(&profile)), settings);
+    }
+
+    #[test]
+    fn a_settings_file_brings_everything_but_the_name() {
+        let (theirs, mine) = (unusual(), Settings { name: "Sam".into(), ..Settings::default() });
+        let file = theirs.to_file();
+        assert!(!file.contains("Robin"));
+        let read = mine.from_file(file.as_bytes()).expect("a settings file");
+        assert_eq!(read, Settings { name: "Sam".into(), ..theirs });
+        for other in ["", "{}", "[1]", "{\"nexmapSettings\":1}", "{\"settings\":{}}", "name,type"] {
+            assert_eq!(mine.from_file(other.as_bytes()), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn asking_for_less_motion_in_an_older_version_still_counts() {
+        let read = |stored| Settings::read(Some(&stored), None).motion;
+        assert_eq!(read(json!({ "reduceMotion": true })), Motion::Less);
+        // "Off" was only ever what it came with.
+        assert_eq!(read(json!({ "reduceMotion": false })), Motion::System);
+        assert_eq!(read(json!({ "reduceMotion": true, "motion": "full" })), Motion::Full);
     }
 
     #[test]

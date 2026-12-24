@@ -1184,32 +1184,30 @@ impl Canvas {
 
     /// Puts a copied picture, such as a floor plan, under the drawing.
     fn paste_picture(&mut self, at: Point, cx: &mut Context<Self>) {
-        /// Pictures are written into the design file, so a huge one is refused.
-        const LARGEST: usize = 10 * 1024 * 1024;
         let Some(item) = cx.read_from_clipboard() else { return };
         let picture = item.entries().iter().find_map(|e| match e {
             ClipboardEntry::Image(image) => Some(image.clone()),
             _ => None,
         });
         let Some(picture) = picture else { return cx.emit(CanvasEvent::PastedOther) };
-        if picture.bytes().len() > LARGEST {
-            self.session.update(cx, |session, cx| {
-                session.notice("That picture is larger than 10 MB. Paste a smaller one.", cx)
+        let session = self.session.downgrade();
+        let read = cx.background_spawn(async move { nexmap_import::read_picture(picture.bytes()) });
+        cx.spawn(async move |_, cx| {
+            let read = read.await;
+            let _ = session.update(cx, |session, cx| match read {
+                Ok(picture) => {
+                    let (width, height) = picture.on_canvas();
+                    let area = Rect { x: at.x - width / 2., y: at.y - height / 2., width, height };
+                    let Some(object) = CanvasObject::image(area, picture.href, Id::from("")) else { return };
+                    session.add_object("Add picture", |layer_id| CanvasObject { layer_id, ..object }, cx);
+                    if let Some(note) = picture.notes.into_iter().next() {
+                        session.notice(note, cx);
+                    }
+                }
+                Err(error) => session.notice(error.to_string(), cx),
             });
-            return;
-        }
-        let href = format!(
-            "data:{};base64,{}",
-            picture.format().mime_type(),
-            super::pictures::to_base64(picture.bytes())
-        );
-        let size = nexmap_model::Rect { x: at.x - 240., y: at.y - 160., width: 480., height: 320. };
-        self.session.update(cx, |session, cx| {
-            let Some(layer) = session.open_layer() else { return };
-            if let Some(object) = CanvasObject::image(size, href, layer) {
-                session.add_object("Add picture", |_| object, cx);
-            }
-        });
+        })
+        .detach();
     }
 
     fn look(&mut self, keyboard: bool, cx: &App) -> Look {

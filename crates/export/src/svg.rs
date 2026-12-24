@@ -135,6 +135,7 @@ fn matrix(out: &mut String, Affine([a, b, c, d, e, f]): Affine) {
 }
 
 fn item(out: &mut String, item: &Item) {
+    crate::progress::check();
     match item {
         Item::Path { segs, paint: p } => {
             out.push_str(r#"<path d=""#);

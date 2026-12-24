@@ -66,15 +66,40 @@ pub(crate) fn heading(drawing: &mut Drawing, title: &str, project: &str) {
     drawing.push(rule(MARGIN, 50., width - 2. * MARGIN, EDGE));
 }
 
+/// When something was made, and by whom.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Stamp {
+    /// `YYYY-MM-DD`.
+    pub date: String,
+    /// Empty when nobody is to be named.
+    pub author: String,
+}
+
+impl Stamp {
+    /// The day, and the name if there is one: "2026-03-14 · Robin".
+    fn foot(&self) -> String {
+        let author = names::short(&self.author, 80);
+        let date = names::short(&self.date, 10);
+        if author.is_empty() { date } else { format!("{date} · {author}") }
+    }
+}
+
+impl<T: AsRef<str> + ?Sized> From<&T> for Stamp {
+    /// A date, with nobody named.
+    fn from(date: &T) -> Self {
+        Self { date: date.as_ref().to_owned(), author: String::new() }
+    }
+}
+
 /// Numbers the pages, once it is known how many there are. The first `bare` pages
 /// count but show no number.
-pub(crate) fn number(pages: &mut [Drawing], date: &str, bare: usize) {
+pub(crate) fn number(pages: &mut [Drawing], stamp: &Stamp, bare: usize) {
     let count = pages.len();
     for (i, page) in pages.iter_mut().enumerate().skip(bare) {
         let Rect { width, height, .. } = page.view;
         let small = |x, text: String| Text::new(x, height - 24., 7.5, text).font(Font::Mono).colour(MUTED);
         page.push(rule(MARGIN, height - 35., width - 2. * MARGIN, RULE));
-        page.text(small(MARGIN, format!("NexMap · {}", names::short(date, 10))));
+        page.text(small(MARGIN, format!("NexMap · {}", stamp.foot())));
         page.text(small(width - MARGIN, format!("Page {} of {count}", i + 1)).anchor(Anchor::End));
     }
 }

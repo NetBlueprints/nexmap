@@ -103,13 +103,15 @@ pub struct Toast {
     detail: SharedString,
     /// The last change can be put back from here.
     pub undo: bool,
+    /// What was just undone can be done again from here.
+    pub redo: bool,
 }
 
 impl Toast {
     pub fn new(tone: Tone, title: impl Into<SharedString>, detail: impl Into<SharedString>) -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        Self { id, tone, title: title.into(), detail: detail.into(), undo: false }
+        Self { id, tone, title: title.into(), detail: detail.into(), undo: false, redo: false }
     }
 }
 
@@ -560,6 +562,14 @@ impl Home {
                         .h(px(28.))
                         .label("Undo")
                         .on_click(cx.listener(|this, _, _, cx| this.undo_last(cx))),
+                )
+            })
+            .when(toast.redo, |el| {
+                el.child(
+                    Button::new("toast-redo")
+                        .h(px(28.))
+                        .label("Redo")
+                        .on_click(cx.listener(|this, _, _, cx| this.redo_last(cx))),
                 )
             })
             .child(icon_button("toast-close", Icon::Close, "Close").on_click(cx.listener(

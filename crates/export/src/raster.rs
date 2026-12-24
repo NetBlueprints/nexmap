@@ -11,7 +11,7 @@ use crate::{
     colour::WHITE,
     draw::Drawing,
     fonts::{self, Used},
-    svg,
+    progress, svg,
 };
 
 /// The longest side of a picture, in pixels.
@@ -82,6 +82,8 @@ pub(crate) fn options(plain: bool) -> usvg::Options<'static> {
 /// already multiplied in.
 pub(crate) fn render(drawing: &Drawing, scale: f64) -> Result<(Pixmap, Plan), ExportError> {
     let Rect { width, height, .. } = drawing.view;
+    let mut parts = progress::stage(3);
+    parts.next();
     let plan = plan(width, height, scale);
     let mut used = Used::default();
     drawing.each_text(&mut |t| used.add(t.font, &t.text));
@@ -89,6 +91,7 @@ pub(crate) fn render(drawing: &Drawing, scale: f64) -> Result<(Pixmap, Plan), Ex
     let mut plain = drawing.clone();
     plain.unit = crate::draw::Unit::Pixel;
     let text = svg::write(&plain, svg::Fonts::Named);
+    parts.next();
     let tree = usvg::Tree::from_str(&text, &options(used.covered())).map_err(|_| ExportError::Drawing)?;
     let mut pixels = Pixmap::new(plan.width, plan.height)
         .ok_or(ExportError::PictureTooLarge { width: plan.width, height: plan.height })?;
@@ -96,6 +99,7 @@ pub(crate) fn render(drawing: &Drawing, scale: f64) -> Result<(Pixmap, Plan), Ex
         f64::from(plan.width) / f64::from(tree.size().width()),
         f64::from(plan.height) / f64::from(tree.size().height()),
     );
+    parts.next();
     resvg::render(&tree, Transform::from_scale(x as f32, y as f32), &mut pixels.as_mut());
     Ok((pixels, plan))
 }

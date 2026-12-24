@@ -27,7 +27,7 @@ pub use error::{Error, Result};
 pub use files::MAX_FILE_BYTES;
 pub use library::{Library, Places};
 pub use retention::{MAX_AUTOMATIC, MAX_NAMED};
-pub use session::OpenProject;
+pub use session::{OpenProject, read_file};
 pub use types::*;
 pub use vault::MIN_PASSWORD;
 

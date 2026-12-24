@@ -17,6 +17,7 @@ use nexmap_engine::{
     rules::{find_restated, rule_label},
     topology::display_name,
 };
+use nexmap_library::VersionReason;
 use nexmap_model::{Camera, CustomRule, DeviceType, Document, Id, Point, View};
 use nexmap_plan::{colour::ColourBy, templates};
 
@@ -227,6 +228,11 @@ impl Workbench {
         cx.notify();
     }
 
+    /// What the drawing is coloured by.
+    pub fn coloured_by(&self, cx: &gpui_kit::App) -> Option<ColourBy> {
+        self.analysis.read(cx).colour_by()
+    }
+
     /// Colours the drawing by VLAN, subnet, place, status or vendor.
     pub fn colour_by(&mut self, by: Option<ColourBy>, cx: &mut Context<Self>) {
         self.analysis.update(cx, |analysis, cx| analysis.set_colour_by(by, cx));
@@ -389,7 +395,7 @@ impl Workbench {
         let mut added = Vec::new();
         self.session.update(cx, |session, cx| {
             let beside = session.bounds();
-            session.edit("Insert template", cx, |document| {
+            session.edit_large(VersionReason::BeforeTemplate, "Insert template", cx, |document| {
                 let at = Point::default();
                 let Some(ids) = templates::insert(document, key, at) else { return };
                 added = ids;
@@ -603,6 +609,7 @@ impl Workbench {
                         .menu_with_icon("Present", icon(Icon::Fullscreen), Box::new(keys::Present))
                         .menu_with_icon("Topology outline", icon(Icon::Docs), Box::new(keys::ShowOutline))
                         .menu_with_icon("Import", icon(Icon::Import), Box::new(Import))
+                        .menu_with_icon("Version history", icon(Icon::History), Box::new(keys::ShowHistory))
                         .separator()
                         .menu_with_icon("Commands", icon(Icon::Search), Box::new(keys::OpenPalette))
                         .menu_with_icon("Settings", icon(Icon::Settings), Box::new(keys::OpenSettings))

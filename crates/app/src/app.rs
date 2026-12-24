@@ -9,6 +9,7 @@ use nexmap_library::MatchKind;
 use nexmap_model::Id;
 
 use crate::{
+    editor,
     help::{Help, HelpPage, OutlineEvent, OutlineView},
     home::Home,
     intro::{Finished, Intro, Look},
@@ -19,7 +20,7 @@ use crate::{
     present::{self, Left, Presentation},
     project::Project,
     rack::RackDesigner,
-    settings::{self, SettingsEvent, SettingsView},
+    settings::{self, Section, SettingsEvent, SettingsView},
     shell::{Design, Shell, Side, Stage, Then, choose_start},
 };
 
@@ -41,6 +42,8 @@ pub fn init(cx: &mut App) {
             ("secondary-shift-r", Box::new(OpenRacks)),
             ("secondary-shift-d", Box::new(OpenDiagram)),
             ("secondary-shift-o", Box::new(ShowOutline)),
+            ("secondary-e", Box::new(editor::Export)),
+            ("secondary-i", Box::new(editor::Import)),
             ("f5", Box::new(Present)),
             ("f1", Box::new(ShowShortcuts)),
             ("f11", Box::new(ToggleFullScreen)),
@@ -131,13 +134,13 @@ impl Shell {
     }
 
     /// Questions and the opening come first; nothing opens over them.
-    fn is_busy(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn is_busy(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         matches!(self.stage, Stage::Starting | Stage::Intro { .. })
             || window.has_active_dialog(cx)
             || self.transfer.read(cx).is_open()
     }
 
-    fn cover<V: Render + Focusable>(
+    pub(crate) fn cover<V: Render + Focusable>(
         &mut self,
         view: Entity<V>,
         events: Vec<Subscription>,
@@ -175,7 +178,7 @@ impl Shell {
         focus.focus(window, cx);
     }
 
-    fn uncover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn uncover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(over) = self.front.over.take() else { return };
         // What had the keyboard may have gone in the meantime; `refocus` sees to that.
         match (over.before, self.presentation()) {
@@ -185,7 +188,7 @@ impl Shell {
         cx.notify();
     }
 
-    fn dismisses<V: EventEmitter<Dismissed>>(
+    pub(crate) fn dismisses<V: EventEmitter<Dismissed>>(
         &self,
         view: &Entity<V>,
         window: &Window,
@@ -308,14 +311,39 @@ impl Shell {
         if self.is_busy(window, cx) {
             return;
         }
+        self.open_settings_at(Section::Appearance, window, cx);
+    }
+
+    fn open_settings_at(
+        &mut self,
+        section: Section,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<SettingsView> {
         let view = cx.new(|cx| SettingsView::new(window, cx));
+        view.update(cx, |view, cx| view.show(section, cx));
         let events = vec![
             self.dismisses(&view, window, cx),
             cx.subscribe_in(&view, window, |this, _, SettingsEvent::ReplayOpening, window, cx| {
                 this.replay(window, cx);
             }),
         ];
-        self.cover(view, events, window, cx);
+        self.cover(view.clone(), events, window, cx);
+        view
+    }
+
+    /// Opens the settings where their file is, and asks for one.
+    fn settings_file(&mut self, read: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_busy(window, cx) {
+            return;
+        }
+        let view = self.open_settings_at(Section::Library, window, cx);
+        view.update(
+            cx,
+            |view, cx| {
+                if read { view.choose_file(window, cx) } else { view.save_file(window, cx) }
+            },
+        );
     }
 
     /// Shows the first launch again, then the library. Nothing is made this time.
@@ -442,6 +470,10 @@ impl Shell {
         el.on_action(cx.listener(|this, _: &Quit, window, cx| this.close(window, cx)))
             .on_action(cx.listener(|this, _: &OpenPalette, window, cx| this.open_palette(window, cx)))
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings(window, cx)))
+            .on_action(
+                cx.listener(|this, _: &SaveSettings, window, cx| this.settings_file(false, window, cx)),
+            )
+            .on_action(cx.listener(|this, _: &ReadSettings, window, cx| this.settings_file(true, window, cx)))
             .on_action(cx.listener(|this, _: &ShowShortcuts, window, cx| {
                 this.open_help(HelpPage::Shortcuts, window, cx);
             }))

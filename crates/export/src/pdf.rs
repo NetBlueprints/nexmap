@@ -16,7 +16,7 @@ use resvg::{tiny_skia::PathSegment, usvg};
 use crate::{
     draw::{Affine, Anchor, Drawing, Item, Paint, Seg, Text},
     fonts::{self, Font, zlib},
-    raster, svg,
+    progress, raster, svg,
 };
 
 /// What the file says about itself, and how it prints.
@@ -42,9 +42,11 @@ struct Writer {
 pub(crate) fn write(pages: &[Drawing], meta: &Meta) -> Vec<u8> {
     let mut writer = Writer { glyphs: BTreeMap::new(), fades: BTreeSet::new(), images: HashMap::new() };
     let mut symbols: BTreeMap<&str, Vec<u8>> = BTreeMap::new();
+    let mut parts = progress::stage(pages.len());
     let contents: Vec<Vec<u8>> = pages
         .iter()
         .map(|page| {
+            parts.next();
             for (name, items) in &page.symbols {
                 if !symbols.contains_key(name) {
                     let mut c = Content::new();
@@ -281,6 +283,7 @@ impl Writer {
     }
 
     fn item(&mut self, c: &mut Content, item: &Item) {
+        progress::check();
         match item {
             Item::Path { segs, paint } => self.paint(c, paint, |c| path(c, segs)),
             Item::Rect { rect: r, radius, paint } => self.paint(c, paint, |c| {

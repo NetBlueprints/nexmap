@@ -9,6 +9,7 @@ use gpui_kit::{
 };
 use nexmap_art::Scene;
 use nexmap_engine::{Code, Issue, Severity, topology::display_name};
+use nexmap_library::VersionReason;
 use nexmap_model::Id;
 use nexmap_plan::resilience;
 
@@ -63,10 +64,12 @@ impl Panel {
     /// Puts right everything that needs no decision, as one step.
     fn fix_all(&mut self, cx: &mut Context<Self>) {
         let issues = self.analysis.read(cx).issues.clone();
-        let done = self.edit("Fix safe problems", cx, |document| {
-            for issue in issues.iter().filter(|i| fixes::is_safe(i.code)) {
-                fixes::apply(document, issue);
-            }
+        let done = self.session.update(cx, |session, cx| {
+            session.edit_large(VersionReason::BeforeFixes, "Fix safe problems", cx, |document| {
+                for issue in issues.iter().filter(|i| fixes::is_safe(i.code)) {
+                    fixes::apply(document, issue);
+                }
+            })
         });
         if done {
             audio::play(Sound::Success, cx);

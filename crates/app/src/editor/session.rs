@@ -2,6 +2,7 @@ use std::collections::HashSet;
 
 use gpui_kit::{Context, EventEmitter, SharedString};
 use nexmap_engine::{rules, topology::is_parked};
+use nexmap_library::VersionReason;
 use nexmap_model::{
     CanvasObject, Device, DeviceType, Document, Editor, Id, Link, MAX_COORD, MergeKey, ObjectContent, Point,
     Rect, View,
@@ -24,6 +25,8 @@ pub enum Tool {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
     Edited,
+    /// Something large changed the design. [`Session::take_earlier`] has it as it was.
+    Outgrown,
     SelectionChanged,
     /// Show these on the canvas. They are already selected.
     Reveal(Vec<Id>),
@@ -53,7 +56,12 @@ pub struct Session {
     /// Numbers each drag, so two never share an undo step.
     gesture: u64,
     typing: Option<Typing>,
+    /// The design as it was before each large change, until the project keeps it.
+    earlier: Vec<(VersionReason, Document)>,
 }
+
+/// Large changes made before a design has a file, as many as are worth keeping.
+const MOST_EARLIER: usize = 20;
 
 impl EventEmitter<Event> for Session {}
 
@@ -65,6 +73,7 @@ impl Session {
             tool: Tool::default(),
             gesture: 0,
             typing: None,
+            earlier: Vec::new(),
         }
     }
 
@@ -194,6 +203,33 @@ impl Session {
             Ok(changed) => self.after_change(changed, cx),
             Err(blocked) => self.refuse(&blocked, cx),
         }
+    }
+
+    /// Like [`Self::edit`], for a change too large to lose the design before it: the
+    /// project keeps that one as a version.
+    pub fn edit_large(
+        &mut self,
+        reason: VersionReason,
+        label: &str,
+        cx: &mut Context<Self>,
+        edit: impl FnOnce(&mut Document),
+    ) -> bool {
+        self.finish_typing(cx);
+        let before = self.document().clone();
+        let changed = self.edit(label, cx, edit);
+        if changed && !is_blank(&before) {
+            if self.earlier.len() >= MOST_EARLIER {
+                self.earlier.remove(0);
+            }
+            self.earlier.push((reason, before));
+            cx.emit(Event::Outgrown);
+        }
+        changed
+    }
+
+    /// Hands over the designs from before large changes, the oldest first.
+    pub fn take_earlier(&mut self) -> Vec<(VersionReason, Document)> {
+        std::mem::take(&mut self.earlier)
     }
 
     fn refuse(&mut self, blocked: &rules::Blocked, cx: &mut Context<Self>) -> bool {
@@ -468,10 +504,19 @@ impl Session {
     }
 
     /// The first layer that is shown and unlocked, for new objects.
-    pub(super) fn open_layer(&self) -> Option<Id> {
+    pub fn open_layer(&self) -> Option<Id> {
         let layers = &self.document().layers;
         layers.iter().find(|l| l.visible && !l.locked).or_else(|| layers.at(0)).map(|l| l.id.clone())
     }
+}
+
+/// Whether nothing has been drawn or listed yet, so that there is nothing to lose.
+pub fn is_blank(document: &Document) -> bool {
+    document.devices.is_empty()
+        && document.objects.is_empty()
+        && document.racks.is_empty()
+        && document.subnets.is_empty()
+        && document.vlans.is_empty()
 }
 
 /// Whether an object belongs on the diagram, rather than on a rack drawing or to a

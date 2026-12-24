@@ -17,7 +17,7 @@ use std::collections::{HashMap, HashSet};
 
 use nexmap_model::{Device, Document, Id};
 
-use crate::{Export, ExportError, names, package};
+use crate::{Export, ExportError, names, package, progress};
 
 pub use facts::Configs;
 pub use syntax::{Fit, Syntax, default_syntax, is_configurable};
@@ -79,7 +79,9 @@ pub fn all_configs(document: &Document, chosen: &HashMap<Id, Syntax>) -> Result<
     let mut used = UsedNames::default();
     let mut files = Vec::new();
     let mut skipped = 0;
+    let mut parts = progress::stage(document.devices.len());
     for device in document.devices.iter().filter(|d| is_configurable(d)) {
+        parts.next();
         let pick = chosen.get(&device.id).copied();
         if pick.is_none() && matches!(default_syntax(device).1, Fit::Unsupported(_)) {
             skipped += 1;

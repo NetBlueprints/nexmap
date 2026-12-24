@@ -4,7 +4,7 @@ use std::{collections::HashSet, path::PathBuf, sync::Arc};
 
 use gpui_kit::*;
 use nexmap_library::{
-    Error, FileFate, Library, NewTask, Priority, Project, ProjectDetails, Status, Task, TaskState,
+    Error, FileFate, Library, NewTask, Priority, Project, ProjectDetails, Status, Task, TaskState, Version,
 };
 use nexmap_model::Id;
 use time::Date;
@@ -25,12 +25,22 @@ use crate::{
 const STEPS: usize = 50;
 
 type Work = Box<dyn FnOnce(&mut Library) -> Result<(), Error> + Send>;
+/// Makes a change, as often as it is undone and wanted again.
+type Again = Arc<dyn Fn(&mut Library) -> Result<Outcome, Error> + Send + Sync>;
 
 /// How to put a change back.
 pub struct Undo {
     /// What was done, as "Moved to Sites".
     what: SharedString,
     back: Back,
+    /// Absent when it needed a password, which is never kept.
+    again: Option<Again>,
+}
+
+/// A change that was put back, and how to make it again.
+pub struct Redo {
+    what: SharedString,
+    again: Again,
 }
 
 enum Back {
@@ -63,6 +73,10 @@ pub struct Outcome {
     back: Option<Back>,
     /// The step this put back, now that it has worked.
     undone: Option<Arc<Asks>>,
+    /// It was made with a password, so it cannot be made again from here.
+    secret: bool,
+    /// How to make it again, when that is not simply doing the same.
+    again: Option<Again>,
 }
 
 impl Outcome {
@@ -141,9 +155,16 @@ impl Home {
         &mut self,
         said: Said,
         guess: impl FnOnce(&mut Snapshot),
-        work: impl FnOnce(&mut Library) -> Result<Outcome, Error> + Send + 'static,
+        work: impl Fn(&mut Library) -> Result<Outcome, Error> + Send + Sync + 'static,
         cx: &mut Context<Self>,
     ) {
+        // What was undone before this no longer follows from how things are.
+        self.redo.clear();
+        self.changes += 1;
+        self.run(said, guess, Arc::new(work), cx);
+    }
+
+    fn run(&mut self, said: Said, guess: impl FnOnce(&mut Snapshot), work: Again, cx: &mut Context<Self>) {
         let Some(store) = self.store.clone() else { return };
         guess(std::rc::Rc::make_mut(&mut self.data));
         self.arrange();
@@ -151,13 +172,14 @@ impl Home {
             audio::play(sound, cx);
         }
         self.writing += 1;
-        let made = store.update(cx, |store, cx| store.write(cx, work));
+        let again = work.clone();
+        let made = store.update(cx, |store, cx| store.write(cx, move |library| work(library)));
         cx.spawn(async move |this, cx| {
             let made = made.await;
             let _ = this.update(cx, |this, cx| {
                 this.writing -= 1;
                 match made {
-                    Ok(outcome) => this.settle(said, outcome, cx),
+                    Ok(outcome) => this.settle(said, outcome, again, cx),
                     Err(error) => this.complain(error.to_string(), cx),
                 }
                 this.reload(cx);
@@ -169,14 +191,15 @@ impl Home {
         cx.notify();
     }
 
-    fn settle(&mut self, said: Said, outcome: Outcome, cx: &mut Context<Self>) {
+    fn settle(&mut self, said: Said, outcome: Outcome, again: Again, cx: &mut Context<Self>) {
         self.dialog = self.dialog.take().filter(|d| !d.busy);
         if let Some(done) = outcome.undone {
             self.undo.retain(|u| !matches!(&u.back, Back::Asks(step) if Arc::ptr_eq(step, &done)));
         }
         let undoable = outcome.back.is_some();
         if let Some(back) = outcome.back {
-            self.undo.push(Undo { what: said.title.clone(), back });
+            let again = (!outcome.secret).then(|| outcome.again.unwrap_or(again));
+            self.undo.push(Undo { what: said.title.clone(), back, again });
             let extra = self.undo.len().saturating_sub(STEPS);
             self.undo.drain(..extra);
         }
@@ -208,15 +231,54 @@ impl Home {
     }
 
     pub(super) fn undo_last(&mut self, cx: &mut Context<Self>) {
-        if let Some(Undo { what, back: Back::Asks(step) }) = self.undo.last() {
+        if let Some(Undo { what, back: Back::Asks(step), .. }) = self.undo.last() {
             // The step stays until it has worked, so calling the question off loses nothing.
             let (what, step) = (what.clone(), step.clone());
             return self.ask_to_undo(what, step, cx);
         }
-        let Some(Undo { what, back: Back::Work(back) }) = self.undo.pop() else { return };
+        let Some(Undo { what, back: Back::Work(back), again }) = self.undo.pop() else { return };
+        let Some(store) = self.store.clone() else { return };
         self.toast = None;
-        let said = Said::new("Undone", what).with(Sound::Undo);
-        self.change(said, |_| {}, move |l| back(l).map(|()| Outcome::default()), cx);
+        audio::play(Sound::Undo, cx);
+        self.writing += 1;
+        let changes = self.changes;
+        let undone = store.update(cx, |store, cx| store.write(cx, back));
+        cx.spawn(async move |this, cx| {
+            let undone = undone.await;
+            let _ = this.update(cx, |this, cx| {
+                this.writing -= 1;
+                match undone {
+                    Ok(()) => {
+                        // Something else may have been changed in the meantime.
+                        if this.changes == changes {
+                            match again {
+                                Some(again) => this.redo.push(Redo { what: what.clone(), again }),
+                                None => this.redo.clear(),
+                            }
+                        }
+                        let mut toast = Toast::new(Tone::Good, "Undone", what);
+                        toast.redo = !this.redo.is_empty();
+                        this.say(toast, cx);
+                    }
+                    Err(error) => {
+                        this.redo.clear();
+                        this.complain(error.to_string(), cx);
+                    }
+                }
+                this.reload(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+        self.watch_for_delay(cx);
+        cx.notify();
+    }
+
+    /// Makes the change again that was last undone.
+    pub(super) fn redo_last(&mut self, cx: &mut Context<Self>) {
+        let Some(Redo { what, again }) = self.redo.pop() else { return };
+        self.toast = None;
+        self.run(Said::new(what, "").with(Sound::Place), |_| {}, again, cx);
     }
 
     /// Asks for the password that putting a change back needs.
@@ -247,7 +309,7 @@ impl Home {
                     |_| {},
                     move |l| {
                         (step.work)(l, &password)?;
-                        Ok(Outcome { undone: Some(step), ..Outcome::default() })
+                        Ok(Outcome { undone: Some(step.clone()), ..Outcome::default() })
                     },
                     cx,
                 );
@@ -307,6 +369,7 @@ impl Home {
             |data| data.update(&ids, |p| p.status = status),
             move |l| {
                 let (_, failed) = each(l, &named, |l, id| l.set_status(id, status));
+                let before = before.clone();
                 let back: Work =
                     Box::new(move |l| before.iter().try_for_each(|(id, s)| l.set_status(id, *s)));
                 Ok(Outcome { failed, back: Some(back.into()), ..Outcome::default() })
@@ -335,6 +398,7 @@ impl Home {
             |data| data.update(&ids, |p| p.folder.clone_from(&to)),
             move |l| {
                 let (_, failed) = each(l, &named, |l, id| l.set_project_folder(id, folder.as_ref()));
+                let before = before.clone();
                 let back: Work = Box::new(move |l| {
                     before.iter().try_for_each(|(id, folder)| l.set_project_folder(id, folder.as_ref()))
                 });
@@ -373,6 +437,7 @@ impl Home {
                     turn(&mut tags, &tag);
                     l.set_project_tags(id, &tags)
                 });
+                let before = before.clone();
                 let back: Work =
                     Box::new(move |l| before.iter().try_for_each(|(id, tags)| l.set_project_tags(id, tags)));
                 Ok(Outcome { failed, back: Some(back.into()), ..Outcome::default() })
@@ -392,7 +457,7 @@ impl Home {
         id: Id,
         what: &'static str,
         guess: impl Fn(&mut Project),
-        change: impl FnOnce(&mut ProjectDetails) + Send + 'static,
+        change: impl Fn(&mut ProjectDetails) + Send + Sync + 'static,
         cx: &mut Context<Self>,
     ) {
         self.change(
@@ -414,6 +479,7 @@ impl Home {
                         return Ok(Outcome::default());
                     }
                     l.set_details(&id, &after)?;
+                    let id = id.clone();
                     Ok(Outcome::undone_by(move |l| {
                         let status = l.project(&id)?.status;
                         l.set_details(&id, &ProjectDetails { status, ..before })
@@ -446,13 +512,14 @@ impl Home {
                 |_| {},
                 move |l| {
                     l.rename_project(&id, &text, password.as_ref().map(|p| p.as_str()))?;
+                    let (id, before) = (id.clone(), before.clone());
                     if password.is_none() {
                         return Ok(Outcome::undone_by(move |l| l.rename_project(&id, &before, None)));
                     }
                     let work =
                         move |l: &mut Library, password: &str| l.rename_project(&id, &before, Some(password));
-                    let step = Asks { project: text, work: Box::new(work) };
-                    Ok(Outcome { back: Some(Back::Asks(Arc::new(step))), ..Outcome::default() })
+                    let step = Asks { project: text.clone(), work: Box::new(work) };
+                    Ok(Outcome { back: Some(Back::Asks(Arc::new(step))), secret: true, ..Outcome::default() })
                 },
                 cx,
             );
@@ -488,7 +555,14 @@ impl Home {
             |_| {},
             move |l| {
                 let made = l.duplicate_project(&id, &name, password.as_ref().map(|p| p.as_str()))?;
-                Ok(Outcome::undone_by(move |l| l.trash_project(&made)))
+                // Doing it again brings this copy back rather than making another.
+                let copy = made.clone();
+                let again: Again = Arc::new(move |l| {
+                    l.restore_project(&copy)?;
+                    let copy = copy.clone();
+                    Ok(Outcome::undone_by(move |l| l.trash_project(&copy)))
+                });
+                Ok(Outcome { again: Some(again), ..Outcome::undone_by(move |l| l.trash_project(&made)) })
             },
             cx,
         );
@@ -525,6 +599,7 @@ impl Home {
             move |data| data.trashed.retain(|p| p.id != gone),
             move |l| {
                 l.restore_project(&id)?;
+                let id = id.clone();
                 Ok(Outcome::undone_by(move |l| l.trash_project(&id)))
             },
             cx,
@@ -583,6 +658,33 @@ impl Home {
                 Ok(Outcome { failed, ..Outcome::default() })
             },
             cx,
+        );
+    }
+
+    pub(super) fn confirm_delete_version(
+        &mut self,
+        project: Id,
+        version: Version,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let name = version.name.clone().unwrap_or_else(|| version.reason.label().into());
+        self.confirm(
+            "Delete this version?".into(),
+            "It cannot be brought back. The project's file stays as it is.",
+            vec![name.clone().into()],
+            "Delete the version",
+            window,
+            cx,
+            move |this, cx| {
+                let (project, version) = (project.clone(), version.id.clone());
+                this.change(
+                    Said::new("Version deleted", name.clone()).with(Sound::Delete),
+                    |_| {},
+                    move |l| l.delete_version(&project, &version).map(|()| Outcome::default()),
+                    cx,
+                );
+            },
         );
     }
 
@@ -748,12 +850,13 @@ impl Home {
             password: false,
         };
         self.ask(ask, window, cx, move |this, answer, cx| {
-            let parent = parent.clone();
+            let (parent, made) = (parent.clone(), Id::new());
             this.change(
                 Said::new("Folder created", answer.text.clone()).with(Sound::Place),
                 |_| {},
                 move |l| {
-                    let made = l.create_folder(&answer.text, parent.as_ref())?;
+                    l.create_folder_as(&made, &answer.text, parent.as_ref())?;
+                    let made = made.clone();
                     Ok(Outcome::undone_by(move |l| l.delete_folder(&made)))
                 },
                 cx,
@@ -778,6 +881,7 @@ impl Home {
                 |_| {},
                 move |l| {
                     l.rename_folder(&id, &answer.text)?;
+                    let (id, before) = (id.clone(), before.clone());
                     Ok(Outcome::undone_by(move |l| l.rename_folder(&id, &before)))
                 },
                 cx,
@@ -791,11 +895,12 @@ impl Home {
             return;
         }
         self.change(
-            Said::new("Folder moved", folder.name).with(Sound::Snap),
+            Said::new("Folder moved", folder.name.clone()).with(Sound::Snap),
             |_| {},
             move |l| {
                 l.move_folder(&id, parent.as_ref())?;
-                Ok(Outcome::undone_by(move |l| l.move_folder(&id, folder.parent.as_ref())))
+                let (id, back) = (id.clone(), folder.parent.clone());
+                Ok(Outcome::undone_by(move |l| l.move_folder(&id, back.as_ref())))
             },
             cx,
         );
@@ -829,10 +934,11 @@ impl Home {
             |_| {},
             move |l| {
                 l.delete_folder(&id)?;
+                let (folder, inside, projects) = (folder.clone(), inside.clone(), projects.clone());
                 Ok(Outcome::undone_by(move |l| {
-                    let again = l.create_folder(&folder.name, folder.parent.as_ref())?;
-                    inside.iter().try_for_each(|f| l.move_folder(f, Some(&again)))?;
-                    projects.iter().try_for_each(|p| l.set_project_folder(p, Some(&again)))
+                    l.create_folder_as(&folder.id, &folder.name, folder.parent.as_ref())?;
+                    inside.iter().try_for_each(|f| l.move_folder(f, Some(&folder.id)))?;
+                    projects.iter().try_for_each(|p| l.set_project_folder(p, Some(&folder.id)))
                 }))
             },
             cx,
@@ -853,13 +959,13 @@ impl Home {
             password: false,
         };
         self.ask(ask, window, cx, move |this, answer, cx| {
-            let (ids, colour) = (ids.clone(), series_word(this.data.tags.len()));
+            let (ids, colour, own) = (ids.clone(), series_word(this.data.tags.len()), Id::new());
             this.change(
                 Said::new("Tag created", answer.text.clone()).with(Sound::Place),
                 |_| {},
                 move |l| {
                     let known: Vec<Id> = l.tags()?.into_iter().map(|t| t.id).collect();
-                    let tag = l.create_tag(&answer.text, &colour)?;
+                    let tag = l.create_tag_as(&own, &answer.text, &colour)?;
                     for id in &ids {
                         let mut tags = l.project(id)?.tags;
                         if !tags.contains(&tag) {
@@ -905,6 +1011,7 @@ impl Home {
             |_| {},
             move |l| {
                 l.update_tag(&before.id, &name, &colour)?;
+                let before = before.clone();
                 Ok(Outcome::undone_by(move |l| l.update_tag(&before.id, &before.name, &before.color)))
             },
             cx,
@@ -926,8 +1033,9 @@ impl Home {
             |_| {},
             move |l| {
                 l.delete_tag(&id)?;
+                let (tag, holders) = (tag.clone(), holders.clone());
                 Ok(Outcome::undone_by(move |l| {
-                    let again = l.create_tag(&tag.name, &tag.color)?;
+                    let again = l.create_tag_as(&tag.id, &tag.name, &tag.color)?;
                     for id in &holders {
                         let mut tags = l.project(id)?.tags;
                         tags.push(again.clone());
@@ -943,12 +1051,13 @@ impl Home {
     // ---------- tasks and milestones ----------
 
     pub(super) fn add_task(&mut self, project: Id, title: String, cx: &mut Context<Self>) {
-        let new = NewTask { title, ..Default::default() };
+        let (new, made) = (NewTask { title, ..Default::default() }, Id::new());
         self.change(
             Said::quietly("Task added"),
             |_| {},
             move |l| {
-                let made = l.add_task(&project, &new)?;
+                l.add_task_as(&made, &project, &new)?;
+                let (project, made) = (project.clone(), made.clone());
                 Ok(Outcome::undone_by(move |l| l.delete_task(&project, &made)))
             },
             cx,
@@ -978,6 +1087,7 @@ impl Home {
             },
             move |l| {
                 l.update_task(&after)?;
+                let before = before.clone();
                 Ok(Outcome::undone_by(move |l| l.update_task(&before)))
             },
             cx,
@@ -1001,8 +1111,10 @@ impl Home {
             move |data| data.tasks.retain(|t| t.id != gone),
             move |l| {
                 l.delete_task(&task.project, &task.id)?;
+                let (task, order) = (task.clone(), order.clone());
                 Ok(Outcome::undone_by(move |l| {
-                    let again = l.add_task(
+                    l.add_task_as(
+                        &task.id,
                         &task.project,
                         &NewTask {
                             title: task.title,
@@ -1013,8 +1125,6 @@ impl Home {
                             object: task.object,
                         },
                     )?;
-                    let order: Vec<Id> =
-                        order.into_iter().map(|id| if id == task.id { again.clone() } else { id }).collect();
                     l.order_tasks(&task.project, &order)
                 }))
             },
@@ -1035,6 +1145,7 @@ impl Home {
             |_| {},
             move |l| {
                 l.order_tasks(&project, &after)?;
+                let (project, before) = (project.clone(), before.clone());
                 Ok(Outcome::undone_by(move |l| l.order_tasks(&project, &before)))
             },
             cx,
@@ -1045,16 +1156,18 @@ impl Home {
     pub(super) fn quietly(
         &mut self,
         what: &'static str,
-        work: impl FnOnce(&mut Library) -> Result<(), Error> + Send + 'static,
-        back: impl FnOnce(&mut Library) -> Result<(), Error> + Send + 'static,
+        work: impl Fn(&mut Library) -> Result<(), Error> + Send + Sync + 'static,
+        back: impl Fn(&mut Library) -> Result<(), Error> + Send + Sync + 'static,
         cx: &mut Context<Self>,
     ) {
+        let back = Arc::new(back);
         self.change(
             Said::quietly(what),
             |_| {},
             move |l| {
                 work(l)?;
-                Ok(Outcome::undone_by(back))
+                let back = back.clone();
+                Ok(Outcome::undone_by(move |l| back(l)))
             },
             cx,
         );

@@ -14,6 +14,7 @@ mod shots;
 mod view;
 
 use std::{
+    collections::VecDeque,
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -25,21 +26,23 @@ use gpui_kit::{
     *,
 };
 use nexmap_art::Icon;
-use nexmap_export::Export;
-use nexmap_model::Id;
+use nexmap_export::{Export, progress::Progress};
+use nexmap_model::{Document, Id};
 
 pub use export::{ExportEvent, ExportWindow, Job, Outcome, Start};
 pub use formats::{Drawn, Kind, Picture, Reach, StockPick, View};
+pub(crate) use formats::{Shown, preview};
 pub use import::{ImportEvent, ImportWindow};
 pub use password::{PasswordEvent, PasswordWindow};
 pub use review::{Controls, Input, Review};
+pub(crate) use save::{guard, read as read_bytes, with_ending, write as write_file};
 #[cfg(feature = "frames")]
 pub use shots::shots;
 
 use crate::{
     assets::icon,
     audio::{self, Sound},
-    editor::Session,
+    editor::{Event, Session},
     keys,
     project::Project,
     store::Store,
@@ -77,6 +80,7 @@ enum Card {
     /// A file still being made after its window closed.
     Working {
         what: SharedString,
+        progress: Arc<Progress>,
     },
     /// It is made, and waits to be told where to go.
     Ready(Arc<Export>),
@@ -89,7 +93,10 @@ enum Card {
     Said {
         title: SharedString,
         detail: SharedString,
-        undo: bool,
+        /// The design as this left it. Undo is offered only while that is how it is.
+        undo: Option<Box<Document>>,
+        /// The design from before it is among the project's versions.
+        kept: bool,
     },
 }
 
@@ -107,6 +114,9 @@ pub struct Transfer {
     before: Option<FocusHandle>,
     cards: Vec<(usize, Card)>,
     next: usize,
+    /// Files to import once the one being looked at is done with.
+    queue: VecDeque<Input>,
+    _edits: Option<Subscription>,
 }
 
 impl EventEmitter<TransferEvent> for Transfer {}
@@ -114,7 +124,16 @@ impl EventEmitter<TransferEvent> for Transfer {}
 impl Transfer {
     #[allow(clippy::new_without_default)]
     pub fn new() -> Self {
-        Self { place: None, open: None, _heard: None, before: None, cards: Vec::new(), next: 0 }
+        Self {
+            place: None,
+            open: None,
+            _heard: None,
+            before: None,
+            cards: Vec::new(),
+            next: 0,
+            queue: VecDeque::new(),
+            _edits: None,
+        }
     }
 
     /// Works on another design from here on. Files being made carry on.
@@ -126,18 +145,34 @@ impl Transfer {
     ) {
         self.open = None;
         self.before = None;
+        self.queue.clear();
         // Undo would act on a design that is no longer shown.
-        self.cards.retain(|(_, card)| !matches!(card, Card::Said { undo: true, .. }));
+        self.cards.retain(|(_, card)| !matches!(card, Card::Said { undo: Some(_), .. }));
+        // Whether a card can still offer it depends on what is done to the design.
+        self._edits = Some(cx.subscribe(&session, |this, _, event: &Event, cx| {
+            if matches!(event, Event::Edited) && !this.cards.is_empty() {
+                cx.notify();
+            }
+        }));
         self.place = Some(Place { session, project });
         cx.notify();
+    }
+
+    /// The design being worked on has a file now.
+    pub fn join(&mut self, project: Entity<Project>, cx: &mut Context<Self>) {
+        if let Some(place) = &mut self.place {
+            place.project = Some(project);
+            cx.notify();
+        }
     }
 
     /// The design has closed.
     pub fn detach(&mut self, cx: &mut Context<Self>) {
         self.open = None;
         self.before = None;
-        self.cards.retain(|(_, card)| !matches!(card, Card::Said { undo: true, .. }));
-        self.place = None;
+        self.queue.clear();
+        self.cards.retain(|(_, card)| !matches!(card, Card::Said { undo: Some(_), .. }));
+        (self.place, self._edits) = (None, None);
         cx.notify();
     }
 
@@ -222,7 +257,8 @@ impl Transfer {
                         Card::Said {
                             title: "Copied".into(),
                             detail: format!("The config of {name} is on the clipboard.").into(),
-                            undo: false,
+                            undo: None,
+                            kept: false,
                         },
                         cx,
                     );
@@ -239,6 +275,33 @@ impl Transfer {
         self.show(Open::Export(view), heard, window, cx);
     }
 
+    /// Imports several files, one after another.
+    pub fn import_all(&mut self, files: Vec<Input>, window: &mut Window, cx: &mut Context<Self>) {
+        let mut files = files.into_iter();
+        if self.import_window().is_some() {
+            self.queue.extend(files);
+            return self.count_later(cx);
+        }
+        let Some(first) = files.next() else { return };
+        self.queue.extend(files);
+        self.import(Some(first), window, cx);
+    }
+
+    /// Tells the window how many files come after the one it shows.
+    fn count_later(&mut self, cx: &mut Context<Self>) {
+        let later = self.queue.len();
+        if let Some(view) = self.import_window().cloned() {
+            view.update(cx, |view, cx| view.set_later(later, cx));
+        }
+    }
+
+    /// Goes on to the next file, if there is one.
+    fn import_next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(next) = self.queue.pop_front() {
+            self.import(Some(next), window, cx);
+        }
+    }
+
     /// Opens the import window, empty or already reading.
     pub fn import(&mut self, input: Option<Input>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(view) = self.import_view(window, cx) else { return };
@@ -251,26 +314,50 @@ impl Transfer {
         let session = self.place.as_ref()?.session.clone();
         session.update(cx, |session, cx| session.finish_typing(cx));
         let view = cx.new(|cx| ImportWindow::new(session, cx));
-        let heard = cx.subscribe_in(&view, window, |this, _, event: &ImportEvent, window, cx| match event {
-            ImportEvent::Close => this.close(window, cx),
-            ImportEvent::Imported { applied, words } => {
-                this.close(window, cx);
-                if let Some(place) = &this.place
-                    && !applied.devices.is_empty()
-                {
-                    let devices = applied.devices.clone();
-                    place.session.update(cx, |session, cx| session.reveal(devices, cx));
+        let heard =
+            cx.subscribe_in(&view, window, |this, view, event: &ImportEvent, window, cx| match event {
+                ImportEvent::Close => {
+                    this.queue.clear();
+                    this.close(window, cx);
                 }
-                audio::play(Sound::Success, cx);
-                let detail = words.replace("Adds", "Added").replace("Makes", "Made");
-                this.say(Card::Said { title: "Imported".into(), detail: detail.into(), undo: true }, cx);
-            }
-            ImportEvent::OpenProject(path) => {
-                this.close(window, cx);
-                cx.emit(TransferEvent::OpenProject(path.clone()));
-            }
-        });
+                ImportEvent::Skip => {
+                    this.close(window, cx);
+                    this.import_next(window, cx);
+                }
+                ImportEvent::More(paths) => {
+                    this.queue.extend(paths.iter().cloned().map(Input::File));
+                    this.count_later(cx);
+                }
+                ImportEvent::Imported { shown, words } => {
+                    this.close(window, cx);
+                    let Some(place) = &this.place else { return };
+                    if !shown.is_empty() {
+                        let shown = shown.clone();
+                        place.session.update(cx, |session, cx| session.reveal(shown, cx));
+                    }
+                    let kept = place.project.is_some() && !view.read(cx).into_blank();
+                    let now = place.session.read(cx).document().clone();
+                    audio::play(Sound::Success, cx);
+                    let detail = words.replace("Adds", "Added").replace("Makes", "Made");
+                    this.say(
+                        Card::Said {
+                            title: "Imported".into(),
+                            detail: detail.into(),
+                            undo: Some(Box::new(now)),
+                            kept,
+                        },
+                        cx,
+                    );
+                    this.import_next(window, cx);
+                }
+                ImportEvent::OpenProject(path) => {
+                    this.queue.clear();
+                    this.close(window, cx);
+                    cx.emit(TransferEvent::OpenProject(path.clone()));
+                }
+            });
         self.show(Open::Import(view.clone()), heard, window, cx);
+        self.count_later(cx);
         Some(view)
     }
 
@@ -294,7 +381,7 @@ impl Transfer {
             (session.document().clone(), only)
         };
         let read =
-            cx.background_spawn(async move { save::guard(|| Ok(review::digest(input, &design, selected))) });
+            cx.background_spawn(async move { save::guard(|| Ok(review::look(input, &design, selected))) });
         cx.spawn_in(window, async move |this, cx| {
             let read = read.await;
             let _ = this.update_in(cx, |this, window, cx| match read {
@@ -336,7 +423,15 @@ impl Transfer {
                 PasswordEvent::Done(words) => {
                     this.close(window, cx);
                     audio::play(Sound::Save, cx);
-                    this.say(Card::Said { title: "Saved".into(), detail: (*words).into(), undo: false }, cx);
+                    this.say(
+                        Card::Said {
+                            title: "Saved".into(),
+                            detail: (*words).into(),
+                            undo: None,
+                            kept: false,
+                        },
+                        cx,
+                    );
                 }
             });
         self.show(Open::Password(view), heard, window, cx);
@@ -344,9 +439,23 @@ impl Transfer {
 
     /// Carries on with a file after its window has closed.
     fn watch(&mut self, what: SharedString, job: Job, cx: &mut Context<Self>) {
-        let id = self.say(Card::Working { what: what.clone() }, cx);
+        let id = self.say(Card::Working { what: what.clone(), progress: job.progress.clone() }, cx);
         cx.spawn(async move |this, cx| {
-            let made = job.await;
+            // Shows how far along it is, for as long as the card is there.
+            loop {
+                cx.background_executor().timer(export::GLANCE).await;
+                let going = this.update(cx, |this, cx| {
+                    cx.notify();
+                    this.cards.iter().any(|(n, card)| *n == id && matches!(card, Card::Working { .. }))
+                });
+                if !going.unwrap_or(false) {
+                    break;
+                }
+            }
+        })
+        .detach();
+        cx.spawn(async move |this, cx| {
+            let made = job.made.await;
             let _ = this.update(cx, |this, cx| {
                 // Without its card, the job was called off.
                 let Some((_, card)) = this.cards.iter_mut().find(|(n, _)| *n == id) else { return };
@@ -468,7 +577,7 @@ impl Transfer {
         self.cards
             .iter()
             .map(|(_, card)| match card {
-                Card::Working { what } => format!("Making {what}"),
+                Card::Working { what, .. } => format!("Making {what}"),
                 Card::Ready(file) => format!("Ready {}", file.file_name),
                 Card::Saved(path) => format!("Saved {}", path.display()),
                 Card::Failed { title, why, .. } => format!("{title}. {why}"),
@@ -477,14 +586,34 @@ impl Transfer {
             .collect()
     }
 
+    /// Whether undoing would take back what left the design like this, and nothing else.
+    fn can_undo(&self, left: &Document, cx: &App) -> bool {
+        self.place.as_ref().is_some_and(|place| {
+            let editor = place.session.read(cx).editor();
+            editor.document() == left && editor.undo_label() == Some("Import")
+        })
+    }
+
+    fn undo_import(&mut self, id: usize, cx: &mut Context<Self>) {
+        let left = self.cards.iter().find_map(|(n, card)| match card {
+            Card::Said { undo: Some(left), .. } if *n == id => Some(left),
+            _ => None,
+        });
+        if let (Some(place), true) = (&self.place, left.is_some_and(|left| self.can_undo(left, cx))) {
+            place.session.update(cx, |session, cx| session.undo(cx));
+            self.dismiss(id, cx);
+        }
+    }
+
     fn render_card(&self, id: usize, card: &Card, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let (glyph, tone, title, detail): (Icon, Tone, SharedString, SharedString) = match card {
-            Card::Working { what } => (
+            Card::Working { what, progress } => (
                 Icon::Export,
                 Tone::Info,
                 format!("Making the {}", what.to_lowercase()).into(),
-                "You can carry on. It will wait here when it is done.".into(),
+                format!("{:.0}% done. You can carry on, and it will wait here.", progress.share() * 100.)
+                    .into(),
             ),
             Card::Ready(file) => {
                 let mut said = save::size(file.bytes.len());
@@ -500,16 +629,33 @@ impl Transfer {
                 (Icon::Success, Tone::Good, format!("Saved {name}").into(), folder.into())
             }
             Card::Failed { title, why, .. } => (Icon::Error, Tone::Bad, title.clone(), why.clone()),
-            Card::Said { title, detail, .. } => (Icon::Success, Tone::Good, title.clone(), detail.clone()),
+            Card::Said { title, detail, undo, kept } => {
+                let detail = match undo {
+                    Some(left) if !self.can_undo(left, cx) => {
+                        let kept = if *kept {
+                            " The one from before the import is in its version history."
+                        } else {
+                            ""
+                        };
+                        format!("{detail} The design has changed since.{kept}").into()
+                    }
+                    _ => detail.clone(),
+                };
+                (Icon::Success, Tone::Good, title.clone(), detail)
+            }
         };
         let colour = tone.colour(cx);
         let button = |name: &'static str, label: &'static str| {
             Button::new((name, id)).outline().small().label(label).flex_none()
         };
         let action = match card {
-            Card::Working { .. } => Some(
-                button("card-stop", "Stop").on_click(cx.listener(move |this, _, _, cx| this.dismiss(id, cx))),
-            ),
+            Card::Working { progress, .. } => {
+                let progress = progress.clone();
+                Some(button("card-stop", "Stop").on_click(cx.listener(move |this, _, _, cx| {
+                    progress.stop();
+                    this.dismiss(id, cx);
+                })))
+            }
             Card::Ready(file) | Card::Failed { again: Some(file), .. } => {
                 let file = file.clone();
                 Some(button("card-save", "Save as…").on_click(cx.listener(move |this, _, window, cx| {
@@ -520,14 +666,10 @@ impl Transfer {
                 let path = path.clone();
                 Some(button("card-show", "Show in folder").on_click(move |_, _, cx| cx.reveal_path(&path)))
             }
-            Card::Said { undo: true, .. } => {
-                Some(button("card-undo", "Undo").on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(place) = &this.place {
-                        place.session.update(cx, |session, cx| session.undo(cx));
-                    }
-                    this.dismiss(id, cx);
-                })))
-            }
+            Card::Said { undo: Some(left), .. } if self.can_undo(left, cx) => Some(
+                button("card-undo", "Undo")
+                    .on_click(cx.listener(move |this, _, _, cx| this.undo_import(id, cx))),
+            ),
             _ => None,
         };
         let body = div()
@@ -568,9 +710,15 @@ impl Transfer {
                         .on_click(cx.listener(move |this, _, _, cx| this.dismiss(id, cx))),
                 )
             })
-            .when(matches!(card, Card::Working { .. }), |el| {
-                el.child(div().absolute().left_0().right_0().bottom_0().child(bits::working(cx)))
-            });
+            .when_some(
+                match card {
+                    Card::Working { progress, .. } => Some(progress.share()),
+                    _ => None,
+                },
+                |el, share| {
+                    el.child(div().absolute().left_0().right_0().bottom_0().child(bits::filling(share, cx)))
+                },
+            );
         if cx.reduce_motion() {
             return body.into_any_element();
         }
@@ -584,7 +732,7 @@ impl Transfer {
 }
 
 /// Where the first file goes: documents, or failing that home.
-fn first_folder() -> PathBuf {
+pub(crate) fn first_folder() -> PathBuf {
     let home = std::env::home_dir().unwrap_or_default();
     Some(home.join("Documents")).filter(|p| p.is_dir()).unwrap_or(home)
 }

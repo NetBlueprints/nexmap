@@ -109,7 +109,15 @@ commands! {
         "Go to the racks" Rack Project "rack designer cabinet switch" => k::OpenRacks;
         "Present" Fullscreen Project "presentation full screen slideshow show read-only" => k::Present;
         "Topology outline" Docs Project "text list screen reader accessibility read summary" => k::ShowOutline;
+        "Version history" History Project "earlier versions restore snapshot named backup" => k::ShowHistory;
+        "Compare with a file" Compare Project "colleague diff changes other" => k::CompareFile;
+        "Import" Import Project "csv drawio visio configuration picture floor plan" => e::Import;
+        "Export" Export Project "pdf svg png print document" => e::Export;
+        "Protect with a password" Lock Project "encrypt secure change remove" => transfer::SetPassword;
+        "Save a safe copy" Redact Project "redact share anonymous private" => transfer::SafeCopy;
         "Settings" Settings Nothing "preferences options theme grid" => k::OpenSettings;
+        "Save settings to a file" Settings Nothing "export backup preferences" => k::SaveSettings;
+        "Read settings from a file" Settings Nothing "import preferences" => k::ReadSettings;
         "Change between light and dark" ThemeDark Nothing "theme mode appearance" => k::ToggleTheme;
         "Turn sound on or off" Sound Nothing "mute volume audio" => k::ToggleSound;
         "Full screen" Maximise Nothing "window" => k::ToggleFullScreen;
@@ -197,10 +205,6 @@ commands! {
         "Colour by status" ColourBy Nothing "color" => e::ColourByStatus;
         "Colour by vendor" ColourBy Nothing "color maker" => e::ColourByVendor;
         "Colour by nothing" ColourBy Nothing "color off plain" => e::NoColours;
-        "Import" Import Nothing "csv drawio visio configuration" => e::Import;
-        "Export" Export Nothing "pdf svg png print document" => e::Export;
-        "Protect with a password" Lock Nothing "encrypt secure change remove" => transfer::SetPassword;
-        "Save a safe copy" Redact Nothing "redact share anonymous private" => transfer::SafeCopy;
         "Show or hide the library" SidebarLeft Nothing "panel devices sidebar" => e::ToggleLibrary;
         "Show or hide the inspector" SidebarRight Nothing "panel details sidebar" => e::ToggleInspector;
         "Show or hide the panels" BottomPanel Nothing "bottom tables" => e::TogglePanel;
@@ -246,6 +250,7 @@ commands! {
         "Projects as a table" Table Nothing "list layout" => h::ShowTable;
         "Projects by status" Layers Nothing "board columns kanban" => h::ShowBoard;
         "Undo the last change" Undo Nothing "back" => h::Undo;
+        "Redo the last change" Redo Nothing "again" => h::Redo;
         "Look for files again" Refresh Nothing "reload rescan" => h::Refresh;
     }
     Home "HomeList" {

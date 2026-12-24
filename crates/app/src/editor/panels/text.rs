@@ -9,6 +9,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     *,
 };
+use nexmap_library::VersionReason;
 use nexmap_plan::nextext::{self, NexTextPlan, Parsed, Severity};
 
 use super::{Panel, bar};
@@ -92,7 +93,12 @@ impl Panel {
             return;
         }
         let parsed = self.text.parsed.clone();
-        if self.edit("Apply text", cx, |document| drop(nextext::apply(document, &parsed))) {
+        let applied = self.session.update(cx, |session, cx| {
+            session.edit_large(VersionReason::BeforeNexText, "Apply text", cx, |document| {
+                drop(nextext::apply(document, &parsed));
+            })
+        });
+        if applied {
             audio::play(Sound::Success, cx);
             self.canvas.update(cx, |canvas, cx| canvas.fit(cx));
         }

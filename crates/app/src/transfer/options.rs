@@ -61,6 +61,14 @@ impl ExportWindow {
                     .into_any_element(),
                 );
             }
+            Kind::InstallPacket => {
+                let types = [(false, "PDF"), (true, "PNG")];
+                let choose = Self::pick(cx, |c, v| c.packet_png = v);
+                out.push(
+                    field("File type", segments("packet", "File type", &types, c.packet_png, cx, choose), cx)
+                        .into_any_element(),
+                );
+            }
             Kind::Documentation => {
                 let types = [(false, "Web page"), (true, "Markdown")];
                 let choose = Self::pick(cx, |c, v| c.markdown = v);
@@ -126,6 +134,7 @@ impl ExportWindow {
         }
         let sized = (kind == Kind::Diagram && c.picture != Picture::Svg)
             || (kind == Kind::RackDrawing && c.rack_picture == RackPicture::Png)
+            || (kind == Kind::InstallPacket && c.packet_png)
             || kind == Kind::Package;
         if sized {
             let sizes = [(1, "1×"), (2, "2×"), (3, "3×"), (4, "4×")];

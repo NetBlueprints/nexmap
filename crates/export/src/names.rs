@@ -103,9 +103,9 @@ pub fn file_name(stem: &str, ext: &str) -> String {
     format!("{stem}.{ext}")
 }
 
-/// Today as `YYYY-MM-DD`, in UTC.
+/// Today as `YYYY-MM-DD`, where the person is.
 pub(crate) fn today() -> String {
-    nexmap_model::now().chars().take(10).collect()
+    jiff::ZonedDateTime::now().strftime("%Y-%m-%d").to_string()
 }
 
 #[cfg(test)]

@@ -9,9 +9,9 @@ use std::{
 use gpui_kit::{Image, ImageFormat, SharedString};
 use jiff::{Timestamp, tz::TimeZone};
 use nexmap_art::Icon;
-use nexmap_engine::topology::display_name;
+use nexmap_engine::topology::{display_name, is_parked};
 use nexmap_export::{
-    Export,
+    Export, Stamp,
     config::{self, Configs, Fit, Syntax},
     csv,
     diagram::{self, DiagramOptions, Scope},
@@ -273,6 +273,8 @@ pub struct Choices {
     pub selection: HashSet<Id>,
     pub picture: Picture,
     pub rack_picture: RackPicture,
+    /// The install packet as pictures instead of a PDF.
+    pub packet_png: bool,
     pub markdown: bool,
     pub scale: u8,
     pub ground: Ground,
@@ -293,6 +295,8 @@ pub struct Choices {
     pub sealed: Sealed,
     /// `YYYY-MM-DD`, where the person is.
     pub date: String,
+    /// The person's name, for the drawings and documents that have a place for it.
+    pub author: String,
 }
 
 impl Default for Choices {
@@ -303,6 +307,7 @@ impl Default for Choices {
             selection: HashSet::new(),
             picture: Picture::Png,
             rack_picture: RackPicture::Pdf,
+            packet_png: false,
             markdown: false,
             scale: 2,
             ground: Ground::White,
@@ -333,11 +338,14 @@ impl Default for Choices {
             keep_hardware: true,
             sealed: Sealed::Plain,
             date: Timestamp::now().to_zoned_datetime(TimeZone::system()).strftime("%Y-%m-%d").to_string(),
+            author: String::new(),
         }
     }
 }
 
 const DARK: [u8; 3] = [0x0f, 0x0f, 0x0f];
+/// Dots to the inch of an install packet's pages at a size of 1.
+const PACKET_DOTS: f64 = 100.;
 /// The longest side of a preview, in pixels.
 const PREVIEW: f64 = 1600.;
 /// Rows of a list that are shown before the file is saved.
@@ -384,7 +392,12 @@ impl Choices {
                 Drawn::Blueprint => Projection::Blueprint,
             },
             date: self.date.clone(),
+            author: self.author.clone(),
         }
+    }
+
+    fn stamp(&self) -> Stamp {
+        Stamp { date: self.date.clone(), author: self.author.clone() }
     }
 
     fn elevation(&self) -> ElevationOptions {
@@ -393,6 +406,7 @@ impl Choices {
             cables: self.cables,
             names: self.names,
             ground: (self.ground != Ground::Clear).then_some([255; 3]),
+            author: self.author.clone(),
         }
     }
 
@@ -423,6 +437,7 @@ impl Choices {
             Kind::Package => true,
             Kind::Diagram if self.picture != Picture::Svg => large || self.scale > 2,
             Kind::Diagram | Kind::Pdf | Kind::Viewer | Kind::Documentation | Kind::Configs => large,
+            Kind::InstallPacket if self.packet_png => true,
             Kind::RackDrawing | Kind::InstallPacket => design.racks.len() > 12,
             Kind::Labels => design.rack_cables.len() > 1500,
             _ => false,
@@ -491,9 +506,13 @@ pub fn make(design: &Document, choices: &Choices) -> Result<Export, String> {
         }
         Kind::Pdf => pages::pdf(design, &diagram, &PdfOptions { page, pages: choices.pages }),
         Kind::Viewer => viewer::html(design, &diagram),
-        Kind::Documentation if choices.markdown => document::markdown(design, &choices.date),
+        Kind::Documentation if choices.markdown => document::markdown(design, choices.stamp()),
         Kind::Documentation => document::html(design, &diagram),
-        Kind::InstallPacket => racks::install_packet(design, scope, choices.paper, &choices.date),
+        Kind::InstallPacket if choices.packet_png => {
+            let dots = scale * PACKET_DOTS;
+            racks::install_packet_png(design, scope, choices.paper, choices.stamp(), dots).map_err(words)?
+        }
+        Kind::InstallPacket => racks::install_packet(design, scope, choices.paper, choices.stamp()),
         Kind::Inventory => csv::inventory(design, &choices.scope(design)),
         Kind::Links => csv::links(design, &choices.scope(design)),
         Kind::Rules => csv::rules(design),
@@ -602,6 +621,20 @@ fn sketch(design: &Document, choices: &Choices) -> Result<Shown, String> {
     Shown::png(export.bytes).ok_or_else(|| "The preview could not be drawn.".into())
 }
 
+/// A small picture of a whole design: its diagram, or its racks if that is all it has.
+pub fn preview(design: &Document) -> Result<Option<Shown>, String> {
+    let drawn = !design.objects.is_empty() || design.devices.iter().any(|d| !is_parked(d));
+    let choices = Choices::default();
+    if drawn {
+        sketch(design, &choices).map(Some)
+    } else if design.racks.is_empty() {
+        Ok(None)
+    } else {
+        sketch_racks(design, &Choices { kind: Kind::RackDrawing, rack_picture: RackPicture::Png, ..choices })
+            .map(Some)
+    }
+}
+
 fn sketch_racks(design: &Document, choices: &Choices) -> Result<Shown, String> {
     let reach = choices.covers();
     // The first rack stands for them all on a page, as each has a page of its own.
@@ -656,12 +689,12 @@ pub fn view(design: &Document, choices: &Choices) -> Result<View, String> {
             caption: Some("The first page. Cables, power cords and outlets follow as tables."),
         },
         Kind::Documentation if choices.markdown => {
-            let text = document::markdown(design, &choices.date);
+            let text = document::markdown(design, choices.stamp());
             let text = String::from_utf8_lossy(&text.bytes).into_owned();
             View::Text(Arc::new(text.lines().map(|l| SharedString::from(l.to_owned())).collect()))
         }
         Kind::Documentation => View::Document {
-            outline: Arc::new(document::outline(design, &choices.date)),
+            outline: Arc::new(document::outline(design, choices.stamp())),
             picture: if design.devices.is_empty() { None } else { Some(sketch(design, choices)?) },
         },
         Kind::Inventory
@@ -877,6 +910,49 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_name_and_the_day_go_where_there_is_a_place_for_them() {
+        let mut design = office();
+        design.racks.insert(nexmap_model::Rack::new("CR1", 12));
+        let choices = |kind| Choices {
+            kind,
+            author: "Robin Example".into(),
+            date: "2026-03-14".into(),
+            ..Default::default()
+        };
+        let text =
+            |choices: &Choices| String::from_utf8_lossy(&make(&design, choices).unwrap().bytes).into_owned();
+        let blueprint =
+            Choices { projection: Drawn::Blueprint, picture: Picture::Svg, ..choices(Kind::Diagram) };
+        for choices in [
+            blueprint,
+            choices(Kind::Documentation),
+            Choices { markdown: true, ..choices(Kind::Documentation) },
+        ] {
+            let text = text(&choices);
+            assert!(text.contains("Robin Example") && text.contains("2026-03-14"), "{:?}", choices.kind);
+            assert!(!super::make(&design, &Choices { author: String::new(), ..choices }).is_err());
+        }
+        // Nothing that is a list, or goes to a stranger, names anyone.
+        for kind in [Kind::Inventory, Kind::Links, Kind::Viewer, Kind::SafeCopy] {
+            assert!(!text(&choices(kind)).contains("Robin Example"), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn an_install_packet_comes_as_pictures_too() {
+        let mut design = office();
+        design.racks.insert(nexmap_model::Rack::new("CR1", 12));
+        let made = make(
+            &design,
+            &Choices { kind: Kind::InstallPacket, packet_png: true, scale: 1, ..Default::default() },
+        )
+        .unwrap();
+        assert!(made.file_name.ends_with(".zip"), "{}", made.file_name);
+        assert!(String::from_utf8_lossy(&made.bytes).contains("page-01.png"));
+        assert!(made.notes[0].contains("pages"));
     }
 
     #[test]

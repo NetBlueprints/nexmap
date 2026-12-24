@@ -2,7 +2,7 @@ use gpui_kit::{AnyView, App, AppContext as _, Window};
 use nexmap_model::Document;
 use nexmap_plan::templates;
 
-use super::{Density, Section, SettingsView, Spark, TextSize};
+use super::{Density, Motion, Section, SettingsView, Spark, TextSize};
 use crate::{frames::Shot, intro::Look, shell::Shell};
 
 pub fn shots() -> Vec<Shot> {
@@ -15,7 +15,7 @@ pub fn shots() -> Vec<Shot> {
             super::change(cx, |s| {
                 s.look = look;
                 s.name = "Robin".into();
-                s.reduce_motion = true;
+                s.motion = Motion::Less;
                 if unusual {
                     (s.spark, s.density, s.text) = (Spark::Orange, Density::Compact, TextSize::Large);
                     s.keys.insert("canvas::TidyUp".into(), "ctrl-shift-t".into());
@@ -47,6 +47,7 @@ pub fn shots() -> Vec<Shot> {
         ("settings-clash", full, Section::Shortcuts, "zoom in", false),
         ("settings-none", full, Section::Appearance, "zzz", false),
         ("settings-unusual", full, Section::Appearance, "", true),
+        ("settings-small-library", small, Section::Library, "", false),
         ("settings-small", small, Section::Appearance, "", false),
         ("settings-small-canvas", small, Section::Canvas, "", false),
         ("settings-small-shortcuts", small, Section::Shortcuts, "", false),

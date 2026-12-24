@@ -7,7 +7,7 @@ mod stock;
 use nexmap_model::{Document, Id, Rect};
 use std::collections::HashSet;
 
-use crate::{Export, draw::Drawing, names, pdf, raster, svg, svg::Fonts};
+use crate::{Export, draw::Drawing, names, pdf, progress, raster, svg, svg::Fonts};
 
 pub use content::{Fields, Kind, Label, LabelLine, labels};
 pub use layout::{Job, JobOptions, Style, TapeLength};
@@ -29,7 +29,17 @@ pub fn pdf(document: &Document, job: &Job) -> Option<Export> {
     if job.pages == 0 {
         return None;
     }
-    let pages: Vec<Drawing> = (0..job.pages).map(|i| job.page(i)).collect();
+    let mut halves = progress::stage(2);
+    halves.next();
+    let mut parts = progress::stage(job.pages);
+    let pages: Vec<Drawing> = (0..job.pages)
+        .map(|i| {
+            parts.next();
+            job.page(i)
+        })
+        .collect();
+    drop(parts);
+    halves.next();
     let mut notes = vec!["Print at 100%, not “fit to page”, or the labels will not line up.".to_owned()];
     notes.extend(job.notes());
     Some(Export {

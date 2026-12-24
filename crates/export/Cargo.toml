@@ -17,6 +17,7 @@ nexmap-rack.workspace = true
 nexmap-art.workspace = true
 base64 = "0.22"
 flate2 = "1"
+jiff = "1.1"
 jpeg-encoder = "0.7"
 pdf-writer = "0.16"
 qrcode = { version = "0.15", default-features = false }

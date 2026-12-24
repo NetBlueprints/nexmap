@@ -13,7 +13,7 @@ use crate::{
     document,
     names::{self, line, plural},
     pages::{self, Pages, PdfOptions},
-    racks,
+    progress, racks,
     sheet::{Page, Paper},
 };
 
@@ -85,6 +85,9 @@ fn validation(document: &Document) -> String {
     out
 }
 
+/// The steps of [`handoff`], for telling how far along it is.
+const PARTS: usize = 6;
+
 /// The whole project: the editable file, the diagram as SVG, PNG and PDF, the lists,
 /// the documentation, and for racks their drawings and install packet.
 pub fn handoff(document: &Document, options: &PackageOptions) -> Result<Export, ExportError> {
@@ -96,29 +99,37 @@ pub fn handoff(document: &Document, options: &PackageOptions) -> Result<Export, 
         None => nexmap_model::to_json(document).map_err(|_| ExportError::Package)?.into_bytes(),
     };
     files.push(("project.nexmap".into(), project));
+    // The drawings are most of the work: the PNG alone is about half.
+    let mut parts = progress::stage(PARTS);
     let mut add = |name: &str, export: Export| {
+        progress::check();
         notes.extend(export.notes);
         files.push((name.to_owned(), export.bytes));
     };
+    parts.next();
     add("diagram.svg", diagram::svg(document, &diagram));
     // A picture too large for this computer should not cost the rest of the package.
     let mut missing = None;
+    parts.next();
     match diagram::png(document, &diagram, options.scale) {
         Ok(png) => add("diagram.png", png),
         Err(error) => missing = Some(error),
     }
     let page = Page { paper: options.paper, landscape: true };
+    parts.next();
     add("diagram.pdf", pages::pdf(document, &diagram, &PdfOptions { page, pages: Pages::Auto }));
+    parts.next();
     add("documentation.html", document::html(document, &diagram));
-    add("documentation.md", document::markdown(document, &diagram.date));
+    add("documentation.md", document::markdown(document, diagram.stamp()));
     add("inventory.csv", csv::inventory(document, &Scope::Whole));
     add("links.csv", csv::links(document, &Scope::Whole));
     if !document.invariants.is_empty() || !document.custom_rules.is_empty() {
         add("rules.csv", csv::rules(document));
     }
+    parts.next();
     if !document.racks.is_empty() {
         let all = RackScope::All;
-        add("racks/install-packet.pdf", racks::install_packet(document, all, options.paper, &diagram.date));
+        add("racks/install-packet.pdf", racks::install_packet(document, all, options.paper, diagram.stamp()));
         add("racks/elevation.svg", racks::elevation_svg(document, all, &racks::ElevationOptions::default()));
         add("racks/cables.csv", csv::cable_schedule(document, all));
         add("racks/power-cords.csv", csv::power_cords(document, all));
@@ -126,6 +137,7 @@ pub fn handoff(document: &Document, options: &PackageOptions) -> Result<Export, 
         add("racks/bill-of-materials.csv", csv::bill_of_materials(document, all));
     }
     files.push(("validation-report.txt".into(), validation(document).into_bytes()));
+    parts.next();
     if options.configs {
         let configs = config::Configs::new(document);
         let mut used = config::UsedNames::default();
@@ -133,6 +145,7 @@ pub fn handoff(document: &Document, options: &PackageOptions) -> Result<Export, 
             config::is_configurable(d) && !matches!(config::default_syntax(d).1, config::Fit::Unsupported(_))
         };
         for device in document.devices.iter().filter(supported) {
+            progress::check();
             let config = configs.build(device, None);
             files.push((format!("configs/{}", used.unique(config.file_name)), config.text.into_bytes()));
         }

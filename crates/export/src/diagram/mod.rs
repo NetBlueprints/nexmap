@@ -20,6 +20,7 @@ use crate::{
     draw::{Affine, Anchor, Drawing, Item, Paint, Seg, Text},
     fonts::{self, Font},
     names, raster,
+    sheet::Stamp,
     svg::{self, Fonts},
 };
 
@@ -46,6 +47,14 @@ pub struct DiagramOptions {
     pub projection: Projection,
     /// `YYYY-MM-DD`, for the title block.
     pub date: String,
+    /// Who drew it, for the title block. Empty when nobody is to be named.
+    pub author: String,
+}
+
+impl DiagramOptions {
+    pub(crate) fn stamp(&self) -> Stamp {
+        Stamp { date: self.date.clone(), author: self.author.clone() }
+    }
 }
 
 impl Default for DiagramOptions {
@@ -58,6 +67,7 @@ impl Default for DiagramOptions {
             ground: Some(colour::WHITE),
             projection: Projection::Flat,
             date: names::today(),
+            author: String::new(),
         }
     }
 }
