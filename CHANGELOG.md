@@ -2,6 +2,59 @@
 
 Notable changes, newest first. Versions follow [Semantic Versioning](https://semver.org).
 
+## 0.2.0
+
+The features the web version had and this one did not, and many it never had.
+
+### Fixed
+
+- **Editing a note no longer takes its formatting out.** In 0.1.0, changing the
+  words of a note removed its bold, lists and alignment.
+- Seven rare ways to lose work, such as closing the window while a first save
+  fails, are gone.
+- A copy of a password-protected version is now a project of its own. Before, it
+  could be taken for the original.
+- Giving duplicate VLANs new numbers keeps the first, and never picks a number
+  that is in use or reserved.
+- Dates on drawings follow your time zone.
+
+### Racks
+
+- See your racks in 3D: turn round them, open them and follow the cables.
+- Notes, a title block and a cable legend beside each rack, on screen and in
+  what you export.
+- Drag the end of a cable to another port. Connect many ports at once, clone a
+  rack, and copy gear between racks.
+- Compare the cables that are drawn with the links on the diagram, and settle the
+  differences.
+- Put rack gear that is missing from the diagram on it, in one step.
+
+### Diagram
+
+- Write notes and descriptions with headings, lists, bold and code.
+- Keep places as a tree of sites, buildings, floors and rooms.
+- Every port shows its details and everything along its cable.
+- Have a broken rule put right, one or all together. You see each change first.
+- Before a delete, NexMap tells you which rules it would break.
+- Save your rules to a file and use them in another project.
+- Route links round devices, join devices into one network, and connect them to
+  the internet.
+
+### Projects and files
+
+- Look at an earlier version before you bring it back, name it, or save it as a
+  file. A version is kept before every large change.
+- Compare a design with a file from someone else.
+- Import pictures, such as a floor plan, and several files together.
+- Choose exactly what an install packet holds, as PDF or as pictures.
+- Take your settings to another computer.
+
+### Safer with files from others
+
+- Pictures lose the note of where a photograph was taken, also inside SVG files.
+- Pictures made to use up memory or time are refused, or left out of a design
+  that holds them.
+
 ## 0.1.0
 
 The first version of NexMap for the desktop, for Linux, macOS and Windows. It
@@ -27,3 +80,4 @@ opens files from the web version.
   time you open them.
 - The macOS version is for Apple silicon only.
 - Pictures cannot be imported from a file yet. Paste them onto the drawing.
+- Editing a note takes its formatting out. Version 0.2.0 fixes this.

@@ -1117,6 +1117,6 @@ fn sheet(pen: &mut Pen, look: &Look, paper: Paper, cx: &mut App) {
         y + 53.,
         style(8.5, paper.muted, true),
     );
-    let date: String = project.updated_at.chars().take(10).collect();
+    let date = nexmap_model::local_day(&project.updated_at);
     write(format!("DATE {date}"), x + 135., y + 53., style(8.5, paper.muted, true));
 }

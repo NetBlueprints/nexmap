@@ -179,7 +179,7 @@ pub fn write(document: &Document, rack: &str, what: Written) -> Vec<Block> {
             if !place.is_empty() {
                 blocks.push(line(format!("Location: {place}")));
             }
-            let date: String = document.project.updated_at.chars().take(10).collect();
+            let date = nexmap_model::local_day(&document.project.updated_at);
             if !date.is_empty() {
                 blocks.push(line(format!("Date: {date}")));
             }
@@ -429,7 +429,7 @@ mod tests {
         let gear = [with_ports(racked("sw", Switch, 10, 1), 3), with_ports(racked("srv", Server, 2, 1), 2)];
         let mut doc = document([rack("r1", 12)], gear, [cable("1", ("sw", "sw-0"), ("srv", "srv-0"))]);
         doc.rack_cables.update("1", |c| c.color = "#2563EB".into());
-        doc.project.updated_at = "2026-03-14T09:00:00Z".into();
+        doc.project.updated_at = "2026-03-14T12:00:00Z".into();
         doc
     }
     fn text(doc: &Document, id: &Id) -> Vec<String> {
