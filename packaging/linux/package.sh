@@ -103,7 +103,11 @@ if [[ -n "${APPIMAGETOOL:-}" ]]; then
   cat >"$app/AppRun" <<'RUN'
 #!/bin/sh
 here="$(dirname "$(readlink -f "$0")")"
-export LD_LIBRARY_PATH="$here/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+# The system's own keyboard library knows its keyboard files best. Ours is for systems
+# that have none.
+if ! ldconfig -p 2>/dev/null | grep -q 'libxkbcommon-x11\.so\.0'; then
+  export LD_LIBRARY_PATH="$here/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+fi
 exec "$here/usr/bin/nexmap" "$@"
 RUN
   chmod +x "$app/AppRun"
