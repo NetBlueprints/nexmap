@@ -1,0 +1,94 @@
+//! Small pieces shared by every screen, from the Signal design language.
+
+use gpui_kit::{component::ActiveTheme as _, *};
+use nexmap_art::Icon;
+
+use crate::{
+    assets::icon,
+    theme::{MONO, Signal},
+};
+
+/// The voice of the interface: names a section, column or field.
+pub fn eyebrow(text: impl Into<SharedString>, cx: &App) -> Div {
+    div()
+        .font_family(MONO)
+        .text_size(px(10.5))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(cx.theme().muted_foreground)
+        .child(text.into().to_uppercase())
+}
+
+/// Names, numbers and dates that should line up.
+pub fn figures(text: impl Into<SharedString>) -> Div {
+    div().font_family(MONO).text_xs().child(text.into())
+}
+
+/// A flat panel with a hairline edge.
+pub fn card(cx: &App) -> Div {
+    div().border_1().border_color(cx.theme().border).bg(cx.theme().background).rounded(cx.theme().radius)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    Good,
+    Fair,
+    Warning,
+    Bad,
+    Info,
+    Neutral,
+}
+
+impl Tone {
+    pub fn colour(self, cx: &App) -> Hsla {
+        let signal = Signal::of(cx);
+        match self {
+            Self::Good => signal.good,
+            Self::Fair => signal.fair,
+            Self::Warning => signal.warning,
+            Self::Bad => signal.bad,
+            Self::Info => signal.info,
+            Self::Neutral => cx.theme().muted_foreground,
+        }
+    }
+}
+
+/// A status in a word, with a dot in its colour. Never colour alone.
+pub fn badge(tone: Tone, text: impl Into<SharedString>, cx: &App) -> Div {
+    let colour = tone.colour(cx);
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_1p5()
+        .px_2()
+        .py_0p5()
+        .rounded(px(3.))
+        .border_1()
+        .border_color(colour.opacity(0.25))
+        .bg(colour.opacity(0.08))
+        .text_xs()
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(colour)
+        .child(div().size(px(6.)).rounded_full().bg(colour))
+        .child(text.into())
+}
+
+/// What a screen shows when there is nothing in it: say what is missing, and
+/// what to do. Add a button as a child.
+pub fn empty_state(
+    glyph: Icon,
+    title: impl Into<SharedString>,
+    hint: impl Into<SharedString>,
+    cx: &App,
+) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap_2()
+        .p_8()
+        .child(div().text_color(cx.theme().muted_foreground).child(icon(glyph).size(px(32.))))
+        .child(div().font_weight(FontWeight::SEMIBOLD).child(title.into()))
+        .child(div().text_sm().text_color(cx.theme().muted_foreground).child(hint.into()))
+}

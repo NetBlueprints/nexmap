@@ -4,7 +4,7 @@ use gpui_kit::{component::ThemeMode, *};
 use nexmap_app::{audio, editor, shell::Shell, theme};
 
 fn main() {
-    application().with_assets(assets::Assets).run(|cx| {
+    application().with_assets(nexmap_app::assets::Assets).run(|cx| {
         init(cx);
         theme::init(ThemeMode::Dark, cx);
         audio::init(cx);

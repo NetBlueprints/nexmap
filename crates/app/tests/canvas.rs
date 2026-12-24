@@ -1,5 +1,7 @@
 //! Drives the canvas with real pointer and key events.
 
+#![allow(clippy::unwrap_used)]
+
 use std::collections::HashSet;
 
 use gpui_kit::{

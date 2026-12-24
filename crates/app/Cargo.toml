@@ -29,9 +29,13 @@ gpui-kit = "1.1.0"
 gpui_renderer_wgpu = { version = "=0.3.0", optional = true }
 image = { version = "0.25", default-features = false, features = ["png"], optional = true }
 serde_json = "1.0"
+futures = { version = "0.3", default-features = false, features = ["std"] }
 nexmap-sound.workspace = true
 nexmap-art.workspace = true
+nexmap-engine.workspace = true
+nexmap-library.workspace = true
 nexmap-model.workspace = true
 
 [dev-dependencies]
+tempfile = "3"
 gpui-kit = { version = "1.1.0", features = ["test-support"] }

@@ -63,8 +63,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     for (name, mode, width, height, build) in SHOTS.iter().filter(|shot| shot.0.contains(&wanted)) {
         let text = Arc::new(gpui_renderer_wgpu::CosmicTextSystem::new(theme::SANS));
-        let mut cx =
-            HeadlessAppContext::with_platform(text, Arc::new(assets::Assets), current_headless_renderer);
+        let mut cx = HeadlessAppContext::with_platform(
+            text,
+            Arc::new(nexmap_app::assets::Assets),
+            current_headless_renderer,
+        );
         cx.update(|cx| {
             init(cx);
             theme::init(*mode, cx);
