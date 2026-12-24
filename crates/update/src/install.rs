@@ -589,7 +589,19 @@ fn says_its_version(program: &Path, version: &Version) -> Result<(), Error> {
     let mut command = Command::new(program);
     command.arg("--version").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
     outside(&mut command);
-    let mut child = command.spawn().map_err(|_| Error::DoesNotStart)?;
+    // A file that was just written can be held open for a moment longer, by a program
+    // that was starting at the time. It is not the fault of the new version.
+    let mut tries = 0;
+    let mut child = loop {
+        match command.spawn() {
+            Ok(child) => break child,
+            Err(e) if e.kind() == io::ErrorKind::ExecutableFileBusy && tries < 40 => {
+                tries += 1;
+                thread::sleep(Duration::from_millis(50));
+            }
+            Err(_) => return Err(Error::DoesNotStart),
+        }
+    };
     let began = Instant::now();
     loop {
         match child.try_wait() {
