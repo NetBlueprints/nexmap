@@ -1,1 +1,38 @@
+//! Projects on disk: the user's files, and a catalogue that organises them.
+//!
+//! The `.nexmap` file is the truth for a design. The catalogue holds what
+//! surrounds it: folders, tags, tasks, versions, drafts and the search index.
+//! Losing the catalogue never loses a design.
+//!
+//! Every call blocks. [`Library`] is `Send`, so keep it on a background thread.
 
+mod design;
+mod error;
+mod files;
+mod library;
+mod retention;
+mod scan;
+mod schema;
+mod seal;
+mod search;
+mod session;
+mod tasks;
+#[cfg(test)]
+mod tests;
+mod types;
+mod vault;
+mod versions;
+
+pub use error::{Error, Result};
+pub use files::MAX_FILE_BYTES;
+pub use library::{Library, Places};
+pub use retention::{MAX_AUTOMATIC, MAX_NAMED};
+pub use session::OpenProject;
+pub use types::*;
+pub use vault::MIN_PASSWORD;
+
+use time::OffsetDateTime;
+
+pub(crate) fn now() -> Millis {
+    (OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000) as Millis
+}

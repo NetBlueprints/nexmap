@@ -1,0 +1,383 @@
+//! The plain data the library hands out and takes in.
+
+use std::path::PathBuf;
+
+use nexmap_model::{Document, Id};
+use time::Date;
+
+use crate::{Error, session::OpenProject};
+
+/// Milliseconds since 1970, UTC.
+pub type Millis = i64;
+
+macro_rules! words {
+    ($(#[$meta:meta])* $name:ident { $($(#[$vmeta:meta])* $variant:ident = $word:literal, $label:literal;)+ }) => {
+        $(#[$meta])*
+        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+        pub enum $name { $($(#[$vmeta])* $variant,)+ }
+
+        impl $name {
+            pub const ALL: &[Self] = &[$(Self::$variant,)+];
+
+            /// The word to show a person.
+            pub fn label(self) -> &'static str {
+                match self { $(Self::$variant => $label,)+ }
+            }
+
+            /// The word the catalogue stores. It never changes, so settings can keep it too.
+            pub fn word(self) -> &'static str {
+                match self { $(Self::$variant => $word,)+ }
+            }
+
+            /// The default for a word it does not know.
+            pub fn from_word(word: &str) -> Self {
+                match word { $($word => Self::$variant,)+ _ => Self::default() }
+            }
+        }
+    };
+}
+
+words! {
+    /// How far along a project is.
+    Status {
+        #[default] Idea = "idea", "Idea";
+        Designing = "designing", "Designing";
+        InReview = "in-review", "In review";
+        Building = "building", "Building";
+        Live = "live", "Live";
+        Archived = "archived", "Archived";
+    }
+}
+
+words! {
+    TaskState {
+        #[default] ToDo = "to-do", "To do";
+        Doing = "doing", "Doing";
+        Done = "done", "Done";
+    }
+}
+
+words! {
+    Priority {
+        Low = "low", "Low";
+        #[default] Normal = "normal", "Normal";
+        High = "high", "High";
+        Urgent = "urgent", "Urgent";
+    }
+}
+
+words! {
+    /// Why a version was kept.
+    VersionReason {
+        Named = "named", "Saved version";
+        #[default] Auto = "auto", "While editing";
+        Opened = "opened", "When opened";
+        BeforeImport = "before-import", "Before an import";
+        BeforeNexText = "before-nextext", "Before applying NexText";
+        BeforeTemplate = "before-template", "Before adding a template";
+        BeforeFixes = "before-fixes", "Before automatic fixes";
+        BeforeRestore = "before-restore", "Before a restore";
+        BeforeOverwrite = "before-overwrite", "Before replacing changes on disk";
+    }
+}
+
+words! {
+    ActivityKind {
+        #[default] Other = "other", "Changed";
+        Created = "created", "Created";
+        Added = "added", "Added to the library";
+        Opened = "opened", "Opened";
+        Saved = "saved", "Saved";
+        Renamed = "renamed", "Renamed";
+        Moved = "moved", "File moved";
+        Status = "status", "Status changed";
+        TaskAdded = "task-added", "Task added";
+        TaskDone = "task-done", "Task done";
+        Version = "version", "Version saved";
+        Protected = "protected", "Password set";
+        Unprotected = "unprotected", "Password removed";
+        Trashed = "trashed", "Moved to trash";
+        Restored = "restored", "Restored from trash";
+    }
+}
+
+words! {
+    /// What a search matched.
+    MatchKind {
+        #[default] Project = "project", "Project";
+        Notes = "notes", "Notes";
+        Tag = "tag", "Tag";
+        Task = "task", "Task";
+        Device = "device", "Device";
+        Rack = "rack", "Rack";
+        Subnet = "subnet", "Subnet";
+    }
+}
+
+words! {
+    ProjectSort {
+        #[default] LastOpened = "last-opened", "Last opened";
+        Name = "name", "Name";
+        Modified = "modified", "Last changed";
+        Due = "due", "Due date";
+        Status = "status", "Status";
+    }
+}
+
+/// How much a design holds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Counts {
+    pub devices: u32,
+    pub links: u32,
+    pub racks: u32,
+}
+
+impl Counts {
+    pub fn of(doc: &Document) -> Self {
+        let n = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+        Self { devices: n(doc.devices.len()), links: n(doc.links.len()), racks: n(doc.racks.len()) }
+    }
+}
+
+/// One project as a list or card shows it.
+#[derive(Clone, Debug)]
+pub struct Project {
+    pub id: Id,
+    /// The file's name, without its ending, while the project is protected.
+    pub name: String,
+    pub path: PathBuf,
+    pub folder: Option<Id>,
+    pub tags: Vec<Id>,
+    pub status: Status,
+    pub pinned: bool,
+    /// Client or site. `None` too while a protected project is locked.
+    pub client: Option<String>,
+    pub notes: Option<String>,
+    pub due: Option<Date>,
+    /// `None` for a protected project.
+    pub counts: Option<Counts>,
+    pub open_issues: Option<u32>,
+    pub has_cover: bool,
+    /// Tasks not done, and all tasks.
+    pub open_tasks: u32,
+    pub tasks: u32,
+    pub added_at: Millis,
+    pub modified_at: Millis,
+    pub opened_at: Option<Millis>,
+    pub trashed_at: Option<Millis>,
+    pub protected: bool,
+    /// Protected, and not open in this window: its notes, tasks and versions cannot be read.
+    pub locked: bool,
+    /// The file was not where it was last seen.
+    pub missing: bool,
+    /// Work from a session that did not end with a save.
+    pub has_draft: bool,
+}
+
+/// Which projects to list. The default is everything outside the trash.
+#[derive(Clone, Debug, Default)]
+pub struct ProjectFilter {
+    /// `Some(None)` is projects in no folder.
+    pub folder: Option<Option<Id>>,
+    pub tag: Option<Id>,
+    pub status: Option<Status>,
+    pub pinned: Option<bool>,
+    /// Only what is in the trash.
+    pub trashed: bool,
+    pub sort: ProjectSort,
+}
+
+/// The details a person sets on a project, apart from its design.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ProjectDetails {
+    pub status: Status,
+    pub client: Option<String>,
+    pub notes: Option<String>,
+    pub due: Option<Date>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Folder {
+    pub id: Id,
+    pub parent: Option<Id>,
+    pub name: String,
+    pub projects: u32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tag {
+    pub id: Id,
+    pub name: String,
+    pub color: String,
+    pub projects: u32,
+}
+
+/// A task. Give it to `update_task` with changes to save them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Task {
+    pub id: Id,
+    pub project: Id,
+    pub title: String,
+    pub notes: String,
+    pub state: TaskState,
+    pub priority: Priority,
+    pub due: Option<Date>,
+    /// The object in the design it is about.
+    pub object: Option<Id>,
+    pub created_at: Millis,
+    pub done_at: Option<Millis>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct NewTask {
+    pub title: String,
+    pub notes: String,
+    pub state: TaskState,
+    pub priority: Priority,
+    pub due: Option<Date>,
+    pub object: Option<Id>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Milestone {
+    pub id: Id,
+    pub project: Id,
+    pub title: String,
+    pub due: Option<Date>,
+    pub done_at: Option<Millis>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Activity {
+    pub project: Id,
+    pub at: Millis,
+    pub kind: ActivityKind,
+    /// Empty for protected projects.
+    pub detail: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Version {
+    pub id: Id,
+    pub created_at: Millis,
+    pub reason: VersionReason,
+    /// Named versions are never dropped automatically.
+    pub name: Option<String>,
+    pub counts: Option<Counts>,
+    /// Bytes it takes up.
+    pub size: u64,
+    /// Kept under a password this window does not have.
+    pub locked: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct DraftInfo {
+    pub project: Id,
+    pub project_name: String,
+    pub saved_at: Millis,
+}
+
+/// Unsaved work found when a project is opened.
+#[derive(Clone, Debug)]
+pub struct Draft {
+    pub document: Document,
+    pub saved_at: Millis,
+    /// The file has changed since this work began.
+    pub file_changed: bool,
+}
+
+/// One thing a search found.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SearchHit {
+    pub project: Id,
+    pub project_name: String,
+    pub kind: MatchKind,
+    /// The device, rack, subnet, task or tag. `None` for the project itself or its notes.
+    pub object: Option<Id>,
+    pub title: String,
+    /// The part that matched, when it was not the title.
+    pub detail: Option<String>,
+}
+
+/// Another file holding a project the library already has.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CopyFile {
+    pub path: PathBuf,
+    pub project: Id,
+    pub original: PathBuf,
+}
+
+/// What looking through the library folder found.
+#[derive(Clone, Debug, Default)]
+pub struct ScanReport {
+    pub added: Vec<Id>,
+    pub moved: Vec<Id>,
+    pub changed: Vec<Id>,
+    pub missing: Vec<Id>,
+    pub copies: Vec<CopyFile>,
+    /// Files that could not be read, and why, in words for a person.
+    pub problems: Vec<(PathBuf, String)>,
+}
+
+/// How the catalogue came to be when the library was opened.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CatalogueState {
+    Ready,
+    /// There was none. It was made from the files in the library folder.
+    New,
+    /// It was damaged. It was kept at this path and a new one made from the files.
+    Rebuilt {
+        set_aside: PathBuf,
+    },
+}
+
+/// Where a new project goes.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NewProject<'a> {
+    pub folder: Option<&'a Id>,
+    /// Absent: a file named after the project in the library folder.
+    pub path: Option<&'a std::path::Path>,
+    pub password: Option<&'a str>,
+}
+
+/// Whether a project is opened to change it or only to look.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Mode {
+    #[default]
+    Edit,
+    View,
+}
+
+/// A project that has just been opened.
+#[derive(Debug)]
+pub struct Opened {
+    pub project: OpenProject,
+    pub document: Document,
+    /// Newer unsaved work, if a session ended without saving. Offer it; do not assume it.
+    pub draft: Option<Draft>,
+    /// Some notes, tasks or versions are kept under an earlier password. See `unlock_history`.
+    pub history_locked: bool,
+    /// The older file format this was upgraded from. The next save makes that permanent.
+    pub migrated_from: Option<u32>,
+    /// What had to be repaired to open it, as a sentence to show.
+    pub repairs: Option<String>,
+}
+
+/// What to do when the file changed on disk since it was opened.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OnConflict {
+    /// Return `Error::Conflict` and write nothing.
+    #[default]
+    Stop,
+    /// Keep the design on disk as a version, then replace it.
+    /// Still stops if that file cannot be read as this project.
+    Replace,
+}
+
+/// The file is saved.
+#[derive(Debug)]
+#[must_use]
+pub struct Saved {
+    /// Set when the file is safe but the catalogue could not be brought up to date.
+    pub catalogue_error: Option<Error>,
+}

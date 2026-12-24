@@ -1,0 +1,593 @@
+//! One open project: opening, saving, drafts and its password.
+
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+use nexmap_model::{Document, Id, now as timestamp};
+use rusqlite::{OptionalExtension, params};
+use zeroize::Zeroizing;
+
+use crate::{
+    ActivityKind, Draft, DraftInfo, Error, Library, Mode, NewProject, OnConflict, Opened, Result, Saved,
+    VersionReason,
+    design::{self, Facts, tidy_name},
+    files::{self, EditLock, Expect, Hash, Stamp},
+    library::{chore_due, entry, id, index_details, log, path_text, plain_path, record, remove},
+    now,
+    seal::{settle, store_keys, stored_keys},
+    vault::{Envelope, Keyring, Lock, is_protected},
+    versions::{pack, unpack},
+};
+
+/// A project open in this window. Dropping it closes the project: other windows
+/// can then edit it, and its keys are wiped.
+pub struct OpenProject {
+    pub(crate) id: Id,
+    path: PathBuf,
+    mode: Mode,
+    ring: Arc<Keyring>,
+    /// Of the file as last read or written here.
+    hash: Hash,
+    _lock: Option<EditLock>,
+}
+
+impl std::fmt::Debug for OpenProject {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OpenProject").field("id", &self.id).field("mode", &self.mode).finish_non_exhaustive()
+    }
+}
+
+impl OpenProject {
+    pub fn id(&self) -> &Id {
+        &self.id
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn is_view_only(&self) -> bool {
+        self.mode == Mode::View
+    }
+
+    pub fn is_protected(&self) -> bool {
+        self.ring.file.is_some()
+    }
+
+    /// Whether this project may be changed here, with this design.
+    pub(crate) fn check(&self, doc: &Document) -> Result<()> {
+        if self.is_view_only() {
+            return Err(Error::ViewOnly);
+        }
+        if doc.project.id != self.id { Err(Error::WrongProject) } else { Ok(()) }
+    }
+}
+
+/// A design read from a file, with the key that opened it.
+struct Loaded {
+    doc: Document,
+    stamp: Stamp,
+    lock: Option<Lock>,
+    migrated_from: Option<u32>,
+    repairs: Option<String>,
+}
+
+fn load(path: &Path, unlock: impl FnOnce(&Envelope) -> Result<(Zeroizing<String>, Lock)>) -> Result<Loaded> {
+    let (bytes, stamp) = files::read(path)?;
+    let (read, lock) = if is_protected(&bytes) {
+        let (text, lock) = unlock(&Envelope::read(&bytes)?)?;
+        (design::parse(text.as_bytes())?, Some(lock))
+    } else {
+        (design::parse(&bytes)?, None)
+    };
+    Ok(Loaded { repairs: read.summary(), migrated_from: read.migrated_from, doc: read.document, stamp, lock })
+}
+
+fn with_password(password: Option<&str>) -> impl FnOnce(&Envelope) -> Result<(Zeroizing<String>, Lock)> {
+    move |envelope| envelope.unlock(password.ok_or(Error::PasswordNeeded)?)
+}
+
+fn contents(doc: &Document, lock: Option<&Lock>) -> Result<Vec<u8>> {
+    let text = Zeroizing::new(design::write(doc)?);
+    Ok(match lock {
+        Some(lock) => lock.protect(&text)?.into_bytes(),
+        None => text.as_bytes().to_vec(),
+    })
+}
+
+/// What the catalogue may know about this design.
+fn facts(doc: &Document, lock: Option<&Lock>) -> Option<Facts> {
+    lock.is_none().then(|| Facts::of(doc))
+}
+
+fn salt(lock: Option<&Lock>) -> Option<&[u8]> {
+    lock.map(|l| l.salt.as_slice())
+}
+
+impl Library {
+    /// Saves a new project to a file of its own and opens it.
+    ///
+    /// The design gets a fresh project id if the library already has its id.
+    pub fn create_project(&mut self, mut document: Document, place: &NewProject) -> Result<Opened> {
+        let old = document.project.id.clone();
+        let taken = match entry(&self.conn, &old) {
+            Ok(_) => true,
+            Err(Error::NotFound(_)) => false,
+            Err(e) => return Err(e),
+        };
+        if taken || old.as_str().is_empty() {
+            document.project.id = Id::new();
+        }
+        let project = document.project.id.clone();
+        let edit = self.edit_lock(&project)?;
+        let lock = place.password.map(Lock::new).transpose()?;
+        let bytes = contents(&document, lock.as_ref())?;
+        let (path, stamp) = match place.path {
+            Some(path) => {
+                let path = plain_path(path)?;
+                let stamp = files::write(&path, &bytes, Expect::Absent)?;
+                (path, stamp)
+            }
+            None => self.write_new(&document.project.name, &bytes)?,
+        };
+
+        let mut keys = Vec::new();
+        let ring = match lock {
+            Some(lock) => Keyring::open(lock, &mut keys)?.0,
+            None => Keyring::default(),
+        };
+        let tx = self.write()?;
+        let lock = ring.file.as_ref();
+        record(&tx, &project, &path, &stamp, salt(lock), facts(&document, lock))?;
+        store_keys(&tx, &project, &keys)?;
+        let n = tx.execute(
+            "UPDATE projects SET opened_at = ?2, folder_id = (SELECT id FROM folders WHERE id = ?3) WHERE id = ?1",
+            params![project.as_str(), now(), place.folder.map(Id::as_str)],
+        )?;
+        debug_assert_eq!(n, 1);
+        log(&tx, &project, ActivityKind::Created, "")?;
+        tx.commit()?;
+        let project = self.session(project, path, Mode::Edit, ring, stamp.hash, Some(edit));
+        Ok(Opened {
+            project,
+            document,
+            draft: None,
+            history_locked: false,
+            migrated_from: None,
+            repairs: None,
+        })
+    }
+
+    /// Writes to the library folder under the first free name.
+    fn write_new(&self, name: &str, bytes: &[u8]) -> Result<(PathBuf, Stamp)> {
+        let folder = self.library_folder();
+        fs::create_dir_all(folder).map_err(|e| Error::io("create", folder, e))?;
+        let stem = files::file_stem(name);
+        for n in 1..1000 {
+            let name = if n == 1 { format!("{stem}.nexmap") } else { format!("{stem} {n}.nexmap") };
+            let path = folder.join(name);
+            let path = plain_path(&path)?;
+            if path.exists() {
+                continue;
+            }
+            match files::write(&path, bytes, Expect::Absent) {
+                Err(Error::FileExists { .. }) => {}
+                result => return Ok((path, result?)),
+            }
+        }
+        Err(Error::FileExists { path: folder.join(format!("{stem}.nexmap")) })
+    }
+
+    fn session(
+        &mut self,
+        id: Id,
+        path: PathBuf,
+        mode: Mode,
+        ring: Keyring,
+        hash: Hash,
+        lock: Option<EditLock>,
+    ) -> OpenProject {
+        let ring = Arc::new(ring);
+        self.hold_keys(&id, &ring);
+        OpenProject { id, path, mode, ring, hash, _lock: lock }
+    }
+
+    /// Opens a project. `PasswordNeeded` and `WrongPassword` ask for a password;
+    /// `InUse` means another window is editing it, and `Mode::View` still works.
+    ///
+    /// Use the id of the returned project from then on: a protected file's own id is
+    /// only learnt when it is first unlocked.
+    pub fn open_project(&mut self, project: &Id, password: Option<&str>, mode: Mode) -> Result<Opened> {
+        match self.try_open(project, password, mode) {
+            // Moved or renamed outside the app, perhaps. Look for it once.
+            Err(Error::FileMissing { .. }) => {
+                self.rescan()?;
+                self.try_open(project, password, mode)
+            }
+            result => result,
+        }
+    }
+
+    fn try_open(&mut self, project: &Id, password: Option<&str>, mode: Mode) -> Result<Opened> {
+        let row = entry(&self.conn, project)?;
+        if row.trashed {
+            return Err(Error::InTrash);
+        }
+        let Loaded { doc, stamp, lock, migrated_from, repairs } = load(&row.path, with_password(password))?;
+        let actual = doc.project.id.clone();
+        if actual != *project && row.known {
+            return Err(Error::FileMissing { path: row.path });
+        }
+        let edit = if mode == Mode::Edit { Some(self.edit_lock(&actual)?) } else { None };
+        if !row.known {
+            self.claim(project, &actual, &row.path)?;
+        }
+
+        let mut keys = stored_keys(&self.conn, &actual)?;
+        let ring = match lock {
+            Some(lock) => Keyring::open(lock, &mut keys)?.0,
+            None => Keyring::default(),
+        };
+        let tx = self.write()?;
+        let lock = ring.file.as_ref();
+        record(&tx, &actual, &row.path, &stamp, salt(lock), facts(&doc, lock))?;
+        let history_locked = settle(&tx, &actual, &ring, keys)?;
+        // Again, now that anything a removed password was hiding is readable.
+        index_details(&tx, &actual)?;
+        tx.execute("UPDATE projects SET opened_at = ?2 WHERE id = ?1", params![actual.as_str(), now()])?;
+        log(&tx, &actual, ActivityKind::Opened, "")?;
+        tx.commit()?;
+        self.finish_chores();
+
+        let project = self.session(actual, row.path, mode, ring, stamp.hash, edit);
+        let draft = if mode == Mode::Edit { self.draft(&project, &doc)? } else { None };
+        Ok(Opened { project, document: doc, draft, history_locked, migrated_from, repairs })
+    }
+
+    /// Gives a protected file, now unlocked, its own id in the catalogue.
+    fn claim(&mut self, placeholder: &Id, actual: &Id, path: &Path) -> Result<()> {
+        let tx = self.write()?;
+        match entry(&tx, actual) {
+            Ok(other) if other.path != *path && other.path.exists() => {
+                return Err(Error::Copy {
+                    path: path.to_owned(),
+                    original: other.path,
+                    project: actual.clone(),
+                });
+            }
+            // The library knows this project, but had lost its file. This is it.
+            Ok(_) => remove(&tx, placeholder)?,
+            Err(Error::NotFound(_)) => {
+                tx.execute(
+                    "UPDATE projects SET id = ?2, known = 1 WHERE id = ?1",
+                    [placeholder.as_str(), actual.as_str()],
+                )?;
+            }
+            Err(e) => return Err(e),
+        }
+        Ok(tx.commit()?)
+    }
+
+    pub(crate) fn finish_chores(&mut self) {
+        if chore_due(&self.conn, "scrub").unwrap_or(false) {
+            // If another window is reading, the next start tries again.
+            let _ = self.scrub();
+        }
+    }
+
+    // ---------- saving ----------
+
+    /// Saves the design to its file, and clears its draft.
+    ///
+    /// The file is replaced in one step: after a crash it holds the old design or the
+    /// new one, never part of either.
+    pub fn save(
+        &mut self,
+        project: &mut OpenProject,
+        document: &Document,
+        on_conflict: OnConflict,
+    ) -> Result<Saved> {
+        project.check(document)?;
+        let bytes = contents(document, project.ring.file.as_ref())?;
+        project.hash = self.replace_file(project, &bytes, on_conflict)?.hash;
+        Ok(Saved { catalogue_error: self.after_save(project, document).err() })
+    }
+
+    /// Writes over the project's own file, minding changes made by anything else.
+    fn replace_file(
+        &mut self,
+        project: &OpenProject,
+        bytes: &[u8],
+        on_conflict: OnConflict,
+    ) -> Result<Stamp> {
+        let staged = files::stage(&project.path, bytes)?;
+        let first = match files::read(&project.path) {
+            Ok((_, stamp)) if stamp.hash == project.hash => {
+                return staged.commit(Expect::Unchanged(&project.hash));
+            }
+            Ok(_) => Error::Conflict { path: project.path.clone() },
+            Err(e) => e,
+        };
+        if on_conflict == OnConflict::Stop {
+            return Err(first);
+        }
+        match first {
+            Error::FileMissing { .. } => staged.commit(Expect::Absent),
+            Error::Conflict { .. } => {
+                let theirs = load(&project.path, |envelope| {
+                    let lock = project.ring.file.as_ref().filter(|l| l.salt == envelope.salt);
+                    let lock = lock.ok_or(Error::PasswordNeeded)?;
+                    Ok((envelope.unlock_with(lock)?, lock.clone()))
+                });
+                match theirs {
+                    Ok(theirs) if theirs.doc.project.id == project.id => {
+                        self.add_version(project, &theirs.doc, VersionReason::BeforeOverwrite, None)?;
+                        staged.commit(Expect::Unchanged(&theirs.stamp.hash))
+                    }
+                    // Not something that can be kept, so not something to replace.
+                    _ => Err(first),
+                }
+            }
+            e => Err(e),
+        }
+    }
+
+    fn after_save(&mut self, project: &OpenProject, doc: &Document) -> Result<()> {
+        let lock = project.ring.file.as_ref();
+        let (_, mtime) = files::glance(&project.path)?;
+        let stamp = Stamp {
+            hash: project.hash,
+            len: fs::metadata(&project.path).map_or(0, |m| m.len() as i64),
+            mtime,
+        };
+        let tx = self.write()?;
+        record(&tx, &project.id, &project.path, &stamp, salt(lock), facts(doc, lock))?;
+        tx.execute("DELETE FROM drafts WHERE project_id = ?1", [project.id.as_str()])?;
+        log(&tx, &project.id, ActivityKind::Saved, "")?;
+        Ok(tx.commit()?)
+    }
+
+    /// Saves the open project to another file and carries on in that one. The old file
+    /// stays, and is listed as a copy. With `replace`, a file already there is replaced:
+    /// ask first. A file belonging to another project in the library never is.
+    pub fn save_to(
+        &mut self,
+        project: &mut OpenProject,
+        document: &Document,
+        path: &Path,
+        replace: bool,
+    ) -> Result<Saved> {
+        project.check(document)?;
+        let path = plain_path(path)?;
+        let real = fs::canonicalize(&path).ok();
+        if real.is_some() && real == fs::canonicalize(&project.path).ok() {
+            return self.save(project, document, OnConflict::Stop);
+        }
+        let of_another: bool = self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM projects WHERE path = ?1 AND id != ?2)",
+            params![path_text(&path)?, project.id.as_str()],
+            |r| r.get(0),
+        )?;
+        let expect =
+            if replace && !(of_another && real.is_some()) { Expect::Anything } else { Expect::Absent };
+        let stamp = files::write(&path, &contents(document, project.ring.file.as_ref())?, expect)?;
+        project.path = path;
+        project.hash = stamp.hash;
+        Ok(Saved { catalogue_error: self.after_save(project, document).err() })
+    }
+
+    /// Changes the name inside a project that is not open. Its file keeps its name.
+    pub fn rename_project(&mut self, project: &Id, name: &str, password: Option<&str>) -> Result<()> {
+        let name = tidy_name(name).ok_or(Error::NameNeeded)?;
+        let row = entry(&self.conn, project)?;
+        let Loaded { mut doc, stamp: before, lock, .. } = load(&row.path, with_password(password))?;
+        if doc.project.id != *project {
+            return Err(Error::FileMissing { path: row.path });
+        }
+        let _edit = self.edit_lock(project)?;
+        doc.project.name.clone_from(&name);
+        doc.project.updated_at = timestamp();
+        let lock = lock.as_ref();
+        let stamp = files::write(&row.path, &contents(&doc, lock)?, Expect::Unchanged(&before.hash))?;
+        let tx = self.write()?;
+        record(&tx, project, &row.path, &stamp, salt(lock), facts(&doc, lock))?;
+        // A draft was begun from the file as it was. Only the name differs, so it still fits.
+        tx.execute(
+            "UPDATE drafts SET base_hash = ?3 WHERE project_id = ?1 AND base_hash = ?2",
+            params![project.as_str(), before.hash, stamp.hash],
+        )?;
+        log(&tx, project, ActivityKind::Renamed, &name)?;
+        Ok(tx.commit()?)
+    }
+
+    /// Moves or renames the file of a project that is not open. Never replaces a file.
+    pub fn move_project_file(&mut self, project: &Id, to: &Path) -> Result<()> {
+        let to = plain_path(to)?;
+        let text = path_text(&to)?;
+        let _edit = self.edit_lock(project)?;
+        let row = entry(&self.conn, project)?;
+        files::relocate(&row.path, &to)?;
+        let stem = to.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let tx = self.write()?;
+        tx.execute(
+            "UPDATE projects SET path = ?2, missing = 0, name = iif(protected, ?3, name) WHERE id = ?1",
+            params![project.as_str(), text, stem],
+        )?;
+        index_details(&tx, project)?;
+        log(&tx, project, ActivityKind::Moved, text)?;
+        Ok(tx.commit()?)
+    }
+
+    /// Copies a project's design to a new project of its own, under a new name.
+    pub fn duplicate_project(&mut self, project: &Id, name: &str, password: Option<&str>) -> Result<Id> {
+        let row = entry(&self.conn, project)?;
+        let Loaded { mut doc, lock, .. } = load(&row.path, with_password(password))?;
+        doc.project.id = Id::new();
+        doc.project.name = tidy_name(name).ok_or(Error::NameNeeded)?;
+        doc.project.created_at = timestamp();
+        doc.project.updated_at.clone_from(&doc.project.created_at);
+        let folder = self.project(project)?.folder;
+        let password = password.filter(|_| lock.is_some());
+        let made = self.create_project(doc, &NewProject { folder: folder.as_ref(), path: None, password })?;
+        Ok(made.project.id.clone())
+    }
+
+    /// Makes a copy found by a scan into a separate project, by giving the file a new project id.
+    pub fn adopt_copy(&mut self, path: &Path, password: Option<&str>) -> Result<Id> {
+        let path = &*plain_path(path)?;
+        let text = path_text(path)?;
+        let owner: Option<(Id, bool)> = self
+            .conn
+            .query_row("SELECT id, known FROM projects WHERE path = ?1 AND missing = 0", [text], |r| {
+                Ok((id(r, 0)?, r.get(1)?))
+            })
+            .optional()?;
+        if matches!(owner, Some((_, true))) {
+            return Err(Error::BadPath(format!("{text} is already a project of its own.")));
+        }
+        let Loaded { mut doc, stamp: before, lock, .. } = load(path, with_password(password))?;
+        let project = Id::new();
+        doc.project.id = project.clone();
+        // A new salt too: it is how a protected file is told from its copies.
+        let lock = match (lock, password) {
+            (Some(_), Some(password)) => Some(Lock::renew(password)?),
+            _ => None,
+        };
+        let lock = lock.as_ref();
+        let stamp = files::write(path, &contents(&doc, lock)?, Expect::Unchanged(&before.hash))?;
+        let tx = self.write()?;
+        if let Some((placeholder, _)) = owner {
+            remove(&tx, &placeholder)?;
+        }
+        record(&tx, &project, path, &stamp, salt(lock), facts(&doc, lock))?;
+        log(&tx, &project, ActivityKind::Added, "")?;
+        tx.commit()?;
+        Ok(project)
+    }
+
+    // ---------- drafts ----------
+
+    /// Keeps unsaved work in case the app stops. Replaces the draft before it.
+    pub fn save_draft(&mut self, project: &OpenProject, document: &Document) -> Result<()> {
+        project.check(document)?;
+        let key = project.id.as_str();
+        let packed = pack(&Zeroizing::new(design::write(document)?))?;
+        let body = self.sealer(&project.id)?.bytes_in("drafts.body", key, packed)?;
+        self.conn.execute(
+            "INSERT INTO drafts VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT DO UPDATE SET saved_at = ?2, base_hash = ?3, body = ?4",
+            params![key, now(), project.hash, body],
+        )?;
+        Ok(())
+    }
+
+    /// Throws a project's unsaved work away. Call it when a person chooses not to save.
+    pub fn discard_draft(&mut self, project: &Id) -> Result<()> {
+        self.conn.execute("DELETE FROM drafts WHERE project_id = ?1", [project.as_str()])?;
+        Ok(())
+    }
+
+    /// Unsaved work left by a session that ended without saving, newest first.
+    /// Projects open in another window are left out.
+    pub fn drafts(&self) -> Result<Vec<DraftInfo>> {
+        let mut all = self.conn.prepare_cached(
+            "SELECT p.id, p.name, d.saved_at FROM drafts d JOIN projects p ON p.id = d.project_id
+             WHERE p.trashed_at IS NULL ORDER BY d.saved_at DESC",
+        )?;
+        let rows = all.query_map([], |r| {
+            Ok(DraftInfo { project: id(r, 0)?, project_name: r.get(1)?, saved_at: r.get(2)? })
+        })?;
+        let mut list: Vec<DraftInfo> = rows.collect::<Result<_, _>>()?;
+        list.retain(|d| self.edit_lock(&d.project).is_ok());
+        Ok(list)
+    }
+
+    fn draft(&mut self, project: &OpenProject, current: &Document) -> Result<Option<Draft>> {
+        let key = project.id.as_str();
+        let row: Option<(i64, Vec<u8>, Vec<u8>)> = self
+            .conn
+            .query_row("SELECT saved_at, base_hash, body FROM drafts WHERE project_id = ?1", [key], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
+            .optional()?;
+        let Some((saved_at, base, body)) = row else { return Ok(None) };
+        let packed = self.sealer(&project.id)?.bytes_out("drafts.body", key, body);
+        // An unreadable draft must not stop the project itself from opening.
+        let Some(document) = packed.and_then(|p| design::parse(unpack(&p).ok()?.as_bytes()).ok()) else {
+            return Ok(None);
+        };
+        let document = document.document;
+        if document == *current {
+            self.discard_draft(&project.id)?;
+            return Ok(None);
+        }
+        Ok(Some(Draft { document, saved_at, file_changed: base != project.hash }))
+    }
+
+    // ---------- password ----------
+
+    /// Sets, changes or (with `None`) removes the password, saving the design as it is now.
+    ///
+    /// Notes, tasks, the cover, drafts and versions already in the catalogue follow suit.
+    /// There is no recovery for a lost password: say so before calling this.
+    pub fn set_password(
+        &mut self,
+        project: &mut OpenProject,
+        document: &Document,
+        password: Option<&str>,
+    ) -> Result<Saved> {
+        project.check(document)?;
+        let next = password.map(Lock::new).transpose()?;
+        let mut keys = stored_keys(&self.conn, &project.id)?;
+        if let Some(next) = &next {
+            // If the app stops between the file and the catalogue, either password's
+            // key still opens what the catalogue holds.
+            project.ring.share_with(next, &mut keys)?;
+            store_keys(&self.conn, &project.id, &keys)?;
+        }
+        let ring = project.ring.rekeyed(next, &mut keys)?;
+        let bytes = contents(document, ring.file.as_ref())?;
+        project.hash = self.replace_file(project, &bytes, OnConflict::Stop)?.hash;
+        // From here the file has changed over, so nothing more is written the old way.
+        project.ring = Arc::new(ring);
+        self.hold_keys(&project.id.clone(), &project.ring);
+        let catalogue_error = self.after_password(project, document, keys).err();
+        self.finish_chores();
+        Ok(Saved { catalogue_error })
+    }
+
+    fn after_password(
+        &mut self,
+        project: &OpenProject,
+        document: &Document,
+        keys: Vec<crate::vault::StoredKey>,
+    ) -> Result<()> {
+        self.after_save(project, document)?;
+        let tx = self.write()?;
+        settle(&tx, &project.id, &project.ring, keys)?;
+        index_details(&tx, &project.id)?;
+        let kind = if project.is_protected() { ActivityKind::Protected } else { ActivityKind::Unprotected };
+        log(&tx, &project.id, kind, "")?;
+        Ok(tx.commit()?)
+    }
+
+    /// Opens notes, tasks and versions kept under an earlier password, when the password
+    /// was changed or removed outside the app. `WrongPassword` if it opens none of them.
+    pub fn unlock_history(&mut self, project: &mut OpenProject, old_password: &str) -> Result<()> {
+        let keys = stored_keys(&self.conn, &project.id)?;
+        let mut ring = Keyring::clone(&project.ring);
+        if !ring.add_older(old_password, &keys) {
+            return Err(Error::WrongPassword);
+        }
+        let tx = self.write()?;
+        settle(&tx, &project.id, &ring, keys)?;
+        index_details(&tx, &project.id)?;
+        tx.commit()?;
+        project.ring = Arc::new(ring);
+        self.hold_keys(&project.id.clone(), &project.ring);
+        Ok(())
+    }
+}

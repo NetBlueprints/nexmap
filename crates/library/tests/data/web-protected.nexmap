@@ -1,0 +1,14 @@
+{
+  "format": "nexmap-protected",
+  "version": 1,
+  "kdf": {
+    "name": "PBKDF2-SHA-256",
+    "iterations": 600000,
+    "salt": "X4FrWGA14AViZOfrVzLAiQ=="
+  },
+  "cipher": {
+    "name": "AES-256-GCM",
+    "iv": "WoYhXw0+mFP1uZhi"
+  },
+  "data": "KwwfqlV9PPaarEBobR82RH3Ei8AaMLoBPzgPC64/hQ7RbuWjhTeFLqprVJ8nf72FtJrk0fAqzscVQWi1Hmy6VK5IPm2BrxtRcxRQ2FEBrqR1MS46dKsMTwxojILSQu5y/oHcKjLAWrftjigdh8WfBz+aSVc04sXf0K5S6w62lWvV8CpuBzNLFnuGfMc/Oc1e5oE8TGvhtiKpsceIc4bKyeqCPeJmA0MhU/AQsYMZH4r1QDUr77WMKHX5pQioxyuMZ9HCOcLB3Y6TUvLLnEX0J4MbHbk0l6y8Rw0SJ2WUQC8KZaspnP8dKseTrCUc5PcRcmcIJOBQSIm+hIUiwHafPG9rbE5A+C55lMgG7poCOfB5DyKOmEA7G8ZDM9DDQWCzSgVP/TF4Dxtdcl48yDrrFBNK0KFHxZTJCo4/I+H8ZA4jLMBSd7NornaEQFev/agcMc40JwLAr3q85NXz+q+bhveM4qRXtqHdxhuDGJtXZvgBB7/wEtBjNXkj0hR/uMh8g63mJFmiP5aaXIMbfmCCBjbMNqfbq4v4A5DLR35O1DvaYyY="
+}
