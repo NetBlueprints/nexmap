@@ -12,8 +12,9 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     *,
 };
+use jiff::{Timestamp, tz::TimeZone};
 use nexmap_art::Icon;
-use nexmap_library::{Error, Mode, NewProject, OnConflict, Opened, VersionReason};
+use nexmap_library::{Error, Mode, NewProject, OnConflict, Opened, Version, VersionReason};
 use nexmap_model::{Document, Id};
 use nexmap_plan::templates;
 use serde_json::json;
@@ -22,11 +23,12 @@ use zeroize::Zeroizing;
 use crate::{
     assets::icon,
     audio::{self, Sound},
-    editor::{Canvas, Session},
+    editor::{Session, Workbench, WorkbenchEvent},
     home::{Home, HomeEvent},
     intro::{Finished, Intro, Look, Place},
     keys,
     project::{Project, SaveState, StateChanged},
+    rack::{RackDesigner, RackEvent},
     store::Store,
     ui::{self, Tone},
 };
@@ -53,11 +55,26 @@ enum Stage {
         view: Entity<Home>,
         _events: Subscription,
     },
-    Design {
-        project: Option<Entity<Project>>,
-        canvas: Entity<Canvas>,
-        _state: Option<Subscription>,
-    },
+    Design(Design),
+}
+
+/// An open project, with a screen for each side of it.
+struct Design {
+    /// Absent while a design belongs to no file.
+    project: Option<Entity<Project>>,
+    session: Entity<Session>,
+    diagram: Entity<Workbench>,
+    /// Made when first shown.
+    racks: Option<Entity<RackDesigner>>,
+    showing: Side,
+    _events: Vec<Subscription>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Side {
+    #[default]
+    Diagram,
+    Racks,
 }
 
 pub struct Shell {
@@ -363,27 +380,146 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let canvas = cx.new(|cx| Canvas::new(session, cx));
-        canvas.focus_handle(cx).focus(window, cx);
-        let state = project.as_ref().map(|project| {
-            cx.subscribe_in(project, window, |_, project, _: &StateChanged, window, cx| {
+        let diagram = cx.new(|cx| Workbench::new(session.clone(), window, cx));
+        diagram.focus_handle(cx).focus(window, cx);
+        let mut events = vec![cx.subscribe_in(
+            &diagram,
+            window,
+            |this, _, event: &WorkbenchEvent, window, cx| match event {
+                WorkbenchEvent::Home => this.go_home(window, cx),
+                WorkbenchEvent::Save => this.save(&Save, window, cx),
+                WorkbenchEvent::OpenRacks => this.turn_to(Side::Racks, window, cx),
+                WorkbenchEvent::ChooseVersion => this.choose_version(window, cx),
+                WorkbenchEvent::Export | WorkbenchEvent::Import => {}
+            },
+        )];
+        if let Some(project) = &project {
+            events.push(cx.subscribe_in(project, window, |this, project, _: &StateChanged, window, cx| {
                 match project.read(cx).state().clone() {
                     SaveState::Failed(reason) => warn(reason, window, cx),
                     SaveState::Conflict(reason) => conflict(project.clone(), reason, window, cx),
                     _ => {}
                 }
-                title(project, window, cx);
-            })
-        });
-        if let Some(project) = &project {
-            title(project, window, cx);
+                this.show_state(window, cx);
+            }));
         }
-        self.stage = Stage::Design { project, canvas, _state: state };
+        self.stage = Stage::Design(Design {
+            project,
+            session,
+            diagram,
+            racks: None,
+            showing: Side::Diagram,
+            _events: events,
+        });
+        self.show_state(window, cx);
         cx.notify();
     }
 
+    /// Shows the diagram or the racks of the open project.
+    pub fn turn_to(&mut self, side: Side, window: &mut Window, cx: &mut Context<Self>) {
+        let Stage::Design(design) = &mut self.stage else { return };
+        design.showing = side;
+        match side {
+            Side::Diagram => design.diagram.focus_handle(cx).focus(window, cx),
+            Side::Racks => {
+                let session = design.session.clone();
+                let racks = match &design.racks {
+                    Some(racks) => racks.clone(),
+                    None => {
+                        let racks = cx.new(|cx| RackDesigner::new(session, window, cx));
+                        design._events.push(cx.subscribe_in(
+                            &racks,
+                            window,
+                            |this, _, event: &RackEvent, window, cx| match event {
+                                RackEvent::GoHome => this.go_home(window, cx),
+                                RackEvent::OpenDiagram => this.turn_to(Side::Diagram, window, cx),
+                                RackEvent::ShowOnDiagram(id) => {
+                                    this.turn_to(Side::Diagram, window, cx);
+                                    if let Stage::Design(design) = &this.stage {
+                                        design.session.update(cx, |s, cx| s.reveal(vec![id.clone()], cx));
+                                    }
+                                }
+                                RackEvent::Export { .. } => {}
+                            },
+                        ));
+                        design.racks.insert(racks).clone()
+                    }
+                };
+                racks.focus_handle(cx).focus(window, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Which side of the open project is showing.
+    pub fn showing(&self) -> Option<Side> {
+        match &self.stage {
+            Stage::Design(design) => Some(design.showing),
+            _ => None,
+        }
+    }
+
+    /// Tells the window and the editor how saving stands.
+    fn show_state(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Stage::Design(design) = &self.stage else { return };
+        let Some(project) = &design.project else {
+            design.diagram.update(cx, |diagram, cx| {
+                diagram.set_save_note(Some((Tone::Warning, "Not in a file".into())), cx);
+            });
+            return;
+        };
+        title(project, window, cx);
+        let note = match project.read(cx).state() {
+            // The editor words these two itself.
+            SaveState::Saved | SaveState::Unsaved => None,
+            SaveState::Saving => Some((Tone::Neutral, "Saving".into())),
+            SaveState::Failed(_) => Some((Tone::Bad, "Not saved".into())),
+            SaveState::Conflict(_) => Some((Tone::Warning, "The file has changed".into())),
+        };
+        design.diagram.update(cx, |diagram, cx| diagram.set_save_note(note, cx));
+    }
+
+    /// Offers the project's earlier versions, to compare with the design as it is.
+    fn choose_version(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(project), Some(store)) = (self.project(), Store::global(cx)) else {
+            inform("Save the project first. Versions are kept from then on.", window, cx);
+            return;
+        };
+        let id = project.read(cx).id().clone();
+        let wanted = id.clone();
+        let versions = store.read(cx).read(cx, move |library| library.versions(&wanted));
+        cx.spawn_in(window, async move |this, cx| {
+            let versions = versions.await;
+            let _ = this.update_in(cx, |_, window, cx| match versions {
+                Ok(versions) if versions.is_empty() => {
+                    inform("There are no earlier versions yet. One is kept as you save.", window, cx);
+                }
+                Ok(versions) => offer_versions(id, versions, window, cx),
+                Err(error) => warn(error.to_string(), window, cx),
+            });
+        })
+        .detach();
+    }
+
+    fn compare(&mut self, project: Id, version: Version, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(store) = Store::global(cx) else { return };
+        let name = version_name(&version);
+        let earlier = store.read(cx).read(cx, move |library| library.load_version(&project, &version.id));
+        cx.spawn_in(window, async move |this, cx| {
+            let earlier = earlier.await;
+            let _ = this.update_in(cx, |this, window, cx| match (earlier, &this.stage) {
+                (Ok(earlier), Stage::Design(design)) => {
+                    design.diagram.update(cx, |diagram, cx| diagram.compare_with(name, earlier, cx));
+                }
+                (Err(error), _) => warn(error.to_string(), window, cx),
+                _ => {}
+            });
+        })
+        .detach();
+    }
+
     pub fn is_open(&self) -> bool {
-        matches!(self.stage, Stage::Design { .. })
+        matches!(self.stage, Stage::Design(_))
     }
 
     pub fn is_home(&self) -> bool {
@@ -393,7 +529,7 @@ impl Shell {
     /// The open project, once it has a file.
     pub fn project(&self) -> Option<&Entity<Project>> {
         match &self.stage {
-            Stage::Design { project, .. } => project.as_ref(),
+            Stage::Design(design) => design.project.as_ref(),
             _ => None,
         }
     }
@@ -414,6 +550,49 @@ pub enum Then {
     Select(Id),
     /// Put an earlier version in place, as an edit.
     Restore(Id),
+}
+
+fn version_name(version: &Version) -> SharedString {
+    let kept = Timestamp::from_millisecond(version.created_at).ok();
+    let when =
+        kept.map(|at| at.to_zoned_datetime(TimeZone::system()).strftime("%-d %b %Y, %H:%M").to_string());
+    match (&version.name, when) {
+        (Some(name), Some(when)) => format!("{name} · {when}").into(),
+        (Some(name), None) => name.clone().into(),
+        (None, Some(when)) => when.into(),
+        (None, None) => "Earlier version".into(),
+    }
+}
+
+fn offer_versions(project: Id, versions: Vec<Version>, window: &mut Window, cx: &mut Context<Shell>) {
+    let shell = cx.weak_entity();
+    window.open_dialog(cx, move |dialog, _, cx| {
+        let rows = versions.iter().enumerate().map(|(i, version)| {
+            let (shell, project, version) = (shell.clone(), project.clone(), version.clone());
+            div()
+                .id(("version", i))
+                .role(Role::Button)
+                .tab_index(0)
+                .cursor_pointer()
+                .px_3()
+                .py_2()
+                .rounded(cx.theme().radius)
+                .border_1()
+                .border_color(gpui_kit::transparent_black())
+                .hover(|el| el.bg(cx.theme().accent))
+                .focus_visible(|el| el.border_color(cx.theme().ring))
+                .text_sm()
+                .child(version_name(&version))
+                .on_click(move |_, window, cx| {
+                    window.close_dialog(cx);
+                    let (project, version) = (project.clone(), version.clone());
+                    let _ = shell.update(cx, |shell, cx| shell.compare(project, version, window, cx));
+                })
+        });
+        dialog.title("Compare with").w(px(420.)).child(
+            div().id("versions").pt_2().max_h(px(420.)).overflow_y_scroll().flex().flex_col().children(rows),
+        )
+    });
 }
 
 /// Offers a blank design and the ready-made ones.
@@ -595,7 +774,10 @@ impl Render for Shell {
                 Stage::Starting => div().into_any_element(),
                 Stage::Intro { view, .. } => view.clone().into_any_element(),
                 Stage::Home { view, .. } => view.clone().into_any_element(),
-                Stage::Design { canvas, .. } => canvas.clone().into_any_element(),
+                Stage::Design(design) => match (design.showing, &design.racks) {
+                    (Side::Racks, Some(racks)) => racks.clone().into_any_element(),
+                    _ => design.diagram.clone().into_any_element(),
+                },
             })
     }
 }

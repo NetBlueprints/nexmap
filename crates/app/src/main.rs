@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use futures::{StreamExt as _, channel::mpsc};
 use gpui_kit::{component::ThemeMode, *};
 use nexmap_app::{
-    audio, editor, home,
+    audio, editor, home, rack,
     shell::{self, Shell},
     store::Store,
     theme,
@@ -37,6 +37,7 @@ fn main() {
         audio::init(cx);
         editor::init(cx);
         home::init(cx);
+        rack::init(cx);
         shell::init(cx);
         // Without a library the app still opens, and says that it cannot save.
         if let Err(error) = Places::system().and_then(|places| Store::init(places, cx)) {

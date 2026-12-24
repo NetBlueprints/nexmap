@@ -8,7 +8,7 @@ use std::{fs, path::PathBuf, time::Duration};
 use gpui_kit::{AppContext as _, Entity, TestAppContext, component::Root};
 use nexmap_app::{
     project::{Project, SaveState},
-    shell::{Shell, Then},
+    shell::{Shell, Side, Then},
     store::Store,
 };
 use nexmap_library::{Mode, NewProject, OnConflict, Places};
@@ -305,4 +305,32 @@ async fn a_double_clicked_file_opens_and_stays_where_it_is(cx: &mut TestAppConte
     let project = shell.read_with(cx, |shell, _| shell.project().cloned()).expect("an open project");
     assert_eq!(name(&project, cx), "From a friend");
     assert!(elsewhere.exists());
+}
+
+#[gpui_kit::test]
+async fn the_diagram_and_the_racks_are_two_sides_of_one_project(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let store = home.store(cx);
+    let (window, shell) = at_home(&store, cx).await;
+    cx.update(nexmap_app::rack::init);
+    window
+        .update(cx, |_, window, cx| {
+            shell.update(cx, |shell, cx| shell.create(Document::new("Branch"), window, cx))
+        })
+        .unwrap();
+    settle(&store, cx).await;
+    let project = shell.read_with(cx, |shell, _| shell.project().cloned()).expect("an open project");
+    for side in [Side::Racks, Side::Diagram, Side::Racks] {
+        window
+            .update(cx, |_, window, cx| shell.update(cx, |shell, cx| shell.turn_to(side, window, cx)))
+            .unwrap();
+        cx.run_until_parked();
+        assert_eq!(shell.read_with(cx, |shell, _| shell.showing()), Some(side));
+    }
+    // An edit made on one side is unsaved work of the project, and saves from here too.
+    rename(&project, "Changed", cx);
+    project.read_with(cx, |project, _| assert_eq!(*project.state(), SaveState::Unsaved));
+    cx.simulate_keystrokes(window.into(), "secondary-s");
+    settle(&store, cx).await;
+    project.read_with(cx, |project, _| assert_eq!(*project.state(), SaveState::Saved));
 }
