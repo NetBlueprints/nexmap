@@ -173,5 +173,10 @@ jobs:
         run: |
           cd dist
           sha256sum -- * >SHA256SUMS
+          # Publishing a draft made by hand creates the tag, which starts this too.
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "There is already a release for $GITHUB_REF_NAME"
+            exit 0
+          fi
           gh release create "$GITHUB_REF_NAME" --draft --title "NexMap ${GITHUB_REF_NAME#v}" \
             --notes "See CHANGELOG.md." -- *
