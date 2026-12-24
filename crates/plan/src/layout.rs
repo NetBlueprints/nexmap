@@ -1,0 +1,201 @@
+//! Where devices go: a fresh layout for new ones, and tidying what is there.
+//!
+//! [`auto_layout`] arranges from scratch, so it is for devices nobody has placed.
+//! [`tidy_up`] finishes the arrangement the user already made: what is almost a row
+//! becomes one, and nothing is rearranged.
+
+mod fresh;
+mod tidy;
+
+use std::collections::{HashMap, HashSet};
+
+use nexmap_engine::topology::is_parked;
+use nexmap_model::{Device, Document, Id, Layer, ObjectContent, Point, Rect};
+
+pub use fresh::{LayoutNode, layout_positions};
+pub use tidy::{MAX_PUSH, TidyItem, tidy_positions};
+
+/// Coordinates round halves up, on both sides of zero, so a shifted drawing
+/// rounds the same way.
+fn round(v: f64) -> f64 {
+    (v + 0.5).floor()
+}
+
+/// Whether a device is on the diagram and in view.
+fn is_shown(doc: &Document, device: &Device) -> bool {
+    !is_parked(device) && doc.layers.get(device.layer_id.as_str()).is_none_or(|l| l.visible)
+}
+
+fn is_fixed(doc: &Document, device: &Device) -> bool {
+    device.is_locked() || layer_locked(doc.layers.get(device.layer_id.as_str()))
+}
+
+fn layer_locked(layer: Option<&Layer>) -> bool {
+    layer.is_some_and(|l| l.locked)
+}
+
+/// Arranges devices afresh: the way in on top, a row per hop below it. With
+/// `only`, just those devices move, and the block stays where it was. Locked and
+/// hidden devices never move. Bends in links between moved devices are dropped,
+/// because they were made for the old places. Returns how many devices moved.
+pub fn auto_layout(doc: &mut Document, only: Option<&HashSet<Id>>) -> usize {
+    let chosen: Vec<&Device> = doc
+        .devices
+        .iter()
+        .filter(|d| only.is_none_or(|ids| ids.contains(&d.id)))
+        .filter(|d| is_shown(doc, d) && !is_fixed(doc, d))
+        .collect();
+    let index: HashMap<&Id, usize> = chosen.iter().enumerate().map(|(i, d)| (&d.id, i)).collect();
+    let links: Vec<(usize, usize)> = doc
+        .links
+        .iter()
+        .filter_map(|l| Some((*index.get(&l.source_id)?, *index.get(&l.target_id)?)))
+        .collect();
+    let nodes: Vec<LayoutNode> = chosen.iter().map(|d| LayoutNode::from(*d)).collect();
+    let mut places = layout_positions(&nodes, &links);
+    if only.is_some()
+        && let Some(was) = chosen.iter().map(|d| d.bounds()).reduce(|a, b| a.union(&b))
+    {
+        let left = places.iter().map(|p| p.x).fold(f64::INFINITY, f64::min);
+        let top = places.iter().map(|p| p.y).fold(f64::INFINITY, f64::min);
+        for p in &mut places {
+            p.x += round(was.x) - left;
+            p.y += round(was.y) - top;
+        }
+    }
+    let moves: HashMap<Id, Point> = chosen
+        .iter()
+        .zip(places)
+        .filter(|(d, p)| d.x != p.x || d.y != p.y)
+        .map(|(d, p)| (d.id.clone(), p))
+        .collect();
+    for (id, to) in &moves {
+        doc.devices.update(id.as_str(), |d| (d.x, d.y) = (to.x, to.y));
+    }
+    let bent: Vec<Id> = doc
+        .links
+        .iter()
+        .filter(|l| l.waypoints.is_some())
+        .filter(|l| moves.contains_key(&l.source_id) || moves.contains_key(&l.target_id))
+        .map(|l| l.id.clone())
+        .collect();
+    for id in bent {
+        doc.links.update(id.as_str(), |l| l.waypoints = None);
+    }
+    moves.len()
+}
+
+/// Straightens rows and columns, evens out gaps and separates overlapping names,
+/// keeping the user's arrangement. With two or more movable devices in
+/// `selection`, only those move. `covers` gives the area a device takes up when
+/// drawn, artwork and name included. Returns how many devices moved.
+pub fn tidy_up(doc: &mut Document, selection: &HashSet<Id>, covers: impl Fn(&Device) -> Rect) -> usize {
+    let shown: Vec<&Device> = doc.devices.iter().filter(|d| is_shown(doc, d)).collect();
+    let picked = shown.iter().filter(|d| selection.contains(&d.id) && !is_fixed(doc, d)).count();
+    let items: Vec<TidyItem> = shown
+        .iter()
+        .map(|d| TidyItem {
+            bounds: d.bounds(),
+            covers: covers(d),
+            fixed: is_fixed(doc, d) || (picked > 1 && !selection.contains(&d.id)),
+        })
+        .collect();
+    let zones: Vec<Rect> = doc
+        .objects
+        .iter()
+        .filter(|o| matches!(o.content, ObjectContent::Shape { .. }))
+        .filter(|o| doc.layers.get(o.layer_id.as_str()).is_none_or(|l| l.visible))
+        .map(|o| o.bounds())
+        .collect();
+    let moves: HashMap<Id, Point> = shown
+        .iter()
+        .zip(tidy_positions(&items, &zones))
+        .filter_map(|(d, to)| Some((d.id.clone(), to?)))
+        .collect();
+    if moves.is_empty() {
+        return 0;
+    }
+
+    let mut bends = Vec::new();
+    for link in doc.links.iter() {
+        let Some(old) = link.waypoints.as_ref().filter(|w| !w.is_empty()) else { continue };
+        if layer_locked(doc.layers.get(link.layer_id.as_str()))
+            || !(moves.contains_key(&link.source_id) || moves.contains_key(&link.target_id))
+        {
+            continue;
+        }
+        let ends: Vec<(Point, Point)> = [&link.source_id, &link.target_id]
+            .into_iter()
+            .filter_map(|id| {
+                let device = doc.devices.get(id.as_str())?;
+                let from = device.bounds().center();
+                let to = moves
+                    .get(id)
+                    .map_or(from, |to| Point { x: to.x + device.width / 2., y: to.y + device.height / 2. });
+                Some((from, to))
+            })
+            .collect();
+        bends.push((link.id.clone(), tidy::follow_bends(old, &ends)));
+    }
+    for (id, to) in &moves {
+        doc.devices.update(id.as_str(), |d| (d.x, d.y) = (to.x, to.y));
+    }
+    for (id, to) in bends {
+        doc.links.update(id.as_str(), |l| l.waypoints = Some(to));
+    }
+    moves.len()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::*;
+
+    fn place(doc: &mut Document, id: &str, x: f64, y: f64) {
+        doc.devices.update(id, |d| (d.x, d.y) = (x, y));
+    }
+
+    fn at(doc: &Document, id: &str) -> (f64, f64) {
+        let d = doc.devices.get(id).unwrap();
+        (d.x, d.y)
+    }
+
+    #[test]
+    fn tidying_a_selection_moves_only_the_selection() {
+        let mut doc = design("switch:A switch:B switch:C", "");
+        place(&mut doc, "B", 200., 6.);
+        place(&mut doc, "C", 400., 9.);
+        assert_eq!(tidy_up(&mut doc, &ids("B C"), Device::bounds), 2);
+        assert_eq!((at(&doc, "A").1, at(&doc, "B").1, at(&doc, "C").1), (0., 0., 0.));
+        assert_eq!(tidy_up(&mut doc, &ids(""), Device::bounds), 0, "nothing left to do");
+    }
+
+    #[test]
+    fn locked_and_parked_devices_stay_and_bends_follow() {
+        let mut doc = design("switch:A switch:B switch:P", "");
+        place(&mut doc, "A", 0., 6.);
+        place(&mut doc, "B", 300., 0.);
+        place(&mut doc, "P", -9999., -9999.);
+        doc.devices.update("B", |d| d.locked = Some(true));
+        join_with(&mut doc, "A", "B", |l| l.waypoints = Some(vec![Point { x: 150., y: 26. }]));
+        assert_eq!(tidy_up(&mut doc, &ids(""), Device::bounds), 1);
+        assert_eq!(at(&doc, "A"), (0., 0.));
+        assert_eq!(at(&doc, "P"), (-9999., -9999.));
+        assert_eq!(doc.links.at(0).unwrap().waypoints, Some(vec![Point { x: 150., y: 20. }]));
+    }
+
+    #[test]
+    fn a_fresh_layout_of_a_selection_stays_in_its_place() {
+        let mut doc = design("router:R switch:S end-user:A end-user:B", "R-S S-A S-B");
+        place(&mut doc, "R", 5000., 5000.);
+        for (id, x) in [("S", 100.), ("A", 90.), ("B", 95.)] {
+            place(&mut doc, id, x, 200.);
+        }
+        auto_layout(&mut doc, Some(&ids("S A B")));
+        assert_eq!(at(&doc, "R"), (5000., 5000.));
+        let s = at(&doc, "S");
+        assert_eq!(s.1, 200.);
+        assert!(at(&doc, "A").1 > s.1 && at(&doc, "A").1 == at(&doc, "B").1);
+        assert_eq!(at(&doc, "A").0.min(at(&doc, "B").0), 90.);
+    }
+}

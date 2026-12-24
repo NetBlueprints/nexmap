@@ -1,0 +1,413 @@
+//! Stress test: what loses its way out when chosen devices fail.
+//!
+//! This is reachability over the drawn graph, not routing. A device is isolated
+//! when it could reach an exit before the failure and can reach none after it.
+//! Measuring against every exit is what lets redundant uplinks read as resilient.
+
+use std::collections::{HashMap, HashSet};
+
+use nexmap_engine::{
+    graph::{Edge, Graph},
+    topology::display_name,
+};
+use nexmap_model::{Document, Id};
+
+use crate::{
+    graph::{self, Tree},
+    text::plural,
+};
+
+/// What "still connected" means.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Target {
+    /// Any way out of the network. Where the internet is drawn, only that counts.
+    #[default]
+    AnyExit,
+    /// One device, such as a provider or a server.
+    Device(Id),
+}
+
+/// What a failure does to the rest of the network.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Blast {
+    pub failed: HashSet<Id>,
+    /// Devices that lost every path to a destination because of the failure.
+    pub isolated: HashSet<Id>,
+    /// Devices that had no path even before it, so they are not counted as lost.
+    pub already_cut_off: HashSet<Id>,
+    /// Devices that still have a path.
+    pub survived: HashSet<Id>,
+    /// Links with a failed or isolated end.
+    pub dead_links: HashSet<Id>,
+    /// Links that carry traffic only now that it has to go another way.
+    pub rerouted: HashSet<Id>,
+    /// What reachability was measured against, best first.
+    pub destinations: Vec<Id>,
+    /// True when the destination was chosen, false for any exit.
+    pub chosen: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    Idle,
+    Safe,
+    Danger,
+}
+
+/// A stress-test result in words.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Verdict {
+    pub tone: Tone,
+    pub sentence: String,
+    /// Such as "1 failed, 3 newly cut off". Empty when there is nothing to count.
+    pub counts: String,
+    /// Such as "Any exit: ISP-1, ISP-2".
+    pub destination: String,
+}
+
+struct Wire {
+    id: Id,
+    source: Option<usize>,
+    target: Option<usize>,
+}
+
+/// The parts of a stress test that do not depend on what failed. Keep one per
+/// document revision so each click or hover only walks the graph.
+pub struct StressTest {
+    ids: Vec<Id>,
+    positions: HashMap<Id, usize>,
+    wires: Vec<Wire>,
+    neighbours: Vec<Vec<Edge>>,
+    exits: Vec<usize>,
+}
+
+impl StressTest {
+    pub fn new(doc: &Document) -> Self {
+        let graph = Graph::new(doc);
+        let neighbours = graph::neighbours(&graph);
+        let exits = graph::exits(graph.devices(), &neighbours);
+        let ids: Vec<Id> = doc.devices.ids().cloned().collect();
+        Self {
+            positions: ids.iter().cloned().enumerate().map(|(i, id)| (id, i)).collect(),
+            ids,
+            wires: graph
+                .links()
+                .iter()
+                .map(|l| Wire {
+                    id: l.id.clone(),
+                    source: graph.position(l.source_id.as_str()),
+                    target: graph.position(l.target_id.as_str()),
+                })
+                .collect(),
+            neighbours,
+            exits,
+        }
+    }
+
+    /// The devices that count as a way out.
+    pub fn exits(&self) -> impl Iterator<Item = &Id> {
+        self.exits.iter().map(|&i| &self.ids[i])
+    }
+
+    /// Fails `failed` and measures the result. Ids that are not in the design are
+    /// ignored, and a target that is gone falls back to any exit.
+    pub fn fail<'a>(&self, failed: impl IntoIterator<Item = &'a Id>, target: &Target) -> Blast {
+        let chosen = match target {
+            Target::AnyExit => None,
+            Target::Device(id) => self.positions.get(id).copied(),
+        };
+        let destinations = chosen.map_or_else(|| self.exits.clone(), |i| vec![i]);
+        let mut down = vec![false; self.ids.len()];
+        for id in failed {
+            if let Some(&i) = self.positions.get(id) {
+                down[i] = true;
+            }
+        }
+
+        let before = self.walk(destinations.iter().copied(), |_| true);
+        let after = self.walk_without(&destinations, &down);
+        let isolated = |i: usize| !down[i] && before.hops[i].is_some() && after.hops[i].is_none();
+        let dead = |i: usize| down[i] || isolated(i);
+
+        let mut blast = Blast {
+            destinations: destinations.iter().map(|&i| self.ids[i].clone()).collect(),
+            chosen: chosen.is_some(),
+            ..Blast::default()
+        };
+        for (i, id) in self.ids.iter().enumerate() {
+            let set = if down[i] {
+                &mut blast.failed
+            } else if before.hops[i].is_none() {
+                &mut blast.already_cut_off
+            } else if after.hops[i].is_none() {
+                &mut blast.isolated
+            } else {
+                &mut blast.survived
+            };
+            set.insert(id.clone());
+        }
+        for wire in &self.wires {
+            let ends = [wire.source, wire.target];
+            if ends.into_iter().flatten().any(dead) {
+                blast.dead_links.insert(wire.id.clone());
+            } else if carries(&after, wire) && !carries(&before, wire) {
+                blast.rerouted.insert(wire.id.clone());
+            }
+        }
+        for link in self.detours(&before, &after) {
+            blast.rerouted.insert(self.wires[link].id.clone());
+        }
+        blast
+    }
+
+    fn walk(&self, from: impl IntoIterator<Item = usize>, passes: impl Fn(usize) -> bool) -> Tree {
+        graph::walk(self.ids.len(), |i| &self.neighbours[i], from, passes)
+    }
+
+    fn walk_without(&self, destinations: &[usize], down: &[bool]) -> Tree {
+        let mut tree = self.walk(destinations.iter().copied().filter(|&i| !down[i]), |i| !down[i]);
+        // A failed device can be arrived at but never passed, so it only needs erasing.
+        for (hops, _) in tree.hops.iter_mut().zip(down).filter(|(_, down)| **down) {
+            *hops = None;
+        }
+        tree
+    }
+
+    /// The whole new path of every survivor whose way out got longer, so the detour
+    /// shows from end to end and not as one lone hop.
+    fn detours(&self, before: &Tree, after: &Tree) -> Vec<usize> {
+        let mut links = Vec::new();
+        let mut traced = vec![false; self.ids.len()];
+        for start in 0..self.ids.len() {
+            if after.hops[start] <= before.hops[start] || before.hops[start].is_none() {
+                continue;
+            }
+            let mut at = start;
+            // Paths merge as they near the exit; stopping there keeps this linear.
+            while !std::mem::replace(&mut traced[at], true) {
+                let Some(edge) = after.back[at] else { break };
+                links.push(edge.link);
+                at = edge.to;
+            }
+        }
+        links
+    }
+}
+
+/// Whether a link lies on some shortest path to a destination.
+fn carries(tree: &Tree, wire: &Wire) -> bool {
+    let hops = |end: Option<usize>| end.and_then(|i| tree.hops[i]);
+    match (hops(wire.source), hops(wire.target)) {
+        (Some(a), Some(b)) => a.abs_diff(b) == 1,
+        _ => false,
+    }
+}
+
+/// One-off stress test. Use [`StressTest`] when asking about the same design again.
+pub fn stress_test<'a>(doc: &Document, failed: impl IntoIterator<Item = &'a Id>, target: &Target) -> Blast {
+    StressTest::new(doc).fail(failed, target)
+}
+
+impl Blast {
+    /// The result in one sentence, with the counts behind it.
+    pub fn verdict(&self, doc: &Document) -> Verdict {
+        let names: Vec<&str> = self
+            .destinations
+            .iter()
+            .filter_map(|id| doc.devices.get(id.as_str()))
+            .map(display_name)
+            .collect();
+        let first = names.first().copied();
+        let place = if self.chosen { first.unwrap_or("the destination") } else { "the network" };
+        let destination = match (self.chosen, names.as_slice()) {
+            (true, _) => place.to_owned(),
+            (false, []) => "Nothing yet. Draw a link first".to_owned(),
+            (false, names) => {
+                let more = names.len().saturating_sub(3);
+                let more = if more > 0 { format!(" and {more} more") } else { String::new() };
+                format!("Any exit: {}{more}", names[..names.len().min(3)].join(", "))
+            }
+        };
+        let (lost, already) = (self.isolated.len(), self.already_cut_off.len());
+        if self.failed.is_empty() {
+            let counts = match already {
+                0 => String::new(),
+                n => format!("{} already cut off from {place}", plural(n, "device")),
+            };
+            let sentence = "Click any device to fail it and see what loses its connection.".to_owned();
+            return Verdict { tone: Tone::Idle, sentence, counts, destination };
+        }
+
+        let mut counts = format!("{} failed, {lost} newly cut off", self.failed.len());
+        if already > 0 {
+            counts.push_str(&format!(", {already} already cut off"));
+        }
+        let (tone, sentence) = if self.destinations.is_empty() {
+            (Tone::Idle, "There is no network to measure yet. Link some devices first.".to_owned())
+        } else if self.destinations.iter().all(|id| self.failed.contains(id)) {
+            let (what, whose) = if self.chosen { (place, "path to it") } else { ("Every exit", "way out") };
+            (Tone::Danger, format!("{what} is down: {} lost their {whose}.", plural(lost, "device")))
+        } else if lost > 0 {
+            (Tone::Danger, format!("{} isolated: no path to {place}.", plural(lost, "device")))
+        } else {
+            (Tone::Safe, format!("Holding: nothing lost its path to {place}."))
+        };
+        let sentence = match self.rerouted.len() {
+            0 => sentence,
+            n => format!("{sentence} Traffic now uses {}.", plural(n, "backup link")),
+        };
+        Verdict { tone, sentence, counts, destination }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::*;
+
+    fn fail(doc: &Document, failed: &str) -> Blast {
+        stress_test(doc, &ids(failed), &Target::AnyExit)
+    }
+
+    fn fail_to(doc: &Document, failed: &str, to: &str) -> Blast {
+        stress_test(doc, &ids(failed), &Target::Device(to.into()))
+    }
+
+    fn chain() -> Document {
+        design("isp:ISP router:R1 switch:SW1 end-user:PC", "ISP-R1 R1-SW1 SW1-PC")
+    }
+
+    #[test]
+    fn everything_behind_a_failed_device_is_isolated() {
+        let blast = fail(&chain(), "R1");
+        assert_eq!(blast.isolated, ids("SW1 PC"));
+        assert_eq!(blast.survived, ids("ISP"));
+        assert_eq!(blast.dead_links.len(), 3);
+    }
+
+    #[test]
+    fn a_hub_with_no_edge_device_stands_in_as_the_core() {
+        let doc = design("switch:HUB end-user:A end-user:B end-user:C", "HUB-A HUB-B HUB-C");
+        assert_eq!(fail(&doc, "HUB").isolated, ids("A B C"));
+        // Two equal cores: losing one is not an outage.
+        let pair = design("switch:X switch:Y server:A server:B", "X-A X-B Y-A Y-B");
+        assert!(fail(&pair, "X").isolated.is_empty());
+    }
+
+    #[test]
+    fn redundant_uplinks_survive_losing_one_but_not_both() {
+        let doc = design("isp:I1 isp:I2 switch:CORE server:SRV", "I1-CORE I2-CORE CORE-SRV");
+        let one = fail(&doc, "I1");
+        assert!(one.isolated.is_empty());
+        assert!(one.rerouted.is_empty(), "both uplinks were already in use");
+        assert_eq!(fail(&doc, "I1 I2").isolated, ids("CORE SRV"));
+    }
+
+    #[test]
+    fn the_whole_detour_lights_up() {
+        let doc = design("router:R switch:A server:C switch:X switch:Y", "R-A A-C R-X X-Y Y-C");
+        let blast = fail(&doc, "A");
+        assert!(blast.isolated.is_empty());
+        assert_eq!(blast.rerouted, ids("R-X X-Y Y-C"));
+        assert_eq!(
+            blast.verdict(&doc).sentence,
+            "Holding: nothing lost its path to the network. Traffic now uses 3 backup links."
+        );
+    }
+
+    #[test]
+    fn devices_already_cut_off_are_counted_apart() {
+        let doc = design("isp:ISP switch:SW server:S server:LONE", "ISP-SW S-SW");
+        let blast = fail(&doc, "SW");
+        assert_eq!(blast.isolated, ids("S"));
+        assert_eq!(blast.already_cut_off, ids("LONE"));
+        assert_eq!(blast.verdict(&doc).counts, "1 failed, 1 newly cut off, 1 already cut off");
+    }
+
+    #[test]
+    fn a_firewall_behind_a_dead_provider_is_not_an_exit() {
+        let doc = chain();
+        let blast = fail(&doc, "ISP");
+        assert_eq!(blast.destinations, [Id::from("ISP")]);
+        let verdict = blast.verdict(&doc);
+        assert_eq!(verdict.sentence, "Every exit is down: 3 devices lost their way out.");
+        assert_eq!((verdict.tone, verdict.destination.as_str()), (Tone::Danger, "Any exit: ISP"));
+    }
+
+    #[test]
+    fn a_modem_handing_off_to_a_drawn_provider_is_not_an_exit() {
+        let doc = design("isp:ISP modem:ONT modem:LTE firewall:FW", "ISP-ONT ONT-FW LTE-FW");
+        let blast = fail(&doc, "");
+        assert_eq!(blast.destinations.into_iter().collect::<HashSet<_>>(), ids("ISP LTE"));
+    }
+
+    #[test]
+    fn a_part_with_no_internet_keeps_its_router_as_the_exit() {
+        let doc = design("isp:ISP router:R1 router:R2 nas:NAS", "ISP-R1 R2-NAS");
+        assert_eq!(fail(&doc, "R2").isolated, ids("NAS"));
+    }
+
+    #[test]
+    fn the_chosen_destination_changes_the_answer() {
+        let doc = chain();
+        let router = fail_to(&doc, "ISP", "R1");
+        assert!(router.isolated.is_empty());
+        assert_eq!(router.verdict(&doc).sentence, "Holding: nothing lost its path to R1.");
+        let isp = fail_to(&doc, "R1", "ISP");
+        assert_eq!(isp.verdict(&doc).sentence, "2 devices isolated: no path to ISP.");
+        let itself = fail_to(&doc, "ISP", "ISP");
+        assert_eq!(itself.verdict(&doc).sentence, "ISP is down: 3 devices lost their path to it.");
+        assert_eq!(fail_to(&doc, "ISP", "gone"), fail(&doc, "ISP"));
+    }
+
+    #[test]
+    fn nothing_failed_is_idle_and_an_empty_design_is_not_a_success() {
+        let doc = chain();
+        assert_eq!(fail(&doc, "").verdict(&doc).tone, Tone::Idle);
+        assert_eq!(fail(&doc, "ghost").verdict(&doc).tone, Tone::Idle);
+        let unlinked = design("switch:A switch:B", "");
+        assert_eq!(fail(&unlinked, "A").verdict(&unlinked).tone, Tone::Idle);
+    }
+
+    #[test]
+    fn agrees_with_a_plain_search_on_random_designs() {
+        let mut random = Random(9);
+        let types = ["switch", "switch", "server", "router", "firewall", "isp", "modem"];
+        for case in 0..200 {
+            let mut doc = Document::new("Random");
+            let n = 2 + random.below(14);
+            for i in 0..n {
+                add(&mut doc, (*random.pick(&types)).into(), &format!("d{i}"));
+            }
+            for l in 0..random.below(n * 2) {
+                let (a, b) = (random.below(n), random.below(n));
+                join_with(&mut doc, &format!("d{a}"), &format!("d{b}"), |k| k.id = format!("l{l}").into());
+            }
+            let failed: HashSet<Id> =
+                (0..1 + random.below(2)).map(|_| format!("d{}", random.below(n)).into()).collect();
+            let blast = stress_test(&doc, &failed, &Target::AnyExit);
+            let reach = |down: &HashSet<Id>| {
+                let mut seen: HashSet<Id> =
+                    blast.destinations.iter().filter(|d| !down.contains(*d)).cloned().collect();
+                loop {
+                    let more: Vec<Id> = doc
+                        .links
+                        .iter()
+                        .flat_map(|l| [(&l.source_id, &l.target_id), (&l.target_id, &l.source_id)])
+                        .filter(|(a, b)| seen.contains(*a) && !seen.contains(*b) && !down.contains(*b))
+                        .map(|(_, b)| b.clone())
+                        .collect();
+                    if more.is_empty() {
+                        return seen;
+                    }
+                    seen.extend(more);
+                }
+            };
+            let (before, after) = (reach(&HashSet::new()), reach(&failed));
+            let lost: HashSet<Id> =
+                before.difference(&after).filter(|id| !failed.contains(*id)).cloned().collect();
+            assert_eq!(blast.isolated, lost, "case {case}");
+            assert_eq!(blast.survived, after, "case {case}");
+        }
+    }
+}

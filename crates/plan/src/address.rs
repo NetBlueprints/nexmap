@@ -1,0 +1,640 @@
+//! Giving out addresses: to devices that have none, to ports, and to devices that
+//! share one. Also gateways, and subnets for what is outside the plan.
+//!
+//! Each plan is a value to preview; `apply` makes the change. Nothing that is
+//! already set is overwritten, except a duplicate that is being resolved.
+
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    net::{IpAddr, Ipv4Addr},
+};
+
+use nexmap_engine::{
+    graph::Graph,
+    ip::{Cidr, CidrIndex, HostAllocator, parse_host},
+    port_vlan::PortVlans,
+    topology::is_addressable,
+};
+use nexmap_model::{Device, DeviceType, Document, Id, Subnet};
+
+use crate::{reach::routes_between_networks, subnets::prefix_for_hosts};
+
+/// One address to write: to a port, or to the device itself when `port` is `None`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Assignment {
+    pub device: Id,
+    pub port: Option<Id>,
+    /// As it will be written, with a prefix length only if it replaces one that had it.
+    pub address: String,
+}
+
+/// A subnet a plan needs to add.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewSubnet {
+    pub cidr: Cidr,
+    pub gateway: Option<IpAddr>,
+}
+
+impl NewSubnet {
+    fn add_to(&self, doc: &mut Document) -> Id {
+        let mut subnet = Subnet::new(self.cidr.to_string());
+        subnet.gateway = self.gateway.map(|ip| ip.to_string());
+        let id = subnet.id.clone();
+        doc.subnets.insert(subnet);
+        id
+    }
+}
+
+/// Addresses to give out.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AddressPlan {
+    /// Added first, when the design has no subnet to use.
+    pub new_subnet: Option<NewSubnet>,
+    pub assignments: Vec<Assignment>,
+    /// Devices left without one because every subnet they could be in is full.
+    pub unassigned: Vec<Id>,
+}
+
+impl AddressPlan {
+    pub fn is_empty(&self) -> bool {
+        self.assignments.is_empty() && self.new_subnet.is_none()
+    }
+
+    pub fn apply(&self, doc: &mut Document) {
+        if let Some(subnet) = &self.new_subnet {
+            subnet.add_to(doc);
+        }
+        assign(doc, &self.assignments);
+    }
+}
+
+/// Writes addresses to devices and ports. Ones that are gone are skipped.
+pub fn assign(doc: &mut Document, assignments: &[Assignment]) {
+    for a in assignments {
+        doc.devices.update(a.device.as_str(), |device| match &a.port {
+            None => device.management_ip = Some(a.address.clone()),
+            Some(id) => {
+                if let Some(port) = device.interfaces.iter_mut().find(|p| p.id == *id) {
+                    port.ip = Some(a.address.clone());
+                }
+            }
+        });
+    }
+}
+
+/// Every address written in the design, with where it is.
+struct Slot<'a> {
+    device: &'a Device,
+    port: Option<&'a Id>,
+    text: &'a str,
+}
+
+fn slots(doc: &Document) -> impl Iterator<Item = Slot<'_>> {
+    doc.devices.iter().flat_map(|device| {
+        let own = device.management_ip.as_deref().map(|text| Slot { device, port: None, text });
+        let ports = device
+            .interfaces
+            .iter()
+            .filter_map(move |p| Some(Slot { device, port: Some(&p.id), text: p.ip.as_deref()? }));
+        own.into_iter().chain(ports).filter(|slot| !slot.text.trim().is_empty())
+    })
+}
+
+fn used(doc: &Document) -> impl Iterator<Item = IpAddr> {
+    slots(doc).filter_map(|slot| parse_host(slot.text))
+}
+
+fn has_address(device: &Device) -> bool {
+    device.management_ip.as_deref().is_some_and(|ip| !ip.trim().is_empty())
+}
+
+/// A subnet with its text read.
+struct Range<'a> {
+    subnet: &'a Subnet,
+    cidr: Cidr,
+    gateway: Option<IpAddr>,
+}
+
+/// The subnets that can give out addresses, IPv4 first.
+fn ranges(doc: &Document) -> Vec<Range<'_>> {
+    let mut ranges: Vec<Range> = doc
+        .subnets
+        .iter()
+        .filter_map(|subnet| {
+            let gateway = subnet.gateway.as_deref().and_then(parse_host);
+            Some(Range { subnet, cidr: Cidr::parse(&subnet.cidr)?, gateway })
+        })
+        .collect();
+    ranges.sort_by_key(|r| !r.cidr.is_ipv4());
+    ranges
+}
+
+/// Gives free addresses out of a design's subnets.
+struct Planner<'a, 'g> {
+    ranges: Vec<Range<'a>>,
+    allocator: HostAllocator,
+    graph: &'g Graph<'a>,
+    port_vlans: PortVlans<'a, 'g>,
+}
+
+impl<'a, 'g> Planner<'a, 'g> {
+    fn new(doc: &'a Document, graph: &'g Graph<'a>) -> Self {
+        Self {
+            ranges: ranges(doc),
+            allocator: HostAllocator::new(used(doc)),
+            port_vlans: PortVlans::new(doc, graph),
+            graph,
+        }
+    }
+
+    /// The next free address for a device. Where its switch port puts it on a VLAN
+    /// that has subnets, only those will do; anywhere else would never work.
+    fn next_for(&mut self, device: &Device) -> Option<IpAddr> {
+        let evidence = self.graph.position(device.id.as_str()).map(|i| self.port_vlans.of(i));
+        let vlans: HashSet<i64> = evidence.into_iter().flatten().map(|p| i64::from(p.vlan)).collect();
+        let on_vlan = |r: &Range| r.subnet.vlan_id.is_some_and(|v| vlans.contains(&v));
+        let known = vlans.len() == 1 && self.ranges.iter().any(on_vlan);
+        self.ranges
+            .iter()
+            .filter(|r| !known || on_vlan(r))
+            .find_map(|r| self.allocator.next(r.cidr, r.gateway))
+    }
+}
+
+/// A free address for one device, for the inspector's "Suggest".
+pub fn suggest_address(doc: &Document, device: &Id) -> Option<IpAddr> {
+    let graph = Graph::new(doc);
+    Planner::new(doc, &graph).next_for(doc.devices.get(device.as_str())?)
+}
+
+/// Plans an address for every device that can have one and has none, or for those
+/// in `only`. A design without subnets gets one big enough for them, with its lone
+/// router or firewall as the gateway.
+pub fn plan_addresses(doc: &Document, only: Option<&HashSet<Id>>) -> AddressPlan {
+    let targets: Vec<&Device> = doc
+        .devices
+        .iter()
+        .filter(|d| is_addressable(&d.device_type) && !has_address(d))
+        .filter(|d| only.is_none_or(|ids| ids.contains(&d.id)))
+        .collect();
+    let mut plan = AddressPlan::default();
+    if targets.is_empty() {
+        return plan;
+    }
+    let graph = Graph::new(doc);
+    let mut planner = Planner::new(doc, &graph);
+    if planner.ranges.is_empty() {
+        if !doc.subnets.is_empty() {
+            // Subnets are written down but none can be read. Adding another would
+            // hide the mistake.
+            plan.unassigned = targets.iter().map(|d| d.id.clone()).collect();
+            return plan;
+        }
+        let hosts = targets.len() + slots(doc).count();
+        let prefix = prefix_for_hosts(hosts as u64).unwrap_or(8).clamp(8, 24);
+        if let Some(cidr) = Cidr::new(Ipv4Addr::new(10, 0, 0, 0).into(), prefix) {
+            return fill(cidr, &targets, planner.allocator);
+        }
+    }
+    for device in targets {
+        match planner.next_for(device) {
+            Some(ip) => plan.assignments.push(to_device(device, ip)),
+            None => plan.unassigned.push(device.id.clone()),
+        }
+    }
+    plan
+}
+
+fn to_device(device: &Device, ip: IpAddr) -> Assignment {
+    Assignment { device: device.id.clone(), port: None, address: ip.to_string() }
+}
+
+/// Addresses a group from a new subnet, its gateway first so that takes the lowest.
+fn fill(cidr: Cidr, targets: &[&Device], mut allocator: HostAllocator) -> AddressPlan {
+    let gateway = only_gateway(targets);
+    let mut order = targets.to_vec();
+    order.sort_by_key(|d| Some(&d.id) != gateway);
+    let mut plan = AddressPlan::default();
+    for device in order {
+        match allocator.next(cidr, None) {
+            Some(ip) => plan.assignments.push(to_device(device, ip)),
+            None => plan.unassigned.push(device.id.clone()),
+        }
+    }
+    let first = plan.assignments.first().filter(|a| Some(&a.device) == gateway);
+    let gateway = first.and_then(|a| parse_host(&a.address));
+    plan.new_subnet = Some(NewSubnet { cidr, gateway });
+    plan
+}
+
+/// The one device that can be a gateway, or `None` when there is a choice to make.
+fn only_gateway<'a>(devices: &[&'a Device]) -> Option<&'a Id> {
+    let mut found = devices.iter().filter(|d| is_gateway(d));
+    let first = found.next()?;
+    found.next().is_none().then_some(&first.id)
+}
+
+fn is_gateway(device: &Device) -> bool {
+    matches!(device.device_type, DeviceType::Router | DeviceType::Firewall | DeviceType::Switch)
+        && routes_between_networks(device)
+}
+
+/// Plans a new subnet for the devices in `selection` that have no address: the
+/// next free /24 in 10.0.0.0/8, with their lone router or firewall as its gateway.
+/// `None` when none of them needs one.
+pub fn plan_segment(doc: &Document, selection: &HashSet<Id>) -> Option<AddressPlan> {
+    let targets: Vec<&Device> = doc
+        .devices
+        .iter()
+        .filter(|d| selection.contains(&d.id) && is_addressable(&d.device_type) && !has_address(d))
+        .collect();
+    if targets.is_empty() {
+        return None;
+    }
+    let cidr = next_free_subnet(doc)?;
+    Some(fill(cidr, &targets, HostAllocator::default()))
+}
+
+/// The lowest /24 in 10.0.0.0/8 that no subnet overlaps and no address is in.
+pub fn next_free_subnet(doc: &Document) -> Option<Cidr> {
+    let taken: Vec<Cidr> = ranges(doc).into_iter().map(|r| r.cidr).filter(Cidr::is_ipv4).collect();
+    let used: HashSet<Cidr> = used(doc).filter_map(|ip| Cidr::new(ip, 24)).collect();
+    (0..=u16::MAX).find_map(|n| {
+        let [b, c] = n.to_be_bytes();
+        let cidr = Cidr::new(Ipv4Addr::new(10, b, c, 0).into(), 24)?;
+        (!used.contains(&cidr) && !taken.iter().any(|t| t.overlaps(&cidr))).then_some(cidr)
+    })
+}
+
+/// Plans an address for every port without one, from the subnet its device's own
+/// address is in. Devices whose subnet is not known are left alone.
+pub fn plan_port_addresses(doc: &Document) -> AddressPlan {
+    let ranges = ranges(doc);
+    let index: CidrIndex<&Range> = ranges.iter().map(|r| (r.cidr, r)).collect();
+    let mut allocator = HostAllocator::new(used(doc));
+    let mut plan = AddressPlan::default();
+    for device in doc.devices.iter() {
+        let own = device.management_ip.as_deref().and_then(parse_host);
+        let Some((cidr, range)) = own.and_then(|ip| index.best(ip)) else { continue };
+        let bare = |ip: &Option<String>| ip.as_deref().is_none_or(|ip| ip.trim().is_empty());
+        for port in device.interfaces.iter().filter(|p| bare(&p.ip)) {
+            let Some(ip) = allocator.next(cidr, range.gateway) else {
+                plan.unassigned.push(device.id.clone());
+                break;
+            };
+            plan.assignments.push(Assignment {
+                device: device.id.clone(),
+                port: Some(port.id.clone()),
+                address: ip.to_string(),
+            });
+        }
+    }
+    plan
+}
+
+/// Why a shared address could not be resolved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stuck {
+    /// No subnet holds it, so there is nowhere to take a free address from.
+    NoSubnet,
+    SubnetFull,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DuplicatePlan {
+    pub assignments: Vec<Assignment>,
+    /// Addresses that stay shared, and why.
+    pub stuck: Vec<(IpAddr, Stuck)>,
+}
+
+/// Plans new addresses for all but one holder of each shared address.
+///
+/// If it is a subnet's gateway address, a router or firewall keeps it. Otherwise
+/// the first in the design does, a device's own address before its ports'.
+pub fn plan_duplicates(doc: &Document) -> DuplicatePlan {
+    let ranges = ranges(doc);
+    let index: CidrIndex<&Range> = ranges.iter().map(|r| (r.cidr, r)).collect();
+    let mut holders: HashMap<IpAddr, Vec<Slot>> = HashMap::new();
+    let mut order = Vec::new();
+    for slot in slots(doc) {
+        let Some(ip) = parse_host(slot.text) else { continue };
+        let list = holders.entry(ip).or_default();
+        list.push(slot);
+        if list.len() == 2 {
+            order.push(ip);
+        }
+    }
+    let mut allocator = HostAllocator::new(holders.keys().copied());
+    let mut plan = DuplicatePlan::default();
+    for ip in order {
+        let Some((cidr, range)) = index.best(ip) else {
+            plan.stuck.push((ip, Stuck::NoSubnet));
+            continue;
+        };
+        let holders = &holders[&ip];
+        let keeps = match range.gateway {
+            Some(gateway) if gateway == ip => holders.iter().position(|s| is_gateway(s.device)).unwrap_or(0),
+            _ => 0,
+        };
+        for (_, slot) in holders.iter().enumerate().filter(|(i, _)| *i != keeps) {
+            let Some(free) = allocator.next(cidr, range.gateway) else {
+                plan.stuck.push((ip, Stuck::SubnetFull));
+                break;
+            };
+            let address = match slot.text.split_once('/') {
+                Some((_, prefix)) => format!("{free}/{}", prefix.trim()),
+                None => free.to_string(),
+            };
+            plan.assignments.push(Assignment {
+                device: slot.device.id.clone(),
+                port: slot.port.cloned(),
+                address,
+            });
+        }
+    }
+    plan
+}
+
+/// A gateway to set on a subnet that has none.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GatewayAssignment {
+    pub subnet: Id,
+    pub gateway: IpAddr,
+}
+
+/// Finds gateways for subnets without one: the address of the only router,
+/// firewall or layer 3 switch inside. With several to choose from, or none, the
+/// subnet is left for the user.
+pub fn plan_gateways(doc: &Document) -> Vec<GatewayAssignment> {
+    let held: Vec<IpAddr> =
+        slots(doc).filter(|s| is_gateway(s.device)).filter_map(|s| parse_host(s.text)).collect();
+    let ranges = ranges(doc);
+    let index: CidrIndex<&Id> = ranges.iter().map(|r| (r.cidr, &r.subnet.id)).collect();
+    let mut inside: HashMap<&Id, HashSet<IpAddr>> = HashMap::new();
+    for ip in held {
+        for (_, subnet) in index.matches(ip) {
+            inside.entry(*subnet).or_default().insert(ip);
+        }
+    }
+    doc.subnets
+        .iter()
+        .filter(|s| s.gateway.as_deref().is_none_or(|g| g.trim().is_empty()))
+        .filter_map(|s| {
+            let mut found = inside.get(&s.id)?.iter();
+            let gateway = *found.next()?;
+            found.next().is_none().then(|| GatewayAssignment { subnet: s.id.clone(), gateway })
+        })
+        .collect()
+}
+
+pub fn set_gateways(doc: &mut Document, gateways: &[GatewayAssignment]) {
+    for g in gateways {
+        doc.subnets.update(g.subnet.as_str(), |s| s.gateway = Some(g.gateway.to_string()));
+    }
+}
+
+/// A subnet to add, with the addresses it takes in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CoveringSubnet {
+    pub cidr: Cidr,
+    pub addresses: Vec<IpAddr>,
+}
+
+/// Plans subnets around addresses that are in none: a /24 each, or a /64 for IPv6.
+/// One that would overlap a subnet already there is left out. A design with no
+/// subnets at all gets none, because nothing in it is out of place yet.
+pub fn plan_covering_subnets(doc: &Document) -> Vec<CoveringSubnet> {
+    let index: CidrIndex<()> = ranges(doc).into_iter().map(|r| (r.cidr, ())).collect();
+    let existing: Vec<Cidr> = ranges(doc).into_iter().map(|r| r.cidr).collect();
+    if existing.is_empty() {
+        return Vec::new();
+    }
+    let mut groups: BTreeMap<Cidr, Vec<IpAddr>> = BTreeMap::new();
+    for ip in used(doc).filter(|ip| index.best(*ip).is_none()) {
+        if let Some(cidr) = Cidr::new(ip, if ip.is_ipv4() { 24 } else { 64 }) {
+            groups.entry(cidr).or_default().push(ip);
+        }
+    }
+    groups
+        .into_iter()
+        .filter(|(cidr, _)| !existing.iter().any(|e| e.overlaps(cidr)))
+        .map(|(cidr, mut addresses)| {
+            addresses.sort_unstable();
+            addresses.dedup();
+            CoveringSubnet { cidr, addresses }
+        })
+        .collect()
+}
+
+/// Adds the planned subnets and returns their ids.
+pub fn add_covering_subnets(doc: &mut Document, plan: &[CoveringSubnet]) -> Vec<Id> {
+    plan.iter().map(|c| NewSubnet { cidr: c.cidr, gateway: None }.add_to(doc)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::*;
+
+    fn with_subnets(mut doc: Document, subnets: &[(&str, &str)]) -> Document {
+        for (cidr, gateway) in subnets {
+            let mut s = Subnet::new(*cidr);
+            s.id = (*cidr).into();
+            s.gateway = (!gateway.is_empty()).then(|| (*gateway).into());
+            doc.subnets.insert(s);
+        }
+        doc
+    }
+
+    fn set(doc: &mut Document, device: &str, ip: &str) {
+        doc.devices.update(device, |d| d.management_ip = Some(ip.into()));
+    }
+
+    fn set_ports(doc: &mut Document, device: &str, ips: &[&str]) {
+        doc.devices.update(device, |d| {
+            d.interfaces = ips
+                .iter()
+                .enumerate()
+                .map(|(i, ip)| port(&format!("p{i}"), |p| p.ip = (!ip.is_empty()).then(|| (*ip).into())))
+                .collect();
+        });
+    }
+
+    fn show(assignments: &[Assignment]) -> Vec<String> {
+        assignments
+            .iter()
+            .map(|a| match &a.port {
+                Some(port) => format!("{}:{port} {}", a.device, a.address),
+                None => format!("{} {}", a.device, a.address),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_design_without_subnets_gets_one_with_its_router_as_gateway() {
+        let mut doc = design("isp:ISP end-user:PC router:R switch:S", "");
+        let plan = plan_addresses(&doc, None);
+        assert_eq!(show(&plan.assignments), ["R 10.0.0.1", "PC 10.0.0.2", "S 10.0.0.3"]);
+        plan.apply(&mut doc);
+        let subnet = doc.subnets.at(0).unwrap();
+        assert_eq!((subnet.cidr.as_str(), subnet.gateway.as_deref()), ("10.0.0.0/24", Some("10.0.0.1")));
+        assert!(plan_addresses(&doc, None).is_empty(), "nothing left to do");
+        // With two routers there is no telling which one is the gateway.
+        let two = plan_addresses(&design("router:A router:B", ""), None);
+        assert_eq!(two.new_subnet.unwrap().gateway, None);
+    }
+
+    #[test]
+    fn the_new_subnet_is_big_enough() {
+        let mut doc = Document::new("Big");
+        for i in 0..600 {
+            add(&mut doc, DeviceType::Server, &format!("s{i}"));
+        }
+        let plan = plan_addresses(&doc, None);
+        assert_eq!(plan.new_subnet.unwrap().cidr.to_string(), "10.0.0.0/22");
+        assert!(plan.unassigned.is_empty());
+        assert_eq!(plan.assignments.iter().map(|a| &a.address).collect::<HashSet<_>>().len(), 600);
+    }
+
+    #[test]
+    fn existing_addresses_and_the_gateway_are_never_given_out() {
+        let doc = design("server:A server:B server:C server:D", "");
+        let mut doc = with_subnets(doc, &[("10.0.0.0/24", "10.0.0.1")]);
+        set(&mut doc, "A", "10.0.0.2/24");
+        set_ports(&mut doc, "A", &["10.0.0.3"]);
+        let plan = plan_addresses(&doc, None);
+        assert_eq!(show(&plan.assignments), ["B 10.0.0.4", "C 10.0.0.5", "D 10.0.0.6"]);
+        let only = plan_addresses(&doc, Some(&ids("C")));
+        assert_eq!(show(&only.assignments), ["C 10.0.0.4"]);
+        assert_eq!(suggest_address(&doc, &"D".into()).unwrap().to_string(), "10.0.0.4");
+    }
+
+    #[test]
+    fn a_full_subnet_overflows_into_the_next_and_then_says_so() {
+        let doc = design("server:A server:B server:C server:D", "");
+        let doc = with_subnets(doc, &[("10.0.0.0/30", ""), ("10.0.1.0/32", "")]);
+        let plan = plan_addresses(&doc, None);
+        assert_eq!(show(&plan.assignments), ["A 10.0.0.1", "B 10.0.0.2", "C 10.0.1.0"]);
+        assert_eq!(plan.unassigned, [Id::from("D")]);
+    }
+
+    #[test]
+    fn a_device_on_a_vlan_is_addressed_in_that_vlans_subnet() {
+        let doc = design("switch:SW camera:CAM", "");
+        let mut doc = with_subnets(doc, &[("10.0.10.0/24", ""), ("10.0.20.0/24", "")]);
+        for (cidr, vlan) in [("10.0.10.0/24", 10), ("10.0.20.0/24", 20)] {
+            doc.subnets.update(cidr, |s| s.vlan_id = Some(vlan));
+        }
+        join_with(&mut doc, "SW", "CAM", |l| l.vlan = Some("20".into()));
+        assert_eq!(suggest_address(&doc, &"CAM".into()).unwrap().to_string(), "10.0.20.1");
+    }
+
+    #[test]
+    fn unreadable_subnets_are_not_papered_over() {
+        let doc = with_subnets(design("server:A", ""), &[("ten dot nothing", "")]);
+        let plan = plan_addresses(&doc, None);
+        assert_eq!((plan.new_subnet, plan.unassigned.len()), (None, 1));
+    }
+
+    #[test]
+    fn a_segment_takes_the_next_free_block() {
+        let doc = design("firewall:FW server:A server:B isp:ISP", "");
+        let mut doc = with_subnets(doc, &[("10.0.0.0/23", "")]);
+        set(&mut doc, "B", "10.0.2.9");
+        let plan = plan_segment(&doc, &ids("FW A B ISP")).unwrap();
+        assert_eq!(show(&plan.assignments), ["FW 10.0.3.1", "A 10.0.3.2"]);
+        let subnet = plan.new_subnet.unwrap();
+        assert_eq!((subnet.cidr.to_string().as_str(), subnet.gateway.is_some()), ("10.0.3.0/24", true));
+        assert_eq!(plan_segment(&doc, &ids("B ISP")), None);
+    }
+
+    #[test]
+    fn ports_take_addresses_from_their_devices_subnet() {
+        let doc = design("router:R server:LOST server:NONE", "");
+        let mut doc = with_subnets(doc, &[("10.0.0.0/8", ""), ("10.0.5.0/24", "10.0.5.1")]);
+        set(&mut doc, "R", "10.0.5.2");
+        set(&mut doc, "LOST", "192.168.0.5");
+        for device in ["R", "LOST", "NONE"] {
+            set_ports(&mut doc, device, &["", "10.0.5.3", ""]);
+        }
+        doc.devices.update("LOST", |d| d.interfaces[1].ip = None);
+        doc.devices.update("NONE", |d| d.interfaces[1].ip = None);
+        assert_eq!(show(&plan_port_addresses(&doc).assignments), ["R:p0 10.0.5.4", "R:p2 10.0.5.5"]);
+    }
+
+    #[test]
+    fn all_but_one_holder_of_a_shared_address_move() {
+        let doc = design("server:A server:B server:C", "");
+        let mut doc = with_subnets(doc, &[("10.0.0.0/24", "10.0.0.1")]);
+        set(&mut doc, "A", "10.0.0.5");
+        set(&mut doc, "B", "10.0.0.5/24");
+        set_ports(&mut doc, "C", &["10.0.0.5", "10.0.0.2"]);
+        let plan = plan_duplicates(&doc);
+        assert_eq!(show(&plan.assignments), ["B 10.0.0.3/24", "C:p0 10.0.0.4"]);
+        assign(&mut doc, &plan.assignments);
+        assert_eq!(plan_duplicates(&doc), DuplicatePlan::default());
+    }
+
+    #[test]
+    fn the_router_keeps_a_shared_gateway_address() {
+        let mut doc = with_subnets(design("server:A router:R", ""), &[("10.0.0.0/24", "10.0.0.1")]);
+        set(&mut doc, "A", "10.0.0.1");
+        set(&mut doc, "R", "10.0.0.1");
+        assert_eq!(show(&plan_duplicates(&doc).assignments), ["A 10.0.0.2"]);
+    }
+
+    #[test]
+    fn a_duplicate_that_cannot_be_fixed_says_why() {
+        let mut doc = with_subnets(design("server:A server:B server:C", ""), &[("10.0.0.4/31", "")]);
+        for device in ["A", "B", "C"] {
+            set(&mut doc, device, "10.0.0.5");
+        }
+        let plan = plan_duplicates(&doc);
+        assert_eq!(show(&plan.assignments), ["B 10.0.0.4"]);
+        assert_eq!(plan.stuck, [(parse_host("10.0.0.5").unwrap(), Stuck::SubnetFull)]);
+        doc.subnets.retain(|_| false);
+        assert_eq!(plan_duplicates(&doc).stuck[0].1, Stuck::NoSubnet);
+        // One address, two spellings.
+        set(&mut doc, "A", "2001:db8::1");
+        set(&mut doc, "B", "2001:0db8:0::1/64");
+        assert_eq!(plan_duplicates(&doc).stuck.len(), 1);
+    }
+
+    #[test]
+    fn gateways_are_adopted_only_when_there_is_no_choice() {
+        let doc = design("router:R1 router:R2 server:S switch:L3", "");
+        let subnets =
+            [("10.0.0.0/24", ""), ("10.0.1.0/24", ""), ("10.0.2.0/24", "10.0.2.254"), ("10.0.3.0/24", "")];
+        let mut doc = with_subnets(doc, &subnets);
+        set(&mut doc, "R1", "10.0.0.1/24");
+        set_ports(&mut doc, "R1", &["10.0.1.1", "10.0.2.1"]);
+        set(&mut doc, "R2", "10.0.1.2");
+        set(&mut doc, "S", "10.0.0.9");
+        set(&mut doc, "L3", "10.0.3.1");
+        let plan = plan_gateways(&doc);
+        assert_eq!(plan.iter().map(|g| g.subnet.as_str()).collect::<Vec<_>>(), ["10.0.0.0/24"]);
+        doc.devices.update("L3", |d| d.role = Some("L3 core".into()));
+        let plan = plan_gateways(&doc);
+        set_gateways(&mut doc, &plan);
+        let gateways: Vec<_> = doc.subnets.iter().map(|s| s.gateway.as_deref()).collect();
+        assert_eq!(gateways, [Some("10.0.0.1"), None, Some("10.0.2.254"), Some("10.0.3.1")]);
+    }
+
+    #[test]
+    fn stray_addresses_get_a_subnet_that_overlaps_nothing() {
+        let doc = design("server:A server:B server:C server:D", "");
+        let mut doc = with_subnets(doc, &[("10.0.0.0/25", "")]);
+        set(&mut doc, "A", "10.0.0.200"); // its /24 would overlap the /25
+        set(&mut doc, "B", "192.0.2.9");
+        set_ports(&mut doc, "B", &["192.0.2.4/24"]);
+        set(&mut doc, "C", "10.0.0.7");
+        set(&mut doc, "D", "2001:db8:0:5::1");
+        let plan = plan_covering_subnets(&doc);
+        let shown: Vec<_> = plan.iter().map(|c| (c.cidr.to_string(), c.addresses.len())).collect();
+        assert_eq!(shown, [("192.0.2.0/24".to_owned(), 2), ("2001:db8:0:5::/64".to_owned(), 1)]);
+        add_covering_subnets(&mut doc, &plan);
+        assert_eq!(doc.subnets.len(), 3);
+        doc.subnets.retain(|_| false);
+        assert!(plan_covering_subnets(&doc).is_empty());
+    }
+}
