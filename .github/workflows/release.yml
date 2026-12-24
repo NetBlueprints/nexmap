@@ -32,8 +32,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y clang cmake libfontconfig-dev libwayland-dev \
-            libxkbcommon-x11-dev libx11-xcb-dev libssl-dev libzstd-dev libasound2-dev \
-            rpm flatpak flatpak-builder
+            libxkbcommon-x11-dev libx11-xcb-dev libssl-dev libzstd-dev libasound2-dev rpm
       - name: Install Rust
         run: |
           rustup toolchain install 1.100 --profile minimal
@@ -74,16 +73,6 @@ jobs:
               cd /tmp/pkg
               runuser -u build -- env PKGVER="$PKGVER" STAGE="$STAGE" PKGDEST=/tmp/pkg makepkg --nodeps
               cp /tmp/pkg/*.pkg.tar.zst "/out/nexmap-$PKGVER-linux-x86_64.pkg.tar.zst"'
-      - name: Package for Flatpak
-        if: runner.os == 'Linux'
-        run: |
-          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-          flatpak-builder --user --install-deps-from=flathub --repo=flatpak-repo flatpak-build \
-            packaging/linux/xyz.nexmap.NexMap.yml
-          flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo flatpak-repo \
-            "dist/nexmap-${{ steps.version.outputs.version }}-linux-$(uname -m).flatpak" xyz.nexmap.NexMap
-          flatpak install --user -y --noninteractive dist/*.flatpak
-          flatpak run xyz.nexmap.NexMap --version
       - name: Package for macOS
         if: runner.os == 'macOS'
         run: packaging/macos/package.sh target/release/nexmap "${{ steps.version.outputs.version }}" dist
@@ -99,8 +88,49 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  # Apart from the others, because it needs newer tools than they are built with.
+  flatpak:
+    name: Flatpak ${{ matrix.arch }}
+    needs: package
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: X64, os: ubuntu-24.04 }
+          - { arch: ARM64, os: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: "nexmap-Linux-${{ matrix.arch }}", path: dist }
+      - name: Install the tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder
+      - name: Build it, install it and start it
+        run: |
+          mkdir stage out
+          tar -C stage -xzf dist/*.tar.gz
+          file="out/$(basename dist/*.tar.gz .tar.gz).flatpak"
+          remote=https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak remote-add --user --if-not-exists flathub "$remote"
+          flatpak-builder --user --install-deps-from=flathub --repo=repo build packaging/linux/xyz.nexmap.NexMap.yml
+          flatpak build-bundle --runtime-repo="$remote" repo "$file" xyz.nexmap.NexMap
+          flatpak install --user -y --noninteractive "$file"
+          flatpak run xyz.nexmap.NexMap --version
+          if flatpak info --user --show-permissions xyz.nexmap.NexMap | grep '^shared=.*network'; then
+            echo "The sandbox must not allow the network" >&2
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nexmap-Flatpak-${{ matrix.arch }}
+          path: out/*
+          if-no-files-found: error
+
   install:
-    name: Install on ${{ matrix.image }}
+    name: Install ${{ matrix.kind }} on ${{ matrix.image }}
     needs: package
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -130,14 +160,14 @@ jobs:
   draft:
     name: Draft release
     if: startsWith(github.ref, 'refs/tags/')
-    needs: [package, install]
+    needs: [package, flatpak, install]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { path: dist, merge-multiple: true }
+        with: { path: dist, pattern: "nexmap-*", merge-multiple: true }
       - name: Create the draft
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
