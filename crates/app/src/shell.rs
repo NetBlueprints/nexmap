@@ -1,6 +1,6 @@
 //! The main window: the opening the first time, then the open project.
 
-use std::collections::HashSet;
+use std::{collections::HashSet, mem::take, path::PathBuf};
 
 use gpui_kit::{
     component::{
@@ -62,6 +62,10 @@ enum Stage {
 
 pub struct Shell {
     stage: Stage,
+    /// The opening is over, so files can be opened.
+    ready: bool,
+    /// Files the system asked for before then.
+    waiting: Vec<PathBuf>,
 }
 
 impl Shell {
@@ -79,10 +83,14 @@ impl Shell {
             let found = found.await;
             let _ = this.update_in(cx, |this, window, cx| match found {
                 Ok(Some(profile)) => {
+                    this.ready = true;
                     apply_look(Look::from_word(profile["look"].as_str().unwrap_or_default()), window, cx);
                     this.go_home(window, cx);
+                    this.open_waiting(window, cx);
                 }
-                Ok(None) => *this = Self::first_launch(window, cx),
+                Ok(None) => {
+                    *this = Self { waiting: take(&mut this.waiting), ..Self::first_launch(window, cx) }
+                }
                 Err(error) => {
                     this.show(Document::new("Untitled"), window, cx);
                     warn(format!("{error} Your work will not be saved."), window, cx);
@@ -90,7 +98,7 @@ impl Shell {
             });
         })
         .detach();
-        Self { stage: Stage::Starting }
+        Self { stage: Stage::Starting, ready: false, waiting: Vec::new() }
     }
 
     /// Starts with the opening.
@@ -108,9 +116,14 @@ impl Shell {
                     .update(cx, |store, cx| store.write(cx, move |l| l.set_setting(PROFILE, &profile)))
                     .detach_and_log_err(cx);
             }
-            this.create(starter(choices.place), window, cx);
+            this.ready = true;
+            if this.waiting.is_empty() {
+                this.create(starter(choices.place), window, cx);
+            } else {
+                this.open_waiting(window, cx);
+            }
         });
-        Self { stage: Stage::Intro { view: intro, _events: events } }
+        Self { stage: Stage::Intro { view: intro, _events: events }, ready: false, waiting: Vec::new() }
     }
 
     /// Makes a design a project of its own and opens it. Without a library it is
@@ -233,12 +246,43 @@ impl Shell {
                     None
                 }
             };
-            let Some(path) = path else { return };
-            let added = this.update(cx, |_, cx| {
-                let store = Store::global(cx)?;
-                Some(store.update(cx, |store, cx| store.write(cx, move |l| l.add_file(&path))))
-            });
-            let Ok(Some(added)) = added else { return };
+            if let Some(path) = path {
+                let _ = this.update_in(cx, |this, window, cx| this.open_path(path, window, cx));
+            }
+        })
+        .detach();
+    }
+
+    /// Opens a file the system asked for: a double-click, or a command line. Only
+    /// the last of several is shown; the rest join the library.
+    pub fn open_from_system(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        self.waiting.extend(paths);
+        if self.ready {
+            self.open_waiting(window, cx);
+        }
+    }
+
+    fn open_waiting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut paths = take(&mut self.waiting);
+        let Some(last) = paths.pop() else { return };
+        if let Some(store) = Store::global(cx) {
+            for path in paths {
+                store
+                    .update(cx, |store, cx| store.write(cx, move |l| l.add_file(&path)))
+                    .detach_and_log_err(cx);
+            }
+        }
+        self.open_path(last, window, cx);
+    }
+
+    /// Opens a file from anywhere on disk, adding it to the library where it is.
+    pub fn open_path(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(store) = Store::global(cx) else { return };
+        if let Some(project) = self.project() {
+            project.update(cx, Project::keep);
+        }
+        let added = store.update(cx, |store, cx| store.write(cx, move |l| l.add_file(&path)));
+        cx.spawn_in(window, async move |this, cx| {
             let added = added.await;
             let _ = this.update_in(cx, |this, window, cx| match added {
                 Ok(id) => this.open_project(id, Then::Show, window, cx),
@@ -575,7 +619,7 @@ pub fn shots() -> Vec<crate::frames::Shot> {
     let over = |open: fn(&mut Window, &mut Context<Shell>)| {
         move |window: &mut Window, cx: &mut App| -> AnyView {
             let shell = cx.new(|cx| {
-                let mut shell = Shell { stage: Stage::Starting };
+                let mut shell = Shell { stage: Stage::Starting, ready: true, waiting: Vec::new() };
                 shell.show(starter(Place::Office), window, cx);
                 shell
             });

@@ -287,3 +287,22 @@ fn every_starter_passes_its_own_checks() {
         assert_eq!(nexmap_engine::validate(&document), [], "{place:?}");
     }
 }
+
+#[gpui_kit::test]
+async fn a_double_clicked_file_opens_and_stays_where_it_is(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let store = home.store(cx);
+    let elsewhere = home.0.path().join("Desktop drawing.nexmap");
+    fs::write(&elsewhere, nexmap_model::to_json(&Document::new("From a friend")).unwrap()).unwrap();
+    let (window, shell) = at_home(&store, cx).await;
+    window
+        .update(cx, |_, window, cx| {
+            shell.update(cx, |shell, cx| shell.open_from_system(vec![elsewhere.clone()], window, cx))
+        })
+        .unwrap();
+    settle(&store, cx).await;
+    settle(&store, cx).await;
+    let project = shell.read_with(cx, |shell, _| shell.project().cloned()).expect("an open project");
+    assert_eq!(name(&project, cx), "From a friend");
+    assert!(elsewhere.exists());
+}
