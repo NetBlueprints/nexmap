@@ -215,11 +215,7 @@ impl RackDesigner {
             self.build_room(cx);
             if !self.space.greeted {
                 self.space.greeted = true;
-                self.say(
-                    "Drag the floor to turn, or right-drag anywhere. Hold Space and drag to slide. Scroll to zoom.",
-                    Tone::Info,
-                    cx,
-                );
+                self.say("Right-drag to turn. Scroll to zoom. Hold Space to slide.", Tone::Info, cx);
             }
         } else {
             self.refit(cx);
