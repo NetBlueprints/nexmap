@@ -10,3 +10,5 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
+# Opens the speakers on each platform. Everything heard is made in this crate, so no decoder is needed.
+cpal = { version = "0.18.2", default-features = false }
