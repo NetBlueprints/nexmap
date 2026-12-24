@@ -12,10 +12,7 @@ use rusqlite::Connection;
 use tempfile::TempDir;
 use time::macros::date;
 
-use crate::{
-    files::{self, Expect},
-    *,
-};
+use crate::{files, *};
 
 struct Place {
     dir: TempDir,
@@ -206,8 +203,8 @@ fn a_crash_between_write_and_rename_loses_nothing() {
 fn full_disk_child() {
     let Some(places) = child_place() else { return };
     let path = places.library.join("a.nexmap");
-    let error =
-        files::write(&path, &vec![b'x'; 4 << 20], Expect::Unchanged(&files::hash(b"old"))).unwrap_err();
+    let error = files::write(&path, &vec![b'x'; 4 << 20], files::Expect::Unchanged(&files::hash(b"old")))
+        .unwrap_err();
     assert!(matches!(error, Error::DiskFull { .. }), "{error:?}");
 }
 

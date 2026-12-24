@@ -54,4 +54,6 @@ jobs:
       - name: Lint
         run: cargo clippy --workspace --all-targets --locked --profile ci -- -D warnings
       - name: Test
+        # Also after a failed lint, so one run shows every problem.
+        if: success() || failure()
         run: cargo test --workspace --locked --profile ci --no-fail-fast
