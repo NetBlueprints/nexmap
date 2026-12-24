@@ -1,0 +1,44 @@
+; Inno Setup: ISCC /DVersion=0.1.0 /DBinary=path\nexmap.exe /DOut=folder nexmap.iss
+[Setup]
+AppId={{6C1C1B0E-6F0B-4B7C-9B0D-0F6E6B2E51A7}
+AppName=NexMap
+AppVersion={#Version}
+AppPublisher=NetBlueprints
+AppPublisherURL=https://github.com/NetBlueprints/nexmap
+DefaultDirName={autopf}\NexMap
+DisableProgramGroupPage=yes
+PrivilegesRequired=lowest
+PrivilegesRequiredOverridesAllowed=dialog
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+MinVersion=10.0
+LicenseFile=..\..\LICENSE
+SetupIconFile=nexmap.ico
+UninstallDisplayIcon={app}\nexmap.exe
+OutputDir={#Out}
+OutputBaseFilename=nexmap-{#Version}-windows-x86_64-setup
+Compression=lzma2
+SolidCompression=yes
+WizardStyle=modern
+ChangesAssociations=yes
+
+[Tasks]
+Name: desktopicon; Description: "Add a desktop shortcut"; Flags: unchecked
+
+[Files]
+Source: "{#Binary}"; DestDir: "{app}"; DestName: "nexmap.exe"; Flags: ignoreversion
+Source: "..\..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"
+Source: "..\..\crates\app\assets\fonts\OFL.txt"; DestDir: "{app}"; DestName: "Geist-OFL.txt"
+
+[Icons]
+Name: "{autoprograms}\NexMap"; Filename: "{app}\nexmap.exe"
+Name: "{autodesktop}\NexMap"; Filename: "{app}\nexmap.exe"; Tasks: desktopicon
+
+[Registry]
+Root: HKA; Subkey: "Software\Classes\.nexmap"; ValueType: string; ValueData: "NexMap.Project"; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\NexMap.Project"; ValueType: string; ValueData: "NexMap project"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\NexMap.Project\DefaultIcon"; ValueType: string; ValueData: "{app}\nexmap.exe,0"
+Root: HKA; Subkey: "Software\Classes\NexMap.Project\shell\open\command"; ValueType: string; ValueData: """{app}\nexmap.exe"" ""%1"""
+
+[Run]
+Filename: "{app}\nexmap.exe"; Description: "Open NexMap"; Flags: nowait postinstall skipifsilent

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=NexMap
+GenericName=Network designer
+Comment=Draw your network and see it think
+Exec=nexmap %f
+Icon=xyz.nexmap.NexMap
+Terminal=false
+Categories=Graphics;Engineering;
+Keywords=network;diagram;rack;topology;vlan;subnet;
+MimeType=application/x-nexmap;
+StartupWMClass=xyz.nexmap.NexMap
