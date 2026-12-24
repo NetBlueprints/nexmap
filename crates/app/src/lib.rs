@@ -3,8 +3,12 @@
 pub mod assets;
 pub mod audio;
 pub mod editor;
+#[cfg(feature = "frames")]
+pub mod frames;
+pub mod home;
 pub mod intro;
 pub mod keys;
+pub mod rack;
 pub mod shell;
 pub mod store;
 pub mod theme;

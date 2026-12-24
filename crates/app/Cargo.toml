@@ -34,6 +34,8 @@ nexmap-sound.workspace = true
 nexmap-art.workspace = true
 nexmap-engine.workspace = true
 nexmap-library.workspace = true
+nexmap-plan.workspace = true
+nexmap-rack.workspace = true
 nexmap-model.workspace = true
 
 [dev-dependencies]
