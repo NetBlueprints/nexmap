@@ -20,4 +20,6 @@ hostile. These count as security problems:
 
 Password-protected projects use AES-256-GCM with a key made by PBKDF2-SHA-256 at
 600,000 rounds. Some catalogue details stay readable on your computer: the file
-name, tags, folder names, status, dates and the number of tasks.
+name, tags, folder names, status, dates and the number of tasks. If a damaged
+project list was ever replaced, the old one is kept and is not protected; NexMap
+says so when you set a password, and offers to delete it.
