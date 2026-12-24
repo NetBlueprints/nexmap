@@ -12,10 +12,10 @@ use nexmap_engine::{Code, Issue, Severity, topology::display_name};
 use nexmap_model::Id;
 use nexmap_plan::resilience;
 
-use super::{Panel, Slot, Tab, bar, nothing};
+use super::{Panel, PanelEvent, Slot, Tab, bar, nothing};
 use crate::{
     audio::{self, Sound},
-    editor::{fixes, inspector::tone_of},
+    editor::{fields::Field, fixes, inspector::tone_of, spots::spot},
     theme::MONO,
     ui::{Tone, badge, eyebrow},
 };
@@ -26,29 +26,78 @@ pub struct State {
     only: Option<Severity>,
     at: usize,
     scroll: UniformListScrollHandle,
+    /// The finding last gone to, and which of the things it is about.
+    turn: Option<(Issue, usize)>,
 }
 
 const ROW: f32 = 34.;
 
 impl Panel {
-    /// Goes to what a finding is about: a row in a table, or a thing on the drawing.
+    /// Goes to some things: a row in a table, or on the drawing.
     pub(super) fn go_to(&mut self, objects: &[Id], cx: &mut Context<Self>) {
         let document = self.session.read(cx).document();
         let Some(first) = objects.first() else { return };
         let tab = if document.subnets.contains(first.as_str()) {
-            Some(Tab::IpPlan)
+            (Tab::IpPlan, Field::SubnetRange)
         } else if document.vlans.contains(first.as_str()) {
-            Some(Tab::Vlans)
+            (Tab::Vlans, Field::VlanNumber)
+        } else {
+            return self.reveal(objects.to_vec(), cx);
+        };
+        self.mark(tab, first.clone(), cx);
+    }
+
+    /// Opens a table with one of its fields marked.
+    fn mark(&mut self, (tab, field): (Tab, Field), id: Id, cx: &mut Context<Self>) {
+        self.tables.marked = Some((id, field));
+        self.tables.fresh = true;
+        self.calculator.open = false;
+        self.open(tab, cx);
+    }
+
+    /// Goes to what a finding is about: a row in a table, a place in the tree, or the
+    /// very field in the inspector. Going there again goes to the next thing it is about.
+    fn go_to_finding(&mut self, issue: &Issue, cx: &mut Context<Self>) {
+        let document = self.session.read(cx).document().clone();
+        let count = issue.objects.len();
+        self.checks.turn = match self.checks.turn.take() {
+            Some((last, turn)) if last == *issue => Some((last, (turn + 1) % count.max(1))),
+            _ => Some((issue.clone(), 0)),
+        };
+        let turn = self.checks.turn.as_ref().map_or(0, |(_, turn)| *turn);
+        let Some(id) = issue.objects.get(turn).or(issue.objects.first()).cloned() else {
+            let text = "This is about the design as a whole, so there is nothing to go to.";
+            return self.session.update(cx, |session, cx| session.notice(text, cx));
+        };
+        let at = id.as_str();
+        let table = if document.subnets.contains(at) {
+            let gateway = matches!(
+                issue.code,
+                Code::SubnetNoGateway | Code::GatewayInvalid | Code::GatewayOutside | Code::GatewayUnusable
+            );
+            Some((Tab::IpPlan, if gateway { Field::SubnetGateway } else { Field::SubnetRange }))
+        } else if document.vlans.contains(at) {
+            Some((Tab::Vlans, Field::VlanNumber))
         } else {
             None
         };
-        match tab {
-            Some(tab) => {
-                self.tables.marked = Some(first.clone());
-                self.calculator.open = false;
-                self.open(tab, cx);
+        if let Some(table) = table {
+            return self.mark(table, id, cx);
+        }
+        if document.locations.contains(at) {
+            self.places.at = Some(id);
+            return self.open(Tab::Places, cx);
+        }
+        if document.racks.contains(at) {
+            self.open(Tab::Racks, cx);
+            return self.show_row(&id, cx);
+        }
+        match spot(&document, issue, &id) {
+            Some(spot) => {
+                self.reveal(vec![id], cx);
+                cx.emit(PanelEvent::PointOut(spot));
             }
-            None => self.reveal(objects.to_vec(), cx),
+            None => self.reveal(issue.objects.clone(), cx),
         }
     }
 
@@ -154,10 +203,11 @@ impl Panel {
                             Severity::Info => "Note",
                         };
                         let fix = fixes::label(&document, &issue);
-                        let (go, mend) = (issue.objects.clone(), issue.clone());
+                        let (go, mend) = (issue.clone(), issue.clone());
                         Some(
                             div()
                                 .id(i)
+                                .debug_selector(move || format!("finding-{i}"))
                                 .role(Role::Row)
                                 .aria_label(format!("{word}. {}", issue.message))
                                 .flex()
@@ -203,7 +253,7 @@ impl Panel {
                                 }))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.checks.at = i;
-                                    this.go_to(&go, cx);
+                                    this.go_to_finding(&go, cx);
                                 })),
                         )
                     })
@@ -236,7 +286,7 @@ impl Panel {
                             "enter" => {
                                 let issue = keys.1.get(this.checks.at).and_then(|n| keys.0.get(*n)).cloned();
                                 if let Some(issue) = issue {
-                                    this.go_to(&issue.objects, cx);
+                                    this.go_to_finding(&issue, cx);
                                 }
                             }
                             _ => return,
@@ -325,7 +375,7 @@ impl Panel {
             .take(200)
             .enumerate()
             .map(|(i, issue)| {
-                let objects = issue.objects.clone();
+                let about = issue.clone();
                 let backup = (issue.code == Code::SinglePointOfFailure)
                     .then(|| issue.objects.first().filter(|id| document.devices.contains(id.as_str())))
                     .flatten()
@@ -364,7 +414,7 @@ impl Panel {
                                 this.session.update(cx, |session, cx| session.add_twin(&id, cx));
                             }))
                     }))
-                    .on_click(cx.listener(move |this, _, _, cx| this.go_to(&objects, cx)))
+                    .on_click(cx.listener(move |this, _, _, cx| this.go_to_finding(&about, cx)))
                     .into_any_element()
             })
             .collect();

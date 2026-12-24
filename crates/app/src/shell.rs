@@ -486,6 +486,14 @@ impl Shell {
                 WorkbenchEvent::Home => this.go_home(window, cx),
                 WorkbenchEvent::Save => this.save(&Save, window, cx),
                 WorkbenchEvent::OpenRacks => this.turn_to(Side::Racks, window, cx),
+                WorkbenchEvent::OpenRack(rack) => {
+                    this.turn_to(Side::Racks, window, cx);
+                    if let Stage::Design(Design { racks: Some(racks), .. }) = &this.stage {
+                        racks.update(cx, |racks, cx| racks.show_rack(rack.clone(), cx));
+                    }
+                }
+                WorkbenchEvent::Configs => this.export_as(transfer::Kind::Configs, window, cx),
+                WorkbenchEvent::Labels => this.export_as(transfer::Kind::Labels, window, cx),
                 WorkbenchEvent::ChooseVersion => this.choose_version(window, cx),
                 WorkbenchEvent::Export => {
                     let start = this.export_start(cx);
@@ -641,6 +649,20 @@ impl Shell {
             Plane::Flat => Drawn::Flat,
         };
         Start { projection, ..Start::default() }
+    }
+
+    /// Opens the export window on one kind of thing, for what is selected.
+    fn export_as(&mut self, kind: transfer::Kind, window: &mut Window, cx: &mut Context<Self>) {
+        let Stage::Design(design) = &self.stage else { return };
+        let session = design.session.read(cx);
+        let selection = session.selection().clone();
+        // In document order, so that the same selection always opens on the same one.
+        let first = |d: &&nexmap_model::Device| {
+            selection.contains(&d.id) && nexmap_export::config::is_configurable(d)
+        };
+        let device = session.document().devices.iter().find(first).map(|d| d.id.clone());
+        let start = Start { kind: Some(kind), selection, device, ..self.export_start(cx) };
+        self.transfer.update(cx, |transfer, cx| transfer.export(start, window, cx));
     }
 
     /// The export and import windows.

@@ -167,6 +167,24 @@ pub fn suggest_address(doc: &Document, device: &Id) -> Option<IpAddr> {
     Planner::new(doc, &graph).next_for(doc.devices.get(device.as_str())?)
 }
 
+/// A free address for one port: from a subnet of its VLAN, or else the subnet its
+/// device's own address is in, or else as for the device.
+pub fn suggest_port_address(doc: &Document, device: &Id, port: &Id) -> Option<IpAddr> {
+    let own = doc.devices.get(device.as_str())?;
+    let vlan = own.interface(port.as_str())?.vlan.map(i64::from);
+    let ranges = ranges(doc);
+    let mut allocator = HostAllocator::new(used(doc));
+    let mut on_vlan = ranges.iter().filter(|r| vlan.is_some() && r.subnet.vlan_id == vlan).peekable();
+    if on_vlan.peek().is_some() {
+        return on_vlan.find_map(|r| allocator.next(r.cidr, r.gateway));
+    }
+    let index: CidrIndex<&Range> = ranges.iter().map(|r| (r.cidr, r)).collect();
+    match own.management_ip.as_deref().and_then(parse_host).and_then(|ip| index.best(ip)) {
+        Some((cidr, range)) => allocator.next(cidr, range.gateway),
+        None => suggest_address(doc, device),
+    }
+}
+
 /// Plans an address for every device that can have one and has none, or for those
 /// in `only`. A design without subnets gets one big enough for them, with its lone
 /// router or firewall as the gateway.
@@ -468,6 +486,23 @@ mod tests {
                 None => format!("{} {}", a.device, a.address),
             })
             .collect()
+    }
+
+    #[test]
+    fn a_port_is_offered_an_address_that_suits_it() {
+        let mut doc = with_subnets(Document::new("t"), &[("10.0.0.0/24", "10.0.0.1"), ("10.0.20.0/24", "")]);
+        add(&mut doc, DeviceType::Switch, "sw");
+        set_ports(&mut doc, "sw", &["10.0.20.1", "", ""]);
+        doc.subnets.update("10.0.20.0/24", |s| s.vlan_id = Some(20));
+        doc.devices.update("sw", |d| d.interfaces[1].vlan = Some(20));
+        set(&mut doc, "sw", "10.0.0.2");
+        let offer = |doc: &Document, port: &str| {
+            suggest_port_address(doc, &"sw".into(), &port.into()).map(|ip| ip.to_string())
+        };
+        assert_eq!(offer(&doc, "p1").as_deref(), Some("10.0.20.2"));
+        assert_eq!(offer(&doc, "p2").as_deref(), Some("10.0.0.3"));
+        assert_eq!(offer(&doc, "gone"), None);
+        assert_eq!(offer(&with_subnets(Document::new("t"), &[]), "p1"), None);
     }
 
     #[test]

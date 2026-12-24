@@ -85,6 +85,10 @@ enum Gesture {
         start: Rect,
         /// Which edges follow the pointer: -1, 0 or 1 across and down.
         grip: (i8, i8),
+        /// It faces the window, as notes do, rather than lying on the drawing.
+        stands: bool,
+        /// Its box in the design before the drag, to put back.
+        before: Rect,
     },
     Bend {
         link: Id,
@@ -510,24 +514,25 @@ impl Canvas {
         self.plane.unproject(self.viewport.to_scene(at))
     }
 
-    /// The one note, zone or picture that shows grips for resizing.
-    pub(super) fn resizable(&self, cx: &App) -> Option<(Id, Rect)> {
+    /// The one note, zone or picture that shows grips for resizing, and whether it
+    /// stands facing the window. Its box is on the plane if so, or else on the drawing.
+    pub(super) fn resizable(&self, cx: &App) -> Option<(Id, Rect, bool)> {
         let session = self.session.read(cx);
         let [id] = session.selection().iter().collect::<Vec<_>>()[..] else { return None };
         let object = session.document().objects.get(id.as_str())?;
-        (self.plane == Plane::Flat && session.can_move(id)).then(|| {
+        session.can_move(id).then(|| {
             let shown = self.scene.cards.iter().find(|c| c.id == *id).map(|c| c.area);
-            (id.clone(), shown.unwrap_or(object.bounds()))
+            (id.clone(), shown.unwrap_or(object.bounds()), shown.is_some())
         })
     }
 
     pub(super) const GRIPS: [(i8, i8); 8] =
         [(-1, -1), (0, -1), (1, -1), (1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0)];
 
-    pub(super) fn grip_at(&self, area: Rect, grip: (i8, i8)) -> Point {
+    pub(super) fn grip_at(&self, area: Rect, grip: (i8, i8), stands: bool) -> Point {
         let place = |low: f64, long: f64, side: i8| low + long * (f64::from(side) + 1.) / 2.;
-        self.viewport
-            .to_screen(Point { x: place(area.x, area.width, grip.0), y: place(area.y, area.height, grip.1) })
+        let at = Point { x: place(area.x, area.width, grip.0), y: place(area.y, area.height, grip.1) };
+        self.viewport.to_screen(if stands { at } else { self.plane.project(at) })
     }
 
     /// The bends of the one selected link, with its id.
@@ -571,10 +576,12 @@ impl Canvas {
         }
         let near = |p: Point| (p.x - at.x).abs() <= 7. && (p.y - at.y).abs() <= 7.;
         if tool == Tool::Select {
-            if let Some((id, area)) = self.resizable(cx)
-                && let Some(grip) = Self::GRIPS.into_iter().find(|g| near(self.grip_at(area, *g)))
+            if let Some((id, area, stands)) = self.resizable(cx)
+                && let Some(grip) = Self::GRIPS.into_iter().find(|g| near(self.grip_at(area, *g, stands)))
+                && let Some(before) =
+                    self.session.read(cx).document().objects.get(id.as_str()).map(CanvasObject::bounds)
             {
-                self.gesture = Gesture::Resize { id, start: area, grip };
+                self.gesture = Gesture::Resize { id, start: area, grip, stands, before };
                 return;
             }
             if let Some((link, bends)) = self.bends(cx)
@@ -709,8 +716,14 @@ impl Canvas {
                 *to = flat;
                 cx.notify();
             }
-            Gesture::Resize { id, start, grip } => {
-                let (id, area) = (id.clone(), resized(*start, *grip, point));
+            Gesture::Resize { id, start, grip, stands, .. } => {
+                let mut area = resized(*start, *grip, if *stands { point } else { flat });
+                if *stands {
+                    // It stands with its middle over one place on the drawing.
+                    let middle = self.plane.unproject(area.center());
+                    (area.x, area.y) = (middle.x - area.width / 2., middle.y - area.height / 2.);
+                }
+                let id = id.clone();
                 self.session.update(cx, |session, cx| {
                     session.drag_edit("Resize", cx, |document| {
                         document.objects.update(id.as_str(), |o| {
@@ -895,7 +908,7 @@ impl Canvas {
         });
         if let Some(id) = id {
             self.renew_scene(cx);
-            self.edit_text(&id, window, cx);
+            self.write_new_note(&id, window, cx);
         }
     }
 
@@ -1048,10 +1061,10 @@ impl Canvas {
                 session.drag_to(&held.origins, &held.bends, 0., 0., cx);
                 session.finish_drag();
             }),
-            Gesture::Resize { id, start, .. } => self.session.update(cx, |session, cx| {
+            Gesture::Resize { id, before, .. } => self.session.update(cx, |session, cx| {
                 session.drag_edit("Resize", cx, |document| {
                     document.objects.update(id.as_str(), |o| {
-                        (o.x, o.y, o.width, o.height) = (start.x, start.y, start.width, start.height);
+                        (o.x, o.y, o.width, o.height) = (before.x, before.y, before.width, before.height);
                     });
                 });
                 session.finish_drag();

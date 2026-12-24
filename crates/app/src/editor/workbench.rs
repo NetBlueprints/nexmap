@@ -17,6 +17,7 @@ use nexmap_engine::{
     rules::{find_restated, rule_label},
     topology::display_name,
 };
+use nexmap_export::config::is_configurable;
 use nexmap_model::{Camera, CustomRule, DeviceType, Document, Id, Point, View};
 use nexmap_plan::{colour::ColourBy, templates};
 
@@ -26,7 +27,7 @@ use super::{
     canvas::{Canvas, CanvasEvent},
     fields::{self, Field, icon_button},
     floating::afloat,
-    inspector::Inspector,
+    inspector::{Inspector, InspectorEvent},
     library::{Carried, Library, LibraryEvent, art},
     panels::{Panel, PanelEvent, Tab},
     picker::{Choice, Picker, PickerEvent},
@@ -41,7 +42,7 @@ use crate::{
 };
 
 /// Things that belong to the app rather than to the design. The shell acts on them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WorkbenchEvent {
     /// Leave the project and go back to the list of them.
     Home,
@@ -50,6 +51,12 @@ pub enum WorkbenchEvent {
     Import,
     /// Show the same project's racks.
     OpenRacks,
+    /// Show one of them.
+    OpenRack(Id),
+    /// Show the starter configuration of the selected device, or of them all.
+    Configs,
+    /// Make labels for what is selected, or for everything.
+    Labels,
     /// Ask for an earlier version, then give it to [`Workbench::compare_with`].
     ChooseVersion,
     /// What is on the clipboard may be rows or command output to import.
@@ -154,6 +161,16 @@ impl Workbench {
                 PanelEvent::Close => this.show(Side::Bottom, false, cx),
                 PanelEvent::ChooseVersion => cx.emit(WorkbenchEvent::ChooseVersion),
                 PanelEvent::FocusCanvas => this.canvas.focus_handle(cx).focus(window, cx),
+                PanelEvent::PointOut(spot) => {
+                    this.show(Side::Right, true, cx);
+                    this.inspector.update(cx, |inspector, cx| inspector.point_out(spot.clone(), cx));
+                }
+                PanelEvent::OpenRack(id) => cx.emit(WorkbenchEvent::OpenRack(id.clone())),
+            }),
+            cx.subscribe(&inspector, |this, _, event, cx| match event {
+                InspectorEvent::Places => this.open_tab(Tab::Places, cx),
+                InspectorEvent::Config => this.show_config(cx),
+                InspectorEvent::Labels => cx.emit(WorkbenchEvent::Labels),
             }),
         ];
         Self {
@@ -182,6 +199,11 @@ impl Workbench {
 
     pub fn canvas(&self) -> &Entity<Canvas> {
         &self.canvas
+    }
+
+    #[cfg(feature = "frames")]
+    pub(super) fn inspector(&self) -> &Entity<Inspector> {
+        &self.inspector
     }
 
     pub fn panel(&self) -> &Entity<Panel> {
@@ -225,6 +247,17 @@ impl Workbench {
         });
         self.notice = Some((notice, gone));
         cx.notify();
+    }
+
+    /// Shows the starter configuration of what is selected, or says why there is none.
+    fn show_config(&mut self, cx: &mut Context<Self>) {
+        let takes: Vec<bool> = self.session.read(cx).selected_devices().map(is_configurable).collect();
+        if !takes.is_empty() && !takes.contains(&true) {
+            let text =
+                "What is selected takes no configuration. Switches, routers, firewalls and the like do.";
+            return self.say(Notice { text: text.into(), refused: true }, cx);
+        }
+        cx.emit(WorkbenchEvent::Configs);
     }
 
     /// Colours the drawing by VLAN, subnet, place, status or vendor.
@@ -464,7 +497,7 @@ impl Workbench {
         let emit = |event: WorkbenchEvent| {
             let this = this.clone();
             move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-                let _ = this.update(cx, |_, cx| cx.emit(event));
+                let _ = this.update(cx, |_, cx| cx.emit(event.clone()));
             }
         };
         let views_list = self.views_open.then(|| self.views_list(window, cx));
@@ -1016,6 +1049,10 @@ impl Render for Workbench {
             .on_action(cx.listener(|this, _: &ShowLinks, _, cx| this.open_tab(Tab::Links, cx)))
             .on_action(cx.listener(|this, _: &ShowIpPlan, _, cx| this.open_tab(Tab::IpPlan, cx)))
             .on_action(cx.listener(|this, _: &ShowVlans, _, cx| this.open_tab(Tab::Vlans, cx)))
+            .on_action(cx.listener(|this, _: &ShowRackTable, _, cx| this.open_tab(Tab::Racks, cx)))
+            .on_action(cx.listener(|this, _: &ShowPlaces, _, cx| this.open_tab(Tab::Places, cx)))
+            .on_action(cx.listener(|this, _: &ShowConfig, _, cx| this.show_config(cx)))
+            .on_action(cx.listener(|_, _: &MakeLabels, _, cx| cx.emit(WorkbenchEvent::Labels)))
             .on_action(cx.listener(|this, _: &ShowHealth, _, cx| this.open_tab(Tab::Health, cx)))
             .on_action(cx.listener(|this, _: &ShowRules, _, cx| this.open_tab(Tab::Rules, cx)))
             .on_action(cx.listener(|this, _: &OpenCalculator, _, cx| {

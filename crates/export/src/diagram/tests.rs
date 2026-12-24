@@ -63,6 +63,17 @@ fn risks_are_marked_only_when_asked_and_in_words() {
 }
 
 #[test]
+fn a_raised_name_stands_above_its_device() {
+    let mut d = pair();
+    let y = |d: &Document| Placed::new(d.devices.get("a").unwrap(), Floor::Flat, true, 4.).name.unwrap().y;
+    let below = y(&d);
+    d.devices.update("a", |a| a.label_height = Some(12.));
+    assert_eq!(y(&d), below);
+    d.devices.update("a", |a| a.label_height = Some(60.));
+    assert!(y(&d) < d.devices.get("a").unwrap().y - 40.);
+}
+
+#[test]
 fn labels_can_be_left_out() {
     let mut d = pair();
     d.links.update("l", |l| {

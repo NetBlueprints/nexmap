@@ -16,10 +16,12 @@ pub enum Scope {
     Home,
     Diagram,
     Racks,
+    /// Formatted text, while it has the keyboard.
+    Writing,
 }
 
 impl Scope {
-    pub const ALL: [Self; 4] = [Self::Everywhere, Self::Diagram, Self::Racks, Self::Home];
+    pub const ALL: [Self; 5] = [Self::Everywhere, Self::Diagram, Self::Racks, Self::Home, Self::Writing];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -27,6 +29,7 @@ impl Scope {
             Self::Home => "Project library",
             Self::Diagram => "Diagram",
             Self::Racks => "Racks",
+            Self::Writing => "While writing",
         }
     }
 }
@@ -186,6 +189,10 @@ commands! {
         "Show the links" Link Nothing "connections table list" => e::ShowLinks;
         "Show the IP plan" Address Nothing "subnets addresses gateway" => e::ShowIpPlan;
         "Show the VLANs" Vlan Nothing "" => e::ShowVlans;
+        "Show the racks as a table" Rack Nothing "space power weight units list" => e::ShowRackTable;
+        "Show the places" Location Nothing "sites buildings floors rooms rows locations tree" => e::ShowPlaces;
+        "Starter configuration" Terminal Nothing "config cli commands ios junos device" => e::ShowConfig;
+        "Make labels" QrLabel Nothing "print cable port device sticker tape" => e::MakeLabels;
         "Show health" Health Nothing "score resilience redundancy single points of failure" => e::ShowHealth;
         "Show the rules" Rule Nothing "promises invariants" => e::ShowRules;
         "Subnet calculator" Measure Nothing "cidr mask range" => e::OpenCalculator;
@@ -206,6 +213,12 @@ commands! {
         "Show or hide the panels" BottomPanel Nothing "bottom tables" => e::TogglePanel;
         "Next part of the window" ArrowRight Keyboard "region focus" => e::NextRegion;
         "Previous part of the window" ArrowLeft Keyboard "region focus" => e::PreviousRegion;
+    }
+    Writing "Writer" {
+        "Bold" Bold Keyboard "strong format" => e::Bold;
+        "Italic" Italic Keyboard "emphasis format" => e::Italic;
+        "Underline" Underline Keyboard "format" => e::Underline;
+        "Code in the line" InlineCode Keyboard "monospace format" => e::InlineCode;
     }
     Racks "RackDesigner" {
         "Undo" Undo Nothing "back" => rack::Undo;

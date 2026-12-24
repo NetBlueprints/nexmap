@@ -1,6 +1,9 @@
 //! Shows and edits whatever is selected.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use gpui_kit::{
     component::{ActiveTheme as _, Sizable as _, button::Button, switch::Switch},
@@ -10,10 +13,10 @@ use gpui_kit::{
 use nexmap_art::Icon;
 use nexmap_engine::{Issue, Severity, topology::display_name};
 use nexmap_model::{
-    Anchor, Arrow, CanvasObject, Device, DeviceType, Document, Id, Interface, Lifecycle, LineStyle, Link,
+    Anchor, Arrow, CanvasObject, Dash, Device, DeviceType, Document, Id, Leader, Lifecycle, LineStyle, Link,
     LinkMode, ObjectContent, Routing,
 };
-use nexmap_plan::{address::suggest_address, colour::parse_vlan_list};
+use nexmap_plan::{address::suggest_address, colour::parse_vlan_list, places};
 
 use super::{
     analysis::Analysis,
@@ -22,25 +25,46 @@ use super::{
     hardware::{HARDWARE, Hardware},
     ink::{CHOICES, Ink, vlan_ink},
     library::art,
+    ports::port_path,
     session::{Event, Session},
+    spots::{Spot, spot},
     sprites::{Finish, Sprites},
+    writer::{self, Source},
 };
 use crate::{
     assets::icon,
     audio::{self, Sound},
-    theme::MONO,
+    theme::{MONO, Signal},
     ui::{Tone, eyebrow},
 };
 
-/// Ports listed before the rest are behind a button.
-const FEW_PORTS: usize = 6;
+/// What the rest of the window has to do for the inspector.
+#[derive(Clone, Debug, PartialEq)]
+pub enum InspectorEvent {
+    /// Show the tree of places.
+    Places,
+    /// Show the starter configuration of what is selected.
+    Config,
+    /// Make labels for what is selected.
+    Labels,
+}
+
+impl EventEmitter<InspectorEvent> for Inspector {}
 
 pub struct Inspector {
-    session: Entity<Session>,
+    pub(super) session: Entity<Session>,
     analysis: Entity<Analysis>,
     sprites: Rc<RefCell<Sprites>>,
     folded: Vec<&'static str>,
-    all_ports: bool,
+    pub(super) all_ports: bool,
+    /// The port whose details are shown.
+    pub(super) port: Option<Id>,
+    /// What a finding led to, until something else is selected.
+    pub(super) spot: Option<Spot>,
+    /// The spot is new, so it still has to be given the keyboard.
+    fresh: Cell<bool>,
+    /// And scrolled to, once it is known where it is.
+    unseen: Rc<Cell<bool>>,
     scroll: ScrollHandle,
     pub(super) focus: FocusHandle,
     _subscriptions: [Subscription; 2],
@@ -54,7 +78,7 @@ pub fn tone_of(severity: Severity) -> Tone {
     }
 }
 
-fn row() -> Div {
+pub(super) fn row() -> Div {
     div().flex().items_start().gap_2()
 }
 
@@ -62,7 +86,7 @@ fn set(text: &str) -> Option<String> {
     (!text.is_empty()).then(|| text.to_owned())
 }
 
-fn word<T: AsRef<str> + ?Sized>(text: &T) -> SharedString {
+pub(super) fn word<T: AsRef<str> + ?Sized>(text: &T) -> SharedString {
     text.as_ref().to_owned().into()
 }
 
@@ -70,12 +94,13 @@ impl Inspector {
     pub fn new(session: Entity<Session>, analysis: Entity<Analysis>, cx: &mut Context<Self>) -> Self {
         let changes = cx.subscribe(&session, |this, _, event, cx| {
             if matches!(event, Event::SelectionChanged) {
-                this.all_ports = false;
+                (this.all_ports, this.port, this.spot) = (false, None, None);
                 this.scroll.set_offset(point(px(0.), px(0.)));
             }
             cx.notify();
         });
         let findings = cx.observe(&analysis, |_, _, cx| cx.notify());
+        let scroll = ScrollHandle::new();
         Self {
             session,
             analysis,
@@ -83,17 +108,83 @@ impl Inspector {
             // Closed at first, because most devices leave them empty.
             folded: vec!["Rack", "Asset"],
             all_ports: false,
-            scroll: ScrollHandle::new(),
+            port: None,
+            spot: None,
+            fresh: Cell::new(false),
+            unseen: Rc::default(),
+            scroll,
             focus: cx.focus_handle(),
             _subscriptions: [changes, findings],
         }
     }
 
-    fn field(&self, which: Field, ids: &[Id], window: &mut Window, cx: &mut App) -> AnyElement {
-        fields::field(&self.session, which, ids, window, cx).into_any_element()
+    pub(super) fn field(&self, which: Field, ids: &[Id], window: &mut Window, cx: &mut App) -> AnyElement {
+        let field = fields::field(&self.session, which.clone(), ids, window, cx);
+        let focus = field.focus_handle(cx);
+        self.pointed_out(&Spot::Field(which), &focus, field.into_any_element(), window, cx)
     }
 
-    fn section(
+    /// Points out part of what is selected: opens the section it is in, scrolls to it
+    /// and puts the keyboard there.
+    pub fn point_out(&mut self, spot: Spot, cx: &mut Context<Self>) {
+        self.folded.clear();
+        if let Spot::Port(id) | Spot::Field(Field::PortAddress(id)) = &spot {
+            self.port = Some(id.clone());
+        }
+        self.spot = Some(spot);
+        self.fresh.set(true);
+        self.unseen.set(true);
+        cx.notify();
+    }
+
+    /// Marks an element if it is the spot that was pointed out.
+    pub(super) fn pointed_out(
+        &self,
+        spot: &Spot,
+        focus: &FocusHandle,
+        el: AnyElement,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        if self.spot.as_ref() != Some(spot) {
+            return el;
+        }
+        if self.fresh.take() {
+            focus.focus(window, cx);
+        }
+        let spark = Signal::of(cx).spark;
+        let (unseen, scroll) = (self.unseen.clone(), self.scroll.clone());
+        let look = canvas(
+            move |spot, window, _| {
+                if !unseen.take() {
+                    return;
+                }
+                let shown = scroll.bounds();
+                if spot.top() < shown.top() || spot.bottom() > shown.bottom() {
+                    // A little of what is above it stays in sight.
+                    let by = spot.top() - shown.top() - px(48.);
+                    scroll.set_offset(scroll.offset() - point(px(0.), by));
+                    window.request_animation_frame();
+                }
+            },
+            |_, _, _, _| {},
+        );
+        div()
+            .relative()
+            .child(look.absolute().size_full())
+            .flex_1()
+            .min_w_0()
+            .mx(px(-6.))
+            .px(px(4.))
+            .py(px(4.))
+            .border_l_2()
+            .border_color(spark)
+            .bg(spark.opacity(0.08))
+            .child(el)
+            .into_any_element()
+    }
+
+    pub(super) fn section(
         &self,
         name: &'static str,
         extra: Option<AnyElement>,
@@ -254,6 +345,7 @@ impl Inspector {
             line.into(),
             cx,
         )];
+        out.push(self.papers(&display_name(device).to_owned().into(), cx));
         out.extend(self.findings(&device.id, cx));
 
         let identity =
@@ -305,7 +397,8 @@ impl Inspector {
         out.push(self.connections(device, &document, cx));
 
         let look = vec![
-            row().child(self.size_choice(ids, cx)).child(self.layer_choice(cx)).into_any_element(),
+            row().child(self.size_choice(ids, cx)).child(self.name_choice(ids, cx)).into_any_element(),
+            self.layer_choice(cx).into_any_element(),
             self.lock_switch(cx),
         ];
         out.push(self.section("Appearance", None, |_| look, cx));
@@ -347,10 +440,96 @@ impl Inspector {
         ];
         out.push(self.section("Asset", None, |_| asset, cx));
 
-        let place =
-            vec![self.field(Field::Place, ids, window, cx), self.field(Field::Notes, ids, window, cx)];
-        out.push(self.section("Place and notes", None, |_| place, cx));
+        let mut place = vec![self.place_choice(ids, window, cx), self.field(Field::Place, ids, window, cx)];
+        let rack = device.rack_id.as_ref().and_then(|r| document.racks.get(r.as_str()));
+        if let (None, Some(at)) = (&device.location_id, rack.and_then(|r| r.location_id.as_ref())) {
+            let text = format!("Its rack is in {}, so it is too.", places::path(&document, at));
+            place.push(self.hint(text, cx));
+        }
+        out.push(self.section("Place", None, |_| place, cx));
+        let notes = vec![
+            writer::field(&self.session, Source::Description, &device.id, window, cx).into_any_element(),
+            self.field(Field::Notes, ids, window, cx),
+        ];
+        out.push(self.section("Description and notes", None, |_| notes, cx));
         out
+    }
+
+    fn hint(&self, text: impl Into<SharedString>, cx: &App) -> AnyElement {
+        div().text_xs().text_color(cx.theme().muted_foreground).child(text.into()).into_any_element()
+    }
+
+    /// What can be made for a device: its configuration and its labels.
+    fn papers(&self, name: &SharedString, cx: &mut Context<Self>) -> AnyElement {
+        let button = |id: &'static str, glyph: Icon, label: &'static str, event: InspectorEvent| {
+            Button::new(id)
+                .outline()
+                .xsmall()
+                .icon(icon(glyph))
+                .label(label)
+                .accessibility_label(format!("{label} for {name}"))
+                .on_click(cx.listener(move |_, _, _, cx| cx.emit(event.clone())))
+        };
+        div()
+            .flex()
+            .gap_1p5()
+            .px_3()
+            .py_2()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .child(button("config", Icon::Terminal, "Starter config", InspectorEvent::Config))
+            .child(button("labels", Icon::QrLabel, "Labels", InspectorEvent::Labels))
+            .into_any_element()
+    }
+
+    /// Where devices are in the tree of places.
+    fn place_choice(&self, ids: &[Id], window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let all = places::paths(self.session.read(cx).document());
+        let none = all.is_empty();
+        let picks = [Pick::new("", "No place of its own")]
+            .into_iter()
+            .chain(all.into_iter().map(|(id, path)| Pick::new(id.to_string(), path)))
+            .collect();
+        let chosen = self.device_choice(
+            "place",
+            "Place",
+            ids,
+            picks,
+            |d| d.location_id.as_ref().map(|p| p.to_string()).unwrap_or_default().into(),
+            |d, key| d.location_id = set(key).map(Id::from),
+            cx,
+        );
+        let open = icon_button(
+            "open-places",
+            Icon::Location,
+            if none { "Add places" } else { "Show the tree of places" },
+        )
+        .on_click(cx.listener(|_, _, _, cx| cx.emit(InspectorEvent::Places)));
+        let el = row().items_end().child(chosen).child(div().flex_none().child(open)).into_any_element();
+        self.pointed_out(&Spot::Place, &self.focus, el, window, cx)
+    }
+
+    /// Where the name is drawn: under the device, or above it on a line.
+    fn name_choice(&self, ids: &[Id], cx: &App) -> Div {
+        let picks = [("", "Under it"), ("24", "Just above"), ("60", "Raised"), ("110", "High above")]
+            .map(|(k, l)| Pick::new(k, l));
+        self.device_choice(
+            "label-height",
+            "Name position",
+            ids,
+            picks.into(),
+            |d| match d.label_height {
+                // The web app gives every device 12, which is where names usually go.
+                Some(h) if h > 12. => match h {
+                    ..42. => "24".into(),
+                    ..85. => "60".into(),
+                    _ => "110".into(),
+                },
+                _ => "".into(),
+            },
+            |d, key| d.label_height = key.parse().ok(),
+            cx,
+        )
     }
 
     fn type_choice(&self, ids: &[Id], cx: &App) -> Div {
@@ -459,147 +638,51 @@ impl Inspector {
     }
 
     /// What NexMap found about one thing, so it is seen where it can be put right.
-    fn findings(&self, id: &Id, cx: &App) -> Option<AnyElement> {
+    fn findings(&self, id: &Id, cx: &mut Context<Self>) -> Option<AnyElement> {
         let issues = self.analysis.read(cx).issues.clone();
         let about: Vec<&Issue> = issues.iter().filter(|i| i.objects.contains(id)).take(4).collect();
         if about.is_empty() {
             return None;
         }
+        let document = self.session.read(cx).document();
+        let theme = cx.theme();
+        let (border, hover, ring) = (theme.border, theme.accent, theme.ring);
         Some(
             div()
                 .flex()
                 .flex_col()
-                .gap_1p5()
-                .px_3()
-                .py_2p5()
+                .gap_0p5()
+                .px_2()
+                .py_2()
                 .border_b_1()
-                .border_color(cx.theme().border)
-                .children(about.into_iter().map(|issue| {
+                .border_color(border)
+                .children(about.into_iter().enumerate().map(|(i, issue)| {
                     let tone = tone_of(issue.severity());
+                    let spot = spot(document, issue, id);
                     div()
+                        .id(ElementId::Name(format!("finding-{i}").into()))
                         .flex()
                         .gap_2()
+                        .px_1()
+                        .py_0p5()
                         .text_xs()
+                        .rounded(px(3.))
+                        .border_1()
+                        .border_color(transparent_black())
                         .child(div().mt(px(5.)).size(px(6.)).flex_none().rounded_full().bg(tone.colour(cx)))
                         .child(div().min_w_0().child(issue.message.clone()))
+                        .when_some(spot, |el, spot| {
+                            el.tab_index(0)
+                                .role(Role::Button)
+                                .aria_label(format!("{} Go to the field", issue.message))
+                                .cursor_pointer()
+                                .hover(|el| el.bg(hover))
+                                .focus_visible(|el| el.border_color(ring))
+                                .on_click(cx.listener(move |this, _, _, cx| this.point_out(spot.clone(), cx)))
+                        })
                 }))
                 .into_any_element(),
         )
-    }
-
-    fn ports(&self, device: &Device, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let id = device.id.clone();
-        let count = device.interfaces.len();
-        let shown = if self.all_ports { count } else { count.min(FEW_PORTS) };
-        let muted = cx.theme().muted_foreground;
-        let add = {
-            let (session, id) = (self.session.clone(), id.clone());
-            icon_button("add-port", Icon::Plus, "Add a port").xsmall().on_click(move |_, _, cx| {
-                session.update(cx, |session, cx| {
-                    session.edit("Add port", cx, |document| {
-                        document.devices.update(id.as_str(), |d| {
-                            let n = d.interfaces.len() + 1;
-                            d.interfaces.push(Interface::new(format!("Port {n}")));
-                        });
-                    })
-                });
-            })
-        };
-        let head = |text: &'static str, width: Option<f32>| {
-            div()
-                .map(|el| match width {
-                    Some(width) => el.w(px(width)).flex_none(),
-                    None => el.flex_1(),
-                })
-                .px_1()
-                .child(eyebrow(text, cx))
-        };
-        let mut body = Vec::new();
-        if count == 0 {
-            body.push(
-                div()
-                    .text_xs()
-                    .text_color(muted)
-                    .child("No ports yet. Add them to record speeds, VLANs and addresses.")
-                    .into_any_element(),
-            );
-        } else {
-            let mut rows = vec![
-                div()
-                    .flex()
-                    .child(head("Port", None))
-                    .child(head("Speed", Some(48.)))
-                    .child(head("VLAN", Some(44.)))
-                    .child(div().w(px(20.)).flex_none())
-                    .into_any_element(),
-            ];
-            for port in device.interfaces.iter().take(shown) {
-                let cell = |field: Field, window: &mut Window, cx: &mut App| {
-                    fields::cell(&self.session, field, &id, window, cx)
-                };
-                let (session, device, gone) = (self.session.clone(), id.clone(), port.id.clone());
-                rows.push(
-                    div()
-                        .py_0p5()
-                        .border_t_1()
-                        .border_color(cx.theme().border.opacity(0.6))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .child(div().flex_1().min_w_0().child(cell(
-                                    Field::PortName(port.id.clone()),
-                                    window,
-                                    cx,
-                                )))
-                                .child(div().w(px(48.)).flex_none().child(cell(
-                                    Field::PortSpeed(port.id.clone()),
-                                    window,
-                                    cx,
-                                )))
-                                .child(div().w(px(44.)).flex_none().child(cell(
-                                    Field::PortVlan(port.id.clone()),
-                                    window,
-                                    cx,
-                                )))
-                                .child(
-                                    icon_button(
-                                        ElementId::Name(format!("drop-{}", port.id).into()),
-                                        Icon::Close,
-                                        "Remove this port",
-                                    )
-                                    .xsmall()
-                                    .on_click(move |_, _, cx| {
-                                        session.update(cx, |session, cx| {
-                                            session.edit("Remove port", cx, |document| {
-                                                document.devices.update(device.as_str(), |d| {
-                                                    d.interfaces.retain(|i| i.id != gone);
-                                                });
-                                            })
-                                        });
-                                    }),
-                                ),
-                        )
-                        .child(cell(Field::PortAddress(port.id.clone()), window, cx))
-                        .into_any_element(),
-                );
-            }
-            body.push(div().flex().flex_col().children(rows).into_any_element());
-            if count > shown {
-                body.push(
-                    Button::new("all-ports")
-                        .outline()
-                        .xsmall()
-                        .label(format!("Show all {count} ports"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.all_ports = true;
-                            cx.notify();
-                        }))
-                        .into_any_element(),
-                );
-            }
-        }
-        self.section("Ports", Some(add.into_any_element()), |_| body, cx)
     }
 
     fn connections(&self, device: &Device, document: &Document, cx: &mut Context<Self>) -> AnyElement {
@@ -920,6 +1003,10 @@ impl Inspector {
         let (session, id) = (self.session.clone(), link.id.clone());
         let names: Vec<(String, String)> = ports.iter().map(|p| (p.id.to_string(), p.name.clone())).collect();
         let label: &'static str = if source { "Start" } else { "End" };
+        let assigned = if source { &link.source_iface_id } else { &link.target_iface_id };
+        let path = device.zip(assigned.as_ref()).and_then(|(d, p)| Some((d, d.interface(p.as_str())?)));
+        let path = path.map(|(d, p)| port_path(document, d, p));
+        let muted = cx.theme().muted_foreground;
         div()
             .flex()
             .flex_col()
@@ -952,6 +1039,7 @@ impl Inspector {
                     });
                 },
             ))
+            .children(path.map(|p| div().font_family(MONO).text_size(px(10.5)).text_color(muted).child(p)))
     }
 
     fn link(&self, link: &Link, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -981,12 +1069,11 @@ impl Inspector {
                 .into_any_element(),
         ];
         out.push(self.section("Identity", None, |_| identity, cx));
-        let ends = vec![
-            row()
-                .child(self.port_choice(link, true, cx))
-                .child(self.port_choice(link, false, cx))
-                .into_any_element(),
-        ];
+        let ends = row()
+            .child(self.port_choice(link, true, cx))
+            .child(self.port_choice(link, false, cx))
+            .into_any_element();
+        let ends = vec![self.pointed_out(&Spot::Ends, &self.focus, ends, window, cx)];
         out.push(self.section("Ends", None, |_| ends, cx));
         let mut look = self.link_look(ids, cx);
         let places = [
@@ -1075,13 +1162,12 @@ impl Inspector {
                     ],
                 )
             }
-            ObjectContent::Text { font_size, color, anchor, .. } => {
-                let (one, two, three) = (edit.clone(), edit.clone(), edit);
+            ObjectContent::Text { font_size, color, anchor, leader, .. } => {
+                let (one, two, three, lines) = (edit.clone(), edit.clone(), edit.clone(), edit);
                 let sizes = [("11", "Small"), ("13", "Normal"), ("16", "Large"), ("22", "Very large")]
                     .map(|(k, l)| Pick::new(k, l));
                 let mut body = vec![
-                    self.field(Field::NoteHeading, ids, window, cx),
-                    self.field(Field::NoteBody, ids, window, cx),
+                    writer::field(&self.session, Source::Note, &object.id, window, cx).into_any_element(),
                     choice(
                         "text-size",
                         "Text size",
@@ -1136,6 +1222,9 @@ impl Inspector {
                     })
                     .into_any_element(),
                 );
+                if anchor.is_some() {
+                    body.extend(self.leader(leader.as_ref(), lines, cx));
+                }
                 (head(Icon::Note, "Note", cx), body)
             }
             ObjectContent::Image { opacity, .. } => {
@@ -1171,6 +1260,67 @@ impl Inspector {
         body.push(self.lock_switch(cx));
         let body = div().flex().flex_col().gap_2p5().p_3().children(body).into_any_element();
         vec![heading, body]
+    }
+
+    /// How the line from a note to what it points at is drawn.
+    fn leader(
+        &self,
+        now: Option<&Leader>,
+        edit: impl Fn(&'static str, &mut App, &dyn Fn(&mut ObjectContent)) + Clone + 'static,
+        cx: &App,
+    ) -> Vec<AnyElement> {
+        // Changing one part of the line keeps the rest of it.
+        let change = move |cx: &mut App, change: &dyn Fn(&mut Leader)| {
+            edit("Pointer line", cx, &|content| {
+                if let ObjectContent::Text { leader, color, .. } = content {
+                    let usual = || Leader {
+                        color: color.clone().unwrap_or_else(|| "#737373".into()),
+                        dash: Dash::Dashed,
+                        width: 1.25,
+                    };
+                    change(leader.get_or_insert_with(usual));
+                }
+            });
+        };
+        let (line, wide, hue) = (change.clone(), change.clone(), change);
+        let lines = [("dashed", "Dashed"), ("dotted", "Dotted"), ("solid", "Solid")];
+        let widths = [("1.25", "Thin"), ("2", "Normal"), ("3.5", "Thick")];
+        let dash = now.map_or("dashed".into(), |l| word(l.dash.as_str()));
+        let width = now.map_or(1.25, |l| l.width).to_string();
+        let ink = now.and_then(|l| Ink::parse(&l.color));
+        vec![
+            row()
+                .child(choice(
+                    "leader-line",
+                    "Pointer line",
+                    Some(dash),
+                    lines.map(|(k, l)| Pick::new(k, l)).into(),
+                    cx,
+                    move |key, _, cx| line(cx, &|l| l.dash = key.as_ref().into()),
+                ))
+                .child(choice(
+                    "leader-width",
+                    "Its thickness",
+                    Some(width.into()),
+                    widths.map(|(k, l)| Pick::new(k, l)).into(),
+                    cx,
+                    move |key, _, cx| wide(cx, &|l| l.width = key.parse().unwrap_or(l.width)),
+                ))
+                .into_any_element(),
+            choice(
+                "leader-colour",
+                "Its colour",
+                Some(ink.map_or("As the note".into(), |i| {
+                    let named =
+                        CHOICES.iter().find(|(_, hex)| Ink::parse(hex).is_some_and(|c| c.hex() == i.hex()));
+                    named.map_or("Its own".into(), |(_, hex)| (*hex).into())
+                })),
+                CHOICES.iter().map(|(name, hex)| Pick::new(*hex, *name)).collect(),
+                cx,
+                move |key, _, cx| hue(cx, &|l| l.color = key.to_string()),
+            )
+            .into_any_element(),
+        ]
     }
 
     fn several(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -1248,12 +1398,18 @@ impl Inspector {
                     .into_any_element(),
                 self.field(Field::Role, &devices, window, cx),
                 self.status_choice(&devices, cx).into_any_element(),
+                self.place_choice(&devices, window, cx),
                 row()
                     .child(self.field(Field::Place, &devices, window, cx))
                     .child(self.field(Field::Owner, &devices, window, cx))
                     .into_any_element(),
-                self.size_choice(&devices, cx).into_any_element(),
+                row()
+                    .child(self.size_choice(&devices, cx))
+                    .child(self.name_choice(&devices, cx))
+                    .into_any_element(),
             ];
+            let title = SharedString::from(format!("{} devices", devices.len()));
+            out.push(self.papers(&title, cx));
             out.push(self.section("Devices", None, |_| shared, cx));
         }
         let (name, wires) = if links.is_empty() { ("Links between them", between) } else { ("Links", links) };

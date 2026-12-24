@@ -205,6 +205,12 @@ fn extent(art: Art) -> (Rect, Point) {
     (bounds.unwrap_or(whole), foot.center())
 }
 
+/// How far above a device its name stands. The web app gives every device 12, which
+/// means the usual place under it.
+fn raised(device: &Device) -> Option<f64> {
+    device.label_height.filter(|h| *h > 12.).map(|h| h.min(160.))
+}
+
 impl<'a> Placed<'a> {
     fn new(device: &'a Device, floor: Floor, labels: bool, gap: f64) -> Self {
         let art = Art::from_slug(device.device_type.as_str()).unwrap_or(Art::Generic);
@@ -228,7 +234,11 @@ impl<'a> Placed<'a> {
         let width = fonts::width(Font::SansSemi, &name_text, NAME_SIZE);
         let name = (labels && !name_text.is_empty()).then(|| Rect {
             x: bounds.center().x - width / 2. - 3.,
-            y: bounds.y + bounds.height + gap,
+            // Above the device when it is raised, as on the canvas.
+            y: match raised(device) {
+                Some(up) => bounds.y - up - NAME_SIZE * 1.35,
+                None => bounds.y + bounds.height + gap,
+            },
             width: width + 6.,
             height: NAME_SIZE * 1.35,
         });
@@ -272,6 +282,11 @@ impl<'a> Placed<'a> {
             items.extend(self.chips(tag, look, plate));
         }
         if let Some(r) = self.name {
+            if raised(self.device).is_some() {
+                let foot = r.y + r.height;
+                let stem = Rect { x: r.center().x - 0.4, y: foot, width: 0.8, height: b.y + 4. - foot };
+                items.push(Item::Rect { rect: stem, radius: 0., paint: Paint::tint(look.muted, 0.6) });
+            }
             let mut text = Text::new(r.center().x, r.y + NAME_SIZE, NAME_SIZE, self.name_text.clone())
                 .font(Font::SansSemi)
                 .colour(look.ink)

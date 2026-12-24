@@ -209,6 +209,34 @@ fn a_picture_is_previewed_saved_whole_and_said(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn configs_and_labels_open_on_what_is_selected(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, office());
+    let session = bench.project(cx).read_with(cx, |project, _| project.session.clone());
+    let id = |kind| office().devices.iter().position(|d| d.device_type == kind).unwrap();
+    let pick = |at: usize, cx: &mut VisualTestContext| {
+        session.update(cx, |s, cx| {
+            let id = s.document().devices.at(at).unwrap().id.clone();
+            s.select([id].into(), false, cx);
+        });
+        settle(cx);
+    };
+    pick(id(nexmap_model::DeviceType::Printer), cx);
+    cx.update(|window, cx| window.dispatch_action(Box::new(nexmap_app::editor::ShowConfig), cx));
+    settle(cx);
+    assert!(!bench.is_open(cx), "a printer has no config, and is not swapped for something that has");
+    pick(id(nexmap_model::DeviceType::Switch), cx);
+    cx.update(|window, cx| window.dispatch_action(Box::new(nexmap_app::editor::ShowConfig), cx));
+    settle(cx);
+    assert_eq!(bench.exporting(cx).read_with(cx, |v, _| v.choices().kind), Kind::Configs);
+    press(cx, "escape");
+    cx.update(|window, cx| window.dispatch_action(Box::new(nexmap_app::editor::MakeLabels), cx));
+    settle(cx);
+    let choices =
+        bench.exporting(cx).read_with(cx, |v, _| format!("{:?}", (v.choices().kind, &v.choices().reach)));
+    assert_eq!(choices, "(Labels, Selection)");
+}
+
+#[gpui_kit::test]
 fn the_keyboard_alone_picks_a_kind_and_saves_it(cx: &mut TestAppContext) {
     let (bench, cx) = open(cx, office());
     press(cx, "secondary-e");
