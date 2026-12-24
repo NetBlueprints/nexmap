@@ -667,6 +667,12 @@ impl Workbench {
                             Box::new(keys::ShowShortcuts),
                         )
                         .menu_with_icon("Glossary", icon(Icon::Docs), Box::new(keys::ShowGlossary))
+                        .menu_with_icon("What's new", icon(Icon::Star), Box::new(keys::ShowNews))
+                        .menu_with_icon(
+                            "Report a problem",
+                            icon(Icon::Warning),
+                            Box::new(keys::ReportProblem),
+                        )
                         .menu_with_icon("About NexMap", icon(Icon::Info), Box::new(keys::ShowAbout))
                 }
             }))

@@ -73,10 +73,12 @@ your network flat, in 3D or as a blueprint.
 
 ## Private by design
 
-No account, no cloud and no telemetry. The app never opens a network connection.
+No account, no cloud and no telemetry. NexMap connects to one place only: GitHub, to
+look for and fetch new versions. It does so when you ask, or once a day if you agree to
+that, and it sends nothing about you or your designs. The Flatpak cannot connect at all.
 Your designs are ordinary `.nexmap` files on your own computer. A file you save today
 will open in every later version: [docs/FORMAT.md](docs/FORMAT.md) says how that is
-kept. The [web version](https://github.com/pateldev2511/NexMap) has project files of
+kept. The [web version](https://github.com/NetBlueprints/nexmap-web) has project files of
 its own, and the two kinds do not work with each other.
 
 ## Build it

@@ -1,5 +1,5 @@
-//! Help inside the app: the keys, the words, and what the app is made of. None of
-//! it needs a network.
+//! Help inside the app: the keys, the words, what is new, and what the app is made of.
+//! None of it needs a network.
 
 mod glossary;
 mod licences;

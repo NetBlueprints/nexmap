@@ -27,6 +27,8 @@ pub fn shots() -> Vec<Shot> {
     for (name, (width, height), page, licence) in [
         ("help-shortcuts", full, HelpPage::Shortcuts, ""),
         ("help-glossary", full, HelpPage::Glossary, ""),
+        ("help-news", full, HelpPage::News, ""),
+        ("help-small-news", small, HelpPage::News, ""),
         ("help-about", full, HelpPage::About, ""),
         ("help-licences", full, HelpPage::Licences, ""),
         ("help-licence", full, HelpPage::Licences, "gpui-kit"),

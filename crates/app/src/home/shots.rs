@@ -175,23 +175,28 @@ pub fn shots() -> Vec<Shot> {
         .chain(smalls)
         .flat_map(|(name, (width, height), set)| {
             Shot::both(name, width, height, move |window, cx| {
-                cx.set_reduce_motion(true);
-                let (places, data) = library();
-                // Without the store the pictures still show what the screen does then.
-                let _ = Store::init(places, cx);
-                cx.new(|cx| {
-                    let mut home = Home::bare(window, cx);
-                    home.still = true;
-                    home.load = Load::Ready;
-                    edit(&mut home, |now| *now = data);
-                    draw_covers(&mut home);
-                    set(&mut home, window, cx);
-                    home
-                })
-                .into()
+                let home = sample(window, cx);
+                home.update(cx, |home, cx| set(home, window, cx));
+                home.into()
             })
         })
         .collect()
+}
+
+/// The library with the sample projects in it.
+pub(crate) fn sample(window: &mut Window, cx: &mut App) -> Entity<Home> {
+    cx.set_reduce_motion(true);
+    let (places, data) = library();
+    // Without the store the pictures still show what the screen does then.
+    let _ = Store::init(places, cx);
+    cx.new(|cx| {
+        let mut home = Home::bare(window, cx);
+        home.still = true;
+        home.load = Load::Ready;
+        edit(&mut home, |now| *now = data);
+        draw_covers(&mut home);
+        home
+    })
 }
 
 /// Draws the covers first, then gives every file a place someone might keep it.

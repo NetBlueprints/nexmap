@@ -1,0 +1,42 @@
+# Releasing
+
+1. Give `CHANGELOG.md` a section for the new version, headed `## 1.2.3`. The app shows
+   it to people before and after they update, so write it for them. Headings, lists,
+   bold, `code` and links to this repository are understood.
+2. Change `version` in `Cargo.toml`, and run `cargo check` to update `Cargo.lock`.
+3. Run `cargo run -p nexmap-app --example corpus -- write`. It keeps sample files of this
+   version, so that every later one is tested with them. See [FORMAT.md](FORMAT.md).
+4. Push a tag such as `v1.2.3`. The release workflow builds everything and leaves a
+   draft release.
+5. Read the draft and publish it. From then on the app offers it to people.
+
+## How the app finds a new version
+
+Each release holds `update.json`, which lists its files with their sizes and
+checksums, and `update.json.sig`, an ed25519 signature over its exact bytes. The app
+reads both from the latest release and believes them only if a key in `PUBLIC_KEYS`
+signed them. A pre-release is never the latest, so the app does not offer it.
+
+If a change makes the file unreadable for older versions, raise `FORMAT` in
+`crates/update/src/manifest.rs`. Older versions then send people to the download page.
+
+## The signing key
+
+Make it once, on a computer you trust:
+
+```sh
+cargo run -p nexmap-update --example signing -- new-key ~/nexmap-update.key
+```
+
+It prints the public key, which goes in `PUBLIC_KEYS` in `crates/update/src/lib.rs`,
+and the command that stores the private key as the secret `UPDATE_SIGNING_KEY`. Keep a
+copy of the private key offline and never commit it. Anyone who has it can sign an
+update. If it is lost, everyone has to get the next version by hand.
+
+The workflow stops before it builds anything if the secret is missing or does not
+belong to a key in the source. Until there is a key, the app says that it cannot look
+for new versions.
+
+To change keys, add the new public key beside the old one and release that, still
+signed with the old key. After that, change the secret. Remove the old key once most
+people have a version that knows the new one.

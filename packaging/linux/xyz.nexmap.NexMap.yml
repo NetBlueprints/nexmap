@@ -1,5 +1,5 @@
-# Flatpak. It has no permission to use the network, so the sandbox itself keeps the
-# promise that NexMap never connects to one.
+# Flatpak. It has no permission to use the network, because Flatpak itself looks after
+# new versions. NexMap knows this and does not try.
 id: xyz.nexmap.NexMap
 runtime: org.freedesktop.Platform
 runtime-version: "25.08"

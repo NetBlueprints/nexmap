@@ -42,6 +42,8 @@ pub fn shots() -> Vec<Shot> {
         ("settings-pointer", full, Section::Pointer, "", false),
         ("settings-sound", full, Section::Sound, "", false),
         ("settings-library", full, Section::Library, "", false),
+        ("settings-updates", full, Section::Updates, "", false),
+        ("settings-small-updates", small, Section::Updates, "", false),
         ("settings-shortcuts", full, Section::Shortcuts, "", true),
         ("settings-search", full, Section::Appearance, "zoom", false),
         ("settings-clash", full, Section::Shortcuts, "zoom in", false),

@@ -172,6 +172,17 @@ choices! {
     }
 }
 
+choices! {
+    /// When to look for new versions of the app.
+    Updates {
+        /// Not at all, until the person has been asked.
+        #[default]
+        Unasked = "unasked" "Not asked yet",
+        Automatic = "automatic" "Once a day",
+        Manual = "manual" "Only when I ask",
+    }
+}
+
 /// Everything the person has chosen.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
@@ -199,6 +210,9 @@ pub struct Settings {
     /// 0 to 1.
     pub volume: f32,
     pub motion: Motion,
+
+    /// Agreed to on this computer, so it stays out of a settings file.
+    pub updates: Updates,
 
     /// The person's name, as they gave it.
     pub name: String,
@@ -228,6 +242,7 @@ impl Default for Settings {
             sound: true,
             volume: 1.,
             motion: Motion::default(),
+            updates: Updates::default(),
             name: String::new(),
             keys: BTreeMap::new(),
         }
@@ -306,12 +321,20 @@ pub enum Section {
     Pointer,
     Sound,
     Library,
+    Updates,
     Shortcuts,
 }
 
 impl Section {
-    pub const ALL: [Self; 6] =
-        [Self::Appearance, Self::Canvas, Self::Pointer, Self::Sound, Self::Library, Self::Shortcuts];
+    pub const ALL: [Self; 7] = [
+        Self::Appearance,
+        Self::Canvas,
+        Self::Pointer,
+        Self::Sound,
+        Self::Library,
+        Self::Updates,
+        Self::Shortcuts,
+    ];
 }
 
 impl Settings {
@@ -347,6 +370,7 @@ impl Settings {
             sound: on("sound", usual.sound),
             volume: number("volume", usual.volume, (0., 1.)),
             motion: Motion::read(&stored["motion"]),
+            updates: Updates::read(&stored["updates"]),
             name: profile["name"].as_str().unwrap_or_default().chars().take(LONGEST_NAME).collect(),
             keys: keys
                 .filter_map(|(action, keys)| Some((action.clone(), keys.as_str()?.to_owned())))
@@ -377,6 +401,7 @@ impl Settings {
             "sound": self.sound,
             "volume": self.volume,
             "motion": self.motion.word(),
+            "updates": self.updates.word(),
             "keys": self.keys,
         })
     }
@@ -409,10 +434,15 @@ impl Settings {
         Ok(kept.into())
     }
 
-    /// The settings as a file to take to another computer. The person's name and the
-    /// place of their library belong to this one, so they stay out.
+    /// The settings as a file to take to another computer. The person's name, the place
+    /// of their library and whether to look for new versions belong to this one, so they
+    /// stay out.
     pub fn to_file(&self) -> String {
-        let file = json!({ "nexmapSettings": FORM, "look": self.look.word(), "settings": self.write() });
+        let mut settings = self.write();
+        if let Some(settings) = settings.as_object_mut() {
+            settings.remove("updates");
+        }
+        let file = json!({ "nexmapSettings": FORM, "look": self.look.word(), "settings": settings });
         format!("{file:#}\n")
     }
 
@@ -426,7 +456,7 @@ impl Settings {
             return Err(FileProblem::NoSettings);
         }
         let profile = json!({ "look": file["look"], "name": self.name });
-        Ok(Self::read(Some(&file["settings"]), Some(&profile)))
+        Ok(Self { updates: self.updates, ..Self::read(Some(&file["settings"]), Some(&profile)) })
     }
 
     /// Puts one part back as it comes. The person's name and the place of the library
@@ -454,7 +484,7 @@ impl Settings {
                 (self.sound, self.volume) = (usual.sound, usual.volume);
                 self.motion = usual.motion;
             }
-            Section::Library => {}
+            Section::Library | Section::Updates => {}
             Section::Shortcuts => self.keys.clear(),
         }
     }
@@ -503,6 +533,7 @@ mod tests {
             sound: false,
             volume: 0.5,
             motion: Motion::Less,
+            updates: Updates::Automatic,
             name: "Robin".into(),
             keys: [("canvas::Fit".to_owned(), "ctrl-9".to_owned())].into(),
         }
@@ -517,11 +548,12 @@ mod tests {
 
     #[test]
     fn a_settings_file_brings_everything_but_the_name() {
-        let (theirs, mine) = (unusual(), Settings { name: "Sam".into(), ..Settings::default() });
+        let theirs = unusual();
+        let mine = Settings { name: "Sam".into(), updates: Updates::Manual, ..Settings::default() };
         let file = theirs.to_file();
-        assert!(!file.contains("Robin"));
+        assert!(!file.contains("Robin") && !file.contains("updates"));
         let read = mine.from_file(file.as_bytes()).expect("a settings file");
-        assert_eq!(read, Settings { name: "Sam".into(), ..theirs });
+        assert_eq!(read, Settings { name: "Sam".into(), updates: Updates::Manual, ..theirs });
         for other in ["", "{}", "[1]", "{\"nexmapSettings\":1}", "{\"settings\":{}}", "name,type"] {
             assert_eq!(mine.from_file(other.as_bytes()), Err(FileProblem::NoSettings), "{other}");
         }
@@ -542,7 +574,7 @@ being read, so do these in order. docs/FORMAT.md says more about each.
     const SHAPE: &str = "form number, spark text, density text, text text, grid text, snap yes or no, \
         nameSize text, showAddresses yes or no, showLinkNames yes or no, showPorts yes or no, \
         linkShape text, linkArrow text, minimap yes or no, wheel text, zoomSpeed number, \
-        zoomReversed yes or no, sound yes or no, volume number, motion text, keys list";
+        zoomReversed yes or no, sound yes or no, volume number, motion text, updates text, keys list";
 
     #[test]
     fn what_is_stored_changes_only_with_its_form() {
@@ -633,13 +665,14 @@ being read, so do these in order. docs/FORMAT.md says more about each.
     }
 
     #[test]
-    fn resetting_every_section_leaves_only_the_name() {
+    fn resetting_every_section_leaves_only_the_name_and_what_was_agreed() {
         let mut settings = unusual();
         for section in Section::ALL {
             settings.reset(section);
             assert!(settings.is_usual(section));
         }
-        assert_eq!(settings, Settings { name: "Robin".into(), ..Settings::default() });
+        let updates = Updates::Automatic;
+        assert_eq!(settings, Settings { name: "Robin".into(), updates, ..Settings::default() });
     }
 
     #[test]

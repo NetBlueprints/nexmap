@@ -20,6 +20,8 @@ mod view;
 
 use gpui_kit::{App, actions};
 #[cfg(feature = "frames")]
+pub(crate) use shots::sample;
+#[cfg(feature = "frames")]
 pub use shots::shots;
 pub use view::{Home, HomeEvent, Layout, Page};
 

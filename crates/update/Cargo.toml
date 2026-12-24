@@ -1,0 +1,29 @@
+[package]
+name = "nexmap-update"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+base64 = "0.23.1"
+dunce = "1.0.5"
+# Signatures, hashes and the TLS arithmetic. The same one everywhere, so that it is
+# compiled once and needs no more than a C compiler to build.
+ring = "0.17.14"
+rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "0.8.5"
+semver = { version = "1.0.28", features = ["serde"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tempfile = "3.27.0"
+thiserror = "2.0.24"
+ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider"] }
+url = "2.5"
+
+[[example]]
+name = "signing"

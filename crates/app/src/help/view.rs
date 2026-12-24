@@ -21,21 +21,24 @@ use crate::{
     palette::commands::{Command, Scope},
     settings::keymap,
     theme::MONO,
-    ui::{Tone, eyebrow, key_cap},
+    ui::{Tone, badge, eyebrow, key_cap},
+    updates::{all_news, draw_news},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HelpPage {
     Shortcuts,
     Glossary,
+    News,
     About,
     Licences,
 }
 
 impl HelpPage {
-    const ALL: [(Self, Icon, &'static str); 4] = [
+    const ALL: [(Self, Icon, &'static str); 5] = [
         (Self::Shortcuts, Icon::Keyboard, "Keyboard shortcuts"),
         (Self::Glossary, Icon::Docs, "Glossary"),
+        (Self::News, Icon::Star, "What's new"),
         (Self::About, Icon::Info, "About NexMap"),
         (Self::Licences, Icon::File, "Licences"),
     ];
@@ -229,6 +232,42 @@ impl Help {
             .into_any_element()
     }
 
+    fn render_news(&self, cx: &mut Context<Self>) -> AnyElement {
+        let words = self.words(cx);
+        let here = env!("CARGO_PKG_VERSION");
+        let found: Vec<_> = all_news().iter().filter(|news| news.mentions(&words)).collect();
+        if found.is_empty() {
+            return none("No version speaks of that", cx);
+        }
+        let border = cx.theme().border;
+        div()
+            .px_6()
+            .pb_6()
+            .children(found.into_iter().enumerate().map(|(i, news)| {
+                div()
+                    .py_5()
+                    .when(i > 0, |el| el.border_t_1().border_color(border))
+                    .child(
+                        div()
+                            .pb_2()
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .child(
+                                div()
+                                    .text_size(px(20.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(news.version.clone()),
+                            )
+                            .when(news.version == here, |el| {
+                                el.child(badge(Tone::Info, "You have this", cx))
+                            }),
+                    )
+                    .child(draw_news(news, cx))
+            }))
+            .into_any_element()
+    }
+
     fn render_about(&self, cx: &mut Context<Self>) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         let good = Tone::Good.colour(cx);
@@ -292,11 +331,11 @@ impl Help {
                             .flex_1()
                             .min_w_0()
                             .child(
-                                div().font_weight(FontWeight::MEDIUM).child("This app never connects to a network"),
+                                div().font_weight(FontWeight::MEDIUM).child("What you draw stays on this computer"),
                             )
                             .child(
                                 quiet(
-                                    "There is no account, no cloud, no telemetry and no update check. What you draw stays on this computer.",
+                                    "There is no account, no cloud and no telemetry. NexMap connects to one place only, GitHub, to look for new versions, and only if you say so.",
                                     cx,
                                 )
                                 .mt_0p5()
@@ -446,7 +485,28 @@ impl Render for Help {
                 (page.label().into(), Some(change), self.render_shortcuts(narrow, cx))
             }
             (HelpPage::Glossary, _) => (page.label().into(), None, self.render_glossary(cx)),
-            (HelpPage::About, _) => (page.label().into(), None, self.render_about(cx)),
+            (HelpPage::News, _) => {
+                let check = Button::new("news-check")
+                    .ghost()
+                    .small()
+                    .label("Check for updates")
+                    .on_click(|_, window, cx| {
+                        window.dispatch_action(Box::new(crate::keys::CheckForUpdates), cx);
+                    })
+                    .into_any_element();
+                (page.label().into(), Some(check), self.render_news(cx))
+            }
+            (HelpPage::About, _) => {
+                let report = Button::new("about-report")
+                    .ghost()
+                    .small()
+                    .label("Report a problem")
+                    .on_click(|_, window, cx| {
+                        window.dispatch_action(Box::new(crate::keys::ReportProblem), cx);
+                    })
+                    .into_any_element();
+                (page.label().into(), Some(report), self.render_about(cx))
+            }
         };
         overlay::Panel {
             name: "help",

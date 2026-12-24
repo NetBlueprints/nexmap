@@ -14,7 +14,9 @@ NexMap opens files and text from other people, so it treats all of them as
 hostile. These count as security problems:
 
 - a file that crashes the app, runs code, or writes outside the place chosen
-- anything that makes the app contact a network
+- anything that makes the app contact a network, other than GitHub for new versions
+  once the person has agreed
+- installing a new version that is not signed with our key, or an older one
 - reading a password-protected project without its password
 - private details left in a copy made to share
 
