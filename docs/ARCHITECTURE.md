@@ -1,0 +1,52 @@
+# Architecture
+
+NexMap is a local-first desktop app for drawing, checking and documenting
+networks and server racks. No account, no cloud, no telemetry. The app never
+opens a network connection.
+
+## Crates
+
+| Crate | Holds | May depend on |
+| --- | --- | --- |
+| `nexmap-model` | Document types, loading and upgrading files, undo history | nothing of ours |
+| `nexmap-engine` | Facts about a design: addresses, validation, rules, health | model |
+| `nexmap-plan` | Changes and what-ifs: path check, stress test, layout, addressing, NexText, templates, compare, redact | model, engine |
+| `nexmap-rack` | Rack placement, power, cabling, gear catalogue, rack drawings | model, engine |
+| `nexmap-import` | Reading other formats and command output | model, engine |
+| `nexmap-export` | SVG, PDF, images, documents, CSV, device configs, labels | model, engine, plan, art |
+| `nexmap-library` | Projects on disk: catalogue, search, tasks, versions, recovery, encryption | model |
+| `nexmap-art` | Icons, device models and illustrations, all drawn as geometry | nothing of ours |
+| `nexmap-sound` | Interface sounds, all synthesised | nothing of ours |
+| `nexmap-app` | The interface, built on gpui-kit | everything |
+
+Only `nexmap-app` knows about the interface. Everything else is plain Rust that
+runs, and is tested, without a window.
+
+## Rules
+
+**The document is a value.** `Document` clones in constant time because its
+collections share storage. Undo keeps earlier documents. Analysis takes
+`&Document` and returns plain data, so it can run on another thread from a clone.
+
+**Never panic on input.** Files, pasted text and typed fields are untrusted.
+Return `Result` with a `thiserror` enum whose message can be shown to a person.
+No `unwrap`, `expect` or unchecked indexing on anything derived from input. Put
+limits on size, depth and count, and say in the error which limit was hit.
+
+**Keep what we do not understand.** Unknown fields and words survive load and save.
+
+**Speed budget.** A design with 5,000 devices and 10,000 links should validate
+in under 50 ms in a release build. Avoid anything quadratic in devices or links.
+
+**Privacy.** Examples use documentation addresses (`192.0.2.0/24`,
+`198.51.100.0/24`, `203.0.113.0/24`, `2001:db8::/32`), private ranges and
+invented names. No real person, host, path or company network appears in code,
+tests, docs or pictures.
+
+## Style
+
+- `cargo fmt` and `cargo clippy --all-targets -- -D warnings` are clean.
+- Comments say why, not what. Public items have a one-line doc comment.
+- Tests are named for the behaviour they protect.
+- Words shown to people: short plain sentences, sentence case, British spelling,
+  no exclamation marks, no blame. Say what happened and what to do.

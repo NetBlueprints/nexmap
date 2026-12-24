@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# Blocks private details from entering the repository.
+# Generic patterns live here. Personal strings go in .git/privacy-denylist
+# (one extended regex per line), which is never committed.
+#
+#   privacy-scan            staged files, for pre-commit
+#   privacy-scan msg FILE   a commit message
+#   privacy-scan tree REV   every file in a revision, plus its author
+set -uo pipefail
+
+generic='/home/[a-z][a-z0-9_-]+/|/Users/[A-Za-z][A-Za-z0-9._-]+/|C:\\Users\\[A-Za-z]|gh[opsu]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----|[A-Za-z0-9._%+-]+@(gmail|outlook|hotmail|icloud|yahoo|proton|protonmail)\.[a-z]+'
+denylist="$(git rev-parse --git-common-dir)/privacy-denylist"
+fail=0
+
+# Returns 1 when stdin holds a private detail. Runs in a pipe, so callers must
+# act on the exit status: a variable set in here would be lost.
+scan() {
+  local file hits
+  file="$(mktemp)"
+  cat >"$file"
+  hits="$(
+    grep -aEno -- "$generic" "$file"
+    [[ -s "$denylist" ]] && grep -aEino -f "$denylist" "$file"
+  )"
+  rm -f "$file"
+  [[ -z "$hits" ]] && return 0
+  echo "privacy-scan: private detail in $1" >&2
+  head -5 <<<"$hits" | cut -c1-160 >&2
+  return 1
+}
+
+check_file() { # $1: git object, $2: path
+  [[ "$2" == .githooks/privacy-scan ]] && return
+  printf '%s\n' "$2" | scan "file name: $2" || fail=1
+  git show "$1" | scan "$2" || fail=1
+}
+
+check_ident() {
+  case "$1" in
+    *users.noreply.github.com*) ;;
+    *) echo "privacy-scan: use your GitHub no-reply address for commits" >&2; fail=1 ;;
+  esac
+}
+
+case "${1:-staged}" in
+  staged)
+    while IFS= read -r -d '' path; do
+      check_file ":$path" "$path"
+    done < <(git diff --cached --name-only --diff-filter=ACMR -z)
+    check_ident "$(git var GIT_AUTHOR_IDENT)"
+    check_ident "$(git var GIT_COMMITTER_IDENT)"
+    ;;
+  msg) scan "commit message" <"$2" || fail=1 ;;
+  tree)
+    while IFS= read -r -d '' path; do
+      check_file "$2:$path" "$path"
+    done < <(git ls-tree -r --name-only -z "$2")
+    git log -1 --format=%B "$2" | scan "message of $2" || fail=1
+    check_ident "$(git log -1 --format='%ae' "$2")"
+    check_ident "$(git log -1 --format='%ce' "$2")"
+    ;;
+esac
+exit "$fail"

@@ -1,0 +1,390 @@
+//! The only way to make new objects, so each gets a fresh id and sane defaults.
+
+use serde_json::Map;
+use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+
+use crate::*;
+
+/// The newest `.nexmap` schema this build reads and the one it writes.
+pub const SCHEMA_VERSION: u32 = 8;
+pub const DEVICE_WIDTH: f64 = 56.;
+pub const DEVICE_HEIGHT: f64 = 40.;
+/// Largest coordinate or size, in scene pixels.
+pub const MAX_COORD: f64 = 1e7;
+
+/// The current time as the format stores it.
+pub fn now() -> String {
+    OffsetDateTime::now_utc().format(&Rfc3339).unwrap_or_default()
+}
+
+impl DeviceType {
+    /// The short name a new device of this type gets.
+    pub fn label(&self) -> &str {
+        match self {
+            Self::Router => "Router",
+            Self::Switch => "Switch",
+            Self::Firewall => "Firewall",
+            Self::AccessPoint => "AP",
+            Self::WirelessController => "WLC",
+            Self::Server => "Server",
+            Self::Storage => "Storage",
+            Self::LoadBalancer => "LB",
+            Self::EndUser => "PC",
+            Self::Printer => "Printer",
+            Self::Iot => "IoT",
+            Self::Isp => "ISP",
+            Self::Cloud => "Cloud",
+            Self::Vm => "VM",
+            Self::Container => "Container",
+            Self::Rack => "Rack",
+            Self::PatchPanel => "Patch Panel",
+            Self::Ups => "UPS",
+            Self::Camera => "Camera",
+            Self::Laptop => "Laptop",
+            Self::IpPhone => "IP Phone",
+            Self::Mobile => "Mobile",
+            Self::Modem => "Modem",
+            Self::Nas => "NAS",
+            Self::Vpc => "VPC / VNet",
+            Self::CloudSubnet => "Cloud Subnet",
+            Self::InternetGateway => "Internet GW",
+            Self::NatGateway => "NAT GW",
+            Self::RouteTable => "Route Table",
+            Self::SecurityGroup => "Security Group",
+            Self::VpnGateway => "VPN GW",
+            Self::Kubernetes => "Kubernetes",
+            Self::ManagedDb => "Managed DB",
+            Self::ObjectStorage => "Object Storage",
+            Self::Generic | Self::Other(_) => "Node",
+        }
+    }
+}
+
+impl Layer {
+    pub fn new(name: impl Into<String>, order: f64) -> Self {
+        Self { id: Id::new(), name: name.into(), visible: true, locked: false, order, other: Map::new() }
+    }
+}
+
+impl Interface {
+    pub fn new(name: impl Into<String>) -> Self {
+        Self { name: name.into(), ..Self::default() }
+    }
+}
+
+impl Device {
+    pub fn new(device_type: DeviceType, x: f64, y: f64, layer_id: Id) -> Self {
+        Self {
+            id: Id::new(),
+            kind: DeviceKind::Device,
+            name: device_type.label().to_owned(),
+            device_type,
+            x,
+            y,
+            width: DEVICE_WIDTH,
+            height: DEVICE_HEIGHT,
+            layer_id,
+            vendor: None,
+            model: None,
+            role: None,
+            location: None,
+            location_id: None,
+            management_ip: None,
+            notes: None,
+            description_html: None,
+            icon_scale: None,
+            label_height: None,
+            fill: None,
+            rack_id: None,
+            ru: None,
+            ru_span: None,
+            mount: None,
+            side: None,
+            bay: None,
+            watts: None,
+            weight_kg: None,
+            depth_mm: None,
+            rack_accessory: None,
+            topology_role: None,
+            price_usd: None,
+            airflow: None,
+            power_feed: None,
+            rated_amps: None,
+            rated_volts: None,
+            rated_phases: None,
+            rated_watts: None,
+            status: None,
+            serial: None,
+            asset_tag: None,
+            owner: None,
+            warranty_expiry: None,
+            locked: None,
+            z: None,
+            group_id: None,
+            interfaces: Vec::new(),
+            other: Map::new(),
+        }
+    }
+}
+
+impl Link {
+    pub fn new(source_id: Id, target_id: Id, layer_id: Id) -> Self {
+        Self {
+            id: Id::new(),
+            kind: LinkKind::Link,
+            name: None,
+            source_id,
+            target_id,
+            source_iface_id: None,
+            target_iface_id: None,
+            source_interface: None,
+            target_interface: None,
+            link_type: None,
+            bandwidth: None,
+            mode: None,
+            inferred: None,
+            layer_id,
+            waypoints: None,
+            arrow: None,
+            style: None,
+            color: None,
+            width: None,
+            routing: None,
+            split_vlans: None,
+            label_at: None,
+            vlan: None,
+            native_vlan: None,
+            lacp: None,
+            circuit_id: None,
+            other: Map::new(),
+        }
+    }
+}
+
+impl CanvasObject {
+    fn with_content(bounds: Rect, layer_id: Id, content: ObjectContent) -> Self {
+        Self {
+            id: Id::new(),
+            x: bounds.x,
+            y: bounds.y,
+            width: bounds.width,
+            height: bounds.height,
+            layer_id,
+            z: None,
+            locked: None,
+            group_id: None,
+            content,
+            other: Map::new(),
+        }
+    }
+
+    pub fn text(x: f64, y: f64, text: impl Into<String>, layer_id: Id) -> Self {
+        let spans = vec![Span { text: text.into(), marks: Vec::new() }];
+        Self::with_content(
+            Rect { x, y, width: 160., height: 28. },
+            layer_id,
+            ObjectContent::Text {
+                blocks: vec![Block::Paragraph { spans, align: None }],
+                font_size: Some(14.),
+                color: None,
+                anchor: None,
+                leader: None,
+                rack_scope: None,
+                role: None,
+            },
+        )
+    }
+
+    pub fn shape(bounds: Rect, shape: ShapeKind, layer_id: Id) -> Self {
+        let content = ObjectContent::Shape { shape, label: None, fill: None, stroke: None };
+        Self::with_content(bounds, layer_id, content)
+    }
+
+    /// `None` unless `href` is an embedded image. A link would make opening the
+    /// file reach out to the network.
+    pub fn image(bounds: Rect, href: String, layer_id: Id) -> Option<Self> {
+        is_embedded_image(&href).then(|| Self {
+            z: Some(-1000.),
+            ..Self::with_content(bounds, layer_id, ObjectContent::Image { href, opacity: None })
+        })
+    }
+}
+
+/// Whether an image source is a `data:image/…` URI.
+pub fn is_embedded_image(href: &str) -> bool {
+    const PREFIX: &str = "data:image/";
+    let Some(prefix) = href.get(..PREFIX.len()) else { return false };
+    let subtype = &href[PREFIX.len()..];
+    let end = subtype
+        .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '+' | '-')))
+        .unwrap_or(subtype.len());
+    prefix.eq_ignore_ascii_case(PREFIX) && end > 0 && subtype[end..].starts_with([';', ','])
+}
+
+impl Vlan {
+    pub fn new(vlan_id: i64, name: impl Into<String>) -> Self {
+        Self {
+            id: Id::new(),
+            vlan_id,
+            name: name.into(),
+            color: None,
+            zone: None,
+            notes: None,
+            other: Map::new(),
+        }
+    }
+}
+
+impl Subnet {
+    pub fn new(cidr: impl Into<String>) -> Self {
+        Self {
+            id: Id::new(),
+            cidr: cidr.into(),
+            name: None,
+            gateway: None,
+            vlan_id: None,
+            zone: None,
+            notes: None,
+            other: Map::new(),
+        }
+    }
+}
+
+impl View {
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            id: Id::new(),
+            name: name.into(),
+            hidden_layers: Vec::new(),
+            camera: None,
+            projection: None,
+            other: Map::new(),
+        }
+    }
+}
+
+impl Location {
+    pub fn new(name: impl Into<String>, kind: LocationKind) -> Self {
+        Self {
+            id: Id::new(),
+            name: name.into(),
+            kind,
+            parent_id: None,
+            code: None,
+            notes: None,
+            other: Map::new(),
+        }
+    }
+}
+
+impl Rack {
+    pub const MAX_UNITS: i32 = 1000;
+
+    pub fn new(name: impl Into<String>, ru_height: i32) -> Self {
+        Self {
+            id: Id::new(),
+            name: name.into(),
+            ru_height: ru_height.clamp(1, Self::MAX_UNITS),
+            site: None,
+            location_id: None,
+            notes: None,
+            post_type: None,
+            width_in: None,
+            preset_id: None,
+            max_watts: None,
+            max_weight_kg: None,
+            depth_mm: None,
+            order: None,
+            hide_faceplate_text: None,
+            other: Map::new(),
+        }
+    }
+}
+
+impl RackCable {
+    pub fn new(a_end: PortRef, b_end: PortRef, color: impl Into<String>) -> Self {
+        Self {
+            id: Id::new(),
+            a_end,
+            b_end,
+            color: color.into(),
+            label: None,
+            length_ft: None,
+            other: Map::new(),
+        }
+    }
+}
+
+impl CustomRule {
+    pub fn new(kind: RuleKind, from_role: impl Into<String>, to_role: impl Into<String>, min: f64) -> Self {
+        Self {
+            id: Id::new(),
+            kind,
+            from_role: from_role.into(),
+            to_role: to_role.into(),
+            min,
+            subnet: None,
+            pattern: None,
+            other: Map::new(),
+        }
+    }
+}
+
+impl Document {
+    pub fn new(name: impl Into<String>) -> Self {
+        let now = now();
+        Self {
+            schema_version: SCHEMA_VERSION,
+            app_version: env!("CARGO_PKG_VERSION").to_owned(),
+            project: ProjectMeta {
+                id: Id::new(),
+                name: name.into(),
+                created_at: now.clone(),
+                updated_at: now,
+                description: String::new(),
+                units: "px".into(),
+                other: Map::new(),
+            },
+            layers: [Layer::new("Default", 0.)].into_iter().collect(),
+            devices: Entities::new(),
+            links: Entities::new(),
+            objects: Entities::new(),
+            vlans: Entities::new(),
+            subnets: Entities::new(),
+            racks: Entities::new(),
+            rack_cables: Entities::new(),
+            locations: Entities::new(),
+            views: Entities::new(),
+            invariants: Vec::new(),
+            custom_rules: Entities::new(),
+            enforced_rules: None,
+            interfaces: Vec::new(),
+            assets: Vec::new(),
+            custom_fields: Vec::new(),
+            other: Map::new(),
+        }
+    }
+
+    /// Removes devices with everything that refers to them: links, cables, and
+    /// the pointers of notes. The notes themselves stay.
+    pub fn remove_devices(&mut self, gone: &std::collections::HashSet<Id>) {
+        self.devices.retain(|d| !gone.contains(&d.id));
+        self.links.retain(|l| !gone.contains(&l.source_id) && !gone.contains(&l.target_id));
+        self.rack_cables.retain(|c| !gone.contains(&c.a_end.device_id) && !gone.contains(&c.b_end.device_id));
+        let pointing: Vec<Id> = self
+            .objects
+            .iter()
+            .filter(|o| {
+                matches!(&o.content, ObjectContent::Text { anchor: Some(Anchor::Device { id }), .. } if gone.contains(id))
+            })
+            .map(|o| o.id.clone())
+            .collect();
+        for id in pointing {
+            self.objects.update(id.as_str(), |o| {
+                if let ObjectContent::Text { anchor, .. } = &mut o.content {
+                    *anchor = None;
+                }
+            });
+        }
+    }
+}

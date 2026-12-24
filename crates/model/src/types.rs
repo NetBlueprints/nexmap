@@ -1,0 +1,763 @@
+//! The document model, matching the `.nexmap` format at schema version 8.
+//!
+//! Every entity keeps fields it does not recognise in `other`, so a file written
+//! by a newer build survives being opened and saved here.
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+use crate::{Entities, Entity, EntityMut, Id};
+
+/// Unrecognised fields, written back exactly as they were read.
+pub type Other = Map<String, Value>;
+
+macro_rules! entity {
+    ($($ty:ty),* $(,)?) => {$(
+        impl Entity for $ty {
+            fn id(&self) -> &Id { &self.id }
+        }
+        impl EntityMut for $ty {
+            fn set_id(&mut self, id: Id) { self.id = id; }
+        }
+    )*};
+}
+entity!(Layer, Device, Link, Vlan, Subnet, View, Location, Rack, RackCable, CustomRule);
+
+/// Declares a closed set of words that tolerates words it does not know, so
+/// opening and saving a newer file keeps them.
+macro_rules! vocabulary {
+    ($(#[$meta:meta])* $name:ident { $($variant:ident = $text:literal),* $(,)? }) => {
+        $(#[$meta])*
+        #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+        #[serde(from = "String", into = "String")]
+        pub enum $name {
+            $($variant,)*
+            /// A value this version does not know, kept as written.
+            Other(Box<str>),
+        }
+
+        impl $name {
+            /// Every known value, in display order.
+            pub const ALL: &'static [Self] = &[$(Self::$variant),*];
+
+            pub fn as_str(&self) -> &str {
+                match self {
+                    $(Self::$variant => $text,)*
+                    Self::Other(text) => text,
+                }
+            }
+        }
+
+        impl From<&str> for $name {
+            fn from(text: &str) -> Self {
+                match text {
+                    $($text => Self::$variant,)*
+                    _ => Self::Other(text.into()),
+                }
+            }
+        }
+
+        impl From<String> for $name {
+            fn from(text: String) -> Self { Self::from(text.as_str()) }
+        }
+
+        impl From<$name> for String {
+            fn from(value: $name) -> Self { value.as_str().to_owned() }
+        }
+
+        impl std::fmt::Display for $name {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str(self.as_str())
+            }
+        }
+    };
+}
+
+vocabulary! {
+    /// What a device is. Order is the library's display order.
+    DeviceType {
+        Router = "router",
+        Switch = "switch",
+        Firewall = "firewall",
+        AccessPoint = "access-point",
+        WirelessController = "wireless-controller",
+        Server = "server",
+        Storage = "storage",
+        LoadBalancer = "load-balancer",
+        EndUser = "end-user",
+        Printer = "printer",
+        Iot = "iot",
+        Isp = "isp",
+        Cloud = "cloud",
+        Vm = "vm",
+        Container = "container",
+        Rack = "rack",
+        PatchPanel = "patch-panel",
+        Ups = "ups",
+        Camera = "camera",
+        Laptop = "laptop",
+        IpPhone = "ip-phone",
+        Mobile = "mobile",
+        Modem = "modem",
+        Nas = "nas",
+        Vpc = "vpc",
+        CloudSubnet = "cloud-subnet",
+        InternetGateway = "internet-gateway",
+        NatGateway = "nat-gateway",
+        RouteTable = "route-table",
+        SecurityGroup = "security-group",
+        VpnGateway = "vpn-gateway",
+        Kubernetes = "k8s",
+        ManagedDb = "managed-db",
+        ObjectStorage = "object-storage",
+        Generic = "generic",
+    }
+}
+
+vocabulary! { Face { Front = "front", Rear = "rear" } }
+vocabulary! { Mount { Rack = "rack", Rail = "rail" } }
+vocabulary! { Bay { Full = "full", Left = "left", Right = "right" } }
+vocabulary! { RackAccessory { CableManager = "cable-manager", None = "none" } }
+vocabulary! { TopologyRole { Logical = "logical", PhysicalOnly = "physical-only" } }
+vocabulary! { Airflow { FrontToRear = "front-to-rear", RearToFront = "rear-to-front", Side = "side" } }
+vocabulary! { PowerFeed { A = "A", B = "B", Both = "AB" } }
+vocabulary! {
+    Lifecycle {
+        Planned = "planned",
+        Active = "active",
+        Maintenance = "maintenance",
+        Decommissioned = "decommissioned",
+    }
+}
+vocabulary! { LinkMode { Access = "access", Trunk = "trunk" } }
+vocabulary! { Arrow { None = "none", End = "end", Both = "both" } }
+vocabulary! { LineStyle { Solid = "solid", Dashed = "dashed" } }
+vocabulary! { Routing { Straight = "straight", Orthogonal = "orthogonal", Curved = "curved" } }
+vocabulary! { Projection { Flat = "flat", Iso = "iso", Blueprint = "blueprint" } }
+vocabulary! { PostType { TwoPost = "two-post", FourPost = "four-post", Wall = "wall" } }
+vocabulary! {
+    LocationKind { Site = "site", Building = "building", Floor = "floor", Room = "room", Row = "row" }
+}
+vocabulary! {
+    RuleKind {
+        Connectivity = "connectivity",
+        Isolation = "isolation",
+        Placement = "placement",
+        Count = "count",
+        Naming = "naming",
+    }
+}
+vocabulary! { Mark { Bold = "bold", Italic = "italic", Code = "code" } }
+vocabulary! { Align { Left = "left", Center = "center", Right = "right" } }
+vocabulary! { Dash { Dotted = "dotted", Dashed = "dashed", Solid = "solid" } }
+vocabulary! { ShapeKind { Rect = "rect", Ellipse = "ellipse" } }
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Point {
+    pub x: f64,
+    pub y: f64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Rect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+impl Rect {
+    pub fn center(&self) -> Point {
+        Point { x: self.x + self.width / 2., y: self.y + self.height / 2. }
+    }
+
+    pub fn contains(&self, p: Point) -> bool {
+        p.x >= self.x && p.y >= self.y && p.x <= self.x + self.width && p.y <= self.y + self.height
+    }
+
+    pub fn intersects(&self, other: &Rect) -> bool {
+        self.x <= other.x + other.width
+            && other.x <= self.x + self.width
+            && self.y <= other.y + other.height
+            && other.y <= self.y + self.height
+    }
+
+    pub fn union(&self, other: &Rect) -> Rect {
+        let (x, y) = (self.x.min(other.x), self.y.min(other.y));
+        Rect {
+            x,
+            y,
+            width: (self.x + self.width).max(other.x + other.width) - x,
+            height: (self.y + self.height).max(other.y + other.height) - y,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Layer {
+    pub id: Id,
+    pub name: String,
+    pub visible: bool,
+    pub locked: bool,
+    pub order: f64,
+    #[serde(flatten)]
+    pub other: Other,
+}
+
+/// A port on a device. It lives inside the device, so deleting the device cannot
+/// leave a port behind.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Interface {
+    pub id: Id,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed: Option<String>,
+    /// Access or native VLAN, 1 to 4094.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vlan: Option<u16>,
+    /// Absent means front.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub side: Option<Face>,
+    /// The other face of a patch-panel pass-through on the same device. Only
+    /// meaningful when both ports name each other; ignore it otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub through_to: Option<Id>,
+    /// An address, optionally with a prefix length.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ip: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
+    #[serde(flatten)]
+    pub other: Other,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Device {
+    pub id: Id,
+    /// Always `"device"`; kept because the file format carries it.
+    pub kind: DeviceKind,
+    #[serde(rename = "type")]
+    pub device_type: DeviceType,
+    pub name: String,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub layer_id: Id,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vendor: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    /// Free-text location from older files. See `location_id`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location_id: Option<Id>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub management_ip: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
+    /// Untrusted HTML from a file. Never render it without sanitising it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description_html: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon_scale: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label_height: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fill: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rack_id: Option<Id>,
+    /// Lowest rack unit occupied, counting from 1 at the bottom.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ru: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ru_span: Option<i32>,
+    /// Absent means rack. A rail mount takes no rack units.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mount: Option<Mount>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub side: Option<Face>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bay: Option<Bay>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watts: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weight_kg: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub depth_mm: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rack_accessory: Option<RackAccessory>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topology_role: Option<TopologyRole>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub price_usd: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub airflow: Option<Airflow>,
+    /// Absent means feed A.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub power_feed: Option<PowerFeed>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rated_amps: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rated_volts: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rated_phases: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rated_watts: Option<f64>,
+    /// Absent means active.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<Lifecycle>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub serial: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset_tag: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+    /// `YYYY-MM-DD`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warranty_expiry: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locked: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub z: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_id: Option<Id>,
+    #[serde(default)]
+    pub interfaces: Vec<Interface>,
+    #[serde(flatten)]
+    pub other: Other,
+}
+
+impl Device {
+    pub fn bounds(&self) -> Rect {
+        Rect { x: self.x, y: self.y, width: self.width, height: self.height }
+    }
+
+    pub fn is_locked(&self) -> bool {
+        self.locked.unwrap_or(false)
+    }
+
+    pub fn interface(&self, id: &str) -> Option<&Interface> {
+        self.interfaces.iter().find(|i| i.id.as_str() == id)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DeviceKind {
+    #[default]
+    #[serde(rename = "device")]
+    Device,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LinkKind {
+    #[default]
+    #[serde(rename = "link")]
+    Link,
+}
+
+/// A logical connection between two devices. Physical cables are [`RackCable`]s.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Link {
+    pub id: Id,
+    pub kind: LinkKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub source_id: Id,
+    pub target_id: Id,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_iface_id: Option<Id>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_iface_id: Option<Id>,
+    /// Port label. Follows the assigned port's name, and stands alone without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_interface: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_interface: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bandwidth: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<LinkMode>,
+    /// Guessed from reachability, such as an ARP table, not from cabling.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inferred: Option<bool>,
+    pub layer_id: Id,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waypoints: Option<Vec<Point>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arrow: Option<Arrow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style: Option<LineStyle>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub routing: Option<Routing>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub split_vlans: Option<bool>,
+    /// 0 at the source, 1 at the target. Absent means wherever it is clear.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label_at: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vlan: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_vlan: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lacp: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub circuit_id: Option<String>,
+    #[serde(flatten)]
+    pub other: Other,
+}
+
+impl Link {
+    pub fn touches(&self, device: &Id) -> bool {
+        self.source_id == *device || self.target_id == *device
+    }
+
+    /// The device at the other end from `device`, if the link touches it.
+    pub fn far_end(&self, device: &Id) -> Option<&Id> {
+        if self.source_id == *device {
+            Some(&self.target_id)
+        } else if self.target_id == *device {
+            Some(&self.source_id)
+        } else {
+            None
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Span {
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub marks: Vec<Mark>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum Block {
+    Heading {
+        spans: Vec<Span>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        align: Option<Align>,
+    },
+    Subheading {
+        spans: Vec<Span>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        align: Option<Align>,
+    },
+    Paragraph {
+        spans: Vec<Span>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        align: Option<Align>,
+    },
+    Bullets {
+        items: Vec<Vec<Span>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        align: Option<Align>,
+    },
+    Numbers {
+        items: Vec<Vec<Span>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        align: Option<Align>,
+    },
+    Code {
+        text: String,
+    },
+}
+
+/// What a note points at. A dangling device id draws no pointer.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum Anchor {
+    Device { id: Id },
+    Point { x: f64, y: f64 },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Leader {
+    pub color: String,
+    pub dash: Dash,
+    pub width: f64,
+}
+
+/// The fields every note, zone and picture shares.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CanvasObject {
+    pub id: Id,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub layer_id: Id,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub z: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locked: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_id: Option<Id>,
+    /// Holds the `kind` tag. Unrecognised fields end up in `other`.
+    #[serde(flatten)]
+    pub content: ObjectContent,
+    #[serde(flatten)]
+    pub other: Other,
+}
+entity!(CanvasObject);
+
+impl CanvasObject {
+    pub fn bounds(&self) -> Rect {
+        Rect { x: self.x, y: self.y, width: self.width, height: self.height }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum ObjectContent {
+    #[serde(rename_all = "camelCase")]
+    Text {
+        blocks: Vec<Block>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        font_size: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        color: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        anchor: Option<Anchor>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        leader: Option<Leader>,
+        /// Belongs to this rack's elevation instead of the diagram.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rack_scope: Option<Id>,
+        /// `title-block` or `legend` for a generated block.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        role: Option<String>,
+    },
+    Shape {
+        shape: ShapeKind,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fill: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stroke: Option<String>,
+    },
+    Image {
+        /// Always an embedded `data:image/` URI, so nothing is ever fetched.
+        href: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        opacity: Option<f64>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Vlan {
+    pub id: Id,
+    /// 802.1Q number. Out-of-range values are kept so validation can report them.
+    pub vlan_id: i64,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zone: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
+    #[serde(flatten)]
+    pub other: Other,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Subnet {
+    pub id: Id,
+    pub cidr: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gateway: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vlan_id: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zone: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
+    #[serde(flatten)]
+    pub other: Other,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Camera {
+    pub tx: f64,
+    pub ty: f64,
+    pub scale: f64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct View {
+    pub id: Id,
+    pub name: String,
+    #[serde(default)]
+    pub hidden_layers: Vec<Id>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub camera: Option<Camera>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub projection: Option<Projection>,
+    #[serde(flatten)]
+    pub other: Other,
+}
+
+/// A place: site, building, floor, room or row. Full paths are always derived
+/// by walking `parent_id`, never stored.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Location {
+    pub id: Id,
+    pub name: String,
+    pub kind: LocationKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<Id>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
+    #[serde(flatten)]
+    pub other: Other,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Rack {
+    pub id: Id,
+    pub name: String,
+    pub ru_height: i32,
+    /// Free-text site from older files. See `location_id`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub site: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location_id: Option<Id>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub post_type: Option<PostType>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width_in: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_watts: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_weight_kg: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub depth_mm: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hide_faceplate_text: Option<bool>,
+    #[serde(flatten)]
+    pub other: Other,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PortRef {
+    pub device_id: Id,
+    pub iface_id: Id,
+}
+
+/// A physical patch cable between two ports.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RackCable {
+    pub id: Id,
+    pub a_end: PortRef,
+    pub b_end: PortRef,
+    pub color: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub length_ft: Option<f64>,
+    #[serde(flatten)]
+    pub other: Other,
+}
+
+/// A rule the author wrote. Unknown kinds are kept and reported as not checked.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomRule {
+    pub id: Id,
+    pub kind: RuleKind,
+    pub from_role: String,
+    pub to_role: String,
+    pub min: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subnet: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pattern: Option<String>,
+    #[serde(flatten)]
+    pub other: Other,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectMeta {
+    pub id: Id,
+    pub name: String,
+    pub created_at: String,
+    pub updated_at: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default = "px")]
+    pub units: String,
+    #[serde(flatten)]
+    pub other: Other,
+}
+
+fn px() -> String {
+    "px".into()
+}
+
+/// A whole project. Cloning is cheap: collections share their storage.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Document {
+    pub schema_version: u32,
+    pub app_version: String,
+    pub project: ProjectMeta,
+    pub layers: Entities<Layer>,
+    pub devices: Entities<Device>,
+    pub links: Entities<Link>,
+    pub objects: Entities<CanvasObject>,
+    pub vlans: Entities<Vlan>,
+    pub subnets: Entities<Subnet>,
+    pub racks: Entities<Rack>,
+    pub rack_cables: Entities<RackCable>,
+    pub locations: Entities<Location>,
+    pub views: Entities<View>,
+    /// Built-in rules the design declares, by id.
+    pub invariants: Vec<String>,
+    pub custom_rules: Entities<CustomRule>,
+    /// Declared rules whose breaking edits are taken back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enforced_rules: Option<Vec<String>>,
+    #[serde(default)]
+    pub interfaces: Vec<Value>,
+    #[serde(default)]
+    pub assets: Vec<Value>,
+    #[serde(default)]
+    pub custom_fields: Vec<Value>,
+    #[serde(flatten)]
+    pub other: Other,
+}
