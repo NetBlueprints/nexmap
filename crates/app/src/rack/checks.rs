@@ -1,0 +1,257 @@
+//! Health and what to do about it.
+
+use gpui_kit::{
+    component::{
+        ActiveTheme as _, Disableable as _, Sizable as _,
+        button::{Button, ButtonVariants as _},
+    },
+    prelude::FluentBuilder as _,
+    *,
+};
+use nexmap_model::Id;
+use nexmap_rack::{
+    health::{Band, Health},
+    suggestions::{Severity, Suggestion, apply_safe_fixes},
+};
+
+use super::{
+    bits::{bars, meter, section},
+    view::RackDesigner,
+};
+use crate::{
+    audio::{self, Sound},
+    theme::MONO,
+    ui::{Tone, eyebrow},
+};
+
+pub fn tone(band: Band) -> Tone {
+    match band {
+        Band::Good => Tone::Good,
+        Band::Fair => Tone::Warning,
+        Band::Poor => Tone::Bad,
+    }
+}
+
+fn severity(severity: Severity) -> (Tone, &'static str) {
+    match severity {
+        Severity::Error => (Tone::Bad, "Fix first"),
+        Severity::Warn => (Tone::Warning, "Worth fixing"),
+        Severity::Info => (Tone::Info, "Good to know"),
+        Severity::Good => (Tone::Good, "In good shape"),
+    }
+}
+
+impl RackDesigner {
+    /// The score, and what it is made of.
+    pub(super) fn render_health(&self, health: &Health, cx: &App) -> Div {
+        let tone_now = tone(health.band());
+        section("Health", cx)
+            .child(
+                div()
+                    .flex()
+                    .items_end()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_size(px(24.))
+                            .line_height(px(26.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(health.score.to_string()),
+                    )
+                    .child(div().pb(px(1.)).text_color(cx.theme().muted_foreground).child("/ 100"))
+                    .child(div().ml_auto().pb(px(3.)).child(bars(health.score, tone_now, cx))),
+            )
+            .child(div().text_sm().child(health.biggest_risk().to_owned()))
+            .child(div().flex().flex_col().gap_2().pt_1().children(health.parts.iter().map(|part| {
+                let percent = (part.score * 100.).round();
+                let band = Band::of(percent.clamp(0., 100.) as u8);
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(meter(part.part.label(), format!("{percent}"), Some(part.score), tone(band), cx))
+                    .when(part.score < 1., |el| {
+                        el.child(
+                            div().text_xs().text_color(cx.theme().muted_foreground).child(part.note.clone()),
+                        )
+                    })
+            })))
+    }
+
+    pub(super) fn render_checks(&mut self, cx: &mut Context<Self>) -> Div {
+        let Some(work) = self.work.clone() else {
+            return div().p_4().text_sm().text_color(cx.theme().muted_foreground).child("Working it out…");
+        };
+        let report = self.rack.as_ref().and_then(|r| work.analysis.rack(r.as_str()));
+        let suggestions = &work.analysis.suggestions;
+        let safe = suggestions.iter().filter(|s| s.fix.as_ref().is_some_and(|f| f.is_safe())).count();
+        let mut out = div().flex().flex_col();
+        if let Some(report) = report {
+            out = out.child(self.render_health(&report.health, cx));
+        }
+        out = out.child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .px_4()
+                .pt_3()
+                .child(eyebrow(format!("Suggestions · {}", suggestions.len()), cx))
+                .child(
+                    Button::new("rack-fix-safe")
+                        .xsmall()
+                        .map(|b| if safe > 0 { b.primary() } else { b.outline() })
+                        .disabled(safe == 0)
+                        .label(if safe > 0 {
+                            format!("Fix all safe ({safe})")
+                        } else {
+                            "Fix all safe".into()
+                        })
+                        .tooltip("Fills in what can be worked out, and moves nothing")
+                        .on_click(cx.listener(|this, _, _, cx| this.fix_safe(cx))),
+                ),
+        );
+        if suggestions.is_empty() {
+            return out.child(
+                div()
+                    .px_4()
+                    .py_3()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child("All clear. Nothing needs doing."),
+            );
+        }
+        let mut last = None;
+        for (i, suggestion) in suggestions.iter().enumerate().take(80) {
+            let (tone, word) = severity(suggestion.severity);
+            if last != Some(suggestion.severity) {
+                last = Some(suggestion.severity);
+                out = out.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .px_4()
+                        .pt_4()
+                        .pb_1()
+                        .child(div().size(px(6.)).rounded_full().bg(tone.colour(cx)))
+                        .child(div().text_xs().font_weight(FontWeight::MEDIUM).child(word)),
+                );
+            }
+            out = out.child(self.suggestion(i, suggestion, cx));
+        }
+        out.pb_4()
+    }
+
+    fn suggestion(&self, i: usize, suggestion: &Suggestion, cx: &mut Context<Self>) -> Stateful<Div> {
+        let theme = cx.theme();
+        let (objects, rack) = (suggestion.objects.clone(), suggestion.rack.clone());
+        let fix = suggestion.fix.clone();
+        let label: SharedString = suggestion.title.clone().into();
+        super::bits::row(("rack-suggestion", i), label, false, cx)
+            .mx_2()
+            .flex_col()
+            .items_start()
+            .gap_1()
+            .py_2()
+            .on_click(cx.listener(move |this, _, _, cx| this.show_objects(&objects, rack.as_ref(), cx)))
+            .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(suggestion.title.clone()))
+            .child(div().text_xs().text_color(theme.muted_foreground).child(suggestion.detail.clone()))
+            .children(fix.map(|fix| {
+                let words = fix.label();
+                Button::new(("rack-fix", i)).mt_1().xsmall().outline().label(words.clone()).on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        let mut count = 0;
+                        let changed = this.edit(&words, cx, |d| count = fix.apply(d));
+                        if changed {
+                            audio::play(Sound::Success, cx);
+                            this.say_done(format!("Done: {}.", words.to_lowercase()), cx);
+                        } else if count == 0 {
+                            this.refuse("There is nothing left to change here.", cx);
+                        }
+                    }),
+                )
+            }))
+    }
+
+    /// Applies every fix that only fills in blanks.
+    pub fn fix_safe(&mut self, cx: &mut Context<Self>) {
+        let Some(work) = self.work.clone() else { return };
+        let mut count = 0;
+        if self.edit("Fix all safe", cx, |d| count = apply_safe_fixes(d, &work.analysis.suggestions)) {
+            audio::play(Sound::Success, cx);
+            let things = if count == 1 { "1 thing".into() } else { format!("{count} things") };
+            self.say_done(format!("Filled in {things}."), cx);
+        }
+    }
+
+    /// Selects what a suggestion is about, and looks at it.
+    fn show_objects(&mut self, objects: &[Id], rack: Option<&Id>, cx: &mut Context<Self>) {
+        let devices: Vec<Id> = objects.iter().filter(|id| self.floor.device(id).is_some()).cloned().collect();
+        if let Some(first) = devices.first() {
+            self.reveal(first, cx);
+            self.session.update(cx, |s, cx| s.select(devices.iter().cloned().collect(), false, cx));
+            // Stay on the list, so the next one is a press away.
+            self.tab = super::view::Tab::Checks;
+        } else if let Some(cable) = objects.iter().find(|c| self.document().rack_cables.contains(c.as_str()))
+        {
+            self.choose_cable(cable.clone(), cx);
+            self.tab = super::view::Tab::Checks;
+        } else if let Some(rack) = rack {
+            self.go_to_rack(rack.clone(), cx);
+        }
+        cx.notify();
+    }
+
+    /// The racks added up, for the strip above the stage.
+    pub(super) fn render_summary(&self, cx: &App) -> Option<Div> {
+        let work = self.work.as_ref()?;
+        let theme = cx.theme();
+        let one = self.only().and_then(|i| work.analysis.rack(self.floor.racks.get(i)?.as_str()));
+        let stat = |name: &'static str, value: String, bad: bool| {
+            div().flex().flex_none().items_baseline().gap_1p5().child(eyebrow(name, cx)).child(
+                div()
+                    .font_family(MONO)
+                    .text_xs()
+                    .when(bad, |el| el.text_color(Tone::Bad.colour(cx)))
+                    .child(value),
+            )
+        };
+        let line = div().flex().items_center().gap_5().text_color(theme.foreground);
+        Some(match one {
+            Some(report) => {
+                let budget = &report.budget;
+                let of = |value: String, most: Option<String>| match most {
+                    Some(most) => format!("{value} of {most}"),
+                    None => value,
+                };
+                line.child(stat("Space", format!("{} of {}U", budget.used, budget.height), false))
+                    .child(stat(
+                        "Power",
+                        of(
+                            nexmap_rack::power::kilowatts(budget.watts),
+                            budget.max_watts.map(nexmap_rack::power::kilowatts),
+                        ),
+                        budget.over_watts(),
+                    ))
+                    .child(stat(
+                        "Weight",
+                        of(
+                            format!("{:.0} kg", budget.weight_kg),
+                            budget.max_weight_kg.map(|w| format!("{w:.0} kg")),
+                        ),
+                        budget.over_weight(),
+                    ))
+            }
+            None => {
+                let fleet = &work.analysis.fleet;
+                let racks = if fleet.racks == 1 { "1".into() } else { fleet.racks.to_string() };
+                line.child(stat("Racks", racks, false))
+                    .child(stat("Space", format!("{} of {}U", fleet.used, fleet.height), false))
+                    .child(stat("Power", nexmap_rack::power::kilowatts(fleet.watts), fleet.any_over))
+                    .child(stat("Weight", format!("{:.0} kg", fleet.weight_kg), fleet.any_over))
+            }
+        })
+    }
+}

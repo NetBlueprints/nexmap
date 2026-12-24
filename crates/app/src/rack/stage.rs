@@ -1,0 +1,1057 @@
+//! The stage: draws the racks, and turns the pointer into moves and cables.
+
+use std::{collections::HashSet, rc::Rc};
+
+use gpui_kit::{
+    component::{
+        ActiveTheme as _, Sizable as _,
+        button::{Button, ButtonVariants as _},
+    },
+    prelude::FluentBuilder as _,
+    *,
+};
+use nexmap_art::Icon;
+use nexmap_model::{Id, Point, PortRef, Rect};
+use nexmap_rack::{
+    Width,
+    faceplate::Detail,
+    layout::{UNIT_MM, unit_at},
+    placement::{Fixing, Slot},
+    power::kilowatts,
+};
+
+use super::{
+    bits::{segments, tool},
+    floor::{Hit, distance},
+    paint::{self, Look},
+    palette::hex,
+    view::{Gesture, RackDesigner, Schedule, What},
+};
+use crate::{
+    assets::icon,
+    audio::{self, Sound},
+    editor::Viewport,
+    theme::{MONO, Signal},
+    ui::{Tone, badge, eyebrow},
+};
+
+/// Pointer travel, in pixels, before a press becomes a drag.
+const DRAG_THRESHOLD: f64 = 4.;
+const GLIDE: f32 = 0.38;
+const TRACE: f32 = 0.7;
+const FADE: f32 = 0.32;
+
+fn ease_out(t: f32) -> f32 {
+    1. - (1. - t.clamp(0., 1.)).powi(3)
+}
+
+fn ease_in_out(t: f32) -> f32 {
+    let t = t.clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
+
+fn between(a: Point, b: Point) -> Rect {
+    Rect { x: a.x.min(b.x), y: a.y.min(b.y), width: (a.x - b.x).abs(), height: (a.y - b.y).abs() }
+}
+
+impl RackDesigner {
+    fn on_stage(&self, at: gpui_kit::Point<Pixels>) -> bool {
+        self.camera.borrow().bounds.contains(&at)
+    }
+
+    /// A window position as stage pixels.
+    fn local(&self, at: gpui_kit::Point<Pixels>) -> Point {
+        let p = at - self.camera.borrow().bounds.origin;
+        Point { x: p.x.into(), y: p.y.into() }
+    }
+
+    fn on_floor(&self, at: gpui_kit::Point<Pixels>) -> Point {
+        let at = self.local(at);
+        self.camera.borrow().view.to_scene(at)
+    }
+
+    /// Where a point of the floor is in the window. Used by tests.
+    pub fn window_point(&self, at: Point) -> gpui_kit::Point<Pixels> {
+        let camera = self.camera.borrow();
+        let p = camera.view.to_screen(at);
+        camera.bounds.origin + point(px(p.x as f32), px(p.y as f32))
+    }
+
+    /// The middle of a rack's unit on the floor. Used by tests.
+    pub fn unit_point(&self, rack: &str, ru: i32) -> Option<Point> {
+        let index = self.floor.place_of(&Id::from(rack))?;
+        let at = self.floor.slot_at(index, &Slot::new(ru, 1))?;
+        Some(at.center())
+    }
+
+    /// The middle of a port on the floor, when it faces this way. Used by tests.
+    pub fn port_point(&self, port: &PortRef) -> Option<Point> {
+        paint::find_port(&self.floor, self.side, self.only(), port).map(|r| r.center())
+    }
+
+    pub(super) fn only(&self) -> Option<usize> {
+        self.active().filter(|_| self.single)
+    }
+
+    fn hit(&self, at: Point) -> Option<Hit> {
+        let camera = self.camera.borrow();
+        let (scale, detail) = (camera.view.scale, camera.detail);
+        drop(camera);
+        let index = self.floor.row.cabinets.iter().position(|c| c.rect.contains(at));
+        let index = index.filter(|i| self.only().is_none_or(|only| only == *i));
+        let mut device = None;
+        if let Some(index) = index {
+            for id in self.floor.gear.get(index).into_iter().flatten().rev() {
+                let Some(shared) = self.document().devices.get_shared(id.as_str()) else { continue };
+                let Some(place) = self.floor.seen_at(index, shared, self.side) else { continue };
+                if !place.contains(at) {
+                    continue;
+                }
+                device = Some(id.clone());
+                if detail == Detail::Full
+                    && let Some(plan) = self.faces.borrow_mut().get(shared, self.side, Detail::Full)
+                {
+                    // A little slack, so small ports are easy to hit.
+                    let near = plan.ports.iter().find(|p| {
+                        let r = p.rect;
+                        let wide =
+                            Rect { x: r.x - 0.6, y: r.y - 0.8, width: r.width + 1.2, height: r.height + 1.6 };
+                        wide.contains(Point { x: at.x - place.x, y: at.y - place.y })
+                    });
+                    if let Some(port) = near {
+                        return Some(Hit::Port(PortRef { device_id: id.clone(), iface_id: port.id.clone() }));
+                    }
+                }
+                break;
+            }
+        }
+        if self.cables
+            && (detail == Detail::Full || index.is_none())
+            && let Some(work) = &self.work
+        {
+            let reach = 3. / scale;
+            let near = work
+                .paths
+                .iter()
+                .filter(|p| p.sides.contains(&self.side))
+                .filter(|p| self.document().rack_cables.contains(p.cable.as_str()))
+                .map(|p| (distance(&p.points, at), p))
+                .filter(|(d, _)| *d <= reach)
+                .min_by(|a, b| a.0.total_cmp(&b.0));
+            if let Some((_, path)) = near {
+                return Some(Hit::Cable(path.cable.clone()));
+            }
+        }
+        device.map(Hit::Device).or(index.map(Hit::Cabinet))
+    }
+
+    // ---- the pointer -----------------------------------------------------
+
+    pub(super) fn press(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus.focus(window, cx);
+        self.pointer = event.position;
+        let (local, at) = (self.local(event.position), self.on_floor(event.position));
+        if event.button != MouseButton::Left || self.space_held {
+            self.gesture = Gesture::Pan { last: local };
+            return;
+        }
+        if let Some(what) = self.placing.as_ref().map(|p| p.what.clone()) {
+            self.aim_at(Some(at), cx);
+            let width = self.placing.as_ref().map_or(Width::Full, |p| p.width);
+            let placed = self.put_down(cx);
+            if !placed || event.modifiers.shift {
+                self.arm(what, 0, cx);
+                self.set_width(width, cx);
+            }
+            return;
+        }
+        let hit = self.hit(at);
+        if self.cable_from.is_some() {
+            if let Some(Hit::Port(port)) = hit {
+                self.pick_port(port, cx);
+            }
+            return;
+        }
+        let add = event.modifiers.shift || event.modifiers.secondary(cx);
+        match &hit {
+            Some(Hit::Device(id)) => {
+                let (id, session) = (id.clone(), self.session.clone());
+                session.update(cx, |session, cx| {
+                    if add {
+                        session.toggle(&id, cx);
+                    } else if !session.selection().contains(&id) {
+                        session.select(HashSet::from([id.clone()]), false, cx);
+                    }
+                });
+                audio::play(Sound::Select, cx);
+            }
+            Some(Hit::Port(_)) => {}
+            Some(Hit::Cable(cable)) => {
+                audio::play(Sound::Select, cx);
+                self.choose_cable(cable.clone(), cx);
+            }
+            Some(Hit::Cabinet(index)) => {
+                if !add {
+                    self.clear_selection(cx);
+                }
+                if let Some(rack) = self.floor.racks.get(*index).cloned() {
+                    self.go_to_rack(rack, cx);
+                }
+                self.gesture = Gesture::Marquee { from: at, to: at, add };
+                cx.notify();
+                return;
+            }
+            None => {
+                self.clear_selection(cx);
+                self.gesture = Gesture::Pan { last: local };
+                return;
+            }
+        }
+        self.gesture = Gesture::Press { from: local, hit };
+        cx.notify();
+    }
+
+    pub(super) fn clear_selection(&mut self, cx: &mut Context<Self>) {
+        self.keep_fields(cx);
+        self.cable = None;
+        self.unfollow(cx);
+        self.session.update(cx, |session, cx| session.select(HashSet::new(), false, cx));
+        cx.notify();
+    }
+
+    pub(super) fn drag(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        // The button can come up outside the window, where no event reaches us.
+        if event.pressed_button.is_none() && !matches!(self.gesture, Gesture::None) {
+            self.release(cx);
+        }
+        self.pointer = event.position;
+        let (local, at) = (self.local(event.position), self.on_floor(event.position));
+        let over = self.on_stage(event.position);
+        match self.gesture.clone() {
+            Gesture::None if self.placing.is_some() => {
+                if over {
+                    self.aim_at(Some(at), cx);
+                    cx.notify();
+                }
+            }
+            Gesture::None => {
+                let hit = if over { self.hit(at) } else { None };
+                self.hover_over(hit, cx);
+            }
+            Gesture::Pan { last } => {
+                self.pan(local.x - last.x, local.y - last.y, cx);
+                self.gesture = Gesture::Pan { last: local };
+            }
+            Gesture::Press { from, hit } => {
+                if (local.x - from.x).hypot(local.y - from.y) >= DRAG_THRESHOLD {
+                    self.start_drag(hit, from, at, cx);
+                }
+            }
+            Gesture::Library { from } => {
+                let moved = event.position - from;
+                if f64::from(moved.x).hypot(moved.y.into()) >= DRAG_THRESHOLD {
+                    self.gesture = Gesture::Carry;
+                    self.aim_at(over.then_some(at), cx);
+                    cx.notify();
+                }
+            }
+            Gesture::Carry => {
+                self.aim_at(over.then_some(at), cx);
+                // The picture in the hand follows the pointer.
+                cx.notify();
+            }
+            Gesture::Cable { from, .. } => {
+                self.hover = self.hit(at).filter(|h| matches!(h, Hit::Port(p) if *p != from));
+                self.gesture = Gesture::Cable { from, to: at };
+                cx.notify();
+            }
+            Gesture::Marquee { from, add, .. } => {
+                self.gesture = Gesture::Marquee { from, to: at, add };
+                cx.notify();
+            }
+        }
+    }
+
+    fn start_drag(&mut self, hit: Option<Hit>, from: Point, at: Point, cx: &mut Context<Self>) {
+        match hit {
+            Some(Hit::Port(port)) => {
+                if self.floor.cabled.contains(&port) {
+                    let (device, name) = self.port_name(&port);
+                    self.gesture = Gesture::None;
+                    self.refuse(format!("{device} port {name} already has a cable. Remove it first."), cx);
+                    return;
+                }
+                self.unfollow(cx);
+                self.gesture = Gesture::Cable { from: port, to: at };
+            }
+            Some(Hit::Device(id)) => {
+                let Some(device) = self.floor.device(&id) else { return };
+                if device.is_locked() {
+                    let text = format!("{} is locked, so it stays where it is.", device.name);
+                    self.gesture = Gesture::None;
+                    self.refuse(text, cx);
+                    return;
+                }
+                let start = self.camera.borrow().view.to_scene(from);
+                let index = device.rack_id.as_ref().and_then(|r| self.floor.place_of(r));
+                let grab = index
+                    .and_then(|i| {
+                        let (rack, cabinet) = (self.floor.rack(i)?, self.floor.cabinet(i)?);
+                        Some(unit_at(rack, start.y - cabinet.y).saturating_sub(Slot::of(device).ru))
+                    })
+                    .unwrap_or(0);
+                self.carried = self.session.read(cx).selection().iter().cloned().collect();
+                self.arm(What::Device(id), grab, cx);
+                self.gesture = Gesture::Carry;
+                self.aim_at(Some(at), cx);
+            }
+            _ => self.gesture = Gesture::None,
+        }
+        self.hover = None;
+        cx.notify();
+    }
+
+    fn hover_over(&mut self, hit: Option<Hit>, cx: &mut Context<Self>) {
+        if hit == self.hover {
+            return;
+        }
+        self.hover = hit;
+        match self.hover.clone() {
+            Some(Hit::Port(port)) if self.floor.cabled.contains(&port) => self.follow(&port, cx),
+            Some(Hit::Cable(cable)) => {
+                if let Some(end) = self.document().rack_cables.get(cable.as_str()).map(|c| c.a_end.clone()) {
+                    self.follow(&end, cx);
+                }
+            }
+            _ => match self.cable.as_ref().and_then(|c| self.document().rack_cables.get(c.as_str())) {
+                Some(cable) => {
+                    let end = cable.a_end.clone();
+                    self.follow(&end, cx);
+                }
+                None => self.unfollow(cx),
+            },
+        }
+        cx.notify();
+    }
+
+    pub(super) fn release(&mut self, cx: &mut Context<Self>) {
+        match std::mem::take(&mut self.gesture) {
+            Gesture::Carry => {
+                if self.on_stage(self.pointer) {
+                    self.put_down(cx);
+                }
+                self.placing = None;
+                self.carried.clear();
+            }
+            Gesture::Press { hit: Some(Hit::Port(port)), .. } => {
+                if let Some(cable) = self.cable_on(&port).map(|c| c.id.clone()) {
+                    self.choose_cable(cable, cx);
+                } else {
+                    let ids = HashSet::from([port.device_id]);
+                    self.session.update(cx, |session, cx| session.select(ids, false, cx));
+                }
+                audio::play(Sound::Select, cx);
+            }
+            Gesture::Cable { from, .. } => {
+                if let Some(Hit::Port(to)) = self.hover.take() {
+                    self.connect(from, to, cx);
+                }
+            }
+            Gesture::Marquee { from, to, add } => {
+                let area = between(from, to);
+                let scale = self.camera.borrow().view.scale;
+                if area.width.max(area.height) * scale >= DRAG_THRESHOLD {
+                    let inside: HashSet<Id> = (0..self.floor.racks.len())
+                        .filter(|i| self.only().is_none_or(|only| only == *i))
+                        .flat_map(|i| self.floor.gear[i].iter().map(move |id| (i, id)))
+                        .filter(|(i, id)| {
+                            self.floor
+                                .device(id)
+                                .and_then(|d| self.floor.seen_at(*i, d, self.side))
+                                .is_some_and(|place| place.intersects(&area))
+                        })
+                        .map(|(_, id)| id.clone())
+                        .collect();
+                    self.session.update(cx, |session, cx| session.select(inside, add, cx));
+                }
+            }
+            _ => {}
+        }
+        cx.notify();
+    }
+
+    fn pan(&mut self, dx: f64, dy: f64, cx: &mut Context<Self>) {
+        let mut camera = self.camera.borrow_mut();
+        camera.view.pan(dx, dy);
+        camera.auto = false;
+        camera.glide = None;
+        drop(camera);
+        cx.notify();
+    }
+
+    pub(super) fn zoom(&mut self, factor: f64, at: Option<Point>, cx: &mut Context<Self>) {
+        let mut camera = self.camera.borrow_mut();
+        let size = camera.bounds.size;
+        let at = at.unwrap_or(Point { x: f64::from(size.width) / 2., y: f64::from(size.height) / 2. });
+        camera.view.zoom(factor, at);
+        camera.auto = false;
+        camera.glide = None;
+        drop(camera);
+        cx.notify();
+    }
+
+    fn scroll(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
+        let delta = event.delta.pixel_delta(px(20.));
+        let (dx, dy) = (f64::from(delta.x), f64::from(delta.y));
+        if event.modifiers.secondary(cx) || event.modifiers.control {
+            self.zoom((dy * 0.0055).exp(), Some(self.local(event.position)), cx);
+        } else if event.modifiers.shift && dx == 0. {
+            self.pan(dy, 0., cx);
+        } else {
+            self.pan(dx, dy, cx);
+        }
+    }
+
+    // ---- drawing ---------------------------------------------------------
+
+    fn look(&self, cx: &App) -> Look {
+        let still = cx.reduce_motion();
+        let since = |at: std::time::Instant, length: f32| {
+            if still { 1. } else { (at.elapsed().as_secs_f32() / length).min(1.) }
+        };
+        let wire = match (&self.gesture, &self.cable_from) {
+            (Gesture::Cable { from, to }, _) => Some((from.clone(), *to)),
+            (_, Some(from)) => Some((from.clone(), self.on_floor(self.pointer))),
+            _ => None,
+        };
+        let wire = wire.and_then(|(from, to)| {
+            let start = paint::find_port(&self.floor, self.side, self.only(), &from)?.center();
+            let ok = match &self.hover {
+                Some(Hit::Port(port)) => self.may_connect(&from, port).is_ok(),
+                _ => true,
+            };
+            Some((start, to, ok))
+        });
+        let camera = self.camera.borrow();
+        Look {
+            view: camera.view,
+            side: self.side,
+            only: self.only(),
+            active: self.active(),
+            detail: camera.detail,
+            names: self.names,
+            cables: self.cables,
+            selection: self.session.read(cx).selection().clone(),
+            cable: self.cable.clone(),
+            hover: self.hover.clone(),
+            trace: self.trace.as_ref().map(|(t, ..)| t.clone()),
+            traced: self.trace.as_ref().map_or(1., |(.., at)| ease_in_out(since(*at, TRACE))),
+            ghosts: self.placing.as_ref().map(|p| p.ghosts.clone()).unwrap_or_default(),
+            lit: self.placing.as_ref().map(|p| {
+                let (span, fixing) = self.shape_in_hand();
+                (span, fixing, p.lit.clone())
+            }),
+            failure: self.failure.map(|(feed, at)| (feed, ease_out(since(at, FADE)))),
+            tints: Rc::new(self.tints(cx).0),
+            wire,
+            wire_colour: hex(&self.cable_colour).unwrap_or(Signal::of(cx).spark),
+            marquee: match self.gesture {
+                Gesture::Marquee { from, to, .. } => Some(between(from, to)),
+                _ => None,
+            },
+            found: self.found.iter().cloned().collect(),
+        }
+    }
+
+    /// The height and kind of place that what is in hand takes.
+    fn shape_in_hand(&self) -> (i32, Fixing) {
+        let slot = match self.placing.as_ref().map(|p| &p.what) {
+            Some(What::Gear(gear)) => gear.slot(1, gear.span),
+            Some(What::Device(id)) => self.floor.device(id).map_or(Slot::new(1, 1), Slot::of),
+            None => Slot::new(1, 1),
+        };
+        let tall = self.placing.as_ref().is_some_and(|p| matches!(p.what, What::Gear(g) if g.full_height));
+        (if tall { i32::MAX } else { slot.span }, slot.fixing)
+    }
+
+    /// What a screen reader says about the stage: where the selection is.
+    fn stage_words(&self, cx: &App) -> String {
+        let chosen = self.chosen(cx);
+        let Some(rack) = self.active().and_then(|i| self.floor.rack(i)) else { return "No racks".into() };
+        let count = self.active().and_then(|i| self.floor.gear.get(i)).map_or(0, Vec::len);
+        let place =
+            format!("{}, {} units, {count} devices, seen from the {}", rack.name, rack.ru_height, self.side);
+        if let Some(ghost) = self.placing.as_ref().and_then(|p| p.ghosts.first()) {
+            return format!("{}. {place}", ghost.label);
+        }
+        match chosen.as_slice() {
+            [] => place,
+            [one] => format!("{}, {}. {place}", one.name, Slot::of(one).describe()),
+            many => format!("{} devices selected. {place}", many.len()),
+        }
+    }
+
+    pub(super) fn render_stage(&mut self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let mut look = self.look(cx);
+        let (floor, work, faces, camera) =
+            (self.floor.clone(), self.work.clone(), self.faces.clone(), self.camera.clone());
+        let still = cx.reduce_motion();
+        let cursor = match &self.gesture {
+            Gesture::Pan { .. } => CursorStyle::ClosedHand,
+            Gesture::Carry => CursorStyle::ClosedHand,
+            _ if self.space_held => CursorStyle::OpenHand,
+            Gesture::Cable { .. } => CursorStyle::Crosshair,
+            _ if self.placing.is_some() || self.cable_from.is_some() => CursorStyle::Crosshair,
+            _ => match &self.hover {
+                Some(Hit::Port(_)) => CursorStyle::Crosshair,
+                Some(Hit::Device(_) | Hit::Cable(_)) => CursorStyle::PointingHand,
+                _ => CursorStyle::Arrow,
+            },
+        };
+        let spark = Signal::of(cx).spark;
+        let words = self.stage_words(cx);
+
+        div()
+            .id("rack-stage")
+            .key_context("RackStage")
+            .track_focus(&self.focus)
+            .role(Role::Group)
+            .aria_label(words)
+            .aria_description(
+                "Arrow keys choose gear and racks. Alt with up or down moves gear. Delete removes it.",
+            )
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .cursor(cursor)
+            .border_1()
+            .border_color(gpui_kit::transparent_black())
+            .focus_visible(|el| el.border_color(spark))
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::press))
+            .on_mouse_down(MouseButton::Middle, cx.listener(Self::press))
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::press))
+            .on_scroll(cx.listener(|this, event, _, cx| this.scroll(event, cx)))
+            .on_pinch(cx.listener(|this, event: &PinchEvent, _, cx| {
+                this.zoom(1. + f64::from(event.delta), Some(this.local(event.position)), cx);
+            }))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == "space" && !this.space_held {
+                    this.space_held = true;
+                    cx.notify();
+                }
+            }))
+            .on_key_up(cx.listener(|this, event: &KeyUpEvent, _, cx| {
+                if event.keystroke.key == "space" {
+                    this.space_held = false;
+                    cx.notify();
+                }
+            }))
+            .child(
+                canvas(
+                    move |bounds, window, _| {
+                        let mut camera = camera.borrow_mut();
+                        camera.bounds = bounds;
+                        if camera.auto && bounds.size.width > px(0.) {
+                            let target = paint::fit(&floor, &look, bounds);
+                            camera.view = match camera.glide {
+                                Some((from, _, since)) => {
+                                    let t = since.elapsed().as_secs_f32() / GLIDE;
+                                    if t >= 1. {
+                                        camera.glide = None;
+                                        target
+                                    } else {
+                                        window.request_animation_frame();
+                                        mix(from, target, f64::from(ease_out(t)))
+                                    }
+                                }
+                                None => target,
+                            };
+                        }
+                        let moving = look.traced < 1. || look.failure.is_some_and(|(_, t)| t < 1.);
+                        if moving && !still {
+                            window.request_animation_frame();
+                        }
+                        camera.detail = camera.detail.for_zoom(camera.view.scale * UNIT_MM);
+                        look.view = camera.view;
+                        look.detail = camera.detail;
+                        (floor, work, look)
+                    },
+                    move |bounds, (floor, work, look), window, cx| {
+                        let faces = &mut faces.borrow_mut();
+                        paint::paint(&floor, work.as_deref(), &look, faces, bounds, window, cx);
+                    },
+                )
+                .size_full(),
+            )
+    }
+
+    /// What floats above the racks.
+    pub(super) fn render_floating(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Div {
+        let theme = cx.theme();
+        let (border, page) = (theme.border, theme.popover);
+        let panel = move || {
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .p_1()
+                .rounded(px(5.))
+                .border_1()
+                .border_color(border)
+                .bg(page)
+                .occlude()
+        };
+        let narrow = self.camera.borrow().bounds.size.width < px(700.);
+        let schedules = self.schedule.is_none().then(|| {
+            if narrow {
+                return tool("rack-schedules", Icon::Table, "Schedules", false)
+                    .on_click(cx.listener(|this, _, _, cx| this.show_schedule(Some(Schedule::Cables), cx)));
+            }
+            Button::new("rack-schedules")
+                .outline()
+                .small()
+                .h(px(34.))
+                .icon(icon(Icon::Table))
+                .label("Schedules")
+                .bg(page)
+                .on_click(cx.listener(|this, _, _, cx| this.show_schedule(Some(Schedule::Cables), cx)))
+        });
+        let (small_button, wide_button) = if narrow { (schedules, None) } else { (None, schedules) };
+        let zoom = (self.camera.borrow().view.scale * 100.).round();
+        div()
+            .absolute()
+            .inset_0()
+            .child(
+                div()
+                    .absolute()
+                    .bottom_3()
+                    .right_3()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .children(wide_button)
+                    .child(
+                        panel()
+                            .children(small_button)
+                            .child(
+                                tool("rack-zoom-out", Icon::ZoomOut, "Zoom out", false)
+                                    .on_click(cx.listener(|this, _, _, cx| this.zoom(0.8, None, cx))),
+                            )
+                            .child(
+                                div()
+                                    .w(px(38.))
+                                    .text_center()
+                                    .font_family(MONO)
+                                    .text_size(px(10.5))
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(format!("{zoom}%")),
+                            )
+                            .child(
+                                tool("rack-zoom-in", Icon::ZoomIn, "Zoom in", false)
+                                    .on_click(cx.listener(|this, _, _, cx| this.zoom(1.25, None, cx))),
+                            )
+                            .child(
+                                tool("rack-fit", Icon::Fit, "Show everything", false)
+                                    .on_click(cx.listener(|this, _, _, cx| this.refit(cx))),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top_3()
+                    .left_0()
+                    .right_0()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap_2()
+                    .children(self.render_hand(cx))
+                    .children(self.render_failure(cx)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .bottom_3()
+                    .left_3()
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap_2()
+                    .max_w(relative(0.72))
+                    .children(self.render_legend(cx))
+                    .children(self.render_trace(cx))
+                    .children(self.render_notice(cx)),
+            )
+            .children(self.render_tip(cx))
+    }
+
+    /// What is in the hand, and how it will go in.
+    fn render_hand(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let theme = cx.theme();
+        let bar = div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .pl_3()
+            .pr_1p5()
+            .py_1p5()
+            .rounded(px(5.))
+            .border_1()
+            .border_color(Signal::of(cx).spark.opacity(0.6))
+            .bg(theme.popover)
+            .shadow_md()
+            .text_sm()
+            .occlude();
+        let cancel = Button::new("rack-hand-cancel")
+            .ghost()
+            .xsmall()
+            .label("Cancel")
+            .on_click(cx.listener(|this, _, _, cx| this.disarm(cx)));
+        if let Some(from) = &self.cable_from {
+            let (device, port) = self.port_name(from);
+            return Some(
+                bar.child(div().font_weight(FontWeight::MEDIUM).child(format!("{device} {port}")))
+                    .child(div().text_color(theme.muted_foreground).child("Choose the port at the other end"))
+                    .child(cancel),
+            );
+        }
+        let placing = self.placing.as_ref()?;
+        let name = match &placing.what {
+            What::Gear(gear) => gear.label.to_owned(),
+            What::Device(id) => self.floor.device(id).map(|d| d.name.clone()).unwrap_or_default(),
+        };
+        let ghost = placing.ghosts.first();
+        let hint: SharedString = match ghost {
+            Some(ghost) => match &ghost.reason {
+                Some(reason) if ghost.fits => {
+                    format!("{reason} It goes in {} instead.", ghost.slot.units()).into()
+                }
+                Some(reason) => reason.clone(),
+                None if ghost.fits => format!("Goes in {}", ghost.slot.describe()).into(),
+                None => ghost.label.clone(),
+            },
+            None if placing.lit.iter().flatten().any(|l| *l) => "Choose a lit slot".into(),
+            None => "Nothing here has room for it".into(),
+        };
+        let tone = match ghost {
+            Some(ghost) if !ghost.fits => Tone::Bad.colour(cx),
+            Some(ghost) if ghost.reason.is_some() => Tone::Warning.colour(cx),
+            _ => theme.muted_foreground,
+        };
+        let rail = self.shape_in_hand().1 == Fixing::Rail;
+        let full = placing.width == Width::Full;
+        let this = cx.entity().downgrade();
+        Some(
+            bar.child(div().font_weight(FontWeight::MEDIUM).flex_none().child(name))
+                .child(div().min_w_0().max_w(px(420.)).text_color(tone).child(hint))
+                .when(!rail, |el| {
+                    el.child(segments(
+                        "rack-hand-width",
+                        "Width",
+                        &[(true, "Full"), (false, "Half")],
+                        Some(full),
+                        cx,
+                        move |full, _, cx| {
+                            let _ = this.update(cx, |this, cx| {
+                                this.set_width(if full { Width::Full } else { Width::Left }, cx);
+                            });
+                        },
+                    ))
+                })
+                .child(cancel),
+        )
+    }
+
+    fn render_failure(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let (feed, _) = self.failure?;
+        let work = self.work.as_ref()?;
+        let failure = &work.analysis.failures[usize::from(feed == nexmap_rack::Feed::B)];
+        let bad = !failure.dark.is_empty() || !failure.tripped.is_empty() || !failure.overloaded.is_empty();
+        let tone = if bad { Tone::Bad } else { Tone::Good };
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .pl_3()
+                .pr_1p5()
+                .py_1p5()
+                .rounded(px(5.))
+                .border_1()
+                .border_color(tone.colour(cx).opacity(0.5))
+                .bg(cx.theme().popover)
+                .shadow_md()
+                .text_sm()
+                .occlude()
+                .child(badge(tone, format!("Feed {feed} down"), cx))
+                .child(
+                    component::live_region::LiveRegion::new(
+                        "rack-failure",
+                        without_heading(&failure.summary()),
+                    )
+                    .min_w_0()
+                    .max_w(px(620.)),
+                )
+                .child(
+                    Button::new("rack-recover")
+                        .outline()
+                        .xsmall()
+                        .label("Restore")
+                        .on_click(cx.listener(|this, _, _, cx| this.fail_feed(None, cx))),
+                ),
+        )
+    }
+
+    fn render_legend(&self, cx: &App) -> Option<Div> {
+        let (_, legend) = self.tints(cx);
+        (!legend.is_empty()).then(|| {
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .p_2p5()
+                .rounded(px(5.))
+                .border_1()
+                .border_color(cx.theme().border)
+                .bg(cx.theme().popover)
+                .occlude()
+                .child(eyebrow("Key", cx))
+                .children(legend.into_iter().map(|(colour, name, count)| {
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .text_xs()
+                        .child(div().size(px(8.)).rounded(px(1.)).bg(colour))
+                        .child(div().max_w(px(160.)).truncate().child(name))
+                        .child(
+                            div()
+                                .ml_auto()
+                                .pl_3()
+                                .font_family(MONO)
+                                .text_color(cx.theme().muted_foreground)
+                                .child(count.to_string()),
+                        )
+                }))
+        })
+    }
+
+    fn render_trace(&self, cx: &App) -> Option<Div> {
+        let (_, readout, _) = self.trace.as_ref()?;
+        let theme = cx.theme();
+        let spark = Signal::of(cx).spark;
+        let mut line = div().flex().flex_wrap().items_center().gap_x_2().gap_y_1();
+        // Two ports of one panel read as one step.
+        let mut steps: Vec<(SharedString, Vec<SharedString>)> = Vec::new();
+        for (device, port) in &readout.steps {
+            match steps.last_mut() {
+                Some((last, ports)) if last == device => ports.push(port.clone()),
+                _ => steps.push((device.clone(), vec![port.clone()])),
+            }
+        }
+        for (i, (device, ports)) in steps.into_iter().enumerate() {
+            if i > 0 {
+                line = line.child(div().w(px(18.)).h(px(1.5)).bg(spark));
+            }
+            line = line.child(
+                div()
+                    .flex()
+                    .gap_1p5()
+                    .text_xs()
+                    .child(div().font_weight(FontWeight::MEDIUM).child(device))
+                    .child(
+                        div().font_family(MONO).text_color(theme.muted_foreground).child(ports.join(" / ")),
+                    ),
+            );
+        }
+        let cables =
+            if readout.cables == 1 { "1 cable".into() } else { format!("{} cables", readout.cables) };
+        let length = if readout.feet > 0. { format!(" · {} ft", readout.feet) } else { String::new() };
+        let tone = if readout.complete { Tone::Good } else { Tone::Warning };
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .p_2p5()
+                .rounded(px(5.))
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.popover)
+                .child(line)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(div().size(px(6.)).flex_none().rounded_full().bg(tone.colour(cx)))
+                        .child(div().flex_none().font_family(MONO).child(format!("{cables}{length}")))
+                        .child(div().min_w_0().child(readout.end.clone())),
+                ),
+        )
+    }
+
+    fn render_notice(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let notice = self.notice.as_ref()?;
+        let theme = cx.theme();
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap_2p5()
+                .pl_3()
+                .pr_1p5()
+                .py_1p5()
+                .rounded(px(5.))
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.popover)
+                .shadow_md()
+                .text_sm()
+                .occlude()
+                .child(div().size(px(7.)).flex_none().rounded_full().bg(notice.tone.colour(cx)))
+                .child(component::live_region::LiveRegion::new("rack-notice", notice.text.clone()).min_w_0())
+                .when(notice.undo, |el| {
+                    el.child(Button::new("rack-notice-undo").outline().xsmall().label("Undo").on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.notice = None;
+                            this.undo(cx);
+                        }),
+                    ))
+                })
+                .child(tool("rack-notice-close", Icon::Close, "Dismiss", false).xsmall().on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.notice = None;
+                        cx.notify();
+                    }),
+                )),
+        )
+    }
+
+    /// A few facts about what is under the pointer.
+    fn render_tip(&self, cx: &App) -> Option<Div> {
+        if !matches!(self.gesture, Gesture::None) || self.placing.is_some() {
+            return None;
+        }
+        let theme = cx.theme();
+        let (title, lines) = match self.hover.as_ref()? {
+            Hit::Port(port) => {
+                let (device, name) = self.port_name(port);
+                let port_of = self.floor.device(&port.device_id)?.interface(port.iface_id.as_str())?;
+                let mut facts = Vec::new();
+                facts.extend(port_of.speed.clone());
+                facts.extend(port_of.vlan.map(|v| format!("VLAN {v}")));
+                let state =
+                    if self.floor.cabled.contains(port) { "In use" } else { "Free. Drag to connect it." };
+                facts.push(state.to_owned());
+                (format!("{device} {name}"), facts)
+            }
+            Hit::Device(id) => {
+                let device = self.floor.device(id)?;
+                let slot = Slot::of(device);
+                let mut facts = vec![slot.describe()];
+                let model = [device.vendor.as_deref(), device.model.as_deref()];
+                let model = model.into_iter().flatten().collect::<Vec<_>>().join(" ");
+                if !model.trim().is_empty() {
+                    facts.push(model);
+                }
+                if let Some(watts) = device.watts.filter(|w| w.is_finite() && *w > 0.) {
+                    facts.push(kilowatts(watts));
+                }
+                if let (Some((feed, _)), Some(work)) = (self.failure, &self.work) {
+                    let failure = &work.analysis.failures[usize::from(feed == nexmap_rack::Feed::B)];
+                    let rack = device.rack_id.as_ref().and_then(|r| work.analysis.rack(r.as_str()));
+                    facts.extend(rack.and_then(|r| r.power.fate(id, failure)).map(|f| f.text));
+                }
+                (device.name.clone(), facts)
+            }
+            Hit::Cable(_) | Hit::Cabinet(_) => return None,
+        };
+        let camera = self.camera.borrow();
+        let at = self.pointer - camera.bounds.origin;
+        let size = camera.bounds.size;
+        let left_side = at.x > size.width - px(260.);
+        let above = at.y > size.height - px(140.);
+        Some(
+            div()
+                .absolute()
+                .when(left_side, |el| el.right(size.width - at.x + px(14.)))
+                .when(!left_side, |el| el.left(at.x + px(16.)))
+                .when(above, |el| el.bottom(size.height - at.y + px(10.)))
+                .when(!above, |el| el.top(at.y + px(16.)))
+                .max_w(px(240.))
+                .px_2p5()
+                .py_2()
+                .rounded(px(4.))
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.popover)
+                .shadow_md()
+                .flex()
+                .flex_col()
+                .gap_0p5()
+                .text_xs()
+                .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+                .children(lines.into_iter().map(|line| div().text_color(theme.muted_foreground).child(line))),
+        )
+    }
+
+    /// The gear in the hand, drawn beside the pointer while it is outside a rack.
+    pub(super) fn render_in_hand(&self, cx: &App) -> Option<Div> {
+        let placing = self.placing.as_ref()?;
+        if !matches!(self.gesture, Gesture::Carry) || !placing.ghosts.is_empty() {
+            return None;
+        }
+        let name = match &placing.what {
+            What::Gear(gear) => gear.label.to_owned(),
+            What::Device(id) => self.floor.device(id)?.name.clone(),
+        };
+        let origin = self.root.get().origin;
+        let at = self.pointer - origin;
+        Some(
+            div()
+                .absolute()
+                .left(at.x + px(12.))
+                .top(at.y + px(8.))
+                .px_2()
+                .py_1()
+                .rounded(px(3.))
+                .border_1()
+                .border_color(Signal::of(cx).spark)
+                .bg(cx.theme().popover)
+                .shadow_md()
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .child(name),
+        )
+    }
+
+    /// Drops whatever the pointer is in the middle of. Returns whether it was.
+    pub(super) fn stop_gesture(&mut self) -> bool {
+        let busy = !matches!(self.gesture, Gesture::None | Gesture::Library { .. });
+        self.gesture = Gesture::None;
+        if busy {
+            self.placing = None;
+            self.carried.clear();
+        }
+        busy
+    }
+}
+
+/// The badge beside it already says which feed failed.
+fn without_heading(summary: &str) -> String {
+    let text = summary.split_once(": ").map_or(summary, |(_, rest)| rest);
+    let mut letters = text.chars();
+    letters.next().map(|c| c.to_uppercase().chain(letters).collect()).unwrap_or_default()
+}
+
+fn mix(a: Viewport, b: Viewport, t: f64) -> Viewport {
+    let blend = |a: f64, b: f64| a + (b - a) * t;
+    Viewport {
+        scale: blend(a.scale, b.scale),
+        offset: Point { x: blend(a.offset.x, b.offset.x), y: blend(a.offset.y, b.offset.y) },
+    }
+}

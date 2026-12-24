@@ -1,0 +1,457 @@
+//! Puts the parts of the screen together.
+
+use gpui_kit::{
+    component::{
+        ActiveTheme as _, Sizable as _,
+        button::{Button, ButtonVariants as _},
+        input::Input,
+        menu::{DropdownMenu as _, PopupMenuItem},
+        scroll::ScrollableElement as _,
+    },
+    prelude::FluentBuilder as _,
+    *,
+};
+use nexmap_art::Icon;
+use nexmap_rack::{Feed, Side};
+
+use super::{
+    bits::{key, segments, tool},
+    view::{Lens, RackDesigner, RackEvent, Tab},
+};
+use crate::{assets::icon, theme::MONO, ui::eyebrow};
+
+/// Below this width there is room for one side panel at a time.
+const WIDE: f32 = 1160.;
+
+impl RackDesigner {
+    fn panels(&self, width: f32) -> (bool, bool) {
+        let wide = width >= WIDE;
+        let inspector = self.inspector_open.unwrap_or(width >= 820.);
+        let library = self.library_open.unwrap_or(wide);
+        (library, inspector && (wide || !library))
+    }
+
+    fn render_header(&mut self, width: f32, cx: &mut Context<Self>) -> Div {
+        let theme = cx.theme();
+        let (border, muted) = (theme.border, theme.muted_foreground);
+        let roomy = width >= 1240.;
+        let empty = self.floor.racks.is_empty();
+        let (library, inspector) = self.panels(width);
+        let this = cx.entity().downgrade();
+        let (row, side, lens) = (this.clone(), this.clone(), this);
+        let matches = self.found.len();
+        let searching = !self.find.read(cx).value().trim().is_empty();
+        let place = match (searching, matches, self.found_at) {
+            (false, ..) => String::new(),
+            (_, 0, _) => "None".into(),
+            (_, n, usize::MAX) => n.to_string(),
+            (_, n, at) => format!("{}/{n}", at + 1),
+        };
+        let lens_name = |lens: Lens| match lens {
+            Lens::Material => "No colours",
+            Lens::Status => "By status",
+            Lens::Owner => "By owner",
+            Lens::Feed => "By power feed",
+        };
+        let undo = self.session.read(cx).editor().undo_label().is_some();
+        let redo = self.session.read(cx).editor().redo_label().is_some();
+        let name = self.document().project.name.clone();
+
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_2()
+            .h(px(48.))
+            .px_3()
+            .border_b_1()
+            .border_color(border)
+            .child(
+                tool("rack-home", Icon::ArrowLeft, "Back to home", false)
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(RackEvent::GoHome))),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_shrink(1.)
+                    .max_w(px(if roomy { 200. } else { 120. }))
+                    .child(div().truncate().text_sm().font_weight(FontWeight::SEMIBOLD).child(name))
+                    .child(div().text_size(px(10.5)).font_family(MONO).text_color(muted).child("Racks")),
+            )
+            .when(!empty, |el| {
+                el.child(div().w(px(1.)).h(px(20.)).mx_1().bg(border))
+                    .child(tool("rack-library-toggle", Icon::SidebarLeft, "Gear library", library).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            this.library_open = Some(!library);
+                            cx.notify();
+                        }),
+                    ))
+                    .child(segments(
+                        "rack-view",
+                        "View",
+                        &[(false, "Row"), (true, "Single")],
+                        Some(self.single),
+                        cx,
+                        move |single, _, cx| {
+                            let _ = row.update(cx, |this, cx| this.show_single(single, cx));
+                        },
+                    ))
+                    .child(segments(
+                        "rack-side",
+                        "Side",
+                        &[(Side::Front, "Front"), (Side::Rear, "Rear")],
+                        Some(self.side),
+                        cx,
+                        move |to, _, cx| {
+                            let _ = side.update(cx, |this, cx| this.show_side(to, cx));
+                        },
+                    ))
+                    .child(
+                        Button::new("rack-lens")
+                            .ghost()
+                            .small()
+                            .icon(icon(Icon::ColourBy))
+                            .accessibility_label("Colour by")
+                            .tooltip("Colour the gear by status, owner or power feed")
+                            .when(roomy, |b| b.label(lens_name(self.lens)))
+                            .dropdown_menu(move |menu, _, _| {
+                                [Lens::Material, Lens::Status, Lens::Owner, Lens::Feed].into_iter().fold(
+                                    menu,
+                                    |menu, choice| {
+                                        let lens = lens.clone();
+                                        menu.item(PopupMenuItem::new(lens_name(choice)).on_click(
+                                            move |_, _, cx| {
+                                                let _ =
+                                                    lens.update(cx, |this, cx| this.colour_by(choice, cx));
+                                            },
+                                        ))
+                                    },
+                                )
+                            }),
+                    )
+                    .child(tool("rack-names", Icon::Tag, "Names", self.names).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.names = !this.names;
+                            cx.notify();
+                        },
+                    )))
+                    .child(tool("rack-cables", Icon::Cable, "Cables", self.cables).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.cables = !this.cables;
+                            cx.notify();
+                        },
+                    )))
+                    .child(div().w(px(1.)).h(px(20.)).mx_1().bg(border))
+                    .child(
+                        div()
+                            .flex_none()
+                            .when(!roomy, |el| el.hidden())
+                            .child(eyebrow("If a feed fails", cx)),
+                    )
+                    .children([(Feed::A, "rack-fail-a", "A"), (Feed::B, "rack-fail-b", "B")].map(
+                        |(feed, id, name)| {
+                            let on = self.failed_feed() == Some(feed);
+                            Button::new(id)
+                                .small()
+                                .map(|b| if on { b.danger() } else { b.outline() })
+                                .label(if roomy { name.to_owned() } else { format!("Feed {name}") })
+                                .toggled(on)
+                                .accessibility_label(format!("Show what goes dark if feed {name} fails"))
+                                .tooltip(format!("What goes dark if feed {name} fails"))
+                                .on_click(cx.listener(move |this, _, _, cx| this.fail_feed(Some(feed), cx)))
+                        },
+                    ))
+            })
+            .child(div().flex_1())
+            .when(!empty, |el| {
+                el.child(
+                    div().w(px(if roomy { 210. } else { 150. })).flex_shrink(1.).min_w(px(96.)).child(
+                        Input::new(&self.find)
+                            .small()
+                            .aria_label("Find in the racks")
+                            .prefix(div().text_color(muted).child(icon(Icon::Search).xsmall()))
+                            .suffix(
+                                div().font_family(MONO).text_size(px(10.5)).text_color(muted).child(place),
+                            ),
+                    ),
+                )
+                .when(roomy, |el| {
+                    el.child(
+                        tool("rack-undo", Icon::Undo, "Undo", false)
+                            .when(!undo, |b| component::Disableable::disabled(b, true))
+                            .on_click(cx.listener(|this, _, _, cx| this.undo(cx))),
+                    )
+                    .child(
+                        tool("rack-redo", Icon::Redo, "Redo", false)
+                            .when(!redo, |b| component::Disableable::disabled(b, true))
+                            .on_click(cx.listener(|this, _, _, cx| this.redo(cx))),
+                    )
+                })
+                .child(
+                    tool("rack-inspector-toggle", Icon::SidebarRight, "Details", inspector).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            this.inspector_open = Some(!inspector);
+                            if !inspector && width < WIDE {
+                                this.library_open = Some(false);
+                            }
+                            cx.notify();
+                        }),
+                    ),
+                )
+            })
+            .child(
+                Button::new("rack-diagram")
+                    .outline()
+                    .small()
+                    .icon(icon(Icon::Topology))
+                    .when(roomy, |b| b.label("Diagram"))
+                    .accessibility_label("Go to the network diagram")
+                    .tooltip("Go to the network diagram")
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(RackEvent::OpenDiagram))),
+            )
+            .when(!empty, |el| {
+                el.child(
+                    Button::new("rack-export")
+                        .primary()
+                        .small()
+                        .icon(icon(Icon::Export))
+                        .when(roomy, |b| b.label("Export"))
+                        .accessibility_label("Export")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let rack = this.rack.clone().filter(|_| this.single);
+                            cx.emit(RackEvent::Export { rack });
+                        })),
+                )
+            })
+    }
+
+    /// Chooses what the colours on the gear stand for.
+    pub fn colour_by(&mut self, lens: Lens, cx: &mut Context<Self>) {
+        self.lens = lens;
+        cx.notify();
+    }
+
+    /// The racks as tabs, with the row's totals beside them.
+    fn render_racks(&mut self, cx: &mut Context<Self>) -> Div {
+        let theme = cx.theme();
+        let (border, ink, muted) = (theme.border, theme.foreground, theme.muted_foreground);
+        let spark = crate::theme::Signal::of(cx).spark;
+        let racks: Vec<(nexmap_model::Id, String)> = self
+            .floor
+            .racks
+            .iter()
+            .filter_map(|id| Some((id.clone(), self.document().racks.get(id.as_str())?.name.clone())))
+            .collect();
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .h(px(36.))
+            .border_b_1()
+            .border_color(border)
+            .child(
+                div()
+                    .id("rack-tabs")
+                    .track_scroll(&self.tabs)
+                    .role(Role::TabList)
+                    .aria_label("Racks")
+                    .flex()
+                    .h_full()
+                    .min_w_0()
+                    .flex_shrink(1.)
+                    .overflow_x_scroll()
+                    .children(racks.into_iter().map(|(id, name)| {
+                        let on = self.rack.as_ref() == Some(&id);
+                        let to = id.clone();
+                        div()
+                            .id(key("rack-tab", super::library::element_name(&id)))
+                            .role(Role::Tab)
+                            .aria_label(name.clone())
+                            .aria_selected(on)
+                            .tab_index(0)
+                            .cursor_pointer()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .h_full()
+                            .px_3()
+                            .text_xs()
+                            .font_weight(FontWeight::MEDIUM)
+                            .border_b_2()
+                            .border_color(if on { ink } else { gpui_kit::transparent_black() })
+                            .text_color(if on { ink } else { muted })
+                            .hover(|el| el.text_color(ink))
+                            .focus_visible(|el| el.border_color(spark))
+                            .child(name)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.clear_selection(cx);
+                                this.go_to_rack(to.clone(), cx);
+                            }))
+                    })),
+            )
+            .child(
+                tool("rack-add", Icon::Plus, "Add a rack", false)
+                    .mx_1()
+                    .on_click(cx.listener(|this, _, window, cx| this.open_templates(window, cx))),
+            )
+            .child(div().flex_1())
+            .child(div().flex_none().overflow_hidden().px_4().children(self.render_summary(cx)))
+    }
+
+    fn render_inspector(&mut self, cx: &mut Context<Self>) -> Div {
+        let this = cx.entity().downgrade();
+        let count = self.work.as_ref().map_or(0, |w| {
+            use nexmap_rack::suggestions::Severity;
+            w.analysis
+                .suggestions
+                .iter()
+                .filter(|s| matches!(s.severity, Severity::Error | Severity::Warn))
+                .count()
+        });
+        let body = match self.tab {
+            Tab::Details => self.render_details(cx),
+            Tab::Checks => self.render_checks(cx),
+        };
+        let theme = cx.theme();
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .min_h_0()
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap_2()
+                    .h(px(44.))
+                    .px_3()
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .child(
+                        segments(
+                            "rack-inspector-tab",
+                            "Panel",
+                            &[(Tab::Details, "Details"), (Tab::Checks, "Suggestions")],
+                            Some(self.tab),
+                            cx,
+                            move |tab, _, cx| {
+                                let _ = this.update(cx, |this, cx| {
+                                    this.tab = tab;
+                                    cx.notify();
+                                });
+                            },
+                        )
+                        .flex_1(),
+                    )
+                    .when(count > 0, |el| {
+                        el.child(crate::ui::badge(crate::ui::Tone::Warning, count.to_string(), cx))
+                    }),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .child(div().id("rack-inspector-body").size_full().overflow_y_scrollbar().child(body)),
+            )
+    }
+}
+
+impl Render for RackDesigner {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_fields(window, cx);
+        let measured = f32::from(self.root.get().size.width);
+        let width = if measured > 0. { measured } else { f32::from(window.viewport_size().width) };
+        let (library, inspector) = self.panels(width);
+        let empty = self.floor.racks.is_empty();
+        let border = cx.theme().border;
+        let wide = width >= WIDE;
+        let root = self.root.clone();
+
+        let screen = div()
+            .id("rack-designer")
+            .key_context("RackDesigner")
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground)
+            .on_mouse_move(cx.listener(|this, event, _, cx| this.drag(event, cx)))
+            .map(|el| {
+                [MouseButton::Left, MouseButton::Middle, MouseButton::Right].into_iter().fold(
+                    el,
+                    |el, button| {
+                        el.on_mouse_up(button, cx.listener(|this, _, _, cx| this.release(cx)))
+                            .on_mouse_up_out(button, cx.listener(|this, _, _, cx| this.release(cx)))
+                    },
+                )
+            })
+            .child(canvas(move |bounds, _, _| root.set(bounds), |_, (), _, _| {}).absolute().inset_0())
+            .child(self.render_header(width, cx));
+        // The stage normally holds the focus. Without one on screen, shortcuts such as
+        // saving would have nowhere to start from.
+        let short = window.viewport_size().height < px(700.);
+        let screen = if empty || (short && self.schedule.is_some()) {
+            screen.track_focus(&self.focus)
+        } else {
+            screen
+        };
+        let screen = if empty {
+            screen.child(div().flex_1().min_h_0().child(self.render_empty(window, cx)))
+        } else {
+            let shown = self.schedule.is_some();
+            // A short window has room for the racks or a list, not both.
+            screen.child(self.render_racks(cx)).child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .when(library, |el| {
+                        el.child(
+                            div()
+                                .w(px(248.))
+                                .h_full()
+                                .flex_none()
+                                .border_r_1()
+                                .border_color(border)
+                                .child(self.render_library(cx)),
+                        )
+                    })
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .flex()
+                            .flex_col()
+                            .when(!(short && shown), |el| {
+                                el.child(
+                                    div()
+                                        .relative()
+                                        .flex_1()
+                                        .min_h_0()
+                                        .child(self.render_stage(cx))
+                                        .child(self.render_floating(window, cx)),
+                                )
+                            })
+                            .children(self.render_schedule(wide, short, cx)),
+                    )
+                    .when(inspector, |el| {
+                        el.child(
+                            div()
+                                .w(px(if wide { 300. } else { 272. }))
+                                .h_full()
+                                .flex_none()
+                                .border_l_1()
+                                .border_color(border)
+                                .child(self.render_inspector(cx)),
+                        )
+                    }),
+            )
+        };
+        let screen = screen.children(self.render_in_hand(cx)).children(self.render_dialog(window, cx));
+        self.listen(screen, cx)
+    }
+}

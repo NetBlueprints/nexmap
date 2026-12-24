@@ -1,0 +1,308 @@
+//! Pictures of the rack designer. Every name in them is invented.
+
+use std::collections::HashSet;
+
+use gpui_kit::{AnyView, App, AppContext as _, Context, Entity, Window, component::ThemeMode, point, px};
+use nexmap_model::{Device, Document, Id, Lifecycle, Link, PortRef, PowerFeed, RackCable};
+use nexmap_rack::{
+    Feed, Side,
+    cabling::{connect, fill_lengths},
+    catalogue::{gear, rack_kind},
+    placement::{Slot, mount_new, unmount},
+    racks_in_order,
+    templates::template,
+};
+
+use super::view::{Lens, RackDesigner, Schedule, Tab};
+use crate::{editor::Session, frames::Shot};
+
+type Set = fn(&mut RackDesigner, &mut Window, &mut Context<RackDesigner>);
+
+fn build(document: fn() -> Document, set: Set) -> impl Fn(&mut Window, &mut App) -> AnyView + Clone {
+    move |window, cx| {
+        // A picture shows where a movement ends.
+        cx.set_reduce_motion(true);
+        let session = cx.new(|_| Session::new(document()));
+        let view: Entity<RackDesigner> = cx.new(|cx| RackDesigner::new(session, window, cx));
+        // The stage has to be drawn once before the pointer can be put on it.
+        let later = view.downgrade();
+        window
+            .spawn(cx, async move |cx| {
+                let _ = cx.update(|window, cx| {
+                    window.draw(cx).clear(cx);
+                    let _ = later.update(cx, |this, cx| {
+                        set(this, window, cx);
+                        cx.notify();
+                    });
+                });
+            })
+            .detach();
+        view.into()
+    }
+}
+
+pub fn shots() -> Vec<Shot> {
+    let mut shots = Vec::new();
+    let mut add = |name: &str, width: f32, height: f32, document: fn() -> Document, set: Set| {
+        shots.extend(Shot::both(&format!("rack-{name}"), width, height, build(document, set)));
+    };
+    add("empty", 1440., 900., || Document::new("Harbour House"), |_, _, _| {});
+    add("empty-small", 880., 600., || Document::new("Harbour House"), |_, _, _| {});
+    add("single", 1440., 900., site, |this, _, cx| this.show_single(true, cx));
+    add("row", 1440., 900., site, |_, _, _| {});
+    add("row-small", 880., 600., site, |_, _, _| {});
+    add("single-small", 880., 600., site, |this, _, cx| {
+        this.show_single(true, cx);
+        select(this, "core-01", cx);
+    });
+    add("rear", 1440., 900., site, |this, _, cx| {
+        this.show_single(true, cx);
+        this.show_side(Side::Rear, cx);
+    });
+    add("close", 1440., 900., site, |this, _, cx| {
+        this.show_single(true, cx);
+        this.zoom(3.2, Some(nexmap_model::Point { x: 300., y: 130. }), cx);
+    });
+    add("device", 1440., 900., site, |this, _, cx| {
+        this.show_single(true, cx);
+        select(this, "dist-01", cx);
+    });
+    add("placing", 1440., 900., site, |this, _, cx| {
+        this.pick_gear("server-2u", cx);
+        let at = this.unit_point("compute", 34);
+        this.pointer = at.map(|p| this.window_point(p)).unwrap_or_default();
+        this.aim_at(at, cx);
+    });
+    add("trace", 1440., 900., site, |this, _, cx| {
+        this.show_single(true, cx);
+        let cable = this.document().rack_cables.iter().find(|c| c.label.as_deref() == Some("P-009"));
+        if let Some(cable) = cable.map(|c| c.id.clone()) {
+            this.choose_cable(cable, cx);
+        }
+    });
+    add("power", 1440., 900., site, |this, _, cx| this.fail_feed(Some(Feed::A), cx));
+    add("checks", 1440., 900., site, |this, _, cx| {
+        this.show_single(true, cx);
+        this.tab = Tab::Checks;
+    });
+    add("owners", 1440., 900., site, |this, _, cx| this.colour_by(Lens::Owner, cx));
+    add("schedule", 1440., 900., site, |this, _, cx| {
+        this.every_rack = true;
+        this.show_schedule(Some(Schedule::Cables), cx);
+    });
+    add("schedule-small", 880., 600., site, |this, _, cx| this.show_schedule(Some(Schedule::Sources), cx));
+    add("several", 1440., 900., site, |this, _, cx| {
+        this.show_single(true, cx);
+        let ids: HashSet<Id> = this
+            .document()
+            .devices
+            .iter()
+            .filter(|d| d.name.starts_with("dist-"))
+            .map(|d| d.id.clone())
+            .collect();
+        this.session.update(cx, |s, cx| s.select(ids, false, cx));
+    });
+    add("templates", 1440., 900., site, |this, window, cx| this.open_templates(window, cx));
+    add("parts", 1440., 900., site, |this, window, cx| {
+        this.open_parts_list(window, cx);
+        this.paste_parts(
+            "2x 48-port switch\nPowerEdge R750\n3x server 1U\npatch panel 24 port\n1 x coffee machine\nUPS 3000VA",
+            window,
+            cx,
+        );
+    });
+    add("patch", 1440., 900., site, |this, window, cx| this.open_patch(window, cx));
+    add("cable-drag", 1440., 900., site, |this, _, cx| {
+        this.show_single(true, cx);
+        let from = PortRef { device_id: named(this.document(), "dist-04"), iface_id: "".into() };
+        let port =
+            this.floor.device(&from.device_id).and_then(|d| d.interfaces.get(30)).map(|p| p.id.clone());
+        this.pick_port(PortRef { iface_id: port.unwrap_or_default(), ..from }, cx);
+        this.pointer = this.camera.borrow().bounds.center() + point(px(60.), px(90.));
+    });
+    add("hover", 1440., 900., site, |this, _, _| {
+        let id = named(this.document(), "core-02");
+        this.pointer = this.unit_point("core", 36).map(|p| this.window_point(p)).unwrap_or_default();
+        this.hover = Some(super::floor::Hit::Device(id));
+    });
+    // How fast it is with a room full of racks.
+    add("full-20", 1440., 900., full, |_, _, _| {});
+    add("full-20-all", 1440., 900., full, |this, _, cx| this.zoom(0.28, None, cx));
+    add("full-20-middle", 1440., 900., full, |this, _, cx| this.zoom(1.25, None, cx));
+    add("full-20-near", 1440., 900., full, |this, _, cx| this.zoom(2.2, None, cx));
+    shots.retain(|s| !s.name.starts_with("rack-full") || s.mode == ThemeMode::Dark);
+    shots
+}
+
+fn named(document: &Document, name: &str) -> Id {
+    document.devices.iter().find(|d| d.name == name).map(|d| d.id.clone()).unwrap_or_default()
+}
+
+fn select(this: &mut RackDesigner, name: &str, cx: &mut Context<RackDesigner>) {
+    let id = named(this.document(), name);
+    this.reveal(&id, cx);
+}
+
+fn port(document: &Document, device: &str, index: usize) -> Option<PortRef> {
+    let device = document.devices.iter().find(|d| d.name == device)?;
+    Some(PortRef { device_id: device.id.clone(), iface_id: device.interfaces.get(index)?.id.clone() })
+}
+
+fn join(document: &mut Document, a: (&str, usize), b: (&str, usize), colour: &str) {
+    let ends = (port(document, a.0, a.1), port(document, b.0, b.1));
+    if let (Some(a), Some(b)) = ends {
+        let number = document.rack_cables.len() + 1;
+        if let Ok(id) = connect(document, a, b, colour) {
+            document.rack_cables.update(id.as_str(), |c| c.label = Some(format!("P-{number:03}")));
+        }
+    }
+}
+
+/// A server room of three racks, with an owner for everything.
+fn site() -> Document {
+    let mut document = Document::new("Harbour House");
+    for (key, name) in [("ent-core-42u", "Core"), ("ent-compute-42u", "Compute"), ("ent-edge-42u", "Edge")] {
+        if let Some(id) = template(key).and_then(|t| t.add_to(&mut document)) {
+            // A fixed id, so the pictures can point at a rack.
+            let gear: Vec<Id> = document
+                .devices
+                .iter()
+                .filter(|d| d.rack_id.as_ref() == Some(&id))
+                .map(|d| d.id.clone())
+                .collect();
+            if let Some(rack) = document.racks.remove(id.as_str()) {
+                let fixed = Id::from(name.to_lowercase());
+                let mut rack = nexmap_model::Rack::clone(&rack);
+                rack.id = fixed.clone();
+                rack.name = name.into();
+                rack.max_watts = Some(9000.);
+                rack.max_weight_kg = Some(900.);
+                document.racks.insert(rack);
+                for device in gear {
+                    document.devices.update(device.as_str(), |d| d.rack_id = Some(fixed.clone()));
+                }
+            }
+        }
+    }
+    let ids: Vec<Id> = document.devices.ids().cloned().collect();
+    for (i, id) in ids.iter().enumerate() {
+        document.devices.update(id.as_str(), |d: &mut Device| {
+            let owner = match d.name.split('-').next().unwrap_or_default() {
+                "core" | "dist" | "tor" | "router" | "border" => "Networks",
+                "fw" | "vpn" | "ids" => "Security",
+                "esxi" | "blade" | "san" | "mgmt" => "Platform",
+                "ups" | "pdu" => "Facilities",
+                _ => "",
+            };
+            d.owner = (!owner.is_empty()).then(|| owner.into());
+            d.status = match i % 11 {
+                3 => Some(Lifecycle::Planned),
+                7 => Some(Lifecycle::Maintenance),
+                _ => None,
+            };
+            if i % 3 != 0 {
+                d.asset_tag = Some(format!("HH-{:04}", 100 + i));
+                d.vendor = Some("Northwind".into());
+                d.model = Some(format!("N{}00", 1 + i % 9));
+            }
+            if matches!(d.name.as_str(), "esxi-02" | "lb-01" | "mgmt-01") {
+                d.power_feed = Some(PowerFeed::A);
+            }
+        });
+    }
+    const COLOURS: [&str; 5] = ["#2563eb", "#059669", "#eab308", "#ea580c", "#9333ea"];
+    let d = &mut document;
+    for i in 0..8 {
+        join(d, ("patch-01", i), (["dist-01", "dist-02"][i % 2], i / 2), COLOURS[0]);
+    }
+    for i in 0..12 {
+        join(d, ("patch-02", i), (["dist-03", "dist-04"][i % 2], 2 + i / 2), COLOURS[1]);
+    }
+    for (i, to) in ["dist-01", "dist-02", "dist-03", "dist-04"].into_iter().enumerate() {
+        join(d, ("core-01", i), (to, 47), COLOURS[2]);
+        join(d, ("core-02", i), (to, 46), COLOURS[2]);
+    }
+    for (i, to) in ["router-01", "router-02", "fw-01", "fw-02", "lb-01", "lb-02"].into_iter().enumerate() {
+        join(d, ("core-01", 8 + i), (to, 0), COLOURS[3]);
+        join(d, ("core-02", 8 + i), (to, 1), COLOURS[3]);
+    }
+    for (i, host) in ["esxi-01", "esxi-02", "esxi-03", "san-02"].into_iter().enumerate() {
+        join(d, (host, 0), ("tor-01", i * 2), COLOURS[0]);
+        join(d, (host, 1), ("tor-02", i * 2), COLOURS[0]);
+    }
+    join(d, ("core-01", 20), ("tor-01", 47), COLOURS[4]);
+    join(d, ("core-02", 20), ("tor-02", 47), COLOURS[4]);
+    join(d, ("core-01", 21), ("border-01", 2), COLOURS[4]);
+    join(d, ("core-02", 21), ("border-02", 2), COLOURS[4]);
+    let unmeasured: Vec<Id> = d.rack_cables.ids().step_by(9).cloned().collect();
+    for id in unmeasured {
+        d.rack_cables.update(id.as_str(), |c| c.length_ft = None);
+    }
+    // Something waiting, and links the diagram has that the racks do not.
+    let spare = [named(d, "ids-01")];
+    unmount(d, &spare);
+    if let Some(layer) = d.layers.at(0).map(|l| l.id.clone()) {
+        for (a, b) in
+            [("vpn-01", "border-01"), ("mgmt-01", "dist-01"), ("mgmt-01", "dist-02"), ("fw-01", "fw-02")]
+        {
+            let link = Link::new(named(d, a), named(d, b), layer.clone());
+            d.links.insert(link);
+        }
+    }
+    document
+}
+
+/// Twenty racks with something in every unit, and 800 cables.
+fn full() -> Document {
+    let mut document = Document::new("Hall 2");
+    let (Some(kind), Some(switch), Some(patch), Some(server)) =
+        (rack_kind("std-42u"), gear("sw-48"), gear("patch-48"), gear("server-1u"))
+    else {
+        return document;
+    };
+    for i in 0..20 {
+        let mut rack = kind.rack(format!("H2-{:02}", i + 1));
+        rack.order = Some(f64::from(i));
+        document.racks.insert(rack);
+    }
+    let racks: Vec<Id> = racks_in_order(&document).into_iter().map(|r| r.id.clone()).collect();
+    for rack in &racks {
+        for ru in 1..=42 {
+            let gear = match ru % 6 {
+                0 | 1 => switch,
+                2 => patch,
+                _ => server,
+            };
+            let _ = mount_new(
+                &mut document,
+                gear,
+                rack.as_str(),
+                &Slot { depth_mm: gear.depth_mm, ..Slot::new(ru, 1) },
+            );
+        }
+    }
+    let ports: Vec<Vec<PortRef>> = racks
+        .iter()
+        .map(|rack| {
+            document
+                .devices
+                .iter()
+                .filter(|d| d.rack_id.as_ref() == Some(rack))
+                .flat_map(|d| {
+                    d.interfaces.iter().map(|p| PortRef { device_id: d.id.clone(), iface_id: p.id.clone() })
+                })
+                .collect()
+        })
+        .collect();
+    let colours = ["#2563eb", "#059669", "#eab308", "#ea580c", "#9333ea", "#dc2626"];
+    for i in 0..800 {
+        let (from, at) = (i % 20, i / 20);
+        let to = if i % 8 == 0 { (from + 1) % 20 } else { from };
+        let (a, b) = (&ports[from], &ports[to]);
+        let a = a[(at * 7) % (a.len() / 2)].clone();
+        let b = b[b.len() / 2 + (at * 11) % (b.len() / 2)].clone();
+        document.rack_cables.insert(RackCable::new(a, b, colours[i % 6]));
+    }
+    fill_lengths(&mut document);
+    document
+}

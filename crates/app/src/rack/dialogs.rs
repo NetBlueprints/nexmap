@@ -1,0 +1,559 @@
+//! Choosing a rack to add, pasting a parts list, and patching from the diagram.
+
+use std::{cell::RefCell, rc::Rc};
+
+use gpui_kit::{
+    base::FocusTrapElement as _,
+    component::{
+        ActiveTheme as _, Disableable as _, Sizable as _,
+        button::{Button, ButtonVariants as _},
+        input::{InputEvent, Textarea, TextareaState},
+    },
+    prelude::FluentBuilder as _,
+    *,
+};
+use nexmap_art::Icon;
+use nexmap_model::Document;
+use nexmap_rack::{
+    Side,
+    catalogue::RACK_KINDS,
+    parts_list::{self, Line, MountPlan, where_it_goes},
+    patching::{PatchPlan, plan_patches},
+    placement::Space,
+    templates::{TEMPLATES, Template},
+};
+
+use super::{
+    bits::{key, tool},
+    floor::{Faces, Floor},
+    paint,
+    view::RackDesigner,
+};
+use crate::{
+    audio::{self, Sound},
+    theme::{MONO, Signal},
+    ui::{Tone, eyebrow},
+};
+
+pub enum Dialog {
+    Templates,
+    PartsList(PartsList),
+    Patch(PatchPlan),
+}
+
+pub struct PartsList {
+    input: Entity<TextareaState>,
+    lines: Vec<Line>,
+    plan: MountPlan,
+    /// Why the text could not be read.
+    problem: Option<String>,
+    _events: Subscription,
+}
+
+type Picture = (&'static Template, Rc<Floor>, Rc<RefCell<Faces>>);
+
+thread_local! {
+    /// Each template set up once, for its picture.
+    static PICTURES: Rc<Vec<Picture>> = Rc::new(
+        TEMPLATES
+            .iter()
+            .map(|template| {
+                let mut document = Document::new("");
+                template.add_to(&mut document);
+                (template, Rc::new(Floor::new(&document)), Rc::default())
+            })
+            .collect(),
+    );
+}
+
+/// The tallest template, in units. All pictures share its scale.
+const TALLEST: f64 = 42.;
+
+impl RackDesigner {
+    fn open_dialog(&mut self, dialog: Dialog, window: &mut Window, cx: &mut Context<Self>) {
+        self.keep_fields(cx);
+        self.dialog = Some(dialog);
+        self.dialog_focus.focus(window, cx);
+        audio::play(Sound::Open, cx);
+        cx.notify();
+    }
+
+    pub(super) fn close_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.dialog.take().is_some() {
+            audio::play(Sound::Close, cx);
+            self.focus.focus(window, cx);
+            cx.notify();
+        }
+    }
+
+    pub fn open_templates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_dialog(Dialog::Templates, window, cx);
+    }
+
+    pub fn open_parts_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .rows(9)
+                .placeholder("2x 48-port switch\nPowerEdge R750\nUPS 3000VA\n2 x PDU 32A 230V")
+        });
+        let events = cx.subscribe(&input, |this, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.read_parts(cx);
+            }
+        });
+        input.update(cx, |input, cx| input.focus(window, cx));
+        self.keep_fields(cx);
+        self.dialog = Some(Dialog::PartsList(PartsList {
+            input,
+            lines: Vec::new(),
+            plan: MountPlan::default(),
+            problem: None,
+            _events: events,
+        }));
+        audio::play(Sound::Open, cx);
+        cx.notify();
+    }
+
+    /// Fills the open parts list. Used by tests and pictures.
+    pub fn paste_parts(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(Dialog::PartsList(list)) = &self.dialog {
+            let input = list.input.clone();
+            input.update(cx, |input, cx| input.set_value(text.to_owned(), window, cx));
+            self.read_parts(cx);
+        }
+    }
+
+    fn read_parts(&mut self, cx: &mut Context<Self>) {
+        let Some(Dialog::PartsList(list)) = &self.dialog else { return };
+        let text = list.input.read(cx).value();
+        let (lines, problem) = match parts_list::parse(&text) {
+            Ok(lines) => (lines, None),
+            Err(error) => (Vec::new(), Some(error.to_string())),
+        };
+        let plan = self
+            .rack
+            .as_ref()
+            .and_then(|r| Space::in_document(self.document(), r.as_str()))
+            .map(|space| parts_list::plan(&space, &lines))
+            .unwrap_or_default();
+        if let Some(Dialog::PartsList(list)) = &mut self.dialog {
+            list.lines = lines;
+            list.plan = plan;
+            list.problem = problem;
+        }
+        cx.notify();
+    }
+
+    /// Mounts what the parts list plans.
+    pub fn mount_parts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(rack) = self.rack.clone() else { return };
+        let Some(Dialog::PartsList(list)) = self.dialog.take() else { return };
+        let mut ids = Vec::new();
+        let mounted = self.edit("Mount parts list", cx, |d| {
+            ids = parts_list::mount(d, rack.as_str(), &list.lines, &list.plan);
+        });
+        self.focus.focus(window, cx);
+        if mounted {
+            audio::play(Sound::Place, cx);
+            self.edited(cx);
+            self.session.update(cx, |s, cx| s.select(ids.into_iter().collect(), false, cx));
+            self.say_done(list.plan.summary(), cx);
+        }
+    }
+
+    pub fn open_patch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let plan = plan_patches(self.document());
+        self.open_dialog(Dialog::Patch(plan), window, cx);
+    }
+
+    /// Adds the cables the open plan lists.
+    pub fn apply_patch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Dialog::Patch(plan)) = self.dialog.take() else { return };
+        self.focus.focus(window, cx);
+        if self.edit("Patch from the diagram", cx, |d| {
+            plan.apply(d);
+        }) {
+            audio::play(Sound::Connect, cx);
+            self.say_done(plan.summary(), cx);
+        }
+    }
+
+    /// The racks on offer, standing in a row at their true relative heights.
+    fn render_offer(&self, tall: f32, hints: bool, cx: &mut Context<Self>) -> Div {
+        let theme = cx.theme();
+        let (edge, muted, hover) = (theme.border, theme.muted_foreground, theme.muted);
+        let spark = Signal::of(cx).spark;
+        let pictures = PICTURES.with(Rc::clone);
+        div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(div().flex().items_end().children(pictures.iter().map(|(template, floor, faces)| {
+                let (floor, faces, template) = (floor.clone(), faces.clone(), *template);
+                div()
+                    .id(key("rack-template", template.key))
+                    .debug_selector(|| format!("rack-template-{}", template.key))
+                    .role(Role::Button)
+                    .aria_label(format!("{}. {}", template.label, template.hint))
+                    .tab_index(0)
+                    .cursor_pointer()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_color(gpui_kit::transparent_black())
+                    .hover(|el| el.bg(hover))
+                    .focus_visible(|el| el.border_color(spark))
+                    .child(
+                        canvas(
+                            |_, _, _| (),
+                            move |bounds, (), window, cx| {
+                                let faces = &mut faces.borrow_mut();
+                                paint::miniature(&floor, faces, Side::Front, TALLEST, bounds, window, cx);
+                            },
+                        )
+                        .w_full()
+                        .h(px(tall)),
+                    )
+                    .child(
+                        div()
+                            .border_t_1()
+                            .border_color(edge)
+                            .h(px(if hints { 112. } else { 70. }))
+                            .px_2()
+                            .pt_2()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .overflow_hidden()
+                            .child(eyebrow(template.tier.label(), cx))
+                            .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child(template.label))
+                            .when(hints, |el| {
+                                el.child(
+                                    div()
+                                        .text_size(px(11.))
+                                        .line_height(px(14.))
+                                        .text_color(muted)
+                                        .child(template.hint),
+                                )
+                            }),
+                    )
+                    .when(!hints, |el| {
+                        el.tooltip(move |window, cx| {
+                            component::tooltip::Tooltip::new(template.hint).build(window, cx)
+                        })
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| this.add_template(template, cx)))
+            })))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .child(div().mr_1().child(eyebrow("Or an empty one", cx)))
+                    .children(RACK_KINDS.iter().map(|kind| {
+                        Button::new(key("rack-kind", kind.key))
+                            .outline()
+                            .xsmall()
+                            .label(kind.label)
+                            .tooltip(kind.hint)
+                            .on_click(cx.listener(move |this, _, _, cx| this.add_rack(kind, cx)))
+                    })),
+            )
+    }
+
+    /// What the screen shows before there is a rack.
+    pub(super) fn render_empty(&mut self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
+        let size = window.viewport_size();
+        let tall =
+            (f32::from(size.height) - if size.width >= px(1000.) { 420. } else { 380. }).clamp(170., 420.);
+        div().id("rack-empty").size_full().overflow_y_scroll().flex().flex_col().items_center().child(
+            div()
+                .w_full()
+                .max_w(px(1120.))
+                .m_auto()
+                .p_6()
+                .flex()
+                .flex_col()
+                .gap_6()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1p5()
+                        .child(eyebrow("Rack designer", cx))
+                        .child(
+                            div()
+                                .text_size(px(24.))
+                                .line_height(px(30.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child("Plan a rack before you lift anything"),
+                        )
+                        .child(
+                            div()
+                                .text_color(cx.theme().muted_foreground)
+                                .child("Pick one that is close to yours. You can change every part of it."),
+                        ),
+                )
+                .child(self.render_offer(tall, size.width >= px(1000.), cx)),
+        )
+    }
+
+    pub(super) fn render_dialog(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
+        let size = window.viewport_size();
+        let (title, about, width, body, action) = match self.dialog.as_ref()? {
+            Dialog::Templates => {
+                let tall = (f32::from(size.height) - 420.).clamp(130., 320.);
+                (
+                    "Add a rack",
+                    "Each one is a starting point. You can change every part of it.".to_owned(),
+                    1040.,
+                    self.render_offer(tall, size.width >= px(1000.), cx).into_any_element(),
+                    None,
+                )
+            }
+            Dialog::PartsList(list) => {
+                let rack = self.rack.as_ref().and_then(|r| self.document().racks.get(r.as_str()));
+                let about = rack.map_or("Add a rack first.".to_owned(), |r| {
+                    format!("One item to a line. It goes into {}, from the bottom up.", r.name)
+                });
+                let count = list.plan.placed();
+                let action = Button::new("rack-mount-parts")
+                    .primary()
+                    .label(match count {
+                        0 => "Mount".into(),
+                        1 => "Mount 1 device".into(),
+                        n => format!("Mount {n} devices"),
+                    })
+                    .disabled(count == 0)
+                    .on_click(cx.listener(|this, _, window, cx| this.mount_parts(window, cx)));
+                (
+                    "Paste a parts list",
+                    about,
+                    760.,
+                    self.render_parts(list, cx).into_any_element(),
+                    Some(action),
+                )
+            }
+            Dialog::Patch(plan) => {
+                let count = plan.patches.len();
+                let action = Button::new("rack-apply-patch")
+                    .primary()
+                    .label(match count {
+                        0 => "Add cables".into(),
+                        1 => "Add 1 cable".into(),
+                        n => format!("Add {n} cables"),
+                    })
+                    .disabled(count == 0)
+                    .on_click(cx.listener(|this, _, window, cx| this.apply_patch(window, cx)));
+                (
+                    "Patch from the diagram",
+                    "A cable for every link between racked devices, on the ports the link names.".to_owned(),
+                    680.,
+                    self.render_plan(plan, cx).into_any_element(),
+                    Some(action),
+                )
+            }
+        };
+        let theme = cx.theme();
+        let card = div()
+            .id("rack-dialog")
+            .role(Role::Dialog)
+            .aria_label(title)
+            .flex()
+            .flex_col()
+            .w(px(width).min(size.width - px(32.)))
+            .max_h(size.height - px(48.))
+            .rounded(px(6.))
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.background)
+            .shadow_lg()
+            .occlude()
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_start()
+                    .gap_4()
+                    .px_5()
+                    .py_4()
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .child(
+                        div()
+                            .flex_1()
+                            .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child(title))
+                            .child(div().text_sm().text_color(theme.muted_foreground).child(about)),
+                    )
+                    .child(
+                        tool("rack-dialog-close", Icon::Close, "Close", false)
+                            .on_click(cx.listener(|this, _, window, cx| this.close_dialog(window, cx))),
+                    ),
+            )
+            .child(div().id("rack-dialog-body").flex_1().min_h_0().overflow_y_scroll().p_5().child(body))
+            .children(action.map(|action| {
+                div()
+                    .flex()
+                    .flex_none()
+                    .justify_end()
+                    .gap_2()
+                    .px_5()
+                    .py_3()
+                    .border_t_1()
+                    .border_color(theme.border)
+                    .child(
+                        Button::new("rack-dialog-cancel")
+                            .outline()
+                            .label("Cancel")
+                            .on_click(cx.listener(|this, _, window, cx| this.close_dialog(window, cx))),
+                    )
+                    .child(action)
+            }));
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .occlude()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(theme.overlay)
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, window, cx| this.close_dialog(window, cx)),
+                )
+                .child(
+                    div()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .child(card)
+                        .focus_trap("rack-dialog-trap", &self.dialog_focus),
+                ),
+        )
+    }
+
+    fn render_parts(&self, list: &PartsList, cx: &App) -> Div {
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        // One line of the preview for each line of the list.
+        let rows = list.lines.iter().enumerate().map(|(i, line)| {
+            let mut units = list.plan.units.iter().filter(|u| u.line == i);
+            let first = units.next();
+            let more = units.clone().count();
+            let missed = first.into_iter().chain(units).filter(|u| u.slot.is_none()).count();
+            let (tone, place) = match first {
+                None => (Tone::Neutral, "Not recognised".to_owned()),
+                Some(_) if missed > 0 && missed == more + 1 => (Tone::Bad, "No room".to_owned()),
+                Some(unit) => {
+                    let place = where_it_goes(unit.slot.as_ref());
+                    let rest = if more > 0 { format!(" and {more} more") } else { String::new() };
+                    let gone = if missed > 0 { format!(", {missed} without room") } else { String::new() };
+                    (if missed > 0 { Tone::Warning } else { Tone::Good }, format!("{place}{rest}{gone}"))
+                }
+            };
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .py_1p5()
+                .border_b_1()
+                .border_color(theme.table_row_border)
+                .text_sm()
+                .child(div().size(px(6.)).flex_none().rounded_full().bg(tone.colour(cx)))
+                .child(
+                    div()
+                        .w(px(34.))
+                        .flex_none()
+                        .font_family(MONO)
+                        .text_xs()
+                        .text_color(muted)
+                        .child(format!("{}×", line.quantity)),
+                )
+                .child(div().flex_1().min_w_0().truncate().child(line.label.clone()))
+                .child(div().flex_none().font_family(MONO).text_xs().text_color(muted).child(place))
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(Textarea::new(&list.input).aria_label("Parts list"))
+            .children(
+                list.problem
+                    .as_ref()
+                    .map(|p| div().text_sm().text_color(Tone::Bad.colour(cx)).child(p.clone())),
+            )
+            .child(if list.lines.is_empty() {
+                div()
+                    .text_sm()
+                    .text_color(muted)
+                    .child("What it finds appears here before anything is mounted.")
+            } else {
+                div().flex().flex_col().child(eyebrow("Preview", cx)).children(rows)
+            })
+    }
+
+    fn render_plan(&self, plan: &PatchPlan, cx: &App) -> Div {
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let line = || {
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .py_1p5()
+                .border_b_1()
+                .border_color(theme.table_row_border)
+                .text_sm()
+        };
+        let mut notes: Vec<String> = plan.conflicts.iter().take(50).map(ToString::to_string).collect();
+        notes.extend(plan.out_of_ports.iter().take(50).filter_map(|(id, count)| {
+            let name = &self.floor.device(id)?.name;
+            Some(format!("{name} has no free port for {count} more."))
+        }));
+        if plan.not_racked > 0 {
+            notes.push(format!("Links to gear that is not in a rack: {}.", plan.not_racked));
+        }
+        if plan.already_patched > 0 {
+            notes.push(format!("Links that already have their cable: {}.", plan.already_patched));
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap_5()
+            .when(!plan.patches.is_empty(), |el| {
+                el.child(div().flex().flex_col().child(eyebrow("New cables", cx)).children(
+                    plan.patches.iter().take(300).map(|patch| {
+                        let [(a, pa), (b, pb)] = [&patch.a, &patch.b].map(|p| self.port_name(p));
+                        line()
+                            .child(
+                                div()
+                                    .w(px(54.))
+                                    .flex_none()
+                                    .font_family(MONO)
+                                    .text_xs()
+                                    .child(patch.label.clone()),
+                            )
+                            .child(div().flex_1().min_w_0().truncate().child(format!("{a} {pa}")))
+                            .child(div().flex_1().min_w_0().truncate().child(format!("{b} {pb}")))
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .font_family(MONO)
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .child(patch.length_ft.map_or("–".into(), |l| format!("{l} ft"))),
+                            )
+                    }),
+                ))
+            })
+            .when(plan.patches.is_empty(), |el| el.child(div().text_sm().child(plan.summary())))
+            .when(!notes.is_empty(), |el| {
+                el.child(div().flex().flex_col().child(eyebrow("Also", cx)).children(
+                    notes.into_iter().map(|note| line().text_color(muted).child(div().min_w_0().child(note))),
+                ))
+            })
+    }
+}

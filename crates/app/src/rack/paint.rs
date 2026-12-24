@@ -1,0 +1,1143 @@
+//! Draws the racks. Everything is a rectangle or a line at its place in
+//! millimetres, so it is sharp at any zoom. Whatever would be too small to see
+//! is left out, so cost follows the window and not the size of the design.
+
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    rc::Rc,
+};
+
+use gpui_kit::{
+    App, BorderStyle, Bounds, ContentMask, Font, FontWeight, Hsla, PathBuilder, Pixels, SharedString,
+    TextAlign, TextRun, Window, fill, font, outline, point, px, size,
+};
+use nexmap_model::{Id, PortRef, Rect};
+use nexmap_rack::{
+    Feed, Side,
+    cabling::CablePath,
+    faceplate::{Detail, Light, Material},
+    health::Band,
+    layout::{CABINET_END_MM, CHANNEL_MM, UNIT_MM, unit_top},
+    placement::{Fixing, Slot, height_of},
+    power::kilowatts,
+};
+
+use super::{
+    floor::{Faces, Floor, Hit, Plan, Work},
+    palette::{Palette, hex},
+};
+use crate::{
+    editor::Viewport,
+    theme::{MONO, SANS},
+};
+
+type Point = nexmap_model::Point;
+
+/// Where something on its way into a rack would land.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ghost {
+    pub rack: usize,
+    pub slot: Slot,
+    pub fits: bool,
+    pub label: SharedString,
+    /// Why the very slot under the pointer cannot be used.
+    pub reason: Option<SharedString>,
+}
+
+/// The cables and ports of one run, in the order a signal passes them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Traced {
+    pub cables: Vec<Id>,
+    pub ports: HashSet<PortRef>,
+}
+
+/// Which starting units take what is being placed, for each rack.
+pub type Lit = Vec<Vec<bool>>;
+
+/// Everything about a frame that is not in the document.
+pub struct Look {
+    pub view: Viewport,
+    pub side: Side,
+    /// Show one rack and hide the rest.
+    pub only: Option<usize>,
+    pub active: Option<usize>,
+    pub detail: Detail,
+    pub names: bool,
+    pub cables: bool,
+    pub selection: HashSet<Id>,
+    pub cable: Option<Id>,
+    pub hover: Option<Hit>,
+    pub trace: Option<Rc<Traced>>,
+    /// How far along the run the light has got, from 0 to 1.
+    pub traced: f32,
+    pub ghosts: Vec<Ghost>,
+    /// The height of what is being placed, with where it fits.
+    pub lit: Option<(i32, Fixing, Rc<Lit>)>,
+    pub failure: Option<(Feed, f32)>,
+    pub tints: Rc<HashMap<Id, Hsla>>,
+    /// A cable being drawn, and whether it may end where it is.
+    pub wire: Option<(Point, Point, bool)>,
+    pub wire_colour: Hsla,
+    pub marquee: Option<Rect>,
+    pub found: HashSet<Id>,
+}
+
+struct Pen<'a, 'b> {
+    bounds: Bounds<Pixels>,
+    view: Viewport,
+    window: &'a mut Window,
+    cx: &'b mut App,
+}
+
+impl Pen<'_, '_> {
+    fn at(&self, p: Point) -> gpui_kit::Point<Pixels> {
+        let p = self.view.to_screen(p);
+        point(self.bounds.origin.x + px(p.x as f32), self.bounds.origin.y + px(p.y as f32))
+    }
+
+    fn rect(&self, r: Rect) -> Bounds<Pixels> {
+        let s = self.view.scale;
+        Bounds {
+            origin: self.at(Point { x: r.x, y: r.y }),
+            size: size(px((r.width * s) as f32), px((r.height * s) as f32)),
+        }
+    }
+
+    /// The same, with its edges on whole pixels, for things with hairlines.
+    fn crisp(&self, r: Rect) -> Bounds<Pixels> {
+        let b = self.rect(r);
+        let (left, top) = (b.left().round(), b.top().round());
+        Bounds::from_corners(point(left, top), point(b.right().round(), b.bottom().round()))
+    }
+
+    fn quad(&mut self, bounds: Bounds<Pixels>, colour: Hsla) {
+        self.window.paint_quad(fill(bounds, colour));
+    }
+
+    fn ring(&mut self, bounds: Bounds<Pixels>, colour: Hsla, width: f32) {
+        self.window.paint_quad(outline(bounds, colour, BorderStyle::Solid).border_widths(px(width)));
+    }
+
+    /// Writes a line and returns its width. Text that is too long is cut short.
+    fn text(&mut self, text: &str, at: gpui_kit::Point<Pixels>, style: Style) -> Pixels {
+        let Some(line) = self.shape(text, style) else { return px(0.) };
+        let height = px(style.size * 1.3);
+        let x = match style.align {
+            TextAlign::Left => at.x,
+            TextAlign::Center => at.x - line.width / 2.,
+            TextAlign::Right => at.x - line.width,
+        };
+        let origin = point(x, at.y - height / 2.);
+        if let Some(ground) = style.ground {
+            let area = Bounds { origin, size: size(line.width, height) }.dilate(px(2.));
+            self.window.paint_quad(fill(area, ground).corner_radii(px(2.)));
+        }
+        // A word that cannot be drawn is not worth failing a frame over.
+        let _ = line.paint(origin, height, TextAlign::Left, None, self.window, self.cx);
+        line.width
+    }
+
+    fn shape(&mut self, text: &str, style: Style) -> Option<gpui_kit::ShapedLine> {
+        let clean: String = text.chars().take(80).map(|c| if c.is_control() { ' ' } else { c }).collect();
+        if clean.is_empty() || style.size < 4. {
+            return None;
+        }
+        let shape = |text: String, window: &Window| {
+            let run = TextRun {
+                len: text.len(),
+                font: Font {
+                    weight: style.weight,
+                    ..font(SharedString::new_static(if style.mono { MONO } else { SANS }))
+                },
+                color: style.colour,
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            window.text_system().shape_line(text.into(), px(style.size), &[run], None)
+        };
+        let line = shape(clean.clone(), self.window);
+        if f32::from(line.width) <= style.most {
+            return Some(line);
+        }
+        let count = clean.chars().count() as f32;
+        let fits = (style.most / f32::from(line.width) * count) as usize;
+        if fits < 4 {
+            return None;
+        }
+        let short: String = clean.chars().take(fits - 1).chain(['…']).collect();
+        Some(shape(short, self.window))
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Style {
+    size: f32,
+    colour: Hsla,
+    mono: bool,
+    weight: FontWeight,
+    align: TextAlign,
+    most: f32,
+    ground: Option<Hsla>,
+}
+
+fn style(size: f32, colour: Hsla) -> Style {
+    Style {
+        size,
+        colour,
+        mono: false,
+        weight: FontWeight::NORMAL,
+        align: TextAlign::Left,
+        most: f32::INFINITY,
+        ground: None,
+    }
+}
+
+pub fn paint(
+    floor: &Floor,
+    work: Option<&Work>,
+    look: &Look,
+    faces: &mut Faces,
+    bounds: Bounds<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let colours = Palette::of(cx);
+    let visible = look.view.visible(bounds.size.width.into(), bounds.size.height.into());
+    let mut pen = Pen { bounds, view: look.view, window, cx };
+    let shown: Vec<usize> = (0..floor.racks.len())
+        .filter(|i| look.only.is_none_or(|only| only == *i))
+        .filter(|i| {
+            floor.cabinet(*i).is_some_and(|c| {
+                let near =
+                    Rect { x: c.x - 80., y: c.y - 400., width: c.width + 160., height: c.height + 900. };
+                near.intersects(&visible)
+            })
+        })
+        .collect();
+
+    layer(&mut pen, |pen| {
+        ground(pen, floor, look, &colours);
+        for &index in &shown {
+            cabinet(pen, floor, look, index, &colours, &visible);
+        }
+    });
+    layer(&mut pen, |pen| {
+        for &index in &shown {
+            gear(pen, floor, work, look, faces, index, &colours, &visible);
+        }
+    });
+    if look.cables
+        && let Some(work) = work
+    {
+        layer(&mut pen, |pen| cables(pen, floor, look, &work.paths, &colours, &visible));
+    }
+    layer(&mut pen, |pen| {
+        for &index in &shown {
+            labels(pen, floor, work, look, index, &colours, &visible);
+        }
+    });
+    layer(&mut pen, |pen| overlay(pen, floor, look, &colours));
+}
+
+fn layer(pen: &mut Pen, draw: impl FnOnce(&mut Pen)) {
+    let (bounds, view) = (pen.bounds, pen.view);
+    let cx = &mut *pen.cx;
+    pen.window.paint_layer(|window| {
+        window.with_content_mask(Some(ContentMask { bounds }), |window| {
+            draw(&mut Pen { bounds, view, window, cx });
+        });
+    });
+}
+
+/// The floor the cabinets stand on.
+fn ground(pen: &mut Pen, floor: &Floor, look: &Look, colours: &Palette) {
+    let y = pen.at(Point { x: 0., y: floor.row.height }).y.round();
+    let gap = 22.;
+    let (width, height) = (f32::from(pen.bounds.size.width), f32::from(pen.bounds.size.height));
+    let start = |offset: f64| (offset as f32).rem_euclid(gap);
+    let dot = colours.muted.opacity(0.16);
+    let mut row = start(look.view.offset.y);
+    while row < height {
+        let mut column = start(look.view.offset.x);
+        while column < width {
+            let at = pen.bounds.origin + point(px(column), px(row));
+            if at.y < y {
+                pen.quad(Bounds { origin: at, size: size(px(1.), px(1.)) }, dot);
+            }
+            column += gap;
+        }
+        row += gap;
+    }
+    let line =
+        Bounds { origin: point(pen.bounds.left(), y + px(4.)), size: size(pen.bounds.size.width, px(1.)) };
+    pen.quad(line, colours.edge);
+}
+
+/// Whether names fit on the gear's own label, close up.
+fn writes_on_label(scale: f64) -> bool {
+    scale >= 0.95
+}
+
+/// The empty cabinet: frame, shaded inside, posts with their holes, units.
+fn cabinet(pen: &mut Pen, floor: &Floor, look: &Look, index: usize, c: &Palette, visible: &Rect) {
+    let (Some(rack), Some(place)) = (floor.rack(index), floor.cabinet(index)) else { return };
+    let s = pen.view.scale;
+    let unit = UNIT_MM * s;
+    let height = height_of(rack);
+    let outer = pen.crisp(place);
+    let active = look.active == Some(index) && look.only.is_none() && floor.racks.len() > 1;
+
+    // Feet, then the body in three steps from the light outside to the dark inside.
+    for x in [place.x + 30., place.x + place.width - 80.] {
+        let foot = pen.rect(Rect { x, y: place.y + place.height, width: 50., height: 4. / s });
+        pen.quad(foot, c.frame_line);
+    }
+    pen.window.paint_quad(
+        fill(outer, c.frame).corner_radii(px(3.)).border_widths(px(1.)).border_color(if active {
+            c.ink.opacity(0.7)
+        } else {
+            c.frame_line
+        }),
+    );
+    let inner = Rect {
+        x: place.x + 8.,
+        y: place.y + CABINET_END_MM - 8.,
+        width: place.width - 16.,
+        height: f64::from(height) * UNIT_MM + 16.,
+    };
+    let opening = pen.crisp(inner);
+    pen.quad(opening, c.inside);
+    pen.window.paint_quad(outline(opening, c.frame_line, BorderStyle::Solid));
+
+    // Vents in the roof, and a kick plate at the foot.
+    if s > 0.18 {
+        for i in 0..14 {
+            let slot = Rect {
+                x: place.x + place.width / 2. - 126. + f64::from(i) * 18.,
+                y: place.y + 20.,
+                width: 10.,
+                height: 14.,
+            };
+            let slot = pen.rect(slot);
+            pen.window.paint_quad(fill(slot, c.hole.opacity(0.7)).corner_radii(px(1.)));
+        }
+    }
+
+    // The space gear fills, seen through to the back of the cabinet.
+    let left = place.x + CHANNEL_MM;
+    let right = place.x + place.width - CHANNEL_MM;
+    let bay = Rect {
+        x: left,
+        y: place.y + CABINET_END_MM,
+        width: right - left,
+        height: f64::from(height) * UNIT_MM,
+    };
+    let bay_px = pen.crisp(bay);
+    pen.quad(bay_px, c.deep);
+    let back = Rect { x: bay.x + 34., width: bay.width - 68., ..bay };
+    let back_px = pen.crisp(back);
+    pen.quad(back_px, c.inside.blend(c.deep.opacity(0.35)));
+    if s > 0.1 {
+        for x in [back.x, back.x + back.width - 12.] {
+            let far = pen.crisp(Rect { x, width: 12., ..back });
+            pen.quad(far, c.post.opacity(if c.dark { 0.75 } else { 0.55 }));
+        }
+    }
+
+    // Only the units in the window.
+    let first = ((visible.y - bay.y) / UNIT_MM).floor().max(0.) as i32;
+    let last = (((visible.y + visible.height - bay.y) / UNIT_MM).ceil().max(0.) as i32).min(height);
+    let post = 15.9;
+    for x in [bay.x, bay.x + bay.width - post] {
+        let area = pen.crisp(Rect { x, width: post, ..bay });
+        pen.quad(area, c.post);
+    }
+    let every = match unit {
+        u if u >= 11. => 1,
+        u if u >= 4.5 => 5,
+        _ => i32::MAX,
+    };
+    let size = (unit * 0.42).clamp(7., 11.) as f32;
+    for down in first..last {
+        let ru = height - down;
+        let y = place.y + unit_top(rack, i64::from(ru));
+        if unit >= 6. {
+            let line = pen.at(Point { x: bay.x, y: y + UNIT_MM });
+            let line = Bounds {
+                origin: point(bay_px.left(), line.y.round()),
+                size: gpui_kit::size(bay_px.size.width, px(1.)),
+            };
+            pen.quad(line, c.frame_line.opacity(if c.dark { 0.35 } else { 0.45 }));
+        }
+        if unit >= 14. {
+            // Three square holes to a unit, as on a real post.
+            for x in [bay.x + 3.5, bay.x + bay.width - post + 3.5] {
+                for hole in [6.35, 22.2, 38.1] {
+                    let square = pen.rect(Rect { x, y: y + hole - 4.75, width: 9.5, height: 9.5 });
+                    pen.quad(square, c.hole);
+                }
+            }
+        }
+        if ru % every == 0 || (ru == 1 && every == 5) {
+            // Outside the cabinet, clear of the cables in its side channels.
+            let style = Style { mono: true, align: TextAlign::Right, ..style(size, c.muted) };
+            let at = pen.at(Point { x: place.x, y: y + UNIT_MM / 2. });
+            pen.text(&ru.to_string(), at - point(px(5.), px(0.)), style);
+        }
+    }
+
+    if let Some((span, fixing, lit)) = &look.lit
+        && let Some(lit) = lit.get(index)
+    {
+        lights(pen, rack, place, *span, *fixing, lit, c);
+    }
+}
+
+/// Lights every run of units that would take what is being placed.
+fn lights(
+    pen: &mut Pen,
+    rack: &nexmap_model::Rack,
+    place: Rect,
+    span: i32,
+    fixing: Fixing,
+    lit: &[bool],
+    c: &Palette,
+) {
+    // A unit is lit when any allowed start covers it.
+    let mut covered = vec![false; lit.len()];
+    let mut left = 0;
+    for (unit, starts) in covered.iter_mut().zip(lit) {
+        left = if *starts { span.max(1) } else { left - 1 };
+        *unit = left > 0;
+        left = left.max(0);
+    }
+    let mut from = 0;
+    while from < covered.len() {
+        if !covered[from] {
+            from += 1;
+            continue;
+        }
+        let to = covered[from..].iter().position(|c| !c).map_or(covered.len(), |n| from + n);
+        let top = place.y + unit_top(rack, to as i64);
+        let bottom = place.y + unit_top(rack, from as i64);
+        let area = if fixing == Fixing::Rail {
+            Rect { x: place.x + 8., y: top, width: place.width - 16., height: bottom - top }
+        } else {
+            Rect {
+                x: place.x + CHANNEL_MM,
+                y: top,
+                width: place.width - 2. * CHANNEL_MM,
+                height: bottom - top,
+            }
+        };
+        let area = pen.crisp(area);
+        pen.quad(area, c.spark.opacity(if c.dark { 0.16 } else { 0.12 }));
+        pen.ring(area, c.spark.opacity(0.55), 1.);
+        from = to;
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn gear(
+    pen: &mut Pen,
+    floor: &Floor,
+    work: Option<&Work>,
+    look: &Look,
+    faces: &mut Faces,
+    index: usize,
+    c: &Palette,
+    visible: &Rect,
+) {
+    let failure = look.failure.and_then(|(feed, t)| {
+        let work = work?;
+        Some((&work.analysis.failures[usize::from(feed == Feed::B)], t))
+    });
+    for id in floor.gear.get(index).into_iter().flatten() {
+        let Some(device) = floor.document.devices.get_shared(id.as_str()) else { continue };
+        let Some(place) = floor.seen_at(index, device, look.side) else { continue };
+        if !place.intersects(visible) {
+            continue;
+        }
+        let Some(plan) = faces.get(device, look.side, look.detail) else { continue };
+        let body = pen.crisp(place);
+        // A thin shadow sets the unit in front of the posts.
+        if pen.view.scale > 0.12 {
+            let under = Bounds {
+                origin: point(body.left(), body.bottom()),
+                size: size(body.size.width, px((pen.view.scale * 3.).clamp(1., 4.) as f32)),
+            };
+            pen.quad(under, c.deep.blend(c.shade.opacity(0.5)));
+        }
+        face(
+            pen,
+            floor,
+            look,
+            id,
+            &plan,
+            place,
+            c,
+            failure.as_ref().is_some_and(|(f, _)| f.dark.contains_key(id)),
+        );
+        // Lit along the top, shaded along the foot.
+        if body.size.height > px(5.) {
+            let line = |y| Bounds { origin: point(body.left(), y), size: size(body.size.width, px(1.)) };
+            pen.quad(line(body.top()), c.lit);
+            pen.quad(line(body.bottom() - px(1.)), c.shade);
+        }
+        if look.names
+            && writes_on_label(pen.view.scale)
+            && let Some(label) = plan.label
+        {
+            let at = pen.at(Point { x: place.x + label.x, y: place.y + label.y + label.height / 2. });
+            let size = (label.height * pen.view.scale * 0.62).min(18.) as f32;
+            let most = (label.width * pen.view.scale) as f32;
+            let style = Style { weight: FontWeight::MEDIUM, most, ..style(size, c.ink) };
+            pen.text(&device.name, at, style);
+        }
+        if let Some(tint) = look.tints.get(id) {
+            pen.quad(body, tint.opacity(0.16));
+            let band =
+                Bounds { origin: body.origin, size: size(px(4.).min(body.size.width), body.size.height) };
+            pen.quad(band, *tint);
+        }
+        if let Some((failure, t)) = &failure {
+            if failure.dark.contains_key(id) {
+                pen.quad(body, c.page.opacity(0.66 * t));
+                pen.ring(body, c.bad.opacity(0.85 * t), 1.);
+            } else if failure.dead_sources.contains(id) {
+                pen.quad(body, c.page.opacity(0.66 * t));
+            } else if failure.tripped.contains_key(id) || failure.overloaded.contains_key(id) {
+                pen.ring(body, c.warning.opacity(*t), 1.5);
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn face(
+    pen: &mut Pen,
+    floor: &Floor,
+    look: &Look,
+    id: &Id,
+    plan: &Plan,
+    place: Rect,
+    c: &Palette,
+    dark: bool,
+) {
+    let s = pen.view.scale as f32;
+    let origin = pen.at(Point { x: place.x, y: place.y });
+    // The window cuts tall gear, such as a full-height strip, so skip its rest.
+    let (top, bottom) = (f32::from(pen.bounds.top()), f32::from(pen.bounds.bottom()));
+    let (left, right) = (f32::from(pen.bounds.left()), f32::from(pen.bounds.right()));
+    for part in &plan.parts {
+        let (width, height) = (part.rect.width as f32 * s, part.rect.height as f32 * s);
+        if width * height < 1.6 || width.min(height) < 0.45 {
+            continue;
+        }
+        let x = f32::from(origin.x) + part.rect.x as f32 * s;
+        let y = f32::from(origin.y) + part.rect.y as f32 * s;
+        if y > bottom || y + height < top || x > right || x + width < left {
+            continue;
+        }
+        let area = Bounds { origin: point(px(x), px(y)), size: size(px(width), px(height)) };
+        let quad = fill(area, c.material(part.material));
+        // Rounding too small to see costs as much as rounding that is not.
+        let radius = part.radius as f32 * s;
+        pen.window.paint_quad(if radius >= 0.75 { quad.corner_radii(px(radius)) } else { quad });
+    }
+    for led in &plan.leds {
+        let lit = match &led.light {
+            Light::Link(port) => {
+                floor.cabled.contains(&PortRef { device_id: id.clone(), iface_id: port.clone() })
+            }
+            _ => true,
+        };
+        let side = (led.rect.width as f32 * s).max(1.5);
+        let at = origin + point(px(led.rect.x as f32 * s), px(led.rect.y as f32 * s));
+        let area = Bounds { origin: at, size: size(px(side), px(side)) };
+        let colour = match &led.light {
+            _ if dark || !lit => c.off,
+            Light::Drive => c.good.opacity(0.6),
+            _ => c.good,
+        };
+        pen.window.paint_quad(fill(area, colour).corner_radii(px(side / 2.)));
+    }
+    if look.detail == Detail::Full && s > 0.5 {
+        // A lit ring shows which ports are in use without following a cable.
+        for port in &plan.ports {
+            let at = PortRef { device_id: id.clone(), iface_id: port.id.clone() };
+            if floor.cabled.contains(&at) {
+                let r = port.rect;
+                let light = Rect {
+                    x: r.x + r.width * 0.42,
+                    y: r.y + r.height - 1.6,
+                    width: r.width * 0.16,
+                    height: 1.2,
+                };
+                let area = Bounds {
+                    origin: origin + point(px(light.x as f32 * s), px(light.y as f32 * s)),
+                    size: size(px(light.width as f32 * s), px((light.height as f32 * s).max(1.))),
+                };
+                pen.quad(area, if dark { c.off } else { c.good });
+            }
+        }
+    }
+}
+
+/// With more cables than this in the window, corners are drawn square.
+const ROUND_LIMIT: usize = 260;
+
+fn cables(pen: &mut Pen, floor: &Floor, look: &Look, paths: &[CablePath], c: &Palette, visible: &Rect) {
+    let s = pen.view.scale;
+    let only = look.only.and_then(|i| floor.cabinet(i));
+    let near: Vec<(&CablePath, &str)> = paths
+        .iter()
+        .filter(|p| p.sides.contains(&look.side))
+        .filter(|p| {
+            only.is_none_or(|cabinet| {
+                p.points
+                    .iter()
+                    .any(|q| q.x >= cabinet.x && q.x <= cabinet.x + cabinet.width && q.y >= cabinet.y)
+            })
+        })
+        .filter(|p| surrounding(&p.points).is_some_and(|r| r.intersects(visible)))
+        .filter_map(|p| Some((p, floor.document.rack_cables.get(p.cable.as_str())?.color.as_str())))
+        .collect();
+    let width = ((3. * s) as f32).clamp(1.2, 7.);
+    let busy = look.trace.is_some() || look.cable.is_some() || look.lit.is_some();
+    let round = near.len() <= ROUND_LIMIT && s > 0.2;
+
+    // Cables of a rack that is not shown stop at the edge of the one that is.
+    let clip = only.map(|cabinet| {
+        let area = pen.rect(Rect {
+            x: cabinet.x - 26.,
+            width: cabinet.width + 52.,
+            y: cabinet.y - 260.,
+            height: cabinet.height + 260.,
+        });
+        area.intersect(&pen.bounds)
+    });
+    if let Some(cabinet) = only {
+        leaving(pen, floor, look, &near, cabinet, c);
+    }
+    let (bounds, view) = (pen.bounds, pen.view);
+    let cx = &mut *pen.cx;
+    pen.window.with_content_mask(Some(ContentMask { bounds: clip.unwrap_or(bounds) }), |window| {
+        draw_cables(&mut Pen { bounds, view, window, cx }, look, &near, width, busy, round, c);
+    });
+}
+
+/// Says where the cables that leave a lone rack go.
+fn leaving(
+    pen: &mut Pen,
+    floor: &Floor,
+    look: &Look,
+    near: &[(&CablePath, &str)],
+    cabinet: Rect,
+    c: &Palette,
+) {
+    let home = look.only.and_then(|i| floor.racks.get(i));
+    let mut sides: [(Vec<&str>, f64); 2] = [(Vec::new(), f64::INFINITY), (Vec::new(), f64::INFINITY)];
+    for (path, _) in near.iter().filter(|(p, _)| p.overhead) {
+        let Some(cable) = floor.document.rack_cables.get(path.cable.as_str()) else { continue };
+        for (end, at) in [(&cable.a_end, path.points.first()), (&cable.b_end, path.points.last())] {
+            let rack = floor.device(&end.device_id).and_then(|d| d.rack_id.as_ref());
+            let (Some(rack), Some(at)) = (rack.filter(|r| Some(*r) != home), at) else { continue };
+            let Some(name) = floor.document.racks.get(rack.as_str()).map(|r| r.name.as_str()) else {
+                continue;
+            };
+            let side = &mut sides[usize::from(at.x > cabinet.x)];
+            if !side.0.contains(&name) {
+                side.0.push(name);
+            }
+            side.1 = path.points.iter().map(|p| p.y).fold(side.1, f64::min);
+        }
+    }
+    for (i, (names, y)) in sides.into_iter().enumerate().filter(|(_, s)| !s.0.is_empty()) {
+        let right = i == 1;
+        let x = if right { cabinet.x + cabinet.width + 26. } else { cabinet.x - 26. };
+        let more = if names.len() > 3 { format!(" and {} more", names.len() - 3) } else { String::new() };
+        let text = format!("to {}{more}", names[..names.len().min(3)].join(", "));
+        let align = if right { TextAlign::Left } else { TextAlign::Right };
+        let gap = point(px(if right { 6. } else { -6. }), px(0.));
+        let at = pen.at(Point { x, y }) + gap;
+        pen.text(&text, at, Style { align, ..style(11., c.muted) });
+    }
+}
+
+fn draw_cables(
+    pen: &mut Pen,
+    look: &Look,
+    near: &[(&CablePath, &str)],
+    width: f32,
+    busy: bool,
+    round: bool,
+    c: &Palette,
+) {
+    let mut colours: BTreeMap<&str, Vec<&CablePath>> = BTreeMap::new();
+    let mut live: Vec<(&CablePath, &str)> = Vec::new();
+    for (path, colour) in near {
+        let traced = look.trace.as_ref().is_some_and(|t| t.cables.contains(&path.cable));
+        if traced || look.cable.as_ref() == Some(&path.cable) {
+            live.push((path, colour));
+        } else {
+            colours.entry(colour).or_default().push(path);
+        }
+    }
+    let faded = if busy { 0.16 } else { 0.92 };
+    for (colour, paths) in &colours {
+        let colour = readable(hex(colour).unwrap_or(c.muted), c).opacity(faded);
+        if round {
+            if width > 1.4 && !busy {
+                // Each with its own dark edge, so a bundle still reads as cables.
+                for path in paths {
+                    stroke(pen, &[path], width + 1.2, c.deep.opacity(0.8), 1.);
+                    stroke(pen, &[path], width, colour, 1.);
+                }
+            } else {
+                stroke(pen, paths, width, colour, 1.);
+            }
+        } else {
+            for path in paths {
+                for pair in path.points.windows(2) {
+                    let (a, b) = (pen.at(pair[0]), pen.at(pair[1]));
+                    let half = px(width / 2.);
+                    let area = Bounds::from_corners(
+                        point(a.x.min(b.x) - half, a.y.min(b.y) - half),
+                        point(a.x.max(b.x) + half, a.y.max(b.y) + half),
+                    );
+                    pen.quad(area, colour);
+                }
+            }
+        }
+        if width > 2. && !busy {
+            plugs(pen, look, paths, width, colour);
+        }
+    }
+    let reach = look.traced;
+    // The light runs along the cables one after another.
+    let lengths: Vec<f64> = live.iter().map(|(p, _)| length(p)).collect();
+    let mut left = lengths.iter().sum::<f64>() * f64::from(reach);
+    let order = |path: &CablePath| {
+        look.trace.as_ref().and_then(|t| t.cables.iter().position(|c| *c == path.cable)).unwrap_or(0)
+    };
+    live.sort_by_key(|(p, _)| order(p));
+    for (path, colour) in live {
+        let own = length(path);
+        let share = if own > 0. { (left / own).clamp(0., 1.) } else { 1. };
+        left -= own;
+        stroke(pen, &[path], width + 6., c.spark.opacity(0.38), share);
+        stroke(pen, &[path], width.max(2.), readable(hex(colour).unwrap_or(c.muted), c), 1.);
+        plugs(pen, look, &[path], width.max(2.), c.spark);
+    }
+}
+
+/// A cable the colour of the page could not be seen, so it is moved away from it.
+fn readable(mut colour: Hsla, c: &Palette) -> Hsla {
+    colour.l = if c.dark { colour.l.max(0.42) } else { colour.l.min(0.66) };
+    colour
+}
+
+fn length(path: &CablePath) -> f64 {
+    path.points.windows(2).map(|p| (p[1].x - p[0].x).abs() + (p[1].y - p[0].y).abs()).sum()
+}
+
+fn plugs(pen: &mut Pen, look: &Look, paths: &[&CablePath], width: f32, colour: Hsla) {
+    let side = px(width + 2.);
+    for path in paths {
+        let ends = [path.points.first(), path.points.last()];
+        for (end, seen) in ends.into_iter().zip(path.sides) {
+            if let Some(end) = end.filter(|_| seen == look.side) {
+                let area = Bounds::centered_at(pen.at(*end), size(side, side));
+                pen.window.paint_quad(fill(area, colour).corner_radii(px(1.5)));
+            }
+        }
+    }
+}
+
+/// Draws paths of one colour as one shape, with their corners rounded. `share`
+/// draws only the first part of each.
+fn stroke(pen: &mut Pen, paths: &[&CablePath], width: f32, colour: Hsla, share: f64) {
+    let radius = (14. * pen.view.scale).clamp(1., 16.);
+    for some in paths.chunks(60) {
+        let mut shape = PathBuilder::stroke(px(width));
+        for path in some {
+            let points: Vec<Point> = path.points.iter().map(|p| pen.view.to_screen(*p)).collect();
+            let at = |p: Point| pen.bounds.origin + point(px(p.x as f32), px(p.y as f32));
+            let Some(first) = points.first() else { continue };
+            shape.move_to(at(*first));
+            let total: f64 = points.windows(2).map(|p| (p[1].x - p[0].x).hypot(p[1].y - p[0].y)).sum();
+            let mut left = total * share;
+            for i in 1..points.len() {
+                let (from, to) = (points[i - 1], points[i]);
+                let long = (to.x - from.x).hypot(to.y - from.y);
+                if long < 0.01 {
+                    continue;
+                }
+                let along = |d: f64| Point {
+                    x: from.x + (to.x - from.x) * d / long,
+                    y: from.y + (to.y - from.y) * d / long,
+                };
+                if left <= long {
+                    shape.line_to(at(along(left.max(0.01))));
+                    break;
+                }
+                left -= long;
+                match points.get(i + 1) {
+                    Some(next) => {
+                        let then = (next.x - to.x).hypot(next.y - to.y);
+                        let r = radius.min(long / 2.).min(then / 2.);
+                        if then < 0.01 || r < 0.4 {
+                            shape.line_to(at(to));
+                            continue;
+                        }
+                        shape.line_to(at(along(long - r)));
+                        let out = Point {
+                            x: to.x + (next.x - to.x) * r / then,
+                            y: to.y + (next.y - to.y) * r / then,
+                        };
+                        shape.curve_to(at(out), at(to));
+                    }
+                    None => shape.line_to(at(to)),
+                }
+            }
+        }
+        if let Ok(shape) = shape.build() {
+            pen.window.paint_path(shape, colour);
+        }
+    }
+}
+
+fn surrounding(points: &[Point]) -> Option<Rect> {
+    points.iter().map(|p| Rect { x: p.x, y: p.y, width: 0., height: 0. }).reduce(|a, b| a.union(&b))
+}
+
+/// Names, the plate under each cabinet, and rings round what is chosen.
+fn labels(
+    pen: &mut Pen,
+    floor: &Floor,
+    work: Option<&Work>,
+    look: &Look,
+    index: usize,
+    c: &Palette,
+    visible: &Rect,
+) {
+    let Some(place) = floor.cabinet(index) else { return };
+    let s = pen.view.scale;
+    let unit = (UNIT_MM * s) as f32;
+    let dark =
+        look.failure.and_then(|(feed, _)| Some(&work?.analysis.failures[usize::from(feed == Feed::B)].dark));
+    let beside = look.only.is_some() && look.names && unit >= 9.;
+    let mut free_from = f32::NEG_INFINITY;
+    for device in floor.top_down(index) {
+        let Some(at) = floor.seen_at(index, device, look.side) else { continue };
+        if !at.intersects(visible) {
+            continue;
+        }
+        let area = pen.crisp(at);
+        let chosen = look.selection.contains(&device.id);
+        let hovered = look.hover == Some(Hit::Device(device.id.clone()));
+        let slot = Slot::of(device);
+        let is_dark = dark.is_some_and(|d| d.contains_key(&device.id));
+        let ink = if is_dark { c.bad } else { c.ink };
+        if look.names {
+            if slot.fixing == Fixing::Rail {
+                if beside {
+                    let at = point(area.center().x, pen.at(Point { x: 0., y: place.y }).y - px(9.));
+                    let style = Style {
+                        mono: true,
+                        align: TextAlign::Center,
+                        most: 110.,
+                        ground: Some(c.page.opacity(0.9)),
+                        ..style(10., if chosen { c.spark } else { c.muted })
+                    };
+                    pen.text(&device.name, at, style);
+                }
+            } else if beside {
+                let y = f32::from(area.center().y).max(f32::from(pen.bounds.top()) + 8.);
+                if y - free_from >= 11. {
+                    free_from = y;
+                    let edge = pen.at(Point { x: place.x + place.width, y: 0. }).x;
+                    let half = slot.width != nexmap_rack::Width::Full;
+                    let line =
+                        Bounds { origin: point(edge + px(3.), px(y.round())), size: size(px(14.), px(1.)) };
+                    pen.quad(line, if chosen { c.spark } else { c.frame_line });
+                    let style = Style {
+                        weight: FontWeight::MEDIUM,
+                        most: 190.,
+                        ..style(12., if chosen { c.spark } else { ink })
+                    };
+                    let name =
+                        if half { format!("{} ({})", device.name, slot.width) } else { device.name.clone() };
+                    let used = pen.text(&name, point(edge + px(23.), px(y)), style);
+                    let small = Style { mono: true, ..self::style(10., c.muted) };
+                    pen.text(&slot.units(), point(edge + px(23.) + used + px(8.), px(y)), small);
+                }
+            } else if unit >= 7.4 && !hovered && !writes_on_label(s) {
+                on_plate(pen, look, device, area, unit, ink, c);
+            }
+        }
+        if chosen {
+            pen.ring(area.dilate(px(1.)), c.spark, 2.);
+        } else if look.found.contains(&device.id) {
+            pen.ring(area.dilate(px(1.)), c.warning, 1.5);
+        } else if hovered {
+            pen.ring(area, c.ink.opacity(0.55), 1.);
+        }
+    }
+
+    // The plate under the cabinet.
+    let Some(rack) = floor.rack(index) else { return };
+    let foot = pen.at(Point { x: place.x + place.width / 2., y: place.y + place.height });
+    let wide = (place.width * s) as f32;
+    let active = look.active == Some(index);
+    let name = Style {
+        weight: FontWeight::SEMIBOLD,
+        align: TextAlign::Center,
+        most: wide + 60. * s as f32,
+        ..style(
+            if wide > 90. { 13. } else { 10.5 },
+            if active || look.only.is_some() { c.ink } else { c.muted },
+        )
+    };
+    pen.text(&rack.name, foot + point(px(0.), px(20.)), name);
+    let Some(report) = work.and_then(|w| w.analysis.rack(rack.id.as_str())) else { return };
+    if wide > 56. {
+        let line = Style { mono: true, align: TextAlign::Center, most: wide + 20., ..style(10., c.muted) };
+        let text = if wide > 130. {
+            format!("{}/{}U · {}", report.budget.used, report.budget.height, kilowatts(report.budget.watts))
+        } else {
+            format!("{}/{}U", report.budget.used, report.budget.height)
+        };
+        pen.text(&text, foot + point(px(0.), px(36.)), line);
+    }
+    // Health as signal strength, with the number beside it.
+    let colour = band(report.health.band(), c);
+    let bars = (f32::from(report.health.score) / 20.).ceil() as i32;
+    let start = foot + point(px(-22.), px(56.));
+    for i in 0..5 {
+        let tall = 3. + i as f32 * 2.;
+        let bar =
+            Bounds { origin: start + point(px(i as f32 * 4.), px(-tall)), size: size(px(2.5), px(tall)) };
+        pen.quad(bar, if i < bars { colour } else { c.off.opacity(0.7) });
+    }
+    let style = Style { mono: true, weight: FontWeight::MEDIUM, ..style(10.5, colour) };
+    pen.text(&report.health.score.to_string(), start + point(px(24.), px(-5.)), style);
+}
+
+pub fn band(band: Band, c: &Palette) -> Hsla {
+    match band {
+        Band::Good => c.good,
+        Band::Fair => c.warning,
+        Band::Poor => c.bad,
+    }
+}
+
+/// A name written on the unit itself, for a row seen from further back.
+fn on_plate(
+    pen: &mut Pen,
+    look: &Look,
+    device: &nexmap_model::Device,
+    area: Bounds<Pixels>,
+    unit: f32,
+    ink: Hsla,
+    c: &Palette,
+) {
+    let scale = pen.view.scale as f32;
+    let size = (unit * 0.68).clamp(6., 11.);
+    let inset = px(18. * scale + 3.);
+    let half = Slot::of(device).width != nexmap_rack::Width::Full;
+    let most = f32::from(area.size.width) * if half { 0.8 } else { 0.55 };
+    let mut style = Style { weight: FontWeight::MEDIUM, most, ..style(size, ink) };
+    // Ports and blocks behind it would make it hard to read.
+    style.ground = Some(c.material(Material::Plate).opacity(0.94));
+    if look.detail == Detail::Full {
+        style.most = most.min(150.);
+    }
+    let y = area.top() + px(unit / 2.).min(area.size.height / 2.);
+    pen.text(&device.name, point(area.left() + inset, y), style);
+}
+
+/// What the pointer is doing: ghosts, a cable in hand, a box, a lit port.
+fn overlay(pen: &mut Pen, floor: &Floor, look: &Look, c: &Palette) {
+    for ghost in &look.ghosts {
+        let Some(area) = floor.slot_at(ghost.rack, &ghost.slot) else { continue };
+        let area = pen.crisp(area);
+        let colour = if ghost.fits { c.spark } else { c.bad };
+        pen.quad(area, c.page.opacity(0.55));
+        pen.quad(area, colour.opacity(0.22));
+        pen.ring(area, colour, 2.);
+        let middle = area.center();
+        let style = Style {
+            weight: FontWeight::SEMIBOLD,
+            align: TextAlign::Center,
+            ground: Some(c.page.opacity(0.92)),
+            ..style(12., colour)
+        };
+        pen.text(&ghost.label, middle, style);
+    }
+    let port_ring = |pen: &mut Pen, at: &PortRef, colour: Hsla| {
+        if let Some(rect) = port_rect(floor, look, at) {
+            let area = pen.rect(rect).dilate(px(1.5));
+            pen.window.paint_quad(
+                outline(area, colour, BorderStyle::Solid).border_widths(px(2.)).corner_radii(px(2.)),
+            );
+        }
+    };
+    if let Some(trace) = &look.trace {
+        for port in &trace.ports {
+            port_ring(pen, port, c.spark);
+        }
+    }
+    if let Some(Hit::Port(port)) = &look.hover {
+        let ok = look.wire.is_none_or(|(.., ok)| ok);
+        port_ring(pen, port, if ok { c.spark } else { c.bad });
+    }
+    if let Some((from, to, _)) = look.wire {
+        let (a, b) = (pen.at(from), pen.at(to));
+        // It hangs a little, the way a lead in the hand does.
+        let sag = px(((b.x - a.x).abs().min(px(300.)) / px(1.)) * 0.18 + 12.);
+        let middle = point((a.x + b.x) / 2., a.y.max(b.y) + sag);
+        for (width, colour) in [(6., c.spark.opacity(0.3)), (2.5, look.wire_colour)] {
+            let mut shape = PathBuilder::stroke(px(width));
+            shape.move_to(a);
+            shape.curve_to(b, middle);
+            if let Ok(shape) = shape.build() {
+                pen.window.paint_path(shape, colour);
+            }
+        }
+        for end in [a, b] {
+            let dot = Bounds::centered_at(end, size(px(8.), px(8.)));
+            pen.window.paint_quad(fill(dot, c.spark).corner_radii(px(4.)));
+        }
+    }
+    if let Some(area) = look.marquee {
+        let area = pen.rect(area);
+        pen.quad(area, c.spark.opacity(0.08));
+        pen.ring(area, c.spark, 1.);
+    }
+}
+
+/// Where a port is on the floor, when it can be seen.
+pub fn port_rect(floor: &Floor, look: &Look, at: &PortRef) -> Option<Rect> {
+    find_port(floor, look.side, look.only, at)
+}
+
+pub fn find_port(floor: &Floor, view: Side, only: Option<usize>, at: &PortRef) -> Option<Rect> {
+    let device = floor.device(&at.device_id)?;
+    let index = floor.place_of(device.rack_id.as_ref()?)?;
+    if only.is_some_and(|only| only != index) {
+        return None;
+    }
+    let place = floor.seen_at(index, device, view)?;
+    let face = nexmap_rack::faceplate::face_seen(device, view, Detail::Full)?;
+    let port = face.ports.into_iter().find(|p| p.id == at.iface_id)?;
+    Some(Rect { x: place.x + port.rect.x, y: place.y + port.rect.y, ..port.rect })
+}
+
+/// How large the stage draws the racks when nobody has moved it: all of them,
+/// or as much of the row as stays readable, with the active rack in view.
+pub fn fit(floor: &Floor, look: &Look, bounds: Bounds<Pixels>) -> Viewport {
+    let (width, height) = (f64::from(bounds.size.width), f64::from(bounds.size.height));
+    let only = look.only.and_then(|i| floor.cabinet(i));
+    let row = Rect { x: 0., y: 0., width: floor.row.width, height: floor.row.height };
+    let area = only.unwrap_or(row);
+    let small = height < 520.;
+    let top = if only.is_some() { 58. } else { 54. } - if small { 16. } else { 0. };
+    let bottom = if small { 98. } else { 104. };
+    // The column of names needs units tall enough to put one beside each.
+    let tall = (height - top - bottom) / area.height.max(1.) * UNIT_MM >= 9.;
+    let names = if only.is_some() && look.names && tall && width > 480. { 190. } else { 0. };
+    let (left, right) = (40., 28. + names);
+    // Cables between racks run above the row.
+    let crossing = look.cables && only.is_none() && floor.racks.len() > 1;
+    let above = if crossing { 160. } else { 0. };
+    let across = (width - left - right).max(40.) / area.width.max(1.);
+    let down = (height - top - bottom).max(40.) / (area.height + above).max(1.);
+    let scale = across.min(down).min(1.3);
+    // Below this the names on the gear could not be read.
+    let readable = down.min(0.23);
+    let scale = if only.is_none() && scale < readable { readable } else { scale };
+    let y = top + above * scale + ((height - top - bottom) - (area.height + above) * scale).max(0.) / 2.;
+    let room = width - left - right;
+    let x = if area.width * scale <= room {
+        left + (room - area.width * scale) / 2. - area.x * scale
+    } else {
+        let active = look.active.and_then(|i| floor.cabinet(i)).unwrap_or(area);
+        let centred = width / 2. - active.center().x * scale;
+        centred.clamp(width - right - area.width * scale, left)
+    };
+    Viewport { scale, offset: Point { x, y: y - area.y * scale } }
+}
+
+/// A small picture of the first rack on a floor, standing at the foot of its
+/// box. `tallest` units would fill the height, so pictures share a scale.
+pub fn miniature(
+    floor: &Floor,
+    faces: &mut Faces,
+    side: Side,
+    tallest: f64,
+    bounds: Bounds<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let Some(place) = floor.cabinet(0) else { return };
+    let colours = Palette::of(cx);
+    let (width, height) = (f64::from(bounds.size.width), f64::from(bounds.size.height));
+    let scale = ((height - 5.) / (tallest * UNIT_MM + 2. * CABINET_END_MM)).min(width / place.width);
+    let offset =
+        Point { x: (width - place.width * scale) / 2., y: height - 5. - (place.y + place.height) * scale };
+    let look = Look { view: Viewport { offset, scale }, side, ..Look::plain() };
+    let visible = Rect { x: -1e4, y: -1e4, width: 2e4, height: 2e4 };
+    let mut pen = Pen { bounds, view: look.view, window, cx };
+    layer(&mut pen, |pen| {
+        cabinet(pen, floor, &look, 0, &colours, &visible);
+        gear(pen, floor, None, &look, faces, 0, &colours, &visible);
+    });
+}
+
+/// One face on its own, filling the width of its box.
+pub fn portrait(plan: &Plan, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+    let colours = Palette::of(cx);
+    let (width, height) = (f64::from(bounds.size.width), f64::from(bounds.size.height));
+    let scale = (width / plan.width).min(height / plan.height);
+    let offset = Point { x: (width - plan.width * scale) / 2., y: (height - plan.height * scale) / 2. };
+    let floor = Floor::new(&nexmap_model::Document::new(""));
+    let look = Look { view: Viewport { offset, scale }, ..Look::plain() };
+    let mut pen = Pen { bounds, view: look.view, window, cx };
+    let place = Rect { x: 0., y: 0., width: plan.width, height: plan.height };
+    layer(&mut pen, |pen| {
+        face(pen, &floor, &look, &Id::from(""), plan, place, &colours, false);
+        let edge = pen.crisp(place);
+        pen.ring(edge, colours.frame_line, 1.);
+    });
+}
+
+impl Look {
+    /// Nothing chosen, nothing going on.
+    pub fn plain() -> Self {
+        Self {
+            view: Viewport::default(),
+            side: Side::Front,
+            only: Some(0),
+            active: None,
+            detail: Detail::Low,
+            names: false,
+            cables: false,
+            selection: HashSet::new(),
+            cable: None,
+            hover: None,
+            trace: None,
+            traced: 1.,
+            ghosts: Vec::new(),
+            lit: None,
+            failure: None,
+            tints: Rc::default(),
+            wire: None,
+            wire_colour: gpui_kit::black(),
+            marquee: None,
+            found: HashSet::new(),
+        }
+    }
+}

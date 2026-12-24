@@ -1,7 +1,23 @@
-//! The rack designer.
+//! The rack designer: the racks of an open project, what is in them, how they
+//! are powered and cabled, and what to put right.
 
-/// Pictures of this screen.
+mod bits;
+mod checks;
+mod commands;
+mod dialogs;
+mod floor;
+mod inspector;
+mod library;
+mod paint;
+mod palette;
+mod schedules;
+mod screen;
 #[cfg(feature = "frames")]
-pub fn shots() -> Vec<crate::frames::Shot> {
-    Vec::new()
-}
+mod shots;
+mod stage;
+mod view;
+
+pub use commands::init;
+#[cfg(feature = "frames")]
+pub use shots::shots;
+pub use view::{Lens, RackDesigner, RackEvent, Schedule};
