@@ -12,6 +12,7 @@ pub mod home;
 pub mod intro;
 pub mod keys;
 pub mod menus;
+pub mod origin;
 pub mod overlay;
 pub mod palette;
 pub mod place;

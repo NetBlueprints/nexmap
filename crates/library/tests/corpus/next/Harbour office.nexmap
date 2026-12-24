@@ -1,0 +1,6926 @@
+{
+  "schemaVersion": 8,
+  "madeWith": "nexmap-desktop",
+  "appVersion": "0.2.0",
+  "project": {
+    "id": "project-harbour-office",
+    "name": "Harbour office",
+    "createdAt": "2026-12-24T09:30:00Z",
+    "updatedAt": "2026-12-24T09:30:00Z",
+    "description": "Second issue",
+    "units": "px",
+    "fromElsewhere": {
+      "of": "project",
+      "deep": [
+        1,
+        2.5,
+        null,
+        true,
+        {
+          "word": "kept"
+        }
+      ]
+    }
+  },
+  "layers": [
+    {
+      "id": "layer-main",
+      "name": "main",
+      "visible": true,
+      "locked": false,
+      "order": 0,
+      "fromElsewhere": {
+        "of": "layer",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "layer-notes",
+      "name": "notes",
+      "visible": false,
+      "locked": true,
+      "order": 1,
+      "fromElsewhere": {
+        "of": "layer",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    }
+  ],
+  "devices": [
+    {
+      "id": "device-router",
+      "kind": "device",
+      "type": "router",
+      "name": "Kestrel 0",
+      "x": 0.5,
+      "y": 0,
+      "width": 56,
+      "height": 40,
+      "layerId": "layer-main",
+      "vendor": "Example Networks",
+      "model": "EX-1000",
+      "role": "core",
+      "location": "Comms room",
+      "locationId": "place-room",
+      "managementIp": "192.0.2.10",
+      "notes": "Čeština, 東京 and an emoji 🛰",
+      "descriptionHtml": "<p>Uplink <b>A</b></p>",
+      "iconScale": 1.25,
+      "labelHeight": 12,
+      "fill": "#22d3ee",
+      "rackId": "rack-1",
+      "ru": 1,
+      "ruSpan": 1,
+      "mount": "rack",
+      "side": "front",
+      "bay": "full",
+      "watts": 150.5,
+      "weightKg": 4.5,
+      "depthMm": 320,
+      "rackAccessory": "cable-manager",
+      "topologyRole": "logical",
+      "priceUsd": 1299.99,
+      "airflow": "front-to-rear",
+      "powerFeed": "A",
+      "ratedAmps": 16,
+      "ratedVolts": 230,
+      "ratedPhases": 1,
+      "ratedWatts": 3680,
+      "status": "planned",
+      "serial": "SN-0000",
+      "assetTag": "TAG-0000",
+      "owner": "Network team",
+      "warrantyExpiry": "2029-06-30",
+      "locked": true,
+      "z": 0,
+      "groupId": "group-1",
+      "interfaces": [
+        {
+          "id": "device-router-port-0",
+          "name": "ge-0/0/0",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "front",
+          "throughTo": "device-router-port-1",
+          "ip": "192.0.2.1/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "id": "device-router-port-1",
+          "name": "ge-0/0/1",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "rear",
+          "throughTo": "device-router-port-0",
+          "ip": "192.0.2.2/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "fromElsewhere": {
+        "of": "device",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "device-switch",
+      "kind": "device",
+      "type": "switch",
+      "name": "Kestrel 1",
+      "x": 120.5,
+      "y": 0,
+      "width": 56,
+      "height": 40,
+      "layerId": "layer-main",
+      "vendor": "Example Networks",
+      "model": "EX-1000",
+      "role": "access",
+      "location": "Comms room",
+      "locationId": "place-room",
+      "managementIp": "192.0.2.11",
+      "notes": "Čeština, 東京 and an emoji 🛰",
+      "descriptionHtml": "<p>Uplink <b>A</b></p>",
+      "iconScale": 1.25,
+      "labelHeight": 12,
+      "fill": "#22d3ee",
+      "rackId": "rack-1",
+      "ru": 2,
+      "ruSpan": 1,
+      "mount": "rail",
+      "side": "rear",
+      "bay": "left",
+      "watts": 150.5,
+      "weightKg": 4.5,
+      "depthMm": 320,
+      "rackAccessory": "none",
+      "topologyRole": "physical-only",
+      "priceUsd": 1299.99,
+      "airflow": "rear-to-front",
+      "powerFeed": "B",
+      "ratedAmps": 16,
+      "ratedVolts": 230,
+      "ratedPhases": 1,
+      "ratedWatts": 3680,
+      "status": "active",
+      "serial": "SN-0001",
+      "assetTag": "TAG-0001",
+      "owner": "Network team",
+      "warrantyExpiry": "2029-06-30",
+      "locked": false,
+      "z": 1,
+      "groupId": "group-1",
+      "interfaces": [
+        {
+          "id": "device-switch-port-0",
+          "name": "ge-0/0/0",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "front",
+          "throughTo": "device-switch-port-1",
+          "ip": "192.0.2.1/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "id": "device-switch-port-1",
+          "name": "ge-0/0/1",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "rear",
+          "throughTo": "device-switch-port-0",
+          "ip": "192.0.2.2/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "fromElsewhere": {
+        "of": "device",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "device-firewall",
+      "kind": "device",
+      "type": "firewall",
+      "name": "Kestrel 2",
+      "x": 240.5,
+      "y": 0,
+      "width": 56,
+      "height": 40,
+      "layerId": "layer-main",
+      "vendor": "Example Networks",
+      "model": "EX-1000",
+      "role": "firewall",
+      "location": "Comms room",
+      "locationId": "place-room",
+      "managementIp": "192.0.2.12",
+      "notes": "Čeština, 東京 and an emoji 🛰",
+      "descriptionHtml": "<p>Uplink <b>A</b></p>",
+      "iconScale": 1.25,
+      "labelHeight": 12,
+      "fill": "#22d3ee",
+      "rackId": "rack-1",
+      "ru": 3,
+      "ruSpan": 1,
+      "mount": "rack",
+      "side": "front",
+      "bay": "right",
+      "watts": 150.5,
+      "weightKg": 4.5,
+      "depthMm": 320,
+      "rackAccessory": "cable-manager",
+      "topologyRole": "logical",
+      "priceUsd": 1299.99,
+      "airflow": "side",
+      "powerFeed": "AB",
+      "ratedAmps": 16,
+      "ratedVolts": 230,
+      "ratedPhases": 1,
+      "ratedWatts": 3680,
+      "status": "maintenance",
+      "serial": "SN-0002",
+      "assetTag": "TAG-0002",
+      "owner": "Network team",
+      "warrantyExpiry": "2029-06-30",
+      "locked": true,
+      "z": 2,
+      "groupId": "group-1",
+      "interfaces": [
+        {
+          "id": "device-firewall-port-0",
+          "name": "ge-0/0/0",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "front",
+          "throughTo": "device-firewall-port-1",
+          "ip": "192.0.2.1/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "id": "device-firewall-port-1",
+          "name": "ge-0/0/1",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "rear",
+          "throughTo": "device-firewall-port-0",
+          "ip": "192.0.2.2/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "fromElsewhere": {
+        "of": "device",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "device-access-point",
+      "kind": "device",
+      "type": "access-point",
+      "name": "Kestrel 3",
+      "x": 360.5,
+      "y": 0,
+      "width": 56,
+      "height": 40,
+      "layerId": "layer-main",
+      "vendor": "Example Networks",
+      "model": "EX-1000",
+      "role": "core",
+      "location": "Comms room",
+      "locationId": "place-room",
+      "managementIp": "192.0.2.13",
+      "notes": "Čeština, 東京 and an emoji 🛰",
+      "descriptionHtml": "<p>Uplink <b>A</b></p>",
+      "iconScale": 1.25,
+      "labelHeight": 12,
+      "fill": "#22d3ee",
+      "rackId": "rack-1",
+      "ru": 4,
+      "ruSpan": 1,
+      "mount": "rail",
+      "side": "rear",
+      "bay": "full",
+      "watts": 150.5,
+      "weightKg": 4.5,
+      "depthMm": 320,
+      "rackAccessory": "none",
+      "topologyRole": "physical-only",
+      "priceUsd": 1299.99,
+      "airflow": "front-to-rear",
+      "powerFeed": "A",
+      "ratedAmps": 16,
+      "ratedVolts": 230,
+      "ratedPhases": 1,
+      "ratedWatts": 3680,
+      "status": "decommissioned",
+      "serial": "SN-0003",
+      "assetTag": "TAG-0003",
+      "owner": "Network team",
+      "warrantyExpiry": "2029-06-30",
+      "locked": false,
+      "z": 3,
+      "groupId": "group-1",
+      "interfaces": [
+        {
+          "id": "device-access-point-port-0",
+          "name": "ge-0/0/0",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "front",
+          "throughTo": "device-access-point-port-1",
+          "ip": "192.0.2.1/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "id": "device-access-point-port-1",
+          "name": "ge-0/0/1",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "rear",
+          "throughTo": "device-access-point-port-0",
+          "ip": "192.0.2.2/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "fromElsewhere": {
+        "of": "device",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "device-wireless-controller",
+      "kind": "device",
+      "type": "wireless-controller",
+      "name": "Kestrel 4",
+      "x": 480.5,
+      "y": 0,
+      "width": 56,
+      "height": 40,
+      "layerId": "layer-main",
+      "vendor": "Example Networks",
+      "model": "EX-1000",
+      "role": "access",
+      "location": "Comms room",
+      "locationId": "place-room",
+      "managementIp": "192.0.2.14",
+      "notes": "Čeština, 東京 and an emoji 🛰",
+      "descriptionHtml": "<p>Uplink <b>A</b></p>",
+      "iconScale": 1.25,
+      "labelHeight": 12,
+      "fill": "#22d3ee",
+      "rackId": "rack-1",
+      "ru": 5,
+      "ruSpan": 1,
+      "mount": "rack",
+      "side": "front",
+      "bay": "left",
+      "watts": 150.5,
+      "weightKg": 4.5,
+      "depthMm": 320,
+      "rackAccessory": "cable-manager",
+      "topologyRole": "logical",
+      "priceUsd": 1299.99,
+      "airflow": "rear-to-front",
+      "powerFeed": "B",
+      "ratedAmps": 16,
+      "ratedVolts": 230,
+      "ratedPhases": 1,
+      "ratedWatts": 3680,
+      "status": "planned",
+      "serial": "SN-0004",
+      "assetTag": "TAG-0004",
+      "owner": "Network team",
+      "warrantyExpiry": "2029-06-30",
+      "locked": true,
+      "z": 4,
+      "groupId": "group-1",
+      "interfaces": [
+        {
+          "id": "device-wireless-controller-port-0",
+          "name": "ge-0/0/0",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "front",
+          "throughTo": "device-wireless-controller-port-1",
+          "ip": "192.0.2.1/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "id": "device-wireless-controller-port-1",
+          "name": "ge-0/0/1",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "rear",
+          "throughTo": "device-wireless-controller-port-0",
+          "ip": "192.0.2.2/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "fromElsewhere": {
+        "of": "device",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "device-server",
+      "kind": "device",
+      "type": "server",
+      "name": "Kestrel 5",
+      "x": 600.5,
+      "y": 0,
+      "width": 56,
+      "height": 40,
+      "layerId": "layer-main",
+      "vendor": "Example Networks",
+      "model": "EX-1000",
+      "role": "firewall",
+      "location": "Comms room",
+      "locationId": "place-room",
+      "managementIp": "192.0.2.15",
+      "notes": "Čeština, 東京 and an emoji 🛰",
+      "descriptionHtml": "<p>Uplink <b>A</b></p>",
+      "iconScale": 1.25,
+      "labelHeight": 12,
+      "fill": "#22d3ee",
+      "rackId": "rack-1",
+      "ru": 6,
+      "ruSpan": 1,
+      "mount": "rail",
+      "side": "rear",
+      "bay": "right",
+      "watts": 150.5,
+      "weightKg": 4.5,
+      "depthMm": 320,
+      "rackAccessory": "none",
+      "topologyRole": "physical-only",
+      "priceUsd": 1299.99,
+      "airflow": "side",
+      "powerFeed": "AB",
+      "ratedAmps": 16,
+      "ratedVolts": 230,
+      "ratedPhases": 1,
+      "ratedWatts": 3680,
+      "status": "active",
+      "serial": "SN-0005",
+      "assetTag": "TAG-0005",
+      "owner": "Network team",
+      "warrantyExpiry": "2029-06-30",
+      "locked": false,
+      "z": 5,
+      "groupId": "group-1",
+      "interfaces": [
+        {
+          "id": "device-server-port-0",
+          "name": "ge-0/0/0",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "front",
+          "throughTo": "device-server-port-1",
+          "ip": "192.0.2.1/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "id": "device-server-port-1",
+          "name": "ge-0/0/1",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "rear",
+          "throughTo": "device-server-port-0",
+          "ip": "192.0.2.2/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "fromElsewhere": {
+        "of": "device",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "device-storage",
+      "kind": "device",
+      "type": "storage",
+      "name": "Kestrel 6",
+      "x": 720.5,
+      "y": 0,
+      "width": 56,
+      "height": 40,
+      "layerId": "layer-main",
+      "vendor": "Example Networks",
+      "model": "EX-1000",
+      "role": "core",
+      "location": "Comms room",
+      "locationId": "place-room",
+      "managementIp": "192.0.2.16",
+      "notes": "Čeština, 東京 and an emoji 🛰",
+      "descriptionHtml": "<p>Uplink <b>A</b></p>",
+      "iconScale": 1.25,
+      "labelHeight": 12,
+      "fill": "#22d3ee",
+      "rackId": "rack-1",
+      "ru": 7,
+      "ruSpan": 1,
+      "mount": "rack",
+      "side": "front",
+      "bay": "full",
+      "watts": 150.5,
+      "weightKg": 4.5,
+      "depthMm": 320,
+      "rackAccessory": "cable-manager",
+      "topologyRole": "logical",
+      "priceUsd": 1299.99,
+      "airflow": "front-to-rear",
+      "powerFeed": "A",
+      "ratedAmps": 16,
+      "ratedVolts": 230,
+      "ratedPhases": 1,
+      "ratedWatts": 3680,
+      "status": "maintenance",
+      "serial": "SN-0006",
+      "assetTag": "TAG-0006",
+      "owner": "Network team",
+      "warrantyExpiry": "2029-06-30",
+      "locked": true,
+      "z": 6,
+      "groupId": "group-1",
+      "interfaces": [
+        {
+          "id": "device-storage-port-0",
+          "name": "ge-0/0/0",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "front",
+          "throughTo": "device-storage-port-1",
+          "ip": "192.0.2.1/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "id": "device-storage-port-1",
+          "name": "ge-0/0/1",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "rear",
+          "throughTo": "device-storage-port-0",
+          "ip": "192.0.2.2/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "fromElsewhere": {
+        "of": "device",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "device-load-balancer",
+      "kind": "device",
+      "type": "load-balancer",
+      "name": "Kestrel 7",
+      "x": 0.5,
+      "y": 90,
+      "width": 56,
+      "height": 40,
+      "layerId": "layer-main",
+      "vendor": "Example Networks",
+      "model": "EX-1000",
+      "role": "access",
+      "location": "Comms room",
+      "locationId": "place-room",
+      "managementIp": "192.0.2.17",
+      "notes": "Čeština, 東京 and an emoji 🛰",
+      "descriptionHtml": "<p>Uplink <b>A</b></p>",
+      "iconScale": 1.25,
+      "labelHeight": 12,
+      "fill": "#22d3ee",
+      "rackId": "rack-1",
+      "ru": 8,
+      "ruSpan": 1,
+      "mount": "rail",
+      "side": "rear",
+      "bay": "left",
+      "watts": 150.5,
+      "weightKg": 4.5,
+      "depthMm": 320,
+      "rackAccessory": "none",
+      "topologyRole": "physical-only",
+      "priceUsd": 1299.99,
+      "airflow": "rear-to-front",
+      "powerFeed": "B",
+      "ratedAmps": 16,
+      "ratedVolts": 230,
+      "ratedPhases": 1,
+      "ratedWatts": 3680,
+      "status": "decommissioned",
+      "serial": "SN-0007",
+      "assetTag": "TAG-0007",
+      "owner": "Network team",
+      "warrantyExpiry": "2029-06-30",
+      "locked": false,
+      "z": 7,
+      "groupId": "group-1",
+      "interfaces": [
+        {
+          "id": "device-load-balancer-port-0",
+          "name": "ge-0/0/0",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "front",
+          "throughTo": "device-load-balancer-port-1",
+          "ip": "192.0.2.1/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "id": "device-load-balancer-port-1",
+          "name": "ge-0/0/1",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "rear",
+          "throughTo": "device-load-balancer-port-0",
+          "ip": "192.0.2.2/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "fromElsewhere": {
+        "of": "device",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "device-end-user",
+      "kind": "device",
+      "type": "end-user",
+      "name": "Kestrel 8",
+      "x": 120.5,
+      "y": 90,
+      "width": 56,
+      "height": 40,
+      "layerId": "layer-main",
+      "vendor": "Example Networks",
+      "model": "EX-1000",
+      "role": "firewall",
+      "location": "Comms room",
+      "locationId": "place-room",
+      "managementIp": "192.0.2.18",
+      "notes": "Čeština, 東京 and an emoji 🛰",
+      "descriptionHtml": "<p>Uplink <b>A</b></p>",
+      "iconScale": 1.25,
+      "labelHeight": 12,
+      "fill": "#22d3ee",
+      "rackId": "rack-1",
+      "ru": 9,
+      "ruSpan": 1,
+      "mount": "rack",
+      "side": "front",
+      "bay": "right",
+      "watts": 150.5,
+      "weightKg": 4.5,
+      "depthMm": 320,
+      "rackAccessory": "cable-manager",
+      "topologyRole": "logical",
+      "priceUsd": 1299.99,
+      "airflow": "side",
+      "powerFeed": "AB",
+      "ratedAmps": 16,
+      "ratedVolts": 230,
+      "ratedPhases": 1,
+      "ratedWatts": 3680,
+      "status": "planned",
+      "serial": "SN-0008",
+      "assetTag": "TAG-0008",
+      "owner": "Network team",
+      "warrantyExpiry": "2029-06-30",
+      "locked": true,
+      "z": 8,
+      "groupId": "group-1",
+      "interfaces": [
+        {
+          "id": "device-end-user-port-0",
+          "name": "ge-0/0/0",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "front",
+          "throughTo": "device-end-user-port-1",
+          "ip": "192.0.2.1/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "id": "device-end-user-port-1",
+          "name": "ge-0/0/1",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "rear",
+          "throughTo": "device-end-user-port-0",
+          "ip": "192.0.2.2/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "fromElsewhere": {
+        "of": "device",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "device-printer",
+      "kind": "device",
+      "type": "printer",
+      "name": "Kestrel 9",
+      "x": 240.5,
+      "y": 90,
+      "width": 56,
+      "height": 40,
+      "layerId": "layer-main",
+      "vendor": "Example Networks",
+      "model": "EX-1000",
+      "role": "core",
+      "location": "Comms room",
+      "locationId": "place-room",
+      "managementIp": "192.0.2.19",
+      "notes": "Čeština, 東京 and an emoji 🛰",
+      "descriptionHtml": "<p>Uplink <b>A</b></p>",
+      "iconScale": 1.25,
+      "labelHeight": 12,
+      "fill": "#22d3ee",
+      "rackId": "rack-1",
+      "ru": 10,
+      "ruSpan": 1,
+      "mount": "rail",
+      "side": "rear",
+      "bay": "full",
+      "watts": 150.5,
+      "weightKg": 4.5,
+      "depthMm": 320,
+      "rackAccessory": "none",
+      "topologyRole": "physical-only",
+      "priceUsd": 1299.99,
+      "airflow": "front-to-rear",
+      "powerFeed": "A",
+      "ratedAmps": 16,
+      "ratedVolts": 230,
+      "ratedPhases": 1,
+      "ratedWatts": 3680,
+      "status": "active",
+      "serial": "SN-0009",
+      "assetTag": "TAG-0009",
+      "owner": "Network team",
+      "warrantyExpiry": "2029-06-30",
+      "locked": false,
+      "z": 9,
+      "groupId": "group-1",
+      "interfaces": [
+        {
+          "id": "device-printer-port-0",
+          "name": "ge-0/0/0",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "front",
+          "throughTo": "device-printer-port-1",
+          "ip": "192.0.2.1/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "id": "device-printer-port-1",
+          "name": "ge-0/0/1",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "rear",
+          "throughTo": "device-printer-port-0",
+          "ip": "192.0.2.2/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "fromElsewhere": {
+        "of": "device",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "device-iot",
+      "kind": "device",
+      "type": "iot",
+      "name": "Kestrel 10",
+      "x": 360.5,
+      "y": 90,
+      "width": 56,
+      "height": 40,
+      "layerId": "layer-main",
+      "vendor": "Example Networks",
+      "model": "EX-1000",
+      "role": "access",
+      "location": "Comms room",
+      "locationId": "place-room",
+      "managementIp": "192.0.2.20",
+      "notes": "Čeština, 東京 and an emoji 🛰",
+      "descriptionHtml": "<p>Uplink <b>A</b></p>",
+      "iconScale": 1.25,
+      "labelHeight": 12,
+      "fill": "#22d3ee",
+      "rackId": "rack-1",
+      "ru": 11,
+      "ruSpan": 1,
+      "mount": "rack",
+      "side": "front",
+      "bay": "left",
+      "watts": 150.5,
+      "weightKg": 4.5,
+      "depthMm": 320,
+      "rackAccessory": "cable-manager",
+      "topologyRole": "logical",
+      "priceUsd": 1299.99,
+      "airflow": "rear-to-front",
+      "powerFeed": "B",
+      "ratedAmps": 16,
+      "ratedVolts": 230,
+      "ratedPhases": 1,
+      "ratedWatts": 3680,
+      "status": "maintenance",
+      "serial": "SN-0010",
+      "assetTag": "TAG-0010",
+      "owner": "Network team",
+      "warrantyExpiry": "2029-06-30",
+      "locked": true,
+      "z": 10,
+      "groupId": "group-1",
+      "interfaces": [
+        {
+          "id": "device-iot-port-0",
+          "name": "ge-0/0/0",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "front",
+          "throughTo": "device-iot-port-1",
+          "ip": "192.0.2.1/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "id": "device-iot-port-1",
+          "name": "ge-0/0/1",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "rear",
+          "throughTo": "device-iot-port-0",
+          "ip": "192.0.2.2/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "fromElsewhere": {
+        "of": "device",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "device-isp",
+      "kind": "device",
+      "type": "isp",
+      "name": "Kestrel 11",
+      "x": 480.5,
+      "y": 90,
+      "width": 56,
+      "height": 40,
+      "layerId": "layer-main",
+      "vendor": "Example Networks",
+      "model": "EX-1000",
+      "role": "firewall",
+      "location": "Comms room",
+      "locationId": "place-room",
+      "managementIp": "192.0.2.21",
+      "notes": "Čeština, 東京 and an emoji 🛰",
+      "descriptionHtml": "<p>Uplink <b>A</b></p>",
+      "iconScale": 1.25,
+      "labelHeight": 12,
+      "fill": "#22d3ee",
+      "rackId": "rack-1",
+      "ru": 12,
+      "ruSpan": 1,
+      "mount": "rail",
+      "side": "rear",
+      "bay": "right",
+      "watts": 150.5,
+      "weightKg": 4.5,
+      "depthMm": 320,
+      "rackAccessory": "none",
+      "topologyRole": "physical-only",
+      "priceUsd": 1299.99,
+      "airflow": "side",
+      "powerFeed": "AB",
+      "ratedAmps": 16,
+      "ratedVolts": 230,
+      "ratedPhases": 1,
+      "ratedWatts": 3680,
+      "status": "decommissioned",
+      "serial": "SN-0011",
+      "assetTag": "TAG-0011",
+      "owner": "Network team",
+      "warrantyExpiry": "2029-06-30",
+      "locked": false,
+      "z": 11,
+      "groupId": "group-1",
+      "interfaces": [
+        {
+          "id": "device-isp-port-0",
+          "name": "ge-0/0/0",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "front",
+          "throughTo": "device-isp-port-1",
+          "ip": "192.0.2.1/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "id": "device-isp-port-1",
+          "name": "ge-0/0/1",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "rear",
+          "throughTo": "device-isp-port-0",
+          "ip": "192.0.2.2/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "fromElsewhere": {
+        "of": "device",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "device-cloud",
+      "kind": "device",
+      "type": "cloud",
+      "name": "Kestrel 12",
+      "x": 600.5,
+      "y": 90,
+      "width": 56,
+      "height": 40,
+      "layerId": "layer-main",
+      "vendor": "Example Networks",
+      "model": "EX-1000",
+      "role": "core",
+      "location": "Comms room",
+      "locationId": "place-room",
+      "managementIp": "192.0.2.22",
+      "notes": "Čeština, 東京 and an emoji 🛰",
+      "descriptionHtml": "<p>Uplink <b>A</b></p>",
+      "iconScale": 1.25,
+      "labelHeight": 12,
+      "fill": "#22d3ee",
+      "rackId": "rack-1",
+      "ru": 13,
+      "ruSpan": 1,
+      "mount": "rack",
+      "side": "front",
+      "bay": "full",
+      "watts": 150.5,
+      "weightKg": 4.5,
+      "depthMm": 320,
+      "rackAccessory": "cable-manager",
+      "topologyRole": "logical",
+      "priceUsd": 1299.99,
+      "airflow": "front-to-rear",
+      "powerFeed": "A",
+      "ratedAmps": 16,
+      "ratedVolts": 230,
+      "ratedPhases": 1,
+      "ratedWatts": 3680,
+      "status": "planned",
+      "serial": "SN-0012",
+      "assetTag": "TAG-0012",
+      "owner": "Network team",
+      "warrantyExpiry": "2029-06-30",
+      "locked": true,
+      "z": 12,
+      "groupId": "group-1",
+      "interfaces": [
+        {
+          "id": "device-cloud-port-0",
+          "name": "ge-0/0/0",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "front",
+          "throughTo": "device-cloud-port-1",
+          "ip": "192.0.2.1/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "id": "device-cloud-port-1",
+          "name": "ge-0/0/1",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "rear",
+          "throughTo": "device-cloud-port-0",
+          "ip": "192.0.2.2/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "fromElsewhere": {
+        "of": "device",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "device-vm",
+      "kind": "device",
+      "type": "vm",
+      "name": "Kestrel 13",
+      "x": 720.5,
+      "y": 90,
+      "width": 56,
+      "height": 40,
+      "layerId": "layer-main",
+      "vendor": "Example Networks",
+      "model": "EX-1000",
+      "role": "access",
+      "location": "Comms room",
+      "locationId": "place-room",
+      "managementIp": "192.0.2.23",
+      "notes": "Čeština, 東京 and an emoji 🛰",
+      "descriptionHtml": "<p>Uplink <b>A</b></p>",
+      "iconScale": 1.25,
+      "labelHeight": 12,
+      "fill": "#22d3ee",
+      "rackId": "rack-1",
+      "ru": 14,
+      "ruSpan": 1,
+      "mount": "rail",
+      "side": "rear",
+      "bay": "left",
+      "watts": 150.5,
+      "weightKg": 4.5,
+      "depthMm": 320,
+      "rackAccessory": "none",
+      "topologyRole": "physical-only",
+      "priceUsd": 1299.99,
+      "airflow": "rear-to-front",
+      "powerFeed": "B",
+      "ratedAmps": 16,
+      "ratedVolts": 230,
+      "ratedPhases": 1,
+      "ratedWatts": 3680,
+      "status": "active",
+      "serial": "SN-0013",
+      "assetTag": "TAG-0013",
+      "owner": "Network team",
+      "warrantyExpiry": "2029-06-30",
+      "locked": false,
+      "z": 13,
+      "groupId": "group-1",
+      "interfaces": [
+        {
+          "id": "device-vm-port-0",
+          "name": "ge-0/0/0",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "front",
+          "throughTo": "device-vm-port-1",
+          "ip": "192.0.2.1/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "id": "device-vm-port-1",
+          "name": "ge-0/0/1",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "rear",
+          "throughTo": "device-vm-port-0",
+          "ip": "192.0.2.2/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "fromElsewhere": {
+        "of": "device",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "device-container",
+      "kind": "device",
+      "type": "container",
+      "name": "Kestrel 14",
+      "x": 0.5,
+      "y": 180,
+      "width": 56,
+      "height": 40,
+      "layerId": "layer-main",
+      "vendor": "Example Networks",
+      "model": "EX-1000",
+      "role": "firewall",
+      "location": "Comms room",
+      "locationId": "place-room",
+      "managementIp": "192.0.2.24",
+      "notes": "Čeština, 東京 and an emoji 🛰",
+      "descriptionHtml": "<p>Uplink <b>A</b></p>",
+      "iconScale": 1.25,
+      "labelHeight": 12,
+      "fill": "#22d3ee",
+      "rackId": "rack-1",
+      "ru": 15,
+      "ruSpan": 1,
+      "mount": "rack",
+      "side": "front",
+      "bay": "right",
+      "watts": 150.5,
+      "weightKg": 4.5,
+      "depthMm": 320,
+      "rackAccessory": "cable-manager",
+      "topologyRole": "logical",
+      "priceUsd": 1299.99,
+      "airflow": "side",
+      "powerFeed": "AB",
+      "ratedAmps": 16,
+      "ratedVolts": 230,
+      "ratedPhases": 1,
+      "ratedWatts": 3680,
+      "status": "maintenance",
+      "serial": "SN-0014",
+      "assetTag": "TAG-0014",
+      "owner": "Network team",
+      "warrantyExpiry": "2029-06-30",
+      "locked": true,
+      "z": 14,
+      "groupId": "group-1",
+      "interfaces": [
+        {
+          "id": "device-container-port-0",
+          "name": "ge-0/0/0",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "front",
+          "throughTo": "device-container-port-1",
+          "ip": "192.0.2.1/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "id": "device-container-port-1",
+          "name": "ge-0/0/1",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "rear",
+          "throughTo": "device-container-port-0",
+          "ip": "192.0.2.2/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "fromElsewhere": {
+        "of": "device",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "device-rack",
+      "kind": "device",
+      "type": "rack",
+      "name": "Kestrel 15",
+      "x": 120.5,
+      "y": 180,
+      "width": 56,
+      "height": 40,
+      "layerId": "layer-main",
+      "vendor": "Example Networks",
+      "model": "EX-1000",
+      "role": "core",
+      "location": "Comms room",
+      "locationId": "place-room",
+      "managementIp": "192.0.2.25",
+      "notes": "Čeština, 東京 and an emoji 🛰",
+      "descriptionHtml": "<p>Uplink <b>A</b></p>",
+      "iconScale": 1.25,
+      "labelHeight": 12,
+      "fill": "#22d3ee",
+      "rackId": "rack-1",
+      "ru": 16,
+      "ruSpan": 1,
+      "mount": "rail",
+      "side": "rear",
+      "bay": "full",
+      "watts": 150.5,
+      "weightKg": 4.5,
+      "depthMm": 320,
+      "rackAccessory": "none",
+      "topologyRole": "physical-only",
+      "priceUsd": 1299.99,
+      "airflow": "front-to-rear",
+      "powerFeed": "A",
+      "ratedAmps": 16,
+      "ratedVolts": 230,
+      "ratedPhases": 1,
+      "ratedWatts": 3680,
+      "status": "decommissioned",
+      "serial": "SN-0015",
+      "assetTag": "TAG-0015",
+      "owner": "Network team",
+      "warrantyExpiry": "2029-06-30",
+      "locked": false,
+      "z": 15,
+      "groupId": "group-1",
+      "interfaces": [
+        {
+          "id": "device-rack-port-0",
+          "name": "ge-0/0/0",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "front",
+          "throughTo": "device-rack-port-1",
+          "ip": "192.0.2.1/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "id": "device-rack-port-1",
+          "name": "ge-0/0/1",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "rear",
+          "throughTo": "device-rack-port-0",
+          "ip": "192.0.2.2/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "fromElsewhere": {
+        "of": "device",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "device-patch-panel",
+      "kind": "device",
+      "type": "patch-panel",
+      "name": "Kestrel 16",
+      "x": 240.5,
+      "y": 180,
+      "width": 56,
+      "height": 40,
+      "layerId": "layer-main",
+      "vendor": "Example Networks",
+      "model": "EX-1000",
+      "role": "access",
+      "location": "Comms room",
+      "locationId": "place-room",
+      "managementIp": "192.0.2.26",
+      "notes": "Čeština, 東京 and an emoji 🛰",
+      "descriptionHtml": "<p>Uplink <b>A</b></p>",
+      "iconScale": 1.25,
+      "labelHeight": 12,
+      "fill": "#22d3ee",
+      "rackId": "rack-1",
+      "ru": 17,
+      "ruSpan": 1,
+      "mount": "rack",
+      "side": "front",
+      "bay": "left",
+      "watts": 150.5,
+      "weightKg": 4.5,
+      "depthMm": 320,
+      "rackAccessory": "cable-manager",
+      "topologyRole": "logical",
+      "priceUsd": 1299.99,
+      "airflow": "rear-to-front",
+      "powerFeed": "B",
+      "ratedAmps": 16,
+      "ratedVolts": 230,
+      "ratedPhases": 1,
+      "ratedWatts": 3680,
+      "status": "planned",
+      "serial": "SN-0016",
+      "assetTag": "TAG-0016",
+      "owner": "Network team",
+      "warrantyExpiry": "2029-06-30",
+      "locked": true,
+      "z": 16,
+      "groupId": "group-1",
+      "interfaces": [
+        {
+          "id": "device-patch-panel-port-0",
+          "name": "ge-0/0/0",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "front",
+          "throughTo": "device-patch-panel-port-1",
+          "ip": "192.0.2.1/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "id": "device-patch-panel-port-1",
+          "name": "ge-0/0/1",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "rear",
+          "throughTo": "device-patch-panel-port-0",
+          "ip": "192.0.2.2/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "fromElsewhere": {
+        "of": "device",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "device-ups",
+      "kind": "device",
+      "type": "ups",
+      "name": "Kestrel 17",
+      "x": 360.5,
+      "y": 180,
+      "width": 56,
+      "height": 40,
+      "layerId": "layer-main",
+      "vendor": "Example Networks",
+      "model": "EX-1000",
+      "role": "firewall",
+      "location": "Comms room",
+      "locationId": "place-room",
+      "managementIp": "192.0.2.27",
+      "notes": "Čeština, 東京 and an emoji 🛰",
+      "descriptionHtml": "<p>Uplink <b>A</b></p>",
+      "iconScale": 1.25,
+      "labelHeight": 12,
+      "fill": "#22d3ee",
+      "rackId": "rack-1",
+      "ru": 18,
+      "ruSpan": 1,
+      "mount": "rail",
+      "side": "rear",
+      "bay": "right",
+      "watts": 150.5,
+      "weightKg": 4.5,
+      "depthMm": 320,
+      "rackAccessory": "none",
+      "topologyRole": "physical-only",
+      "priceUsd": 1299.99,
+      "airflow": "side",
+      "powerFeed": "AB",
+      "ratedAmps": 16,
+      "ratedVolts": 230,
+      "ratedPhases": 1,
+      "ratedWatts": 3680,
+      "status": "active",
+      "serial": "SN-0017",
+      "assetTag": "TAG-0017",
+      "owner": "Network team",
+      "warrantyExpiry": "2029-06-30",
+      "locked": false,
+      "z": 17,
+      "groupId": "group-1",
+      "interfaces": [
+        {
+          "id": "device-ups-port-0",
+          "name": "ge-0/0/0",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "front",
+          "throughTo": "device-ups-port-1",
+          "ip": "192.0.2.1/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "id": "device-ups-port-1",
+          "name": "ge-0/0/1",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "rear",
+          "throughTo": "device-ups-port-0",
+          "ip": "192.0.2.2/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "fromElsewhere": {
+        "of": "device",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "device-camera",
+      "kind": "device",
+      "type": "camera",
+      "name": "Kestrel 18",
+      "x": 480.5,
+      "y": 180,
+      "width": 56,
+      "height": 40,
+      "layerId": "layer-main",
+      "vendor": "Example Networks",
+      "model": "EX-1000",
+      "role": "core",
+      "location": "Comms room",
+      "locationId": "place-room",
+      "managementIp": "192.0.2.28",
+      "notes": "Čeština, 東京 and an emoji 🛰",
+      "descriptionHtml": "<p>Uplink <b>A</b></p>",
+      "iconScale": 1.25,
+      "labelHeight": 12,
+      "fill": "#22d3ee",
+      "rackId": "rack-1",
+      "ru": 19,
+      "ruSpan": 1,
+      "mount": "rack",
+      "side": "front",
+      "bay": "full",
+      "watts": 150.5,
+      "weightKg": 4.5,
+      "depthMm": 320,
+      "rackAccessory": "cable-manager",
+      "topologyRole": "logical",
+      "priceUsd": 1299.99,
+      "airflow": "front-to-rear",
+      "powerFeed": "A",
+      "ratedAmps": 16,
+      "ratedVolts": 230,
+      "ratedPhases": 1,
+      "ratedWatts": 3680,
+      "status": "maintenance",
+      "serial": "SN-0018",
+      "assetTag": "TAG-0018",
+      "owner": "Network team",
+      "warrantyExpiry": "2029-06-30",
+      "locked": true,
+      "z": 18,
+      "groupId": "group-1",
+      "interfaces": [
+        {
+          "id": "device-camera-port-0",
+          "name": "ge-0/0/0",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "front",
+          "throughTo": "device-camera-port-1",
+          "ip": "192.0.2.1/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "id": "device-camera-port-1",
+          "name": "ge-0/0/1",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "rear",
+          "throughTo": "device-camera-port-0",
+          "ip": "192.0.2.2/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "fromElsewhere": {
+        "of": "device",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "device-laptop",
+      "kind": "device",
+      "type": "laptop",
+      "name": "Kestrel 19",
+      "x": 600.5,
+      "y": 180,
+      "width": 56,
+      "height": 40,
+      "layerId": "layer-main",
+      "vendor": "Example Networks",
+      "model": "EX-1000",
+      "role": "access",
+      "location": "Comms room",
+      "locationId": "place-room",
+      "managementIp": "192.0.2.29",
+      "notes": "Čeština, 東京 and an emoji 🛰",
+      "descriptionHtml": "<p>Uplink <b>A</b></p>",
+      "iconScale": 1.25,
+      "labelHeight": 12,
+      "fill": "#22d3ee",
+      "rackId": "rack-1",
+      "ru": 20,
+      "ruSpan": 1,
+      "mount": "rail",
+      "side": "rear",
+      "bay": "left",
+      "watts": 150.5,
+      "weightKg": 4.5,
+      "depthMm": 320,
+      "rackAccessory": "none",
+      "topologyRole": "physical-only",
+      "priceUsd": 1299.99,
+      "airflow": "rear-to-front",
+      "powerFeed": "B",
+      "ratedAmps": 16,
+      "ratedVolts": 230,
+      "ratedPhases": 1,
+      "ratedWatts": 3680,
+      "status": "decommissioned",
+      "serial": "SN-0019",
+      "assetTag": "TAG-0019",
+      "owner": "Network team",
+      "warrantyExpiry": "2029-06-30",
+      "locked": false,
+      "z": 19,
+      "groupId": "group-1",
+      "interfaces": [
+        {
+          "id": "device-laptop-port-0",
+          "name": "ge-0/0/0",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "front",
+          "throughTo": "device-laptop-port-1",
+          "ip": "192.0.2.1/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "id": "device-laptop-port-1",
+          "name": "ge-0/0/1",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "rear",
+          "throughTo": "device-laptop-port-0",
+          "ip": "192.0.2.2/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "fromElsewhere": {
+        "of": "device",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "device-ip-phone",
+      "kind": "device",
+      "type": "ip-phone",
+      "name": "Kestrel 20",
+      "x": 720.5,
+      "y": 180,
+      "width": 56,
+      "height": 40,
+      "layerId": "layer-main",
+      "vendor": "Example Networks",
+      "model": "EX-1000",
+      "role": "firewall",
+      "location": "Comms room",
+      "locationId": "place-room",
+      "managementIp": "192.0.2.30",
+      "notes": "Čeština, 東京 and an emoji 🛰",
+      "descriptionHtml": "<p>Uplink <b>A</b></p>",
+      "iconScale": 1.25,
+      "labelHeight": 12,
+      "fill": "#22d3ee",
+      "rackId": "rack-1",
+      "ru": 21,
+      "ruSpan": 1,
+      "mount": "rack",
+      "side": "front",
+      "bay": "right",
+      "watts": 150.5,
+      "weightKg": 4.5,
+      "depthMm": 320,
+      "rackAccessory": "cable-manager",
+      "topologyRole": "logical",
+      "priceUsd": 1299.99,
+      "airflow": "side",
+      "powerFeed": "AB",
+      "ratedAmps": 16,
+      "ratedVolts": 230,
+      "ratedPhases": 1,
+      "ratedWatts": 3680,
+      "status": "planned",
+      "serial": "SN-0020",
+      "assetTag": "TAG-0020",
+      "owner": "Network team",
+      "warrantyExpiry": "2029-06-30",
+      "locked": true,
+      "z": 20,
+      "groupId": "group-1",
+      "interfaces": [
+        {
+          "id": "device-ip-phone-port-0",
+          "name": "ge-0/0/0",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "front",
+          "throughTo": "device-ip-phone-port-1",
+          "ip": "192.0.2.1/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "id": "device-ip-phone-port-1",
+          "name": "ge-0/0/1",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "rear",
+          "throughTo": "device-ip-phone-port-0",
+          "ip": "192.0.2.2/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "fromElsewhere": {
+        "of": "device",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "device-mobile",
+      "kind": "device",
+      "type": "mobile",
+      "name": "Kestrel 21",
+      "x": 0.5,
+      "y": 270,
+      "width": 56,
+      "height": 40,
+      "layerId": "layer-main",
+      "vendor": "Example Networks",
+      "model": "EX-1000",
+      "role": "core",
+      "location": "Comms room",
+      "locationId": "place-room",
+      "managementIp": "192.0.2.31",
+      "notes": "Čeština, 東京 and an emoji 🛰",
+      "descriptionHtml": "<p>Uplink <b>A</b></p>",
+      "iconScale": 1.25,
+      "labelHeight": 12,
+      "fill": "#22d3ee",
+      "rackId": "rack-1",
+      "ru": 22,
+      "ruSpan": 1,
+      "mount": "rail",
+      "side": "rear",
+      "bay": "full",
+      "watts": 150.5,
+      "weightKg": 4.5,
+      "depthMm": 320,
+      "rackAccessory": "none",
+      "topologyRole": "physical-only",
+      "priceUsd": 1299.99,
+      "airflow": "front-to-rear",
+      "powerFeed": "A",
+      "ratedAmps": 16,
+      "ratedVolts": 230,
+      "ratedPhases": 1,
+      "ratedWatts": 3680,
+      "status": "active",
+      "serial": "SN-0021",
+      "assetTag": "TAG-0021",
+      "owner": "Network team",
+      "warrantyExpiry": "2029-06-30",
+      "locked": false,
+      "z": 21,
+      "groupId": "group-1",
+      "interfaces": [
+        {
+          "id": "device-mobile-port-0",
+          "name": "ge-0/0/0",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "front",
+          "throughTo": "device-mobile-port-1",
+          "ip": "192.0.2.1/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "id": "device-mobile-port-1",
+          "name": "ge-0/0/1",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "rear",
+          "throughTo": "device-mobile-port-0",
+          "ip": "192.0.2.2/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "fromElsewhere": {
+        "of": "device",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "device-modem",
+      "kind": "device",
+      "type": "modem",
+      "name": "Kestrel 22",
+      "x": 120.5,
+      "y": 270,
+      "width": 56,
+      "height": 40,
+      "layerId": "layer-main",
+      "vendor": "Example Networks",
+      "model": "EX-1000",
+      "role": "access",
+      "location": "Comms room",
+      "locationId": "place-room",
+      "managementIp": "192.0.2.32",
+      "notes": "Čeština, 東京 and an emoji 🛰",
+      "descriptionHtml": "<p>Uplink <b>A</b></p>",
+      "iconScale": 1.25,
+      "labelHeight": 12,
+      "fill": "#22d3ee",
+      "rackId": "rack-1",
+      "ru": 23,
+      "ruSpan": 1,
+      "mount": "rack",
+      "side": "front",
+      "bay": "left",
+      "watts": 150.5,
+      "weightKg": 4.5,
+      "depthMm": 320,
+      "rackAccessory": "cable-manager",
+      "topologyRole": "logical",
+      "priceUsd": 1299.99,
+      "airflow": "rear-to-front",
+      "powerFeed": "B",
+      "ratedAmps": 16,
+      "ratedVolts": 230,
+      "ratedPhases": 1,
+      "ratedWatts": 3680,
+      "status": "maintenance",
+      "serial": "SN-0022",
+      "assetTag": "TAG-0022",
+      "owner": "Network team",
+      "warrantyExpiry": "2029-06-30",
+      "locked": true,
+      "z": 22,
+      "groupId": "group-1",
+      "interfaces": [
+        {
+          "id": "device-modem-port-0",
+          "name": "ge-0/0/0",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "front",
+          "throughTo": "device-modem-port-1",
+          "ip": "192.0.2.1/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "id": "device-modem-port-1",
+          "name": "ge-0/0/1",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "rear",
+          "throughTo": "device-modem-port-0",
+          "ip": "192.0.2.2/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "fromElsewhere": {
+        "of": "device",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "device-nas",
+      "kind": "device",
+      "type": "nas",
+      "name": "Kestrel 23",
+      "x": 240.5,
+      "y": 270,
+      "width": 56,
+      "height": 40,
+      "layerId": "layer-main",
+      "vendor": "Example Networks",
+      "model": "EX-1000",
+      "role": "firewall",
+      "location": "Comms room",
+      "locationId": "place-room",
+      "managementIp": "192.0.2.33",
+      "notes": "Čeština, 東京 and an emoji 🛰",
+      "descriptionHtml": "<p>Uplink <b>A</b></p>",
+      "iconScale": 1.25,
+      "labelHeight": 12,
+      "fill": "#22d3ee",
+      "rackId": "rack-1",
+      "ru": 24,
+      "ruSpan": 1,
+      "mount": "rail",
+      "side": "rear",
+      "bay": "right",
+      "watts": 150.5,
+      "weightKg": 4.5,
+      "depthMm": 320,
+      "rackAccessory": "none",
+      "topologyRole": "physical-only",
+      "priceUsd": 1299.99,
+      "airflow": "side",
+      "powerFeed": "AB",
+      "ratedAmps": 16,
+      "ratedVolts": 230,
+      "ratedPhases": 1,
+      "ratedWatts": 3680,
+      "status": "decommissioned",
+      "serial": "SN-0023",
+      "assetTag": "TAG-0023",
+      "owner": "Network team",
+      "warrantyExpiry": "2029-06-30",
+      "locked": false,
+      "z": 23,
+      "groupId": "group-1",
+      "interfaces": [
+        {
+          "id": "device-nas-port-0",
+          "name": "ge-0/0/0",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "front",
+          "throughTo": "device-nas-port-1",
+          "ip": "192.0.2.1/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "id": "device-nas-port-1",
+          "name": "ge-0/0/1",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "rear",
+          "throughTo": "device-nas-port-0",
+          "ip": "192.0.2.2/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "fromElsewhere": {
+        "of": "device",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "device-vpc",
+      "kind": "device",
+      "type": "vpc",
+      "name": "Kestrel 24",
+      "x": 360.5,
+      "y": 270,
+      "width": 56,
+      "height": 40,
+      "layerId": "layer-main",
+      "vendor": "Example Networks",
+      "model": "EX-1000",
+      "role": "core",
+      "location": "Comms room",
+      "locationId": "place-room",
+      "managementIp": "192.0.2.34",
+      "notes": "Čeština, 東京 and an emoji 🛰",
+      "descriptionHtml": "<p>Uplink <b>A</b></p>",
+      "iconScale": 1.25,
+      "labelHeight": 12,
+      "fill": "#22d3ee",
+      "rackId": "rack-1",
+      "ru": 25,
+      "ruSpan": 1,
+      "mount": "rack",
+      "side": "front",
+      "bay": "full",
+      "watts": 150.5,
+      "weightKg": 4.5,
+      "depthMm": 320,
+      "rackAccessory": "cable-manager",
+      "topologyRole": "logical",
+      "priceUsd": 1299.99,
+      "airflow": "front-to-rear",
+      "powerFeed": "A",
+      "ratedAmps": 16,
+      "ratedVolts": 230,
+      "ratedPhases": 1,
+      "ratedWatts": 3680,
+      "status": "planned",
+      "serial": "SN-0024",
+      "assetTag": "TAG-0024",
+      "owner": "Network team",
+      "warrantyExpiry": "2029-06-30",
+      "locked": true,
+      "z": 24,
+      "groupId": "group-1",
+      "interfaces": [
+        {
+          "id": "device-vpc-port-0",
+          "name": "ge-0/0/0",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "front",
+          "throughTo": "device-vpc-port-1",
+          "ip": "192.0.2.1/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "id": "device-vpc-port-1",
+          "name": "ge-0/0/1",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "rear",
+          "throughTo": "device-vpc-port-0",
+          "ip": "192.0.2.2/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "fromElsewhere": {
+        "of": "device",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "device-cloud-subnet",
+      "kind": "device",
+      "type": "cloud-subnet",
+      "name": "Kestrel 25",
+      "x": 480.5,
+      "y": 270,
+      "width": 56,
+      "height": 40,
+      "layerId": "layer-main",
+      "vendor": "Example Networks",
+      "model": "EX-1000",
+      "role": "access",
+      "location": "Comms room",
+      "locationId": "place-room",
+      "managementIp": "192.0.2.35",
+      "notes": "Čeština, 東京 and an emoji 🛰",
+      "descriptionHtml": "<p>Uplink <b>A</b></p>",
+      "iconScale": 1.25,
+      "labelHeight": 12,
+      "fill": "#22d3ee",
+      "rackId": "rack-1",
+      "ru": 26,
+      "ruSpan": 1,
+      "mount": "rail",
+      "side": "rear",
+      "bay": "left",
+      "watts": 150.5,
+      "weightKg": 4.5,
+      "depthMm": 320,
+      "rackAccessory": "none",
+      "topologyRole": "physical-only",
+      "priceUsd": 1299.99,
+      "airflow": "rear-to-front",
+      "powerFeed": "B",
+      "ratedAmps": 16,
+      "ratedVolts": 230,
+      "ratedPhases": 1,
+      "ratedWatts": 3680,
+      "status": "active",
+      "serial": "SN-0025",
+      "assetTag": "TAG-0025",
+      "owner": "Network team",
+      "warrantyExpiry": "2029-06-30",
+      "locked": false,
+      "z": 25,
+      "groupId": "group-1",
+      "interfaces": [
+        {
+          "id": "device-cloud-subnet-port-0",
+          "name": "ge-0/0/0",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "front",
+          "throughTo": "device-cloud-subnet-port-1",
+          "ip": "192.0.2.1/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "id": "device-cloud-subnet-port-1",
+          "name": "ge-0/0/1",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "rear",
+          "throughTo": "device-cloud-subnet-port-0",
+          "ip": "192.0.2.2/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "fromElsewhere": {
+        "of": "device",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "device-internet-gateway",
+      "kind": "device",
+      "type": "internet-gateway",
+      "name": "Kestrel 26",
+      "x": 600.5,
+      "y": 270,
+      "width": 56,
+      "height": 40,
+      "layerId": "layer-main",
+      "vendor": "Example Networks",
+      "model": "EX-1000",
+      "role": "firewall",
+      "location": "Comms room",
+      "locationId": "place-room",
+      "managementIp": "192.0.2.36",
+      "notes": "Čeština, 東京 and an emoji 🛰",
+      "descriptionHtml": "<p>Uplink <b>A</b></p>",
+      "iconScale": 1.25,
+      "labelHeight": 12,
+      "fill": "#22d3ee",
+      "rackId": "rack-1",
+      "ru": 27,
+      "ruSpan": 1,
+      "mount": "rack",
+      "side": "front",
+      "bay": "right",
+      "watts": 150.5,
+      "weightKg": 4.5,
+      "depthMm": 320,
+      "rackAccessory": "cable-manager",
+      "topologyRole": "logical",
+      "priceUsd": 1299.99,
+      "airflow": "side",
+      "powerFeed": "AB",
+      "ratedAmps": 16,
+      "ratedVolts": 230,
+      "ratedPhases": 1,
+      "ratedWatts": 3680,
+      "status": "maintenance",
+      "serial": "SN-0026",
+      "assetTag": "TAG-0026",
+      "owner": "Network team",
+      "warrantyExpiry": "2029-06-30",
+      "locked": true,
+      "z": 26,
+      "groupId": "group-1",
+      "interfaces": [
+        {
+          "id": "device-internet-gateway-port-0",
+          "name": "ge-0/0/0",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "front",
+          "throughTo": "device-internet-gateway-port-1",
+          "ip": "192.0.2.1/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "id": "device-internet-gateway-port-1",
+          "name": "ge-0/0/1",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "rear",
+          "throughTo": "device-internet-gateway-port-0",
+          "ip": "192.0.2.2/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "fromElsewhere": {
+        "of": "device",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "device-nat-gateway",
+      "kind": "device",
+      "type": "nat-gateway",
+      "name": "Kestrel 27",
+      "x": 720.5,
+      "y": 270,
+      "width": 56,
+      "height": 40,
+      "layerId": "layer-main",
+      "vendor": "Example Networks",
+      "model": "EX-1000",
+      "role": "core",
+      "location": "Comms room",
+      "locationId": "place-room",
+      "managementIp": "192.0.2.37",
+      "notes": "Čeština, 東京 and an emoji 🛰",
+      "descriptionHtml": "<p>Uplink <b>A</b></p>",
+      "iconScale": 1.25,
+      "labelHeight": 12,
+      "fill": "#22d3ee",
+      "rackId": "rack-1",
+      "ru": 28,
+      "ruSpan": 1,
+      "mount": "rail",
+      "side": "rear",
+      "bay": "full",
+      "watts": 150.5,
+      "weightKg": 4.5,
+      "depthMm": 320,
+      "rackAccessory": "none",
+      "topologyRole": "physical-only",
+      "priceUsd": 1299.99,
+      "airflow": "front-to-rear",
+      "powerFeed": "A",
+      "ratedAmps": 16,
+      "ratedVolts": 230,
+      "ratedPhases": 1,
+      "ratedWatts": 3680,
+      "status": "decommissioned",
+      "serial": "SN-0027",
+      "assetTag": "TAG-0027",
+      "owner": "Network team",
+      "warrantyExpiry": "2029-06-30",
+      "locked": false,
+      "z": 27,
+      "groupId": "group-1",
+      "interfaces": [
+        {
+          "id": "device-nat-gateway-port-0",
+          "name": "ge-0/0/0",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "front",
+          "throughTo": "device-nat-gateway-port-1",
+          "ip": "192.0.2.1/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "id": "device-nat-gateway-port-1",
+          "name": "ge-0/0/1",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "rear",
+          "throughTo": "device-nat-gateway-port-0",
+          "ip": "192.0.2.2/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "fromElsewhere": {
+        "of": "device",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "device-route-table",
+      "kind": "device",
+      "type": "route-table",
+      "name": "Kestrel 28",
+      "x": 0.5,
+      "y": 360,
+      "width": 56,
+      "height": 40,
+      "layerId": "layer-main",
+      "vendor": "Example Networks",
+      "model": "EX-1000",
+      "role": "access",
+      "location": "Comms room",
+      "locationId": "place-room",
+      "managementIp": "192.0.2.38",
+      "notes": "Čeština, 東京 and an emoji 🛰",
+      "descriptionHtml": "<p>Uplink <b>A</b></p>",
+      "iconScale": 1.25,
+      "labelHeight": 12,
+      "fill": "#22d3ee",
+      "rackId": "rack-1",
+      "ru": 29,
+      "ruSpan": 1,
+      "mount": "rack",
+      "side": "front",
+      "bay": "left",
+      "watts": 150.5,
+      "weightKg": 4.5,
+      "depthMm": 320,
+      "rackAccessory": "cable-manager",
+      "topologyRole": "logical",
+      "priceUsd": 1299.99,
+      "airflow": "rear-to-front",
+      "powerFeed": "B",
+      "ratedAmps": 16,
+      "ratedVolts": 230,
+      "ratedPhases": 1,
+      "ratedWatts": 3680,
+      "status": "planned",
+      "serial": "SN-0028",
+      "assetTag": "TAG-0028",
+      "owner": "Network team",
+      "warrantyExpiry": "2029-06-30",
+      "locked": true,
+      "z": 28,
+      "groupId": "group-1",
+      "interfaces": [
+        {
+          "id": "device-route-table-port-0",
+          "name": "ge-0/0/0",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "front",
+          "throughTo": "device-route-table-port-1",
+          "ip": "192.0.2.1/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "id": "device-route-table-port-1",
+          "name": "ge-0/0/1",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "rear",
+          "throughTo": "device-route-table-port-0",
+          "ip": "192.0.2.2/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "fromElsewhere": {
+        "of": "device",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "device-security-group",
+      "kind": "device",
+      "type": "security-group",
+      "name": "Kestrel 29",
+      "x": 120.5,
+      "y": 360,
+      "width": 56,
+      "height": 40,
+      "layerId": "layer-main",
+      "vendor": "Example Networks",
+      "model": "EX-1000",
+      "role": "firewall",
+      "location": "Comms room",
+      "locationId": "place-room",
+      "managementIp": "192.0.2.39",
+      "notes": "Čeština, 東京 and an emoji 🛰",
+      "descriptionHtml": "<p>Uplink <b>A</b></p>",
+      "iconScale": 1.25,
+      "labelHeight": 12,
+      "fill": "#22d3ee",
+      "rackId": "rack-1",
+      "ru": 30,
+      "ruSpan": 1,
+      "mount": "rail",
+      "side": "rear",
+      "bay": "right",
+      "watts": 150.5,
+      "weightKg": 4.5,
+      "depthMm": 320,
+      "rackAccessory": "none",
+      "topologyRole": "physical-only",
+      "priceUsd": 1299.99,
+      "airflow": "side",
+      "powerFeed": "AB",
+      "ratedAmps": 16,
+      "ratedVolts": 230,
+      "ratedPhases": 1,
+      "ratedWatts": 3680,
+      "status": "active",
+      "serial": "SN-0029",
+      "assetTag": "TAG-0029",
+      "owner": "Network team",
+      "warrantyExpiry": "2029-06-30",
+      "locked": false,
+      "z": 29,
+      "groupId": "group-1",
+      "interfaces": [
+        {
+          "id": "device-security-group-port-0",
+          "name": "ge-0/0/0",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "front",
+          "throughTo": "device-security-group-port-1",
+          "ip": "192.0.2.1/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "id": "device-security-group-port-1",
+          "name": "ge-0/0/1",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "rear",
+          "throughTo": "device-security-group-port-0",
+          "ip": "192.0.2.2/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "fromElsewhere": {
+        "of": "device",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "device-vpn-gateway",
+      "kind": "device",
+      "type": "vpn-gateway",
+      "name": "Kestrel 30",
+      "x": 240.5,
+      "y": 360,
+      "width": 56,
+      "height": 40,
+      "layerId": "layer-main",
+      "vendor": "Example Networks",
+      "model": "EX-1000",
+      "role": "core",
+      "location": "Comms room",
+      "locationId": "place-room",
+      "managementIp": "192.0.2.40",
+      "notes": "Čeština, 東京 and an emoji 🛰",
+      "descriptionHtml": "<p>Uplink <b>A</b></p>",
+      "iconScale": 1.25,
+      "labelHeight": 12,
+      "fill": "#22d3ee",
+      "rackId": "rack-1",
+      "ru": 31,
+      "ruSpan": 1,
+      "mount": "rack",
+      "side": "front",
+      "bay": "full",
+      "watts": 150.5,
+      "weightKg": 4.5,
+      "depthMm": 320,
+      "rackAccessory": "cable-manager",
+      "topologyRole": "logical",
+      "priceUsd": 1299.99,
+      "airflow": "front-to-rear",
+      "powerFeed": "A",
+      "ratedAmps": 16,
+      "ratedVolts": 230,
+      "ratedPhases": 1,
+      "ratedWatts": 3680,
+      "status": "maintenance",
+      "serial": "SN-0030",
+      "assetTag": "TAG-0030",
+      "owner": "Network team",
+      "warrantyExpiry": "2029-06-30",
+      "locked": true,
+      "z": 30,
+      "groupId": "group-1",
+      "interfaces": [
+        {
+          "id": "device-vpn-gateway-port-0",
+          "name": "ge-0/0/0",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "front",
+          "throughTo": "device-vpn-gateway-port-1",
+          "ip": "192.0.2.1/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "id": "device-vpn-gateway-port-1",
+          "name": "ge-0/0/1",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "rear",
+          "throughTo": "device-vpn-gateway-port-0",
+          "ip": "192.0.2.2/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "fromElsewhere": {
+        "of": "device",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "device-k8s",
+      "kind": "device",
+      "type": "k8s",
+      "name": "Kestrel 31",
+      "x": 360.5,
+      "y": 360,
+      "width": 56,
+      "height": 40,
+      "layerId": "layer-main",
+      "vendor": "Example Networks",
+      "model": "EX-1000",
+      "role": "access",
+      "location": "Comms room",
+      "locationId": "place-room",
+      "managementIp": "192.0.2.41",
+      "notes": "Čeština, 東京 and an emoji 🛰",
+      "descriptionHtml": "<p>Uplink <b>A</b></p>",
+      "iconScale": 1.25,
+      "labelHeight": 12,
+      "fill": "#22d3ee",
+      "rackId": "rack-1",
+      "ru": 32,
+      "ruSpan": 1,
+      "mount": "rail",
+      "side": "rear",
+      "bay": "left",
+      "watts": 150.5,
+      "weightKg": 4.5,
+      "depthMm": 320,
+      "rackAccessory": "none",
+      "topologyRole": "physical-only",
+      "priceUsd": 1299.99,
+      "airflow": "rear-to-front",
+      "powerFeed": "B",
+      "ratedAmps": 16,
+      "ratedVolts": 230,
+      "ratedPhases": 1,
+      "ratedWatts": 3680,
+      "status": "decommissioned",
+      "serial": "SN-0031",
+      "assetTag": "TAG-0031",
+      "owner": "Network team",
+      "warrantyExpiry": "2029-06-30",
+      "locked": false,
+      "z": 31,
+      "groupId": "group-1",
+      "interfaces": [
+        {
+          "id": "device-k8s-port-0",
+          "name": "ge-0/0/0",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "front",
+          "throughTo": "device-k8s-port-1",
+          "ip": "192.0.2.1/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "id": "device-k8s-port-1",
+          "name": "ge-0/0/1",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "rear",
+          "throughTo": "device-k8s-port-0",
+          "ip": "192.0.2.2/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "fromElsewhere": {
+        "of": "device",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "device-managed-db",
+      "kind": "device",
+      "type": "managed-db",
+      "name": "Kestrel 32",
+      "x": 480.5,
+      "y": 360,
+      "width": 56,
+      "height": 40,
+      "layerId": "layer-main",
+      "vendor": "Example Networks",
+      "model": "EX-1000",
+      "role": "firewall",
+      "location": "Comms room",
+      "locationId": "place-room",
+      "managementIp": "192.0.2.42",
+      "notes": "Čeština, 東京 and an emoji 🛰",
+      "descriptionHtml": "<p>Uplink <b>A</b></p>",
+      "iconScale": 1.25,
+      "labelHeight": 12,
+      "fill": "#22d3ee",
+      "rackId": "rack-1",
+      "ru": 33,
+      "ruSpan": 1,
+      "mount": "rack",
+      "side": "front",
+      "bay": "right",
+      "watts": 150.5,
+      "weightKg": 4.5,
+      "depthMm": 320,
+      "rackAccessory": "cable-manager",
+      "topologyRole": "logical",
+      "priceUsd": 1299.99,
+      "airflow": "side",
+      "powerFeed": "AB",
+      "ratedAmps": 16,
+      "ratedVolts": 230,
+      "ratedPhases": 1,
+      "ratedWatts": 3680,
+      "status": "planned",
+      "serial": "SN-0032",
+      "assetTag": "TAG-0032",
+      "owner": "Network team",
+      "warrantyExpiry": "2029-06-30",
+      "locked": true,
+      "z": 32,
+      "groupId": "group-1",
+      "interfaces": [
+        {
+          "id": "device-managed-db-port-0",
+          "name": "ge-0/0/0",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "front",
+          "throughTo": "device-managed-db-port-1",
+          "ip": "192.0.2.1/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "id": "device-managed-db-port-1",
+          "name": "ge-0/0/1",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "rear",
+          "throughTo": "device-managed-db-port-0",
+          "ip": "192.0.2.2/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "fromElsewhere": {
+        "of": "device",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "device-object-storage",
+      "kind": "device",
+      "type": "object-storage",
+      "name": "Kestrel 33",
+      "x": 600.5,
+      "y": 360,
+      "width": 56,
+      "height": 40,
+      "layerId": "layer-main",
+      "vendor": "Example Networks",
+      "model": "EX-1000",
+      "role": "core",
+      "location": "Comms room",
+      "locationId": "place-room",
+      "managementIp": "192.0.2.43",
+      "notes": "Čeština, 東京 and an emoji 🛰",
+      "descriptionHtml": "<p>Uplink <b>A</b></p>",
+      "iconScale": 1.25,
+      "labelHeight": 12,
+      "fill": "#22d3ee",
+      "rackId": "rack-1",
+      "ru": 34,
+      "ruSpan": 1,
+      "mount": "rail",
+      "side": "rear",
+      "bay": "full",
+      "watts": 150.5,
+      "weightKg": 4.5,
+      "depthMm": 320,
+      "rackAccessory": "none",
+      "topologyRole": "physical-only",
+      "priceUsd": 1299.99,
+      "airflow": "front-to-rear",
+      "powerFeed": "A",
+      "ratedAmps": 16,
+      "ratedVolts": 230,
+      "ratedPhases": 1,
+      "ratedWatts": 3680,
+      "status": "active",
+      "serial": "SN-0033",
+      "assetTag": "TAG-0033",
+      "owner": "Network team",
+      "warrantyExpiry": "2029-06-30",
+      "locked": false,
+      "z": 33,
+      "groupId": "group-1",
+      "interfaces": [
+        {
+          "id": "device-object-storage-port-0",
+          "name": "ge-0/0/0",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "front",
+          "throughTo": "device-object-storage-port-1",
+          "ip": "192.0.2.1/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "id": "device-object-storage-port-1",
+          "name": "ge-0/0/1",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "rear",
+          "throughTo": "device-object-storage-port-0",
+          "ip": "192.0.2.2/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "fromElsewhere": {
+        "of": "device",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "device-generic",
+      "kind": "device",
+      "type": "generic",
+      "name": "Kestrel 34",
+      "x": 720.5,
+      "y": 360,
+      "width": 56,
+      "height": 40,
+      "layerId": "layer-main",
+      "vendor": "Example Networks",
+      "model": "EX-1000",
+      "role": "access",
+      "location": "Comms room",
+      "locationId": "place-room",
+      "managementIp": "192.0.2.44",
+      "notes": "Čeština, 東京 and an emoji 🛰",
+      "descriptionHtml": "<p>Uplink <b>A</b></p>",
+      "iconScale": 1.25,
+      "labelHeight": 12,
+      "fill": "#22d3ee",
+      "rackId": "rack-1",
+      "ru": 35,
+      "ruSpan": 1,
+      "mount": "rack",
+      "side": "front",
+      "bay": "left",
+      "watts": 150.5,
+      "weightKg": 4.5,
+      "depthMm": 320,
+      "rackAccessory": "cable-manager",
+      "topologyRole": "logical",
+      "priceUsd": 1299.99,
+      "airflow": "rear-to-front",
+      "powerFeed": "B",
+      "ratedAmps": 16,
+      "ratedVolts": 230,
+      "ratedPhases": 1,
+      "ratedWatts": 3680,
+      "status": "maintenance",
+      "serial": "SN-0034",
+      "assetTag": "TAG-0034",
+      "owner": "Network team",
+      "warrantyExpiry": "2029-06-30",
+      "locked": true,
+      "z": 34,
+      "groupId": "group-1",
+      "interfaces": [
+        {
+          "id": "device-generic-port-0",
+          "name": "ge-0/0/0",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "front",
+          "throughTo": "device-generic-port-1",
+          "ip": "192.0.2.1/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "id": "device-generic-port-1",
+          "name": "ge-0/0/1",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "rear",
+          "throughTo": "device-generic-port-0",
+          "ip": "192.0.2.2/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "fromElsewhere": {
+        "of": "device",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "device-a-later-type",
+      "kind": "device",
+      "type": "a-later-type",
+      "name": "Kestrel 35",
+      "x": 0.5,
+      "y": 450,
+      "width": 56,
+      "height": 40,
+      "layerId": "layer-main",
+      "vendor": "Example Networks",
+      "model": "EX-1000",
+      "role": "firewall",
+      "location": "Comms room",
+      "locationId": "place-room",
+      "managementIp": "192.0.2.45",
+      "notes": "Čeština, 東京 and an emoji 🛰",
+      "descriptionHtml": "<p>Uplink <b>A</b></p>",
+      "iconScale": 1.25,
+      "labelHeight": 12,
+      "fill": "#22d3ee",
+      "rackId": "rack-1",
+      "ru": 36,
+      "ruSpan": 1,
+      "mount": "rail",
+      "side": "rear",
+      "bay": "right",
+      "watts": 150.5,
+      "weightKg": 4.5,
+      "depthMm": 320,
+      "rackAccessory": "none",
+      "topologyRole": "physical-only",
+      "priceUsd": 1299.99,
+      "airflow": "side",
+      "powerFeed": "AB",
+      "ratedAmps": 16,
+      "ratedVolts": 230,
+      "ratedPhases": 1,
+      "ratedWatts": 3680,
+      "status": "a-later-status",
+      "serial": "SN-0035",
+      "assetTag": "TAG-0035",
+      "owner": "Network team",
+      "warrantyExpiry": "2029-06-30",
+      "locked": false,
+      "z": 35,
+      "groupId": "group-1",
+      "interfaces": [
+        {
+          "id": "device-a-later-type-port-0",
+          "name": "ge-0/0/0",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "front",
+          "throughTo": "device-a-later-type-port-1",
+          "ip": "192.0.2.1/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "id": "device-a-later-type-port-1",
+          "name": "ge-0/0/1",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "rear",
+          "throughTo": "device-a-later-type-port-0",
+          "ip": "192.0.2.2/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "fromElsewhere": {
+        "of": "device",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    }
+  ],
+  "links": [
+    {
+      "id": "link-0",
+      "kind": "link",
+      "name": "Uplink",
+      "sourceId": "device-router",
+      "targetId": "device-switch",
+      "sourceIfaceId": "device-router-port-0",
+      "targetIfaceId": "device-switch-port-1",
+      "sourceInterface": "ge-0/0/0",
+      "targetInterface": "ge-0/0/1",
+      "linkType": "fiber",
+      "bandwidth": "10G",
+      "mode": "access",
+      "inferred": true,
+      "layerId": "layer-main",
+      "waypoints": [
+        {
+          "x": 10.5,
+          "y": 20
+        },
+        {
+          "x": 30,
+          "y": 40.25
+        }
+      ],
+      "arrow": "none",
+      "style": "solid",
+      "color": "#64748b",
+      "width": 2.5,
+      "routing": "straight",
+      "splitVlans": true,
+      "labelAt": 0.25,
+      "vlan": "10,20-22",
+      "nativeVlan": "10",
+      "lacp": "active",
+      "circuitId": "CIRCUIT-0042",
+      "fromElsewhere": {
+        "of": "link",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "link-1",
+      "kind": "link",
+      "name": "Uplink",
+      "sourceId": "device-switch",
+      "targetId": "device-firewall",
+      "sourceIfaceId": "device-switch-port-0",
+      "targetIfaceId": "device-firewall-port-1",
+      "sourceInterface": "ge-0/0/0",
+      "targetInterface": "ge-0/0/1",
+      "linkType": "fiber",
+      "bandwidth": "10G",
+      "mode": "trunk",
+      "inferred": true,
+      "layerId": "layer-main",
+      "waypoints": [
+        {
+          "x": 10.5,
+          "y": 20
+        },
+        {
+          "x": 30,
+          "y": 40.25
+        }
+      ],
+      "arrow": "end",
+      "style": "dashed",
+      "color": "#64748b",
+      "width": 2.5,
+      "routing": "orthogonal",
+      "splitVlans": true,
+      "labelAt": 0.25,
+      "vlan": "10,20-22",
+      "nativeVlan": "10",
+      "lacp": "active",
+      "circuitId": "CIRCUIT-0042",
+      "fromElsewhere": {
+        "of": "link",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "link-2",
+      "kind": "link",
+      "name": "Uplink",
+      "sourceId": "device-firewall",
+      "targetId": "device-access-point",
+      "sourceIfaceId": "device-firewall-port-0",
+      "targetIfaceId": "device-access-point-port-1",
+      "sourceInterface": "ge-0/0/0",
+      "targetInterface": "ge-0/0/1",
+      "linkType": "fiber",
+      "bandwidth": "10G",
+      "mode": "access",
+      "inferred": true,
+      "layerId": "layer-main",
+      "waypoints": [
+        {
+          "x": 10.5,
+          "y": 20
+        },
+        {
+          "x": 30,
+          "y": 40.25
+        }
+      ],
+      "arrow": "both",
+      "style": "solid",
+      "color": "#64748b",
+      "width": 2.5,
+      "routing": "curved",
+      "splitVlans": true,
+      "labelAt": 0.25,
+      "vlan": "10,20-22",
+      "nativeVlan": "10",
+      "lacp": "active",
+      "circuitId": "CIRCUIT-0042",
+      "fromElsewhere": {
+        "of": "link",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "link-3",
+      "kind": "link",
+      "name": "Uplink",
+      "sourceId": "device-access-point",
+      "targetId": "device-wireless-controller",
+      "sourceIfaceId": "device-access-point-port-0",
+      "targetIfaceId": "device-wireless-controller-port-1",
+      "sourceInterface": "ge-0/0/0",
+      "targetInterface": "ge-0/0/1",
+      "linkType": "fiber",
+      "bandwidth": "10G",
+      "mode": "trunk",
+      "inferred": true,
+      "layerId": "layer-main",
+      "waypoints": [
+        {
+          "x": 10.5,
+          "y": 20
+        },
+        {
+          "x": 30,
+          "y": 40.25
+        }
+      ],
+      "arrow": "none",
+      "style": "dashed",
+      "color": "#64748b",
+      "width": 2.5,
+      "routing": "straight",
+      "splitVlans": true,
+      "labelAt": 0.25,
+      "vlan": "10,20-22",
+      "nativeVlan": "10",
+      "lacp": "active",
+      "circuitId": "CIRCUIT-0042",
+      "fromElsewhere": {
+        "of": "link",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "link-4",
+      "kind": "link",
+      "name": "Uplink",
+      "sourceId": "device-wireless-controller",
+      "targetId": "device-server",
+      "sourceIfaceId": "device-wireless-controller-port-0",
+      "targetIfaceId": "device-server-port-1",
+      "sourceInterface": "ge-0/0/0",
+      "targetInterface": "ge-0/0/1",
+      "linkType": "fiber",
+      "bandwidth": "10G",
+      "mode": "access",
+      "inferred": true,
+      "layerId": "layer-main",
+      "waypoints": [
+        {
+          "x": 10.5,
+          "y": 20
+        },
+        {
+          "x": 30,
+          "y": 40.25
+        }
+      ],
+      "arrow": "end",
+      "style": "solid",
+      "color": "#64748b",
+      "width": 2.5,
+      "routing": "orthogonal",
+      "splitVlans": true,
+      "labelAt": 0.25,
+      "vlan": "10,20-22",
+      "nativeVlan": "10",
+      "lacp": "active",
+      "circuitId": "CIRCUIT-0042",
+      "fromElsewhere": {
+        "of": "link",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "link-5",
+      "kind": "link",
+      "name": "Uplink",
+      "sourceId": "device-server",
+      "targetId": "device-storage",
+      "sourceIfaceId": "device-server-port-0",
+      "targetIfaceId": "device-storage-port-1",
+      "sourceInterface": "ge-0/0/0",
+      "targetInterface": "ge-0/0/1",
+      "linkType": "fiber",
+      "bandwidth": "10G",
+      "mode": "trunk",
+      "inferred": true,
+      "layerId": "layer-main",
+      "waypoints": [
+        {
+          "x": 10.5,
+          "y": 20
+        },
+        {
+          "x": 30,
+          "y": 40.25
+        }
+      ],
+      "arrow": "both",
+      "style": "dashed",
+      "color": "#64748b",
+      "width": 2.5,
+      "routing": "curved",
+      "splitVlans": true,
+      "labelAt": 0.25,
+      "vlan": "10,20-22",
+      "nativeVlan": "10",
+      "lacp": "active",
+      "circuitId": "CIRCUIT-0042",
+      "fromElsewhere": {
+        "of": "link",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "link-6",
+      "kind": "link",
+      "name": "Uplink",
+      "sourceId": "device-storage",
+      "targetId": "device-load-balancer",
+      "sourceIfaceId": "device-storage-port-0",
+      "targetIfaceId": "device-load-balancer-port-1",
+      "sourceInterface": "ge-0/0/0",
+      "targetInterface": "ge-0/0/1",
+      "linkType": "fiber",
+      "bandwidth": "10G",
+      "mode": "access",
+      "inferred": true,
+      "layerId": "layer-main",
+      "waypoints": [
+        {
+          "x": 10.5,
+          "y": 20
+        },
+        {
+          "x": 30,
+          "y": 40.25
+        }
+      ],
+      "arrow": "none",
+      "style": "solid",
+      "color": "#64748b",
+      "width": 2.5,
+      "routing": "straight",
+      "splitVlans": true,
+      "labelAt": 0.25,
+      "vlan": "10,20-22",
+      "nativeVlan": "10",
+      "lacp": "active",
+      "circuitId": "CIRCUIT-0042",
+      "fromElsewhere": {
+        "of": "link",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "link-7",
+      "kind": "link",
+      "name": "Uplink",
+      "sourceId": "device-load-balancer",
+      "targetId": "device-end-user",
+      "sourceIfaceId": "device-load-balancer-port-0",
+      "targetIfaceId": "device-end-user-port-1",
+      "sourceInterface": "ge-0/0/0",
+      "targetInterface": "ge-0/0/1",
+      "linkType": "fiber",
+      "bandwidth": "10G",
+      "mode": "trunk",
+      "inferred": true,
+      "layerId": "layer-main",
+      "waypoints": [
+        {
+          "x": 10.5,
+          "y": 20
+        },
+        {
+          "x": 30,
+          "y": 40.25
+        }
+      ],
+      "arrow": "end",
+      "style": "dashed",
+      "color": "#64748b",
+      "width": 2.5,
+      "routing": "orthogonal",
+      "splitVlans": true,
+      "labelAt": 0.25,
+      "vlan": "10,20-22",
+      "nativeVlan": "10",
+      "lacp": "active",
+      "circuitId": "CIRCUIT-0042",
+      "fromElsewhere": {
+        "of": "link",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "link-8",
+      "kind": "link",
+      "name": "Uplink",
+      "sourceId": "device-end-user",
+      "targetId": "device-printer",
+      "sourceIfaceId": "device-end-user-port-0",
+      "targetIfaceId": "device-printer-port-1",
+      "sourceInterface": "ge-0/0/0",
+      "targetInterface": "ge-0/0/1",
+      "linkType": "fiber",
+      "bandwidth": "10G",
+      "mode": "access",
+      "inferred": true,
+      "layerId": "layer-main",
+      "waypoints": [
+        {
+          "x": 10.5,
+          "y": 20
+        },
+        {
+          "x": 30,
+          "y": 40.25
+        }
+      ],
+      "arrow": "both",
+      "style": "solid",
+      "color": "#64748b",
+      "width": 2.5,
+      "routing": "curved",
+      "splitVlans": true,
+      "labelAt": 0.25,
+      "vlan": "10,20-22",
+      "nativeVlan": "10",
+      "lacp": "active",
+      "circuitId": "CIRCUIT-0042",
+      "fromElsewhere": {
+        "of": "link",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "link-9",
+      "kind": "link",
+      "name": "Uplink",
+      "sourceId": "device-printer",
+      "targetId": "device-iot",
+      "sourceIfaceId": "device-printer-port-0",
+      "targetIfaceId": "device-iot-port-1",
+      "sourceInterface": "ge-0/0/0",
+      "targetInterface": "ge-0/0/1",
+      "linkType": "fiber",
+      "bandwidth": "10G",
+      "mode": "trunk",
+      "inferred": true,
+      "layerId": "layer-main",
+      "waypoints": [
+        {
+          "x": 10.5,
+          "y": 20
+        },
+        {
+          "x": 30,
+          "y": 40.25
+        }
+      ],
+      "arrow": "none",
+      "style": "dashed",
+      "color": "#64748b",
+      "width": 2.5,
+      "routing": "straight",
+      "splitVlans": true,
+      "labelAt": 0.25,
+      "vlan": "10,20-22",
+      "nativeVlan": "10",
+      "lacp": "active",
+      "circuitId": "CIRCUIT-0042",
+      "fromElsewhere": {
+        "of": "link",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "link-10",
+      "kind": "link",
+      "name": "Uplink",
+      "sourceId": "device-iot",
+      "targetId": "device-isp",
+      "sourceIfaceId": "device-iot-port-0",
+      "targetIfaceId": "device-isp-port-1",
+      "sourceInterface": "ge-0/0/0",
+      "targetInterface": "ge-0/0/1",
+      "linkType": "fiber",
+      "bandwidth": "10G",
+      "mode": "access",
+      "inferred": true,
+      "layerId": "layer-main",
+      "waypoints": [
+        {
+          "x": 10.5,
+          "y": 20
+        },
+        {
+          "x": 30,
+          "y": 40.25
+        }
+      ],
+      "arrow": "end",
+      "style": "solid",
+      "color": "#64748b",
+      "width": 2.5,
+      "routing": "orthogonal",
+      "splitVlans": true,
+      "labelAt": 0.25,
+      "vlan": "10,20-22",
+      "nativeVlan": "10",
+      "lacp": "active",
+      "circuitId": "CIRCUIT-0042",
+      "fromElsewhere": {
+        "of": "link",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "link-11",
+      "kind": "link",
+      "name": "Uplink",
+      "sourceId": "device-isp",
+      "targetId": "device-cloud",
+      "sourceIfaceId": "device-isp-port-0",
+      "targetIfaceId": "device-cloud-port-1",
+      "sourceInterface": "ge-0/0/0",
+      "targetInterface": "ge-0/0/1",
+      "linkType": "fiber",
+      "bandwidth": "10G",
+      "mode": "trunk",
+      "inferred": true,
+      "layerId": "layer-main",
+      "waypoints": [
+        {
+          "x": 10.5,
+          "y": 20
+        },
+        {
+          "x": 30,
+          "y": 40.25
+        }
+      ],
+      "arrow": "both",
+      "style": "dashed",
+      "color": "#64748b",
+      "width": 2.5,
+      "routing": "curved",
+      "splitVlans": true,
+      "labelAt": 0.25,
+      "vlan": "10,20-22",
+      "nativeVlan": "10",
+      "lacp": "active",
+      "circuitId": "CIRCUIT-0042",
+      "fromElsewhere": {
+        "of": "link",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "link-12",
+      "kind": "link",
+      "name": "Uplink",
+      "sourceId": "device-cloud",
+      "targetId": "device-vm",
+      "sourceIfaceId": "device-cloud-port-0",
+      "targetIfaceId": "device-vm-port-1",
+      "sourceInterface": "ge-0/0/0",
+      "targetInterface": "ge-0/0/1",
+      "linkType": "fiber",
+      "bandwidth": "10G",
+      "mode": "access",
+      "inferred": true,
+      "layerId": "layer-main",
+      "waypoints": [
+        {
+          "x": 10.5,
+          "y": 20
+        },
+        {
+          "x": 30,
+          "y": 40.25
+        }
+      ],
+      "arrow": "none",
+      "style": "solid",
+      "color": "#64748b",
+      "width": 2.5,
+      "routing": "straight",
+      "splitVlans": true,
+      "labelAt": 0.25,
+      "vlan": "10,20-22",
+      "nativeVlan": "10",
+      "lacp": "active",
+      "circuitId": "CIRCUIT-0042",
+      "fromElsewhere": {
+        "of": "link",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "link-13",
+      "kind": "link",
+      "name": "Uplink",
+      "sourceId": "device-vm",
+      "targetId": "device-container",
+      "sourceIfaceId": "device-vm-port-0",
+      "targetIfaceId": "device-container-port-1",
+      "sourceInterface": "ge-0/0/0",
+      "targetInterface": "ge-0/0/1",
+      "linkType": "fiber",
+      "bandwidth": "10G",
+      "mode": "trunk",
+      "inferred": true,
+      "layerId": "layer-main",
+      "waypoints": [
+        {
+          "x": 10.5,
+          "y": 20
+        },
+        {
+          "x": 30,
+          "y": 40.25
+        }
+      ],
+      "arrow": "end",
+      "style": "dashed",
+      "color": "#64748b",
+      "width": 2.5,
+      "routing": "orthogonal",
+      "splitVlans": true,
+      "labelAt": 0.25,
+      "vlan": "10,20-22",
+      "nativeVlan": "10",
+      "lacp": "active",
+      "circuitId": "CIRCUIT-0042",
+      "fromElsewhere": {
+        "of": "link",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "link-14",
+      "kind": "link",
+      "name": "Uplink",
+      "sourceId": "device-container",
+      "targetId": "device-rack",
+      "sourceIfaceId": "device-container-port-0",
+      "targetIfaceId": "device-rack-port-1",
+      "sourceInterface": "ge-0/0/0",
+      "targetInterface": "ge-0/0/1",
+      "linkType": "fiber",
+      "bandwidth": "10G",
+      "mode": "access",
+      "inferred": true,
+      "layerId": "layer-main",
+      "waypoints": [
+        {
+          "x": 10.5,
+          "y": 20
+        },
+        {
+          "x": 30,
+          "y": 40.25
+        }
+      ],
+      "arrow": "both",
+      "style": "solid",
+      "color": "#64748b",
+      "width": 2.5,
+      "routing": "curved",
+      "splitVlans": true,
+      "labelAt": 0.25,
+      "vlan": "10,20-22",
+      "nativeVlan": "10",
+      "lacp": "active",
+      "circuitId": "CIRCUIT-0042",
+      "fromElsewhere": {
+        "of": "link",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "link-15",
+      "kind": "link",
+      "name": "Uplink",
+      "sourceId": "device-rack",
+      "targetId": "device-patch-panel",
+      "sourceIfaceId": "device-rack-port-0",
+      "targetIfaceId": "device-patch-panel-port-1",
+      "sourceInterface": "ge-0/0/0",
+      "targetInterface": "ge-0/0/1",
+      "linkType": "fiber",
+      "bandwidth": "10G",
+      "mode": "trunk",
+      "inferred": true,
+      "layerId": "layer-main",
+      "waypoints": [
+        {
+          "x": 10.5,
+          "y": 20
+        },
+        {
+          "x": 30,
+          "y": 40.25
+        }
+      ],
+      "arrow": "none",
+      "style": "dashed",
+      "color": "#64748b",
+      "width": 2.5,
+      "routing": "straight",
+      "splitVlans": true,
+      "labelAt": 0.25,
+      "vlan": "10,20-22",
+      "nativeVlan": "10",
+      "lacp": "active",
+      "circuitId": "CIRCUIT-0042",
+      "fromElsewhere": {
+        "of": "link",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "link-16",
+      "kind": "link",
+      "name": "Uplink",
+      "sourceId": "device-patch-panel",
+      "targetId": "device-ups",
+      "sourceIfaceId": "device-patch-panel-port-0",
+      "targetIfaceId": "device-ups-port-1",
+      "sourceInterface": "ge-0/0/0",
+      "targetInterface": "ge-0/0/1",
+      "linkType": "fiber",
+      "bandwidth": "10G",
+      "mode": "access",
+      "inferred": true,
+      "layerId": "layer-main",
+      "waypoints": [
+        {
+          "x": 10.5,
+          "y": 20
+        },
+        {
+          "x": 30,
+          "y": 40.25
+        }
+      ],
+      "arrow": "end",
+      "style": "solid",
+      "color": "#64748b",
+      "width": 2.5,
+      "routing": "orthogonal",
+      "splitVlans": true,
+      "labelAt": 0.25,
+      "vlan": "10,20-22",
+      "nativeVlan": "10",
+      "lacp": "active",
+      "circuitId": "CIRCUIT-0042",
+      "fromElsewhere": {
+        "of": "link",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "link-17",
+      "kind": "link",
+      "name": "Uplink",
+      "sourceId": "device-ups",
+      "targetId": "device-camera",
+      "sourceIfaceId": "device-ups-port-0",
+      "targetIfaceId": "device-camera-port-1",
+      "sourceInterface": "ge-0/0/0",
+      "targetInterface": "ge-0/0/1",
+      "linkType": "fiber",
+      "bandwidth": "10G",
+      "mode": "trunk",
+      "inferred": true,
+      "layerId": "layer-main",
+      "waypoints": [
+        {
+          "x": 10.5,
+          "y": 20
+        },
+        {
+          "x": 30,
+          "y": 40.25
+        }
+      ],
+      "arrow": "both",
+      "style": "dashed",
+      "color": "#64748b",
+      "width": 2.5,
+      "routing": "curved",
+      "splitVlans": true,
+      "labelAt": 0.25,
+      "vlan": "10,20-22",
+      "nativeVlan": "10",
+      "lacp": "active",
+      "circuitId": "CIRCUIT-0042",
+      "fromElsewhere": {
+        "of": "link",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "link-18",
+      "kind": "link",
+      "name": "Uplink",
+      "sourceId": "device-camera",
+      "targetId": "device-laptop",
+      "sourceIfaceId": "device-camera-port-0",
+      "targetIfaceId": "device-laptop-port-1",
+      "sourceInterface": "ge-0/0/0",
+      "targetInterface": "ge-0/0/1",
+      "linkType": "fiber",
+      "bandwidth": "10G",
+      "mode": "access",
+      "inferred": true,
+      "layerId": "layer-main",
+      "waypoints": [
+        {
+          "x": 10.5,
+          "y": 20
+        },
+        {
+          "x": 30,
+          "y": 40.25
+        }
+      ],
+      "arrow": "none",
+      "style": "solid",
+      "color": "#64748b",
+      "width": 2.5,
+      "routing": "straight",
+      "splitVlans": true,
+      "labelAt": 0.25,
+      "vlan": "10,20-22",
+      "nativeVlan": "10",
+      "lacp": "active",
+      "circuitId": "CIRCUIT-0042",
+      "fromElsewhere": {
+        "of": "link",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "link-19",
+      "kind": "link",
+      "name": "Uplink",
+      "sourceId": "device-laptop",
+      "targetId": "device-ip-phone",
+      "sourceIfaceId": "device-laptop-port-0",
+      "targetIfaceId": "device-ip-phone-port-1",
+      "sourceInterface": "ge-0/0/0",
+      "targetInterface": "ge-0/0/1",
+      "linkType": "fiber",
+      "bandwidth": "10G",
+      "mode": "trunk",
+      "inferred": true,
+      "layerId": "layer-main",
+      "waypoints": [
+        {
+          "x": 10.5,
+          "y": 20
+        },
+        {
+          "x": 30,
+          "y": 40.25
+        }
+      ],
+      "arrow": "end",
+      "style": "dashed",
+      "color": "#64748b",
+      "width": 2.5,
+      "routing": "orthogonal",
+      "splitVlans": true,
+      "labelAt": 0.25,
+      "vlan": "10,20-22",
+      "nativeVlan": "10",
+      "lacp": "active",
+      "circuitId": "CIRCUIT-0042",
+      "fromElsewhere": {
+        "of": "link",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "link-20",
+      "kind": "link",
+      "name": "Uplink",
+      "sourceId": "device-ip-phone",
+      "targetId": "device-mobile",
+      "sourceIfaceId": "device-ip-phone-port-0",
+      "targetIfaceId": "device-mobile-port-1",
+      "sourceInterface": "ge-0/0/0",
+      "targetInterface": "ge-0/0/1",
+      "linkType": "fiber",
+      "bandwidth": "10G",
+      "mode": "access",
+      "inferred": true,
+      "layerId": "layer-main",
+      "waypoints": [
+        {
+          "x": 10.5,
+          "y": 20
+        },
+        {
+          "x": 30,
+          "y": 40.25
+        }
+      ],
+      "arrow": "both",
+      "style": "solid",
+      "color": "#64748b",
+      "width": 2.5,
+      "routing": "curved",
+      "splitVlans": true,
+      "labelAt": 0.25,
+      "vlan": "10,20-22",
+      "nativeVlan": "10",
+      "lacp": "active",
+      "circuitId": "CIRCUIT-0042",
+      "fromElsewhere": {
+        "of": "link",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "link-21",
+      "kind": "link",
+      "name": "Uplink",
+      "sourceId": "device-mobile",
+      "targetId": "device-modem",
+      "sourceIfaceId": "device-mobile-port-0",
+      "targetIfaceId": "device-modem-port-1",
+      "sourceInterface": "ge-0/0/0",
+      "targetInterface": "ge-0/0/1",
+      "linkType": "fiber",
+      "bandwidth": "10G",
+      "mode": "trunk",
+      "inferred": true,
+      "layerId": "layer-main",
+      "waypoints": [
+        {
+          "x": 10.5,
+          "y": 20
+        },
+        {
+          "x": 30,
+          "y": 40.25
+        }
+      ],
+      "arrow": "none",
+      "style": "dashed",
+      "color": "#64748b",
+      "width": 2.5,
+      "routing": "straight",
+      "splitVlans": true,
+      "labelAt": 0.25,
+      "vlan": "10,20-22",
+      "nativeVlan": "10",
+      "lacp": "active",
+      "circuitId": "CIRCUIT-0042",
+      "fromElsewhere": {
+        "of": "link",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "link-22",
+      "kind": "link",
+      "name": "Uplink",
+      "sourceId": "device-modem",
+      "targetId": "device-nas",
+      "sourceIfaceId": "device-modem-port-0",
+      "targetIfaceId": "device-nas-port-1",
+      "sourceInterface": "ge-0/0/0",
+      "targetInterface": "ge-0/0/1",
+      "linkType": "fiber",
+      "bandwidth": "10G",
+      "mode": "access",
+      "inferred": true,
+      "layerId": "layer-main",
+      "waypoints": [
+        {
+          "x": 10.5,
+          "y": 20
+        },
+        {
+          "x": 30,
+          "y": 40.25
+        }
+      ],
+      "arrow": "end",
+      "style": "solid",
+      "color": "#64748b",
+      "width": 2.5,
+      "routing": "orthogonal",
+      "splitVlans": true,
+      "labelAt": 0.25,
+      "vlan": "10,20-22",
+      "nativeVlan": "10",
+      "lacp": "active",
+      "circuitId": "CIRCUIT-0042",
+      "fromElsewhere": {
+        "of": "link",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "link-23",
+      "kind": "link",
+      "name": "Uplink",
+      "sourceId": "device-nas",
+      "targetId": "device-vpc",
+      "sourceIfaceId": "device-nas-port-0",
+      "targetIfaceId": "device-vpc-port-1",
+      "sourceInterface": "ge-0/0/0",
+      "targetInterface": "ge-0/0/1",
+      "linkType": "fiber",
+      "bandwidth": "10G",
+      "mode": "trunk",
+      "inferred": true,
+      "layerId": "layer-main",
+      "waypoints": [
+        {
+          "x": 10.5,
+          "y": 20
+        },
+        {
+          "x": 30,
+          "y": 40.25
+        }
+      ],
+      "arrow": "both",
+      "style": "dashed",
+      "color": "#64748b",
+      "width": 2.5,
+      "routing": "curved",
+      "splitVlans": true,
+      "labelAt": 0.25,
+      "vlan": "10,20-22",
+      "nativeVlan": "10",
+      "lacp": "active",
+      "circuitId": "CIRCUIT-0042",
+      "fromElsewhere": {
+        "of": "link",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "link-24",
+      "kind": "link",
+      "name": "Uplink",
+      "sourceId": "device-vpc",
+      "targetId": "device-cloud-subnet",
+      "sourceIfaceId": "device-vpc-port-0",
+      "targetIfaceId": "device-cloud-subnet-port-1",
+      "sourceInterface": "ge-0/0/0",
+      "targetInterface": "ge-0/0/1",
+      "linkType": "fiber",
+      "bandwidth": "10G",
+      "mode": "access",
+      "inferred": true,
+      "layerId": "layer-main",
+      "waypoints": [
+        {
+          "x": 10.5,
+          "y": 20
+        },
+        {
+          "x": 30,
+          "y": 40.25
+        }
+      ],
+      "arrow": "none",
+      "style": "solid",
+      "color": "#64748b",
+      "width": 2.5,
+      "routing": "straight",
+      "splitVlans": true,
+      "labelAt": 0.25,
+      "vlan": "10,20-22",
+      "nativeVlan": "10",
+      "lacp": "active",
+      "circuitId": "CIRCUIT-0042",
+      "fromElsewhere": {
+        "of": "link",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "link-25",
+      "kind": "link",
+      "name": "Uplink",
+      "sourceId": "device-cloud-subnet",
+      "targetId": "device-internet-gateway",
+      "sourceIfaceId": "device-cloud-subnet-port-0",
+      "targetIfaceId": "device-internet-gateway-port-1",
+      "sourceInterface": "ge-0/0/0",
+      "targetInterface": "ge-0/0/1",
+      "linkType": "fiber",
+      "bandwidth": "10G",
+      "mode": "trunk",
+      "inferred": true,
+      "layerId": "layer-main",
+      "waypoints": [
+        {
+          "x": 10.5,
+          "y": 20
+        },
+        {
+          "x": 30,
+          "y": 40.25
+        }
+      ],
+      "arrow": "end",
+      "style": "dashed",
+      "color": "#64748b",
+      "width": 2.5,
+      "routing": "orthogonal",
+      "splitVlans": true,
+      "labelAt": 0.25,
+      "vlan": "10,20-22",
+      "nativeVlan": "10",
+      "lacp": "active",
+      "circuitId": "CIRCUIT-0042",
+      "fromElsewhere": {
+        "of": "link",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "link-26",
+      "kind": "link",
+      "name": "Uplink",
+      "sourceId": "device-internet-gateway",
+      "targetId": "device-nat-gateway",
+      "sourceIfaceId": "device-internet-gateway-port-0",
+      "targetIfaceId": "device-nat-gateway-port-1",
+      "sourceInterface": "ge-0/0/0",
+      "targetInterface": "ge-0/0/1",
+      "linkType": "fiber",
+      "bandwidth": "10G",
+      "mode": "access",
+      "inferred": true,
+      "layerId": "layer-main",
+      "waypoints": [
+        {
+          "x": 10.5,
+          "y": 20
+        },
+        {
+          "x": 30,
+          "y": 40.25
+        }
+      ],
+      "arrow": "both",
+      "style": "solid",
+      "color": "#64748b",
+      "width": 2.5,
+      "routing": "curved",
+      "splitVlans": true,
+      "labelAt": 0.25,
+      "vlan": "10,20-22",
+      "nativeVlan": "10",
+      "lacp": "active",
+      "circuitId": "CIRCUIT-0042",
+      "fromElsewhere": {
+        "of": "link",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "link-27",
+      "kind": "link",
+      "name": "Uplink",
+      "sourceId": "device-nat-gateway",
+      "targetId": "device-route-table",
+      "sourceIfaceId": "device-nat-gateway-port-0",
+      "targetIfaceId": "device-route-table-port-1",
+      "sourceInterface": "ge-0/0/0",
+      "targetInterface": "ge-0/0/1",
+      "linkType": "fiber",
+      "bandwidth": "10G",
+      "mode": "trunk",
+      "inferred": true,
+      "layerId": "layer-main",
+      "waypoints": [
+        {
+          "x": 10.5,
+          "y": 20
+        },
+        {
+          "x": 30,
+          "y": 40.25
+        }
+      ],
+      "arrow": "none",
+      "style": "dashed",
+      "color": "#64748b",
+      "width": 2.5,
+      "routing": "straight",
+      "splitVlans": true,
+      "labelAt": 0.25,
+      "vlan": "10,20-22",
+      "nativeVlan": "10",
+      "lacp": "active",
+      "circuitId": "CIRCUIT-0042",
+      "fromElsewhere": {
+        "of": "link",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "link-28",
+      "kind": "link",
+      "name": "Uplink",
+      "sourceId": "device-route-table",
+      "targetId": "device-security-group",
+      "sourceIfaceId": "device-route-table-port-0",
+      "targetIfaceId": "device-security-group-port-1",
+      "sourceInterface": "ge-0/0/0",
+      "targetInterface": "ge-0/0/1",
+      "linkType": "fiber",
+      "bandwidth": "10G",
+      "mode": "access",
+      "inferred": true,
+      "layerId": "layer-main",
+      "waypoints": [
+        {
+          "x": 10.5,
+          "y": 20
+        },
+        {
+          "x": 30,
+          "y": 40.25
+        }
+      ],
+      "arrow": "end",
+      "style": "solid",
+      "color": "#64748b",
+      "width": 2.5,
+      "routing": "orthogonal",
+      "splitVlans": true,
+      "labelAt": 0.25,
+      "vlan": "10,20-22",
+      "nativeVlan": "10",
+      "lacp": "active",
+      "circuitId": "CIRCUIT-0042",
+      "fromElsewhere": {
+        "of": "link",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "link-29",
+      "kind": "link",
+      "name": "Uplink",
+      "sourceId": "device-security-group",
+      "targetId": "device-vpn-gateway",
+      "sourceIfaceId": "device-security-group-port-0",
+      "targetIfaceId": "device-vpn-gateway-port-1",
+      "sourceInterface": "ge-0/0/0",
+      "targetInterface": "ge-0/0/1",
+      "linkType": "fiber",
+      "bandwidth": "10G",
+      "mode": "trunk",
+      "inferred": true,
+      "layerId": "layer-main",
+      "waypoints": [
+        {
+          "x": 10.5,
+          "y": 20
+        },
+        {
+          "x": 30,
+          "y": 40.25
+        }
+      ],
+      "arrow": "both",
+      "style": "dashed",
+      "color": "#64748b",
+      "width": 2.5,
+      "routing": "curved",
+      "splitVlans": true,
+      "labelAt": 0.25,
+      "vlan": "10,20-22",
+      "nativeVlan": "10",
+      "lacp": "active",
+      "circuitId": "CIRCUIT-0042",
+      "fromElsewhere": {
+        "of": "link",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "link-30",
+      "kind": "link",
+      "name": "Uplink",
+      "sourceId": "device-vpn-gateway",
+      "targetId": "device-k8s",
+      "sourceIfaceId": "device-vpn-gateway-port-0",
+      "targetIfaceId": "device-k8s-port-1",
+      "sourceInterface": "ge-0/0/0",
+      "targetInterface": "ge-0/0/1",
+      "linkType": "fiber",
+      "bandwidth": "10G",
+      "mode": "access",
+      "inferred": true,
+      "layerId": "layer-main",
+      "waypoints": [
+        {
+          "x": 10.5,
+          "y": 20
+        },
+        {
+          "x": 30,
+          "y": 40.25
+        }
+      ],
+      "arrow": "none",
+      "style": "solid",
+      "color": "#64748b",
+      "width": 2.5,
+      "routing": "straight",
+      "splitVlans": true,
+      "labelAt": 0.25,
+      "vlan": "10,20-22",
+      "nativeVlan": "10",
+      "lacp": "active",
+      "circuitId": "CIRCUIT-0042",
+      "fromElsewhere": {
+        "of": "link",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "link-31",
+      "kind": "link",
+      "name": "Uplink",
+      "sourceId": "device-k8s",
+      "targetId": "device-managed-db",
+      "sourceIfaceId": "device-k8s-port-0",
+      "targetIfaceId": "device-managed-db-port-1",
+      "sourceInterface": "ge-0/0/0",
+      "targetInterface": "ge-0/0/1",
+      "linkType": "fiber",
+      "bandwidth": "10G",
+      "mode": "trunk",
+      "inferred": true,
+      "layerId": "layer-main",
+      "waypoints": [
+        {
+          "x": 10.5,
+          "y": 20
+        },
+        {
+          "x": 30,
+          "y": 40.25
+        }
+      ],
+      "arrow": "end",
+      "style": "dashed",
+      "color": "#64748b",
+      "width": 2.5,
+      "routing": "orthogonal",
+      "splitVlans": true,
+      "labelAt": 0.25,
+      "vlan": "10,20-22",
+      "nativeVlan": "10",
+      "lacp": "active",
+      "circuitId": "CIRCUIT-0042",
+      "fromElsewhere": {
+        "of": "link",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "link-32",
+      "kind": "link",
+      "name": "Uplink",
+      "sourceId": "device-managed-db",
+      "targetId": "device-object-storage",
+      "sourceIfaceId": "device-managed-db-port-0",
+      "targetIfaceId": "device-object-storage-port-1",
+      "sourceInterface": "ge-0/0/0",
+      "targetInterface": "ge-0/0/1",
+      "linkType": "fiber",
+      "bandwidth": "10G",
+      "mode": "access",
+      "inferred": true,
+      "layerId": "layer-main",
+      "waypoints": [
+        {
+          "x": 10.5,
+          "y": 20
+        },
+        {
+          "x": 30,
+          "y": 40.25
+        }
+      ],
+      "arrow": "both",
+      "style": "solid",
+      "color": "#64748b",
+      "width": 2.5,
+      "routing": "curved",
+      "splitVlans": true,
+      "labelAt": 0.25,
+      "vlan": "10,20-22",
+      "nativeVlan": "10",
+      "lacp": "active",
+      "circuitId": "CIRCUIT-0042",
+      "fromElsewhere": {
+        "of": "link",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "link-33",
+      "kind": "link",
+      "name": "Uplink",
+      "sourceId": "device-object-storage",
+      "targetId": "device-generic",
+      "sourceIfaceId": "device-object-storage-port-0",
+      "targetIfaceId": "device-generic-port-1",
+      "sourceInterface": "ge-0/0/0",
+      "targetInterface": "ge-0/0/1",
+      "linkType": "fiber",
+      "bandwidth": "10G",
+      "mode": "trunk",
+      "inferred": true,
+      "layerId": "layer-main",
+      "waypoints": [
+        {
+          "x": 10.5,
+          "y": 20
+        },
+        {
+          "x": 30,
+          "y": 40.25
+        }
+      ],
+      "arrow": "none",
+      "style": "dashed",
+      "color": "#64748b",
+      "width": 2.5,
+      "routing": "straight",
+      "splitVlans": true,
+      "labelAt": 0.25,
+      "vlan": "10,20-22",
+      "nativeVlan": "10",
+      "lacp": "active",
+      "circuitId": "CIRCUIT-0042",
+      "fromElsewhere": {
+        "of": "link",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "link-34",
+      "kind": "link",
+      "name": "Uplink",
+      "sourceId": "device-generic",
+      "targetId": "device-a-later-type",
+      "sourceIfaceId": "device-generic-port-0",
+      "targetIfaceId": "device-a-later-type-port-1",
+      "sourceInterface": "ge-0/0/0",
+      "targetInterface": "ge-0/0/1",
+      "linkType": "fiber",
+      "bandwidth": "10G",
+      "mode": "access",
+      "inferred": true,
+      "layerId": "layer-main",
+      "waypoints": [
+        {
+          "x": 10.5,
+          "y": 20
+        },
+        {
+          "x": 30,
+          "y": 40.25
+        }
+      ],
+      "arrow": "end",
+      "style": "solid",
+      "color": "#64748b",
+      "width": 2.5,
+      "routing": "orthogonal",
+      "splitVlans": true,
+      "labelAt": 0.25,
+      "vlan": "10,20-22",
+      "nativeVlan": "10",
+      "lacp": "active",
+      "circuitId": "CIRCUIT-0042",
+      "fromElsewhere": {
+        "of": "link",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    }
+  ],
+  "objects": [
+    {
+      "id": "object-note",
+      "x": -40,
+      "y": 600.5,
+      "width": 220,
+      "height": 120,
+      "layerId": "layer-notes",
+      "z": 3,
+      "locked": false,
+      "groupId": "group-1",
+      "fromElsewhere": {
+        "of": "object",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      },
+      "kind": "text",
+      "blocks": [
+        {
+          "kind": "heading",
+          "spans": [
+            {
+              "text": "Bold",
+              "marks": [
+                "bold"
+              ]
+            },
+            {
+              "text": " and italic",
+              "marks": [
+                "italic",
+                "bold"
+              ]
+            },
+            {
+              "text": " and code",
+              "marks": [
+                "code"
+              ]
+            },
+            {
+              "text": " and plain"
+            }
+          ],
+          "align": "left"
+        },
+        {
+          "kind": "subheading",
+          "spans": [
+            {
+              "text": "Bold",
+              "marks": [
+                "bold"
+              ]
+            },
+            {
+              "text": " and italic",
+              "marks": [
+                "italic",
+                "bold"
+              ]
+            },
+            {
+              "text": " and code",
+              "marks": [
+                "code"
+              ]
+            },
+            {
+              "text": " and plain"
+            }
+          ],
+          "align": "center"
+        },
+        {
+          "kind": "paragraph",
+          "spans": [
+            {
+              "text": "Bold",
+              "marks": [
+                "bold"
+              ]
+            },
+            {
+              "text": " and italic",
+              "marks": [
+                "italic",
+                "bold"
+              ]
+            },
+            {
+              "text": " and code",
+              "marks": [
+                "code"
+              ]
+            },
+            {
+              "text": " and plain"
+            }
+          ],
+          "align": "right"
+        },
+        {
+          "kind": "bullets",
+          "items": [
+            [
+              {
+                "text": "Bold",
+                "marks": [
+                  "bold"
+                ]
+              },
+              {
+                "text": " and italic",
+                "marks": [
+                  "italic",
+                  "bold"
+                ]
+              },
+              {
+                "text": " and code",
+                "marks": [
+                  "code"
+                ]
+              },
+              {
+                "text": " and plain"
+              }
+            ],
+            [
+              {
+                "text": "Two"
+              }
+            ]
+          ],
+          "align": "left"
+        },
+        {
+          "kind": "numbers",
+          "items": [
+            [
+              {
+                "text": "Bold",
+                "marks": [
+                  "bold"
+                ]
+              },
+              {
+                "text": " and italic",
+                "marks": [
+                  "italic",
+                  "bold"
+                ]
+              },
+              {
+                "text": " and code",
+                "marks": [
+                  "code"
+                ]
+              },
+              {
+                "text": " and plain"
+              }
+            ],
+            [
+              {
+                "text": "Two"
+              }
+            ]
+          ],
+          "align": "center"
+        },
+        {
+          "kind": "code",
+          "text": "show interfaces\n  description"
+        }
+      ],
+      "fontSize": 14,
+      "color": "#0f172a",
+      "anchor": {
+        "type": "device",
+        "id": "device-router"
+      },
+      "leader": {
+        "color": "#2563eb",
+        "dash": "dotted",
+        "width": 1.5
+      },
+      "rackScope": "rack-1",
+      "role": "title-block"
+    },
+    {
+      "id": "object-legend",
+      "x": -40,
+      "y": 600.5,
+      "width": 220,
+      "height": 120,
+      "layerId": "layer-notes",
+      "z": 3,
+      "locked": false,
+      "groupId": "group-1",
+      "fromElsewhere": {
+        "of": "object",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      },
+      "kind": "text",
+      "blocks": [
+        {
+          "kind": "heading",
+          "spans": [
+            {
+              "text": "Bold",
+              "marks": [
+                "bold"
+              ]
+            },
+            {
+              "text": " and italic",
+              "marks": [
+                "italic",
+                "bold"
+              ]
+            },
+            {
+              "text": " and code",
+              "marks": [
+                "code"
+              ]
+            },
+            {
+              "text": " and plain"
+            }
+          ],
+          "align": "left"
+        },
+        {
+          "kind": "subheading",
+          "spans": [
+            {
+              "text": "Bold",
+              "marks": [
+                "bold"
+              ]
+            },
+            {
+              "text": " and italic",
+              "marks": [
+                "italic",
+                "bold"
+              ]
+            },
+            {
+              "text": " and code",
+              "marks": [
+                "code"
+              ]
+            },
+            {
+              "text": " and plain"
+            }
+          ],
+          "align": "center"
+        },
+        {
+          "kind": "paragraph",
+          "spans": [
+            {
+              "text": "Bold",
+              "marks": [
+                "bold"
+              ]
+            },
+            {
+              "text": " and italic",
+              "marks": [
+                "italic",
+                "bold"
+              ]
+            },
+            {
+              "text": " and code",
+              "marks": [
+                "code"
+              ]
+            },
+            {
+              "text": " and plain"
+            }
+          ],
+          "align": "right"
+        },
+        {
+          "kind": "bullets",
+          "items": [
+            [
+              {
+                "text": "Bold",
+                "marks": [
+                  "bold"
+                ]
+              },
+              {
+                "text": " and italic",
+                "marks": [
+                  "italic",
+                  "bold"
+                ]
+              },
+              {
+                "text": " and code",
+                "marks": [
+                  "code"
+                ]
+              },
+              {
+                "text": " and plain"
+              }
+            ],
+            [
+              {
+                "text": "Two"
+              }
+            ]
+          ],
+          "align": "left"
+        },
+        {
+          "kind": "numbers",
+          "items": [
+            [
+              {
+                "text": "Bold",
+                "marks": [
+                  "bold"
+                ]
+              },
+              {
+                "text": " and italic",
+                "marks": [
+                  "italic",
+                  "bold"
+                ]
+              },
+              {
+                "text": " and code",
+                "marks": [
+                  "code"
+                ]
+              },
+              {
+                "text": " and plain"
+              }
+            ],
+            [
+              {
+                "text": "Two"
+              }
+            ]
+          ],
+          "align": "center"
+        },
+        {
+          "kind": "code",
+          "text": "show interfaces\n  description"
+        }
+      ],
+      "fontSize": 14,
+      "color": "#0f172a",
+      "anchor": {
+        "type": "point",
+        "x": 12.5,
+        "y": 40
+      },
+      "leader": {
+        "color": "#2563eb",
+        "dash": "dashed",
+        "width": 1.5
+      },
+      "rackScope": "rack-1",
+      "role": "legend"
+    },
+    {
+      "id": "object-sketch",
+      "x": -40,
+      "y": 600.5,
+      "width": 220,
+      "height": 120,
+      "layerId": "layer-notes",
+      "z": 3,
+      "locked": false,
+      "groupId": "group-1",
+      "fromElsewhere": {
+        "of": "object",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      },
+      "kind": "text",
+      "blocks": [
+        {
+          "kind": "heading",
+          "spans": [
+            {
+              "text": "Bold",
+              "marks": [
+                "bold"
+              ]
+            },
+            {
+              "text": " and italic",
+              "marks": [
+                "italic",
+                "bold"
+              ]
+            },
+            {
+              "text": " and code",
+              "marks": [
+                "code"
+              ]
+            },
+            {
+              "text": " and plain"
+            }
+          ],
+          "align": "left"
+        },
+        {
+          "kind": "subheading",
+          "spans": [
+            {
+              "text": "Bold",
+              "marks": [
+                "bold"
+              ]
+            },
+            {
+              "text": " and italic",
+              "marks": [
+                "italic",
+                "bold"
+              ]
+            },
+            {
+              "text": " and code",
+              "marks": [
+                "code"
+              ]
+            },
+            {
+              "text": " and plain"
+            }
+          ],
+          "align": "center"
+        },
+        {
+          "kind": "paragraph",
+          "spans": [
+            {
+              "text": "Bold",
+              "marks": [
+                "bold"
+              ]
+            },
+            {
+              "text": " and italic",
+              "marks": [
+                "italic",
+                "bold"
+              ]
+            },
+            {
+              "text": " and code",
+              "marks": [
+                "code"
+              ]
+            },
+            {
+              "text": " and plain"
+            }
+          ],
+          "align": "right"
+        },
+        {
+          "kind": "bullets",
+          "items": [
+            [
+              {
+                "text": "Bold",
+                "marks": [
+                  "bold"
+                ]
+              },
+              {
+                "text": " and italic",
+                "marks": [
+                  "italic",
+                  "bold"
+                ]
+              },
+              {
+                "text": " and code",
+                "marks": [
+                  "code"
+                ]
+              },
+              {
+                "text": " and plain"
+              }
+            ],
+            [
+              {
+                "text": "Two"
+              }
+            ]
+          ],
+          "align": "left"
+        },
+        {
+          "kind": "numbers",
+          "items": [
+            [
+              {
+                "text": "Bold",
+                "marks": [
+                  "bold"
+                ]
+              },
+              {
+                "text": " and italic",
+                "marks": [
+                  "italic",
+                  "bold"
+                ]
+              },
+              {
+                "text": " and code",
+                "marks": [
+                  "code"
+                ]
+              },
+              {
+                "text": " and plain"
+              }
+            ],
+            [
+              {
+                "text": "Two"
+              }
+            ]
+          ],
+          "align": "center"
+        },
+        {
+          "kind": "code",
+          "text": "show interfaces\n  description"
+        }
+      ],
+      "fontSize": 14,
+      "color": "#0f172a",
+      "anchor": {
+        "type": "point",
+        "x": 0,
+        "y": 0
+      },
+      "leader": {
+        "color": "#2563eb",
+        "dash": "solid",
+        "width": 1.5
+      },
+      "rackScope": "rack-1",
+      "role": "title-block"
+    },
+    {
+      "id": "object-picture",
+      "x": -40,
+      "y": 600.5,
+      "width": 220,
+      "height": 120,
+      "layerId": "layer-notes",
+      "z": 3,
+      "locked": false,
+      "groupId": "group-1",
+      "fromElsewhere": {
+        "of": "object",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      },
+      "kind": "image",
+      "href": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+      "opacity": 0.5
+    },
+    {
+      "id": "object-later",
+      "x": -40,
+      "y": 600.5,
+      "width": 220,
+      "height": 120,
+      "layerId": "layer-notes",
+      "z": 3,
+      "locked": false,
+      "groupId": "group-1",
+      "fromElsewhere": {
+        "of": "object",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      },
+      "kind": "a-later-kind"
+    },
+    {
+      "id": "object-rect",
+      "x": -40,
+      "y": 600.5,
+      "width": 220,
+      "height": 120,
+      "layerId": "layer-notes",
+      "z": 3,
+      "locked": false,
+      "groupId": "group-1",
+      "fromElsewhere": {
+        "of": "object",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      },
+      "kind": "shape",
+      "shape": "rect",
+      "label": "Secure zone",
+      "fill": "rgba(37, 99, 235, 0.1)",
+      "stroke": "#2563eb"
+    },
+    {
+      "id": "object-ellipse",
+      "x": -40,
+      "y": 600.5,
+      "width": 220,
+      "height": 120,
+      "layerId": "layer-notes",
+      "z": 3,
+      "locked": false,
+      "groupId": "group-1",
+      "fromElsewhere": {
+        "of": "object",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      },
+      "kind": "shape",
+      "shape": "ellipse",
+      "label": "Secure zone",
+      "fill": "rgba(37, 99, 235, 0.1)",
+      "stroke": "#2563eb"
+    }
+  ],
+  "vlans": [
+    {
+      "id": "vlan-10",
+      "vlanId": 10,
+      "name": "Users",
+      "color": "#a78bfa",
+      "zone": "trusted",
+      "notes": "Every floor",
+      "fromElsewhere": {
+        "of": "vlan",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "vlan-20",
+      "vlanId": 20,
+      "name": "Voice",
+      "color": "#a78bfa",
+      "zone": "trusted",
+      "notes": "Every floor",
+      "fromElsewhere": {
+        "of": "vlan",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    }
+  ],
+  "subnets": [
+    {
+      "id": "subnet-192.0.2.0/24",
+      "cidr": "192.0.2.0/24",
+      "name": "Office",
+      "gateway": "192.0.2.1",
+      "vlanId": 10,
+      "zone": "trusted",
+      "notes": "Leased by DHCP",
+      "fromElsewhere": {
+        "of": "subnet",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "subnet-2001:db8:10::/64",
+      "cidr": "2001:db8:10::/64",
+      "name": "Office",
+      "gateway": "192.0.2.1",
+      "vlanId": 10,
+      "zone": "trusted",
+      "notes": "Leased by DHCP",
+      "fromElsewhere": {
+        "of": "subnet",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    }
+  ],
+  "racks": [
+    {
+      "id": "rack-1",
+      "name": "Rack 1",
+      "ruHeight": 42,
+      "site": "Harbour office",
+      "locationId": "place-row",
+      "notes": "Key at reception",
+      "postType": "two-post",
+      "widthIn": 19,
+      "presetId": "server-42u",
+      "maxWatts": 5000,
+      "maxWeightKg": 900,
+      "depthMm": 1070,
+      "order": 0,
+      "hideFaceplateText": true,
+      "fromElsewhere": {
+        "of": "rack",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "rack-2",
+      "name": "Rack 2",
+      "ruHeight": 42,
+      "site": "Harbour office",
+      "locationId": "place-row",
+      "notes": "Key at reception",
+      "postType": "four-post",
+      "widthIn": 19,
+      "presetId": "server-42u",
+      "maxWatts": 5000,
+      "maxWeightKg": 900,
+      "depthMm": 1070,
+      "order": 1,
+      "hideFaceplateText": true,
+      "fromElsewhere": {
+        "of": "rack",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "rack-3",
+      "name": "Rack 3",
+      "ruHeight": 42,
+      "site": "Harbour office",
+      "locationId": "place-row",
+      "notes": "Key at reception",
+      "postType": "wall",
+      "widthIn": 19,
+      "presetId": "server-42u",
+      "maxWatts": 5000,
+      "maxWeightKg": 900,
+      "depthMm": 1070,
+      "order": 2,
+      "hideFaceplateText": true,
+      "fromElsewhere": {
+        "of": "rack",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    }
+  ],
+  "rackCables": [
+    {
+      "id": "cable-1",
+      "aEnd": {
+        "deviceId": "device-router",
+        "ifaceId": "device-router-port-0"
+      },
+      "bEnd": {
+        "deviceId": "device-switch",
+        "ifaceId": "device-switch-port-1"
+      },
+      "color": "#22d3ee",
+      "label": "A-001",
+      "lengthFt": 6.5,
+      "fromElsewhere": {
+        "of": "cable",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    }
+  ],
+  "locations": [
+    {
+      "id": "place-site",
+      "name": "Harbour site",
+      "kind": "site",
+      "code": "HBR",
+      "notes": "Badge needed",
+      "fromElsewhere": {
+        "of": "location",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "place-building",
+      "name": "Harbour building",
+      "kind": "building",
+      "parentId": "place-site",
+      "code": "HBR",
+      "notes": "Badge needed",
+      "fromElsewhere": {
+        "of": "location",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "place-floor",
+      "name": "Harbour floor",
+      "kind": "floor",
+      "parentId": "place-building",
+      "code": "HBR",
+      "notes": "Badge needed",
+      "fromElsewhere": {
+        "of": "location",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "place-room",
+      "name": "Harbour room",
+      "kind": "room",
+      "parentId": "place-floor",
+      "code": "HBR",
+      "notes": "Badge needed",
+      "fromElsewhere": {
+        "of": "location",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "place-row",
+      "name": "Harbour row",
+      "kind": "row",
+      "parentId": "place-room",
+      "code": "HBR",
+      "notes": "Badge needed",
+      "fromElsewhere": {
+        "of": "location",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    }
+  ],
+  "views": [
+    {
+      "id": "view-flat",
+      "name": "The flat one",
+      "hiddenLayers": [
+        "layer-notes"
+      ],
+      "camera": {
+        "tx": -120.5,
+        "ty": 40,
+        "scale": 0.75
+      },
+      "projection": "flat",
+      "fromElsewhere": {
+        "of": "view",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "view-iso",
+      "name": "The iso one",
+      "hiddenLayers": [
+        "layer-notes"
+      ],
+      "camera": {
+        "tx": -120.5,
+        "ty": 40,
+        "scale": 0.75
+      },
+      "projection": "iso",
+      "fromElsewhere": {
+        "of": "view",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "view-blueprint",
+      "name": "The blueprint one",
+      "hiddenLayers": [
+        "layer-notes"
+      ],
+      "camera": {
+        "tx": -120.5,
+        "ty": 40,
+        "scale": 0.75
+      },
+      "projection": "blueprint",
+      "fromElsewhere": {
+        "of": "view",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    }
+  ],
+  "invariants": [
+    "no-spof",
+    "a-later-rule"
+  ],
+  "customRules": [
+    {
+      "id": "rule-connectivity",
+      "kind": "connectivity",
+      "fromRole": "access",
+      "toRole": "core",
+      "min": 2,
+      "subnet": "192.0.2.0/24",
+      "pattern": "sw-*",
+      "fromElsewhere": {
+        "of": "rule",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "rule-isolation",
+      "kind": "isolation",
+      "fromRole": "access",
+      "toRole": "core",
+      "min": 2,
+      "subnet": "192.0.2.0/24",
+      "pattern": "sw-*",
+      "fromElsewhere": {
+        "of": "rule",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "rule-placement",
+      "kind": "placement",
+      "fromRole": "access",
+      "toRole": "core",
+      "min": 2,
+      "subnet": "192.0.2.0/24",
+      "pattern": "sw-*",
+      "fromElsewhere": {
+        "of": "rule",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "rule-count",
+      "kind": "count",
+      "fromRole": "access",
+      "toRole": "core",
+      "min": 2,
+      "subnet": "192.0.2.0/24",
+      "pattern": "sw-*",
+      "fromElsewhere": {
+        "of": "rule",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "rule-naming",
+      "kind": "naming",
+      "fromRole": "access",
+      "toRole": "core",
+      "min": 2,
+      "subnet": "192.0.2.0/24",
+      "pattern": "sw-*",
+      "fromElsewhere": {
+        "of": "rule",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    }
+  ],
+  "enforcedRules": [
+    "no-spof",
+    "rule-count"
+  ],
+  "interfaces": [
+    {
+      "fromElsewhere": {
+        "of": "interfaces",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    }
+  ],
+  "assets": [
+    {
+      "fromElsewhere": {
+        "of": "assets",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    }
+  ],
+  "customFields": [
+    {
+      "fromElsewhere": {
+        "of": "customFields",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    }
+  ],
+  "fromElsewhere": {
+    "of": "document",
+    "deep": [
+      1,
+      2.5,
+      null,
+      true,
+      {
+        "word": "kept"
+      }
+    ]
+  }
+}

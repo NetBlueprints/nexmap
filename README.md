@@ -74,8 +74,10 @@ your network flat, in 3D or as a blueprint.
 ## Private by design
 
 No account, no cloud and no telemetry. The app never opens a network connection.
-Your designs are ordinary `.nexmap` files on your own computer, and files from
-the [web version](https://github.com/pateldev2511/NexMap) open here.
+Your designs are ordinary `.nexmap` files on your own computer. A file you save today
+will open in every later version: [docs/FORMAT.md](docs/FORMAT.md) says how that is
+kept. The [web version](https://github.com/pateldev2511/NexMap) has project files of
+its own, and the two kinds do not work with each other.
 
 ## Build it
 

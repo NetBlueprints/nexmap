@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 fn sample() -> Value {
     json!({
-        "schemaVersion": 8, "appVersion": "0.6.2",
+        "schemaVersion": 8, "madeWith": "nexmap-desktop", "appVersion": "0.2.0",
         "project": {"id": "p", "name": "Two devices", "createdAt": "2026-11-07T00:00:00.000Z",
             "updatedAt": "2026-11-07T00:00:00.000Z", "description": "", "units": "px", "futureMeta": 1},
         "layers": [{"id": "l", "name": "Default", "visible": true, "locked": false, "order": 0.0}],

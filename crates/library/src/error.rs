@@ -1,4 +1,7 @@
-use std::{io, path::PathBuf};
+use std::{
+    io,
+    path::{Path, PathBuf},
+};
 
 use nexmap_model::Id;
 
@@ -35,6 +38,29 @@ pub enum Error {
     WrongPassword,
     #[error("Choose a password of at least {0} characters.")]
     PasswordTooShort(usize),
+    /// Marked by the web app. There is no way round it.
+    #[error(
+        "{} was made with the NexMap web app. Projects from the web app and from NexMap for the desktop do not work with each other. Open it in the web app.",
+        name(path)
+    )]
+    FromWeb { path: PathBuf },
+    #[error(
+        "{} was made with a different app, so NexMap for the desktop does not open it. Open it in the app it was made with.",
+        name(path)
+    )]
+    FromElsewhere { path: PathBuf },
+    /// There is no mark, and it is not in the library. If the person says that it is a
+    /// desktop project, `add_own_file`, `read_own_file` or `vouch_for` lets it in.
+    #[error(
+        "{} was most likely made with the NexMap web app. Projects from the web app and from NexMap for the desktop do not work with each other.",
+        name(path)
+    )]
+    UnclearOrigin { path: PathBuf },
+    #[error(
+        "{} is a project from the NexMap web app or another app, so it was not replaced. Pick another name.",
+        name(path)
+    )]
+    NotReplaced { path: PathBuf },
     #[error("This protected file is damaged and could not be read.")]
     DamagedEnvelope,
     #[error("This file was protected by a newer NexMap. Update NexMap to open it.")]
@@ -80,6 +106,11 @@ impl From<rusqlite::Error> for Error {
             _ => Self::Catalogue(e),
         }
     }
+}
+
+/// What the person calls the file.
+fn name(path: &Path) -> std::borrow::Cow<'_, str> {
+    path.file_name().unwrap_or(path.as_os_str()).to_string_lossy()
 }
 
 impl Error {

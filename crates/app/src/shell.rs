@@ -1,6 +1,12 @@
 //! The main window: the opening the first time, then the open project.
 
-use std::{collections::HashSet, fs, mem::take, path::PathBuf, rc::Rc};
+use std::{
+    collections::HashSet,
+    fs,
+    mem::take,
+    path::{Path, PathBuf},
+    rc::Rc,
+};
 
 use gpui_kit::{
     component::{
@@ -13,7 +19,9 @@ use gpui_kit::{
     *,
 };
 use nexmap_art::Icon;
-use nexmap_library::{Error, NewProject, OnConflict, Opened, VersionReason, read_file};
+use nexmap_library::{
+    Error, Library, NewProject, OnConflict, Opened, VersionReason, read_file, read_own_file,
+};
 use nexmap_model::{Document, Id};
 use nexmap_plan::templates;
 use serde_json::json;
@@ -28,7 +36,8 @@ use crate::{
     home::{Home, HomeEvent},
     intro::{Finished, Intro, Place},
     keys::{CompareFile, GoHome, Save, ShowHistory},
-    project::{self, OldCopies, Project, SaveState, StateChanged},
+    origin,
+    project::{self, OldCopies, OriginalKept, Project, SaveState, StateChanged},
     rack::{RackDesigner, RackEvent},
     settings::{self, PROFILE},
     store::Store,
@@ -120,12 +129,21 @@ impl Shell {
             shell.update(cx, |shell, cx| shell.close(window, cx)).is_err()
         });
         let Some(store) = Store::global(cx) else {
-            return Self::first_launch(window, cx);
+            return match Store::why_closed(cx) {
+                Some(why) => Self::without_library(why, window, cx),
+                None => Self::first_launch(window, cx),
+            };
         };
         let found = store.read(cx).read(cx, |library| {
             // A failed scan is no reason not to start; the library reports it.
-            let _ = library.rescan();
-            settings::read(library)
+            let report = library.rescan().unwrap_or_default();
+            let stored = settings::read(library)?;
+            // The opening has no room to say it, so the first start after it does.
+            let left_out = match stored.1 {
+                Some(_) => origin::not_told(library, &report).unwrap_or_default(),
+                None => Vec::new(),
+            };
+            Ok((stored, left_out))
         });
         cx.observe_window_appearance(window, |_, _, cx| settings::system_changed(cx)).detach();
         cx.observe_window_activation(window, |_, window, cx| {
@@ -137,10 +155,17 @@ impl Shell {
         cx.spawn_in(window, async move |this, cx| {
             let found = found.await;
             let _ = this.update_in(cx, |this, window, cx| match found {
-                Ok(stored) if stored.1.is_some() => {
+                Ok((stored, left_out)) if stored.1.is_some() => {
                     this.ready = true;
                     settings::adopt(&stored, cx);
                     this.go_home(window, cx);
+                    if settings::is_newer(&stored) {
+                        warn(NEWER_SETTINGS, window, cx);
+                    }
+                    if let Some((title, words)) = origin::left_out(&left_out) {
+                        let said = Notification::info(words).title(title).autohide(false);
+                        window.push_notification(said, cx);
+                    }
                     if let Some(store) = Store::global(cx).filter(|store| store.read(cx).rebuilt) {
                         store.update(cx, |store, _| store.rebuilt = false);
                         warn(REBUILT, window, cx);
@@ -155,6 +180,10 @@ impl Shell {
             });
         })
         .detach();
+        Self::blank(window, cx)
+    }
+
+    fn blank(window: &mut Window, cx: &mut Context<Self>) -> Self {
         Self {
             stage: Stage::Starting,
             front: Front::default(),
@@ -165,6 +194,21 @@ impl Shell {
             closing: false,
             transfer: transfers(window, cx),
         }
+    }
+
+    /// Starts with an empty drawing and says why there is nothing else. To someone with
+    /// years of projects, the opening would look as if they had all gone.
+    fn without_library(why: SharedString, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        // Notices belong to the window's root, which exists from the next turn.
+        cx.spawn_in(window, async move |this, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.show(Document::new("Untitled"), window, cx);
+                let said = format!("{why} Your projects are untouched. You can draw here, and Save asks where to put the drawing.");
+                warn(said, window, cx);
+            });
+        })
+        .detach();
+        Self::blank(window, cx)
     }
 
     /// Starts with the opening.
@@ -411,8 +455,15 @@ impl Shell {
         });
         let warned =
             cx.subscribe_in(&project, window, |_, _, _: &OldCopies, window, cx| old_copies(window, cx));
+        let kept = cx.subscribe_in(&project, window, |_, _, OriginalKept(path), window, cx| {
+            let words = format!(
+                "This project now has the file format of this version. The file as it was before is kept beside it, as {}.",
+                path.file_name().unwrap_or_default().to_string_lossy()
+            );
+            window.push_notification(Notification::info(words).autohide(false), cx);
+        });
         let Stage::Design(design) = &mut self.stage else { return };
-        design._events.extend([followed, warned]);
+        design._events.extend([followed, warned, kept]);
         design.project = Some(project.clone());
         // The same design as before, so what is open over it stays.
         self.transfer.update(cx, |transfer, cx| transfer.join(project, cx));
@@ -476,6 +527,7 @@ impl Shell {
             }
             HomeEvent::New => choose_start(window, cx),
             HomeEvent::OpenFile => this.open_file(window, cx),
+            HomeEvent::Unclear(path) => this.join_if_ours(path.clone(), window, cx),
         });
         window.set_window_title("NexMap");
         window.set_window_edited(false);
@@ -511,7 +563,7 @@ impl Shell {
             return;
         }
         self.opening = Some(id.clone());
-        let (wanted, asked) = (id.clone(), password.is_some());
+        let (wanted, asked, given) = (id.clone(), password.is_some(), password.clone());
         let restore = match &then {
             Then::Restore(version) => Some(version.clone()),
             _ => None,
@@ -562,11 +614,41 @@ impl Shell {
                             };
                         ask_password(asked, answer, window, cx);
                     }
+                    // Only now that it is unlocked does it say so.
+                    Err(Error::UnclearOrigin { path }) => {
+                        this.stay();
+                        let ours = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                            this.open_vouched(id.clone(), given.clone(), then.clone(), window, cx);
+                        };
+                        origin::ask(&path, ours, window, cx);
+                    }
                     Err(error) => {
                         this.stay();
                         warn(error.to_string(), window, cx);
                     }
                 }
+            });
+        })
+        .detach();
+    }
+
+    /// Opens a project the person says is a desktop one.
+    fn open_vouched(
+        &mut self,
+        id: Id,
+        password: Option<Zeroizing<String>>,
+        then: Then,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(store) = Store::global(cx) else { return };
+        let project = id.clone();
+        let vouched = store.update(cx, |store, cx| store.write(cx, move |l| l.vouch_for(&project)));
+        cx.spawn_in(window, async move |this, cx| {
+            let vouched = vouched.await;
+            let _ = this.update_in(cx, |this, window, cx| match vouched {
+                Ok(()) => this.try_open(id, password, then, window, cx),
+                Err(error) => warn(error.to_string(), window, cx),
             });
         })
         .detach();
@@ -609,26 +691,73 @@ impl Shell {
     fn open_waiting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut paths = take(&mut self.waiting);
         let Some(last) = paths.pop() else { return };
-        if let Some(store) = Store::global(cx) {
-            for path in paths {
-                let added = store.update(cx, |store, cx| store.write(cx, move |l| l.add_file(&path)));
-                report(added, window, cx);
-            }
+        for path in paths {
+            self.join(path, false, None, window, cx);
         }
         self.open_path(last, window, cx);
     }
 
+    /// Adds a file to the library where it is, without opening it. `ours` is the person's
+    /// word that it is a desktop project. `done` is said once it is there.
+    fn join(
+        &mut self,
+        path: PathBuf,
+        ours: bool,
+        done: Option<SharedString>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(store) = Store::global(cx) else { return };
+        let added = store.update(cx, |store, cx| store.write(cx, move |l| add(l, &path, ours)));
+        cx.spawn_in(window, async move |this, cx| {
+            let added = added.await;
+            let _ = this.update_in(cx, |this, window, cx| match added {
+                Ok(_) => {
+                    if let Some(done) = done {
+                        inform(done, window, cx);
+                    }
+                }
+                Err(Error::UnclearOrigin { path }) => this.join_if_ours(path, window, cx),
+                Err(error) => warn(error.to_string(), window, cx),
+            });
+        })
+        .detach();
+    }
+
+    /// Asks where a file is from, and adds it if it is ours.
+    fn join_if_ours(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let file = path.clone();
+        let ours = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            this.join(file.clone(), true, Some("The project is in your library.".into()), window, cx);
+        };
+        origin::ask(&path, ours, window, cx);
+    }
+
     /// Opens a file from anywhere on disk, adding it to the library where it is.
     pub fn open_path(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(store) = Store::global(cx) else { return };
+        self.open_path_as(path, false, window, cx);
+    }
+
+    fn open_path_as(&mut self, path: PathBuf, ours: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(store) = Store::global(cx) else {
+            let why = Store::why_closed(cx).unwrap_or_default();
+            return warn(format!("The project could not be opened. {why}"), window, cx);
+        };
         if let Some(project) = self.project() {
             project.update(cx, Project::keep);
         }
-        let added = store.update(cx, |store, cx| store.write(cx, move |l| l.add_file(&path)));
+        let added = store.update(cx, |store, cx| store.write(cx, move |l| add(l, &path, ours)));
         cx.spawn_in(window, async move |this, cx| {
             let added = added.await;
             let _ = this.update_in(cx, |this, window, cx| match added {
                 Ok(id) => this.open_project(id, Then::Show, window, cx),
+                Err(Error::UnclearOrigin { path }) => {
+                    let file = path.clone();
+                    let ours = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                        this.open_path_as(file.clone(), true, window, cx);
+                    };
+                    origin::ask(&path, ours, window, cx);
+                }
                 Err(error) => warn(error.to_string(), window, cx),
             });
         })
@@ -643,6 +772,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<Session> {
+        let newer = opened.newer.is_some();
         let set_back = opened.draft.as_ref().is_some_and(|draft| draft.file_changed);
         let project = Project::new(opened, store, cx);
         let (recovered, repairs, session) = project.read_with(cx, |project, _| {
@@ -665,6 +795,13 @@ impl Shell {
         }
         if let Some(repairs) = repairs {
             warn(repairs, window, cx);
+        }
+        if newer {
+            inform(
+                "A newer version of NexMap saved this project. What this version does not know is not shown, but it stays in the file.",
+                window,
+                cx,
+            );
         }
         session
     }
@@ -898,9 +1035,29 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (asked, from) = (password.is_some(), path.clone());
-        let read =
-            cx.background_spawn(async move { read_file(&from, password.as_ref().map(|p| p.as_str())) });
+        self.compare_file_as(path, false, password, window, cx);
+    }
+
+    fn compare_file_as(
+        &mut self,
+        path: PathBuf,
+        ours: bool,
+        password: Option<Zeroizing<String>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (asked, from, given) = (password.is_some(), path.clone(), password.clone());
+        let word = move || password.as_ref().map(|p| p.as_str().to_owned()).map(Zeroizing::new);
+        let read = match Store::global(cx) {
+            _ if ours => {
+                cx.background_spawn(async move { read_own_file(&from, word().as_ref().map(|p| p.as_str())) })
+            }
+            // The library knows its own files, also those from before there was a mark.
+            Some(store) => store
+                .read(cx)
+                .read(cx, move |library| library.read_file(&from, word().as_ref().map(|p| p.as_str()))),
+            None => cx.background_spawn(async move { read_file(&from, word().as_ref().map(|p| p.as_str())) }),
+        };
         cx.spawn_in(window, async move |this, cx| {
             let read = read.await;
             let _ = this.update_in(cx, |this, window, cx| match read {
@@ -911,9 +1068,16 @@ impl Shell {
                 Err(Error::PasswordNeeded | Error::WrongPassword) => {
                     let answer =
                         move |this: &mut Self, password, window: &mut Window, cx: &mut Context<Self>| {
-                            this.compare_file(path.clone(), Some(password), window, cx);
+                            this.compare_file_as(path.clone(), ours, Some(password), window, cx);
                         };
                     ask_password(asked, answer, window, cx);
+                }
+                Err(Error::UnclearOrigin { .. }) => {
+                    let file = path.clone();
+                    let yes = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                        this.compare_file_as(file.clone(), true, given.clone(), window, cx);
+                    };
+                    origin::ask(&path, yes, window, cx);
                 }
                 Err(error) => warn(error.to_string(), window, cx),
             });
@@ -978,13 +1142,10 @@ impl Shell {
             return inform("Open a project first, then drop the file on it.", window, cx);
         }
         // Opening a project would take the design away from under the import.
-        if let Some(store) = Store::global(cx).filter(|_| !projects.is_empty()) {
-            let words = if projects.len() == 1 { "The project" } else { "The projects" };
-            for path in projects {
-                let added = store.update(cx, |store, cx| store.write(cx, move |l| l.add_file(&path)));
-                report(added, window, cx);
-            }
-            inform(format!("{words} joined your library. The other files are imported here."), window, cx);
+        for path in projects {
+            let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            let done = format!("{name} joined your library. The other files are imported here.");
+            self.join(path, false, Some(done.into()), window, cx);
         }
         let files = others.into_iter().map(Incoming::File).collect();
         self.transfer.update(cx, |transfer, cx| transfer.import_all(files, window, cx));
@@ -1232,14 +1393,10 @@ fn title(project: &Entity<Project>, window: &mut Window, cx: &App) {
     window.set_window_edited(unsaved);
 }
 
-/// Says so if a file could not join the library.
-fn report(added: Task<Result<Id, Error>>, window: &mut Window, cx: &mut Context<Shell>) {
-    cx.spawn_in(window, async move |_, cx| {
-        if let Err(error) = added.await {
-            let _ = cx.update(|window, cx| warn(error.to_string(), window, cx));
-        }
-    })
-    .detach();
+/// Adds a file to the library, on the person's word that it is a desktop project if
+/// `ours`.
+fn add(library: &mut Library, path: &Path, ours: bool) -> Result<Id, Error> {
+    if ours { library.add_own_file(path) } else { library.add_file(path) }
 }
 
 fn inform(text: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
@@ -1255,10 +1412,15 @@ const REBUILT: &str = "The list of your projects was damaged, so it was made aga
     Every design is here. Folders, tags, tasks and versions from before could not be read, and the \
     damaged list was kept.";
 
-/// After protecting a project: says that a damaged list from before is still readable,
+/// Shown at each start until the newer version is back.
+const NEWER_SETTINGS: &str = "Your settings are from a newer version of NexMap. This version uses \
+    what it can read of them. What you change in the settings here lasts until you close NexMap. \
+    Update NexMap to change them for good.";
+
+/// After protecting a project: says that an older list from before is still readable,
 /// and offers to delete it.
 fn old_copies(window: &mut Window, cx: &mut App) {
-    let text = "A damaged project list from before is still on this computer, and may hold parts of this \
+    let text = "An older project list, kept when it was repaired or updated, is still on this computer, and may hold parts of this \
         project without a password. Deleting it also deletes any versions and unsaved work only it holds.";
     let notice = Notification::warning(text).title("Older copies are not protected").autohide(false).action(
         |_, _, _| {
@@ -1439,6 +1601,27 @@ pub fn shots() -> Vec<crate::frames::Shot> {
         1440.,
         900.,
         over(|window, cx| unfiled(|_, _, _| {}, window, cx)),
+    ));
+    shots.extend(Shot::both(
+        "shell-origin",
+        1440.,
+        900.,
+        over(|window, cx| origin::ask(Path::new("Harbour office.nexmap"), |_, _, _| {}, window, cx)),
+    ));
+    shots.extend(Shot::both(
+        "shell-origin-small",
+        880.,
+        600.,
+        over(|window, cx| origin::ask(Path::new("Harbour office.nexmap"), |_, _, _| {}, window, cx)),
+    ));
+    shots.extend(Shot::both(
+        "shell-refused",
+        880.,
+        600.,
+        over(|window, cx| {
+            let path = PathBuf::from("Harbour office.nexmap");
+            warn(Error::FromWeb { path }.to_string(), window, cx);
+        }),
     ));
     shots.extend(crate::history::shots());
     shots

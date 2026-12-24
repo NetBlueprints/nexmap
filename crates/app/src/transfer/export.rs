@@ -188,7 +188,7 @@ impl ExportWindow {
                                     .into(),
                             )
                         },
-                        |bytes| Sealed::Protected(Arc::new(bytes)),
+                        |bytes| Sealed::Protected(Arc::new(nexmap_library::marked(bytes))),
                     );
                     (Some(true), sealed)
                 }

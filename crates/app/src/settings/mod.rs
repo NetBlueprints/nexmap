@@ -78,6 +78,11 @@ pub fn read(library: &Library) -> Result<Stored, Error> {
     Ok((library.setting(SETTINGS)?, library.setting(PROFILE)?))
 }
 
+/// Whether the settings are from a newer version, so that changes here are not kept.
+pub fn is_newer(stored: &Stored) -> bool {
+    Settings::check(stored.0.as_ref()).is_err()
+}
+
 /// Takes over what was stored and applies it.
 pub fn adopt(stored: &Stored, cx: &mut App) {
     let settings = Settings::read(stored.0.as_ref(), stored.1.as_ref());
@@ -159,7 +164,10 @@ fn keep(cx: &mut App) {
         let Some(settings) = leaving.lock().unwrap_or_else(PoisonError::into_inner).take() else {
             return Ok(());
         };
-        library.set_setting(SETTINGS, &settings.write())?;
+        // Those of a newer version stay as they are. The person was told at the start.
+        if let Ok(written) = settings.write_over(library.setting(SETTINGS)?.as_ref()) {
+            library.set_setting(SETTINGS, &written)?;
+        }
         // Its presence means the opening has been seen, so it is only ever added to.
         if let Some(mut profile) = library.setting(PROFILE)?.filter(Value::is_object) {
             profile["look"] = settings.look.word().into();

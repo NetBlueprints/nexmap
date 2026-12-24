@@ -62,7 +62,10 @@ fn main() {
                     before = place;
                 }
             }
-            Err(error) => eprintln!("nexmap: {error}"),
+            Err(error) => {
+                eprintln!("nexmap: {error}");
+                Store::is_closed(&error, cx);
+            }
         }
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {

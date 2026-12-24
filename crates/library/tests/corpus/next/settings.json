@@ -1,0 +1,28 @@
+{
+  "nexmapSettings": 2,
+  "look": "light",
+  "settings": {
+    "form": 2,
+    "spark": "teal",
+    "density": "compact",
+    "text": "large",
+    "grid": "strong",
+    "snap": true,
+    "nameSize": "large",
+    "showAddresses": false,
+    "showLinkNames": false,
+    "showPorts": false,
+    "linkShape": "curved",
+    "linkArrow": "both",
+    "minimap": false,
+    "wheel": "zoom",
+    "zoomSpeed": 2.0,
+    "zoomReversed": true,
+    "sound": false,
+    "volume": 0.5,
+    "motion": "less",
+    "keys": {
+      "canvas::Fit": "ctrl-9"
+    }
+  }
+}

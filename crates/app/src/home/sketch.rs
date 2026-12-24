@@ -38,7 +38,8 @@ impl Sketch {
         if bytes.len() as u64 > MAX_FILE {
             return None;
         }
-        Self::of(&nexmap_model::load(&bytes).ok()?.document)
+        // Whether it may open is for the library to say, and it has.
+        Self::of(&nexmap_model::load_any(&bytes).ok()?.document)
     }
 
     pub fn of(document: &Document) -> Option<Self> {

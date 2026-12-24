@@ -6,10 +6,13 @@
 //!
 //! Every call blocks. [`Library`] is `Send`, so keep it on a background thread.
 
+#[cfg(test)]
+mod corpus;
 mod design;
 mod error;
 mod files;
 mod library;
+mod origin;
 mod retention;
 mod scan;
 mod schema;
@@ -26,10 +29,11 @@ mod versions;
 pub use error::{Error, Result};
 pub use files::MAX_FILE_BYTES;
 pub use library::{Library, Places};
+pub use origin::check_replaceable;
 pub use retention::{MAX_AUTOMATIC, MAX_NAMED};
-pub use session::{OpenProject, read_file};
+pub use session::{OpenProject, read_file, read_own_file};
 pub use types::*;
-pub use vault::MIN_PASSWORD;
+pub use vault::{MIN_PASSWORD, marked};
 
 use time::OffsetDateTime;
 

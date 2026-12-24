@@ -52,6 +52,10 @@ pub fn write(path: &Path, bytes: &[u8], replace: bool) -> Result<(), String> {
         ErrorKind::NotFound => "That folder is not there any more. Pick another.".to_owned(),
         _ => format!("{name} could not be written. {error}"),
     };
+    // Agreeing to replace a file is not agreeing to lose a project of the web app.
+    if replace && path.extension().is_some_and(|e| e.eq_ignore_ascii_case("nexmap")) {
+        nexmap_library::check_replaceable(path).map_err(|e| e.to_string())?;
+    }
     // A link is followed to the file it names, rather than replaced.
     let target = if replace { dunce::canonicalize(path).map_err(&explain)? } else { path.to_owned() };
     let permissions = if replace {
@@ -150,6 +154,16 @@ mod tests {
         write(&path, b"second", true).unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"second");
         assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 1, "nothing is left behind");
+    }
+
+    #[test]
+    fn an_export_never_replaces_a_web_project() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("plan.nexmap");
+        let theirs = br#"{"schemaVersion": 8, "madeWith": "nexmap-web"}"#;
+        fs::write(&path, theirs).unwrap();
+        assert!(write(&path, b"mine", true).unwrap_err().contains("web app"));
+        assert_eq!(fs::read(&path).unwrap(), theirs);
     }
 
     #[test]

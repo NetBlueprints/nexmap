@@ -55,4 +55,5 @@ jobs:
       - name: Test
         # Also after a failed lint, so one run shows every problem.
         if: success() || failure()
+        # Among them are those that open the files of every released version.
         run: cargo test --workspace --locked --profile ci --no-fail-fast

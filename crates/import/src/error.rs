@@ -56,6 +56,10 @@ pub enum ImportError {
     Picture(#[from] nexmap_picture::PictureError),
     #[error("This is a NexMap project. Open it instead of importing it.")]
     IsProject,
+    #[error(
+        "This project was made with the NexMap web app. Projects from the web app and from NexMap for the desktop do not work with each other."
+    )]
+    IsWebProject,
 }
 
 const MB: usize = 1024 * 1024;

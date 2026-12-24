@@ -554,8 +554,12 @@ fn a_catalogue_in_use_is_not_set_aside_under_another_window() {
 fn a_newer_catalogue_is_refused_and_kept() {
     let place = Place::new();
     drop(place.open());
-    Connection::open(place.catalogue()).unwrap().pragma_update(None, "user_version", 99).unwrap();
+    let db = Connection::open(place.catalogue()).unwrap();
+    db.execute_batch("PRAGMA user_version = 99; PRAGMA journal_mode = DELETE;").unwrap();
+    drop(db);
+    let before = fs::read(place.catalogue()).unwrap();
     assert!(matches!(Library::open(place.places()), Err(Error::NewerCatalogue)));
+    assert_eq!(fs::read(place.catalogue()).unwrap(), before);
 }
 
 #[test]
@@ -920,14 +924,18 @@ fn protected_files_are_matched_without_opening_them() {
 }
 
 #[test]
-fn a_file_from_the_web_app_opens() {
+fn a_file_protected_long_ago_opens_once_the_person_says_it_is_theirs() {
     let place = Place::new();
     let mut library = place.open();
     let path = place.dir.path().join("web.nexmap");
     fs::write(&path, include_bytes!("../tests/data/web-protected.nexmap")).unwrap();
     let id = library.add_file(&path).unwrap();
     assert_eq!(library.add_file(&path).unwrap(), id);
-    let opened = library.open_project(&id, Some("Zoë password"), Mode::Edit).unwrap();
+    // Only inside does it say which version made it, so only now is there anything to ask.
+    let open = |library: &mut Library| library.open_project(&id, Some("Zoë password"), Mode::Edit);
+    assert!(matches!(open(&mut library), Err(Error::UnclearOrigin { .. })));
+    library.vouch_for(&id).unwrap();
+    let opened = open(&mut library).unwrap();
     assert_eq!(opened.project.id(), &Id::from("web-project"));
     assert!(matches!(library.project(&id), Err(Error::NotFound(_))));
 }

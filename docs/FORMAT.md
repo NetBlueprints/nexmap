@@ -1,0 +1,160 @@
+# Files, and the promise to go on opening them
+
+**Whatever a released version of NexMap wrote opens in every later version, with nothing
+lost.** This page says what is in the files, what may change and how, and what to do at
+each release. Tests hold us to it.
+
+## A project
+
+A `.nexmap` file is one JSON object in UTF-8. It needs nothing outside itself: pictures
+are stored in it, and nothing is ever fetched.
+
+| Field | Holds |
+| --- | --- |
+| `schemaVersion` | The format, a whole number. Now 8. |
+| `minReader` | Optional. The oldest format whose readers may open and save this file. |
+| `madeWith` | Which app made it: `"nexmap-desktop"`. |
+| `appVersion` | The version that saved it last. |
+| `project` | `id`, `name`, `createdAt`, `updatedAt`, `description`, `units` |
+| `layers`, `devices`, `links`, `objects` | The diagram. Ports are inside their device, as `interfaces`. |
+| `vlans`, `subnets`, `locations`, `views` | What the diagram refers to, and ways to look at it |
+| `racks`, `rackCables` | Racks and the cables in them. Which gear is where is on the device. |
+| `invariants`, `customRules`, `enforcedRules` | The rules the design has to keep |
+| `interfaces`, `assets`, `customFields` | Reserved. Kept as they are. |
+
+Every object has an `id` that is text and never changes. Things refer to each other by it,
+never by name. The whole list of fields is in
+[`crates/model/tests/shape/8.txt`](../crates/model/tests/shape/8.txt), and their meaning in
+[`types.rs`](../crates/model/src/types.rs).
+
+A project with a password is an envelope around that object, encrypted:
+
+```json
+{
+  "format": "nexmap-protected",
+  "version": 1,
+  "madeWith": "nexmap-desktop",
+  "kdf": { "name": "PBKDF2-SHA-256", "iterations": 600000, "salt": "…" },
+  "cipher": { "name": "AES-256-GCM", "iv": "…" },
+  "copy": "…",
+  "data": "…"
+}
+```
+
+`format` comes first. `copy` is only in copies, and tells them from the original.
+
+## Which app made it
+
+The NexMap web app has project files of the same shape, but the two kinds do not work with
+each other. The mark in `madeWith` keeps them apart. Every save writes it, inside a
+password and outside.
+
+| `madeWith` | `appVersion` | What happens |
+| --- | --- | --- |
+| `nexmap-desktop` | any | Opens |
+| `nexmap-web` | any | Refused, with no way round |
+| anything else | any | Refused |
+| absent | `0.1.0` or `0.2.0` | Opens. These versions wrote no mark. |
+| absent | anything else | Most likely from the web app. The person is asked, and may say "It is a desktop project". |
+
+Versions 0.1.0 and 0.2.0 opened web projects and kept the web app's number when they saved
+one. So nobody is asked about a project that is **in the library already**, and it is
+marked at its next save. The same goes for a file those versions recorded with the web
+app's mark, for as long as nothing else has saved it. When a damaged project list is made
+again, unmarked files in the library folder are taken for the person's own.
+
+A file that is refused is never changed, moved or replaced. The code is in
+[`crates/model/src/origin.rs`](../crates/model/src/origin.rs) and
+[`crates/library/src/origin.rs`](../crates/library/src/origin.rs).
+
+## What may change, and how
+
+Unknown things are kept, in every released version: fields on the design, its project and
+every object with an `id`; kinds of device; kinds of object; and words in fields that hold
+one of a few words.
+
+So **a new word, such as a new kind of device, needs nothing**. Older versions show it as
+something plain and write it back.
+
+**Any other change makes a new format**, even a new field that may be absent:
+
+1. Raise `SCHEMA_VERSION` in [`factory.rs`](../crates/model/src/factory.rs).
+2. Decide on `MIN_READER` beside it.
+   - Leave it if version `MIN_READER` can open the new file and save it without losing
+     anything or getting it wrong. A new optional field on an object with an `id` is like
+     that. So is a new list at the top.
+   - Raise it to the new format if not. Changing what a field means or holds is like that.
+     So is anything new inside the small parts that have no `id`, because older versions
+     do not keep what they do not know there: the blocks, spans, `anchor` and `leader` of a
+     note, a link's `waypoints`, a cable's ends and a view's `camera`.
+3. Add a step to `STEPS` in [`upgrade.rs`](../crates/model/src/upgrade.rs), with a test. It
+   works on loose JSON and takes a file from one format to the next. It may do nothing. It
+   does not compile without one. Never change a step that has been released.
+4. Add the new field to `crates/model/tests/support/maximal.rs`. That does not compile
+   without it either.
+5. Record the shape: `NEXMAP_RECORD=1 cargo test -p nexmap-model --test guard`. Add the
+   line it prints to `FORMATS` in `crates/model/tests/guard.rs`. Never change the line or
+   the file of a format that has been released.
+6. Make sample files: `cargo run -p nexmap-app --example corpus -- write`.
+7. If the upgrade changes anything in an old file, list it in `upgraded` in
+   `crates/library/src/corpus.rs`, with the reason.
+
+Never remove a field, a word or a step because nothing writes it any more. Something once
+did.
+
+**The catalogue** is the list of projects, with folders, tags, tasks, versions and unsaved
+work, in SQLite. It changes only by a new step at the end of `MIGRATIONS` in
+[`schema.rs`](../crates/library/src/schema.rs). Words stored there never change. **Settings**
+have a form of their own, with `FORM` and `STEPS` in
+[`values.rs`](../crates/app/src/settings/values.rs), and `minReader` works for them too.
+Tests guard both in the same way and say what to do. **The password envelope** has
+`VERSION` in [`vault.rs`](../crates/library/src/vault.rs): a new one must go on reading
+the old.
+
+## Older files
+
+They are upgraded in memory when they open. Nothing on disk changes until the first save.
+
+- Before the first save in a newer format, the file is kept byte for byte beside the
+  project, as `Office (format 7).nexmap-original`, and the person is told. If it cannot be
+  kept, nothing is saved. If the project gets its first password in that same save, the
+  kept file gets it too, and opens to the original.
+- Before the catalogue is upgraded, a copy is kept beside it as
+  `catalogue.before-upgrade-….sqlite`.
+
+## Newer files
+
+A file with a higher `schemaVersion` opens if its `minReader` is one this version reads.
+Whatever is not known is kept, and so are `schemaVersion` and `minReader`, so that the
+newer version does not upgrade the file twice. A later version that lets older ones in must
+cope with what they may have edited.
+
+Any other newer file is refused with the advice to update, and stays as it is. So is a
+newer catalogue: the app then opens without a library and says so. Newer settings are used
+as far as they can be read, and are not written over.
+
+0.1.0 and 0.2.0 do not know `minReader` and refuse every format above 8.
+
+## The sample files
+
+[`crates/library/tests/corpus`](../crates/library/tests/corpus) has a folder for each
+released version, written by that version itself: a design that uses everything, one with a
+password, a catalogue, a settings file and a rules file. All of it is invented. The
+password is `invented for the tests`. Those of 0.1.0 and 0.2.0 also have a web project, as
+these versions saved it.
+
+The tests open every file, compare it in full with what is saved again, and open that. They
+do the same for the catalogue and the settings. Folders of released versions never change.
+`next` holds what has been added since the last release.
+
+## Before each release
+
+1. Raise the version in `Cargo.toml` and name it in `CHANGELOG.md`.
+2. `cargo run -p nexmap-app --example corpus -- write` makes this version's sample files
+   and removes `next`.
+3. `cargo test --workspace`. If a test here fails, mend the code and not the samples.
+4. Look at the difference in git. No folder of an earlier version may be in it, and no
+   line of an earlier version in `FORMATS`, `STEPS` or `MIGRATIONS`.
+5. Commit the samples, then tag. The release workflow runs
+   `cargo run -p nexmap-app --example corpus -- check` and opens every version's files
+   again. It makes no draft if either fails.

@@ -142,7 +142,7 @@ fn check_all(d: &Document) {
 
 /// Replaces every string that is free text: not an id, a kind or a reference.
 fn poison(value: &mut Value, bad: &str) {
-    const FIXED: [&str; 27] = [
+    const FIXED: [&str; 28] = [
         "id",
         "kind",
         "type",
@@ -170,6 +170,7 @@ fn poison(value: &mut Value, bad: &str) {
         "createdAt",
         "updatedAt",
         "schemaVersion",
+        "madeWith",
     ];
     match value {
         Value::Object(fields) => {

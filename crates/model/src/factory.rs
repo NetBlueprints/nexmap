@@ -5,8 +5,20 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 use crate::*;
 
-/// The newest `.nexmap` schema this build reads and the one it writes.
+/// The newest `.nexmap` format this build reads and the one it writes. docs/FORMAT.md
+/// says when to raise it, and what else that takes.
 pub const SCHEMA_VERSION: u32 = 8;
+/// The oldest format whose readers may open and save what this build writes, without
+/// losing anything or getting it wrong.
+pub const MIN_READER: u32 = 8;
+/// This version, as files name it.
+pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Only said when it says something the format number does not.
+pub(crate) fn min_reader() -> Option<u32> {
+    Some(MIN_READER).filter(|least| *least != SCHEMA_VERSION)
+}
+
 pub const DEVICE_WIDTH: f64 = 56.;
 pub const DEVICE_HEIGHT: f64 = 40.;
 /// Largest coordinate or size, in scene pixels.
@@ -335,7 +347,9 @@ impl Document {
         let now = now();
         Self {
             schema_version: SCHEMA_VERSION,
-            app_version: env!("CARGO_PKG_VERSION").to_owned(),
+            min_reader: min_reader(),
+            made_with: MadeHere,
+            app_version: APP_VERSION.to_owned(),
             project: ProjectMeta {
                 id: Id::new(),
                 name: name.into(),

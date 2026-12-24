@@ -610,7 +610,8 @@ mod tests {
         strings(&serde_json::to_value(secret()).unwrap(), "", &mut found);
         let plain = ["device", "firewall", "link", "text", "shape", "image", "paragraph", "site"];
         for (path, value) in found {
-            let data = value.starts_with("10") || value == "Gi0/1" || path == ".appVersion";
+            let about_the_app = [".appVersion", ".madeWith"].contains(&path.as_str());
+            let data = value.starts_with("10") || value == "Gi0/1" || about_the_app;
             assert!(value.contains(MARK) || plain.contains(&value.as_str()) || data, "{path} = {value}");
         }
     }

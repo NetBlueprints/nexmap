@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-use nexmap_model::Id;
+use nexmap_model::{Id, Origin};
 use rusqlite::{
     Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params, types::Value as Sql,
 };
@@ -121,7 +121,11 @@ impl Library {
         let mut this = Self { conn, data, folder, keys: HashMap::new(), _in_use: in_use };
         this.finish_chores();
         if chore_due(&this.conn, "scan")? {
-            this.rescan()?;
+            // A list that stood here before knew which files are the person's own, and an
+            // early version could leave the web app's number in one. None of them may be
+            // shut out because the list was lost.
+            let had_a_list = !this.set_aside_catalogues()?.is_empty();
+            this.scan(had_a_list)?;
             this.conn.execute("DELETE FROM chores WHERE name = 'scan'", [])?;
         }
         Ok((this, state))
@@ -143,8 +147,8 @@ impl Library {
         Ok(())
     }
 
-    /// Damaged catalogues kept when a new one was made. Protecting a project does not
-    /// reach into them: they are too damaged to change safely.
+    /// Catalogues kept from before they were rebuilt or upgraded. Protecting a project does
+    /// not reach into them: they are damaged, or meant to stay as they were.
     pub fn set_aside_catalogues(&self) -> Result<Vec<SetAside>> {
         schema::kept_aside(&self.data)
     }
@@ -573,6 +577,8 @@ impl Library {
         let ours = match files::read(&real) {
             Err(e) => return Err(e),
             Ok((_, stamp)) if row.hash.as_deref() == Some(&stamp.hash) => true,
+            // The web app saved over it. Files of other apps are never touched.
+            Ok((bytes, _)) if Origin::glance(&bytes).is_some_and(Origin::is_foreign) => false,
             Ok((bytes, _)) if crate::vault::is_protected(&bytes) => {
                 Envelope::read(&bytes).is_ok_and(|e| Some(e.mark()) == row.salt)
             }

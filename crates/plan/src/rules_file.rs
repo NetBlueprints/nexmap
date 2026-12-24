@@ -22,6 +22,10 @@ pub enum RulesFileError {
     NotRules,
     #[error("This design is protected with a password. Open it, and save its rules from there.")]
     Protected,
+    #[error(
+        "This design was made with the NexMap web app. Projects from the web app and from NexMap for the desktop do not work with each other. Save its rules to a file there, and load that."
+    )]
+    Web,
     #[error("A newer NexMap wrote this file. Update NexMap to read it.")]
     Newer,
     #[error("There are no rules in this file.")]
@@ -98,6 +102,9 @@ pub fn read(text: &str) -> Result<RulesFile, RulesFileError> {
     if !is_rules && !is_design {
         let sealed = root.get("format").and_then(Value::as_str) == Some("nexmap-protected");
         return Err(if sealed { RulesFileError::Protected } else { RulesFileError::NotRules });
+    }
+    if !is_rules && root.get("madeWith").and_then(Value::as_str) == Some(nexmap_model::MADE_WITH_WEB) {
+        return Err(RulesFileError::Web);
     }
     if is_rules && root.get("version").and_then(Value::as_f64).is_some_and(|v| v > VERSION as f64) {
         return Err(RulesFileError::Newer);
@@ -292,6 +299,24 @@ mod tests {
         assert_eq!(doc.enforced_rules.as_ref().map(Vec::len), Some(3));
     }
 
+    /// See docs/FORMAT.md.
+    #[test]
+    fn the_rules_of_every_released_version_are_read() {
+        let corpus = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../library/tests/corpus");
+        let folders = std::fs::read_dir(corpus).unwrap();
+        let files: Vec<String> = folders
+            .filter_map(|folder| std::fs::read_to_string(folder.unwrap().path().join("rules.nexrules")).ok())
+            .collect();
+        assert!(!files.is_empty());
+        for text in files {
+            let file = read(&text).unwrap();
+            assert_eq!((file.built_in.len(), file.custom.len()), (2, RuleKind::ALL.len()));
+            assert!(file.custom.iter().all(|(rule, _)| rule.other.contains_key("fromElsewhere")));
+            let kinds: Vec<_> = file.custom.iter().map(|(rule, _)| rule.kind.clone()).collect();
+            assert_eq!(kinds, RuleKind::ALL);
+        }
+    }
+
     #[test]
     fn a_design_gives_only_its_rules() {
         let mut doc = ruled();
@@ -308,6 +333,7 @@ mod tests {
             ("not json", RulesFileError::NotRules),
             ("[1]", RulesFileError::NotRules),
             (r#"{"format":"nexmap-protected","version":1}"#, RulesFileError::Protected),
+            (r#"{"schemaVersion":8,"devices":[],"madeWith":"nexmap-web"}"#, RulesFileError::Web),
             (r#"{"format":"nexmap-rules","version":2}"#, RulesFileError::Newer),
             (r#"{"format":"nexmap-rules","version":1,"customRules":{}}"#, RulesFileError::Empty),
         ] {

@@ -13,9 +13,10 @@ const MAX_ITEMS: usize = 200_000;
 /// Longest project id accepted from a file, in bytes.
 const MAX_ID: usize = 200;
 
-/// Reads, upgrades and repairs a design.
+/// Reads, upgrades and repairs a design, from whatever app. For text the catalogue
+/// keeps. A file goes through [`crate::origin`].
 pub(crate) fn parse(bytes: &[u8]) -> Result<Loaded> {
-    let mut loaded = nexmap_model::load(bytes).map_err(|e| Error::BadProject(e.to_string()))?;
+    let mut loaded = nexmap_model::load_any(bytes).map_err(|e| Error::BadProject(e.to_string()))?;
     let id = &mut loaded.document.project.id;
     if !is_sound(id) {
         return Err(Error::BadProject("Its project id is damaged.".into()));

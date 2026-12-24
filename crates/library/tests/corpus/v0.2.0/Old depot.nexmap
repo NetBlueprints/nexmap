@@ -1,0 +1,1744 @@
+{
+  "schemaVersion": 8,
+  "appVersion": "0.2.0",
+  "project": {
+    "id": "project-old-depot",
+    "name": "Old depot",
+    "createdAt": "2026-12-24T09:30:00Z",
+    "updatedAt": "2026-12-24T09:30:00Z",
+    "description": "Everything a design can hold",
+    "units": "px",
+    "fromElsewhere": {
+      "of": "project",
+      "deep": [
+        1,
+        2.5,
+        null,
+        true,
+        {
+          "word": "kept"
+        }
+      ]
+    }
+  },
+  "layers": [
+    {
+      "id": "layer-main",
+      "name": "main",
+      "visible": true,
+      "locked": false,
+      "order": 0,
+      "fromElsewhere": {
+        "of": "layer",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "layer-notes",
+      "name": "notes",
+      "visible": false,
+      "locked": true,
+      "order": 1,
+      "fromElsewhere": {
+        "of": "layer",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    }
+  ],
+  "devices": [
+    {
+      "id": "device-router",
+      "kind": "device",
+      "type": "router",
+      "name": "Kestrel 0",
+      "x": 0.5,
+      "y": 0,
+      "width": 56,
+      "height": 40,
+      "layerId": "layer-main",
+      "vendor": "Example Networks",
+      "model": "EX-1000",
+      "role": "core",
+      "location": "Comms room",
+      "locationId": "place-room",
+      "managementIp": "192.0.2.10",
+      "notes": "Čeština, 東京 and an emoji 🛰",
+      "descriptionHtml": "<p>Uplink <b>A</b></p>",
+      "iconScale": 1.25,
+      "labelHeight": 12,
+      "fill": "#22d3ee",
+      "rackId": "rack-1",
+      "ru": 1,
+      "ruSpan": 1,
+      "mount": "rack",
+      "side": "front",
+      "bay": "full",
+      "watts": 150.5,
+      "weightKg": 4.5,
+      "depthMm": 320,
+      "rackAccessory": "cable-manager",
+      "topologyRole": "logical",
+      "priceUsd": 1299.99,
+      "airflow": "front-to-rear",
+      "powerFeed": "A",
+      "ratedAmps": 16,
+      "ratedVolts": 230,
+      "ratedPhases": 1,
+      "ratedWatts": 3680,
+      "status": "planned",
+      "serial": "SN-0000",
+      "assetTag": "TAG-0000",
+      "owner": "Network team",
+      "warrantyExpiry": "2029-06-30",
+      "locked": true,
+      "z": 0,
+      "groupId": "group-1",
+      "interfaces": [
+        {
+          "id": "device-router-port-0",
+          "name": "ge-0/0/0",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "front",
+          "throughTo": "device-router-port-1",
+          "ip": "192.0.2.1/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "id": "device-router-port-1",
+          "name": "ge-0/0/1",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "rear",
+          "throughTo": "device-router-port-0",
+          "ip": "192.0.2.2/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "fromElsewhere": {
+        "of": "device",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "device-switch",
+      "kind": "device",
+      "type": "switch",
+      "name": "Kestrel 1",
+      "x": 120.5,
+      "y": 0,
+      "width": 56,
+      "height": 40,
+      "layerId": "layer-main",
+      "vendor": "Example Networks",
+      "model": "EX-1000",
+      "role": "access",
+      "location": "Comms room",
+      "locationId": "place-room",
+      "managementIp": "192.0.2.11",
+      "notes": "Čeština, 東京 and an emoji 🛰",
+      "descriptionHtml": "<p>Uplink <b>A</b></p>",
+      "iconScale": 1.25,
+      "labelHeight": 12,
+      "fill": "#22d3ee",
+      "rackId": "rack-1",
+      "ru": 2,
+      "ruSpan": 1,
+      "mount": "rail",
+      "side": "rear",
+      "bay": "left",
+      "watts": 150.5,
+      "weightKg": 4.5,
+      "depthMm": 320,
+      "rackAccessory": "none",
+      "topologyRole": "physical-only",
+      "priceUsd": 1299.99,
+      "airflow": "rear-to-front",
+      "powerFeed": "B",
+      "ratedAmps": 16,
+      "ratedVolts": 230,
+      "ratedPhases": 1,
+      "ratedWatts": 3680,
+      "status": "active",
+      "serial": "SN-0001",
+      "assetTag": "TAG-0001",
+      "owner": "Network team",
+      "warrantyExpiry": "2029-06-30",
+      "locked": false,
+      "z": 1,
+      "groupId": "group-1",
+      "interfaces": [
+        {
+          "id": "device-switch-port-0",
+          "name": "ge-0/0/0",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "front",
+          "throughTo": "device-switch-port-1",
+          "ip": "192.0.2.1/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "id": "device-switch-port-1",
+          "name": "ge-0/0/1",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "rear",
+          "throughTo": "device-switch-port-0",
+          "ip": "192.0.2.2/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "fromElsewhere": {
+        "of": "device",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "device-firewall",
+      "kind": "device",
+      "type": "firewall",
+      "name": "Kestrel 2",
+      "x": 240.5,
+      "y": 0,
+      "width": 56,
+      "height": 40,
+      "layerId": "layer-main",
+      "vendor": "Example Networks",
+      "model": "EX-1000",
+      "role": "firewall",
+      "location": "Comms room",
+      "locationId": "place-room",
+      "managementIp": "192.0.2.12",
+      "notes": "Čeština, 東京 and an emoji 🛰",
+      "descriptionHtml": "<p>Uplink <b>A</b></p>",
+      "iconScale": 1.25,
+      "labelHeight": 12,
+      "fill": "#22d3ee",
+      "rackId": "rack-1",
+      "ru": 3,
+      "ruSpan": 1,
+      "mount": "rack",
+      "side": "front",
+      "bay": "right",
+      "watts": 150.5,
+      "weightKg": 4.5,
+      "depthMm": 320,
+      "rackAccessory": "cable-manager",
+      "topologyRole": "logical",
+      "priceUsd": 1299.99,
+      "airflow": "side",
+      "powerFeed": "AB",
+      "ratedAmps": 16,
+      "ratedVolts": 230,
+      "ratedPhases": 1,
+      "ratedWatts": 3680,
+      "status": "maintenance",
+      "serial": "SN-0002",
+      "assetTag": "TAG-0002",
+      "owner": "Network team",
+      "warrantyExpiry": "2029-06-30",
+      "locked": true,
+      "z": 2,
+      "groupId": "group-1",
+      "interfaces": [
+        {
+          "id": "device-firewall-port-0",
+          "name": "ge-0/0/0",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "front",
+          "throughTo": "device-firewall-port-1",
+          "ip": "192.0.2.1/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "id": "device-firewall-port-1",
+          "name": "ge-0/0/1",
+          "kind": "copper",
+          "speed": "10G",
+          "vlan": 10,
+          "side": "rear",
+          "throughTo": "device-firewall-port-0",
+          "ip": "192.0.2.2/24",
+          "notes": "Patched through",
+          "fromElsewhere": {
+            "of": "port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "fromElsewhere": {
+        "of": "device",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    }
+  ],
+  "links": [
+    {
+      "id": "link-0",
+      "kind": "link",
+      "name": "Uplink",
+      "sourceId": "device-router",
+      "targetId": "device-switch",
+      "sourceIfaceId": "device-router-port-0",
+      "targetIfaceId": "device-switch-port-1",
+      "sourceInterface": "ge-0/0/0",
+      "targetInterface": "ge-0/0/1",
+      "linkType": "fiber",
+      "bandwidth": "10G",
+      "mode": "access",
+      "inferred": true,
+      "layerId": "layer-main",
+      "waypoints": [
+        {
+          "x": 10.5,
+          "y": 20
+        },
+        {
+          "x": 30,
+          "y": 40.25
+        }
+      ],
+      "arrow": "none",
+      "style": "solid",
+      "color": "#64748b",
+      "width": 2.5,
+      "routing": "straight",
+      "splitVlans": true,
+      "labelAt": 0.25,
+      "vlan": "10,20-22",
+      "nativeVlan": "10",
+      "lacp": "active",
+      "circuitId": "CIRCUIT-0042",
+      "fromElsewhere": {
+        "of": "link",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "link-1",
+      "kind": "link",
+      "name": "Uplink",
+      "sourceId": "device-switch",
+      "targetId": "device-firewall",
+      "sourceIfaceId": "device-switch-port-0",
+      "targetIfaceId": "device-firewall-port-1",
+      "sourceInterface": "ge-0/0/0",
+      "targetInterface": "ge-0/0/1",
+      "linkType": "fiber",
+      "bandwidth": "10G",
+      "mode": "trunk",
+      "inferred": true,
+      "layerId": "layer-main",
+      "waypoints": [
+        {
+          "x": 10.5,
+          "y": 20
+        },
+        {
+          "x": 30,
+          "y": 40.25
+        }
+      ],
+      "arrow": "end",
+      "style": "dashed",
+      "color": "#64748b",
+      "width": 2.5,
+      "routing": "orthogonal",
+      "splitVlans": true,
+      "labelAt": 0.25,
+      "vlan": "10,20-22",
+      "nativeVlan": "10",
+      "lacp": "active",
+      "circuitId": "CIRCUIT-0042",
+      "fromElsewhere": {
+        "of": "link",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    }
+  ],
+  "objects": [
+    {
+      "id": "object-note",
+      "x": -40,
+      "y": 600.5,
+      "width": 220,
+      "height": 120,
+      "layerId": "layer-notes",
+      "z": 3,
+      "locked": false,
+      "groupId": "group-1",
+      "fromElsewhere": {
+        "of": "object",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      },
+      "kind": "text",
+      "blocks": [
+        {
+          "kind": "heading",
+          "spans": [
+            {
+              "text": "Bold",
+              "marks": [
+                "bold"
+              ]
+            },
+            {
+              "text": " and italic",
+              "marks": [
+                "italic",
+                "bold"
+              ]
+            },
+            {
+              "text": " and code",
+              "marks": [
+                "code"
+              ]
+            },
+            {
+              "text": " and plain"
+            }
+          ],
+          "align": "left"
+        },
+        {
+          "kind": "subheading",
+          "spans": [
+            {
+              "text": "Bold",
+              "marks": [
+                "bold"
+              ]
+            },
+            {
+              "text": " and italic",
+              "marks": [
+                "italic",
+                "bold"
+              ]
+            },
+            {
+              "text": " and code",
+              "marks": [
+                "code"
+              ]
+            },
+            {
+              "text": " and plain"
+            }
+          ],
+          "align": "center"
+        },
+        {
+          "kind": "paragraph",
+          "spans": [
+            {
+              "text": "Bold",
+              "marks": [
+                "bold"
+              ]
+            },
+            {
+              "text": " and italic",
+              "marks": [
+                "italic",
+                "bold"
+              ]
+            },
+            {
+              "text": " and code",
+              "marks": [
+                "code"
+              ]
+            },
+            {
+              "text": " and plain"
+            }
+          ],
+          "align": "right"
+        },
+        {
+          "kind": "bullets",
+          "items": [
+            [
+              {
+                "text": "Bold",
+                "marks": [
+                  "bold"
+                ]
+              },
+              {
+                "text": " and italic",
+                "marks": [
+                  "italic",
+                  "bold"
+                ]
+              },
+              {
+                "text": " and code",
+                "marks": [
+                  "code"
+                ]
+              },
+              {
+                "text": " and plain"
+              }
+            ],
+            [
+              {
+                "text": "Two"
+              }
+            ]
+          ],
+          "align": "left"
+        },
+        {
+          "kind": "numbers",
+          "items": [
+            [
+              {
+                "text": "Bold",
+                "marks": [
+                  "bold"
+                ]
+              },
+              {
+                "text": " and italic",
+                "marks": [
+                  "italic",
+                  "bold"
+                ]
+              },
+              {
+                "text": " and code",
+                "marks": [
+                  "code"
+                ]
+              },
+              {
+                "text": " and plain"
+              }
+            ],
+            [
+              {
+                "text": "Two"
+              }
+            ]
+          ],
+          "align": "center"
+        },
+        {
+          "kind": "code",
+          "text": "show interfaces\n  description"
+        }
+      ],
+      "fontSize": 14,
+      "color": "#0f172a",
+      "anchor": {
+        "type": "device",
+        "id": "device-router"
+      },
+      "leader": {
+        "color": "#2563eb",
+        "dash": "dotted",
+        "width": 1.5
+      },
+      "rackScope": "rack-1",
+      "role": "title-block"
+    },
+    {
+      "id": "object-legend",
+      "x": -40,
+      "y": 600.5,
+      "width": 220,
+      "height": 120,
+      "layerId": "layer-notes",
+      "z": 3,
+      "locked": false,
+      "groupId": "group-1",
+      "fromElsewhere": {
+        "of": "object",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      },
+      "kind": "text",
+      "blocks": [
+        {
+          "kind": "heading",
+          "spans": [
+            {
+              "text": "Bold",
+              "marks": [
+                "bold"
+              ]
+            },
+            {
+              "text": " and italic",
+              "marks": [
+                "italic",
+                "bold"
+              ]
+            },
+            {
+              "text": " and code",
+              "marks": [
+                "code"
+              ]
+            },
+            {
+              "text": " and plain"
+            }
+          ],
+          "align": "left"
+        },
+        {
+          "kind": "subheading",
+          "spans": [
+            {
+              "text": "Bold",
+              "marks": [
+                "bold"
+              ]
+            },
+            {
+              "text": " and italic",
+              "marks": [
+                "italic",
+                "bold"
+              ]
+            },
+            {
+              "text": " and code",
+              "marks": [
+                "code"
+              ]
+            },
+            {
+              "text": " and plain"
+            }
+          ],
+          "align": "center"
+        },
+        {
+          "kind": "paragraph",
+          "spans": [
+            {
+              "text": "Bold",
+              "marks": [
+                "bold"
+              ]
+            },
+            {
+              "text": " and italic",
+              "marks": [
+                "italic",
+                "bold"
+              ]
+            },
+            {
+              "text": " and code",
+              "marks": [
+                "code"
+              ]
+            },
+            {
+              "text": " and plain"
+            }
+          ],
+          "align": "right"
+        },
+        {
+          "kind": "bullets",
+          "items": [
+            [
+              {
+                "text": "Bold",
+                "marks": [
+                  "bold"
+                ]
+              },
+              {
+                "text": " and italic",
+                "marks": [
+                  "italic",
+                  "bold"
+                ]
+              },
+              {
+                "text": " and code",
+                "marks": [
+                  "code"
+                ]
+              },
+              {
+                "text": " and plain"
+              }
+            ],
+            [
+              {
+                "text": "Two"
+              }
+            ]
+          ],
+          "align": "left"
+        },
+        {
+          "kind": "numbers",
+          "items": [
+            [
+              {
+                "text": "Bold",
+                "marks": [
+                  "bold"
+                ]
+              },
+              {
+                "text": " and italic",
+                "marks": [
+                  "italic",
+                  "bold"
+                ]
+              },
+              {
+                "text": " and code",
+                "marks": [
+                  "code"
+                ]
+              },
+              {
+                "text": " and plain"
+              }
+            ],
+            [
+              {
+                "text": "Two"
+              }
+            ]
+          ],
+          "align": "center"
+        },
+        {
+          "kind": "code",
+          "text": "show interfaces\n  description"
+        }
+      ],
+      "fontSize": 14,
+      "color": "#0f172a",
+      "anchor": {
+        "type": "point",
+        "x": 12.5,
+        "y": 40
+      },
+      "leader": {
+        "color": "#2563eb",
+        "dash": "dashed",
+        "width": 1.5
+      },
+      "rackScope": "rack-1",
+      "role": "legend"
+    },
+    {
+      "id": "object-sketch",
+      "x": -40,
+      "y": 600.5,
+      "width": 220,
+      "height": 120,
+      "layerId": "layer-notes",
+      "z": 3,
+      "locked": false,
+      "groupId": "group-1",
+      "fromElsewhere": {
+        "of": "object",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      },
+      "kind": "text",
+      "blocks": [
+        {
+          "kind": "heading",
+          "spans": [
+            {
+              "text": "Bold",
+              "marks": [
+                "bold"
+              ]
+            },
+            {
+              "text": " and italic",
+              "marks": [
+                "italic",
+                "bold"
+              ]
+            },
+            {
+              "text": " and code",
+              "marks": [
+                "code"
+              ]
+            },
+            {
+              "text": " and plain"
+            }
+          ],
+          "align": "left"
+        },
+        {
+          "kind": "subheading",
+          "spans": [
+            {
+              "text": "Bold",
+              "marks": [
+                "bold"
+              ]
+            },
+            {
+              "text": " and italic",
+              "marks": [
+                "italic",
+                "bold"
+              ]
+            },
+            {
+              "text": " and code",
+              "marks": [
+                "code"
+              ]
+            },
+            {
+              "text": " and plain"
+            }
+          ],
+          "align": "center"
+        },
+        {
+          "kind": "paragraph",
+          "spans": [
+            {
+              "text": "Bold",
+              "marks": [
+                "bold"
+              ]
+            },
+            {
+              "text": " and italic",
+              "marks": [
+                "italic",
+                "bold"
+              ]
+            },
+            {
+              "text": " and code",
+              "marks": [
+                "code"
+              ]
+            },
+            {
+              "text": " and plain"
+            }
+          ],
+          "align": "right"
+        },
+        {
+          "kind": "bullets",
+          "items": [
+            [
+              {
+                "text": "Bold",
+                "marks": [
+                  "bold"
+                ]
+              },
+              {
+                "text": " and italic",
+                "marks": [
+                  "italic",
+                  "bold"
+                ]
+              },
+              {
+                "text": " and code",
+                "marks": [
+                  "code"
+                ]
+              },
+              {
+                "text": " and plain"
+              }
+            ],
+            [
+              {
+                "text": "Two"
+              }
+            ]
+          ],
+          "align": "left"
+        },
+        {
+          "kind": "numbers",
+          "items": [
+            [
+              {
+                "text": "Bold",
+                "marks": [
+                  "bold"
+                ]
+              },
+              {
+                "text": " and italic",
+                "marks": [
+                  "italic",
+                  "bold"
+                ]
+              },
+              {
+                "text": " and code",
+                "marks": [
+                  "code"
+                ]
+              },
+              {
+                "text": " and plain"
+              }
+            ],
+            [
+              {
+                "text": "Two"
+              }
+            ]
+          ],
+          "align": "center"
+        },
+        {
+          "kind": "code",
+          "text": "show interfaces\n  description"
+        }
+      ],
+      "fontSize": 14,
+      "color": "#0f172a",
+      "anchor": {
+        "type": "point",
+        "x": 0,
+        "y": 0
+      },
+      "leader": {
+        "color": "#2563eb",
+        "dash": "solid",
+        "width": 1.5
+      },
+      "rackScope": "rack-1",
+      "role": "title-block"
+    },
+    {
+      "id": "object-picture",
+      "x": -40,
+      "y": 600.5,
+      "width": 220,
+      "height": 120,
+      "layerId": "layer-notes",
+      "z": 3,
+      "locked": false,
+      "groupId": "group-1",
+      "fromElsewhere": {
+        "of": "object",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      },
+      "kind": "image",
+      "href": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+      "opacity": 0.5
+    },
+    {
+      "id": "object-later",
+      "x": -40,
+      "y": 600.5,
+      "width": 220,
+      "height": 120,
+      "layerId": "layer-notes",
+      "z": 3,
+      "locked": false,
+      "groupId": "group-1",
+      "fromElsewhere": {
+        "of": "object",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      },
+      "kind": "a-later-kind"
+    },
+    {
+      "id": "object-rect",
+      "x": -40,
+      "y": 600.5,
+      "width": 220,
+      "height": 120,
+      "layerId": "layer-notes",
+      "z": 3,
+      "locked": false,
+      "groupId": "group-1",
+      "fromElsewhere": {
+        "of": "object",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      },
+      "kind": "shape",
+      "shape": "rect",
+      "label": "Secure zone",
+      "fill": "rgba(37, 99, 235, 0.1)",
+      "stroke": "#2563eb"
+    },
+    {
+      "id": "object-ellipse",
+      "x": -40,
+      "y": 600.5,
+      "width": 220,
+      "height": 120,
+      "layerId": "layer-notes",
+      "z": 3,
+      "locked": false,
+      "groupId": "group-1",
+      "fromElsewhere": {
+        "of": "object",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      },
+      "kind": "shape",
+      "shape": "ellipse",
+      "label": "Secure zone",
+      "fill": "rgba(37, 99, 235, 0.1)",
+      "stroke": "#2563eb"
+    }
+  ],
+  "vlans": [
+    {
+      "id": "vlan-10",
+      "vlanId": 10,
+      "name": "Users",
+      "color": "#a78bfa",
+      "zone": "trusted",
+      "notes": "Every floor",
+      "fromElsewhere": {
+        "of": "vlan",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "vlan-20",
+      "vlanId": 20,
+      "name": "Voice",
+      "color": "#a78bfa",
+      "zone": "trusted",
+      "notes": "Every floor",
+      "fromElsewhere": {
+        "of": "vlan",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    }
+  ],
+  "subnets": [
+    {
+      "id": "subnet-192.0.2.0/24",
+      "cidr": "192.0.2.0/24",
+      "name": "Office",
+      "gateway": "192.0.2.1",
+      "vlanId": 10,
+      "zone": "trusted",
+      "notes": "Leased by DHCP",
+      "fromElsewhere": {
+        "of": "subnet",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "subnet-2001:db8:10::/64",
+      "cidr": "2001:db8:10::/64",
+      "name": "Office",
+      "gateway": "192.0.2.1",
+      "vlanId": 10,
+      "zone": "trusted",
+      "notes": "Leased by DHCP",
+      "fromElsewhere": {
+        "of": "subnet",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    }
+  ],
+  "racks": [
+    {
+      "id": "rack-1",
+      "name": "Rack 1",
+      "ruHeight": 42,
+      "site": "Harbour office",
+      "locationId": "place-row",
+      "notes": "Key at reception",
+      "postType": "two-post",
+      "widthIn": 19,
+      "presetId": "server-42u",
+      "maxWatts": 5000,
+      "maxWeightKg": 900,
+      "depthMm": 1070,
+      "order": 0,
+      "hideFaceplateText": true,
+      "fromElsewhere": {
+        "of": "rack",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "rack-2",
+      "name": "Rack 2",
+      "ruHeight": 42,
+      "site": "Harbour office",
+      "locationId": "place-row",
+      "notes": "Key at reception",
+      "postType": "four-post",
+      "widthIn": 19,
+      "presetId": "server-42u",
+      "maxWatts": 5000,
+      "maxWeightKg": 900,
+      "depthMm": 1070,
+      "order": 1,
+      "hideFaceplateText": true,
+      "fromElsewhere": {
+        "of": "rack",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "rack-3",
+      "name": "Rack 3",
+      "ruHeight": 42,
+      "site": "Harbour office",
+      "locationId": "place-row",
+      "notes": "Key at reception",
+      "postType": "wall",
+      "widthIn": 19,
+      "presetId": "server-42u",
+      "maxWatts": 5000,
+      "maxWeightKg": 900,
+      "depthMm": 1070,
+      "order": 2,
+      "hideFaceplateText": true,
+      "fromElsewhere": {
+        "of": "rack",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    }
+  ],
+  "rackCables": [
+    {
+      "id": "cable-1",
+      "aEnd": {
+        "deviceId": "device-router",
+        "ifaceId": "device-router-port-0"
+      },
+      "bEnd": {
+        "deviceId": "device-switch",
+        "ifaceId": "device-switch-port-1"
+      },
+      "color": "#22d3ee",
+      "label": "A-001",
+      "lengthFt": 6.5,
+      "fromElsewhere": {
+        "of": "cable",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    }
+  ],
+  "locations": [
+    {
+      "id": "place-site",
+      "name": "Harbour site",
+      "kind": "site",
+      "code": "HBR",
+      "notes": "Badge needed",
+      "fromElsewhere": {
+        "of": "location",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "place-building",
+      "name": "Harbour building",
+      "kind": "building",
+      "parentId": "place-site",
+      "code": "HBR",
+      "notes": "Badge needed",
+      "fromElsewhere": {
+        "of": "location",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "place-floor",
+      "name": "Harbour floor",
+      "kind": "floor",
+      "parentId": "place-building",
+      "code": "HBR",
+      "notes": "Badge needed",
+      "fromElsewhere": {
+        "of": "location",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "place-room",
+      "name": "Harbour room",
+      "kind": "room",
+      "parentId": "place-floor",
+      "code": "HBR",
+      "notes": "Badge needed",
+      "fromElsewhere": {
+        "of": "location",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "place-row",
+      "name": "Harbour row",
+      "kind": "row",
+      "parentId": "place-room",
+      "code": "HBR",
+      "notes": "Badge needed",
+      "fromElsewhere": {
+        "of": "location",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    }
+  ],
+  "views": [
+    {
+      "id": "view-flat",
+      "name": "The flat one",
+      "hiddenLayers": [
+        "layer-notes"
+      ],
+      "camera": {
+        "tx": -120.5,
+        "ty": 40,
+        "scale": 0.75
+      },
+      "projection": "flat",
+      "fromElsewhere": {
+        "of": "view",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "view-iso",
+      "name": "The iso one",
+      "hiddenLayers": [
+        "layer-notes"
+      ],
+      "camera": {
+        "tx": -120.5,
+        "ty": 40,
+        "scale": 0.75
+      },
+      "projection": "iso",
+      "fromElsewhere": {
+        "of": "view",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "view-blueprint",
+      "name": "The blueprint one",
+      "hiddenLayers": [
+        "layer-notes"
+      ],
+      "camera": {
+        "tx": -120.5,
+        "ty": 40,
+        "scale": 0.75
+      },
+      "projection": "blueprint",
+      "fromElsewhere": {
+        "of": "view",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    }
+  ],
+  "invariants": [
+    "no-spof",
+    "a-later-rule"
+  ],
+  "customRules": [
+    {
+      "id": "rule-connectivity",
+      "kind": "connectivity",
+      "fromRole": "access",
+      "toRole": "core",
+      "min": 2,
+      "subnet": "192.0.2.0/24",
+      "pattern": "sw-*",
+      "fromElsewhere": {
+        "of": "rule",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "rule-isolation",
+      "kind": "isolation",
+      "fromRole": "access",
+      "toRole": "core",
+      "min": 2,
+      "subnet": "192.0.2.0/24",
+      "pattern": "sw-*",
+      "fromElsewhere": {
+        "of": "rule",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "rule-placement",
+      "kind": "placement",
+      "fromRole": "access",
+      "toRole": "core",
+      "min": 2,
+      "subnet": "192.0.2.0/24",
+      "pattern": "sw-*",
+      "fromElsewhere": {
+        "of": "rule",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "rule-count",
+      "kind": "count",
+      "fromRole": "access",
+      "toRole": "core",
+      "min": 2,
+      "subnet": "192.0.2.0/24",
+      "pattern": "sw-*",
+      "fromElsewhere": {
+        "of": "rule",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "rule-naming",
+      "kind": "naming",
+      "fromRole": "access",
+      "toRole": "core",
+      "min": 2,
+      "subnet": "192.0.2.0/24",
+      "pattern": "sw-*",
+      "fromElsewhere": {
+        "of": "rule",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    }
+  ],
+  "enforcedRules": [
+    "no-spof",
+    "rule-count"
+  ],
+  "interfaces": [
+    {
+      "fromElsewhere": {
+        "of": "interfaces",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    }
+  ],
+  "assets": [
+    {
+      "fromElsewhere": {
+        "of": "assets",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    }
+  ],
+  "customFields": [
+    {
+      "fromElsewhere": {
+        "of": "customFields",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    }
+  ],
+  "fromElsewhere": {
+    "of": "document",
+    "deep": [
+      1,
+      2.5,
+      null,
+      true,
+      {
+        "word": "kept"
+      }
+    ]
+  }
+}

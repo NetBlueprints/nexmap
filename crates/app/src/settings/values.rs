@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::intro::Look;
 
@@ -234,6 +234,64 @@ impl Default for Settings {
     }
 }
 
+/// The form in which settings are stored and put in a file. docs/FORMAT.md says when to
+/// raise it. A newer form can carry `minReader`, as a project can.
+pub const FORM: u32 = 2;
+
+/// The step at index `n` takes settings from form `n + 1` to `n + 2`. Never change one
+/// that has shipped: add another. The length says so if one is forgotten.
+const STEPS: [fn(&mut Map<String, Value>); FORM as usize - 1] = [motion];
+
+/// Form 2 asks whether to follow the system. Before it only "on" had been asked for:
+/// "off" was what it came with. 0.2.0 wrote the new choice and still no form, so what is
+/// there already stays.
+fn motion(stored: &mut Map<String, Value>) {
+    let less = stored.shift_remove("reduceMotion") == Some(Value::Bool(true));
+    if less && stored.get("motion").is_none_or(Value::is_null) {
+        stored.insert("motion".into(), Motion::Less.word().into());
+    }
+}
+
+/// Settings from a newer version, which this one must leave alone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Newer;
+
+/// Why a file gives no settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileProblem {
+    /// It is something else.
+    NoSettings,
+    Newer,
+}
+
+impl FileProblem {
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::NoSettings => "That file holds no NexMap settings. Nothing was changed.",
+            Self::Newer => {
+                "These settings are from a newer version of NexMap. Update NexMap to use them. Nothing was changed."
+            }
+        }
+    }
+}
+
+/// Checks that this version may use settings of this form.
+fn check_form(form: Option<u64>, least_reader: Option<u64>) -> Result<(), Newer> {
+    let ours = u64::from(FORM);
+    let is_open = form.is_none_or(|form| form <= ours) || least_reader.is_some_and(|least| least <= ours);
+    if is_open { Ok(()) } else { Err(Newer) }
+}
+
+/// Stored settings brought up to the present form. Whatever is not known stays in them.
+fn up_to_date(stored: &Value) -> Map<String, Value> {
+    let mut fields = stored.as_object().cloned().unwrap_or_default();
+    let form = fields.get("form").and_then(Value::as_u64).unwrap_or(1);
+    for step in STEPS.iter().skip((form as usize).saturating_sub(1)) {
+        step(&mut fields);
+    }
+    fields
+}
+
 pub const ZOOM_SPEEDS: (f32, f32) = (0.25, 3.);
 /// Longer than any shortcut, and more of them than there are actions.
 const LONGEST_KEYS: usize = 64;
@@ -262,7 +320,8 @@ impl Settings {
     pub fn read(stored: Option<&Value>, profile: Option<&Value>) -> Self {
         let usual = Self::default();
         let nothing = Value::Null;
-        let (stored, profile) = (stored.unwrap_or(&nothing), profile.unwrap_or(&nothing));
+        let stored = &Value::Object(up_to_date(stored.unwrap_or(&nothing)));
+        let profile = profile.unwrap_or(&nothing);
         let on = |key: &str, usual: bool| stored[key].as_bool().unwrap_or(usual);
         let number = |key: &str, usual: f32, (low, high): (f32, f32)| {
             stored[key].as_f64().map_or(usual, |n| n.clamp(low.into(), high.into()) as f32)
@@ -287,11 +346,7 @@ impl Settings {
             zoom_reversed: on("zoomReversed", usual.zoom_reversed),
             sound: on("sound", usual.sound),
             volume: number("volume", usual.volume, (0., 1.)),
-            // Before there was a choice to follow the system, only "on" had been asked for.
-            motion: match (&stored["motion"], stored["reduceMotion"].as_bool()) {
-                (Value::Null, Some(true)) => Motion::Less,
-                (motion, _) => Motion::read(motion),
-            },
+            motion: Motion::read(&stored["motion"]),
             name: profile["name"].as_str().unwrap_or_default().chars().take(LONGEST_NAME).collect(),
             keys: keys
                 .filter_map(|(action, keys)| Some((action.clone(), keys.as_str()?.to_owned())))
@@ -303,6 +358,7 @@ impl Settings {
     /// What is stored, apart from what belongs in the profile.
     pub fn write(&self) -> Value {
         json!({
+            "form": FORM,
             "spark": self.spark.word(),
             "density": self.density.word(),
             "text": self.text.word(),
@@ -325,22 +381,52 @@ impl Settings {
         })
     }
 
+    /// Whether stored settings are from a version this one must not write over.
+    pub fn check(stored: Option<&Value>) -> Result<(), Newer> {
+        let Some(stored) = stored else { return Ok(()) };
+        check_form(stored["form"].as_u64(), stored["minReader"].as_u64())
+    }
+
+    /// What to store in place of `stored`: what has changed, and otherwise what was
+    /// there, with settings and choices that only a later version knows.
+    pub fn write_over(&self, stored: Option<&Value>) -> Result<Value, Newer> {
+        Self::check(stored)?;
+        let stored = stored.unwrap_or(&Value::Null);
+        let mut kept = up_to_date(stored);
+        let form = stored["form"].as_u64().filter(|form| *form > u64::from(FORM));
+        if let (Value::Object(before), Value::Object(now)) =
+            (Self::read(Some(stored), None).write(), self.write())
+        {
+            for (name, value) in now {
+                if before.get(&name) != Some(&value) || !kept.contains_key(&name) || name == "form" {
+                    kept.insert(name, value);
+                }
+            }
+        }
+        if let Some(form) = form {
+            kept.insert("form".into(), form.into());
+        }
+        Ok(kept.into())
+    }
+
     /// The settings as a file to take to another computer. The person's name and the
     /// place of their library belong to this one, so they stay out.
     pub fn to_file(&self) -> String {
-        let file = json!({ "nexmapSettings": 1, "look": self.look.word(), "settings": self.write() });
+        let file = json!({ "nexmapSettings": FORM, "look": self.look.word(), "settings": self.write() });
         format!("{file:#}\n")
     }
 
-    /// Reads such a file, keeping the name given here. `None` if it is something else.
-    pub fn from_file(&self, bytes: &[u8]) -> Option<Self> {
-        let file: Value =
-            serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes)).ok()?;
-        if !file["nexmapSettings"].is_number() || !file["settings"].is_object() {
-            return None;
+    /// Reads such a file, keeping the name given here.
+    pub fn from_file(&self, bytes: &[u8]) -> Result<Self, FileProblem> {
+        let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
+        let file: Value = serde_json::from_slice(bytes).map_err(|_| FileProblem::NoSettings)?;
+        let Some(form) = file["nexmapSettings"].as_f64() else { return Err(FileProblem::NoSettings) };
+        check_form(Some(form as u64), file["minReader"].as_u64()).map_err(|Newer| FileProblem::Newer)?;
+        if !file["settings"].is_object() {
+            return Err(FileProblem::NoSettings);
         }
         let profile = json!({ "look": file["look"], "name": self.name });
-        Some(Self::read(Some(&file["settings"]), Some(&profile)))
+        Ok(Self::read(Some(&file["settings"]), Some(&profile)))
     }
 
     /// Puts one part back as it comes. The person's name and the place of the library
@@ -437,8 +523,83 @@ mod tests {
         let read = mine.from_file(file.as_bytes()).expect("a settings file");
         assert_eq!(read, Settings { name: "Sam".into(), ..theirs });
         for other in ["", "{}", "[1]", "{\"nexmapSettings\":1}", "{\"settings\":{}}", "name,type"] {
-            assert_eq!(mine.from_file(other.as_bytes()), None, "{other}");
+            assert_eq!(mine.from_file(other.as_bytes()), Err(FileProblem::NoSettings), "{other}");
         }
+    }
+
+    const WHAT_TO_DO: &str = "
+The form of the stored settings has changed. Settings of every released version must go on
+being read, so do these in order. docs/FORMAT.md says more about each.
+
+  1. If you did not mean to change what is stored, undo the change that did.
+  2. Raise FORM in crates/app/src/settings/values.rs, and add a step to STEPS, with a test.
+     It may do nothing.
+  3. Bring SHAPE, below, up to date.
+  4. Run `cargo run -p nexmap-app --example corpus -- write` for sample files.
+";
+
+    /// What is stored in form 2.
+    const SHAPE: &str = "form number, spark text, density text, text text, grid text, snap yes or no, \
+        nameSize text, showAddresses yes or no, showLinkNames yes or no, showPorts yes or no, \
+        linkShape text, linkArrow text, minimap yes or no, wheel text, zoomSpeed number, \
+        zoomReversed yes or no, sound yes or no, volume number, motion text, keys list";
+
+    #[test]
+    fn what_is_stored_changes_only_with_its_form() {
+        let Value::Object(stored) = unusual().write() else { panic!("no fields") };
+        let kind = |value: &Value| match value {
+            Value::Bool(_) => "yes or no",
+            Value::Number(_) => "number",
+            Value::String(_) => "text",
+            _ => "list",
+        };
+        let now: Vec<String> = stored.iter().map(|(name, v)| format!("{name} {}", kind(v))).collect();
+        assert_eq!((FORM, now.join(", ").as_str()), (2, SHAPE), "{WHAT_TO_DO}");
+    }
+
+    #[test]
+    fn there_is_a_sample_of_every_form() {
+        let corpus = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../library/tests/corpus");
+        let folders = std::fs::read_dir(corpus).expect("the samples");
+        let forms: Vec<u64> = folders
+            .filter_map(|folder| std::fs::read(folder.ok()?.path().join("settings.json")).ok())
+            .filter_map(|bytes| serde_json::from_slice::<Value>(&bytes).ok()?["nexmapSettings"].as_u64())
+            .collect();
+        for form in 1..=FORM {
+            assert!(forms.contains(&form.into()), "No sample settings have form {form}.\n{WHAT_TO_DO}");
+        }
+    }
+
+    #[test]
+    fn settings_of_a_later_version_are_left_alone_unless_they_let_us_in() {
+        let mut later = unusual().write();
+        later["form"] = (FORM + 1).into();
+        later["spark"] = "ultraviolet".into();
+        later["hologram"] = json!({ "on": true });
+        assert_eq!(Settings::check(Some(&later)), Err(Newer));
+        assert_eq!(Settings::default().write_over(Some(&later)), Err(Newer));
+        let file = json!({ "nexmapSettings": FORM + 1, "look": "dark", "settings": later }).to_string();
+        assert_eq!(Settings::default().from_file(file.as_bytes()), Err(FileProblem::Newer));
+
+        later["minReader"] = FORM.into();
+        let read = Settings::read(Some(&later), None);
+        let quieter = Settings { volume: 0.25, ..read };
+        let mut expected = later.clone();
+        expected["volume"] = json!(0.25);
+        // Not even the choice this version has never heard of is lost.
+        assert_eq!(quieter.write_over(Some(&later)), Ok(expected));
+    }
+
+    #[test]
+    fn writing_over_older_settings_brings_them_up_to_date() {
+        let old = json!({ "reduceMotion": true, "volume": 0.5, "somethingElse": [1] });
+        let read = Settings::read(Some(&old), None);
+        let written = read.write_over(Some(&old)).expect("settings of an older form");
+        assert_eq!((&written["motion"], &written["form"]), (&json!("less"), &json!(FORM)));
+        assert_eq!(written["somethingElse"], json!([1]));
+        assert!(written.get("reduceMotion").is_none());
+        assert_eq!(Settings::read(Some(&written), None), read);
+        assert_eq!(read.write_over(None), Ok(read.write()));
     }
 
     #[test]

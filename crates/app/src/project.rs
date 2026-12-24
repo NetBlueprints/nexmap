@@ -45,6 +45,9 @@ pub struct StateChanged;
 /// some of it unprotected.
 pub struct OldCopies;
 
+/// The file has moved to a newer format. As it was, it is kept here.
+pub struct OriginalKept(pub PathBuf);
+
 /// Opens a project so that nothing in it can be lost by what happens next.
 ///
 /// Unsaved work from last time goes into the history as well: it may not be put
@@ -93,6 +96,7 @@ pub struct Project {
 
 impl EventEmitter<StateChanged> for Project {}
 impl EventEmitter<OldCopies> for Project {}
+impl EventEmitter<OriginalKept> for Project {}
 
 impl Project {
     /// Takes over a project opened with [`open`]. Work that was not saved last time
@@ -301,7 +305,10 @@ impl Project {
             let result = saved.await;
             let _ = this.update(cx, |this, cx| {
                 let state = match result {
-                    Ok(_) => {
+                    Ok(saved) => {
+                        if let Some(path) = saved.original {
+                            cx.emit(OriginalKept(path));
+                        }
                         if version {
                             this.last_version = cx.background_executor().now();
                         }
@@ -344,6 +351,9 @@ impl Project {
             let _ = this.update(cx, |this, cx| {
                 if !saved.old_catalogues.is_empty() {
                     cx.emit(OldCopies);
+                }
+                if let Some(path) = saved.original {
+                    cx.emit(OriginalKept(path));
                 }
                 this.session.update(cx, |session, cx| session.mark_saved(document, cx));
                 let unsaved = this.session.read(cx).has_unsaved_changes();

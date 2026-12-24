@@ -195,6 +195,7 @@ struct Lists {
     links: List,
     results: List,
     is_project: bool,
+    is_from_web: bool,
 }
 
 struct ListsVisitor;
@@ -213,6 +214,13 @@ impl<'de> Visitor<'de> for ListsVisitor {
                 "devices" => lists.devices = map.next_value()?,
                 "links" => lists.links = map.next_value()?,
                 "results" => lists.results = map.next_value()?,
+                // One with a password shows only its envelope.
+                "format" => {
+                    lists.is_project |= is_word(&map.next_value()?, "nexmap-protected");
+                }
+                "madeWith" => {
+                    lists.is_from_web = is_word(&map.next_value()?, nexmap_model::MADE_WITH_WEB);
+                }
                 other => {
                     lists.is_project |= other == "schemaVersion";
                     map.next_value::<IgnoredAny>()?;
@@ -221,6 +229,10 @@ impl<'de> Visitor<'de> for ListsVisitor {
         }
         Ok(lists)
     }
+}
+
+fn is_word(value: &Value, word: &str) -> bool {
+    matches!(value, Value::Text(text) if text == word)
 }
 
 /// Which list of devices a file has.
@@ -241,7 +253,7 @@ pub(crate) fn read(text: &str) -> Result<(JsonKind, Graph), ImportError> {
     };
     reader.end().map_err(|_| ImportError::BadJson)?;
     if lists.is_project {
-        return Err(ImportError::IsProject);
+        return Err(if lists.is_from_web { ImportError::IsWebProject } else { ImportError::IsProject });
     }
     if let List::Rows { rows, cut } = lists.results {
         return Ok((JsonKind::Netbox, read_netbox(&rows, cut)));

@@ -1,12 +1,14 @@
 //! The document model, matching the `.nexmap` format at schema version 8.
 //!
 //! Every entity keeps fields it does not recognise in `other`, so a file written
-//! by a newer build survives being opened and saved here.
+//! by a newer build survives being opened and saved here. Before adding, renaming or
+//! changing a field, read docs/FORMAT.md: files of every released version must go on
+//! opening.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::{Entities, Entity, EntityMut, Id};
+use crate::{Entities, Entity, EntityMut, Id, MadeHere};
 
 /// Unrecognised fields, written back exactly as they were read.
 pub type Other = Map<String, Value>;
@@ -835,7 +837,15 @@ fn px() -> String {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Document {
+    /// The format it is written in: [`SCHEMA_VERSION`](crate::SCHEMA_VERSION), or a
+    /// newer one that the file came in.
     pub schema_version: u32,
+    /// The oldest format whose readers may open it, when that is not the one above.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_reader: Option<u32>,
+    #[serde(default)]
+    pub made_with: MadeHere,
+    /// The version that writes it, so always this one.
     pub app_version: String,
     pub project: ProjectMeta,
     pub layers: Entities<Layer>,

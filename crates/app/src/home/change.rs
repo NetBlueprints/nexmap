@@ -14,10 +14,11 @@ use super::{
     data::{Snapshot, count},
     dialog::{Answer, Ask, Toast},
     pieces::series_word,
-    view::Home,
+    view::{Home, HomeEvent},
 };
 use crate::{
     audio::{self, Sound},
+    origin,
     ui::Tone,
 };
 
@@ -731,7 +732,12 @@ impl Home {
                             found.push(format!("{n} {what}"));
                         }
                     }
+                    let left_out = origin::left_out(&report.left_out);
                     let toast = match report.problems.first() {
+                        None if left_out.is_some() => {
+                            let (title, detail) = left_out.unwrap_or_default();
+                            Toast::new(Tone::Info, title, detail)
+                        }
                         Some((path, reason)) => Toast::new(
                             Tone::Warning,
                             "Some files could not be read",
@@ -791,6 +797,7 @@ impl Home {
                     ),
                     cx,
                 ),
+                Err(Error::UnclearOrigin { path }) => cx.emit(HomeEvent::Unclear(path)),
                 Err(error) => this.complain(error.to_string(), cx),
             });
         })

@@ -28,6 +28,8 @@ cargo test --workspace
 ```
 
 - Add a test that fails without your change.
+- If a test says that the shape of a saved project, the catalogue or the settings has
+  changed, follow [docs/FORMAT.md](docs/FORMAT.md). Do not just change what it expects.
 - If you changed how something looks, attach pictures in light and dark. This
   draws them without opening a window:
   `cargo run -p nexmap-app --features frames --example frames -- <folder>`

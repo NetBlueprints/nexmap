@@ -14,7 +14,10 @@ use serde_json::{
     ser::{CompactFormatter, Formatter, PrettyFormatter},
 };
 
-use crate::*;
+use crate::{
+    upgrade::{fold_note, upgrade},
+    *,
+};
 
 /// Files larger than this are refused. Embedded pictures make files large.
 const MAX_BYTES: usize = 128 * 1024 * 1024;
@@ -30,8 +33,13 @@ const MAX_RU: i64 = 10 * Rack::MAX_UNITS as i64;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Loaded {
     pub document: Document,
-    /// The older schema the file was upgraded from, if it was.
+    /// The older format the file was upgraded from, if it was.
     pub migrated_from: Option<u32>,
+    /// The newer format of the file, if a later version wrote it and says that this one
+    /// may open it. Saving keeps that format, and whatever is not understood here.
+    pub newer: Option<u32>,
+    /// Never foreign when it comes from [`load`].
+    pub origin: Origin,
     /// What had to be changed to open it, such as "1 rack height was limited to
     /// 1000U". Empty for a sound file.
     pub repairs: Vec<String>,
@@ -66,6 +74,10 @@ pub enum LoadError {
     },
     /// Readable, but not a NexMap document.
     NotNexMap,
+    /// A project of the NexMap web app, which has projects of its own.
+    FromWeb,
+    /// Marked by an app this version does not know.
+    FromElsewhere,
     /// An encrypted envelope. Ask for the password and decrypt it first.
     Protected,
     TooLarge,
@@ -82,6 +94,12 @@ impl fmt::Display for LoadError {
                 "This file was made by a newer version of NexMap (format {schema}, this version reads up to {SCHEMA_VERSION}). Update NexMap to open it."
             ),
             Self::NotNexMap => f.write_str("This is not a NexMap document."),
+            Self::FromWeb => f.write_str(
+                "This project was made with the NexMap web app. Projects from the web app and from NexMap for the desktop do not work with each other. Open it in the web app.",
+            ),
+            Self::FromElsewhere => f.write_str(
+                "This project was made with a different app, so NexMap for the desktop does not open it. Open it in the app it was made with.",
+            ),
             Self::Protected => f.write_str("This file is protected by a password."),
             Self::TooLarge => {
                 write!(f, "This file is larger than {} MB, which is the most NexMap opens.", MAX_BYTES >> 20)
@@ -99,8 +117,22 @@ impl fmt::Display for LoadError {
 
 impl std::error::Error for LoadError {}
 
-/// Reads, upgrades and repairs a `.nexmap` file.
+/// Reads, upgrades and repairs a `.nexmap` file. One marked by another app is refused.
+///
+/// One without a mark may be from the web app too: see [`Origin::Unclear`] before
+/// opening a file the person has not opened here before.
 pub fn load(bytes: &[u8]) -> Result<Loaded, LoadError> {
+    let loaded = load_any(bytes)?;
+    match loaded.origin {
+        Origin::Web => Err(LoadError::FromWeb),
+        Origin::Elsewhere => Err(LoadError::FromElsewhere),
+        Origin::Desktop | Origin::Unclear => Ok(loaded),
+    }
+}
+
+/// [`load`], whatever app the text says it is from. Only for a caller that judges
+/// [`Loaded::origin`] itself, or that wrote the text.
+pub fn load_any(bytes: &[u8]) -> Result<Loaded, LoadError> {
     let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
     if bytes.len() > MAX_BYTES {
         return Err(LoadError::TooLarge);
@@ -124,7 +156,11 @@ pub fn load(bytes: &[u8]) -> Result<Loaded, LoadError> {
         .filter(|v| v.fract() == 0. && *v >= 1.)
         .ok_or(LoadError::NotNexMap)?;
     if version > f64::from(SCHEMA_VERSION) {
-        return Err(LoadError::TooNew { schema: version as u64 });
+        let least = root.get("minReader").and_then(Value::as_u64);
+        let is_open_to_us = least.is_some_and(|n| (1..=u64::from(SCHEMA_VERSION)).contains(&n));
+        if !is_open_to_us || version > f64::from(u32::MAX) {
+            return Err(LoadError::TooNew { schema: version as u64 });
+        }
     }
     // Without these there is nothing worth opening, and showing an empty drawing
     // would invite saving it over the file.
@@ -135,17 +171,20 @@ pub fn load(bytes: &[u8]) -> Result<Loaded, LoadError> {
     }
 
     let version = version as u32;
+    let origin = Origin::of_fields(&root);
+    upgrade(&mut root, version);
     let document = read_document(&mut root, version, &mut tally);
     Ok(Loaded {
         document,
+        origin,
+        newer: (version > SCHEMA_VERSION).then_some(version),
         migrated_from: (version < SCHEMA_VERSION).then_some(version),
         repair_count: tally.total(),
         repairs: tally.describe(),
     })
 }
 
-/// Writes a document the way the web version does, so either can open and diff
-/// the other's files.
+/// Writes a document as a `.nexmap` file, marked as made here and by this version.
 ///
 /// Never returns text that [`load`] would refuse for its size or shape. A design
 /// too large to be laid out for reading is written without the spaces, and one
@@ -846,7 +885,7 @@ fn read_document(root: &mut Fields, version: u32, tally: &mut Tally) -> Document
 
     let devices = read_list(root, "devices", ("device", "devices"), DEVICE, tally, |device, tally| {
         on_a_layer(device);
-        fix_device(device, version, tally);
+        fix_device(device, tally);
         true
     });
     let links = read_list(root, "links", ("link", "links"), LINK, tally, |link, tally| {
@@ -862,15 +901,23 @@ fn read_document(root: &mut Fields, version: u32, tally: &mut Tally) -> Document
     let objects: Entities<CanvasObject> =
         read_list(root, "objects", ("note or shape", "notes or shapes"), OBJECT, tally, |object, tally| {
             on_a_layer(object);
-            fix_object(object, version, tally)
+            fix_object(object, tally)
         });
 
+    let (schema_version, min_reader) = match version > SCHEMA_VERSION {
+        // Written back as it was, so that the later version does not upgrade it again.
+        true => (version, root.get("minReader").and_then(Value::as_u64).map(|n| n as u32)),
+        false => (SCHEMA_VERSION, min_reader()),
+    };
+    // These say what wrote the file, and the next to write it is this version.
+    for name in ["schemaVersion", "minReader", "madeWith", "appVersion"] {
+        root.shift_remove(name);
+    }
     Document {
-        schema_version: SCHEMA_VERSION,
-        app_version: match root.shift_remove("appVersion") {
-            Some(Value::String(version)) => version,
-            _ => String::new(),
-        },
+        schema_version,
+        min_reader,
+        made_with: MadeHere,
+        app_version: APP_VERSION.to_owned(),
         project: read_project(root, tally),
         layers,
         devices,
@@ -919,10 +966,7 @@ fn read_document(root: &mut Fields, version: u32, tally: &mut Tally) -> Document
         interfaces: take_reserved(root, "interfaces"),
         assets: take_reserved(root, "assets"),
         custom_fields: take_reserved(root, "customFields"),
-        other: {
-            root.shift_remove("schemaVersion");
-            std::mem::take(root)
-        },
+        other: std::mem::take(root),
     }
 }
 
@@ -950,7 +994,7 @@ fn read_project(root: &mut Fields, tally: &mut Tally) -> ProjectMeta {
     })
 }
 
-fn fix_device(device: &mut Fields, version: u32, tally: &mut Tally) {
+fn fix_device(device: &mut Fields, tally: &mut Tally) {
     device.insert("kind".into(), "device".into());
 
     // Types we do not know draw as a plain device and are kept, but free text has
@@ -963,13 +1007,6 @@ fn fix_device(device: &mut Fields, version: u32, tally: &mut Tally) {
     if !device.get("type").and_then(Value::as_str).is_some_and(is_key) {
         device.insert("type".into(), "generic".into());
         tally.values += 1;
-    }
-
-    // Schema 3 added the exact slot. Earlier racks were all front and full width.
-    if version < 3 && device.contains_key("rackId") {
-        for (field, value) in [("mount", "rack"), ("side", "front"), ("bay", "full")] {
-            device.entry(field).or_insert(value.into());
-        }
     }
 
     let ports = take_list(device, "interfaces", tally);
@@ -1006,11 +1043,11 @@ fn fix_waypoints(link: &mut Fields, tally: &mut Tally) {
 }
 
 /// Returns false for an object that cannot be shown.
-fn fix_object(object: &mut Fields, version: u32, tally: &mut Tally) -> bool {
+fn fix_object(object: &mut Fields, tally: &mut Tally) -> bool {
     match object.get("kind").and_then(Value::as_str) {
         Some("text") => {
             apply(object, TEXT, tally);
-            fix_blocks(object, version, tally);
+            fix_blocks(object, tally);
             fix_leader(object, tally);
             fix_anchor(object, tally);
             true
@@ -1039,42 +1076,19 @@ fn fix_object(object: &mut Fields, version: u32, tally: &mut Tally) -> bool {
     }
 }
 
-/// Schema 4 folded a note's heading, subheading and text into ordered blocks.
-fn fix_blocks(object: &mut Fields, version: u32, tally: &mut Tally) {
+/// A note must have blocks. One without still has its words where format 3 kept them,
+/// or none at all.
+fn fix_blocks(object: &mut Fields, tally: &mut Tally) {
     let blocks = match object.get_mut("blocks").map(Value::take) {
         Some(Value::Array(blocks)) => {
-            if version < 4 {
-                for old in ["heading", "subheading", "text"] {
-                    object.shift_remove(old);
-                }
-            }
-            blocks.into_iter().filter_map(|block| fix_block(block, tally)).collect()
+            blocks.into_iter().filter_map(|block| fix_block(block, tally)).collect::<Vec<_>>().into()
         }
         damaged => {
             tally.values += usize::from(damaged.is_some_and(|v| !v.is_null()));
-            let mut old = |field| match object.shift_remove(field) {
-                Some(Value::String(text)) => text,
-                _ => String::new(),
-            };
-            let line = |text: &str| match text {
-                "" => json!([]),
-                text => json!([{"text": text}]),
-            };
-            let mut blocks = Vec::new();
-            for kind in ["heading", "subheading"] {
-                let text = old(kind);
-                if !text.is_empty() {
-                    blocks.push(json!({"kind": kind, "spans": line(&text)}));
-                }
-            }
-            let body = old("text");
-            if !body.is_empty() || blocks.is_empty() {
-                blocks.extend(body.split('\n').map(|l| json!({"kind": "paragraph", "spans": line(l)})));
-            }
-            blocks
+            fold_note(object)
         }
     };
-    object.insert("blocks".into(), blocks.into());
+    object.insert("blocks".into(), blocks);
 }
 
 fn fix_block(block: Value, tally: &mut Tally) -> Option<Value> {

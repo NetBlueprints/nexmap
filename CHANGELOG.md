@@ -2,6 +2,21 @@
 
 Notable changes, newest first. Versions follow [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+### Files
+
+- Whatever an earlier version saved opens in this one and in every later one, with
+  nothing lost. A file, project list or settings in an older form are kept as they were
+  before they are first changed.
+- Projects say which app made them. The web app and NexMap for the desktop have projects
+  of their own, which do not work with each other, so a web project is now refused with
+  a reason instead of opened. Nothing already in your library is affected. If a file you
+  saved with 0.1.0 or 0.2.0 looks like a web project, NexMap asks, and "It is a desktop
+  project" opens it.
+- NexMap no longer replaces a web project when you save over it.
+- A project list or settings from a newer version are left as they are, and you are told.
+
 ## 0.2.0
 
 The features the web version had and this one did not, and many it never had.

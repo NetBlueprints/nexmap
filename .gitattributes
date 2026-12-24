@@ -4,3 +4,6 @@
 *.png binary
 *.ttf binary
 *.vsdx binary
+*.sqlite binary
+# Sample files of released versions, kept to the byte.
+crates/library/tests/corpus/** -text

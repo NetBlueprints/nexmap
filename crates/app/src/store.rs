@@ -6,7 +6,7 @@ use std::{
 };
 
 use futures::channel::oneshot;
-use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, Global, Task};
+use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, Global, SharedString, Task};
 use nexmap_library::{CatalogueState, Error, Library, Places};
 
 /// Something in the library changed, so lists should be read again.
@@ -28,6 +28,9 @@ impl EventEmitter<Changed> for Store {}
 struct GlobalStore(Entity<Store>);
 impl Global for GlobalStore {}
 
+struct Closed(SharedString);
+impl Global for Closed {}
+
 impl Store {
     /// Opens the library and makes it available through [`Store::global`].
     pub fn init(places: Places, cx: &mut App) -> Result<Entity<Self>, Error> {
@@ -46,6 +49,16 @@ impl Store {
         .detach();
         cx.set_global(GlobalStore(store.clone()));
         Ok(store)
+    }
+
+    /// Remembers why the library could not be opened, for the window to say.
+    pub fn is_closed(why: &Error, cx: &mut App) {
+        cx.set_global(Closed(why.to_string().into()));
+    }
+
+    /// Why there is no library, if one was looked for.
+    pub fn why_closed(cx: &App) -> Option<SharedString> {
+        cx.try_global::<Closed>().map(|closed| closed.0.clone())
     }
 
     /// The library, unless it could not be opened.

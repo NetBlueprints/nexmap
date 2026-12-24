@@ -397,15 +397,14 @@ impl SettingsView {
             let _ = this.update_in(cx, |this, window, cx| {
                 let now = super::get(cx);
                 match read.map(|bytes| now.from_file(&bytes)) {
-                    Ok(Some(settings)) => {
+                    Ok(Ok(settings)) => {
                         this.adopt(settings, window, cx);
                         this.before = Some(now);
                         this.file = Some((Tone::Good, "The settings in the file are in use.".into()));
                         audio::play(Sound::Success, cx);
                     }
-                    Ok(None) => {
-                        let words = "That file holds no NexMap settings. Nothing was changed.";
-                        this.file = Some((Tone::Bad, words.into()));
+                    Ok(Err(problem)) => {
+                        this.file = Some((Tone::Bad, problem.words().into()));
                         audio::play(Sound::Error, cx);
                     }
                     Err(why) => this.file = Some((Tone::Bad, why.into())),

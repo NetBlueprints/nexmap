@@ -14,7 +14,7 @@ use crate::{Error, Result, SetAside, now};
 pub(crate) const FILE: &str = "catalogue.sqlite";
 
 /// Each step takes the catalogue from one version to the next. Never edit one
-/// that has shipped: add another.
+/// that has shipped: add another, as docs/FORMAT.md says.
 const MIGRATIONS: &[&str] = &["
 CREATE TABLE folders (
     id TEXT PRIMARY KEY,
@@ -159,8 +159,17 @@ END;
 
 /// Opens the catalogue and says whether it is new. `CatalogueDamaged` when it is beyond use.
 pub(crate) fn open(path: &Path) -> Result<(Connection, bool)> {
+    open_with(path, MIGRATIONS)
+}
+
+fn open_with(path: &Path, steps: &[&str]) -> Result<(Connection, bool)> {
     let mut conn = Connection::open(path)?;
     conn.busy_timeout(Duration::from_secs(5))?;
+    // Before anything is set: one from a newer version stays exactly as it is.
+    let version = version(&conn)?;
+    if version > steps.len() {
+        return Err(Error::NewerCatalogue);
+    }
     // Deleted text is overwritten, and working copies stay off the disk, so
     // protecting a project does not leave its old words behind.
     conn.execute_batch(
@@ -169,17 +178,24 @@ pub(crate) fn open(path: &Path) -> Result<(Connection, bool)> {
     )?;
     conn.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))?;
     conn.set_prepared_statement_cache_capacity(64);
-    let before = migrate(&mut conn, MIGRATIONS)?;
+    if (1..steps.len()).contains(&version) {
+        keep_copy(&conn, path)?;
+    }
+    let before = migrate(&mut conn, steps)?;
     check(&conn)?;
     Ok((conn, before == 0))
+}
+
+fn version(conn: &Connection) -> Result<usize> {
+    let version: u32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    Ok(version as usize)
 }
 
 /// Returns the version it found.
 fn migrate(conn: &mut Connection, steps: &[&str]) -> Result<usize> {
     // One writer at a time, so two windows starting together do not both do it.
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let version: u32 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    let version = version as usize;
+    let version = version(&tx)?;
     if version > steps.len() {
         return Err(Error::NewerCatalogue);
     }
@@ -215,6 +231,19 @@ fn check(conn: &Connection) -> Result<()> {
 }
 
 const ASIDE: (&str, &str) = ("catalogue.damaged-", ".sqlite");
+/// A catalogue as it was before a newer version changed its form.
+const BEFORE_UPGRADE: &str = "catalogue.before-upgrade-";
+
+/// Keeps the catalogue as it is, beside it, so that an upgrade can never cost anything.
+/// The version it was made by can go on using the copy under the old name.
+fn keep_copy(conn: &Connection, path: &Path) -> Result<()> {
+    let copy = path.with_file_name(format!("{BEFORE_UPGRADE}{}{}", now(), ASIDE.1));
+    conn.execute("VACUUM INTO ?1", [crate::library::path_text(&copy)?])
+        .map(drop)
+        // Half a copy would only mislead.
+        .inspect_err(|_| drop(fs::remove_file(&copy)))?;
+    Ok(())
+}
 
 /// Moves a damaged catalogue out of the way, keeping it.
 pub(crate) fn set_aside(path: &Path) -> Result<PathBuf> {
@@ -230,14 +259,16 @@ pub(crate) fn set_aside(path: &Path) -> Result<PathBuf> {
     Ok(kept)
 }
 
-/// The catalogues that `set_aside` has kept in this folder, oldest first.
+/// The catalogues kept in this folder, damaged or from before an upgrade, oldest first.
 pub(crate) fn kept_aside(folder: &Path) -> Result<Vec<SetAside>> {
     let entries = fs::read_dir(folder).map_err(|e| Error::io("open", folder, e))?;
     let mut list: Vec<SetAside> = entries
         .flatten()
         .filter_map(|entry| {
             let name = entry.file_name();
-            let at = name.to_str()?.strip_prefix(ASIDE.0)?.strip_suffix(ASIDE.1)?.parse().ok()?;
+            let name = name.to_str()?;
+            let at = name.strip_prefix(ASIDE.0).or_else(|| name.strip_prefix(BEFORE_UPGRADE))?;
+            let at = at.strip_suffix(ASIDE.1)?.parse().ok()?;
             let path = entry.path();
             // Its log counts too: it can hold the newest words.
             let size = SIDES.iter().filter_map(|side| fs::metadata(with_suffix(&path, side)).ok());
@@ -298,6 +329,84 @@ mod tests {
         let sum: i64 = conn.query_row("SELECT sum(x) FROM a", [], |r| r.get(0)).unwrap();
         assert_eq!(sum, 3);
         assert!(matches!(migrate(&mut conn, &steps[..1]), Err(Error::NewerCatalogue)));
+    }
+
+    const WHAT_TO_DO: &str = "
+The form of the catalogue has changed. Catalogues of every released version must go on
+opening, so do these in order. docs/FORMAT.md says more about each.
+
+  1. Put back any step of MIGRATIONS that has been released. Those never change.
+  2. Write the change as a new step at the end of MIGRATIONS, and test what it does.
+  3. Add the fingerprint below to STEPS, in crates/library/src/schema.rs.
+  4. Run `cargo run -p nexmap-app --example corpus -- write` for a sample catalogue.
+";
+
+    /// The fingerprint of each step there is. Add one for a new step. Never change the
+    /// one of a step that has been released.
+    const STEPS: &[&str] = &["538e7d0b4f9af562"];
+
+    fn fingerprint(text: &str) -> String {
+        crate::files::hash(text.as_bytes())[..8].iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    #[test]
+    fn the_catalogue_changes_only_by_new_steps() {
+        let now: Vec<String> = MIGRATIONS.iter().map(|step| fingerprint(step)).collect();
+        assert_eq!(now, STEPS, "{WHAT_TO_DO}");
+    }
+
+    #[test]
+    fn there_is_a_sample_catalogue_of_every_form() {
+        let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/corpus");
+        let folders = fs::read_dir(corpus).unwrap().map(|e| e.unwrap().path().join(FILE));
+        let samples: Vec<usize> = folders
+            .filter(|path| path.is_file())
+            .map(|path| {
+                let read_only = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY;
+                version(&Connection::open_with_flags(path, read_only).unwrap()).unwrap()
+            })
+            .collect();
+        for form in 1..=MIGRATIONS.len() {
+            assert!(samples.contains(&form), "No sample catalogue has form {form}.\n{WHAT_TO_DO}");
+        }
+    }
+
+    #[test]
+    fn a_catalogue_is_kept_as_it_was_before_an_upgrade() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(FILE);
+        let (conn, _) = open(&path).unwrap();
+        conn.execute("INSERT INTO tags VALUES ('t', 'Urgent', '#e11d48')", []).unwrap();
+        // Its newest words may still be in the log, and those count too.
+        std::mem::forget(conn);
+        let steps =
+            [MIGRATIONS, &["ALTER TABLE tags ADD COLUMN shade TEXT; UPDATE tags SET name = 'x'"]].concat();
+        let (conn, is_new) = open_with(&path, &steps).unwrap();
+        assert!(!is_new);
+        let name = |conn: &Connection| -> String {
+            conn.query_row("SELECT name FROM tags", [], |r| r.get(0)).unwrap()
+        };
+        assert_eq!(name(&conn), "x");
+        let kept = kept_aside(folder.path()).unwrap();
+        let [copy] = kept.as_slice() else { panic!("{kept:?}") };
+        let (old, _) = open(&copy.path).unwrap();
+        assert_eq!((name(&old), version(&old).unwrap()), ("Urgent".to_owned(), MIGRATIONS.len()));
+        // Once is enough.
+        drop(conn);
+        drop(open_with(&path, &steps).unwrap());
+        assert_eq!(kept_aside(folder.path()).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn an_upgrade_that_cannot_be_undone_is_not_begun() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(FILE);
+        drop(open(&path).unwrap());
+        // Something is in the way of every copy.
+        let conn = Connection::open(&path).unwrap();
+        let nowhere = folder.path().join("gone").join(FILE);
+        assert!(keep_copy(&conn, &nowhere).is_err());
+        assert_eq!(version(&conn).unwrap(), MIGRATIONS.len());
     }
 
     #[test]

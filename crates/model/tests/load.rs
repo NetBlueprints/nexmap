@@ -87,7 +87,8 @@ fn a_sound_file_opens_and_saves_unchanged() {
     assert_eq!(loaded.repairs, Vec::<String>::new());
     assert_eq!((loaded.migrated_from, loaded.summary()), (None, None));
     let saved = to_json(&loaded.document).unwrap();
-    assert_eq!(serde_json::from_str::<Value>(&saved).unwrap(), full());
+    let ours = json!({"madeWith": "nexmap-desktop", "appVersion": APP_VERSION});
+    assert_eq!(serde_json::from_str::<Value>(&saved).unwrap(), with(full(), ours));
     assert_eq!(load(saved.as_bytes()).unwrap().document, loaded.document);
     assert_eq!(to_json(&load(saved.as_bytes()).unwrap().document).unwrap(), saved);
 }
@@ -155,6 +156,96 @@ fn a_schema_1_file_upgrades_all_the_way() {
 
     let again = load(to_json(document).unwrap().as_bytes()).unwrap();
     assert_eq!((again.document, again.migrated_from), (document.clone(), None));
+}
+
+#[test]
+fn a_file_marked_by_another_app_is_refused() {
+    let marked = |mark: Value, version: &str| {
+        load(with(full(), json!({"madeWith": mark, "appVersion": version})).to_string().as_bytes())
+    };
+    assert_eq!(marked(json!("nexmap-web"), "0.2.0").unwrap_err(), LoadError::FromWeb);
+    assert_eq!(marked(json!("something-else"), "0.2.0").unwrap_err(), LoadError::FromElsewhere);
+    assert!(LoadError::FromWeb.to_string().contains("NexMap web app"));
+    assert_eq!(marked(json!("nexmap-desktop"), "0.6.2").unwrap().origin, Origin::Desktop);
+    // No mark: only the numbers an early version of ours had are taken for ours.
+    assert_eq!(marked(json!(null), "0.2.0").unwrap().origin, Origin::Desktop);
+    assert_eq!(marked(json!(null), "0.6.2").unwrap().origin, Origin::Unclear);
+    assert_eq!(open(&full()).origin, Origin::Desktop);
+}
+
+#[test]
+fn whatever_a_file_says_what_is_written_is_marked_as_ours() {
+    let file = with(full(), json!({"madeWith": "nexmap-web", "appVersion": "0.6.2"}));
+    let document = load_any(file.to_string().as_bytes()).unwrap().document;
+    let saved: Value = serde_json::from_str(&to_json(&document).unwrap()).unwrap();
+    assert_eq!(saved["madeWith"], "nexmap-desktop");
+    assert_eq!(saved["appVersion"], APP_VERSION);
+    assert_eq!(to_json(&document).unwrap().matches("madeWith").count(), 1);
+}
+
+/// A file as a later version might write it, which says that this one may open it.
+fn future() -> Value {
+    let mut file = with(
+        full(),
+        json!({
+            "schemaVersion": SCHEMA_VERSION + 3, "minReader": SCHEMA_VERSION,
+            "madeWith": "nexmap-desktop", "appVersion": "9.1.0",
+            "sensors": [{"id": "s1", "of": "a", "limits": {"low": 1.5}}],
+            "project": {"id": "p", "name": "P", "createdAt": "2030-01-01T00:00:00Z",
+                "updatedAt": "2030-01-01T00:00:00Z", "description": "", "units": "px", "season": "spring"},
+        }),
+    );
+    file["devices"][0]["type"] = json!("quantum-router");
+    file["devices"][0]["cooling"] = json!({"litres": 2});
+    file["devices"][0]["interfaces"][0]["optics"] = json!(["a", "b"]);
+    file["links"][0]["latency"] = json!(1.25);
+    file["links"][0]["routing"] = json!("wavy");
+    file["objects"][1]["kind"] = json!("hologram");
+    file["objects"][1]["beam"] = json!({"angle": 3});
+    for list in ["layers", "vlans", "subnets", "racks", "rackCables", "locations", "views", "customRules"] {
+        file[list][0]["fromTheFuture"] = json!({"in": list, "deep": [null, {"x": 1}]});
+    }
+    file
+}
+
+#[test]
+fn a_later_file_that_lets_us_in_keeps_everything_through_an_edit() {
+    let loaded = open(&future());
+    assert_eq!((loaded.newer, loaded.migrated_from), (Some(SCHEMA_VERSION + 3), None));
+    assert_eq!(loaded.repairs, Vec::<String>::new());
+    let mut document = loaded.document;
+    document.devices.update("a", |device| device.name = "Edited here".into());
+    document.objects.update("s", |object| object.x = 77.);
+    document.project.name = "Renamed here".into();
+
+    let mut expected = future();
+    expected["devices"][0]["name"] = json!("Edited here");
+    expected["objects"][1]["x"] = json!(77);
+    expected["project"]["name"] = json!("Renamed here");
+    expected["appVersion"] = json!(APP_VERSION);
+    // The format stays too, so the later version does not upgrade the file twice.
+    let saved = to_json(&document).unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&saved).unwrap(), expected);
+    assert_eq!(load(saved.as_bytes()).unwrap().document, document);
+}
+
+#[test]
+fn a_later_file_that_does_not_let_us_in_is_refused() {
+    let newer = SCHEMA_VERSION + 3;
+    for least in
+        [json!(null), json!(SCHEMA_VERSION + 1), json!(newer), json!(0), json!(-8), json!("8"), json!(8.5)]
+    {
+        let file = with(future(), json!({"minReader": least}));
+        assert_eq!(
+            load(file.to_string().as_bytes()).unwrap_err(),
+            LoadError::TooNew { schema: newer.into() }
+        );
+    }
+    let absurd = with(future(), json!({"schemaVersion": 1e18}));
+    assert!(matches!(load(absurd.to_string().as_bytes()), Err(LoadError::TooNew { .. })));
+    // In a file no newer than this version it says nothing.
+    let odd = with(full(), json!({"minReader": 99}));
+    assert_eq!(open(&odd).document.min_reader, None);
 }
 
 #[test]

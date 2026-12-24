@@ -6,7 +6,7 @@ use std::{
     sync::Arc,
 };
 
-use nexmap_model::{Document, Id, now as timestamp};
+use nexmap_model::{Document, Id, Origin, now as timestamp};
 use rusqlite::{OptionalExtension, params};
 use zeroize::Zeroizing;
 
@@ -17,6 +17,7 @@ use crate::{
     files::{self, EditLock, Expect, Hash, Stamp},
     library::{chore_due, entry, id, index_details, log, path_text, plain_path, real_path, record, remove},
     now,
+    origin::{self, Vouched, check_replaceable, set_unsure},
     seal::{settle, store_keys, stored_keys},
     vault::{Envelope, Keyring, Lock, is_protected},
     versions::{pack, unpack},
@@ -31,6 +32,8 @@ pub struct OpenProject {
     ring: Arc<Keyring>,
     /// Of the file as last read or written here.
     hash: Hash,
+    /// The older format the file is still in. The next save brings it up to date.
+    older: Option<u32>,
     _lock: Option<EditLock>,
 }
 
@@ -72,18 +75,74 @@ struct Loaded {
     stamp: Stamp,
     lock: Option<Lock>,
     migrated_from: Option<u32>,
+    newer: Option<u32>,
     repairs: Option<String>,
 }
 
-fn load(path: &Path, unlock: impl FnOnce(&Envelope) -> Result<(Zeroizing<String>, Lock)>) -> Result<Loaded> {
+/// Refuses a file that is not from this app. `vouched` is what speaks for it.
+fn load(
+    path: &Path,
+    vouched: Vouched,
+    unlock: impl FnOnce(&Envelope) -> Result<(Zeroizing<String>, Lock)>,
+) -> Result<Loaded> {
     let (bytes, stamp) = files::read(path)?;
-    let (read, lock) = if is_protected(&bytes) {
+    let (read, origin, lock) = if is_protected(&bytes) {
+        let outside = origin::outside(&bytes);
+        // Before anyone is asked for a password.
+        vouched.check_mark(outside, path, &stamp.hash)?;
         let (text, lock) = unlock(&Envelope::read(&bytes)?)?;
-        (design::parse(text.as_bytes())?, Some(lock))
+        let read = origin::parse(text.as_bytes(), &vouched, path, &stamp.hash)?;
+        // Marked on the outside is marked, but the inside may still say otherwise.
+        let origin = if read.origin == Origin::Unclear { outside } else { read.origin };
+        (read, origin, Some(lock))
     } else {
-        (design::parse(&bytes)?, None)
+        let read = origin::parse(&bytes, &vouched, path, &stamp.hash)?;
+        let origin = read.origin;
+        (read, origin, None)
     };
-    Ok(Loaded { repairs: read.summary(), migrated_from: read.migrated_from, doc: read.document, stamp, lock })
+    vouched.check(origin, &read.document.project.id, path, &stamp.hash)?;
+    Ok(Loaded {
+        repairs: read.summary(),
+        migrated_from: read.migrated_from,
+        newer: read.newer,
+        doc: read.document,
+        stamp,
+        lock,
+    })
+}
+
+/// Keeps a file that is about to change to a newer format, exactly as it is, beside the
+/// project. Returns where. `seal` is for a file that is to have its first password.
+fn keep_original(path: &Path, format: u32, bytes: &[u8], seal: Option<&Lock>) -> Result<PathBuf> {
+    /// Leaves room for the rest within the 255 bytes a name may take.
+    const LONGEST: usize = 180;
+    let real = real_path(path)?;
+    let mut stem = real.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+    stem.truncate((0..=LONGEST.min(stem.len())).rev().find(|n| stem.is_char_boundary(*n)).unwrap_or(0));
+    let sealed;
+    let kept = match seal {
+        Some(lock) => {
+            // Left open, it would give away what the password is about to hide.
+            sealed =
+                lock.for_copy()?.protect(&Zeroizing::new(String::from_utf8_lossy(bytes).into_owned()))?;
+            sealed.as_bytes()
+        }
+        None => bytes,
+    };
+    for n in 1..1000 {
+        let number = if n == 1 { String::new() } else { format!(" {n}") };
+        // Not a name the library looks for, or it would be taken for a copy.
+        let to = real.with_file_name(format!("{stem} (format {format}){number}.nexmap-original"));
+        match files::write(&to, kept, Expect::Absent) {
+            // Kept already, by a save that then stopped.
+            Err(Error::FileExists { .. }) if files::read(&to).is_ok_and(|(there, _)| there == kept) => {
+                return Ok(to);
+            }
+            Err(Error::FileExists { .. }) => {}
+            written => return written.map(|_| to),
+        }
+    }
+    Err(Error::FileExists { path: real.with_extension("nexmap-original") })
 }
 
 fn with_password(password: Option<&str>) -> impl FnOnce(&Envelope) -> Result<(Zeroizing<String>, Lock)> {
@@ -98,6 +157,21 @@ fn contents(doc: &Document, lock: Option<&Lock>) -> Result<Vec<u8>> {
     })
 }
 
+/// [`keep_original`] for a file that was just read, if it is in an older format.
+fn original_of(path: &Path, older: Option<u32>, read: &Stamp) -> Result<Option<PathBuf>> {
+    let Some(format) = older else { return Ok(None) };
+    let (bytes, now) = files::read(path)?;
+    if now.hash != read.hash {
+        return Err(Error::Conflict { path: path.to_owned() });
+    }
+    keep_original(path, format, &bytes, None).map(Some)
+}
+
+fn log_original(conn: &rusqlite::Connection, project: &Id, original: Option<&Path>) -> Result<()> {
+    let Some(path) = original else { return Ok(()) };
+    log(conn, project, ActivityKind::OriginalKept, &path.to_string_lossy())
+}
+
 /// What the catalogue may know about this design.
 fn facts(doc: &Document, lock: Option<&Lock>) -> Option<Facts> {
     lock.is_none().then(|| Facts::of(doc))
@@ -108,12 +182,23 @@ fn mark(lock: Option<&Lock>) -> Option<Vec<u8>> {
 }
 
 /// Reads a design from any file, without adding it to a library or changing it.
-/// `PasswordNeeded` and `WrongPassword` ask for a password.
+/// `PasswordNeeded` and `WrongPassword` ask for a password, `UnclearOrigin` whether it
+/// is a desktop project.
 pub fn read_file(path: &Path, password: Option<&str>) -> Result<Document> {
-    Ok(load(path, with_password(password))?.doc)
+    Ok(load(path, Vouched::default(), with_password(password))?.doc)
+}
+
+/// [`read_file`] for a file the person says is a desktop project.
+pub fn read_own_file(path: &Path, password: Option<&str>) -> Result<Document> {
+    Ok(load(path, Vouched::OURS, with_password(password))?.doc)
 }
 
 impl Library {
+    /// [`read_file`], also for a file whose project the library holds.
+    pub fn read_file(&self, path: &Path, password: Option<&str>) -> Result<Document> {
+        Ok(load(path, Vouched { ours: false, library: Some(&self.conn) }, with_password(password))?.doc)
+    }
+
     /// Saves a new project to a file of its own and opens it.
     ///
     /// The design gets a fresh project id if the library already has its id.
@@ -163,6 +248,7 @@ impl Library {
             draft: None,
             history_locked: false,
             migrated_from: None,
+            newer: None,
             repairs: None,
         })
     }
@@ -198,7 +284,7 @@ impl Library {
     ) -> OpenProject {
         let ring = Arc::new(ring);
         self.hold_keys(&id, &ring);
-        OpenProject { id, path, mode, ring, hash, _lock: lock }
+        OpenProject { id, path, mode, ring, hash, older: None, _lock: lock }
     }
 
     /// Opens a project. `PasswordNeeded` and `WrongPassword` ask for a password;
@@ -222,7 +308,7 @@ impl Library {
         if row.trashed {
             return Err(Error::InTrash);
         }
-        let mut loaded = load(&row.path, with_password(password))?;
+        let mut loaded = load(&row.path, self.vouched(project, &row)?, with_password(password))?;
         let actual = loaded.doc.project.id.clone();
         if actual != *project && row.known {
             return Err(Error::FileMissing { path: row.path });
@@ -231,12 +317,12 @@ impl Library {
         // The id in the file says which lock to take, so it had to be read first. Another
         // window may have saved and closed the project in between.
         if edit.is_some() && files::read(&row.path)?.1.hash != loaded.stamp.hash {
-            loaded = load(&row.path, with_password(password))?;
+            loaded = load(&row.path, self.vouched(project, &row)?, with_password(password))?;
             if loaded.doc.project.id != actual {
                 return Err(Error::Conflict { path: row.path });
             }
         }
-        let Loaded { doc, stamp, lock, migrated_from, repairs } = loaded;
+        let Loaded { doc, stamp, lock, migrated_from, newer, repairs } = loaded;
         if !row.known {
             self.claim(project, &actual, &row.path)?;
         }
@@ -257,9 +343,10 @@ impl Library {
         tx.commit()?;
         self.finish_chores();
 
-        let project = self.session(actual, row.path, mode, ring, stamp.hash, edit);
+        let mut project = self.session(actual, row.path, mode, ring, stamp.hash, edit);
+        project.older = migrated_from;
         let draft = if mode == Mode::Edit { self.draft(&project, &doc)? } else { None };
-        Ok(Opened { project, document: doc, draft, history_locked, migrated_from, repairs })
+        Ok(Opened { project, document: doc, draft, history_locked, migrated_from, newer, repairs })
     }
 
     /// Gives a protected file, now unlocked, its own id in the catalogue.
@@ -283,6 +370,7 @@ impl Library {
             }
             Err(e) => return Err(e),
         }
+        set_unsure(&tx, placeholder, false)?;
         Ok(tx.commit()?)
     }
 
@@ -298,7 +386,8 @@ impl Library {
     /// Saves the design to its file, and clears its draft.
     ///
     /// The file is replaced in one step: after a crash it holds the old design or the
-    /// new one, never part of either.
+    /// new one, never part of either. A file in an older format is kept as it was, beside
+    /// it: see `Saved::original`.
     pub fn save(
         &mut self,
         project: &mut OpenProject,
@@ -307,21 +396,42 @@ impl Library {
     ) -> Result<Saved> {
         project.check(document)?;
         let bytes = contents(document, project.ring.file.as_ref())?;
-        project.hash = self.replace_file(project, &bytes, on_conflict)?.hash;
-        Ok(Saved { catalogue_error: self.after_save(project, document).err(), old_catalogues: Vec::new() })
+        let original = self.replace_file(project, &bytes, on_conflict, None)?;
+        Ok(Saved {
+            catalogue_error: self.after_save(project, document).err(),
+            old_catalogues: Vec::new(),
+            original,
+        })
     }
 
-    /// Writes over the project's own file, minding changes made by anything else.
+    /// Writes over the project's own file, minding changes made by anything else. `seal`
+    /// is its first password. Returns where the file as it was has been kept, if the
+    /// format changed.
     fn replace_file(
+        &mut self,
+        project: &mut OpenProject,
+        bytes: &[u8],
+        on_conflict: OnConflict,
+        seal: Option<&Lock>,
+    ) -> Result<Option<PathBuf>> {
+        let (stamp, original) = self.write_over(project, bytes, on_conflict, seal)?;
+        (project.hash, project.older) = (stamp.hash, None);
+        Ok(original)
+    }
+
+    fn write_over(
         &mut self,
         project: &OpenProject,
         bytes: &[u8],
         on_conflict: OnConflict,
-    ) -> Result<Stamp> {
+        seal: Option<&Lock>,
+    ) -> Result<(Stamp, Option<PathBuf>)> {
         let staged = files::stage(&project.path, bytes)?;
         let first = match files::read(&project.path) {
-            Ok((_, stamp)) if stamp.hash == project.hash => {
-                return staged.commit(Expect::Unchanged(&project.hash));
+            Ok((before, stamp)) if stamp.hash == project.hash => {
+                let keep = |format| keep_original(&project.path, format, &before, seal);
+                let original = project.older.map(keep).transpose()?;
+                return Ok((staged.commit(Expect::Unchanged(&stamp.hash))?, original));
             }
             Ok(_) => Error::Conflict { path: project.path.clone() },
             Err(e) => e,
@@ -330,9 +440,9 @@ impl Library {
             return Err(first);
         }
         match first {
-            Error::FileMissing { .. } => staged.commit(Expect::Absent),
+            Error::FileMissing { .. } => Ok((staged.commit(Expect::Absent)?, None)),
             Error::Conflict { .. } => {
-                let theirs = load(&project.path, |envelope| {
+                let theirs = load(&project.path, Vouched::OURS, |envelope| {
                     let lock = project.ring.file.as_ref().filter(|l| l.salt == envelope.salt);
                     let lock = lock.ok_or(Error::PasswordNeeded)?;
                     Ok((envelope.unlock_with(lock)?, lock.clone()))
@@ -340,7 +450,14 @@ impl Library {
                 match theirs {
                     Ok(theirs) if theirs.doc.project.id == project.id => {
                         self.add_version(project, &theirs.doc, VersionReason::BeforeOverwrite, None)?;
-                        staged.commit(Expect::Unchanged(&theirs.stamp.hash))
+                        let original = match theirs.migrated_from {
+                            Some(format) => {
+                                let (before, _) = files::read(&project.path)?;
+                                Some(keep_original(&project.path, format, &before, seal)?)
+                            }
+                            None => None,
+                        };
+                        Ok((staged.commit(Expect::Unchanged(&theirs.stamp.hash))?, original))
                     }
                     // Not something that can be kept, so not something to replace.
                     _ => Err(first),
@@ -387,10 +504,18 @@ impl Library {
         } else {
             Expect::Absent
         };
+        if replace {
+            check_replaceable(&path)?;
+        }
         let stamp = files::write(&path, &contents(document, project.ring.file.as_ref())?, expect)?;
         project.path = path;
-        project.hash = stamp.hash;
-        Ok(Saved { catalogue_error: self.after_save(project, document).err(), old_catalogues: Vec::new() })
+        // The old file stays as it is, in the format it has.
+        (project.hash, project.older) = (stamp.hash, None);
+        Ok(Saved {
+            catalogue_error: self.after_save(project, document).err(),
+            old_catalogues: Vec::new(),
+            original: None,
+        })
     }
 
     /// Writes a design to another file, as a project of its own, under the open
@@ -410,6 +535,9 @@ impl Library {
                 "{} is a project in your library, so it was not replaced. Pick another name.",
                 path.display()
             )));
+        }
+        if replace {
+            check_replaceable(&path)?;
         }
         let mut copy = document.clone();
         copy.project.id = Id::new();
@@ -436,20 +564,24 @@ impl Library {
         Ok(false)
     }
 
-    /// Changes the name inside a project that is not open. Its file keeps its name.
+    /// Changes the name inside a project that is not open. Its file keeps its name. Notes
+    /// in the project's activity if a file in an older format was kept as it was.
     pub fn rename_project(&mut self, project: &Id, name: &str, password: Option<&str>) -> Result<()> {
         let name = tidy_name(name).ok_or(Error::NameNeeded)?;
         // Before reading, so that what is read is not about to be replaced.
         let _edit = self.edit_lock(project)?;
         let row = entry(&self.conn, project)?;
-        let Loaded { mut doc, stamp: before, lock, .. } = load(&row.path, with_password(password))?;
+        let Loaded { mut doc, stamp: before, lock, migrated_from, .. } =
+            load(&row.path, self.vouched(project, &row)?, with_password(password))?;
         if doc.project.id != *project {
             return Err(Error::FileMissing { path: row.path });
         }
         doc.project.name.clone_from(&name);
         doc.project.updated_at = timestamp();
         let lock = lock.as_ref();
-        let stamp = files::write(&row.path, &contents(&doc, lock)?, Expect::Unchanged(&before.hash))?;
+        let bytes = contents(&doc, lock)?;
+        let original = original_of(&row.path, migrated_from, &before)?;
+        let stamp = files::write(&row.path, &bytes, Expect::Unchanged(&before.hash))?;
         let tx = self.write()?;
         record(&tx, project, &row.path, &stamp, mark(lock).as_deref(), facts(&doc, lock))?;
         // A draft was begun from the file as it was. Only the name differs, so it still fits.
@@ -458,6 +590,7 @@ impl Library {
             params![project.as_str(), before.hash, stamp.hash],
         )?;
         log(&tx, project, ActivityKind::Renamed, &name)?;
+        log_original(&tx, project, original.as_deref())?;
         Ok(tx.commit()?)
     }
 
@@ -487,7 +620,8 @@ impl Library {
     /// Copies a project's design to a new project of its own, under a new name.
     pub fn duplicate_project(&mut self, project: &Id, name: &str, password: Option<&str>) -> Result<Id> {
         let row = entry(&self.conn, project)?;
-        let Loaded { mut doc, lock, .. } = load(&row.path, with_password(password))?;
+        let Loaded { mut doc, lock, .. } =
+            load(&row.path, self.vouched(project, &row)?, with_password(password))?;
         doc.project.id = Id::new();
         doc.project.name = tidy_name(name).ok_or(Error::NameNeeded)?;
         doc.project.created_at = timestamp();
@@ -512,7 +646,9 @@ impl Library {
         if matches!(owner, Some((_, true))) {
             return Err(Error::BadPath(format!("{text} is already a project of its own.")));
         }
-        let Loaded { mut doc, stamp: before, lock, .. } = load(path, with_password(password))?;
+        let vouched = Vouched { ours: false, library: Some(&self.conn) };
+        let Loaded { mut doc, stamp: before, lock, migrated_from, .. } =
+            load(path, vouched, with_password(password))?;
         let project = Id::new();
         doc.project.id = project.clone();
         // A new salt too: it is how a protected file is told from its copies.
@@ -521,13 +657,16 @@ impl Library {
             _ => None,
         };
         let lock = lock.as_ref();
-        let stamp = files::write(path, &contents(&doc, lock)?, Expect::Unchanged(&before.hash))?;
+        let bytes = contents(&doc, lock)?;
+        let original = original_of(path, migrated_from, &before)?;
+        let stamp = files::write(path, &bytes, Expect::Unchanged(&before.hash))?;
         let tx = self.write()?;
         if let Some((placeholder, _)) = owner {
             remove(&tx, &placeholder)?;
         }
         record(&tx, &project, path, &stamp, mark(lock).as_deref(), facts(&doc, lock))?;
         log(&tx, &project, ActivityKind::Added, "")?;
+        log_original(&tx, &project, original.as_deref())?;
         tx.commit()?;
         Ok(project)
     }
@@ -615,7 +754,8 @@ impl Library {
         }
         let ring = project.ring.rekeyed(next, &mut keys)?;
         let bytes = contents(document, ring.file.as_ref())?;
-        project.hash = self.replace_file(project, &bytes, OnConflict::Stop)?.hash;
+        let first = ring.file.as_ref().filter(|_| !project.is_protected());
+        let original = self.replace_file(project, &bytes, OnConflict::Stop, first)?;
         // From here the file has changed over, so nothing more is written the old way.
         project.ring = Arc::new(ring);
         self.hold_keys(&project.id.clone(), &project.ring);
@@ -627,7 +767,7 @@ impl Library {
         } else {
             Vec::new()
         };
-        Ok(Saved { catalogue_error, old_catalogues })
+        Ok(Saved { catalogue_error, old_catalogues, original })
     }
 
     fn after_password(

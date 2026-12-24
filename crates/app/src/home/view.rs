@@ -2,6 +2,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
+    path::PathBuf,
     rc::Rc,
     sync::Arc,
     time::Duration,
@@ -47,6 +48,8 @@ const NARROW: f32 = 1000.;
 /// What the person asked the app to do.
 #[derive(Clone, Debug, PartialEq)]
 pub enum HomeEvent {
+    /// This file may be from the web app. The person has to say.
+    Unclear(PathBuf),
     /// Open this project. Unsaved work and passwords are for the opener to handle.
     Open(Id),
     /// Open this project and show one object in it: a device, rack or subnet.

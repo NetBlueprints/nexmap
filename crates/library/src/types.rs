@@ -98,6 +98,7 @@ words! {
         Unprotected = "unprotected", "Password removed";
         Trashed = "trashed", "Moved to trash";
         Restored = "restored", "Restored from trash";
+        OriginalKept = "original-kept", "Original file kept";
     }
 }
 
@@ -315,8 +316,18 @@ pub struct ScanReport {
     pub changed: Vec<Id>,
     pub missing: Vec<Id>,
     pub copies: Vec<CopyFile>,
+    /// Files from the web app or another app. They were not added.
+    pub left_out: Vec<LeftOut>,
     /// Files that could not be read, and why, in words for a person.
     pub problems: Vec<(PathBuf, String)>,
+}
+
+/// A project file that is not one of ours, lying in the library folder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LeftOut {
+    pub path: PathBuf,
+    /// It has no mark to say so, so the person may know better: `Library::add_own_file`.
+    pub unclear: bool,
 }
 
 /// How the catalogue came to be when the library was opened.
@@ -359,6 +370,9 @@ pub struct Opened {
     pub history_locked: bool,
     /// The older file format this was upgraded from. The next save makes that permanent.
     pub migrated_from: Option<u32>,
+    /// The newer file format of a later version that lets this one open it. What it does
+    /// not know is kept.
+    pub newer: Option<u32>,
     /// What had to be repaired to open it, as a sentence to show.
     pub repairs: Option<String>,
 }
@@ -380,14 +394,17 @@ pub enum OnConflict {
 pub struct Saved {
     /// Set when the file is safe but the catalogue could not be brought up to date.
     pub catalogue_error: Option<Error>,
-    /// Set when a password was just given: damaged catalogues kept from before, which
+    /// Set when a password was just given: catalogues kept from before, which
     /// may still hold this project's notes, tasks and versions for anyone to read. Say
     /// so, and offer `Library::delete_set_aside`.
     pub old_catalogues: Vec<SetAside>,
+    /// Set when the file was in an older format until now: where a copy of it is, exactly
+    /// as it was. Say so.
+    pub original: Option<PathBuf>,
 }
 
-/// A damaged catalogue that was kept when a new one was made. It holds whatever it
-/// held then, unprotected if it was so at the time.
+/// A catalogue kept from before it was replaced or upgraded. It holds whatever it held
+/// then, unprotected if it was so at the time.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SetAside {
     pub path: PathBuf,

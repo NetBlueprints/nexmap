@@ -188,6 +188,14 @@ fn json_that_holds_no_devices_says_why() {
     }
     assert_eq!(error("{not json"), ImportError::BadJson);
     assert_eq!(error(r#"{"schemaVersion": 8, "devices": []}"#), ImportError::IsProject);
+    assert_eq!(error(r#"{"format": "nexmap-protected", "data": ""}"#), ImportError::IsProject);
+    let web = [
+        r#"{"schemaVersion": 8, "madeWith": "nexmap-web", "devices": []}"#,
+        r#"{"format": "nexmap-protected", "madeWith": "nexmap-web", "data": ""}"#,
+    ];
+    for file in web {
+        assert_eq!(error(file), ImportError::IsWebProject);
+    }
 }
 
 #[test]

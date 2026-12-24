@@ -14,6 +14,7 @@ use base64::{
     alphabet::STANDARD as ALPHABET,
     engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig},
 };
+use nexmap_model::MadeHere;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use unicode_normalization::UnicodeNormalization;
@@ -109,6 +110,7 @@ impl Lock {
         let envelope = EnvelopeOut {
             format: MARK,
             version: VERSION,
+            made_with: MadeHere,
             kdf: Kdf { name: "PBKDF2-SHA-256", iterations: self.iterations, salt },
             cipher: Cipher { name: "AES-256-GCM", iv: BASE64.encode(iv) },
             copy: BASE64.encode(&self.copy),
@@ -122,6 +124,8 @@ impl Lock {
 struct EnvelopeOut {
     format: &'static str,
     version: u32,
+    #[serde(rename = "madeWith")]
+    made_with: MadeHere,
     kdf: Kdf,
     cipher: Cipher,
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -154,6 +158,20 @@ pub(crate) fn is_protected(bytes: &[u8]) -> bool {
         rest = after;
     }
     true
+}
+
+/// A protected project file with this app's mark on the outside, for handing to someone
+/// else. Versions before the mark wrote none. Only for a project in the library.
+pub fn marked(file: Vec<u8>) -> Vec<u8> {
+    if !is_protected(&file) {
+        return file;
+    }
+    let mut envelope = match serde_json::from_slice(file.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&file)) {
+        Ok(Value::Object(fields)) if !fields.contains_key("madeWith") => fields,
+        _ => return file,
+    };
+    envelope.insert("madeWith".into(), nexmap_model::MADE_WITH.into());
+    serde_json::to_vec_pretty(&envelope).unwrap_or(file)
 }
 
 /// A protected file whose settings have been checked, waiting for its password.
@@ -416,6 +434,30 @@ mod tests {
         if let Ok(path) = std::env::var("NEXMAP_WRITE_ENVELOPE") {
             std::fs::write(path, file).unwrap();
         }
+    }
+
+    /// Files and catalogues of every released version hold these. To change them, read
+    /// docs/FORMAT.md: it takes a new `VERSION`, and going on reading the old one.
+    #[test]
+    fn what_protects_a_file_keeps_its_shape() {
+        fn names(value: &Value) -> String {
+            let Value::Object(fields) = value else { return String::new() };
+            let inside = fields.iter().map(|(name, value)| format!("{name}{}", names(value)));
+            format!("({})", inside.collect::<Vec<_>>().join(" "))
+        }
+        let mut stored = Vec::new();
+        let lock = Lock::new("correct horse").unwrap().for_copy().unwrap();
+        let file: Value = serde_json::from_str(&lock.protect(SECRET).unwrap()).unwrap();
+        assert_eq!(
+            names(&file),
+            "(format version madeWith kdf(name iterations salt) cipher(name iv) copy data)"
+        );
+        Keyring::open(lock, &mut stored).unwrap();
+        let key = serde_json::to_value(&stored).unwrap();
+        assert_eq!(
+            (names(&key[0]), names(&key[0]["wraps"][0])),
+            ("(id wraps)".into(), "(salt iterations iv data)".into())
+        );
     }
 
     #[test]

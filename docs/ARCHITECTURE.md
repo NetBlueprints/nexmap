@@ -36,6 +36,10 @@ limits on size, depth and count, and say in the error which limit was hit.
 
 **Keep what we do not understand.** Unknown fields and words survive load and save.
 
+**Old files always open.** Whatever a released version wrote opens in every later one,
+whole. Tests fail when the form of a file, the catalogue or the settings changes without
+the steps in [FORMAT.md](FORMAT.md).
+
 **Speed budget.** A design with 5,000 devices and 10,000 links should validate
 in under 50 ms in a release build. Avoid anything quadratic in devices or links.
 
