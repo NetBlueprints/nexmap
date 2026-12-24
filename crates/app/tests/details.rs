@@ -131,10 +131,7 @@ fn opening_and_closing_a_note_leaves_it_as_it_was(cx: &mut TestAppContext) {
     for way_out in ["click", "escape", "typed and undone"] {
         open_note(&bench, cx);
         match way_out {
-            "escape" => {
-                cx.simulate_input("lost");
-                press(cx, "escape");
-            }
+            "escape" => press(cx, "escape"),
             "click" => {
                 let away = away(&bench, cx);
                 click(cx, away);
@@ -158,6 +155,18 @@ fn opening_and_closing_a_note_leaves_it_as_it_was(cx: &mut TestAppContext) {
     let away = away(&bench, cx);
     click(cx, away);
     session.read_with(cx, |s, _| assert!(*s.document() == before && s.editor().undo_label().is_none()));
+}
+
+#[gpui_kit::test]
+fn escape_keeps_what_was_written_and_one_undo_takes_it_back(cx: &mut TestAppContext) {
+    let (bench, session, cx) = bench(noted(), cx);
+    let before = blocks(&session, cx);
+    open_note(&bench, cx);
+    cx.simulate_input(" kept");
+    press(cx, "escape");
+    assert!(format!("{:?}", blocks(&session, cx)).contains(" kept"));
+    press(cx, "secondary-z");
+    assert_eq!(blocks(&session, cx), before);
 }
 
 #[gpui_kit::test]

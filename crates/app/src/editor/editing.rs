@@ -63,8 +63,9 @@ impl Canvas {
                 let heard = cx.subscribe_in(&writer, window, |this, _, event, window, cx| match event {
                     WriterEvent::Changed => cx.notify(),
                     WriterEvent::Left => this.finish_editing(true, cx),
+                    // Undo takes the words back. Losing them to one key would be worse.
                     WriterEvent::Escaped => {
-                        this.finish_editing(false, cx);
+                        this.finish_editing(true, cx);
                         this.focus.focus(window, cx);
                     }
                 });
@@ -192,7 +193,8 @@ impl Canvas {
             .rounded(cx.theme().radius)
             .occlude()
             .capture_action(cx.listener(|this, _: &component::input::Escape, window, cx| {
-                this.finish_editing(false, cx);
+                let note = this.editing.as_ref().is_some_and(|e| matches!(e.field, Field::Note { .. }));
+                this.finish_editing(note, cx);
                 this.focus.focus(window, cx);
                 cx.stop_propagation();
             }));

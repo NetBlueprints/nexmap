@@ -177,9 +177,9 @@ commands! {
         "Select tool" Select Nothing "pointer arrow" => e::SelectTool;
         "Lasso tool" Lasso Nothing "draw round" => e::LassoTool;
         "Pan tool" Pan Nothing "move the view hand" => e::PanTool;
-        "Connect tool" Connect Nothing "link cable draw" => e::ConnectTool;
-        "Note tool" Note Nothing "text callout" => e::NoteTool;
-        "Zone tool" Zone Nothing "shape area rectangle" => e::ZoneTool;
+        "Connect tool" Connect Nothing "add a link cable draw line" => e::ConnectTool;
+        "Note tool" Note Nothing "add a write text callout comment" => e::NoteTool;
+        "Zone tool" Zone Nothing "add a draw shape area rectangle box" => e::ZoneTool;
         "Move left" ArrowLeft Keyboard "nudge" => e::NudgeLeft;
         "Move right" ArrowRight Keyboard "nudge" => e::NudgeRight;
         "Move up" ChevronUp Keyboard "nudge" => e::NudgeUp;
