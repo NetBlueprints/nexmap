@@ -1,0 +1,956 @@
+//! Changes to the library: shown at once, made in the background, and undoable.
+
+use std::path::PathBuf;
+
+use gpui_kit::*;
+use nexmap_library::{Error, Library, NewTask, Priority, Project, ProjectDetails, Status, Task, TaskState};
+use nexmap_model::Id;
+use time::Date;
+
+use super::{
+    data::{Snapshot, count},
+    dialog::{Answer, Ask, Toast},
+    pieces::series_word,
+    view::Home,
+};
+use crate::{
+    audio::{self, Sound},
+    ui::Tone,
+};
+
+/// Steps kept for undo.
+const STEPS: usize = 50;
+
+type Work = Box<dyn FnOnce(&mut Library) -> Result<(), Error> + Send>;
+
+/// How to put a change back.
+pub struct Undo {
+    /// What was done, as "Moved to Sites".
+    what: SharedString,
+    back: Work,
+}
+
+/// What came of a change.
+#[derive(Default)]
+pub struct Outcome {
+    /// Things that could not be done, each with its reason.
+    failed: Vec<String>,
+    /// Absent when there is nothing to put back.
+    back: Option<Work>,
+}
+
+impl Outcome {
+    fn undone_by(back: impl FnOnce(&mut Library) -> Result<(), Error> + Send + 'static) -> Self {
+        Self { failed: Vec::new(), back: Some(Box::new(back)) }
+    }
+}
+
+/// What to say once a change is made. Without a title nothing is said, though it
+/// can still be undone.
+#[derive(Default)]
+pub struct Said {
+    pub title: SharedString,
+    pub detail: SharedString,
+    pub quiet: bool,
+    pub sound: Option<Sound>,
+}
+
+impl Said {
+    pub fn new(title: impl Into<SharedString>, detail: impl Into<SharedString>) -> Self {
+        Self { title: title.into(), detail: detail.into(), ..Default::default() }
+    }
+
+    pub fn quietly(title: impl Into<SharedString>) -> Self {
+        Self { title: title.into(), quiet: true, ..Default::default() }
+    }
+
+    fn with(mut self, sound: Sound) -> Self {
+        self.sound = Some(sound);
+        self
+    }
+}
+
+/// Does one thing to each project, and carries on past those that refuse.
+fn each(
+    library: &mut Library,
+    projects: &[(Id, String)],
+    mut act: impl FnMut(&mut Library, &Id) -> Result<(), Error>,
+) -> (Vec<Id>, Vec<String>) {
+    let (mut done, mut failed) = (Vec::new(), Vec::new());
+    for (id, name) in projects {
+        match act(library, id) {
+            Ok(()) => done.push(id.clone()),
+            Err(error) => failed.push(format!("{name}: {error}")),
+        }
+    }
+    (done, failed)
+}
+
+impl Home {
+    /// Makes a change. `guess` shows it on screen straight away; the library's own
+    /// answer replaces the guess when it comes.
+    pub(super) fn change(
+        &mut self,
+        said: Said,
+        guess: impl FnOnce(&mut Snapshot),
+        work: impl FnOnce(&mut Library) -> Result<Outcome, Error> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(store) = self.store.clone() else { return };
+        guess(std::rc::Rc::make_mut(&mut self.data));
+        self.arrange();
+        if let Some(sound) = said.sound {
+            audio::play(sound, cx);
+        }
+        self.writing += 1;
+        let made = store.update(cx, |store, cx| store.write(cx, work));
+        cx.spawn(async move |this, cx| {
+            let made = made.await;
+            let _ = this.update(cx, |this, cx| {
+                this.writing -= 1;
+                match made {
+                    Ok(outcome) => this.settle(said, outcome, cx),
+                    Err(error) => this.complain(error.to_string(), cx),
+                }
+                this.reload(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+        self.watch_for_delay(cx);
+        cx.notify();
+    }
+
+    fn settle(&mut self, said: Said, outcome: Outcome, cx: &mut Context<Self>) {
+        self.dialog = self.dialog.take().filter(|d| !d.busy);
+        let undoable = outcome.back.is_some();
+        if let Some(back) = outcome.back {
+            self.undo.push(Undo { what: said.title.clone(), back });
+            let extra = self.undo.len().saturating_sub(STEPS);
+            self.undo.drain(..extra);
+        }
+        match outcome.failed.as_slice() {
+            [] if said.quiet => {}
+            [] => {
+                let mut toast = Toast::new(Tone::Good, said.title, said.detail);
+                toast.undo = undoable;
+                self.say(toast, cx);
+            }
+            [only] => self.complain(only.clone(), cx),
+            [first, rest @ ..] => {
+                let more = count(rest.len(), "other");
+                self.complain(format!("{first} And {more}."), cx);
+            }
+        }
+    }
+
+    /// Says that something did not work, in the dialog that asked if it is still open.
+    pub(super) fn complain(&mut self, reason: String, cx: &mut Context<Self>) {
+        audio::play(Sound::Error, cx);
+        if let Some(dialog) = self.dialog.as_mut().filter(|d| d.busy) {
+            dialog.busy = false;
+            dialog.error = Some(reason.into());
+        } else {
+            self.say(Toast::new(Tone::Bad, "That did not work", reason), cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn undo_last(&mut self, cx: &mut Context<Self>) {
+        let Some(undo) = self.undo.pop() else { return };
+        self.toast = None;
+        let said = Said::new("Undone", undo.what).with(Sound::Undo);
+        let back = undo.back;
+        self.change(said, |_| {}, move |l| back(l).map(|()| Outcome::default()), cx);
+    }
+
+    /// Ids with names, for work that has to say which one failed.
+    fn named(&self, ids: &[Id]) -> Vec<(Id, String)> {
+        ids.iter().filter_map(|id| Some((id.clone(), self.data.project(id)?.name.clone()))).collect()
+    }
+
+    /// "Harbour office", or "3 projects".
+    pub(super) fn what(&self, ids: &[Id]) -> String {
+        match ids {
+            [id] => self.data.project(id).map_or_else(|| "1 project".into(), |p| p.name.clone()),
+            _ => count(ids.len(), "project"),
+        }
+    }
+
+    // ---------- projects ----------
+
+    /// Pins the projects, or unpins them if every one is pinned already.
+    pub(super) fn toggle_pin(&mut self, ids: Vec<Id>, cx: &mut Context<Self>) {
+        let named = self.named(&ids);
+        if named.is_empty() {
+            return;
+        }
+        let pin = !ids.iter().all(|id| self.data.project(id).is_some_and(|p| p.pinned));
+        let title = if pin { "Pinned" } else { "Unpinned" };
+        self.change(
+            Said::new(title, self.what(&ids)).with(Sound::Toggle),
+            |data| data.update(&ids, |p| p.pinned = pin),
+            move |l| {
+                let (done, failed) = each(l, &named, |l, id| l.set_pinned(id, pin));
+                let back: Work = Box::new(move |l| done.iter().try_for_each(|id| l.set_pinned(id, !pin)));
+                Ok(Outcome { failed, back: Some(back) })
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn set_status(&mut self, ids: Vec<Id>, status: Status, cx: &mut Context<Self>) {
+        let ids: Vec<Id> =
+            ids.into_iter().filter(|id| self.data.project(id).is_some_and(|p| p.status != status)).collect();
+        let named = self.named(&ids);
+        if named.is_empty() {
+            return;
+        }
+        let before: Vec<(Id, Status)> =
+            ids.iter().filter_map(|id| Some((id.clone(), self.data.project(id)?.status))).collect();
+        self.change(
+            Said::new(format!("Marked {}", status.label().to_lowercase()), self.what(&ids)).with(Sound::Snap),
+            |data| data.update(&ids, |p| p.status = status),
+            move |l| {
+                let (_, failed) = each(l, &named, |l, id| l.set_status(id, status));
+                let back: Work =
+                    Box::new(move |l| before.iter().try_for_each(|(id, s)| l.set_status(id, *s)));
+                Ok(Outcome { failed, back: Some(back) })
+            },
+            cx,
+        );
+    }
+
+    /// Files projects under a folder, or under none.
+    pub(super) fn move_to(&mut self, ids: Vec<Id>, folder: Option<Id>, cx: &mut Context<Self>) {
+        let ids: Vec<Id> =
+            ids.into_iter().filter(|id| self.data.project(id).is_some_and(|p| p.folder != folder)).collect();
+        let named = self.named(&ids);
+        if named.is_empty() {
+            return;
+        }
+        let title = match folder.as_ref().and_then(|f| self.data.folder(f)) {
+            Some(folder) => format!("Moved to {}", folder.name),
+            None => "Taken out of its folder".into(),
+        };
+        let before: Vec<(Id, Option<Id>)> =
+            ids.iter().filter_map(|id| Some((id.clone(), self.data.project(id)?.folder.clone()))).collect();
+        let to = folder.clone();
+        self.change(
+            Said::new(title, self.what(&ids)).with(Sound::Snap),
+            |data| data.update(&ids, |p| p.folder.clone_from(&to)),
+            move |l| {
+                let (_, failed) = each(l, &named, |l, id| l.set_project_folder(id, folder.as_ref()));
+                let back: Work = Box::new(move |l| {
+                    before.iter().try_for_each(|(id, folder)| l.set_project_folder(id, folder.as_ref()))
+                });
+                Ok(Outcome { failed, back: Some(back) })
+            },
+            cx,
+        );
+    }
+
+    /// Gives projects a tag, or takes it away.
+    pub(super) fn set_tag(&mut self, ids: Vec<Id>, tag: Id, on: bool, cx: &mut Context<Self>) {
+        let ids: Vec<Id> = ids
+            .into_iter()
+            .filter(|id| self.data.project(id).is_some_and(|p| p.tags.contains(&tag) != on))
+            .collect();
+        let named = self.named(&ids);
+        let Some(name) = self.data.tag(&tag).map(|t| t.name.clone()).filter(|_| !named.is_empty()) else {
+            return;
+        };
+        let before: Vec<(Id, Vec<Id>)> =
+            ids.iter().filter_map(|id| Some((id.clone(), self.data.project(id)?.tags.clone()))).collect();
+        let title = if on { format!("Tagged {name}") } else { format!("{name} removed") };
+        let turn = move |tags: &mut Vec<Id>, tag: &Id| {
+            tags.retain(|t| t != tag);
+            if on {
+                tags.push(tag.clone());
+            }
+        };
+        let shown = tag.clone();
+        self.change(
+            Said::new(title, self.what(&ids)).with(Sound::Snap),
+            |data| data.update(&ids, |p| turn(&mut p.tags, &shown)),
+            move |l| {
+                let (_, failed) = each(l, &named, |l, id| {
+                    let mut tags = l.project(id)?.tags;
+                    turn(&mut tags, &tag);
+                    l.set_project_tags(id, &tags)
+                });
+                let back: Work =
+                    Box::new(move |l| before.iter().try_for_each(|(id, tags)| l.set_project_tags(id, tags)));
+                Ok(Outcome { failed, back: Some(back) })
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn set_due(&mut self, id: Id, due: Option<Date>, cx: &mut Context<Self>) {
+        self.set_detail(id, "Due date changed", |p| p.due = due, move |d| d.due = due, cx);
+    }
+
+    /// Changes one of the details a person writes about a project. What they typed
+    /// has an undo of its own, so nothing is said.
+    pub(super) fn set_detail(
+        &mut self,
+        id: Id,
+        what: &'static str,
+        guess: impl Fn(&mut Project),
+        change: impl FnOnce(&mut ProjectDetails) + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        self.change(
+            Said::quietly(what),
+            |data| data.update(std::slice::from_ref(&id), guess),
+            {
+                let id = id.clone();
+                move |l| {
+                    let project = l.project(&id)?;
+                    let before = ProjectDetails {
+                        status: project.status,
+                        client: project.client,
+                        notes: project.notes,
+                        due: project.due,
+                    };
+                    let mut after = before.clone();
+                    change(&mut after);
+                    if after == before {
+                        return Ok(Outcome::default());
+                    }
+                    l.set_details(&id, &after)?;
+                    Ok(Outcome::undone_by(move |l| {
+                        let status = l.project(&id)?.status;
+                        l.set_details(&id, &ProjectDetails { status, ..before })
+                    }))
+                }
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn ask_rename(&mut self, id: &Id, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(project) = self.data.project(id).cloned() else { return };
+        if project.missing {
+            return self.find_file(id.clone(), cx);
+        }
+        let ask = Ask {
+            title: "Rename the project".into(),
+            hint: "Its file keeps the name it has.".into(),
+            label: "Name",
+            value: project.name.clone(),
+            verb: "Rename",
+            password: project.protected,
+        };
+        let id = id.clone();
+        self.ask(ask, window, cx, move |this, answer, cx| {
+            let Answer { text, password } = answer;
+            let (id, before, name) = (id.clone(), project.name.clone(), text.clone());
+            // Undoing a rename must open the file again, so it needs the password too.
+            this.change(
+                Said::new("Renamed", format!("{before} is now {name}")),
+                |_| {},
+                move |l| {
+                    l.rename_project(&id, &text, password.as_deref())?;
+                    Ok(Outcome::undone_by(move |l| l.rename_project(&id, &before, password.as_deref())))
+                },
+                cx,
+            );
+        });
+    }
+
+    pub(super) fn duplicate(&mut self, id: &Id, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(project) = self.data.project(id).cloned() else { return };
+        if project.missing {
+            return self.find_file(id.clone(), cx);
+        }
+        let name = format!("{} copy", project.name);
+        let id = id.clone();
+        if !project.protected {
+            return self.copy(id, name, None, cx);
+        }
+        let ask = Ask {
+            title: format!("Duplicate {}", project.name).into(),
+            hint: "The copy will be protected by the same password.".into(),
+            label: "Name of the copy",
+            value: name,
+            verb: "Duplicate",
+            password: true,
+        };
+        self.ask(ask, window, cx, move |this, answer, cx| {
+            this.copy(id.clone(), answer.text, answer.password, cx);
+        });
+    }
+
+    fn copy(&mut self, id: Id, name: String, password: Option<String>, cx: &mut Context<Self>) {
+        self.change(
+            Said::new("Duplicated", name.clone()).with(Sound::Place),
+            |_| {},
+            move |l| {
+                let made = l.duplicate_project(&id, &name, password.as_deref())?;
+                Ok(Outcome::undone_by(move |l| l.trash_project(&made)))
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn trash(&mut self, ids: Vec<Id>, cx: &mut Context<Self>) {
+        let named = self.named(&ids);
+        if named.is_empty() {
+            return;
+        }
+        self.selected.clear();
+        let detail = match ids.as_slice() {
+            [_] => format!("{}. Its file has not been touched.", self.what(&ids)),
+            _ => format!("{}. Their files have not been touched.", self.what(&ids)),
+        };
+        self.change(
+            Said::new("Moved to the trash", detail).with(Sound::Delete),
+            |data| data.remove(&ids),
+            move |l| {
+                let (done, failed) = each(l, &named, |l, id| l.trash_project(id));
+                let back: Option<Work> = (!done.is_empty()).then(|| {
+                    Box::new(move |l: &mut Library| done.iter().try_for_each(|id| l.restore_project(id))) as _
+                });
+                Ok(Outcome { failed, back })
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn restore(&mut self, id: Id, name: String, cx: &mut Context<Self>) {
+        let gone = id.clone();
+        self.change(
+            Said::new("Restored", name).with(Sound::Success),
+            move |data| data.trashed.retain(|p| p.id != gone),
+            move |l| {
+                l.restore_project(&id)?;
+                Ok(Outcome::undone_by(move |l| l.trash_project(&id)))
+            },
+            cx,
+        );
+    }
+
+    /// Asks before deleting files, and says which.
+    pub(super) fn confirm_delete(&mut self, id: Id, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(project) = self.data.trashed.iter().find(|p| p.id == id).cloned() else { return };
+        let mut lines: Vec<SharedString> = vec![project.path.display().to_string().into()];
+        if project.missing {
+            lines = vec![format!("{} (already gone)", project.path.display()).into()];
+        }
+        self.confirm(
+            format!("Delete {} for good?", project.name),
+            "This deletes the file below, and the project's tasks, notes and versions.",
+            lines,
+            "Delete for good",
+            window,
+            cx,
+            move |this, cx| this.delete_all(vec![(id.clone(), project.name.clone())], cx),
+        );
+    }
+
+    pub(super) fn confirm_empty_trash(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let all: Vec<(Id, String)> =
+            self.data.trashed.iter().map(|p| (p.id.clone(), p.name.clone())).collect();
+        let lines = self.data.trashed.iter().map(|p| p.path.display().to_string().into()).collect();
+        self.confirm(
+            format!("Delete {} for good?", count(all.len(), "project")),
+            "This deletes the files below, and every task, note and version that goes with them.",
+            lines,
+            "Delete for good",
+            window,
+            cx,
+            move |this, cx| this.delete_all(all.clone(), cx),
+        );
+    }
+
+    fn delete_all(&mut self, all: Vec<(Id, String)>, cx: &mut Context<Self>) {
+        let detail = match all.as_slice() {
+            [(_, name)] => name.clone(),
+            _ => count(all.len(), "project"),
+        };
+        let gone: Vec<Id> = all.iter().map(|(id, _)| id.clone()).collect();
+        self.change(
+            Said::new("Deleted for good", detail).with(Sound::Delete),
+            move |data| data.trashed.retain(|p| !gone.contains(&p.id)),
+            move |l| {
+                let (_, failed) = each(l, &all, |l, id| l.delete_forever(id).map(drop));
+                Ok(Outcome { failed, back: None })
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn confirm_discard(&mut self, id: Id, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(name) = self.data.project(&id).map(|p| p.name.clone()) else { return };
+        self.confirm(
+            format!("Throw away the unsaved work in {name}?"),
+            "The file stays as it was last saved.",
+            Vec::new(),
+            "Throw it away",
+            window,
+            cx,
+            move |this, cx| {
+                let id = id.clone();
+                this.change(
+                    Said::new("Unsaved work thrown away", name.clone()).with(Sound::Delete),
+                    |_| {},
+                    move |l| l.discard_draft(&id).map(|()| Outcome::default()),
+                    cx,
+                );
+            },
+        );
+    }
+
+    // ---------- files ----------
+
+    /// Looks through the library folder again.
+    pub(super) fn look_again(&mut self, cx: &mut Context<Self>) {
+        let Some(store) = self.store.clone() else { return };
+        let scan = store.update(cx, |store, cx| store.write(cx, |l| l.rescan()));
+        cx.spawn(async move |this, cx| {
+            let scan = scan.await;
+            let _ = this.update(cx, |this, cx| match scan {
+                Err(error) => this.complain(error.to_string(), cx),
+                Ok(report) => {
+                    let mut found = Vec::new();
+                    for (n, what) in [
+                        (report.added.len(), "added"),
+                        (report.moved.len(), "found in a new place"),
+                        (report.changed.len(), "changed"),
+                        (report.missing.len(), "still missing"),
+                    ] {
+                        if n > 0 {
+                            found.push(format!("{n} {what}"));
+                        }
+                    }
+                    let toast = match report.problems.first() {
+                        Some((path, reason)) => Toast::new(
+                            Tone::Warning,
+                            "Some files could not be read",
+                            format!("{}: {reason}", path.display()),
+                        ),
+                        None if found.is_empty() => Toast::new(
+                            Tone::Good,
+                            "Everything is where it was",
+                            "No file was added, moved or lost.",
+                        ),
+                        None => Toast::new(
+                            Tone::Good,
+                            "The library is up to date",
+                            format!("{}.", found.join(", ")),
+                        ),
+                    };
+                    this.say(toast, cx);
+                }
+            });
+        })
+        .detach();
+        self.watch_for_delay(cx);
+    }
+
+    /// Asks where a project's file has gone.
+    pub(super) fn find_file(&mut self, id: Id, cx: &mut Context<Self>) {
+        let chosen = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Use this file".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = chosen.await else { return };
+            let Some(path) = paths.into_iter().next() else { return };
+            let _ = this.update(cx, |this, cx| this.use_file(id, path, cx));
+        })
+        .detach();
+    }
+
+    pub(super) fn use_file(&mut self, id: Id, path: PathBuf, cx: &mut Context<Self>) {
+        let name = self.data.project(&id).map(|p| p.name.clone()).unwrap_or_default();
+        let Some(store) = self.store.clone() else { return };
+        let added = store.update(cx, |store, cx| store.write(cx, move |l| l.add_file(&path)));
+        cx.spawn(async move |this, cx| {
+            let added = added.await;
+            let _ = this.update(cx, |this, cx| match added {
+                Ok(found) if found == id => {
+                    audio::play(Sound::Success, cx);
+                    this.say(Toast::new(Tone::Good, "File found", name), cx);
+                }
+                Ok(_) => this.say(
+                    Toast::new(
+                        Tone::Warning,
+                        "That file holds a different project",
+                        format!("It was added to the library. {name} is still missing its own file."),
+                    ),
+                    cx,
+                ),
+                Err(error) => this.complain(error.to_string(), cx),
+            });
+        })
+        .detach();
+    }
+
+    /// Makes a copied file a project of its own.
+    pub(super) fn split_copy(
+        &mut self,
+        path: PathBuf,
+        original: &Id,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let adopt = {
+            let name = name.clone();
+            move |this: &mut Self, password: Option<String>, cx: &mut Context<Self>| {
+                let path = path.clone();
+                this.change(
+                    Said::new("Now a project of its own", name.clone()).with(Sound::Success),
+                    |_| {},
+                    move |l| l.adopt_copy(&path, password.as_deref()).map(|_| Outcome::default()),
+                    cx,
+                );
+            }
+        };
+        if !self.data.project(original).is_some_and(|p| p.protected) {
+            return adopt(self, None, cx);
+        }
+        let ask = Ask {
+            title: format!("Separate {name}").into(),
+            hint: "This copy is protected. Enter its password to make it a project of its own.".into(),
+            label: "",
+            value: String::new(),
+            verb: "Make it separate",
+            password: true,
+        };
+        self.ask(ask, window, cx, move |this, answer, cx| adopt(this, answer.password, cx));
+    }
+
+    // ---------- folders and tags ----------
+
+    pub(super) fn ask_folder(&mut self, parent: Option<Id>, window: &mut Window, cx: &mut Context<Self>) {
+        let hint = match parent.as_ref().and_then(|p| self.data.folder(p)) {
+            Some(parent) => format!("Inside {}.", parent.name),
+            None => "Folders sort projects here. Files on disk do not move.".into(),
+        };
+        let ask = Ask {
+            title: "New folder".into(),
+            hint: hint.into(),
+            label: "Name",
+            value: String::new(),
+            verb: "Create folder",
+            password: false,
+        };
+        self.ask(ask, window, cx, move |this, answer, cx| {
+            let parent = parent.clone();
+            this.change(
+                Said::new("Folder created", answer.text.clone()).with(Sound::Place),
+                |_| {},
+                move |l| {
+                    let made = l.create_folder(&answer.text, parent.as_ref())?;
+                    Ok(Outcome::undone_by(move |l| l.delete_folder(&made)))
+                },
+                cx,
+            );
+        });
+    }
+
+    pub(super) fn ask_rename_folder(&mut self, id: Id, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(before) = self.data.folder(&id).map(|f| f.name.clone()) else { return };
+        let ask = Ask {
+            title: "Rename the folder".into(),
+            hint: "Files on disk do not move.".into(),
+            label: "Name",
+            value: before.clone(),
+            verb: "Rename",
+            password: false,
+        };
+        self.ask(ask, window, cx, move |this, answer, cx| {
+            let (id, before) = (id.clone(), before.clone());
+            this.change(
+                Said::new("Renamed", format!("{before} is now {}", answer.text)),
+                |_| {},
+                move |l| {
+                    l.rename_folder(&id, &answer.text)?;
+                    Ok(Outcome::undone_by(move |l| l.rename_folder(&id, &before)))
+                },
+                cx,
+            );
+        });
+    }
+
+    pub(super) fn move_folder(&mut self, id: Id, parent: Option<Id>, cx: &mut Context<Self>) {
+        let Some(folder) = self.data.folder(&id).cloned() else { return };
+        if folder.parent == parent || parent.as_ref() == Some(&id) {
+            return;
+        }
+        self.change(
+            Said::new("Folder moved", folder.name).with(Sound::Snap),
+            |_| {},
+            move |l| {
+                l.move_folder(&id, parent.as_ref())?;
+                Ok(Outcome::undone_by(move |l| l.move_folder(&id, folder.parent.as_ref())))
+            },
+            cx,
+        );
+    }
+
+    /// Removes a folder. What was in it moves up, and undo puts it all back.
+    pub(super) fn delete_folder(&mut self, id: Id, cx: &mut Context<Self>) {
+        let Some(folder) = self.data.folder(&id).cloned() else { return };
+        let inside: Vec<Id> = self
+            .data
+            .folders
+            .iter()
+            .filter(|f| f.parent.as_ref() == Some(&id))
+            .map(|f| f.id.clone())
+            .collect();
+        let projects: Vec<Id> = self
+            .data
+            .projects
+            .iter()
+            .chain(&self.data.trashed)
+            .filter(|p| p.folder.as_ref() == Some(&id))
+            .map(|p| p.id.clone())
+            .collect();
+        let detail = if projects.is_empty() && inside.is_empty() {
+            folder.name.clone()
+        } else {
+            format!("What was in {} has moved up a level.", folder.name)
+        };
+        self.change(
+            Said::new("Folder removed", detail).with(Sound::Delete),
+            |_| {},
+            move |l| {
+                l.delete_folder(&id)?;
+                Ok(Outcome::undone_by(move |l| {
+                    let again = l.create_folder(&folder.name, folder.parent.as_ref())?;
+                    inside.iter().try_for_each(|f| l.move_folder(f, Some(&again)))?;
+                    projects.iter().try_for_each(|p| l.set_project_folder(p, Some(&again)))
+                }))
+            },
+            cx,
+        );
+    }
+
+    /// Asks for a new tag's name, and gives the tag to these projects.
+    pub(super) fn ask_tag(&mut self, ids: Vec<Id>, window: &mut Window, cx: &mut Context<Self>) {
+        let ask = Ask {
+            title: "New tag".into(),
+            hint: match ids.as_slice() {
+                [] => "Tags mark projects that have something in common.".into(),
+                _ => format!("It will be added to {}.", self.what(&ids)).into(),
+            },
+            label: "Name",
+            value: String::new(),
+            verb: "Create tag",
+            password: false,
+        };
+        self.ask(ask, window, cx, move |this, answer, cx| {
+            let (ids, colour) = (ids.clone(), series_word(this.data.tags.len()));
+            this.change(
+                Said::new("Tag created", answer.text.clone()).with(Sound::Place),
+                |_| {},
+                move |l| {
+                    let known: Vec<Id> = l.tags()?.into_iter().map(|t| t.id).collect();
+                    let tag = l.create_tag(&answer.text, &colour)?;
+                    for id in &ids {
+                        let mut tags = l.project(id)?.tags;
+                        if !tags.contains(&tag) {
+                            tags.push(tag.clone());
+                            l.set_project_tags(id, &tags)?;
+                        }
+                    }
+                    // A tag that was already there is not ours to remove.
+                    if known.contains(&tag) {
+                        return Ok(Outcome::default());
+                    }
+                    Ok(Outcome::undone_by(move |l| l.delete_tag(&tag)))
+                },
+                cx,
+            );
+        });
+    }
+
+    pub(super) fn ask_rename_tag(&mut self, id: Id, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(before) = self.data.tag(&id).cloned() else { return };
+        let ask = Ask {
+            title: "Rename the tag".into(),
+            hint: "It changes on every project that has it.".into(),
+            label: "Name",
+            value: before.name.clone(),
+            verb: "Rename",
+            password: false,
+        };
+        self.ask(ask, window, cx, move |this, answer, cx| {
+            this.retag(before.clone(), answer.text, before.color.clone(), cx);
+        });
+    }
+
+    pub(super) fn retag(
+        &mut self,
+        before: nexmap_library::Tag,
+        name: String,
+        colour: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.change(
+            Said::new("Tag changed", name.clone()),
+            |_| {},
+            move |l| {
+                l.update_tag(&before.id, &name, &colour)?;
+                Ok(Outcome::undone_by(move |l| l.update_tag(&before.id, &before.name, &before.color)))
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn delete_tag(&mut self, id: Id, cx: &mut Context<Self>) {
+        let Some(tag) = self.data.tag(&id).cloned() else { return };
+        let holders: Vec<Id> = self
+            .data
+            .projects
+            .iter()
+            .chain(&self.data.trashed)
+            .filter(|p| p.tags.contains(&id))
+            .map(|p| p.id.clone())
+            .collect();
+        self.change(
+            Said::new("Tag removed", tag.name.clone()).with(Sound::Delete),
+            |_| {},
+            move |l| {
+                l.delete_tag(&id)?;
+                Ok(Outcome::undone_by(move |l| {
+                    let again = l.create_tag(&tag.name, &tag.color)?;
+                    for id in &holders {
+                        let mut tags = l.project(id)?.tags;
+                        tags.push(again.clone());
+                        l.set_project_tags(id, &tags)?;
+                    }
+                    Ok(())
+                }))
+            },
+            cx,
+        );
+    }
+
+    // ---------- tasks and milestones ----------
+
+    pub(super) fn add_task(&mut self, project: Id, title: String, cx: &mut Context<Self>) {
+        let new = NewTask { title, ..Default::default() };
+        self.change(
+            Said::quietly("Task added"),
+            |_| {},
+            move |l| {
+                let made = l.add_task(&project, &new)?;
+                Ok(Outcome::undone_by(move |l| l.delete_task(&project, &made)))
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn tick(&mut self, task: &Task, cx: &mut Context<Self>) {
+        let done = task.state != TaskState::Done;
+        let mut after = task.clone();
+        after.state = if done { TaskState::Done } else { TaskState::ToDo };
+        let what = if done { "Done" } else { "Back on the list" };
+        self.save_task(Said::new(what, task.title.clone()), task.clone(), after, cx);
+        audio::play(if done { Sound::Success } else { Sound::Undo }, cx);
+    }
+
+    pub(super) fn save_task(&mut self, said: Said, before: Task, after: Task, cx: &mut Context<Self>) {
+        if before == after {
+            return;
+        }
+        let shown = after.clone();
+        self.change(
+            said,
+            move |data| {
+                if let Some(task) = data.tasks.iter_mut().find(|t| t.id == shown.id) {
+                    *task = shown;
+                }
+            },
+            move |l| {
+                l.update_task(&after)?;
+                Ok(Outcome::undone_by(move |l| l.update_task(&before)))
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn set_task_due(&mut self, task: Task, due: Option<Date>, cx: &mut Context<Self>) {
+        let after = Task { due, ..task.clone() };
+        self.save_task(Said::quietly("Task date changed"), task, after, cx);
+    }
+
+    pub(super) fn set_priority(&mut self, task: Task, priority: Priority, cx: &mut Context<Self>) {
+        let after = Task { priority, ..task.clone() };
+        self.save_task(Said::quietly("Task priority changed"), task, after, cx);
+    }
+
+    pub(super) fn delete_task(&mut self, task: Task, order: Vec<Id>, cx: &mut Context<Self>) {
+        let gone = task.id.clone();
+        self.change(
+            Said::new("Task removed", task.title.clone()).with(Sound::Delete),
+            move |data| data.tasks.retain(|t| t.id != gone),
+            move |l| {
+                l.delete_task(&task.project, &task.id)?;
+                Ok(Outcome::undone_by(move |l| {
+                    let again = l.add_task(
+                        &task.project,
+                        &NewTask {
+                            title: task.title,
+                            notes: task.notes,
+                            state: task.state,
+                            priority: task.priority,
+                            due: task.due,
+                            object: task.object,
+                        },
+                    )?;
+                    let order: Vec<Id> =
+                        order.into_iter().map(|id| if id == task.id { again.clone() } else { id }).collect();
+                    l.order_tasks(&task.project, &order)
+                }))
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn order_tasks(
+        &mut self,
+        project: Id,
+        before: Vec<Id>,
+        after: Vec<Id>,
+        cx: &mut Context<Self>,
+    ) {
+        audio::play(Sound::Snap, cx);
+        self.change(
+            Said::quietly("Tasks put in order"),
+            |_| {},
+            move |l| {
+                l.order_tasks(&project, &after)?;
+                Ok(Outcome::undone_by(move |l| l.order_tasks(&project, &before)))
+            },
+            cx,
+        );
+    }
+
+    /// Runs a small change made in the drawer.
+    pub(super) fn quietly(
+        &mut self,
+        what: &'static str,
+        work: impl FnOnce(&mut Library) -> Result<(), Error> + Send + 'static,
+        back: impl FnOnce(&mut Library) -> Result<(), Error> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        self.change(
+            Said::quietly(what),
+            |_| {},
+            move |l| {
+                work(l)?;
+                Ok(Outcome::undone_by(back))
+            },
+            cx,
+        );
+    }
+}
