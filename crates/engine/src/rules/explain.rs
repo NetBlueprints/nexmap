@@ -22,10 +22,15 @@ pub struct Offender {
 
 /// Explains each object of a violation. Objects that are gone are left out.
 pub fn explain(document: &Document, violation: &Violation) -> Vec<Offender> {
+    explain_objects(document, violation, &violation.objects)
+}
+
+/// Explains some of a violation's objects.
+pub fn explain_objects(document: &Document, violation: &Violation, objects: &[Id]) -> Vec<Offender> {
     let facts = Facts::new(document);
     let reasons = Reasons::new(&facts, violation);
     let mut offenders = Vec::new();
-    for id in &violation.objects {
+    for id in objects {
         let (name, reason) = if let Some(position) = facts.graph.position(id.as_str()) {
             (display_name(facts.device(position)), reasons.of(position))
         } else if let Some(subnet) = document.subnets.get(id.as_str()) {
@@ -160,7 +165,7 @@ fn route_reason(facts: &Facts, rule: &CustomRule, position: usize) -> String {
     }
 }
 
-fn isolation_path(facts: &Facts, role: &str, from: usize) -> Option<Vec<usize>> {
+pub(super) fn isolation_path(facts: &Facts, role: &str, from: usize) -> Option<Vec<usize>> {
     let mut previous = vec![usize::MAX; facts.graph.devices().len()];
     previous[from] = from;
     let mut queue = VecDeque::from([from]);

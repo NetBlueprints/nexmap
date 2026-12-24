@@ -8,7 +8,7 @@ mod import;
 mod options;
 mod password;
 mod review;
-mod save;
+pub(crate) mod save;
 #[cfg(feature = "frames")]
 mod shots;
 mod view;

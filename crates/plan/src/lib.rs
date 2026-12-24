@@ -13,14 +13,19 @@ pub mod align;
 pub mod blast;
 pub mod clone;
 pub mod colour;
+pub mod detour;
 pub mod diff;
 pub mod layout;
+pub mod naming;
 pub mod nextext;
 pub mod reach;
 pub mod redact;
+pub mod repair;
 pub mod resilience;
+pub mod rules_file;
 pub mod subnets;
 pub mod templates;
+pub mod wiring;
 
 #[cfg(test)]
 mod testing;

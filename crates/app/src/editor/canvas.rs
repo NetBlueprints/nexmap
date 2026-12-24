@@ -20,6 +20,7 @@ use nexmap_plan::{
 
 use super::{
     actions::*,
+    analysis::RuleMarks,
     arrange::{Direction, Edge},
     editing::Editing,
     paint::{Look, Overlay, paint},
@@ -159,6 +160,7 @@ pub struct Canvas {
     pub(super) pointed: Option<SharedString>,
     pub(super) picked: Option<Rc<Matches>>,
     pub(super) route: Option<Rc<Reach>>,
+    pub(super) marks: Rc<RuleMarks>,
     pub(super) changed: Option<Rc<HashMap<Id, Hsla>>>,
     pub(super) stress: Option<Stress>,
     /// The next device clicked answers a question instead of being selected.
@@ -220,6 +222,7 @@ impl Canvas {
             pointed: None,
             picked: None,
             route: None,
+            marks: Rc::default(),
             changed: None,
             stress: None,
             asking: None,
@@ -1168,6 +1171,16 @@ impl Canvas {
         }
     }
 
+    /// Deletes the selection. In the editor, the person first sees what rests on it.
+    fn delete(&mut self, cx: &mut Context<Self>) {
+        let ask = self.chrome;
+        self.change(
+            Sound::Delete,
+            cx,
+            |s, cx| if ask { s.ask_to_delete(cx) } else { s.delete_selection(cx) },
+        );
+    }
+
     fn paste(&mut self, cx: &mut Context<Self>) {
         let at = self.pointer.filter(|p| {
             let (width, height) = self.window_size();
@@ -1244,6 +1257,7 @@ impl Canvas {
                 picked: self.picked.clone(),
                 stress: None,
                 route: self.route.clone(),
+                marks: self.marks.clone(),
                 changed: self.changed.clone(),
             },
             blueprint: self.blueprint,
@@ -1277,8 +1291,10 @@ impl Canvas {
         if let Some(d) = self.cursor.as_ref().and_then(|id| document.devices.get(id.as_str())) {
             let links = document.links.iter().filter(|l| l.touches(&d.id)).count();
             let chosen = if session.selection().contains(&d.id) { ", selected" } else { "" };
+            let broken = if self.marks.broken.contains(&d.id) { ", breaks a rule" } else { "" };
+            let holds = if self.marks.holds.contains_key(&d.id) { ", a rule depends on it" } else { "" };
             return format!(
-                "{}, {}, {links} {}{chosen}",
+                "{}, {}, {links} {}{broken}{holds}{chosen}",
                 nexmap_engine::topology::display_name(d),
                 d.device_type.label(),
                 if links == 1 { "link" } else { "links" }
@@ -1407,7 +1423,7 @@ impl Render for Canvas {
                 let el = on!(el,
                     Undo => edit(Session::undo, Sound::Undo);
                     Redo => edit(Session::redo, Sound::Redo);
-                    Delete => edit(Session::delete_selection, Sound::Delete);
+                    Delete => Self::delete;
                     Duplicate => edit(Session::duplicate, Sound::Place);
                     Group => edit(Session::group, Sound::Toggle);
                     Ungroup => edit(Session::ungroup, Sound::Toggle);
@@ -1441,7 +1457,9 @@ impl Render for Canvas {
                         this.session.update(cx, |session, cx| session.copy(cx));
                     };
                     Cut => |this: &mut Self, cx: &mut Context<Self>| {
-                        this.change(Sound::Delete, cx, |s, cx| s.copy(cx) && s.delete_selection(cx));
+                        if this.session.update(cx, |s, cx| s.copy(cx)) {
+                            this.delete(cx);
+                        }
                     };
                     SelectTool => |this: &mut Self, cx: &mut Context<Self>| this.choose_tool(Tool::Select, cx);
                     LassoTool => |this: &mut Self, cx: &mut Context<Self>| this.choose_tool(Tool::Lasso, cx);
@@ -1461,19 +1479,31 @@ impl Render for Canvas {
                     ShoveDown => |this: &mut Self, cx: &mut Context<Self>| this.nudge(0., 5., cx);
                     AddTwin => |this: &mut Self, cx: &mut Context<Self>| {
                         let one = this.session.read(cx).selected_devices().next().map(|d| d.id.clone());
-                        if let Some(id) = one {
-                            this.change(Sound::Place, cx, |s, cx| s.add_twin(&id, cx));
+                        match one {
+                            Some(id) => this.change(Sound::Place, cx, |s, cx| s.add_twin(&id, cx)),
+                            None => this.session.update(cx, |s, cx| s.notice("Select a device first.", cx)),
                         }
                     };
                     AssignAddresses => |this: &mut Self, cx: &mut Context<Self>| {
-                        this.session.update(cx, |s, cx| {
-                            let text = match s.assign_addresses(cx) {
-                                0 => "Every device that can have an address has one.".to_owned(),
-                                1 => "One device was given an address.".to_owned(),
-                                n => format!("{n} devices were given addresses."),
-                            };
-                            s.notice(text, cx);
-                        });
+                        this.session.update(cx, |s, cx| s.assign_addresses(cx));
+                    };
+                    SegmentSelection => |this: &mut Self, cx: &mut Context<Self>| {
+                        this.session.update(cx, |s, cx| s.segment(cx));
+                    };
+                    AddressPorts => |this: &mut Self, cx: &mut Context<Self>| {
+                        this.session.update(cx, |s, cx| s.address_ports(cx));
+                    };
+                    JoinTogether => |this: &mut Self, cx: &mut Context<Self>| {
+                        this.session.update(cx, |s, cx| s.weave(cx));
+                    };
+                    JoinToHub => |this: &mut Self, cx: &mut Context<Self>| {
+                        this.session.update(cx, |s, cx| s.join_to_hub(cx));
+                    };
+                    ConnectToInternet => |this: &mut Self, cx: &mut Context<Self>| {
+                        this.session.update(cx, |s, cx| s.connect_to_internet(cx));
+                    };
+                    RouteAround => |this: &mut Self, cx: &mut Context<Self>| {
+                        this.session.update(cx, |s, cx| s.route_around(cx));
                     };
                     ToggleIsometric => |this: &mut Self, cx: &mut Context<Self>| {
                         let plane = if this.plane == Plane::Iso { Plane::Flat } else { Plane::Iso };

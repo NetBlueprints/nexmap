@@ -146,6 +146,12 @@ commands! {
         "Add a device" Plus Nothing "new insert" => e::AddDevice;
         "Add a backup beside it" Duplicate Device "redundant twin spare resilience" => e::AddTwin;
         "Assign addresses" Address Nothing "auto ip automatic every device" => e::AssignAddresses;
+        "Segment into a subnet" Address Selection "new network range group" => e::SegmentSelection;
+        "Address the ports" Port Nothing "interfaces ip automatic fill in" => e::AddressPorts;
+        "Join into one network" Topology Several "fabric weave mesh connect links together" => e::JoinTogether;
+        "Join to the hub" Connect Several "star switch connect links spokes" => e::JoinToHub;
+        "Connect to the internet" Isp Nothing "uplink provider isp way out" => e::ConnectToInternet;
+        "Route links round devices" Link Nothing "auto route avoid detour bends clean" => e::RouteAround;
         "Isometric view" Isometric Nothing "3d toggle 2d flat" => e::ToggleIsometric;
         "Blueprint" Blueprint Nothing "technical drawing paper" => e::ToggleBlueprint;
         "Stress test" StressTest Nothing "scan single points of failure what if break simulate outage" => e::ToggleStressTest;
@@ -188,6 +194,11 @@ commands! {
         "Show the VLANs" Vlan Nothing "" => e::ShowVlans;
         "Show health" Health Nothing "score resilience redundancy single points of failure" => e::ShowHealth;
         "Show the rules" Rule Nothing "promises invariants" => e::ShowRules;
+        "Fix what is safe" Validate Nothing "problems checks repair automatic" => e::FixSafe;
+        "Fix the rules" Rule Nothing "restore repair broken all" => e::FixRules;
+        "Save the rules as a file" Export Nothing "standards share nexrules" => e::SaveRules;
+        "Load rules from a file" Import Nothing "standards share nexrules" => e::LoadRules;
+        "Make the change a rule took back" Undo Nothing "enforced anyway refused blocked allow" => e::AllowRefused;
         "Subnet calculator" Measure Nothing "cidr mask range" => e::OpenCalculator;
         "Keep this view" Show Nothing "save zoom position" => e::KeepView;
         "Colour by VLAN" ColourBy Nothing "color" => e::ColourByVlan;

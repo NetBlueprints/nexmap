@@ -3,7 +3,7 @@
 use gpui_kit::{
     component::{
         ActiveTheme as _, Disableable as _, Sizable as _,
-        button::Button,
+        button::{Button, ButtonVariants as _},
         input::{Input, InputEvent, InputState},
         switch::Switch,
     },
@@ -12,14 +12,20 @@ use gpui_kit::{
 };
 use nexmap_art::Icon;
 use nexmap_engine::rules::{
-    BuiltIn, Suggested, Violation, explain, find_restated, has_minimum, is_checkable, parse_rule, rule_label,
+    BuiltIn, Offender, Suggested, Violation, find_restated, has_minimum, has_rules, is_checkable, parse_rule,
+    rule_label,
 };
 use nexmap_model::{Document, Id};
 
-use super::Panel;
+use super::{Panel, bar};
 use crate::{
+    assets::icon,
     audio::{self, Sound},
-    editor::fields::icon_button,
+    editor::{
+        actions::{LoadRules, SaveRules},
+        fields::icon_button,
+        review::Ask,
+    },
     ui::{Tone, badge, eyebrow},
 };
 
@@ -98,7 +104,15 @@ impl Panel {
             _ => Some(badge(Tone::Good, "Kept", cx)),
         };
         let opened = self.rules.opened.as_ref() == Some(&id);
-        let reasons = broken.filter(|_| opened).map(|v| explain(document, v)).unwrap_or_default();
+        // Worked out with the rest of the checks. Devices that are gone since are left out.
+        let mut reasons = Vec::new();
+        if opened && let Some(found) = self.analysis.read(cx).reasons.get(&id) {
+            reasons.extend(found.iter().filter(|o| {
+                document.devices.contains(o.id.as_str()) || document.subnets.contains(o.id.as_str())
+            }));
+        }
+        let reasons: Vec<Offender> = reasons.into_iter().cloned().collect();
+        let more = broken.map_or(0, |v| v.objects.len()).saturating_sub(reasons.len());
         let on = is_enforced(document, &id);
         let (key, switch) = (id.clone(), id.clone());
         div()
@@ -136,6 +150,16 @@ impl Panel {
                                 })),
                         )
                     })
+                    .children(broken.map(|_| {
+                        let ask = Ask::Rule(id.clone());
+                        Button::new(ElementId::Name(format!("fix-{id}").into()))
+                            .outline()
+                            .xsmall()
+                            .label("Fix")
+                            .accessibility_label(format!("Fix: {label}"))
+                            .tooltip("Shows what would change first")
+                            .on_click(cx.listener(move |this, _, _, cx| this.propose(ask.clone(), cx)))
+                    }))
                     .when(declared, |el| {
                         el.child(
                             Switch::new(ElementId::Name(format!("enforce-{switch}").into()))
@@ -152,32 +176,58 @@ impl Panel {
                     }),
             )
             .when(!reasons.is_empty(), |el| {
-                el.child(div().flex().flex_col().pl(px(48.)).pb_2().children(
-                    reasons.into_iter().take(40).map(|o| {
-                        let target = o.id.clone();
-                        div()
-                            .id(ElementId::Name(format!("offender-{id}-{}", o.id).into()))
-                            .tab_index(0)
-                            .role(Role::Button)
-                            .aria_label(format!("{}: {}", o.name, o.reason))
-                            .flex()
-                            .gap_2()
-                            .px_2()
-                            .py_0p5()
-                            .text_xs()
-                            .rounded(px(3.))
-                            .border_1()
-                            .border_color(transparent_black())
-                            .cursor_pointer()
-                            .hover(|el| el.bg(hover))
-                            .focus_visible(|el| el.border_color(ring))
-                            .child(div().font_weight(FontWeight::MEDIUM).child(o.name))
-                            .child(div().text_color(muted).child(o.reason))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.go_to(std::slice::from_ref(&target), cx)
-                            }))
-                    }),
-                ))
+                el.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .pl(px(48.))
+                        .pb_2()
+                        .children(reasons.into_iter().map(|o| {
+                            let target = o.id.clone();
+                            let ask = Ask::Device { rule: id.clone(), device: o.id.clone() };
+                            let mend = format!("mend-{id}-{}", o.id);
+                            let fixable = document.devices.contains(o.id.as_str());
+                            let named = format!("Fix {}", o.name);
+                            let row = div()
+                                .id(ElementId::Name(format!("offender-{id}-{}", o.id).into()))
+                                .tab_index(0)
+                                .role(Role::Button)
+                                .aria_label(format!("{}: {}", o.name, o.reason))
+                                .flex()
+                                .gap_2()
+                                .px_2()
+                                .py_0p5()
+                                .text_xs()
+                                .rounded(px(3.))
+                                .border_1()
+                                .border_color(transparent_black())
+                                .cursor_pointer()
+                                .hover(|el| el.bg(hover))
+                                .focus_visible(|el| el.border_color(ring))
+                                .child(div().font_weight(FontWeight::MEDIUM).child(o.name))
+                                .child(div().text_color(muted).child(o.reason))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.go_to(std::slice::from_ref(&target), cx)
+                                }));
+                            div().flex().items_center().gap_2().child(row).when(fixable, |el| {
+                                el.child(
+                                    Button::new(ElementId::Name(mend.into()))
+                                        .ghost()
+                                        .xsmall()
+                                        .label("Fix")
+                                        .accessibility_label(named)
+                                        .on_click(
+                                            cx.listener(move |this, _, _, cx| this.propose(ask.clone(), cx)),
+                                        ),
+                                )
+                            })
+                        }))
+                        .when(more > 0, |el| {
+                            el.child(
+                                div().px_2().text_xs().text_color(muted).child(format!("And {more} more.")),
+                            )
+                        }),
+                )
             })
             .into_any_element()
     }
@@ -316,62 +366,91 @@ impl Panel {
             })
             .collect();
         let quiet = ideas.is_empty();
-        div()
-            .id("rules")
-            .size_full()
-            .overflow_x_scroll()
+        let said = match (violations.len(), has_rules(&document)) {
+            (_, false) => "Turn on a rule, or say one in plain words.",
+            (0, _) => "Every rule is kept.",
+            (1, _) => "One rule is not kept.",
+            _ => "Some rules are not kept.",
+        };
+        let header = bar(cx)
+            .child(div().flex_1().min_w_0().truncate().text_xs().text_color(muted).child(said))
             .child(
-                div()
-                    .flex()
-                    .h_full()
-                    .min_w(px(760.))
-                    .child(
-                        div().id("rule-list").flex_1().min_w_0().h_full().overflow_y_scroll().children(rows),
-                    )
-                    .child(
-                        div()
-                            .id("new-rule")
-                            .flex_none()
-                            .w(px(310.))
-                            .h_full()
-                            .overflow_y_scroll()
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .p_4()
-                            .border_l_1()
-                            .border_color(border)
-                            .child(eyebrow("Say it in plain words", cx))
-                            .child(
-                                div()
-                                    .flex()
-                                    .gap_2()
-                                    .child(
-                                        div().flex_1().child(
-                                            Input::new(&self.rules.typed)
-                                                .small()
-                                                .aria_label("A rule in plain words"),
-                                        ),
-                                    )
-                                    .child(
-                                        Button::new("add-rule")
-                                            .outline()
-                                            .small()
-                                            .label("Add")
-                                            .disabled(read.is_none())
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                this.add_typed_rule(window, cx)
-                                            })),
-                                    ),
-                            )
-                            .child(div().text_xs().text_color(muted).child(echo))
-                            .child(div().pt_2().child(eyebrow("Already true of this design", cx)))
-                            .when(quiet, |el| {
-                                el.child(div().text_xs().text_color(muted).child("Nothing to suggest yet."))
-                            })
-                            .children(ideas),
-                    ),
+                Button::new("load-rules")
+                    .outline()
+                    .xsmall()
+                    .icon(icon(Icon::Import))
+                    .label("Load rules")
+                    .tooltip("From a rules file, or from another design")
+                    .on_click(|_, window, cx| window.dispatch_action(Box::new(LoadRules), cx)),
             )
-            .into_any_element()
+            .child(
+                Button::new("save-rules")
+                    .outline()
+                    .xsmall()
+                    .icon(icon(Icon::Export))
+                    .label("Save rules")
+                    .tooltip("As a file, to use in other designs")
+                    .disabled(!has_rules(&document))
+                    .on_click(|_, window, cx| window.dispatch_action(Box::new(SaveRules), cx)),
+            )
+            .when(violations.len() > 1, |el| {
+                el.child(
+                    Button::new("fix-rules")
+                        .outline()
+                        .xsmall()
+                        .label("Fix all")
+                        .tooltip("Shows what would change first")
+                        .on_click(cx.listener(|this, _, _, cx| this.propose(Ask::AllRules, cx))),
+                )
+            });
+        let body = div().id("rules").flex_1().min_h_0().w_full().overflow_x_scroll().child(
+            div()
+                .flex()
+                .h_full()
+                .min_w(px(760.))
+                .child(div().id("rule-list").flex_1().min_w_0().h_full().overflow_y_scroll().children(rows))
+                .child(
+                    div()
+                        .id("new-rule")
+                        .flex_none()
+                        .w(px(310.))
+                        .h_full()
+                        .overflow_y_scroll()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .p_4()
+                        .border_l_1()
+                        .border_color(border)
+                        .child(eyebrow("Say it in plain words", cx))
+                        .child(
+                            div()
+                                .flex()
+                                .gap_2()
+                                .child(div().flex_1().child(
+                                    Input::new(&self.rules.typed).small().aria_label("A rule in plain words"),
+                                ))
+                                .child(
+                                    Button::new("add-rule")
+                                        .outline()
+                                        .small()
+                                        .label("Add")
+                                        .disabled(read.is_none())
+                                        .on_click(
+                                            cx.listener(|this, _, window, cx| {
+                                                this.add_typed_rule(window, cx)
+                                            }),
+                                        ),
+                                ),
+                        )
+                        .child(div().text_xs().text_color(muted).child(echo))
+                        .child(div().pt_2().child(eyebrow("Already true of this design", cx)))
+                        .when(quiet, |el| {
+                            el.child(div().text_xs().text_color(muted).child("Nothing to suggest yet."))
+                        })
+                        .children(ideas),
+                ),
+        );
+        div().size_full().flex().flex_col().child(header).child(body).into_any_element()
     }
 }

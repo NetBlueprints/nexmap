@@ -15,7 +15,7 @@ use nexmap_plan::resilience;
 use super::{Panel, Slot, Tab, bar, nothing};
 use crate::{
     audio::{self, Sound},
-    editor::{fixes, inspector::tone_of},
+    editor::{fixes, inspector::tone_of, review::Ask},
     theme::MONO,
     ui::{Tone, badge, eyebrow},
 };
@@ -52,21 +52,11 @@ impl Panel {
         }
     }
 
-    fn fix(&mut self, issue: &Issue, cx: &mut Context<Self>) {
-        let issue = issue.clone();
-        let label = fixes::label(self.session.read(cx).document(), &issue).unwrap_or("Fix");
-        if self.edit(label, cx, |document| fixes::apply(document, &issue)) {
-            audio::play(Sound::Success, cx);
-        }
-    }
-
-    /// Puts right everything that needs no decision, as one step.
-    fn fix_all(&mut self, cx: &mut Context<Self>) {
-        let issues = self.analysis.read(cx).issues.clone();
-        let done = self.edit("Fix safe problems", cx, |document| {
-            for issue in issues.iter().filter(|i| fixes::is_safe(i.code)) {
+    fn fix(&mut self, issue: &Issue, label: &'static str, cx: &mut Context<Self>) {
+        let done = self.session.update(cx, |session, cx| {
+            session.edit_or_say(label, "There is nothing left to put right here.", cx, |document| {
                 fixes::apply(document, issue);
-            }
+            })
         });
         if done {
             audio::play(Sound::Success, cx);
@@ -75,7 +65,7 @@ impl Panel {
 
     pub(super) fn checks(&mut self, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let analysis = self.analysis.read(cx);
-        let (issues, ready) = (analysis.issues.clone(), analysis.ready);
+        let (issues, fixes, ready) = (analysis.issues.clone(), analysis.fixes.clone(), analysis.ready);
         if !ready {
             return div().p_4().text_sm().child("Checking the design.").into_any_element();
         }
@@ -105,23 +95,21 @@ impl Panel {
                     cx.notify();
                 }))
         };
-        let safe = issues.iter().filter(|i| fixes::is_safe(i.code)).count();
+        let safe = issues.iter().zip(fixes.iter()).any(|(i, fix)| fix.is_some() && fixes::is_safe(i.code));
         let header = bar(cx)
             .child(chip("all", "All", None, issues.len(), cx))
             .child(chip("errors", "Errors", Some(Severity::Error), count(Severity::Error), cx))
             .child(chip("warnings", "Warnings", Some(Severity::Warning), count(Severity::Warning), cx))
             .child(chip("notes", "For information", Some(Severity::Info), count(Severity::Info), cx))
             .child(div().flex_1())
-            .when(safe > 0, |el| {
+            .when(safe, |el| {
                 el.child(
                     Button::new("fix-all")
                         .outline()
                         .small()
                         .label("Fix what is safe")
-                        .tooltip(
-                            "Fills in names, addresses, subnets and gateways. One undo takes it all back.",
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| this.fix_all(cx))),
+                        .tooltip("Shows every change first. One undo takes them all back.")
+                        .on_click(cx.listener(|this, _, _, cx| this.propose(Ask::Safe, cx))),
                 )
             });
         let only = self.checks.only;
@@ -143,17 +131,17 @@ impl Panel {
             "issues",
             total,
             cx.processor(move |this, range: Range<usize>, _, cx| {
-                let document = this.session.read(cx).document().clone();
                 range
                     .filter_map(|i| {
-                        let issue = rows.0.get(*rows.1.get(i)?)?.clone();
+                        let place = *rows.1.get(i)?;
+                        let issue = rows.0.get(place)?.clone();
                         let tone = tone_of(issue.severity());
                         let word = match issue.severity() {
                             Severity::Error => "Error",
                             Severity::Warning => "Warning",
                             Severity::Info => "Note",
                         };
-                        let fix = fixes::label(&document, &issue);
+                        let fix = fixes.get(place).copied().flatten();
                         let (go, mend) = (issue.objects.clone(), issue.clone());
                         Some(
                             div()
@@ -198,7 +186,7 @@ impl Panel {
                                         .label(label)
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             cx.stop_propagation();
-                                            this.fix(&mend, cx);
+                                            this.fix(&mend, label, cx);
                                         }))
                                 }))
                                 .on_click(cx.listener(move |this, _, _, cx| {

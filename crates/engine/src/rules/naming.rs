@@ -1,5 +1,11 @@
 //! Name templates such as `FW-#`.
 
+use std::collections::HashSet;
+
+use nexmap_model::{DeviceType, Document, RuleKind};
+
+use super::normal;
+
 /// Longer templates and names never match. Both can come from a file, and a
 /// megabyte of each would freeze every check.
 const MAX_TEMPLATE: usize = 256;
@@ -52,4 +58,27 @@ impl NameTemplate {
     pub fn generate(&self, number: usize) -> Option<String> {
         self.can_generate().then(|| self.0.iter().collect::<String>().replace('#', &number.to_string()))
     }
+}
+
+/// The next free name for a device under the first naming rule that covers it and
+/// can make names. `None` when no rule does. `taken` holds names in lower case, as
+/// they are compared.
+pub fn standard_name(
+    document: &Document,
+    kind: &DeviceType,
+    role: Option<&str>,
+    taken: &HashSet<String>,
+) -> Option<String> {
+    let role = normal(role.unwrap_or_default());
+    let template = document.custom_rules.iter().find_map(|rule| {
+        let term = normal(&rule.from_role);
+        let covers =
+            rule.kind == RuleKind::Naming && !term.is_empty() && (term == role || term == kind.as_str());
+        let template = NameTemplate::new(rule.pattern.as_deref()?)?;
+        (covers && template.can_generate()).then_some(template)
+    })?;
+    // One more number than there are names, so one of them is always free.
+    (1..=taken.len() + 1)
+        .filter_map(|n| template.generate(n))
+        .find(|name| !taken.contains(&name.to_lowercase()))
 }

@@ -133,25 +133,11 @@ pub fn single_points(document: &Document) -> Vec<SinglePoint> {
 }
 
 pub(crate) fn single_points_in(graph: &Graph) -> Vec<SinglePoint> {
-    let exits = exits(graph);
-    if exits.is_empty() {
-        return Vec::new();
-    }
-    // Joining every exit to one extra root turns "cut off from all exits" into
-    // the ordinary cut-vertex question.
-    let root = graph.devices().len();
-    let mut edges = graph.all_edges().to_vec();
-    edges.push(Vec::with_capacity(exits.len()));
-    for (i, exit) in exits.into_iter().enumerate() {
-        let link = graph.links().len() + i;
-        edges[root].push(Edge { to: exit, link });
-        edges[exit].push(Edge { to: root, link });
-    }
-    let cuts = find_cuts(&edges, [root]);
+    let isolates = cut_off_by_each(graph, graph.all_edges().to_vec());
     let mut points: Vec<_> = graph
         .devices()
         .iter()
-        .zip(cuts.isolates)
+        .zip(isolates)
         .filter(|(_, isolates)| *isolates > 0)
         .map(|(device, isolates)| SinglePoint { device: device.id.clone(), isolates })
         .collect();
@@ -159,16 +145,48 @@ pub(crate) fn single_points_in(graph: &Graph) -> Vec<SinglePoint> {
     points
 }
 
+/// How many single points of failure there would be with one device gone.
+pub(crate) fn weak_points_without(graph: &Graph, gone: usize) -> usize {
+    let mut edges = graph.all_edges().to_vec();
+    if let Some(own) = edges.get_mut(gone) {
+        for edge in std::mem::take(own) {
+            edges[edge.to].retain(|e| e.to != gone);
+        }
+    }
+    cut_off_by_each(graph, edges).into_iter().filter(|n| *n > 0).count()
+}
+
+/// How many devices each device cuts off from every exit when it fails.
+fn cut_off_by_each(graph: &Graph, mut edges: Vec<Vec<Edge>>) -> Vec<usize> {
+    let exits = exits(graph, &edges);
+    let root = graph.devices().len();
+    if exits.is_empty() {
+        return vec![0; root];
+    }
+    // Joining every exit to one extra root turns "cut off from all exits" into
+    // the ordinary cut-vertex question.
+    edges.push(Vec::with_capacity(exits.len()));
+    for (i, exit) in exits.into_iter().enumerate() {
+        let link = graph.links().len() + i;
+        edges[root].push(Edge { to: exit, link });
+        edges[exit].push(Edge { to: root, link });
+    }
+    let mut isolates = find_cuts(&edges, [root]).isolates;
+    isolates.truncate(root);
+    isolates
+}
+
 /// Where the network ends: devices that lead outside, or without any, the
 /// best-connected ones.
-pub(crate) fn exits(graph: &Graph) -> Vec<usize> {
-    let linked: Vec<usize> = (0..graph.devices().len()).filter(|&i| !graph.edges(i).is_empty()).collect();
+fn exits(graph: &Graph, edges: &[Vec<Edge>]) -> Vec<usize> {
+    let linked: Vec<usize> = (0..graph.devices().len()).filter(|&i| !edges[i].is_empty()).collect();
     let leads_out: Vec<usize> =
         linked.iter().copied().filter(|&i| is_exit(&graph.devices()[i].device_type)).collect();
     if !leads_out.is_empty() {
         return leads_out;
     }
-    let degrees: Vec<usize> = linked.iter().map(|&i| graph.neighbours(i).len()).collect();
+    let degree = |i: &usize| edges[*i].iter().map(|e| e.to).collect::<HashSet<_>>().len();
+    let degrees: Vec<usize> = linked.iter().map(degree).collect();
     let most = degrees.iter().copied().max().unwrap_or(0);
     linked.into_iter().zip(degrees).filter(|(_, degree)| *degree == most).map(|(i, _)| i).collect()
 }

@@ -1,6 +1,6 @@
 //! The network editor's window: the canvas and everything around it.
 
-use std::time::Duration;
+use std::{rc::Rc, time::Duration};
 
 use gpui_kit::{
     component::{
@@ -30,6 +30,7 @@ use super::{
     library::{Carried, Library, LibraryEvent, art},
     panels::{Panel, PanelEvent, Tab},
     picker::{Choice, Picker, PickerEvent},
+    review::{Ask, Review},
     session::{Event, Notice, Session},
 };
 use crate::{
@@ -84,7 +85,7 @@ impl Pane {
 }
 
 pub struct Workbench {
-    session: Entity<Session>,
+    pub(super) session: Entity<Session>,
     canvas: Entity<Canvas>,
     library: Entity<Library>,
     inspector: Entity<Inspector>,
@@ -101,6 +102,8 @@ pub struct Workbench {
     /// What the shell says about saving, when it knows more than "not saved yet".
     save_note: Option<(Tone, SharedString)>,
     notice: Option<(Notice, Task<()>)>,
+    /// A change being worked out, or shown before it is made.
+    pub(super) review: Option<Review>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -122,9 +125,11 @@ impl Workbench {
         let panel = cx.new(|cx| Panel::new(session.clone(), canvas.clone(), analysis.clone(), window, cx));
 
         let subscriptions = vec![
-            cx.subscribe(&session, |this, _, event, cx| {
-                if let Event::Notice(notice) = event {
-                    this.say(notice.clone(), cx);
+            cx.subscribe_in(&session, window, |this, _, event, window, cx| {
+                match event {
+                    Event::Notice(notice) => this.say(notice.clone(), cx),
+                    Event::Propose(ask) => this.propose(ask.clone(), window, cx),
+                    _ => {}
                 }
                 cx.notify();
             }),
@@ -138,8 +143,12 @@ impl Workbench {
                 CanvasEvent::PastedOther => cx.emit(WorkbenchEvent::Paste),
             }),
             cx.observe(&analysis, |this, analysis, cx| {
-                let colour = analysis.read(cx).colour.clone();
+                let (colour, marks) = (analysis.read(cx).colour.clone(), analysis.read(cx).marks.clone());
                 this.canvas.update(cx, |canvas, cx| {
+                    if !Rc::ptr_eq(&canvas.marks, &marks) {
+                        canvas.marks = marks;
+                        cx.notify();
+                    }
                     if canvas.colour.as_ref().map(std::sync::Arc::as_ptr)
                         != colour.as_ref().map(std::sync::Arc::as_ptr)
                     {
@@ -172,6 +181,7 @@ impl Workbench {
             views_open: false,
             save_note: None,
             notice: None,
+            review: None,
             _subscriptions: subscriptions,
         }
     }
@@ -865,7 +875,7 @@ impl Workbench {
                         .flex()
                         .items_center()
                         .gap_2p5()
-                        .max_w(px(460.))
+                        .max_w(px(520.))
                         .pl_3()
                         .pr_1()
                         .py_1p5()
@@ -877,6 +887,19 @@ impl Workbench {
                                 .text_color(colour),
                         )
                         .child(div().min_w_0().child(notice.text.clone()))
+                        .when(notice.refused && self.session.read(cx).has_refused(), |el| {
+                            el.child(
+                                Button::new("allow")
+                                    .outline()
+                                    .xsmall()
+                                    .flex_none()
+                                    .label("Make it anyway")
+                                    .tooltip("Stops enforcing the rule and makes the change, as one step")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.session.update(cx, |session, cx| session.allow_refused(cx));
+                                    })),
+                            )
+                        })
                         .child(icon_button("dismiss", Icon::Close, "Dismiss").xsmall().on_click(
                             cx.listener(|this, _, _, cx| {
                                 this.notice = None;
@@ -963,6 +986,7 @@ impl Render for Workbench {
         div()
             .id("workbench")
             .key_context("Workbench")
+            .relative()
             .size_full()
             .flex()
             .flex_col()
@@ -1018,6 +1042,20 @@ impl Render for Workbench {
             .on_action(cx.listener(|this, _: &ShowVlans, _, cx| this.open_tab(Tab::Vlans, cx)))
             .on_action(cx.listener(|this, _: &ShowHealth, _, cx| this.open_tab(Tab::Health, cx)))
             .on_action(cx.listener(|this, _: &ShowRules, _, cx| this.open_tab(Tab::Rules, cx)))
+            .on_action(cx.listener(|this, _: &FixSafe, window, cx| this.propose(Ask::Safe, window, cx)))
+            .on_action(cx.listener(|this, _: &FixRules, window, cx| {
+                if this.analysis.read(cx).violations.is_empty() {
+                    let kept = nexmap_engine::rules::has_rules(this.session.read(cx).document());
+                    let text = if kept { "Every rule is kept." } else { "There are no rules yet." };
+                    return this.say(Notice { text: text.into(), refused: false }, cx);
+                }
+                this.propose(Ask::AllRules, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SaveRules, window, cx| this.save_rules(window, cx)))
+            .on_action(cx.listener(|this, _: &LoadRules, window, cx| this.choose_rules(window, cx)))
+            .on_action(cx.listener(|this, _: &AllowRefused, _, cx| {
+                this.session.update(cx, |session, cx| session.allow_refused(cx));
+            }))
             .on_action(cx.listener(|this, _: &OpenCalculator, _, cx| {
                 this.panel.update(cx, |panel, cx| panel.open_calculator(cx));
             }))
@@ -1084,5 +1122,6 @@ impl Render for Workbench {
                     }),
             )
             .child(self.status_bar(cx))
+            .children(self.render_review(window, cx))
     }
 }

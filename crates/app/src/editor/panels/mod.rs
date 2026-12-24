@@ -29,6 +29,7 @@ use super::{
     fields::icon_button,
     library::art,
     picker::{Choice, Picker, PickerEvent},
+    review::Ask,
     session::{Event, Session},
 };
 use crate::{assets::icon, theme::MONO};
@@ -261,6 +262,11 @@ impl Panel {
 
     fn reveal(&self, ids: Vec<Id>, cx: &mut Context<Self>) {
         self.session.update(cx, |session, cx| session.reveal(ids, cx));
+    }
+
+    /// Asks for a change to be worked out and shown.
+    fn propose(&self, ask: Ask, cx: &mut Context<Self>) {
+        self.session.update(cx, |_, cx| cx.emit(Event::Propose(ask)));
     }
 
     fn edit(&self, label: &str, cx: &mut Context<Self>, edit: impl FnOnce(&mut Document)) -> bool {

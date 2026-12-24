@@ -9,7 +9,7 @@ pub use nexmap_engine::health::{SinglePoint, single_points};
 use nexmap_engine::topology::display_name;
 use nexmap_model::{Device, DeviceType, Document, Id, Link, Rect};
 
-use crate::text::{names_in_use, next_free_name};
+use crate::{naming::name_for, text::names_in_use};
 
 /// A twin to add beside one device, joined to the same neighbours.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -62,8 +62,8 @@ pub fn plan_hardening(doc: &Document) -> HardenPlan {
 /// Adds the planned twins and returns their ids.
 ///
 /// A twin keeps the type, hardware, role and place of the original, and its links
-/// keep their VLANs and speed. It gets the next free name and no address or ports,
-/// because those belong to one device.
+/// keep their VLANs and speed. It gets the next free name, by a naming rule when one
+/// covers it, and no address or ports, because those belong to one device.
 pub fn add_twins(doc: &mut Document, twins: &[TwinPlan]) -> Vec<Id> {
     let mut taken = names_in_use(doc);
     let mut boxes: Vec<Rect> = doc.devices.iter().map(Device::bounds).collect();
@@ -74,7 +74,13 @@ pub fn add_twins(doc: &mut Document, twins: &[TwinPlan]) -> Vec<Id> {
         let mut twin = Device::new(original.device_type.clone(), place.x, place.y, original.layer_id.clone());
         twin.width = original.width;
         twin.height = original.height;
-        twin.name = next_free_name(display_name(&original), &mut taken);
+        twin.name = name_for(
+            doc,
+            &original.device_type,
+            original.role.as_deref(),
+            display_name(&original),
+            &mut taken,
+        );
         twin.vendor = original.vendor.clone();
         twin.model = original.model.clone();
         twin.role = original.role.clone();
@@ -106,16 +112,23 @@ pub fn add_twins(doc: &mut Document, twins: &[TwinPlan]) -> Vec<Id> {
     added
 }
 
-/// The nearest clear spot in the same row, looking right first.
+/// The nearest clear spot in the same row, looking right first, and then in the rows
+/// below, so that many copies make a block.
 fn free_place_beside(original: &Rect, boxes: &[Rect]) -> Rect {
     const GAP: f64 = 72.;
+    const ACROSS: i32 = 10;
     let step = original.width + GAP;
-    let at = |n: i32| Rect { x: original.x + step * f64::from(n), ..*original };
+    let at = |n: i32, row: i32| Rect {
+        x: original.x + step * f64::from(n),
+        y: original.y + (original.height + GAP) * f64::from(row),
+        ..*original
+    };
     let clear = |place: &Rect| {
         let around = Rect { x: place.x - 8., width: place.width + 16., ..*place };
         !boxes.iter().any(|b| b.intersects(&around))
     };
-    (1..200).flat_map(|n| [at(n), at(-n)]).find(clear).unwrap_or_else(|| at(1))
+    let row = |row: i32| (1..=ACROSS).flat_map(move |n| [at(n, row), at(-n, row)]);
+    (0..60).flat_map(row).find(clear).unwrap_or_else(|| at(1, 0))
 }
 
 #[cfg(test)]

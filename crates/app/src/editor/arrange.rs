@@ -6,10 +6,20 @@ use std::{
 };
 
 use gpui_kit::{ClipboardItem, Context};
+use nexmap_engine::{ip::Cidr, topology::is_addressable};
 use nexmap_model::{CanvasObject, Device, Document, Id, Layer, Link, Point, Rect, Routing};
-use nexmap_plan::{address, clone::Clipboard, layout, nextext, resilience};
+use nexmap_plan::{
+    address,
+    clone::Clipboard,
+    layout, nextext, resilience,
+    wiring::{self, WiringError},
+};
 
-use super::{scene::covers, session::Session};
+use super::{
+    review::Ask,
+    scene::covers,
+    session::{Event, Outcome, Session},
+};
 
 /// What was copied last, with the text put on the system's clipboard. Shared by
 /// every open design, so that parts can be carried from one to another.
@@ -68,6 +78,10 @@ impl Session {
 
     pub fn align(&mut self, edge: Edge, cx: &mut Context<Self>) -> bool {
         let boxes = self.movable_boxes();
+        if boxes.len() < 2 {
+            self.notice("Select two or more things that are not locked to line them up.", cx);
+            return false;
+        }
         let Some(all) = boxes.iter().map(|(_, b)| *b).reduce(|a, b| a.union(&b)) else { return false };
         let places: Vec<(Id, Point)> = boxes
             .into_iter()
@@ -83,13 +97,14 @@ impl Session {
                 (id, Point { x, y })
             })
             .collect();
-        self.edit("Align", cx, |document| move_all(document, &places))
+        self.edit_or_say("Align", "They are lined up already.", cx, |document| move_all(document, &places))
     }
 
     /// Evens out the gaps between three or more things. The outer two stay.
     pub fn distribute(&mut self, direction: Direction, cx: &mut Context<Self>) -> bool {
         let mut boxes = self.movable_boxes();
         if boxes.len() < 3 {
+            self.notice("Select three or more things that are not locked to space them out.", cx);
             return false;
         }
         let low = |b: &Rect| if direction == Direction::Across { b.x } else { b.y };
@@ -111,12 +126,14 @@ impl Session {
                 (id, place)
             })
             .collect();
-        self.edit("Distribute", cx, |document| move_all(document, &places))
+        self.edit_or_say("Distribute", "They are evenly spaced already.", cx, |document| {
+            move_all(document, &places)
+        })
     }
 
     pub fn tidy(&mut self, cx: &mut Context<Self>) -> bool {
         let selection = self.selection().clone();
-        self.edit("Tidy up", cx, |document| {
+        self.edit_or_say("Tidy up", "It is tidy already.", cx, |document| {
             layout::tidy_up(document, &selection, covers);
         })
     }
@@ -124,7 +141,7 @@ impl Session {
     /// Lays the design out afresh: the way in on top and a row for each hop.
     pub fn lay_out(&mut self, cx: &mut Context<Self>) -> bool {
         let chosen: HashSet<Id> = self.selected_devices().map(|d| d.id.clone()).collect();
-        self.edit("Arrange in rows", cx, |document| {
+        self.edit_or_say("Arrange in rows", "It is in rows already.", cx, |document| {
             layout::auto_layout(document, (chosen.len() > 1).then_some(&chosen));
         })
     }
@@ -149,6 +166,7 @@ impl Session {
         let document = self.document();
         let boxes = self.selection().iter().filter(|id| !document.links.contains(id.as_str())).count();
         if boxes < 2 {
+            self.notice("Select two or more devices, notes or zones to group them.", cx);
             return false;
         }
         let group = Id::new();
@@ -161,6 +179,10 @@ impl Session {
     }
 
     pub fn ungroup(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.is_grouped() {
+            self.notice("Nothing that is selected is in a group.", cx);
+            return false;
+        }
         self.update_selected("Ungroup", cx, |d| d.group_id = None, |o| o.group_id = None)
     }
 
@@ -266,7 +288,10 @@ impl Session {
 
     /// Adds a backup beside one device, joined to the same neighbours.
     pub fn add_twin(&mut self, device: &Id, cx: &mut Context<Self>) -> bool {
-        let Some(plan) = resilience::plan_twin(self.document(), device) else { return false };
+        let Some(plan) = resilience::plan_twin(self.document(), device) else {
+            self.notice("It is not connected to anything, so a second one would back nothing up.", cx);
+            return false;
+        };
         let mut added = Vec::new();
         let done = self.edit("Add a backup", cx, |document| added = resilience::add_twins(document, &[plan]));
         if done {
@@ -275,12 +300,193 @@ impl Session {
         done
     }
 
-    /// Gives every device in the selection, or in the design, an address.
-    pub fn assign_addresses(&mut self, cx: &mut Context<Self>) -> usize {
-        let chosen: HashSet<Id> = self.selected_devices().map(|d| d.id.clone()).collect();
+    fn chosen_devices(&self) -> HashSet<Id> {
+        self.selected_devices().map(|d| d.id.clone()).collect()
+    }
+
+    /// Gives every device in the selection, or in the design, an address, and says
+    /// how that went.
+    pub fn assign_addresses(&mut self, cx: &mut Context<Self>) -> bool {
+        let chosen = self.chosen_devices();
         let plan = address::plan_addresses(self.document(), (!chosen.is_empty()).then_some(&chosen));
-        let count = plan.assignments.len();
-        if self.edit("Assign addresses", cx, |document| plan.apply(document)) { count } else { 0 }
+        let outcome = self.attempt("Assign addresses", cx, |document| plan.apply(document));
+        if outcome == Outcome::Refused {
+            return false;
+        }
+        let some = !chosen.is_empty();
+        let without = {
+            let document = self.document();
+            let addressable = |d: &&Device| !some || chosen.contains(&d.id);
+            document.devices.iter().filter(addressable).any(|d| is_addressable(&d.device_type))
+        };
+        let text = match (plan.assignments.len(), plan.unassigned.len()) {
+            (0, 0) if !without && some => "Nothing that is selected can have an address.".to_owned(),
+            (0, 0) if !without => "There is no device here that can have an address.".to_owned(),
+            (0, 0) if some => "Every selected device that can have an address has one.".to_owned(),
+            (0, 0) => "Every device that can have an address has one.".to_owned(),
+            (given, 0) => given_addresses(given),
+            (given, left) => {
+                let why = match self.document().subnets.iter().any(|s| Cidr::parse(&s.cidr).is_some()) {
+                    true => "The subnets they could be in are full. Add one in the IP plan.",
+                    false => "No subnet in the IP plan can be read. Correct one there first.",
+                };
+                let left = match left {
+                    1 => "One device has no address.".to_owned(),
+                    n => format!("{n} devices have no address."),
+                };
+                if given == 0 {
+                    format!("{left} {why}")
+                } else {
+                    format!("{} {left} {why}", given_addresses(given))
+                }
+            }
+        };
+        self.notice(text, cx);
+        outcome == Outcome::Changed
+    }
+
+    /// Puts the selected devices that have no address in a new subnet of their own.
+    pub fn segment(&mut self, cx: &mut Context<Self>) -> bool {
+        let chosen = self.chosen_devices();
+        if chosen.is_empty() {
+            self.notice("Select the devices to put in a subnet of their own.", cx);
+            return false;
+        }
+        let document = self.document();
+        let Some(plan) = address::plan_segment(document, &chosen) else {
+            let text =
+                "Every selected device that can have an address has one. Clear those it should not keep.";
+            self.notice(text, cx);
+            return false;
+        };
+        let Some(range) = plan.new_subnet.as_ref().map(|s| s.cidr.to_string()) else { return false };
+        let taken: HashSet<&str> = document.subnets.iter().filter_map(|s| s.name.as_deref()).collect();
+        let name = std::iter::once("Segment".to_owned())
+            .chain((2..).map(|n| format!("Segment {n}")))
+            .find(|name| !taken.contains(name.as_str()));
+        let done = self.edit("Segment into a subnet", cx, |document| {
+            plan.apply(document);
+            let new = document.subnets.iter().rfind(|s| s.cidr == range).map(|s| s.id.clone());
+            if let Some(id) = new {
+                document.subnets.update(id.as_str(), |s| s.name = name.clone());
+            }
+        });
+        if done {
+            let left = match plan.unassigned.len() {
+                0 => String::new(),
+                n => format!(" It has no room for {n} more."),
+            };
+            let given = given_addresses(plan.assignments.len());
+            self.notice(format!("{given} They are in {range}, a new subnet.{left}"), cx);
+        }
+        done
+    }
+
+    /// Gives an address to every port without one, on the selected devices or on all.
+    pub fn address_ports(&mut self, cx: &mut Context<Self>) -> bool {
+        let chosen = self.chosen_devices();
+        let plan = address::plan_port_addresses(self.document(), (!chosen.is_empty()).then_some(&chosen));
+        match (plan.assignments.len(), plan.unassigned.len()) {
+            (0, 0) => {
+                let text = "No port needs an address. A port gets one from the subnet its device is in, so give the device an address first.";
+                self.notice(text, cx);
+                false
+            }
+            (0, _) => {
+                self.notice(
+                    "The subnets those devices are in are full, so no port was given an address.",
+                    cx,
+                );
+                false
+            }
+            (given, full) => {
+                let done = self.edit("Address ports", cx, |document| plan.apply(document));
+                if done {
+                    let ports =
+                        if given == 1 { "One port was".into() } else { format!("{given} ports were") };
+                    let left = match full {
+                        0 => "",
+                        _ => " The rest are in a subnet that is full.",
+                    };
+                    self.notice(format!("{ports} given an address.{left}"), cx);
+                }
+                done
+            }
+        }
+    }
+
+    /// Joins the selected devices with new links: all into one network, or each to
+    /// the one hub among them.
+    fn wire(
+        &mut self,
+        label: &str,
+        plan: impl FnOnce(&Document, &HashSet<Id>) -> Result<Vec<(Id, Id)>, WiringError>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let links = match plan(self.document(), &self.chosen_devices()) {
+            Ok(links) => links,
+            Err(why) => {
+                self.notice(why.to_string(), cx);
+                return false;
+            }
+        };
+        let Some(pattern) = self.link_pattern(cx) else { return false };
+        let done = self.edit(label, cx, |document| wiring::add_links(document, &links, &pattern));
+        if done {
+            let count = links.len();
+            let text =
+                if count == 1 { "One link was added.".into() } else { format!("{count} links were added.") };
+            self.notice(text, cx);
+        }
+        done
+    }
+
+    /// Asks for links to be taken round the devices they run through: those selected,
+    /// those between selected devices, or with nothing selected every one.
+    pub fn route_around(&mut self, cx: &mut Context<Self>) {
+        let mut links: Vec<Id> = self.selected_links().map(|l| l.id.clone()).collect();
+        if links.is_empty() {
+            links = self.links_between_selected();
+        }
+        if links.is_empty() && !self.selection().is_empty() {
+            let touching = |l: &&Link| {
+                self.selection().contains(&l.source_id) || self.selection().contains(&l.target_id)
+            };
+            links = self.document().links.iter().filter(touching).map(|l| l.id.clone()).collect();
+            if links.is_empty() {
+                return self.notice("Nothing that is selected has a link.", cx);
+            }
+        }
+        cx.emit(Event::Propose(Ask::Route(links)));
+    }
+
+    pub fn weave(&mut self, cx: &mut Context<Self>) -> bool {
+        self.wire("Join into one network", wiring::plan_fabric, cx)
+    }
+
+    pub fn join_to_hub(&mut self, cx: &mut Context<Self>) -> bool {
+        self.wire("Join to the hub", wiring::plan_star, cx)
+    }
+
+    /// Connects the design's one way out, or the selected one, to the internet.
+    pub fn connect_to_internet(&mut self, cx: &mut Context<Self>) -> bool {
+        let chosen = self.chosen_devices();
+        let plan = match wiring::plan_uplink(self.document(), (!chosen.is_empty()).then_some(&chosen)) {
+            Ok(plan) => plan,
+            Err(why) => {
+                self.notice(why.to_string(), cx);
+                return false;
+            }
+        };
+        let Some(pattern) = self.link_pattern(cx) else { return false };
+        let mut internet = None;
+        let done = self.edit("Connect to the internet", cx, |document| {
+            internet = wiring::add_uplink(document, &plan, &pattern);
+        });
+        if let Some(id) = internet.filter(|_| done) {
+            self.reveal(vec![id, plan.edge], cx);
+        }
+        done
     }
 
     /// Fills in the VLANs, speed or routing of every link between selected devices.
@@ -346,6 +552,13 @@ impl Session {
                 document.links.update(id.as_str(), |l| l.layer_id = layer.clone());
             }
         })
+    }
+}
+
+fn given_addresses(count: usize) -> String {
+    match count {
+        1 => "One device was given an address.".to_owned(),
+        n => format!("{n} devices were given addresses."),
     }
 }
 

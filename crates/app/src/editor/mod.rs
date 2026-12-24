@@ -19,6 +19,8 @@ mod paint;
 mod panels;
 mod picker;
 mod pictures;
+mod review;
+mod rule_notes;
 mod scene;
 mod session;
 #[cfg(feature = "frames")]

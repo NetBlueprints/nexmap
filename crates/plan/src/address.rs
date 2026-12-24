@@ -100,7 +100,8 @@ fn slots(doc: &Document) -> impl Iterator<Item = Slot<'_>> {
     })
 }
 
-fn used(doc: &Document) -> impl Iterator<Item = IpAddr> {
+/// Every address in use, on devices and ports.
+pub(crate) fn used(doc: &Document) -> impl Iterator<Item = IpAddr> {
     slots(doc).filter_map(|slot| parse_host(slot.text))
 }
 
@@ -267,13 +268,14 @@ pub fn next_free_subnet(doc: &Document) -> Option<Cidr> {
 }
 
 /// Plans an address for every port without one, from the subnet its device's own
-/// address is in. Devices whose subnet is not known are left alone.
-pub fn plan_port_addresses(doc: &Document) -> AddressPlan {
+/// address is in, or for the devices in `only`. Devices whose subnet is not known are
+/// left alone.
+pub fn plan_port_addresses(doc: &Document, only: Option<&HashSet<Id>>) -> AddressPlan {
     let ranges = ranges(doc);
     let index: CidrIndex<&Range> = ranges.iter().map(|r| (r.cidr, r)).collect();
     let mut allocator = HostAllocator::new(used(doc));
     let mut plan = AddressPlan::default();
-    for device in doc.devices.iter() {
+    for device in doc.devices.iter().filter(|d| only.is_none_or(|ids| ids.contains(&d.id))) {
         let own = device.management_ip.as_deref().and_then(parse_host);
         let Some((cidr, range)) = own.and_then(|ip| index.best(ip)) else { continue };
         let bare = |ip: &Option<String>| ip.as_deref().is_none_or(|ip| ip.trim().is_empty());
@@ -559,7 +561,9 @@ mod tests {
         }
         doc.devices.update("LOST", |d| d.interfaces[1].ip = None);
         doc.devices.update("NONE", |d| d.interfaces[1].ip = None);
-        assert_eq!(show(&plan_port_addresses(&doc).assignments), ["R:p0 10.0.5.4", "R:p2 10.0.5.5"]);
+        let plan = plan_port_addresses(&doc, None);
+        assert_eq!(show(&plan.assignments), ["R:p0 10.0.5.4", "R:p2 10.0.5.5"]);
+        assert!(plan_port_addresses(&doc, Some(&ids("LOST NONE"))).is_empty());
     }
 
     #[test]

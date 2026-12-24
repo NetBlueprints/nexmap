@@ -6,7 +6,9 @@ use nexmap_model::{
     CanvasObject, Device, DeviceType, Document, Editor, Id, Link, MAX_COORD, MergeKey, ObjectContent, Point,
     Rect, View,
 };
+use nexmap_plan::naming::new_name;
 
+use super::review::Ask;
 use crate::settings::{self, LinkArrow, LinkShape};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -29,6 +31,8 @@ pub enum Event {
     Reveal(Vec<Id>),
     /// A few words for the person, such as why an edit was taken back.
     Notice(Notice),
+    /// Work out a change and show it before it is made.
+    Propose(Ask),
 }
 
 /// Something worth telling the person, with no answer needed.
@@ -36,6 +40,24 @@ pub enum Event {
 pub struct Notice {
     pub text: SharedString,
     pub refused: bool,
+}
+
+/// What became of an edit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Changed,
+    /// The design came out the same.
+    Same,
+    /// An enforced rule took it back, and the person has been told.
+    Refused,
+}
+
+/// An edit that enforced rules took back, kept in case the person wants it anyway.
+struct Refused {
+    label: String,
+    before: Document,
+    after: Document,
+    rules: Vec<String>,
 }
 
 /// A field being typed in. All of it becomes one undo step.
@@ -53,6 +75,7 @@ pub struct Session {
     /// Numbers each drag, so two never share an undo step.
     gesture: u64,
     typing: Option<Typing>,
+    refused: Option<Refused>,
 }
 
 impl EventEmitter<Event> for Session {}
@@ -65,6 +88,7 @@ impl Session {
             tool: Tool::default(),
             gesture: 0,
             typing: None,
+            refused: None,
         }
     }
 
@@ -189,17 +213,92 @@ impl Session {
     /// Runs an edit as one undo step. An edit that would break an enforced rule is
     /// taken back, and the person is told which rule.
     pub fn edit(&mut self, label: &str, cx: &mut Context<Self>, edit: impl FnOnce(&mut Document)) -> bool {
+        self.attempt(label, cx, edit) == Outcome::Changed
+    }
+
+    /// Like [`Self::edit`], and says whether nothing changed or a rule refused it.
+    pub fn attempt(
+        &mut self,
+        label: &str,
+        cx: &mut Context<Self>,
+        edit: impl FnOnce(&mut Document),
+    ) -> Outcome {
         self.finish_typing(cx);
-        match self.editor.try_edit(label, edit, rules::check_enforced) {
-            Ok(changed) => self.after_change(changed, cx),
-            Err(blocked) => self.refuse(&blocked, cx),
+        let before = self.document().clone();
+        let mut after = None;
+        let check = |before: &Document, next: &Document| {
+            rules::check_enforced(before, next).inspect_err(|_| after = Some(next.clone()))
+        };
+        match self.editor.try_edit(label, edit, check) {
+            Ok(changed) => {
+                if self.after_change(changed, cx) {
+                    Outcome::Changed
+                } else {
+                    Outcome::Same
+                }
+            }
+            Err(blocked) => {
+                self.refuse(label, before, after, &blocked, cx);
+                Outcome::Refused
+            }
         }
     }
 
-    fn refuse(&mut self, blocked: &rules::Blocked, cx: &mut Context<Self>) -> bool {
+    /// Runs an edit that a person asked for by name. When it has nothing to do, it
+    /// says so.
+    pub fn edit_or_say(
+        &mut self,
+        label: &str,
+        nothing: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+        edit: impl FnOnce(&mut Document),
+    ) -> bool {
+        let outcome = self.attempt(label, cx, edit);
+        if outcome == Outcome::Same {
+            self.notice(nothing, cx);
+        }
+        outcome == Outcome::Changed
+    }
+
+    fn refuse(
+        &mut self,
+        label: &str,
+        before: Document,
+        after: Option<Document>,
+        blocked: &rules::Blocked,
+        cx: &mut Context<Self>,
+    ) {
+        let rules = blocked.violations.iter().map(|v| v.rule.clone()).collect();
+        self.refused = after.map(|after| Refused { label: label.to_owned(), before, after, rules });
         cx.emit(Event::Notice(Notice { text: blocked.to_string().into(), refused: true }));
         cx.notify();
-        false
+    }
+
+    /// Whether the last edit was taken back and can still be made anyway.
+    pub fn has_refused(&self) -> bool {
+        self.refused.is_some()
+    }
+
+    /// Makes the edit that enforced rules took back, and stops enforcing those rules.
+    /// Both are one step, so undoing it brings the rules back too.
+    pub fn allow_refused(&mut self, cx: &mut Context<Self>) -> bool {
+        self.finish_typing(cx);
+        let Some(refused) = self.refused.take() else {
+            self.notice("No change has been taken back.", cx);
+            return false;
+        };
+        if *self.document() != refused.before {
+            self.notice("The design has changed since. Make that change again.", cx);
+            return false;
+        }
+        let Refused { label, mut after, rules, .. } = refused;
+        stop_enforcing(&mut after, &rules);
+        let done = self.edit(&label, cx, |document| *document = after);
+        if done {
+            let which = if rules.len() == 1 { "that rule is" } else { "those rules are" };
+            self.notice(format!("Done, and {which} no longer enforced. Undo takes both back."), cx);
+        }
+        done
     }
 
     /// Runs one keystroke's edit. All edits with the same `field` make one step,
@@ -229,9 +328,10 @@ impl Session {
             return;
         }
         if let Err(blocked) = rules::check_enforced(&typing.before, self.document()) {
-            let undone = self.editor.undo().is_some();
-            self.after_change(undone, cx);
-            self.refuse(&blocked, cx);
+            let after = self.document().clone();
+            let label = self.editor.undo().unwrap_or_default();
+            self.after_change(true, cx);
+            self.refuse(&label, typing.before, Some(after), &blocked, cx);
         }
     }
 
@@ -247,6 +347,7 @@ impl Session {
 
     fn after_change(&mut self, changed: bool, cx: &mut Context<Self>) -> bool {
         if changed {
+            self.refused = None;
             let document = self.editor.document();
             let kept: HashSet<Id> = self
                 .selection
@@ -278,11 +379,13 @@ impl Session {
     pub fn redo(&mut self, cx: &mut Context<Self>) -> bool {
         self.finish_typing(cx);
         let before = self.document().clone();
-        let mut changed = self.editor.redo().is_some();
+        let changed = self.editor.redo().is_some();
         // A refused field edit can still be redone, so it is checked again here.
         if changed && let Err(blocked) = rules::check_enforced(&before, self.document()) {
-            self.editor.undo();
-            changed = self.refuse(&blocked, cx);
+            let after = self.document().clone();
+            let label = self.editor.undo().unwrap_or_default();
+            self.refuse(&label, before, Some(after), &blocked, cx);
+            return false;
         }
         self.after_change(changed, cx)
     }
@@ -373,49 +476,84 @@ impl Session {
         }
     }
 
+    /// What is selected and may be deleted: not locked, nor on a locked layer.
+    pub fn deletable(&self) -> HashSet<Id> {
+        let links = &self.document().links;
+        let free = |id: &&Id| match links.get(id.as_str()) {
+            Some(link) => self.can_edit(&link.layer_id, None),
+            None => self.can_move(id),
+        };
+        self.selection.iter().filter(free).cloned().collect()
+    }
+
+    /// Asks for the selection to be deleted. When rules rest on it, the person sees
+    /// which ones first. Returns true if it has been deleted already.
+    pub fn ask_to_delete(&mut self, cx: &mut Context<Self>) -> bool {
+        if rules::has_rules(self.document()) && !self.deletable().is_empty() {
+            cx.emit(Event::Propose(Ask::Delete));
+            return false;
+        }
+        self.delete_selection(cx)
+    }
+
     /// Deletes the selection, except what is locked.
     pub fn delete_selection(&mut self, cx: &mut Context<Self>) -> bool {
-        let gone: HashSet<Id> = self
-            .selection
-            .iter()
-            .filter(|id| self.document().links.contains(id.as_str()) || self.can_move(id))
-            .cloned()
-            .collect();
-        self.edit("Delete", cx, |document| {
-            document.remove_devices(&gone);
-            document.links.retain(|l| !gone.contains(&l.id));
-            document.objects.retain(|o| !gone.contains(&o.id));
-        })
+        let gone = self.deletable();
+        let kept = self.selection.len() - gone.len();
+        let done = self.edit("Delete", cx, |document| delete(document, &gone));
+        if kept > 0 && (done || gone.is_empty()) {
+            let what = match kept {
+                1 => "One thing is locked, so it was not deleted.".to_owned(),
+                n => format!("{n} things are locked, so they were not deleted."),
+            };
+            self.notice(what, cx);
+        }
+        done
     }
 
     /// Adds a device centred on a point and selects it.
     pub fn add_device(&mut self, device_type: DeviceType, at: Point, cx: &mut Context<Self>) -> Option<Id> {
         let layer = self.open_layer()?;
-        let mut device = Device::new(device_type, at.x, at.y, layer);
-        device.x -= device.width / 2.;
-        device.y -= device.height / 2.;
+        let device = self.new_device(device_type, at, layer);
         let id = device.id.clone();
-        self.edit("Add device", cx, |document| {
+        let added = self.edit("Add device", cx, |document| {
             document.devices.insert(device);
         });
-        self.set_selection(HashSet::from([id.clone()]), cx);
-        Some(id)
+        if added {
+            self.set_selection(HashSet::from([id.clone()]), cx);
+        }
+        added.then_some(id)
     }
 
     /// Adds a device joined to another, as one step, and selects it.
     pub fn add_joined(&mut self, kind: DeviceType, at: Point, to: &Id, cx: &mut Context<Self>) -> Option<Id> {
         let layer = self.open_layer()?;
-        let mut device = Device::new(kind, at.x, at.y, layer);
-        device.x -= device.width / 2.;
-        device.y -= device.height / 2.;
+        let device = self.new_device(kind, at, layer);
         let id = device.id.clone();
         let link = self.new_link(to, &id, cx)?;
         let added = self.edit("Add device", cx, |document| {
             document.devices.insert(device);
             document.links.insert(link);
         });
-        self.set_selection(HashSet::from([id.clone()]), cx);
+        if added {
+            self.set_selection(HashSet::from([id.clone()]), cx);
+        }
         added.then_some(id)
+    }
+
+    /// A device centred on a point, named by the design's naming rules.
+    fn new_device(&self, kind: DeviceType, at: Point, layer: Id) -> Device {
+        let name = new_name(self.document(), &kind, None);
+        let mut device = Device::new(kind, at.x, at.y, layer);
+        device.x -= device.width / 2.;
+        device.y -= device.height / 2.;
+        device.name = name;
+        device
+    }
+
+    /// How new links look, for a plan that adds some. Its ends mean nothing.
+    pub fn link_pattern(&self, cx: &gpui_kit::App) -> Option<Link> {
+        self.new_link(&Id::from(""), &Id::from(""), cx)
     }
 
     /// A link drawn the way the person likes them.
@@ -471,6 +609,23 @@ impl Session {
     pub(super) fn open_layer(&self) -> Option<Id> {
         let layers = &self.document().layers;
         layers.iter().find(|l| l.visible && !l.locked).or_else(|| layers.at(0)).map(|l| l.id.clone())
+    }
+}
+
+/// Removes devices, links and notes by id, with what cannot be there without them.
+pub fn delete(document: &mut Document, gone: &HashSet<Id>) {
+    document.remove_devices(gone);
+    document.links.retain(|l| !gone.contains(&l.id));
+    document.objects.retain(|o| !gone.contains(&o.id));
+}
+
+/// Stops enforcing some rules. They stay declared.
+pub fn stop_enforcing(document: &mut Document, rules: &[String]) {
+    if let Some(enforced) = &mut document.enforced_rules {
+        enforced.retain(|id| !rules.contains(id));
+        if enforced.is_empty() {
+            document.enforced_rules = None;
+        }
     }
 }
 

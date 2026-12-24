@@ -22,6 +22,7 @@ use super::{
     hardware::{HARDWARE, Hardware},
     ink::{CHOICES, Ink, vlan_ink},
     library::art,
+    rule_notes::RuleNotes,
     session::{Event, Session},
     sprites::{Finish, Sprites},
 };
@@ -39,6 +40,7 @@ pub struct Inspector {
     session: Entity<Session>,
     analysis: Entity<Analysis>,
     sprites: Rc<RefCell<Sprites>>,
+    rules: Entity<RuleNotes>,
     folded: Vec<&'static str>,
     all_ports: bool,
     scroll: ScrollHandle,
@@ -76,9 +78,11 @@ impl Inspector {
             cx.notify();
         });
         let findings = cx.observe(&analysis, |_, _, cx| cx.notify());
+        let rules = cx.new(|cx| RuleNotes::new(session.clone(), analysis.clone(), cx));
         Self {
             session,
             analysis,
+            rules,
             sprites: Rc::default(),
             // Closed at first, because most devices leave them empty.
             folded: vec!["Rack", "Asset"],
@@ -255,6 +259,7 @@ impl Inspector {
             cx,
         )];
         out.extend(self.findings(&device.id, cx));
+        out.push(self.rules.clone().into_any_element());
 
         let identity =
             vec![self.field(Field::Name, ids, window, cx), self.type_choice(ids, cx).into_any_element()]
@@ -973,6 +978,7 @@ impl Inspector {
             cx,
         )];
         out.extend(self.findings(&link.id, cx));
+        out.push(self.rules.clone().into_any_element());
         let identity = vec![
             self.field(Field::LinkName, ids, window, cx),
             row()
@@ -1205,6 +1211,7 @@ impl Inspector {
             parts.join(", ").into(),
             cx,
         )];
+        out.push(self.rules.clone().into_any_element());
 
         if devices.len() + others > 1 {
             let run = |id: &'static str,

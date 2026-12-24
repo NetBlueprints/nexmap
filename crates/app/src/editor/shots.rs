@@ -1,12 +1,12 @@
 use gpui_kit::{App, AppContext as _, Context, Window};
 use nexmap_engine::rules::{BuiltIn, make_rule};
 use nexmap_model::{
-    Anchor, Arrow, CanvasObject, Device, DeviceType, Document, Id, LineStyle, Link, ObjectContent, Point,
-    Rect, Routing, RuleKind, ShapeKind, Vlan,
+    Anchor, Arrow, CanvasObject, CustomRule, Device, DeviceType, Document, Id, LineStyle, Link,
+    ObjectContent, Point, Rect, Routing, RuleKind, ShapeKind, Vlan,
 };
 use nexmap_plan::{colour::ColourBy, templates};
 
-use super::{Canvas, Plane, Session, Tab, Workbench};
+use super::{Canvas, Event, Plane, Session, Tab, Workbench, review::Ask};
 use crate::frames::Shot;
 
 /// A picture of the whole editor, set up by `prepare`.
@@ -55,6 +55,39 @@ pub fn shots() -> Vec<Shot> {
     shots.extend(tabbed("checks", FULL, untidy, Tab::Checks, |_, _, _| {}));
     shots.extend(tabbed("checks-small", SMALL, untidy, Tab::Checks, |_, _, _| {}));
     shots.extend(tabbed("rules", FULL, ruled, Tab::Rules, |_, _, _| {}));
+    shots.extend(tabbed("rules-small", SMALL, ruled, Tab::Rules, |_, _, _| {}));
+    // The badges, and what the inspector says about the core switch.
+    shots.extend(tabbed("rules-stakes", FULL, promised, Tab::Rules, |b, _, cx| {
+        b.session().update(cx, |s, cx| s.select([Id::from("CORE-1")].into(), false, cx));
+    }));
+    for (name, size) in [("rules-fix", FULL), ("rules-fix-small", SMALL)] {
+        shots.extend(tabbed(name, size, promised, Tab::Rules, |b, _, cx| {
+            b.session().update(cx, |_, cx| cx.emit(Event::Propose(Ask::AllRules)));
+        }));
+    }
+    shots.extend(tabbed("rules-cut", FULL, promised, Tab::Rules, |b, _, cx| {
+        let ask = Ask::Device { rule: "apart".into(), device: "Guest Wi-Fi".into() };
+        b.session().update(cx, |_, cx| cx.emit(Event::Propose(ask)));
+    }));
+    shots.extend(bench("rules-delete", FULL, promised, |b, _, cx| {
+        b.session().update(cx, |s, cx| {
+            s.select([Id::from("CORE-1"), Id::from("CORE-2")].into(), false, cx);
+            cx.emit(Event::Propose(Ask::Delete));
+        });
+    }));
+    shots.extend(bench("rules-refused", FULL, promised, |b, _, cx| {
+        b.session().update(cx, |s, cx| {
+            s.edit("Rename", cx, |d| {
+                d.devices.update("CORE-1", |d| d.name = "Old core".into());
+            })
+        });
+    }));
+    shots.extend(tabbed("checks-fix", FULL, untidy, Tab::Checks, |b, _, cx| {
+        b.session().update(cx, |_, cx| cx.emit(Event::Propose(Ask::Safe)));
+    }));
+    shots.extend(bench("detours", FULL, crossed, |b, _, cx| {
+        b.session().update(cx, |s, cx| s.route_around(cx));
+    }));
     shots.extend(tabbed(
         "path",
         FULL,
@@ -319,6 +352,77 @@ fn ruled() -> Document {
     document.custom_rules.insert(make_rule(RuleKind::Count, "firewall", "", 2));
     document.custom_rules.insert(make_rule(RuleKind::Naming, "switch", "SW-#", 0));
     document.enforced_rules = Some(vec![BuiltIn::EveryDeviceNamed.id().to_owned()]);
+    document
+}
+
+/// Rules that are kept, broken and enforced, and devices that hold them up.
+fn promised() -> Document {
+    let mut document = Document::new("Head office");
+    let Some(layer) = document.layers.at(0).map(|l| l.id.clone()) else { return document };
+    for (id, kind, role, x, y) in [
+        ("Provider", DeviceType::Isp, "", 330., -160.),
+        ("FW-1", DeviceType::Firewall, "", 330., 0.),
+        ("CORE-1", DeviceType::Switch, "core", 180., 150.),
+        ("CORE-2", DeviceType::Switch, "core", 480., 150.),
+        ("Floor 1", DeviceType::Switch, "access", 0., 310.),
+        ("ACC-2", DeviceType::Switch, "access", 220., 310.),
+        ("ACC-3", DeviceType::Switch, "access", 440., 310.),
+        ("Payroll", DeviceType::Server, "internal", 660., 310.),
+        ("Guest Wi-Fi", DeviceType::AccessPoint, "guest", 440., 470.),
+    ] {
+        let device = Device::new(kind, x, y, layer.clone());
+        let role = (!role.is_empty()).then(|| role.to_owned());
+        document.devices.insert(Device { id: id.into(), name: id.into(), role, ..device });
+    }
+    for (a, b) in [
+        ("Provider", "FW-1"),
+        ("FW-1", "CORE-1"),
+        ("FW-1", "CORE-2"),
+        ("Floor 1", "CORE-1"),
+        ("ACC-2", "CORE-1"),
+        ("ACC-2", "CORE-2"),
+        ("ACC-3", "CORE-2"),
+        ("ACC-3", "CORE-1"),
+        ("Payroll", "CORE-2"),
+        ("Guest Wi-Fi", "ACC-3"),
+    ] {
+        document.links.insert(Link::new(a.into(), b.into(), layer.clone()));
+    }
+    for (id, rule) in [
+        ("cores", make_rule(RuleKind::Count, "core", "", 2)),
+        ("cored", make_rule(RuleKind::Naming, "core", "CORE-#", 0)),
+        ("wired", make_rule(RuleKind::Connectivity, "access", "core", 2)),
+        ("named", make_rule(RuleKind::Naming, "access", "ACC-#", 0)),
+        ("walls", make_rule(RuleKind::Count, "firewall", "", 2)),
+        ("apart", make_rule(RuleKind::Isolation, "guest", "internal", 0)),
+    ] {
+        document.custom_rules.insert(CustomRule { id: id.into(), ..rule });
+    }
+    document.enforced_rules = Some(vec!["cores".into(), "cored".into()]);
+    document
+}
+
+/// Links that run through devices they do not join.
+fn crossed() -> Document {
+    let mut document = Document::new("Crossed");
+    let Some(layer) = document.layers.at(0).map(|l| l.id.clone()) else { return document };
+    for i in 0..12 {
+        let (x, y) = (f64::from(i % 4) * 190., f64::from(i / 4) * 170.);
+        let device = Device::new(DeviceType::Switch, x, y, layer.clone());
+        let name = format!("SW-{}", i + 1);
+        document.devices.insert(Device { id: name.as_str().into(), name, ..device });
+    }
+    for (a, b, routing) in [
+        ("SW-1", "SW-4", Routing::Straight),
+        ("SW-1", "SW-11", Routing::Straight),
+        ("SW-5", "SW-8", Routing::Orthogonal),
+        ("SW-2", "SW-10", Routing::Orthogonal),
+        ("SW-9", "SW-12", Routing::Straight),
+        ("SW-3", "SW-4", Routing::Straight),
+    ] {
+        let link = Link::new(a.into(), b.into(), layer.clone());
+        document.links.insert(Link { routing: Some(routing), ..link });
+    }
     document
 }
 

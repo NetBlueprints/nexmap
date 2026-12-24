@@ -162,7 +162,7 @@ fn single_points_match_failing_each_device_in_turn() {
         }
 
         let graph = Graph::new(&design.0);
-        let exits = exits(&graph);
+        let exits = exits(&graph, graph.all_edges());
         let reached = |failed: Option<usize>| {
             let mut seen = vec![false; count];
             let mut stack: Vec<usize> = exits.iter().copied().filter(|e| Some(*e) != failed).collect();

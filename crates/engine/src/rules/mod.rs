@@ -7,15 +7,24 @@
 mod explain;
 mod naming;
 mod parse;
+mod repair;
+mod stakes;
 mod suggest;
 
 use std::{cell::OnceCell, collections::HashSet};
 
 use nexmap_model::{CustomRule, Device, Document, Id, RuleKind, Subnet};
 
-pub use explain::{Offender, explain};
-pub use naming::NameTemplate;
+pub use explain::{Offender, explain, explain_objects};
+pub use naming::{NameTemplate, standard_name};
 pub use parse::parse_rule;
+pub use repair::{
+    WrongPort, counted, isolation_route, neighbours_playing, placement_subnets, plays, wrong_ports,
+};
+pub use stakes::{
+    DeleteStake, DeviceStakes, Stake, Support, delete_stakes, device_stakes, has_rules, newly_broken,
+    supports,
+};
 pub use suggest::{Suggested, Suggestion, suggest_rules};
 
 use crate::{
@@ -261,7 +270,7 @@ fn normal(text: &str) -> String {
 }
 
 /// A usable minimum, or `None` when the rule asks for nothing.
-fn minimum(rule: &CustomRule) -> Option<usize> {
+pub fn minimum(rule: &CustomRule) -> Option<usize> {
     (rule.min >= 1.).then(|| rule.min.round().min(MAX_MINIMUM as f64) as usize)
 }
 

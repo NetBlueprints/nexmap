@@ -22,6 +22,7 @@ use nexmap_plan::{
 };
 
 use super::{
+    analysis::RuleMarks,
     ink::Ink,
     notes,
     pictures::Pictures,
@@ -57,6 +58,7 @@ pub struct Overlay {
     pub picked: Option<Rc<Matches>>,
     pub stress: Option<Stress>,
     pub route: Option<Rc<Reach>>,
+    pub marks: Rc<RuleMarks>,
     /// Things to ring, with the colour of their status: added, changed.
     pub changed: Option<Rc<HashMap<Id, Hsla>>>,
 }
@@ -92,6 +94,7 @@ pub struct Paper {
     pub spark: Hsla,
     pub bad: Hsla,
     pub good: Hsla,
+    pub warning: Hsla,
     pub dark: bool,
     blueprint: bool,
 }
@@ -109,6 +112,7 @@ impl Paper {
                 spark: hex(0xffd166),
                 bad: hex(0xff8fa3),
                 good: hex(0x7ee2b8),
+                warning: hex(0xffc06a),
                 dark: true,
                 blueprint,
             };
@@ -120,6 +124,7 @@ impl Paper {
             spark: signal.spark,
             bad: signal.bad,
             good: signal.good,
+            warning: signal.warning,
             dark: theme.is_dark(),
             blueprint,
         }
@@ -419,6 +424,9 @@ pub fn paint(
             words(&mut pen, node, area, tag, look, paper, 1. - veil * 0.7, cx);
         }
         marks(&mut pen, node, area, chosen, look, paper, cx);
+    }
+    if named && look.overlay.stress.is_none() {
+        rule_marks(&mut pen, look, &visible, paper, &faint);
     }
 
     for card in scene.cards.iter().filter(|c| !c.picture) {
@@ -813,6 +821,67 @@ fn marks(
         };
         let at = point(badge.center().x, badge.top() + px(2.));
         pen.text((hop + 1).to_string().into(), at, style, cx);
+    }
+}
+
+/// Marks the devices that break a rule with a diamond, and those a rule could not
+/// lose with a small column. They differ in shape and corner as well as colour, so a
+/// device can carry both.
+fn rule_marks(pen: &mut Pen, look: &Look, visible: &Rect, paper: Paper, faint: &dyn Fn(&Id) -> f32) {
+    let marks = &look.overlay.marks;
+    if marks.broken.is_empty() && marks.holds.is_empty() {
+        return;
+    }
+    let unit = px((1.15 * pen.view.scale).clamp(0.8, 1.5) as f32);
+    let on_path = |id: &Id| look.overlay.route.iter().any(|r| r.hops.iter().any(|h| h.device == *id));
+    // Each kind is drawn as one shape, however many devices carry it.
+    let (mut edge, mut diamonds, mut bars) =
+        (PathBuilder::fill(), PathBuilder::fill(), PathBuilder::stroke(unit * 1.6));
+    let mut columns = PathBuilder::stroke(unit * 1.2);
+    let (mut broken, mut held) = (false, false);
+    for node in look.scene.nodes.iter().filter(|n| n.tile.intersects(visible) && faint(&n.id) < 0.5) {
+        let area = pen.rect(node.tile);
+        if marks.broken.contains(&node.id) && !on_path(&node.id) {
+            broken = true;
+            let c = point(area.left() + unit * 7., area.top() + unit * 7.);
+            for (path, r) in [(&mut edge, unit * 9.), (&mut diamonds, unit * 7.)] {
+                path.move_to(point(c.x, c.y - r));
+                path.line_to(point(c.x + r, c.y));
+                path.line_to(point(c.x, c.y + r));
+                path.line_to(point(c.x - r, c.y));
+                path.close();
+            }
+            bars.move_to(point(c.x - unit * 2.8, c.y));
+            bars.line_to(point(c.x + unit * 2.8, c.y));
+        }
+        if let Some(support) = marks.holds.get(&node.id) {
+            held = true;
+            let side = unit * 12.;
+            let at = point(area.left() + unit, area.bottom() - side - unit);
+            let badge = Bounds { origin: at, size: size(side, side) };
+            if support.enforced {
+                let ring = badge.dilate(unit * 2.5);
+                pen.window.paint_quad(fill(ring, paper.page).corner_radii(unit * 4.));
+                pen.window.paint_quad(outline(ring, paper.ink, BorderStyle::Solid).corner_radii(unit * 4.));
+            }
+            pen.window.paint_quad(fill(badge.dilate(px(1.)), paper.page).corner_radii(unit * 3.));
+            pen.window.paint_quad(fill(badge, paper.ink).corner_radii(unit * 2.5));
+            let c = badge.center();
+            for y in [-3.2, 3.2] {
+                columns.move_to(point(c.x - unit * 3.2, c.y + unit * y));
+                columns.line_to(point(c.x + unit * 3.2, c.y + unit * y));
+            }
+            columns.move_to(point(c.x, c.y - unit * 3.2));
+            columns.line_to(point(c.x, c.y + unit * 3.2));
+        }
+    }
+    if held {
+        pen.shape(columns, paper.page);
+    }
+    if broken {
+        pen.shape(edge, paper.page);
+        pen.shape(diamonds, paper.warning);
+        pen.shape(bars, paper.page);
     }
 }
 

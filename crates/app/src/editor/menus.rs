@@ -164,6 +164,21 @@ impl Canvas {
                             menu = routes(menu, "Links between them", between.clone(), &entity, window, cx)
                                 .separator();
                         }
+                        if devices > 1 {
+                            menu = menu
+                                .menu_with_icon(
+                                    "Join into one network",
+                                    icon(Icon::Topology),
+                                    Box::new(JoinTogether),
+                                )
+                                .menu_with_icon("Join to the hub", icon(Icon::Connect), Box::new(JoinToHub))
+                                .menu_with_icon(
+                                    "Segment into a subnet",
+                                    icon(Icon::Address),
+                                    Box::new(SegmentSelection),
+                                )
+                                .separator();
+                        }
                         menu = menu.menu_with_icon("Group", icon(Icon::Group), Box::new(Group));
                     }
                     if grouped {
@@ -191,6 +206,8 @@ impl Canvas {
                     let mut menu =
                         menu.menu_with_icon("Rename", icon(Icon::Edit), Box::new(Rename)).separator();
                     menu = route_items(menu, link.routing.as_ref(), vec![id.clone()], &entity);
+                    menu =
+                        menu.menu_with_icon("Route round devices", icon(Icon::Link), Box::new(RouteAround));
                     menu = menu.separator();
                     for (label, value) in
                         [("No arrow", Arrow::None), ("Arrow", Arrow::End), ("Arrows both ways", Arrow::Both)]
@@ -263,7 +280,11 @@ impl Canvas {
                         .menu_with_icon("Tidy up", icon(Icon::Tidy), Box::new(TidyUp))
                         .menu_with_icon("Arrange in rows", icon(Icon::Topology), Box::new(ArrangeInRows));
                     if any_links {
-                        menu = routes(menu, "Every link", Vec::new(), &entity, window, cx);
+                        menu = routes(menu, "Every link", Vec::new(), &entity, window, cx).menu_with_icon(
+                            "Route links round devices",
+                            icon(Icon::Link),
+                            Box::new(RouteAround),
+                        );
                     }
                     menu
                 }

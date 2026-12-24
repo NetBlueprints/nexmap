@@ -1,12 +1,17 @@
 //! What NexMap works out about the design. It runs on another thread from a copy,
 //! for the newest edit only, so it never holds up typing or dragging.
 
-use std::{rc::Rc, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    hash::{DefaultHasher, Hash as _, Hasher as _},
+    rc::Rc,
+    sync::Arc,
+};
 
 use gpui_kit::{AppContext as _, Context, Entity, Subscription, Task};
 use nexmap_engine::{
     HealthReport, Issue, PathRedundancy, analyze_health, path_redundancy,
-    rules::{self, Suggestion, Violation},
+    rules::{self, Offender, Suggestion, Support, Violation},
     validate,
 };
 use nexmap_model::{Document, Id};
@@ -15,7 +20,10 @@ use nexmap_plan::{
     reach::{self, Reach},
 };
 
-use super::session::{Event, Session};
+use super::{
+    fixes,
+    session::{Event, Session},
+};
 
 /// The questions that depend on what the person asked.
 #[derive(Clone, Default)]
@@ -25,7 +33,23 @@ struct Ask {
     redundancy: Option<(Id, Id)>,
 }
 
+/// What the rules say about the devices on the drawing.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RuleMarks {
+    pub broken: HashSet<Id>,
+    /// Devices that a rule kept now could not lose.
+    pub holds: HashMap<Id, Support>,
+}
+
+/// The last answer about what holds up the rules, and a fingerprint of what it
+/// depends on. It is the slowest to work out, and moving things does not change it.
+type Held = (u64, Arc<HashMap<Id, Support>>);
+
 struct Answers {
+    fixes: Vec<Option<&'static str>>,
+    reasons: HashMap<String, Vec<Offender>>,
+    marks: RuleMarks,
+    held: Held,
     issues: Vec<Issue>,
     health: HealthReport,
     violations: Vec<Violation>,
@@ -39,6 +63,12 @@ pub struct Analysis {
     session: Entity<Session>,
     ask: Ask,
     pub issues: Rc<Vec<Issue>>,
+    /// What the button beside each finding says, in the same order.
+    pub fixes: Rc<Vec<Option<&'static str>>>,
+    /// Why the first devices to break each rule do, by the rule's id.
+    pub reasons: Rc<HashMap<String, Vec<Offender>>>,
+    pub marks: Rc<RuleMarks>,
+    held: Option<Held>,
     pub health: Rc<HealthReport>,
     pub violations: Rc<Vec<Violation>>,
     pub suggestions: Rc<Vec<Suggestion>>,
@@ -64,6 +94,10 @@ impl Analysis {
             session,
             ask: Ask::default(),
             issues: Rc::default(),
+            fixes: Rc::default(),
+            reasons: Rc::default(),
+            marks: Rc::default(),
+            held: None,
             health: Rc::new(HealthReport {
                 issues: Vec::new(),
                 score: 100,
@@ -126,7 +160,8 @@ impl Analysis {
         self.stale = false;
         let document = self.session.read(cx).document().clone();
         let (ask, before) = (self.ask.clone(), self.colour.clone());
-        let work = cx.background_spawn(async move { answer(&document, &ask, before.as_deref()) });
+        let held = self.held.clone();
+        let work = cx.background_spawn(async move { answer(&document, &ask, before.as_deref(), held) });
         self.working = Some(cx.spawn(async move |this, cx| {
             let answers = work.await;
             let _ = this.update(cx, |this, cx| {
@@ -141,6 +176,12 @@ impl Analysis {
 
     fn show(&mut self, answers: Answers, cx: &mut Context<Self>) {
         self.issues = Rc::new(answers.issues);
+        self.fixes = Rc::new(answers.fixes);
+        self.reasons = Rc::new(answers.reasons);
+        if *self.marks != answers.marks {
+            self.marks = Rc::new(answers.marks);
+        }
+        self.held = Some(answers.held);
         self.health = Rc::new(answers.health);
         self.violations = Rc::new(answers.violations);
         self.suggestions = Rc::new(answers.suggestions);
@@ -159,11 +200,53 @@ impl Analysis {
     }
 }
 
-fn answer(document: &Document, ask: &Ask, before: Option<&ColourView>) -> Answers {
+/// What the devices that hold up a rule depend on: the rules, what each device is,
+/// and which are joined. Not names of links, addresses or places.
+fn fingerprint(document: &Document) -> u64 {
+    let mut hash = DefaultHasher::new();
+    document.invariants.hash(&mut hash);
+    document.enforced_rules.hash(&mut hash);
+    for rule in document.custom_rules.iter() {
+        (rule.id.as_str(), rule.kind.as_str(), &rule.from_role, &rule.to_role).hash(&mut hash);
+        rule.min.to_bits().hash(&mut hash);
+    }
+    for device in document.devices.iter() {
+        (device.id.as_str(), device.device_type.as_str(), &device.role).hash(&mut hash);
+    }
+    for link in document.links.iter() {
+        (link.source_id.as_str(), link.target_id.as_str()).hash(&mut hash);
+    }
+    hash.finish()
+}
+
+fn answer(document: &Document, ask: &Ask, before: Option<&ColourView>, held: Option<Held>) -> Answers {
+    /// Devices listed under a broken rule.
+    const EXPLAINED: usize = 40;
+    let issues = validate(document);
+    let violations = rules::evaluate(document);
+    let reasons = violations
+        .iter()
+        .map(|v| {
+            let few = &v.objects[..v.objects.len().min(EXPLAINED)];
+            (v.rule.clone(), rules::explain_objects(document, v, few))
+        })
+        .collect();
+    let print = fingerprint(document);
+    let held = held
+        .filter(|(before, _)| *before == print)
+        .unwrap_or_else(|| (print, Arc::new(rules::supports(document, &violations))));
+    let marks = RuleMarks {
+        broken: violations.iter().flat_map(|v| v.objects.iter().cloned()).collect(),
+        holds: held.1.as_ref().clone(),
+    };
     Answers {
-        issues: validate(document),
+        fixes: fixes::labels(document, &issues),
+        reasons,
+        marks,
+        held,
+        issues,
         health: analyze_health(document),
-        violations: rules::evaluate(document),
+        violations,
         suggestions: rules::suggest_rules(document),
         colour: ask.colour.map(|by| colour_view(document, by, before)),
         path: ask.path.as_ref().map(|(from, to)| reach::trace(document, from, to)),

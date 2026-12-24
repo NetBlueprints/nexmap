@@ -11,7 +11,7 @@ use gpui_kit::{
     size,
 };
 use nexmap_app::editor::{Canvas, Event, Plane, Session, Tab, Tool, Workbench};
-use nexmap_model::{Device, DeviceType, Document, Id, Link, ObjectContent, Subnet};
+use nexmap_model::{Device, DeviceType, Document, Id, Link, ObjectContent, RuleKind, Subnet};
 
 /// Two devices, 200 apart. The canvas fits them, so positions come from the view.
 fn design() -> Document {
@@ -645,6 +645,10 @@ fn time_dragging_in_a_large_design(cx: &mut TestAppContext) {
         let link = Link::new(format!("d{from}").into(), format!("d{}", from + step).into(), layer.clone());
         document.links.insert(Link { name: Some(format!("Link {i}")), ..link });
     }
+    // Thousands of devices carry a badge.
+    use nexmap_engine::rules::make_rule;
+    document.custom_rules.insert(make_rule(RuleKind::Naming, "switch", "SW-#", 0));
+    document.custom_rules.insert(make_rule(RuleKind::Connectivity, "server", "switch", 1));
     let (bench, cx) = bench(document, cx);
     for (what, near) in [("whole design", false), ("close up", true)] {
         if near {
