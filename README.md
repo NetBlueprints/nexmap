@@ -32,6 +32,13 @@ single points of failure and shows what would break, while you work.
 The Windows and macOS versions are not signed yet, so the system warns you the first
 time. The release notes say how to open them.
 
+## Help test it
+
+I can't test every version of the app on every system. If something doesn't work for
+you, please [report it](https://github.com/NetBlueprints/nexmap/issues/new/choose) and
+say which system and which file you used. Every report makes NexMap better. Fixes are
+just as welcome: see [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## What it does
 
 **See what breaks before it does.** Fail any device and watch who loses their
