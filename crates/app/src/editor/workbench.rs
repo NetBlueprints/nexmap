@@ -1,0 +1,1001 @@
+//! The network editor's window: the canvas and everything around it.
+
+use std::time::Duration;
+
+use gpui_kit::{
+    component::{
+        ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _,
+        button::{Button, ButtonVariants as _},
+        menu::{DropdownMenu as _, PopupMenuItem},
+    },
+    prelude::FluentBuilder as _,
+    *,
+};
+use nexmap_art::Icon;
+use nexmap_engine::{Severity, topology::display_name};
+use nexmap_model::{Camera, Document, Id, Point, Projection, View};
+use nexmap_plan::colour::ColourBy;
+
+use super::{
+    actions::*,
+    analysis::Analysis,
+    canvas::{Canvas, CanvasEvent},
+    fields::{self, Field, icon_button},
+    floating::afloat,
+    inspector::Inspector,
+    library::{Carried, Library, LibraryEvent, art},
+    panels::{Panel, PanelEvent, Tab},
+    picker::{Choice, Picker, PickerEvent},
+    scene::Plane,
+    session::{Event, Notice, Session},
+    viewport::Viewport,
+};
+use crate::{
+    assets::icon,
+    audio::{self, Sound},
+    theme::{MONO, Signal},
+    ui::{Tone, eyebrow},
+};
+
+/// Things that belong to the app rather than to the design. The shell acts on them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkbenchEvent {
+    /// Leave the project and go back to the list of them.
+    Home,
+    Save,
+    Export,
+    Import,
+    /// Show the same project's racks.
+    OpenRacks,
+    /// Ask for an earlier version, then give it to [`Workbench::compare_with`].
+    ChooseVersion,
+}
+
+/// Which edge is being dragged, with the pointer and size it started from.
+#[derive(Clone, Copy)]
+struct Resizing {
+    side: Side,
+    from: Pixels,
+    size: Pixels,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Side {
+    Left,
+    Right,
+    Bottom,
+}
+
+struct Pane {
+    open: bool,
+    size: Pixels,
+    range: (Pixels, Pixels),
+}
+
+impl Pane {
+    fn resize(&mut self, to: Pixels) {
+        self.size = to.clamp(self.range.0, self.range.1);
+    }
+}
+
+pub struct Workbench {
+    session: Entity<Session>,
+    canvas: Entity<Canvas>,
+    library: Entity<Library>,
+    inspector: Entity<Inspector>,
+    panel: Entity<Panel>,
+    analysis: Entity<Analysis>,
+    left: Pane,
+    right: Pane,
+    bottom: Pane,
+    resizing: Option<Resizing>,
+    /// Panels are chosen to suit the window the first time its size is known.
+    settled: bool,
+    finding: Option<(Entity<Picker>, Subscription)>,
+    pub(super) views_open: bool,
+    /// What the shell says about saving, when it knows more than "not saved yet".
+    save_note: Option<(Tone, SharedString)>,
+    notice: Option<(Notice, Task<()>)>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl EventEmitter<WorkbenchEvent> for Workbench {}
+
+impl Focusable for Workbench {
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.canvas.focus_handle(cx)
+    }
+}
+
+impl Workbench {
+    pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let canvas = cx.new(|cx| Canvas::new(session.clone(), cx));
+        canvas.update(cx, |canvas, _| canvas.chrome = true);
+        let analysis = cx.new(|cx| Analysis::new(session.clone(), cx));
+        let library = cx.new(|cx| Library::new(session.clone(), window, cx));
+        let inspector = cx.new(|cx| Inspector::new(session.clone(), analysis.clone(), cx));
+        let panel = cx.new(|cx| Panel::new(session.clone(), canvas.clone(), analysis.clone(), window, cx));
+
+        let subscriptions = vec![
+            cx.subscribe(&session, |this, _, event, cx| {
+                if let Event::Notice(notice) = event {
+                    this.say(notice.clone(), cx);
+                }
+                cx.notify();
+            }),
+            cx.subscribe(&library, |this, _, LibraryEvent::Add(carried), cx| {
+                this.add(carried, None, cx);
+            }),
+            cx.subscribe_in(&canvas, window, |this, _, event, _, cx| match event {
+                CanvasEvent::ColourBy(by) => this.colour_by(*by, cx),
+                CanvasEvent::Picked(id) => this.panel.update(cx, |panel, cx| panel.picked(id, cx)),
+                CanvasEvent::StressChanged => cx.notify(),
+            }),
+            cx.observe(&analysis, |this, analysis, cx| {
+                let colour = analysis.read(cx).colour.clone();
+                this.canvas.update(cx, |canvas, cx| {
+                    if canvas.colour.as_ref().map(std::sync::Arc::as_ptr)
+                        != colour.as_ref().map(std::sync::Arc::as_ptr)
+                    {
+                        canvas.set_colour(colour, cx);
+                    }
+                });
+                cx.notify();
+            }),
+            cx.observe(&canvas, |_, _, cx| cx.notify()),
+            cx.subscribe_in(&panel, window, |this, _, event, window, cx| match event {
+                PanelEvent::Open => this.show(Side::Bottom, true, cx),
+                PanelEvent::Close => this.show(Side::Bottom, false, cx),
+                PanelEvent::ChooseVersion => cx.emit(WorkbenchEvent::ChooseVersion),
+                PanelEvent::FocusCanvas => this.canvas.focus_handle(cx).focus(window, cx),
+            }),
+        ];
+        Self {
+            session,
+            canvas,
+            library,
+            inspector,
+            panel,
+            analysis,
+            left: Pane { open: true, size: px(236.), range: (px(200.), px(420.)) },
+            right: Pane { open: true, size: px(292.), range: (px(248.), px(520.)) },
+            bottom: Pane { open: false, size: px(248.), range: (px(140.), px(640.)) },
+            resizing: None,
+            settled: false,
+            finding: None,
+            views_open: false,
+            save_note: None,
+            notice: None,
+            _subscriptions: subscriptions,
+        }
+    }
+
+    pub fn session(&self) -> &Entity<Session> {
+        &self.session
+    }
+
+    pub fn canvas(&self) -> &Entity<Canvas> {
+        &self.canvas
+    }
+
+    pub fn panel(&self) -> &Entity<Panel> {
+        &self.panel
+    }
+
+    /// Replaces what the bars say about saving. `None` goes back to working it out
+    /// from the design.
+    pub fn set_save_note(&mut self, note: Option<(Tone, SharedString)>, cx: &mut Context<Self>) {
+        self.save_note = note;
+        cx.notify();
+    }
+
+    /// Shows how the design differs from an earlier one.
+    pub fn compare_with(&mut self, name: impl Into<SharedString>, before: Document, cx: &mut Context<Self>) {
+        self.panel.update(cx, |panel, cx| panel.compare_with(name.into(), before, cx));
+    }
+
+    /// Opens the text editor on some NexText, which changes nothing until it is applied.
+    pub fn open_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.panel.update(cx, |panel, cx| {
+            panel.open(Tab::Text, cx);
+            panel.set_text(text, window, cx);
+        });
+    }
+
+    /// Opens one of the panels along the bottom.
+    pub fn open_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        self.panel.update(cx, |panel, cx| panel.open(tab, cx));
+    }
+
+    /// Shows a few words for a moment.
+    pub fn say(&mut self, notice: Notice, cx: &mut Context<Self>) {
+        audio::play(if notice.refused { Sound::Error } else { Sound::Success }, cx);
+        let gone = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(6)).await;
+            let _ = this.update(cx, |this, cx| {
+                this.notice = None;
+                cx.notify();
+            });
+        });
+        self.notice = Some((notice, gone));
+        cx.notify();
+    }
+
+    /// Colours the drawing by VLAN, subnet, place, status or vendor.
+    pub fn colour_by(&mut self, by: Option<ColourBy>, cx: &mut Context<Self>) {
+        self.analysis.update(cx, |analysis, cx| analysis.set_colour_by(by, cx));
+        if by.is_none() {
+            self.canvas.update(cx, |canvas, cx| canvas.set_colour(None, cx));
+        }
+    }
+
+    fn pane(&mut self, side: Side) -> &mut Pane {
+        match side {
+            Side::Left => &mut self.left,
+            Side::Right => &mut self.right,
+            Side::Bottom => &mut self.bottom,
+        }
+    }
+
+    fn show(&mut self, side: Side, open: bool, cx: &mut Context<Self>) {
+        let pane = self.pane(side);
+        if pane.open != open {
+            pane.open = open;
+            audio::play(if open { Sound::Open } else { Sound::Close }, cx);
+            if side == Side::Bottom {
+                self.panel.update(cx, |panel, cx| panel.set_shown(open, cx));
+            }
+            cx.notify();
+        }
+    }
+
+    fn toggle(&mut self, side: Side, cx: &mut Context<Self>) {
+        let open = !self.pane(side).open;
+        self.show(side, open, cx);
+    }
+
+    fn add(&mut self, carried: &Carried, at: Option<Point>, cx: &mut Context<Self>) {
+        let id = self.canvas.update(cx, |canvas, cx| canvas.add_device(carried.kind.clone(), at, cx));
+        if let (Some(id), Some(hardware)) = (id, carried.hardware) {
+            self.session.update(cx, |session, cx| {
+                session.edit("Add hardware", cx, |document| {
+                    document.devices.update(id.as_str(), |d| hardware.apply(d));
+                })
+            });
+        }
+    }
+
+    /// Runs something the canvas knows how to do, whichever panel has the keyboard.
+    fn on_canvas(&self, action: &dyn Action, window: &mut Window, cx: &mut Context<Self>) {
+        self.canvas.focus_handle(cx).focus(window, cx);
+        window.dispatch_action(action.boxed_clone(), cx);
+    }
+
+    pub(super) fn find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let document = self.session.read(cx).document();
+        let text = |t: &Option<String>| t.clone().unwrap_or_default();
+        let devices = document.devices.iter().map(|d| Choice {
+            key: d.id.to_string().into(),
+            icon: art(&d.device_type).icon(),
+            title: display_name(d).to_owned().into(),
+            detail: text(&d.management_ip).into(),
+            also: format!(
+                "{} {} {} {} {} {}",
+                d.device_type.label(),
+                text(&d.role),
+                text(&d.vendor),
+                text(&d.model),
+                text(&d.location),
+                text(&d.asset_tag)
+            )
+            .to_lowercase(),
+        });
+        let links = document.links.iter().filter_map(|l| {
+            Some(Choice {
+                key: l.id.to_string().into(),
+                icon: Icon::Link,
+                title: l.name.clone().filter(|n| !n.is_empty())?.into(),
+                detail: text(&l.bandwidth).into(),
+                also: String::new(),
+            })
+        });
+        let choices: Vec<Choice> = devices.chain(links).collect();
+        let picker = cx.new(|cx| {
+            Picker::new(choices, "Find a device or link", "Nothing here matches that.", window, cx)
+        });
+        picker.update(cx, |picker, cx| picker.focus(window, cx));
+        let picked = cx.subscribe_in(&picker, window, |this, _, event, window, cx| {
+            if let PickerEvent::Picked(key) = event {
+                let id = Id::from(key.as_ref());
+                this.session.update(cx, |session, cx| session.reveal(vec![id], cx));
+            }
+            this.finding = None;
+            this.canvas.focus_handle(cx).focus(window, cx);
+            cx.notify();
+        });
+        self.finding = Some((picker, picked));
+        cx.notify();
+    }
+
+    /// Moves the keyboard round the canvas and the panels that are open.
+    fn next_region(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let mut regions = vec![self.canvas.focus_handle(cx)];
+        if self.right.open {
+            regions.push(self.inspector.read(cx).focus.clone());
+        }
+        if self.bottom.open {
+            regions.push(self.panel.read(cx).focus.clone());
+        }
+        if self.left.open {
+            regions.push(self.library.read(cx).focus.clone());
+        }
+        let here = regions.iter().position(|r| r.contains_focused(window, cx)).unwrap_or(0) as isize;
+        let next = (here + by).rem_euclid(regions.len() as isize) as usize;
+        if let Some(region) = regions.get(next) {
+            region.focus(window, cx);
+            // Panels hand the keyboard to their first control.
+            if next > 0 {
+                window.focus_next(cx);
+            }
+        }
+        cx.notify();
+    }
+
+    fn save_view(&mut self, cx: &mut Context<Self>) {
+        let canvas = self.canvas.read(cx);
+        let (viewport, plane, blueprint) = (canvas.viewport(), canvas.plane(), canvas.is_blueprint());
+        self.session.update(cx, |session, cx| {
+            let document = session.document();
+            let mut view = View::new(format!("View {}", document.views.len() + 1));
+            view.hidden_layers =
+                document.layers.iter().filter(|l| !l.visible).map(|l| l.id.clone()).collect();
+            view.camera =
+                Some(Camera { tx: viewport.offset.x, ty: viewport.offset.y, scale: viewport.scale });
+            view.projection = Some(match (plane, blueprint) {
+                (Plane::Iso, _) => Projection::Iso,
+                (_, true) => Projection::Blueprint,
+                _ => Projection::Flat,
+            });
+            session.edit("Save view", cx, |document| {
+                document.views.insert(view);
+            })
+        });
+    }
+
+    fn show_view(&mut self, id: &Id, cx: &mut Context<Self>) {
+        let Some(view) = self.session.read(cx).document().views.get(id.as_str()).cloned() else { return };
+        self.session.update(cx, |session, cx| {
+            let layers: Vec<Id> = session.document().layers.ids().cloned().collect();
+            session.edit("Show view", cx, |document| {
+                for id in &layers {
+                    let visible = !view.hidden_layers.contains(id);
+                    document.layers.update(id.as_str(), |l| l.visible = visible);
+                }
+            })
+        });
+        self.canvas.update(cx, |canvas, cx| {
+            match view.projection {
+                Some(Projection::Iso) => canvas.set_plane(Plane::Iso, cx),
+                Some(_) => canvas.set_plane(Plane::Flat, cx),
+                None => {}
+            }
+            canvas.set_blueprint(view.projection == Some(Projection::Blueprint), cx);
+            if let Some(camera) = view.camera
+                && camera.scale.is_finite()
+                && camera.tx.is_finite()
+                && camera.ty.is_finite()
+            {
+                let scale = camera.scale.clamp(super::viewport::MIN_SCALE, super::viewport::MAX_SCALE);
+                canvas.set_viewport(Viewport { offset: Point { x: camera.tx, y: camera.ty }, scale }, cx);
+            }
+        });
+    }
+
+    fn save_state(&self, cx: &App) -> (Tone, SharedString) {
+        self.save_note.clone().unwrap_or_else(|| {
+            if self.session.read(cx).has_unsaved_changes() {
+                (Tone::Warning, "Not saved yet".into())
+            } else {
+                (Tone::Good, "Saved".into())
+            }
+        })
+    }
+
+    fn top_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let narrow = window.viewport_size().width < px(1080.);
+        let (tone, saved) = self.save_state(cx);
+        let editor = self.session.read(cx).editor();
+        let hint = |what: &str, label: Option<&str>| match label {
+            Some(label) => format!("{what} {}", label.to_lowercase()),
+            None => format!("Nothing to {}", what.to_lowercase()),
+        };
+        let undo = (hint("Undo", editor.undo_label()), editor.undo_label().is_none());
+        let redo = (hint("Redo", editor.redo_label()), editor.redo_label().is_none());
+        let project = Id::from("project");
+        // The field is as wide as the name, so the unsaved mark stays beside it.
+        let letters = self.session.read(cx).document().project.name.chars().count() as f32;
+        let name_width = (letters * 7.6 + 20.).clamp(90., if narrow { 170. } else { 260. });
+        let theme = cx.theme();
+        let (border, page) = (theme.border, theme.title_bar);
+        let rule = || div().w(px(1.)).h(px(18.)).mx_1p5().bg(border);
+        let this = cx.weak_entity();
+        let emit = |event: WorkbenchEvent| {
+            let this = this.clone();
+            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                let _ = this.update(cx, |_, cx| cx.emit(event));
+            }
+        };
+        let views_list = self.views_open.then(|| self.views_list(window, cx));
+        let views = self.session.read(cx).document().views.len();
+
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_0p5()
+            .h(px(44.))
+            .px_2()
+            .bg(page)
+            .border_b_1()
+            .border_color(border)
+            .child(icon_button("home", Icon::ArrowLeft, "All projects").on_click(emit(WorkbenchEvent::Home)))
+            .child(rule())
+            .child(div().w(px(name_width)).font_weight(FontWeight::SEMIBOLD).child(fields::cell(
+                &self.session,
+                Field::ProjectName,
+                &project,
+                window,
+                cx,
+            )))
+            .child(
+                div()
+                    .id("saved")
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .px_1()
+                    .tooltip({
+                        let saved = saved.clone();
+                        move |window, cx| component::tooltip::Tooltip::new(saved.clone()).build(window, cx)
+                    })
+                    .when(tone != Tone::Good, |el| {
+                        el.child(div().size(px(6.)).rounded_full().bg(tone.colour(cx)))
+                    }),
+            )
+            .child(rule())
+            .child(
+                icon_button("undo", Icon::Undo, "Undo")
+                    .tooltip(undo.0)
+                    .disabled(undo.1)
+                    .on_click(cx.listener(|this, _, window, cx| this.on_canvas(&Undo, window, cx))),
+            )
+            .child(
+                icon_button("redo", Icon::Redo, "Redo")
+                    .tooltip(redo.0)
+                    .disabled(redo.1)
+                    .on_click(cx.listener(|this, _, window, cx| this.on_canvas(&Redo, window, cx))),
+            )
+            .child(
+                div()
+                    .relative()
+                    .child(
+                        Button::new("views")
+                            .ghost()
+                            .small()
+                            .icon(icon(Icon::Show))
+                            .when(!narrow, |b| {
+                                b.label(if views > 0 { format!("Views {views}") } else { "Views".into() })
+                            })
+                            .accessibility_label("Saved views")
+                            .tooltip("Saved views")
+                            .selected(self.views_open)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.views_open = !this.views_open;
+                                cx.notify();
+                            })),
+                    )
+                    .children(views_list),
+            )
+            .child(div().flex_1())
+            .child(
+                Button::new("find")
+                    .outline()
+                    .small()
+                    .icon(icon(Icon::Search))
+                    .when(!narrow, |b| {
+                        b.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .w(px(150.))
+                                .text_color(cx.theme().muted_foreground)
+                                .child("Find a device")
+                                .child(div().font_family(MONO).text_size(px(10.)).child(shortcut("F"))),
+                        )
+                    })
+                    .accessibility_label("Find a device")
+                    .on_click(cx.listener(|this, _, window, cx| this.find(window, cx))),
+            )
+            .child(rule())
+            .child(
+                Button::new("racks")
+                    .ghost()
+                    .small()
+                    .icon(icon(Icon::Rack))
+                    .when(!narrow, |b| b.label("Racks"))
+                    .accessibility_label("Open the rack designer")
+                    .tooltip("Open the rack designer")
+                    .on_click(emit(WorkbenchEvent::OpenRacks)),
+            )
+            .child(icon_button("more", Icon::More, "More").dropdown_menu_with_anchor(Anchor::TopRight, {
+                let this = cx.entity();
+                let focus = self.canvas.focus_handle(cx);
+                let snap = self.canvas.read(cx).grid_snap;
+                move |menu, _, _| {
+                    let open = |tab: Tab| {
+                        let this = this.clone();
+                        move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                            this.update(cx, |this, cx| this.open_tab(tab, cx));
+                        }
+                    };
+                    menu.action_context(focus.clone())
+                        .min_w(px(220.))
+                        .item(
+                            PopupMenuItem::new("Edit as text")
+                                .icon(icon(Icon::Terminal))
+                                .on_click(open(Tab::Text)),
+                        )
+                        .item(
+                            PopupMenuItem::new("Compare versions")
+                                .icon(icon(Icon::Compare))
+                                .on_click(open(Tab::Compare)),
+                        )
+                        .separator()
+                        .menu_with_icon("Assign addresses", icon(Icon::Address), Box::new(AssignAddresses))
+                        .menu_with_icon("Arrange in rows", icon(Icon::Topology), Box::new(ArrangeInRows))
+                        .item(
+                            PopupMenuItem::new("Snap to grid").checked(snap).action(Box::new(ToggleGridSnap)),
+                        )
+                        .separator()
+                        .menu_with_icon("Import", icon(Icon::Import), Box::new(Import))
+                }
+            }))
+            .child(
+                Button::new("export")
+                    .outline()
+                    .small()
+                    .icon(icon(Icon::Export))
+                    .when(!narrow, |b| b.label("Export"))
+                    .accessibility_label("Export")
+                    .on_click(emit(WorkbenchEvent::Export)),
+            )
+            .child(
+                Button::new("save")
+                    .primary()
+                    .small()
+                    .ml_1()
+                    .label("Save")
+                    .on_click(emit(WorkbenchEvent::Save)),
+            )
+            .child(rule())
+            .children(
+                [
+                    ("library", Icon::SidebarLeft, "Library", Side::Left, self.left.open),
+                    ("panels", Icon::BottomPanel, "Panels", Side::Bottom, self.bottom.open),
+                    ("inspector", Icon::SidebarRight, "Inspector", Side::Right, self.right.open),
+                ]
+                .map(|(id, glyph, name, side, open)| {
+                    icon_button(id, glyph, name)
+                        .selected(open)
+                        .toggled(open)
+                        .on_click(cx.listener(move |this, _, _, cx| this.toggle(side, cx)))
+                }),
+            )
+    }
+
+    fn views_list(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let views: Vec<Id> = self.session.read(cx).document().views.ids().cloned().collect();
+        let muted = cx.theme().muted_foreground;
+        let rows: Vec<Div> = views
+            .iter()
+            .map(|id| {
+                let (show, gone) = (id.clone(), id.clone());
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(div().flex_1().child(fields::cell(&self.session, Field::ViewName, id, window, cx)))
+                    .child(
+                        Button::new(ElementId::Name(format!("show-{id}").into()))
+                            .outline()
+                            .xsmall()
+                            .label("Show")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.show_view(&show, cx);
+                                this.views_open = false;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        icon_button(
+                            ElementId::Name(format!("drop-{id}").into()),
+                            Icon::Close,
+                            "Delete this view",
+                        )
+                        .xsmall()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.session.update(cx, |session, cx| {
+                                session.edit("Delete view", cx, |document| {
+                                    document.views.remove(gone.as_str());
+                                })
+                            });
+                        })),
+                    )
+            })
+            .collect();
+        let empty = rows.is_empty();
+        let list = afloat(cx)
+            .id("views-list")
+            .w(px(260.))
+            .p_2()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.views_open = false;
+                cx.notify();
+            }))
+            .child(div().px_1().pb_0p5().child(eyebrow("Views", cx)))
+            .when(empty, |el| {
+                el.child(div().px_1().pb_1().text_xs().text_color(muted).child(
+                    "A view keeps the zoom, the position and which layers show, so you can come back to it.",
+                ))
+            })
+            .children(rows)
+            .child(
+                Button::new("save-view")
+                    .outline()
+                    .small()
+                    .icon(icon(Icon::Plus))
+                    .label("Keep this view")
+                    .on_click(cx.listener(|this, _, _, cx| this.save_view(cx))),
+            );
+        deferred(anchored().snap_to_window_with_margin(px(8.)).child(div().pt(px(4.)).child(list)))
+            .into_any_element()
+    }
+
+    fn status_bar(&self, cx: &mut Context<Self>) -> Div {
+        let (tone, saved) = self.save_state(cx);
+        let session = self.session.read(cx);
+        let document = session.document();
+        let analysis = self.analysis.read(cx);
+        let count = |n: usize, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
+        let of = |s: Severity| analysis.issues.iter().filter(|i| i.severity() == s).count();
+        let (errors, warnings) = (of(Severity::Error), of(Severity::Warning));
+        let (issue_tone, issues) = match (analysis.ready, errors, warnings) {
+            (false, ..) => (Tone::Neutral, "Checking".to_owned()),
+            (_, 0, 0) => (Tone::Good, "All clear".to_owned()),
+            (_, 0, w) => (Tone::Warning, count(w, "warning")),
+            (_, e, 0) => (Tone::Bad, count(e, "error")),
+            (_, e, w) => (Tone::Bad, format!("{}, {}", count(e, "error"), count(w, "warning"))),
+        };
+        let selected = session.selection().len();
+        let theme = cx.theme();
+        let (muted, border, hover, ring) = (theme.muted_foreground, theme.border, theme.accent, theme.ring);
+        let dot = |tone: Tone| div().size(px(6.)).flex_none().rounded_full().bg(tone.colour(cx));
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_4()
+            .h(px(26.))
+            .px_3()
+            .border_t_1()
+            .border_color(border)
+            .bg(theme.title_bar)
+            .text_xs()
+            .text_color(muted)
+            .child(div().flex().items_center().gap_1p5().child(dot(tone)).child(saved))
+            .child(
+                div()
+                    .id("issues")
+                    .tab_index(0)
+                    .role(Role::Button)
+                    .aria_label(format!("{issues}. Show what was found"))
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .px_1p5()
+                    .h(px(20.))
+                    .rounded(px(3.))
+                    .border_1()
+                    .border_color(transparent_black())
+                    .cursor_pointer()
+                    .hover(|el| el.bg(hover))
+                    .focus_visible(|el| el.border_color(ring))
+                    .child(dot(issue_tone))
+                    .child(issues)
+                    .on_click(cx.listener(|this, _, _, cx| this.open_tab(Tab::Checks, cx))),
+            )
+            .child(div().flex_1())
+            .when(selected > 0, |el| {
+                el.child(div().text_color(theme.foreground).child(format!("{selected} selected")))
+            })
+            .child(div().font_family(MONO).child(format!(
+                "{} · {}",
+                count(document.devices.len(), "device"),
+                count(document.links.len(), "link")
+            )))
+    }
+
+    /// The edge of a panel, which can be dragged, or moved with the arrow keys.
+    fn handle(&self, side: Side, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let spark = Signal::of(cx).spark;
+        let upright = side != Side::Bottom;
+        let held = self.resizing.is_some_and(|r| r.side == side);
+        let (name, label) = match side {
+            Side::Left => ("size-left", "Library width"),
+            Side::Right => ("size-right", "Inspector width"),
+            Side::Bottom => ("size-bottom", "Panel height"),
+        };
+        let size = match side {
+            Side::Left => self.left.size,
+            Side::Right => self.right.size,
+            Side::Bottom => self.bottom.size,
+        };
+        div()
+            .id(name)
+            .role(Role::Splitter)
+            .aria_label(label)
+            .aria_numeric_value(f64::from(size))
+            .tab_index(0)
+            .absolute()
+            .map(|el| match side {
+                Side::Left => el.right(px(-3.)).top_0().bottom_0().w(px(6.)).cursor_col_resize(),
+                Side::Right => el.left(px(-3.)).top_0().bottom_0().w(px(6.)).cursor_col_resize(),
+                Side::Bottom => el.top(px(-3.)).left_0().right_0().h(px(6.)).cursor_row_resize(),
+            })
+            .flex()
+            .items_center()
+            .justify_center()
+            .group("handle")
+            .child(
+                div()
+                    .when(upright, |el| el.w(px(1.)).h_full())
+                    .when(!upright, |el| el.h(px(1.)).w_full())
+                    .when(held, |el| el.bg(spark))
+                    .group_hover("handle", |el| el.bg(spark)),
+            )
+            .focus_visible(|el| el.bg(spark.opacity(0.4)))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    let from = if upright { event.position.x } else { event.position.y };
+                    let size = this.pane(side).size;
+                    this.resizing = Some(Resizing { side, from, size });
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            )
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                let by = match (event.keystroke.key.as_str(), side) {
+                    ("right", Side::Left) | ("left", Side::Right) | ("up", Side::Bottom) => px(16.),
+                    ("left", Side::Left) | ("right", Side::Right) | ("down", Side::Bottom) => px(-16.),
+                    _ => return,
+                };
+                let pane = this.pane(side);
+                pane.resize(pane.size + by);
+                cx.stop_propagation();
+                cx.notify();
+            }))
+    }
+
+    fn toast(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (notice, _) = self.notice.as_ref()?;
+        let tone = if notice.refused { Tone::Bad } else { Tone::Good };
+        let colour = tone.colour(cx);
+        Some(
+            div()
+                .absolute()
+                .bottom(px(56.))
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_center()
+                .child(
+                    afloat(cx)
+                        .id("notice")
+                        .role(if notice.refused { Role::Alert } else { Role::Status })
+                        .aria_label(notice.text.clone())
+                        .flex()
+                        .items_center()
+                        .gap_2p5()
+                        .max_w(px(460.))
+                        .pl_3()
+                        .pr_1()
+                        .py_1p5()
+                        .border_color(colour.opacity(0.45))
+                        .text_sm()
+                        .child(
+                            icon(if notice.refused { Icon::Error } else { Icon::Success })
+                                .small()
+                                .text_color(colour),
+                        )
+                        .child(div().min_w_0().child(notice.text.clone()))
+                        .child(icon_button("dismiss", Icon::Close, "Dismiss").xsmall().on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.notice = None;
+                                cx.notify();
+                            }),
+                        )),
+                )
+                .into_any_element(),
+        )
+    }
+
+    fn settle(&mut self, window: &Window) {
+        if self.settled {
+            return;
+        }
+        self.settled = true;
+        let width = window.viewport_size().width;
+        // The drawing keeps the most room. What gives way first is what can be
+        // reached another way: devices can be added by double-clicking.
+        if width < px(1040.) {
+            self.left.open = false;
+            self.right.size = px(264.);
+        }
+        let most = window.viewport_size().height * 0.45;
+        self.bottom.resize(self.bottom.size.min(most));
+    }
+}
+
+/// A shortcut with Command or Control, written the way the system does.
+fn shortcut(key: &str) -> String {
+    if cfg!(target_os = "macos") { format!("⌘{key}") } else { format!("Ctrl {key}") }
+}
+
+impl Render for Workbench {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.settle(window);
+        let theme = cx.theme();
+        let (page, ink, border) = (theme.background, theme.foreground, theme.border);
+        let top_bar = self.top_bar(window, cx);
+        let (left, right, bottom) = (self.left.open, self.right.open, self.bottom.open);
+
+        let centre = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(self.canvas.clone())
+                    .on_drop(cx.listener(|this, carried: &Carried, window, cx| {
+                        let at = this.canvas.read(cx).place_at(window.mouse_position());
+                        this.add(carried, at, cx);
+                        this.canvas.focus_handle(cx).focus(window, cx);
+                    }))
+                    .children(self.toast(cx))
+                    .children(self.finding.as_ref().map(|(picker, _)| {
+                        deferred(
+                            div()
+                                .absolute()
+                                .top_3()
+                                .left_0()
+                                .right_0()
+                                .flex()
+                                .justify_center()
+                                .child(picker.clone()),
+                        )
+                    })),
+            )
+            .child(
+                div()
+                    .relative()
+                    .flex_none()
+                    .border_t_1()
+                    .border_color(border)
+                    .when(bottom, |el| el.h(self.bottom.size))
+                    .child(self.panel.clone())
+                    .when(bottom, |el| el.child(self.handle(Side::Bottom, cx))),
+            );
+
+        div()
+            .id("workbench")
+            .key_context("Workbench")
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(page)
+            .text_color(ink)
+            .text_sm()
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                let Some(held) = this.resizing else { return };
+                if event.pressed_button != Some(MouseButton::Left) {
+                    this.resizing = None;
+                } else {
+                    let moved = match held.side {
+                        Side::Left => event.position.x - held.from,
+                        Side::Right => held.from - event.position.x,
+                        Side::Bottom => held.from - event.position.y,
+                    };
+                    this.pane(held.side).resize(held.size + moved);
+                }
+                cx.notify();
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    if this.resizing.take().is_some() {
+                        cx.notify();
+                    }
+                }),
+            )
+            .on_action(cx.listener(|this, a: &Undo, window, cx| this.on_canvas(a, window, cx)))
+            .on_action(cx.listener(|this, a: &Redo, window, cx| this.on_canvas(a, window, cx)))
+            .on_action(cx.listener(|this, a: &TidyUp, window, cx| this.on_canvas(a, window, cx)))
+            .on_action(cx.listener(|this, _: &Fit, _, cx| this.canvas.update(cx, Canvas::fit)))
+            .on_action(cx.listener(|this, _: &ZoomIn, _, cx| {
+                this.canvas.update(cx, |canvas, cx| canvas.zoom(1.25, cx));
+            }))
+            .on_action(cx.listener(|this, _: &ZoomOut, _, cx| {
+                this.canvas.update(cx, |canvas, cx| canvas.zoom(0.8, cx));
+            }))
+            .on_action(cx.listener(|this, _: &Find, window, cx| this.find(window, cx)))
+            .on_action(cx.listener(|_, _: &Export, _, cx| cx.emit(WorkbenchEvent::Export)))
+            .on_action(cx.listener(|_, _: &Import, _, cx| cx.emit(WorkbenchEvent::Import)))
+            .on_action(cx.listener(|this, _: &ToggleLibrary, _, cx| this.toggle(Side::Left, cx)))
+            .on_action(cx.listener(|this, _: &ToggleInspector, _, cx| this.toggle(Side::Right, cx)))
+            .on_action(cx.listener(|this, _: &TogglePanel, _, cx| this.toggle(Side::Bottom, cx)))
+            .on_action(cx.listener(|this, _: &NextRegion, window, cx| this.next_region(1, window, cx)))
+            .on_action(cx.listener(|this, _: &PreviousRegion, window, cx| this.next_region(-1, window, cx)))
+            .on_action(cx.listener(|this, _: &OpenNexText, _, cx| this.open_tab(Tab::Text, cx)))
+            .on_action(cx.listener(|this, _: &CompareVersions, _, cx| this.open_tab(Tab::Compare, cx)))
+            .on_action(cx.listener(|this, _: &ShowIssues, _, cx| this.open_tab(Tab::Checks, cx)))
+            .on_action(cx.listener(|this, _: &CheckPath, _, cx| {
+                this.open_tab(Tab::Path, cx);
+                this.panel.update(cx, |panel, cx| panel.path_from_selection(cx));
+            }))
+            .child(top_bar)
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .when(left, |el| {
+                        el.child(
+                            div()
+                                .relative()
+                                .flex_none()
+                                .w(self.left.size)
+                                .h_full()
+                                .border_r_1()
+                                .border_color(border)
+                                .child(self.library.clone())
+                                .child(self.handle(Side::Left, cx)),
+                        )
+                    })
+                    .child(centre)
+                    .when(right, |el| {
+                        el.child(
+                            div()
+                                .relative()
+                                .flex_none()
+                                .w(self.right.size)
+                                .h_full()
+                                .border_l_1()
+                                .border_color(border)
+                                .child(self.inspector.clone())
+                                .child(self.handle(Side::Right, cx)),
+                        )
+                    }),
+            )
+            .child(self.status_bar(cx))
+    }
+}

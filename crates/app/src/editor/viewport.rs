@@ -44,8 +44,9 @@ impl Viewport {
 
     /// Centres `content` in a window of the given size, with room around it.
     pub fn fit(content: Rect, width: f64, height: f64) -> Self {
-        const MARGIN: f64 = 72.;
-        let room = |window: f64, content: f64| (window - 2. * MARGIN).max(40.) / content.max(1.);
+        // A small window cannot spare as much.
+        let margin = |window: f64| (window * 0.12).clamp(16., 72.);
+        let room = |window: f64, content: f64| (window - 2. * margin(window)).max(40.) / content.max(1.);
         let scale =
             room(width, content.width).min(room(height, content.height)).clamp(MIN_SCALE, MAX_FIT_SCALE);
         let centre = content.center();

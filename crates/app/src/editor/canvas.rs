@@ -1,117 +1,167 @@
 use std::{
     cell::{Cell, RefCell},
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     rc::Rc,
+    sync::Arc,
+    time::{Duration, Instant},
 };
 
-use gpui_kit::{prelude::FluentBuilder as _, *};
-use nexmap_model::{Id, Point, Rect};
+use gpui_kit::{
+    component::{ActiveTheme as _, menu::PopupMenu},
+    prelude::FluentBuilder as _,
+    *,
+};
+use nexmap_model::{CanvasObject, DeviceType, Id, ObjectContent, Point, Rect, ShapeKind};
+use nexmap_plan::{
+    align::{Guide, SnapIndex},
+    colour::{ColourBy, ColourView, Matches},
+    reach::Reach,
+};
 
 use super::{
-    paint::{Look, paint},
+    actions::*,
+    arrange::{Direction, Edge},
+    editing::Editing,
+    paint::{Look, Overlay, paint},
+    picker::Picker,
+    pictures::Pictures,
+    scene::{Plane, Scene, encloses, widen},
     session::{Event, Session, Tool},
     sprites::Sprites,
+    stress::Stress,
     viewport::Viewport,
 };
-use crate::{
-    audio::{self, Sound},
-    keys,
-};
-
-actions!(
-    canvas,
-    [
-        Undo,
-        Redo,
-        SelectAll,
-        Delete,
-        Cancel,
-        Fit,
-        ZoomIn,
-        ZoomOut,
-        SelectTool,
-        PanTool,
-        ConnectTool,
-        NudgeLeft,
-        NudgeRight,
-        NudgeUp,
-        NudgeDown
-    ]
-);
-
-/// Sets up the canvas shortcuts. Call once, at start-up.
-pub fn init(cx: &mut App) {
-    keys::bind(
-        cx,
-        "Canvas",
-        [
-            ("secondary-z", Box::new(Undo)),
-            ("secondary-shift-z", Box::new(Redo)),
-            ("secondary-y", Box::new(Redo)),
-            ("secondary-a", Box::new(SelectAll)),
-            ("delete", Box::new(Delete)),
-            ("backspace", Box::new(Delete)),
-            ("escape", Box::new(Cancel)),
-            ("secondary-0", Box::new(Fit)),
-            ("secondary-=", Box::new(ZoomIn)),
-            ("secondary--", Box::new(ZoomOut)),
-            ("v", Box::new(SelectTool)),
-            ("h", Box::new(PanTool)),
-            ("c", Box::new(ConnectTool)),
-            ("left", Box::new(NudgeLeft)),
-            ("right", Box::new(NudgeRight)),
-            ("up", Box::new(NudgeUp)),
-            ("down", Box::new(NudgeDown)),
-        ],
-    );
-}
+use crate::audio::{self, Sound};
 
 /// Pointer travel, in pixels, before a press becomes a drag.
 const DRAG_THRESHOLD: f64 = 4.;
 /// Extra room around a device, in pixels, that still counts as hitting it.
 const REACH: f64 = 5.;
+/// How close, in pixels, an edge has to come to another to catch on it.
+const CATCH: f64 = 6.;
+/// The spacing of the optional grid, in scene units.
+const GRID: f64 = 11.;
+const GLIDE: Duration = Duration::from_millis(320);
 
-#[derive(Clone, Default)]
+#[derive(Default)]
 enum Gesture {
     #[default]
     None,
+    /// `menu` is set for the right button: without movement it opens a menu.
     Pan {
+        from: Point,
         last: Point,
+        menu: bool,
     },
-    /// Pressed on a device, but not moved far enough to be a drag yet.
+    /// Pressed on something, but not moved far enough to be a drag yet.
     Press {
         from: Point,
+        /// Pressed on one of several selected things, which a click alone narrows to it.
+        only: Option<Id>,
     },
-    Move {
-        from: Point,
-        origins: Vec<(Id, Point)>,
-    },
+    Move(Move),
     Marquee {
         from: Point,
         to: Point,
+        add: bool,
+    },
+    Lasso {
+        points: Vec<Point>,
         add: bool,
     },
     Connect {
         from: Id,
         to: Point,
     },
+    Zone {
+        from: Point,
+        to: Point,
+    },
+    Resize {
+        id: Id,
+        start: Rect,
+        /// Which edges follow the pointer: -1, 0 or 1 across and down.
+        grip: (i8, i8),
+    },
+    Bend {
+        link: Id,
+        index: usize,
+        /// The bends before the drag, to put back.
+        before: Option<Vec<Point>>,
+    },
+}
+
+struct Move {
+    from: Point,
+    origins: Vec<(Id, Point)>,
+    bends: Vec<(Id, Vec<Point>)>,
+    /// The box around what is being moved, before the drag.
+    area: Option<Rect>,
+    still: SnapIndex,
+}
+
+/// Something open over the canvas.
+pub(super) enum Popup {
+    Menu(Entity<PopupMenu>),
+    /// Choosing what to add at a place on the flat drawing.
+    Add(Entity<Picker>, Point),
+}
+
+/// What the workbench needs to hear about.
+pub enum CanvasEvent {
+    /// Colours were asked for, or turned off.
+    ColourBy(Option<ColourBy>),
+    /// The person picked a device while another part of the app was asking for one.
+    Picked(Id),
+    StressChanged,
 }
 
 /// The network diagram: draws a session and turns pointer input into edits.
 pub struct Canvas {
-    session: Entity<Session>,
-    viewport: Viewport,
+    pub(super) session: Entity<Session>,
+    pub(super) viewport: Viewport,
     /// Where the canvas is in the window, as of the last frame.
-    bounds: Rc<Cell<Bounds<Pixels>>>,
+    pub(super) bounds: Rc<Cell<Bounds<Pixels>>>,
     sprites: Rc<RefCell<Sprites>>,
+    pictures: Rc<RefCell<Pictures>>,
+    pub(super) scene: Rc<Scene>,
+    /// The revision and plane the scene was made for.
+    made_for: Option<(u64, Plane)>,
     gesture: Gesture,
     hovered: Option<Id>,
+    /// The device the keyboard is on.
+    cursor: Option<Id>,
     space_held: bool,
-    /// Fit the design once the canvas knows its size.
-    needs_fit: bool,
-    focus: FocusHandle,
+    space_used: bool,
+    pointer: Option<Point>,
+    guides: Vec<Guide>,
+    /// What was last fitted to the window. It stays fitted as panels open and close,
+    /// until the person moves the view.
+    fitted_to: Option<Rect>,
+    glide: Option<(Viewport, Viewport, Instant)>,
+    pub(super) focus: FocusHandle,
+    pub(super) plane: Plane,
+    pub(super) blueprint: bool,
+    pub(super) minimap: bool,
+    pub(super) grid_snap: bool,
+    /// Tools and controls float over the drawing. Off when only the drawing is wanted.
+    pub(super) chrome: bool,
+    pub(super) colour: Option<Arc<ColourView>>,
+    /// The legend lines picked out, and the one pointed at.
+    pub(super) picks: HashSet<SharedString>,
+    pub(super) pointed: Option<SharedString>,
+    pub(super) picked: Option<Rc<Matches>>,
+    pub(super) route: Option<Rc<Reach>>,
+    pub(super) changed: Option<Rc<HashMap<Id, Hsla>>>,
+    pub(super) stress: Option<Stress>,
+    /// The next device clicked answers a question instead of being selected.
+    pub(super) asking: Option<SharedString>,
+    pub(super) editing: Option<Editing>,
+    pub(super) popup: Option<(gpui_kit::Point<Pixels>, Popup, Subscription)>,
     _session_events: Subscription,
 }
+
+impl EventEmitter<CanvasEvent> for Canvas {}
 
 impl Focusable for Canvas {
     fn focus_handle(&self, _: &App) -> FocusHandle {
@@ -121,19 +171,90 @@ impl Focusable for Canvas {
 
 impl Canvas {
     pub fn new(session: Entity<Session>, cx: &mut Context<Self>) -> Self {
-        let events = cx.subscribe(&session, |_, _, _: &Event, cx| cx.notify());
+        let events = cx.subscribe(&session, |this, _, event: &Event, cx| {
+            match event {
+                Event::Reveal(ids) => this.reveal(ids, cx),
+                Event::Edited => this.after_edit(cx),
+                _ => {}
+            }
+            cx.notify();
+        });
+        let scene = Rc::new(Scene::new(session.read(cx).document(), Plane::Flat));
         Self {
+            made_for: None,
+            fitted_to: scene.bounds,
+            scene,
             session,
             viewport: Viewport::default(),
             bounds: Rc::default(),
             sprites: Rc::default(),
+            pictures: Rc::default(),
             gesture: Gesture::None,
             hovered: None,
+            cursor: None,
             space_held: false,
-            needs_fit: true,
-            focus: cx.focus_handle(),
+            space_used: false,
+            pointer: None,
+            guides: Vec::new(),
+            glide: None,
+            focus: cx.focus_handle().tab_stop(true),
+            plane: Plane::Flat,
+            blueprint: false,
+            minimap: true,
+            grid_snap: false,
+            chrome: false,
+            colour: None,
+            picks: HashSet::new(),
+            pointed: None,
+            picked: None,
+            route: None,
+            changed: None,
+            stress: None,
+            asking: None,
+            editing: None,
+            popup: None,
             _session_events: events,
         }
+    }
+
+    fn after_edit(&mut self, cx: &mut Context<Self>) {
+        self.renew_scene(cx);
+        if let Some(stress) = &mut self.stress {
+            stress.renew(self.session.read(cx).document(), &self.scene);
+        }
+        if self.cursor.as_ref().is_some_and(|id| self.scene.node(id).is_none()) {
+            self.cursor = None;
+        }
+    }
+
+    pub(super) fn renew_scene(&mut self, cx: &App) {
+        let session = self.session.read(cx);
+        let wanted = (session.editor().revision(), self.plane);
+        if self.made_for == Some(wanted) {
+            return;
+        }
+        let same_plane = self.made_for.is_some_and(|(_, plane)| plane == self.plane);
+        let followed =
+            same_plane && Rc::get_mut(&mut self.scene).is_some_and(|scene| scene.follow(session.document()));
+        if !followed {
+            self.scene = Rc::new(Scene::new(session.document(), self.plane));
+        }
+        self.made_for = Some(wanted);
+    }
+
+    /// Nothing is being dragged or drawn.
+    pub(super) fn at_rest(&self) -> bool {
+        matches!(self.gesture, Gesture::None)
+    }
+
+    pub fn set_colour(&mut self, colour: Option<Arc<ColourView>>, cx: &mut Context<Self>) {
+        let changes_room = self.colour.is_some() != colour.is_some();
+        self.colour = colour;
+        self.refresh_picks(cx);
+        if changes_room {
+            self.keep_fitted(cx);
+        }
+        cx.notify();
     }
 
     /// A window position as canvas pixels.
@@ -142,131 +263,524 @@ impl Canvas {
         Point { x: p.x.into(), y: p.y.into() }
     }
 
-    fn centre(&self) -> Point {
-        let size = self.bounds.get().size;
-        Point { x: f64::from(size.width) / 2., y: f64::from(size.height) / 2. }
+    /// Canvas pixels as a window position.
+    pub(super) fn in_window(&self, at: Point) -> gpui_kit::Point<Pixels> {
+        self.bounds.get().origin + point(px(at.x as f32), px(at.y as f32))
     }
 
-    pub fn fit(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn window_size(&self) -> (f64, f64) {
         let size = self.bounds.get().size;
-        if let Some(content) = self.session.read(cx).bounds() {
-            self.viewport = Viewport::fit(content, size.width.into(), size.height.into());
+        (size.width.into(), size.height.into())
+    }
+
+    fn centre(&self) -> Point {
+        let (width, height) = self.window_size();
+        Point { x: width / 2., y: height / 2. }
+    }
+
+    /// The middle of what is shown, on the flat drawing.
+    pub fn middle(&self) -> Point {
+        self.plane.unproject(self.viewport.to_scene(self.centre()))
+    }
+
+    /// Moves the view there smoothly, or at once when motion is reduced.
+    pub(super) fn glide_to(&mut self, to: Viewport, cx: &mut Context<Self>) {
+        self.fitted_to = None;
+        if cx.reduce_motion() || self.viewport == to {
+            self.viewport = to;
+            self.glide = None;
+        } else {
+            self.glide = Some((self.viewport, to, Instant::now()));
         }
         cx.notify();
     }
 
-    fn device_at(&self, at: Point, cx: &App) -> Option<Id> {
+    /// Room that the floating controls take: left, top and bottom.
+    fn insets(&self) -> (f64, f64, f64) {
+        if !self.chrome {
+            return (0., 0., 0.);
+        }
+        let legend = if self.colour.is_some() && self.window_size().0 > 700. { 236. } else { 0. };
+        (legend, 44., if self.stress.is_some() { 72. } else { 0. })
+    }
+
+    /// The view that shows an area clear of the floating controls.
+    fn view_of(&self, area: Rect, (width, height): (f64, f64)) -> Viewport {
+        let (left, top, bottom) = self.insets();
+        // A blueprint has its sheet around the drawing.
+        let area = if self.blueprint { super::paint::sheet_around(area) } else { area };
+        let mut to = Viewport::fit(area, width - left, height - top - bottom);
+        to.offset.x += left;
+        to.offset.y += top;
+        to
+    }
+
+    fn fitted(&self, area: Rect) -> Viewport {
+        self.view_of(area, self.window_size())
+    }
+
+    /// Fits again after the room for the drawing changed, if it was fitted before.
+    pub(super) fn keep_fitted(&mut self, cx: &mut Context<Self>) {
+        if let Some(area) = self.fitted_to {
+            self.glide_to(self.fitted(area), cx);
+            self.fitted_to = Some(area);
+        }
+    }
+
+    pub fn fit(&mut self, cx: &mut Context<Self>) {
+        self.renew_scene(cx);
+        if let Some(content) = self.scene.bounds {
+            self.glide_to(self.fitted(content), cx);
+            self.fitted_to = Some(content);
+        }
+    }
+
+    /// Fits what is selected, or everything when nothing is.
+    pub fn zoom_to_selection(&mut self, cx: &mut Context<Self>) {
+        let selection = self.session.read(cx).selection().clone();
+        match self.scene.area_of(&selection) {
+            Some(area) => self.glide_to(self.fitted(widen(area, 40.)), cx),
+            None => self.fit(cx),
+        }
+    }
+
+    /// Brings things into view, moving no more than needed.
+    fn reveal(&mut self, ids: &[Id], cx: &mut Context<Self>) {
+        self.renew_scene(cx);
+        if let [id] = ids
+            && self.scene.node(id).is_some()
+        {
+            self.cursor = Some(id.clone());
+        }
+        let Some(area) = self.scene.area_of(ids) else { return };
+        let (width, height) = self.window_size();
+        let shown = self.viewport.visible(width, height);
+        let margin = 60. / self.viewport.scale;
+        let room = widen(shown, -margin);
+        let (end, far) =
+            (Point { x: area.x + area.width, y: area.y + area.height }, Point { x: area.x, y: area.y });
+        if room.contains(far) && room.contains(end) && self.viewport.scale >= 0.45 {
+            return;
+        }
+        let mut to = self.viewport;
+        if area.width > shown.width * 0.8 || area.height > shown.height * 0.8 {
+            to = self.fitted(area);
+        } else {
+            to.scale = to.scale.max(0.9);
+            let c = area.center();
+            to.offset = Point { x: width / 2. - c.x * to.scale, y: height / 2. - c.y * to.scale };
+        }
+        self.glide_to(to, cx);
+    }
+
+    pub fn zoom(&mut self, factor: f64, cx: &mut Context<Self>) {
+        let mut to = self.glide.map_or(self.viewport, |(_, to, _)| to);
+        to.zoom(factor, self.centre());
+        self.glide_to(to, cx);
+    }
+
+    pub fn scale(&self) -> f64 {
+        self.viewport.scale
+    }
+
+    pub fn viewport(&self) -> Viewport {
+        self.viewport
+    }
+
+    pub fn set_viewport(&mut self, viewport: Viewport, cx: &mut Context<Self>) {
+        self.glide_to(viewport, cx);
+    }
+
+    pub fn plane(&self) -> Plane {
+        self.plane
+    }
+
+    /// Changes how the drawing is laid out, keeping what is in the middle there.
+    pub fn set_plane(&mut self, plane: Plane, cx: &mut Context<Self>) {
+        if self.plane == plane {
+            return;
+        }
+        let middle = self.middle();
+        self.finish_editing(true, cx);
+        self.plane = plane;
+        self.renew_scene(cx);
+        let (at, centre) = (plane.project(middle), self.centre());
+        self.glide = None;
+        if self.fitted_to.is_some() {
+            self.fitted_to = self.scene.bounds;
+            self.keep_fitted(cx);
+            self.glide = None;
+            self.viewport = self.scene.bounds.map_or(self.viewport, |b| self.fitted(b));
+        } else {
+            self.viewport.offset =
+                Point { x: centre.x - at.x * self.viewport.scale, y: centre.y - at.y * self.viewport.scale };
+        }
+        audio::play(Sound::Toggle, cx);
+        cx.notify();
+    }
+
+    pub fn is_blueprint(&self) -> bool {
+        self.blueprint
+    }
+
+    pub fn set_blueprint(&mut self, blueprint: bool, cx: &mut Context<Self>) {
+        self.blueprint = blueprint;
+        self.keep_fitted(cx);
+        cx.notify();
+    }
+
+    /// The object at a point in the window, topmost first. `inside` counts the
+    /// inside of a zone, not only its edge.
+    fn object_at(&self, at: Point, inside: bool) -> Option<Id> {
+        let p = self.viewport.to_scene(at);
         let reach = REACH / self.viewport.scale;
-        self.session.read(cx).device_at(self.viewport.to_scene(at), reach).map(|d| d.id.clone())
+        let scene = &self.scene;
+        let node = scene.node_at(p, reach).map(|n| &n.id);
+        node.or_else(|| scene.card_at(p).filter(|c| !c.picture).map(|c| &c.id))
+            .or_else(|| scene.wire_at(p, reach).map(|w| &w.id))
+            .or_else(|| scene.zone_at(p, reach, inside).map(|z| &z.id))
+            .or_else(|| if inside { scene.card_at(p).map(|c| &c.id) } else { None })
+            .cloned()
+    }
+
+    /// What a right click lands on.
+    pub(super) fn object_under(&self, at: Point) -> Option<Id> {
+        self.object_at(at, false).or_else(|| self.object_at(at, true))
+    }
+
+    /// Whether nothing at all is drawn at a point.
+    pub(super) fn pointer_is_free(&self, at: Point) -> bool {
+        self.object_under(at).is_none()
+    }
+
+    fn device_at(&self, at: Point) -> Option<Id> {
+        let reach = REACH / self.viewport.scale;
+        self.scene.node_at(self.viewport.to_scene(at), reach).map(|n| n.id.clone())
+    }
+
+    /// A point in canvas pixels on the flat drawing.
+    fn flat(&self, at: Point) -> Point {
+        self.plane.unproject(self.viewport.to_scene(at))
+    }
+
+    /// The one note, zone or picture that shows grips for resizing.
+    pub(super) fn resizable(&self, cx: &App) -> Option<(Id, Rect)> {
+        let session = self.session.read(cx);
+        let [id] = session.selection().iter().collect::<Vec<_>>()[..] else { return None };
+        let object = session.document().objects.get(id.as_str())?;
+        (self.plane == Plane::Flat && session.can_move(id)).then(|| {
+            let shown = self.scene.cards.iter().find(|c| c.id == *id).map(|c| c.area);
+            (id.clone(), shown.unwrap_or(object.bounds()))
+        })
+    }
+
+    pub(super) const GRIPS: [(i8, i8); 8] =
+        [(-1, -1), (0, -1), (1, -1), (1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0)];
+
+    pub(super) fn grip_at(&self, area: Rect, grip: (i8, i8)) -> Point {
+        let place = |low: f64, long: f64, side: i8| low + long * (f64::from(side) + 1.) / 2.;
+        self.viewport
+            .to_screen(Point { x: place(area.x, area.width, grip.0), y: place(area.y, area.height, grip.1) })
+    }
+
+    /// The bends of the one selected link, with its id.
+    pub(super) fn bends(&self, cx: &App) -> Option<(Id, Vec<Point>)> {
+        let session = self.session.read(cx);
+        let [id] = session.selection().iter().collect::<Vec<_>>()[..] else { return None };
+        let link = session.document().links.get(id.as_str())?;
+        Some((id.clone(), link.waypoints.clone().unwrap_or_default()))
     }
 
     fn press(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.finish_editing(true, cx);
+        self.popup = None;
+        self.glide = None;
+        self.renew_scene(cx);
         self.focus.focus(window, cx);
+        // What the press opens may take the keyboard, and must be left to keep it.
+        window.prevent_default();
         let at = self.local(event.position);
         let tool = self.session.read(cx).tool;
         if event.button != MouseButton::Left || self.space_held || tool == Tool::Pan {
-            self.gesture = Gesture::Pan { last: at };
+            self.space_used = self.space_held;
+            let menu = event.button == MouseButton::Right;
+            self.gesture = Gesture::Pan { from: at, last: at, menu };
             return;
         }
-        let hit = self.device_at(at, cx);
+        if self.asking.is_some() {
+            if let Some(id) = self.device_at(at) {
+                self.asking = None;
+                cx.emit(CanvasEvent::Picked(id));
+            }
+            cx.notify();
+            return;
+        }
+        if self.stress.is_some() {
+            match self.device_at(at) {
+                Some(id) => self.toggle_failure(&id, cx),
+                None => self.gesture = Gesture::Pan { from: at, last: at, menu: false },
+            }
+            return;
+        }
+        let near = |p: Point| (p.x - at.x).abs() <= 7. && (p.y - at.y).abs() <= 7.;
+        if tool == Tool::Select {
+            if let Some((id, area)) = self.resizable(cx)
+                && let Some(grip) = Self::GRIPS.into_iter().find(|g| near(self.grip_at(area, *g)))
+            {
+                self.gesture = Gesture::Resize { id, start: area, grip };
+                return;
+            }
+            if let Some((link, bends)) = self.bends(cx)
+                && let Some(index) =
+                    bends.iter().position(|b| near(self.viewport.to_screen(self.plane.project(*b))))
+            {
+                if event.click_count == 2 {
+                    self.remove_bend(&link, index, cx);
+                } else {
+                    self.gesture = Gesture::Bend { link, index, before: Some(bends) };
+                }
+                return;
+            }
+        }
+        let hit = self.object_at(at, false);
+        if event.click_count == 2 && matches!(tool, Tool::Select | Tool::Lasso) {
+            match hit.or_else(|| self.object_at(at, true)) {
+                Some(id) => self.edit_text(&id, window, cx),
+                None => self.open_add(at, window, cx),
+            }
+            return;
+        }
         let add = event.modifiers.shift || event.modifiers.secondary(cx);
+        let plane_point = self.viewport.to_scene(at);
+        let flat = self.flat(at);
         self.gesture = match (tool, hit) {
-            (Tool::Connect, Some(from)) => Gesture::Connect { from, to: self.viewport.to_scene(at) },
+            (Tool::Connect, _) => match self.device_at(at) {
+                Some(from) => Gesture::Connect { from, to: plane_point },
+                None => Gesture::Pan { from: at, last: at, menu: false },
+            },
+            (Tool::Note, _) => {
+                let device = self.device_at(at);
+                self.add_note(flat, device, window, cx);
+                Gesture::None
+            }
+            (Tool::Zone, _) => Gesture::Zone { from: flat, to: flat },
+            (Tool::Lasso, _) => Gesture::Lasso { points: vec![plane_point], add },
             (_, Some(id)) => {
+                let mut only = None;
                 self.session.update(cx, |session, cx| {
                     if add {
                         session.toggle(&id, cx);
                     } else if !session.selection().contains(&id) {
                         session.select(HashSet::from([id.clone()]), false, cx);
+                    } else if session.selection().len() > 1 {
+                        only = Some(id.clone());
                     }
                 });
                 audio::play(Sound::Select, cx);
-                Gesture::Press { from: at }
+                self.cursor = self.scene.node(&id).map(|n| n.id.clone());
+                Gesture::Press { from: at, only }
             }
-            (_, None) => {
-                if !add {
-                    self.session.update(cx, |session, cx| session.select(HashSet::new(), false, cx));
-                }
-                let from = self.viewport.to_scene(at);
-                Gesture::Marquee { from, to: from, add }
-            }
+            (_, None) => Gesture::Marquee { from: plane_point, to: plane_point, add },
         };
         cx.notify();
     }
 
     fn drag(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
         let at = self.local(event.position);
+        self.pointer = Some(at);
         // The button can come up outside the window, where no event reaches us.
         if event.pressed_button.is_none() && !matches!(self.gesture, Gesture::None) {
-            self.release(cx);
+            self.release(None, cx);
         }
-        let scene = self.viewport.to_scene(at);
+        let point = self.viewport.to_scene(at);
+        let flat = self.plane.unproject(point);
         match &mut self.gesture {
             Gesture::None => {
-                let hovered = self.device_at(at, cx);
+                let hovered = self.object_at(at, false);
                 if hovered != self.hovered {
                     self.hovered = hovered;
                     cx.notify();
                 }
             }
-            Gesture::Pan { last } => {
+            Gesture::Pan { from, last, menu } => {
                 let moved = (at.x - last.x, at.y - last.y);
                 *last = at;
+                if (at.x - from.x).hypot(at.y - from.y) >= DRAG_THRESHOLD {
+                    *menu = false;
+                }
                 self.viewport.pan(moved.0, moved.1);
+                self.fitted_to = None;
                 cx.notify();
             }
-            Gesture::Press { from } => {
+            Gesture::Press { from, .. } => {
                 if (at.x - from.x).hypot(at.y - from.y) >= DRAG_THRESHOLD {
-                    let from = self.viewport.to_scene(*from);
-                    let origins = self.session.read(cx).movable_selection();
-                    self.gesture = Gesture::Move { from, origins };
+                    let from = *from;
+                    self.begin_drag(from, cx);
+                    self.drag(event, cx);
                 }
             }
-            Gesture::Move { from, origins } => {
-                let (dx, dy) = (scene.x - from.x, scene.y - from.y);
-                let origins = origins.clone();
-                self.session.update(cx, |session, cx| session.drag_to(&origins, dx, dy, cx));
+            Gesture::Move(held) => {
+                let (mut dx, mut dy) = (flat.x - held.from.x, flat.y - held.from.y);
+                let had = !self.guides.is_empty();
+                self.guides.clear();
+                if let Some(area) = held.area.filter(|_| !event.modifiers.alt) {
+                    let moved = Rect { x: area.x + dx, y: area.y + dy, ..area };
+                    let across = f64::from(self.bounds.get().size.width) / self.viewport.scale;
+                    let snap = held.still.snap(&moved, CATCH / self.viewport.scale, across * 0.6);
+                    let to_grid = |at: f64| (at / GRID).round() * GRID - at;
+                    let grid = |at: f64| if self.grid_snap { to_grid(at) } else { 0. };
+                    dx += snap.dx.unwrap_or_else(|| grid(moved.x));
+                    dy += snap.dy.unwrap_or_else(|| grid(moved.y));
+                    self.guides = snap.guides;
+                }
+                if !had && !self.guides.is_empty() {
+                    audio::play(Sound::Snap, cx);
+                }
+                self.session
+                    .update(cx, |session, cx| session.drag_to(&held.origins, &held.bends, dx, dy, cx));
+                cx.notify();
             }
             Gesture::Marquee { to, .. } => {
-                *to = scene;
+                *to = point;
                 cx.notify();
             }
+            Gesture::Lasso { points, .. } => {
+                let gap = 3. / self.viewport.scale;
+                let far = points.last().is_none_or(|p| (p.x - point.x).hypot(p.y - point.y) > gap);
+                // A long scribble need not be kept point by point.
+                if far && points.len() < 4000 {
+                    points.push(point);
+                    cx.notify();
+                }
+            }
             Gesture::Connect { to, .. } => {
-                *to = scene;
-                self.hovered = self.device_at(at, cx);
+                *to = point;
+                self.hovered = self.device_at(at);
                 cx.notify();
+            }
+            Gesture::Zone { to, .. } => {
+                *to = flat;
+                cx.notify();
+            }
+            Gesture::Resize { id, start, grip } => {
+                let (id, area) = (id.clone(), resized(*start, *grip, point));
+                self.session.update(cx, |session, cx| {
+                    session.drag_edit("Resize", cx, |document| {
+                        document.objects.update(id.as_str(), |o| {
+                            (o.x, o.y, o.width, o.height) = (area.x, area.y, area.width, area.height);
+                        });
+                    });
+                });
+            }
+            Gesture::Bend { link, index, .. } => {
+                let (link, index) = (link.clone(), *index);
+                self.session.update(cx, |session, cx| {
+                    session.drag_edit("Bend link", cx, |document| {
+                        document.links.update(link.as_str(), |l| {
+                            if let Some(bend) = l.waypoints.as_mut().and_then(|w| w.get_mut(index)) {
+                                *bend = flat;
+                            }
+                        });
+                    });
+                });
             }
         }
     }
 
-    fn release(&mut self, cx: &mut Context<Self>) {
+    /// Turns a press into a drag of whatever was pressed.
+    fn begin_drag(&mut self, from: Point, cx: &mut Context<Self>) {
+        let flat = self.flat(from);
+        // A link by itself is bent where it was taken hold of.
+        if let Some((link, before)) = self.bends(cx) {
+            let path = self.scene.wires.iter().find(|w| w.id == link).map(|w| w.path.clone());
+            let index = path.map_or(0, |p| {
+                let along = nearest_leg(&p, self.viewport.to_scene(from));
+                if before.is_empty() { 0 } else { along.min(before.len()) }
+            });
+            self.session.update(cx, |session, cx| {
+                session.drag_edit("Bend link", cx, |document| {
+                    document.links.update(link.as_str(), |l| {
+                        l.waypoints.get_or_insert_default().insert(index, flat);
+                    });
+                });
+            });
+            let before = if before.is_empty() { None } else { Some(before) };
+            self.gesture = Gesture::Bend { link, index, before };
+            return;
+        }
+        let session = self.session.read(cx);
+        let origins = session.movable_selection();
+        let document = session.document();
+        let moving: HashSet<Id> = origins.iter().map(|(id, _)| id.clone()).collect();
+        let area = moving
+            .iter()
+            .filter_map(|id| {
+                let device = document.devices.get(id.as_str()).map(|d| d.bounds());
+                device.or_else(|| document.objects.get(id.as_str()).map(CanvasObject::bounds))
+            })
+            .reduce(|a, b| a.union(&b));
+        self.gesture = Gesture::Move(Move {
+            from: flat,
+            bends: session.moving_bends(&origins),
+            still: SnapIndex::for_drag(document, &moving),
+            origins,
+            area,
+        });
+    }
+
+    fn release(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
+        self.guides.clear();
         match std::mem::take(&mut self.gesture) {
-            Gesture::Move { .. } => {
+            Gesture::Move(_) => {
+                // Labels were only carried along. Now each finds its place again.
+                self.made_for = None;
                 self.session.update(cx, |session, _| session.finish_drag());
                 audio::play(Sound::Place, cx);
             }
+            Gesture::Resize { .. } | Gesture::Bend { .. } => {
+                self.session.update(cx, |session, _| session.finish_drag());
+            }
+            Gesture::Press { only: Some(id), .. } => {
+                self.session.update(cx, |session, cx| session.select(HashSet::from([id]), false, cx));
+            }
             Gesture::Marquee { from, to, add } => {
                 let area = rect_between(from, to);
-                if area.width > 0. || area.height > 0. {
-                    self.session.update(cx, |session, cx| {
-                        let inside = session
-                            .document()
-                            .devices
-                            .iter()
-                            .filter(|d| session.is_visible(&d.layer_id) && d.bounds().intersects(&area))
-                            .map(|d| d.id.clone())
-                            .collect();
-                        session.select(inside, add, cx);
-                    });
+                let travelled = area.width.max(area.height) * self.viewport.scale;
+                if travelled < DRAG_THRESHOLD {
+                    // A click inside a zone takes the zone, but dragging there still selects.
+                    let at = self.viewport.to_screen(from);
+                    let inside: HashSet<Id> = self.object_at(at, true).into_iter().collect();
+                    if !add || !inside.is_empty() {
+                        self.session.update(cx, |session, cx| session.select(inside, add, cx));
+                    }
+                } else {
+                    self.select_where(add, |p| area.intersects(&p), |p| area.contains(p), cx);
                 }
+            }
+            Gesture::Lasso { points, add } => {
+                self.select_where(add, |r| encloses(&points, r.center()), |p| encloses(&points, p), cx);
             }
             Gesture::Connect { from, to } => {
                 let reach = REACH / self.viewport.scale;
-                let target = self.session.read(cx).device_at(to, reach).map(|d| d.id.clone());
+                let target = self.scene.node_at(to, reach).map(|n| n.id.clone());
                 let linked = target
                     .is_some_and(|to| self.session.update(cx, |session, cx| session.connect(&from, &to, cx)));
                 if linked {
                     audio::play(Sound::Connect, cx);
+                }
+            }
+            Gesture::Zone { from, to } => {
+                let mut area = rect_between(from, to);
+                if area.width.max(area.height) * self.viewport.scale < 12. {
+                    area = Rect { x: from.x - 130., y: from.y - 80., width: 260., height: 160. };
+                }
+                if let Some(window) = window {
+                    self.add_zone(area, window, cx);
+                }
+            }
+            Gesture::Pan { from, menu: true, .. } => {
+                if let Some(window) = window {
+                    self.open_menu(from, window, cx);
                 }
             }
             Gesture::None | Gesture::Pan { .. } | Gesture::Press { .. } => {}
@@ -274,7 +788,185 @@ impl Canvas {
         cx.notify();
     }
 
+    /// Selects devices and notes whose boxes match, and links with every point
+    /// inside. Zones count only when wholly inside, because so much stands on them.
+    fn select_where(
+        &mut self,
+        add: bool,
+        touches: impl Fn(Rect) -> bool,
+        holds: impl Fn(Point) -> bool,
+        cx: &mut Context<Self>,
+    ) {
+        let scene = &self.scene;
+        let nodes =
+            scene.nodes.iter().filter(|n| touches(widen(n.tile, -n.tile.width * 0.08))).map(|n| &n.id);
+        let cards = scene.cards.iter().filter(|c| !c.picture && touches(c.area)).map(|c| &c.id);
+        let zones = scene.zones.iter().filter(|z| z.corners.iter().all(|p| holds(*p))).map(|z| &z.id);
+        let mut inside: HashSet<Id> = nodes.chain(cards).chain(zones).cloned().collect();
+        if inside.is_empty() {
+            let wires = scene.wires.iter().filter(|w| w.path.iter().all(|p| holds(*p)));
+            inside = wires.map(|w| w.id.clone()).collect();
+        }
+        self.session.update(cx, |session, cx| session.select(inside, add, cx));
+    }
+
+    pub(super) fn remove_bend(&mut self, link: &Id, index: usize, cx: &mut Context<Self>) {
+        self.session.update(cx, |session, cx| {
+            session.edit("Straighten link", cx, |document| {
+                document.links.update(link.as_str(), |l| {
+                    if let Some(bends) = &mut l.waypoints {
+                        if index < bends.len() {
+                            bends.remove(index);
+                        }
+                        if bends.is_empty() {
+                            l.waypoints = None;
+                        }
+                    }
+                });
+            })
+        });
+    }
+
+    fn add_note(&mut self, at: Point, device: Option<Id>, window: &mut Window, cx: &mut Context<Self>) {
+        // Beside a device, so that the pointer to it can be seen.
+        let place = if device.is_some() { Point { x: at.x + 90., y: at.y - 110. } } else { at };
+        let id = self.session.update(cx, |session, cx| {
+            session.tool = Tool::Select;
+            session.add_object(
+                "Add note",
+                |layer| {
+                    let mut note = CanvasObject::text(place.x, place.y, "", layer);
+                    (note.width, note.height) = (200., 64.);
+                    if let ObjectContent::Text { anchor, font_size, .. } = &mut note.content {
+                        *anchor = device.map(|id| nexmap_model::Anchor::Device { id });
+                        *font_size = Some(13.);
+                    }
+                    note
+                },
+                cx,
+            )
+        });
+        if let Some(id) = id {
+            self.renew_scene(cx);
+            self.edit_text(&id, window, cx);
+        }
+    }
+
+    fn add_zone(&mut self, area: Rect, window: &mut Window, cx: &mut Context<Self>) {
+        let id = self.session.update(cx, |session, cx| {
+            session.tool = Tool::Select;
+            session.add_object(
+                "Add zone",
+                |layer| {
+                    let mut zone = CanvasObject::shape(area, ShapeKind::Rect, layer);
+                    zone.z = Some(-10.);
+                    if let ObjectContent::Shape { label, fill, stroke, .. } = &mut zone.content {
+                        *label = Some("Zone".into());
+                        *fill = Some("#2a6fd614".into());
+                        *stroke = Some("#2a6fd6".into());
+                    }
+                    zone
+                },
+                cx,
+            )
+        });
+        if let Some(id) = id {
+            audio::play(Sound::Place, cx);
+            self.renew_scene(cx);
+            self.edit_text(&id, window, cx);
+        }
+    }
+
+    /// Adds a device at a place on the flat drawing, or in the middle of the view.
+    pub fn add_device(&mut self, kind: DeviceType, at: Option<Point>, cx: &mut Context<Self>) -> Option<Id> {
+        let at = at.unwrap_or_else(|| self.free_middle());
+        let id = self.session.update(cx, |session, cx| session.add_device(kind, at, cx));
+        audio::play(Sound::Place, cx);
+        id
+    }
+
+    /// The middle of the view, moved along if a device already stands there.
+    fn free_middle(&self) -> Point {
+        let middle = self.middle();
+        let taken = |p: Point| {
+            let here = self.plane.project(p);
+            self.scene.nodes.iter().any(|n| {
+                let c = n.tile.center();
+                (c.x - here.x).abs() < 60. && (c.y - here.y).abs() < 60.
+            })
+        };
+        (0..60)
+            .map(|i| {
+                // Outwards in rings of eight.
+                let (ring, step) = (i / 8 + 1, i % 8);
+                let angle = f64::from(step) * std::f64::consts::FRAC_PI_4;
+                let far = if i == 0 { 0. } else { f64::from(ring) * 110. };
+                Point { x: middle.x + angle.cos() * far, y: middle.y + angle.sin() * far }
+            })
+            .find(|p| !taken(*p))
+            .unwrap_or(middle)
+    }
+
+    /// Where the middle of a device, link or note is in the window.
+    pub fn position_of(&self, id: &Id) -> Option<gpui_kit::Point<Pixels>> {
+        let at = match self.scene.wires.iter().find(|w| w.id == *id) {
+            Some(wire) => super::scene::along(&wire.path, 0.5),
+            None => self.scene.area_of([id])?.center(),
+        };
+        Some(self.in_window(self.viewport.to_screen(at)))
+    }
+
+    /// A window position on the flat drawing, if it is over the canvas.
+    pub fn place_at(&self, position: gpui_kit::Point<Pixels>) -> Option<Point> {
+        self.bounds.get().contains(&position).then(|| self.flat(self.local(position)))
+    }
+
+    pub fn start_stress_test(&mut self, cx: &mut Context<Self>) {
+        self.finish_editing(true, cx);
+        self.renew_scene(cx);
+        self.stress = Some(Stress::new(self.session.read(cx).document()));
+        self.session.update(cx, |session, cx| session.select(HashSet::new(), false, cx));
+        self.keep_fitted(cx);
+        cx.emit(CanvasEvent::StressChanged);
+        cx.notify();
+    }
+
+    pub fn end_stress_test(&mut self, cx: &mut Context<Self>) {
+        self.stress = None;
+        self.keep_fitted(cx);
+        cx.emit(CanvasEvent::StressChanged);
+        cx.notify();
+    }
+
+    /// Ends every movement at once, for a still picture.
+    #[cfg(feature = "frames")]
+    pub fn settle(&mut self) {
+        if let Some(stress) = &mut self.stress {
+            stress.settle();
+        }
+        if let Some((_, to, _)) = self.glide.take() {
+            self.viewport = to;
+        }
+    }
+
+    pub fn is_stress_testing(&self) -> bool {
+        self.stress.is_some()
+    }
+
+    /// Fails a device in the stress test, or brings it back.
+    pub fn toggle_failure(&mut self, id: &Id, cx: &mut Context<Self>) {
+        let still = cx.reduce_motion();
+        if let Some(stress) = &mut self.stress {
+            let fails = stress.toggle(id, &self.scene, still);
+            audio::play(if fails { Sound::Fail } else { Sound::Recover }, cx);
+            self.cursor = Some(id.clone());
+            cx.emit(CanvasEvent::StressChanged);
+            cx.notify();
+        }
+    }
+
     fn scroll(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
+        (self.glide, self.fitted_to) = (None, None);
         let delta = event.delta.pixel_delta(px(20.));
         let (dx, dy) = (f64::from(delta.x), f64::from(delta.y));
         if event.modifiers.secondary(cx) || event.modifiers.control {
@@ -289,25 +981,51 @@ impl Canvas {
 
     /// Escape undoes the most recent intention: the gesture, the tool, then the selection.
     fn cancel(&mut self, cx: &mut Context<Self>) {
+        self.guides.clear();
         match std::mem::take(&mut self.gesture) {
-            Gesture::Move { origins, .. } => self.session.update(cx, |session, cx| {
-                session.drag_to(&origins, 0., 0., cx);
+            Gesture::Move(held) => self.session.update(cx, |session, cx| {
+                session.drag_to(&held.origins, &held.bends, 0., 0., cx);
                 session.finish_drag();
             }),
-            Gesture::None => self.session.update(cx, |session, cx| {
-                if session.tool != Tool::Select {
-                    session.tool = Tool::Select;
-                    cx.notify();
-                } else {
-                    session.select(HashSet::new(), false, cx);
-                }
+            Gesture::Resize { id, start, .. } => self.session.update(cx, |session, cx| {
+                session.drag_edit("Resize", cx, |document| {
+                    document.objects.update(id.as_str(), |o| {
+                        (o.x, o.y, o.width, o.height) = (start.x, start.y, start.width, start.height);
+                    });
+                });
+                session.finish_drag();
             }),
+            Gesture::Bend { link, before, .. } => self.session.update(cx, |session, cx| {
+                session.drag_edit("Bend link", cx, |document| {
+                    document.links.update(link.as_str(), |l| l.waypoints = before);
+                });
+                session.finish_drag();
+            }),
+            Gesture::None if self.asking.is_some() => self.asking = None,
+            Gesture::None if self.stress.is_some() => {
+                self.end_stress_test(cx);
+            }
+            Gesture::None => {
+                if !self.picks.is_empty() {
+                    self.clear_picks(cx);
+                } else {
+                    self.cursor = None;
+                    self.session.update(cx, |session, cx| {
+                        if session.tool != Tool::Select {
+                            session.tool = Tool::Select;
+                            cx.notify();
+                        } else {
+                            session.select(HashSet::new(), false, cx);
+                        }
+                    });
+                }
+            }
             _ => {}
         }
         cx.notify();
     }
 
-    fn choose_tool(&mut self, tool: Tool, cx: &mut Context<Self>) {
+    pub fn choose_tool(&mut self, tool: Tool, cx: &mut Context<Self>) {
         self.session.update(cx, |session, cx| {
             session.tool = tool;
             cx.notify();
@@ -316,19 +1034,235 @@ impl Canvas {
     }
 
     fn nudge(&mut self, dx: f64, dy: f64, cx: &mut Context<Self>) {
-        self.session.update(cx, |session, cx| session.nudge(dx, dy, cx));
+        const STEP: f64 = 4.;
+        self.session.update(cx, |session, cx| session.nudge(dx * STEP, dy * STEP, cx));
     }
 
-    fn cursor(&self, cx: &App) -> CursorStyle {
+    /// Moves the keyboard to the next device in reading order. Past the last one
+    /// the key goes on to the next control, so nobody is trapped here.
+    fn step(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let mut order: Vec<&super::scene::Node> = self.scene.nodes.iter().collect();
+        order.sort_by(|a, b| {
+            let row = |n: &super::scene::Node| (n.tile.center().y / 40.).round();
+            row(a).total_cmp(&row(b)).then(a.tile.x.total_cmp(&b.tile.x))
+        });
+        let here = self.cursor.as_ref().and_then(|id| order.iter().position(|n| n.id == *id));
+        let next = match here {
+            Some(i) => i.checked_add_signed(by).filter(|i| *i < order.len()),
+            None if by > 0 => (!order.is_empty()).then_some(0),
+            None => order.len().checked_sub(1),
+        };
+        match next.map(|i| order[i].id.clone()) {
+            Some(id) => {
+                self.cursor = Some(id.clone());
+                self.reveal(&[id], cx);
+                cx.notify();
+            }
+            None => {
+                self.cursor = None;
+                if by > 0 {
+                    window.focus_next(cx)
+                } else {
+                    window.focus_prev(cx)
+                }
+                cx.notify();
+            }
+        }
+    }
+
+    fn take_cursor(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.cursor.clone() else { return };
+        if self.asking.take().is_some() {
+            cx.emit(CanvasEvent::Picked(id));
+        } else if self.stress.is_some() {
+            self.toggle_failure(&id, cx);
+        } else {
+            self.session.update(cx, |session, cx| session.toggle(&id, cx));
+        }
+        cx.notify();
+    }
+
+    fn cursor_style(&self, cx: &App) -> CursorStyle {
         match (&self.gesture, self.session.read(cx).tool) {
             (Gesture::Pan { .. }, _) => CursorStyle::ClosedHand,
             _ if self.space_held => CursorStyle::OpenHand,
+            (Gesture::Resize { .. } | Gesture::Bend { .. }, _) => CursorStyle::Crosshair,
             (_, Tool::Pan) => CursorStyle::OpenHand,
-            (_, Tool::Connect) => CursorStyle::Crosshair,
+            (_, Tool::Connect | Tool::Zone | Tool::Lasso | Tool::Note) => CursorStyle::Crosshair,
+            _ if self.asking.is_some() => CursorStyle::Crosshair,
             _ if self.hovered.is_some() => CursorStyle::PointingHand,
             _ => CursorStyle::Arrow,
         }
     }
+
+    /// Runs an edit and plays a sound if it changed anything.
+    fn change(
+        &mut self,
+        sound: Sound,
+        cx: &mut Context<Self>,
+        edit: impl FnOnce(&mut Session, &mut Context<Session>) -> bool,
+    ) {
+        if self.session.update(cx, edit) {
+            audio::play(sound, cx);
+        }
+    }
+
+    fn paste(&mut self, cx: &mut Context<Self>) {
+        let at = self.pointer.filter(|p| {
+            let (width, height) = self.window_size();
+            p.x >= 0. && p.y >= 0. && p.x <= width && p.y <= height
+        });
+        let at = at.map(|p| self.flat(p));
+        let done = self.session.update(cx, |session, cx| session.paste(at, cx));
+        if done {
+            audio::play(Sound::Place, cx);
+            return;
+        }
+        self.paste_picture(at.unwrap_or_else(|| self.middle()), cx);
+    }
+
+    /// Puts a copied picture, such as a floor plan, under the drawing.
+    fn paste_picture(&mut self, at: Point, cx: &mut Context<Self>) {
+        /// Pictures are written into the design file, so a huge one is refused.
+        const LARGEST: usize = 10 * 1024 * 1024;
+        let Some(item) = cx.read_from_clipboard() else { return };
+        let picture = item.entries().iter().find_map(|e| match e {
+            ClipboardEntry::Image(image) => Some(image.clone()),
+            _ => None,
+        });
+        let Some(picture) = picture else { return };
+        if picture.bytes().len() > LARGEST {
+            self.session.update(cx, |session, cx| {
+                session.notice("That picture is larger than 10 MB. Paste a smaller one.", cx)
+            });
+            return;
+        }
+        let href = format!(
+            "data:{};base64,{}",
+            picture.format().mime_type(),
+            super::pictures::to_base64(picture.bytes())
+        );
+        let size = nexmap_model::Rect { x: at.x - 240., y: at.y - 160., width: 480., height: 320. };
+        self.session.update(cx, |session, cx| {
+            let Some(layer) = session.open_layer() else { return };
+            if let Some(object) = CanvasObject::image(size, href, layer) {
+                session.add_object("Add picture", |_| object, cx);
+            }
+        });
+    }
+
+    fn look(&mut self, keyboard: bool, cx: &App) -> Look {
+        let session = self.session.read(cx);
+        Look {
+            document: session.document().clone(),
+            scene: self.scene.clone(),
+            viewport: self.viewport,
+            selection: session.selection().clone(),
+            hovered: self.hovered.clone(),
+            cursor: self.cursor.clone().filter(|_| keyboard),
+            marquee: match self.gesture {
+                Gesture::Marquee { from, to, .. } => Some(rect_between(from, to)),
+                _ => None,
+            },
+            lasso: match &self.gesture {
+                Gesture::Lasso { points, .. } => points.clone(),
+                _ => Vec::new(),
+            },
+            connecting: match &self.gesture {
+                Gesture::Connect { from, to } => Some((from.clone(), *to)),
+                _ => None,
+            },
+            drafting: match self.gesture {
+                Gesture::Zone { from, to } => Some(rect_between(from, to)),
+                _ => None,
+            },
+            guides: self.guides.clone(),
+            editing: self.editing.as_ref().map(|e| e.id.clone()),
+            overlay: Overlay {
+                colour: self.colour.clone(),
+                picked: self.picked.clone(),
+                stress: None,
+                route: self.route.clone(),
+                changed: self.changed.clone(),
+            },
+            blueprint: self.blueprint,
+        }
+    }
+
+    /// Moves a glide on by one frame.
+    fn advance(&mut self, window: &mut Window) {
+        let Some((from, to, start)) = self.glide else { return };
+        let t = start.elapsed().as_secs_f64() / GLIDE.as_secs_f64();
+        if t >= 1. {
+            self.viewport = to;
+            self.glide = None;
+            return;
+        }
+        let ease = 1. - (1. - t).powi(3);
+        let mix = |a: f64, b: f64| a + (b - a) * ease;
+        // Zoom evenly by ratio, or zooming out would seem to rush at the end.
+        let scale = from.scale * (to.scale / from.scale).powf(ease);
+        self.viewport = Viewport {
+            scale,
+            offset: Point { x: mix(from.offset.x, to.offset.x), y: mix(from.offset.y, to.offset.y) },
+        };
+        window.request_animation_frame();
+    }
+
+    /// What a screen reader says about the canvas.
+    fn spoken(&self, cx: &App) -> SharedString {
+        let session = self.session.read(cx);
+        let document = session.document();
+        if let Some(d) = self.cursor.as_ref().and_then(|id| document.devices.get(id.as_str())) {
+            let links = document.links.iter().filter(|l| l.touches(&d.id)).count();
+            let chosen = if session.selection().contains(&d.id) { ", selected" } else { "" };
+            return format!(
+                "{}, {}, {links} {}{chosen}",
+                nexmap_engine::topology::display_name(d),
+                d.device_type.label(),
+                if links == 1 { "link" } else { "links" }
+            )
+            .into();
+        }
+        format!("{} devices, {} links", document.devices.len(), document.links.len()).into()
+    }
+}
+
+/// An edit to run from a shortcut or button, with the sound it makes.
+fn edit(
+    edit: fn(&mut Session, &mut Context<Session>) -> bool,
+    sound: Sound,
+) -> impl FnOnce(&mut Canvas, &mut Context<Canvas>) {
+    move |this, cx| this.change(sound, cx, edit)
+}
+
+/// Moves the edges a grip holds, never past the opposite ones.
+fn resized(start: Rect, grip: (i8, i8), to: Point) -> Rect {
+    const LEAST: f64 = 24.;
+    let axis = |low: f64, long: f64, side: i8, to: f64| match side {
+        -1 => {
+            let high = low + long;
+            let low = to.min(high - LEAST);
+            (low, high - low)
+        }
+        1 => (low, (to - low).max(LEAST)),
+        _ => (low, long),
+    };
+    let (x, width) = axis(start.x, start.width, grip.0, to.x);
+    let (y, height) = axis(start.y, start.height, grip.1, to.y);
+    Rect { x, y, width, height }
+}
+
+/// Which leg of a path is nearest a point.
+fn nearest_leg(path: &[Point], p: Point) -> usize {
+    let far = |a: Point, b: Point| {
+        let (dx, dy) = (b.x - a.x, b.y - a.y);
+        let square = (dx * dx + dy * dy).max(1e-9);
+        let t = (((p.x - a.x) * dx + (p.y - a.y) * dy) / square).clamp(0., 1.);
+        (a.x + dx * t - p.x).hypot(a.y + dy * t - p.y)
+    };
+    let legs = path.windows(2).enumerate().map(|(i, l)| (i, far(l[0], l[1])));
+    legs.min_by(|a, b| a.1.total_cmp(&b.1)).map_or(0, |(i, _)| i)
 }
 
 fn rect_between(a: Point, b: Point) -> Rect {
@@ -336,34 +1270,32 @@ fn rect_between(a: Point, b: Point) -> Rect {
 }
 
 impl Render for Canvas {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        const STEP: f64 = 4.;
-        let session = self.session.read(cx);
-        let document = session.document().clone();
-        let mut look = Look {
-            viewport: self.viewport,
-            selection: session.selection().clone(),
-            hovered: self.hovered.clone(),
-            marquee: match self.gesture {
-                Gesture::Marquee { from, to, .. } => Some(rect_between(from, to)),
-                _ => None,
-            },
-            connecting: match &self.gesture {
-                Gesture::Connect { from, to } => Some((from.clone(), *to)),
-                _ => None,
-            },
-        };
-        let (known, fit, content) = (self.bounds.clone(), self.needs_fit, session.bounds());
-        let sprites = self.sprites.clone();
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.renew_scene(cx);
+        self.advance(window);
+        let focused = self.focus.is_focused(window) && window.last_input_was_keyboard();
+        let mut look = self.look(focused, cx);
+        if let Some(stress) = &mut self.stress {
+            let (frame, moving) = stress.frame();
+            look.overlay.stress = Some(frame);
+            if moving {
+                window.request_animation_frame();
+            }
+        }
+        let known = self.bounds.clone();
+        let (sprites, pictures) = (self.sprites.clone(), self.pictures.clone());
         let this = cx.weak_entity();
 
-        div()
+        let surface = div()
             .id("canvas")
             .key_context("Canvas")
             .track_focus(&self.focus)
+            .role(Role::Canvas)
+            .aria_label("Diagram")
+            .aria_value(self.spoken(cx))
             .size_full()
             .overflow_hidden()
-            .cursor(self.cursor(cx))
+            .cursor(self.cursor_style(cx))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::press))
             .on_mouse_down(MouseButton::Middle, cx.listener(Self::press))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::press))
@@ -372,93 +1304,204 @@ impl Render for Canvas {
                 [MouseButton::Left, MouseButton::Middle, MouseButton::Right].into_iter().fold(
                     el,
                     |el, button| {
-                        el.on_mouse_up(button, cx.listener(|this, _, _, cx| this.release(cx)))
-                            .on_mouse_up_out(button, cx.listener(|this, _, _, cx| this.release(cx)))
+                        el.on_mouse_up(
+                            button,
+                            cx.listener(|this, _, window, cx| this.release(Some(window), cx)),
+                        )
+                        .on_mouse_up_out(button, cx.listener(|this, _, _, cx| this.release(None, cx)))
                     },
                 )
             })
             .on_scroll(cx.listener(|this, event, _, cx| this.scroll(event, cx)))
             .on_pinch(cx.listener(|this, event: &PinchEvent, _, cx| {
+                (this.glide, this.fitted_to) = (None, None);
                 this.viewport.zoom(1. + f64::from(event.delta), this.local(event.position));
                 cx.notify();
             }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "space" && !this.space_held {
-                    this.space_held = true;
+                    (this.space_held, this.space_used) = (true, false);
                     cx.notify();
                 }
             }))
             .on_key_up(cx.listener(|this, event: &KeyUpEvent, _, cx| {
                 if event.keystroke.key == "space" {
                     this.space_held = false;
+                    // Space held for a drag moves the view. Tapped, it is a click.
+                    if !this.space_used {
+                        this.take_cursor(cx);
+                    }
                     cx.notify();
                 }
             }))
-            .on_action(cx.listener(|this, _: &Undo, _, cx| {
-                if this.session.update(cx, |session, cx| session.undo(cx)) {
-                    audio::play(Sound::Undo, cx);
+            .map(|el| {
+                macro_rules! on {
+                    ($el:expr, $($action:ident => $run:expr;)*) => {
+                        $el$(.on_action(cx.listener(|this, _: &$action, _, cx| {
+                            #[allow(clippy::redundant_closure_call)]
+                            ($run)(this, cx);
+                        })))*
+                    };
+                }
+                let el = on!(el,
+                    Undo => edit(Session::undo, Sound::Undo);
+                    Redo => edit(Session::redo, Sound::Redo);
+                    Delete => edit(Session::delete_selection, Sound::Delete);
+                    Duplicate => edit(Session::duplicate, Sound::Place);
+                    Group => edit(Session::group, Sound::Toggle);
+                    Ungroup => edit(Session::ungroup, Sound::Toggle);
+                    ToggleLock => edit(Session::toggle_lock, Sound::Toggle);
+                    BringToFront => edit(|s, cx| s.restack(true, cx), Sound::Press);
+                    SendToBack => edit(|s, cx| s.restack(false, cx), Sound::Press);
+                    TidyUp => edit(Session::tidy, Sound::Place);
+                    ArrangeInRows => edit(Session::lay_out, Sound::Place);
+                    AlignLeft => edit(|s, cx| s.align(Edge::Left, cx), Sound::Snap);
+                    AlignCentre => edit(|s, cx| s.align(Edge::Centre, cx), Sound::Snap);
+                    AlignRight => edit(|s, cx| s.align(Edge::Right, cx), Sound::Snap);
+                    AlignTop => edit(|s, cx| s.align(Edge::Top, cx), Sound::Snap);
+                    AlignMiddle => edit(|s, cx| s.align(Edge::Middle, cx), Sound::Snap);
+                    AlignBottom => edit(|s, cx| s.align(Edge::Bottom, cx), Sound::Snap);
+                    DistributeAcross => edit(|s, cx| s.distribute(Direction::Across, cx), Sound::Snap);
+                    DistributeDown => edit(|s, cx| s.distribute(Direction::Down, cx), Sound::Snap);
+                );
+                let el = on!(el,
+                    Cancel => Self::cancel;
+                    Fit => Self::fit;
+                    ZoomToSelection => Self::zoom_to_selection;
+                    ToggleDevice => Self::take_cursor;
+                    Paste => Self::paste;
+                    ZoomIn => |this: &mut Self, cx: &mut Context<Self>| this.zoom(1.25, cx);
+                    ZoomOut => |this: &mut Self, cx: &mut Context<Self>| this.zoom(0.8, cx);
+                    ActualSize => |this: &mut Self, cx: &mut Context<Self>| this.zoom(1. / this.scale(), cx);
+                    SelectAll => |this: &mut Self, cx: &mut Context<Self>| {
+                        this.session.update(cx, |session, cx| session.select_all(cx));
+                    };
+                    Copy => |this: &mut Self, cx: &mut Context<Self>| {
+                        this.session.update(cx, |session, cx| session.copy(cx));
+                    };
+                    Cut => |this: &mut Self, cx: &mut Context<Self>| {
+                        this.change(Sound::Delete, cx, |s, cx| s.copy(cx) && s.delete_selection(cx));
+                    };
+                    SelectTool => |this: &mut Self, cx: &mut Context<Self>| this.choose_tool(Tool::Select, cx);
+                    LassoTool => |this: &mut Self, cx: &mut Context<Self>| this.choose_tool(Tool::Lasso, cx);
+                    PanTool => |this: &mut Self, cx: &mut Context<Self>| this.choose_tool(Tool::Pan, cx);
+                    ConnectTool => |this: &mut Self, cx: &mut Context<Self>| this.choose_tool(Tool::Connect, cx);
+                    NoteTool => |this: &mut Self, cx: &mut Context<Self>| this.choose_tool(Tool::Note, cx);
+                    ZoneTool => |this: &mut Self, cx: &mut Context<Self>| this.choose_tool(Tool::Zone, cx);
+                );
+                on!(el,
+                    NudgeLeft => |this: &mut Self, cx: &mut Context<Self>| this.nudge(-1., 0., cx);
+                    NudgeRight => |this: &mut Self, cx: &mut Context<Self>| this.nudge(1., 0., cx);
+                    NudgeUp => |this: &mut Self, cx: &mut Context<Self>| this.nudge(0., -1., cx);
+                    NudgeDown => |this: &mut Self, cx: &mut Context<Self>| this.nudge(0., 1., cx);
+                    ShoveLeft => |this: &mut Self, cx: &mut Context<Self>| this.nudge(-5., 0., cx);
+                    ShoveRight => |this: &mut Self, cx: &mut Context<Self>| this.nudge(5., 0., cx);
+                    ShoveUp => |this: &mut Self, cx: &mut Context<Self>| this.nudge(0., -5., cx);
+                    ShoveDown => |this: &mut Self, cx: &mut Context<Self>| this.nudge(0., 5., cx);
+                    AddTwin => |this: &mut Self, cx: &mut Context<Self>| {
+                        let one = this.session.read(cx).selected_devices().next().map(|d| d.id.clone());
+                        if let Some(id) = one {
+                            this.change(Sound::Place, cx, |s, cx| s.add_twin(&id, cx));
+                        }
+                    };
+                    AssignAddresses => |this: &mut Self, cx: &mut Context<Self>| {
+                        this.session.update(cx, |s, cx| {
+                            let text = match s.assign_addresses(cx) {
+                                0 => "Every device that can have an address has one.".to_owned(),
+                                1 => "One device was given an address.".to_owned(),
+                                n => format!("{n} devices were given addresses."),
+                            };
+                            s.notice(text, cx);
+                        });
+                    };
+                    ToggleIsometric => |this: &mut Self, cx: &mut Context<Self>| {
+                        let plane = if this.plane == Plane::Iso { Plane::Flat } else { Plane::Iso };
+                        this.set_plane(plane, cx);
+                    };
+                    ToggleBlueprint => |this: &mut Self, cx: &mut Context<Self>| {
+                        this.set_blueprint(!this.blueprint, cx);
+                    };
+                    ToggleStressTest => |this: &mut Self, cx: &mut Context<Self>| {
+                        if this.stress.is_some() { this.end_stress_test(cx) } else { this.start_stress_test(cx) }
+                    };
+                    ToggleMinimap => |this: &mut Self, cx: &mut Context<Self>| {
+                        this.minimap = !this.minimap;
+                        cx.notify();
+                    };
+                    ToggleGridSnap => |this: &mut Self, cx: &mut Context<Self>| {
+                        this.grid_snap = !this.grid_snap;
+                        cx.notify();
+                    };
+                )
+            })
+            .on_action(cx.listener(|this, _: &NextDevice, window, cx| this.step(1, window, cx)))
+            .on_action(cx.listener(|this, _: &PreviousDevice, window, cx| this.step(-1, window, cx)))
+            .on_action(cx.listener(|this, _: &Rename, window, cx| {
+                let only = this.session.read(cx).selection().iter().next().cloned();
+                if let Some(id) = only {
+                    this.edit_text(&id, window, cx);
                 }
             }))
-            .on_action(cx.listener(|this, _: &Redo, _, cx| {
-                if this.session.update(cx, |session, cx| session.redo(cx)) {
-                    audio::play(Sound::Redo, cx);
-                }
+            .on_action(cx.listener(|this, _: &OpenMenu, window, cx| {
+                let selection = this.session.read(cx).selection().clone();
+                let area = this.scene.area_of(&selection);
+                let at = area.map_or(this.centre(), |a| this.viewport.to_screen(a.center()));
+                this.open_menu(at, window, cx);
             }))
-            .on_action(cx.listener(|this, _: &Delete, _, cx| {
-                if this.session.update(cx, |session, cx| session.delete_selection(cx)) {
-                    audio::play(Sound::Delete, cx);
-                }
+            .on_action(cx.listener(|this, _: &AddDevice, window, cx| {
+                this.open_add(this.centre(), window, cx);
             }))
-            .on_action(cx.listener(|this, _: &SelectAll, _, cx| {
-                this.session.update(cx, |session, cx| session.select_all(cx));
-            }))
-            .on_action(cx.listener(|this, _: &Cancel, _, cx| this.cancel(cx)))
-            .on_action(cx.listener(|this, _: &Fit, _, cx| this.fit(cx)))
-            .on_action(cx.listener(|this, _: &ZoomIn, _, cx| {
-                this.viewport.zoom(1.25, this.centre());
-                cx.notify();
-            }))
-            .on_action(cx.listener(|this, _: &ZoomOut, _, cx| {
-                this.viewport.zoom(0.8, this.centre());
-                cx.notify();
-            }))
-            .on_action(cx.listener(|this, _: &SelectTool, _, cx| this.choose_tool(Tool::Select, cx)))
-            .on_action(cx.listener(|this, _: &PanTool, _, cx| this.choose_tool(Tool::Pan, cx)))
-            .on_action(cx.listener(|this, _: &ConnectTool, _, cx| this.choose_tool(Tool::Connect, cx)))
-            .on_action(cx.listener(|this, _: &NudgeLeft, _, cx| this.nudge(-STEP, 0., cx)))
-            .on_action(cx.listener(|this, _: &NudgeRight, _, cx| this.nudge(STEP, 0., cx)))
-            .on_action(cx.listener(|this, _: &NudgeUp, _, cx| this.nudge(0., -STEP, cx)))
-            .on_action(cx.listener(|this, _: &NudgeDown, _, cx| this.nudge(0., STEP, cx)))
             .child(
                 canvas(
                     move |bounds, _, cx| {
-                        known.set(bounds);
-                        if fit && bounds.size.width > px(0.) {
-                            if let Some(content) = content {
-                                look.viewport = Viewport::fit(
-                                    content,
-                                    bounds.size.width.into(),
-                                    bounds.size.height.into(),
-                                );
-                            }
-                            let viewport = look.viewport;
-                            // Entities cannot change mid-frame, so keep it for the next one.
-                            cx.defer(move |cx| {
-                                let _ = this.update(cx, |this, _| {
-                                    this.viewport = viewport;
-                                    this.needs_fit = false;
+                        let before = known.replace(bounds);
+                        if before.size != bounds.size && bounds.size.width > px(0.) {
+                            // The room is known only now, so this frame is drawn right
+                            // and the view is kept for the next one.
+                            let size = (bounds.size.width.into(), bounds.size.height.into());
+                            let view = this.read_with(cx, |this, _| Some(this.view_of(this.fitted_to?, size)));
+                            if let Ok(Some(view)) = view {
+                                look.viewport = view;
+                                cx.defer(move |cx| {
+                                    let _ = this.update(cx, |this, cx| {
+                                        (this.viewport, this.glide) = (view, None);
+                                        cx.notify();
+                                    });
                                 });
-                            });
+                            }
                         }
                         look
                     },
                     move |bounds, look, window, cx| {
                         window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                            paint(&document, &look, &mut sprites.borrow_mut(), bounds, window, cx);
+                            paint(
+                                &look,
+                                &mut sprites.borrow_mut(),
+                                &mut pictures.borrow_mut(),
+                                bounds,
+                                window,
+                                cx,
+                            );
                         });
                     },
                 )
                 .size_full(),
-            )
+            );
+
+        // Fields and menus are beside the surface, not inside it, so that typing
+        // in them never sets off a single-letter shortcut.
+        div()
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .child(surface)
+            .children(self.grips(cx))
+            .when(self.chrome && self.scene.is_empty() && self.at_rest(), |el| el.child(self.welcome(cx)))
+            .when(self.chrome, |el| el.children(self.floating(window, cx)))
+            .children(self.editor_field(cx))
+            .children(self.open_popup(cx))
+            .when(focused, |el| {
+                el.child(div().absolute().inset_0().border_2().border_color(cx.theme().ring.opacity(0.6)))
+            })
     }
 }

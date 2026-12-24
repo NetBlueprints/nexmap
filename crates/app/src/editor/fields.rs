@@ -1,0 +1,741 @@
+//! One value of the design as something to read, check and type into. The
+//! inspector and the tables both use these, so a field behaves the same everywhere.
+
+use std::hash::{DefaultHasher, Hash, Hasher};
+
+use gpui_kit::{
+    component::{
+        ActiveTheme as _, Disableable as _, Sizable as _,
+        button::{Button, ButtonVariants as _},
+        input::{Input, InputEvent, InputState, Textarea, TextareaState},
+        menu::{DropdownMenu as _, PopupMenuItem},
+    },
+    prelude::FluentBuilder as _,
+    *,
+};
+use nexmap_engine::ip::{Cidr, is_valid_address, parse_ip};
+use nexmap_model::{Device, Document, Id, Interface, Link, ObjectContent};
+
+use super::{
+    notes,
+    session::{Event, Session},
+};
+use crate::{
+    theme::{MONO, Signal},
+    ui::eyebrow,
+};
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Field {
+    ProjectName,
+    ProjectDescription,
+    LayerName,
+    ViewName,
+    Name,
+    Vendor,
+    Model,
+    Role,
+    Address,
+    Serial,
+    AssetTag,
+    Owner,
+    Warranty,
+    Place,
+    Notes,
+    RackUnit,
+    PortName(Id),
+    PortSpeed(Id),
+    PortVlan(Id),
+    PortAddress(Id),
+    LinkName,
+    LinkType,
+    Bandwidth,
+    Vlans,
+    NativeVlan,
+    Lacp,
+    Circuit,
+    ZoneLabel,
+    NoteHeading,
+    NoteBody,
+    SubnetRange,
+    SubnetName,
+    SubnetGateway,
+    SubnetVlan,
+    SubnetNotes,
+    VlanNumber,
+    VlanName,
+    VlanNotes,
+}
+
+fn filled(text: &str) -> Option<String> {
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_owned())
+}
+
+impl Field {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::ProjectName | Self::Name | Self::LayerName | Self::ViewName | Self::PortName(_) => "Name",
+            Self::LinkName | Self::ZoneLabel => "Label",
+            Self::ProjectDescription => "Description",
+            Self::Vendor => "Vendor",
+            Self::Model => "Model",
+            Self::Role => "Role",
+            Self::Address => "Management address",
+            Self::Serial => "Serial number",
+            Self::AssetTag => "Asset tag",
+            Self::Owner => "Owner",
+            Self::Warranty => "Warranty ends",
+            Self::Place => "Location",
+            Self::Notes | Self::SubnetNotes | Self::VlanNotes => "Notes",
+            Self::RackUnit => "Lowest unit",
+            Self::PortSpeed(_) | Self::Bandwidth => "Speed",
+            Self::PortVlan(_) | Self::SubnetVlan => "VLAN",
+            Self::PortAddress(_) => "Address",
+            Self::LinkType => "Type",
+            Self::Vlans => "VLANs",
+            Self::NativeVlan => "Native VLAN",
+            Self::Lacp => "Port channel",
+            Self::Circuit => "Circuit",
+            Self::NoteHeading => "Heading",
+            Self::NoteBody => "Text",
+            Self::SubnetRange => "Range",
+            Self::SubnetName | Self::VlanName => "Name",
+            Self::SubnetGateway => "Gateway",
+            Self::VlanNumber => "Number",
+        }
+    }
+
+    fn placeholder(&self) -> &'static str {
+        match self {
+            Self::Address | Self::PortAddress(_) => "10.0.0.5",
+            Self::Role => "core switch",
+            Self::Warranty => "2027-03-31",
+            Self::Bandwidth | Self::PortSpeed(_) => "10G",
+            Self::Vlans => "10, 20",
+            Self::PortVlan(_) | Self::NativeVlan | Self::SubnetVlan | Self::VlanNumber => "10",
+            Self::SubnetRange => "10.0.0.0/24",
+            Self::SubnetGateway => "10.0.0.1",
+            Self::Place => "Head office",
+            Self::ProjectName => "Untitled",
+            _ => "",
+        }
+    }
+
+    /// Whether it may run over several lines.
+    fn long(&self) -> bool {
+        matches!(self, Self::Notes | Self::NoteBody | Self::ProjectDescription)
+    }
+
+    /// Numbers, addresses and names of parts line up better in the mono face.
+    fn mono(&self) -> bool {
+        matches!(
+            self,
+            Self::Address
+                | Self::Serial
+                | Self::AssetTag
+                | Self::Warranty
+                | Self::RackUnit
+                | Self::PortName(_)
+                | Self::PortSpeed(_)
+                | Self::PortVlan(_)
+                | Self::PortAddress(_)
+                | Self::Bandwidth
+                | Self::Vlans
+                | Self::NativeVlan
+                | Self::SubnetRange
+                | Self::SubnetGateway
+                | Self::SubnetVlan
+                | Self::VlanNumber
+        )
+    }
+
+    /// The value now. `None` when what it belongs to is gone.
+    pub fn read(&self, document: &Document, id: &Id) -> Option<String> {
+        let id = id.as_str();
+        let some = |text: &Option<String>| text.clone().unwrap_or_default();
+        let number = |n: Option<u16>| n.map(|n| n.to_string()).unwrap_or_default();
+        Some(match self {
+            Self::ProjectName => document.project.name.clone(),
+            Self::ProjectDescription => document.project.description.clone(),
+            Self::LayerName => document.layers.get(id)?.name.clone(),
+            Self::ViewName => document.views.get(id)?.name.clone(),
+            Self::ZoneLabel => match &document.objects.get(id)?.content {
+                ObjectContent::Shape { label, .. } => some(label),
+                _ => return None,
+            },
+            Self::NoteHeading => notes::to_plain(&document.objects.get(id)?.content).0,
+            Self::NoteBody => notes::to_plain(&document.objects.get(id)?.content).1,
+            Self::SubnetRange => document.subnets.get(id)?.cidr.clone(),
+            Self::SubnetName => some(&document.subnets.get(id)?.name),
+            Self::SubnetGateway => some(&document.subnets.get(id)?.gateway),
+            Self::SubnetNotes => some(&document.subnets.get(id)?.notes),
+            Self::SubnetVlan => document.subnets.get(id)?.vlan_id.map(|v| v.to_string()).unwrap_or_default(),
+            Self::VlanNumber => document.vlans.get(id)?.vlan_id.to_string(),
+            Self::VlanName => document.vlans.get(id)?.name.clone(),
+            Self::VlanNotes => some(&document.vlans.get(id)?.notes),
+            Self::LinkName => some(&document.links.get(id)?.name),
+            Self::LinkType => some(&document.links.get(id)?.link_type),
+            Self::Bandwidth => some(&document.links.get(id)?.bandwidth),
+            Self::Vlans => some(&document.links.get(id)?.vlan),
+            Self::NativeVlan => some(&document.links.get(id)?.native_vlan),
+            Self::Lacp => some(&document.links.get(id)?.lacp),
+            Self::Circuit => some(&document.links.get(id)?.circuit_id),
+            Self::PortName(p) => document.devices.get(id)?.interface(p.as_str())?.name.clone(),
+            Self::PortSpeed(p) => some(&document.devices.get(id)?.interface(p.as_str())?.speed),
+            Self::PortVlan(p) => number(document.devices.get(id)?.interface(p.as_str())?.vlan),
+            Self::PortAddress(p) => some(&document.devices.get(id)?.interface(p.as_str())?.ip),
+            _ => {
+                let d = document.devices.get(id)?;
+                match self {
+                    Self::Name => d.name.clone(),
+                    Self::Vendor => some(&d.vendor),
+                    Self::Model => some(&d.model),
+                    Self::Role => some(&d.role),
+                    Self::Address => some(&d.management_ip),
+                    Self::Serial => some(&d.serial),
+                    Self::AssetTag => some(&d.asset_tag),
+                    Self::Owner => some(&d.owner),
+                    Self::Warranty => some(&d.warranty_expiry),
+                    Self::Place => some(&d.location),
+                    Self::RackUnit => d.ru.map(|n| n.to_string()).unwrap_or_default(),
+                    _ => some(&d.notes),
+                }
+            }
+        })
+    }
+
+    /// Writes what was typed. Text that cannot be the value yet, such as half a
+    /// number, changes nothing.
+    pub fn write(&self, document: &mut Document, id: &Id, text: &str) {
+        let id = id.as_str();
+        let value = filled(text);
+        // Notes keep their spaces and blank lines while they are typed.
+        let as_typed = (!text.is_empty()).then(|| text.to_owned());
+        fn device(document: &mut Document, id: &str, edit: impl FnOnce(&mut Device)) {
+            document.devices.update(id, edit);
+        }
+        fn link(document: &mut Document, id: &str, edit: impl FnOnce(&mut Link)) {
+            document.links.update(id, edit);
+        }
+        fn port(document: &mut Document, id: &str, port: &Id, edit: impl FnOnce(&mut Interface)) {
+            document.devices.update(id, |d| {
+                if let Some(p) = d.interfaces.iter_mut().find(|i| i.id == *port) {
+                    edit(p);
+                }
+            });
+        }
+        /// A number from 1 to 4094, or none for blank text. `Err` leaves it alone.
+        fn vlan(text: &str) -> Result<Option<u16>, ()> {
+            match text.trim() {
+                "" => Ok(None),
+                text => text.parse().ok().filter(|v| (1..=4094).contains(v)).map(Some).ok_or(()),
+            }
+        }
+        match self {
+            Self::ProjectName => document.project.name = text.trim_start().to_owned(),
+            Self::ProjectDescription => document.project.description = text.to_owned(),
+            Self::LayerName => drop(document.layers.update(id, |l| l.name = text.to_owned())),
+            Self::ViewName => drop(document.views.update(id, |v| v.name = text.to_owned())),
+            Self::ZoneLabel => {
+                document.objects.update(id, |o| {
+                    if let ObjectContent::Shape { label, .. } = &mut o.content {
+                        *label = as_typed;
+                    }
+                });
+            }
+            Self::NoteHeading | Self::NoteBody => {
+                document.objects.update(id, |o| {
+                    let (heading, body) = notes::to_plain(&o.content);
+                    if let ObjectContent::Text { blocks, .. } = &mut o.content {
+                        *blocks = match self {
+                            Self::NoteHeading => notes::from_plain(text, &body),
+                            _ => notes::from_plain(&heading, text),
+                        };
+                    }
+                });
+            }
+            Self::SubnetRange => {
+                document.subnets.update(id, |s| s.cidr = text.trim().to_owned());
+            }
+            Self::SubnetName => drop(document.subnets.update(id, |s| s.name = as_typed)),
+            Self::SubnetGateway => drop(document.subnets.update(id, |s| s.gateway = value)),
+            Self::SubnetNotes => drop(document.subnets.update(id, |s| s.notes = as_typed)),
+            Self::SubnetVlan => {
+                if let Ok(vlan) = vlan(text) {
+                    document.subnets.update(id, |s| s.vlan_id = vlan.map(i64::from));
+                }
+            }
+            Self::VlanNumber => {
+                if let Ok(Some(number)) = vlan(text) {
+                    document.vlans.update(id, |v| v.vlan_id = i64::from(number));
+                }
+            }
+            Self::VlanName => drop(document.vlans.update(id, |v| v.name = text.to_owned())),
+            Self::VlanNotes => drop(document.vlans.update(id, |v| v.notes = as_typed)),
+            Self::LinkName => link(document, id, |l| l.name = value),
+            Self::LinkType => link(document, id, |l| l.link_type = value),
+            Self::Bandwidth => link(document, id, |l| l.bandwidth = value),
+            Self::Vlans => link(document, id, |l| l.vlan = value),
+            Self::NativeVlan => link(document, id, |l| l.native_vlan = value),
+            Self::Lacp => link(document, id, |l| l.lacp = value),
+            Self::Circuit => link(document, id, |l| l.circuit_id = value),
+            Self::PortName(p) => port(document, id, p, |i| i.name = text.to_owned()),
+            Self::PortSpeed(p) => port(document, id, p, |i| i.speed = value),
+            Self::PortAddress(p) => port(document, id, p, |i| i.ip = value),
+            Self::PortVlan(p) => {
+                if let Ok(vlan) = vlan(text) {
+                    port(document, id, p, |i| i.vlan = vlan);
+                }
+            }
+            Self::Name => device(document, id, |d| d.name = text.to_owned()),
+            Self::Vendor => device(document, id, |d| d.vendor = value),
+            Self::Model => device(document, id, |d| d.model = value),
+            Self::Role => device(document, id, |d| d.role = value),
+            Self::Address => device(document, id, |d| d.management_ip = value),
+            Self::Serial => device(document, id, |d| d.serial = value),
+            Self::AssetTag => device(document, id, |d| d.asset_tag = value),
+            Self::Owner => device(document, id, |d| d.owner = value),
+            Self::Warranty => device(document, id, |d| d.warranty_expiry = value),
+            Self::Place => device(document, id, |d| {
+                d.location = value;
+                d.location_id = None;
+            }),
+            Self::Notes => device(document, id, |d| d.notes = as_typed),
+            Self::RackUnit => {
+                let unit: Option<i32> = text.trim().parse().ok().filter(|n| (1..=1000).contains(n));
+                if unit.is_some() {
+                    device(document, id, |d| d.ru = unit);
+                }
+            }
+        }
+    }
+
+    /// What is wrong with the text, in words, or `None` when it is fine.
+    pub fn complaint(&self, document: &Document, id: &Id, text: &str) -> Option<String> {
+        let text = text.trim();
+        if text.is_empty() {
+            return match self {
+                Self::SubnetRange => Some("Write a range, such as 10.0.0.0/24.".into()),
+                Self::VlanNumber => Some("Write a number from 1 to 4094.".into()),
+                _ => None,
+            };
+        }
+        match self {
+            Self::Address | Self::PortAddress(_) => {
+                (!is_valid_address(text)).then(|| "Write an address, such as 10.0.0.5.".into())
+            }
+            Self::SubnetRange => text.parse::<Cidr>().err().map(|e| e.to_string()),
+            Self::SubnetGateway => {
+                let Some(ip) = parse_ip(text) else {
+                    return Some("Write an address, such as 10.0.0.1.".into());
+                };
+                let range = Cidr::parse(&document.subnets.get(id.as_str())?.cidr)?;
+                let hosts = range.hosts();
+                (!hosts.contains(ip))
+                    .then(|| format!("Use an address from {} to {}.", hosts.first, hosts.last))
+            }
+            Self::PortVlan(_) | Self::SubnetVlan | Self::VlanNumber | Self::NativeVlan => {
+                let good = text.parse::<u16>().is_ok_and(|v| (1..=4094).contains(&v));
+                (!good).then(|| "VLANs are numbered from 1 to 4094.".into())
+            }
+            Self::Warranty => {
+                let digits = |r: std::ops::Range<usize>| {
+                    text.get(r).is_some_and(|t| t.bytes().all(|b| b.is_ascii_digit()))
+                };
+                let month = text.get(5..7).and_then(|m| m.parse::<u8>().ok());
+                let day = text.get(8..10).and_then(|d| d.parse::<u8>().ok());
+                let good = text.len() == 10
+                    && digits(0..4)
+                    && text.get(4..5) == Some("-")
+                    && text.get(7..8) == Some("-")
+                    && month.is_some_and(|m| (1..=12).contains(&m))
+                    && day.is_some_and(|d| (1..=31).contains(&d));
+                (!good).then(|| "Write the date as 2027-03-31.".into())
+            }
+            Self::RackUnit => {
+                let good = text.parse::<i32>().is_ok_and(|n| (1..=1000).contains(&n));
+                (!good).then(|| "Write a rack unit, counting from 1 at the bottom.".into())
+            }
+            _ => None,
+        }
+    }
+
+    /// The value shared by several things, or `None` when they differ.
+    pub fn shared(&self, document: &Document, ids: &[Id]) -> Option<String> {
+        let mut values = ids.iter().filter_map(|id| self.read(document, id));
+        let first = values.next()?;
+        values.all(|v| v == first).then_some(first)
+    }
+}
+
+/// How a field is set out.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Frame {
+    /// Under its name, as in the inspector.
+    Labelled,
+    /// By itself, as in a table.
+    Bare,
+}
+
+#[derive(Clone)]
+enum Entry {
+    Line(Entity<InputState>),
+    Area(Entity<TextareaState>),
+}
+
+impl Entry {
+    fn value(&self, cx: &App) -> SharedString {
+        match self {
+            Self::Line(state) => state.read(cx).value(),
+            Self::Area(state) => state.read(cx).value(),
+        }
+    }
+
+    fn set(&self, value: String, window: &mut Window, cx: &mut App) {
+        match self {
+            Self::Line(state) => state.update(cx, |s, cx| s.set_value(value, window, cx)),
+            Self::Area(state) => state.update(cx, |s, cx| s.set_value(value, window, cx)),
+        }
+    }
+
+    fn hint(&self, hint: &'static str, window: &mut Window, cx: &mut App) {
+        match self {
+            Self::Line(state) => state.update(cx, |s, cx| s.set_placeholder(hint, window, cx)),
+            Self::Area(state) => state.update(cx, |s, cx| s.set_placeholder(hint, window, cx)),
+        }
+    }
+
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        match self {
+            Self::Line(state) => state.focus_handle(cx),
+            Self::Area(state) => state.focus_handle(cx),
+        }
+    }
+}
+
+pub struct FieldInput {
+    session: Entity<Session>,
+    field: Field,
+    ids: Vec<Id>,
+    /// Unique to the field and what it belongs to. Its typing is one undo step.
+    key: String,
+    input: Entry,
+    frame: Frame,
+    differs: bool,
+    _subscriptions: [Subscription; 2],
+}
+
+impl FieldInput {
+    fn new(
+        session: Entity<Session>,
+        field: Field,
+        ids: Vec<Id>,
+        key: String,
+        frame: Frame,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let value = field.shared(session.read(cx).document(), &ids);
+        let differs = value.is_none();
+        let hint = hint(&field, frame, differs);
+        let value = value.unwrap_or_default();
+        let (input, typing) = if field.long() {
+            let state = cx.new(|cx| TextareaState::new(window, cx).placeholder(hint).default_value(value));
+            let typing =
+                cx.subscribe_in(&state, window, |this, _, event, window, cx| this.heard(event, window, cx));
+            (Entry::Area(state), typing)
+        } else {
+            let state = cx.new(|cx| InputState::new(window, cx).placeholder(hint).default_value(value));
+            let typing =
+                cx.subscribe_in(&state, window, |this, _, event, window, cx| this.heard(event, window, cx));
+            (Entry::Line(state), typing)
+        };
+        let edits = cx.subscribe_in(&session, window, |this, _, event: &Event, window, cx| {
+            if matches!(event, Event::Edited) {
+                this.reload(false, window, cx);
+            }
+        });
+        Self { session, field, ids, key, input, frame, differs, _subscriptions: [typing, edits] }
+    }
+
+    fn heard(&mut self, event: &InputEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match event {
+            InputEvent::Change => self.typed(window, cx),
+            InputEvent::PressEnter { .. } if self.field.long() => {}
+            InputEvent::Blur | InputEvent::PressEnter { .. } => {
+                self.session.update(cx, |session, cx| session.finish_typing(cx));
+                self.reload(true, window, cx);
+            }
+            InputEvent::Focus => cx.notify(),
+        }
+    }
+
+    fn is_focused(&self, window: &Window, cx: &App) -> bool {
+        self.input.focus_handle(cx).is_focused(window)
+    }
+
+    fn typed(&mut self, window: &Window, cx: &mut Context<Self>) {
+        // Setting the text from the design also counts as a change, but not one to write back.
+        if !self.is_focused(window, cx) {
+            return;
+        }
+        let text = self.input.value(cx);
+        let (field, ids) = (self.field.clone(), self.ids.clone());
+        self.session.update(cx, |session, cx| {
+            session.type_in(&self.key, field.label(), cx, |document| {
+                for id in &ids {
+                    field.write(document, id, &text);
+                }
+            });
+        });
+        cx.notify();
+    }
+
+    /// Shows the design's value, unless the person is in the middle of typing.
+    fn reload(&mut self, force: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let value = self.field.shared(self.session.read(cx).document(), &self.ids);
+        let differs = value.is_none();
+        let hint = hint(&self.field, self.frame, differs);
+        if differs != self.differs {
+            self.differs = differs;
+            self.input.hint(hint, window, cx);
+        }
+        let (value, now) = (value.unwrap_or_default(), self.input.value(cx));
+        let typing = self.is_focused(window, cx) && !force;
+        // Text that could not be the value stays, with what is wrong with it.
+        let wrong = force
+            && self
+                .ids
+                .first()
+                .is_some_and(|id| self.field.complaint(self.session.read(cx).document(), id, &now).is_some());
+        if value != now.as_ref() && !typing && !wrong {
+            self.input.set(value, window, cx);
+        }
+        cx.notify();
+    }
+}
+
+impl Render for FieldInput {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let focused = self.is_focused(window, cx);
+        let text = self.input.value(cx);
+        let document = self.session.read(cx).document();
+        let problem = self.ids.first().and_then(|id| self.field.complaint(document, id, &text));
+        let bad = Signal::of(cx).bad;
+        let (name, mono, bare) = (self.field.label(), self.field.mono(), self.frame == Frame::Bare);
+        let input = match &self.input {
+            Entry::Line(state) => Input::new(state)
+                .small()
+                .aria_label(name)
+                .when(bare, |el| el.appearance(false).px_1())
+                .when(mono, |el| el.font_family(MONO).text_xs())
+                .when(problem.is_some(), |el| el.border_color(bad))
+                .into_any_element(),
+            Entry::Area(state) => {
+                Textarea::new(state).h(px(72.)).aria_label(name).text_sm().into_any_element()
+            }
+        };
+        match self.frame {
+            Frame::Labelled => div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .min_w_0()
+                .flex_1()
+                .child(eyebrow(self.field.label(), cx))
+                .child(input)
+                .children(problem.map(|p| div().text_xs().text_color(bad).child(p))),
+            Frame::Bare => {
+                let theme = cx.theme();
+                let (hover, radius) = (theme.input, theme.radius);
+                let edge = match (problem.is_some(), focused) {
+                    (true, _) => bad,
+                    (_, true) => theme.ring,
+                    _ => transparent_black(),
+                };
+                let frame = div()
+                    .rounded(radius)
+                    .border_1()
+                    .border_color(edge)
+                    .when(!focused && problem.is_none(), |el| el.hover(|el| el.border_color(hover)))
+                    .child(input);
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .child(frame)
+                    .children(problem.map(|p| div().text_xs().whitespace_nowrap().text_color(bad).child(p)))
+            }
+        }
+    }
+}
+
+/// An example beside a labelled field. In a table it would look like a value.
+fn hint(field: &Field, frame: Frame, differs: bool) -> &'static str {
+    match (differs, frame) {
+        (true, _) => "They differ",
+        (_, Frame::Bare) => "–",
+        _ => field.placeholder(),
+    }
+}
+
+fn key_for(field: &Field, ids: &[Id]) -> String {
+    let mut hasher = DefaultHasher::new();
+    ids.hash(&mut hasher);
+    format!("{field:?}/{:x}", hasher.finish())
+}
+
+/// A text field for one value of one or more things.
+pub fn field(
+    session: &Entity<Session>,
+    field: Field,
+    ids: &[Id],
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<FieldInput> {
+    framed(session, field, ids, Frame::Labelled, window, cx)
+}
+
+/// The same field without its name, for a table that already says it above.
+pub fn cell(
+    session: &Entity<Session>,
+    field: Field,
+    id: &Id,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<FieldInput> {
+    framed(session, field, std::slice::from_ref(id), Frame::Bare, window, cx)
+}
+
+fn framed(
+    session: &Entity<Session>,
+    field: Field,
+    ids: &[Id],
+    frame: Frame,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<FieldInput> {
+    let key = key_for(&field, ids);
+    window.use_keyed_state(ElementId::Name(key.clone().into()), cx, |window, cx| {
+        FieldInput::new(session.clone(), field, ids.to_vec(), key, frame, window, cx)
+    })
+}
+
+/// Something to choose from a menu.
+#[derive(Clone)]
+pub struct Pick {
+    pub key: SharedString,
+    pub label: SharedString,
+}
+
+impl Pick {
+    pub fn new(key: impl Into<SharedString>, label: impl Into<SharedString>) -> Self {
+        Self { key: key.into(), label: label.into() }
+    }
+}
+
+/// A named button that opens a menu of choices. `now` is the key of the present
+/// choice, or `None` when several things differ.
+pub fn choice(
+    id: impl Into<ElementId>,
+    label: &'static str,
+    now: Option<SharedString>,
+    picks: Vec<Pick>,
+    cx: &App,
+    choose: impl Fn(&SharedString, &mut Window, &mut App) + Clone + 'static,
+) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .min_w_0()
+        .flex_1()
+        .child(eyebrow(label, cx))
+        .child(chooser(id, label, now, picks, choose))
+}
+
+pub fn chooser(
+    id: impl Into<ElementId>,
+    label: &'static str,
+    now: Option<SharedString>,
+    picks: Vec<Pick>,
+    choose: impl Fn(&SharedString, &mut Window, &mut App) + Clone + 'static,
+) -> impl IntoElement {
+    let shown = match &now {
+        None => "They differ".into(),
+        Some(key) => picks.iter().find(|p| p.key == *key).map_or_else(|| key.clone(), |p| p.label.clone()),
+    };
+    let shown = if shown.is_empty() { "Not set".into() } else { shown };
+    Button::new(id)
+        .outline()
+        .small()
+        .w_full()
+        .justify_between()
+        .label(shown.clone())
+        .dropdown_caret(true)
+        .accessibility_label(format!("{label}: {shown}"))
+        .disabled(picks.is_empty())
+        .dropdown_menu(move |menu, _, _| {
+            let menu = menu.min_w(px(180.)).max_h(px(320.)).scrollable(picks.len() > 9);
+            picks.iter().fold(menu, |menu, pick| {
+                let (key, choose) = (pick.key.clone(), choose.clone());
+                menu.item(
+                    PopupMenuItem::new(pick.label.clone())
+                        .checked(now.as_ref() == Some(&pick.key))
+                        .on_click(move |_, window, cx| choose(&key, window, cx)),
+                )
+            })
+        })
+}
+
+/// A small quiet icon button, with its name for the tooltip and screen readers.
+pub fn icon_button(id: impl Into<ElementId>, glyph: nexmap_art::Icon, name: &'static str) -> Button {
+    Button::new(id).ghost().small().icon(crate::assets::icon(glyph)).tooltip(name).accessibility_label(name)
+}
+
+#[cfg(test)]
+mod tests {
+    use nexmap_model::{Device, DeviceType, Document, Id, Interface};
+
+    use super::Field;
+
+    #[test]
+    fn half_a_number_changes_nothing() {
+        let mut document = Document::new("Test");
+        let layer = document.layers.at(0).unwrap().id.clone();
+        let mut device = Device::new(DeviceType::Switch, 0., 0., layer);
+        device.interfaces.push(Interface { vlan: Some(20), ..Interface::new("Gi0/1") });
+        let (id, port) = (device.id.clone(), device.interfaces[0].id.clone());
+        document.devices.insert(device);
+        let field = Field::PortVlan(port);
+        for bad in ["0", "4095", "abc", "2x"] {
+            field.write(&mut document, &id, bad);
+            assert_eq!(field.read(&document, &id).as_deref(), Some("20"));
+            assert!(field.complaint(&document, &id, bad).is_some());
+        }
+        field.write(&mut document, &id, "");
+        assert_eq!(field.read(&document, &id).as_deref(), Some(""));
+    }
+
+    #[test]
+    fn values_that_differ_have_no_shared_value() {
+        let mut document = Document::new("Test");
+        let layer = document.layers.at(0).unwrap().id.clone();
+        let mut ids = Vec::new();
+        for vendor in ["Cisco", "Arista"] {
+            let device = Device::new(DeviceType::Switch, 0., 0., layer.clone());
+            ids.push(device.id.clone());
+            document.devices.insert(Device { vendor: Some(vendor.into()), ..device });
+        }
+        assert_eq!(Field::Vendor.shared(&document, &ids), None);
+        assert_eq!(Field::Role.shared(&document, &ids).as_deref(), Some(""));
+    }
+
+    #[test]
+    fn dates_are_checked() {
+        let document = Document::new("Test");
+        let wrong = |text: &str| Field::Warranty.complaint(&document, &Id::new(), text).is_some();
+        assert!(!wrong("2027-03-31") && !wrong(""));
+        assert!(wrong("31/03/2027") && wrong("2027-13-01") && wrong("2027-3-1") && wrong("ééééé"));
+    }
+}

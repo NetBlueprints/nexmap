@@ -1,35 +1,153 @@
 //! Draws the diagram. Only what the window shows is drawn, and detail that would
 //! be too small to see is left out, so cost follows the screen, not the design.
 
-use std::collections::{BTreeMap, HashSet};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    rc::Rc,
+    sync::Arc,
+};
 
 use gpui_kit::{
-    App, BorderStyle, Bounds, Corners, Hsla, PathBuilder, Pixels, SharedString, TextAlign, TextRun, Window,
-    component::ActiveTheme as _, fill, font, outline, point, px, size,
+    App, BorderStyle, Bounds, Corners, FillOptions, FillRule, FontWeight, Hsla, PathBuilder, PathStyle,
+    Pixels, SharedString, TextAlign, TextRun, TransformationMatrix, Window, component::ActiveTheme as _,
+    fill, font, outline, point, px, rgb, size,
 };
-use nexmap_art::Device as Art;
-use nexmap_model::{Device, Document, Id, LineStyle, Point, Rect, Routing};
+use nexmap_art::{Icon, VIEW, model};
+use nexmap_model::{Document, Id, ObjectContent, Point, Rect};
+use nexmap_plan::{
+    align::{Axis, Guide},
+    blast::Blast,
+    colour::{ColourView, LinePattern, Matches, Tag},
+    reach::Reach,
+};
 
-use super::{sprites::Sprites, viewport::Viewport};
-use crate::theme::{SANS, Signal};
+use super::{
+    ink::Ink,
+    notes,
+    pictures::Pictures,
+    scene::{LABEL_HEIGHT, LETTER, Node, Plane, Scene, Wire, Zone, along, widen},
+    sprites::{Finish, Sprites},
+    viewport::Viewport,
+};
+use crate::theme::{MONO, SANS, Signal};
 
 /// Names are hidden below this zoom, where they could not be read.
-const NAME_SCALE: f64 = 0.45;
+const NAME_SCALE: f64 = 0.4;
+const DETAIL_SCALE: f64 = 0.7;
+const LABEL_SCALE: f64 = 0.6;
+/// Ports are named from this zoom, and sooner on a link that is pointed at.
+const PORT_SCALE: f64 = 1.6;
+
+/// A stress test being shown.
+#[derive(Clone)]
+pub struct Stress {
+    pub blast: Rc<Blast>,
+    /// How dark each device is, 0 to 1. Those at 0 are left out.
+    pub dark: Rc<HashMap<Id, f32>>,
+}
+
+/// Something laid over the diagram without changing it.
+#[derive(Clone, Default)]
+pub struct Overlay {
+    pub colour: Option<Arc<ColourView>>,
+    /// What the legend picked out. Everything else is dimmed.
+    pub picked: Option<Rc<Matches>>,
+    pub stress: Option<Stress>,
+    pub route: Option<Rc<Reach>>,
+    /// Things to ring, with the colour of their status: added, changed.
+    pub changed: Option<Rc<HashMap<Id, Hsla>>>,
+}
 
 pub struct Look {
+    pub document: Document,
+    pub scene: Rc<Scene>,
     pub viewport: Viewport,
     pub selection: HashSet<Id>,
     pub hovered: Option<Id>,
-    /// A selection box being dragged, in scene coordinates.
+    /// The device the keyboard is on.
+    pub cursor: Option<Id>,
+    /// A selection box being dragged, on the plane.
     pub marquee: Option<Rect>,
-    /// A link being drawn: from a device to a point in the scene.
+    pub lasso: Vec<Point>,
+    /// A link being drawn: from a device to a point on the plane.
     pub connecting: Option<(Id, Point)>,
+    /// A zone being drawn, on the flat drawing.
+    pub drafting: Option<Rect>,
+    pub guides: Vec<Guide>,
+    /// Its name is being edited, so it is not drawn.
+    pub editing: Option<Id>,
+    pub overlay: Overlay,
+    pub blueprint: bool,
+}
+
+/// The colours of the page being drawn on.
+#[derive(Clone, Copy)]
+pub struct Paper {
+    pub page: Hsla,
+    pub ink: Hsla,
+    pub muted: Hsla,
+    pub spark: Hsla,
+    pub bad: Hsla,
+    pub good: Hsla,
+    pub dark: bool,
+    blueprint: bool,
+}
+
+impl Paper {
+    pub fn of(blueprint: bool, cx: &App) -> Self {
+        let theme = cx.theme();
+        let signal = Signal::of(cx);
+        if blueprint {
+            let hex = |c: u32| Hsla::from(rgb(c));
+            return Self {
+                page: hex(0x10386e),
+                ink: hex(0xf2f7ff),
+                muted: hex(0xa9c4e8),
+                spark: hex(0xffd166),
+                bad: hex(0xff8fa3),
+                good: hex(0x7ee2b8),
+                dark: true,
+                blueprint,
+            };
+        }
+        Self {
+            page: theme.background,
+            ink: theme.foreground,
+            muted: theme.muted_foreground,
+            spark: signal.spark,
+            bad: signal.bad,
+            good: signal.good,
+            dark: theme.is_dark(),
+            blueprint,
+        }
+    }
+
+    /// A colour from the design, made to show on this paper.
+    fn tint(self, ink: Ink) -> Hsla {
+        let colour = ink.on(self.dark);
+        if self.blueprint { Hsla { l: colour.l.max(0.76), ..colour } } else { colour }
+    }
+
+    fn finish(self) -> Finish {
+        match (self.blueprint, self.dark) {
+            (true, _) => Finish::Blueprint,
+            (_, true) => Finish::Dark,
+            (_, false) => Finish::Light,
+        }
+    }
 }
 
 struct Pen<'a> {
     bounds: Bounds<Pixels>,
     view: Viewport,
     window: &'a mut Window,
+}
+
+#[derive(Clone, Copy)]
+enum Dash {
+    Solid,
+    Dashed,
+    Dotted,
 }
 
 impl Pen<'_> {
@@ -43,207 +161,869 @@ impl Pen<'_> {
         Bounds { origin: self.point(Point { x: r.x, y: r.y }), size: size(scaled(r.width), scaled(r.height)) }
     }
 
-    fn line(&mut self, points: &[Point], width: f32, dashed: bool, colour: Hsla) {
-        self.lines(&[points.to_vec()], width, dashed, colour);
+    fn line(&mut self, points: &[Point], width: f32, dash: Dash, colour: Hsla) {
+        self.lines([points], width, dash, colour);
     }
 
     /// Draws lines of one style as a single shape, which costs far less than
     /// drawing each on its own.
-    fn lines(&mut self, lines: &[Vec<Point>], width: f32, dashed: bool, colour: Hsla) {
+    fn lines<'p>(
+        &mut self,
+        lines: impl IntoIterator<Item = &'p [Point]>,
+        width: f32,
+        dash: Dash,
+        colour: Hsla,
+    ) {
         // Small enough that one shape never holds too many corners to index.
-        for some in lines.chunks(2000) {
-            let mut path = PathBuilder::stroke(px(width));
-            if dashed {
-                path = path.dash_array(&[px(6.), px(4.)]);
-            }
-            for line in some {
-                let Some((first, rest)) = line.split_first() else { continue };
-                path.move_to(self.point(*first));
-                for p in rest {
-                    path.line_to(self.point(*p));
+        const MOST: usize = 4000;
+        let start = || match dash {
+            Dash::Solid => PathBuilder::stroke(px(width)),
+            Dash::Dashed => PathBuilder::stroke(px(width)).dash_array(&[px(6.), px(4.)]),
+            Dash::Dotted => PathBuilder::stroke(px(width)).dash_array(&[px(width.max(1.5)), px(3.5)]),
+        };
+        let solid = || {
+            // Boxes that cross must add up, not cut holes in each other.
+            PathBuilder::fill().with_style(PathStyle::Fill(FillOptions { fill_rule: FillRule::NonZero }))
+        };
+        let (mut path, mut count) = (start(), 0);
+        let (mut boxes, mut boxed) = (solid(), 0);
+        for line in lines {
+            let Some((first, rest)) = line.split_first() else { continue };
+            let first = self.point(*first);
+            // Straight up or across is just a thin box, which costs next to nothing.
+            // Tidy designs are mostly made of these.
+            if let ([only], Dash::Solid) = (rest, dash) {
+                let last = self.point(*only);
+                let (dx, dy) = (f32::from(last.x - first.x).abs(), f32::from(last.y - first.y).abs());
+                if dx < 0.05 || dy < 0.05 {
+                    let (long, half) = (dx.max(dy), px(width / 2.));
+                    let corner = point(first.x.min(last.x), first.y.min(last.y));
+                    let area = if dx < dy {
+                        Bounds { origin: point(corner.x - half, corner.y), size: size(px(width), px(long)) }
+                    } else {
+                        Bounds { origin: point(corner.x, corner.y - half), size: size(px(long), px(width)) }
+                    };
+                    self.window.paint_quad(fill(area, colour));
+                    continue;
                 }
             }
-            if let Ok(path) = path.build() {
-                self.window.paint_path(path, colour);
+            if let ([only], Dash::Solid) = (rest, dash) {
+                // A plain box along the line, which is quicker to outline than a stroke.
+                let last = self.point(*only);
+                let (dx, dy) = (f32::from(last.x - first.x), f32::from(last.y - first.y));
+                let half = width / 2. / dx.hypot(dy).max(0.01);
+                let side = point(px(-dy * half), px(dx * half));
+                boxes.move_to(first + side);
+                boxes.line_to(last + side);
+                boxes.line_to(last - side);
+                boxes.line_to(first - side);
+                boxes.close();
+                boxed += 4;
+                if boxed > MOST {
+                    let full = std::mem::replace(&mut boxes, solid());
+                    boxed = 0;
+                    self.shape(full, colour);
+                }
+                continue;
+            }
+            path.move_to(first);
+            for p in rest {
+                path.line_to(self.point(*p));
+            }
+            count += line.len();
+            if count > MOST {
+                let full = std::mem::replace(&mut path, start());
+                count = 0;
+                self.shape(full, colour);
             }
         }
+        if boxed > 0 {
+            self.shape(boxes, colour);
+        }
+        if count > 0 {
+            self.shape(path, colour);
+        }
+    }
+
+    fn shape(&mut self, path: PathBuilder, colour: Hsla) {
+        if let Ok(path) = path.build() {
+            self.window.paint_path(path, colour);
+        }
+    }
+
+    fn polygon(&mut self, points: &[Point], colour: Hsla) {
+        let mut path = PathBuilder::fill();
+        let points: Vec<_> = points.iter().map(|p| self.point(*p)).collect();
+        path.add_polygon(&points, true);
+        self.shape(path, colour);
+    }
+
+    /// Text on one line, on a clear ground. `at` is the middle of its top edge.
+    fn text(&mut self, text: SharedString, at: gpui_kit::Point<Pixels>, style: Type, cx: &mut App) {
+        if text.is_empty() {
+            return;
+        }
+        let mut face = font(if style.mono { MONO } else { SANS });
+        face.weight = style.weight;
+        let run = TextRun {
+            len: text.len(),
+            font: face,
+            color: style.colour,
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let line = self.window.text_system().shape_line(text, style.size, &[run], None);
+        let height = style.size * 1.4;
+        let origin = match style.align {
+            TextAlign::Center => point(at.x - line.width / 2., at.y),
+            _ => at,
+        };
+        if let Some(ground) = style.ground {
+            let ground_area = Bounds { origin, size: size(line.width, height) }.dilate(px(2.));
+            self.window.paint_quad(fill(ground_area, ground).corner_radii(px(2.)));
+        }
+        // Text that cannot be drawn is not worth failing a frame over.
+        let _ = line.paint(origin, height, TextAlign::Left, None, self.window, cx);
     }
 }
 
-/// How a link is drawn. Links that look the same are drawn together.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy)]
+struct Type {
+    size: Pixels,
+    colour: Hsla,
+    mono: bool,
+    weight: FontWeight,
+    align: TextAlign,
+    ground: Option<Hsla>,
+}
+
+/// How a link is drawn. Links that look the same are drawn together, and those
+/// that sort last are drawn on top.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Stroke {
-    chosen: bool,
-    dashed: bool,
+    layer: Layer,
+    /// Nothing sorts before something, so a wash goes under its lines.
+    ink: Option<Ink>,
+    pattern: u8,
     /// Hundredths of a pixel.
     width: u32,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Layer {
+    Faint,
+    Plain,
+    Hovered,
+    Rerouted,
+    Chosen,
+    Route,
+}
+
 pub fn paint(
-    document: &Document,
     look: &Look,
     sprites: &mut Sprites,
+    pictures: &mut Pictures,
     bounds: Bounds<Pixels>,
     window: &mut Window,
     cx: &mut App,
 ) {
-    sprites.begin(cx.theme().is_dark(), window, cx);
-    let theme = cx.theme();
-    let (page, ink, muted) = (theme.background, theme.foreground, theme.muted_foreground);
-    let spark = Signal::of(cx).spark;
+    let paper = Paper::of(look.blueprint, cx);
+    sprites.begin(paper.finish(), window, cx);
+    let scene = &*look.scene;
+    let zoom = look.viewport.scale;
     let visible = look.viewport.visible(bounds.size.width.into(), bounds.size.height.into());
-    let shown = |layer: &Id| document.layers.get(layer.as_str()).is_none_or(|l| l.visible);
 
-    window.paint_quad(fill(bounds, page));
+    window.paint_quad(fill(bounds, paper.page));
     let mut pen = Pen { bounds, view: look.viewport, window };
-    grid(&mut pen, muted.opacity(0.22));
+    if paper.blueprint {
+        ruled(&mut pen, paper);
+    } else {
+        grid(&mut pen, scene.plane, paper.muted.opacity(0.22));
+    }
 
-    let mut strokes: BTreeMap<Stroke, Vec<Vec<Point>>> = BTreeMap::new();
-    for link in document.links.iter().filter(|l| shown(&l.layer_id)) {
-        let ends =
-            (document.devices.get(link.source_id.as_str()), document.devices.get(link.target_id.as_str()));
-        let (Some(from), Some(to)) = ends else { continue };
-        if !shown(&from.layer_id) || !shown(&to.layer_id) {
-            continue;
+    for card in scene.cards.iter().filter(|c| c.picture && c.area.intersects(&visible)) {
+        let area = pen.rect(card.area);
+        let object = look.document.objects.get(card.id.as_str());
+        if let Some(ObjectContent::Image { href, opacity }) = object.map(|o| &o.content) {
+            match pictures.get(&card.id, href, pen.window, cx) {
+                Some(image) => {
+                    let _ = pen.window.paint_image(area, area, Corners::default(), image, 0, false);
+                    let veil = 1. - opacity.unwrap_or(1.).clamp(0., 1.) as f32;
+                    pen.window.paint_quad(fill(area, paper.page.opacity(veil)));
+                }
+                None => pen.window.paint_quad(outline(area, paper.muted.opacity(0.5), BorderStyle::Dashed)),
+            }
         }
-        let route = route(link, from, to);
-        if !surrounding(&route).is_some_and(|area| area.intersects(&visible)) {
-            continue;
+        if look.selection.contains(&card.id) {
+            pen.window.paint_quad(outline(area, paper.spark, BorderStyle::Solid));
         }
-        let chosen = look.selection.contains(&link.id);
-        let width =
-            link.width.unwrap_or(1.5).clamp(0.5, 12.) as f32 * (look.viewport.scale as f32).clamp(0.6, 2.);
-        let stroke =
-            Stroke { chosen, dashed: link.style == Some(LineStyle::Dashed), width: (width * 100.) as u32 };
-        strokes.entry(stroke).or_default().push(route);
     }
-    // Selected links sort last, so they are drawn on top.
-    for (stroke, lines) in &strokes {
-        let colour = if stroke.chosen { spark } else { muted.opacity(0.75) };
-        pen.lines(lines, stroke.width as f32 / 100., stroke.dashed, colour);
+    for zone in scene.zones.iter().filter(|z| widen(z.area, 4.).intersects(&visible)) {
+        paint_zone(&mut pen, zone, look, paper, cx);
     }
+
+    let faint = |id: &Id| -> f32 {
+        let overlay = &look.overlay;
+        if let Some(stress) = &overlay.stress {
+            return stress.dark.get(id).copied().unwrap_or(0.) * 0.66;
+        }
+        if let Some(route) = &overlay.route
+            && !route.hops.is_empty()
+        {
+            return if route.hops.iter().any(|h| h.device == *id) { 0. } else { 0.62 };
+        }
+        if let Some(picked) = &overlay.picked {
+            return if picked.devices.contains(id) { 0. } else { 0.78 };
+        }
+        0.
+    };
+
+    paint_wires(&mut pen, look, &visible, paper, cx);
 
     if let Some((from, to)) = &look.connecting
-        && let Some(device) = document.devices.get(from.as_str())
+        && let Some(node) = scene.node(from)
     {
-        pen.line(&[device.bounds().center(), *to], 2., false, spark);
-        let tip = pen.point(*to);
-        let dot = Bounds::centered_at(tip, size(px(8.), px(8.)));
-        pen.window.paint_quad(fill(dot, spark).corner_radii(px(4.)));
+        pen.line(&[node.tile.center(), *to], 2., Dash::Solid, paper.spark);
+        let dot = Bounds::centered_at(pen.point(*to), size(px(8.), px(8.)));
+        pen.window.paint_quad(fill(dot, paper.spark).corner_radii(px(4.)));
     }
 
-    let mut devices: Vec<&Device> = document
-        .devices
-        .iter()
-        .filter(|d| {
-            let b = d.bounds();
-            // Names hang below the device, so allow for them.
-            let area = Rect { x: b.x - 60., width: b.width + 120., height: b.height + 40., ..b };
-            shown(&d.layer_id) && area.intersects(&visible)
-        })
-        .collect();
-    devices.sort_by(|a, b| a.z.unwrap_or(0.).total_cmp(&b.z.unwrap_or(0.)));
-
-    for device in devices {
-        let chosen = look.selection.contains(&device.id);
-        let hovered = look.hovered.as_ref() == Some(&device.id);
-        let tile = pen.rect(tile(device));
-        if chosen || hovered {
-            let (line, wash) = if chosen { (spark, 0.1) } else { (muted.opacity(0.5), 0.) };
-            let radius = px(4.);
-            pen.window.paint_quad(fill(tile, spark.opacity(wash)).corner_radii(radius));
-            pen.window.paint_quad(outline(tile, line, BorderStyle::Solid).corner_radii(radius));
+    let named = zoom >= NAME_SCALE;
+    let on_screen = |n: &&Node| if named { n.covers() } else { n.tile }.intersects(&visible);
+    for node in scene.nodes.iter().filter(on_screen) {
+        let area = pen.rect(node.tile);
+        let chosen = look.selection.contains(&node.id);
+        let tag = look.overlay.colour.as_ref().and_then(|c| c.devices.get(&node.id));
+        if let Some(tag) = tag {
+            plate(&mut pen, tag, area, paper);
         }
-        let kind = Art::from_slug(device.device_type.as_str()).unwrap_or(Art::Generic);
-        match sprites.get(kind, tile.size.width.into(), pen.window, cx) {
+        ring(&mut pen, node, look, paper);
+        match sprites.get(node.art, area.size.width.into(), pen.window, cx) {
             Some(image) => {
-                let _ = pen.window.paint_image(tile, tile, Corners::default(), image, 0, false);
+                let _ = pen.window.paint_image(area, area, Corners::default(), image, 0, false);
             }
-            None => pen.window.paint_quad(fill(tile.inset(tile.size.width * 0.2), muted)),
+            None => pen.window.paint_quad(fill(area.inset(area.size.width * 0.2), paper.muted)),
         }
-        if look.viewport.scale >= NAME_SCALE {
-            name(&mut pen, device, tile, ink, page, cx);
+        let veil = faint(&node.id);
+        if veil > 0. {
+            pen.window.paint_quad(fill(area.dilate(px(1.)), paper.page.opacity(veil)));
+        }
+        if named {
+            words(&mut pen, node, area, tag, look, paper, 1. - veil * 0.7, cx);
+        }
+        marks(&mut pen, node, area, chosen, look, paper, cx);
+    }
+
+    for card in scene.cards.iter().filter(|c| !c.picture) {
+        if let Some(object) = look.document.objects.get(card.id.as_str())
+            && (card.points_at.is_some() || card.area.intersects(&visible))
+        {
+            let chosen = look.selection.contains(&card.id);
+            paint_note(
+                &mut pen,
+                card,
+                &object.content,
+                chosen,
+                look.editing.as_ref() == Some(&card.id),
+                paper,
+                cx,
+            );
         }
     }
 
+    if paper.blueprint {
+        sheet(&mut pen, look, paper, cx);
+    }
+    for guide in &look.guides {
+        paint_guide(&mut pen, scene.plane, guide, paper.spark);
+    }
+    if let Some(area) = look.drafting {
+        let corners = scene.plane.corners(area);
+        pen.polygon(&corners, paper.spark.opacity(0.08));
+        pen.line(
+            &[corners[0], corners[1], corners[2], corners[3], corners[0]],
+            1.,
+            Dash::Dashed,
+            paper.spark,
+        );
+    }
     if let Some(area) = look.marquee {
         let area = pen.rect(area);
-        pen.window.paint_quad(fill(area, spark.opacity(0.08)));
-        pen.window.paint_quad(outline(area, spark, BorderStyle::Solid));
+        pen.window.paint_quad(fill(area, paper.spark.opacity(0.08)));
+        pen.window.paint_quad(outline(area, paper.spark, BorderStyle::Solid));
+    }
+    if look.lasso.len() > 2 {
+        pen.polygon(&look.lasso, paper.spark.opacity(0.08));
+        pen.line(&look.lasso, 1.5, Dash::Dashed, paper.spark);
     }
 }
 
-/// The square a device's model is drawn in.
-fn tile(device: &Device) -> Rect {
-    let body = device.bounds();
-    let side = body.width.max(body.height) * 1.2 * device.icon_scale.unwrap_or(1.).clamp(0.25, 4.);
-    let centre = body.center();
-    Rect { x: centre.x - side / 2., y: centre.y - side / 2., width: side, height: side }
+fn paint_wires(pen: &mut Pen, look: &Look, visible: &Rect, paper: Paper, cx: &mut App) {
+    let (scene, overlay) = (&*look.scene, &look.overlay);
+    let zoom = look.viewport.scale;
+    let thick = (zoom as f32).clamp(0.6, 2.);
+    let route: HashSet<&Id> = overlay.route.iter().flat_map(|r| &r.links).collect();
+    let layer = |wire: &Wire| {
+        if look.selection.contains(&wire.id) {
+            return Layer::Chosen;
+        }
+        if !route.is_empty() {
+            return if route.contains(&wire.id) { Layer::Route } else { Layer::Faint };
+        }
+        if let Some(stress) = &overlay.stress {
+            return match () {
+                () if stress.blast.dead_links.contains(&wire.id) => Layer::Faint,
+                () if stress.blast.rerouted.contains(&wire.id) => Layer::Rerouted,
+                () => Layer::Plain,
+            };
+        }
+        if overlay.picked.as_ref().is_some_and(|p| !p.links.contains(&wire.id)) {
+            return Layer::Faint;
+        }
+        if look.hovered.as_ref() == Some(&wire.id) { Layer::Hovered } else { Layer::Plain }
+    };
+
+    let drawn = || scene.wires.iter().enumerate().filter(|(_, w)| w.area.intersects(visible));
+    let mut strokes: BTreeMap<Stroke, Vec<&[Point]>> = BTreeMap::new();
+    let mut heads = Vec::new();
+    for (_, wire) in drawn() {
+        let layer = layer(wire);
+        let width = (wire.width as f32 * thick * 100.) as u32;
+        let tag = overlay.colour.as_ref().map(|c| c.links.get(&wire.id));
+        let coloured = !matches!(layer, Layer::Chosen | Layer::Route | Layer::Rerouted);
+        let own = if coloured { wire.ink } else { None };
+        let (ink, pattern) = match tag {
+            // While a view is on, it replaces the colours people chose.
+            Some(tag) => match tag.and_then(|t| t.marks.first()).filter(|_| coloured) {
+                Some(mark) => (Some(Ink::Hue(mark.style.hue)), pattern(mark.style.line)),
+                None => (None, u8::from(wire.dashed)),
+            },
+            None => (own, u8::from(wire.dashed)),
+        };
+        let extra = match layer {
+            Layer::Route | Layer::Rerouted => 120,
+            Layer::Chosen | Layer::Hovered => 60,
+            _ if ink.is_some() && tag.is_some() => 80,
+            _ => 0,
+        };
+        let stroke = Stroke { layer, ink, pattern, width: width + extra };
+        if wire.strands.is_empty() || tag.is_some() {
+            strokes.entry(stroke).or_default().push(&wire.path);
+        } else {
+            // A selected bundle keeps its colours, over a band that shows it is selected.
+            if !coloured {
+                let band = (wire.strands.len() as f64 * 5. * zoom * 100.) as u32 + 600;
+                let band = Stroke { ink: None, pattern: BAND, width: band, ..stroke };
+                strokes.entry(band).or_default().push(&wire.path);
+            }
+            for strand in &wire.strands {
+                let ink = Some(strand.ink);
+                strokes.entry(Stroke { ink, ..stroke }).or_default().push(&strand.path);
+            }
+        }
+        if zoom > 0.3 {
+            heads.extend(wire.heads.iter().map(|h| (*h, stroke)));
+        }
+    }
+    let colour = |s: &Stroke| {
+        if s.pattern == BAND {
+            return paper.spark.opacity(0.22);
+        }
+        if let (Layer::Chosen | Layer::Route, Some(ink)) = (s.layer, s.ink) {
+            return paper.tint(ink);
+        }
+        let base = match s.layer {
+            Layer::Chosen | Layer::Route => return paper.spark,
+            Layer::Rerouted => return paper.good,
+            Layer::Hovered => paper.ink,
+            _ => paper.muted.opacity(0.75),
+        };
+        let colour = s.ink.map_or(base, |ink| paper.tint(ink));
+        if s.layer == Layer::Faint { colour.opacity(0.22) } else { colour }
+    };
+    for (stroke, lines) in &strokes {
+        let dash = match stroke.pattern {
+            1 => Dash::Dashed,
+            2 => Dash::Dotted,
+            _ => Dash::Solid,
+        };
+        pen.lines(lines.iter().copied(), stroke.width as f32 / 100., dash, colour(stroke));
+    }
+    for ((tip, behind), stroke) in heads {
+        arrow(pen, tip, behind, stroke.width as f32 / 100., colour(&stroke));
+    }
+
+    if zoom < LABEL_SCALE {
+        return;
+    }
+    let labels = scene.labels();
+    let size = px((10.5 * zoom).clamp(8., 16.) as f32);
+    let (thin, clear) = (paper.muted, paper.page.opacity(0.92));
+    for (i, wire) in drawn() {
+        let layer = layer(wire);
+        // What is dimmed says nothing, so that what is picked out can be read.
+        if layer == Layer::Faint {
+            continue;
+        }
+        let strong = matches!(layer, Layer::Chosen | Layer::Hovered | Layer::Route);
+        let style = Type {
+            size,
+            colour: if strong { paper.ink } else { thin },
+            mono: true,
+            weight: FontWeight::NORMAL,
+            align: TextAlign::Center,
+            ground: Some(clear),
+        };
+        let room = labels.get(i).copied().flatten();
+        let place = room.or_else(|| strong.then(|| along(&wire.path, 0.5)));
+        if let (Some(label), Some(at)) = (&wire.label, place) {
+            let area = Rect {
+                x: at.x - label.chars().count() as f64 * LETTER / 2.,
+                y: at.y - LABEL_HEIGHT / 2.,
+                width: 0.,
+                height: LABEL_HEIGHT,
+            };
+            let mut middle = pen.point(at);
+            middle.y = pen.rect(area).origin.y;
+            pen.text(label.clone(), middle, style, cx);
+        }
+        if overlay.colour.is_none() {
+            let half = wire.strands.len().div_ceil(2).max(1) as f64;
+            for (n, strand) in wire.strands.iter().enumerate() {
+                // Spread along the line, leaving the middle for the link's own label.
+                let step = (n / 2) as f64 / half * 0.2;
+                let t = if n % 2 == 0 { 0.36 - step } else { 0.64 + step };
+                let mut at = pen.point(along(&strand.path, t));
+                at.y -= size * 0.7;
+                pen.text(strand.label.clone(), at, Type { colour: paper.tint(strand.ink), ..style }, cx);
+            }
+        }
+        if zoom < PORT_SCALE && !strong {
+            continue;
+        }
+        let length: f64 = wire.path.windows(2).map(|p| (p[0].x - p[1].x).hypot(p[0].y - p[1].y)).sum();
+        // Port names need room between the two devices.
+        let named_strands = overlay.colour.is_none() && !wire.strands.is_empty();
+        if length < if named_strands { 460. } else { 190. } {
+            continue;
+        }
+        let near = (scene.nodes[wire.from].tile.width * 0.5 + 30.) / length;
+        for (port, t) in wire.ports.iter().zip([near, 1. - near]) {
+            if let Some(port) = port {
+                let mut at = pen.point(along(&wire.path, t.clamp(0., 1.)));
+                at.y -= size * 0.7;
+                pen.text(port.clone(), at, Type { size: size * 0.92, ..style }, cx);
+            }
+        }
+    }
+}
+
+/// The wide wash under a selected bundle of VLAN lines.
+const BAND: u8 = 9;
+
+fn pattern(line: LinePattern) -> u8 {
+    match line {
+        LinePattern::Solid => 0,
+        LinePattern::Dashed => 1,
+        LinePattern::Dotted => 2,
+    }
+}
+
+fn arrow(pen: &mut Pen, tip: Point, behind: Point, width: f32, colour: Hsla) {
+    let (tip, behind) = (pen.point(tip), pen.point(behind));
+    let (dx, dy) = (f32::from(tip.x - behind.x), f32::from(tip.y - behind.y));
+    let length = dx.hypot(dy);
+    if length < 1. {
+        return;
+    }
+    let (dx, dy, long) = (dx / length, dy / length, 5. + width * 2.6);
+    let back = point(tip.x - px(dx * long), tip.y - px(dy * long));
+    let half = long * 0.45;
+    let mut path = PathBuilder::fill();
+    path.move_to(tip);
+    path.line_to(point(back.x - px(dy * half), back.y + px(dx * half)));
+    path.line_to(point(back.x + px(dy * half), back.y - px(dx * half)));
+    path.close();
+    pen.shape(path, colour);
+}
+
+/// The tinted plate behind a device in a coloured view, with a stripe a group.
+fn plate(pen: &mut Pen, tag: &Tag, area: Bounds<Pixels>, paper: Paper) {
+    let Some(first) = tag.marks.first() else { return };
+    let ink = |hue: usize| paper.tint(Ink::Hue(hue));
+    let area = area.dilate(px(2.));
+    pen.window.paint_quad(fill(area, ink(first.style.hue).opacity(0.14)).corner_radii(px(4.)));
+    let style = if first.style.line == LinePattern::Solid { BorderStyle::Solid } else { BorderStyle::Dashed };
+    pen.window.paint_quad(outline(area, ink(first.style.hue).opacity(0.75), style).corner_radii(px(4.)));
+    if tag.marks.len() > 1 {
+        let wide = area.size.width / tag.marks.len() as f32;
+        for (i, mark) in tag.marks.iter().enumerate() {
+            let stripe = Bounds {
+                origin: point(area.left() + wide * i as f32, area.bottom() - px(3.)),
+                size: size(wide, px(3.)),
+            };
+            pen.window.paint_quad(fill(stripe, ink(mark.style.hue)));
+        }
+    }
+}
+
+/// The outline of a device that is selected, pointed at or under the keyboard.
+fn ring(pen: &mut Pen, node: &Node, look: &Look, paper: Paper) {
+    let chosen = look.selection.contains(&node.id);
+    let cursor = look.cursor.as_ref() == Some(&node.id);
+    let hovered = look.hovered.as_ref() == Some(&node.id);
+    let changed = look.overlay.changed.as_ref().and_then(|c| c.get(&node.id)).copied();
+    if !(chosen || hovered || cursor || changed.is_some()) {
+        return;
+    }
+    let (line, wash) = match (chosen, changed) {
+        (true, _) => (paper.spark, 0.1),
+        (_, Some(colour)) => (colour, 0.08),
+        _ => (paper.muted.opacity(0.5), 0.),
+    };
+    if look.scene.plane == Plane::Iso {
+        // On the floor, the ring lies flat under the device.
+        let foot = model(node.art, nexmap_art::Detail::Low).foot;
+        let unit = node.tile.width / f64::from(VIEW);
+        let corners = foot.map(|[x, y]| Point {
+            x: node.tile.x + f64::from(x) * unit,
+            y: node.tile.y + f64::from(y) * unit,
+        });
+        pen.polygon(&corners, line.opacity(wash));
+        let closed = [corners[0], corners[1], corners[2], corners[3], corners[0]];
+        pen.line(&closed, if chosen { 2. } else { 1.25 }, Dash::Solid, line);
+        return;
+    }
+    let area = pen.rect(node.tile);
+    pen.window.paint_quad(fill(area, line.opacity(wash)).corner_radii(px(4.)));
+    pen.window.paint_quad(outline(area, line, BorderStyle::Solid).corner_radii(px(4.)));
+    if cursor && !chosen {
+        pen.window
+            .paint_quad(outline(area.dilate(px(3.)), paper.spark, BorderStyle::Dashed).corner_radii(px(6.)));
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn words(
+    pen: &mut Pen,
+    node: &Node,
+    area: Bounds<Pixels>,
+    tag: Option<&Arc<Tag>>,
+    look: &Look,
+    paper: Paper,
+    strength: f32,
+    cx: &mut App,
+) {
+    let zoom = pen.view.scale;
+    let height = px((12. * zoom).clamp(9., 20.) as f32);
+    let mut at = point(area.center().x, area.bottom() + px(3.));
+    // Links run behind the name, so give it a clear ground.
+    let style = Type {
+        size: height,
+        colour: paper.ink.opacity(strength),
+        mono: false,
+        weight: FontWeight::NORMAL,
+        align: TextAlign::Center,
+        ground: Some(paper.page.opacity(0.88)),
+    };
+    if look.editing.as_ref() != Some(&node.id) {
+        pen.text(node.name.clone(), at, style, cx);
+    }
+    at.y += height * 1.4;
+    let small = Type { size: height * 0.84, mono: true, ..style };
+    // In a coloured view, the group is what matters. Its text means it never
+    // depends on the colour alone.
+    if let Some(tag) = tag {
+        let text = match tag.marks.as_slice() {
+            [a] => a.text.clone(),
+            [a, b] => format!("{}, {}", a.text, b.text),
+            [a, rest @ ..] => format!("{} +{}", a.text, rest.len()),
+            [] => return,
+        };
+        let hue = tag.marks.first().map_or(0, |m| m.style.hue);
+        pen.text(text.into(), at, Type { colour: paper.tint(Ink::Hue(hue)), ..small }, cx);
+    } else if zoom >= DETAIL_SCALE
+        && let Some(detail) = &node.detail
+    {
+        pen.text(detail.clone(), at, Type { colour: paper.muted.opacity(strength), ..small }, cx);
+    }
+}
+
+/// Small signs on a device: its lock, its place on a path, and whether it is down.
+fn marks(
+    pen: &mut Pen,
+    node: &Node,
+    area: Bounds<Pixels>,
+    chosen: bool,
+    look: &Look,
+    paper: Paper,
+    cx: &mut App,
+) {
+    let zoom = pen.view.scale;
+    if node.locked && (chosen || zoom > 0.6) {
+        let side = px((13. * zoom).clamp(10., 18.) as f32);
+        let at = Bounds { origin: point(area.right() - side, area.top()), size: size(side, side) };
+        let path = format!("signal/{}.svg", Icon::Lock.slug());
+        let _ = pen.window.paint_svg(at, path.into(), None, TransformationMatrix::unit(), paper.muted, cx);
+    }
+    if let Some(stress) = &look.overlay.stress {
+        let failed = stress.blast.failed.contains(&node.id);
+        if failed || stress.blast.isolated.contains(&node.id) {
+            let style = if failed { BorderStyle::Solid } else { BorderStyle::Dashed };
+            let dark = stress.dark.get(&node.id).copied().unwrap_or(0.);
+            let colour = paper.bad.opacity(dark);
+            pen.window.paint_quad(fill(area, colour.opacity(0.1 * dark)).corner_radii(px(4.)));
+            pen.window.paint_quad(outline(area, colour, style).corner_radii(px(4.)));
+        }
+        if failed {
+            let c = area.center();
+            let r = area.size.width * 0.16;
+            let mut path = PathBuilder::stroke(px((2.5 * zoom).clamp(1.5, 4.) as f32));
+            path.move_to(point(c.x - r, c.y - r));
+            path.line_to(point(c.x + r, c.y + r));
+            path.move_to(point(c.x + r, c.y - r));
+            path.line_to(point(c.x - r, c.y + r));
+            pen.shape(path, paper.bad);
+        }
+    }
+    if let Some(route) = &look.overlay.route
+        && let Some(hop) = route.hops.iter().position(|h| h.device == node.id)
+    {
+        let side = px(18.);
+        let badge =
+            Bounds { origin: point(area.left() - px(5.), area.top() - px(5.)), size: size(side, side) };
+        pen.window.paint_quad(fill(badge, paper.spark).corner_radii(px(9.)));
+        let style = Type {
+            size: px(10.5),
+            colour: if paper.dark { gpui_kit::black() } else { gpui_kit::white() },
+            mono: true,
+            weight: FontWeight::SEMIBOLD,
+            align: TextAlign::Center,
+            ground: None,
+        };
+        let at = point(badge.center().x, badge.top() + px(2.));
+        pen.text((hop + 1).to_string().into(), at, style, cx);
+    }
+}
+
+fn paint_zone(pen: &mut Pen, zone: &Zone, look: &Look, paper: Paper, cx: &mut App) {
+    let chosen = look.selection.contains(&zone.id);
+    let hovered = look.hovered.as_ref() == Some(&zone.id);
+    let tint = zone.stroke.or(zone.fill).map_or(paper.muted, |ink| paper.tint(ink));
+    let fill_colour = zone.fill.map_or(tint.opacity(0.05), |ink| paper.tint(ink));
+    let line = if chosen { paper.spark } else { tint.opacity(if hovered { 0.9 } else { 0.55 }) };
+    let points: Vec<Point> = if zone.ellipse {
+        let [a, b, _, d] = zone.corners;
+        let half = |p: Point, q: Point| Point { x: (q.x - p.x) / 2., y: (q.y - p.y) / 2. };
+        let (u, v) = (half(a, b), half(a, d));
+        let centre = zone.area.center();
+        (0..=48)
+            .map(|i| {
+                let (sin, cos) = (f64::from(i) / 48. * std::f64::consts::TAU).sin_cos();
+                Point { x: centre.x + u.x * cos + v.x * sin, y: centre.y + u.y * cos + v.y * sin }
+            })
+            .collect()
+    } else {
+        let c = zone.corners;
+        vec![c[0], c[1], c[2], c[3], c[0]]
+    };
+    pen.polygon(&points, fill_colour.opacity(fill_colour.a.min(0.35)));
+    pen.line(&points, if chosen { 1.75 } else { 1.25 }, Dash::Dashed, line);
+    if pen.view.scale >= 0.3 && look.editing.as_ref() != Some(&zone.id) {
+        let size = px((11.5 * pen.view.scale).clamp(9., 20.) as f32);
+        let style = Type {
+            size,
+            colour: if chosen { paper.spark } else { tint },
+            mono: true,
+            weight: FontWeight::MEDIUM,
+            align: TextAlign::Left,
+            ground: None,
+        };
+        let at = pen.rect(zone.label_area()).origin;
+        pen.text(zone.label.clone(), at, style, cx);
+    }
+}
+
+fn paint_note(
+    pen: &mut Pen,
+    card: &super::scene::Card,
+    content: &ObjectContent,
+    chosen: bool,
+    editing: bool,
+    paper: Paper,
+    cx: &mut App,
+) {
+    let ObjectContent::Text { color, leader, .. } = content else { return };
+    let ink = color.as_deref().and_then(Ink::parse).map(|ink| paper.tint(ink));
+    let area = pen.rect(card.area);
+    if let Some(to) = card.points_at {
+        let from = nearest_edge(card.area, to);
+        let line = leader.as_ref().and_then(|l| Ink::parse(&l.color)).map(|i| paper.tint(i));
+        let dash = match leader.as_ref().map(|l| &l.dash) {
+            Some(nexmap_model::Dash::Solid) => Dash::Solid,
+            Some(nexmap_model::Dash::Dotted) => Dash::Dotted,
+            _ => Dash::Dashed,
+        };
+        let colour = line.or(ink).unwrap_or(paper.muted);
+        let width = leader.as_ref().map_or(1.25, |l| l.width.clamp(0.5, 8.) as f32);
+        pen.line(&[from, to], width, dash, colour);
+        let dot = Bounds::centered_at(pen.point(from), size(px(7.), px(7.)));
+        pen.window.paint_quad(fill(dot, colour).corner_radii(px(4.)));
+    }
+    pen.window.paint_quad(fill(area, paper.page).corner_radii(px(4.)));
+    let line = if chosen { paper.spark } else { ink.unwrap_or(paper.muted).opacity(0.45) };
+    pen.window.paint_quad(outline(area, line, BorderStyle::Solid).corner_radii(px(4.)));
+    if pen.view.scale > 0.28 && !editing {
+        let zoom = pen.view.scale;
+        let mask = gpui_kit::ContentMask { bounds: area };
+        pen.window.with_content_mask(Some(mask), |window| {
+            notes::paint(content, area, zoom, ink.unwrap_or(paper.ink), paper.muted, window, cx);
+        });
+    }
+}
+
+fn nearest_edge(area: Rect, to: Point) -> Point {
+    let c = area.center();
+    let (dx, dy) = (to.x - c.x, to.y - c.y);
+    let reach = |d: f64, half: f64| if d.abs() < 1e-9 { f64::INFINITY } else { half / d.abs() };
+    let t = reach(dx, area.width / 2.).min(reach(dy, area.height / 2.)).min(1.);
+    Point { x: c.x + dx * t, y: c.y + dy * t }
+}
+
+fn paint_guide(pen: &mut Pen, plane: Plane, guide: &Guide, colour: Hsla) {
+    let (Guide::Line { axis, at, start, end } | Guide::Gap { axis, at, start, end }) = *guide;
+    let gap = matches!(guide, Guide::Gap { .. });
+    // A line runs across its axis, a gap along it.
+    let ends = match (axis, gap) {
+        (Axis::X, false) | (Axis::Y, true) => [Point { x: at, y: start }, Point { x: at, y: end }],
+        (Axis::Y, false) | (Axis::X, true) => [Point { x: start, y: at }, Point { x: end, y: at }],
+    };
+    let ends = ends.map(|p| plane.project(p));
+    pen.line(&ends, 1., Dash::Solid, colour);
+    if gap {
+        for p in ends {
+            let dot = Bounds::centered_at(pen.point(p), size(px(5.), px(5.)));
+            pen.window.paint_quad(fill(dot, colour).corner_radii(px(3.)));
+        }
+    }
 }
 
 /// A dot grid whose spacing steps up as you zoom out, so dots never crowd.
-fn grid(pen: &mut Pen, colour: Hsla) {
+fn grid(pen: &mut Pen, plane: Plane, colour: Hsla) {
     let mut step = 22.;
     while step * pen.view.scale < 16. {
         step *= 4.;
     }
     let (width, height) = (f64::from(pen.bounds.size.width), f64::from(pen.bounds.size.height));
     let gap = step * pen.view.scale;
-    let start = |offset: f64| offset.rem_euclid(gap);
-    let mut y = start(pen.view.offset.y);
+    let start = |offset: f64, gap: f64| offset.rem_euclid(gap);
+    let dot = |pen: &mut Pen, x: f64, y: f64| {
+        let at = point(pen.bounds.origin.x + px(x as f32), pen.bounds.origin.y + px(y as f32));
+        pen.window.paint_quad(fill(Bounds { origin: at, size: size(px(1.), px(1.)) }, colour));
+    };
+    // On the floor, dots fall on rows half as far apart, with every other row moved over.
+    let (across, down) = match plane {
+        Plane::Flat => (gap, gap),
+        Plane::Iso => (gap * 0.866 * 2., gap * 0.5),
+    };
+    let mut y = start(pen.view.offset.y, down);
     while y < height {
-        let mut x = start(pen.view.offset.x);
+        let row = ((y - pen.view.offset.y) / down).round() as i64;
+        let shift = if plane == Plane::Iso && row.rem_euclid(2) == 1 { across / 2. } else { 0. };
+        let mut x = start(pen.view.offset.x + shift, across);
         while x < width {
-            let at = point(pen.bounds.origin.x + px(x as f32), pen.bounds.origin.y + px(y as f32));
-            pen.window.paint_quad(fill(Bounds { origin: at, size: size(px(1.), px(1.)) }, colour));
-            x += gap;
+            dot(pen, x, y);
+            x += across;
         }
-        y += gap;
+        y += down;
     }
 }
 
-fn name(pen: &mut Pen, device: &Device, tile: Bounds<Pixels>, colour: Hsla, page: Hsla, cx: &mut App) {
-    const LONGEST: usize = 28;
-    let mut text: String =
-        device.name.chars().map(|c| if c.is_control() { ' ' } else { c }).take(LONGEST).collect();
-    if device.name.chars().nth(LONGEST).is_some() {
-        text.push('…');
+/// Drafting paper: fine squares with a heavier line every five.
+fn ruled(pen: &mut Pen, paper: Paper) {
+    let mut step = 22.;
+    while step * pen.view.scale < 12. {
+        step *= 5.;
     }
-    if text.is_empty() {
+    let gap = step * pen.view.scale;
+    let (origin, area) = (pen.bounds.origin, pen.bounds.size);
+    for (offset, length, upright) in
+        [(pen.view.offset.x, f64::from(area.width), true), (pen.view.offset.y, f64::from(area.height), false)]
+    {
+        let mut at = offset.rem_euclid(gap);
+        while at < length {
+            let heavy = ((at - offset) / gap).round() as i64 % 5 == 0;
+            let colour = paper.muted.opacity(if heavy { 0.2 } else { 0.08 });
+            let at_px = px(at as f32);
+            let line = if upright {
+                Bounds { origin: point(origin.x + at_px, origin.y), size: size(px(1.), area.height) }
+            } else {
+                Bounds { origin: point(origin.x, origin.y + at_px), size: size(area.width, px(1.)) }
+            };
+            pen.window.paint_quad(fill(line, colour));
+            at += gap;
+        }
+    }
+}
+
+/// The title block's width and height.
+const SHEET_BLOCK: Rect = Rect { x: 0., y: 0., width: 250., height: 74. };
+
+/// The sheet of paper a design is drawn on: its area with a margin and a title block.
+pub fn sheet_around(content: Rect) -> Rect {
+    let mut frame = widen(content, 56.);
+    frame.width = frame.width.max(SHEET_BLOCK.width + 40.);
+    frame.height += SHEET_BLOCK.height;
+    frame
+}
+
+/// The frame of a drawing sheet around the design, with its title block.
+fn sheet(pen: &mut Pen, look: &Look, paper: Paper, cx: &mut App) {
+    let Some(content) = look.scene.bounds else { return };
+    let frame = sheet_around(content);
+    let block = SHEET_BLOCK;
+    let line = paper.muted.opacity(0.8);
+    for (by, width) in [(0., 1.5), (6., 0.75)] {
+        let r = widen(frame, by);
+        let (right, bottom) = (r.x + r.width, r.y + r.height);
+        let corners = [(r.x, r.y), (right, r.y), (right, bottom), (r.x, bottom), (r.x, r.y)];
+        pen.line(&corners.map(|(x, y)| Point { x, y }), width, Dash::Solid, line);
+    }
+    let (x, y) = (frame.x + frame.width - block.width, frame.y + frame.height - block.height);
+    let rule = |pen: &mut Pen, a: (f64, f64), b: (f64, f64)| {
+        pen.line(&[Point { x: a.0, y: a.1 }, Point { x: b.0, y: b.1 }], 1., Dash::Solid, line);
+    };
+    let (right, bottom) = (x + block.width, y + block.height);
+    rule(pen, (x, y), (right, y));
+    rule(pen, (x, y), (x, bottom));
+    rule(pen, (x, y + 44.), (right, y + 44.));
+    rule(pen, (x + 125., y + 44.), (x + 125., bottom));
+    if pen.view.scale < 0.35 {
         return;
     }
-    let run = TextRun {
-        len: text.len(),
-        font: font(SANS),
-        color: colour,
-        background_color: None,
-        underline: None,
-        strikethrough: None,
+    let zoom = pen.view.scale;
+    let style = |size: f64, colour: Hsla, mono: bool| Type {
+        size: px((size * zoom) as f32),
+        colour,
+        mono,
+        weight: if mono { FontWeight::NORMAL } else { FontWeight::SEMIBOLD },
+        align: TextAlign::Left,
+        ground: None,
     };
-    let height = px((12. * pen.view.scale).clamp(9., 20.) as f32);
-    let line = pen.window.text_system().shape_line(SharedString::from(text), height, &[run], None);
-    let origin = point(tile.center().x - line.width / 2., tile.bottom());
-    // Links run behind the name, so give it a clear ground.
-    let ground = Bounds { origin, size: size(line.width, height * 1.4) }.dilate(px(2.));
-    pen.window.paint_quad(fill(ground, page.opacity(0.88)).corner_radii(px(2.)));
-    // A name that cannot be drawn is not worth failing a frame over.
-    let _ = line.paint(origin, height * 1.4, TextAlign::Left, None, pen.window, cx);
-}
-
-/// The points a link passes through, from edge to edge of its devices.
-fn route(link: &nexmap_model::Link, from: &Device, to: &Device) -> Vec<Point> {
-    let (a, b) = (from.bounds().center(), to.bounds().center());
-    let mut points = vec![a];
-    if let Some(bends) = link.waypoints.as_ref().filter(|w| !w.is_empty()) {
-        points.extend(bends);
-    } else if link.routing == Some(Routing::Orthogonal) {
-        let middle = (a.y + b.y) / 2.;
-        points.extend([Point { x: a.x, y: middle }, Point { x: b.x, y: middle }]);
-    }
-    points.push(b);
-    points
-}
-
-fn surrounding(points: &[Point]) -> Option<Rect> {
-    points.iter().map(|p| Rect { x: p.x, y: p.y, width: 0., height: 0. }).reduce(|a, b| a.union(&b))
+    let project = &look.document.project;
+    let mut write = |text: String, x: f64, y: f64, style: Type| {
+        let at = pen.point(Point { x, y });
+        pen.text(text.into(), at, style, cx);
+    };
+    write("DRAWING".into(), x + 10., y + 6., style(7.5, paper.muted, true));
+    write(super::scene::one_line(&project.name, 28), x + 10., y + 17., style(15., paper.ink, false));
+    write(
+        format!("{} DEVICES", look.document.devices.len()),
+        x + 10.,
+        y + 53.,
+        style(8.5, paper.muted, true),
+    );
+    let date: String = project.updated_at.chars().take(10).collect();
+    write(format!("DATE {date}"), x + 135., y + 53., style(8.5, paper.muted, true));
 }

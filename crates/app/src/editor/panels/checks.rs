@@ -1,0 +1,477 @@
+//! What NexMap found wrong, and how well the design would cope with a failure.
+
+use std::ops::Range;
+
+use gpui_kit::{
+    component::{ActiveTheme as _, Selectable as _, Sizable as _, button::Button},
+    prelude::FluentBuilder as _,
+    *,
+};
+use nexmap_art::Scene;
+use nexmap_engine::{Code, Issue, Severity, topology::display_name};
+use nexmap_model::Id;
+use nexmap_plan::resilience;
+
+use super::{Panel, Slot, Tab, bar, nothing};
+use crate::{
+    audio::{self, Sound},
+    editor::{fixes, inspector::tone_of},
+    theme::MONO,
+    ui::{Tone, badge, eyebrow},
+};
+
+#[derive(Default)]
+pub struct State {
+    /// Only findings this serious.
+    only: Option<Severity>,
+    at: usize,
+    scroll: UniformListScrollHandle,
+}
+
+const ROW: Pixels = px(34.);
+
+impl Panel {
+    /// Goes to what a finding is about: a row in a table, or a thing on the drawing.
+    pub(super) fn go_to(&mut self, objects: &[Id], cx: &mut Context<Self>) {
+        let document = self.session.read(cx).document();
+        let Some(first) = objects.first() else { return };
+        let tab = if document.subnets.contains(first.as_str()) {
+            Some(Tab::IpPlan)
+        } else if document.vlans.contains(first.as_str()) {
+            Some(Tab::Vlans)
+        } else {
+            None
+        };
+        match tab {
+            Some(tab) => {
+                self.tables.marked = Some(first.clone());
+                self.calculator.open = false;
+                self.open(tab, cx);
+            }
+            None => self.reveal(objects.to_vec(), cx),
+        }
+    }
+
+    fn fix(&mut self, issue: &Issue, cx: &mut Context<Self>) {
+        let issue = issue.clone();
+        let label = fixes::label(self.session.read(cx).document(), &issue).unwrap_or("Fix");
+        if self.edit(label, cx, |document| fixes::apply(document, &issue)) {
+            audio::play(Sound::Success, cx);
+        }
+    }
+
+    /// Puts right everything that needs no decision, as one step.
+    fn fix_all(&mut self, cx: &mut Context<Self>) {
+        let issues = self.analysis.read(cx).issues.clone();
+        let done = self.edit("Fix safe problems", cx, |document| {
+            for issue in issues.iter().filter(|i| fixes::is_safe(i.code)) {
+                fixes::apply(document, issue);
+            }
+        });
+        if done {
+            audio::play(Sound::Success, cx);
+        }
+    }
+
+    pub(super) fn checks(&mut self, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let analysis = self.analysis.read(cx);
+        let (issues, ready) = (analysis.issues.clone(), analysis.ready);
+        if !ready {
+            return div().p_4().text_sm().child("Checking the design.").into_any_element();
+        }
+        if issues.is_empty() {
+            return nothing(
+                Scene::AllClear,
+                "All clear",
+                "Addresses, subnets, VLANs, links and racks are checked as you work. Nothing needs putting right.",
+                None,
+                cx,
+            );
+        }
+        let count = |s: Severity| issues.iter().filter(|i| i.severity() == s).count();
+        let chip = |id: &'static str,
+                    label: &'static str,
+                    only: Option<Severity>,
+                    n: usize,
+                    cx: &mut Context<Self>| {
+            Button::new(id)
+                .outline()
+                .xsmall()
+                .selected(self.checks.only == only)
+                .label(format!("{label} {n}"))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.checks.only = only;
+                    this.checks.at = 0;
+                    cx.notify();
+                }))
+        };
+        let safe = issues.iter().filter(|i| fixes::is_safe(i.code)).count();
+        let header = bar(cx)
+            .child(chip("all", "All", None, issues.len(), cx))
+            .child(chip("errors", "Errors", Some(Severity::Error), count(Severity::Error), cx))
+            .child(chip("warnings", "Warnings", Some(Severity::Warning), count(Severity::Warning), cx))
+            .child(chip("notes", "For information", Some(Severity::Info), count(Severity::Info), cx))
+            .child(div().flex_1())
+            .when(safe > 0, |el| {
+                el.child(
+                    Button::new("fix-all")
+                        .outline()
+                        .small()
+                        .label("Fix what is safe")
+                        .tooltip(
+                            "Fills in names, addresses, subnets and gateways. One undo takes it all back.",
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.fix_all(cx))),
+                )
+            });
+        let only = self.checks.only;
+        let shown: std::rc::Rc<Vec<usize>> = std::rc::Rc::new(
+            issues
+                .iter()
+                .enumerate()
+                .filter(|(_, i)| only.is_none_or(|s| i.severity() == s))
+                .map(|(n, _)| n)
+                .collect(),
+        );
+        let total = shown.len();
+        self.checks.at = self.checks.at.min(total.saturating_sub(1));
+        let theme = cx.theme();
+        let (hover, edge, ring, muted) =
+            (theme.table_hover, theme.border.opacity(0.7), theme.ring, theme.muted_foreground);
+        let (rows, keys) = ((issues.clone(), shown.clone()), (issues, shown));
+        let list = uniform_list(
+            "issues",
+            total,
+            cx.processor(move |this, range: Range<usize>, _, cx| {
+                let document = this.session.read(cx).document().clone();
+                range
+                    .filter_map(|i| {
+                        let issue = rows.0.get(*rows.1.get(i)?)?.clone();
+                        let tone = tone_of(issue.severity());
+                        let word = match issue.severity() {
+                            Severity::Error => "Error",
+                            Severity::Warning => "Warning",
+                            Severity::Info => "Note",
+                        };
+                        let fix = fixes::label(&document, &issue);
+                        let (go, mend) = (issue.objects.clone(), issue.clone());
+                        Some(
+                            div()
+                                .id(i)
+                                .role(Role::Row)
+                                .aria_label(format!("{word}. {}", issue.message))
+                                .flex()
+                                .items_center()
+                                .gap_3()
+                                .h(ROW)
+                                .w_full()
+                                .px_3()
+                                .border_b_1()
+                                .border_color(edge)
+                                .when(this.checks.at == i, |el| el.bg(hover))
+                                .when(!issue.objects.is_empty(), |el| el.cursor_pointer())
+                                .hover(|el| el.bg(hover))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_none()
+                                        .items_center()
+                                        .gap_2()
+                                        .w(px(74.))
+                                        .text_xs()
+                                        .text_color(tone.colour(cx))
+                                        .child(div().size(px(6.)).rounded_full().bg(tone.colour(cx)))
+                                        .child(word),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_sm()
+                                        .child(issue.message.clone()),
+                                )
+                                .children(fix.map(|label| {
+                                    Button::new(ElementId::Name(format!("fix-{i}").into()))
+                                        .outline()
+                                        .xsmall()
+                                        .label(label)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.fix(&mend, cx);
+                                        }))
+                                }))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.checks.at = i;
+                                    this.go_to(&go, cx);
+                                })),
+                        )
+                    })
+                    .collect()
+            }),
+        )
+        .track_scroll(&self.checks.scroll)
+        .size_full();
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(header)
+            .child(
+                div()
+                    .id("issue-list")
+                    .role(Role::Table)
+                    .aria_label("Findings")
+                    .tab_index(0)
+                    .flex_1()
+                    .min_h_0()
+                    .border_1()
+                    .border_color(transparent_black())
+                    .focus_visible(|el| el.border_color(ring))
+                    .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                        let last = total.saturating_sub(1);
+                        match event.keystroke.key.as_str() {
+                            "down" => this.checks.at = (this.checks.at + 1).min(last),
+                            "up" => this.checks.at = this.checks.at.saturating_sub(1),
+                            "enter" => {
+                                let issue = keys.1.get(this.checks.at).and_then(|n| keys.0.get(*n)).cloned();
+                                if let Some(issue) = issue {
+                                    this.go_to(&issue.objects, cx);
+                                }
+                            }
+                            _ => return,
+                        }
+                        this.checks.scroll.scroll_to_item(this.checks.at, ScrollStrategy::Nearest);
+                        cx.stop_propagation();
+                        cx.notify();
+                    }))
+                    .when(total == 0, |el| {
+                        el.child(div().p_4().text_sm().text_color(muted).child("None of these."))
+                    })
+                    .child(list),
+            )
+            .into_any_element()
+    }
+
+    pub(super) fn health(&mut self, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let analysis = self.analysis.read(cx);
+        let (health, redundancy) = (analysis.health.clone(), analysis.redundancy.clone());
+        let document = self.session.read(cx).document().clone();
+        if document.links.is_empty() {
+            return nothing(
+                Scene::NoLinks,
+                "Nothing to measure yet",
+                "Connect some devices, and NexMap works out what a single failure would cut off.",
+                None,
+                cx,
+            );
+        }
+        let theme = cx.theme();
+        let (muted, border, hover, ring) = (theme.muted_foreground, theme.border, theme.accent, theme.ring);
+        let (tone, word) = match health.score {
+            80.. => (Tone::Good, "Sound"),
+            60.. => (Tone::Fair, "Fair"),
+            40.. => (Tone::Warning, "Fragile"),
+            _ => (Tone::Bad, "Weak"),
+        };
+        let colour = tone.colour(cx);
+        let bars = div().flex().items_end().gap(px(3.)).children((1..=5).map(|i| {
+            let on = u32::from(health.score) >= i * 20 - 10;
+            div().w(px(5.)).h(px(6. + 4. * i as f32)).rounded(px(1.)).bg(if on { colour } else { border })
+        }));
+        let fact = |name: &'static str, n: usize| {
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .text_xs()
+                .text_color(muted)
+                .child(name)
+                .child(div().font_family(MONO).text_color(cx.theme().foreground).child(n.to_string()))
+        };
+        let score = div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w(px(210.))
+            .gap_2()
+            .p_4()
+            .border_r_1()
+            .border_color(border)
+            .child(eyebrow("Topology soundness", cx))
+            .child(
+                div()
+                    .flex()
+                    .items_end()
+                    .gap_2p5()
+                    .child(
+                        div()
+                            .text_size(px(28.))
+                            .line_height(px(30.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(colour)
+                            .child(health.score.to_string()),
+                    )
+                    .child(bars)
+                    .child(div().text_sm().text_color(colour).child(word)),
+            )
+            .child(fact("Single points of failure", health.single_points.len()))
+            .child(fact("Links with no backup", health.critical_links.len()))
+            .child(fact("Separate pieces", health.segments));
+
+        let risks: Vec<AnyElement> = health
+            .issues
+            .iter()
+            .take(200)
+            .enumerate()
+            .map(|(i, issue)| {
+                let objects = issue.objects.clone();
+                let backup = (issue.code == Code::SinglePointOfFailure)
+                    .then(|| issue.objects.first().filter(|id| document.devices.contains(id.as_str())))
+                    .flatten()
+                    .cloned();
+                div()
+                    .id(ElementId::Name(format!("risk-{i}").into()))
+                    .tab_index(0)
+                    .role(Role::Button)
+                    .aria_label(issue.message.clone())
+                    .flex()
+                    .items_center()
+                    .gap_2p5()
+                    .px_2()
+                    .min_h(px(32.))
+                    .rounded(px(3.))
+                    .border_1()
+                    .border_color(transparent_black())
+                    .cursor_pointer()
+                    .hover(|el| el.bg(hover))
+                    .focus_visible(|el| el.border_color(ring))
+                    .child(
+                        div()
+                            .size(px(6.))
+                            .flex_none()
+                            .rounded_full()
+                            .bg(tone_of(issue.severity()).colour(cx)),
+                    )
+                    .child(div().flex_1().min_w_0().text_sm().child(issue.message.clone()))
+                    .children(backup.map(|id| {
+                        Button::new(ElementId::Name(format!("twin-{i}").into()))
+                            .outline()
+                            .xsmall()
+                            .label("Add a backup")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.session.update(cx, |session, cx| session.add_twin(&id, cx));
+                            }))
+                    }))
+                    .on_click(cx.listener(move |this, _, _, cx| this.go_to(&objects, cx)))
+                    .into_any_element()
+            })
+            .collect();
+        let clear = risks.is_empty();
+        let plan = resilience::plan_hardening(&document);
+        let risks = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_between()
+                    .h(px(38.))
+                    .px_4()
+                    .child(eyebrow("What lowers it", cx))
+                    .when(plan.twins.len() > 1, |el| {
+                        el.child(
+                            Button::new("harden")
+                                .outline()
+                                .xsmall()
+                                .label(format!("Add all {} backups", plan.twins.len()))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    let twins = plan.twins.clone();
+                                    this.edit("Add backups", cx, |document| {
+                                        resilience::add_twins(document, &twins);
+                                    });
+                                })),
+                        )
+                    }),
+            )
+            .child(
+                div()
+                    .id("risks")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .px_2()
+                    .pb_2()
+                    .when(clear, |el| {
+                        el.child(div().px_2().flex().child(badge(Tone::Good, "Nothing lowers the score", cx)))
+                    })
+                    .children(risks),
+            );
+
+        let name =
+            |id: &Id| document.devices.get(id.as_str()).map_or("Missing", |d| display_name(d)).to_owned();
+        let answer = redundancy.map(|r| {
+            let (tone, title, detail) = match r.paths {
+                0 => (Tone::Bad, "No path", "These two are not connected.".to_owned()),
+                1 => {
+                    let ends = r.critical_links.first().and_then(|id| document.links.get(id.as_str()));
+                    let which = ends.map_or_else(
+                        || "One failure would part them.".to_owned(),
+                        |l| {
+                            format!(
+                                "Losing the link from {} to {} would part them.",
+                                name(&l.source_id),
+                                name(&l.target_id)
+                            )
+                        },
+                    );
+                    (Tone::Warning, "One path", which)
+                }
+                n => (Tone::Good, "Has a backup", format!("{n} paths that share no link.")),
+            };
+            let links = r.critical_links.clone();
+            div()
+                .flex()
+                .flex_col()
+                .items_start()
+                .gap_2()
+                .pt_1()
+                .child(badge(tone, title, cx))
+                .child(div().text_xs().text_color(muted).child(detail))
+                .when(!links.is_empty(), |el| {
+                    el.child(
+                        Button::new("show-critical")
+                            .outline()
+                            .xsmall()
+                            .label("Show on the drawing")
+                            .on_click(cx.listener(move |this, _, _, cx| this.reveal(links.clone(), cx))),
+                    )
+                })
+        });
+        let pair = div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w(px(292.))
+            .gap_2()
+            .p_4()
+            .border_l_1()
+            .border_color(border)
+            .child(eyebrow("If one cable fails, can these still talk?", cx))
+            .child(self.device_slot(Slot::PairFrom, "From", self.pair.0.as_ref(), cx))
+            .child(self.device_slot(Slot::PairTo, "To", self.pair.1.as_ref(), cx))
+            .children(answer);
+        div()
+            .id("health")
+            .size_full()
+            .overflow_x_scroll()
+            .child(div().flex().h_full().min_w(px(780.)).child(score).child(risks).child(pair))
+            .into_any_element()
+    }
+}

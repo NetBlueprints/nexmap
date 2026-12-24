@@ -1,15 +1,39 @@
-//! The network designer: an open project and the canvas it is drawn on.
+//! The network designer: an open project, the canvas it is drawn on, and the
+//! panels around it.
 
+mod actions;
+mod analysis;
+mod arrange;
 mod canvas;
+mod editing;
+mod fields;
+mod fixes;
+mod floating;
+mod hardware;
+mod ink;
+mod inspector;
+mod library;
+mod menus;
+mod notes;
 mod paint;
+mod panels;
+mod picker;
+mod pictures;
+mod scene;
 mod session;
 #[cfg(feature = "frames")]
 mod shots;
 mod sprites;
+mod stress;
 mod viewport;
+mod workbench;
 
-pub use canvas::{Canvas, init};
-pub use session::{Event, Session, Tool};
+pub use actions::*;
+pub use canvas::{Canvas, CanvasEvent};
+pub use panels::Tab;
+pub use scene::Plane;
+pub use session::{Event, Notice, Session, Tool};
 #[cfg(feature = "frames")]
 pub use shots::shots;
 pub use viewport::Viewport;
+pub use workbench::{Workbench, WorkbenchEvent};
