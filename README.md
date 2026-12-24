@@ -16,6 +16,22 @@ single points of failure and shows what would break, while you work.
 > [!IMPORTANT]
 > NexMap is new and has not reached version 1.0. Keep copies of work you care about.
 
+## Get it
+
+**[Download the latest version](https://github.com/NetBlueprints/nexmap/releases/latest)**
+
+| System | File |
+| --- | --- |
+| Windows 10 or newer | `.exe` |
+| macOS 15 or newer, Apple silicon | `.dmg` |
+| Ubuntu, Debian, Mint, Pop!_OS | `.deb` |
+| Fedora, openSUSE | `.rpm` |
+| Arch, CachyOS, Manjaro | `.pkg.tar.zst` |
+| Any Linux | `.AppImage` or `.flatpak` |
+
+The Windows and macOS versions are not signed yet, so the system warns you the first
+time. The release notes say how to open them.
+
 ## What it does
 
 **See what breaks before it does.** Fail any device and watch who loses their

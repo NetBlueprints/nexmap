@@ -1,8 +1,7 @@
 name: Build and test
 
-# Not on every push: a private repository has few free minutes, and macOS ones
-# count tenfold. Add `push` when the repository is public.
 on:
+  push: { branches: [main] }
   pull_request:
   workflow_dispatch:
 
