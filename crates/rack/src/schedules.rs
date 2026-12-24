@@ -1,0 +1,495 @@
+//! Lists for the person doing the work, as rows of text ready for a table or a
+//! file.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use nexmap_model::{Device, DeviceType, Document, Id, PortRef, Rack, RackCable};
+
+use crate::{
+    Fleet,
+    cabling::Lanes,
+    gear::{figure, positive},
+    placement::Slot,
+    power::{Load, LoadState, RackPower, kilowatts},
+    trace::Wiring,
+};
+
+/// What a list covers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scope<'a> {
+    /// One rack, with every cable that has an end in it.
+    Rack(&'a str),
+    All,
+}
+
+impl Scope<'_> {
+    fn covers(self, rack: &Id) -> bool {
+        match self {
+            Self::Rack(id) => rack.as_str() == id,
+            Self::All => true,
+        }
+    }
+
+    /// The racks it covers, in row order.
+    fn racks<'a>(self, fleet: &Fleet<'a>) -> Vec<&'a Rack> {
+        fleet.racks().iter().copied().filter(|r| self.covers(&r.id)).collect()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CableRow {
+    pub cable: Id,
+    pub colour: String,
+    pub label: String,
+    /// "sw-01:Gi1/0/1"
+    pub from: String,
+    pub to: String,
+    pub from_rack: String,
+    /// "U20" or "U20–U21"
+    pub from_units: String,
+    pub to_rack: String,
+    pub to_units: String,
+    /// "to IDF-2" in one rack's list, "MDF → IDF-2" otherwise. Empty for a cable
+    /// that stays in its rack.
+    pub cross_rack: String,
+    /// One number when both ends agree, "10/20" when they do not.
+    pub vlan: String,
+    pub length_ft: String,
+    /// The managers it runs through.
+    pub route: String,
+    /// "HQ/28/MDF/sw-01/Gi1/0/1", when the design has locations.
+    pub from_path: String,
+    pub to_path: String,
+}
+
+/// Every cable, in file order. In one rack's list that rack's end comes first.
+pub fn cable_rows(document: &Document, scope: Scope) -> Vec<CableRow> {
+    let fleet = Fleet::new(document);
+    let lanes = Lanes::new(&fleet);
+    let wiring = Wiring::new(document);
+    let mounted = |end: &PortRef| fleet.device(&end.device_id).filter(|d| fleet.is_mounted(d));
+    let rack_of = |end: &PortRef| mounted(end).and_then(|d| document.racks.get(d.rack_id.as_ref()?.as_str()));
+    let covered = |c: &&RackCable| {
+        scope == Scope::All
+            || [&c.a_end, &c.b_end].iter().any(|e| rack_of(e).is_some_and(|r| scope.covers(&r.id)))
+    };
+    let mut paths = Paths::new(document);
+
+    let mut rows = Vec::new();
+    for cable in document.rack_cables.iter().filter(covered) {
+        let (mut near, mut far) = (&cable.a_end, &cable.b_end);
+        if let Scope::Rack(home) = scope {
+            let at_home = |end| rack_of(end).is_some_and(|r| r.id.as_str() == home);
+            if !at_home(near) && at_home(far) {
+                std::mem::swap(&mut near, &mut far);
+            }
+        }
+        let port = |end: &PortRef| wiring.port(end).map(|(_, p)| p);
+        let name = |end: &PortRef| {
+            let port = port(end).map_or("missing port", |p| p.name.as_str());
+            format!("{}:{port}", fleet.name(&end.device_id))
+        };
+        let rack = |end: &PortRef| rack_of(end).map_or(String::new(), |r| r.name.clone());
+        let units = |end: &PortRef| mounted(end).map_or(String::new(), |d| Slot::of(d).units());
+        let cross_rack = match (rack_of(near), rack_of(far)) {
+            (Some(a), Some(b)) if a.id != b.id => {
+                if matches!(scope, Scope::Rack(_)) {
+                    format!("to {}", b.name)
+                } else {
+                    format!("{} → {}", a.name, b.name)
+                }
+            }
+            _ => String::new(),
+        };
+        let vlan = match (port(near).and_then(|p| p.vlan), port(far).and_then(|p| p.vlan)) {
+            (Some(a), Some(b)) if a != b => format!("{a}/{b}"),
+            (a, b) => a.or(b).map_or(String::new(), |v| v.to_string()),
+        };
+        let mut path = |end: &PortRef| match (fleet.device(&end.device_id), port(end)) {
+            (Some(device), Some(port)) => {
+                paths.of(device).map_or(String::new(), |p| format!("{p}/{}", port.name))
+            }
+            _ => String::new(),
+        };
+        rows.push(CableRow {
+            cable: cable.id.clone(),
+            colour: cable.color.clone(),
+            label: cable.label.clone().unwrap_or_default(),
+            from_path: path(near),
+            to_path: path(far),
+            from: name(near),
+            to: name(far),
+            from_rack: rack(near),
+            from_units: units(near),
+            to_rack: rack(far),
+            to_units: units(far),
+            cross_rack,
+            vlan,
+            length_ft: cable.length_ft.map_or(String::new(), |l| l.to_string()),
+            route: lanes.describe(&fleet, &cable.id),
+        });
+    }
+    rows
+}
+
+/// Full paths of places, racks and devices, such as "HQ/28/MDF/sw-01".
+struct Paths<'a> {
+    document: &'a Document,
+    places: HashMap<Id, String>,
+}
+
+impl<'a> Paths<'a> {
+    fn new(document: &'a Document) -> Self {
+        Self { document, places: HashMap::new() }
+    }
+
+    fn place(&mut self, id: &Id) -> String {
+        if let Some(path) = self.places.get(id) {
+            return path.clone();
+        }
+        let mut names = Vec::new();
+        let mut seen = HashSet::new();
+        let mut next = Some(id);
+        // A damaged file can have places inside each other.
+        while let Some(place) =
+            next.filter(|id| seen.insert(*id)).and_then(|id| self.document.locations.get(id.as_str()))
+        {
+            let code = place.code.as_deref().filter(|c| !c.trim().is_empty());
+            names.push(code.unwrap_or(&place.name));
+            next = place.parent_id.as_ref();
+        }
+        names.reverse();
+        let path = names.join("/");
+        self.places.insert(id.clone(), path.clone());
+        path
+    }
+
+    /// `None` when the design has no locations, since a path says nothing then.
+    fn of(&mut self, device: &Device) -> Option<String> {
+        if self.document.locations.is_empty() {
+            return None;
+        }
+        let rack = device.rack_id.as_ref().and_then(|r| self.document.racks.get(r.as_str()));
+        let place = rack.and_then(|r| r.location_id.as_ref()).or(device.location_id.as_ref());
+        let mut path = place.map(|p| self.place(p)).unwrap_or_default();
+        for name in rack.map(|r| &r.name).into_iter().chain([&device.name]) {
+            if !path.is_empty() {
+                path.push('/');
+            }
+            path += name;
+        }
+        Some(path)
+    }
+}
+
+/// A device's place in full, such as "HQ/28/MDF/sw-01". `None` without locations.
+pub fn device_path(document: &Document, device: &Device) -> Option<String> {
+    Paths::new(document).of(device)
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PowerCordRow {
+    pub rack: String,
+    pub device: String,
+    pub units: String,
+    pub feed: String,
+    /// The strip, or "no free outlet".
+    pub strip: String,
+    pub outlet: String,
+}
+
+/// Where every power cord plugs in, for racks that have strips. In a rack without
+/// any, power has not been planned yet.
+pub fn power_cord_rows(document: &Document, scope: Scope) -> Vec<PowerCordRow> {
+    let fleet = Fleet::new(document);
+    let mut rows = Vec::new();
+    for rack in scope.racks(&fleet) {
+        let power = RackPower::new(rack, fleet.gear_in(rack.id.as_str()));
+        if power.strips.is_empty() {
+            continue;
+        }
+        for cord in &power.cords {
+            let Some(device) = fleet.device(&cord.device) else { continue };
+            let (strip, outlet) = match &cord.plug {
+                Some(plug) => (fleet.name(&plug.strip).to_owned(), plug.outlet.clone()),
+                None => ("no free outlet".to_owned(), String::new()),
+            };
+            rows.push(PowerCordRow {
+                rack: rack.name.clone(),
+                device: device.name.clone(),
+                units: Slot::of(device).units(),
+                feed: cord.feed.to_string(),
+                strip,
+                outlet,
+            });
+        }
+    }
+    rows
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PowerSourceRow {
+    pub rack: String,
+    /// A strip, or the UPS units backing a feed.
+    pub source: String,
+    pub feed: String,
+    /// "16 A × 230 V · 3.68 kW", or empty without a rating.
+    pub rating: String,
+    /// "1.20 kW · 58%"
+    pub load: String,
+    /// The load if the other feed fails.
+    pub failover: String,
+    pub status: String,
+}
+
+fn status(load: &Load, verb: &str) -> String {
+    let other = load.feed.other();
+    match load.state() {
+        LoadState::Unrated => "no rating".into(),
+        LoadState::Fine => "fine".into(),
+        LoadState::High => "past 80%".into(),
+        LoadState::HighOnFailure => format!("past 80% if {other} fails"),
+        LoadState::FailsOnFailure => format!("{verb} if {other} fails"),
+        LoadState::Over => "over its rating".into(),
+    }
+}
+
+/// Every strip, feed A first, then the rated UPS units on each feed, with their
+/// load now and if the other feed fails.
+pub fn power_source_rows(document: &Document, scope: Scope) -> Vec<PowerSourceRow> {
+    let fleet = Fleet::new(document);
+    let mut rows = Vec::new();
+    for rack in scope.racks(&fleet) {
+        let power = RackPower::new(rack, fleet.gear_in(rack.id.as_str()));
+        let mut add = |source: String, load: &Load, rating: String, verb| {
+            rows.push(PowerSourceRow {
+                rack: rack.name.clone(),
+                source,
+                feed: load.feed.to_string(),
+                rating,
+                load: load.describe(load.normal),
+                failover: load.describe(load.failover),
+                status: status(load, verb),
+            });
+        };
+        let mut strips: Vec<_> = power.strips.iter().collect();
+        strips.sort_by_key(|s| s.load.feed);
+        for strip in strips {
+            let rating = strip.load.rated.map(|w| format!("{} · {}", strip.rating, kilowatts(w)));
+            add(strip.name.clone(), &strip.load, rating.unwrap_or_default(), "trips");
+        }
+        for ups in &power.ups {
+            let rating = format!("UPS · {} output", kilowatts(ups.load.rated.unwrap_or(0.)));
+            add(ups.names.join(" + "), &ups.load, rating, "overloads");
+        }
+    }
+    rows
+}
+
+/// One line of a bill of materials: units of the same make, model and kind.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MaterialRow {
+    pub quantity: usize,
+    pub vendor: String,
+    pub model: String,
+    pub device_type: DeviceType,
+    /// For the whole line.
+    pub watts: f64,
+    pub weight_kg: f64,
+    /// Only when every unit in the line has a price.
+    pub price_usd: Option<f64>,
+}
+
+impl MaterialRow {
+    /// Its make and model, or the kind of gear when neither is known.
+    pub fn name(&self) -> String {
+        let name = format!("{} {}", self.vendor, self.model);
+        let name = name.trim();
+        if name.is_empty() { self.device_type.label().to_owned() } else { name.to_owned() }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Materials {
+    pub rows: Vec<MaterialRow>,
+    pub quantity: usize,
+    pub watts: f64,
+    pub weight_kg: f64,
+    /// The sum of the prices there are.
+    pub price_usd: f64,
+    /// Units that have a price. Fewer than `quantity` means the sum is not whole.
+    pub priced: usize,
+}
+
+/// What to buy: the gear in a rack, or every device in the project, since gear
+/// that has no place yet still has to be bought.
+pub fn bill_of_materials(document: &Document, scope: Scope) -> Materials {
+    let mut lines: BTreeMap<(&str, &str, &str), MaterialRow> = BTreeMap::new();
+    let mut out = Materials::default();
+    let covered = |d: &&Device| match scope {
+        Scope::All => true,
+        Scope::Rack(_) => d.ru.is_some() && d.rack_id.as_ref().is_some_and(|r| scope.covers(r)),
+    };
+    for device in document.devices.iter().filter(covered) {
+        let vendor = device.vendor.as_deref().unwrap_or_default().trim();
+        let model = device.model.as_deref().unwrap_or_default().trim();
+        let (watts, weight_kg) = (figure(device.watts), figure(device.weight_kg));
+        let price = device.price_usd.filter(|p| *p == 0.).or_else(|| positive(device.price_usd));
+        let line = lines.entry((device.device_type.as_str(), vendor, model)).or_insert_with(|| MaterialRow {
+            quantity: 0,
+            vendor: vendor.to_owned(),
+            model: model.to_owned(),
+            device_type: device.device_type.clone(),
+            watts: 0.,
+            weight_kg: 0.,
+            price_usd: Some(0.),
+        });
+        line.quantity += 1;
+        line.watts += watts;
+        line.weight_kg += weight_kg;
+        line.price_usd = line.price_usd.zip(price).map(|(sum, price)| sum + price);
+        out.quantity += 1;
+        out.watts += watts;
+        out.weight_kg += weight_kg;
+        out.price_usd += price.unwrap_or(0.);
+        out.priced += usize::from(price.is_some());
+    }
+    out.rows = lines.into_values().collect();
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use nexmap_model::{DeviceType::*, Location, LocationKind, PowerFeed, Rack};
+
+    use super::*;
+    use crate::testing::*;
+
+    fn unit(id: &str, rack: &str, ru: i32) -> Device {
+        Device { rack_id: Some(rack.into()), ..with_ports(racked(id, Switch, ru, 1), 3) }
+    }
+
+    #[test]
+    fn a_rack_list_has_its_own_end_first_and_names_the_far_rack() {
+        let mut tall = unit("b", "r2", 5);
+        tall.ru_span = Some(2);
+        let cables = [
+            cable("local", ("a", "a-0"), ("c", "c-0")),
+            cable("cross", ("a", "a-1"), ("b", "b-1")),
+            cable("other", ("b", "b-0"), ("d", "d-0")),
+        ];
+        let doc = document(
+            [rack("r1", 42), rack("r2", 42)],
+            [unit("a", "r1", 1), tall, unit("c", "r1", 2), unit("d", "r2", 9)],
+            cables,
+        );
+        let rows = cable_rows(&doc, Scope::Rack("r2"));
+        assert_eq!(rows.len(), 2);
+        let cross = &rows[0];
+        assert_eq!(
+            (cross.from.as_str(), cross.from_units.as_str(), cross.to.as_str()),
+            ("b:b-1", "U5–U6", "a:a-1")
+        );
+        assert_eq!((cross.cross_rack.as_str(), cross.to_rack.as_str()), ("to r1", "r1"));
+        let all = cable_rows(&doc, Scope::All);
+        assert_eq!(all.len(), 3);
+        assert_eq!((all[0].cross_rack.as_str(), all[1].cross_rack.as_str()), ("", "r1 → r2"));
+        assert_eq!((all[0].length_ft.as_str(), all[0].from_path.as_str()), ("5", ""));
+    }
+
+    #[test]
+    fn vlans_are_shown_once_when_the_ends_agree() {
+        let vlan = |a: Option<u16>, b: Option<u16>| {
+            let with = |id: &str, vlan| {
+                let mut d = unit(id, "r1", 1);
+                d.interfaces[0].vlan = vlan;
+                d
+            };
+            let doc = document(
+                [rack("r1", 9)],
+                [with("a", a), with("b", b)],
+                [cable("c", ("a", "a-0"), ("b", "b-0"))],
+            );
+            cable_rows(&doc, Scope::All)[0].vlan.clone()
+        };
+        assert_eq!(vlan(Some(10), Some(10)), "10");
+        assert_eq!(vlan(Some(10), Some(20)), "10/20");
+        assert_eq!(vlan(None, Some(20)), "20");
+        assert_eq!(vlan(None, None), "");
+    }
+
+    #[test]
+    fn a_path_leads_from_the_site_to_the_device_and_survives_a_ring_of_places() {
+        let place = |id: &str, code: Option<&str>, parent: Option<&str>| Location {
+            id: id.into(),
+            code: code.map(Into::into),
+            parent_id: parent.map(Into::into),
+            ..Location::new(id, LocationKind::Site)
+        };
+        let mut doc =
+            document([Rack { location_id: Some("room".into()), ..rack("r1", 9) }], [unit("a", "r1", 1)], []);
+        doc.locations.extend([place("hq", Some("HQ"), None), place("room", None, Some("hq"))]);
+        let path = |doc: &Document| device_path(doc, doc.devices.get("a").unwrap()).unwrap();
+        assert_eq!(path(&doc), "HQ/room/r1/a");
+        doc.locations.update("hq", |l| l.parent_id = Some("room".into()));
+        assert_eq!(path(&doc), "HQ/room/r1/a");
+    }
+
+    #[test]
+    fn power_lists_show_every_cord_and_source() {
+        let server =
+            Device { watts: Some(1700.), power_feed: Some(PowerFeed::Both), ..racked("esxi", Server, 12, 1) };
+        let pb =
+            Device { rated_amps: Some(10.), rated_volts: Some(200.), ..strip("pb", PowerFeed::B, 12, 12) };
+        let doc =
+            document([rack("r1", 12), rack("r2", 12)], [pb, strip("pa", PowerFeed::A, 12, 12), server], []);
+        let cords = power_cord_rows(&doc, Scope::All);
+        assert_eq!(cords.len(), 2);
+        assert_eq!(
+            (cords[0].units.as_str(), cords[0].strip.as_str(), cords[0].outlet.as_str()),
+            ("U12", "pa", "C13-1")
+        );
+        let sources = power_source_rows(&doc, Scope::Rack("r1"));
+        assert_eq!(
+            (sources[0].source.as_str(), sources[0].status.as_str(), sources[0].rating.as_str()),
+            ("pa", "no rating", "")
+        );
+        assert_eq!(
+            sources[1],
+            PowerSourceRow {
+                rack: "r1".into(),
+                source: "pb".into(),
+                feed: "B".into(),
+                rating: "10 A × 200 V · 2.00 kW".into(),
+                load: "0.85 kW · 43%".into(),
+                failover: "1.70 kW · 85%".into(),
+                status: "past 80% if A fails".into(),
+            }
+        );
+        assert!(power_source_rows(&doc, Scope::Rack("r2")).is_empty());
+    }
+
+    #[test]
+    fn like_units_share_a_line_and_a_price_is_only_shown_when_whole() {
+        let priced = |id: &str, model: &str, price| Device {
+            model: Some(model.into()),
+            price_usd: price,
+            watts: Some(100.),
+            ..racked(id, Server, 1, 1)
+        };
+        let loose = device("spare", Switch);
+        let gear = [
+            priced("a", "X", Some(10.)),
+            priced("b", " X ", Some(20.)),
+            priced("c", "Y", Some(5.)),
+            priced("d", "Y", None),
+            loose,
+        ];
+        let doc = document([rack("r1", 9)], gear, []);
+        let all = bill_of_materials(&doc, Scope::All);
+        let lines: Vec<_> = all.rows.iter().map(|r| (r.name(), r.quantity, r.price_usd)).collect();
+        assert_eq!(lines, [("X".into(), 2, Some(30.)), ("Y".into(), 2, None), ("Switch".into(), 1, None)]);
+        assert_eq!((all.quantity, all.priced, all.price_usd, all.watts), (5, 3, 35., 400.));
+        assert_eq!(bill_of_materials(&doc, Scope::Rack("r1")).quantity, 4);
+    }
+}

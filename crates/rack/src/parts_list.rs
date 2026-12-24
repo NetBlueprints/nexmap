@@ -1,0 +1,730 @@
+//! Reading a pasted list of parts, such as a quote or an order, and planning
+//! where each unit goes. Lines that name nothing we know are reported, never
+//! guessed at.
+
+use std::{
+    collections::{HashMap, HashSet},
+    sync::LazyLock,
+};
+
+use nexmap_model::{Device, DeviceType, Document, Id};
+use regex::Regex;
+
+use crate::{
+    catalogue::{Gear, gear},
+    gear::{Feed, Names, Side, Width, has_word, home_layer, is_pdu, is_rack_ups, plural},
+    models::{Model, find_model},
+    placement::{Fixing, Slot, Space, next_strip_feed},
+};
+
+/// The most of one line that is mounted, so a stray "1000x" cannot flood a rack.
+pub const MAX_QUANTITY: usize = 100;
+/// The longest list read, in lines and in bytes.
+pub const MAX_LINES: usize = 2_000;
+pub const MAX_BYTES: usize = 1 << 20;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum ListError {
+    #[error("This list is over 1 MB. Paste only the part with the gear in it.")]
+    TooBig,
+    #[error("This list has more than {MAX_LINES} lines. Split it and paste it in parts.")]
+    TooManyLines,
+}
+
+/// A strip's rating as written, such as "30A 208V 3-phase".
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rating {
+    pub amps: f64,
+    pub volts: f64,
+    pub phases: u8,
+}
+
+/// One line of the list.
+#[derive(Clone, Debug)]
+pub struct Line {
+    /// Counting from 1 in the pasted text.
+    pub number: usize,
+    pub text: String,
+    pub quantity: usize,
+    /// `None` when the line names nothing that mounts in a rack.
+    pub gear: Option<&'static Gear>,
+    /// The particular model, when the line names one we have figures for.
+    pub model: Option<&'static Model>,
+    pub span: i32,
+    /// What to show: the line's own words for a model, otherwise the kind of gear.
+    pub label: String,
+    pub rating: Option<Rating>,
+    /// What a UPS supplies, in watts. A figure in VA is not this.
+    pub output_watts: Option<f64>,
+}
+
+macro_rules! patterns {
+    ($($name:ident = $pattern:literal;)*) => {$(
+        static $name: LazyLock<Regex> = LazyLock::new(|| Regex::new($pattern).expect("the pattern is valid"));
+    )*};
+}
+patterns! {
+    HEADER = r"(?i)^(qty|quantity|item|description|part)\b.*\b(description|model|part|qty)\b";
+    CELL = r"^(\d{1,4}) *(?:\t\s*(\S.*)|,\s*([A-Za-z].*))$";
+    TIMES = r"(?i)^(?:qty[:\s]*)?(\d{1,4})\s*(?:x|×|pcs?\.?|units?|ea\.?)\s+(.+)$";
+    QTY = r"(?i)^qty[:\s]*(\d{1,4})\s+(.+)$";
+    DASH = r"^(\d{1,4})\s*[-:]\s+(.+)$";
+    PARENS = r"^\((\d{1,4})\)\s*(.+)$";
+    BARE = r"(?i)^(\d{1,3})\s+([a-z][a-z]*)(.*)$";
+    COMMA_TAIL = r"(?i)^(.*[a-z].*?)\s*,\s*(\d{1,2})\s*$";
+    TAIL = r"(?i)^(.+?)\s+(?:[x×]\s*(\d{1,4})|\((\d{1,4})\)|qty[:\s]*(\d{1,4}))\s*$";
+    PORTS = r"(\d{1,3})\s*-?\s*(?:port|p\b)";
+    HEIGHT = r"(?i)\b(\d{1,2})\s*r?u\b";
+    AMPS = r"(?i)\b(\d{1,3}(?:\.\d)?)\s*a(?:mps?)?\b";
+    VOLTS = r"(?i)\b(\d{2,3})\s*v(?:olts?|ac)?\b";
+    THREE_PHASE = r"(?i)\b(?:3|three)[\s-]*(?:phase|ph)\b";
+    WATTS = r"(?i)\b(\d{2,5})\s*w(?:atts?)?\b";
+    MANAGER = r"(cable|wire)\s*(manag|mgr|mgmt|organi[sz])";
+    LEADS = r"\b(patch|power|network|ethernet|fib(er|re)|cat\s*\d\w?|dac)\b.*\b(cords?|cables?|leads?|jumpers?)\b";
+    EXTRAS = r"\brails\b|\brail\s*kit|\bbrackets?\b|\blicen[cs]es?\b|\bwarranty\b|\btransceivers?\b|\bcables?\b|\bcords?\b";
+    FIBRE = r"fib(er|re)|\blc\b|\bsc\b|\bmpo\b";
+}
+
+/// Splits "2x", "(2)", "qty 2", "2 pcs", "x2" and the like from the rest.
+fn split_quantity(line: &str) -> (usize, &str) {
+    let number = |text: Option<regex::Match>| text.and_then(|m| m.as_str().parse().ok()).unwrap_or(1);
+    for pattern in [&TIMES, &QTY, &DASH, &PARENS] {
+        if let Some(found) = pattern.captures(line) {
+            return (number(found.get(1)), found.get(2).map_or("", |m| m.as_str()));
+        }
+    }
+    if let Some(found) = BARE.captures(line) {
+        // "24 port switch" and "10 GbE switch" describe the item instead.
+        const UNITS: [&str; 9] = ["port", "ports", "u", "ru", "g", "gb", "gbe", "gige", "tb"];
+        let word = found.get(2).map_or("", |m| m.as_str());
+        if !UNITS.iter().any(|u| u.eq_ignore_ascii_case(word)) {
+            let start = found.get(2).map_or(0, |m| m.start());
+            return (number(found.get(1)), &line[start..]);
+        }
+    }
+    if let Some(found) = COMMA_TAIL.captures(line) {
+        // "Patch panel, 24" is a port count.
+        let count = number(found.get(2));
+        if ![8, 12, 16, 24, 32, 48].contains(&count) {
+            return (count, found.get(1).map_or("", |m| m.as_str()));
+        }
+    }
+    if let Some(found) = TAIL.captures(line) {
+        let count = found.get(2).or(found.get(3)).or(found.get(4));
+        return (number(count), found.get(1).map_or("", |m| m.as_str()));
+    }
+    (1, line)
+}
+
+/// Cords, rail kits, licences and optics: listed beside the gear, but they take
+/// no space. "Rail kit for R750" is one, and "R750 with rail kit" is not.
+fn is_extra(text: &str) -> bool {
+    if let Some(at) = text.find(" for ") {
+        let head = &text[..at];
+        if EXTRAS.is_match(head) && !MANAGER.is_match(head) {
+            return true;
+        }
+    }
+    let gear = has_word(text, "panel") || has_word(text, "with") || MANAGER.is_match(text);
+    !gear && LEADS.is_match(text)
+}
+
+/// The kind of gear a line describes. `text` is in lower case.
+fn kind_of(text: &str) -> Option<&'static str> {
+    let has = |words: &[&str]| words.iter().any(|w| text.contains(w));
+    let word = |words: &[&str]| words.iter().any(|w| has_word(text, w));
+    let height = stated_height(text);
+    let ports = PORTS.captures(text).and_then(|c| c[1].parse::<u32>().ok());
+
+    if MANAGER.is_match(text) {
+        return Some(if has(&["vertical"]) || word(&["0u"]) || text.contains("0 u ") {
+            "vcm"
+        } else {
+            "cable-mgr"
+        });
+    }
+    if has(&["patch"]) {
+        let many = ports.is_some_and(|p| p > 24);
+        return Some(match (FIBRE.is_match(text), many) {
+            (true, false) => "fibre",
+            (true, true) => "fibre-48",
+            (false, false) => "patch-24",
+            (false, true) => "patch-48",
+        });
+    }
+    if has(&["blank", "filler"]) {
+        return Some("blank");
+    }
+    if word(&["brush"]) {
+        return Some("brush");
+    }
+    if word(&["shelf", "shelves"]) && !has(&["power", "psu", "disk"]) {
+        return Some("shelf");
+    }
+    if word(&["pdu"]) || has(&["power strip", "power distribution"]) {
+        return Some(if has(&["full height", "full-height", "vertical"]) { "pdu-full" } else { "pdu" });
+    }
+    if word(&["ups"]) || has(&["uninterruptible"]) {
+        return Some(match height {
+            Some(1) => "ups-1u",
+            Some(5..) => "ups-6u",
+            _ => "ups",
+        });
+    }
+    if word(&["psu"]) || has(&["power shelf"]) {
+        return Some("psu");
+    }
+    if word(&["kvm"]) {
+        return Some("kvm");
+    }
+    if has(&["console server", "terminal server"]) {
+        return Some("console");
+    }
+    if has(&["firewall"]) || word(&["fw", "ngfw", "utm"]) {
+        return Some("firewall");
+    }
+    if has(&["load balancer", "load-balancer"]) || word(&["adc"]) {
+        return Some("lb");
+    }
+    if has(&["wireless controller", "wireless lan controller"]) || word(&["wlc"]) {
+        return Some("wlc");
+    }
+    if has(&["router"]) || word(&["gateway"]) {
+        return Some("router");
+    }
+    if has(&["blade"]) {
+        return Some("blade");
+    }
+    if word(&["tape", "lto"]) {
+        return Some("tape");
+    }
+    if word(&["nas"]) && height == Some(1) {
+        return Some("nas-1u");
+    }
+    if word(&["nas", "san"]) || has(&["storage", "disk shelf", "disk array"]) {
+        return Some("storage");
+    }
+    if has(&["switch"]) {
+        let fast = word(&["10g", "25g", "40g", "100g", "10gb", "10gbe", "10gbit"]);
+        return Some(match ports {
+            _ if has(&["spine"]) => "sw-spine",
+            _ if has(&["core"]) || fast => "sw-core",
+            Some(..=4) => "sw-4",
+            Some(5..=8) => "sw-8",
+            Some(9..=16) => "sw-16",
+            None | Some(17..=24) => "sw-24",
+            Some(25..) => "sw-48",
+        });
+    }
+    if word(&["spine"]) {
+        return Some("sw-spine");
+    }
+    if word(&["gpu"]) {
+        return Some("gpu-4u");
+    }
+    if has(&["server", "hypervisor", "compute node"]) || word(&["host"]) {
+        return Some(if height == Some(2) { "server-2u" } else { "server-1u" });
+    }
+    None
+}
+
+fn stated_height(text: &str) -> Option<i32> {
+    HEIGHT.captures(text)?[1].parse().ok().filter(|h| (1..=20).contains(h))
+}
+
+/// Both halves of a rating, or nothing.
+fn stated_rating(text: &str) -> Option<Rating> {
+    let amps: f64 = AMPS.captures(text)?[1].parse().ok()?;
+    let volts: f64 = VOLTS.captures(text)?[1].parse().ok()?;
+    let phases = if THREE_PHASE.is_match(text) { 3 } else { 1 };
+    (amps > 0. && volts > 0.).then_some(Rating { amps, volts, phases })
+}
+
+/// Reads a list, one item to a line. Blank lines, comments that start with `#`
+/// or `//`, and header rows are skipped.
+pub fn parse(text: &str) -> Result<Vec<Line>, ListError> {
+    if text.len() > MAX_BYTES {
+        return Err(ListError::TooBig);
+    }
+    let mut out = Vec::new();
+    for (i, raw) in text.lines().enumerate() {
+        let raw = raw.trim_start_matches(|c: char| c.is_whitespace() || "*•-–—".contains(c)).trim_end();
+        let is_header = HEADER.is_match(raw) && !raw.contains(|c: char| c.is_ascii_digit());
+        if raw.is_empty() || raw.starts_with('#') || raw.starts_with("//") || is_header {
+            continue;
+        }
+        if out.len() == MAX_LINES {
+            return Err(ListError::TooManyLines);
+        }
+        out.push(read_line(i + 1, raw));
+    }
+    Ok(out)
+}
+
+fn read_line(number: usize, raw: &str) -> Line {
+    let (quantity, rest) = match CELL.captures(raw) {
+        Some(cells) => {
+            let rest = cells.get(2).or(cells.get(3)).map_or("", |m| m.as_str());
+            (cells[1].parse().unwrap_or(1), rest.replace('\t', " "))
+        }
+        None => {
+            let (quantity, rest) = split_quantity(raw);
+            (quantity, rest.to_owned())
+        }
+    };
+    let rest = rest.trim();
+    let lower = rest.to_lowercase();
+    let extra = is_extra(&lower);
+    let model = if extra { None } else { find_model(rest) };
+    let found = match model {
+        Some(model) => gear(model.gear),
+        None if extra => None,
+        None => kind_of(&lower).and_then(gear),
+    };
+    let stand_in = |rail: bool| Device {
+        name: rest.to_owned(),
+        mount: Some(if rail { nexmap_model::Mount::Rail } else { nexmap_model::Mount::Rack }),
+        ..Device::new(DeviceType::Ups, 0., 0., Id::from(""))
+    };
+    let is_ups = found.is_some_and(|g| *g.device_type == DeviceType::Ups);
+    let span = match (model, found) {
+        (Some(model), _) => model.span,
+        (None, Some(g)) if g.rail => g.span,
+        (None, g) => stated_height(rest).unwrap_or(g.map_or(1, |g| g.span)),
+    };
+    let watts = || WATTS.captures(rest)?[1].parse::<f64>().ok().filter(|w| *w > 0.);
+    let words = rest.split(" with ").next().unwrap_or(rest).trim_end_matches([',', ' ']);
+    Line {
+        number,
+        text: raw.to_owned(),
+        quantity: quantity.clamp(1, MAX_QUANTITY),
+        gear: found,
+        model,
+        span,
+        label: match (model, found) {
+            (None, Some(g)) => g.label.to_owned(),
+            _ => words.to_owned(),
+        },
+        rating: found
+            .filter(|g| is_ups && g.rail && is_pdu(&stand_in(true)))
+            .and_then(|_| stated_rating(rest)),
+        output_watts: if is_ups && found.is_some_and(|g| !g.rail) && is_rack_ups(&stand_in(false)) {
+            watts()
+        } else {
+            None
+        },
+    }
+}
+
+/// A unit from the list and where it goes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Mounting {
+    /// Its line, as an index into the list.
+    pub line: usize,
+    /// `None` when there is no room for it.
+    pub slot: Option<Slot>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MountPlan {
+    /// From the bottom of the rack up, rail gear in its own turn.
+    pub units: Vec<Mounting>,
+    /// Lines that name nothing we know, as indexes into the list.
+    pub unknown: Vec<usize>,
+}
+
+impl MountPlan {
+    pub fn placed(&self) -> usize {
+        self.units.iter().filter(|u| u.slot.is_some()).count()
+    }
+
+    pub fn no_room(&self) -> usize {
+        self.units.len() - self.placed()
+    }
+
+    /// "Mounted 7 devices. 1 did not fit. 2 lines were not recognised."
+    pub fn summary(&self) -> String {
+        let mut out = match self.placed() {
+            0 => "Nothing was mounted.".to_owned(),
+            n => format!("Mounted {}.", plural(n, "device")),
+        };
+        if self.no_room() > 0 {
+            out += &format!(" {} did not fit.", self.no_room());
+        }
+        if !self.unknown.is_empty() {
+            let verb = if self.unknown.len() == 1 { "was" } else { "were" };
+            out += &format!(" {} {verb} not recognised.", plural(self.unknown.len(), "line"));
+        }
+        out
+    }
+}
+
+/// Heavy gear goes at the bottom and patching at the top. A vertical manager
+/// claims its rail before any strip does.
+fn layer(gear: &Gear) -> u8 {
+    match gear.device_type {
+        _ if gear.full_height && gear.cable_manager => 0,
+        DeviceType::Ups => 1,
+        DeviceType::Storage | DeviceType::Nas => 2,
+        DeviceType::Server => 3,
+        DeviceType::Router
+        | DeviceType::Firewall
+        | DeviceType::LoadBalancer
+        | DeviceType::WirelessController => 4,
+        DeviceType::Switch => 5,
+        DeviceType::PatchPanel => 6,
+        DeviceType::Generic => 7,
+        _ => 8,
+    }
+}
+
+/// Plans where each unit of a list goes, around what is already in the rack. It
+/// stacks upward, each unit in the lowest place that fits. Strips take the rear
+/// rails first, right then left, so two become feeds A and B.
+pub fn plan(space: &Space, lines: &[Line]) -> MountPlan {
+    let stand_in =
+        Device { name: "another unit".into(), ..Device::new(DeviceType::Generic, 0., 0., Id::from("")) };
+    let mut space: Space = space.clone();
+    let mut units: Vec<(usize, &Line, &Gear)> = Vec::new();
+    let mut unknown = Vec::new();
+    for (i, line) in lines.iter().enumerate() {
+        match line.gear {
+            Some(gear) => units.extend(std::iter::repeat_n((i, line, gear), line.quantity.min(MAX_QUANTITY))),
+            None => unknown.push(i),
+        }
+    }
+    units.sort_by_key(|(.., gear)| layer(gear));
+
+    // Space only fills up, so gear of one shape never fits lower than the last of
+    // its shape did, and once one has no room the rest have none.
+    let mut lowest: HashMap<(i32, bool, Option<u64>), Option<i32>> = HashMap::new();
+    let mut rails_full: HashSet<(i32, bool)> = HashSet::new();
+    let mut out = Vec::with_capacity(units.len());
+    for (line_index, line, gear) in units {
+        let slot = if gear.rail {
+            let span = gear.span_in(space.height());
+            let shape = (span, gear.cable_manager);
+            let found = if rails_full.contains(&shape) { None } else { free_rail(&space, gear, span) };
+            if found.is_none() {
+                rails_full.insert(shape);
+            }
+            found
+        } else {
+            let depth_mm = line.model.map_or(gear.depth_mm, |m| m.depth_mm);
+            let slot = Slot { depth_mm, ..gear.slot(1, line.span) };
+            let from =
+                lowest.entry((slot.span, slot.full_depth, depth_mm.map(f64::to_bits))).or_insert(Some(1));
+            *from = from.and_then(|from| space.lowest_free(&Slot { ru: from, ..slot }));
+            from.map(|ru| Slot { ru, ..slot })
+        };
+        if let Some(slot) = slot {
+            space.reserve(slot, &stand_in);
+        }
+        out.push(Mounting { line: line_index, slot });
+    }
+    MountPlan { units: out, unknown }
+}
+
+/// An empty channel beats stacking above other gear in one that is in use.
+fn free_rail(space: &Space, gear: &Gear, span: i32) -> Option<Slot> {
+    let first = gear.slot(1, span);
+    let channels = [first.side, first.side.opposite()].into_iter().flat_map(|side| {
+        [Width::Right, Width::Left].map(|width| Slot { side, width, fixing: Fixing::Rail, ..first })
+    });
+    let channels: Vec<Slot> = channels.collect();
+    let place = |slot: &Slot| Some(Slot { ru: space.lowest_free(slot)?, ..*slot });
+    let empty = channels.iter().filter(|s| space.rail_is_empty(s.side, s.width)).find_map(place);
+    empty.or_else(|| channels.iter().find_map(place))
+}
+
+/// Adds the planned units to a rack. Returns their ids.
+pub fn mount(document: &mut Document, rack: &str, lines: &[Line], plan: &MountPlan) -> Vec<Id> {
+    let Some(rack) = document.racks.get(rack).map(|r| r.id.clone()) else { return Vec::new() };
+    let layer = home_layer(document);
+    let mut names = Names::of(document);
+    let mut strips: Vec<Device> =
+        document.devices.iter().filter(|d| is_pdu(d) && d.rack_id.as_ref() == Some(&rack)).cloned().collect();
+    let mut added = Vec::new();
+    for unit in &plan.units {
+        let Some((line, slot)) = lines.get(unit.line).zip(unit.slot) else { continue };
+        let Some(gear) = line.gear else { continue };
+        let mut device = Device {
+            rack_id: Some(rack.clone()),
+            ru: Some(slot.ru),
+            ru_span: Some(slot.span),
+            side: Some(slot.side.into()),
+            bay: Some(slot.width.into()),
+            ..gear.device(names.claim(gear.base_name()), layer.clone())
+        };
+        if let Some(model) = line.model {
+            device.model = Some(line.label.clone());
+            device.watts = model.watts;
+            device.weight_kg = Some(model.weight_kg);
+            device.depth_mm = model.depth_mm;
+            device.rated_watts = model.output_watts;
+        }
+        if line.output_watts.is_some() {
+            device.rated_watts = line.output_watts;
+        }
+        if let Some(rating) = line.rating {
+            device.rated_amps = Some(rating.amps);
+            device.rated_volts = Some(rating.volts);
+            device.rated_phases = (rating.phases == 3).then_some(3);
+        }
+        if is_pdu(&device) {
+            let feed: Feed = next_strip_feed(&strips);
+            device.power_feed = Some(feed.into());
+            strips.push(device.clone());
+        }
+        added.push(device);
+    }
+    let ids = added.iter().map(|d| d.id.clone()).collect();
+    document.devices.extend(added);
+    ids
+}
+
+/// The side a slot is on, for the preview.
+pub fn where_it_goes(slot: Option<&Slot>) -> String {
+    slot.map_or("No room".into(), |s| {
+        if s.side == Side::Front && s.fixing == Fixing::Rack { s.units() } else { s.describe() }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use nexmap_model::{DeviceType::Server, PowerFeed};
+
+    use super::*;
+    use crate::{gear::is_cable_manager, testing::*};
+
+    fn one(text: &str) -> Line {
+        parse(text).unwrap().remove(0)
+    }
+
+    #[test]
+    fn a_quantity_is_read_however_it_is_written() {
+        for (text, quantity) in [
+            ("2x Catalyst 9300-48P", 2),
+            ("2 x PowerEdge R750", 2),
+            ("3 × firewall", 3),
+            ("(4) R650", 4),
+            ("qty 2 R650", 2),
+            ("Qty: 2 x R650", 2),
+            ("2 - R650", 2),
+            ("2 PowerEdge R650", 2),
+            ("3 units server", 3),
+            ("R650 x2", 2),
+            ("R650 (3)", 3),
+            ("R650", 1),
+            ("blanking panel, 4", 4),
+            ("patch panel, 24", 1),
+            ("Part No. C9300-48P-E  Qty: 2", 2),
+            ("2\tR650", 2),
+            ("2,PowerEdge R650,spare", 2),
+            ("24 port switch", 1),
+            ("10 GbE switch", 1),
+            ("10 GigE switch", 1),
+            ("MX204", 1),
+            ("1U cable manager", 1),
+            ("0x server", 1),
+            ("5000x patch panel", MAX_QUANTITY),
+        ] {
+            assert_eq!(one(text).quantity, quantity, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_line_is_read_as_the_kind_of_gear_it_describes() {
+        for (text, key) in [
+            ("48-port switch", "sw-48"),
+            ("16 port PoE switch", "sw-16"),
+            ("52 port switch", "sw-48"),
+            ("switch", "sw-24"),
+            ("core switch 10G", "sw-core"),
+            ("spine switch 32x100G", "sw-spine"),
+            ("24-port Cat6 patch panel", "patch-24"),
+            ("48 port patch panel", "patch-48"),
+            ("LC fiber patch panel", "fibre"),
+            ("fibre patch panel 48 port", "fibre-48"),
+            ("1U horizontal cable manager", "cable-mgr"),
+            ("vertical cable manager", "vcm"),
+            ("0U cable organiser", "vcm"),
+            ("blanking panel", "blank"),
+            ("2U server", "server-2u"),
+            ("server", "server-1u"),
+            ("4U GPU server", "gpu-4u"),
+            ("NAS", "storage"),
+            ("1U NAS", "nas-1u"),
+            ("UPS", "ups"),
+            ("1U UPS", "ups-1u"),
+            ("metered PDU", "pdu"),
+            ("full height PDU", "pdu-full"),
+            ("edge router", "router"),
+            ("console server", "console"),
+            ("24-port patch panel for Cat6 cables", "patch-24"),
+            ("cable manager for patch cords", "cable-mgr"),
+        ] {
+            assert_eq!(one(text).gear.map(|g| g.key), Some(key), "{text}");
+        }
+        assert_eq!(one("shelf 3U").span, 3);
+        assert_eq!(one("PDU 2U").span, 6, "a rail strip keeps its own height");
+    }
+
+    #[test]
+    fn a_known_model_brings_its_figures_and_keeps_its_owners_words() {
+        let line = one("2x Dell PowerEdge R750 with rail kit");
+        assert_eq!((line.label.as_str(), line.span), ("Dell PowerEdge R750", 2));
+        assert_eq!(line.model.unwrap().depth_mm, Some(758.));
+        assert_eq!(one("Part No. C9300-48P-E  Qty: 2").gear.unwrap().key, "sw-48");
+        assert_eq!(one("Smart-UPS SRT 2200VA").span, 2);
+    }
+
+    #[test]
+    fn cords_and_kits_take_no_space_so_they_are_reported() {
+        for text in [
+            "10x Cat6 patch cord 3m",
+            "5 x patch cable 2m",
+            "LC fiber patch leads x12",
+            "power cord C13 x20",
+            "Rack rails for R750",
+            "2x rail kit for PowerEdge R750",
+            "mystery widget",
+        ] {
+            assert!(one(text).gear.is_none(), "{text}");
+        }
+        let lines = parse("Qty\tDescription\n\n# rack 1\n- 2x R650\nmystery widget\n").unwrap();
+        assert_eq!(
+            lines.iter().map(|l| (l.number, l.gear.is_some())).collect::<Vec<_>>(),
+            [(4, true), (5, false)]
+        );
+    }
+
+    #[test]
+    fn a_strip_keeps_its_rating_and_a_ups_its_output() {
+        let rating = |text: &str| one(text).rating.map(|r| (r.amps, r.volts, r.phases));
+        assert_eq!(rating("2x vertical PDU 30A 208V"), Some((30., 208., 1)));
+        assert_eq!(rating("PDU, 16 A, 230 V"), Some((16., 230., 1)));
+        assert_eq!(rating("PDU 30A 208V 3-phase"), Some((30., 208., 3)));
+        assert_eq!(rating("PDU three phase 16A 400V"), Some((16., 400., 3)));
+        assert_eq!(rating("PDU 3ph 32A 400V"), Some((32., 400., 3)));
+        assert_eq!(rating("3x PDU 30A 208V"), Some((30., 208., 1)));
+        assert_eq!(rating("PDU 30A"), None);
+        assert_eq!(rating("server 2U 208V 10A"), None);
+        assert_eq!(one("UPS 3000VA/2700W 2U").output_watts, Some(2700.));
+        assert_eq!(one("rack UPS 1500VA").output_watts, None);
+        assert_eq!(one("server 750W").output_watts, None);
+    }
+
+    fn placed(height: i32, occupants: &[Device], text: &str) -> (Vec<(String, String)>, MountPlan) {
+        let rack = rack("r1", height);
+        let lines = parse(text).unwrap();
+        let plan = plan(&Space::new(&rack, occupants), &lines);
+        let at = |u: &Mounting| (lines[u.line].label.clone(), where_it_goes(u.slot.as_ref()));
+        (plan.units.iter().map(at).collect(), plan)
+    }
+
+    #[test]
+    fn the_heaviest_gear_goes_at_the_bottom_and_patching_on_top() {
+        let (at, plan) =
+            placed(42, &[], "24-port patch panel\n2x 48 port switch\nfirewall\nR750\nUPS\nmetered PDU");
+        let expected = [
+            ("UPS (2U, 3 kVA)", "U1–U2"),
+            ("PDU (0U rail)", "U1–U6 · rear · right rail"),
+            ("R750", "U3–U4"),
+            ("Firewall", "U5"),
+            ("48-port switch", "U6"),
+            ("48-port switch", "U7"),
+            ("Patch panel (24)", "U8"),
+        ];
+        assert_eq!(at, expected.map(|(a, b)| (a.to_owned(), b.to_owned())));
+        assert_eq!(plan.summary(), "Mounted 7 devices.");
+    }
+
+    #[test]
+    fn it_fills_around_what_is_there_and_says_what_does_not_fit() {
+        let (at, plan) = placed(4, &[racked("o", Server, 1, 2)], "3x R650\nwidget");
+        assert_eq!(at.iter().map(|(_, at)| at.as_str()).collect::<Vec<_>>(), ["U3", "U4", "No room"]);
+        assert_eq!(plan.summary(), "Mounted 2 devices. 1 did not fit. 1 line was not recognised.");
+    }
+
+    #[test]
+    fn rail_gear_uses_every_channel_before_it_stacks() {
+        let spots =
+            |height, text| placed(height, &[], text).0.into_iter().map(|(_, at)| at).collect::<Vec<_>>();
+        assert_eq!(
+            spots(24, "5x metered PDU"),
+            [
+                "U1–U6 · rear · right rail",
+                "U1–U6 · rear · left rail",
+                "U1–U6 · front · right rail",
+                "U1–U6 · front · left rail",
+                "U7–U12 · rear · right rail"
+            ]
+        );
+        assert_eq!(
+            spots(12, "PDU\n5x vertical cable manager"),
+            [
+                "U1–U12 · front · right rail",
+                "U1–U12 · front · left rail",
+                "U1–U12 · rear · right rail",
+                "U1–U12 · rear · left rail",
+                "No room",
+                "No room"
+            ]
+        );
+    }
+
+    #[test]
+    fn mounted_units_get_names_feeds_and_figures() {
+        let mut doc = document([rack("r1", 42)], [], []);
+        let lines = parse("2x PDU 30A 208V 3-phase\n2x Dell R650\nUPS 900W\nvertical cable manager").unwrap();
+        let plan = plan(&Space::in_document(&doc, "r1").unwrap(), &lines);
+        let ids = mount(&mut doc, "r1", &lines, &plan);
+        assert_eq!((ids.len(), doc.devices.len()), (6, 6));
+        let named = |name: &str| doc.devices.iter().find(|d| d.name == name).unwrap();
+        assert_eq!(
+            (&named("PDU").power_feed, &named("PDU 2").power_feed),
+            (&Some(PowerFeed::A), &Some(PowerFeed::B))
+        );
+        assert_eq!((named("PDU").rated_amps, named("PDU").rated_phases), (Some(30.), Some(3)));
+        let server = named("Server 2");
+        assert_eq!(
+            (server.model.as_deref(), server.watts, server.depth_mm),
+            (Some("Dell R650"), Some(700.), Some(758.))
+        );
+        assert_eq!(named("UPS").rated_watts, Some(900.));
+        assert!(is_cable_manager(named("Vertical manager")));
+        let space = Space::in_document(&doc, "r1").unwrap();
+        for d in doc.devices.iter() {
+            assert_eq!(space.fit(&Slot::of(d), Some(&d.id)), Ok(()));
+        }
+    }
+
+    #[test]
+    fn a_huge_or_odd_list_is_refused_or_read_without_harm() {
+        assert_eq!(parse(&"x".repeat(MAX_BYTES + 1)).unwrap_err(), ListError::TooBig);
+        assert_eq!(parse(&"server\n".repeat(MAX_LINES + 1)).unwrap_err(), ListError::TooManyLines);
+        for text in [
+            "",
+            "\0",
+            "é×2",
+            "×",
+            "((((",
+            "2x ",
+            "9999",
+            "x9999",
+            "日本語 x2",
+            "- - -",
+            ",,,,1",
+            "\t\t2\t",
+            "99999999999999 U",
+        ] {
+            parse(text).unwrap();
+        }
+        let many = parse(&"100x server\n100x PDU\n100x 3U shelf\n".repeat(600)).unwrap();
+        let start = std::time::Instant::now();
+        placed(1000, &[], &"100x server\n100x PDU\n100x 3U shelf\n".repeat(600));
+        assert_eq!(many.len(), 1800);
+        assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+    }
+}

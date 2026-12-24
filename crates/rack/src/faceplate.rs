@@ -1,0 +1,1214 @@
+//! What gear looks like, as flat rectangles in millimetres.
+//!
+//! Each part names a material instead of a colour, so the interface can light it
+//! to suit the theme. Space is cut up from the outside in and every part is
+//! drawn inside its own piece, so nothing can land on a port.
+
+use nexmap_model::{Device, DeviceType, Id, Interface, Point, Rect};
+
+use crate::{
+    gear::{Side, has_word, is_cable_manager, is_power_port, is_power_shelf},
+    layout::{UNIT_MM, face_size},
+    placement::{Fixing, Slot},
+};
+
+/// Ports beyond this many are not drawn. No real unit comes close.
+pub const MAX_PORTS: usize = 1024;
+
+/// How much to draw.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Detail {
+    #[default]
+    Full,
+    /// A plate and a few blocks, for a row seen from afar. No ports or lights.
+    Low,
+}
+
+impl Detail {
+    /// Picks the detail for a zoom, given what is showing now. The two limits
+    /// differ, so resting near one does not make the drawing flicker.
+    pub fn for_zoom(self, pixels_per_unit: f64) -> Self {
+        match self {
+            Self::Full if pixels_per_unit < 9. => Self::Low,
+            Self::Low if pixels_per_unit >= 12. => Self::Full,
+            same => same,
+        }
+    }
+}
+
+/// What a part is made of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Material {
+    /// The painted front of most gear.
+    Plate,
+    /// The bare steel of patch panels and shelves.
+    Steel,
+    /// The back of a chassis.
+    BackPlate,
+    /// The mounting flange at each end.
+    Ear,
+    Screw,
+    /// A hole or a deep shadow.
+    Recess,
+    /// Slots or mesh that air goes through.
+    Vent,
+    Fan,
+    FanHub,
+    DriveBay,
+    /// The catch on a drive, blade or tape magazine.
+    Latch,
+    /// A removable part such as a blade, battery or power supply.
+    Module,
+    Handle,
+    Screen,
+    /// What a screen shows.
+    ScreenInk,
+    Button,
+    /// A stripe that tells one kind of gear from another.
+    Accent,
+    Bristle,
+    /// The rings and fingers of a cable manager.
+    Plastic,
+    /// The body around a copper jack.
+    Jack,
+    /// The metal cage of a pluggable port.
+    Cage,
+    /// The coloured adapter of a fibre port.
+    Coupler,
+    Outlet,
+    /// The contacts in a jack or outlet.
+    Contact,
+    /// Stands for a whole block of ports in low detail.
+    PortBlock,
+}
+
+/// One rectangle. Parts are listed from back to front.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Part {
+    pub rect: Rect,
+    pub material: Material,
+    /// Corner radius. Half the size makes a circle.
+    pub radius: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Socket {
+    /// An RJ45 jack.
+    Copper,
+    /// A pluggable port up to 25G.
+    Cage,
+    /// A pluggable port of 40G and up.
+    WideCage,
+    /// A jack in a patch panel.
+    Keystone,
+    /// A fibre coupler in a panel.
+    Fibre,
+    /// A 10 A outlet.
+    C13,
+    /// A 16 A outlet.
+    C19,
+}
+
+impl Socket {
+    /// Real width and height, and the gap to the next one.
+    fn size(self) -> (f64, f64, f64) {
+        match self {
+            Self::Copper => (13.2, 11.6, 1.2),
+            Self::Cage => (14.2, 10., 1.2),
+            Self::WideCage => (19., 10.2, 1.6),
+            Self::Keystone => (14.6, 14.6, 1.8),
+            Self::Fibre => (13.4, 10., 2.4),
+            Self::C13 => (27., 20., 3.),
+            Self::C19 => (27., 23., 3.),
+        }
+    }
+
+    /// What a port is, from its connector, then its name, then its speed.
+    pub fn of(device: &Device, port: &Interface) -> Self {
+        if is_power_port(device, port) {
+            let named = |text: &str| text.to_ascii_lowercase().contains("c19");
+            return if named(&port.name) || port.kind.as_deref().is_some_and(named) {
+                Self::C19
+            } else {
+                Self::C13
+            };
+        }
+        let kind = port.kind.as_deref().unwrap_or_default().to_ascii_lowercase();
+        let any = |words: &[&str]| words.iter().any(|w| kind.contains(w));
+        let copper = any(&["rj45", "rj-45", "copper", "cat", "base-t", "twisted", "keystone"]);
+        let glass = any(&["sfp", "xfp", "optic", "fib", "dac", "aoc", "base-s", "base-l"])
+            || ["lc", "sc", "mpo", "mtp"].iter().any(|w| has_word(&kind, w));
+        let name = port.name.trim().to_ascii_lowercase();
+        let letters = name.trim_start_matches(|c: char| c.is_ascii_alphabetic());
+        let prefix = &name[..name.len() - letters.len()];
+        let numbered = letters.starts_with(|c: char| c.is_ascii_digit());
+
+        if device.device_type == DeviceType::PatchPanel {
+            let named_glass = matches!(prefix, "lc" | "sc" | "mpo" | "mtp") && !copper;
+            return if glass || named_glass { Self::Fibre } else { Self::Keystone };
+        }
+        if copper {
+            return Self::Copper;
+        }
+        let speed = gigabits(&kind).max(gigabits(port.speed.as_deref().unwrap_or_default()));
+        let starts = |words: &[&str]| words.iter().any(|w| prefix.starts_with(w));
+        let wide = numbered
+            && (matches!(prefix, "fo" | "hu") || starts(&["forty", "hundred", "fourhundred"]))
+            || name.starts_with("et-")
+            || any(&["qsfp", "osfp"]);
+        let narrow = numbered
+            && (matches!(prefix, "te" | "twe" | "fif") || starts(&["tengig", "twentyfive", "fifty", "sfp"]))
+            || name.starts_with("xe-");
+        if wide || speed >= 40. {
+            Self::WideCage
+        } else if narrow || glass || speed >= 10. {
+            Self::Cage
+        } else {
+            Self::Copper
+        }
+    }
+
+    fn is_pluggable(self) -> bool {
+        matches!(self, Self::Cage | Self::WideCage)
+    }
+}
+
+/// The largest "10G", "25 Gb" or similar in a text.
+fn gigabits(text: &str) -> f64 {
+    let mut best = 0f64;
+    for (i, _) in text.match_indices(['g', 'G']) {
+        let before = text[..i].trim_end();
+        let start = before.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.').len();
+        best = best.max(before[start..].parse().unwrap_or(0.));
+    }
+    best
+}
+
+/// A port on a face. This is both where it is drawn and where it can be pressed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Port {
+    pub id: Id,
+    pub rect: Rect,
+    pub socket: Socket,
+}
+
+impl Port {
+    pub fn centre(&self) -> Point {
+        self.rect.center()
+    }
+
+    /// The rectangles that draw it, from back to front.
+    pub fn parts(&self) -> [Part; 3] {
+        let r = self.rect;
+        let inner = |x: f64, y: f64, w: f64, h: f64, material| Part {
+            rect: Rect {
+                x: r.x + r.width * x,
+                y: r.y + r.height * y,
+                width: r.width * w,
+                height: r.height * h,
+            },
+            material,
+            radius: 0.,
+        };
+        let body = |material, radius: f64| Part { rect: r, material, radius: radius.min(r.height / 4.) };
+        match self.socket {
+            Socket::Copper | Socket::Keystone => [
+                body(Material::Jack, 1.),
+                inner(0.12, 0.2, 0.76, 0.68, Material::Recess),
+                inner(0.24, 0.2, 0.52, 0.14, Material::Contact),
+            ],
+            Socket::Cage | Socket::WideCage => [
+                body(Material::Cage, 0.5),
+                inner(0.07, 0.16, 0.86, 0.68, Material::Recess),
+                inner(0.18, 0.66, 0.64, 0.1, Material::Contact),
+            ],
+            Socket::Fibre => [
+                body(Material::Coupler, 0.8),
+                inner(0.12, 0.24, 0.32, 0.52, Material::Recess),
+                inner(0.56, 0.24, 0.32, 0.52, Material::Recess),
+            ],
+            Socket::C13 | Socket::C19 => [
+                body(Material::Outlet, 2.),
+                inner(0.12, 0.14, 0.76, 0.72, Material::Recess),
+                inner(0.28, 0.42, 0.44, 0.16, Material::Contact),
+            ],
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Light {
+    Power,
+    Status,
+    /// Lit when this port has a cable.
+    Link(Id),
+    Drive,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Led {
+    pub rect: Rect,
+    pub light: Light,
+}
+
+/// One side of a unit. The origin is its top left corner.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Faceplate {
+    pub width: f64,
+    pub height: f64,
+    pub parts: Vec<Part>,
+    pub ports: Vec<Port>,
+    pub leds: Vec<Led>,
+    /// Where the unit's name goes. Strips have no room for one.
+    pub label: Option<Rect>,
+}
+
+impl Faceplate {
+    /// The port under a point.
+    pub fn port_at(&self, point: Point) -> Option<&Port> {
+        self.ports.iter().find(|p| p.rect.contains(point))
+    }
+}
+
+/// The kinds of front there are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Style {
+    Switch,
+    Firewall,
+    /// A router, load balancer or wireless controller.
+    Appliance,
+    Console,
+    Server,
+    Gpu,
+    Blade,
+    Storage,
+    Nas,
+    Tape,
+    Desktop,
+    Drawer,
+    Ups,
+    PowerShelf,
+    Strip,
+    Patch,
+    CableManager,
+    VerticalManager,
+    Brush,
+    Shelf,
+    Blank,
+}
+
+impl Style {
+    pub fn of(device: &Device) -> Self {
+        use DeviceType::*;
+        let slot = Slot::of(device);
+        let manager = is_cable_manager(device);
+        if slot.fixing == Fixing::Rail {
+            return if manager { Self::VerticalManager } else { Self::Strip };
+        }
+        if manager {
+            return Self::CableManager;
+        }
+        let texts = [Some(device.name.as_str()), device.vendor.as_deref(), device.model.as_deref()];
+        let says = |word: &str| texts.iter().flatten().any(|t| has_word(t, word));
+        let ports = &device.interfaces;
+        match device.device_type {
+            Switch => {
+                let serial =
+                    !ports.is_empty() && ports.iter().all(|p| p.name.to_ascii_lowercase().starts_with("tty"));
+                if serial || says("console") { Self::Console } else { Self::Switch }
+            }
+            Firewall => Self::Firewall,
+            Router | LoadBalancer | AccessPoint | WirelessController | Modem => Self::Appliance,
+            Server | Vm | Container if slot.span >= 4 && (says("blade") || says("chassis")) => Self::Blade,
+            Server | Vm | Container if slot.span >= 5 && ports.is_empty() => Self::Blade,
+            Server | Vm | Container if slot.span >= 2 && says("gpu") => Self::Gpu,
+            Server | Vm | Container => Self::Server,
+            Storage | Nas if says("tape") || says("lto") || says("autoloader") => Self::Tape,
+            Storage | Nas if slot.span == 1 => Self::Nas,
+            Storage | Nas => Self::Storage,
+            Ups if is_power_shelf(device) => Self::PowerShelf,
+            Ups => Self::Ups,
+            PatchPanel => Self::Patch,
+            _ if says("kvm") || says("drawer") => Self::Drawer,
+            EndUser | Laptop => Self::Desktop,
+            _ if says("brush") => Self::Brush,
+            _ if says("shelf") => Self::Shelf,
+            _ => Self::Blank,
+        }
+    }
+}
+
+/// A free piece of a face. Cutting one off shrinks it, so pieces never overlap.
+#[derive(Clone, Copy)]
+struct Area(Rect);
+
+impl Area {
+    fn left(&mut self, width: f64, gap: f64) -> Rect {
+        let width = width.clamp(0., self.0.width);
+        let piece = Rect { width, ..self.0 };
+        let used = (width + gap).min(self.0.width);
+        self.0.x += used;
+        self.0.width -= used;
+        piece
+    }
+
+    fn right(&mut self, width: f64, gap: f64) -> Rect {
+        let width = width.clamp(0., self.0.width);
+        let piece = Rect { x: self.0.x + self.0.width - width, width, ..self.0 };
+        self.0.width -= (width + gap).min(self.0.width);
+        piece
+    }
+
+    fn top(&mut self, height: f64, gap: f64) -> Rect {
+        let height = height.clamp(0., self.0.height);
+        let piece = Rect { height, ..self.0 };
+        let used = (height + gap).min(self.0.height);
+        self.0.y += used;
+        self.0.height -= used;
+        piece
+    }
+
+    fn bottom(&mut self, height: f64, gap: f64) -> Rect {
+        let height = height.clamp(0., self.0.height);
+        let piece = Rect { y: self.0.y + self.0.height - height, height, ..self.0 };
+        self.0.height -= (height + gap).min(self.0.height);
+        piece
+    }
+}
+
+fn inset(r: Rect, by: f64) -> Rect {
+    let (x, y) = (by.min(r.width / 2.), by.min(r.height / 2.));
+    Rect { x: r.x + x, y: r.y + y, width: r.width - 2. * x, height: r.height - 2. * y }
+}
+
+/// How a block of ports is set out.
+#[derive(Clone, Copy)]
+struct Grid {
+    rows: usize,
+    /// A wider gap follows every this many columns. 0 for none.
+    bank: usize,
+    /// Numbered along each row, as on a patch panel, rather than down each
+    /// column, as on a switch.
+    along: bool,
+}
+
+const BANK_GAP: f64 = 5.;
+
+impl Grid {
+    fn columns(&self, count: usize) -> usize {
+        count.div_ceil(self.rows.max(1)).max(1)
+    }
+
+    fn natural(&self, count: usize, socket: Socket) -> (f64, f64) {
+        let (width, height, gap) = socket.size();
+        let columns = self.columns(count);
+        let banks = (columns - 1).checked_div(self.bank).unwrap_or(0);
+        let rows = self.rows.max(1) as f64;
+        let columns = columns as f64;
+        (columns * (width + gap) - gap + banks as f64 * BANK_GAP, rows * (height + gap) - gap)
+    }
+
+    /// Uses more rows when the ports do not fit in the ones asked for.
+    fn fitted(mut self, count: usize, socket: Socket, area: Rect) -> Self {
+        let scale = |grid: Self| {
+            let (width, height) = grid.natural(count, socket);
+            (area.width / width).min(area.height / height).min(1.)
+        };
+        let (_, height, gap) = socket.size();
+        let most = ((area.height + gap) / (height + gap) * 1.5).clamp(1., 64.) as usize;
+        for rows in self.rows + 1..=most.min(count) {
+            let more = Self { rows, ..self };
+            if scale(self) < 0.8 && scale(more) > scale(self) {
+                self = more;
+            }
+        }
+        self
+    }
+
+    /// A cell for each port, centred in `area` and never outside it.
+    fn cells(&self, count: usize, socket: Socket, area: Rect) -> Vec<Rect> {
+        if count == 0 || area.width <= 0. || area.height <= 0. {
+            return Vec::new();
+        }
+        let (width, height, gap) = socket.size();
+        let (all_width, all_height) = self.natural(count, socket);
+        let scale = (area.width / all_width).min(area.height / all_height).min(1.);
+        let x0 = area.x + (area.width - all_width * scale) / 2.;
+        let y0 = area.y + (area.height - all_height * scale) / 2.;
+        let columns = self.columns(count);
+        (0..count)
+            .map(|i| {
+                let (column, row) =
+                    if self.along { (i % columns, i / columns) } else { (i / self.rows, i % self.rows) };
+                let banks = column.checked_div(self.bank).unwrap_or(0);
+                Rect {
+                    x: x0 + (column as f64 * (width + gap) + banks as f64 * BANK_GAP) * scale,
+                    y: y0 + row as f64 * (height + gap) * scale,
+                    width: width * scale,
+                    height: height * scale,
+                }
+            })
+            .collect()
+    }
+}
+
+struct Painter<'a> {
+    full: bool,
+    face: Faceplate,
+    ports: Vec<(&'a Interface, Socket)>,
+}
+
+impl<'a> Painter<'a> {
+    fn part(&mut self, rect: Rect, material: Material) {
+        self.round(rect, material, 0.);
+    }
+
+    fn round(&mut self, rect: Rect, material: Material, radius: f64) {
+        if rect.width > 0.2 && rect.height > 0.2 {
+            self.face.parts.push(Part { rect, material, radius });
+        }
+    }
+
+    fn led(&mut self, x: f64, y: f64, light: Light) {
+        if self.full {
+            self.face.leds.push(Led { rect: Rect { x, y, width: 2., height: 2. }, light });
+        }
+    }
+
+    fn label(&mut self, rect: Rect) {
+        if rect.width >= 20. && rect.height >= 5. {
+            self.face.label = Some(rect);
+        }
+    }
+
+    /// Room for the name at the left, with the status lights under it.
+    fn marking(&mut self, area: &mut Area, width: f64) {
+        let mut piece = Area(area.left(width.min(area.0.width * 0.2), 5.));
+        let lights = piece.bottom(5., 1.);
+        self.label(Area(piece.0).top(12., 0.));
+        self.led(lights.x, lights.y + 1.5, Light::Power);
+        self.led(lights.x + 4., lights.y + 1.5, Light::Status);
+    }
+
+    fn vent(&mut self, area: Rect) {
+        if area.width < 4. || area.height < 4. {
+            return;
+        }
+        if !self.full {
+            return self.part(area, Material::Vent);
+        }
+        let columns = (area.width / 5.).clamp(1., 60.) as usize;
+        let pitch = area.width / columns as f64;
+        for i in 0..columns {
+            let slot = Rect { x: area.x + (i as f64 + 0.25) * pitch, width: pitch * 0.5, ..area };
+            self.round(slot, Material::Vent, pitch * 0.25);
+        }
+    }
+
+    /// Equal cells with something in each: drives, blades, magazines.
+    fn cells(
+        &mut self,
+        area: Rect,
+        columns: usize,
+        rows: usize,
+        material: Material,
+        mut fill: impl FnMut(&mut Self, Rect),
+    ) {
+        if !self.full || columns == 0 || rows == 0 {
+            return self.part(area, material);
+        }
+        let (width, height) = (area.width / columns as f64, area.height / rows as f64);
+        for i in 0..columns * rows {
+            let cell = Rect {
+                x: area.x + (i % columns) as f64 * width,
+                y: area.y + (i / columns) as f64 * height,
+                width,
+                height,
+            };
+            let cell = inset(cell, 0.6);
+            self.round(cell, material, 0.8);
+            fill(self, cell);
+        }
+    }
+
+    /// Drives lying down, each with a catch and a light at its right.
+    fn drives(&mut self, area: Rect, columns: usize, rows: usize) {
+        self.cells(area, columns, rows, Material::DriveBay, |p, cell| {
+            let mut cell = Area(inset(cell, 1.2));
+            let end = cell.right(4., 1.);
+            p.part(end, Material::Latch);
+            p.led(cell.0.x, cell.0.y + cell.0.height / 2. - 1., Light::Drive);
+            let grille = Rect { x: cell.0.x + 4., width: (cell.0.width - 5.).max(0.), ..cell.0 };
+            p.part(inset(grille, 1.), Material::Vent);
+        });
+    }
+
+    /// Drives standing up, each with a catch at its top.
+    fn tall_drives(&mut self, area: Rect, columns: usize) {
+        self.cells(area, columns, 1, Material::DriveBay, |p, cell| {
+            let mut cell = Area(inset(cell, 1.));
+            let catch = cell.top(cell.0.height * 0.16, 1.);
+            p.part(catch, Material::Latch);
+            let foot = cell.bottom(4., 1.);
+            p.led(foot.x + foot.width / 2. - 1., foot.y + 1., Light::Drive);
+            p.part(cell.0, Material::Vent);
+        });
+    }
+
+    fn fans(&mut self, area: Rect, columns: usize, rows: usize) {
+        self.cells(area, columns, rows, Material::Vent, |p, cell| {
+            let size = cell.width.min(cell.height) - 2.;
+            let middle = cell.center();
+            let disc = |size: f64| Rect {
+                x: middle.x - size / 2.,
+                y: middle.y - size / 2.,
+                width: size,
+                height: size,
+            };
+            p.round(disc(size), Material::Fan, size / 2.);
+            p.round(disc(size * 0.3), Material::FanHub, size * 0.15);
+        });
+    }
+
+    fn supplies(&mut self, area: Rect, count: usize) {
+        self.cells(area, count, 1, Material::Module, |p, cell| {
+            let mut cell = Area(inset(cell, 2.));
+            let handle = cell.right(4., 2.);
+            p.round(handle, Material::Handle, 1.5);
+            p.led(cell.0.x, cell.0.y, Light::Power);
+            cell.left(4., 0.);
+            let inlet = cell.left(24f64.min(cell.0.width * 0.4), 3.);
+            p.round(Area(inlet).top(18., 0.), Material::Recess, 1.5);
+            p.vent(cell.0);
+        });
+    }
+
+    fn screen(&mut self, area: Rect) {
+        if area.width < 8. {
+            return;
+        }
+        let height = area.height.min(area.width * 0.7).min(60.);
+        let screen = Rect { y: area.y + (area.height - height) / 2., height, ..area };
+        self.round(screen, Material::Screen, 1.);
+        if self.full {
+            let line = inset(screen, screen.height * 0.2);
+            for (i, share) in [0.8, 0.5].into_iter().enumerate() {
+                let y = line.y + i as f64 * line.height * 0.6;
+                let ink = Rect { y, width: line.width * share, height: line.height * 0.25, ..line };
+                self.part(ink, Material::ScreenInk);
+            }
+        }
+    }
+
+    /// Room the waiting ports need at their real size, at most `share` of `area`.
+    fn port_room(&self, grid: Grid, area: Rect, share: f64) -> f64 {
+        let Some((_, socket)) = self.ports.first() else { return 0. };
+        let most = area.width * share;
+        let grid = grid.fitted(self.ports.len(), *socket, Rect { width: most, ..area });
+        grid.natural(self.ports.len(), *socket).0.min(most)
+    }
+
+    /// Sets out the waiting ports that `pick` accepts.
+    fn set_ports(&mut self, area: Rect, grid: Grid, pick: impl Fn(Socket) -> bool) {
+        let (mine, rest): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut self.ports).into_iter().partition(|(_, s)| pick(*s));
+        self.ports = rest;
+        // Cells are as large as the largest socket in the block.
+        let Some(largest) = mine.iter().map(|(_, s)| *s).max_by(|a, b| a.size().0.total_cmp(&b.size().0))
+        else {
+            return;
+        };
+        let grid = grid.fitted(mine.len(), largest, area);
+        let cells = grid.cells(mine.len(), largest, area);
+        if !self.full {
+            if let Some(block) = cells.into_iter().reduce(|a, b| a.union(&b)) {
+                self.part(block, Material::PortBlock);
+            }
+            return;
+        }
+        for ((port, socket), cell) in mine.into_iter().zip(cells) {
+            self.face.ports.push(Port { id: port.id.clone(), rect: cell, socket });
+        }
+    }
+
+    fn all_ports(&mut self, area: Rect, grid: Grid) {
+        self.set_ports(area, grid, |_| true);
+    }
+}
+
+const ONE_ROW: Grid = Grid { rows: 1, bank: 0, along: false };
+
+/// One side of a unit: its own front, or its rear.
+pub fn face(device: &Device, side: Side, detail: Detail) -> Faceplate {
+    let slot = Slot::of(device);
+    let (width, height) = face_size(&slot);
+    let style = Style::of(device);
+    let whole = Rect { x: 0., y: 0., width, height };
+    let ports = device
+        .interfaces
+        .iter()
+        .filter(|p| Side::of(p.side.as_ref()) == side)
+        .take(MAX_PORTS)
+        .map(|p| (p, Socket::of(device, p)))
+        .collect();
+    let empty =
+        Faceplate { width, height, parts: Vec::new(), ports: Vec::new(), leds: Vec::new(), label: None };
+    let mut p = Painter { full: detail == Detail::Full, face: empty, ports };
+
+    let plate = match (style, side) {
+        (Style::Patch | Style::Shelf, _) => Material::Steel,
+        (_, Side::Rear) => Material::BackPlate,
+        _ => Material::Plate,
+    };
+    p.round(whole, plate, 1.);
+    let mut area = Area(inset(whole, 2.));
+    match (style, side) {
+        (Style::Strip, _) => strip(&mut p, area),
+        // One with ports is no manager, whatever it is called: show them.
+        (Style::VerticalManager, _) if p.ports.is_empty() => vertical_manager(&mut p, area),
+        (Style::VerticalManager, _) => strip(&mut p, area),
+        (_, Side::Front) => {
+            ears(&mut p, &mut area, slot.width);
+            front(&mut p, area, style, slot.span.clamp(1, 1000));
+        }
+        (_, Side::Rear) => rear(&mut p, area, style),
+    }
+    p.face
+}
+
+/// What a viewer standing at `view` sees of a mounted device: its front, its
+/// back when it is mounted on the other side and reaches this one, or nothing.
+pub fn face_seen(device: &Device, view: Side, detail: Detail) -> Option<Faceplate> {
+    let slot = Slot::of(device);
+    if slot.side == view {
+        Some(face(device, Side::Front, detail))
+    } else {
+        (slot.fixing == Fixing::Rack && slot.full_depth).then(|| face(device, Side::Rear, detail))
+    }
+}
+
+/// The side of the rack a port faces.
+pub fn port_side(device: &Device, port: &Interface) -> Side {
+    let mounted = Side::of(device.side.as_ref());
+    if Side::of(port.side.as_ref()) == Side::Rear { mounted.opposite() } else { mounted }
+}
+
+fn ears(p: &mut Painter, area: &mut Area, width: crate::gear::Width) {
+    use crate::gear::Width::*;
+    let whole = area.0;
+    let mut flanges = Vec::new();
+    if width != Right {
+        flanges.push(area.left(14., 3.));
+    }
+    if width != Left {
+        flanges.push(area.right(14., 3.));
+    }
+    if !p.full {
+        return;
+    }
+    for ear in flanges {
+        p.part(ear, Material::Ear);
+        for y in [whole.y + 5., whole.y + whole.height - 12.] {
+            p.round(Rect { x: ear.x + 3.5, y, width: 7., height: 7. }, Material::Screw, 3.5);
+        }
+    }
+}
+
+fn front(p: &mut Painter, mut area: Area, style: Style, span: i32) {
+    let units = span as usize;
+    let half = area.0.width < 300.;
+    let across = |full: usize| if half { full.div_ceil(2) } else { full };
+    if matches!(style, Style::CableManager | Style::Brush | Style::Shelf) && !p.ports.is_empty() {
+        let room = p.port_room(ONE_ROW, area.0, 0.5);
+        let block = area.right(room, 6.);
+        p.all_ports(block, ONE_ROW);
+    }
+    match style {
+        Style::Switch | Style::Firewall => {
+            p.marking(&mut area, 52.);
+            if style == Style::Firewall {
+                let stripe = area.left(4., 4.);
+                p.part(stripe, Material::Accent);
+            }
+            let copper = p.ports.iter().filter(|(_, s)| !s.is_pluggable()).count();
+            let pluggable = p.ports.len() - copper;
+            let rows = |count: usize| if count > 8 { 2 } else { 1 };
+            if copper > 0 && pluggable > 0 {
+                let socket =
+                    p.ports.iter().map(|(_, s)| *s).find(|s| s.is_pluggable()).unwrap_or(Socket::Cage);
+                let grid = Grid { rows: if pluggable > 1 { 2 } else { 1 }, bank: 0, along: false };
+                let room = grid.natural(pluggable, socket).0.min(area.0.width * 0.4);
+                let uplinks = area.right(room, 7.);
+                p.set_ports(uplinks, grid, Socket::is_pluggable);
+            }
+            let grid = Grid { rows: rows(p.ports.len()), bank: if copper > 0 { 6 } else { 4 }, along: false };
+            let room = p.port_room(grid, area.0, 1.);
+            let block = area.left(room, 8.);
+            p.all_ports(block, grid);
+            link_lights(p);
+            p.vent(inset(area.0, 4.));
+        }
+        Style::Appliance => {
+            p.marking(&mut area, 70.);
+            let stripe = area.left(4., 6.);
+            p.part(stripe, Material::Accent);
+            let grid = Grid { rows: 1, bank: 4, along: false };
+            let room = p.port_room(grid, area.0, 0.8);
+            let block = area.right(room, 8.);
+            p.all_ports(block, grid);
+            link_lights(p);
+            p.vent(inset(area.0, 5.));
+        }
+        Style::Console => {
+            p.marking(&mut area, 60.);
+            let end = area.right(34., 6.);
+            let grid = Grid { rows: if p.ports.len() > 16 { 2 } else { 1 }, bank: 8, along: false };
+            p.all_ports(area.0, grid);
+            p.screen(inset(end, 6.));
+        }
+        Style::Server => {
+            p.marking(&mut area, 60.);
+            let controls = area.left(9., 4.);
+            p.round(Area(inset(controls, 1.)).top(7., 0.), Material::Button, 3.5);
+            let room = p.port_room(ONE_ROW, area.0, 0.5);
+            let block = area.left(room, if room > 0. { 6. } else { 0. });
+            p.all_ports(block, ONE_ROW);
+            if units == 1 {
+                let mesh = area.left(area.0.width * 0.12, 4.);
+                p.vent(mesh);
+                p.drives(area.0, across(4), 2);
+            } else {
+                let mesh = area.top(6., 2.);
+                p.vent(mesh);
+                p.tall_drives(area.0, across(16));
+            }
+        }
+        Style::Gpu => {
+            let mut deck = Area(area.bottom(UNIT_MM - 6., 4.));
+            p.marking(&mut deck, 60.);
+            let room = p.port_room(ONE_ROW, deck.0, 0.5);
+            let block = deck.left(room, if room > 0. { 6. } else { 0. });
+            p.all_ports(block, ONE_ROW);
+            p.drives(deck.0, across(4), 2);
+            p.fans(area.0, across(units.clamp(2, 6)), 1);
+        }
+        Style::Blade => {
+            let mut bezel = Area(area.top(16., 3.));
+            p.marking(&mut bezel, 110.);
+            let room = p.port_room(ONE_ROW, bezel.0, 0.7);
+            let block = bezel.left(room, 4.);
+            p.all_ports(block, ONE_ROW);
+            p.cells(area.0, across(8), 2, Material::Module, |p, cell| {
+                let mut blade = Area(inset(cell, 2.));
+                let handle = blade.bottom(5., 2.);
+                p.round(handle, Material::Handle, 1.5);
+                let head = blade.top(4., 2.);
+                p.led(head.x + 1., head.y + 1., Light::Power);
+                p.led(head.x + 5., head.y + 1., Light::Status);
+                p.vent(blade.0);
+            });
+        }
+        Style::Storage | Style::Nas => {
+            p.marking(&mut area, 40.);
+            let room = p.port_room(ONE_ROW, area.0, 0.4);
+            let block = area.left(room, if room > 0. { 6. } else { 0. });
+            p.all_ports(block, ONE_ROW);
+            if style == Style::Nas {
+                p.drives(area.0, across(4), 1);
+            } else {
+                p.drives(area.0, across(4), (units * 3 / 2).clamp(2, 24));
+            }
+        }
+        Style::Tape => {
+            p.marking(&mut area, 40.);
+            let room = p.port_room(ONE_ROW, area.0, 0.3);
+            let block = area.left(room, if room > 0. { 6. } else { 0. });
+            p.all_ports(block, ONE_ROW);
+            let middle = Area(area.0).0.width * 0.2;
+            let left = area.left((area.0.width - middle) / 2. - 4., 4.);
+            let screen = area.left(middle, 4.);
+            p.screen(inset(screen, 4.));
+            for magazine in [left, area.0] {
+                p.cells(magazine, 1, 1, Material::Module, |p, cell| {
+                    let mut cell = Area(inset(cell, 4.));
+                    let handle = cell.bottom(6., 3.);
+                    p.round(handle, Material::Handle, 2.);
+                    p.part(cell.0, Material::Recess);
+                });
+            }
+        }
+        Style::Desktop => {
+            p.marking(&mut area, 70.);
+            let room = p.port_room(ONE_ROW, area.0, 0.4);
+            let block = area.right(room, if room > 0. { 6. } else { 0. });
+            p.all_ports(block, ONE_ROW);
+            let button = area.right(12., 6.);
+            p.round(Rect { height: button.height.min(12.), ..button }, Material::Button, 6.);
+            p.vent(area.0);
+        }
+        Style::Drawer => {
+            let lip = area.bottom(9., 3.);
+            let grip = Rect { x: lip.x + lip.width * 0.3, width: lip.width * 0.4, ..lip };
+            p.round(grip, Material::Handle, 3.);
+            let room = p.port_room(ONE_ROW, area.0, 0.4);
+            let block = area.right(room, 6.);
+            p.all_ports(block, ONE_ROW);
+            p.marking(&mut area, 90.);
+        }
+        Style::Ups => {
+            p.marking(&mut area, 60.);
+            let grid = Grid { rows: units, bank: 0, along: true };
+            let room = p.port_room(grid, area.0, 0.55);
+            let block = area.right(room, if room > 0. { 6. } else { 0. });
+            p.all_ports(block, grid);
+            let panel = area.left(52., 6.);
+            p.screen(inset(panel, 4.));
+            p.cells(area.0, 1, 1, Material::Module, |p, cell| {
+                let mut cell = Area(inset(cell, 3.));
+                let handle = cell.right(6., 4.);
+                p.round(handle, Material::Handle, 2.);
+                p.vent(cell.0);
+            });
+        }
+        Style::PowerShelf => {
+            p.marking(&mut area, 50.);
+            let grid = Grid { rows: units, bank: 0, along: true };
+            let room = p.port_room(grid, area.0, 0.4);
+            let block = area.right(room, if room > 0. { 6. } else { 0. });
+            p.all_ports(block, grid);
+            p.supplies(area.0, across(4));
+        }
+        Style::Patch => {
+            let foot = area.bottom(8., 0.);
+            p.label(Rect { width: foot.width.min(150.), ..foot });
+            let grid = Grid { rows: p.ports.len().div_ceil(across(24)).max(1), bank: 6, along: true };
+            p.all_ports(area.0, grid);
+        }
+        Style::CableManager => {
+            // Rings on a plain bar, with the name on the bar under them.
+            let foot = area.bottom(8., 1.);
+            p.label(Rect { width: foot.width.min(150.), ..foot });
+            p.part(area.0, Material::Recess);
+            if p.full {
+                let count = across(5);
+                let pitch = area.0.width / count as f64;
+                for i in 0..count {
+                    let ring = Rect { x: area.0.x + (i as f64 + 0.5) * pitch - 6., width: 12., ..area.0 };
+                    p.round(ring, Material::Plastic, 4.);
+                    p.round(inset(ring, 3.), Material::Recess, 2.);
+                }
+            }
+        }
+        Style::Brush => {
+            let foot = area.bottom(8., 1.);
+            p.label(Rect { width: foot.width.min(150.), ..foot });
+            p.round(area.0, Material::Recess, 2.);
+            let mut bristles = Area(inset(area.0, 3.));
+            let upper = bristles.top(bristles.0.height / 2. - 0.6, 1.2);
+            p.part(upper, Material::Bristle);
+            p.part(bristles.0, Material::Bristle);
+        }
+        Style::Shelf => {
+            let lip = area.bottom(12., 0.);
+            p.label(Rect { width: lip.width.min(150.), ..lip });
+            p.part(area.0, Material::Recess);
+        }
+        Style::Blank | Style::Strip | Style::VerticalManager => {
+            p.marking(&mut area, 150.);
+            p.all_ports(area.0, ONE_ROW);
+        }
+    }
+}
+
+/// Puts a light in the frame at the top corner of each jack.
+fn link_lights(p: &mut Painter) {
+    let lights: Vec<Led> = p
+        .face
+        .ports
+        .iter()
+        .filter(|port| port.rect.height > 8.)
+        .map(|port| Led {
+            rect: Rect { x: port.rect.x + 1., y: port.rect.y + 0.4, width: 1.8, height: 1.2 },
+            light: Light::Link(port.id.clone()),
+        })
+        .collect();
+    p.face.leds.extend(lights);
+}
+
+/// Power supplies on the right, ports in the middle, fans in the rest.
+fn rear(p: &mut Painter, mut area: Area, style: Style) {
+    match style {
+        Style::Patch => {
+            let grid = Grid { rows: p.ports.len().div_ceil(24).max(1), bank: 6, along: true };
+            return p.all_ports(area.0, grid);
+        }
+        Style::CableManager | Style::Brush | Style::Shelf | Style::Blank | Style::Drawer => {
+            return p.all_ports(area.0, ONE_ROW);
+        }
+        _ => {}
+    }
+    let supplies = area.right((area.0.width * 0.4).min(180.), 6.);
+    if style == Style::Ups {
+        p.vent(inset(supplies, 6.));
+    } else {
+        p.supplies(supplies, 2);
+    }
+    let grid = Grid { rows: if p.ports.len() > 8 { 2 } else { 1 }, bank: 0, along: false };
+    let room = p.port_room(grid, area.0, 0.5);
+    let block = area.left(room, if room > 0. { 6. } else { 0. });
+    p.all_ports(block, grid);
+    // Fans come up to about 90 mm across, so a tall unit has several rows.
+    let rows = (area.0.height / 90.).ceil().clamp(1., 40.);
+    let columns = (area.0.width / (area.0.height / rows).max(1.)).clamp(1., 8.);
+    p.fans(area.0, columns as usize, rows as usize);
+}
+
+/// A meter at the top, then a column of outlets down the strip.
+fn strip(p: &mut Painter, mut area: Area) {
+    let head = area.top((area.0.height * 0.15).min(70.), 4.);
+    p.screen(inset(head, 5.));
+    area.bottom(6., 0.);
+    p.part(area.0, Material::Recess);
+    let count = p.ports.len();
+    if count == 0 {
+        return;
+    }
+    if !p.full {
+        let block = inset(area.0, 6.);
+        return p.part(block, Material::PortBlock);
+    }
+    // Spread down the whole strip, as on the real thing.
+    let pitch = area.0.height / count as f64;
+    for (i, (port, socket)) in std::mem::take(&mut p.ports).into_iter().enumerate() {
+        let (width, height, gap) = socket.size();
+        let scale = ((pitch - gap.min(pitch * 0.15)) / height).min((area.0.width - 2.) / width).min(1.);
+        let (width, height) = (width * scale, height * scale);
+        let rect = Rect {
+            x: area.0.x + (area.0.width - width) / 2.,
+            y: area.0.y + pitch * (i as f64 + 0.5) - height / 2.,
+            width,
+            height,
+        };
+        p.face.ports.push(Port { id: port.id.clone(), rect, socket });
+    }
+}
+
+/// Fingers down both edges of an open duct.
+fn vertical_manager(p: &mut Painter, area: Area) {
+    p.part(area.0, Material::Recess);
+    if !p.full {
+        return;
+    }
+    let count = (area.0.height / (UNIT_MM / 2.)).clamp(1., 400.) as usize;
+    let pitch = area.0.height / count as f64;
+    for i in 0..count {
+        let finger =
+            Rect { y: area.0.y + (i as f64 + 0.3) * pitch, width: 10., height: pitch * 0.4, ..area.0 };
+        p.round(finger, Material::Plastic, 1.);
+        let across = Rect { x: area.0.x + area.0.width - 10., ..finger };
+        p.round(across, Material::Plastic, 1.);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use nexmap_model::{Bay, DeviceType::*, Mount};
+
+    use super::*;
+    use crate::{
+        catalogue::GEAR,
+        testing::{strip, *},
+    };
+
+    fn inside(outer: &Rect, r: &Rect) -> bool {
+        const E: f64 = 1e-6;
+        r.x >= outer.x - E
+            && r.y >= outer.y - E
+            && r.x + r.width <= outer.x + outer.width + E
+            && r.y + r.height <= outer.y + outer.height + E
+    }
+    fn overlap(a: &Rect, b: &Rect) -> bool {
+        const E: f64 = 1e-6;
+        a.x + E < b.x + b.width
+            && b.x + E < a.x + a.width
+            && a.y + E < b.y + b.height
+            && b.y + E < a.y + a.height
+    }
+
+    /// Everything a face must hold to, whatever the unit.
+    fn check(device: &Device, what: &str) {
+        for side in [Side::Front, Side::Rear] {
+            let full = face(device, side, Detail::Full);
+            let whole = Rect { x: 0., y: 0., width: full.width, height: full.height };
+            let ports: Vec<&Port> = full.ports.iter().collect();
+            let wanted = device.interfaces.iter().filter(|p| Side::of(p.side.as_ref()) == side).count();
+            assert_eq!(ports.len(), wanted.min(MAX_PORTS), "{what} {side}: every port is there to press");
+            for (i, port) in ports.iter().enumerate() {
+                assert!(inside(&whole, &port.rect), "{what} {side}: port {i} is outside {:?}", port.rect);
+                assert!(port.rect.width > 0. && port.rect.height > 0.);
+                assert!(port.parts().iter().all(|p| inside(&port.rect, &p.rect)));
+                if i < 100 {
+                    assert!(
+                        ports[..i].iter().all(|o| !overlap(&o.rect, &port.rect)),
+                        "{what} {side}: ports overlap"
+                    );
+                }
+                let hidden = full.parts.iter().find(|p| {
+                    overlap(&p.rect, &port.rect)
+                        && !matches!(
+                            p.material,
+                            Material::Plate | Material::Steel | Material::BackPlate | Material::Recess
+                        )
+                });
+                assert!(hidden.is_none(), "{what} {side}: {hidden:?} is drawn on port {i}");
+                if let Some(label) = &full.label {
+                    assert!(!overlap(label, &port.rect), "{what} {side}: the name runs over port {i}");
+                }
+            }
+            for rect in
+                full.parts.iter().map(|p| &p.rect).chain(full.leds.iter().map(|l| &l.rect)).chain(&full.label)
+            {
+                assert!(inside(&whole, rect), "{what} {side}: {rect:?} is outside {whole:?}");
+                assert!(rect.width.is_finite() && rect.height > 0.);
+            }
+            let low = face(device, side, Detail::Low);
+            assert!(low.parts.len() <= 8, "{what} {side}: {} parts in low detail", low.parts.len());
+            assert!(low.ports.is_empty() && low.leds.is_empty());
+            assert!(low.parts.iter().all(|p| inside(&whole, &p.rect)));
+            assert_eq!((low.width, low.height), (full.width, full.height));
+        }
+    }
+
+    #[test]
+    fn every_kind_of_gear_draws_cleanly_front_and_rear() {
+        for gear in &GEAR {
+            let device = gear.device(gear.base_name(), "l".into());
+            check(&device, gear.key);
+            let mut reversed = device.clone();
+            for port in &mut reversed.interfaces {
+                port.side = Some(nexmap_model::Face::Rear);
+            }
+            check(&reversed, gear.key);
+            if !gear.rail {
+                for bay in [Bay::Left, Bay::Right] {
+                    check(&Device { bay: Some(bay), ..device.clone() }, gear.key);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn any_port_count_and_height_draws_cleanly() {
+        for device_type in [Switch, Router, Firewall, Server, Storage, Ups, PatchPanel, Generic, EndUser] {
+            for name in ["unit", "gpu", "tape", "blade", "psu", "kvm", "brush", "shelf", "cm-1"] {
+                for span in [1, 2, 4, 6, 42] {
+                    for ports in [0, 1, 5, 24, 49, 130] {
+                        let mut d = with_ports(racked("d", device_type.clone(), 1, span), ports);
+                        d.name = name.into();
+                        let what = format!("{device_type} {name} {span}U {ports} ports");
+                        check(&d, &what);
+                        check(&Device { mount: Some(Mount::Rail), ..d }, &what);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_damaged_file_cannot_make_a_face_without_end() {
+        for span in [i32::MIN, 0, i32::MAX] {
+            for mount in [Mount::Rack, Mount::Rail] {
+                let d = with_ports(racked("d", Switch, 1, span), 3000);
+                let d = Device { mount: Some(mount), ..d };
+                assert_eq!(face(&d, Side::Front, Detail::Full).ports.len(), MAX_PORTS);
+                face(&d, Side::Rear, Detail::Full);
+            }
+        }
+    }
+
+    #[test]
+    fn a_24_port_panel_is_one_row_at_real_size_and_a_48_port_panel_two() {
+        let rows = |key: &str| {
+            let f = face(
+                &crate::catalogue::gear(key).unwrap().device("p", "l".into()),
+                Side::Front,
+                Detail::Full,
+            );
+            let mut ys: Vec<i64> = f.ports.iter().map(|p| p.rect.y.round() as i64).collect();
+            ys.dedup();
+            (ys.len(), f.ports[0].rect.width)
+        };
+        assert_eq!(rows("patch-24"), (1, 14.6));
+        assert_eq!(rows("patch-48").0, 2);
+        assert!(rows("patch-48").1 > 14.);
+        assert!(
+            face(
+                &crate::catalogue::gear("sw-48").unwrap().device("s", "l".into()),
+                Side::Front,
+                Detail::Full
+            )
+            .ports
+            .iter()
+            .all(|p| p.rect.width > 13.)
+        );
+    }
+
+    #[test]
+    fn a_strip_has_its_first_outlet_at_the_top() {
+        let f = face(&strip("p", nexmap_model::PowerFeed::A, 24, 42), Side::Front, Detail::Full);
+        assert!(f.ports.is_sorted_by(|a, b| a.rect.y < b.rect.y && a.rect.x == b.rect.x));
+        assert_eq!(f.port_at(f.ports[3].centre()).unwrap().id, "p-o4".into());
+        assert!(f.port_at(Point { x: -1., y: 0. }).is_none());
+    }
+
+    #[test]
+    fn a_port_is_drawn_as_the_socket_it_is() {
+        let socket = |device_type, name: &str, kind: Option<&str>, speed: Option<&str>| {
+            let p = Interface {
+                name: name.into(),
+                kind: kind.map(Into::into),
+                speed: speed.map(Into::into),
+                ..port("p")
+            };
+            Socket::of(&device("d", device_type), &p)
+        };
+        assert_eq!(socket(Switch, "Gi1/0/1", None, None), Socket::Copper);
+        assert_eq!(socket(Switch, "tty1", None, None), Socket::Copper);
+        assert_eq!(socket(Switch, "Te1/1", None, None), Socket::Cage);
+        assert_eq!(socket(Switch, "Te1/1", Some("RJ45"), None), Socket::Copper);
+        assert_eq!(socket(Switch, "xe-0/0/1", None, None), Socket::Cage);
+        assert_eq!(socket(Switch, "Hu1/0/1", None, None), Socket::WideCage);
+        assert_eq!(socket(Switch, "p1", None, Some("25 Gbps")), Socket::Cage);
+        assert_eq!(socket(Server, "nic0", Some("QSFP28"), None), Socket::WideCage);
+        assert_eq!(socket(PatchPanel, "7", None, None), Socket::Keystone);
+        assert_eq!(socket(PatchPanel, "LC1", None, None), Socket::Fibre);
+        assert_eq!(socket(PatchPanel, "1", Some("LC/UPC"), None), Socket::Fibre);
+        assert_eq!(socket(Ups, "C19-1", Some("C13"), None), Socket::C19);
+        assert_eq!(socket(Ups, "é", None, None), Socket::C13);
+        assert_eq!(socket(Switch, "日本g", Some("gg"), Some("10日g")), Socket::Copper);
+    }
+
+    #[test]
+    fn a_unit_mounted_at_the_rear_shows_its_back_to_the_front() {
+        let mut d = with_ports(racked("d", Switch, 1, 1), 2);
+        d.side = Some(nexmap_model::Face::Rear);
+        assert_eq!(face_seen(&d, Side::Rear, Detail::Full).unwrap().ports.len(), 2);
+        assert!(face_seen(&d, Side::Front, Detail::Full).unwrap().ports.is_empty());
+        assert_eq!(port_side(&d, &d.interfaces[0]), Side::Rear);
+        let panel = Device { device_type: PatchPanel, ..d };
+        assert!(
+            face_seen(&panel, Side::Front, Detail::Full).is_none(),
+            "a panel does not reach the other side"
+        );
+    }
+
+    #[test]
+    fn detail_does_not_flicker_at_the_limit() {
+        let mut detail = Detail::Full;
+        for zoom in [10., 9.1, 8.9, 9.1, 11.9] {
+            detail = detail.for_zoom(zoom);
+        }
+        assert_eq!(detail, Detail::Low);
+        assert_eq!(detail.for_zoom(12.), Detail::Full);
+    }
+}

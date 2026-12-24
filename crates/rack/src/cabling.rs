@@ -1,0 +1,576 @@
+//! Patch cables: which managers they run through, how long they need to be, the
+//! path to draw for each, and connecting two ports.
+
+use std::collections::{HashMap, HashSet};
+
+use nexmap_model::{Device, Document, Id, Point, PortRef, Rack, RackCable};
+
+use crate::{
+    Fleet,
+    faceplate::{Detail, Port, face, port_side},
+    gear::{Side, Width, is_cable_manager},
+    layout::{CHANNEL_MM, Row, UNIT_MM, slot_rect},
+    placement::{Fixing, Slot},
+    trace::Wiring,
+};
+
+/// A horizontal manager holds the cords of gear up to this many units away.
+pub const MANAGER_REACH: i64 = 3;
+/// About how many cords each unit of a horizontal manager holds.
+pub const CORDS_PER_UNIT: usize = 24;
+/// Gear with this many cords and no manager near gets a suggestion.
+pub const DENSE_CORDS: usize = 12;
+
+/// The colour a cable gets unless another is picked.
+pub const DEFAULT_COLOUR: &str = "#2563eb";
+
+/// How full a cable manager is.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ManagerFill {
+    pub manager: Id,
+    pub cords: usize,
+    /// About how many it holds. `None` for a vertical manager, whose capacity
+    /// depends on a width and depth nobody records.
+    pub capacity: Option<usize>,
+}
+
+impl ManagerFill {
+    pub fn is_over(&self) -> bool {
+        self.capacity.is_some_and(|c| self.cords > c)
+    }
+}
+
+/// Which cable managers each cord runs through.
+///
+/// A cord leaves its gear into the nearest horizontal manager, runs along the
+/// vertical one, and leaves by the horizontal manager nearest its other end. One
+/// that stays in a single horizontal manager never reaches the vertical one.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Lanes {
+    /// Managers by cable, from the A end. A cable without any is left out.
+    pub routes: HashMap<Id, Vec<Id>>,
+    /// Horizontal managers first, then by rack and unit.
+    pub fill: Vec<ManagerFill>,
+    /// Gear with many cords and no manager near, the most cords first.
+    pub unmanaged: Vec<(Id, usize)>,
+}
+
+struct Managers<'a> {
+    by_place: HashMap<(&'a str, Side), Vec<(Slot, &'a Device)>>,
+}
+
+impl<'a> Managers<'a> {
+    fn new(fleet: &Fleet<'a>) -> Self {
+        let mut by_place: HashMap<_, Vec<_>> = HashMap::new();
+        for rack in fleet.racks() {
+            for device in fleet.gear_in(rack.id.as_str()).iter().copied().filter(|d| is_cable_manager(d)) {
+                let slot = Slot::of(device);
+                by_place.entry((rack.id.as_str(), slot.side)).or_default().push((slot, device));
+            }
+        }
+        // The lowest first, so it wins a tie.
+        by_place.values_mut().for_each(|m| m.sort_by_key(|(s, _)| s.ru));
+        Self { by_place }
+    }
+
+    /// The horizontal and vertical managers that hold a device's cords.
+    fn beside(&self, device: &Device) -> [Option<&'a Device>; 2] {
+        let slot = Slot::of(device);
+        let place = device.rack_id.as_ref().and_then(|r| self.by_place.get(&(r.as_str(), slot.side)));
+        let Some(managers) = place.filter(|_| slot.fixing == Fixing::Rack && !is_cable_manager(device))
+        else {
+            return [None, None];
+        };
+        let gap = |m: &Slot| (i64::from(m.ru) - slot.top()).max(i64::from(slot.ru) - m.top()).max(0);
+        let shared = |m: &Slot| m.top().min(slot.top()) - i64::from(m.ru.max(slot.ru)) + 1;
+        let on = |fixing| managers.iter().filter(move |(s, _)| s.fixing == fixing);
+        let level = on(Fixing::Rack).filter(|(s, _)| gap(s) <= MANAGER_REACH).min_by_key(|(s, _)| gap(s));
+        let upright = on(Fixing::Rail).filter(|(s, _)| shared(s) > 0).min_by_key(|(s, _)| -shared(s));
+        [level.map(|(_, d)| *d), upright.map(|(_, d)| *d)]
+    }
+}
+
+impl Lanes {
+    pub fn new(fleet: &Fleet) -> Self {
+        let managers = Managers::new(fleet);
+        let mut beside: HashMap<&Id, [Option<&Device>; 2]> = HashMap::new();
+        let mut routes = HashMap::new();
+        let mut cords: HashMap<&Id, usize> = HashMap::new();
+        let mut loose: HashMap<&Id, usize> = HashMap::new();
+        for cable in fleet.document.rack_cables.iter() {
+            let ends = [&cable.a_end, &cable.b_end].map(|end| {
+                let device = fleet.device(&end.device_id).filter(|d| fleet.is_mounted(d));
+                let near = device.map(|d| *beside.entry(&d.id).or_insert_with(|| managers.beside(d)));
+                let slot_is_level = |d: &&Device| Slot::of(d).fixing == Fixing::Rack && !is_cable_manager(d);
+                if near == Some([None, None])
+                    && let Some(d) = device.filter(slot_is_level)
+                {
+                    *loose.entry(&d.id).or_default() += 1;
+                }
+                near.unwrap_or_default()
+            });
+            let [[a_level, a_upright], [b_level, b_upright]] = ends;
+            let same =
+                |a: Option<&Device>, b: Option<&Device>| a.is_some() && a.map(|d| &d.id) == b.map(|d| &d.id);
+            let upright = !same(a_level, b_level);
+            let mut via: Vec<&Device> = Vec::new();
+            for manager in [a_level, a_upright.filter(|_| upright), b_upright.filter(|_| upright), b_level] {
+                if let Some(manager) = manager.filter(|m| via.iter().all(|v| v.id != m.id)) {
+                    via.push(manager);
+                }
+            }
+            for manager in &via {
+                *cords.entry(&manager.id).or_default() += 1;
+            }
+            if !via.is_empty() {
+                routes.insert(cable.id.clone(), via.into_iter().map(|d| d.id.clone()).collect());
+            }
+        }
+
+        let mut fill = Vec::new();
+        for fixing in [Fixing::Rack, Fixing::Rail] {
+            for rack in fleet.racks() {
+                let gear = fleet.gear_in(rack.id.as_str()).iter();
+                let mut here: Vec<(Slot, &Device)> =
+                    gear.filter(|d| is_cable_manager(d)).map(|d| (Slot::of(d), *d)).collect();
+                here.retain(|(s, _)| s.fixing == fixing);
+                here.sort_by_key(|(s, _)| s.ru);
+                fill.extend(here.into_iter().map(|(slot, device)| {
+                    ManagerFill {
+                        manager: device.id.clone(),
+                        cords: cords.get(&device.id).copied().unwrap_or(0),
+                        capacity: (fixing == Fixing::Rack)
+                            .then(|| CORDS_PER_UNIT * slot.span.min(Rack::MAX_UNITS) as usize),
+                    }
+                }));
+            }
+        }
+        let mut unmanaged: Vec<(Id, usize)> =
+            loose.into_iter().filter(|(_, n)| *n >= DENSE_CORDS).map(|(id, n)| (id.clone(), n)).collect();
+        unmanaged.sort_by(|a, b| {
+            b.1.cmp(&a.1).then_with(|| fleet.name(&a.0).cmp(fleet.name(&b.0))).then(a.0.cmp(&b.0))
+        });
+        Self { routes, fill, unmanaged }
+    }
+
+    /// "cm-01 (U22) → cm-02 (U35)", or nothing when no manager holds the cord.
+    pub fn describe(&self, fleet: &Fleet, cable: &Id) -> String {
+        let via = self.routes.get(cable).into_iter().flatten().filter_map(|id| fleet.device(id));
+        via.map(|d| format!("{} ({})", d.name, Slot::of(d).units())).collect::<Vec<_>>().join(" → ")
+    }
+}
+
+/// Lengths patch cables are sold in, in feet.
+pub const STOCK_LENGTHS_FT: [f64; 10] = [1., 2., 3., 5., 7., 10., 15., 25., 35., 50.];
+
+/// The shortest cable on sale that is at least this long, or the longest one.
+pub fn stock_length(feet: f64) -> f64 {
+    STOCK_LENGTHS_FT.into_iter().find(|s| feet <= *s).unwrap_or(50.)
+}
+
+/// Estimates cable lengths from where gear sits.
+pub struct Lengths<'a> {
+    fleet: &'a Fleet<'a>,
+    place: HashMap<&'a str, usize>,
+}
+
+impl<'a> Lengths<'a> {
+    pub fn new(fleet: &'a Fleet<'a>) -> Self {
+        let place = fleet.racks().iter().enumerate().map(|(i, r)| (r.id.as_str(), i)).collect();
+        Self { fleet, place }
+    }
+
+    /// Feet of cable between two devices, rounded up to a length on sale. `None`
+    /// unless both are racked. It allows for the height between them, 2.5 ft for
+    /// each cabinet crossed, and slack at the ends.
+    pub fn between(&self, a: &Id, b: &Id) -> Option<f64> {
+        let place = |id: &Id| {
+            let device = self.fleet.device(id)?;
+            Some((*self.place.get(device.rack_id.as_ref()?.as_str())?, device.ru?))
+        };
+        let ((rack_a, ru_a), (rack_b, ru_b)) = (place(a)?, place(b)?);
+        let height = (i64::from(ru_a) - i64::from(ru_b)).unsigned_abs() as f64 * 1.75 / 12.;
+        let across = rack_a.abs_diff(rack_b) as f64 * 2.5;
+        let slack = if rack_a == rack_b { 3. } else { 6. };
+        Some(stock_length(height + across + slack))
+    }
+}
+
+/// Fills in the length of every cable that has none and can be estimated.
+/// Lengths already recorded are kept. Returns how many were filled.
+pub fn fill_lengths(document: &mut Document) -> usize {
+    let fleet = Fleet::new(document);
+    let lengths = Lengths::new(&fleet);
+    let missing = document.rack_cables.iter().filter(|c| c.length_ft.is_none());
+    let found: Vec<(Id, f64)> = missing
+        .filter_map(|c| Some((c.id.clone(), lengths.between(&c.a_end.device_id, &c.b_end.device_id)?)))
+        .collect();
+    for (id, feet) in &found {
+        document.rack_cables.update(id.as_str(), |c| c.length_ft = Some(*feet));
+    }
+    found.len()
+}
+
+/// Why two ports cannot be joined.
+#[derive(Clone, Debug, PartialEq, thiserror::Error)]
+pub enum ConnectError {
+    #[error("A cable needs two different ports.")]
+    SamePort,
+    #[error("That port is no longer there.")]
+    NoPort,
+    #[error("{device} port {port} already has a cable. Remove it first, or pick another port.")]
+    Taken { cable: Id, device: String, port: String },
+}
+
+/// Checks that a cable can join two ports.
+pub fn check_connect(document: &Document, a: &PortRef, b: &PortRef) -> Result<(), ConnectError> {
+    if a == b {
+        return Err(ConnectError::SamePort);
+    }
+    for end in [a, b] {
+        let device = document.devices.get(end.device_id.as_str()).ok_or(ConnectError::NoPort)?;
+        let port = device.interface(end.iface_id.as_str()).ok_or(ConnectError::NoPort)?;
+        if let Some(cable) = document.rack_cables.iter().find(|c| c.a_end == *end || c.b_end == *end) {
+            let (device, port) = (device.name.clone(), port.name.clone());
+            return Err(ConnectError::Taken { cable: cable.id.clone(), device, port });
+        }
+    }
+    Ok(())
+}
+
+/// Joins two ports with a cable, with its length estimated. Returns its id.
+pub fn connect(document: &mut Document, a: PortRef, b: PortRef, colour: &str) -> Result<Id, ConnectError> {
+    check_connect(document, &a, &b)?;
+    let length = Lengths::new(&Fleet::new(document)).between(&a.device_id, &b.device_id);
+    let cable = RackCable { length_ft: length, ..RackCable::new(a, b, colour) };
+    let id = cable.id.clone();
+    document.rack_cables.insert(cable);
+    Ok(id)
+}
+
+/// Removes cables whose port or device is gone, for example after a device's
+/// ports were changed. Returns how many went.
+pub fn remove_dangling(document: &mut Document) -> usize {
+    let wiring = Wiring::new(document);
+    let gone: HashSet<Id> = document
+        .rack_cables
+        .iter()
+        .filter(|c| wiring.port(&c.a_end).is_none() || wiring.port(&c.b_end).is_none())
+        .map(|c| c.id.clone())
+        .collect();
+    document.rack_cables.retain(|c| !gone.contains(&c.id));
+    gone.len()
+}
+
+/// The line to draw for a cable, in the millimetres of [`Row`]. Each point is a
+/// corner; round them to taste.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CablePath {
+    pub cable: Id,
+    pub points: Vec<Point>,
+    /// The side of the rack each end is on. An end on the other side from the
+    /// viewer is behind the gear.
+    pub sides: [Side; 2],
+    /// Leaves its rack and runs overhead.
+    pub overhead: bool,
+}
+
+/// Cables side by side in a channel before they start to share a line.
+const LANES: usize = 16;
+/// Height of the first overhead run above the tallest rack.
+const TRAY_MM: f64 = 60.;
+
+struct End<'a> {
+    device: &'a Device,
+    rack: usize,
+    port: Point,
+    side: Side,
+    /// Where the cord leaves the front of the gear: in its manager, or just
+    /// under the unit.
+    exit: f64,
+    manager: Option<&'a Id>,
+    /// The side channel its vertical manager is in.
+    channel: Option<Width>,
+}
+
+/// Works out the path of every cable with both ends in a rack: out of the port,
+/// along the manager or the gap under the unit, down a side channel, and back in
+/// at the other end. A run to another rack goes overhead.
+pub fn cable_paths(fleet: &Fleet, row: &Row) -> Vec<CablePath> {
+    let managers = Managers::new(fleet);
+    let place: HashMap<&str, usize> =
+        fleet.racks().iter().enumerate().map(|(i, r)| (r.id.as_str(), i)).collect();
+    let mut faces: HashMap<(&Id, Side), HashMap<Id, Point>> = HashMap::new();
+    let mut lanes: HashMap<(usize, bool), usize> = HashMap::new();
+    let mut overhead = 0usize;
+    let mut out = Vec::new();
+
+    let wiring = Wiring::new(fleet.document);
+    for (index, cable) in fleet.document.rack_cables.iter().enumerate() {
+        let mut end = |at: &PortRef| -> Option<End> {
+            let (device, port) = wiring.port(at)?;
+            let rack = *place.get(device.rack_id.as_ref()?.as_str())?;
+            device.ru?;
+            let cabinet = row.cabinets.get(rack)?;
+            let slot = Slot::of(device);
+            let rect = slot_rect(fleet.racks()[rack], &slot);
+            let (left, top) = (cabinet.rect.x + rect.x, cabinet.rect.y + rect.y);
+            let own_side = Side::of(port.side.as_ref());
+            let ports = faces.entry((&device.id, own_side)).or_insert_with(|| {
+                let ports = face(device, own_side, Detail::Full).ports;
+                ports.into_iter().map(|p: Port| (p.id.clone(), p.centre())).collect()
+            });
+            let centre = ports.get(&port.id)?;
+            let [level, upright] = managers.beside(device);
+            let stagger = (index % 7) as f64 - 3.;
+            let exit = match level {
+                Some(m) => {
+                    let m = slot_rect(fleet.racks()[rack], &Slot::of(m));
+                    cabinet.rect.y + m.y + m.height / 2. + stagger * 3.
+                }
+                None => top + rect.height + stagger * 0.6,
+            };
+            Some(End {
+                device,
+                rack,
+                port: Point { x: left + centre.x, y: top + centre.y },
+                side: port_side(device, port),
+                exit,
+                manager: level.map(|m| &m.id),
+                channel: upright.map(|m| Slot::of(m).channel()),
+            })
+        };
+        let (Some(a), Some(b)) = (end(&cable.a_end), end(&cable.b_end)) else { continue };
+
+        let mut points = vec![a.port];
+        let near_middle = |end: &End| {
+            let cabinet = &row.cabinets[end.rack].rect;
+            end.port.x < cabinet.x + cabinet.width / 2.
+        };
+        // A lane in a side channel. The outermost are used first.
+        let mut lane = |end: &End, left: bool| {
+            let count = lanes.entry((end.rack, left)).or_default();
+            let offset = 8. + (*count % LANES) as f64 * (CHANNEL_MM - 16.) / LANES as f64;
+            *count += 1;
+            let cabinet = &row.cabinets[end.rack].rect;
+            if left { cabinet.x + offset } else { cabinet.x + cabinet.width - offset }
+        };
+        let is_left = |channel: Option<Width>| channel.map(|c| c == Width::Left);
+        let same_rack = a.rack == b.rack;
+        let shares_manager = a.manager.is_some() && a.manager == b.manager;
+        let on_rail = |end: &End| Slot::of(end.device).fixing == Fixing::Rail;
+        let level = same_rack && (shares_manager || a.device.id == b.device.id && !on_rail(&a));
+        if level {
+            points.extend([Point { y: a.exit, ..a.port }, Point { y: a.exit, ..b.port }]);
+        } else {
+            let left_a = is_left(a.channel)
+                .or_else(|| is_left(b.channel).filter(|_| same_rack))
+                .unwrap_or_else(|| near_middle(&a));
+            let xa = lane(&a, left_a);
+            let mut go = |end: &End, x: f64, out: bool| {
+                // Rail gear is in the channel already.
+                let y = if on_rail(end) { end.port.y } else { end.exit };
+                let corners = [Point { x: end.port.x, y }, Point { x, y }];
+                if out { points.extend(corners) } else { points.extend([corners[1], corners[0]]) }
+            };
+            go(&a, xa, true);
+            if same_rack {
+                go(&b, xa, false);
+            } else {
+                let tray = -TRAY_MM - (overhead % LANES) as f64 * 6.;
+                overhead += 1;
+                let xb = lane(&b, is_left(b.channel).unwrap_or_else(|| near_middle(&b)));
+                points.extend([Point { x: xa, y: tray }, Point { x: xb, y: tray }]);
+                let y = if on_rail(&b) { b.port.y } else { b.exit };
+                points.extend([Point { x: xb, y }, Point { x: b.port.x, y }]);
+            }
+        }
+        points.push(b.port);
+        points.dedup();
+        out.push(CablePath {
+            cable: cable.id.clone(),
+            points,
+            sides: [a.side, b.side],
+            overhead: !same_rack,
+        });
+    }
+    out
+}
+
+/// Height the overhead runs need above the row.
+pub fn overhead_height() -> f64 {
+    TRAY_MM + LANES as f64 * 6. + UNIT_MM / 2.
+}
+
+#[cfg(test)]
+mod tests {
+    use nexmap_model::{DeviceType::*, Mount, RackAccessory};
+
+    use super::*;
+    use crate::testing::*;
+
+    fn gear(id: &str, ru: i32) -> Device {
+        with_ports(racked(id, Switch, ru, 1), 48)
+    }
+    fn manager(id: &str, ru: i32) -> Device {
+        Device { rack_accessory: Some(RackAccessory::CableManager), ..racked(id, Generic, ru, 1) }
+    }
+    fn upright(id: &str) -> Device {
+        Device { mount: Some(Mount::Rail), ru_span: Some(42), ..manager(id, 1) }
+    }
+    fn cords(a: &str, b: &str, count: usize) -> Vec<RackCable> {
+        (0..count)
+            .map(|i| cable(&format!("{a}{b}{i}"), (a, &format!("{a}-{i}")), (b, &format!("{b}-{i}"))))
+            .collect()
+    }
+    fn lanes(gear: Vec<Device>, cables: Vec<RackCable>) -> (Document, Lanes) {
+        let doc = document([rack("r1", 42), rack("r2", 42)], gear, cables);
+        let lanes = Lanes::new(&Fleet::new(&doc));
+        (doc, lanes)
+    }
+    fn route((doc, lanes): &(Document, Lanes), cable: &str) -> String {
+        lanes.describe(&Fleet::new(doc), &cable.into())
+    }
+
+    #[test]
+    fn the_nearest_manager_on_the_same_side_holds_a_cord() {
+        let beside = |device: Device, managers: Vec<Device>| {
+            let doc = document([rack("r1", 42)], managers.into_iter().chain([device.clone()]), []);
+            let fleet = Fleet::new(&doc);
+            let [level, _] = Managers::new(&fleet).beside(doc.devices.get(device.id.as_str()).unwrap());
+            level.map(|d| d.id.to_string())
+        };
+        let both = || vec![manager("high", 13), manager("low", 9)];
+        assert_eq!(beside(gear("s", 11), both()), Some("low".into()), "the lower one wins a tie");
+        assert_eq!(beside(gear("s", 20), both()), None, "too far away");
+        let rear = Device { side: Some(nexmap_model::Face::Rear), ..gear("s", 10) };
+        assert_eq!(beside(rear, both()), None);
+        assert_eq!(beside(Device { mount: Some(Mount::Rail), ..gear("s", 10) }, both()), None);
+    }
+
+    #[test]
+    fn a_cord_is_counted_once_in_each_manager_it_passes() {
+        let units = vec![
+            manager("cm-01", 22),
+            manager("cm-02", 35),
+            gear("patch", 23),
+            gear("sw", 21),
+            gear("core", 36),
+        ];
+        let all = lanes(units.clone(), [cords("patch", "sw", 1), cords("patch", "core", 1)].concat());
+        assert_eq!(route(&all, "patchsw0"), "cm-01 (U22)");
+        assert_eq!(route(&all, "patchcore0"), "cm-01 (U22) → cm-02 (U35)");
+        let fill: Vec<_> = all.1.fill.iter().map(|f| (f.cords, f.capacity)).collect();
+        assert_eq!(fill, [(2, Some(24)), (1, Some(24))]);
+
+        let tall = [vec![upright("vm")], units].concat();
+        let all = lanes(tall, [cords("patch", "sw", 1), cords("patch", "core", 1)].concat());
+        assert_eq!(route(&all, "patchsw0"), "cm-01 (U22)", "it never leaves the one manager");
+        assert_eq!(route(&all, "patchcore0"), "cm-01 (U22) → vm (U1–U42) → cm-02 (U35)");
+        assert_eq!(all.1.fill[2].capacity, None);
+    }
+
+    #[test]
+    fn dense_gear_with_no_manager_is_pointed_out() {
+        let (_, l) = lanes(vec![gear("tor", 10), gear("agg", 30)], cords("tor", "agg", 12));
+        assert_eq!(l.unmanaged, [("agg".into(), 12), ("tor".into(), 12)]);
+        assert!(
+            lanes(vec![gear("tor", 10), gear("agg", 30)], cords("tor", "agg", 11)).1.unmanaged.is_empty()
+        );
+        assert!(
+            lanes(vec![upright("vm"), gear("tor", 10), gear("agg", 30)], cords("tor", "agg", 12))
+                .1
+                .unmanaged
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_length_covers_the_run_and_rounds_up_to_one_on_sale() {
+        assert_eq!([0.5, 4., 10., 999.].map(stock_length), [1., 5., 10., 50.]);
+        let far = Device { rack_id: Some("r2".into()), ..gear("c", 12) };
+        let doc = document(
+            [rack("r1", 42), rack("r2", 42)],
+            [
+                gear("a", 10),
+                gear("b", 12),
+                far,
+                device("off", Switch),
+                gear("x", i32::MIN),
+                gear("y", i32::MAX),
+            ],
+            [],
+        );
+        let fleet = Fleet::new(&doc);
+        let feet = |a: &str, b: &str| Lengths::new(&fleet).between(&a.into(), &b.into());
+        assert_eq!((feet("a", "b"), feet("a", "c"), feet("a", "off")), (Some(5.), Some(10.), None));
+        assert_eq!(feet("x", "y"), Some(50.));
+    }
+
+    #[test]
+    fn filling_lengths_keeps_those_already_recorded() {
+        let mut cables = cords("a", "b", 2);
+        cables[0].length_ft = Some(99.);
+        cables[1].length_ft = None;
+        let mut doc = document([rack("r1", 42)], [gear("a", 40), gear("b", 30)], cables);
+        assert_eq!(fill_lengths(&mut doc), 1);
+        assert_eq!(doc.rack_cables.at(0).unwrap().length_ft, Some(99.));
+        assert_eq!(doc.rack_cables.at(1).unwrap().length_ft, Some(5.));
+        assert_eq!(fill_lengths(&mut doc), 0);
+    }
+
+    #[test]
+    fn a_port_takes_one_cable() {
+        let mut doc = document([rack("r1", 42)], [gear("a", 1), gear("b", 2)], []);
+        connect(&mut doc, at("a", "a-0"), at("b", "b-0"), DEFAULT_COLOUR).unwrap();
+        assert_eq!(connect(&mut doc, at("a", "a-1"), at("a", "a-1"), "#000"), Err(ConnectError::SamePort));
+        assert_eq!(connect(&mut doc, at("a", "zz"), at("b", "b-1"), "#000"), Err(ConnectError::NoPort));
+        let taken = connect(&mut doc, at("b", "b-1"), at("a", "a-0"), "#000").unwrap_err();
+        assert_eq!(
+            taken.to_string(),
+            "a port a-0 already has a cable. Remove it first, or pick another port."
+        );
+        doc.devices.update("a", |d| d.interfaces.clear());
+        assert_eq!((remove_dangling(&mut doc), doc.rack_cables.len()), (1, 0));
+    }
+
+    #[test]
+    fn paths_run_from_port_to_port_in_straight_lines() {
+        let far = Device { rack_id: Some("r2".into()), ..gear("far", 30) };
+        let pdu = strip("pdu", nexmap_model::PowerFeed::A, 24, 42);
+        let cables = [
+            cords("a", "b", 20),
+            vec![
+                cable("over", ("a", "a-30"), ("far", "far-0")),
+                cable("own", ("a", "a-31"), ("a", "a-32")),
+                cable("power", ("pdu", "pdu-o1"), ("b", "b-40")),
+                cable("lost", ("a", "a-33"), ("ghost", "x")),
+            ],
+        ];
+        let doc = document(
+            [rack("r1", 42), rack("r2", 12)],
+            [gear("a", 10), manager("cm-1", 11), gear("b", 30), far, pdu, upright("vm")],
+            cables.concat(),
+        );
+        let fleet = Fleet::new(&doc);
+        let row = Row::new(fleet.racks());
+        let paths = cable_paths(&fleet, &row);
+        assert_eq!(paths.len(), 23);
+        for path in &paths {
+            assert!(path.points.len() >= 2 && path.points.len() <= 10, "{path:?}");
+            for pair in path.points.windows(2) {
+                assert!(pair[0].x == pair[1].x || pair[0].y == pair[1].y, "{path:?}");
+            }
+            let top = path.points.iter().map(|p| p.y).fold(f64::MAX, f64::min);
+            assert_eq!(path.overhead, top < 0.);
+            assert!(top > -overhead_height());
+        }
+        let first = &paths[0];
+        let a = doc.devices.get("a").unwrap();
+        let rect = slot_rect(fleet.racks()[0], &Slot::of(a));
+        let centre = face(a, Side::Front, Detail::Full).ports[0].centre();
+        assert_eq!(first.points[0], Point { x: rect.x + centre.x, y: rect.y + centre.y });
+        let lane = |i: usize| paths[i].points[2].x;
+        assert_ne!(lane(0), lane(1), "cables side by side do not share a line");
+    }
+}

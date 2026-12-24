@@ -1,0 +1,729 @@
+//! What to do next with the racks, and fixes for what can be fixed at a press.
+
+use nexmap_model::{Document, Id, PowerFeed};
+
+use crate::{
+    Fleet,
+    analysis::RackReport,
+    cabling::{Lanes, MANAGER_REACH, fill_lengths},
+    catalogue::gear,
+    checks::{Finding, against_the_airflow},
+    gear::{Feed, Side, is_full_depth, plural, positive},
+    models::{fill_depths, known_depth},
+    placement::{Fixing, Slot, Space, mount_new, place},
+    power::{FeedBalance, Load, LoadState, balance_feeds, kilowatts, percent, plan_balance},
+    trace::Comparison,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Severity {
+    Error,
+    Warn,
+    Info,
+    /// Nothing wrong: something worth knowing.
+    Good,
+}
+
+/// The heading a suggestion goes under.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Topic {
+    Capacity,
+    Power,
+    Cabling,
+    Inventory,
+}
+
+/// A change that settles a suggestion.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Fix {
+    /// Estimate every missing cable length.
+    FillLengths,
+    /// Fill in the depth of known models.
+    FillDepths,
+    /// Move units with one cord between feeds.
+    BalanceFeeds,
+    AddStrip {
+        rack: Id,
+        feed: Feed,
+    },
+    /// Move a unit to a free place in its own rack.
+    Move {
+        device: Id,
+        ru: i32,
+    },
+}
+
+impl Fix {
+    pub fn label(&self) -> String {
+        match self {
+            Self::FillLengths => "Estimate lengths".into(),
+            Self::FillDepths => "Fill in depths".into(),
+            Self::BalanceFeeds => "Balance feeds".into(),
+            Self::AddStrip { feed, .. } => format!("Add PDU on feed {feed}"),
+            Self::Move { ru, .. } => format!("Move to U{ru}"),
+        }
+    }
+
+    /// Whether it only fills in blanks. The others say something new about the
+    /// real rack, so they wait for a person to choose them.
+    pub fn is_safe(&self) -> bool {
+        matches!(self, Self::FillLengths | Self::FillDepths)
+    }
+
+    /// Makes the change. Returns how many objects it changed or added.
+    pub fn apply(&self, document: &mut Document) -> usize {
+        match self {
+            Self::FillLengths => fill_lengths(document),
+            Self::FillDepths => fill_depths(document),
+            Self::BalanceFeeds => balance_feeds(document),
+            Self::AddStrip { rack, feed } => usize::from(add_strip(document, rack, *feed).is_some()),
+            Self::Move { device, ru } => {
+                let Some(d) = document.devices.get(device.as_str()) else { return 0 };
+                let (Some(rack), slot) = (d.rack_id.clone(), Slot { ru: *ru, ..Slot::of(d) }) else {
+                    return 0;
+                };
+                usize::from(place(document, device.as_str(), rack.as_str(), &slot).is_ok())
+            }
+        }
+    }
+}
+
+/// Adds a strip on `feed` in the first rail with room, the rear before the
+/// front. `None` when every rail is full.
+pub fn add_strip(document: &mut Document, rack: &Id, feed: Feed) -> Option<Id> {
+    let strip = gear("pdu")?;
+    let space = Space::in_document(document, rack.as_str())?;
+    let slot = [Side::Rear, Side::Front].into_iter().find_map(|side| {
+        let slot = Slot { side, width: crate::Width::Full, ..strip.slot(1, strip.span) };
+        space.nearest_free_rail(&slot, 1, None)
+    })?;
+    let id = mount_new(document, strip, rack.as_str(), &slot).ok()?;
+    document.devices.update(id.as_str(), |d| d.power_feed = Some(PowerFeed::from(feed)));
+    Some(id)
+}
+
+/// Applies every safe fix among the suggestions. Returns how many objects
+/// changed.
+pub fn apply_safe_fixes(document: &mut Document, suggestions: &[Suggestion]) -> usize {
+    suggestions.iter().filter_map(|s| s.fix.as_ref()).filter(|f| f.is_safe()).map(|f| f.apply(document)).sum()
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Suggestion {
+    /// The same for the same suggestion each time, so a list can keep its place.
+    pub id: String,
+    pub severity: Severity,
+    pub topic: Topic,
+    pub title: String,
+    pub detail: String,
+    pub fix: Option<Fix>,
+    /// Where to look.
+    pub rack: Option<Id>,
+    pub objects: Vec<Id>,
+}
+
+/// What the person is looking at.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Focus<'a> {
+    pub rack: Option<&'a str>,
+    pub device: Option<&'a str>,
+}
+
+/// Collects suggestions with little ceremony.
+struct List(Vec<Suggestion>);
+
+impl List {
+    fn add(
+        &mut self,
+        severity: Severity,
+        topic: Topic,
+        id: String,
+        title: String,
+        detail: String,
+    ) -> &mut Suggestion {
+        let (fix, rack, objects) = (None, None, Vec::new());
+        let at = self.0.len();
+        self.0.push(Suggestion { id, severity, topic, title, detail, fix, rack, objects });
+        &mut self.0[at]
+    }
+}
+
+pub(crate) fn suggest(
+    fleet: &Fleet,
+    reports: &[RackReport],
+    findings: &[Finding],
+    comparison: &Comparison,
+    lanes: &Lanes,
+    focus: Focus,
+) -> Vec<Suggestion> {
+    let mut list = List(Vec::new());
+    for report in reports {
+        capacity(&mut list, fleet, report);
+        power(&mut list, fleet, report);
+        airflow(&mut list, fleet, report);
+    }
+    feeds(&mut list, fleet);
+    cabling(&mut list, fleet, findings, comparison, lanes);
+    in_focus(&mut list, fleet, reports, focus);
+    if list.0.is_empty() {
+        let detail = "There is nothing to suggest right now.".into();
+        list.add(Severity::Good, Topic::Capacity, "clean".into(), "The racks look sound".into(), detail);
+    }
+    list.0.sort_by(|a, b| a.severity.cmp(&b.severity).then_with(|| a.title.cmp(&b.title)));
+    list.0
+}
+
+fn is_are(count: usize, one: &str) -> String {
+    format!("{} {}", plural(count, one), if count == 1 { "is" } else { "are" })
+}
+
+fn rack_name<'a>(fleet: &Fleet<'a>, id: &Id) -> &'a str {
+    fleet.document.racks.get(id.as_str()).map_or("a rack", |r| r.name.as_str())
+}
+
+fn capacity(list: &mut List, fleet: &Fleet, report: &RackReport) {
+    let (id, budget) = (&report.rack, &report.budget);
+    let name = rack_name(fleet, id);
+    let over = [
+        (budget.over_watts(), "power", kilowatts(budget.watts), budget.max_watts.map(kilowatts)),
+        (
+            budget.over_weight(),
+            "weight",
+            format!("{:.0} kg", budget.weight_kg),
+            budget.max_weight_kg.map(|w| format!("{w:.0} kg")),
+        ),
+    ];
+    for (_, what, used, cap) in over.into_iter().filter(|(over, ..)| *over) {
+        let detail = format!("It holds {used} and its cap is {}.", cap.unwrap_or_default());
+        list.add(
+            Severity::Error,
+            Topic::Capacity,
+            format!("{what}-cap-{id}"),
+            format!("{name} is over its {what} cap"),
+            detail,
+        )
+        .rack = Some(id.clone());
+    }
+    let Some(depth) = budget.depth_mm else { return };
+    if !budget.too_deep.is_empty() {
+        let detail =
+            format!("{name}: {} deeper than its {depth:.0} mm.", is_are(budget.too_deep.len(), "unit"));
+        let s = list.add(
+            Severity::Warn,
+            Topic::Capacity,
+            format!("depth-{id}"),
+            "Gear deeper than the rack".into(),
+            detail,
+        );
+        (s.rack, s.objects) = (Some(id.clone()), budget.too_deep.clone());
+    }
+    if let Some((front, rear)) = budget.deep_pairs.first() {
+        let detail = format!(
+            "{name}: {} and {} share a unit but do not fit its {depth:.0} mm together.",
+            fleet.name(front),
+            fleet.name(rear)
+        );
+        let title = "Front and rear gear too deep together".into();
+        let s = list.add(Severity::Warn, Topic::Capacity, format!("depth-pair-{id}"), title, detail);
+        s.rack = Some(id.clone());
+        s.objects = budget.deep_pairs.iter().flat_map(|(a, b)| [a.clone(), b.clone()]).collect();
+    }
+    // Silence would read as "it fits".
+    let unknown = fleet.gear_in(id.as_str()).iter().filter(|d| {
+        Slot::of(d).fixing == Fixing::Rack && is_full_depth(&d.device_type) && positive(d.depth_mm).is_none()
+    });
+    let unknown: Vec<_> = unknown.copied().collect();
+    if !unknown.is_empty() {
+        let known = unknown.iter().filter(|d| known_depth(d).is_some()).count();
+        let detail = if known > 0 {
+            format!("{name}: {} a model with a known depth.", is_are(known, "unit"))
+        } else {
+            format!("{name}: add a depth to check them against its {depth:.0} mm.")
+        };
+        let title = format!("Depth not checked for {}", plural(unknown.len(), "unit"));
+        let s = list.add(Severity::Info, Topic::Inventory, format!("depth-unchecked-{id}"), title, detail);
+        s.fix = (known > 0).then_some(Fix::FillDepths);
+        (s.rack, s.objects) = (Some(id.clone()), unknown.iter().map(|d| d.id.clone()).collect());
+    }
+}
+
+fn power(list: &mut List, fleet: &Fleet, report: &RackReport) {
+    let (id, power) = (&report.rack, &report.power);
+    let name = rack_name(fleet, id);
+    // A rack with no strip drawn does not model its power that far.
+    for feed in Feed::BOTH.into_iter().filter(|_| !power.strips.is_empty()) {
+        let coverage = power.coverage(feed);
+        let cords = coverage.units.len();
+        let (key, title, detail) = if cords == 0 {
+            continue;
+        } else if coverage.strips == 0 {
+            let need = if cords == 1 { "needs" } else { "need" };
+            let detail = format!(
+                "{name}: {} {need} a cord on feed {feed}, but none of its PDUs is on it.",
+                plural(cords, "unit")
+            );
+            ("missing", format!("No PDU on feed {feed}"), detail)
+        } else if cords > coverage.outlets {
+            let detail = format!(
+                "{name}: {} on feed {feed} and {} for them.",
+                plural(cords, "cord"),
+                plural(coverage.outlets, "outlet")
+            );
+            ("outlets", format!("Feed {feed} is short of outlets"), detail)
+        } else {
+            continue;
+        };
+        let s = list.add(Severity::Warn, Topic::Power, format!("pdu-{key}-{id}-{feed}"), title, detail);
+        s.fix = Some(Fix::AddStrip { rack: id.clone(), feed });
+        (s.rack, s.objects) = (Some(id.clone()), coverage.units);
+    }
+
+    for strip in &power.strips {
+        let on = format!("a rating of {} ({})", kilowatts(strip.load.rated.unwrap_or(0.)), strip.rating);
+        source(list, id, name, &strip.name, std::slice::from_ref(&strip.strip), &strip.load, "trip", &on);
+    }
+    for ups in &power.ups {
+        let on = format!("{} of UPS output", kilowatts(ups.load.rated.unwrap_or(0.)));
+        source(list, id, name, &ups.names.join(" + "), &ups.units, &ups.load, "overload", &on);
+    }
+}
+
+/// Weighs one strip, or the UPS units on one feed, against its rating.
+#[allow(clippy::too_many_arguments)]
+fn source(
+    list: &mut List,
+    rack: &Id,
+    rack_name: &str,
+    name: &str,
+    units: &[Id],
+    load: &Load,
+    verb: &str,
+    on: &str,
+) {
+    let (Some(rated), Some(first)) = (load.rated, units.first()) else { return };
+    let other = load.feed.other();
+    let one = units.len() == 1;
+    let s = if one { "s" } else { "" };
+    let share = |watts: f64| percent(watts, rated);
+    let (severity, key, title, detail) = match load.state() {
+        LoadState::Unrated | LoadState::Fine => return,
+        LoadState::Over => (
+            Severity::Error,
+            "over",
+            format!(
+                "{name} {} over {} rating",
+                if one { "is" } else { "are" },
+                if one { "its" } else { "their" }
+            ),
+            format!("{rack_name}: {} against {on}.", kilowatts(load.normal)),
+        ),
+        LoadState::FailsOnFailure => (
+            Severity::Warn,
+            "failover",
+            format!("{name} {verb}{s} if feed {other} fails"),
+            format!("{rack_name}: {} lands on it, against {on}.", kilowatts(load.failover)),
+        ),
+        LoadState::High => (
+            Severity::Info,
+            "80",
+            format!("{name} run{s} past 80%"),
+            format!(
+                "{rack_name}: {} of {on}. Many electrical codes cap a continuous load at 80%.",
+                share(load.normal)
+            ),
+        ),
+        LoadState::HighOnFailure => (
+            Severity::Info,
+            "80",
+            format!("{name} run{s} past 80% if feed {other} fails"),
+            format!(
+                "{rack_name}: {} of {on}. Many electrical codes cap a continuous load at 80%.",
+                share(load.failover)
+            ),
+        ),
+    };
+    let s = list.add(severity, Topic::Power, format!("{verb}-{key}-{first}"), title, detail);
+    (s.rack, s.objects) = (Some(rack.clone()), units.to_vec());
+}
+
+fn feeds(list: &mut List, fleet: &Fleet) {
+    let mut uneven: Vec<(&Id, f64)> = Vec::new();
+    for rack in fleet.racks() {
+        let gear = fleet.gear_in(rack.id.as_str());
+        let imbalance = FeedBalance::of(gear.iter().copied()).imbalance();
+        // Only worth raising where moving a cord would help.
+        if imbalance >= 0.25 && !plan_balance(rack, gear).moves.is_empty() {
+            uneven.push((&rack.id, imbalance));
+        }
+    }
+    if let Some((worst, imbalance)) = uneven.iter().max_by(|a, b| a.1.total_cmp(&b.1)) {
+        let more = match uneven.len() - 1 {
+            0 => String::new(),
+            n => format!(" So are {} more.", plural(n, "rack")),
+        };
+        let detail = format!(
+            "Feeds A and B in {} are {} apart.{more}",
+            rack_name(fleet, worst),
+            percent(*imbalance, 1.)
+        );
+        let s = list.add(
+            Severity::Warn,
+            Topic::Power,
+            "power-imbalance".into(),
+            "Uneven power feeds".into(),
+            detail,
+        );
+        s.fix = Some(Fix::BalanceFeeds);
+        (s.rack, s.objects) = (Some((*worst).clone()), uneven.iter().map(|(id, _)| (*id).clone()).collect());
+    }
+    let single: Vec<Id> =
+        fleet.mounted().filter(|d| FeedBalance::of([*d]).single_corded == 1).map(|d| d.id.clone()).collect();
+    if !single.is_empty() {
+        let title = format!("{} with one power cord", plural(single.len(), "device"));
+        let detail = "They go dark if their feed fails.".into();
+        list.add(Severity::Warn, Topic::Power, "single-corded".into(), title, detail).objects = single;
+    }
+}
+
+fn airflow(list: &mut List, fleet: &Fleet, report: &RackReport) {
+    let (odd, front_to_rear) = against_the_airflow(fleet.gear_in(report.rack.as_str()));
+    if odd.is_empty() {
+        return;
+    }
+    let blow = if odd.len() == 1 { "blows" } else { "blow" };
+    let way = if front_to_rear { "front to rear" } else { "rear to front" };
+    let title = format!("{} {blow} the wrong way", plural(odd.len(), "device"));
+    let name = rack_name(fleet, &report.rack);
+    let detail = format!("The rest of {name} blows {way}, so hot air reaches the intake of its neighbours.");
+    let s = list.add(Severity::Warn, Topic::Capacity, format!("airflow-{}", report.rack), title, detail);
+    (s.rack, s.objects) = (Some(report.rack.clone()), odd.iter().map(|d| d.id.clone()).collect());
+}
+
+fn cabling(list: &mut List, fleet: &Fleet, findings: &[Finding], comparison: &Comparison, lanes: &Lanes) {
+    use Severity::*;
+    use Topic::Cabling;
+    let rack_of = |id: &Id| fleet.device(id).and_then(|d| d.rack_id.clone());
+
+    for fill in lanes.fill.iter().filter(|f| f.is_over()) {
+        let units = fleet.device(&fill.manager).map(|d| Slot::of(d).units()).unwrap_or_default();
+        let detail = format!(
+            "{} at {units} holds {} and has room for about {}.",
+            fleet.name(&fill.manager),
+            plural(fill.cords, "cord"),
+            fill.capacity.unwrap_or(0)
+        );
+        let s = list.add(
+            Warn,
+            Cabling,
+            format!("manager-full-{}", fill.manager),
+            "Cable manager too full".into(),
+            detail,
+        );
+        (s.rack, s.objects) = (rack_of(&fill.manager), vec![fill.manager.clone()]);
+    }
+    if let Some((device, cords)) = lanes.unmanaged.first() {
+        let more = match lanes.unmanaged.len() - 1 {
+            0 => String::new(),
+            n => format!(" The same goes for {n} more."),
+        };
+        let detail = format!(
+            "{} has {cords} cords and no cable manager within {MANAGER_REACH}U.{more}",
+            fleet.name(device)
+        );
+        let s =
+            list.add(Info, Cabling, "unmanaged".into(), "Busy gear without a cable manager".into(), detail);
+        (s.rack, s.objects) = (rack_of(device), lanes.unmanaged.iter().map(|(id, _)| id.clone()).collect());
+    }
+
+    let lengths = crate::cabling::Lengths::new(fleet);
+    let missing: Vec<_> = fleet.document.rack_cables.iter().filter(|c| c.length_ft.is_none()).collect();
+    if !missing.is_empty() {
+        let can = missing.iter().any(|c| lengths.between(&c.a_end.device_id, &c.b_end.device_id).is_some());
+        let title = format!("{} without a length", plural(missing.len(), "cable"));
+        let detail = if can {
+            "NexMap can estimate them from where the gear sits."
+        } else {
+            "Rack the gear at both ends to estimate them."
+        };
+        let s = list.add(Info, Cabling, "missing-lengths".into(), title, detail.into());
+        (s.fix, s.objects) =
+            (can.then_some(Fix::FillLengths), missing.iter().map(|c| c.id.clone()).collect());
+    }
+
+    if let Some(first) = findings.first() {
+        let title = format!("{} to review", plural(findings.len(), "cabling issue"));
+        list.add(Warn, Cabling, "cabling-issues".into(), title, first.message.clone()).objects =
+            first.objects.clone();
+    }
+
+    if let Some((link, _)) = comparison.not_cabled.first() {
+        let ends = fleet.document.links.get(link.as_str());
+        let ends = ends.map_or(String::new(), |l| {
+            format!("{} to {}: ", fleet.name(&l.source_id), fleet.name(&l.target_id))
+        });
+        let count = comparison.not_cabled.len();
+        let title = format!(
+            "{} no cabling",
+            if count == 1 { "1 link has".into() } else { format!("{count} links have") }
+        );
+        let detail = format!("{ends}the diagram joins them but no cable does. Patch it, or remove the link.");
+        list.add(Warn, Cabling, "links-not-cabled".into(), title, detail).objects =
+            comparison.not_cabled.iter().map(|(id, _)| id.clone()).collect();
+    }
+    if let Some(run) = comparison.not_drawn.first() {
+        let title = format!("{} missing from the diagram", plural(comparison.not_drawn.len(), "cable run"));
+        let detail = format!(
+            "{} is cabled to {} and the diagram does not show it.",
+            fleet.name(&run.a.device_id),
+            fleet.name(&run.b.device_id)
+        );
+        // With nothing drawn at all there is no diagram to be wrong.
+        if !fleet.document.links.is_empty() {
+            list.add(Info, Cabling, "runs-not-drawn".into(), title, detail).objects =
+                comparison.not_drawn.iter().flat_map(|c| c.cables.clone()).collect();
+        }
+    }
+    if comparison.loose_cables > 0 {
+        let count = comparison.loose_cables;
+        let title = format!(
+            "{} nowhere",
+            if count == 1 { "1 cable goes".into() } else { format!("{count} cables go") }
+        );
+        let detail =
+            "They are part of no complete run. Often the panel port is not wired through to its rear.".into();
+        list.add(Info, Cabling, "loose-cables".into(), title, detail);
+    }
+}
+
+fn in_focus(list: &mut List, fleet: &Fleet, reports: &[RackReport], focus: Focus) {
+    if let Some(device) = focus.device.and_then(|d| fleet.document.devices.get(d)) {
+        let blank = |text: &Option<String>| text.as_deref().is_none_or(|t| t.trim().is_empty());
+        let about =
+            |s: &mut Suggestion| (s.rack, s.objects) = (device.rack_id.clone(), vec![device.id.clone()]);
+        if blank(&device.asset_tag) {
+            let detail = format!("{} has no asset tag to hand over with.", device.name);
+            about(list.add(
+                Severity::Warn,
+                Topic::Inventory,
+                format!("asset-{}", device.id),
+                "No asset tag".into(),
+                detail,
+            ));
+        }
+        if blank(&device.vendor) && blank(&device.model) {
+            let detail = "Add a maker and model so it can be ordered and replaced.".into();
+            about(list.add(
+                Severity::Info,
+                Topic::Inventory,
+                format!("model-{}", device.id),
+                "No model set".into(),
+                detail,
+            ));
+        }
+        let rack = device.rack_id.as_ref().and_then(|r| fleet.document.racks.get(r.as_str()));
+        if let Some(rack) = rack.filter(|_| device.ru.is_some()) {
+            let space = Space::new(rack, fleet.gear_in(rack.id.as_str()).iter().copied());
+            let slot = Slot::of(device);
+            if let Err(blocked) = space.fit(&slot, Some(&device.id)) {
+                let title = format!("{} does not fit where it is", device.name);
+                let s = list.add(
+                    Severity::Error,
+                    Topic::Capacity,
+                    format!("fit-{}", device.id),
+                    title,
+                    blocked.to_string(),
+                );
+                about(s);
+                let free = space.nearest_free(&slot, slot.ru, Some(&device.id));
+                s.fix = free.map(|ru| Fix::Move { device: device.id.clone(), ru });
+            }
+        }
+    } else if let Some(report) = reports.iter().find(|r| Some(r.rack.as_str()) == focus.rack) {
+        let budget = &report.budget;
+        if budget.free() > 0 {
+            let name = rack_name(fleet, &report.rack);
+            let title = format!("{}U free in {name}", budget.free());
+            let detail = format!("It is {} full.", percent(budget.fullness(), 1.));
+            list.add(Severity::Good, Topic::Capacity, format!("free-{}", report.rack), title, detail).rack =
+                Some(report.rack.clone());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use nexmap_model::{Device, DeviceType::*, Rack, RackAccessory};
+
+    use super::*;
+    use crate::{analysis::analyse, testing::*};
+
+    fn suggestions(doc: &Document) -> Vec<Suggestion> {
+        analyse(doc, Focus::default()).suggestions
+    }
+    fn find(doc: &Document, id: &str) -> Option<Suggestion> {
+        suggestions(doc).into_iter().find(|s| s.id == id)
+    }
+    fn server(id: &str, ru: i32, watts: f64, feed: PowerFeed) -> Device {
+        Device { watts: Some(watts), power_feed: Some(feed), ..with_ports(racked(id, Server, ru, 1), 1) }
+    }
+    fn rated(id: &str, feed: PowerFeed) -> Device {
+        Device { rated_amps: Some(10.), rated_volts: Some(200.), ..strip(id, feed, 8, 24) }
+    }
+    fn doc(gear: Vec<Device>) -> Document {
+        document([rack("r1", 24)], gear, [])
+    }
+
+    #[test]
+    fn the_most_pressing_suggestion_comes_first() {
+        let capped = Rack { max_watts: Some(100.), ..rack("r1", 24) };
+        let doc = document([capped], [server("s", 1, 600., PowerFeed::A)], []);
+        let analysis = analyse(&doc, Focus { rack: Some("r1"), device: Some("s") });
+        assert_eq!(analysis.suggestions[0].title, "r1 is over its power cap");
+        assert_eq!(analysis.suggestions[0].detail, "It holds 0.60 kW and its cap is 0.10 kW.");
+        assert!(analysis.suggestions.is_sorted_by_key(|s| s.severity));
+        assert!(analysis.suggestions.iter().any(|s| s.id == "asset-s"));
+        assert_eq!(suggestions(&Document::new("empty"))[0].id, "clean");
+    }
+
+    #[test]
+    fn a_feed_without_a_strip_or_enough_outlets_can_be_given_one() {
+        let mut d = doc(vec![strip("pa", PowerFeed::A, 2, 6), server("s", 9, 100., PowerFeed::Both)]);
+        let s = find(&d, "pdu-missing-r1-B").unwrap();
+        assert_eq!(s.detail, "r1: 1 unit needs a cord on feed B, but none of its PDUs is on it.");
+        let fix = s.fix.unwrap();
+        assert_eq!((fix.label().as_str(), fix.is_safe(), fix.apply(&mut d)), ("Add PDU on feed B", false, 1));
+        assert!(find(&d, "pdu-missing-r1-B").is_none());
+
+        let gear = (0..3).map(|i| server(&format!("s{i}"), 9 + i, 0., PowerFeed::A));
+        let d = doc(gear.chain([strip("pa", PowerFeed::A, 2, 6)]).collect());
+        assert_eq!(
+            find(&d, "pdu-outlets-r1-A").unwrap().detail,
+            "r1: 3 cords on feed A and 2 outlets for them."
+        );
+        assert!(
+            suggestions(&doc(vec![server("s", 1, 0., PowerFeed::Both)]))
+                .iter()
+                .all(|s| !s.id.starts_with("pdu-"))
+        );
+    }
+
+    #[test]
+    fn a_full_rail_leaves_no_room_for_another_strip() {
+        let rails = [("a", PowerFeed::A), ("b", PowerFeed::B)].into_iter().flat_map(|(id, feed)| {
+            let rear = strip(id, feed, 1, 24);
+            let front = Device { id: format!("{id}f").into(), side: None, ..rear.clone() };
+            [rear, front]
+        });
+        assert_eq!(add_strip(&mut doc(rails.collect()), &"r1".into(), Feed::A), None);
+    }
+
+    #[test]
+    fn strips_are_weighed_against_their_rating_now_and_after_a_failure() {
+        let with = |watts: f64, feed| {
+            doc(vec![rated("pa", PowerFeed::A), rated("pb", PowerFeed::B), server("s", 3, watts, feed)])
+        };
+        let trips = find(&with(2400., PowerFeed::Both), "trip-failover-pa").unwrap();
+        assert_eq!(trips.title, "pa trips if feed B fails");
+        assert_eq!(trips.detail, "r1: 2.40 kW lands on it, against a rating of 2.00 kW (10 A × 200 V).");
+        let over = find(&with(2500., PowerFeed::A), "trip-over-pa").unwrap();
+        assert_eq!((over.title.as_str(), over.severity), ("pa is over its rating", Severity::Error));
+        let high = find(&with(1700., PowerFeed::Both), "trip-80-pa").unwrap();
+        assert_eq!(
+            (high.title.as_str(), high.severity),
+            ("pa runs past 80% if feed B fails", Severity::Info)
+        );
+        assert_eq!(find(&with(1700., PowerFeed::A), "trip-80-pa").unwrap().title, "pa runs past 80%");
+        assert!(suggestions(&with(1500., PowerFeed::Both)).iter().all(|s| !s.id.starts_with("trip-")));
+    }
+
+    #[test]
+    fn uneven_feeds_are_raised_only_when_a_move_would_help() {
+        let gear = || vec![server("x", 1, 100., PowerFeed::A), server("y", 2, 100., PowerFeed::A)];
+        let small = server("z", 5, 10., PowerFeed::B);
+        let mut d = doc([gear(), vec![small]].concat());
+        let s = find(&d, "power-imbalance").unwrap();
+        assert_eq!(s.detail, "Feeds A and B in r1 are 90% apart.");
+        assert_eq!(s.fix.unwrap().apply(&mut d), 1);
+        assert!(find(&d, "power-imbalance").is_none());
+        // One strip, on A: the only other feed is one with nowhere to plug in.
+        let d = doc([gear(), vec![strip("pa", PowerFeed::A, 8, 24)]].concat());
+        assert!(find(&d, "power-imbalance").is_none());
+        assert_eq!(find(&d, "single-corded").unwrap().objects.len(), 2);
+    }
+
+    #[test]
+    fn depth_that_cannot_be_checked_is_said_out_loud() {
+        let deep = Rack { depth_mm: Some(1000.), ..rack("r1", 24) };
+        let known = Device { model: Some("PowerEdge R650".into()), ..racked("a", Server, 1, 1) };
+        let gear = [known, racked("b", Server, 3, 1), racked("panel", PatchPanel, 5, 1)];
+        let mut d = document([deep.clone()], gear, []);
+        let s = find(&d, "depth-unchecked-r1").unwrap();
+        assert_eq!((s.title.as_str(), s.objects.len()), ("Depth not checked for 2 units", 2));
+        assert_eq!(s.detail, "r1: 1 unit is a model with a known depth.");
+        assert!(s.fix.as_ref().unwrap().is_safe());
+        let all = suggestions(&d);
+        assert_eq!(apply_safe_fixes(&mut d, &all), 1);
+        let s = find(&d, "depth-unchecked-r1").unwrap();
+        assert_eq!((s.detail.as_str(), s.fix), ("r1: add a depth to check them against its 1000 mm.", None));
+        assert!(
+            find(&document([rack("r1", 24)], [racked("b", Server, 3, 1)], []), "depth-unchecked-r1")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn safe_fixes_leave_no_safe_fix_behind() {
+        let cables = (0..3).map(|i| nexmap_model::RackCable {
+            length_ft: None,
+            ..cable(&i.to_string(), ("a", &format!("a-{i}")), ("b", &format!("b-{i}")))
+        });
+        let gear = [with_ports(racked("a", Switch, 1, 1), 4), with_ports(racked("b", Switch, 9, 1), 4)];
+        let mut d = document([rack("r1", 24)], gear, cables);
+        let all = suggestions(&d);
+        assert_eq!(apply_safe_fixes(&mut d, &all), 3);
+        assert!(suggestions(&d).iter().filter_map(|s| s.fix.as_ref()).all(|f| !f.is_safe()));
+        assert_eq!(d.devices.get("a").unwrap().power_feed, None, "nothing else is touched");
+    }
+
+    #[test]
+    fn an_overfull_manager_and_unmanaged_gear_are_pointed_out() {
+        let units =
+            || vec![with_ports(racked("a", Switch, 10, 1), 48), with_ports(racked("b", Switch, 12, 1), 48)];
+        let cables = |n: usize| {
+            (0..n).map(|i| cable(&i.to_string(), ("a", &format!("a-{i}")), ("b", &format!("b-{i}"))))
+        };
+        let manager =
+            Device { rack_accessory: Some(RackAccessory::CableManager), ..racked("cm-01", Generic, 11, 1) };
+        let d = document([rack("r1", 42)], units().into_iter().chain([manager]), cables(25));
+        assert_eq!(
+            find(&d, "manager-full-cm-01").unwrap().detail,
+            "cm-01 at U11 holds 25 cords and has room for about 24."
+        );
+        let d = document([rack("r1", 42)], units(), cables(12));
+        assert_eq!(
+            find(&d, "unmanaged").unwrap().detail,
+            "a has 12 cords and no cable manager within 3U. The same goes for 1 more."
+        );
+    }
+
+    #[test]
+    fn the_diagram_and_the_cabling_are_compared_only_once_there_is_a_diagram() {
+        let units = || (0..3).map(|i| with_ports(racked(["a", "b", "c"][i], Switch, 1 + i as i32, 1), 2));
+        let mut d = document([rack("r1", 42)], units(), [cable("1", ("a", "a-0"), ("b", "b-0"))]);
+        assert!(find(&d, "runs-not-drawn").is_none());
+        d.links.insert(link("l", "a", "c"));
+        assert!(find(&d, "links-not-cabled").unwrap().detail.starts_with("a to c: the diagram joins them"));
+        assert_eq!(find(&d, "runs-not-drawn").unwrap().title, "1 cable run missing from the diagram");
+    }
+
+    #[test]
+    fn gear_that_overlaps_can_be_moved_to_the_nearest_free_place() {
+        let mut d = doc(vec![racked("a", Server, 5, 2), racked("b", Server, 6, 1)]);
+        let focus = Focus { rack: None, device: Some("b") };
+        let s = analyse(&d, focus).suggestions.into_iter().find(|s| s.id == "fit-b").unwrap();
+        assert_eq!(s.detail, "a is in U5–U6 on the front.");
+        assert_eq!(s.fix.unwrap().apply(&mut d), 1);
+        assert_eq!(d.devices.get("b").unwrap().ru, Some(7));
+        assert!(analyse(&d, focus).suggestions.iter().all(|s| s.id != "fit-b"));
+    }
+}

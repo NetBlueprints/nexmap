@@ -1,0 +1,617 @@
+//! Following a cable run from port to port, through patch panels, and comparing
+//! what is patched with what the network diagram says.
+
+use std::collections::{HashMap, HashSet};
+
+use nexmap_model::{Device, Document, Face, Id, Interface, PortRef, RackCable};
+
+use crate::{
+    Fleet,
+    gear::{Side, is_power_port, passes_through},
+};
+
+/// The most ports a trace visits. Real runs use 2 to 6, so a longer one is a
+/// damaged file and gets a partial answer that says so.
+pub const MAX_HOPS: usize = 32;
+
+/// By device id, then by port id.
+type ByPort<'a, T> = HashMap<&'a str, HashMap<&'a str, T>>;
+
+fn look_up<'m, T>(map: &'m ByPort<T>, port: &PortRef) -> Option<&'m T> {
+    map.get(port.device_id.as_str())?.get(port.iface_id.as_str())
+}
+
+/// How a trace arrived at a port.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Via {
+    Start,
+    Cable(Id),
+    /// Through a panel, from one of its faces to the other.
+    Panel,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Hop {
+    pub port: PortRef,
+    pub via: Via,
+}
+
+/// Why a trace stopped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TraceEnd {
+    /// It reached a port on something other than a panel.
+    Reached,
+    /// Nothing is plugged in, or the panel port is not wired through.
+    Open,
+    /// The cabling comes back to a port already passed.
+    Loop,
+    /// The port has more than one cable, so there is no single way on.
+    SeveralCables,
+    TooLong,
+}
+
+impl TraceEnd {
+    pub fn explain(self) -> &'static str {
+        match self {
+            Self::Reached => "The run is complete.",
+            Self::Open => {
+                "The run stops here. Nothing is plugged in, or the panel port is not wired through."
+            }
+            Self::Loop => "The run loops back on itself.",
+            Self::SeveralCables => "This port has more than one cable, so the run cannot be followed.",
+            Self::TooLong => "The run is longer than NexMap follows.",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Trace {
+    /// Starts at the port asked for. Empty when that port no longer exists.
+    pub hops: Vec<Hop>,
+    pub end: TraceEnd,
+}
+
+impl Trace {
+    /// The far port, once the run is complete.
+    pub fn far_end(&self) -> Option<&PortRef> {
+        (self.end == TraceEnd::Reached).then(|| self.hops.last().map(|h| &h.port)).flatten()
+    }
+
+    pub fn cables(&self) -> impl Iterator<Item = &Id> {
+        self.hops.iter().filter_map(|h| if let Via::Cable(id) = &h.via { Some(id) } else { None })
+    }
+}
+
+/// The port wired to `port` through the same panel. Both must name each other: a
+/// half-made pair is ignored, not guessed at.
+pub fn wired_through<'a>(device: &'a Device, port: &Interface) -> Option<&'a Interface> {
+    let target = port.through_to.as_ref().filter(|t| **t != port.id)?;
+    device.interface(target.as_str()).filter(|p| p.through_to.as_ref() == Some(&port.id))
+}
+
+/// Every cabled port, indexed so any number of runs can be traced quickly.
+pub struct Wiring<'a> {
+    document: &'a Document,
+    /// Ports of the devices that have a cable.
+    ports: ByPort<'a, (&'a Device, &'a Interface)>,
+    cables: ByPort<'a, Vec<&'a RackCable>>,
+}
+
+impl<'a> Wiring<'a> {
+    pub fn new(document: &'a Document) -> Self {
+        let mut cables: ByPort<Vec<&RackCable>> = HashMap::new();
+        let mut ports: ByPort<(&Device, &Interface)> = HashMap::new();
+        for cable in document.rack_cables.iter() {
+            // A cable from a port to itself is one cable on that port, not two.
+            let ends = if cable.a_end == cable.b_end { 1 } else { 2 };
+            for end in [&cable.a_end, &cable.b_end].into_iter().take(ends) {
+                let id = end.device_id.as_str();
+                cables.entry(id).or_default().entry(end.iface_id.as_str()).or_default().push(cable);
+                if ports.contains_key(id) {
+                    continue;
+                }
+                if let Some(device) = document.devices.get(id) {
+                    let mut own = HashMap::with_capacity(device.interfaces.len());
+                    for port in &device.interfaces {
+                        own.entry(port.id.as_str()).or_insert((device, port));
+                    }
+                    ports.insert(id, own);
+                }
+            }
+        }
+        Self { document, ports, cables }
+    }
+
+    pub(crate) fn port(&self, at: &PortRef) -> Option<(&'a Device, &'a Interface)> {
+        look_up(&self.ports, at).copied().or_else(|| {
+            let device = self.document.devices.get(at.device_id.as_str())?;
+            Some((device, device.interface(at.iface_id.as_str())?))
+        })
+    }
+
+    pub fn cables_on(&self, port: &PortRef) -> &[&'a RackCable] {
+        look_up(&self.cables, port).map_or(&[], Vec::as_slice)
+    }
+
+    fn partner(&self, device: &'a Device, port: &Interface) -> Option<PortRef> {
+        let target = port.through_to.as_ref().filter(|t| **t != port.id)?;
+        let at = PortRef { device_id: device.id.clone(), iface_id: target.clone() };
+        let (_, partner) = look_up(&self.ports, &at)?;
+        (partner.through_to.as_ref() == Some(&port.id)).then_some(at)
+    }
+
+    /// Follows the run that leaves `start` by cable.
+    pub fn trace(&self, start: &PortRef) -> Trace {
+        if self.port(start).is_none() {
+            return Trace { hops: Vec::new(), end: TraceEnd::Open };
+        }
+        let mut hops = vec![Hop { port: start.clone(), via: Via::Start }];
+        let mut here = start.clone();
+        let end = loop {
+            let cable = match self.cables_on(&here) {
+                [] => break TraceEnd::Open,
+                [cable] => *cable,
+                _ => break TraceEnd::SeveralCables,
+            };
+            let far = if cable.a_end == here { &cable.b_end } else { &cable.a_end };
+            // At most 32 hops, so looking back along them is quick.
+            if hops.iter().any(|h| h.port == *far) {
+                break TraceEnd::Loop;
+            }
+            if hops.len() >= MAX_HOPS {
+                break TraceEnd::TooLong;
+            }
+            hops.push(Hop { port: far.clone(), via: Via::Cable(cable.id.clone()) });
+            let Some((device, port)) = self.port(far) else { break TraceEnd::Open };
+            // Stopping on arrival makes a run read the same from either end.
+            if self.cables_on(far).len() > 1 {
+                break TraceEnd::SeveralCables;
+            }
+            if !passes_through(&device.device_type) {
+                break TraceEnd::Reached;
+            }
+            let Some(partner) = self.partner(device, port) else { break TraceEnd::Open };
+            if hops.iter().any(|h| h.port == partner) {
+                break TraceEnd::Loop;
+            }
+            if hops.len() >= MAX_HOPS {
+                break TraceEnd::TooLong;
+            }
+            hops.push(Hop { port: partner.clone(), via: Via::Panel });
+            here = partner;
+        };
+        Trace { hops, end }
+    }
+
+    /// Every complete run between two devices, once each, in the order their
+    /// cables appear in the file.
+    pub fn circuits(&self) -> Vec<Circuit> {
+        let mut found = HashSet::new();
+        let mut out = Vec::new();
+        for start in self.document.rack_cables.iter().flat_map(|c| [&c.a_end, &c.b_end]) {
+            // A panel is a waypoint, so a run is only followed from its ends.
+            let is_end = self.port(start).is_some_and(|(d, _)| !passes_through(&d.device_type));
+            if !is_end || found.contains(start) {
+                continue;
+            }
+            let trace = self.trace(start);
+            let Some(far) = trace.far_end().cloned() else { continue };
+            found.insert(start.clone());
+            found.insert(far.clone());
+            let power = [start, &far].iter().any(|p| self.port(p).is_some_and(|(d, i)| is_power_port(d, i)));
+            let cables = trace.cables().cloned().collect();
+            out.push(Circuit { a: start.clone(), b: far, cables, hops: trace.hops.len(), power });
+        }
+        out
+    }
+}
+
+/// Follows one run. Build a [`Wiring`] to follow many.
+pub fn trace(document: &Document, start: &PortRef) -> Trace {
+    Wiring::new(document).trace(start)
+}
+
+/// A complete run from one device to another. Panels are part of the way.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Circuit {
+    pub a: PortRef,
+    pub b: PortRef,
+    /// In the order they are passed.
+    pub cables: Vec<Id>,
+    /// Ports passed, both ends included. 2 is a direct cable.
+    pub hops: usize,
+    /// Has a power outlet at either end.
+    pub power: bool,
+}
+
+/// Why a link in the diagram has no cabling behind it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Missing {
+    /// Neither device has a cable.
+    NoCable,
+    /// There are cables, but none joins the two.
+    Incomplete,
+}
+
+/// The network diagram compared with the cabling. Only links between racked gear
+/// are compared: nothing else has cabling to disagree with.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Comparison {
+    /// Links with the run that carries them.
+    pub cabled: Vec<(Id, Circuit)>,
+    pub not_cabled: Vec<(Id, Missing)>,
+    /// Runs the diagram does not show.
+    pub not_drawn: Vec<Circuit>,
+    /// Power runs. A network diagram does not show power, so they are not missing
+    /// from it.
+    pub power: Vec<Circuit>,
+    /// Links with an end that is not in a rack.
+    pub not_racked: usize,
+    /// Cables that are part of no complete run.
+    pub loose_cables: usize,
+}
+
+impl Comparison {
+    pub fn matches(&self) -> bool {
+        self.not_cabled.is_empty() && self.not_drawn.is_empty()
+    }
+}
+
+/// Pairs each link with one run. Links that name both ports go first and want
+/// those very ports; the rest take any run between their two devices.
+pub(crate) fn compare(fleet: &Fleet, circuits: Vec<Circuit>) -> Comparison {
+    let document = fleet.document;
+    let mut out = Comparison::default();
+    let pair = |a: &Id, b: &Id| if a <= b { (a.clone(), b.clone()) } else { (b.clone(), a.clone()) };
+    let mut by_port: HashMap<&PortRef, usize> = HashMap::new();
+    let mut by_pair: HashMap<(Id, Id), std::collections::VecDeque<usize>> = HashMap::new();
+    for (i, circuit) in circuits.iter().enumerate() {
+        by_port.insert(&circuit.a, i);
+        by_port.insert(&circuit.b, i);
+        by_pair.entry(pair(&circuit.a.device_id, &circuit.b.device_id)).or_default().push_back(i);
+    }
+    let touched: HashSet<&Id> =
+        document.rack_cables.iter().flat_map(|c| [&c.a_end.device_id, &c.b_end.device_id]).collect();
+
+    let mounted = |id: &Id| fleet.device(id).is_some_and(|d| fleet.is_mounted(d));
+    let links: Vec<_> =
+        document.links.iter().filter(|l| mounted(&l.source_id) && mounted(&l.target_id)).collect();
+    out.not_racked = document.links.len() - links.len();
+
+    let mut used = vec![false; circuits.len()];
+    let mut matched: Vec<Option<usize>> = vec![None; links.len()];
+    let exact = |link: &nexmap_model::Link| {
+        let end = |device: &Id, port: &Option<Id>| {
+            Some(PortRef { device_id: device.clone(), iface_id: port.clone()? })
+        };
+        Some((end(&link.source_id, &link.source_iface_id)?, end(&link.target_id, &link.target_iface_id)?))
+    };
+    for (slot, link) in matched.iter_mut().zip(&links) {
+        let Some((source, target)) = exact(link) else { continue };
+        let run = by_port.get(&source).copied().filter(|i| by_port.get(&target) == Some(i) && !used[*i]);
+        if let Some(i) = run {
+            used[i] = true;
+            *slot = run;
+        }
+    }
+    for (slot, link) in matched.iter_mut().zip(&links) {
+        if exact(link).is_some() {
+            continue;
+        }
+        let Some(waiting) = by_pair.get_mut(&pair(&link.source_id, &link.target_id)) else { continue };
+        while let Some(i) = waiting.pop_front() {
+            if !used[i] {
+                used[i] = true;
+                *slot = Some(i);
+                break;
+            }
+        }
+    }
+    for (slot, link) in matched.iter().zip(&links) {
+        match slot {
+            Some(i) => out.cabled.push((link.id.clone(), circuits[*i].clone())),
+            None if touched.contains(&link.source_id) || touched.contains(&link.target_id) => {
+                out.not_cabled.push((link.id.clone(), Missing::Incomplete));
+            }
+            None => out.not_cabled.push((link.id.clone(), Missing::NoCable)),
+        }
+    }
+    let in_a_run: HashSet<&Id> = circuits.iter().flat_map(|c| &c.cables).collect();
+    out.loose_cables = document.rack_cables.iter().filter(|c| !in_a_run.contains(&c.id)).count();
+    for (circuit, used) in circuits.into_iter().zip(used) {
+        if !used {
+            (if circuit.power { &mut out.power } else { &mut out.not_drawn }).push(circuit);
+        }
+    }
+    out
+}
+
+/// Compares the network diagram with the cabling.
+pub fn compare_with_diagram(document: &Document) -> Comparison {
+    compare(&Fleet::new(document), Wiring::new(document).circuits())
+}
+
+/// Wires a panel's front ports to its rear ones: to the free rear ports in order,
+/// then to new ones named after the front with an `r`. Pairs already made are
+/// kept, so doing it again changes nothing. Returns how many pairs it made.
+pub fn wire_panel(panel: &mut Device) -> usize {
+    let through: HashMap<&Id, Option<&Id>> =
+        panel.interfaces.iter().map(|p| (&p.id, p.through_to.as_ref().filter(|t| **t != p.id))).collect();
+    let is_wired = |p: &&Interface| {
+        through
+            .get(&p.id)
+            .copied()
+            .flatten()
+            .is_some_and(|t| through.get(t).copied().flatten() == Some(&p.id))
+    };
+    let wired: HashSet<Id> = panel.interfaces.iter().filter(is_wired).map(|p| p.id.clone()).collect();
+    let free = |side: Side| {
+        let ports = panel.interfaces.iter().enumerate();
+        let ports = ports.filter(|(_, p)| Side::of(p.side.as_ref()) == side && !wired.contains(&p.id));
+        ports.map(|(i, _)| i).collect::<Vec<usize>>()
+    };
+    let (fronts, mut rears) = (free(Side::Front), free(Side::Rear).into_iter());
+    for &front in &fronts {
+        let front_id = panel.interfaces[front].id.clone();
+        let rear_id = match rears.next() {
+            Some(rear) => {
+                panel.interfaces[rear].through_to = Some(front_id);
+                panel.interfaces[rear].id.clone()
+            }
+            None => {
+                let name = format!("{}r", panel.interfaces[front].name);
+                let rear =
+                    Interface { side: Some(Face::Rear), through_to: Some(front_id), ..Interface::new(name) };
+                let id = rear.id.clone();
+                panel.interfaces.push(rear);
+                id
+            }
+        };
+        panel.interfaces[front].through_to = Some(rear_id);
+    }
+    fronts.len()
+}
+
+#[cfg(test)]
+mod tests {
+    use nexmap_model::{DeviceType::*, Link};
+
+    use super::*;
+    use crate::testing::*;
+
+    fn end(id: &str, device_type: nexmap_model::DeviceType) -> Device {
+        with_ports(racked(id, device_type, 1, 1), 2)
+    }
+    fn path(trace: &Trace) -> Vec<String> {
+        trace.hops.iter().map(|h| h.port.iface_id.to_string()).collect()
+    }
+    fn run(
+        devices: impl IntoIterator<Item = Device>,
+        cables: impl IntoIterator<Item = RackCable>,
+        start: (&str, &str),
+    ) -> Trace {
+        trace(&document([], devices, cables), &at(start.0, start.1))
+    }
+
+    #[test]
+    fn a_run_goes_through_panels_to_the_port_at_the_far_end() {
+        let cables = [
+            cable("1", ("sw", "sw-0"), ("a", "af1")),
+            cable("2", ("a", "ar1"), ("b", "bf1")),
+            cable("3", ("b", "br1"), ("srv", "srv-0")),
+        ];
+        let t = run(
+            [end("sw", Switch), panel("a", 1), panel("b", 1), end("srv", Server)],
+            cables,
+            ("sw", "sw-0"),
+        );
+        assert_eq!(path(&t), ["sw-0", "af1", "ar1", "bf1", "br1", "srv-0"]);
+        assert_eq!(t.far_end(), Some(&at("srv", "srv-0")));
+        assert_eq!(t.cables().count(), 3);
+        assert_eq!((&t.hops[1].via, &t.hops[2].via), (&Via::Cable("1".into()), &Via::Panel));
+    }
+
+    #[test]
+    fn a_run_never_goes_through_a_switch() {
+        let cables = [cable("1", ("a", "a-0"), ("sw", "sw-0")), cable("2", ("sw", "sw-1"), ("b", "b-0"))];
+        let mut sw = end("sw", Switch);
+        sw.interfaces[0].through_to = Some("sw-1".into());
+        sw.interfaces[1].through_to = Some("sw-0".into());
+        let t = run([end("a", Server), sw, end("b", Server)], cables, ("a", "a-0"));
+        assert_eq!((path(&t), t.end), (vec!["a-0".into(), "sw-0".into()], TraceEnd::Reached));
+    }
+
+    #[test]
+    fn a_run_stops_where_a_pass_through_is_missing_or_one_sided() {
+        let wired = |through: Option<&str>, back: Option<&str>| {
+            let mut p = device("pp", PatchPanel);
+            p.interfaces = vec![
+                Interface { through_to: through.map(Into::into), ..port("f") },
+                Interface { through_to: back.map(Into::into), ..port("r") },
+            ];
+            p
+        };
+        for panel in [
+            wired(None, None),
+            wired(Some("r"), None),
+            wired(None, Some("f")),
+            wired(Some("f"), None),
+            wired(Some("ghost"), Some("f")),
+            wired(Some("sw-0"), None),
+        ] {
+            let cables = [cable("1", ("sw", "sw-0"), ("pp", "f")), cable("2", ("pp", "r"), ("srv", "srv-0"))];
+            let t = run([end("sw", Switch), panel, end("srv", Server)], cables, ("sw", "sw-0"));
+            assert_eq!((path(&t), t.end), (vec!["sw-0".into(), "f".into()], TraceEnd::Open));
+        }
+    }
+
+    #[test]
+    fn two_cables_on_a_port_are_reported_and_neither_is_picked() {
+        let cables = [
+            cable("1", ("sw", "sw-0"), ("pp", "ppf1")),
+            cable("2", ("pp", "ppr1"), ("a", "a-0")),
+            cable("3", ("pp", "ppr1"), ("b", "b-0")),
+        ];
+        let t = run(
+            [end("sw", Switch), panel("pp", 1), end("a", Server), end("b", Server)],
+            cables,
+            ("sw", "sw-0"),
+        );
+        assert_eq!((path(&t).len(), t.end), (3, TraceEnd::SeveralCables));
+    }
+
+    #[test]
+    fn rings_and_self_cables_end_as_loops() {
+        let ring = [cable("1", ("a", "ar1"), ("b", "bf1")), cable("2", ("b", "br1"), ("a", "af1"))];
+        assert_eq!(run([panel("a", 1), panel("b", 1)], ring, ("a", "af1")).end, TraceEnd::Loop);
+        assert_eq!(
+            run([panel("a", 1)], [cable("1", ("a", "ar1"), ("a", "af1"))], ("a", "af1")).end,
+            TraceEnd::Loop
+        );
+        let own = [cable("1", ("s", "s-0"), ("s", "s-0"))];
+        assert_eq!(run([end("s", Switch)], own, ("s", "s-0")).end, TraceEnd::Loop);
+    }
+
+    #[test]
+    fn a_chain_that_is_too_long_is_cut_off_at_the_limit() {
+        let panels: Vec<_> = (0..MAX_HOPS).map(|i| panel(&format!("p{i}-"), 1)).collect();
+        let cables: Vec<_> = (0..MAX_HOPS - 1)
+            .map(|i| {
+                let (a, b) = (format!("p{i}-"), format!("p{}-", i + 1));
+                cable(&i.to_string(), (&a, &format!("{a}r1")), (&b, &format!("{b}f1")))
+            })
+            .collect();
+        let t = run(panels, cables, ("p0-", "p0-r1"));
+        assert_eq!((t.hops.len(), t.end), (MAX_HOPS, TraceEnd::TooLong));
+    }
+
+    #[test]
+    fn a_missing_port_or_device_traces_nowhere() {
+        assert!(run([], [], ("ghost", "x")).hops.is_empty());
+        assert!(run([end("s", Switch)], [], ("s", "ghost")).hops.is_empty());
+        let t = run([end("s", Switch)], [cable("1", ("s", "s-0"), ("ghost", "x"))], ("s", "s-0"));
+        assert_eq!((path(&t), t.end), (vec!["s-0".into(), "x".into()], TraceEnd::Open));
+    }
+
+    #[test]
+    fn any_cabling_at_all_ends_within_the_limit_and_visits_no_port_twice() {
+        for seed in 1..=150 {
+            let mut dice = Dice(seed);
+            let devices: Vec<Device> = (0..2 + dice.below(5))
+                .map(|i| {
+                    if dice.one_in(2) {
+                        return end(&format!("d{i}"), Switch);
+                    }
+                    let mut p = panel(&format!("p{i}"), 1 + dice.below(2));
+                    if dice.one_in(3) {
+                        let own = p.interfaces[0].id.clone();
+                        p.interfaces[0].through_to = Some(if dice.one_in(2) { own } else { "ghost".into() });
+                    }
+                    p
+                })
+                .collect();
+            let ports: Vec<PortRef> = devices
+                .iter()
+                .flat_map(|d| d.interfaces.iter().map(|i| at(d.id.as_str(), i.id.as_str())))
+                .collect();
+            let cables: Vec<RackCable> = (0..dice.below(ports.len()))
+                .map(|i| {
+                    let (a, b) = (&ports[dice.below(ports.len())], &ports[dice.below(ports.len())]);
+                    RackCable { id: i.to_string().into(), ..RackCable::new(a.clone(), b.clone(), "#000") }
+                })
+                .collect();
+            let doc = document([], devices, cables);
+            let wiring = Wiring::new(&doc);
+            for start in &ports {
+                let t = wiring.trace(start);
+                assert!((1..=MAX_HOPS).contains(&t.hops.len()));
+                let visited: HashSet<_> = t.hops.iter().map(|h| &h.port).collect();
+                assert_eq!(visited.len(), t.hops.len());
+                let from_an_end = wiring.port(start).is_some_and(|(d, _)| !passes_through(&d.device_type));
+                if let Some(far) = t.far_end().filter(|_| from_an_end) {
+                    let mut back = path(&wiring.trace(far));
+                    back.reverse();
+                    assert_eq!(back, path(&t));
+                }
+            }
+            wiring.circuits();
+        }
+    }
+
+    fn compared(links: Vec<Link>, cables: Vec<RackCable>) -> Comparison {
+        let mut pp = panel("pp", 1);
+        (pp.rack_id, pp.ru) = (Some("r1".into()), Some(5));
+        let mut doc = document(
+            [rack("r1", 42)],
+            [end("sw", Switch), end("srv", Server), pp, device("off", Server), end("ups", Ups)],
+            cables,
+        );
+        doc.links.extend(links);
+        compare_with_diagram(&doc)
+    }
+    fn named(link: Link, a: Option<&str>, b: Option<&str>) -> Link {
+        Link { source_iface_id: a.map(Into::into), target_iface_id: b.map(Into::into), ..link }
+    }
+
+    #[test]
+    fn a_link_is_matched_to_the_run_that_carries_it_in_either_direction() {
+        let through =
+            vec![cable("1", ("sw", "sw-0"), ("pp", "ppf1")), cable("2", ("pp", "ppr1"), ("srv", "srv-0"))];
+        let c = compared(vec![link("l", "srv", "sw")], through.clone());
+        assert!(c.matches());
+        assert_eq!((c.cabled[0].1.hops, c.cabled[0].1.cables.len()), (4, 2));
+        let c = compared(vec![], through[..1].to_vec());
+        assert_eq!((c.loose_cables, c.not_drawn.len()), (1, 0));
+    }
+
+    #[test]
+    fn one_run_carries_one_link_and_a_named_port_must_match() {
+        let two =
+            vec![cable("1", ("sw", "sw-0"), ("srv", "srv-0")), cable("2", ("sw", "sw-1"), ("srv", "srv-1"))];
+        assert_eq!(compared(vec![link("l", "sw", "srv")], two.clone()).not_drawn.len(), 1);
+        assert!(compared(vec![link("a", "sw", "srv"), link("b", "sw", "srv")], two.clone()).matches());
+        // The unnamed link comes first, but must not take the run the other names.
+        let links =
+            vec![link("any", "sw", "srv"), named(link("n", "sw", "srv"), Some("sw-0"), Some("srv-0"))];
+        assert!(compared(links, two.clone()).matches());
+        let wrong =
+            compared(vec![named(link("n", "sw", "srv"), Some("sw-0"), Some("srv-0"))], two[1..].to_vec());
+        assert_eq!(wrong.not_cabled, [("n".into(), Missing::Incomplete)]);
+        assert_eq!(wrong.not_drawn.len(), 1);
+        assert!(
+            compared(vec![named(link("h", "sw", "srv"), Some("sw-0"), None)], two[..1].to_vec()).matches()
+        );
+    }
+
+    #[test]
+    fn power_runs_and_links_outside_a_rack_are_not_discrepancies() {
+        let c = compared(vec![link("l", "sw", "off")], vec![cable("1", ("ups", "ups-0"), ("srv", "srv-0"))]);
+        assert!(c.matches());
+        assert_eq!((c.power.len(), c.not_racked), (1, 1));
+        assert_eq!(
+            compared(vec![link("l", "sw", "srv")], vec![]).not_cabled,
+            [("l".into(), Missing::NoCable)]
+        );
+    }
+
+    #[test]
+    fn wiring_a_panel_makes_the_missing_rear_ports_once() {
+        let mut p = with_ports(device("pp", PatchPanel), 2);
+        assert_eq!(wire_panel(&mut p), 2);
+        assert_eq!(
+            p.interfaces.iter().map(|i| i.name.as_str()).collect::<Vec<_>>(),
+            ["pp-0", "pp-1", "pp-0r", "pp-1r"]
+        );
+        let before = p.clone();
+        assert_eq!(wire_panel(&mut p), 0);
+        assert_eq!(p, before);
+
+        let rear = |id| Interface { side: Some(Face::Rear), ..port(id) };
+        let mut odd = device("pp", PatchPanel);
+        odd.interfaces = vec![port("f1"), port("f2"), rear("r1")];
+        assert_eq!(wire_panel(&mut odd), 2);
+        assert_eq!(odd.interfaces[0].through_to, Some("r1".into()));
+        assert_eq!((odd.interfaces.len(), odd.interfaces[3].name.as_str()), (4, "f2r"));
+        assert_eq!(wire_panel(&mut panel("x", 24)), 0);
+    }
+}

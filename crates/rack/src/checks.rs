@@ -1,0 +1,399 @@
+//! Problems in the cabling and airflow. All of them are advice: nothing here
+//! stops an edit.
+
+use std::collections::{HashMap, HashSet};
+
+use nexmap_model::{Airflow, Device, Id};
+
+use crate::{
+    Fleet,
+    gear::is_power_port,
+    trace::{Circuit, Wiring},
+};
+
+/// Something to look at, with the objects it is about.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Finding {
+    pub code: &'static str,
+    pub message: String,
+    pub objects: Vec<Id>,
+}
+
+/// Checks the cabling. `circuits` are the complete runs, as
+/// [`Wiring::circuits`] gives them.
+pub(crate) fn check_cabling(fleet: &Fleet, wiring: &Wiring, circuits: &[Circuit]) -> Vec<Finding> {
+    let mut out = Vec::new();
+    let mut found = |code, message: String, objects: Vec<Id>| out.push(Finding { code, message, objects });
+    let graph = Graph::new(circuits);
+
+    for &i in &graph.loops {
+        let Circuit { a, b, cables, .. } = &circuits[i];
+        let (from, to) = (fleet.name(&a.device_id), fleet.name(&b.device_id));
+        let objects = cables.iter().cloned().chain([a.device_id.clone(), b.device_id.clone()]).collect();
+        found(
+            "rack-loop",
+            format!(
+                "The cable from {from} to {to} closes a loop. Without spanning tree it will flood the network."
+            ),
+            objects,
+        );
+    }
+    let (cuts, bridges) = graph.weak_points();
+    for id in cuts {
+        let name = fleet.name(id);
+        found(
+            "rack-spof",
+            format!("{name} is a single point of failure. Without it the cabled network splits."),
+            vec![id.clone()],
+        );
+    }
+    for (a, b) in bridges {
+        let (from, to) = (fleet.name(a), fleet.name(b));
+        found(
+            "rack-bridge",
+            format!(
+                "One cable joins {from} and {to}. If it fails the network splits, so consider a second run."
+            ),
+            vec![a.clone(), b.clone()],
+        );
+    }
+
+    let mut shared = HashSet::new();
+    for cable in fleet.document.rack_cables.iter() {
+        let ends = [&cable.a_end, &cable.b_end];
+        for end in ends {
+            let on_port = wiring.cables_on(end);
+            if on_port.len() > 1 && shared.insert(end) {
+                let port = wiring.port(end).map_or("a missing port", |(_, p)| p.name.as_str());
+                let device = fleet.name(&end.device_id);
+                let objects = on_port.iter().take(20).map(|c| c.id.clone()).collect();
+                found(
+                    "rack-port-shared",
+                    format!("{device} port {port} has {} cables.", on_port.len()),
+                    objects,
+                );
+            }
+        }
+        let own = vec![cable.id.clone()];
+        let (Some(a), Some(b)) = (wiring.port(ends[0]), wiring.port(ends[1])) else {
+            found("rack-cable-dangling", "A cable is plugged into a port that no longer exists.".into(), own);
+            continue;
+        };
+        let name = |(device, port): (&Device, &nexmap_model::Interface)| {
+            format!("{} port {}", device.name, port.name)
+        };
+        let (from, to) = (name(a), name(b));
+        let differs = |x: &Option<String>, y: &Option<String>| match (x.as_deref(), y.as_deref()) {
+            (Some(x), Some(y)) if !x.is_empty() && !y.is_empty() && !x.eq_ignore_ascii_case(y) => {
+                Some((x.to_owned(), y.to_owned()))
+            }
+            _ => None,
+        };
+        if let Some((x, y)) = differs(&a.1.speed, &b.1.speed) {
+            found(
+                "rack-speed-mismatch",
+                format!("{from} is {x} and {to} is {y}, so the link runs at the lower speed or not at all."),
+                own.clone(),
+            );
+        }
+        if is_power_port(a.0, a.1) != is_power_port(b.0, b.1) {
+            let (power, data) = if is_power_port(a.0, a.1) { (&from, &to) } else { (&to, &from) };
+            found(
+                "rack-power-data-mismatch",
+                format!("{power} is a power outlet and {data} is a data port. No cable joins the two."),
+                own.clone(),
+            );
+        } else if let Some((x, y)) = differs(&a.1.kind, &b.1.kind) {
+            // Two power connectors always differ: a C14 goes into a C13.
+            if !is_power_port(a.0, a.1) {
+                found("rack-media-mismatch", format!("{from} is {x} and {to} is {y}."), own.clone());
+            }
+        }
+        if let (Some(x), Some(y)) = (a.1.vlan, b.1.vlan)
+            && x != y
+        {
+            found(
+                "rack-vlan-mismatch",
+                format!("{from} is on VLAN {x} and {to} is on VLAN {y}, so untagged traffic changes VLAN."),
+                own.clone(),
+            );
+        }
+        let mounted = [a.0, b.0].map(|d| fleet.is_mounted(d));
+        for (device, mounted) in [a.0, b.0].into_iter().zip(mounted) {
+            if !mounted {
+                let objects = vec![cable.id.clone(), device.id.clone()];
+                found(
+                    "rack-endpoint-unmounted",
+                    format!("{} has a cable but is not in a rack.", device.name),
+                    objects,
+                );
+            }
+        }
+        if mounted == [true, true] && a.0.rack_id != b.0.rack_id && cable.length_ft.is_none() {
+            found(
+                "rack-crossrack-nolength",
+                format!("The cable from {from} to {to} runs between racks and has no length."),
+                own,
+            );
+        }
+    }
+    out
+}
+
+/// Checks a document's cabling.
+pub fn cabling_findings(document: &nexmap_model::Document) -> Vec<Finding> {
+    let wiring = Wiring::new(document);
+    check_cabling(&Fleet::new(document), &wiring, &wiring.circuits())
+}
+
+/// Devices joined by data runs. Runs between the same two devices are one edge,
+/// since a bundle is not a loop. Panels are not devices here: a run through one
+/// joins the gear at its ends.
+struct Graph<'a> {
+    ids: Vec<&'a Id>,
+    /// Neighbours, each with the number of runs to it.
+    near: Vec<Vec<(usize, usize)>>,
+    /// The runs that close a ring.
+    loops: Vec<usize>,
+}
+
+impl<'a> Graph<'a> {
+    fn new(circuits: &'a [Circuit]) -> Self {
+        let mut index: HashMap<&Id, usize> = HashMap::new();
+        let mut ids: Vec<&Id> = Vec::new();
+        let mut edges: HashMap<(usize, usize), usize> = HashMap::new();
+        let mut order = Vec::new();
+        for (i, circuit) in circuits.iter().enumerate().filter(|(_, c)| !c.power) {
+            let [a, b] = [&circuit.a.device_id, &circuit.b.device_id].map(|id| {
+                *index.entry(id).or_insert_with(|| {
+                    ids.push(id);
+                    ids.len() - 1
+                })
+            });
+            if a == b {
+                continue;
+            }
+            let edge = (a.min(b), a.max(b));
+            let count = edges.entry(edge).or_default();
+            if *count == 0 {
+                order.push((edge, i));
+            }
+            *count += 1;
+        }
+        let mut near = vec![Vec::new(); ids.len()];
+        let mut parent: Vec<usize> = (0..ids.len()).collect();
+        fn root(parent: &mut [usize], mut at: usize) -> usize {
+            while parent[at] != at {
+                parent[at] = parent[parent[at]];
+                at = parent[at];
+            }
+            at
+        }
+        let mut loops = Vec::new();
+        for ((a, b), i) in order {
+            let runs = edges[&(a, b)];
+            near[a].push((b, runs));
+            near[b].push((a, runs));
+            let (ra, rb) = (root(&mut parent, a), root(&mut parent, b));
+            if ra == rb { loops.push(i) } else { parent[ra] = rb }
+        }
+        Self { ids, near, loops }
+    }
+
+    /// Devices whose loss splits the network, and pairs joined by the only cable
+    /// between two parts of it. A lone uplink to a leaf is normal and left out.
+    fn weak_points(&self) -> (Vec<&'a Id>, Vec<(&'a Id, &'a Id)>) {
+        const NEW: usize = usize::MAX;
+        let count = self.ids.len();
+        let (mut found_at, mut low) = (vec![NEW; count], vec![0; count]);
+        let mut cut = vec![false; count];
+        let mut bridges = Vec::new();
+        let mut clock = 0;
+        for start in 0..count {
+            if found_at[start] != NEW {
+                continue;
+            }
+            (found_at[start], low[start]) = (clock, clock);
+            clock += 1;
+            let mut branches = 0;
+            // Node, the node it was reached from, and its next neighbour to try.
+            let mut stack = vec![(start, NEW, 0)];
+            while let Some((node, from, next)) = stack.last_mut() {
+                let (node, from) = (*node, *from);
+                if let Some(&(to, _)) = self.near[node].get(*next) {
+                    *next += 1;
+                    if found_at[to] == NEW {
+                        (found_at[to], low[to]) = (clock, clock);
+                        clock += 1;
+                        branches += usize::from(node == start);
+                        stack.push((to, node, 0));
+                    } else if to != from {
+                        low[node] = low[node].min(found_at[to]);
+                    }
+                    continue;
+                }
+                stack.pop();
+                if from == NEW {
+                    continue;
+                }
+                low[from] = low[from].min(low[node]);
+                cut[from] |= from != start && low[node] >= found_at[from];
+                let single = || self.near[from].iter().any(|(n, runs)| *n == node && *runs == 1);
+                if low[node] > found_at[from]
+                    && self.near[node].len() > 1
+                    && self.near[from].len() > 1
+                    && single()
+                {
+                    bridges.push((self.ids[from], self.ids[node]));
+                }
+            }
+            cut[start] |= branches > 1;
+        }
+        let cuts = (0..count).filter(|i| cut[*i]).map(|i| self.ids[i]).collect();
+        (cuts, bridges)
+    }
+}
+
+/// Units that blow the other way from the rest of their rack, and whether the
+/// rack blows from front to rear. On a tie, front to rear is right.
+pub fn against_the_airflow<'a>(gear: &[&'a Device]) -> (Vec<&'a Device>, bool) {
+    let blows = |way: Airflow| {
+        gear.iter().copied().filter(move |d| d.airflow.as_ref().unwrap_or(&Airflow::FrontToRear) == &way)
+    };
+    let forward: Vec<&Device> =
+        blows(Airflow::FrontToRear).filter(|d| crate::gear::is_full_depth(&d.device_type)).collect();
+    let backward: Vec<&Device> = blows(Airflow::RearToFront).collect();
+    let front_to_rear = forward.len() >= backward.len();
+    let odd = if front_to_rear { backward } else { forward };
+    (if odd.len() == gear.len() { Vec::new() } else { odd }, front_to_rear)
+}
+
+#[cfg(test)]
+mod tests {
+    use nexmap_model::{DeviceType::*, Interface, RackCable};
+
+    use super::*;
+    use crate::testing::*;
+
+    fn switch(id: &str) -> Device {
+        with_ports(racked(id, Switch, 1, 1), 4)
+    }
+    fn codes(devices: Vec<Device>, cables: Vec<RackCable>) -> Vec<&'static str> {
+        cabling_findings(&document([rack("r1", 42), rack("r2", 42)], devices, cables))
+            .iter()
+            .map(|f| f.code)
+            .collect()
+    }
+    /// Joins switches named by one letter, each run on ports of its own.
+    fn net(runs: &[&str]) -> Vec<&'static str> {
+        let mut used: HashMap<&str, usize> = HashMap::new();
+        let mut names = HashSet::new();
+        let cables = runs
+            .iter()
+            .enumerate()
+            .map(|(i, run)| {
+                let mut end = |name| {
+                    names.insert(name);
+                    let n = used.entry(name).or_default();
+                    *n += 1;
+                    format!("{name}-{}", *n - 1)
+                };
+                let ((a, b), (pa, pb)) = (run.split_at(1), (end(&run[..1]), end(&run[1..])));
+                cable(&i.to_string(), (a, &pa), (b, &pb))
+            })
+            .collect();
+        codes(names.into_iter().map(switch).collect(), cables)
+    }
+    fn count(codes: &[&str], code: &str) -> usize {
+        codes.iter().filter(|c| **c == code).count()
+    }
+
+    #[test]
+    fn a_ring_is_a_loop_and_a_chain_or_a_bundle_is_not() {
+        assert_eq!(count(&net(&["ab", "bc", "ca"]), "rack-loop"), 1);
+        assert_eq!(count(&net(&["ab", "bc"]), "rack-loop"), 0);
+        assert_eq!(net(&["ab", "ab"]), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn the_middle_of_a_chain_is_a_weak_point_but_its_uplinks_are_not() {
+        assert_eq!(net(&["ab", "bc"]), ["rack-spof"]);
+        let two_rings = net(&["ab", "bc", "ca", "de", "ef", "fd", "cd"]);
+        assert_eq!(["rack-loop", "rack-spof", "rack-bridge"].map(|c| count(&two_rings, c)), [2, 2, 1]);
+        let doubled = net(&["ab", "bc", "ca", "de", "ef", "fd", "cd", "cd"]);
+        assert_eq!(count(&doubled, "rack-bridge"), 0, "a second cable is the fix");
+    }
+
+    #[test]
+    fn gear_joined_through_one_panel_is_not_a_loop_or_a_weak_point() {
+        let mut pp = panel("pp", 2);
+        (pp.rack_id, pp.ru) = (Some("r1".into()), Some(9));
+        let cables = vec![
+            cable("1", ("a", "a-0"), ("pp", "ppf1")),
+            cable("2", ("pp", "ppr1"), ("b", "b-0")),
+            cable("3", ("a", "a-1"), ("b", "b-1")),
+            cable("4", ("c", "c-0"), ("pp", "ppf2")),
+            cable("5", ("pp", "ppr2"), ("d", "d-0")),
+        ];
+        assert_eq!(
+            codes(vec![pp, switch("a"), switch("b"), switch("c"), switch("d")], cables),
+            Vec::<&str>::new()
+        );
+    }
+
+    #[test]
+    fn each_cable_is_checked_at_both_ends() {
+        let with = |port: Interface| {
+            let mut d = switch("b");
+            d.interfaces[0] = Interface { id: "b-0".into(), ..port };
+            d
+        };
+        let base =
+            Interface { speed: Some("1G".into()), kind: Some("rj45".into()), vlan: Some(10), ..port("x") };
+        let check = |far: Interface| {
+            let mut a = switch("a");
+            a.interfaces[0] = Interface { id: "a-0".into(), ..base.clone() };
+            codes(vec![a, with(far)], vec![cable("1", ("a", "a-0"), ("b", "b-0"))])
+        };
+        assert_eq!(check(Interface { kind: Some("RJ45".into()), ..base.clone() }), Vec::<&str>::new());
+        assert_eq!(check(Interface { speed: Some("10G".into()), ..base.clone() }), ["rack-speed-mismatch"]);
+        assert_eq!(check(Interface { kind: Some("sfp+".into()), ..base.clone() }), ["rack-media-mismatch"]);
+        assert_eq!(check(Interface { vlan: Some(20), ..base.clone() }), ["rack-vlan-mismatch"]);
+        assert_eq!(
+            check(Interface { kind: Some("C13".into()), ..base.clone() }),
+            ["rack-power-data-mismatch"]
+        );
+    }
+
+    #[test]
+    fn loose_ends_are_reported() {
+        let far = Device { rack_id: Some("r2".into()), ..switch("b") };
+        let long = RackCable { length_ft: None, ..cable("1", ("a", "a-0"), ("b", "b-0")) };
+        assert_eq!(codes(vec![switch("a"), far], vec![long]), ["rack-crossrack-nolength"]);
+        let off = with_ports(device("b", Switch), 1);
+        assert_eq!(
+            codes(vec![switch("a"), off], vec![cable("1", ("a", "a-0"), ("b", "b-0"))]),
+            ["rack-endpoint-unmounted"]
+        );
+        assert_eq!(
+            codes(vec![switch("a")], vec![cable("1", ("a", "a-0"), ("b", "b-0"))]),
+            ["rack-cable-dangling"]
+        );
+        let shared = vec![cable("1", ("a", "a-0"), ("b", "b-0")), cable("2", ("a", "a-0"), ("b", "b-1"))];
+        assert_eq!(codes(vec![switch("a"), switch("b")], shared), ["rack-port-shared"]);
+    }
+
+    #[test]
+    fn the_odd_ones_out_fight_the_airflow() {
+        let blowing = |id: &str, airflow| Device { airflow, ..switch(id) };
+        let odd = |gear: &[Device]| -> Vec<String> {
+            against_the_airflow(&gear.iter().collect::<Vec<_>>()).0.iter().map(|d| d.name.clone()).collect()
+        };
+        let back = |id| blowing(id, Some(Airflow::RearToFront));
+        assert!(odd(&[switch("a"), switch("b")]).is_empty());
+        assert!(odd(&[back("a"), back("b")]).is_empty());
+        assert_eq!(odd(&[switch("a"), back("b")]), ["b"]);
+        assert_eq!(odd(&[switch("a"), back("b"), back("c")]), ["a"]);
+        assert!(odd(&[switch("a"), blowing("b", Some(Airflow::Side))]).is_empty());
+    }
+}
