@@ -1,0 +1,516 @@
+//! The choices each kind of export has.
+
+use std::sync::Arc;
+
+use gpui_kit::{
+    component::{ActiveTheme as _, Sizable as _, input::Input},
+    prelude::FluentBuilder as _,
+    *,
+};
+use nexmap_export::{
+    Export,
+    config::Syntax,
+    labels::{self, Fields, SheetSize, Style},
+    pages::Pages,
+    sheet::Paper,
+};
+use nexmap_plan::colour::ColourBy;
+
+use super::{
+    bits::{field, menu, mono, quiet, remark, segments, stepper, toggle},
+    export::{ExportEvent, ExportWindow},
+    formats::{
+        Choices, ConfigRow, Cut, Drawn, Ground, Kind, LabelChoices, Picture, RackPicture, Reach, Sealed,
+        StockPick,
+    },
+};
+use crate::ui::{Tone, eyebrow};
+
+/// Something a label can carry: its id, its name, and where it is switched.
+type Printed = (&'static str, &'static str, fn(&mut Fields) -> &mut bool);
+
+impl ExportWindow {
+    pub(super) fn render_options(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut out: Vec<AnyElement> = Vec::new();
+        let kind = self.choices.kind;
+        if kind == Kind::Labels && self.choices.label.stock == StockPick::Own {
+            self.ensure_own(window, cx);
+        }
+        let c = &self.choices;
+        let page = kind == Kind::Pdf
+            || kind == Kind::InstallPacket
+            || (kind == Kind::RackDrawing && c.rack_picture == RackPicture::Pdf);
+        match kind {
+            Kind::Diagram => {
+                let types = [(Picture::Png, "PNG"), (Picture::Jpg, "JPG"), (Picture::Svg, "SVG")];
+                let choose = Self::pick(cx, |c, v| c.picture = v);
+                out.push(
+                    field("File type", segments("picture", "File type", &types, c.picture, cx, choose), cx)
+                        .into_any_element(),
+                );
+            }
+            Kind::RackDrawing => {
+                let types = [(RackPicture::Pdf, "PDF"), (RackPicture::Png, "PNG"), (RackPicture::Svg, "SVG")];
+                let choose = Self::pick(cx, |c, v| c.rack_picture = v);
+                out.push(
+                    field(
+                        "File type",
+                        segments("rack-picture", "File type", &types, c.rack_picture, cx, choose),
+                        cx,
+                    )
+                    .into_any_element(),
+                );
+            }
+            Kind::Documentation => {
+                let types = [(false, "Web page"), (true, "Markdown")];
+                let choose = Self::pick(cx, |c, v| c.markdown = v);
+                out.push(
+                    field("File type", segments("document", "File type", &types, c.markdown, cx, choose), cx)
+                        .into_any_element(),
+                );
+            }
+            _ => {}
+        }
+        if kind.reach() != Cut::Whole {
+            out.push(self.render_reach(cx));
+        }
+        let drawn = match kind {
+            Kind::Diagram | Kind::Pdf | Kind::Viewer | Kind::Package => true,
+            Kind::Documentation => !c.markdown,
+            _ => false,
+        };
+        if drawn {
+            self.diagram_options(&mut out, cx);
+        }
+        if kind == Kind::RackDrawing {
+            out.push(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1p5()
+                    .child(eyebrow("Show", cx))
+                    .child(toggle("rear", "The back", c.rear, cx, Self::pick(cx, |c, v| c.rear = v)))
+                    .child(toggle(
+                        "rack-cables",
+                        "Patch cables",
+                        c.cables,
+                        cx,
+                        Self::pick(cx, |c, v| c.cables = v),
+                    ))
+                    .child(toggle("rack-names", "Names", c.names, cx, Self::pick(cx, |c, v| c.names = v)))
+                    .into_any_element(),
+            );
+        }
+        if page || kind == Kind::Package {
+            let papers = [(Paper::A4, "A4"), (Paper::A3, "A3"), (Paper::Letter, "Letter")];
+            let choose = Self::pick(cx, |c, v| c.paper = v);
+            out.push(
+                field("Paper", segments("paper", "Paper", &papers, c.paper, cx, choose), cx)
+                    .into_any_element(),
+            );
+        }
+        if kind == Kind::Pdf {
+            let ways = [(true, "Landscape"), (false, "Portrait")];
+            let choose = Self::pick(cx, |c, v| c.landscape = v);
+            out.push(segments("way", "Orientation", &ways, c.landscape, cx, choose).into_any_element());
+            let spreads: Vec<(Pages, SharedString)> = vec![
+                (Pages::Auto, "Whatever reads best".into()),
+                (Pages::One, "One page".into()),
+                (Pages::Sheets, "Sheets with an index".into()),
+                (Pages::Areas, "A page for each zone or site".into()),
+            ];
+            let choose = Self::pick(cx, |c, v| c.pages = v);
+            out.push(
+                field("Pages", menu("spread", "Pages", &c.pages, spreads, choose), cx).into_any_element(),
+            );
+        }
+        let sized = (kind == Kind::Diagram && c.picture != Picture::Svg)
+            || (kind == Kind::RackDrawing && c.rack_picture == RackPicture::Png)
+            || kind == Kind::Package;
+        if sized {
+            let sizes = [(1, "1×"), (2, "2×"), (3, "3×"), (4, "4×")];
+            let choose = Self::pick(cx, |c, v| c.scale = v);
+            let name = if kind == Kind::Package { "Size of the PNG" } else { "Size" };
+            out.push(
+                field(name, segments("scale", name, &sizes, c.scale, cx, choose), cx).into_any_element(),
+            );
+        }
+        match kind {
+            Kind::Package => self.package_options(&mut out, cx),
+            Kind::Labels => self.label_options(&mut out, cx),
+            Kind::Configs => self.config_options(&mut out, cx),
+            Kind::SafeCopy => {
+                out.push(
+                    toggle(
+                        "keep-hardware",
+                        "Keep makers and models",
+                        c.keep_hardware,
+                        cx,
+                        Self::pick(cx, |c, v| c.keep_hardware = v),
+                    )
+                    .into_any_element(),
+                );
+                out.push(
+                    quiet(
+                        "They say what the gear is, which a vendor may need. They also say which faults it has.",
+                        cx,
+                    )
+                    .into_any_element(),
+                );
+                out.push(
+                    remark(
+                        Tone::Warning,
+                        "Someone who already knows your network may still recognise its shape.",
+                        cx,
+                    )
+                    .into_any_element(),
+                );
+            }
+            Kind::RackDrawing | Kind::InstallPacket | Kind::Cables | Kind::PowerCords | Kind::PartsList
+                if c.covers() != Reach::All =>
+            {
+                out.push(
+                    quiet("Cables that run to other racks are included, with the far rack named.", cx)
+                        .into_any_element(),
+                );
+            }
+            _ => {}
+        }
+        out
+    }
+
+    fn render_reach(&self, cx: &Context<Self>) -> AnyElement {
+        let kind = self.choices.kind;
+        let racks_only = kind.reach() == Cut::Racks;
+        let all = if racks_only || kind == Kind::Labels { "All racks" } else { "The whole design" };
+        let mut picks: Vec<(Reach, SharedString)> = vec![(Reach::All, all.into())];
+        if !racks_only && self.selected > 0 {
+            picks.push((Reach::Selection, format!("What is selected ({})", self.selected).into()));
+        }
+        picks.extend(
+            self.racks.iter().map(|(id, name)| (Reach::Rack(id.clone()), format!("Rack {name}").into())),
+        );
+        let choose = Self::pick(cx, |c, v| {
+            c.reach = v;
+            c.label.page = 0;
+        });
+        field("Include", menu("reach", "Include", &self.choices.covers(), picks, choose), cx)
+            .into_any_element()
+    }
+
+    fn diagram_options(&self, out: &mut Vec<AnyElement>, cx: &Context<Self>) {
+        let c = &self.choices;
+        let styles = [(Drawn::Flat, "Flat"), (Drawn::Iso, "3D"), (Drawn::Blueprint, "Blueprint")];
+        let choose = Self::pick(cx, |c, v| c.projection = v);
+        out.push(
+            field("Style", segments("style", "Style", &styles, c.projection, cx, choose), cx)
+                .into_any_element(),
+        );
+        if c.projection == Drawn::Blueprint {
+            if c.kind == Kind::Diagram {
+                out.push(quiet("A blueprint has its own paper and a title block.", cx).into_any_element());
+            }
+        } else if matches!(c.kind, Kind::Diagram | Kind::Viewer) {
+            let mut grounds = vec![(Ground::White, "White"), (Ground::Dark, "Dark")];
+            if c.kind == Kind::Diagram && c.picture != Picture::Jpg {
+                grounds.push((Ground::Clear, "None"));
+            }
+            let choose = Self::pick(cx, |c, v| c.ground = v);
+            out.push(
+                field("Background", segments("ground", "Background", &grounds, c.ground, cx, choose), cx)
+                    .into_any_element(),
+            );
+        }
+        let mut colours: Vec<(Option<ColourBy>, SharedString)> = vec![(None, "Nothing".into())];
+        colours.extend(ColourBy::ALL.iter().map(|by| (Some(*by), by.label().into())));
+        let choose = Self::pick(cx, |c, v| c.colour_by = v);
+        out.push(
+            field("Colour by", menu("colour", "Colour by", &c.colour_by, colours, choose), cx)
+                .into_any_element(),
+        );
+        out.push(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1p5()
+                .child(eyebrow("Show", cx))
+                .child(toggle("names", "Names and labels", c.labels, cx, Self::pick(cx, |c, v| c.labels = v)))
+                .child(toggle("risks", "Weak points", c.risks, cx, Self::pick(cx, |c, v| c.risks = v)))
+                .into_any_element(),
+        );
+    }
+
+    fn package_options(&self, out: &mut Vec<AnyElement>, cx: &Context<Self>) {
+        let c = &self.choices;
+        out.push(
+            toggle("configs", "Starter configs", c.configs, cx, Self::pick(cx, |c, v| c.configs = v))
+                .into_any_element(),
+        );
+        out.push(match &c.sealed {
+            Sealed::Plain => {
+                quiet("Anyone with the package can open everything in it.", cx).into_any_element()
+            }
+            Sealed::Protected(_) => remark(
+                Tone::Warning,
+                "Only the project file stays protected, as it was last saved. Anyone can read the pictures, lists and documents beside it.",
+                cx,
+            )
+            .into_any_element(),
+            Sealed::Unread(why) => remark(Tone::Bad, why.clone(), cx).into_any_element(),
+        });
+    }
+
+    fn config_options(&self, out: &mut Vec<AnyElement>, cx: &Context<Self>) {
+        let Some(row) = self.config_shown() else { return };
+        let picks = Syntax::ALL.iter().map(|s| (*s, s.label().into())).collect();
+        let id = row.id.clone();
+        let choose = Self::pick(cx, move |c, syntax| {
+            c.syntaxes.insert(id.clone(), syntax);
+        });
+        out.push(
+            field("Syntax", menu("syntax", "Syntax", &row.syntax, picks, choose), cx).into_any_element(),
+        );
+        if let Some(caution) = row.caution.clone() {
+            out.push(remark(Tone::Warning, caution, cx).into_any_element());
+        }
+        if row.unsupported {
+            out.push(
+                quiet("Save all leaves this device out until you pick a syntax.", cx).into_any_element(),
+            );
+        }
+        let theme = cx.theme();
+        let todos =
+            div().flex().flex_col().gap_2().child(eyebrow(format!("To do ({})", row.todos.len()), cx));
+        out.push(
+            if row.todos.is_empty() {
+                todos.child(quiet("None. The design holds all this config needs.", cx))
+            } else {
+                todos.children(row.todos.iter().take(100).map(|(text, ports)| {
+                    div()
+                        .pl_2()
+                        .border_l_2()
+                        .border_color(Tone::Warning.colour(cx).opacity(0.6))
+                        .text_xs()
+                        .line_height(px(17.))
+                        .text_color(theme.foreground)
+                        .child(text.clone())
+                        .when(!ports.is_empty(), |el| {
+                            el.child(mono(ports.clone()).text_color(theme.muted_foreground))
+                        })
+                }))
+            }
+            .into_any_element(),
+        );
+    }
+
+    pub(super) fn copy_config(&mut self, text: &str, name: &SharedString, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
+        cx.emit(ExportEvent::Copied(name.clone()));
+    }
+
+    pub(super) fn save_config(&mut self, row: &ConfigRow, cx: &mut Context<Self>) {
+        let file = Export {
+            file_name: row.file_name.clone(),
+            media_type: "text/plain",
+            bytes: row.text.as_bytes().to_vec(),
+            notes: Vec::new(),
+        };
+        cx.emit(ExportEvent::Save { file: Arc::new(file), stay: true });
+    }
+
+    fn label_options(&self, out: &mut Vec<AnyElement>, cx: &Context<Self>) {
+        let l = &self.choices.label;
+        let kinds = [
+            (labels::Kind::Cables, "Cables"),
+            (labels::Kind::Devices, "Devices"),
+            (labels::Kind::Ports, "Ports"),
+        ];
+        let choose = Self::pick(cx, |c, v| {
+            c.label.kind = v;
+            c.label.page = 0;
+        });
+        out.push(
+            field("Label", segments("label-kind", "What to label", &kinds, l.kind, cx, choose), cx)
+                .into_any_element(),
+        );
+        let mut stocks: Vec<(StockPick, SharedString)> = labels::sheets()
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (StockPick::Sheet(i), format!("{}  ·  {}", s.name, s.note).into()))
+            .collect();
+        stocks.extend(labels::tapes().iter().enumerate().map(|(i, t)| (StockPick::Tape(i), t.name.into())));
+        stocks.push((StockPick::Own, "My own sheet".into()));
+        let choose = Self::pick(cx, |c, v| {
+            c.label.stock = v;
+            (c.label.start, c.label.page) = (1, 0);
+        });
+        out.push(field("Stock", menu("stock", "Stock", &l.stock, stocks, choose), cx).into_any_element());
+        if l.stock == StockPick::Own {
+            out.push(self.own_sheet(l, cx).into_any_element());
+        }
+
+        let styles = [(Style::Flat, "Flat"), (Style::Flag, "Flag")];
+        let choose = Self::pick(cx, |c, v| c.label.style = v);
+        let mut style = div().flex().flex_col().gap_2().child(eyebrow("How it goes on", cx)).child(segments(
+            "label-style",
+            "How it goes on",
+            &styles,
+            l.style,
+            cx,
+            choose,
+        ));
+        if l.style == Style::Flag {
+            style = style
+                .child(stepper(
+                    "label-cable",
+                    "Cable",
+                    l.cable,
+                    (2., 30., 0.5),
+                    "mm",
+                    cx,
+                    Self::pick(cx, |c, v| c.label.cable = v),
+                ))
+                .child(quiet(
+                    "Folds round the cable with the text on both faces. The strip in the middle stays blank.",
+                    cx,
+                ));
+        }
+        out.push(style.into_any_element());
+
+        let fields: &[Printed] = match l.kind {
+            labels::Kind::Cables => &[
+                ("label-name", "Cable label", |f| &mut f.cable_label),
+                ("label-near", "This end", |f| &mut f.near),
+                ("label-far", "Far end", |f| &mut f.far),
+                ("label-colour", "Colour", |f| &mut f.colour),
+                ("label-length", "Length", |f| &mut f.length),
+                ("label-unit", "Rack and unit", |f| &mut f.rack_unit),
+            ],
+            labels::Kind::Devices => &[
+                ("label-model", "Make and model", |f| &mut f.model),
+                ("label-tag", "Asset tag", |f| &mut f.asset_tag),
+                ("label-unit", "Rack and unit", |f| &mut f.rack_unit),
+            ],
+            labels::Kind::Ports => &[
+                ("label-panel", "Panel", |f| &mut f.panel),
+                ("label-to", "Where it goes", |f| &mut f.goes_to),
+                ("label-unused", "Unused ports", |f| &mut f.unused),
+                ("label-unit", "Rack and unit", |f| &mut f.rack_unit),
+            ],
+        };
+        let qr: Printed = ("label-qr", "QR code", |f| &mut f.qr);
+        let mut now = l.fields;
+        out.push(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1p5()
+                .child(eyebrow("Print on it", cx))
+                .children(fields.iter().chain([&qr]).map(|(id, name, of)| {
+                    let of = *of;
+                    let change = Self::pick(cx, move |c: &mut Choices, v| *of(&mut c.label.fields) = v);
+                    toggle(id, name, *of(&mut now), cx, change)
+                }))
+                .when(l.fields.qr, |el| {
+                    el.child(quiet("The code holds the full path as plain text. It is not a web link.", cx))
+                })
+                .into_any_element(),
+        );
+        let mut print = div().flex().flex_col().gap_1p5().child(eyebrow("Printing", cx)).child(stepper(
+            "label-copies",
+            "Copies of each",
+            l.copies as f64,
+            (1., 20., 1.),
+            "",
+            cx,
+            Self::pick(cx, |c, v: f64| c.label.copies = v as usize),
+        ));
+        if l.sheet().is_some() {
+            print = print
+                .child(stepper(
+                    "label-right",
+                    "Move right",
+                    l.nudge.0,
+                    (-10., 10., 0.5),
+                    "mm",
+                    cx,
+                    Self::pick(cx, |c, v| c.label.nudge.0 = v),
+                ))
+                .child(stepper(
+                    "label-down",
+                    "Move down",
+                    l.nudge.1,
+                    (-10., 10., 0.5),
+                    "mm",
+                    cx,
+                    Self::pick(cx, |c, v| c.label.nudge.1 = v),
+                ))
+                .child(quiet(
+                    "Print at 100%, not “fit to page”. If the print lands slightly off, move it here.",
+                    cx,
+                ));
+        }
+        out.push(print.into_any_element());
+    }
+
+    fn own_sheet(&self, l: &LabelChoices, cx: &Context<Self>) -> Div {
+        const NAMES: [&str; 6] = [
+            "Label width",
+            "Label height",
+            "From the left edge",
+            "From the top edge",
+            "Gap across",
+            "Gap down",
+        ];
+        let pages = [(SheetSize::A4, "A4"), (SheetSize::Letter, "Letter")];
+        let problem = l.own.sheet().problem();
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(segments(
+                "own-page",
+                "Page",
+                &pages,
+                l.own.page,
+                cx,
+                Self::pick(cx, |c, v| c.label.own.page = v),
+            ))
+            .child(stepper(
+                "own-columns",
+                "Across",
+                l.own.columns as f64,
+                (1., 20., 1.),
+                "",
+                cx,
+                Self::pick(cx, |c, v: f64| c.label.own.columns = v as usize),
+            ))
+            .child(stepper(
+                "own-rows",
+                "Down",
+                l.own.rows as f64,
+                (1., 60., 1.),
+                "",
+                cx,
+                Self::pick(cx, |c, v: f64| c.label.own.rows = v as usize),
+            ))
+            .children(self.own.iter().zip(NAMES).map(|(input, name)| {
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .text_sm()
+                    .child(div().min_w_0().child(name))
+                    .child(
+                        div().w(px(84.)).flex_none().child(
+                            Input::new(input)
+                                .small()
+                                .suffix(mono("mm").text_color(cx.theme().muted_foreground))
+                                .aria_label(format!("{name}, in millimetres")),
+                        ),
+                    )
+            }))
+            .children(problem.map(|p| remark(Tone::Bad, p, cx)))
+    }
+}

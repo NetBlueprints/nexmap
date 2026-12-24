@@ -1,0 +1,1555 @@
+//! The import window: choose, see what would change, then change it.
+
+use std::{path::PathBuf, sync::Arc};
+
+use gpui_kit::{
+    component::{
+        ActiveTheme as _, Disableable as _, Sizable as _,
+        button::{Button, ButtonVariants as _},
+        input::{Input as TextField, InputEvent, InputState},
+        scroll::ScrollableElement as _,
+    },
+    prelude::FluentBuilder as _,
+    *,
+};
+use nexmap_art::{Icon, Scene};
+use nexmap_import::{
+    Applied, Field, Group, Preview, Source, StencilChoice, TableKind, Target, Totals, limits::MAX_INPUT_BYTES,
+};
+use nexmap_model::{DeviceType, Document, Id};
+
+use super::{
+    Close, Go, PasteHere,
+    bits::{Frame, key, menu, mono, notes, nothing, quiet, scene, scrolls, segments, toggle, working},
+    review::{Controls, Input, Map, Read, Review, Trouble, digest, summary},
+    save::{count, guard},
+};
+use crate::{
+    assets::icon,
+    audio::{self, Sound},
+    editor::{Event, Notice, Session},
+    theme::Signal,
+    ui::{Tone, eyebrow},
+};
+
+const ROW: f32 = 34.;
+/// Devices of command output that are listed for matching.
+const SPEAKERS: usize = 200;
+/// Devices offered while looking for one by name.
+const OFFERED: usize = 8;
+
+pub enum ImportEvent {
+    Close,
+    Imported {
+        applied: Applied,
+        words: SharedString,
+    },
+    /// The file is a project. Open it instead.
+    OpenProject(PathBuf),
+}
+
+enum Step {
+    Start,
+    Reading,
+    Failed(Trouble),
+    Review,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Show {
+    All,
+    Only(Group),
+}
+
+/// A line of the list: the name of a section, or a row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Line {
+    Section(usize),
+    Row(usize),
+}
+
+/// Looking for the device that some output came from.
+struct Matching {
+    key: String,
+    input: Entity<InputState>,
+    _typed: Subscription,
+}
+
+type Adjust = Box<dyn FnOnce(&mut Preview) + Send>;
+
+pub struct ImportWindow {
+    session: Entity<Session>,
+    /// The design as it was when this opened, and its revision.
+    design: Document,
+    revision: u64,
+    step: Step,
+    /// What was chosen, in the person's words.
+    name: SharedString,
+    path: Option<PathBuf>,
+    /// Away while it is being worked on.
+    preview: Option<Preview>,
+    review: Option<Review>,
+    maps: Arc<Vec<Map>>,
+    /// Changes made while the preview was away.
+    waiting: Vec<Adjust>,
+    applying: bool,
+    problem: Option<SharedString>,
+    show: Show,
+    lines: Arc<Vec<Line>>,
+    cursor: usize,
+    matching: Option<Matching>,
+    /// Counts readings, so that one called off is ignored.
+    round: u64,
+    focus: FocusHandle,
+    first: FocusHandle,
+    list_focus: FocusHandle,
+    list: UniformListScrollHandle,
+    _notices: Subscription,
+}
+
+impl EventEmitter<ImportEvent> for ImportWindow {}
+
+impl Focusable for ImportWindow {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        match self.step {
+            Step::Review => self.list_focus.clone(),
+            _ => self.first.clone(),
+        }
+    }
+}
+
+impl ImportWindow {
+    pub fn new(session: Entity<Session>, cx: &mut Context<Self>) -> Self {
+        // An enforced rule may take the import back. Its reason belongs here, not
+        // behind this window.
+        let notices = cx.subscribe(&session, |this: &mut Self, _, event: &Event, cx| {
+            if let Event::Notice(Notice { text, refused: true }) = event {
+                this.problem = Some(text.clone());
+                cx.notify();
+            }
+        });
+        let (design, revision) = {
+            let session = session.read(cx);
+            (session.document().clone(), session.editor().revision())
+        };
+        Self {
+            session,
+            design,
+            revision,
+            step: Step::Start,
+            name: SharedString::default(),
+            path: None,
+            preview: None,
+            review: None,
+            maps: Arc::default(),
+            waiting: Vec::new(),
+            applying: false,
+            problem: None,
+            show: Show::All,
+            lines: Arc::default(),
+            cursor: 0,
+            matching: None,
+            round: 0,
+            focus: cx.focus_handle(),
+            first: cx.focus_handle().tab_stop(true),
+            list_focus: cx.focus_handle().tab_stop(true),
+            list: UniformListScrollHandle::new(),
+            _notices: notices,
+        }
+    }
+
+    pub fn review(&self) -> Option<&Review> {
+        self.review.as_ref()
+    }
+
+    /// Why nothing could be read, if it could not.
+    pub fn trouble(&self) -> Option<SharedString> {
+        match &self.step {
+            Step::Failed(trouble) => Some(trouble.why.clone()),
+            _ => self.problem.clone(),
+        }
+    }
+
+    /// Reads a file or some text, and shows what is in it.
+    pub fn take(&mut self, input: Input, window: &mut Window, cx: &mut Context<Self>) {
+        (self.name, self.path) = match &input {
+            Input::File(path) => {
+                let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
+                (name.unwrap_or_default().into(), Some(path.clone()))
+            }
+            Input::Text(_) => ("Pasted text".into(), None),
+        };
+        self.round += 1;
+        (self.preview, self.review, self.problem, self.matching) = (None, None, None, None);
+        self.waiting.clear();
+        self.step = Step::Reading;
+        self.focus.focus(window, cx);
+        let (design, selected, round) = (self.design.clone(), self.selected(cx), self.round);
+        let read = cx.background_spawn(async move {
+            // A fault while reading is trouble like any other.
+            guard(|| Ok(digest(input, &design, selected)))
+                .unwrap_or_else(|why| Err(Trouble { why, project: false }))
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let read = read.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if this.round == round {
+                    this.receive(read, window, cx);
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Shows what was read.
+    pub fn receive(&mut self, read: Result<Read, Trouble>, window: &mut Window, cx: &mut Context<Self>) {
+        match read {
+            Ok(Read { preview, review, maps }) => {
+                (self.preview, self.maps) = (Some(preview), maps);
+                self.step = Step::Review;
+                (self.show, self.cursor) = (Show::All, 0);
+                if self.name.is_empty() {
+                    self.name = "Pasted text".into();
+                }
+                self.look_at(review);
+                self.list_focus.focus(window, cx);
+                audio::play(Sound::Open, cx);
+            }
+            Err(trouble) => {
+                self.step = Step::Failed(trouble);
+                self.first.focus(window, cx);
+                audio::play(Sound::Error, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    fn look_at(&mut self, review: Review) {
+        self.review = Some(review);
+        self.arrange();
+    }
+
+    /// Lays the lines out again for the group being shown.
+    fn arrange(&mut self) {
+        let Some(review) = &self.review else { return };
+        let mut lines = Vec::with_capacity(review.rows.len());
+        let mut section = usize::MAX;
+        for (i, row) in review.rows.iter().enumerate() {
+            if let Show::Only(group) = self.show
+                && row.group != group
+            {
+                continue;
+            }
+            if row.section != section {
+                section = row.section;
+                lines.push(Line::Section(section));
+            }
+            lines.push(Line::Row(i));
+        }
+        self.lines = Arc::new(lines);
+        self.cursor = self.cursor.min(self.lines.len().saturating_sub(1));
+        if matches!(self.lines.get(self.cursor), Some(Line::Section(_))) {
+            self.cursor += 1;
+        }
+    }
+
+    /// The device the person had selected, when it is only one.
+    fn selected(&self, cx: &App) -> Option<Id> {
+        let selection = self.session.read(cx).selection();
+        let mut devices = selection.iter().filter(|id| self.design.devices.contains(id.as_str()));
+        devices.next().cloned().filter(|_| devices.next().is_none())
+    }
+
+    pub fn start_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.round += 1;
+        self.step = Step::Start;
+        (self.preview, self.review, self.problem, self.matching) = (None, None, None, None);
+        self.first.focus(window, cx);
+        cx.notify();
+    }
+
+    fn choose_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let chosen = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Import".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let chosen = chosen.await;
+            let _ = this.update_in(cx, |this, window, cx| match chosen {
+                Ok(Ok(Some(paths))) => {
+                    if let Some(path) = paths.into_iter().next() {
+                        this.take(Input::File(path), window, cx);
+                    }
+                }
+                Ok(Err(error)) => {
+                    this.problem = Some(format!("The file chooser could not be opened. {error}").into());
+                    cx.notify();
+                }
+                Ok(Ok(None)) | Err(_) => {}
+            });
+        })
+        .detach();
+    }
+
+    /// Reads what was copied. It never goes through a text field, which a very
+    /// large paste could hold up.
+    pub fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match copied(cx) {
+            Some(input) => self.take(input, window, cx),
+            None => {
+                self.problem =
+                    Some("There is no text to paste. Copy some rows or command output first.".into());
+                audio::play(Sound::Error, cx);
+                cx.notify();
+            }
+        }
+    }
+
+    /// Changes how the source is understood, and works out the outcome again.
+    pub fn adjust(&mut self, change: impl FnOnce(&mut Preview) + Send + 'static, cx: &mut Context<Self>) {
+        self.waiting.push(Box::new(change));
+        self.work(cx);
+        cx.notify();
+    }
+
+    fn work(&mut self, cx: &mut Context<Self>) {
+        if self.waiting.is_empty() || self.applying {
+            return;
+        }
+        // Whoever has the preview now sees to the rest when it comes back.
+        let Some(mut preview) = self.preview.take() else { return };
+        let changes = std::mem::take(&mut self.waiting);
+        let (design, round) = (self.design.clone(), self.round);
+        let worked = cx.background_spawn(async move {
+            guard(|| {
+                for change in changes {
+                    change(&mut preview);
+                }
+                preview.refresh(&design);
+                let review = Review::new(&preview, &design);
+                Ok((preview, review))
+            })
+        });
+        cx.spawn(async move |this, cx| {
+            let worked = worked.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.round != round {
+                    return;
+                }
+                match worked {
+                    Ok((preview, review)) => {
+                        this.preview = Some(preview);
+                        this.look_at(review);
+                        this.work(cx);
+                    }
+                    Err(why) => this.step = Step::Failed(Trouble { why, project: false }),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Ticks or unticks a row, with the devices it cannot do without.
+    pub fn tick(&mut self, row: usize, on: bool, cx: &mut Context<Self>) {
+        let Some(review) = &self.review else { return };
+        let rows = review.with_needs(row, on);
+        self.tick_all(rows, on, cx);
+    }
+
+    fn tick_all(&mut self, rows: Vec<usize>, on: bool, cx: &mut Context<Self>) {
+        let Some(review) = &mut self.review else { return };
+        let mut ids = std::collections::HashSet::new();
+        for row in rows {
+            if let Some(row) = review.rows.get_mut(row) {
+                row.on = on;
+                ids.insert(row.id.clone());
+            }
+        }
+        review.settle();
+        let change = move |preview: &mut Preview| {
+            for change in preview.changes.iter_mut().filter(|c| ids.contains(&c.id)) {
+                change.on = on;
+            }
+        };
+        match &mut self.preview {
+            Some(preview) => {
+                change(preview);
+                review.totals = preview.totals();
+            }
+            None => self.waiting.push(Box::new(change)),
+        }
+        audio::play(Sound::Toggle, cx);
+        cx.notify();
+    }
+
+    /// Makes the ticked changes, as one step to undo.
+    pub fn apply(&mut self, cx: &mut Context<Self>) {
+        if self.applying || !self.waiting.is_empty() || self.is_idle() {
+            return;
+        }
+        let Some(preview) = self.preview.take() else { return };
+        self.applying = true;
+        self.problem = None;
+        let (design, round) = (self.design.clone(), self.round);
+        let words = summary(&preview.totals());
+        let applied = cx.background_spawn(async move {
+            guard(|| {
+                let mut changed = design;
+                let applied = preview.apply(&mut changed);
+                Ok((preview, changed, applied))
+            })
+        });
+        cx.spawn(async move |this, cx| {
+            let applied = applied.await;
+            let _ = this.update(cx, |this, cx| {
+                this.applying = false;
+                if this.round != round {
+                    return;
+                }
+                match applied {
+                    Ok((preview, changed, applied)) => {
+                        let same = this.session.read(cx).editor().revision() == this.revision;
+                        let done = this.session.update(cx, |session, cx| {
+                            session.edit("Import", cx, |design| {
+                                if same {
+                                    *design = changed;
+                                } else {
+                                    // The design moved on, so the changes are made to it as it is now.
+                                    preview.apply(design);
+                                }
+                            })
+                        });
+                        if done {
+                            cx.emit(ImportEvent::Imported { applied, words: words.into() });
+                        } else {
+                            this.problem.get_or_insert("The design already holds all of this.".into());
+                            this.preview = Some(preview);
+                        }
+                    }
+                    Err(why) => this.step = Step::Failed(Trouble { why, project: false }),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn is_idle(&self) -> bool {
+        self.review.as_ref().is_none_or(|r| r.totals == Totals::default())
+    }
+
+    fn move_cursor(&mut self, by: isize, cx: &mut Context<Self>) {
+        let last = self.lines.len().saturating_sub(1);
+        let mut to = self.cursor.saturating_add_signed(by).min(last);
+        if matches!(self.lines.get(to), Some(Line::Section(_))) {
+            // A heading is stepped over, the way the cursor was going.
+            to = if by < 0 && to > 0 { to - 1 } else { to + 1 };
+        }
+        self.cursor = to.min(last);
+        self.list.scroll_to_item(self.cursor, ScrollStrategy::Nearest);
+        cx.notify();
+    }
+
+    fn list_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        match event.keystroke.key.as_str() {
+            "up" => self.move_cursor(-1, cx),
+            "down" => self.move_cursor(1, cx),
+            "pageup" => self.move_cursor(-12, cx),
+            "pagedown" => self.move_cursor(12, cx),
+            "home" => self.move_cursor(isize::MIN, cx),
+            "end" => self.move_cursor(isize::MAX, cx),
+            "space" => {
+                if let (Some(Line::Row(row)), Some(review)) = (self.lines.get(self.cursor), &self.review) {
+                    let (row, on) = (*row, review.rows.get(*row).is_some_and(|r| r.on));
+                    self.tick(row, !on, cx);
+                }
+            }
+            _ => return,
+        }
+        cx.stop_propagation();
+    }
+
+    /// Shows only what disagrees with the design.
+    pub fn show_conflicts(&mut self, cx: &mut Context<Self>) {
+        self.show_only(Show::Only(Group::Conflict), cx);
+    }
+
+    fn show_only(&mut self, show: Show, cx: &mut Context<Self>) {
+        (self.show, self.cursor) = (show, 0);
+        self.arrange();
+        self.list.scroll_to_item(0, ScrollStrategy::Top);
+        cx.notify();
+    }
+
+    pub(super) fn look_for(&mut self, key: String, window: &mut Window, cx: &mut Context<Self>) {
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Type a device's name"));
+        let typed = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| match event {
+            InputEvent::Change => cx.notify(),
+            InputEvent::PressEnter { .. } => {
+                if let Some((id, _)) = this.offers(cx).into_iter().next() {
+                    this.settle_match(Target::Existing(id), window, cx);
+                }
+            }
+            _ => {}
+        });
+        input.update(cx, |input, cx| input.focus(window, cx));
+        self.matching = Some(Matching { key, input, _typed: typed });
+        cx.notify();
+    }
+
+    fn settle_match(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(matching) = self.matching.take() {
+            self.list_focus.focus(window, cx);
+            self.match_to(matching.key, target, cx);
+        }
+    }
+
+    /// Says which device of the design some output came from.
+    pub fn match_to(&mut self, key: String, target: Target, cx: &mut Context<Self>) {
+        self.adjust(
+            move |preview| {
+                if let Source::Output(output) = &mut preview.source {
+                    output.choose(&key, target);
+                }
+            },
+            cx,
+        );
+    }
+
+    fn offers(&self, cx: &App) -> Vec<(Id, SharedString)> {
+        let Some(matching) = &self.matching else { return Vec::new() };
+        let typed = matching.input.read(cx).value().trim().to_lowercase();
+        let named = self.design.devices.iter().filter_map(|d| {
+            let name = nexmap_engine::topology::display_name(d);
+            let found = typed.is_empty()
+                || name.to_lowercase().contains(&typed)
+                || d.management_ip.as_deref().is_some_and(|ip| ip.starts_with(&typed));
+            found.then(|| (d.id.clone(), SharedString::from(name.to_owned())))
+        });
+        named.take(OFFERED).collect()
+    }
+
+    /// Whether Escape was for something inside this window.
+    fn step_back(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.matching.take().is_some() {
+            self.list_focus.focus(window, cx);
+            cx.notify();
+            return true;
+        }
+        false
+    }
+
+    fn render_start(&self, trouble: Option<&Trouble>, window: &Window, cx: &mut Context<Self>) -> Div {
+        let theme = cx.theme();
+        let spark = Signal::of(cx).spark;
+        let roomy = window.viewport_size().height > px(700.);
+        let ask: [(&str, &str); 6] = [
+            ("Neighbours and links", "show cdp neighbors detail"),
+            ("Ports, VLANs and speeds", "show interfaces status"),
+            ("VLAN names", "show vlan brief"),
+            ("Addresses", "show ip interface brief"),
+            ("Models and serial numbers", "show inventory"),
+            ("All of it", "show running-config"),
+        ];
+        let reads: [(&str, &str); 5] = [
+            ("Spreadsheet", "CSV or TSV: devices, links, subnets or VLANs"),
+            ("Drawing", "Visio .vsdx, draw.io, GraphML"),
+            ("Scan or export", "Nmap XML, NetBox JSON, topology JSON"),
+            ("Command output", "A .txt or .log from a switch or router"),
+            ("Size", "Up to 20 MB"),
+        ];
+        let table = |title: &'static str, rows: Vec<(&'static str, &'static str)>, code: bool| {
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(div().pb_1p5().child(eyebrow(title, cx)))
+                .children(rows.into_iter().map(|(name, about)| {
+                    div()
+                        .flex()
+                        .gap_3()
+                        .py_1()
+                        .border_t_1()
+                        .border_color(theme.table_row_border)
+                        .text_xs()
+                        .line_height(px(18.))
+                        .child(div().w(relative(0.42)).flex_none().child(name))
+                        .child(if code {
+                            mono(about).flex_1().min_w_0()
+                        } else {
+                            quiet(about, cx).flex_1().min_w_0()
+                        })
+                }))
+        };
+        let problem = trouble.map(|t| t.why.clone()).or(self.problem.clone());
+        let project = trouble.is_some_and(|t| t.project).then(|| self.path.clone()).flatten();
+        let title = if trouble.is_some() { "That could not be imported" } else { "Drop a file here" };
+        div()
+            .size_full()
+            .p_5()
+            .flex()
+            .flex_col()
+            .gap_5()
+            .child(
+                div()
+                    .id("import-drop")
+                    .debug_selector(|| "import-drop".into())
+                    .flex_1()
+                    .min_h(px(200.))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap_3()
+                    .border_1()
+                    .border_dashed()
+                    .border_color(theme.muted_foreground.opacity(0.45))
+                    .rounded(theme.radius)
+                    .drag_over::<ExternalPaths>(move |el, _, _, _| {
+                        el.border_color(spark).bg(spark.opacity(0.06))
+                    })
+                    .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
+                        if let Some(path) = paths.paths().first() {
+                            this.take(Input::File(path.clone()), window, cx);
+                        }
+                        cx.stop_propagation();
+                    }))
+                    .when(roomy || trouble.is_none(), |el| {
+                        let picture = if trouble.is_some() { Scene::PathBlocked } else { Scene::DropFile };
+                        el.child(scene(picture, if roomy { 170. } else { 110. }, cx))
+                    })
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+                    .children(problem.map(|why| {
+                        div()
+                            .id("import-problem")
+                            .debug_selector(|| "import-problem".into())
+                            .role(Role::Alert)
+                            .aria_label(why.clone())
+                            .max_w(px(480.))
+                            .text_center()
+                            .text_sm()
+                            .text_color(if trouble.is_some() {
+                                theme.muted_foreground
+                            } else {
+                                Tone::Bad.colour(cx)
+                            })
+                            .child(why)
+                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .children(project.map(|path| {
+                                Button::new("import-open-project")
+                                    .primary()
+                                    .label("Open the project")
+                                    .on_click(cx.listener(move |_, _, _, cx| {
+                                        cx.emit(ImportEvent::OpenProject(path.clone()));
+                                    }))
+                            }))
+                            .child(
+                                Button::new("import-choose")
+                                    .track_focus(&self.first)
+                                    .map(|b| {
+                                        if trouble.is_some_and(|t| t.project) {
+                                            b.outline()
+                                        } else {
+                                            b.primary()
+                                        }
+                                    })
+                                    .icon(icon(Icon::FolderOpen).size(px(15.)))
+                                    .label(if trouble.is_some() {
+                                        "Choose another file"
+                                    } else {
+                                        "Choose a file"
+                                    })
+                                    .on_click(
+                                        cx.listener(|this, _, window, cx| this.choose_file(window, cx)),
+                                    ),
+                            )
+                            .child(
+                                Button::new("import-paste")
+                                    .outline()
+                                    .icon(icon(Icon::Paste).size(px(15.)))
+                                    .label("Paste what you copied")
+                                    .on_click(cx.listener(|this, _, window, cx| this.paste(window, cx))),
+                            ),
+                    )
+                    .child(quiet(
+                        "Nothing in your design changes until you have seen what would be added.",
+                        cx,
+                    )),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .gap_8()
+                    .child(table("What it reads", reads.to_vec(), false))
+                    .child(table("Ask a switch, then paste", ask.to_vec(), true)),
+            )
+    }
+
+    fn render_controls(&self, cx: &mut Context<Self>) -> Div {
+        let Some(review) = &self.review else { return div() };
+        let mut out = div().p_4().flex().flex_col().gap_5();
+        out = out.child(
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(icon(source_icon(review.format)).size(px(18.)).flex_none())
+                .child(
+                    div()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::MEDIUM)
+                                .truncate()
+                                .child(self.name.clone()),
+                        )
+                        .child(quiet(review.format.label(), cx)),
+                ),
+        );
+        out = match &review.controls {
+            Controls::None => out,
+            Controls::Table { kind, headings, columns, unused } => {
+                let kinds = [
+                    (TableKind::Devices, "Devices"),
+                    (TableKind::Links, "Links"),
+                    (TableKind::Subnets, "Subnets"),
+                    (TableKind::Vlans, "VLANs"),
+                ];
+                let this = cx.entity().downgrade();
+                let choose = move |kind: TableKind, _: &mut Window, cx: &mut App| {
+                    let _ = this.update(cx, |this, cx| this.read_as(kind, cx));
+                };
+                out.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1p5()
+                        .child(eyebrow("Each row is one of your", cx))
+                        .child(segments("import-kind", "What the rows are", &kinds, *kind, cx, choose)),
+                )
+                .child(self.render_columns(headings, columns, cx))
+                .when(!unused.is_empty(), |el| {
+                    let named: Vec<&str> = unused.iter().take(12).map(String::as_str).collect();
+                    el.child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(eyebrow("Columns not used", cx))
+                            .child(quiet(named.join(", "), cx)),
+                    )
+                })
+            }
+            Controls::Drawing { pages, stencils, with_notes } => {
+                let this = cx.entity().downgrade();
+                out.child(self.render_pages(pages, cx)).child(self.render_stencils(stencils, cx)).child(
+                    toggle("import-notes", "Frames and loose text", *with_notes, cx, move |on, _, cx| {
+                        let _ = this.update(cx, |this, cx| {
+                            this.adjust(
+                                move |preview| {
+                                    if let Source::Drawing(drawing) = &mut preview.source {
+                                        drawing.with_notes = on;
+                                    }
+                                },
+                                cx,
+                            );
+                        });
+                    }),
+                )
+            }
+            Controls::Output { commands, speakers } => out
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(eyebrow("Found", cx))
+                        .child(quiet(first_capital(&commands.join(", ")), cx)),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .child(eyebrow("Which device is which", cx))
+                        .children(speakers.iter().take(SPEAKERS).map(|s| self.render_speaker(s, cx)))
+                        .when(speakers.len() > SPEAKERS, |el| {
+                            let more = count(speakers.len() - SPEAKERS, "more device", "more devices");
+                            el.child(quiet(format!("And {more}, matched by name."), cx))
+                        }),
+                ),
+        };
+        let title = match review.skipped {
+            0 if review.notes.is_empty() => "Left out".to_owned(),
+            0 => "Worth knowing".to_owned(),
+            n => format!("Left out ({n})"),
+        };
+        out.child(div().flex().flex_col().gap_2().child(eyebrow(title, cx)).child(
+            if review.notes.is_empty() {
+                quiet("None. Everything in it was read.", cx)
+            } else {
+                notes(Tone::Warning, review.notes.iter().take(100).cloned(), cx)
+            },
+        ))
+    }
+
+    /// Takes the rows of the table to be something else.
+    pub fn read_as(&mut self, kind: TableKind, cx: &mut Context<Self>) {
+        self.adjust(
+            move |preview| {
+                if let Source::Table(table) = &mut preview.source {
+                    table.set_kind(kind);
+                }
+            },
+            cx,
+        );
+    }
+
+    /// Reads a field from another column, or from none.
+    pub fn set_column(&mut self, field: Field, column: Option<usize>, cx: &mut Context<Self>) {
+        self.adjust(
+            move |preview| {
+                if let Source::Table(table) = &mut preview.source {
+                    table.set_column(field, column);
+                }
+            },
+            cx,
+        );
+    }
+
+    fn render_columns(
+        &self,
+        headings: &[SharedString],
+        columns: &[super::review::Column],
+        cx: &Context<Self>,
+    ) -> Div {
+        let bad = Tone::Bad.colour(cx);
+        div().flex().flex_col().gap_2().child(eyebrow("Match the columns", cx)).children(columns.iter().map(
+            |column| {
+                let mut picks: Vec<(Option<usize>, SharedString)> = vec![(None, "None".into())];
+                picks.extend(headings.iter().enumerate().map(|(i, h)| (Some(i), h.clone())));
+                let (this, field) = (cx.entity().downgrade(), column.field);
+                let choose = move |to: Option<usize>, _: &mut Window, cx: &mut App| {
+                    let _ = this.update(cx, |this, cx| this.set_column(field, to, cx));
+                };
+                div()
+                    .flex()
+                    .items_start()
+                    .gap_2()
+                    .child(
+                        div()
+                            .w(px(92.))
+                            .flex_none()
+                            .pt(px(4.))
+                            .text_xs()
+                            .when(column.missing, |el| el.text_color(bad))
+                            .child(column.field.label()),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(menu(
+                                key("column", column.field.label()),
+                                format!("Column for {}", column.field.label()),
+                                &column.column,
+                                picks,
+                                choose,
+                            ))
+                            .when(!column.sample.is_empty(), |el| {
+                                el.child(
+                                    mono(column.sample.clone())
+                                        .pt(px(2.))
+                                        .text_size(px(10.5))
+                                        .truncate()
+                                        .text_color(cx.theme().muted_foreground),
+                                )
+                            })
+                            .when(column.missing, |el| {
+                                el.child(
+                                    div().pt(px(2.)).text_xs().text_color(bad).child("Every row needs this."),
+                                )
+                            }),
+                    )
+            },
+        ))
+    }
+
+    fn render_pages(&self, pages: &[super::review::PageCard], cx: &Context<Self>) -> Div {
+        let theme = cx.theme();
+        let (ink, edge, ring) = (theme.foreground, theme.muted_foreground, theme.ring);
+        div().flex().flex_col().gap_2().child(eyebrow("Pages", cx)).child(
+            div().flex().flex_wrap().gap_2().children(pages.iter().enumerate().map(|(i, page)| {
+                let (on, map) = (page.on, self.maps.get(i).cloned());
+                let about = format!(
+                    "{}, {}",
+                    count(page.shapes, "shape", "shapes"),
+                    count(page.links, "link", "links")
+                );
+                div()
+                    .id(("import-page", i))
+                    .debug_selector(move || format!("import-page-{i}"))
+                    .role(Role::CheckBox)
+                    .aria_label(format!("{}, {about}", page.name))
+                    .aria_toggled(if on { Toggled::True } else { Toggled::False })
+                    .tab_index(0)
+                    .w(px(120.))
+                    .p_2()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .rounded(theme.radius)
+                    .border_1()
+                    .border_color(if on { ink } else { theme.border })
+                    .cursor_pointer()
+                    .hover(|el| el.bg(theme.muted))
+                    .focus_visible(|el| el.border_color(ring).border_2())
+                    .children(map.map(|map| {
+                        canvas(
+                            |_, _, _| (),
+                            move |bounds, (), window, _| paint_map(&map, on, ink, edge, bounds, window),
+                        )
+                        .w_full()
+                        .h(px(64.))
+                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .child(tick_box(on, cx))
+                            .child(div().min_w_0().truncate().text_xs().child(page.name.clone())),
+                    )
+                    .child(quiet(about, cx).text_size(px(10.5)))
+                    .on_click(cx.listener(move |this, _, _, cx| this.choose_page(i, !on, cx)))
+            })),
+        )
+    }
+
+    /// Brings a page of a drawing in, or leaves it out.
+    pub fn choose_page(&mut self, page: usize, on: bool, cx: &mut Context<Self>) {
+        self.adjust(
+            move |preview| {
+                if let Source::Drawing(drawing) = &mut preview.source {
+                    if on {
+                        drawing.chosen_pages.insert(page);
+                    } else {
+                        drawing.chosen_pages.remove(&page);
+                    }
+                }
+            },
+            cx,
+        );
+    }
+
+    fn render_stencils(&self, stencils: &[super::review::Stencil], cx: &Context<Self>) -> Div {
+        let list = div().flex().flex_col().gap_2().child(eyebrow("What the shapes are", cx));
+        if stencils.is_empty() {
+            return list.child(quiet("Tick a page to see what is on it.", cx));
+        }
+        list.children(stencils.iter().take(200).map(|stencil| {
+            let mut picks: Vec<(Option<StencilChoice>, SharedString)> = vec![
+                (None, if stencil.guess.is_empty() { "As it looks".into() } else { stencil.guess.clone() }),
+                (Some(StencilChoice::LeaveOut), "Leave out".into()),
+            ];
+            picks.extend(
+                DeviceType::ALL.iter().map(|t| (Some(StencilChoice::As(t.clone())), t.label().into())),
+            );
+            let (this, name) = (cx.entity().downgrade(), stencil.key.clone());
+            let choose = move |to: Option<StencilChoice>, _: &mut Window, cx: &mut App| {
+                let name = name.clone();
+                let _ = this.update(cx, |this, cx| {
+                    this.adjust(
+                        move |preview| {
+                            if let Source::Drawing(drawing) = &mut preview.source {
+                                match to {
+                                    Some(choice) => drawing.stencils.insert(name, choice),
+                                    None => drawing.stencils.remove(&name),
+                                };
+                            }
+                        },
+                        cx,
+                    );
+                });
+            };
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1p5()
+                                .when(!stencil.known, |el| {
+                                    el.child(
+                                        div()
+                                            .size(px(5.))
+                                            .flex_none()
+                                            .rounded_full()
+                                            .bg(Tone::Warning.colour(cx)),
+                                    )
+                                })
+                                .child(div().min_w_0().truncate().text_xs().child(stencil.name.clone())),
+                        )
+                        .child(quiet(stencil.about.clone(), cx).truncate()),
+                )
+                .child(div().w(px(112.)).flex_none().child(menu(
+                    key("stencil", &stencil.key),
+                    format!("{} is", stencil.name),
+                    &stencil.choice,
+                    picks,
+                    choose,
+                )))
+        }))
+    }
+
+    fn render_speaker(&self, speaker: &super::review::Speaker, cx: &mut Context<Self>) -> Div {
+        #[derive(Clone, PartialEq)]
+        enum To {
+            Device(Target),
+            Search,
+        }
+        let theme = cx.theme();
+        let unclear = speaker.found.is_unclear();
+        let mut picks: Vec<(To, SharedString)> = Vec::new();
+        if unclear {
+            picks.push((To::Device(Target::LeaveOut), "Choose a device".into()));
+        }
+        picks.extend(
+            speaker
+                .candidates
+                .iter()
+                .map(|(id, name)| (To::Device(Target::Existing(id.clone())), name.clone())),
+        );
+        picks.push((To::Device(Target::New), "A new device".into()));
+        if !unclear {
+            picks.push((To::Device(Target::LeaveOut), "Leave out".into()));
+        }
+        if !self.design.devices.is_empty() {
+            picks.push((To::Search, "Find another device…".into()));
+        }
+        let (this, name) = (cx.entity().downgrade(), speaker.key.clone());
+        let choose = move |to: To, window: &mut Window, cx: &mut App| {
+            let name = name.clone();
+            let _ = this.update(cx, |this, cx| match to {
+                To::Device(target) => this.match_to(name, target, cx),
+                To::Search => this.look_for(name, window, cx),
+            });
+        };
+        let looking = self.matching.as_ref().filter(|m| m.key == speaker.key);
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(mono(speaker.name.clone()).flex_1().min_w_0().truncate())
+                    .child(icon(Icon::ArrowRight).size(px(12.)).text_color(theme.muted_foreground))
+                    .child(div().w(px(136.)).flex_none().child(menu(
+                        key("speaker", &speaker.key),
+                        format!("{} is", speaker.name),
+                        &To::Device(speaker.found.target.clone()),
+                        picks,
+                        choose,
+                    ))),
+            )
+            .child(quiet(speaker.how, cx).when(unclear, |el| el.text_color(Tone::Warning.colour(cx))))
+            .children(looking.map(|matching| {
+                div()
+                    .p_2()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .rounded(theme.radius)
+                    .border_1()
+                    .border_color(theme.border)
+                    .child(TextField::new(&matching.input).small().aria_label("Find a device"))
+                    .children(self.offers(cx).into_iter().map(|(id, name)| {
+                        div()
+                            .id(key("offer", &id))
+                            .role(Role::Button)
+                            .aria_label(name.clone())
+                            .tab_index(0)
+                            .px_2()
+                            .py_1()
+                            .rounded(px(3.))
+                            .border_1()
+                            .border_color(transparent_black())
+                            .cursor_pointer()
+                            .hover(|el| el.bg(theme.muted))
+                            .focus_visible(|el| el.border_color(theme.ring))
+                            .child(mono(name))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.settle_match(Target::Existing(id.clone()), window, cx);
+                            }))
+                    }))
+            }))
+    }
+
+    fn render_list(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let Some(review) = &self.review else { return div() };
+        let theme = cx.theme();
+        let ring = self.list_focus.is_focused(window) && window.last_input_was_keyboard();
+        let groups = [
+            (Show::All, "All", review.rows.len()),
+            (Show::Only(Group::New), "New", review.count(Group::New)),
+            (Show::Only(Group::Changed), "Changed", review.count(Group::Changed)),
+            (Show::Only(Group::Conflict), "Conflicts", review.count(Group::Conflict)),
+        ];
+        let tabs = groups.into_iter().map(|(show, name, many)| {
+            let on = self.show == show;
+            div()
+                .id(key("import-show", name))
+                .debug_selector(move || format!("import-show-{name}"))
+                .role(Role::Tab)
+                .aria_label(format!("{name}, {many}"))
+                .aria_selected(on)
+                .tab_index(0)
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .h(px(28.))
+                .px_2()
+                .rounded(px(4.))
+                .border_1()
+                .border_color(transparent_black())
+                .cursor_pointer()
+                .text_sm()
+                .text_color(if on { theme.foreground } else { theme.muted_foreground })
+                .when(on, |el| el.bg(theme.muted).font_weight(FontWeight::MEDIUM))
+                .hover(|el| el.text_color(theme.foreground))
+                .focus_visible(|el| el.border_color(theme.ring))
+                .child(name)
+                .child(mono(many.to_string()).text_color(theme.muted_foreground))
+                .on_click(cx.listener(move |this, _, _, cx| this.show_only(show, cx)))
+        });
+        // A conflict replaces something that was typed, so it is never ticked along
+        // with the rest: only where conflicts are all that is showing.
+        let shown: Vec<usize> = self
+            .lines
+            .iter()
+            .filter_map(|l| if let Line::Row(i) = l { Some(*i) } else { None })
+            .filter(|i| self.show != Show::All || review.rows[*i].group != Group::Conflict)
+            .collect();
+        let every = !shown.is_empty() && shown.iter().all(|i| review.rows[*i].on);
+        let head = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_1()
+            .h(px(44.))
+            .px_3()
+            .border_b_1()
+            .border_color(theme.border)
+            .child(div().id("import-groups").role(Role::TabList).flex().gap_1().children(tabs))
+            .child(div().flex_1())
+            .child(
+                Button::new("import-all")
+                    .ghost()
+                    .small()
+                    .label(if every { "Untick all" } else { "Tick all" })
+                    .disabled(shown.is_empty())
+                    .on_click(cx.listener(move |this, _, _, cx| this.tick_all(shown.clone(), !every, cx))),
+            );
+        if self.lines.is_empty() {
+            let unmatched = matches!(&review.controls, Controls::Table { columns, .. } if columns.iter().any(|c| c.missing));
+            let (picture, title, hint): (_, _, SharedString) = match (self.show, review.notes.first()) {
+                (Show::All, _) if unmatched => (
+                    Scene::NoLinks,
+                    "Match the columns first",
+                    "Say on the left which column holds what.".into(),
+                ),
+                (Show::All, Some(note)) => (Scene::NoMatches, "Nothing to add", note.clone()),
+                (Show::All, None) => {
+                    (Scene::AllClear, "Nothing new in it", "Your design already holds all of this.".into())
+                }
+                (Show::Only(Group::Conflict), _) => {
+                    (Scene::AllClear, "No conflicts", "Nothing in it disagrees with your design.".into())
+                }
+                (Show::Only(_), _) => {
+                    (Scene::NoMatches, "None of these", "Look under another heading.".into())
+                }
+            };
+            return div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .child(head)
+                .child(nothing(picture, title, hint, cx).flex_1());
+        }
+        let warn = self.show == Show::Only(Group::Conflict);
+        let this = cx.entity().downgrade();
+        let lines = self.lines.clone();
+        let list = uniform_list("import-rows", lines.len(), move |range, window, cx| {
+            let wide = window.viewport_size().width >= px(1000.);
+            let Some(this) = this.upgrade() else { return Vec::new() };
+            let view = this.read(cx);
+            let Some(review) = &view.review else { return Vec::new() };
+            range
+                .filter_map(|at| {
+                    Some(render_line(at, *lines.get(at)?, review, at == view.cursor && ring, wide, &this, cx))
+                })
+                .collect()
+        });
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(head)
+            .when(warn, |el| {
+                el.child(
+                    div().flex_none().px_4().py_2().border_b_1().border_color(theme.border).child(quiet(
+                        "Your design says something else. Tick one to replace what is there.",
+                        cx,
+                    )),
+                )
+            })
+            .child(
+                div()
+                    .id("import-list")
+                    .debug_selector(|| "import-list".into())
+                    .role(Role::ListBox)
+                    .aria_label("Changes. Arrow keys move, space ticks.")
+                    .track_focus(&self.list_focus)
+                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.list_key(event, cx)))
+                    .flex_1()
+                    .min_h_0()
+                    .child(scrolls(list, &self.list)),
+            )
+    }
+
+    fn render_footer(&self, cx: &mut Context<Self>) -> Div {
+        let row = div().w_full().flex().items_center().gap_2();
+        let reviewing = matches!(self.step, Step::Review);
+        let words = match (&self.problem, &self.review) {
+            _ if self.applying => quiet("Making the changes", cx),
+            (Some(problem), Some(_)) => quiet(problem.clone(), cx).text_color(Tone::Bad.colour(cx)),
+            (_, Some(review)) if review.rows.is_empty() => quiet("There is nothing to import.", cx),
+            (_, Some(review)) => quiet(summary(&review.totals), cx).text_color(cx.theme().foreground),
+            _ => quiet("", cx),
+        };
+        let busy = self.applying || self.preview.is_none();
+        row.child(
+            div()
+                .id("import-summary")
+                .debug_selector(|| "import-summary".into())
+                .role(Role::Status)
+                .flex_1()
+                .min_w_0()
+                .child(words.text_sm()),
+        )
+        .when(reviewing, |el| {
+            el.child(
+                Button::new("import-again")
+                    .ghost()
+                    .label("Choose another")
+                    .on_click(cx.listener(|this, _, window, cx| this.start_again(window, cx))),
+            )
+        })
+        .child(
+            Button::new("import-cancel")
+                .outline()
+                .label("Cancel")
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(ImportEvent::Close))),
+        )
+        .when(reviewing, |el| {
+            el.child(
+                Button::new("import-apply")
+                    .primary()
+                    .label("Import")
+                    .loading(self.applying)
+                    .disabled(busy || self.is_idle())
+                    .on_click(cx.listener(|this, _, _, cx| this.apply(cx))),
+            )
+        })
+    }
+}
+
+/// What is on the clipboard that could be imported.
+pub fn copied(cx: &App) -> Option<Input> {
+    let item = cx.read_from_clipboard()?;
+    for entry in item.entries() {
+        if let ClipboardEntry::ExternalPaths(paths) = entry
+            && let Some(path) = paths.paths().first()
+        {
+            return Some(Input::File(path.clone()));
+        }
+    }
+    item.text().filter(|t| !t.trim().is_empty()).map(Input::Text)
+}
+
+fn first_capital(text: &str) -> String {
+    let mut letters = text.chars();
+    letters.next().map(|c| c.to_uppercase().to_string()).unwrap_or_default() + letters.as_str()
+}
+
+fn source_icon(format: nexmap_import::Format) -> Icon {
+    use nexmap_import::Format::*;
+    match format {
+        Table => Icon::Table,
+        Visio | DrawIo | GraphMl => Icon::Topology,
+        Nmap => Icon::Scan,
+        NetBox | Topology => Icon::Inventory,
+        CommandOutput => Icon::Terminal,
+    }
+}
+
+fn tick_box(on: bool, cx: &App) -> Div {
+    let theme = cx.theme();
+    div()
+        .flex_none()
+        .size(px(15.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(3.))
+        .border_1()
+        .border_color(if on { theme.primary } else { theme.muted_foreground.opacity(0.6) })
+        .when(on, |el| {
+            el.bg(theme.primary).text_color(theme.primary_foreground).child(icon(Icon::Check).size(px(11.)))
+        })
+}
+
+fn render_line(
+    at: usize,
+    line: Line,
+    review: &Review,
+    here: bool,
+    wide: bool,
+    this: &Entity<ImportWindow>,
+    cx: &App,
+) -> AnyElement {
+    let theme = cx.theme();
+    let row = match line {
+        Line::Section(section) => {
+            let name = review.sections.get(section).cloned().unwrap_or_default();
+            return div()
+                .w_full()
+                .h(px(ROW))
+                .px_4()
+                .flex()
+                .items_end()
+                .pb_1p5()
+                .border_b_1()
+                .border_color(theme.table_row_border)
+                .child(eyebrow(name, cx).truncate())
+                .into_any_element();
+        }
+        Line::Row(row) => row,
+    };
+    let Some(change) = review.rows.get(row) else { return div().h(px(ROW)).into_any_element() };
+    let (on, used) = (change.on, review.used.get(row).copied().unwrap_or(false));
+    let (tone, word) = match change.group {
+        Group::New => (Tone::Good, "New"),
+        Group::Changed => (Tone::Info, "Changed"),
+        Group::Conflict => (Tone::Warning, "Conflict"),
+    };
+    let lacks = if on && !used { review.lacks(row) } else { None };
+    let said = match &change.from {
+        Some(from) => format!("{word}: {}, from {from} to {}", change.label, change.to),
+        None => format!("{word}: {}, {}", change.label, change.to),
+    };
+    let value = div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .flex_1()
+        .min_w_0()
+        .overflow_hidden()
+        .when_some(change.from.clone(), |el, from| {
+            el.child(mono(from).truncate().line_through().text_color(theme.muted_foreground))
+                .child(icon(Icon::ArrowRight).size(px(11.)).flex_none().text_color(theme.muted_foreground))
+        })
+        .child(mono(change.to.clone()).min_w_0().truncate());
+    let this = this.downgrade();
+    div()
+        .id(("import-row", row))
+        .debug_selector({
+            let label = change.label.clone();
+            move || format!("import-row-{label}")
+        })
+        .role(Role::CheckBox)
+        .aria_label(said)
+        .aria_toggled(if on { Toggled::True } else { Toggled::False })
+        .w_full()
+        .h(px(ROW))
+        .px_4()
+        .flex()
+        .items_center()
+        .gap_3()
+        .border_b_1()
+        .border_color(theme.table_row_border)
+        .when(here, |el| el.bg(theme.muted))
+        .cursor_pointer()
+        .hover(|el| el.bg(theme.muted))
+        .child(tick_box(on, cx))
+        .child(
+            div()
+                .w(relative(if wide { 0.34 } else { 0.32 }))
+                .flex_none()
+                .truncate()
+                .text_sm()
+                .when(!used, |el| el.text_color(theme.muted_foreground))
+                .child(change.label.clone()),
+        )
+        .child(value.when(!used, |el| el.opacity(0.65)))
+        .children(lacks.map(|text| quiet(text, cx).flex_none().text_color(Tone::Warning.colour(cx))))
+        .children(
+            change
+                .source
+                .clone()
+                .filter(|_| wide)
+                .map(|s| quiet(s, cx).flex_none().max_w(px(130.)).truncate()),
+        )
+        .child(
+            div()
+                .w(px(70.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .text_xs()
+                .text_color(tone.colour(cx))
+                .child(div().size(px(5.)).rounded_full().bg(tone.colour(cx)))
+                .child(word),
+        )
+        .on_click(move |_, window, cx| {
+            let _ = this.update(cx, |this, cx| {
+                this.list_focus.focus(window, cx);
+                this.cursor = at;
+                this.tick(row, !on, cx);
+            });
+        })
+        .into_any_element()
+}
+
+fn paint_map(map: &Map, on: bool, ink: Hsla, edge: Hsla, bounds: Bounds<Pixels>, window: &mut Window) {
+    let room = super::bits::fitted(
+        Bounds::new(bounds.origin + point(px(6.), px(6.)), bounds.size - size(px(12.), px(12.))),
+        1.6,
+        1.,
+    );
+    let at = |[x, y]: [f32; 2]| room.origin + point(room.size.width * x, room.size.height * y);
+    let faded = if on { 1. } else { 0.4 };
+    for [a, b] in &map.lines {
+        let (Some(a), Some(b)) = (map.dots.get(*a), map.dots.get(*b)) else { continue };
+        let mut line = PathBuilder::stroke(px(1.));
+        line.move_to(at(*a));
+        line.line_to(at(*b));
+        if let Ok(line) = line.build() {
+            window.paint_path(line, edge.opacity(0.7 * faded));
+        }
+    }
+    for dot in &map.dots {
+        let square = Bounds::centered_at(at(*dot), size(px(5.), px(5.)));
+        window.paint_quad(fill(square, ink.opacity(faded)).corner_radii(px(1.)));
+    }
+}
+
+impl Render for ImportWindow {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let away = matches!(self.step, Step::Review) && self.preview.is_none();
+        let body = match &self.step {
+            Step::Start => self.render_start(None, window, cx),
+            Step::Failed(trouble) => {
+                let trouble = trouble.clone();
+                self.render_start(Some(&trouble), window, cx)
+            }
+            Step::Reading => div().size_full().flex().flex_col().child(working(cx)).child(
+                div()
+                    .id("import-reading")
+                    .role(Role::Status)
+                    .aria_label(format!("Reading {}", self.name))
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap_2()
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child(format!("Reading {}", self.name)))
+                    .child(quiet("You can cancel at any time. Nothing has been changed.", cx)),
+            ),
+            Step::Review => {
+                let wide = window.viewport_size().width >= px(1000.);
+                div()
+                    .size_full()
+                    .flex()
+                    .child(
+                        div()
+                            .id("import-controls")
+                            .w(px(if wide { 316. } else { 276. }))
+                            .flex_none()
+                            .h_full()
+                            .border_r_1()
+                            .border_color(cx.theme().border)
+                            .child(div().size_full().overflow_y_scrollbar().child(self.render_controls(cx))),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .flex()
+                            .flex_col()
+                            .child(div().flex_none().h(px(2.)).when(away, |el| el.child(working(cx))))
+                            .child(div().flex_1().min_h_0().child(self.render_list(window, cx))),
+                    )
+            }
+        };
+        let close = cx.entity().downgrade();
+        Frame {
+            id: "import-window",
+            title: "Import".into(),
+            about: format!("into {}", self.design.project.name).into(),
+            width: 1120.,
+            height: Some(760.),
+        }
+        .render(
+            &self.focus,
+            div().flex_1().min_h_0().child(body),
+            self.render_footer(cx),
+            window,
+            cx,
+            move |_, cx| {
+                let _ = close.update(cx, |_, cx| cx.emit(ImportEvent::Close));
+            },
+        )
+        .key_context("Transfer TransferImport")
+        .on_action(cx.listener(|this, _: &Close, window, cx| {
+            if !this.step_back(window, cx) {
+                cx.emit(ImportEvent::Close);
+            }
+        }))
+        .on_action(cx.listener(|this, _: &Go, _, cx| this.apply(cx)))
+        .on_action(cx.listener(|this, _: &PasteHere, window, cx| {
+            if !matches!(this.step, Step::Review) {
+                this.paste(window, cx);
+            }
+        }))
+    }
+}
+
+/// Text this long is not looked over quietly first; its window opens at once.
+pub const LONG: usize = 300_000;
+const _: () = assert!(LONG < MAX_INPUT_BYTES);

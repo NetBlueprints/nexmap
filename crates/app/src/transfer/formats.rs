@@ -1,0 +1,924 @@
+//! What can be exported, the choices each kind has, and making it. Nothing here
+//! touches the interface, so all of it runs on another thread.
+
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
+
+use gpui_kit::{Image, ImageFormat, SharedString};
+use jiff::{Timestamp, tz::TimeZone};
+use nexmap_art::Icon;
+use nexmap_engine::topology::display_name;
+use nexmap_export::{
+    Export,
+    config::{self, Configs, Fit, Syntax},
+    csv,
+    diagram::{self, DiagramOptions, Scope},
+    document::{self, Outline},
+    file_name,
+    labels::{self, CustomSheet, Fields, Job, JobOptions, LabelScope, Sheet, Stock, Style},
+    package::{self, PackageOptions},
+    pages::{self, Pages, PdfOptions},
+    racks::{self, ElevationOptions},
+    sheet::{Page, Paper},
+    viewer,
+};
+use nexmap_model::{Document, Id, Projection, to_json};
+use nexmap_plan::{
+    colour::ColourBy,
+    redact::{Dropped, RedactOptions, redact},
+};
+use nexmap_rack::{racks_in_order, schedules::Scope as RackScope};
+
+use super::save::count;
+
+/// Something a person can take away.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Kind {
+    Diagram,
+    RackDrawing,
+    Pdf,
+    Viewer,
+    Documentation,
+    InstallPacket,
+    Inventory,
+    Links,
+    Rules,
+    Cables,
+    PowerCords,
+    PowerStrips,
+    PartsList,
+    Configs,
+    Labels,
+    Package,
+    SafeCopy,
+}
+
+/// Kinds by what a person is after.
+pub const GROUPS: [(&str, &[Kind]); 5] = [
+    ("Picture", &[Kind::Diagram, Kind::RackDrawing]),
+    ("Document", &[Kind::Pdf, Kind::Viewer, Kind::Documentation, Kind::InstallPacket]),
+    (
+        "Data",
+        &[
+            Kind::Inventory,
+            Kind::Links,
+            Kind::Rules,
+            Kind::Cables,
+            Kind::PowerCords,
+            Kind::PowerStrips,
+            Kind::PartsList,
+        ],
+    ),
+    ("For the gear", &[Kind::Configs, Kind::Labels]),
+    ("Whole project", &[Kind::Package, Kind::SafeCopy]),
+];
+
+impl Kind {
+    pub fn all() -> impl Iterator<Item = Self> {
+        GROUPS.iter().flat_map(|(_, kinds)| kinds.iter().copied())
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Diagram => "Diagram",
+            Self::RackDrawing => "Rack drawing",
+            Self::Pdf => "PDF",
+            Self::Viewer => "Interactive page",
+            Self::Documentation => "Documentation",
+            Self::InstallPacket => "Install packet",
+            Self::Inventory => "Devices",
+            Self::Links => "Links",
+            Self::Rules => "Rules",
+            Self::Cables => "Cables",
+            Self::PowerCords => "Power cords",
+            Self::PowerStrips => "Power strips",
+            Self::PartsList => "Parts list",
+            Self::Configs => "Device configs",
+            Self::Labels => "Labels",
+            Self::Package => "Handoff package",
+            Self::SafeCopy => "Safe copy",
+        }
+    }
+
+    pub fn about(self) -> &'static str {
+        match self {
+            Self::Diagram => "A picture for a document, chat or slide.",
+            Self::RackDrawing => "Every rack from the front and the back.",
+            Self::Pdf => "For printing or sending. A large design spreads over readable sheets.",
+            Self::Viewer => "One web page anyone can open, pan and zoom. It works offline.",
+            Self::Documentation => "The design as built: inventory, addresses, ports, racks and findings.",
+            Self::InstallPacket => "The rack drawing with every cable, power cord and outlet.",
+            Self::Inventory => "Every device, for a spreadsheet.",
+            Self::Links => "Every connection, for a spreadsheet.",
+            Self::Rules => "Your declared rules, whether each holds, and what breaks it.",
+            Self::Cables => "Every patch cable with both ends, colour, label and length.",
+            Self::PowerCords => "Which device plugs into which outlet.",
+            Self::PowerStrips => "The load on every power strip and UPS.",
+            Self::PartsList => "What to order, one row for each make and model.",
+            Self::Configs => "A starting point for each device. Review every line before you use it.",
+            Self::Labels => "For cables, devices and patch panels, on sheets or tape.",
+            Self::Package => "Everything about the project in one ZIP.",
+            Self::SafeCopy => "The same design without its identity, to share with a vendor or a forum.",
+        }
+    }
+
+    pub fn icon(self) -> Icon {
+        match self {
+            Self::Diagram => Icon::Image,
+            Self::RackDrawing => Icon::Rack,
+            Self::Pdf => Icon::File,
+            Self::Viewer => Icon::ZoomIn,
+            Self::Documentation => Icon::Docs,
+            Self::InstallPacket => Icon::Tasks,
+            Self::Inventory => Icon::Inventory,
+            Self::Links => Icon::Link,
+            Self::Rules => Icon::Rule,
+            Self::Cables => Icon::Cable,
+            Self::PowerCords => Icon::Power,
+            Self::PowerStrips => Icon::Ups,
+            Self::PartsList => Icon::Table,
+            Self::Configs => Icon::Terminal,
+            Self::Labels => Icon::QrLabel,
+            Self::Package => Icon::Archive,
+            Self::SafeCopy => Icon::Redact,
+        }
+    }
+
+    /// Which parts of a design it can be cut down to.
+    pub fn reach(self) -> Cut {
+        match self {
+            Self::Diagram | Self::Pdf | Self::Viewer | Self::Inventory | Self::Links | Self::Labels => {
+                Cut::Anything
+            }
+            Self::RackDrawing
+            | Self::InstallPacket
+            | Self::Cables
+            | Self::PowerCords
+            | Self::PowerStrips
+            | Self::PartsList => Cut::Racks,
+            Self::Documentation | Self::Rules | Self::Configs | Self::Package | Self::SafeCopy => Cut::Whole,
+        }
+    }
+
+    pub fn needs_racks(self) -> bool {
+        self.reach() == Cut::Racks || self == Self::Labels
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cut {
+    Whole,
+    Racks,
+    Anything,
+}
+
+/// How much of the design to take.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Reach {
+    #[default]
+    All,
+    Selection,
+    Rack(Id),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Picture {
+    Png,
+    Jpg,
+    Svg,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RackPicture {
+    Png,
+    Svg,
+    Pdf,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Drawn {
+    #[default]
+    Flat,
+    Iso,
+    Blueprint,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ground {
+    White,
+    Dark,
+    Clear,
+}
+
+/// The project file that goes into a package.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Sealed {
+    #[default]
+    Plain,
+    /// The protected file as it is on disk.
+    Protected(Arc<Vec<u8>>),
+    /// It is protected, or may be, and could not be read. Never made plain instead.
+    Unread(String),
+}
+
+/// What to print on, by its place in the engine's lists.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StockPick {
+    Sheet(usize),
+    Tape(usize),
+    Own,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct LabelChoices {
+    pub kind: labels::Kind,
+    pub stock: StockPick,
+    pub own: CustomSheet,
+    pub style: Style,
+    pub cable: f64,
+    pub copies: usize,
+    /// The first free label on a part-used sheet, from 1.
+    pub start: usize,
+    pub nudge: (f64, f64),
+    pub fields: Fields,
+    /// The page shown.
+    pub page: usize,
+}
+
+impl LabelChoices {
+    pub fn stock(&self) -> Stock {
+        let own = Stock::Sheet(self.own.sheet());
+        match self.stock {
+            StockPick::Sheet(i) => labels::sheets().get(i).copied().map_or(own, Stock::Sheet),
+            StockPick::Tape(i) => labels::tapes().get(i).copied().map_or(own, Stock::Tape),
+            StockPick::Own => own,
+        }
+    }
+
+    pub fn sheet(&self) -> Option<Sheet> {
+        match self.stock() {
+            Stock::Sheet(sheet) => Some(sheet),
+            Stock::Tape(_) => None,
+        }
+    }
+}
+
+/// Everything chosen, for every kind at once, so going back finds it as it was.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Choices {
+    pub kind: Kind,
+    pub reach: Reach,
+    pub selection: HashSet<Id>,
+    pub picture: Picture,
+    pub rack_picture: RackPicture,
+    pub markdown: bool,
+    pub scale: u8,
+    pub ground: Ground,
+    pub projection: Drawn,
+    pub colour_by: Option<ColourBy>,
+    pub labels: bool,
+    pub risks: bool,
+    pub paper: Paper,
+    pub landscape: bool,
+    pub pages: Pages,
+    pub rear: bool,
+    pub cables: bool,
+    pub names: bool,
+    pub configs: bool,
+    pub syntaxes: HashMap<Id, Syntax>,
+    pub label: LabelChoices,
+    pub keep_hardware: bool,
+    pub sealed: Sealed,
+    /// `YYYY-MM-DD`, where the person is.
+    pub date: String,
+}
+
+impl Default for Choices {
+    fn default() -> Self {
+        Self {
+            kind: Kind::Diagram,
+            reach: Reach::All,
+            selection: HashSet::new(),
+            picture: Picture::Png,
+            rack_picture: RackPicture::Pdf,
+            markdown: false,
+            scale: 2,
+            ground: Ground::White,
+            projection: Drawn::Flat,
+            colour_by: None,
+            labels: true,
+            risks: false,
+            paper: Paper::A4,
+            landscape: true,
+            pages: Pages::Auto,
+            rear: true,
+            cables: true,
+            names: true,
+            configs: true,
+            syntaxes: HashMap::new(),
+            label: LabelChoices {
+                kind: labels::Kind::Cables,
+                stock: StockPick::Sheet(0),
+                own: CustomSheet::default(),
+                style: Style::Flat,
+                cable: 6.,
+                copies: 1,
+                start: 1,
+                nudge: (0., 0.),
+                fields: Fields::default(),
+                page: 0,
+            },
+            keep_hardware: true,
+            sealed: Sealed::Plain,
+            date: Timestamp::now().to_zoned_datetime(TimeZone::system()).strftime("%Y-%m-%d").to_string(),
+        }
+    }
+}
+
+const DARK: [u8; 3] = [0x0f, 0x0f, 0x0f];
+/// The longest side of a preview, in pixels.
+const PREVIEW: f64 = 1600.;
+/// Rows of a list that are shown before the file is saved.
+const ROWS: usize = 500;
+
+impl Choices {
+    /// The reach that this kind honours. One it does not have means all.
+    pub fn covers(&self) -> Reach {
+        match (self.kind.reach(), &self.reach) {
+            (Cut::Whole, _) | (Cut::Racks, Reach::Selection) => Reach::All,
+            (_, reach) => reach.clone(),
+        }
+    }
+
+    fn scope(&self, design: &Document) -> Scope {
+        match self.covers() {
+            Reach::All => Scope::Whole,
+            Reach::Selection => Scope::Only(self.selection.clone()),
+            Reach::Rack(rack) => Scope::Only(
+                design
+                    .devices
+                    .iter()
+                    .filter(|d| d.rack_id.as_ref() == Some(&rack))
+                    .map(|d| d.id.clone())
+                    .collect(),
+            ),
+        }
+    }
+
+    fn diagram(&self, design: &Document) -> DiagramOptions {
+        DiagramOptions {
+            scope: self.scope(design),
+            labels: self.labels,
+            colour_by: self.colour_by,
+            risks: self.risks,
+            ground: match self.ground {
+                Ground::White => Some([255; 3]),
+                Ground::Dark => Some(DARK),
+                Ground::Clear => None,
+            },
+            projection: match self.projection {
+                Drawn::Flat => Projection::Flat,
+                Drawn::Iso => Projection::Iso,
+                Drawn::Blueprint => Projection::Blueprint,
+            },
+            date: self.date.clone(),
+        }
+    }
+
+    fn elevation(&self) -> ElevationOptions {
+        ElevationOptions {
+            rear: self.rear,
+            cables: self.cables,
+            names: self.names,
+            ground: (self.ground != Ground::Clear).then_some([255; 3]),
+        }
+    }
+
+    fn label_scope(&self) -> LabelScope {
+        match self.covers() {
+            Reach::All => LabelScope::All,
+            Reach::Selection => LabelScope::Devices(self.selection.clone()),
+            Reach::Rack(rack) => LabelScope::Rack(rack),
+        }
+    }
+
+    pub fn job(&self, design: &Document) -> Job {
+        let chosen = &self.label;
+        let what = labels::labels(design, chosen.kind, &self.label_scope(), chosen.fields, false);
+        let mut options = JobOptions::new(chosen.stock());
+        options.style = chosen.style;
+        options.cable = chosen.cable;
+        options.copies = chosen.copies;
+        options.start = chosen.start;
+        options.nudge = chosen.nudge;
+        Job::new(&what, options)
+    }
+
+    /// Whether it takes long enough that it should wait to be asked for.
+    pub fn is_heavy(&self, design: &Document) -> bool {
+        let large = design.devices.len() + design.links.len() > 1500;
+        match self.kind {
+            Kind::Package => true,
+            Kind::Diagram if self.picture != Picture::Svg => large || self.scale > 2,
+            Kind::Diagram | Kind::Pdf | Kind::Viewer | Kind::Documentation | Kind::Configs => large,
+            Kind::RackDrawing | Kind::InstallPacket => design.racks.len() > 12,
+            Kind::Labels => design.rack_cables.len() > 1500,
+            _ => false,
+        }
+    }
+
+    /// Why there would be nothing in the file, and what to do about it.
+    pub fn nothing(&self, design: &Document) -> Option<(&'static str, &'static str)> {
+        if self.covers() == Reach::Selection && self.selection.is_empty() {
+            return Some(("Nothing is selected", "Select devices first, or include the whole design."));
+        }
+        if self.kind.needs_racks() && design.racks.is_empty() && self.covers() != Reach::Selection {
+            return Some(("There are no racks yet", "Add a rack in the rack designer. It will show here."));
+        }
+        match self.kind {
+            Kind::Diagram | Kind::Pdf | Kind::Viewer | Kind::Inventory | Kind::SafeCopy
+                if design.devices.is_empty() && design.objects.is_empty() =>
+            {
+                Some(("The design is empty", "Draw something first, or import a file."))
+            }
+            Kind::Links if design.links.is_empty() => Some((
+                "There are no links yet",
+                "Connect two devices on the diagram. They will be listed here.",
+            )),
+            Kind::Rules if design.invariants.is_empty() && design.custom_rules.is_empty() => {
+                Some(("There are no rules yet", "Declare one under Rules, and see here whether it holds."))
+            }
+            Kind::Configs if !design.devices.iter().any(config::is_configurable) => Some((
+                "Nothing here takes a config",
+                "Switches, routers, firewalls and servers do. Add one to the diagram.",
+            )),
+            _ => None,
+        }
+    }
+}
+
+/// The rack part of a reach, as the engine wants it.
+fn racked(reach: &Reach) -> RackScope<'_> {
+    match reach {
+        Reach::Rack(rack) => RackScope::Rack(rack.as_str()),
+        _ => RackScope::All,
+    }
+}
+
+/// Makes the finished file.
+pub fn make(design: &Document, choices: &Choices) -> Result<Export, String> {
+    let reach = choices.covers();
+    let scope = racked(&reach);
+    let diagram = choices.diagram(design);
+    let scale = f64::from(choices.scale);
+    let page = Page { paper: choices.paper, landscape: choices.landscape };
+    let words = |error: nexmap_export::ExportError| error.to_string();
+    Ok(match choices.kind {
+        Kind::Diagram => match choices.picture {
+            Picture::Png => diagram::png(design, &diagram, scale).map_err(words)?,
+            Picture::Jpg => diagram::jpg(design, &diagram, scale, 90).map_err(words)?,
+            Picture::Svg => diagram::svg(design, &diagram),
+        },
+        Kind::RackDrawing => {
+            let options = choices.elevation();
+            match choices.rack_picture {
+                RackPicture::Png => racks::elevation_png(design, scope, &options, scale).map_err(words)?,
+                RackPicture::Svg => racks::elevation_svg(design, scope, &options),
+                RackPicture::Pdf => racks::elevation_pdf(design, scope, &options, choices.paper),
+            }
+        }
+        Kind::Pdf => pages::pdf(design, &diagram, &PdfOptions { page, pages: choices.pages }),
+        Kind::Viewer => viewer::html(design, &diagram),
+        Kind::Documentation if choices.markdown => document::markdown(design, &choices.date),
+        Kind::Documentation => document::html(design, &diagram),
+        Kind::InstallPacket => racks::install_packet(design, scope, choices.paper, &choices.date),
+        Kind::Inventory => csv::inventory(design, &choices.scope(design)),
+        Kind::Links => csv::links(design, &choices.scope(design)),
+        Kind::Rules => csv::rules(design),
+        Kind::Cables => csv::cable_schedule(design, scope),
+        Kind::PowerCords => csv::power_cords(design, scope),
+        Kind::PowerStrips => csv::power_sources(design, scope),
+        Kind::PartsList => csv::bill_of_materials(design, scope),
+        Kind::Configs => config::all_configs(design, &choices.syntaxes).map_err(words)?,
+        Kind::Labels => labels::pdf(design, &choices.job(design))
+            .ok_or("There is nothing to label here. Pick another kind of label or another rack.")?,
+        Kind::Package => {
+            let project = match &choices.sealed {
+                Sealed::Plain => None,
+                Sealed::Protected(bytes) => Some(bytes.to_vec()),
+                Sealed::Unread(why) => return Err(why.clone()),
+            };
+            let options =
+                PackageOptions { diagram, scale, paper: choices.paper, configs: choices.configs, project };
+            package::handoff(design, &options).map_err(words)?
+        }
+        Kind::SafeCopy => {
+            let copy = redact(design, RedactOptions { keep_hardware: choices.keep_hardware }).document;
+            Export {
+                file_name: file_name(&copy.project.name, "nexmap"),
+                media_type: "application/json",
+                bytes: to_json(&copy).map_err(|e| e.to_string())?.into_bytes(),
+                notes: Vec::new(),
+            }
+        }
+    })
+}
+
+/// A picture ready to show.
+#[derive(Clone)]
+pub struct Shown {
+    pub image: Arc<Image>,
+    pub width: f32,
+    pub height: f32,
+}
+
+impl Shown {
+    fn png(bytes: Vec<u8>) -> Option<Self> {
+        // A PNG says its size at a fixed place in its first block.
+        let side = |at: usize| Some(u32::from_be_bytes(bytes.get(at..at + 4)?.try_into().ok()?) as f32);
+        let (width, height) = (side(16)?, side(20)?);
+        Some(Self { image: Arc::new(Image::from_bytes(ImageFormat::Png, bytes)), width, height })
+    }
+}
+
+#[derive(Clone)]
+pub struct ConfigRow {
+    pub id: Id,
+    pub name: SharedString,
+    pub icon: Icon,
+    pub syntax: Syntax,
+    /// Why the syntax is a guess or only an example.
+    pub caution: Option<SharedString>,
+    /// Left out of "save all" unless a syntax is chosen.
+    pub unsupported: bool,
+    pub file_name: String,
+    pub text: Arc<String>,
+    pub todos: Vec<(SharedString, SharedString)>,
+}
+
+/// What the middle of the window shows.
+#[derive(Clone)]
+pub enum View {
+    Picture {
+        shown: Shown,
+        /// Drawn on a page of paper, with this share of width to height.
+        paper: Option<f32>,
+        caption: Option<&'static str>,
+    },
+    Document {
+        outline: Arc<Outline>,
+        picture: Option<Shown>,
+    },
+    Text(Arc<Vec<SharedString>>),
+    Table {
+        headings: Vec<SharedString>,
+        rows: Arc<Vec<Vec<SharedString>>>,
+        total: usize,
+    },
+    Files(Vec<(SharedString, SharedString)>),
+    Configs(Arc<Vec<ConfigRow>>),
+    Labels {
+        shown: Shown,
+        pages: usize,
+        total: usize,
+        per_page: usize,
+        next_free: Option<usize>,
+    },
+    SafeCopy {
+        became: Vec<(SharedString, SharedString)>,
+        dropped: Dropped,
+        devices: usize,
+    },
+    Nothing(SharedString, SharedString),
+}
+
+fn sketch(design: &Document, choices: &Choices) -> Result<Shown, String> {
+    let options = choices.diagram(design);
+    let view = diagram::draw(design, &options).view;
+    let scale = (PREVIEW / view.width.max(view.height).max(1.)).clamp(0.01, 2.);
+    let export = diagram::png(design, &options, scale).map_err(|e| e.to_string())?;
+    Shown::png(export.bytes).ok_or_else(|| "The preview could not be drawn.".into())
+}
+
+fn sketch_racks(design: &Document, choices: &Choices) -> Result<Shown, String> {
+    let reach = choices.covers();
+    // The first rack stands for them all on a page, as each has a page of its own.
+    let paged = choices.kind == Kind::InstallPacket || choices.rack_picture == RackPicture::Pdf;
+    let first = racks_in_order(design).first().map(|r| r.id.clone());
+    let reach = match (reach, first) {
+        (Reach::All, Some(first)) if paged => Reach::Rack(first),
+        (reach, _) => reach,
+    };
+    let options =
+        if choices.kind == Kind::InstallPacket { ElevationOptions::default() } else { choices.elevation() };
+    let view = racks::elevation(design, racked(&reach), &options).view;
+    let scale = (PREVIEW / view.width.max(view.height).max(1.)).clamp(0.01, 2.);
+    let export = racks::elevation_png(design, racked(&reach), &options, scale).map_err(|e| e.to_string())?;
+    Shown::png(export.bytes).ok_or_else(|| "The preview could not be drawn.".into())
+}
+
+/// Makes what is shown before the file is saved.
+pub fn view(design: &Document, choices: &Choices) -> Result<View, String> {
+    if let Some((title, hint)) = choices.nothing(design) {
+        return Ok(View::Nothing(title.into(), hint.into()));
+    }
+    let shape = |landscape: bool| {
+        let (width, height) = Page { paper: choices.paper, landscape }.size();
+        Some((width / height) as f32)
+    };
+    Ok(match choices.kind {
+        Kind::Diagram => View::Picture { shown: sketch(design, choices)?, paper: None, caption: None },
+        Kind::Viewer => View::Picture {
+            shown: sketch(design, choices)?,
+            paper: None,
+            caption: Some(
+                "In the page, the drawing pans and zooms, and a click on a device shows its details.",
+            ),
+        },
+        Kind::Pdf => View::Picture {
+            shown: sketch(design, choices)?,
+            paper: shape(choices.landscape),
+            caption: Some("The whole diagram. In the file it is spread over as many pages as it needs."),
+        },
+        Kind::RackDrawing => {
+            let paged = choices.rack_picture == RackPicture::Pdf;
+            View::Picture {
+                shown: sketch_racks(design, choices)?,
+                paper: if paged { shape(true) } else { None },
+                caption: paged.then_some("The first page. Each rack has one of its own."),
+            }
+        }
+        Kind::InstallPacket => View::Picture {
+            shown: sketch_racks(design, choices)?,
+            paper: shape(true),
+            caption: Some("The first page. Cables, power cords and outlets follow as tables."),
+        },
+        Kind::Documentation if choices.markdown => {
+            let text = document::markdown(design, &choices.date);
+            let text = String::from_utf8_lossy(&text.bytes).into_owned();
+            View::Text(Arc::new(text.lines().map(|l| SharedString::from(l.to_owned())).collect()))
+        }
+        Kind::Documentation => View::Document {
+            outline: Arc::new(document::outline(design, &choices.date)),
+            picture: if design.devices.is_empty() { None } else { Some(sketch(design, choices)?) },
+        },
+        Kind::Inventory
+        | Kind::Links
+        | Kind::Rules
+        | Kind::Cables
+        | Kind::PowerCords
+        | Kind::PowerStrips
+        | Kind::PartsList => {
+            let export = make(design, choices)?;
+            let (mut rows, total) = cells(&String::from_utf8_lossy(&export.bytes), ROWS + 1);
+            if total <= 1 {
+                return Ok(View::Nothing(
+                    "Nothing to list".into(),
+                    "There is nothing of this kind in what you chose. Try the whole design.".into(),
+                ));
+            }
+            View::Table { headings: rows.remove(0), rows: Arc::new(rows), total: total - 1 }
+        }
+        Kind::Configs => View::Configs(Arc::new(configs(design, choices))),
+        Kind::Labels => {
+            let job = choices.job(design);
+            if job.pages == 0 {
+                return Ok(View::Nothing(
+                    "Nothing to label".into(),
+                    match choices.label.kind {
+                        labels::Kind::Cables => {
+                            "There are no patch cables here yet. Connect two ports in the rack designer."
+                        }
+                        labels::Kind::Devices => "There are no devices here to label.",
+                        labels::Kind::Ports => "There are no patch panels here yet.",
+                    }
+                    .into(),
+                ));
+            }
+            let page = choices.label.page.min(job.pages - 1);
+            let view = job.page(page).view;
+            let dots = (PREVIEW / view.width.max(view.height).max(1.) * 25.4).min(600.);
+            let png = labels::page_png(&job, page, dots).map_err(|e| e.to_string())?;
+            View::Labels {
+                shown: Shown::png(png).ok_or("The preview could not be drawn.")?,
+                pages: job.pages,
+                total: job.total,
+                per_page: job.per_page,
+                next_free: job.next_free,
+            }
+        }
+        Kind::Package => View::Files(contents(design, choices)),
+        Kind::SafeCopy => {
+            let copy = redact(design, RedactOptions { keep_hardware: choices.keep_hardware });
+            let became = design.devices.iter().take(200).filter_map(|d| {
+                let name = copy.names.get(&d.id)?;
+                Some((SharedString::from(display_name(d).to_owned()), name.clone().into()))
+            });
+            View::SafeCopy { became: became.collect(), dropped: copy.dropped, devices: design.devices.len() }
+        }
+    })
+}
+
+fn configs(design: &Document, choices: &Choices) -> Vec<ConfigRow> {
+    let all = Configs::new(design);
+    let mut rows: Vec<ConfigRow> = design
+        .devices
+        .iter()
+        .filter(|d| config::is_configurable(d))
+        .map(|device| {
+            let chosen = choices.syntaxes.get(&device.id).copied();
+            let made = all.build(device, chosen);
+            let fit = config::default_syntax(device).1;
+            let (caution, unsupported) = match (chosen, fit) {
+                (Some(_), _) | (None, Fit::Match) => (None, false),
+                (None, Fit::Guess(why)) => (Some(sentence(&why)), false),
+                (None, Fit::Unsupported(why)) => (Some(sentence(&why)), true),
+            };
+            ConfigRow {
+                id: device.id.clone(),
+                name: display_name(device).to_owned().into(),
+                icon: Icon::from_slug(device.device_type.as_str()).unwrap_or(Icon::Generic),
+                syntax: made.syntax,
+                caution,
+                unsupported,
+                file_name: made.file_name,
+                text: Arc::new(made.text),
+                todos: made
+                    .todos
+                    .into_iter()
+                    .map(|todo| (sentence(&todo.text), todo.ports.join(", ").into()))
+                    .collect(),
+            }
+        })
+        .collect();
+    rows.sort_by_cached_key(|row| row.name.to_lowercase());
+    rows
+}
+
+/// "no vendor is set" as a sentence of its own.
+fn sentence(text: &str) -> SharedString {
+    let mut letters = text.chars();
+    let first = letters.next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
+    format!("{first}{}{}", letters.as_str(), if text.ends_with('.') { "" } else { "." }).into()
+}
+
+/// What a package holds, as the engine packs it.
+fn contents(design: &Document, choices: &Choices) -> Vec<(SharedString, SharedString)> {
+    let devices = count(design.devices.len(), "device", "devices");
+    let mut files: Vec<(SharedString, SharedString)> = vec![
+        (
+            "project.nexmap".into(),
+            if matches!(choices.sealed, Sealed::Plain) {
+                "The editable project"
+            } else {
+                "The editable project, still protected by its password"
+            }
+            .into(),
+        ),
+        ("diagram.svg, .png, .pdf".into(), "The diagram, as you set it here".into()),
+        ("documentation.html, .md".into(), "The design as built".into()),
+        ("inventory.csv".into(), devices.into()),
+        ("links.csv".into(), count(design.links.len(), "link", "links").into()),
+    ];
+    if !design.invariants.is_empty() || !design.custom_rules.is_empty() {
+        files.push(("rules.csv".into(), "Your rules, and whether each holds".into()));
+    }
+    if !design.racks.is_empty() {
+        files.push((
+            "racks/".into(),
+            format!(
+                "{}: drawing, install packet, cables, power and parts",
+                count(design.racks.len(), "rack", "racks")
+            )
+            .into(),
+        ));
+    }
+    files.push(("validation-report.txt".into(), "Every issue NexMap found".into()));
+    if choices.configs {
+        let known = |d: &&nexmap_model::Device| {
+            config::is_configurable(d) && !matches!(config::default_syntax(d).1, Fit::Unsupported(_))
+        };
+        let configs = design.devices.iter().filter(known).count();
+        if configs > 0 {
+            files.push(("configs/".into(), count(configs, "starter config", "starter configs").into()));
+        }
+    }
+    files
+}
+
+/// The first rows of a CSV file, and how many it has.
+fn cells(text: &str, most: usize) -> (Vec<Vec<SharedString>>, usize) {
+    let (mut rows, mut row, mut cell) = (Vec::new(), Vec::new(), String::new());
+    let (mut quoted, mut total) = (false, 0);
+    let mut letters = text.trim_start_matches('\u{feff}').chars().peekable();
+    while let Some(letter) = letters.next() {
+        match letter {
+            '"' if quoted && letters.peek() == Some(&'"') => {
+                letters.next();
+                cell.push('"');
+            }
+            '"' => quoted = !quoted,
+            ',' if !quoted => row.push(SharedString::from(std::mem::take(&mut cell))),
+            '\n' if !quoted => {
+                row.push(SharedString::from(std::mem::take(&mut cell)));
+                let done = std::mem::take(&mut row);
+                total += 1;
+                if rows.len() < most {
+                    rows.push(done);
+                }
+            }
+            '\r' => {}
+            // A row shows on one line.
+            '\n' => cell.push(' '),
+            letter => cell.push(letter),
+        }
+    }
+    if !cell.is_empty() || !row.is_empty() {
+        row.push(cell.into());
+        total += 1;
+        if rows.len() < most {
+            rows.push(row);
+        }
+    }
+    (rows, total)
+}
+
+/// How many pages a PDF of ours has.
+pub fn page_count(export: &Export) -> Option<usize> {
+    if export.media_type != "application/pdf" {
+        return None;
+    }
+    let mark = b"/Type /Page";
+    let pages = export.bytes.windows(mark.len() + 1).filter(|w| w.starts_with(mark) && w[mark.len()] != b's');
+    Some(pages.count()).filter(|n| *n > 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use nexmap_plan::templates;
+
+    use super::*;
+
+    fn office() -> Document {
+        templates::build("small-office").unwrap()
+    }
+
+    #[test]
+    fn every_kind_makes_a_file_and_a_view_or_says_why_not() {
+        for design in [office(), Document::new("Empty")] {
+            for kind in Kind::all() {
+                let choices = Choices { kind, ..Default::default() };
+                let view = view(&design, &choices).unwrap_or_else(|e| panic!("{kind:?}: {e}"));
+                if !matches!(view, View::Nothing(..)) {
+                    let made = make(&design, &choices).unwrap_or_else(|e| panic!("{kind:?}: {e}"));
+                    assert!(!made.bytes.is_empty() && made.file_name.contains('.'), "{kind:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_protected_project_never_goes_out_plain() {
+        let mut choices = Choices { kind: Kind::Package, ..Default::default() };
+        choices.sealed = Sealed::Unread("The protected file could not be read.".into());
+        assert!(make(&office(), &choices).is_err());
+    }
+
+    #[test]
+    fn the_safe_copy_does_not_carry_the_project_name_in_its_own() {
+        let mut design = office();
+        design.project.name = "Harbour House".into();
+        let made = make(&design, &Choices { kind: Kind::SafeCopy, ..Default::default() }).unwrap();
+        assert!(!made.file_name.contains("Harbour"));
+        assert!(!String::from_utf8(made.bytes).unwrap().contains("Harbour"));
+    }
+
+    #[test]
+    fn the_package_listing_matches_what_the_engine_packs() {
+        let design = office();
+        let choices = Choices { kind: Kind::Package, ..Default::default() };
+        let made = make(&design, &choices).unwrap();
+        let text = String::from_utf8_lossy(&made.bytes).into_owned();
+        for (name, _) in contents(&design, &choices) {
+            let first = name.split(',').next().unwrap();
+            assert!(text.contains(first), "{first}");
+        }
+    }
+
+    #[test]
+    fn a_table_is_read_back_as_it_was_written() {
+        let (rows, total) = cells("a,\"b, \"\"c\"\"\"\r\n1,\"two\nlines\"\r\n3,4\r\n", 2);
+        assert_eq!((rows.len(), total), (2, 3));
+        assert_eq!(rows[0], ["a", "b, \"c\""]);
+        assert_eq!(rows[1], ["1", "two lines"]);
+    }
+
+    #[test]
+    fn pages_of_a_pdf_are_counted() {
+        let choices = Choices { kind: Kind::Pdf, ..Default::default() };
+        let made = make(&office(), &choices).unwrap();
+        assert!(page_count(&made).is_some_and(|n| n >= 1));
+    }
+}

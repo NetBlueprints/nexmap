@@ -38,5 +38,6 @@ pub fn all() -> Vec<Shot> {
     shots.extend(crate::home::shots());
     shots.extend(crate::editor::shots());
     shots.extend(crate::rack::shots());
+    shots.extend(crate::transfer::shots());
     shots
 }

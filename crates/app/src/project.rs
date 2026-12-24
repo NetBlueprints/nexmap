@@ -9,6 +9,7 @@ use std::{
 use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, SharedString, Subscription, Task};
 use nexmap_library::{Error, OnConflict, OpenProject, Opened, VersionReason};
 use nexmap_model::Id;
+use zeroize::Zeroizing;
 
 use crate::{
     editor::{Event, Session},
@@ -196,5 +197,35 @@ impl Project {
             });
         })
         .detach();
+    }
+
+    /// Sets, changes or removes the password, saving the design as it is now.
+    pub fn set_password(
+        &mut self,
+        password: Option<Zeroizing<String>>,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<(), Error>> {
+        self.session.update(cx, |session, cx| session.finish_typing(cx));
+        let document = self.session.read(cx).document().clone();
+        let (file, written) = (self.file.clone(), document.clone());
+        let set = self.store.update(cx, |store, cx| {
+            store.write(cx, move |library| {
+                let mut file = file.lock().unwrap_or_else(PoisonError::into_inner);
+                let password = password.as_ref().map(|p| p.as_str());
+                library.set_password(&mut file, &written, password).map(drop)
+            })
+        });
+        cx.spawn(async move |this, cx| {
+            set.await?;
+            let _ = this.update(cx, |this, cx| {
+                this.session.update(cx, |session, cx| session.mark_saved(document, cx));
+                let unsaved = this.session.read(cx).has_unsaved_changes();
+                this.set_state(if unsaved { SaveState::Unsaved } else { SaveState::Saved }, cx);
+                if unsaved {
+                    this.keep(cx);
+                }
+            });
+            Ok(())
+        })
     }
 }

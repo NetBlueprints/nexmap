@@ -1,0 +1,499 @@
+//! What an import would do, worked out away from the interface into something
+//! that is quick to draw.
+
+use std::{
+    collections::{BTreeSet, HashMap},
+    path::PathBuf,
+    sync::Arc,
+};
+
+use gpui_kit::SharedString;
+use nexmap_engine::topology::display_name;
+use nexmap_import::{
+    Edit, Field, Format, Group, ImportError, Match, MatchedBy, Preview, Source, StencilChoice, TableKind,
+    Target, Totals, read, read_text,
+};
+use nexmap_model::{DeviceType, Document, Id};
+
+use super::save;
+
+/// Pages drawn small, and shapes in all of them, before it takes too long.
+const MOST_MAPS: usize = 24;
+const MOST_MAPPED: usize = 6_000;
+
+pub enum Input {
+    File(PathBuf),
+    Text(String),
+}
+
+/// Why nothing could be read.
+#[derive(Clone, Debug)]
+pub struct Trouble {
+    pub why: SharedString,
+    /// It is a project of ours, to be opened instead.
+    pub project: bool,
+}
+
+/// One line of the list.
+#[derive(Clone, Debug)]
+pub struct Row {
+    pub id: String,
+    pub group: Group,
+    pub on: bool,
+    pub section: usize,
+    pub label: SharedString,
+    pub from: Option<SharedString>,
+    pub to: SharedString,
+    pub source: Option<SharedString>,
+    needs: Vec<usize>,
+}
+
+/// A page of a drawing, small: devices as dots, links as lines, from 0 to 1.
+#[derive(Clone, Debug, Default)]
+pub struct Map {
+    pub dots: Vec<[f32; 2]>,
+    pub lines: Vec<[usize; 2]>,
+}
+
+#[derive(Clone, Debug)]
+pub struct PageCard {
+    pub name: SharedString,
+    pub on: bool,
+    pub shapes: usize,
+    pub links: usize,
+}
+
+#[derive(Clone, Debug)]
+pub struct Stencil {
+    pub key: String,
+    pub name: SharedString,
+    pub about: SharedString,
+    pub known: bool,
+    /// What its shapes were taken for.
+    pub guess: SharedString,
+    pub choice: Option<StencilChoice>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Speaker {
+    pub key: String,
+    pub name: SharedString,
+    pub found: Match,
+    /// Why this device, or what to do.
+    pub how: &'static str,
+    /// Devices of the design it could be, by name.
+    pub candidates: Vec<(Id, SharedString)>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Column {
+    pub field: Field,
+    pub column: Option<usize>,
+    /// What the first rows hold there.
+    pub sample: SharedString,
+    /// Nothing can be imported until this is matched.
+    pub missing: bool,
+}
+
+/// The choices that belong to what was read.
+#[derive(Clone, Debug)]
+pub enum Controls {
+    None,
+    Table { kind: TableKind, headings: Vec<SharedString>, columns: Vec<Column>, unused: Vec<String> },
+    Drawing { pages: Vec<PageCard>, stencils: Vec<Stencil>, with_notes: bool },
+    Output { commands: Vec<&'static str>, speakers: Vec<Speaker> },
+}
+
+#[derive(Clone, Debug)]
+pub struct Review {
+    pub format: Format,
+    /// By section, in the order sections first came up.
+    pub rows: Vec<Row>,
+    pub sections: Vec<SharedString>,
+    pub notes: Vec<SharedString>,
+    pub skipped: usize,
+    pub totals: Totals,
+    pub controls: Controls,
+    /// Whether each row would be applied: ticked, with all it needs.
+    pub used: Vec<bool>,
+}
+
+impl Review {
+    pub fn new(preview: &Preview, design: &Document) -> Self {
+        let mut sections: Vec<SharedString> = Vec::new();
+        let mut known: HashMap<&str, usize> = HashMap::new();
+        let mut order: Vec<(usize, usize)> = Vec::with_capacity(preview.changes.len());
+        for (i, change) in preview.changes.iter().enumerate() {
+            let section = *known.entry(&change.section).or_insert_with(|| {
+                sections.push(change.section.clone().into());
+                sections.len() - 1
+            });
+            order.push((section, i));
+        }
+        order.sort_unstable();
+        let place: HashMap<&str, usize> =
+            order.iter().enumerate().map(|(row, (_, i))| (preview.changes[*i].id.as_str(), row)).collect();
+        let rows = order
+            .iter()
+            .map(|(section, i)| {
+                let change = &preview.changes[*i];
+                Row {
+                    id: change.id.clone(),
+                    group: change.group,
+                    on: change.on,
+                    section: *section,
+                    label: change.label.clone().into(),
+                    from: change.from.clone().map(Into::into),
+                    to: change.to.clone().into(),
+                    source: change.source.clone().map(Into::into),
+                    // One that is missing can never be met, which is what the engine makes of it too.
+                    needs: change
+                        .needs
+                        .iter()
+                        .map(|n| place.get(n.as_str()).copied().unwrap_or(usize::MAX))
+                        .collect(),
+                }
+            })
+            .collect();
+        let mut review = Self {
+            format: preview.format,
+            rows,
+            sections,
+            notes: preview.notes.iter().map(|n| n.clone().into()).collect(),
+            skipped: preview.skipped,
+            totals: preview.totals(),
+            controls: controls(preview, design),
+            used: Vec::new(),
+        };
+        review.settle();
+        review
+    }
+
+    /// Works out again which rows count.
+    pub fn settle(&mut self) {
+        let on = |i: &usize| self.rows.get(*i).is_some_and(|r| r.on);
+        self.used = self.rows.iter().map(|r| r.on && r.needs.iter().all(on)).collect();
+    }
+
+    pub fn count(&self, group: Group) -> usize {
+        self.rows.iter().filter(|r| r.group == group).count()
+    }
+
+    /// The rows that change with this one: turning a link on brings its devices.
+    pub fn with_needs(&self, row: usize, on: bool) -> Vec<usize> {
+        let mut out = vec![row];
+        if on && let Some(row) = self.rows.get(row) {
+            out.extend(row.needs.iter().copied().filter(|n| *n < self.rows.len()));
+        }
+        out
+    }
+
+    /// "Needs core-sw1", for a row that is ticked and still would not happen.
+    pub fn lacks(&self, row: usize) -> Option<SharedString> {
+        let needs = &self.rows.get(row)?.needs;
+        let missing = needs.iter().find(|n| self.rows.get(**n).is_none_or(|r| !r.on))?;
+        let name = self.rows.get(*missing).map_or("a device that is left out".into(), |r| r.label.clone());
+        Some(format!("Needs {name}").into())
+    }
+}
+
+fn controls(preview: &Preview, design: &Document) -> Controls {
+    match &preview.source {
+        Source::Graph(_) => Controls::None,
+        Source::Table(table) => {
+            let missing = table.missing_column();
+            let columns = table
+                .kind()
+                .fields()
+                .map(|field| {
+                    let column = table.column(field);
+                    let sample = column.map(|c| {
+                        let cells = table.rows().iter().filter_map(|r| r.get(c)).map(|t| t.trim());
+                        let first: Vec<String> = cells
+                            .filter(|t| !t.is_empty())
+                            .take(2)
+                            .map(|t| t.chars().take(40).collect())
+                            .collect();
+                        first.join(", ")
+                    });
+                    Column {
+                        field,
+                        column,
+                        sample: sample.unwrap_or_default().into(),
+                        missing: missing == Some(field),
+                    }
+                })
+                .collect();
+            let headings = table.headings().iter().enumerate().map(|(i, h)| {
+                if h.is_empty() { format!("Column {}", i + 1).into() } else { h.clone().into() }
+            });
+            Controls::Table {
+                kind: table.kind(),
+                headings: headings.collect(),
+                columns,
+                unused: table.unused_columns().into_iter().map(str::to_owned).collect(),
+            }
+        }
+        Source::Drawing(drawing) => {
+            let pages = drawing.pages().iter().enumerate().map(|(i, page)| PageCard {
+                name: page.name.clone().into(),
+                on: drawing.chosen_pages.contains(&i),
+                shapes: page.shapes.len(),
+                links: page.link_count(),
+            });
+            let stencils = drawing.stencil_uses().into_iter().map(|used| {
+                let kinds: Vec<&str> = used.kinds.iter().take(3).map(DeviceType::label).collect();
+                let shapes = save::count(used.count, "shape", "shapes");
+                Stencil {
+                    name: if used.stencil.is_empty() {
+                        "Plain shapes".into()
+                    } else {
+                        used.stencil.clone().into()
+                    },
+                    about: if used.example.is_empty() {
+                        shapes
+                    } else {
+                        format!("{shapes}, such as {}", used.example)
+                    }
+                    .into(),
+                    known: used.known,
+                    guess: kinds.join(", ").into(),
+                    choice: drawing.stencils.get(&used.stencil).cloned(),
+                    key: used.stencil,
+                }
+            });
+            Controls::Drawing {
+                pages: pages.collect(),
+                stencils: stencils.collect(),
+                with_notes: drawing.with_notes,
+            }
+        }
+        Source::Output(output) => {
+            let name = |id: &Id| {
+                let device = design.devices.get(id.as_str())?;
+                Some((id.clone(), SharedString::from(display_name(device).to_owned())))
+            };
+            let speakers = output.devices().iter().zip(output.matches(design)).map(|(device, found)| {
+                let how = match (&found.target, found.by) {
+                    _ if found.is_unclear() => "Could be more than one device. Choose which.",
+                    (Target::LeaveOut, _) => "Left out, with its links.",
+                    (Target::New, _) => "Not in the design yet.",
+                    (_, Some(MatchedBy::Name)) => "Found by its name.",
+                    (_, Some(MatchedBy::Serial)) => "Found by its serial number.",
+                    (_, Some(MatchedBy::Address)) => "Found by its address.",
+                    (_, Some(MatchedBy::Selection)) => {
+                        "The output has no name, so this is the selected device."
+                    }
+                    (_, _) => "Your choice.",
+                };
+                let mut ids = found.candidates.clone();
+                if let Target::Existing(id) = &found.target
+                    && !ids.contains(id)
+                {
+                    ids.push(id.clone());
+                }
+                Speaker {
+                    key: device.key.clone(),
+                    name: device.name.clone().into(),
+                    how,
+                    candidates: ids.iter().filter_map(name).collect(),
+                    found,
+                }
+            });
+            let mut speakers: Vec<Speaker> = speakers.collect();
+            // Those that need an answer come first.
+            speakers.sort_by_key(|s| !s.found.is_unclear());
+            Controls::Output { commands: output.commands().iter().map(|c| c.label()).collect(), speakers }
+        }
+    }
+}
+
+/// Everything known after reading.
+pub struct Read {
+    pub preview: Preview,
+    pub review: Review,
+    pub maps: Arc<Vec<Map>>,
+}
+
+/// Reads a file or text. `selected` is the device the person is looking at.
+pub fn digest(input: Input, design: &Document, selected: Option<Id>) -> Result<Read, Trouble> {
+    let plain = |why: String| Trouble { why: why.into(), project: false };
+    let known = |error: ImportError| Trouble {
+        project: error == ImportError::IsProject,
+        why: error.to_string().into(),
+    };
+    let mut preview = match input {
+        Input::File(path) => {
+            let bytes = save::read(&path).map_err(plain)?;
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
+            read(&bytes, name.as_deref(), design).map_err(known)?
+        }
+        Input::Text(text) => match read_text(&text, design) {
+            // Rows whose headings say nothing to the engine are still rows. The
+            // person can say what each column is.
+            Err(ImportError::Unrecognised) if looks_like_rows(&text) => {
+                read(text.as_bytes(), Some("pasted.csv"), design)
+            }
+            read => read,
+        }
+        .map_err(known)?,
+    };
+    if let (Source::Output(output), Some(selected)) = (&mut preview.source, selected) {
+        output.selected = Some(selected);
+        preview.refresh(design);
+    }
+    let maps = Arc::new(maps(&preview));
+    let review = Review::new(&preview, design);
+    Ok(Read { preview, review, maps })
+}
+
+/// Whether the first lines all split into the same number of cells, as rows copied
+/// from a spreadsheet do and sentences do not.
+fn looks_like_rows(text: &str) -> bool {
+    let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).take(4).collect();
+    // One comma a line may well be prose.
+    [('\t', 1), (';', 2), (',', 2)].into_iter().any(|(mark, least)| {
+        let mut counts = lines.iter().map(|line| line.matches(mark).count());
+        let first = counts.next().unwrap_or(0);
+        lines.len() > 1 && first >= least && counts.all(|n| n == first)
+    })
+}
+
+/// A small picture of each page, from where its devices would go.
+fn maps(preview: &Preview) -> Vec<Map> {
+    let Source::Drawing(drawing) = &preview.source else { return Vec::new() };
+    let shapes: usize = drawing.pages().iter().map(|p| p.shapes.len()).sum();
+    if drawing.pages().len() > MOST_MAPS || shapes > MOST_MAPPED {
+        return Vec::new();
+    }
+    let empty = Document::new("");
+    (0..drawing.pages().len())
+        .map(|page| {
+            let mut alone = preview.clone();
+            if let Source::Drawing(drawing) = &mut alone.source {
+                drawing.chosen_pages = BTreeSet::from([page]);
+                drawing.with_notes = false;
+            }
+            alone.refresh(&empty);
+            map(&alone)
+        })
+        .collect()
+}
+
+fn map(preview: &Preview) -> Map {
+    let mut places: HashMap<&str, usize> = HashMap::new();
+    let mut spots: Vec<(f64, f64)> = Vec::new();
+    let edits = || preview.changes.iter().flat_map(|c| &c.edits);
+    for edit in edits() {
+        if let Edit::AddDevice(device) = edit {
+            places.insert(device.id.as_str(), spots.len());
+            spots.push((device.x + device.width / 2., device.y + device.height / 2.));
+        }
+    }
+    let span = |values: &dyn Fn(&(f64, f64)) -> f64| {
+        spots.iter().map(values).fold((f64::MAX, f64::MIN), |(l, h), v| (l.min(v), h.max(v)))
+    };
+    let ((left, right), (top, bottom)) = (span(&|s| s.0), span(&|s| s.1));
+    // One scale both ways, so the page keeps its shape.
+    let whole = (right - left).max(bottom - top).max(1.);
+    let dots = spots
+        .iter()
+        .map(|(x, y)| {
+            let middle = |v: f64, low: f64, high: f64| (0.5 + (v - (low + high) / 2.) / whole) as f32;
+            [middle(*x, left, right), middle(*y, top, bottom)]
+        })
+        .collect();
+    let lines = edits()
+        .filter_map(|edit| match edit {
+            Edit::AddLink(link) => {
+                Some([*places.get(link.source_id.as_str())?, *places.get(link.target_id.as_str())?])
+            }
+            _ => None,
+        })
+        .collect();
+    Map { dots, lines }
+}
+
+/// What an import adds and changes, in words.
+pub fn summary(totals: &Totals) -> String {
+    let parts: Vec<String> = [
+        (totals.devices, "device", "devices"),
+        (totals.links, "link", "links"),
+        (totals.vlans, "VLAN", "VLANs"),
+        (totals.subnets, "subnet", "subnets"),
+        (totals.objects, "note or zone", "notes and zones"),
+    ]
+    .into_iter()
+    .filter(|(n, _, _)| *n > 0)
+    .map(|(n, one, many)| save::count(n, one, many))
+    .collect();
+    let adds = match parts.as_slice() {
+        [] => String::new(),
+        [only] => format!("Adds {only}."),
+        [first @ .., last] => format!("Adds {} and {last}.", first.join(", ")),
+    };
+    let changes = match totals.updates {
+        0 => String::new(),
+        n => format!("Makes {} to what is there.", save::count(n, "change", "changes")),
+    };
+    match (adds.is_empty(), changes.is_empty()) {
+        (true, true) => "Nothing is ticked.".into(),
+        (true, false) => changes,
+        (false, true) => adds,
+        _ => format!("{adds} {changes}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn text(text: &str) -> Read {
+        match digest(Input::Text(text.into()), &Document::new("Test"), None) {
+            Ok(read) => read,
+            Err(trouble) => panic!("{}", trouble.why),
+        }
+    }
+
+    #[test]
+    fn a_link_brings_the_devices_it_needs_and_says_when_one_is_missing() {
+        let read =
+            text(r#"{"devices":[{"name":"sw1"},{"name":"sw2"}],"links":[{"source":"sw1","target":"sw2"}]}"#);
+        let mut review = read.review;
+        let link = review.rows.iter().position(|r| review.sections[r.section] == "Links").unwrap();
+        assert!(review.used[link]);
+        let device = review.rows.iter().position(|r| r.label == "sw1").unwrap();
+        review.rows[device].on = false;
+        review.settle();
+        assert!(!review.used[link]);
+        assert_eq!(review.lacks(link).as_deref(), Some("Needs sw1"));
+        assert!(review.with_needs(link, true).contains(&device));
+        assert_eq!(review.with_needs(link, false), [link]);
+    }
+
+    #[test]
+    fn a_summary_reads_as_a_sentence() {
+        let totals = Totals { devices: 1, links: 2, vlans: 3, ..Default::default() };
+        assert_eq!(summary(&totals), "Adds 1 device, 2 links and 3 VLANs.");
+        assert_eq!(summary(&Totals::default()), "Nothing is ticked.");
+        let totals = Totals { updates: 1, ..Default::default() };
+        assert_eq!(summary(&totals), "Makes 1 change to what is there.");
+    }
+
+    #[test]
+    fn rows_with_unknown_headings_are_a_table_and_prose_is_not() {
+        let read = text("Box\tWhere\nquay-1\tCellar\nquay-2\tLoft\n");
+        let Controls::Table { columns, .. } = &read.review.controls else { panic!("not a table") };
+        assert!(columns.iter().any(|c| c.missing));
+        for prose in ["Dear all, the plan is attached.\nRegards, Sam", "one line, with, commas"] {
+            assert!(digest(Input::Text(prose.into()), &Document::new("Test"), None).is_err());
+        }
+    }
+
+    #[test]
+    fn a_project_of_ours_is_known_for_what_it_is() {
+        let own = nexmap_model::to_json(&Document::new("Test")).unwrap();
+        let read = digest(Input::Text(own), &Document::new("Test"), None);
+        assert!(read.err().is_some_and(|t| t.project));
+    }
+}

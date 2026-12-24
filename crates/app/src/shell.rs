@@ -23,13 +23,14 @@ use zeroize::Zeroizing;
 use crate::{
     assets::icon,
     audio::{self, Sound},
-    editor::{Session, Workbench, WorkbenchEvent},
+    editor::{Plane, Session, Workbench, WorkbenchEvent},
     home::{Home, HomeEvent},
     intro::{Finished, Intro, Look, Place},
     keys,
     project::{Project, SaveState, StateChanged},
     rack::{RackDesigner, RackEvent},
     store::Store,
+    transfer::{self, Drawn, Input as Incoming, SafeCopy, SetPassword, Start, Transfer, TransferEvent},
     ui::{self, Tone},
 };
 
@@ -83,6 +84,8 @@ pub struct Shell {
     ready: bool,
     /// Files the system asked for before then.
     waiting: Vec<PathBuf>,
+    /// The export and import windows, over whatever is showing.
+    transfer: Entity<Transfer>,
 }
 
 impl Shell {
@@ -115,7 +118,7 @@ impl Shell {
             });
         })
         .detach();
-        Self { stage: Stage::Starting, ready: false, waiting: Vec::new() }
+        Self { stage: Stage::Starting, ready: false, waiting: Vec::new(), transfer: transfers(window, cx) }
     }
 
     /// Starts with the opening.
@@ -140,7 +143,12 @@ impl Shell {
                 this.open_waiting(window, cx);
             }
         });
-        Self { stage: Stage::Intro { view: intro, _events: events }, ready: false, waiting: Vec::new() }
+        Self {
+            stage: Stage::Intro { view: intro, _events: events },
+            ready: false,
+            waiting: Vec::new(),
+            transfer: transfers(window, cx),
+        }
     }
 
     /// Makes a design a project of its own and opens it. Without a library it is
@@ -181,6 +189,7 @@ impl Shell {
         window.set_window_title("NexMap");
         window.set_window_edited(false);
         self.stage = Stage::Home { view, _events: events };
+        self.transfer.update(cx, Transfer::detach);
         cx.notify();
     }
 
@@ -390,7 +399,16 @@ impl Shell {
                 WorkbenchEvent::Save => this.save(&Save, window, cx),
                 WorkbenchEvent::OpenRacks => this.turn_to(Side::Racks, window, cx),
                 WorkbenchEvent::ChooseVersion => this.choose_version(window, cx),
-                WorkbenchEvent::Export | WorkbenchEvent::Import => {}
+                WorkbenchEvent::Export => {
+                    let start = this.export_start(cx);
+                    this.transfer.update(cx, |transfer, cx| transfer.export(start, window, cx));
+                }
+                WorkbenchEvent::Import => {
+                    this.transfer.update(cx, |transfer, cx| transfer.import(None, window, cx));
+                }
+                WorkbenchEvent::Paste => {
+                    this.transfer.update(cx, |transfer, cx| transfer.paste(window, cx));
+                }
             },
         )];
         if let Some(project) = &project {
@@ -403,6 +421,8 @@ impl Shell {
                 this.show_state(window, cx);
             }));
         }
+        let (held, drawn) = (project.clone(), session.clone());
+        self.transfer.update(cx, |transfer, cx| transfer.attach(drawn, held, cx));
         self.stage = Stage::Design(Design {
             project,
             session,
@@ -439,7 +459,10 @@ impl Shell {
                                         design.session.update(cx, |s, cx| s.reveal(vec![id.clone()], cx));
                                     }
                                 }
-                                RackEvent::Export { .. } => {}
+                                RackEvent::Export { rack } => {
+                                    let start = transfer::from_racks(rack.clone());
+                                    this.transfer.update(cx, |t, cx| t.export(start, window, cx));
+                                }
                             },
                         ));
                         design.racks.insert(racks).clone()
@@ -516,6 +539,40 @@ impl Shell {
             });
         })
         .detach();
+    }
+
+    /// The export window starts with the drawing as it looks on the canvas.
+    fn export_start(&self, cx: &App) -> Start {
+        let Stage::Design(design) = &self.stage else { return Start::default() };
+        let canvas = design.diagram.read(cx).canvas().read(cx);
+        let projection = match canvas.plane() {
+            _ if canvas.is_blueprint() => Drawn::Blueprint,
+            Plane::Iso => Drawn::Iso,
+            Plane::Flat => Drawn::Flat,
+        };
+        Start { projection, ..Start::default() }
+    }
+
+    /// The export and import windows.
+    pub fn transfer(&self) -> &Entity<Transfer> {
+        &self.transfer
+    }
+
+    /// Files dropped on the window. A project is opened; anything else is imported.
+    fn dropped(&mut self, paths: &ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = paths.paths().first().cloned() else { return };
+        if paths.paths().len() > 1 {
+            inform("One file at a time. The first of them was taken.", window, cx);
+        }
+        if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("nexmap")) {
+            if self.ready {
+                self.open_path(path, window, cx);
+            }
+        } else if self.is_open() {
+            self.transfer.update(cx, |t, cx| t.import(Some(Incoming::File(path)), window, cx));
+        } else {
+            inform("Open a project first, then drop the file on it.", window, cx);
+        }
     }
 
     pub fn is_open(&self) -> bool {
@@ -721,6 +778,16 @@ fn ask_password(id: Id, then: Then, wrong: bool, window: &mut Window, cx: &mut C
     });
 }
 
+/// The export and import windows, with what they ask of the shell.
+fn transfers(window: &mut Window, cx: &mut Context<Shell>) -> Entity<Transfer> {
+    let transfer = cx.new(|_| Transfer::new());
+    cx.subscribe_in(&transfer, window, |this, _, event: &TransferEvent, window, cx| match event {
+        TransferEvent::OpenProject(path) => this.open_path(path.clone(), window, cx),
+    })
+    .detach();
+    transfer
+}
+
 fn apply_look(look: Look, window: &mut Window, cx: &mut App) {
     match look {
         Look::Light => Theme::change(ThemeMode::Light, Some(window), cx),
@@ -770,6 +837,14 @@ impl Render for Shell {
             .text_color(cx.theme().foreground)
             .on_action(cx.listener(Self::save))
             .on_action(cx.listener(|this, _: &GoHome, window, cx| this.go_home(window, cx)))
+            .on_action(cx.listener(|this, _: &SetPassword, window, cx| {
+                this.transfer.update(cx, |transfer, cx| transfer.password(window, cx));
+            }))
+            .on_action(cx.listener(|this, _: &SafeCopy, window, cx| {
+                let start = Start { kind: Some(transfer::Kind::SafeCopy), ..Start::default() };
+                this.transfer.update(cx, |transfer, cx| transfer.export(start, window, cx));
+            }))
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| this.dropped(paths, window, cx)))
             .child(match &self.stage {
                 Stage::Starting => div().into_any_element(),
                 Stage::Intro { view, .. } => view.clone().into_any_element(),
@@ -779,6 +854,7 @@ impl Render for Shell {
                     _ => design.diagram.clone().into_any_element(),
                 },
             })
+            .child(self.transfer.clone())
     }
 }
 
@@ -801,7 +877,8 @@ pub fn shots() -> Vec<crate::frames::Shot> {
     let over = |open: fn(&mut Window, &mut Context<Shell>)| {
         move |window: &mut Window, cx: &mut App| -> AnyView {
             let shell = cx.new(|cx| {
-                let mut shell = Shell { stage: Stage::Starting, ready: true, waiting: Vec::new() };
+                let transfer = transfers(window, cx);
+                let mut shell = Shell { stage: Stage::Starting, ready: true, waiting: Vec::new(), transfer };
                 shell.show(starter(Place::Office), window, cx);
                 shell
             });

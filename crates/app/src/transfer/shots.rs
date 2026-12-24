@@ -1,0 +1,339 @@
+//! Pictures of the export and import windows. Every name in them is invented.
+
+use std::path::PathBuf;
+
+use gpui_kit::*;
+use nexmap_export::{Export, labels, labels::Style};
+use nexmap_library::{Library, NewProject, Places};
+use nexmap_model::{Device, DeviceType, Document, Id, PortRef, RackCable};
+use nexmap_plan::templates;
+use nexmap_rack::{cabling::connect, templates::template};
+
+use super::{
+    Card, Drawn, Input, Kind, Picture, Reach, StockPick, Transfer,
+    formats::{Choices, Ground},
+    from_racks,
+};
+use crate::{
+    editor::{Session, Workbench},
+    frames::Shot,
+    project::Project,
+    store::Store,
+};
+
+const WIDE: (f32, f32) = (1440., 900.);
+const SMALL: (f32, f32) = (880., 600.);
+
+/// The editor with a window over it.
+struct Scene {
+    under: AnyView,
+    transfer: Entity<Transfer>,
+}
+
+impl Render for Scene {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().child(self.under.clone()).child(self.transfer.clone())
+    }
+}
+
+type Set = fn(&mut Transfer, &mut Window, &mut Context<Transfer>);
+
+/// How the design is kept: in no file, in one, or in one with a password.
+#[derive(Clone, Copy, PartialEq)]
+enum Kept {
+    Nowhere,
+    Plain,
+    Protected,
+}
+
+fn build(
+    design: fn() -> Document,
+    kept: Kept,
+    set: Set,
+) -> impl Fn(&mut Window, &mut App) -> AnyView + Clone {
+    move |window, cx| {
+        cx.set_reduce_motion(true);
+        let design = design();
+        let project = (kept != Kept::Nowhere).then(|| in_a_file(&design, kept, cx)).flatten();
+        let session = match &project {
+            Some(project) => project.read(cx).session.clone(),
+            None => cx.new(|_| Session::new(design)),
+        };
+        let under = cx.new(|cx| Workbench::new(session.clone(), window, cx));
+        let transfer = cx.new(|_| Transfer::new());
+        transfer.update(cx, |transfer, cx| {
+            transfer.attach(session, project, cx);
+            set(transfer, window, cx);
+        });
+        cx.new(|_| Scene { under: under.into(), transfer }).into()
+    }
+}
+
+/// Puts the design in a library of its own, in the temporary folder.
+fn in_a_file(design: &Document, kept: Kept, cx: &mut App) -> Option<Entity<Project>> {
+    let root = std::env::temp_dir().join(format!("nexmap-frames-{}-{}", std::process::id(), Id::new()));
+    let places = Places { data: root.join("data"), library: root.join("designs") };
+    let (mut library, _) = Library::open(places.clone()).ok()?;
+    let password = (kept == Kept::Protected).then_some("an invented password");
+    let opened =
+        library.create_project(design.clone(), &NewProject { password, ..Default::default() }).ok()?;
+    drop(library);
+    let store = Store::init(places, cx).ok()?;
+    Some(Project::new(opened, store, cx))
+}
+
+fn choose(transfer: &mut Transfer, cx: &mut Context<Transfer>, change: impl FnOnce(&mut Choices)) {
+    if let Some(view) = transfer.export_window().cloned() {
+        view.update(cx, |view, cx| view.set(cx, change));
+    }
+}
+
+fn open(kind: Kind, transfer: &mut Transfer, window: &mut Window, cx: &mut Context<Transfer>) {
+    transfer.export(super::Start { kind: Some(kind), ..Default::default() }, window, cx);
+}
+
+pub fn shots() -> Vec<Shot> {
+    let mut shots = Vec::new();
+    let mut add = |name: &str, size: (f32, f32), design: fn() -> Document, kept: Kept, set: Set| {
+        shots.extend(Shot::both(&format!("transfer-{name}"), size.0, size.1, build(design, kept, set)));
+    };
+    use Kept::*;
+    add("picture", WIDE, harbour, Plain, |t, w, cx| open(Kind::Diagram, t, w, cx));
+    add("picture-small", SMALL, harbour, Plain, |t, w, cx| open(Kind::Diagram, t, w, cx));
+    add("picture-clear", WIDE, harbour, Plain, |t, w, cx| {
+        open(Kind::Diagram, t, w, cx);
+        choose(t, cx, |c| {
+            c.ground = Ground::Clear;
+            c.projection = Drawn::Iso;
+        });
+    });
+    add("blueprint", WIDE, harbour, Plain, |t, w, cx| {
+        open(Kind::Diagram, t, w, cx);
+        choose(t, cx, |c| {
+            c.projection = Drawn::Blueprint;
+            c.picture = Picture::Svg;
+        });
+    });
+    add("racks", WIDE, harbour, Plain, |t, w, cx| t.export(from_racks(None), w, cx));
+    add("one-rack", WIDE, harbour, Plain, |t, w, cx| {
+        t.export(from_racks(Some("rack-b".into())), w, cx);
+        choose(t, cx, |c| c.rack_picture = super::formats::RackPicture::Png);
+    });
+    add("pdf", WIDE, harbour, Plain, |t, w, cx| open(Kind::Pdf, t, w, cx));
+    add("documentation", WIDE, harbour, Plain, |t, w, cx| open(Kind::Documentation, t, w, cx));
+    add("devices", WIDE, harbour, Plain, |t, w, cx| open(Kind::Inventory, t, w, cx));
+    add("cables-small", SMALL, harbour, Plain, |t, w, cx| open(Kind::Cables, t, w, cx));
+    add("configs", WIDE, harbour, Plain, |t, w, cx| open(Kind::Configs, t, w, cx));
+    add("configs-small", SMALL, harbour, Plain, |t, w, cx| open(Kind::Configs, t, w, cx));
+    add("labels", WIDE, harbour, Plain, |t, w, cx| {
+        open(Kind::Labels, t, w, cx);
+        choose(t, cx, |c| {
+            c.label.stock = StockPick::Sheet(1);
+            c.label.start = 5;
+            c.label.fields.qr = true;
+        });
+    });
+    add("labels-small", SMALL, harbour, Plain, |t, w, cx| open(Kind::Labels, t, w, cx));
+    add("labels-tape", WIDE, harbour, Plain, |t, w, cx| {
+        open(Kind::Labels, t, w, cx);
+        choose(t, cx, |c| {
+            c.label.stock = StockPick::Tape(2);
+            c.label.style = Style::Flag;
+        });
+    });
+    add("labels-own", WIDE, harbour, Plain, |t, w, cx| {
+        open(Kind::Labels, t, w, cx);
+        choose(t, cx, |c| {
+            c.label.kind = labels::Kind::Devices;
+            c.label.stock = StockPick::Own;
+            c.label.own.columns = 4;
+        });
+    });
+    add("package", WIDE, harbour, Protected, |t, w, cx| open(Kind::Package, t, w, cx));
+    add("package-making", WIDE, harbour, Nowhere, |t, w, cx| {
+        open(Kind::Package, t, w, cx);
+        if let Some(view) = t.export_window().cloned() {
+            view.update(cx, |view, cx| view.pretend_making(cx));
+        }
+    });
+    add("safe-copy", WIDE, harbour, Plain, |t, w, cx| open(Kind::SafeCopy, t, w, cx));
+    add("empty", WIDE, || Document::new("Untitled"), Nowhere, |t, w, cx| open(Kind::Diagram, t, w, cx));
+    add("no-racks", WIDE, office, Nowhere, |t, w, cx| t.export(from_racks(None), w, cx));
+    add("nothing-selected", WIDE, office, Nowhere, |t, w, cx| {
+        open(Kind::Inventory, t, w, cx);
+        choose(t, cx, |c| c.reach = Reach::Selection);
+    });
+
+    add("import", WIDE, harbour, Nowhere, |t, w, cx| t.import(None, w, cx));
+    add("import-small", SMALL, harbour, Nowhere, |t, w, cx| t.import(None, w, cx));
+    add("import-failed", WIDE, harbour, Nowhere, |t, w, cx| {
+        t.import(Some(Input::Text("Dear all, please find the plan attached.".into())), w, cx);
+    });
+    add("import-too-large", SMALL, harbour, Nowhere, |t, w, cx| {
+        t.import(Some(Input::File(large_file())), w, cx);
+    });
+    add("import-table", WIDE, harbour, Nowhere, |t, w, cx| t.import(Some(Input::Text(CSV.into())), w, cx));
+    add("import-table-small", SMALL, harbour, Nowhere, |t, w, cx| {
+        t.import(Some(Input::Text(CSV.into())), w, cx);
+    });
+    add("import-columns", WIDE, harbour, Nowhere, |t, w, cx| {
+        t.import(Some(Input::Text(CSV.replace("Hostname", "Label on the box"))), w, cx);
+    });
+    add("import-output", WIDE, harbour, Nowhere, |t, w, cx| {
+        t.import(Some(Input::Text(OUTPUT.into())), w, cx);
+    });
+    add("import-output-small", SMALL, harbour, Nowhere, |t, w, cx| {
+        t.import(Some(Input::Text(OUTPUT.into())), w, cx);
+    });
+    add("import-find", WIDE, harbour, Nowhere, |t, w, cx| {
+        t.import(Some(Input::Text(OUTPUT.into())), w, cx);
+        later(t, w, cx, |view, w, cx| view.look_for("seen|sw.example.net".into(), w, cx));
+    });
+    add("import-conflicts", WIDE, harbour, Nowhere, |t, w, cx| {
+        t.import(Some(Input::Text(OUTPUT.into())), w, cx);
+        later(t, w, cx, |view, _, cx| view.show_conflicts(cx));
+    });
+    add("configs-todo", WIDE, harbour, Plain, |t, w, cx| {
+        open(Kind::Configs, t, w, cx);
+        if let Some(view) = t.export_window().cloned() {
+            view.update(cx, |view, _| {
+                let found = view.design.devices.iter().find(|d| d.name == "FW-1").map(|d| d.id.clone());
+                view.config = found;
+            });
+        }
+    });
+    add(
+        "import-drawing",
+        WIDE,
+        || Document::new("Quayside"),
+        Nowhere,
+        |t, w, cx| {
+            t.import(Some(Input::File(drawing())), w, cx);
+        },
+    );
+    add("import-nothing-new", WIDE, harbour, Nowhere, |t, w, cx| {
+        t.import(Some(Input::Text("vlan_id,name\n".into())), w, cx);
+    });
+
+    add("password", WIDE, harbour, Plain, |t, w, cx| t.password(w, cx));
+    add("password-change", WIDE, harbour, Protected, |t, w, cx| t.password(w, cx));
+    add("cards", WIDE, harbour, Nowhere, |t, _, cx| {
+        t.say(Card::Working { what: "Handoff package".into() }, cx);
+        let file = Export {
+            file_name: "Harbour House handoff.zip".into(),
+            media_type: "application/zip",
+            bytes: vec![0; 3_400_000],
+            notes: vec!["2 link labels were left out for lack of room.".into()],
+        };
+        t.failed("There is not enough space for it. Nothing was written.".into(), file.into(), cx);
+        t.say(Card::Saved(PathBuf::from("/files/Documents/Harbour House.pdf")), cx);
+    });
+    shots
+}
+
+/// Does something once the import has been read.
+fn later(
+    transfer: &Transfer,
+    window: &mut Window,
+    cx: &mut Context<Transfer>,
+    then: fn(&mut super::ImportWindow, &mut Window, &mut Context<super::ImportWindow>),
+) {
+    let Some(view) = transfer.import_window().map(Entity::downgrade) else { return };
+    window
+        .spawn(cx, async move |cx| {
+            for _ in 0..200 {
+                cx.background_executor().timer(std::time::Duration::from_millis(2)).await;
+                let done = view.update_in(cx, |view, window, cx| {
+                    view.review().is_some().then(|| then(view, window, cx)).is_some()
+                });
+                if done.unwrap_or(true) {
+                    break;
+                }
+            }
+        })
+        .detach();
+}
+
+const CSV: &str = include_str!("samples/devices.csv");
+const OUTPUT: &str = include_str!("samples/switches.txt");
+
+fn sample(name: &str, bytes: &[u8]) -> PathBuf {
+    let path = std::env::temp_dir().join(format!("nexmap-frames-{}-{name}", std::process::id()));
+    let _ = std::fs::write(&path, bytes);
+    path
+}
+
+fn drawing() -> PathBuf {
+    let folder = std::env::temp_dir().join(format!("nexmap-frames-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&folder);
+    let path = folder.join("Old network map.vsdx");
+    let _ = std::fs::write(&path, include_bytes!("samples/office.vsdx"));
+    path
+}
+
+fn large_file() -> PathBuf {
+    let path = sample("scan.xml", b"");
+    let _ = std::fs::File::create(&path).and_then(|file| file.set_len(48 * 1024 * 1024));
+    path
+}
+
+fn office() -> Document {
+    templates::build("small-office").unwrap_or_else(|| Document::new("No such template"))
+}
+
+/// An office with two racks, makes and models, and cables.
+fn harbour() -> Document {
+    let mut d = templates::build("redundant-office").unwrap_or_else(|| Document::new(""));
+    d.project.name = "Harbour House".into();
+    let ids: Vec<Id> = d.devices.ids().cloned().collect();
+    for id in &ids {
+        d.devices.update(id.as_str(), |device: &mut Device| {
+            let (vendor, model) = match device.device_type {
+                DeviceType::Switch => ("Cisco", "Catalyst 9300-48P"),
+                DeviceType::Router => ("Juniper", "MX204"),
+                DeviceType::Firewall => ("Contoso", "C80"),
+                DeviceType::Server => ("Northwind", "N700"),
+                _ => return,
+            };
+            (device.vendor, device.model) = (Some(vendor.into()), Some(model.into()));
+        });
+    }
+    for (key, id, name) in
+        [("office-server-room-24u", "rack-a", "Server room"), ("office-idf-12u", "rack-b", "Second floor")]
+    {
+        let Some(made) = template(key).and_then(|t| t.add_to(&mut d)) else { continue };
+        if let Some(rack) = d.racks.remove(made.as_str()) {
+            let mut rack = nexmap_model::Rack::clone(&rack);
+            (rack.id, rack.name) = (id.into(), name.into());
+            d.racks.insert(rack);
+        }
+        let gear: Vec<Id> =
+            d.devices.iter().filter(|x| x.rack_id.as_ref() == Some(&made)).map(|x| x.id.clone()).collect();
+        for device in gear {
+            d.devices.update(device.as_str(), |x| x.rack_id = Some(id.into()));
+        }
+    }
+    let find = |d: &Document, name: &str, rack: &str, port: usize| {
+        let device = d
+            .devices
+            .iter()
+            .find(|x| x.name == name && x.rack_id.as_ref().is_some_and(|r| r.as_str() == rack))?;
+        Some(PortRef { device_id: device.id.clone(), iface_id: device.interfaces.get(port)?.id.clone() })
+    };
+    let colours = ["#2563eb", "#059669", "#eab308", "#ea580c"];
+    for i in 0..18 {
+        let ends = match i {
+            0..12 => (find(&d, "patch-01", "rack-a", i), find(&d, "access-01", "rack-a", i)),
+            _ => (find(&d, "patch-02", "rack-a", i), find(&d, "access-02", "rack-a", i)),
+        };
+        if let (Some(a), Some(b)) = ends
+            && let Ok(id) = connect(&mut d, a, b, colours[i % 4])
+        {
+            d.rack_cables.update(id.as_str(), |c: &mut RackCable| {
+                c.label = Some(format!("HH-{:03}", i + 1));
+                c.length_ft = Some(3.);
+            });
+        }
+    }
+    d
+}

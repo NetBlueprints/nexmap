@@ -1,0 +1,12 @@
+Hostname,Kind,Make,Model,Site,Mgmt address,Remarks,Purchase order
+quay-sw1,switch,Northwind,N2400,Quayside,10.20.0.2,Behind the bar,PO-1181
+quay-sw2,switch,Northwind,N2400,Quayside,10.20.0.3,,PO-1181
+quay-fw1,firewall,Contoso,C80,Quayside,10.20.0.1,Leased until March,PO-1190
+quay-ap1,access-point,Fabrikam,F6 Lite,Quayside,10.20.0.11,Ceiling,PO-1204
+quay-ap2,access-point,Fabrikam,F6 Lite,Quayside,10.20.0.12,Ceiling,PO-1204
+quay-ap3,access-point,Fabrikam,F6 Lite,Quayside,10.20.0.13,Terrace,PO-1204
+,printer,Fabrikam,P20,Quayside,10.20.0.40,No name on it,
+quay-nas,storage,Contoso,S4,Quayside,10.20.0.30,,PO-1177
+quay-till1,desktop,Contoso,T1,Quayside,10.20.0.51,,PO-1177
+quay-till2,desktop,Contoso,T1,Quayside,10.20.0.52,,PO-1177
+quay-cam1,camera,Fabrikam,V2,Quayside,10.20.0.61,Front door,PO-1210

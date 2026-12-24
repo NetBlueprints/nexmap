@@ -1,0 +1,632 @@
+//! Taking a design out of NexMap and bringing things in: the export and import
+//! windows, the project's password, and the jobs that outlive them.
+
+mod bits;
+mod export;
+mod formats;
+mod import;
+mod options;
+mod password;
+mod review;
+mod save;
+#[cfg(feature = "frames")]
+mod shots;
+mod view;
+
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
+
+use gpui_kit::{
+    component::{ActiveTheme as _, Sizable as _, button::Button},
+    prelude::FluentBuilder as _,
+    *,
+};
+use nexmap_art::Icon;
+use nexmap_export::Export;
+use nexmap_model::Id;
+
+pub use export::{ExportEvent, ExportWindow, Job, Outcome, Start};
+pub use formats::{Drawn, Kind, Picture, Reach, StockPick, View};
+pub use import::{ImportEvent, ImportWindow};
+pub use password::{PasswordEvent, PasswordWindow};
+pub use review::{Controls, Input, Review};
+#[cfg(feature = "frames")]
+pub use shots::shots;
+
+use crate::{
+    assets::icon,
+    audio::{self, Sound},
+    editor::Session,
+    keys,
+    project::Project,
+    store::Store,
+    theme::Signal,
+    ui::Tone,
+};
+
+actions!(transfer, [Close, Go, PasteHere, SetPassword, SafeCopy]);
+
+/// Sets up the shortcuts of these windows. Call once, at start-up.
+pub fn init(cx: &mut App) {
+    keys::bind(cx, "Transfer", [("escape", Box::new(Close)), ("secondary-enter", Box::new(Go))]);
+    keys::bind(cx, "TransferImport && !Input", [("secondary-v", Box::new(PasteHere))]);
+    keys::bind(cx, "TransferPassword > Input", [("enter", Box::new(Go))]);
+}
+
+/// How long word of something finished stays up.
+const STAY: Duration = Duration::from_secs(12);
+/// Where files went last time.
+const FOLDER: &str = "export-folder";
+const MOST_CARDS: usize = 3;
+
+/// What this asks of the shell.
+pub enum TransferEvent {
+    OpenProject(PathBuf),
+}
+
+enum Open {
+    Export(Entity<ExportWindow>),
+    Import(Entity<ImportWindow>),
+    Password(Entity<PasswordWindow>),
+}
+
+enum Card {
+    /// A file still being made after its window closed.
+    Working {
+        what: SharedString,
+    },
+    /// It is made, and waits to be told where to go.
+    Ready(Arc<Export>),
+    Saved(PathBuf),
+    Failed {
+        title: SharedString,
+        why: SharedString,
+        again: Option<Arc<Export>>,
+    },
+    Said {
+        title: SharedString,
+        detail: SharedString,
+        undo: bool,
+    },
+}
+
+struct Place {
+    session: Entity<Session>,
+    project: Option<Entity<Project>>,
+}
+
+/// Holds the open window, if there is one, and the cards of jobs under way.
+pub struct Transfer {
+    place: Option<Place>,
+    open: Option<Open>,
+    _heard: Option<Subscription>,
+    /// What had the keyboard before a window opened.
+    before: Option<FocusHandle>,
+    cards: Vec<(usize, Card)>,
+    next: usize,
+}
+
+impl EventEmitter<TransferEvent> for Transfer {}
+
+impl Transfer {
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        Self { place: None, open: None, _heard: None, before: None, cards: Vec::new(), next: 0 }
+    }
+
+    /// Works on another design from here on. Files being made carry on.
+    pub fn attach(
+        &mut self,
+        session: Entity<Session>,
+        project: Option<Entity<Project>>,
+        cx: &mut Context<Self>,
+    ) {
+        self.open = None;
+        self.before = None;
+        // Undo would act on a design that is no longer shown.
+        self.cards.retain(|(_, card)| !matches!(card, Card::Said { undo: true, .. }));
+        self.place = Some(Place { session, project });
+        cx.notify();
+    }
+
+    /// The design has closed.
+    pub fn detach(&mut self, cx: &mut Context<Self>) {
+        self.open = None;
+        self.before = None;
+        self.cards.retain(|(_, card)| !matches!(card, Card::Said { undo: true, .. }));
+        self.place = None;
+        cx.notify();
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open.is_some()
+    }
+
+    pub fn export_window(&self) -> Option<&Entity<ExportWindow>> {
+        match &self.open {
+            Some(Open::Export(view)) => Some(view),
+            _ => None,
+        }
+    }
+
+    pub fn import_window(&self) -> Option<&Entity<ImportWindow>> {
+        match &self.open {
+            Some(Open::Import(view)) => Some(view),
+            _ => None,
+        }
+    }
+
+    pub fn password_window(&self) -> Option<&Entity<PasswordWindow>> {
+        match &self.open {
+            Some(Open::Password(view)) => Some(view),
+            _ => None,
+        }
+    }
+
+    fn show(&mut self, open: Open, heard: Subscription, window: &mut Window, cx: &mut Context<Self>) {
+        if self.open.is_none() {
+            self.before = window.focused(cx);
+        }
+        let focus = match &open {
+            Open::Export(view) => view.focus_handle(cx),
+            Open::Import(view) => view.focus_handle(cx),
+            Open::Password(view) => view.focus_handle(cx),
+        };
+        focus.focus(window, cx);
+        self.open = Some(open);
+        self._heard = Some(heard);
+        audio::play(Sound::Open, cx);
+        cx.notify();
+    }
+
+    fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.open.take().is_some() {
+            if let Some(before) = self.before.take() {
+                before.focus(window, cx);
+            }
+            audio::play(Sound::Close, cx);
+            cx.notify();
+        }
+    }
+
+    /// Opens the export window. What is selected becomes one of its choices.
+    pub fn export(&mut self, mut start: Start, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(place) = &self.place else { return };
+        let session = place.session.clone();
+        // A field being typed in belongs to the design as well.
+        session.update(cx, |session, cx| session.finish_typing(cx));
+        let project = place.project.as_ref().map(|p| p.read(cx).id().clone());
+        let session = session.read(cx);
+        if start.selection.is_empty() {
+            start.selection.clone_from(session.selection());
+        }
+        let design = session.document().clone();
+        let view = cx.new(|cx| ExportWindow::new(design, project, start, cx));
+        let heard =
+            cx.subscribe_in(&view, window, |this, view, event: &ExportEvent, window, cx| match event {
+                ExportEvent::Save { file, stay } => this.save(file.clone(), *stay, window, cx),
+                ExportEvent::Copied(name) => {
+                    this.say(
+                        Card::Said {
+                            title: "Copied".into(),
+                            detail: format!("The config of {name} is on the clipboard.").into(),
+                            undo: false,
+                        },
+                        cx,
+                    );
+                }
+                ExportEvent::Password => this.password(window, cx),
+                ExportEvent::Close => {
+                    let job = view.update(cx, |view, _| view.leave());
+                    this.close(window, cx);
+                    if let Some((what, job)) = job {
+                        this.watch(what, job, cx);
+                    }
+                }
+            });
+        self.show(Open::Export(view), heard, window, cx);
+    }
+
+    /// Opens the import window, empty or already reading.
+    pub fn import(&mut self, input: Option<Input>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(view) = self.import_view(window, cx) else { return };
+        if let Some(input) = input {
+            view.update(cx, |view, cx| view.take(input, window, cx));
+        }
+    }
+
+    fn import_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Entity<ImportWindow>> {
+        let session = self.place.as_ref()?.session.clone();
+        session.update(cx, |session, cx| session.finish_typing(cx));
+        let view = cx.new(|cx| ImportWindow::new(session, cx));
+        let heard = cx.subscribe_in(&view, window, |this, _, event: &ImportEvent, window, cx| match event {
+            ImportEvent::Close => this.close(window, cx),
+            ImportEvent::Imported { applied, words } => {
+                this.close(window, cx);
+                if let Some(place) = &this.place
+                    && !applied.devices.is_empty()
+                {
+                    let devices = applied.devices.clone();
+                    place.session.update(cx, |session, cx| session.reveal(devices, cx));
+                }
+                audio::play(Sound::Success, cx);
+                let detail = words.replace("Adds", "Added").replace("Makes", "Made");
+                this.say(Card::Said { title: "Imported".into(), detail: detail.into(), undo: true }, cx);
+            }
+            ImportEvent::OpenProject(path) => {
+                this.close(window, cx);
+                cx.emit(TransferEvent::OpenProject(path.clone()));
+            }
+        });
+        self.show(Open::Import(view.clone()), heard, window, cx);
+        Some(view)
+    }
+
+    /// Something other than a design was pasted on the canvas. If it can be
+    /// imported, shows what it would add; if not, says so and changes nothing.
+    pub fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(place), Some(input)) = (&self.place, import::copied(cx)) else { return };
+        if self.is_open() {
+            return;
+        }
+        // A long read is better watched than waited for.
+        if !matches!(&input, Input::Text(text) if text.len() < import::LONG) {
+            return self.import(Some(input), window, cx);
+        }
+        let session = place.session.clone();
+        let (design, selected) = {
+            let session = session.read(cx);
+            let mut devices =
+                session.selection().iter().filter(|id| session.document().devices.contains(id.as_str()));
+            let only = devices.next().cloned().filter(|_| devices.next().is_none());
+            (session.document().clone(), only)
+        };
+        let read =
+            cx.background_spawn(async move { save::guard(|| Ok(review::digest(input, &design, selected))) });
+        cx.spawn_in(window, async move |this, cx| {
+            let read = read.await;
+            let _ = this.update_in(cx, |this, window, cx| match read {
+                // The design may have closed, or something else opened, in the meantime.
+                Ok(Ok(read)) if !this.is_open() => {
+                    if let Some(view) = this.import_view(window, cx) {
+                        view.update(cx, |view, cx| view.receive(Ok(read), window, cx));
+                    }
+                }
+                Ok(Ok(_)) => {}
+                Ok(Err(_)) | Err(_) => session.update(cx, |session, cx| {
+                    session.notice(
+                        "That text is not a table or command output, so there is nothing to add.",
+                        cx,
+                    );
+                }),
+            });
+        })
+        .detach();
+    }
+
+    /// Opens the project's password. A design without a file cannot have one.
+    pub fn password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(project) = self.place.as_ref().and_then(|p| p.project.clone()) else {
+            self.say(
+                Card::Failed {
+                    title: "Not in a file yet".into(),
+                    why: "This design has no file to protect.".into(),
+                    again: None,
+                },
+                cx,
+            );
+            return;
+        };
+        let view = cx.new(|cx| PasswordWindow::new(project, window, cx));
+        let heard =
+            cx.subscribe_in(&view, window, |this, _, event: &PasswordEvent, window, cx| match event {
+                PasswordEvent::Close => this.close(window, cx),
+                PasswordEvent::Done(words) => {
+                    this.close(window, cx);
+                    audio::play(Sound::Save, cx);
+                    this.say(Card::Said { title: "Saved".into(), detail: (*words).into(), undo: false }, cx);
+                }
+            });
+        self.show(Open::Password(view), heard, window, cx);
+    }
+
+    /// Carries on with a file after its window has closed.
+    fn watch(&mut self, what: SharedString, job: Job, cx: &mut Context<Self>) {
+        let id = self.say(Card::Working { what: what.clone() }, cx);
+        cx.spawn(async move |this, cx| {
+            let made = job.await;
+            let _ = this.update(cx, |this, cx| {
+                // Without its card, the job was called off.
+                let Some((_, card)) = this.cards.iter_mut().find(|(n, _)| *n == id) else { return };
+                *card = match made {
+                    Ok(file) => Card::Ready(file),
+                    Err(why) => {
+                        Card::Failed { title: format!("{what} could not be made").into(), why, again: None }
+                    }
+                };
+                audio::play(Sound::Success, cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Asks where a file should go, and writes it there.
+    fn save(&mut self, file: Arc<Export>, stay: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let last = Store::global(cx).map(|store| store.read(cx).read(cx, |l| l.setting(FOLDER)));
+        cx.spawn_in(window, async move |this, cx| {
+            let last = match last {
+                Some(last) => last.await.ok().flatten(),
+                None => None,
+            };
+            let folder = last
+                .and_then(|v| v.as_str().map(PathBuf::from))
+                .filter(|p| p.is_dir())
+                .unwrap_or_else(first_folder);
+            let Ok(asked) = cx.update(|_, cx| cx.prompt_for_new_path(&folder, Some(&file.file_name))) else {
+                return;
+            };
+            let path = match asked.await {
+                Ok(Ok(Some(path))) => path,
+                // Called off. The window is still there to try again from.
+                Ok(Ok(None)) | Err(_) => return,
+                Ok(Err(error)) => {
+                    let _ = this.update(cx, |this, cx| {
+                        this.failed(format!("The save dialog could not be opened. {error}"), file, cx);
+                    });
+                    return;
+                }
+            };
+            let (written, target) = {
+                let file = file.clone();
+                cx.background_spawn(async move {
+                    let (path, renamed) = save::with_ending(path, &file.file_name);
+                    // The system asked about the name it returned, and about no other.
+                    let replace = !renamed && path.exists();
+                    (save::write(&path, &file.bytes, replace), path)
+                })
+                .await
+            };
+            let _ = this.update_in(cx, |this, window, cx| match written {
+                Ok(()) => {
+                    if let (Some(store), Some(folder)) =
+                        (Store::global(cx), target.parent().and_then(Path::to_str))
+                    {
+                        let folder = serde_json::Value::from(folder);
+                        store
+                            .update(cx, |store, cx| store.write(cx, move |l| l.set_setting(FOLDER, &folder)))
+                            .detach();
+                    }
+                    if !stay && this.export_window().is_some() {
+                        this.close(window, cx);
+                    }
+                    this.cards.retain(|(_, card)| {
+                        !matches!(card, Card::Ready(f) | Card::Failed { again: Some(f), .. } if Arc::ptr_eq(f, &file))
+                    });
+                    audio::play(Sound::Save, cx);
+                    this.say(Card::Saved(target), cx);
+                }
+                Err(why) => this.failed(why, file, cx),
+            });
+        })
+        .detach();
+    }
+
+    fn failed(&mut self, why: String, file: Arc<Export>, cx: &mut Context<Self>) {
+        audio::play(Sound::Error, cx);
+        self.cards.retain(|(_, c)| !matches!(c, Card::Failed { .. }));
+        self.say(
+            Card::Failed {
+                title: format!("{} was not saved", file.file_name).into(),
+                why: why.into(),
+                again: Some(file),
+            },
+            cx,
+        );
+    }
+
+    fn say(&mut self, card: Card, cx: &mut Context<Self>) -> usize
+    where
+        Self: Sized,
+    {
+        self.next += 1;
+        let id = self.next;
+        let passing = matches!(card, Card::Saved(_) | Card::Said { .. });
+        if passing {
+            // One piece of news at a time. Work under way keeps its place.
+            self.cards.retain(|(_, c)| !matches!(c, Card::Saved(_) | Card::Said { .. }));
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(STAY).await;
+                let _ = this.update(cx, |this, cx| this.dismiss(id, cx));
+            })
+            .detach();
+        }
+        self.cards.push((id, card));
+        cx.notify();
+        id
+    }
+
+    fn dismiss(&mut self, id: usize, cx: &mut Context<Self>) {
+        self.cards.retain(|(n, _)| *n != id);
+        cx.notify();
+    }
+
+    /// What the cards say, for tests.
+    pub fn news(&self) -> Vec<String> {
+        self.cards
+            .iter()
+            .map(|(_, card)| match card {
+                Card::Working { what } => format!("Making {what}"),
+                Card::Ready(file) => format!("Ready {}", file.file_name),
+                Card::Saved(path) => format!("Saved {}", path.display()),
+                Card::Failed { title, why, .. } => format!("{title}. {why}"),
+                Card::Said { title, detail, .. } => format!("{title}. {detail}"),
+            })
+            .collect()
+    }
+
+    fn render_card(&self, id: usize, card: &Card, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let (glyph, tone, title, detail): (Icon, Tone, SharedString, SharedString) = match card {
+            Card::Working { what } => (
+                Icon::Export,
+                Tone::Info,
+                format!("Making the {}", what.to_lowercase()).into(),
+                "You can carry on. It will wait here when it is done.".into(),
+            ),
+            Card::Ready(file) => {
+                let mut said = save::size(file.bytes.len());
+                for note in &file.notes {
+                    said.push_str("  ·  ");
+                    said.push_str(note);
+                }
+                (Icon::Success, Tone::Good, format!("{} is ready", file.file_name).into(), said.into())
+            }
+            Card::Saved(path) => {
+                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let folder = path.parent().map(|p| p.display().to_string()).unwrap_or_default();
+                (Icon::Success, Tone::Good, format!("Saved {name}").into(), folder.into())
+            }
+            Card::Failed { title, why, .. } => (Icon::Error, Tone::Bad, title.clone(), why.clone()),
+            Card::Said { title, detail, .. } => (Icon::Success, Tone::Good, title.clone(), detail.clone()),
+        };
+        let colour = tone.colour(cx);
+        let button = |name: &'static str, label: &'static str| {
+            Button::new((name, id)).outline().small().label(label).flex_none()
+        };
+        let action = match card {
+            Card::Working { .. } => Some(
+                button("card-stop", "Stop").on_click(cx.listener(move |this, _, _, cx| this.dismiss(id, cx))),
+            ),
+            Card::Ready(file) | Card::Failed { again: Some(file), .. } => {
+                let file = file.clone();
+                Some(button("card-save", "Save as…").on_click(cx.listener(move |this, _, window, cx| {
+                    this.save(file.clone(), true, window, cx);
+                })))
+            }
+            Card::Saved(path) => {
+                let path = path.clone();
+                Some(button("card-show", "Show in folder").on_click(move |_, _, cx| cx.reveal_path(&path)))
+            }
+            Card::Said { undo: true, .. } => {
+                Some(button("card-undo", "Undo").on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(place) = &this.place {
+                        place.session.update(cx, |session, cx| session.undo(cx));
+                    }
+                    this.dismiss(id, cx);
+                })))
+            }
+            _ => None,
+        };
+        let body = div()
+            .id(("transfer-card", id))
+            .debug_selector(|| "transfer-card".into())
+            .role(if tone == Tone::Bad { Role::Alert } else { Role::Status })
+            .aria_label(format!("{title}. {detail}"))
+            .occlude()
+            .relative()
+            .overflow_hidden()
+            .w(px(440.))
+            .px_3p5()
+            .py_3()
+            .flex()
+            .items_center()
+            .gap_3()
+            .rounded(theme.radius_lg)
+            .border_1()
+            .border_color(if matches!(card, Card::Working { .. }) {
+                theme.border
+            } else {
+                colour.opacity(0.55)
+            })
+            .bg(theme.popover)
+            .shadow_lg()
+            .child(icon(glyph).size(px(18.)).flex_none().text_color(colour))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().text_sm().font_weight(FontWeight::MEDIUM).truncate().child(title))
+                    .child(bits::quiet(detail, cx).line_clamp(3)),
+            )
+            .children(action)
+            .when(!matches!(card, Card::Working { .. }), |el| {
+                el.child(
+                    bits::icon_button(("card-close", id), Icon::Close, "Close")
+                        .on_click(cx.listener(move |this, _, _, cx| this.dismiss(id, cx))),
+                )
+            })
+            .when(matches!(card, Card::Working { .. }), |el| {
+                el.child(div().absolute().left_0().right_0().bottom_0().child(bits::working(cx)))
+            });
+        if cx.reduce_motion() {
+            return body.into_any_element();
+        }
+        body.with_animation(
+            ("transfer-card-arrives", id),
+            Animation::new(Duration::from_millis(320)).with_easing(|t| 1. - (1. - t).powi(4)),
+            |el, t| el.opacity(t).mb(px(-8. * (1. - t))),
+        )
+        .into_any_element()
+    }
+}
+
+/// Where the first file goes: documents, or failing that home.
+fn first_folder() -> PathBuf {
+    let home = std::env::home_dir().unwrap_or_default();
+    Some(home.join("Documents")).filter(|p| p.is_dir()).unwrap_or(home)
+}
+
+impl Render for Transfer {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let spark = Signal::of(cx).spark;
+        let from = self.cards.len().saturating_sub(MOST_CARDS);
+        let cards: Vec<AnyElement> =
+            self.cards[from..].iter().map(|(id, card)| self.render_card(*id, card, cx)).collect();
+        let open = self.open.as_ref().map(|open| match open {
+            Open::Export(view) => view.clone().into_any_element(),
+            Open::Import(view) => view.clone().into_any_element(),
+            Open::Password(view) => view.clone().into_any_element(),
+        });
+        div()
+            .absolute()
+            .inset_0()
+            // Only a file held over the window brings this out.
+            .when(self.open.is_none() && self.place.is_some(), |el| {
+                el.child(
+                    div()
+                        .id("transfer-drop")
+                        .absolute()
+                        .inset_0()
+                        .border_2()
+                        .border_color(transparent_black())
+                        .drag_over::<ExternalPaths>(move |el, _, _, _| {
+                            el.border_color(spark).bg(spark.opacity(0.06))
+                        }),
+                )
+            })
+            .children(open)
+            .when(!cards.is_empty(), |el| {
+                el.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom(px(28.))
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap_2()
+                        .children(cards),
+                )
+            })
+    }
+}
+
+/// The rack an export starts with, from the rack designer.
+pub fn from_racks(rack: Option<Id>) -> Start {
+    Start { kind: Some(Kind::RackDrawing), rack, ..Start::default() }
+}

@@ -114,6 +114,8 @@ pub enum CanvasEvent {
     /// The person picked a device while another part of the app was asking for one.
     Picked(Id),
     StressChanged,
+    /// Something that is neither from a design nor a picture was pasted.
+    PastedOther,
 }
 
 /// The network diagram: draws a session and turns pointer input into edits.
@@ -1130,7 +1132,7 @@ impl Canvas {
             ClipboardEntry::Image(image) => Some(image.clone()),
             _ => None,
         });
-        let Some(picture) = picture else { return };
+        let Some(picture) = picture else { return cx.emit(CanvasEvent::PastedOther) };
         if picture.bytes().len() > LARGEST {
             self.session.update(cx, |session, cx| {
                 session.notice("That picture is larger than 10 MB. Paste a smaller one.", cx)
