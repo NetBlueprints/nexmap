@@ -1,0 +1,17 @@
+edge-1#show lldp neighbors detail
+Interface Ethernet1 detected 1 LLDP neighbors:
+
+  Neighbor 0001.0203.0405/Ethernet2, age 20 seconds
+  Discovered 2 days, 1:02:03 ago; Last changed 2 days, 1:02:03 ago
+  - Chassis ID type: MAC address (4)
+    Chassis ID     : 0001.0203.0405
+  - Port ID type: Interface name (5)
+    Port ID        : "Ethernet2"
+  - Time To Live: 120 seconds
+  - System Name: "edge-2"
+  - System Description: "Arista Networks EOS version 4.28.3M running on an Arista DCS-7280"
+  - System Capabilities : Bridge, Router
+    Enabled Capabilities: Bridge, Router
+  - Management Address Subtype: IPv4 (1)
+    Management Address       : 10.9.9.2
+    Interface Number Subtype : ifIndex (2)

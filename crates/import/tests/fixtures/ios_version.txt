@@ -1,0 +1,6 @@
+Cisco IOS Software, C2960X Software (C2960X-UNIVERSALK9-M), Version 15.2(2)E6
+acc-3 uptime is 3 weeks, 1 day
+cisco WS-C2960X-48TS-L (APM86XXX) processor (revision B0) with 524288K bytes of memory.
+Processor board ID FOC1111X0AA
+Model number                    : WS-C2960X-48TS-L
+System serial number            : FOC2222X0BB

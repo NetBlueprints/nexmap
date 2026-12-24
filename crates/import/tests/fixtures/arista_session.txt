@@ -1,0 +1,19 @@
+leaf1>show interfaces status
+Port       Name           Status       Vlan     Duplex Speed  Type            Flags Encapsulation
+Et1        host-a         connected    10       full   10G    10GBASE-SR
+Et2                       connected    in Po1   full   10G    10GBASE-SR
+Ma1                       connected    routed   a-full a-1G   10/100/1000
+leaf1>show ip interface brief
+                                                                              Address
+Interface         IP Address           Status       Protocol           MTU    Owner
+----------------- -------------------- ------------ -------------- ---------- -------
+Management1       192.168.0.11/24      up           up                1500
+leaf1>show inventory
+System information
+    Model                    Description
+    ------------------------ ----------------------------------------------------
+    DCS-7050TX-64            48-port 1/10GBase-T + 4-port QSFP+ 1RU
+
+    HW Version  Serial Number  Mfg Date
+    ----------- -------------- ----------
+    02.00       JPE00000001    2014-02-21

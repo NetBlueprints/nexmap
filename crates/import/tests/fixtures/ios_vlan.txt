@@ -1,0 +1,9 @@
+sw1#show vlan brief
+
+VLAN Name                             Status    Ports
+---- -------------------------------- --------- -------------------------------
+1    default                          active    Gi1/0/3
+10   Front desk                       active    Gi1/0/1, Gi1/0/4,
+                                                Gi1/0/5
+20   VLAN0020                         active    Gi1/0/2
+1002 fddi-default                     act/unsup

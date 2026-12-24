@@ -1,0 +1,14 @@
+sw1#show cdp neighbors
+Device ID        Local Intrfce     Holdtme    Capability  Platform  Port ID
+sw2.lab.example    Gig 1/0/1         150             S I  WS-C2960X Gig 1/0/1
+sw3              Gig 1/0/2         150             S I  WS-C2960X Gig 1/0/1
+
+sw2#show cdp neighbors
+Device ID        Local Intrfce     Holdtme    Capability  Platform  Port ID
+sw1              Gig 1/0/1         150             S I  WS-C2960X Gig 1/0/1
+sw3.lab.example    Gig 1/0/2         150             S I  WS-C2960X Gig 1/0/2
+
+sw3#show cdp neighbors
+Device ID        Local Intrfce     Holdtme    Capability  Platform  Port ID
+sw1              Gig 1/0/1         150             S I  WS-C2960X Gig 1/0/2
+sw2              Gig 1/0/2         150             S I  WS-C2960X Gig 1/0/2

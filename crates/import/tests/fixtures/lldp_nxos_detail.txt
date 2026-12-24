@@ -1,0 +1,16 @@
+leaf1# show lldp neighbors detail
+Capability codes:
+  (R) Router, (B) Bridge, (T) Telephone, (C) DOCSIS Cable Device
+  (W) WLAN Access Point, (P) Repeater, (S) Station, (O) Other
+
+Chassis id: 0011.2233.4455
+Port id: Eth1/1
+Local Port id: Eth1/49
+Port Description: to leaf1
+System Name: spine2
+System Description: Cisco Nexus Operating System (NX-OS) Software 9.3(5)
+Time remaining: 100 seconds
+System Capabilities: B, R
+Enabled Capabilities: B, R
+Management Address: 10.1.99.2
+Vlan ID: not advertised

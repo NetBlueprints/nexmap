@@ -1,0 +1,13 @@
+core-sw1#show cdp neighbors
+Capability Codes: R - Router, T - Trans Bridge, B - Source Route Bridge
+                  S - Switch, H - Host, I - IGMP, r - Repeater, P - Phone, 
+                  D - Remote, C - CVTA, M - Two-port Mac Relay 
+
+Device ID        Local Intrfce     Holdtme    Capability  Platform  Port ID
+dist-sw2.corp.example
+                 Gig 1/0/1         148             R S I  WS-C3850-4 Gig 1/0/24
+dist-sw3         Gig 1/0/2         131             R S I  WS-C3850-4 Gig 1/0/24
+SEP001122334455  Gig 1/0/5         170              H P   IP Phone   Port 1
+ap-lobby         Gig 1/0/7         120             T I    AIR-CAP270 Gig 0
+
+Total cdp entries displayed : 4

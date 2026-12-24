@@ -1,0 +1,9 @@
+sw1#show interfaces status
+
+Port      Name               Status       Vlan       Duplex  Speed Type
+Gi1/0/1   Reception PC       connected    10         a-full a-1000 10/100/1000BaseTX
+Gi1/0/2                      notconnect   20           auto   auto 10/100/1000BaseTX
+Gi1/0/3   not connected yet  disabled     1            auto   auto 10/100/1000BaseTX
+Te1/1/1   Uplink to core     connected    trunk        full    10G SFP-10GBase-SR
+Te1/1/2   L3 link            connected    routed       full    10G SFP-10GBase-LR
+Po1                          connected    trunk      a-full  a-10G

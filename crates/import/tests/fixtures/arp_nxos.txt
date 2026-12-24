@@ -1,0 +1,9 @@
+n9k# show ip arp
+Flags: * - Adjacencies learnt on non-active FHRP router
+       + - Adjacencies synced via CFSoE
+
+IP ARP Table for context default
+Total number of entries: 2
+Address         Age       MAC Address     Interface
+10.2.0.5        00:03:12  aabb.cc00.0005  Vlan20
+10.2.0.6        00:00:41  aabb.cc00.0006  Vlan20

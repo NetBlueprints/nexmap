@@ -1,0 +1,6 @@
+user@edge$ ip neigh
+10.0.0.1 dev eth0 lladdr 00:11:22:33:44:01 REACHABLE
+10.0.0.5 dev eth0 lladdr aa:bb:cc:dd:ee:05 STALE
+10.0.0.9 dev eth0  FAILED
+10.0.0.77 dev eth0 lladdr ff:ff:ff:ff:ff:ff PERMANENT
+fe80::1 dev eth0 lladdr 00:11:22:33:44:01 router STALE

@@ -1,0 +1,4 @@
+host$ arp -n
+Address                  HWtype  HWaddress           Flags Mask            Iface
+10.0.0.1                 ether   00:11:22:33:44:01   C                     eth0
+10.0.0.5                 ether   aa:bb:cc:dd:ee:05   C                     eth0

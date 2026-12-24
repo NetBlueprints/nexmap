@@ -1,0 +1,26 @@
+n9k-1# show interface status
+--------------------------------------------------------------------------------
+Port          Name               Status    Vlan      Duplex  Speed   Type
+--------------------------------------------------------------------------------
+mgmt0         --                 connected routed    full    1000    --
+Eth1/1        server-1           connected 10        full    10G     SFP-H10GB-CU3M
+Eth1/2        --                 xcvrAbsen 1         auto    auto    --
+n9k-1# show vlan brief
+VLAN Name                             Status    Ports
+---- -------------------------------- --------- -------------------------------
+10   prod                             active    Eth1/1, Eth1/48
+20   dev                              active    Eth1/48
+n9k-1# show mac address-table
+   VLAN     MAC Address      Type      age     Secure NTFY Ports
+---------+-----------------+--------+---------+------+----+------------------
+*   10     0050.56aa.0001   dynamic  0         F      F    Eth1/7
+G    -     5254.0000.0001   static   -         F      F    sup-eth1(R)
+n9k-1# show version
+Cisco Nexus Operating System (NX-OS) Software
+  cisco Nexus9000 C93180YC-EX chassis
+  Processor Board ID FDO1234ABCD
+  Device name: n9k-1
+n9k-1# show ip interface brief
+IP Interface Status for VRF "default"(1)
+Interface            IP Address      Interface Status
+Vlan10               10.1.10.1       protocol-up/link-up/admin-up

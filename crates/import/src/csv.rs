@@ -1,0 +1,675 @@
+//! Tables: comma, semicolon or tab separated text, and what its columns mean.
+
+use std::collections::HashMap;
+
+use nexmap_engine::ip::Cidr;
+use nexmap_model::{Device, DeviceType, Document, Id, Link, LinkMode, Subnet, Vlan};
+
+use crate::{
+    ImportError,
+    kinds::named_type,
+    limits,
+    names::{NameIndex, NameMatch, describe_ambiguous},
+    preview::{Change, Edit, Group, Plan, grid, new_device},
+    text::{count, long, same_text, short, thousands, tidy},
+};
+
+/// What the rows of a table describe.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TableKind {
+    Devices,
+    Links,
+    Subnets,
+    Vlans,
+}
+
+/// Something NexMap can store from a column.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Field {
+    Name,
+    Type,
+    Vendor,
+    Model,
+    Role,
+    Location,
+    ManagementIp,
+    Notes,
+    Source,
+    SourcePort,
+    Target,
+    TargetPort,
+    LinkType,
+    Bandwidth,
+    Vlan,
+    NativeVlan,
+    Mode,
+    Lacp,
+    CircuitId,
+    Cidr,
+    Gateway,
+    Zone,
+}
+
+impl Field {
+    /// The name to show beside the column chooser.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Name => "Name",
+            Self::Type => "Type",
+            Self::Vendor => "Vendor",
+            Self::Model => "Model",
+            Self::Role => "Role",
+            Self::Location => "Location",
+            Self::ManagementIp => "Management IP",
+            Self::Notes => "Notes",
+            Self::Source => "From device",
+            Self::SourcePort => "From port",
+            Self::Target => "To device",
+            Self::TargetPort => "To port",
+            Self::LinkType => "Link type",
+            Self::Bandwidth => "Bandwidth",
+            Self::Vlan => "VLAN",
+            Self::NativeVlan => "Native VLAN",
+            Self::Mode => "Mode",
+            Self::Lacp => "Port-channel",
+            Self::CircuitId => "Circuit ID",
+            Self::Cidr => "Range",
+            Self::Gateway => "Gateway",
+            Self::Zone => "Zone",
+        }
+    }
+}
+
+type Headings = &'static [(Field, &'static [&'static str])];
+
+/// The headings each field goes by. A heading is used once, by the first field
+/// that wants it, so the order matters.
+const DEVICES: Headings = &[
+    (Field::Name, &["name", "device", "hostname", "host"]),
+    (Field::Type, &["type", "device_type", "device_role", "role", "kind"]),
+    (Field::Vendor, &["vendor", "manufacturer", "make"]),
+    (Field::Model, &["model", "model_number", "model_no", "device_type"]),
+    (Field::Role, &["role", "device_role", "function"]),
+    (Field::Location, &["location", "site", "room", "rack"]),
+    (
+        Field::ManagementIp,
+        &["management_ip", "mgmt_ip", "ip", "ip_address", "address", "primary_ip", "primary_ip4"],
+    ),
+    (Field::Notes, &["notes", "description", "comment", "comments"]),
+];
+const LINKS: Headings = &[
+    (Field::Name, &["name", "link", "link_name"]),
+    (Field::Source, &["source", "from", "a", "src", "device_a"]),
+    (
+        Field::SourcePort,
+        &[
+            "source_interface",
+            "src_interface",
+            "a_interface",
+            "src_iface",
+            "source_port",
+            "src_port",
+            "a_port",
+            "port_a",
+            "from_port",
+            "local_port",
+            "local_interface",
+        ],
+    ),
+    (Field::Target, &["target", "to", "b", "dst", "destination", "device_b"]),
+    (
+        Field::TargetPort,
+        &[
+            "target_interface",
+            "dst_interface",
+            "b_interface",
+            "dst_iface",
+            "target_port",
+            "dst_port",
+            "b_port",
+            "port_b",
+            "to_port",
+            "destination_port",
+            "remote_port",
+            "remote_interface",
+        ],
+    ),
+    (Field::LinkType, &["type", "link_type", "media", "cable"]),
+    (Field::Bandwidth, &["bandwidth", "speed", "rate"]),
+    (Field::Vlan, &["vlan", "vlans", "vlan_id", "vlan_ids", "allowed_vlans", "tagged_vlans"]),
+    (Field::NativeVlan, &["native_vlan", "native", "untagged_vlan"]),
+    (Field::Mode, &["mode", "port_mode", "switchport_mode"]),
+    (Field::Lacp, &["lacp", "lag", "port_channel", "channel_group"]),
+    (Field::CircuitId, &["circuit_id", "circuit"]),
+];
+const SUBNETS: Headings = &[
+    (Field::Cidr, &["cidr", "subnet", "prefix", "network"]),
+    (Field::Name, &["name", "description"]),
+    (Field::Gateway, &["gateway", "gw"]),
+    (Field::Vlan, &["vlan_id", "vlan", "vlanid"]),
+    (Field::Zone, &["zone", "site"]),
+    (Field::Notes, &["notes", "comment"]),
+];
+const VLANS: Headings = &[
+    (Field::Vlan, &["vlan_id", "vlan", "vlanid", "id"]),
+    (Field::Name, &["name", "vlan_name", "description"]),
+    (Field::Zone, &["zone", "site"]),
+    (Field::Notes, &["notes", "comment"]),
+];
+
+impl TableKind {
+    pub const ALL: [Self; 4] = [Self::Devices, Self::Links, Self::Subnets, Self::Vlans];
+
+    fn headings(self) -> Headings {
+        match self {
+            Self::Devices => DEVICES,
+            Self::Links => LINKS,
+            Self::Subnets => SUBNETS,
+            Self::Vlans => VLANS,
+        }
+    }
+
+    /// The fields a table of this kind can fill, in display order.
+    pub fn fields(self) -> impl Iterator<Item = Field> {
+        self.headings().iter().map(|(field, _)| *field)
+    }
+
+    /// Fields without which a row says nothing.
+    fn required(self) -> &'static [Field] {
+        match self {
+            Self::Devices => &[Field::Name],
+            Self::Links => &[Field::Source, Field::Target],
+            Self::Subnets => &[Field::Cidr],
+            Self::Vlans => &[Field::Vlan],
+        }
+    }
+
+    fn detect(headings: &[String]) -> Self {
+        let keys: Vec<String> = headings.iter().map(|h| heading_key(h)).collect();
+        let has = |names: &[&str]| keys.iter().any(|k| names.contains(&k.as_str()));
+        let links = guess_columns(Self::Links, headings);
+        if has(&["cidr", "subnet", "prefix"]) {
+            Self::Subnets
+        } else if links.contains_key(&Field::Source) && links.contains_key(&Field::Target) {
+            Self::Links
+        } else if has(&["vlan_id", "vlan"]) && !has(&["management_ip", "ip"]) {
+            Self::Vlans
+        } else {
+            Self::Devices
+        }
+    }
+}
+
+/// `Mgmt. IP ` and `mgmt_ip` are the same heading.
+fn heading_key(heading: &str) -> String {
+    let words = heading.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty());
+    words.map(str::to_lowercase).collect::<Vec<_>>().join("_")
+}
+
+fn guess_columns(kind: TableKind, headings: &[String]) -> HashMap<Field, usize> {
+    let keys: Vec<String> = headings.iter().map(|h| heading_key(h)).collect();
+    let mut columns: HashMap<Field, usize> = HashMap::new();
+    for (field, names) in kind.headings() {
+        let free = |i: usize| !columns.values().any(|&used| used == i);
+        let found = keys.iter().enumerate().find(|(i, key)| names.contains(&key.as_str()) && free(*i));
+        if let Some((column, _)) = found {
+            columns.insert(*field, column);
+        }
+    }
+    columns
+}
+
+/// A table that has been read, and how its columns are understood.
+///
+/// Change the kind or the columns, then call
+/// [`Preview::refresh`](crate::Preview::refresh).
+#[derive(Clone, Debug)]
+pub struct Table {
+    kind: TableKind,
+    delimiter: char,
+    headings: Vec<String>,
+    rows: Vec<Vec<String>>,
+    columns: HashMap<Field, usize>,
+    cut: bool,
+}
+
+impl Table {
+    pub(crate) fn read(text: &str) -> Result<Self, ImportError> {
+        let delimiter = detect_delimiter(text);
+        // One more than the limit, to know whether anything was left out.
+        let mut cells = split_cells(text, delimiter, limits::MAX_ROWS + 2);
+        if cells.is_empty() {
+            return Err(ImportError::NoHeadings);
+        }
+        let headings: Vec<String> = cells.remove(0).iter().map(|h| tidy(h, limits::MAX_NAME)).collect();
+        let cut = cells.len() > limits::MAX_ROWS;
+        cells.truncate(limits::MAX_ROWS);
+        let kind = TableKind::detect(&headings);
+        let columns = guess_columns(kind, &headings);
+        Ok(Self { kind, delimiter, headings, rows: cells, columns, cut })
+    }
+
+    pub fn kind(&self) -> TableKind {
+        self.kind
+    }
+
+    /// Reads the rows as something else, and matches the columns afresh.
+    pub fn set_kind(&mut self, kind: TableKind) {
+        self.kind = kind;
+        self.columns = guess_columns(kind, &self.headings);
+    }
+
+    pub fn delimiter(&self) -> char {
+        self.delimiter
+    }
+
+    pub fn headings(&self) -> &[String] {
+        &self.headings
+    }
+
+    /// The rows under the headings. A row may be shorter than the headings.
+    pub fn rows(&self) -> &[Vec<String>] {
+        &self.rows
+    }
+
+    /// The column a field is read from.
+    pub fn column(&self, field: Field) -> Option<usize> {
+        self.columns.get(&field).copied()
+    }
+
+    /// Reads a field from another column, or from none.
+    pub fn set_column(&mut self, field: Field, column: Option<usize>) {
+        match column.filter(|&c| c < self.headings.len()) {
+            Some(column) => self.columns.insert(field, column),
+            None => self.columns.remove(&field),
+        };
+    }
+
+    /// A field every row needs but no column fills yet.
+    pub fn missing_column(&self) -> Option<Field> {
+        self.kind.required().iter().copied().find(|f| self.column(*f).is_none())
+    }
+
+    /// Headings of columns that hold something but fill no field.
+    pub fn unused_columns(&self) -> Vec<&str> {
+        let used: Vec<usize> = self.kind.fields().filter_map(|f| self.column(f)).collect();
+        let holds = |i: usize| self.rows.iter().any(|r| r.get(i).is_some_and(|c| !c.trim().is_empty()));
+        let columns = self.headings.iter().enumerate();
+        columns.filter(|(i, _)| !used.contains(i) && holds(*i)).map(|(_, h)| h.as_str()).collect()
+    }
+
+    /// The raw cell, trimmed; `None` when it is blank or not matched to a column.
+    fn cell<'a>(&self, row: &'a [String], field: Field) -> Option<&'a str> {
+        let cell = row.get(self.column(field)?)?.trim();
+        (!cell.is_empty()).then_some(cell)
+    }
+
+    fn short(&self, row: &[String], field: Field) -> Option<String> {
+        self.cell(row, field).and_then(short)
+    }
+
+    pub(crate) fn plan(&self, document: &Document) -> Plan {
+        let mut plan = Plan::default();
+        if self.cut {
+            plan.notes.add(format!(
+                "Only the first {} rows were read. Split the table to import the rest.",
+                thousands(limits::MAX_ROWS)
+            ));
+        }
+        if self.rows.is_empty() {
+            plan.notes.add("The table has headings but no rows under them.");
+        }
+        if let Some(field) = self.missing_column() {
+            plan.skipped = self.rows.len();
+            plan.notes.add(format!("Choose which column holds \"{}\" to import these rows.", field.label()));
+            return plan;
+        }
+        match self.kind {
+            TableKind::Devices => self.plan_devices(&mut plan),
+            TableKind::Links => self.plan_links(document, &mut plan),
+            TableKind::Subnets => self.plan_subnets(document, &mut plan),
+            TableKind::Vlans => self.plan_vlans(document, &mut plan),
+        }
+        let unused = self.unused_columns();
+        if !unused.is_empty() {
+            let named = unused.iter().take(20).map(|h| format!("\"{h}\"")).collect::<Vec<_>>().join(", ");
+            let (these, are) = if unused.len() == 1 { ("column", "is") } else { ("columns", "are") };
+            plan.notes.add(format!("The {these} {named} {are} not matched to a field, so {are} left out."));
+        }
+        plan
+    }
+
+    fn plan_devices(&self, plan: &mut Plan) {
+        for (i, row) in self.rows.iter().enumerate() {
+            let n = i + 1;
+            let Some(name) = self.short(row, Field::Name) else {
+                plan.skip(format!("Row {n} has no name, so it was skipped."));
+                continue;
+            };
+            if plan.changes.len() >= limits::MAX_DEVICES {
+                plan.skipped += self.rows.len() - i;
+                plan.notes.add(too_many_devices());
+                break;
+            }
+            let kind = self.cell(row, Field::Type).and_then(|text| {
+                let kind = named_type(text);
+                if kind.is_none() {
+                    plan.notes.add(format!(
+                        "Row {n}: \"{}\" is not a type NexMap knows, so {name} becomes a generic device.",
+                        tidy(text, 60)
+                    ));
+                }
+                kind
+            });
+            let mut device = Device {
+                vendor: self.short(row, Field::Vendor),
+                model: self.short(row, Field::Model),
+                role: self.short(row, Field::Role),
+                location: self.short(row, Field::Location),
+                management_ip: self.short(row, Field::ManagementIp),
+                notes: self.cell(row, Field::Notes).and_then(long),
+                ..new_device(kind.unwrap_or(DeviceType::Generic), name)
+            };
+            (device.x, device.y) = grid(plan.changes.len());
+            plan.changes.push(Change::device(format!("row|{n}"), device));
+        }
+    }
+
+    fn plan_links(&self, document: &Document, plan: &mut Plan) {
+        let names = NameIndex::new(document.devices.iter());
+        for (i, row) in self.rows.iter().enumerate() {
+            let n = i + 1;
+            let ends = [(Field::Source, "source"), (Field::Target, "target")]
+                .map(|(field, word)| (self.cell(row, field), word))
+                .map(|(name, word)| match name {
+                    Some(name) => (tidy(name, 100), names.find(name)),
+                    None => (format!("(blank {word})"), NameMatch::Missing),
+                });
+            let [(_, NameMatch::Found(from)), (_, NameMatch::Found(to))] = &ends else {
+                plan.skip(format!("Row {n}: {}", unresolved(&ends)));
+                continue;
+            };
+            let mode = self.cell(row, Field::Mode).and_then(|text| {
+                let mode =
+                    [LinkMode::Access, LinkMode::Trunk].into_iter().find(|m| same_text(m.as_str(), text));
+                if mode.is_none() {
+                    plan.notes.add(format!(
+                        "Row {n}: mode \"{}\" is not access or trunk, so it was left blank.",
+                        tidy(text, 60)
+                    ));
+                }
+                mode
+            });
+            let link = Link {
+                name: self.short(row, Field::Name),
+                source_interface: self.short(row, Field::SourcePort),
+                target_interface: self.short(row, Field::TargetPort),
+                link_type: self.short(row, Field::LinkType),
+                bandwidth: self.short(row, Field::Bandwidth),
+                vlan: self.short(row, Field::Vlan),
+                native_vlan: self.short(row, Field::NativeVlan),
+                mode,
+                lacp: self.short(row, Field::Lacp),
+                circuit_id: self.short(row, Field::CircuitId),
+                ..Link::new(from.id.clone(), to.id.clone(), Id::from(""))
+            };
+            plan.changes.push(Change::link(format!("row|{n}"), link, &from.name, &to.name));
+        }
+    }
+
+    fn vlan_number(&self, row: &[String], n: usize, plan: &mut Plan, otherwise: &str) -> Option<i64> {
+        let text = self.cell(row, Field::Vlan)?;
+        let Some(number) = vlan_number(text) else {
+            plan.notes.add(format!("Row {n}: VLAN \"{}\" is not a number, so {otherwise}.", tidy(text, 60)));
+            return None;
+        };
+        if !(1..=4094).contains(&number) {
+            plan.notes.add(format!(
+                "Row {n}: VLAN {number} is outside 1 to 4094. It is kept, but will be flagged."
+            ));
+        }
+        Some(number)
+    }
+
+    fn plan_subnets(&self, document: &Document, plan: &mut Plan) {
+        let key =
+            |cidr: &str| Cidr::parse(cidr).map_or_else(|| cidr.trim().to_lowercase(), |c| c.to_string());
+        let have: HashMap<String, &Subnet> = document.subnets.iter().map(|s| (key(&s.cidr), s)).collect();
+        for (i, row) in self.rows.iter().enumerate() {
+            let n = i + 1;
+            let Some(cidr) = self.short(row, Field::Cidr) else {
+                plan.skip(format!("Row {n} has no range, so it was skipped."));
+                continue;
+            };
+            if have.contains_key(&key(&cidr)) {
+                plan.skip(format!("Row {n}: {cidr} is already in your design, so it was skipped."));
+                continue;
+            }
+            let subnet = Subnet {
+                name: self.short(row, Field::Name),
+                gateway: self.short(row, Field::Gateway),
+                vlan_id: self.vlan_number(row, n, plan, &format!("{cidr} is added without one")),
+                zone: self.short(row, Field::Zone),
+                notes: self.cell(row, Field::Notes).and_then(long),
+                ..Subnet::new(cidr.clone())
+            };
+            let about = [
+                subnet.name.clone(),
+                subnet.gateway.as_ref().map(|g| format!("gateway {g}")),
+                subnet.vlan_id.map(|v| format!("VLAN {v}")),
+            ];
+            plan.changes.push(Change::new(
+                format!("row|{n}"),
+                Group::New,
+                "Subnets",
+                cidr,
+                about.into_iter().flatten().collect::<Vec<_>>().join(" · "),
+                Edit::AddSubnet(subnet),
+            ));
+        }
+    }
+
+    fn plan_vlans(&self, document: &Document, plan: &mut Plan) {
+        let have: HashMap<i64, &Vlan> = document.vlans.iter().map(|v| (v.vlan_id, v)).collect();
+        for (i, row) in self.rows.iter().enumerate() {
+            let n = i + 1;
+            if self.cell(row, Field::Vlan).is_none() {
+                plan.skip(format!("Row {n} has no VLAN number, so it was skipped."));
+                continue;
+            }
+            let Some(number) = self.vlan_number(row, n, plan, "the row was skipped") else {
+                plan.skipped += 1;
+                continue;
+            };
+            let name = self.short(row, Field::Name);
+            let id = format!("row|{n}");
+            if let Some(old) = have.get(&number) {
+                match name.filter(|name| !same_text(name, &old.name)) {
+                    Some(name) => plan.changes.push(Change {
+                        from: Some(old.name.clone()),
+                        ..Change::new(
+                            id,
+                            Group::Conflict,
+                            "VLANs",
+                            format!("VLAN {number} name"),
+                            name.clone(),
+                            Edit::RenameVlan { id: old.id.clone(), name },
+                        )
+                    }),
+                    None => {
+                        plan.skip(format!(
+                            "Row {n}: VLAN {number} is already in your design, so it was skipped."
+                        ));
+                    }
+                }
+                continue;
+            }
+            let vlan = Vlan {
+                zone: self.short(row, Field::Zone),
+                notes: self.cell(row, Field::Notes).and_then(long),
+                ..Vlan::new(number, name.unwrap_or_else(|| format!("VLAN {number}")))
+            };
+            plan.changes.push(Change::new(
+                id,
+                Group::New,
+                "VLANs",
+                format!("VLAN {number}"),
+                vlan.name.clone(),
+                Edit::AddVlan(vlan),
+            ));
+        }
+    }
+}
+
+pub(crate) fn too_many_devices() -> String {
+    format!("Only the first {} are brought in.", count(limits::MAX_DEVICES, "device", "devices"))
+}
+
+/// Why a link's ends do not both name one device.
+fn unresolved(ends: &[(String, NameMatch<'_>); 2]) -> String {
+    let missing: Vec<&str> =
+        ends.iter().filter(|(_, m)| matches!(m, NameMatch::Missing)).map(|(name, _)| name.as_str()).collect();
+    let mut problems = Vec::new();
+    if !missing.is_empty() {
+        problems.push(format!("there is no device called {}", missing.join(" or ")));
+    }
+    let mut advice = "";
+    for (name, found) in ends {
+        if let NameMatch::Ambiguous(matches) = found {
+            problems.push(describe_ambiguous(name, matches));
+            advice = " Give those devices different names and try again.";
+        }
+    }
+    format!("{}, so the link was skipped.{advice}", problems.join(", and "))
+}
+
+/// Plain digits only: "1e1", "0x10" and "10.5" are not VLAN numbers.
+fn vlan_number(text: &str) -> Option<i64> {
+    (text.bytes().all(|b| b.is_ascii_digit()) && text.len() < 16).then(|| text.parse().ok()).flatten()
+}
+
+/// Whether the first line looks like headings of a table.
+pub(crate) fn looks_like_table(text: &str) -> bool {
+    let line = text.lines().find(|l| !l.trim().is_empty()).unwrap_or_default();
+    !text.contains('\0') && line.contains([',', ';', '\t'])
+}
+
+fn detect_delimiter(text: &str) -> char {
+    let line = text.lines().find(|l| !l.trim().is_empty()).unwrap_or_default();
+    let mut counts = [(',', 0), (';', 0), ('\t', 0)];
+    let mut quoted = false;
+    for c in line.chars() {
+        quoted ^= c == '"';
+        if let Some((_, n)) = counts.iter_mut().find(|(d, _)| !quoted && *d == c) {
+            *n += 1;
+        }
+    }
+    // The first of equals wins, so a single column reads as comma separated.
+    counts.into_iter().rev().max_by_key(|(_, n)| *n).map_or(',', |(d, _)| d)
+}
+
+/// Splits text into rows of cells, leaving out blank rows. Follows RFC 4180, and
+/// is forgiving about quotes in odd places.
+fn split_cells(text: &str, delimiter: char, max_rows: usize) -> Vec<Vec<String>> {
+    let mut rows = Vec::new();
+    let mut row: Vec<String> = Vec::new();
+    let mut cell = String::new();
+    let mut quoted = false;
+    let mut chars = text.chars().peekable();
+    // Longer than any field we store, so a stray quote cannot double the file in memory.
+    let max_cell = limits::MAX_TEXT * 4;
+
+    let end_cell = |row: &mut Vec<String>, cell: &mut String| {
+        if row.len() < limits::MAX_COLUMNS {
+            row.push(std::mem::take(cell));
+        } else {
+            cell.clear();
+        }
+    };
+    let end_row = |rows: &mut Vec<Vec<String>>, row: &mut Vec<String>| {
+        let row = std::mem::take(row);
+        if row.iter().any(|c| !c.trim().is_empty()) {
+            rows.push(row);
+        }
+    };
+    while let Some(c) = chars.next() {
+        match c {
+            '"' if quoted && chars.peek() == Some(&'"') => {
+                chars.next();
+                cell.push('"');
+            }
+            '"' => quoted = !quoted,
+            '\n' if !quoted => {
+                end_cell(&mut row, &mut cell);
+                end_row(&mut rows, &mut row);
+                if rows.len() >= max_rows {
+                    return rows;
+                }
+            }
+            '\r' if !quoted => {}
+            c if c == delimiter && !quoted => end_cell(&mut row, &mut cell),
+            c if cell.len() < max_cell => cell.push(c),
+            _ => {}
+        }
+    }
+    end_cell(&mut row, &mut cell);
+    end_row(&mut rows, &mut row);
+    rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cells(text: &str) -> Vec<Vec<String>> {
+        split_cells(text, detect_delimiter(text), 100)
+    }
+
+    #[test]
+    fn quotes_commas_and_line_breaks_inside_cells_survive() {
+        assert_eq!(cells("a,b\r\nR1,\"core, primary\"\r\n"), [["a", "b"], ["R1", "core, primary"]]);
+        assert_eq!(cells("a,b\nR1,\"say \"\"hi\"\"\"")[1][1], "say \"hi\"");
+        assert_eq!(cells("a,b\nR1,\"line1\nline2\"")[1][1], "line1\nline2");
+        assert_eq!(cells("a\n\nR1\n\n"), [["a"], ["R1"]]);
+        assert!(cells("").is_empty());
+    }
+
+    #[test]
+    fn the_delimiter_is_the_one_used_most_outside_quotes() {
+        assert_eq!(detect_delimiter("a;b;c\n1,2,3,4,5"), ';');
+        assert_eq!(detect_delimiter("\n a\tb"), '\t');
+        assert_eq!(detect_delimiter("\"a,b,c\";d"), ';');
+        assert_eq!(detect_delimiter("a"), ',');
+    }
+
+    #[test]
+    fn headings_decide_what_a_table_holds() {
+        let kind = |h: &str| TableKind::detect(&h.split(',').map(str::to_owned).collect::<Vec<_>>());
+        assert_eq!(kind("cidr,gateway,vlan_id"), TableKind::Subnets);
+        assert_eq!(kind("VLAN ID,Name,Zone"), TableKind::Vlans);
+        assert_eq!(kind("source,target,bandwidth"), TableKind::Links);
+        assert_eq!(kind("name,type,ip"), TableKind::Devices);
+        assert_eq!(kind("name,vlan,ip"), TableKind::Devices);
+    }
+
+    #[test]
+    fn columns_are_matched_by_the_names_people_use() {
+        let columns =
+            |h: &str| guess_columns(TableKind::Devices, &h.split(',').map(str::to_owned).collect::<Vec<_>>());
+        let c = columns("Name,Device Type,Management IP, Notes ");
+        assert_eq!(
+            (c[&Field::Name], c[&Field::Type], c[&Field::ManagementIp], c[&Field::Notes]),
+            (0, 1, 2, 3)
+        );
+        assert!(!c.contains_key(&Field::Vendor));
+        assert_eq!(columns("Hostname,Model #")[&Field::Model], 1);
+    }
+
+    #[test]
+    fn only_plain_digits_are_vlan_numbers() {
+        assert_eq!(vlan_number("10"), Some(10));
+        for bad in ["VLAN-ten", "n/a", "10.5", "1e1", "0x10", "-5", "99999999999999999999"] {
+            assert_eq!(vlan_number(bad), None, "{bad}");
+        }
+    }
+}

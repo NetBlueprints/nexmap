@@ -1,0 +1,4 @@
+root@box:~# arp -a
+gateway (10.0.0.1) at 00:11:22:33:44:01 [ether] on eth0
+? (10.0.0.5) at aa:bb:cc:dd:ee:05 [ether] on eth0
+? (10.0.0.9) at <incomplete> on eth0

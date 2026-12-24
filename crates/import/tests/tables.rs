@@ -1,0 +1,213 @@
+//! CSV tables of devices, links, subnets and VLANs.
+
+// Helpers outside a test function may unwrap too.
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use common::*;
+use nexmap_import::{
+    Field, Format, Group, ImportError, Preview, Source, Table, TableKind, limits, read, read_text,
+};
+use nexmap_model::{Device, DeviceType, LinkMode, Subnet, Vlan};
+
+fn table(preview: &mut Preview) -> &mut Table {
+    match &mut preview.source {
+        Source::Table(table) => table,
+        other => panic!("not a table: {other:?}"),
+    }
+}
+
+#[test]
+fn devices_keep_every_field_and_odd_rows_are_explained() {
+    let csv = "Name,Type,Vendor,Model,Role,Location,Management IP,Notes\n\
+        edge-rtr-1,Router,Acme,X100,WAN edge,\"HQ, row 2\",10.0.0.1/24,primary uplink\n\
+        Widget,frobnicator,,,,,10.0.0.2,\n\
+        ,switch,,,,,10.0.0.3,\n";
+    let (doc, preview) = import_file(csv.as_bytes(), "devices.csv", &empty());
+    assert_eq!(preview.format, Format::Table);
+    let router = named(&doc, "edge-rtr-1");
+    assert_eq!(router.device_type, DeviceType::Router);
+    let fields = [&router.vendor, &router.model, &router.role, &router.location, &router.management_ip];
+    assert_eq!(
+        fields.map(Option::as_deref),
+        [Some("Acme"), Some("X100"), Some("WAN edge"), Some("HQ, row 2"), Some("10.0.0.1/24")]
+    );
+    assert_eq!(router.notes.as_deref(), Some("primary uplink"));
+    assert_eq!(named(&doc, "Widget").device_type, DeviceType::Generic);
+    assert_eq!(preview.skipped, 1);
+    assert!(said(&preview, "Row 2: \"frobnicator\" is not a type"));
+    assert!(said(&preview, "Row 3 has no name"));
+}
+
+#[test]
+fn semicolons_tabs_byte_order_marks_and_windows_text_are_read() {
+    for bytes in [
+        b"name;type\r\nR1;router\r\n".to_vec(),
+        b"\xef\xbb\xbfname\ttype\nR1\trouter".to_vec(),
+        "\u{feff}name,type\nR1,router".encode_utf16().flat_map(u16::to_le_bytes).collect(),
+    ] {
+        let (doc, _) = import_file(&bytes, "x.csv", &empty());
+        assert_eq!(named(&doc, "R1").device_type, DeviceType::Router);
+    }
+    let (doc, _) = import_file(b"name,type\nCaf\xe9,switch", "x.csv", &empty());
+    assert_eq!(names(&doc), ["Caf\u{e9}"]);
+}
+
+#[test]
+fn devices_do_not_overlap() {
+    let csv = format!("name\n{}", (0..20).map(|i| format!("D{i}\n")).collect::<String>());
+    let (doc, _) = import_file(csv.as_bytes(), "x.csv", &empty());
+    let mut places: Vec<_> = doc.devices.iter().map(|d| (d.x as i64, d.y as i64)).collect();
+    places.sort_unstable();
+    places.dedup();
+    assert_eq!(places.len(), 20);
+}
+
+#[test]
+fn links_keep_their_ports_vlans_and_settings() {
+    let doc = design(vec![switch("core-01", &[]), switch("acc-01", &[])], vec![], vec![]);
+    let csv = "Source,Source Port,Target,Target Port,VLAN,Native VLAN,Mode,Speed,LAG,Circuit ID\n\
+        core-01,Te1/0/2,ACC-01,Te1/1/1,\"10,20\",99,Trunk,10G,Po1,C-1";
+    let (after, preview) = import_file(csv.as_bytes(), "links.csv", &doc);
+    let link = after.links.at(0).unwrap();
+    let fields = [&link.vlan, &link.native_vlan, &link.bandwidth, &link.lacp, &link.circuit_id];
+    assert_eq!(
+        fields.map(Option::as_deref),
+        [Some("10,20"), Some("99"), Some("10G"), Some("Po1"), Some("C-1")]
+    );
+    assert_eq!(link.mode, Some(LinkMode::Trunk));
+    assert_eq!(links(&after), ["acc-01:Te1/1/1 - core-01:Te1/0/2"]);
+    assert_eq!(preview.notes, [""; 0]);
+}
+
+#[test]
+fn a_mode_or_column_that_cannot_be_used_is_named() {
+    let doc = design(vec![switch("a1", &[]), switch("b1", &[])], vec![], vec![]);
+    let csv = "Source,Target,Mode,Cable length,Blank\na1,b1,routed,3m,";
+    let (after, preview) = import_file(csv.as_bytes(), "links.csv", &doc);
+    assert_eq!(after.links.at(0).unwrap().mode, None);
+    assert_eq!(
+        preview.notes,
+        [
+            "Row 1: mode \"routed\" is not access or trunk, so it was left blank.",
+            "The column \"Cable length\" is not matched to a field, so is left out.",
+        ]
+    );
+}
+
+#[test]
+fn a_link_to_an_unknown_device_is_skipped() {
+    let doc = design(vec![switch("R1", &[]), switch("SW1", &[])], vec![], vec![]);
+    let (after, preview) = import("source,target\nR1,SW1\nR1,Ghost\n,SW1", &doc);
+    assert_eq!((after.links.len(), preview.skipped), (1, 2));
+    assert_eq!(preview.notes[0], "Row 2: there is no device called Ghost, so the link was skipped.");
+    assert_eq!(preview.notes[1], "Row 3: there is no device called (blank source), so the link was skipped.");
+}
+
+#[test]
+fn a_name_that_two_devices_share_is_never_guessed_at() {
+    let hq = Device { location: Some("HQ".into()), ..device("core", DeviceType::Router) };
+    let other = Device { management_ip: Some("10.9.0.2".into()), ..switch("core", &[]) };
+    let mut devices = vec![hq, other, switch("edge", &[])];
+    let csv = "source,target\ncore,edge";
+    for _ in 0..2 {
+        let (after, preview) = import(csv, &design(devices.clone(), vec![], vec![]));
+        assert_eq!(after.links.len(), 0);
+        assert!(preview.notes[0].starts_with("Row 1: \"core\" matches 2 devices: "), "{}", preview.notes[0]);
+        assert!(preview.notes[0].contains("core (Router, HQ)"));
+        assert!(preview.notes[0].contains("core (Switch, 10.9.0.2)"));
+        assert!(preview.notes[0].ends_with("Give those devices different names and try again."));
+        devices.reverse();
+    }
+}
+
+#[test]
+fn an_exact_name_beats_one_that_differs_in_case_or_spacing() {
+    let (lower, upper, edge) = (switch("core", &[]), switch("CORE", &[]), switch("Edge  SW 1", &[]));
+    let doc = design(vec![lower.clone(), upper.clone(), edge], vec![], vec![]);
+    let (after, preview) = import("source,target\ncore,edge sw 1\nCORE,EDGE SW 1\nCore,edge sw 1", &doc);
+    let sources: Vec<_> = after.links.iter().map(|l| l.source_id.clone()).collect();
+    assert_eq!(sources, [lower.id, upper.id]);
+    assert_eq!(preview.skipped, 1);
+}
+
+#[test]
+fn subnets_are_read_with_or_without_a_usable_vlan() {
+    let csv = "cidr,gateway,vlan_id,name\n10.0.0.0/24,10.0.0.1,10,Servers\n10.0.1.0/24,,VLAN-ten,\n10.0.2.0/24,,1e1,\n,,5,";
+    let (doc, preview) = import(csv, &empty());
+    let subnets: Vec<_> = doc.subnets.iter().map(|s| (s.cidr.as_str(), s.vlan_id)).collect();
+    assert_eq!(subnets, [("10.0.0.0/24", Some(10)), ("10.0.1.0/24", None), ("10.0.2.0/24", None)]);
+    let first = doc.subnets.at(0).unwrap();
+    assert_eq!((first.gateway.as_deref(), first.name.as_deref()), (Some("10.0.0.1"), Some("Servers")));
+    assert_eq!(preview.skipped, 1);
+    assert!(said(&preview, "Row 2: VLAN \"VLAN-ten\" is not a number, so 10.0.1.0/24 is added without one."));
+}
+
+#[test]
+fn vlans_with_impossible_numbers_are_kept_or_skipped_as_they_deserve() {
+    let csv = "vlan_id,name,zone\nVLAN-ten,A,\n10.5,C,\n 10 ,Voice,Floor 1\n5000,F,\n20,,";
+    let (doc, preview) = import(csv, &empty());
+    let vlans: Vec<_> = doc.vlans.iter().map(|v| (v.vlan_id, v.name.as_str())).collect();
+    assert_eq!(vlans, [(10, "Voice"), (5000, "F"), (20, "VLAN 20")]);
+    assert_eq!(preview.skipped, 2);
+    assert!(said(&preview, "VLAN 5000 is outside 1 to 4094"));
+}
+
+#[test]
+fn what_the_design_already_has_is_not_added_again() {
+    let mut doc = design(vec![], vec![], vec![Vlan::new(10, "Users"), Vlan::new(20, "Voice")]);
+    let preview = read_text("vlan,name\n10,users\n20,Phones\n30,Guest", &doc).unwrap();
+    let groups: Vec<_> = preview.changes.iter().map(|c| (c.group, c.on, c.label.as_str())).collect();
+    assert_eq!(groups, [(Group::Conflict, false, "VLAN 20 name"), (Group::New, true, "VLAN 30")]);
+    assert_eq!(preview.skipped, 1);
+
+    doc.subnets.insert(Subnet::new("10.0.0.0/24"));
+    let preview = read(b"cidr\n10.0.0.7/24\n10.0.1.0/24", Some("x.csv"), &doc).unwrap();
+    assert_eq!((preview.changes.len(), preview.skipped), (1, 1));
+}
+
+#[test]
+fn columns_and_kind_can_be_matched_by_hand() {
+    let mut preview = read(b"box,what,extra\nR1,router,x", Some("x.csv"), &empty()).unwrap();
+    assert!(preview.changes.is_empty());
+    assert_eq!(preview.skipped, 1);
+    assert!(said(&preview, "Choose which column holds \"Name\""));
+    let t = table(&mut preview);
+    assert_eq!((t.kind(), t.missing_column()), (TableKind::Devices, Some(Field::Name)));
+    t.set_column(Field::Name, Some(0));
+    t.set_column(Field::Type, Some(1));
+    t.set_column(Field::Notes, Some(99));
+    assert_eq!(t.unused_columns(), ["extra"]);
+    preview.refresh(&empty());
+    let doc = applied(&preview, &empty());
+    assert_eq!(named(&doc, "R1").device_type, DeviceType::Router);
+
+    let t = table(&mut preview);
+    t.set_kind(TableKind::Vlans);
+    t.set_column(Field::Vlan, Some(0));
+    preview.refresh(&empty());
+    assert!(preview.changes.is_empty());
+    assert!(said(&preview, "is not a number"));
+}
+
+#[test]
+fn a_file_name_settles_only_what_the_contents_do_not() {
+    let read_as = |text: &str, name: &str| read(text.as_bytes(), Some(name), &empty()).map(|p| p.format);
+    assert_eq!(read_as("name,type\nsw1,switch", "devices.txt"), Ok(Format::Table));
+    assert_eq!(read_as("just some prose about my network", "notes.txt"), Err(ImportError::NoCommandOutput));
+    assert_eq!(read_as("Dear all, the network is down.", "mail"), Err(ImportError::Unrecognised));
+    assert_eq!(read_as(CDP_DETAIL_IOS, "capture.anything"), Ok(Format::CommandOutput));
+    // A CSV is never read as command output.
+    assert_eq!(read_as("name,notes\nsw1,\"interface Gi1/0/1\"", "x.csv"), Ok(Format::Table));
+    assert_eq!(read_as("", "x.csv"), Err(ImportError::Empty));
+    assert_eq!(read_as(" \n ", "x.txt"), Err(ImportError::Empty));
+}
+
+#[test]
+fn a_table_of_many_rows_is_cut_and_says_so() {
+    let csv = format!("vlan,name\n{}", "7,x\n".repeat(limits::MAX_ROWS + 5));
+    let preview = read(csv.as_bytes(), Some("x.csv"), &empty()).unwrap();
+    assert_eq!(preview.changes.len(), limits::MAX_ROWS);
+    assert!(said(&preview, "Only the first 50,000 rows were read"));
+}

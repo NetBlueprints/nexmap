@@ -1,0 +1,12 @@
+core-sw1#show lldp neighbors
+Capability codes:
+    (R) Router, (B) Bridge, (T) Telephone, (C) DOCSIS Cable Device
+    (W) WLAN Access Point, (P) Repeater, (S) Station, (O) Other
+
+Device ID           Local Intf     Hold-time  Capability      Port ID
+dist-sw2.corp.example Gi1/0/1        120        B,R             Gi1/0/24
+dist-sw3            Gi1/0/2        120        B,R             Gi1/0/24
+ap-floor2           Gi1/0/7        120        W               eth0
+phone-1             Gi1/0/8        120        B,T             Port 1
+
+Total entries displayed: 4

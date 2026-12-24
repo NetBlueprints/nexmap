@@ -1,0 +1,27 @@
+admin@linuxhost:~$ lldpctl
+-------------------------------------------------------------------------------
+LLDP neighbors:
+-------------------------------------------------------------------------------
+Interface:    eth0, via: LLDP, RID: 1, Time: 0 day, 02:11:45
+  Chassis:     
+    ChassisID:    mac 00:11:22:33:44:55
+    SysName:      sw-access-1
+    SysDescr:     Arista Networks EOS version 4.28.3M running on an Arista DCS-7050
+    MgmtIP:       10.0.0.9
+    MgmtIface:    1
+    Capability:   Bridge, on
+    Capability:   Router, off
+  Port:        
+    PortID:       ifname Ethernet12
+    PortDescr:    uplink
+    TTL:          120
+-------------------------------------------------------------------------------
+Interface:    eth1, via: LLDP, RID: 2, Time: 0 day, 02:11:50
+  Chassis:     
+    ChassisID:    mac 00:11:22:33:44:66
+    SysName:      sw-access-2
+    MgmtIP:       10.0.0.10
+    Capability:   Bridge, on
+  Port:        
+    PortID:       ifname Ethernet12
+-------------------------------------------------------------------------------
