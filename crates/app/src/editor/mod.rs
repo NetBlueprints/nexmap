@@ -3,6 +3,7 @@
 mod canvas;
 mod paint;
 mod session;
+mod sprites;
 mod viewport;
 
 pub use canvas::{Canvas, init};

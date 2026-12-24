@@ -4,12 +4,13 @@
 use std::collections::{BTreeMap, HashSet};
 
 use gpui_kit::{
-    App, BorderStyle, Bounds, Hsla, PathBuilder, Pixels, SharedString, TextAlign, TextRun, Window,
+    App, BorderStyle, Bounds, Corners, Hsla, PathBuilder, Pixels, SharedString, TextAlign, TextRun, Window,
     component::ActiveTheme as _, fill, font, outline, point, px, size,
 };
+use nexmap_art::Device as Art;
 use nexmap_model::{Device, Document, Id, LineStyle, Point, Rect, Routing};
 
-use super::viewport::Viewport;
+use super::{sprites::Sprites, viewport::Viewport};
 use crate::theme::{SANS, Signal};
 
 /// Names are hidden below this zoom, where they could not be read.
@@ -78,9 +79,17 @@ struct Stroke {
     width: u32,
 }
 
-pub fn paint(document: &Document, look: &Look, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+pub fn paint(
+    document: &Document,
+    look: &Look,
+    sprites: &mut Sprites,
+    bounds: Bounds<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    sprites.begin(cx.theme().is_dark(), window, cx);
     let theme = cx.theme();
-    let (page, ink, muted, edge) = (theme.background, theme.foreground, theme.muted_foreground, theme.border);
+    let (page, ink, muted) = (theme.background, theme.foreground, theme.muted_foreground);
     let spark = Signal::of(cx).spark;
     let visible = look.viewport.visible(bounds.size.width.into(), bounds.size.height.into());
     let shown = |layer: &Id| document.layers.get(layer.as_str()).is_none_or(|l| l.visible);
@@ -138,25 +147,22 @@ pub fn paint(document: &Document, look: &Look, bounds: Bounds<Pixels>, window: &
     for device in devices {
         let chosen = look.selection.contains(&device.id);
         let hovered = look.hovered.as_ref() == Some(&device.id);
-        let body = pen.rect(device.bounds());
-        let radius = px((4. * look.viewport.scale).clamp(1., 8.) as f32);
-        pen.window.paint_quad(fill(body, page).corner_radii(radius));
-        let border = if chosen {
-            spark
-        } else if hovered {
-            ink
-        } else {
-            edge.blend(ink.opacity(0.25))
-        };
-        pen.window.paint_quad(outline(body, border, BorderStyle::Solid).corner_radii(radius));
-        if chosen {
-            let halo = body.dilate(px(3.));
-            pen.window.paint_quad(
-                outline(halo, spark.opacity(0.35), BorderStyle::Solid).corner_radii(radius + px(3.)),
-            );
+        let tile = pen.rect(tile(device));
+        if chosen || hovered {
+            let (line, wash) = if chosen { (spark, 0.1) } else { (muted.opacity(0.5), 0.) };
+            let radius = px(4.);
+            pen.window.paint_quad(fill(tile, spark.opacity(wash)).corner_radii(radius));
+            pen.window.paint_quad(outline(tile, line, BorderStyle::Solid).corner_radii(radius));
+        }
+        let kind = Art::from_slug(device.device_type.as_str()).unwrap_or(Art::Generic);
+        match sprites.get(kind, tile.size.width.into(), pen.window, cx) {
+            Some(image) => {
+                let _ = pen.window.paint_image(tile, tile, Corners::default(), image, 0, false);
+            }
+            None => pen.window.paint_quad(fill(tile.inset(tile.size.width * 0.2), muted)),
         }
         if look.viewport.scale >= NAME_SCALE {
-            name(&mut pen, device, body, ink, cx);
+            name(&mut pen, device, tile, ink, page, cx);
         }
     }
 
@@ -165,6 +171,14 @@ pub fn paint(document: &Document, look: &Look, bounds: Bounds<Pixels>, window: &
         pen.window.paint_quad(fill(area, spark.opacity(0.08)));
         pen.window.paint_quad(outline(area, spark, BorderStyle::Solid));
     }
+}
+
+/// The square a device's model is drawn in.
+fn tile(device: &Device) -> Rect {
+    let body = device.bounds();
+    let side = body.width.max(body.height) * 1.2 * device.icon_scale.unwrap_or(1.).clamp(0.25, 4.);
+    let centre = body.center();
+    Rect { x: centre.x - side / 2., y: centre.y - side / 2., width: side, height: side }
 }
 
 /// A dot grid whose spacing steps up as you zoom out, so dots never crowd.
@@ -188,7 +202,7 @@ fn grid(pen: &mut Pen, colour: Hsla) {
     }
 }
 
-fn name(pen: &mut Pen, device: &Device, body: Bounds<Pixels>, colour: Hsla, cx: &mut App) {
+fn name(pen: &mut Pen, device: &Device, tile: Bounds<Pixels>, colour: Hsla, page: Hsla, cx: &mut App) {
     const LONGEST: usize = 28;
     let mut text: String =
         device.name.chars().map(|c| if c.is_control() { ' ' } else { c }).take(LONGEST).collect();
@@ -208,7 +222,10 @@ fn name(pen: &mut Pen, device: &Device, body: Bounds<Pixels>, colour: Hsla, cx: 
     };
     let height = px((12. * pen.view.scale).clamp(9., 20.) as f32);
     let line = pen.window.text_system().shape_line(SharedString::from(text), height, &[run], None);
-    let origin = point(body.center().x - line.width / 2., body.bottom() + height * 0.35);
+    let origin = point(tile.center().x - line.width / 2., tile.bottom());
+    // Links run behind the name, so give it a clear ground.
+    let ground = Bounds { origin, size: size(line.width, height * 1.4) }.dilate(px(2.));
+    pen.window.paint_quad(fill(ground, page.opacity(0.88)).corner_radii(px(2.)));
     // A name that cannot be drawn is not worth failing a frame over.
     let _ = line.paint(origin, height * 1.4, TextAlign::Left, None, pen.window, cx);
 }

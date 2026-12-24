@@ -132,14 +132,13 @@ impl Intro {
             KeyBinding::new("escape", Skip, Some("Intro")),
         ]);
         let name = cx.new(|cx| InputState::new(window, cx).placeholder("Your name, or a nickname"));
-        let events =
-            cx.subscribe_in(&name, window, |this, input, event: &InputEvent, window, cx| match event {
-                InputEvent::Change => {
-                    this.choices.name = input.read(cx).value().trim().chars().take(NAME_LIMIT).collect();
-                    cx.notify();
-                }
-                _ => {}
-            });
+        let events = cx.subscribe_in(&name, window, |this, input, event: &InputEvent, _, cx| match event {
+            InputEvent::Change => {
+                this.choices.name = input.read(cx).value().trim().chars().take(NAME_LIMIT).collect();
+                cx.notify();
+            }
+            _ => {}
+        });
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         audio::with(cx, |player| player.prepare());

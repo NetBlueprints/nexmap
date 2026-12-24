@@ -1,4 +1,8 @@
-use std::{cell::Cell, collections::HashSet, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashSet,
+    rc::Rc,
+};
 
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use nexmap_model::{Id, Point, Rect};
@@ -6,6 +10,7 @@ use nexmap_model::{Id, Point, Rect};
 use super::{
     paint::{Look, paint},
     session::{Event, Session, Tool},
+    sprites::Sprites,
     viewport::Viewport,
 };
 use crate::{
@@ -76,7 +81,6 @@ enum Gesture {
     /// Pressed on a device, but not moved far enough to be a drag yet.
     Press {
         from: Point,
-        id: Id,
     },
     Move {
         from: Point,
@@ -99,6 +103,7 @@ pub struct Canvas {
     viewport: Viewport,
     /// Where the canvas is in the window, as of the last frame.
     bounds: Rc<Cell<Bounds<Pixels>>>,
+    sprites: Rc<RefCell<Sprites>>,
     gesture: Gesture,
     hovered: Option<Id>,
     space_held: bool,
@@ -121,6 +126,7 @@ impl Canvas {
             session,
             viewport: Viewport::default(),
             bounds: Rc::default(),
+            sprites: Rc::default(),
             gesture: Gesture::None,
             hovered: None,
             space_held: false,
@@ -175,7 +181,7 @@ impl Canvas {
                     }
                 });
                 audio::play(Sound::Select, cx);
-                Gesture::Press { from: at, id }
+                Gesture::Press { from: at }
             }
             (_, None) => {
                 if !add {
@@ -209,7 +215,7 @@ impl Canvas {
                 self.viewport.pan(moved.0, moved.1);
                 cx.notify();
             }
-            Gesture::Press { from, .. } => {
+            Gesture::Press { from } => {
                 if (at.x - from.x).hypot(at.y - from.y) >= DRAG_THRESHOLD {
                     let from = self.viewport.to_scene(*from);
                     let origins = self.session.read(cx).movable_selection();
@@ -348,6 +354,7 @@ impl Render for Canvas {
             },
         };
         let (known, fit, content) = (self.bounds.clone(), self.needs_fit, session.bounds());
+        let sprites = self.sprites.clone();
         let this = cx.weak_entity();
 
         div()
@@ -449,7 +456,7 @@ impl Render for Canvas {
                         window.with_content_mask(
                             Some(ContentMask { bounds, ..Default::default() }),
                             |window| {
-                                paint(&document, &look, bounds, window, cx);
+                                paint(&document, &look, &mut sprites.borrow_mut(), bounds, window, cx);
                             },
                         );
                     },

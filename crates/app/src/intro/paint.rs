@@ -17,10 +17,6 @@ fn spark(alpha: f32) -> Hsla {
     Hsla::from(rgb(SPARK)).opacity(alpha.clamp(0., 1.))
 }
 
-/// The mark: corners of an N, and the order one stroke visits them.
-const MARK: [Point2; 4] =
-    [Point2 { x: 0., y: 1. }, Point2 { x: 0., y: 0. }, Point2 { x: 1., y: 1. }, Point2 { x: 1., y: 0. }];
-
 /// What to draw this frame.
 #[derive(Clone, Copy)]
 pub struct Frame {
@@ -121,7 +117,7 @@ pub fn paint(network: &Network, frame: Frame, bounds: Bounds<Pixels>, window: &m
     traces(&mut brush, network, &camera, t, frame.aside);
     flash(&mut brush, centre, t, width);
     nodes(&mut brush, network, &camera, t, &mark_points(width, height, frame.aside));
-    mark(&mut brush, t, &mark_points(width, height, frame.aside), frame.aside);
+    mark(&mut brush, t, width, height, frame.aside);
 }
 
 fn waiting(brush: &mut Brush, centre: Point2, frame: Frame) {
@@ -319,40 +315,53 @@ fn arc_between(from: Point2, to: Point2, t: f32) -> Point2 {
     Point2 { x: straight.x - dy * bend, y: straight.y + dx * bend }
 }
 
-fn mark_points(width: f32, height: f32, aside: f32) -> [Point2; 4] {
-    let side = 92. + (30. - 92.) * aside;
+/// Places a point of the mark's own grid on the screen.
+fn on_screen(p: nexmap_art::Pt, width: f32, height: f32, aside: f32) -> Point2 {
+    let unit = (5.4 - 3.5 * aside).max(0.);
     let centre = Point2 { x: width / 2., y: height * (0.42 + (0.13 - 0.42) * aside) };
-    MARK.map(|p| Point2 { x: centre.x + (p.x - 0.5) * side, y: centre.y + (p.y - 0.5) * side })
+    let half = nexmap_art::MARK_SIZE / 2.;
+    Point2 { x: centre.x + (p[0] - half) * unit, y: centre.y + (p[1] - half) * unit }
 }
 
-fn mark(brush: &mut Brush, t: f32, corners: &[Point2; 4], aside: f32) {
+/// The corners of the mark, where gathering nodes land.
+fn mark_points(width: f32, height: f32, aside: f32) -> [Point2; 4] {
+    let route = nexmap_art::mark_trace(1.);
+    let corner = |i: usize| route.get(i).copied().unwrap_or_default();
+    let node = nexmap_art::mark().nodes[1].center;
+    [corner(0), corner(1), corner(2), node].map(|p| on_screen(p, width, height, aside))
+}
+
+fn mark(brush: &mut Brush, t: f32, width: f32, height: f32, aside: f32) {
     let drawn = ease_in_out(ramp(t, beat::MARK, beat::MARKED));
     if drawn <= 0. {
         return;
     }
-    let as_floor = corners.map(|p| Point3 { x: p.x, y: 0., z: p.y });
-    let flat = |points: Vec<Point3>| points.iter().map(|p| Point2 { x: p.x, y: p.z }).collect::<Vec<_>>();
-    let line = flat(slice(&as_floor, 0., drawn));
-    let weight = 9. - 5.5 * aside;
-    let middle = Point2 { x: (corners[0].x + corners[2].x) / 2., y: (corners[0].y + corners[1].y) / 2. };
+    let place = |p| on_screen(p, width, height, aside);
+    let unit = place([1., 0.]).x - place([0., 0.]).x;
+    let art = nexmap_art::mark();
+    let [start, end] = art.nodes;
+    let half = nexmap_art::MARK_SIZE / 2.;
 
-    brush.glow(middle, Point2 { x: 50., y: 50. }, 90., ink(0.10 * drawn * (1. - aside)));
-    brush.line(&line, weight, ink(1.));
+    brush.glow(place([half, half]), Point2 { x: 50., y: 50. }, 90., ink(0.10 * drawn * (1. - aside)));
+    let line: Vec<_> = nexmap_art::mark_trace(drawn).into_iter().map(place).collect();
+    brush.line(&line, art.stroke * unit, ink(1.));
+    brush.dot(place(start.center), start.r * unit * ease_out(ramp(drawn, 0., 0.3)), ink(1.));
     if drawn < 1. {
         if let Some(tip) = line.last() {
             brush.glow(*tip, Point2 { x: 8., y: 8. }, 30., spark(1.));
-            brush.dot(*tip, 7., spark(1.));
+            brush.dot(*tip, 8., spark(1.));
         }
     } else {
-        // The spark comes to rest as the last node.
+        // The spark leaps the gap and comes to rest as the last node.
         let land = ease_out(ramp(t, beat::MARKED, beat::MARKED + 0.5));
-        let radius = weight * (1.15 + 0.35 * (1. - land));
-        brush.glow(corners[3], Point2 { x: radius, y: radius }, 26. - 12. * aside, spark(0.75));
-        brush.dot(corners[3], radius + weight * 0.42, Hsla::from(rgb(0x050505)));
-        brush.dot(corners[3], radius, spark(1.));
+        let from = line.last().copied().unwrap_or(place(end.center));
+        let at = from.lerp(place(end.center), land);
+        let radius = end.r * unit * (0.4 + 0.6 * land);
+        brush.glow(at, Point2 { x: radius, y: radius }, 30. - 14. * aside, spark(0.6));
+        brush.dot(at, radius, spark(1.));
         let ring = ramp(t, beat::MARKED, beat::MARKED + 1.1);
         if ring < 1. {
-            brush.ring(corners[3], radius + 90. * ease_out(ring), 1.5, spark(0.8 * (1. - ring)));
+            brush.ring(place(end.center), radius + 90. * ease_out(ring), 1.5, spark(0.8 * (1. - ring)));
         }
     }
 }

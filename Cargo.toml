@@ -7,7 +7,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT"
-repository = "https://github.com/pateldev2511/nexmap-desktop"
+repository = "https://github.com/NetBlueprints/nexmap"
 
 [workspace.lints.rust]
 unsafe_code = "deny"
