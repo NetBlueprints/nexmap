@@ -138,7 +138,6 @@ impl Intro {
                     this.choices.name = input.read(cx).value().trim().chars().take(NAME_LIMIT).collect();
                     cx.notify();
                 }
-                InputEvent::PressEnter { .. } => this.advance(window, cx),
                 _ => {}
             });
         let focus = cx.focus_handle();
@@ -176,6 +175,15 @@ impl Intro {
         }
         this.frozen = Some(moment);
         this
+    }
+
+    pub fn choices(&self) -> &Choices {
+        &self.choices
+    }
+
+    /// The question being asked, counting from 0.
+    pub fn question(&self) -> usize {
+        self.question
     }
 
     /// Plays whatever has come due. After a long stall, stale pings are dropped.

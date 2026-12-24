@@ -4,4 +4,4 @@ mod paint;
 pub mod scene;
 mod view;
 
-pub use view::{Choices, Finished, Intro, Moment};
+pub use view::{Choices, Finished, Intro, Look, Moment, Place};

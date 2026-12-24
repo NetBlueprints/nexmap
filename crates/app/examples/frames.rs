@@ -5,12 +5,34 @@
 use std::{path::PathBuf, sync::Arc};
 
 use gpui_kit::{component::ThemeMode, platform::current_headless_renderer, *};
-use nexmap_app::{intro, theme};
+use nexmap_app::{intro, shell, theme};
 
 type Shot = (&'static str, ThemeMode, f32, f32, fn(&mut Window, &mut App) -> AnyView);
 
 fn at(moment: intro::Moment, window: &mut Window, cx: &mut App) -> AnyView {
     cx.new(|cx| intro::Intro::frozen(moment, window, cx)).into()
+}
+
+fn project(place: intro::Place, window: &mut Window, cx: &mut App) -> AnyView {
+    cx.new(|cx| shell::Shell::with_project(shell::starter(place), window, cx)).into()
+}
+
+/// A design at the size the app promises to stay smooth at.
+fn large(window: &mut Window, cx: &mut App) -> AnyView {
+    use nexmap_model::{Device, DeviceType, Document, Link};
+    let mut document = Document::new("Large");
+    let layer = document.layers.at(0).expect("a new document has a layer").id.clone();
+    let id = |i: usize| nexmap_model::Id::from(format!("d{i}"));
+    for i in 0..5000 {
+        let (x, y) = ((i % 100) as f64 * 130., (i / 100) as f64 * 110.);
+        let device = Device::new(DeviceType::ALL[i % 34].clone(), x, y, layer.clone());
+        document.devices.insert(Device { id: id(i), ..device });
+    }
+    for i in 0..10_000 {
+        let (from, step) = (i % 4900, if i < 4900 { 1 } else { 100 });
+        document.links.insert(Link::new(id(from), id(from + step), layer.clone()));
+    }
+    cx.new(|cx| shell::Shell::with_project(document, window, cx)).into()
 }
 
 const SHOTS: &[Shot] = &[
@@ -28,6 +50,9 @@ const SHOTS: &[Shot] = &[
     ("intro-8-name", ThemeMode::Dark, 1440., 900., |w, cx| at(intro::Moment::Question(0), w, cx)),
     ("intro-9-place", ThemeMode::Dark, 1440., 900., |w, cx| at(intro::Moment::Question(1), w, cx)),
     ("intro-10-look", ThemeMode::Dark, 1440., 900., |w, cx| at(intro::Moment::Question(2), w, cx)),
+    ("canvas-office-dark", ThemeMode::Dark, 1440., 900., |w, cx| project(intro::Place::Office, w, cx)),
+    ("canvas-office-light", ThemeMode::Light, 1440., 900., |w, cx| project(intro::Place::Office, w, cx)),
+    ("canvas-5000", ThemeMode::Dark, 1440., 900., large),
 ];
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -49,10 +74,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             cx.new(|cx| component::Root::new(view, window, cx))
         })?;
         cx.run_until_parked();
-        cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))?;
+        let mut slowest = std::time::Duration::ZERO;
+        for _ in 0..10 {
+            let start = std::time::Instant::now();
+            cx.update_window(window.into(), |_, window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+            })?;
+            cx.run_until_parked();
+            slowest = slowest.max(start.elapsed());
+        }
         let file = dir.join(format!("{name}.png"));
         cx.capture_screenshot(window.into())?.save(&file)?;
-        println!("{}", file.display());
+        println!("{} (slowest of 10 frames: {slowest:.1?})", file.display());
     }
     Ok(())
 }

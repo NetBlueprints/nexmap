@@ -1,0 +1,26 @@
+//! Keyboard shortcuts.
+
+use std::rc::Rc;
+
+use gpui_kit::{Action, App, KeyBinding, KeyBindingContextPredicate};
+
+/// Binds shortcuts within one context. `secondary-` means Command on a Mac and
+/// Control elsewhere. A shortcut that cannot be read is reported and skipped.
+pub fn bind<const N: usize>(cx: &mut App, context: &str, keys: [(&str, Box<dyn Action>); N]) {
+    let within = match KeyBindingContextPredicate::parse(context) {
+        Ok(within) => Rc::new(within),
+        Err(error) => {
+            eprintln!("nexmap: could not read the shortcut context {context}: {error}");
+            return;
+        }
+    };
+    let bindings: Vec<KeyBinding> = keys
+        .into_iter()
+        .filter_map(|(keys, action)| {
+            KeyBinding::load(keys, action, Some(within.clone()), false, None, cx)
+                .inspect_err(|error| eprintln!("nexmap: could not read the shortcut {keys}: {error}"))
+                .ok()
+        })
+        .collect();
+    cx.bind_keys(bindings);
+}

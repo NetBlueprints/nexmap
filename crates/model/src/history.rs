@@ -6,13 +6,20 @@ use std::{
 use crate::Document;
 
 const MAX_STEPS: usize = 500;
-/// A pause this long ends a run of merged edits.
+/// A pause this long ends a run of typing.
 const MERGE_WINDOW: Duration = Duration::from_millis(900);
 
-/// Marks edits that belong together, such as every step of one drag or every
-/// letter typed in one field. Equal keys in quick succession share an undo step.
+/// Marks edits that belong together. Consecutive edits with equal keys share an
+/// undo step.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct MergeKey(pub String);
+pub enum MergeKey {
+    /// Repeated small changes to one thing, such as letters typed in a field. A
+    /// pause starts a new step.
+    Typing(String),
+    /// One continuous action, such as a drag, however long it pauses. Give each
+    /// its own number and call [`Editor::finish_merge`] at the end.
+    Gesture(u64),
+}
 
 struct Step {
     label: String,
@@ -96,7 +103,9 @@ impl Editor {
         }
         let now = Instant::now();
         let joins = match (&self.merging, &key) {
-            (Some((last, at)), Some(key)) => last == key && now - *at < MERGE_WINDOW,
+            (Some((last, at)), Some(key)) => {
+                last == key && (matches!(key, MergeKey::Gesture(_)) || now - *at < MERGE_WINDOW)
+            }
             _ => false,
         } && !self.undo.is_empty();
 
@@ -172,7 +181,7 @@ mod tests {
     }
 
     fn move_to(editor: &mut Editor, x: f64) {
-        editor.edit_merged("Move", MergeKey("drag".into()), |d| {
+        editor.edit_merged("Move", MergeKey::Gesture(1), |d| {
             d.devices.update("a", |device| device.x = x);
         });
     }
@@ -208,6 +217,19 @@ mod tests {
         move_to(&mut e, 5.);
         move_to(&mut e, 0.);
         assert_eq!(e.undo_label(), None);
+    }
+
+    #[test]
+    fn a_drag_that_pauses_is_still_one_step() {
+        let mut e = editor();
+        move_to(&mut e, 1.);
+        let long_ago = Instant::now().checked_sub(MERGE_WINDOW * 3);
+        if let (Some((_, at)), Some(then)) = (&mut e.merging, long_ago) {
+            *at = then;
+        }
+        move_to(&mut e, 2.);
+        e.undo();
+        assert_eq!(x(&e), 0.);
     }
 
     #[test]
