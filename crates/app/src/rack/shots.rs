@@ -16,9 +16,12 @@ use nexmap_rack::{
 use super::view::{Lens, RackDesigner, Schedule, Tab};
 use crate::{editor::Session, frames::Shot};
 
-type Set = fn(&mut RackDesigner, &mut Window, &mut Context<RackDesigner>);
+pub(super) type Set = fn(&mut RackDesigner, &mut Window, &mut Context<RackDesigner>);
 
-fn build(document: fn() -> Document, set: Set) -> impl Fn(&mut Window, &mut App) -> AnyView + Clone {
+pub(super) fn build(
+    document: fn() -> Document,
+    set: Set,
+) -> impl Fn(&mut Window, &mut App) -> AnyView + Clone {
     move |window, cx| {
         // A picture shows where a movement ends.
         cx.set_reduce_motion(true);
@@ -130,15 +133,16 @@ pub fn shots() -> Vec<Shot> {
     add("full-20-all", 1440., 900., full, |this, _, cx| this.zoom(0.28, None, cx));
     add("full-20-middle", 1440., 900., full, |this, _, cx| this.zoom(1.25, None, cx));
     add("full-20-near", 1440., 900., full, |this, _, cx| this.zoom(2.2, None, cx));
+    shots.extend(super::space::shots::shots());
     shots.retain(|s| !s.name.starts_with("rack-full") || s.mode == ThemeMode::Dark);
     shots
 }
 
-fn named(document: &Document, name: &str) -> Id {
+pub(super) fn named(document: &Document, name: &str) -> Id {
     document.devices.iter().find(|d| d.name == name).map(|d| d.id.clone()).unwrap_or_default()
 }
 
-fn select(this: &mut RackDesigner, name: &str, cx: &mut Context<RackDesigner>) {
+pub(super) fn select(this: &mut RackDesigner, name: &str, cx: &mut Context<RackDesigner>) {
     let id = named(this.document(), name);
     this.reveal(&id, cx);
 }
@@ -253,7 +257,7 @@ pub fn site() -> Document {
 }
 
 /// Twenty racks with something in every unit, and 800 cables.
-fn full() -> Document {
+pub(super) fn full() -> Document {
     let mut document = Document::new("Hall 2");
     let (Some(kind), Some(switch), Some(patch), Some(server)) =
         (rack_kind("std-42u"), gear("sw-48"), gear("patch-48"), gear("server-1u"))

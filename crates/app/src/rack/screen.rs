@@ -89,11 +89,16 @@ impl RackDesigner {
                     .child(segments(
                         "rack-view",
                         "View",
-                        &[(false, "Row"), (true, "Single")],
-                        Some(self.single),
+                        &[(Some(false), "Row"), (Some(true), "Single"), (None, "3D")],
+                        Some((!self.space.on).then_some(self.single)),
                         cx,
-                        move |single, _, cx| {
-                            let _ = row.update(cx, |this, cx| this.show_single(single, cx));
+                        move |flat, _, cx| {
+                            let _ = row.update(cx, |this, cx| {
+                                this.show_in_3d(flat.is_none(), cx);
+                                if let Some(single) = flat {
+                                    this.show_single(single, cx);
+                                }
+                            });
                         },
                     ))
                     .child(segments(
@@ -302,7 +307,7 @@ impl RackDesigner {
             .child(div().flex_none().overflow_hidden().px_4().children(self.render_summary(cx)))
     }
 
-    fn render_inspector(&mut self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn render_inspector(&mut self, cx: &mut Context<Self>) -> Div {
         let this = cx.entity().downgrade();
         let count = self.work.as_ref().map_or(0, |w| {
             use nexmap_rack::suggestions::Severity;
@@ -420,7 +425,7 @@ impl Render for RackDesigner {
                                 .flex_none()
                                 .border_r_1()
                                 .border_color(border)
-                                .child(self.render_library(cx)),
+                                .child(self.show_library(cx)),
                         )
                     })
                     .child(
@@ -436,7 +441,11 @@ impl Render for RackDesigner {
                                         .relative()
                                         .flex_1()
                                         .min_h_0()
-                                        .child(self.render_stage(cx))
+                                        .child(if self.space.on {
+                                            self.show_room(cx).into_any_element()
+                                        } else {
+                                            self.render_stage(cx).into_any_element()
+                                        })
                                         .child(self.render_floating(window, cx)),
                                 )
                             })
@@ -450,7 +459,7 @@ impl Render for RackDesigner {
                                 .flex_none()
                                 .border_l_1()
                                 .border_color(border)
-                                .child(self.render_inspector(cx)),
+                                .child(self.show_inspector(cx)),
                         )
                     }),
             )

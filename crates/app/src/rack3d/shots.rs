@@ -1,0 +1,159 @@
+//! Pictures of the racks in the round.
+
+use gpui_kit::{App, AppContext as _, Context, Entity, Window};
+use nexmap_model::{Document, Id, PortRef};
+use nexmap_rack::{
+    Feed,
+    solid::{Outlook, v3},
+};
+
+use super::super::{
+    floor::Hit,
+    shots::{Set, build, full, named, select, site},
+    view::{Lens, RackDesigner},
+};
+use crate::frames::Shot;
+
+/// Points the camera, and keeps it there.
+fn aim(this: &mut RackDesigner, target: (f32, f32, f32), yaw: f32, pitch: f32, distance: f32) {
+    let mut eye = this.space.eye.borrow_mut();
+    eye.to = nexmap_rack::solid::Camera { target: v3(target.0, target.1, target.2), yaw, pitch, distance };
+    eye.now = eye.to;
+    eye.fits = false;
+    drop(eye);
+    this.face_camera();
+}
+
+fn single(this: &mut RackDesigner, rack: &str, cx: &mut Context<RackDesigner>) {
+    this.show_in_3d(true, cx);
+    this.show_single(true, cx);
+    this.go_to_rack(Id::from(rack), cx);
+    this.notice = None;
+}
+
+fn row(this: &mut RackDesigner, cx: &mut Context<RackDesigner>) {
+    this.show_in_3d(true, cx);
+    this.notice = None;
+}
+
+pub fn shots() -> Vec<Shot> {
+    let mut shots = Vec::new();
+    let mut add = |name: &str, width: f32, height: f32, document: fn() -> Document, set: Set| {
+        shots.extend(Shot::both(&format!("rack3d-{name}"), width, height, build(document, set)));
+    };
+    add("row", 1440., 900., site, |this, _, cx| row(this, cx));
+    add("row-small", 880., 600., site, |this, _, cx| row(this, cx));
+    add("one", 1440., 900., site, |this, _, cx| single(this, "core", cx));
+    add("one-small", 880., 600., site, |this, _, cx| single(this, "core", cx));
+    add("front", 1440., 900., site, |this, _, cx| {
+        single(this, "core", cx);
+        this.look_from(Outlook::Front, cx);
+    });
+    add("rear", 1440., 900., site, |this, _, cx| {
+        single(this, "compute", cx);
+        this.look_from(Outlook::Rear, cx);
+    });
+    add("rear-corner", 1440., 900., site, |this, _, cx| {
+        row(this, cx);
+        this.go_to_stop(2.5, 0.3, cx);
+    });
+    add("left", 1440., 900., site, |this, _, cx| {
+        single(this, "compute", cx);
+        this.look_from(Outlook::Left, cx);
+    });
+    add("right", 1440., 900., site, |this, _, cx| {
+        row(this, cx);
+        this.look_from(Outlook::Right, cx);
+    });
+    add("above", 1440., 900., site, |this, _, cx| {
+        row(this, cx);
+        this.go_to_stop(0.5, 0.85, cx);
+    });
+    add("close", 1440., 900., site, |this, _, cx| {
+        single(this, "core", cx);
+        aim(this, (240., 1500., 0.), 0.5, 0.2, 900.);
+    });
+    add("near", 1440., 900., site, |this, _, cx| {
+        row(this, cx);
+        aim(this, (300., 1560., 0.), -0.45, 0.16, 2300.);
+    });
+    add("cabinet", 1440., 900., site, |this, _, cx| {
+        row(this, cx);
+        this.space.panels = true;
+        this.space.doors = true;
+    });
+    add("sides", 1440., 900., site, |this, _, cx| {
+        single(this, "core", cx);
+        this.space.panels = true;
+    });
+    add("selected", 1440., 900., site, |this, _, cx| {
+        single(this, "core", cx);
+        select(this, "core-01", cx);
+    });
+    add("hover", 1440., 900., site, |this, _, cx| {
+        single(this, "core", cx);
+        let id = named(this.document(), "core-02");
+        this.hover = Some(Hit::Device(id));
+        this.pointer = this.camera.borrow().bounds.center();
+    });
+    add("trace", 1440., 900., site, |this, _, cx| {
+        row(this, cx);
+        let cable = this.document().rack_cables.iter().find(|c| c.color == "#9333ea");
+        if let Some(cable) = cable.map(|c| c.id.clone()) {
+            this.choose_cable(cable, cx);
+        }
+    });
+    add("power", 1440., 900., site, |this, _, cx| {
+        row(this, cx);
+        this.fail_feed(Some(Feed::A), cx);
+    });
+    add("owners", 1440., 900., site, |this, _, cx| {
+        row(this, cx);
+        this.colour_by(Lens::Owner, cx);
+    });
+    add("placing", 1440., 900., site, |this, _, cx| {
+        row(this, cx);
+        this.pick_gear("server-2u", cx);
+        let at = this.unit_point("compute", 34);
+        this.aim_at(at, cx);
+    });
+    add("placing-small", 880., 600., site, |this, _, cx| {
+        row(this, cx);
+        this.pick_gear("server-2u", cx);
+        let at = this.unit_point("compute", 34);
+        this.aim_at(at, cx);
+    });
+    add("cable", 1440., 900., site, |this, _, cx| {
+        single(this, "core", cx);
+        aim(this, (300., 1400., 0.), 0.35, 0.1, 2000.);
+        let id = named(this.document(), "dist-04");
+        let port = this.floor.device(&id).and_then(|d| d.interfaces.get(30)).map(|p| p.id.clone());
+        this.pick_port(PortRef { device_id: id, iface_id: port.unwrap_or_default() }, cx);
+        this.pointer = this.camera.borrow().bounds.center();
+    });
+    add("hall", 1440., 900., full, |this, _, cx| row(this, cx));
+    add("hall-all", 1440., 900., full, |this, _, cx| {
+        row(this, cx);
+        this.refit(cx);
+    });
+    shots
+}
+
+/// A hall of twenty full racks and 800 cables with one of the views worth
+/// timing, for the `turn` example.
+pub fn hall(view: &str, window: &mut Window, cx: &mut App) -> Entity<RackDesigner> {
+    cx.set_reduce_motion(true);
+    let session = cx.new(|_| crate::editor::Session::new(full()));
+    let designer = cx.new(|cx| RackDesigner::new(session, window, cx));
+    let view = view.to_owned();
+    designer.update(cx, |this, cx| {
+        row(this, cx);
+        match view.as_str() {
+            "all" => this.refit(cx),
+            "rear" => this.go_to_stop(2.5, 0.3, cx),
+            "near" => aim(this, (1000., 1200., 0.), 0.5, 0.2, 2600.),
+            _ => {}
+        }
+    });
+    designer
+}

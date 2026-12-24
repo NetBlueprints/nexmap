@@ -44,6 +44,7 @@ actions!(
 
 /// Sets up the rack designer's shortcuts. Call once, at start-up.
 pub fn init(cx: &mut App) {
+    super::space::init(cx);
     keys::bind(
         cx,
         "RackDesigner",
@@ -134,7 +135,8 @@ impl RackDesigner {
 
     /// Puts every shortcut on the screen's outermost element.
     pub(super) fn listen(&self, el: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
-        el.on_action(cx.listener(|this, _: &Undo, _, cx| this.undo(cx)))
+        self.listen_room(el, cx)
+            .on_action(cx.listener(|this, _: &Undo, _, cx| this.undo(cx)))
             .on_action(cx.listener(|this, _: &Redo, _, cx| this.redo(cx)))
             .on_action(cx.listener(|this, _: &SelectAll, _, cx| this.select_all(cx)))
             .on_action(cx.listener(|this, _: &Delete, _, cx| this.delete(cx)))

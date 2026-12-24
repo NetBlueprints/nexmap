@@ -4744,6 +4744,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "time",
+ "ttf-parser",
  "url",
  "winresource",
  "zeroize",

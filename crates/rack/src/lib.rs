@@ -23,6 +23,7 @@ pub mod placement;
 pub mod power;
 pub mod schedules;
 pub mod search;
+pub mod solid;
 pub mod suggestions;
 pub mod templates;
 #[cfg(test)]
