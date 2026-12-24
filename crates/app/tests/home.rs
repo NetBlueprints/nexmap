@@ -496,3 +496,39 @@ fn without_a_library_the_screen_says_so_and_can_still_start_something(cx: &mut T
     press(cx, "secondary-n");
     assert_eq!(*heard.borrow(), [HomeEvent::OpenFile, HomeEvent::New]);
 }
+
+#[gpui_kit::test]
+fn what_was_undone_can_be_done_again_until_something_else_changes(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, |l| {
+        for name in ["Alpha", "Beta"] {
+            add(l, name);
+        }
+    });
+    bench.lay_out(Layout::Table, cx);
+    let pinned = |bench: &Bench, cx: &mut VisualTestContext| {
+        ["Alpha", "Beta"].map(|n| bench.project(cx, n).unwrap().pinned)
+    };
+    click(cx, "project-Alpha", Modifiers::default());
+    press(cx, "p");
+    click(cx, "project-Beta", Modifiers::default());
+    press(cx, "p");
+    assert_eq!(pinned(&bench, cx), [true, true]);
+    press(cx, "secondary-z");
+    press(cx, "secondary-z");
+    assert_eq!(pinned(&bench, cx), [false, false]);
+    press(cx, "secondary-shift-z");
+    assert_eq!(pinned(&bench, cx), [true, false]);
+    button(cx, "toast-undo");
+    button(cx, "toast-redo");
+    assert_eq!(pinned(&bench, cx), [true, false]);
+    press(cx, "secondary-y");
+    assert_eq!(pinned(&bench, cx), [true, true]);
+
+    // A new change goes its own way, and what was undone before it is gone.
+    press(cx, "secondary-z");
+    click(cx, "project-Alpha", Modifiers::default());
+    press(cx, "p");
+    assert_eq!(pinned(&bench, cx), [false, false]);
+    press(cx, "secondary-shift-z");
+    assert_eq!(pinned(&bench, cx), [false, false]);
+}

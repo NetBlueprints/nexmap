@@ -130,6 +130,17 @@ pub fn name([r, g, b]: Rgb) -> &'static str {
     }
 }
 
+/// How solid a `#rgba` or `#rrggbbaa` colour is, from 0 to 1. Any other is solid.
+pub fn solidity(text: &str) -> f64 {
+    let Some(hex) = text.trim().strip_prefix('#').filter(|h| h.is_ascii()) else { return 1. };
+    let part = match hex.len() {
+        4 => hex.get(3..).map(|digit| digit.repeat(2)),
+        8 => hex.get(6..).map(str::to_owned),
+        _ => None,
+    };
+    part.and_then(|p| u8::from_str_radix(&p, 16).ok()).map_or(1., |alpha| f64::from(alpha) / 255.)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -164,5 +175,14 @@ mod tests {
         let names = ["#2563EB", "#ffffff", "#ffff00", "#ff8800", "#00ff00", "#ff00aa", "#8b4513", "#6b7280"]
             .map(|c| name(parse(c).unwrap()));
         assert_eq!(names, ["blue", "white", "yellow", "orange", "green", "pink", "brown", "grey"]);
+    }
+
+    #[test]
+    fn a_see_through_colour_says_how_much() {
+        assert_eq!(
+            (solidity("#2563eb"), solidity("#fff"), solidity("red"), solidity("#ééé")),
+            (1., 1., 1., 1.)
+        );
+        assert!((solidity("#2563eb14") - 0.078).abs() < 0.001 && solidity("#fff0") == 0.);
     }
 }

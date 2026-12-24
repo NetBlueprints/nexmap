@@ -107,6 +107,12 @@ fn salt(lock: Option<&Lock>) -> Option<&[u8]> {
     lock.map(|l| l.salt.as_slice())
 }
 
+/// Reads a design from any file, without adding it to a library or changing it.
+/// `PasswordNeeded` and `WrongPassword` ask for a password.
+pub fn read_file(path: &Path, password: Option<&str>) -> Result<Document> {
+    Ok(load(path, with_password(password))?.doc)
+}
+
 impl Library {
     /// Saves a new project to a file of its own and opens it.
     ///
@@ -385,6 +391,31 @@ impl Library {
         project.path = path;
         project.hash = stamp.hash;
         Ok(Saved { catalogue_error: self.after_save(project, document).err(), old_catalogues: Vec::new() })
+    }
+
+    /// Writes a design to another file, as a project of its own, under the open
+    /// project's password if it has one. The open project carries on where it was.
+    /// With `replace`, a file already there is replaced, unless the library knows it
+    /// as a project.
+    pub fn save_copy(
+        &self,
+        project: &OpenProject,
+        document: &Document,
+        path: &Path,
+        replace: bool,
+    ) -> Result<()> {
+        let path = real_path(path)?;
+        if path.exists() && self.is_of_another(&path, &Id::from(""))? {
+            return Err(Error::BadPath(format!(
+                "{} is a project in your library, so it was not replaced. Pick another name.",
+                path.display()
+            )));
+        }
+        let mut copy = document.clone();
+        copy.project.id = Id::new();
+        let expect = if replace { Expect::Anything } else { Expect::Absent };
+        files::write(&path, &contents(&copy, project.ring.file.as_ref())?, expect)?;
+        Ok(())
     }
 
     /// Whether a project other than this one keeps its design in the file at `real`,

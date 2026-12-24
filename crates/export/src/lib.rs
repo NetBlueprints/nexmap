@@ -20,6 +20,7 @@ mod names;
 pub mod package;
 pub mod pages;
 mod pdf;
+pub mod progress;
 pub mod racks;
 pub mod raster;
 pub mod rules;
@@ -30,6 +31,7 @@ mod testing;
 pub mod viewer;
 
 pub use names::file_name;
+pub use sheet::Stamp;
 
 /// A finished file.
 #[derive(Clone, Debug, PartialEq, Eq)]

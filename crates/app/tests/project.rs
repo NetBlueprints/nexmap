@@ -8,13 +8,14 @@ use std::{fs, path::PathBuf, time::Duration};
 use gpui_kit::{
     AppContext as _, Entity, TestAppContext,
     component::{Root, WindowExt as _},
+    test::TestWindowExt as _,
 };
 use nexmap_app::{
     project::{Project, SaveState},
     shell::{Shell, Side, Then},
     store::Store,
 };
-use nexmap_library::{Mode, NewProject, OnConflict, Places};
+use nexmap_library::{Mode, NewProject, OnConflict, Places, VersionReason};
 use nexmap_model::{Document, Id};
 
 struct Home(tempfile::TempDir);
@@ -611,4 +612,288 @@ async fn a_rebuilt_catalogue_is_mentioned_and_every_design_is_there(cx: &mut Tes
     assert_eq!(said, 1);
     let list = store.read_with(cx, |store, cx| store.read(cx, |l| l.projects(&Default::default())));
     assert_eq!(list.await.unwrap()[0].name, "Branch");
+}
+
+async fn versions_of(
+    store: &Entity<Store>,
+    id: &Id,
+    cx: &mut TestAppContext,
+) -> Vec<(VersionReason, String)> {
+    settle(store, cx).await;
+    let id = id.clone();
+    let list = store.read_with(cx, |store, cx| {
+        store.read(cx, move |l| {
+            let versions = l.versions(&id)?;
+            versions.iter().map(|v| Ok((v.reason, l.load_version(&id, &v.id)?.project.name))).collect()
+        })
+    });
+    list.await.unwrap()
+}
+
+#[gpui_kit::test]
+async fn the_design_from_before_a_large_change_is_kept_as_a_version(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let store = home.store(cx);
+    let project = create(&store, cx).await;
+    let id = project.read_with(cx, |project, _| project.id().clone());
+    let session = project.read_with(cx, |project, _| project.session.clone());
+    let large = |reason, name: &'static str, cx: &mut TestAppContext| {
+        session.update(cx, |session, cx| {
+            session.edit_large(reason, "Large", cx, |d| {
+                d.project.name = name.into();
+                d.vlans.insert(nexmap_model::Vlan::new(10, "Staff"));
+            })
+        })
+    };
+    // A blank design is nothing to keep.
+    large(VersionReason::BeforeTemplate, "One", cx);
+    assert_eq!(versions_of(&store, &id, cx).await, []);
+    large(VersionReason::BeforeImport, "Two", cx);
+    large(VersionReason::BeforeFixes, "Three", cx);
+    // One that changes nothing leaves nothing.
+    session.update(cx, |session, cx| session.edit_large(VersionReason::BeforeNexText, "Large", cx, |_| {}));
+    let kept = versions_of(&store, &id, cx).await;
+    assert_eq!(
+        kept,
+        [(VersionReason::BeforeFixes, "Two".into()), (VersionReason::BeforeImport, "One".into())]
+    );
+}
+
+#[gpui_kit::test]
+async fn a_version_is_kept_while_working_even_without_a_save(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let store = home.store(cx);
+    let project = create(&store, cx).await;
+    let id = project.read_with(cx, |project, _| project.id().clone());
+    rename(&project, "Early", cx);
+    cx.executor().advance_clock(Duration::from_secs(2));
+    assert_eq!(versions_of(&store, &id, cx).await, []);
+    cx.executor().advance_clock(Duration::from_secs(11 * 60));
+    rename(&project, "Later", cx);
+    cx.executor().advance_clock(Duration::from_secs(2));
+    assert_eq!(versions_of(&store, &id, cx).await, [(VersionReason::Auto, "Later".into())]);
+}
+
+#[gpui_kit::test]
+async fn the_first_save_keeps_what_the_file_held_when_it_was_opened(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let store = home.store(cx);
+    let id = store
+        .update(cx, |store, cx| {
+            store.write(cx, |l| {
+                let mut design = Document::new("Yesterday");
+                design.vlans.insert(nexmap_model::Vlan::new(10, "Staff"));
+                Ok(l.create_project(design, &NewProject::default())?.project.id().clone())
+            })
+        })
+        .await
+        .unwrap();
+    let project = open(&store, id.clone(), cx).await;
+    for name in ["Morning", "Noon"] {
+        rename(&project, name, cx);
+        project.update(cx, |project, cx| project.save(OnConflict::Stop, cx));
+        settle(&store, cx).await;
+    }
+    assert_eq!(versions_of(&store, &id, cx).await, [(VersionReason::Opened, "Yesterday".into())]);
+}
+
+#[gpui_kit::test]
+async fn undoing_the_edit_that_gave_a_design_its_file_still_saves(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let store = home.store(cx);
+    let opened = store.update(cx, |store, cx| {
+        store.write(cx, |l| l.create_project(Document::new("Branch"), &NewProject::default()))
+    });
+    let opened = opened.await.unwrap();
+    // The library may have given the design another id than it was drawn under.
+    let session = cx.update(|cx| cx.new(|_| nexmap_app::editor::Session::new(Document::new("Branch"))));
+    let project = cx.update(|cx| Project::attach(opened, session.clone(), store.clone(), cx));
+    session.update(cx, |session, cx| {
+        while session.undo(cx) {}
+        session.edit("Rename", cx, |d| d.project.name = "After".into());
+    });
+    project.update(cx, |project, cx| project.save(OnConflict::Stop, cx));
+    settle(&store, cx).await;
+    project.read_with(cx, |project, _| assert!(!matches!(project.state(), SaveState::Failed(_))));
+    assert!(fs::read_to_string(&home.files()[0]).unwrap().contains("After"));
+}
+
+/// A window on a design whose file could not be made: a file is where the library
+/// folder should be.
+async fn unfiled(
+    home: &Home,
+    store: &Entity<Store>,
+    cx: &mut TestAppContext,
+) -> (gpui_kit::WindowHandle<Root>, Entity<Shell>) {
+    let (window, shell) = at_home(store, cx).await;
+    let designs = home.0.path().join("designs");
+    let _ = fs::remove_dir_all(&designs);
+    fs::write(&designs, "in the way").unwrap();
+    window.update(cx, |_, w, cx| shell.update(cx, |s, cx| s.create(Document::new("Branch"), w, cx))).unwrap();
+    settle(store, cx).await;
+    assert!(shell.read_with(cx, |shell, _| shell.is_open() && shell.project().is_none()));
+    (window, shell)
+}
+
+#[gpui_kit::test]
+async fn saving_a_design_without_a_file_asks_where_to_put_it(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let store = home.store(cx);
+    let (window, shell) = unfiled(&home, &store, cx).await;
+    let session = shell.read_with(cx, |s, _| s.diagram()).unwrap().read_with(cx, |d, _| d.session().clone());
+    session.update(cx, |s, cx| s.edit("e", cx, |d| d.project.name = "EDITED".into()));
+    cx.run_until_parked();
+    cx.simulate_keystrokes(window.into(), "secondary-s");
+    cx.run_until_parked();
+    let place = home.0.path().join("Kept here");
+    cx.simulate_new_path_selection(|_| Some(place.clone()));
+    settle(&store, cx).await;
+    settle(&store, cx).await;
+    let project = shell.read_with(cx, |shell, _| shell.project().cloned()).expect("a project");
+    let text = fs::read_to_string(place.with_extension("nexmap")).unwrap();
+    assert!(text.contains("EDITED"));
+    // From here on it is a project like any other.
+    rename(&project, "Again", cx);
+    cx.simulate_keystrokes(window.into(), "secondary-s");
+    settle(&store, cx).await;
+    project.read_with(cx, |project, _| assert_eq!(*project.state(), SaveState::Saved));
+}
+
+#[gpui_kit::test]
+async fn a_design_without_a_file_is_never_left_without_asking(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let store = home.store(cx);
+    let (window, shell) = unfiled(&home, &store, cx).await;
+    let session = shell.read_with(cx, |s, _| s.diagram()).unwrap().read_with(cx, |d, _| d.session().clone());
+    session.update(cx, |s, cx| s.edit("e", cx, |d| d.project.name = "EDITED".into()));
+    cx.run_until_parked();
+    cx.simulate_keystrokes(window.into(), "secondary-shift-h");
+    settle(&store, cx).await;
+    assert!(shell.read_with(cx, |shell, _| shell.is_open()), "it is still there");
+    cx.update_window(window.into(), |_, window, cx| {
+        assert!(window.has_active_dialog(cx));
+        window.click("unfiled-lose", cx);
+    })
+    .unwrap();
+    settle(&store, cx).await;
+    assert!(shell.read_with(cx, |shell, _| shell.is_home()));
+}
+
+#[gpui_kit::test]
+async fn closing_waits_for_edits_made_while_the_file_was_being_made(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let store = home.store(cx);
+    let (window, shell) = at_home(&store, cx).await;
+    window
+        .update(cx, |_, w, cx| {
+            shell.update(cx, |s, cx| {
+                s.create(Document::new("Branch"), w, cx);
+                let session = s.diagram().unwrap().read(cx).session().clone();
+                session.update(cx, |s, cx| s.edit("e", cx, |d| d.project.name = "EDITED".into()));
+                s.close(w, cx);
+            })
+        })
+        .unwrap();
+    drop(shell);
+    settle(&store, cx).await;
+    settle(&store, cx).await;
+    assert!(window.update(cx, |_, _, _| ()).is_err(), "the window has closed");
+    assert_eq!(draft_names(&store, cx).await.len(), 1);
+}
+
+#[gpui_kit::test]
+async fn the_history_names_restores_and_deletes_versions(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let store = home.store(cx);
+    let project = create(&store, cx).await;
+    let id = project.read_with(cx, |project, _| project.id().clone());
+    rename(&project, "First", cx);
+    project.update(cx, |project, cx| project.keep_version("Agreed".into(), cx)).await.unwrap();
+    rename(&project, "Second", cx);
+
+    let version = project.read_with(cx, |project, cx| project.versions(cx)).await.unwrap().remove(0);
+    assert_eq!(version.name.as_deref(), Some("Agreed"));
+    let earlier = project.read_with(cx, |project, cx| project.version(version.id.clone(), cx)).await.unwrap();
+    assert!(project.update(cx, |project, cx| project.restore(earlier.clone(), cx)));
+    assert_eq!(name(&project, cx), "First");
+    project.read_with(cx, |p, _| p.session.clone()).update(cx, |session, cx| session.undo(cx));
+    assert_eq!(name(&project, cx), "Second");
+
+    // A copy is a project of its own, and never takes another project's file.
+    let copy = home.0.path().join("copy.nexmap");
+    let save = |path: PathBuf, cx: &mut TestAppContext| {
+        project.update(cx, |project, cx| project.save_copy(earlier.clone(), path, true, cx))
+    };
+    save(copy.clone(), cx).await.unwrap();
+    let copied = nexmap_library::read_file(&copy, None).unwrap();
+    assert!(copied.project.name == "First" && copied.project.id != id);
+    assert!(save(home.files().remove(0), cx).await.is_err());
+
+    project.update(cx, |project, cx| project.delete_version(version.id, cx)).await.unwrap();
+    assert!(versions_of(&store, &id, cx).await.iter().all(|(reason, _)| *reason != VersionReason::Named));
+}
+
+#[gpui_kit::test]
+async fn a_copy_of_a_protected_version_is_protected_too(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let store = home.store(cx);
+    let project = create(&store, cx).await;
+    let password = zeroize::Zeroizing::new("an invented password".to_owned());
+    project.update(cx, |project, cx| project.set_password(Some(password), cx)).await.unwrap();
+    let copy = home.0.path().join("copy.nexmap");
+    let design = Document::new("SECRET NAME");
+    project.update(cx, |project, cx| project.save_copy(design, copy.clone(), false, cx)).await.unwrap();
+    assert!(!fs::read_to_string(&copy).unwrap().contains("SECRET NAME"));
+    assert!(matches!(nexmap_library::read_file(&copy, None), Err(nexmap_library::Error::PasswordNeeded)));
+    let read = nexmap_library::read_file(&copy, Some("an invented password")).unwrap();
+    assert_eq!(read.project.name, "SECRET NAME");
+}
+
+#[gpui_kit::test]
+async fn a_design_is_compared_with_a_file_that_is_only_read(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let store = home.store(cx);
+    let theirs = home.0.path().join("Colleague.nexmap");
+    let text = nexmap_model::to_json(&nexmap_app::shell::starter(nexmap_app::intro::Place::Office)).unwrap();
+    fs::write(&theirs, &text).unwrap();
+    let (window, shell) = at_home(&store, cx).await;
+    window
+        .update(cx, |_, w, cx| {
+            shell.update(cx, |s, cx| {
+                s.create(Document::new("Mine"), w, cx);
+                s.compare_file(theirs.clone(), None, w, cx);
+            })
+        })
+        .unwrap();
+    settle(&store, cx).await;
+    let said = window.update(cx, |_, window, cx| window.notifications(cx).len()).unwrap();
+    assert_eq!(said, 0);
+    assert_eq!(fs::read_to_string(&theirs).unwrap(), text);
+    let listed = store.read_with(cx, |s, cx| s.read(cx, |l| l.projects(&Default::default()))).await.unwrap();
+    assert_eq!(listed.len(), 1, "it has not joined the library");
+}
+
+#[gpui_kit::test]
+async fn versions_are_looked_at_and_restored_from_the_keyboard(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let store = home.store(cx);
+    let (window, shell) = at_home(&store, cx).await;
+    let design = nexmap_app::shell::starter(nexmap_app::intro::Place::Office);
+    window.update(cx, |_, w, cx| shell.update(cx, |s, cx| s.create(design, w, cx))).unwrap();
+    settle(&store, cx).await;
+    let project = shell.read_with(cx, |s, _| s.project().cloned()).unwrap();
+    for name in ["One", "Two", "Three"] {
+        rename(&project, name, cx);
+        project.update(cx, |project, cx| project.keep_version(name.into(), cx)).await.unwrap();
+    }
+    window.update(cx, |_, w, cx| shell.update(cx, |s, cx| s.show_history(w, cx))).unwrap();
+    settle(&store, cx).await;
+    assert!(shell.read_with(cx, |shell, _| shell.is_covered()));
+    cx.simulate_keystrokes(window.into(), "down down");
+    settle(&store, cx).await;
+    settle(&store, cx).await;
+    cx.update_window(window.into(), |_, window, cx| window.click("history-restore", cx)).unwrap();
+    settle(&store, cx).await;
+    assert_eq!(name(&project, cx), "One");
+    assert!(!shell.read_with(cx, |shell, _| shell.is_covered()));
 }

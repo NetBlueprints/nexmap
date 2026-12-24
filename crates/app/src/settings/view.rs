@@ -16,8 +16,8 @@ use gpui_kit::{
 use nexmap_art::Icon;
 
 use super::{
-    Density, Grid, LinkArrow, LinkShape, NameSize, Section, Settings, Spark, TextSize, Wheel, ZOOM_SPEEDS,
-    keymap,
+    Density, Grid, LinkArrow, LinkShape, Motion, NameSize, Section, Settings, Spark, TextSize, Wheel,
+    ZOOM_SPEEDS, keymap,
 };
 use crate::{
     assets::icon,
@@ -27,6 +27,7 @@ use crate::{
     overlay::{self, Dismissed},
     palette::commands::{Command, Scope},
     store::Store,
+    transfer,
     ui::{Tone, eyebrow, key_cap},
 };
 
@@ -81,6 +82,7 @@ enum What {
     Motion,
     Name,
     Folder,
+    File,
     Opening,
 }
 
@@ -104,7 +106,7 @@ const fn line(
 }
 
 #[rustfmt::skip]
-static LINES: [Line; 22] = {
+static LINES: [Line; 23] = {
     use Section::*;
     [
         line(Appearance, What::Theme, "Theme", "System follows your computer.", "light dark mode look colour"),
@@ -125,9 +127,10 @@ static LINES: [Line; 22] = {
         line(Pointer, What::ZoomWay, "Reverse zoom", "Scrolling up zooms out.", "direction invert natural"),
         line(Sound, What::Sound, "Sounds", "Small sounds when things connect, land or fail.", "mute audio effects silence"),
         line(Sound, What::Volume, "Volume", "", "loud quiet audio"),
-        line(Sound, What::Motion, "Reduce motion", "Things appear in place instead of moving there.", "animation accessibility"),
-        line(Library, What::Name, "Your name", "Shown on this computer and on what you export. It is never sent anywhere.", "person author"),
+        line(Sound, What::Motion, "Motion", "Reduced, things appear in place instead of moving there.", "reduce animation accessibility system"),
+        line(Library, What::Name, "Your name", "Shown on this computer, and on the blueprints, PDFs, documentation and install packets you export. It is never sent anywhere.", "person author"),
         line(Library, What::Folder, "Library folder", "New projects are saved here. Choosing another moves no files.", "location path place directory"),
+        line(Library, What::File, "Settings file", "Take your settings to another computer. Your name and the library folder stay here.", "export import backup save read move"),
         line(Library, What::Opening, "The opening", "See the first-launch sequence again. Your projects stay as they are.", "intro replay welcome first launch"),
     ]
 };
@@ -154,6 +157,10 @@ pub struct SettingsView {
     folder: Option<PathBuf>,
     /// Why the folder could not be changed.
     trouble: Option<SharedString>,
+    /// What came of the settings file.
+    file: Option<(Tone, SharedString)>,
+    /// The settings from before a file was read.
+    before: Option<Settings>,
     recording: Option<Recording>,
     focus: FocusHandle,
     scroll: ScrollHandle,
@@ -218,6 +225,8 @@ impl SettingsView {
             speed,
             folder: None,
             trouble: None,
+            file: None,
+            before: None,
             recording: None,
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
@@ -315,13 +324,108 @@ impl SettingsView {
         .detach();
     }
 
-    fn reset(&mut self, section: Section, window: &mut Window, cx: &mut Context<Self>) {
-        self.recording = None;
-        super::change(cx, |s| s.reset(section));
-        // The sliders keep a place of their own.
+    /// Moves the sliders, which keep a place of their own, to the settings as they are.
+    fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let now = super::get(cx);
         self.volume.update(cx, |slider, cx| slider.set_value(now.volume * 100., window, cx));
         self.speed.update(cx, |slider, cx| slider.set_value(now.zoom_speed, window, cx));
+    }
+
+    // ---------- the settings file ----------
+
+    /// Asks where the settings should go, and writes them there.
+    pub fn save_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let name = "nexmap-settings.json";
+        let asked = cx.prompt_for_new_path(&transfer::first_folder(), Some(name));
+        let text = super::get(cx).to_file();
+        cx.spawn_in(window, async move |this, cx| {
+            let said = match asked.await {
+                Ok(Ok(Some(path))) => {
+                    let (path, renamed) = transfer::with_ending(path, name);
+                    cx.background_spawn(async move {
+                        let replace = !renamed && path.exists();
+                        match transfer::write_file(&path, text.as_bytes(), replace) {
+                            Ok(()) => (Tone::Good, format!("Saved {}.", path.display())),
+                            Err(why) => (Tone::Bad, why),
+                        }
+                    })
+                    .await
+                }
+                Ok(Err(error)) => (Tone::Bad, format!("The save dialog could not be opened. {error}")),
+                Ok(Ok(None)) | Err(_) => return,
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.file = Some((said.0, said.1.into()));
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Asks for a settings file, and uses it.
+    pub fn choose_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let chosen = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Use these settings".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let chosen = chosen.await;
+            let _ = this.update_in(cx, |this, window, cx| match chosen {
+                Ok(Ok(Some(paths))) => {
+                    if let Some(path) = paths.into_iter().next() {
+                        this.read_file(path, window, cx);
+                    }
+                }
+                Ok(Err(error)) => {
+                    let words = format!("The file chooser could not be opened. {error}");
+                    this.file = Some((Tone::Bad, words.into()));
+                    cx.notify();
+                }
+                Ok(Ok(None)) | Err(_) => {}
+            });
+        })
+        .detach();
+    }
+
+    /// Uses the settings in a file, and offers to put these back.
+    pub fn read_file(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let read = cx.background_spawn(async move { transfer::read_bytes(&path) });
+        cx.spawn_in(window, async move |this, cx| {
+            let read = read.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let now = super::get(cx);
+                match read.map(|bytes| now.from_file(&bytes)) {
+                    Ok(Some(settings)) => {
+                        this.adopt(settings, window, cx);
+                        this.before = Some(now);
+                        this.file = Some((Tone::Good, "The settings in the file are in use.".into()));
+                        audio::play(Sound::Success, cx);
+                    }
+                    Ok(None) => {
+                        let words = "That file holds no NexMap settings. Nothing was changed.";
+                        this.file = Some((Tone::Bad, words.into()));
+                        audio::play(Sound::Error, cx);
+                    }
+                    Err(why) => this.file = Some((Tone::Bad, why.into())),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn adopt(&mut self, settings: Settings, window: &mut Window, cx: &mut Context<Self>) {
+        super::replace(settings, cx);
+        self.follow(window, cx);
+        cx.notify();
+    }
+
+    fn reset(&mut self, section: Section, window: &mut Window, cx: &mut Context<Self>) {
+        self.recording = None;
+        super::change(cx, |s| s.reset(section));
+        self.follow(window, cx);
         audio::play(Sound::Undo, cx);
         cx.notify();
     }
@@ -612,7 +716,40 @@ impl SettingsView {
                 self.toggle("zoom-way", label, now.zoom_reversed, |s, on| s.zoom_reversed = on, cx)
             }
             What::Sound => self.toggle("sound", label, now.sound, |s, on| s.sound = on, cx),
-            What::Motion => self.toggle("motion", label, now.reduce_motion, |s, on| s.reduce_motion = on, cx),
+            What::Motion => {
+                let all = Motion::ALL.iter().map(|m| (*m, m.word(), m.label()));
+                self.choices("motion", label, all, now.motion, |s, v| s.motion = v, cx)
+            }
+            What::File => div()
+                .flex()
+                .gap_2()
+                .when(self.before.is_some(), |el| {
+                    el.child(Button::new("settings-back").ghost().small().label("Put back").on_click(
+                        cx.listener(|this, _, window, cx| {
+                            if let Some(before) = this.before.take() {
+                                this.adopt(before, window, cx);
+                                this.file = Some((Tone::Good, "Your settings are as they were.".into()));
+                            }
+                        }),
+                    ))
+                })
+                .child(
+                    Button::new("settings-read")
+                        .outline()
+                        .small()
+                        .label("Read\u{2026}")
+                        .accessibility_label("Read settings from a file")
+                        .on_click(cx.listener(|this, _, window, cx| this.choose_file(window, cx))),
+                )
+                .child(
+                    Button::new("settings-write")
+                        .outline()
+                        .small()
+                        .label("Save\u{2026}")
+                        .accessibility_label("Save settings to a file")
+                        .on_click(cx.listener(|this, _, window, cx| this.save_file(window, cx))),
+                )
+                .into_any_element(),
             What::ZoomSpeed => {
                 self.slider(&self.speed, label, format!("{:.0}%", now.zoom_speed * 100.), false)
             }
@@ -641,9 +778,12 @@ impl SettingsView {
         let control = self.control(line, cx);
         let folder = self.folder.as_ref().filter(|_| line.what == What::Folder);
         let trouble = self.trouble.clone().filter(|_| line.what == What::Folder);
+        let file = self.file.clone().filter(|_| line.what == What::File);
         // A row of choices needs a line of its own when there is little room.
-        let wide =
-            matches!(line.what, What::Text | What::Density | What::Grid | What::LinkShape | What::Wheel);
+        let wide = matches!(
+            line.what,
+            What::Text | What::Density | What::Grid | What::LinkShape | What::Wheel | What::Motion
+        );
         let below = narrow && wide;
         div()
             .min_h(super::row(60., cx))
@@ -660,6 +800,16 @@ impl SettingsView {
                     .when(!line.hint.is_empty(), |el| el.child(quiet(line.hint, cx).mt_0p5()))
                     .when_some(folder, |el, folder| {
                         el.child(mono(folder.display().to_string()).mt_1p5().truncate())
+                    })
+                    .when_some(file, |el, (tone, words)| {
+                        el.child(
+                            quiet(words.clone(), cx)
+                                .id("settings-file-said")
+                                .role(gpui_kit::Role::Status)
+                                .aria_label(words)
+                                .mt_1()
+                                .text_color(tone.colour(cx)),
+                        )
                     })
                     .when_some(trouble, |el, trouble| {
                         el.child(quiet(trouble, cx).mt_1().text_color(Tone::Bad.colour(cx)))

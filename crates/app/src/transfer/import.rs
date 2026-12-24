@@ -14,20 +14,21 @@ use gpui_kit::{
 };
 use nexmap_art::{Icon, Scene};
 use nexmap_import::{
-    Applied, Field, Group, Preview, Source, StencilChoice, TableKind, Target, Totals, limits::MAX_INPUT_BYTES,
+    Field, Group, Picture, Preview, Source, StencilChoice, TableKind, Target, Totals, limits::MAX_INPUT_BYTES,
 };
-use nexmap_model::{DeviceType, Document, Id};
+use nexmap_library::VersionReason;
+use nexmap_model::{CanvasObject, DeviceType, Document, Id, ObjectContent, Point, Rect};
 
 use super::{
     Close, Go, PasteHere,
     bits::{Frame, key, menu, mono, notes, nothing, quiet, scene, scrolls, segments, toggle, working},
-    review::{Controls, Input, Map, Read, Review, Trouble, digest, summary},
+    review::{Controls, Found, Input, Map, Read, Review, Trouble, look, summary},
     save::{count, guard},
 };
 use crate::{
     assets::icon,
     audio::{self, Sound},
-    editor::{Event, Notice, Session},
+    editor::{self, Event, Notice, Session},
     theme::Signal,
     ui::{Tone, eyebrow},
 };
@@ -41,9 +42,14 @@ const OFFERED: usize = 8;
 pub enum ImportEvent {
     Close,
     Imported {
-        applied: Applied,
+        /// What to look at afterwards.
+        shown: Vec<Id>,
         words: SharedString,
     },
+    /// Leave this file out, and go on to the next.
+    Skip,
+    /// More files to import after this one.
+    More(Vec<PathBuf>),
     /// The file is a project. Open it instead.
     OpenProject(PathBuf),
 }
@@ -53,6 +59,16 @@ enum Step {
     Reading,
     Failed(Trouble),
     Review,
+    Picture(Placing),
+}
+
+/// A picture about to be added, and how.
+struct Placing {
+    picture: Picture,
+    image: Option<Arc<Image>>,
+    /// In hundredths.
+    strength: u8,
+    locked: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,6 +114,8 @@ pub struct ImportWindow {
     lines: Arc<Vec<Line>>,
     cursor: usize,
     matching: Option<Matching>,
+    /// Files waiting for their turn after this one.
+    later: usize,
     /// Counts readings, so that one called off is ignored.
     round: u64,
     focus: FocusHandle,
@@ -113,6 +131,7 @@ impl Focusable for ImportWindow {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         match self.step {
             Step::Review => self.list_focus.clone(),
+            Step::Picture(_) => self.focus.clone(),
             _ => self.first.clone(),
         }
     }
@@ -149,6 +168,7 @@ impl ImportWindow {
             lines: Arc::default(),
             cursor: 0,
             matching: None,
+            later: 0,
             round: 0,
             focus: cx.focus_handle(),
             first: cx.focus_handle().tab_stop(true),
@@ -156,6 +176,25 @@ impl ImportWindow {
             list: UniformListScrollHandle::new(),
             _notices: notices,
         }
+    }
+
+    /// The picture about to be added, if that is what was read.
+    pub fn picture(&self) -> Option<&Picture> {
+        match &self.step {
+            Step::Picture(placing) => Some(&placing.picture),
+            _ => None,
+        }
+    }
+
+    /// Whether the design had nothing in it when this opened.
+    pub fn into_blank(&self) -> bool {
+        editor::is_blank(&self.design)
+    }
+
+    /// Says how many files wait for their turn.
+    pub fn set_later(&mut self, later: usize, cx: &mut Context<Self>) {
+        self.later = later;
+        cx.notify();
     }
 
     pub fn review(&self) -> Option<&Review> {
@@ -187,7 +226,7 @@ impl ImportWindow {
         let (design, selected, round) = (self.design.clone(), self.selected(cx), self.round);
         let read = cx.background_spawn(async move {
             // A fault while reading is trouble like any other.
-            guard(|| Ok(digest(input, &design, selected)))
+            guard(|| Ok(look(input, &design, selected)))
                 .unwrap_or_else(|why| Err(Trouble { why, project: false }))
         });
         cx.spawn_in(window, async move |this, cx| {
@@ -203,9 +242,10 @@ impl ImportWindow {
     }
 
     /// Shows what was read.
-    pub fn receive(&mut self, read: Result<Read, Trouble>, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn receive(&mut self, read: Result<Found, Trouble>, window: &mut Window, cx: &mut Context<Self>) {
         match read {
-            Ok(Read { preview, review, maps }) => {
+            Ok(Found::Changes(read)) => {
+                let Read { preview, review, maps } = *read;
                 (self.preview, self.maps) = (Some(preview), maps);
                 self.step = Step::Review;
                 (self.show, self.cursor) = (Show::All, 0);
@@ -214,6 +254,12 @@ impl ImportWindow {
                 }
                 self.look_at(review);
                 self.list_focus.focus(window, cx);
+                audio::play(Sound::Open, cx);
+            }
+            Ok(Found::Picture(picture)) => {
+                let image = editor::embedded_picture(&picture.href).map(Arc::new);
+                self.step = Step::Picture(Placing { picture, image, strength: 100, locked: true });
+                self.focus.focus(window, cx);
                 audio::play(Sound::Open, cx);
             }
             Err(trouble) => {
@@ -273,17 +319,13 @@ impl ImportWindow {
         let chosen = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
-            multiple: false,
+            multiple: true,
             prompt: Some("Import".into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             let chosen = chosen.await;
             let _ = this.update_in(cx, |this, window, cx| match chosen {
-                Ok(Ok(Some(paths))) => {
-                    if let Some(path) = paths.into_iter().next() {
-                        this.take(Input::File(path), window, cx);
-                    }
-                }
+                Ok(Ok(Some(paths))) => this.take_files(paths, window, cx),
                 Ok(Err(error)) => {
                     this.problem = Some(format!("The file chooser could not be opened. {error}").into());
                     cx.notify();
@@ -292,6 +334,18 @@ impl ImportWindow {
             });
         })
         .detach();
+    }
+
+    /// Reads the first of some files, and leaves the rest for afterwards.
+    fn take_files(&mut self, mut paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        if paths.is_empty() {
+            return;
+        }
+        let first = paths.remove(0);
+        if !paths.is_empty() {
+            cx.emit(ImportEvent::More(paths));
+        }
+        self.take(Input::File(first), window, cx);
     }
 
     /// Reads what was copied. It never goes through a text field, which a very
@@ -386,8 +440,57 @@ impl ImportWindow {
         cx.notify();
     }
 
+    /// Changes how the picture will be added.
+    fn place(&mut self, change: impl FnOnce(&mut Placing), cx: &mut Context<Self>) {
+        if let Step::Picture(placing) = &mut self.step {
+            change(placing);
+            audio::play(Sound::Toggle, cx);
+            cx.notify();
+        }
+    }
+
+    /// Puts the picture under the drawing, in the middle of what is there.
+    fn add_picture(&mut self, cx: &mut Context<Self>) {
+        let Step::Picture(placing) = &self.step else { return };
+        let (width, height) = placing.picture.on_canvas();
+        let (strength, locked) = (f64::from(placing.strength) / 100., placing.locked);
+        let href = placing.picture.href.clone();
+        self.problem = None;
+        let added = self.session.update(cx, |session, cx| {
+            let middle = session
+                .bounds()
+                .map_or(Point::default(), |b| Point { x: b.x + b.width / 2., y: b.y + b.height / 2. });
+            let area = Rect { x: middle.x - width / 2., y: middle.y - height / 2., width, height };
+            let mut object = CanvasObject::image(area, href, Id::from(""))?;
+            object.locked = locked.then_some(true);
+            if let ObjectContent::Image { opacity, .. } = &mut object.content {
+                *opacity = (strength < 1.).then_some(strength);
+            }
+            object.layer_id = session.open_layer()?;
+            let id = object.id.clone();
+            session
+                .edit_large(VersionReason::BeforeImport, "Import", cx, |design| {
+                    design.objects.insert(object);
+                })
+                .then_some(id)
+        });
+        match added {
+            Some(id) => {
+                let words = format!("Added {}, under your drawing.", self.name);
+                cx.emit(ImportEvent::Imported { shown: vec![id], words: words.into() });
+            }
+            None => {
+                self.problem.get_or_insert("The picture could not be added.".into());
+                cx.notify();
+            }
+        }
+    }
+
     /// Makes the ticked changes, as one step to undo.
     pub fn apply(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.step, Step::Picture(_)) {
+            return self.add_picture(cx);
+        }
         if self.applying || !self.waiting.is_empty() || self.is_idle() {
             return;
         }
@@ -414,7 +517,7 @@ impl ImportWindow {
                     Ok((preview, changed, applied)) => {
                         let same = this.session.read(cx).editor().revision() == this.revision;
                         let done = this.session.update(cx, |session, cx| {
-                            session.edit("Import", cx, |design| {
+                            session.edit_large(VersionReason::BeforeImport, "Import", cx, |design| {
                                 if same {
                                     *design = changed;
                                 } else {
@@ -424,7 +527,7 @@ impl ImportWindow {
                             })
                         });
                         if done {
-                            cx.emit(ImportEvent::Imported { applied, words: words.into() });
+                            cx.emit(ImportEvent::Imported { shown: applied.devices, words: words.into() });
                         } else {
                             this.problem.get_or_insert("The design already holds all of this.".into());
                             this.preview = Some(preview);
@@ -556,10 +659,11 @@ impl ImportWindow {
             ("Models and serial numbers", "show inventory"),
             ("All of it", "show running-config"),
         ];
-        let reads: [(&str, &str); 5] = [
+        let reads: [(&str, &str); 6] = [
             ("Spreadsheet", "CSV or TSV: devices, links, subnets or VLANs"),
             ("Drawing", "Visio .vsdx, draw.io, GraphML"),
             ("Scan or export", "Nmap XML, NetBox JSON, topology JSON"),
+            ("Picture", "PNG, JPG, WebP, GIF or SVG, to draw over"),
             ("Command output", "A .txt or .log from a switch or router"),
             ("Size", "Up to 20 MB"),
         ];
@@ -589,7 +693,7 @@ impl ImportWindow {
         };
         let problem = trouble.map(|t| t.why.clone()).or(self.problem.clone());
         let project = trouble.is_some_and(|t| t.project).then(|| self.path.clone()).flatten();
-        let title = if trouble.is_some() { "That could not be imported" } else { "Drop a file here" };
+        let title = if trouble.is_some() { "That could not be imported" } else { "Drop files here" };
         div()
             .size_full()
             .p_5()
@@ -615,9 +719,7 @@ impl ImportWindow {
                         el.border_color(spark).bg(spark.opacity(0.06))
                     })
                     .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
-                        if let Some(path) = paths.paths().first() {
-                            this.take(Input::File(path.clone()), window, cx);
-                        }
+                        this.take_files(paths.paths().to_vec(), window, cx);
                         cx.stop_propagation();
                     }))
                     .when(roomy || trouble.is_none(), |el| {
@@ -1239,12 +1341,119 @@ impl ImportWindow {
             )
     }
 
+    fn render_picture(&self, placing: &Placing, window: &Window, cx: &mut Context<Self>) -> Div {
+        let wide = window.viewport_size().width >= px(1000.);
+        let picture = &placing.picture;
+        let (width, height) = picture.on_canvas();
+        let (this, lock) = (cx.entity().downgrade(), cx.entity().downgrade());
+        let strengths = [(25, "Faint"), (50, "Half"), (75, "Strong"), (100, "Solid")];
+        let choose = move |strength: u8, _: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| this.place(|p| p.strength = strength, cx));
+        };
+        let fact = |name: &'static str, value: String| {
+            div().flex().justify_between().gap_3().child(quiet(name, cx)).child(mono(value))
+        };
+        let controls = div()
+            .p_4()
+            .flex()
+            .flex_col()
+            .gap_5()
+            .child(
+                div().flex().items_center().gap_3().child(icon(Icon::Image).size(px(18.)).flex_none()).child(
+                    div()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::MEDIUM)
+                                .truncate()
+                                .child(self.name.clone()),
+                        )
+                        .child(quiet("A picture to draw over", cx)),
+                ),
+            )
+            .child(div().flex().flex_col().gap_1p5().child(eyebrow("Strength", cx)).child(segments(
+                "picture-strength",
+                "Strength",
+                &strengths,
+                placing.strength,
+                cx,
+                choose,
+            )))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(toggle(
+                        "picture-lock",
+                        "Lock it in place",
+                        placing.locked,
+                        cx,
+                        move |on, _, cx| {
+                            let _ = lock.update(cx, |this, cx| this.place(|p| p.locked = on, cx));
+                        },
+                    ))
+                    .child(quiet("A locked picture stays put while you draw over it.", cx)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(eyebrow("Size", cx))
+                    .child(fact("Picture", format!("{:.0} × {:.0}", picture.width, picture.height)))
+                    .child(fact("On the drawing", format!("{width:.0} × {height:.0}"))),
+            )
+            .when(!picture.notes.is_empty(), |el| {
+                el.child(notes(Tone::Info, picture.notes.iter().map(|n| SharedString::from(n.clone())), cx))
+            });
+        div()
+            .size_full()
+            .flex()
+            .child(
+                div()
+                    .id("picture-controls")
+                    .w(px(if wide { 316. } else { 276. }))
+                    .flex_none()
+                    .h_full()
+                    .border_r_1()
+                    .border_color(cx.theme().border)
+                    .child(div().size_full().overflow_y_scrollbar().child(controls)),
+            )
+            .child(
+                div()
+                    .id("picture-preview")
+                    .debug_selector(|| "picture-preview".into())
+                    .role(Role::Image)
+                    .aria_label(self.name.clone())
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .p_6()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(cx.theme().muted)
+                    .children(placing.image.clone().map(|image| {
+                        img(image)
+                            .size_full()
+                            .object_fit(ObjectFit::Contain)
+                            .opacity(f32::from(placing.strength) / 100.)
+                    })),
+            )
+    }
+
     fn render_footer(&self, cx: &mut Context<Self>) -> Div {
         let row = div().w_full().flex().items_center().gap_2();
-        let reviewing = matches!(self.step, Step::Review);
+        let placing = matches!(self.step, Step::Picture(_));
+        let reviewing = placing || matches!(self.step, Step::Review);
         let words = match (&self.problem, &self.review) {
             _ if self.applying => quiet("Making the changes", cx),
             (Some(problem), Some(_)) => quiet(problem.clone(), cx).text_color(Tone::Bad.colour(cx)),
+            (Some(problem), None) if self.picture().is_some() => {
+                quiet(problem.clone(), cx).text_color(Tone::Bad.colour(cx))
+            }
             (_, Some(review)) if review.rows.is_empty() => quiet("There is nothing to import.", cx),
             (_, Some(review)) => quiet(summary(&review.totals), cx).text_color(cx.theme().foreground),
             _ => quiet("", cx),
@@ -1259,7 +1468,15 @@ impl ImportWindow {
                 .min_w_0()
                 .child(words.text_sm()),
         )
-        .when(reviewing, |el| {
+        .when(self.later > 0 && !self.applying, |el| {
+            el.child(
+                Button::new("import-skip")
+                    .ghost()
+                    .label("Skip this file")
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(ImportEvent::Skip))),
+            )
+        })
+        .when(reviewing && self.later == 0, |el| {
             el.child(
                 Button::new("import-again")
                     .ghost()
@@ -1277,9 +1494,9 @@ impl ImportWindow {
             el.child(
                 Button::new("import-apply")
                     .primary()
-                    .label("Import")
+                    .label(if placing { "Add picture" } else { "Import" })
                     .loading(self.applying)
-                    .disabled(busy || self.is_idle())
+                    .disabled(!placing && (busy || self.is_idle()))
                     .on_click(cx.listener(|this, _, _, cx| this.apply(cx))),
             )
         })
@@ -1490,6 +1707,7 @@ impl Render for ImportWindow {
                     .child(div().font_weight(FontWeight::SEMIBOLD).child(format!("Reading {}", self.name)))
                     .child(quiet("You can cancel at any time. Nothing has been changed.", cx)),
             ),
+            Step::Picture(placing) => self.render_picture(placing, window, cx),
             Step::Review => {
                 let wide = window.viewport_size().width >= px(1000.);
                 div()
@@ -1521,7 +1739,11 @@ impl Render for ImportWindow {
         Frame {
             id: "import-window",
             title: "Import".into(),
-            about: format!("into {}", self.design.project.name).into(),
+            about: match self.later {
+                0 => format!("into {}", self.design.project.name).into(),
+                1 => format!("into {}. 1 more file after this one.", self.design.project.name).into(),
+                n => format!("into {}. {n} more files after this one.", self.design.project.name).into(),
+            },
             width: 1120.,
             height: Some(760.),
         }
@@ -1543,7 +1765,7 @@ impl Render for ImportWindow {
         }))
         .on_action(cx.listener(|this, _: &Go, _, cx| this.apply(cx)))
         .on_action(cx.listener(|this, _: &PasteHere, window, cx| {
-            if !matches!(this.step, Step::Review) {
+            if !matches!(this.step, Step::Review | Step::Picture(_)) {
                 this.paste(window, cx);
             }
         }))

@@ -755,3 +755,141 @@ fn the_export_starts_as_the_canvas_looks(cx: &mut TestAppContext) {
     let drawn = bench.exporting(cx).read_with(cx, |v, _| v.choices().projection);
     assert_eq!(drawn, Drawn::Iso);
 }
+
+#[gpui_kit::test]
+fn the_export_starts_with_the_colours_of_the_canvas(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, office());
+    cx.dispatch_action(nexmap_app::editor::ColourByVlan);
+    settle(cx);
+    press(cx, "secondary-e");
+    let view = bench.exporting(cx);
+    let (colour, author) = view.read_with(cx, |v, _| (v.choices().colour_by, v.choices().author.clone()));
+    assert_eq!(colour, Some(nexmap_plan::colour::ColourBy::Vlan));
+    assert_eq!(author, "Sam");
+}
+
+#[gpui_kit::test]
+fn the_undo_of_an_import_takes_back_that_import_and_nothing_else(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, office());
+    let before = bench.design(cx);
+    let import = |cx: &mut VisualTestContext| {
+        copy(cx, CSV);
+        press(cx, "secondary-v");
+        press(cx, "secondary-enter");
+    };
+    import(cx);
+    let imported = bench.design(cx);
+    assert!(cx.debug_bounds("transfer-card").is_some());
+    // With another edit on top, Undo would take that back instead, so it is not offered.
+    bench.edit(cx, |design| design.project.name = "Renamed since".into());
+    assert!(cx.update(|window, _| window.try_find(("card-undo", 1usize)).is_none()), "nothing to press");
+    assert_eq!(bench.design(cx).project.name, "Renamed since");
+    // Once that is undone, the import is the last thing done again.
+    bench.undo(cx);
+    assert_eq!(bench.design(cx), imported);
+    cx.update(|window, cx| window.click(("card-undo", 1usize), cx));
+    settle(cx);
+    assert_eq!(bench.design(cx).devices, before.devices);
+}
+
+#[gpui_kit::test]
+fn a_version_is_kept_before_an_import(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, office());
+    copy(cx, CSV);
+    press(cx, "secondary-v");
+    press(cx, "secondary-enter");
+    let project = bench.project(cx);
+    let versions = project.read_with(cx, |project, cx| project.versions(cx));
+    let found = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let slot = found.clone();
+    cx.update(|_, cx| {
+        cx.spawn(async move |_| *slot.borrow_mut() = versions.await.unwrap()).detach();
+    });
+    settle(cx);
+    let kept = found.borrow();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].reason, nexmap_library::VersionReason::BeforeImport);
+    assert_eq!(kept[0].counts.unwrap().devices as usize, devices(&office()));
+}
+
+const PLAN: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="600" height="300">
+    <script>alert(1)</script><rect width="600" height="300" fill="#eeeeee"/></svg>"##;
+
+#[gpui_kit::test]
+fn a_floor_plan_goes_under_the_drawing_in_its_true_shape(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, office());
+    let before = bench.design(cx);
+    let file = bench.out("Ground floor.svg");
+    fs::write(&file, PLAN).unwrap();
+    bench.import(cx, Input::File(file));
+    let view = bench.importing(cx);
+    assert!(view.read_with(cx, |v, _| v.picture().is_some()));
+    assert!(cx.debug_bounds("picture-preview").is_some());
+    click(cx, "picture-strength-Half");
+    press(cx, "secondary-enter");
+    assert!(!bench.is_open(cx));
+    let design = bench.design(cx);
+    let added = design.objects.iter().find(|o| !before.objects.contains(o.id.as_str())).unwrap();
+    assert_eq!(added.width / added.height, 2.);
+    assert_eq!(added.locked, Some(true));
+    let nexmap_model::ObjectContent::Image { href, opacity } = &added.content else {
+        panic!("not a picture")
+    };
+    assert!(href.starts_with("data:image/svg+xml") && *opacity == Some(0.5));
+    cx.update(|window, cx| window.click(("card-undo", 1usize), cx));
+    settle(cx);
+    assert_eq!(bench.design(cx).objects, before.objects);
+}
+
+#[gpui_kit::test]
+fn files_dropped_together_are_imported_one_after_another(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, office());
+    let write = |name: &str, text: &str| {
+        let path = bench.out(name);
+        fs::write(&path, text).unwrap();
+        path
+    };
+    let friend = nexmap_model::to_json(&Document::new("From a friend")).unwrap();
+    let files = vec![
+        write("one.csv", CSV),
+        write("friend.nexmap", &friend),
+        write("odd.txt", "nothing of use"),
+        write("plan.svg", PLAN),
+    ];
+    let position = point(px(700.), px(450.));
+    cx.simulate_event(FileDropEvent::Entered { position, paths: ExternalPaths(files.into()) });
+    cx.simulate_event(FileDropEvent::Submit { position });
+    settle(cx);
+    let name = bench.design(cx).project.name;
+    press(cx, "secondary-enter");
+    // The second cannot be read. It says so, and can be passed over.
+    let view = bench.importing(cx);
+    assert!(view.read_with(cx, |v, _| v.trouble().is_some()));
+    button(cx, "import-skip");
+    assert!(bench.importing(cx).read_with(cx, |v, _| v.picture().is_some()));
+    press(cx, "secondary-enter");
+    assert!(!bench.is_open(cx));
+    let design = bench.design(cx);
+    assert_eq!(devices(&design), devices(&office()) + 10);
+    assert_eq!(design.project.name, name, "the design did not change under the import");
+}
+
+#[gpui_kit::test]
+fn a_job_called_off_from_its_card_stops(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, office());
+    press(cx, "secondary-e");
+    let view = bench.choose(cx, Kind::Package);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| view.save(cx));
+        let job = view.update(cx, |view, _| view.leave()).expect("a job").1;
+        assert!(!job.progress.is_stopped() && job.progress.share() < 1.);
+        job.progress.stop();
+        window.click("export-close", cx);
+        cx.spawn(async move |_| {
+            let why = job.made.await.expect_err("it was stopped");
+            assert!(why.contains("stopped"));
+        })
+        .detach();
+    });
+    settle(cx);
+}

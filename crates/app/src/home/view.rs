@@ -171,6 +171,10 @@ pub struct Home {
     pub(super) dialog: Option<Dialog>,
     pub(super) toast: Option<Toast>,
     pub(super) undo: Vec<super::change::Undo>,
+    /// What was undone, the last of it last. A new change clears it.
+    pub(super) redo: Vec<super::change::Redo>,
+    /// Counts changes, so that an undo knows whether another came after it.
+    pub(super) changes: usize,
 
     reading: bool,
     /// Something changed while a read was under way, so read again after it.
@@ -268,6 +272,8 @@ impl Home {
             dialog: None,
             toast: None,
             undo: Vec::new(),
+            redo: Vec::new(),
+            changes: 0,
             reading: false,
             stale: false,
             writing: 0,
@@ -1006,6 +1012,7 @@ impl Render for Home {
                 .on::<ShowBoard>(|this, window, cx| this.set_layout(Layout::Board, window, cx))
                 .on::<Refresh>(|this, _, cx| this.look_again(cx))
                 .on::<Undo>(|this, _, cx| this.undo_last(cx))
+                .on::<Redo>(|this, _, cx| this.redo_last(cx))
                 .on::<Left>(|this, _, cx| this.step(-1, 0, false, cx))
                 .on::<Right>(|this, _, cx| this.step(1, 0, false, cx))
                 .on::<Up>(|this, _, cx| this.step(0, -1, false, cx))

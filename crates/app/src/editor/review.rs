@@ -20,6 +20,7 @@ use nexmap_engine::{
     rules::{DeleteStake, delete_stakes},
     topology::display_name,
 };
+use nexmap_library::VersionReason;
 use nexmap_model::{Document, Id, Link, Routing};
 use nexmap_plan::{
     detour::{Drawn, Obstacle, plan_detours},
@@ -273,7 +274,10 @@ impl Workbench {
         let Some(repair) = repairs.get(choice).cloned() else { return };
         self.close_review(window, cx);
         let (count, Repair { title, document, .. }) = (repair.changes.len(), repair);
-        if self.session.update(cx, |session, cx| session.edit(&title, cx, |current| *current = document)) {
+        // As the version history promises, the design before automatic fixes is kept.
+        if self.session.update(cx, |session, cx| {
+            session.edit_large(VersionReason::BeforeFixes, &title, cx, |current| *current = document)
+        }) {
             let text = match count {
                 1 => "One change was made. Undo takes it back.".to_owned(),
                 n => format!("{n} changes were made. Undo takes them all back."),

@@ -22,8 +22,8 @@ use crate::{
     draw::{Affine, Anchor, Drawing, Item, Paint, Text},
     fonts::Font,
     names::{self, filled, line, short},
-    pdf, raster,
-    sheet::{self, Cell, Column, Flow, Page, Paper},
+    pdf, progress, raster,
+    sheet::{self, Cell, Column, Flow, Page, Paper, Stamp},
     svg::{self, Fonts},
 };
 
@@ -37,11 +37,13 @@ pub struct ElevationOptions {
     pub names: bool,
     /// `None` is transparent.
     pub ground: Option<Rgb>,
+    /// Who drew it, for the foot of a page. Empty when nobody is to be named.
+    pub author: String,
 }
 
 impl Default for ElevationOptions {
     fn default() -> Self {
-        Self { rear: true, cables: true, names: true, ground: Some(WHITE) }
+        Self { rear: true, cables: true, names: true, ground: Some(WHITE), author: String::new() }
     }
 }
 
@@ -386,7 +388,8 @@ pub fn elevation_pdf(document: &Document, scope: Scope, options: &ElevationOptio
     if pages.is_empty() {
         pages.push(nothing(document, paper));
     }
-    sheet::number(&mut pages, &names::today(), 0);
+    let stamp = Stamp { date: names::today(), author: options.author.clone() };
+    sheet::number(&mut pages, &stamp, 0);
     Export {
         file_name: names::file_name(&stem(document, scope, "elevation"), "pdf"),
         media_type: "application/pdf",
@@ -437,7 +440,52 @@ fn note_text(blocks: &[Block]) -> Vec<String> {
 /// Everything an installer needs, for one rack or all: the drawing of each rack,
 /// then every cable, power cord and power source, and the parts to bring. Each
 /// cable and cord has a box to tick.
-pub fn install_packet(document: &Document, scope: Scope, paper: Paper, date: &str) -> Export {
+pub fn install_packet(document: &Document, scope: Scope, paper: Paper, stamp: impl Into<Stamp>) -> Export {
+    let pages = packet_pages(document, scope, paper, &stamp.into());
+    let title = format!("{} install packet", document.project.name);
+    Export {
+        file_name: names::file_name(&stem(document, scope, "install packet"), "pdf"),
+        media_type: "application/pdf",
+        bytes: pdf::write(&pages, &pdf::Meta { title: &title, true_size: false }),
+        notes: Vec::new(),
+    }
+}
+
+/// The install packet as pictures, `dots` to the inch: one PNG, or a ZIP with one for
+/// each page.
+pub fn install_packet_png(
+    document: &Document,
+    scope: Scope,
+    paper: Paper,
+    stamp: impl Into<Stamp>,
+    dots: f64,
+) -> Result<Export, ExportError> {
+    let pages = packet_pages(document, scope, paper, &stamp.into());
+    let stem = stem(document, scope, "install packet");
+    let mut parts = progress::stage(pages.len());
+    let mut pictures = Vec::with_capacity(pages.len());
+    for (i, page) in pages.iter().enumerate() {
+        parts.next();
+        // Pages are measured in points, 72 to the inch.
+        pictures.push((format!("page-{:02}.png", i + 1), raster::png(page, dots / 72.)?.0));
+    }
+    if pictures.len() == 1 {
+        let bytes = pictures.pop().map(|(_, bytes)| bytes).unwrap_or_default();
+        let file_name = names::file_name(&stem, "png");
+        return Ok(Export { file_name, media_type: "image/png", bytes, notes: Vec::new() });
+    }
+    Ok(Export {
+        file_name: names::file_name(&stem, "zip"),
+        media_type: "application/zip",
+        bytes: crate::package::zip(&pictures)?,
+        notes: vec![format!(
+            "It has {}, so they are in one ZIP file.",
+            names::plural(pictures.len(), "page")
+        )],
+    })
+}
+
+fn packet_pages(document: &Document, scope: Scope, paper: Paper, stamp: &Stamp) -> Vec<Drawing> {
     let fleet = Fleet::new(document);
     let racks = scope_racks(&fleet, scope);
     let mut pages = Vec::new();
@@ -450,6 +498,7 @@ pub fn install_packet(document: &Document, scope: Scope, paper: Paper, date: &st
         }
     }
     for rack in &racks {
+        progress::check();
         pages.push(elevation_page(&fleet, rack, &ElevationOptions::default(), paper));
         let mut notes: Vec<String> =
             filled(rack.notes.as_deref()).into_iter().flat_map(str::lines).map(str::to_owned).collect();
@@ -578,16 +627,8 @@ pub fn install_packet(document: &Document, scope: Scope, paper: Paper, date: &st
         flow.table(&columns, &rows);
     }
     pages.append(&mut flow.pages);
-    sheet::number(&mut pages, date, 0);
-    Export {
-        file_name: names::file_name(&stem(document, scope, "install packet"), "pdf"),
-        media_type: "application/pdf",
-        bytes: pdf::write(
-            &pages,
-            &pdf::Meta { title: &format!("{project} install packet"), true_size: false },
-        ),
-        notes: Vec::new(),
-    }
+    sheet::number(&mut pages, stamp, 0);
+    pages
 }
 
 #[cfg(test)]

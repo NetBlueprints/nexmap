@@ -375,7 +375,21 @@ pub fn remark(tone: Tone, text: impl Into<SharedString>, cx: &App) -> Stateful<D
         .child(text)
 }
 
-/// A bar that moves while something is being made. Nobody can say how far along
+/// A bar that fills as something is made.
+pub fn filling(share: f32, cx: &App) -> AnyElement {
+    let share = share.clamp(0., 1.);
+    div()
+        .id("transfer-progress")
+        .role(Role::ProgressIndicator)
+        .aria_label(format!("{:.0}% done", share * 100.))
+        .h(px(2.))
+        .w_full()
+        .bg(cx.theme().border)
+        .child(div().h_full().w(relative(share)).bg(Signal::of(cx).spark))
+        .into_any_element()
+}
+
+/// A bar that moves while something is read or drawn. Nobody can say how far along
 /// it is, so it does not pretend to.
 pub fn working(cx: &App) -> AnyElement {
     let spark = Signal::of(cx).spark;

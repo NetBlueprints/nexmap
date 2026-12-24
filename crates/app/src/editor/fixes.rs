@@ -359,7 +359,7 @@ mod tests {
         }
         assert_eq!(plan.document.vlans.len(), 2);
         let numbers: HashSet<i64> = plan.document.vlans.iter().map(|v| v.vlan_id).collect();
-        assert_eq!(numbers, HashSet::from([10, 1]));
+        assert_eq!(numbers, HashSet::from([10, 11]));
         assert!(plan_safe(&plan.document).changes.is_empty(), "nothing safe is left");
     }
 

@@ -10,8 +10,8 @@ use std::{
 use gpui_kit::SharedString;
 use nexmap_engine::topology::display_name;
 use nexmap_import::{
-    Edit, Field, Format, Group, ImportError, Match, MatchedBy, Preview, Source, StencilChoice, TableKind,
-    Target, Totals, read, read_text,
+    Edit, Field, Format, Group, ImportError, Match, MatchedBy, Picture, Preview, Source, StencilChoice,
+    TableKind, Target, Totals, is_picture, read, read_picture, read_text,
 };
 use nexmap_model::{DeviceType, Document, Id};
 
@@ -315,16 +315,37 @@ pub struct Read {
     pub maps: Arc<Vec<Map>>,
 }
 
-/// Reads a file or text. `selected` is the device the person is looking at.
-pub fn digest(input: Input, design: &Document, selected: Option<Id>) -> Result<Read, Trouble> {
-    let plain = |why: String| Trouble { why: why.into(), project: false };
-    let known = |error: ImportError| Trouble {
-        project: error == ImportError::IsProject,
-        why: error.to_string().into(),
+/// What a file or some text turned out to be.
+pub enum Found {
+    Changes(Box<Read>),
+    /// Something to draw over, such as a floor plan.
+    Picture(Picture),
+}
+
+fn known(error: ImportError) -> Trouble {
+    Trouble { project: error == ImportError::IsProject, why: error.to_string().into() }
+}
+
+/// Reads a file or text, whatever it holds.
+pub fn look(input: Input, design: &Document, selected: Option<Id>) -> Result<Found, Trouble> {
+    let Input::File(path) = input else {
+        return digest(input, design, selected).map(|read| Found::Changes(Box::new(read)));
     };
-    let mut preview = match input {
+    let bytes = save::read(&path).map_err(|why| Trouble { why: why.into(), project: false })?;
+    if is_picture(&bytes) {
+        return read_picture(&bytes).map(Found::Picture).map_err(known);
+    }
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
+    settle(read(&bytes, name.as_deref(), design).map_err(known)?, design, selected)
+        .map(|read| Found::Changes(Box::new(read)))
+}
+
+/// Reads a table, a drawing or command output. `selected` is the device the person is
+/// looking at.
+pub fn digest(input: Input, design: &Document, selected: Option<Id>) -> Result<Read, Trouble> {
+    let preview = match input {
         Input::File(path) => {
-            let bytes = save::read(&path).map_err(plain)?;
+            let bytes = save::read(&path).map_err(|why| Trouble { why: why.into(), project: false })?;
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
             read(&bytes, name.as_deref(), design).map_err(known)?
         }
@@ -338,6 +359,10 @@ pub fn digest(input: Input, design: &Document, selected: Option<Id>) -> Result<R
         }
         .map_err(known)?,
     };
+    settle(preview, design, selected)
+}
+
+fn settle(mut preview: Preview, design: &Document, selected: Option<Id>) -> Result<Read, Trouble> {
     if let (Source::Output(output), Some(selected)) = (&mut preview.source, selected) {
         output.selected = Some(selected);
         preview.refresh(design);

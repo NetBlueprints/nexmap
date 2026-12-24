@@ -7,6 +7,7 @@ pub mod editor;
 #[cfg(feature = "frames")]
 pub mod frames;
 pub mod help;
+pub mod history;
 pub mod home;
 pub mod intro;
 pub mod keys;

@@ -194,7 +194,12 @@ pub(super) fn title_block(
     };
     let name = names::short(&document.project.name, 80);
     let name = if name.is_empty() { "Untitled".to_owned() } else { name };
-    cell(x, y, "Network diagram", name, 15., TITLE_WIDTH);
+    let author = names::short(&options.author, 80);
+    let signed = if author.is_empty() { 0. } else { 132. };
+    cell(x, y, "Network diagram", name, 15., TITLE_WIDTH - signed);
+    if !author.is_empty() {
+        cell(x + TITLE_WIDTH - signed, y, "Drawn by", author, 11., signed);
+    }
     let date = names::short(&options.date, 10);
     let cells = [
         ("Date", if date.is_empty() { "–".to_owned() } else { date }),
@@ -212,6 +217,10 @@ pub(super) fn title_block(
     for width in &widths[..3] {
         left += width;
         items.push(rule((left, middle), (left, y + HEIGHT)));
+    }
+    if signed > 0. {
+        let line = x + TITLE_WIDTH - signed;
+        items.push(rule((line, y), (line, middle)));
     }
     let brand = Text {
         colour: look.muted,

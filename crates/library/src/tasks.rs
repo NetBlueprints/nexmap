@@ -73,10 +73,16 @@ impl Library {
 
     /// Adds a task at the end of the list.
     pub fn add_task(&mut self, project: &Id, new: &NewTask) -> Result<Id> {
+        let task = Id::new();
+        self.add_task_as(&task, project, new)?;
+        Ok(task)
+    }
+
+    /// Adds a task with an id it had before, so that whatever knew it still does.
+    pub fn add_task_as(&mut self, task: &Id, project: &Id, new: &NewTask) -> Result<()> {
         let title = tidy_name(&new.title).ok_or(Error::NameNeeded)?;
         check_notes(&new.notes)?;
         let sealer = self.unlocked(project)?;
-        let task = Id::new();
         let key = task.as_str();
         let tx = self.write()?;
         let count: i64 =
@@ -106,8 +112,7 @@ impl Library {
         )?;
         log(&tx, project, ActivityKind::TaskAdded, &title)?;
         index_details(&tx, project)?;
-        tx.commit()?;
-        Ok(task)
+        Ok(tx.commit()?)
     }
 
     /// Saves a changed task. The times are kept by the library.
@@ -207,6 +212,11 @@ impl Library {
             Milestone { id: Id::new(), project: project.clone(), title: title.into(), due, done_at: None };
         self.put_milestone(&milestone, true)?;
         Ok(milestone.id)
+    }
+
+    /// Adds a milestone as it was before it was deleted.
+    pub fn restore_milestone(&mut self, milestone: &Milestone) -> Result<()> {
+        self.put_milestone(milestone, true)
     }
 
     /// Saves a changed milestone. Set `done_at` to mark it reached.

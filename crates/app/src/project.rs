@@ -2,6 +2,7 @@
 //! person sees in step.
 
 use std::{
+    path::PathBuf,
     sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant},
 };
@@ -9,12 +10,12 @@ use std::{
 use gpui_kit::{
     App, AppContext as _, Context, Entity, EventEmitter, SharedString, Subscription, Task, TaskExt as _,
 };
-use nexmap_library::{Draft, Error, Library, Mode, OnConflict, OpenProject, Opened, VersionReason};
-use nexmap_model::Id;
+use nexmap_library::{Draft, Error, Library, Mode, OnConflict, OpenProject, Opened, Version, VersionReason};
+use nexmap_model::{Document, Id};
 use zeroize::Zeroizing;
 
 use crate::{
-    editor::{Event, Session},
+    editor::{Event, Session, is_blank},
     store::Store,
 };
 
@@ -22,7 +23,7 @@ use crate::{
 const QUIET: Duration = Duration::from_secs(1);
 /// …and at least this often while editing goes on without a pause.
 const LONGEST: Duration = Duration::from_secs(10);
-/// How often an automatic version is kept while saving.
+/// How often an automatic version is kept while the design is being changed.
 const VERSION_EVERY: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -86,6 +87,8 @@ pub struct Project {
     unkept_since: Option<Instant>,
     keeping: Task<()>,
     last_version: Instant,
+    /// The design as its file had it, until the first save here has kept it.
+    opened: Option<Document>,
     _edits: Subscription,
     _release: Subscription,
     _quit: Subscription,
@@ -115,7 +118,7 @@ impl Project {
             if session.document().project.id != id {
                 session.edit("Save as a project", cx, |document| document.project.id = id.clone());
             }
-            session.mark_saved(opened.document, cx);
+            session.mark_saved(opened.document.clone(), cx);
             // One whose file has moved on is not put back unasked, because that could
             // undo someone's changes. `open` has kept it in the history.
             let draft = opened.draft.filter(|draft| !draft.file_changed);
@@ -124,7 +127,8 @@ impl Project {
             })
         });
         let unsaved = session.read(cx).has_unsaved_changes();
-        cx.new(|cx| Self {
+        let before = Some(opened.document).filter(|d| !is_blank(d));
+        let project = cx.new(|cx| Self {
             id,
             file: Arc::new(Mutex::new(opened.project)),
             state: if unsaved { SaveState::Unsaved } else { SaveState::Saved },
@@ -132,11 +136,12 @@ impl Project {
             repairs: opened.repairs,
             unkept_since: (unsaved && !recovered).then(Instant::now),
             keeping: Task::ready(()),
-            last_version: Instant::now(),
-            _edits: cx.subscribe(&session, |this: &mut Self, _, event: &Event, cx| {
-                if matches!(event, Event::Edited) {
-                    this.edited(cx);
-                }
+            last_version: cx.background_executor().now(),
+            opened: before,
+            _edits: cx.subscribe(&session, |this: &mut Self, _, event: &Event, cx| match event {
+                Event::Edited => this.edited(cx),
+                Event::Outgrown => this.keep_earlier(cx),
+                _ => {}
             }),
             _release: cx.on_release(|this: &mut Self, cx| {
                 // However the project is let go of, its last edits are stored first.
@@ -152,7 +157,43 @@ impl Project {
             }),
             session,
             store,
-        })
+        });
+        // From before the design had a file.
+        project.update(cx, |project, cx| project.keep_earlier(cx));
+        project
+    }
+
+    /// The design to write. Undo can bring back the id it had before it had a file,
+    /// and the library would refuse it for that.
+    fn design(&self, cx: &App) -> Document {
+        let mut document = self.session.read(cx).document().clone();
+        if document.project.id != self.id {
+            document.project.id = self.id.clone();
+        }
+        document
+    }
+
+    /// Keeps the designs from before large changes, in the order they were made.
+    fn keep_earlier(&mut self, cx: &mut Context<Self>) {
+        for (reason, mut document) in self.session.update(cx, |session, _| session.take_earlier()) {
+            document.project.id = self.id.clone();
+            let file = self.file.clone();
+            let kept = self.store.update(cx, |store, cx| {
+                store.write(cx, move |library| {
+                    let file = file.lock().unwrap_or_else(PoisonError::into_inner);
+                    library.add_version(&file, &document, reason, None).map(drop)
+                })
+            });
+            let session = self.session.downgrade();
+            cx.spawn(async move |_, cx| {
+                if let Err(error) = kept.await {
+                    let text =
+                        format!("The design from before this change could not be kept as a version. {error}");
+                    let _ = session.update(cx, |session, cx| session.notice(text, cx));
+                }
+            })
+            .detach();
+        }
     }
 
     pub fn id(&self) -> &Id {
@@ -207,16 +248,30 @@ impl Project {
     fn kept(&mut self, cx: &App) -> Task<Result<(), Error>> {
         self.unkept_since = None;
         self.keeping = Task::ready(());
-        let (file, document) = (self.file.clone(), self.session.read(cx).document().clone());
+        let (file, document) = (self.file.clone(), self.design(cx));
         let unsaved = self.session.read(cx).has_unsaved_changes();
         let id = self.id.clone();
+        let version = unsaved && self.version_due(cx);
+        if version {
+            self.last_version = cx.background_executor().now();
+        }
         self.store.read(cx).read(cx, move |library| {
             if unsaved {
-                library.save_draft(&file.lock().unwrap_or_else(PoisonError::into_inner), &document)
+                let file = file.lock().unwrap_or_else(PoisonError::into_inner);
+                library.save_draft(&file, &document)?;
+                if version {
+                    // The work is safe by now, so a missed version is no failure.
+                    let _ = library.add_version(&file, &document, VersionReason::Auto, None);
+                }
+                Ok(())
             } else {
                 library.discard_draft(&id)
             }
         })
+    }
+
+    fn version_due(&self, cx: &App) -> bool {
+        cx.background_executor().now().duration_since(self.last_version) >= VERSION_EVERY
     }
 
     /// Writes the design to its file. `Replace` is only for when the person has
@@ -226,11 +281,16 @@ impl Project {
             return;
         }
         let document = self.session.read(cx).document().clone();
-        let version = self.last_version.elapsed() >= VERSION_EVERY;
-        let (file, written) = (self.file.clone(), document.clone());
+        let version = self.version_due(cx);
+        let (file, written) = (self.file.clone(), self.design(cx));
+        let first = self.opened.take();
         let saved = self.store.update(cx, |store, cx| {
             store.write(cx, move |library| {
                 let mut file = file.lock().unwrap_or_else(PoisonError::into_inner);
+                if let Some(first) = first.filter(|first| *first != written) {
+                    // The file is about to stop holding it. Failing to is no reason not to save.
+                    let _ = library.add_version(&file, &first, VersionReason::Opened, None);
+                }
                 let saved = library.save(&mut file, &written, on_conflict)?;
                 if version {
                     // The design is safe by now, so a missed version is no failure.
@@ -246,7 +306,7 @@ impl Project {
                 let state = match result {
                     Ok(_) => {
                         if version {
-                            this.last_version = Instant::now();
+                            this.last_version = cx.background_executor().now();
                         }
                         this.session.update(cx, |session, cx| session.mark_saved(document, cx));
                         let unsaved = this.session.read(cx).has_unsaved_changes();
@@ -274,7 +334,7 @@ impl Project {
     ) -> Task<Result<(), Error>> {
         self.session.update(cx, |session, cx| session.finish_typing(cx));
         let document = self.session.read(cx).document().clone();
-        let (file, written) = (self.file.clone(), document.clone());
+        let (file, written) = (self.file.clone(), self.design(cx));
         let set = self.store.update(cx, |store, cx| {
             store.write(cx, move |library| {
                 let mut file = file.lock().unwrap_or_else(PoisonError::into_inner);
@@ -296,6 +356,76 @@ impl Project {
                 }
             });
             Ok(())
+        })
+    }
+
+    // ---------- versions ----------
+
+    pub fn versions(&self, cx: &App) -> Task<Result<Vec<Version>, Error>> {
+        let id = self.id.clone();
+        self.store.read(cx).read(cx, move |library| library.versions(&id))
+    }
+
+    /// The design as a version holds it.
+    pub fn version(&self, version: Id, cx: &App) -> Task<Result<Document, Error>> {
+        let id = self.id.clone();
+        self.store.read(cx).read(cx, move |library| library.load_version(&id, &version))
+    }
+
+    /// Keeps the design as it is now, for good, under a name.
+    pub fn keep_version(&mut self, name: String, cx: &mut Context<Self>) -> Task<Result<(), Error>> {
+        self.session.update(cx, |session, cx| session.finish_typing(cx));
+        let (file, document) = (self.file.clone(), self.design(cx));
+        self.store.update(cx, |store, cx| {
+            store.write(cx, move |library| {
+                let file = file.lock().unwrap_or_else(PoisonError::into_inner);
+                library.add_version(&file, &document, VersionReason::Named, Some(&name)).map(drop)
+            })
+        })
+    }
+
+    /// Names a version, which keeps it for good.
+    pub fn name_version(
+        &mut self,
+        version: Id,
+        name: String,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<(), Error>> {
+        let id = self.id.clone();
+        self.store.update(cx, |store, cx| {
+            store.write(cx, move |library| library.name_version(&id, &version, Some(&name)))
+        })
+    }
+
+    pub fn delete_version(&mut self, version: Id, cx: &mut Context<Self>) -> Task<Result<(), Error>> {
+        let id = self.id.clone();
+        self.store
+            .update(cx, |store, cx| store.write(cx, move |library| library.delete_version(&id, &version)))
+    }
+
+    /// Puts an earlier design in place, as an edit. The design as it is now becomes a
+    /// version first. False if an enforced rule refused it.
+    pub fn restore(&mut self, earlier: Document, cx: &mut Context<Self>) -> bool {
+        self.session.update(cx, |session, cx| {
+            session.edit_large(VersionReason::BeforeRestore, "Restore version", cx, |document| {
+                *document = earlier;
+            })
+        })
+    }
+
+    /// Writes a design to a file of its own, protected by the project's password if
+    /// it has one. `replace` is only for a file the person was asked about.
+    pub fn save_copy(
+        &mut self,
+        document: Document,
+        path: PathBuf,
+        replace: bool,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<(), Error>> {
+        let file = self.file.clone();
+        self.store.read(cx).read(cx, move |library| {
+            let file = file.lock().unwrap_or_else(PoisonError::into_inner);
+            library.save_copy(&file, &document, &path, replace)
         })
     }
 }

@@ -31,7 +31,7 @@ impl Pictures {
 }
 
 /// Reads `data:image/png;base64,…`.
-fn decode(href: &str) -> Option<Image> {
+pub fn decode(href: &str) -> Option<Image> {
     let (kind, data) = href.strip_prefix("data:")?.split_once(";base64,")?;
     let format = match kind {
         "image/png" => ImageFormat::Png,
@@ -69,31 +69,17 @@ fn base64(text: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Writes bytes so that they can be embedded in a design.
-pub fn to_base64(bytes: &[u8]) -> String {
-    const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let byte = |i: usize| u32::from(chunk.get(i).copied().unwrap_or(0));
-        let held = (byte(0) << 16) | (byte(1) << 8) | byte(2);
-        for i in 0..4 {
-            let letter = LETTERS[(held >> (18 - 6 * i)) as usize & 63];
-            out.push(if i <= chunk.len() { char::from(letter) } else { '=' });
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn bytes_survive_being_embedded() {
-        for bytes in [&b""[..], b"a", b"ab", b"abc", &[0, 255, 128, 7, 9]] {
-            assert_eq!(base64(&to_base64(bytes)).as_deref(), Some(bytes));
+    fn embedded_bytes_are_read_and_links_are_not() {
+        for (text, bytes) in
+            [("", &b""[..]), ("YQ==", b"a"), ("YWI=", b"ab"), ("AP+ABwk=", &[0, 255, 128, 7, 9])]
+        {
+            assert_eq!(base64(text).as_deref(), Some(bytes));
         }
-        assert_eq!(to_base64(b"ab"), "YWI=");
         assert_eq!(base64("not base64!"), None);
         assert!(decode("https://example.invalid/a.png").is_none());
     }

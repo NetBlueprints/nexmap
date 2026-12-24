@@ -269,7 +269,9 @@ pub(super) fn draw(
                     // An area on a sheet is outlined: a fill would hide the paper.
                     Paint::tint(look.ink, 0.04).edge(look.muted, 1.1).dashed(&[7., 4.])
                 } else {
-                    let base = own.map_or(Paint::tint(look.muted, 0.07), Paint::fill);
+                    // A wash of colour stays one, or a zone would hide what is under it.
+                    let solid = fill.as_deref().map_or(1., colour::solidity);
+                    let base = own.map_or(Paint::tint(look.muted, 0.07), |own| Paint::tint(own, solid));
                     base.edge(colour::or(stroke.as_deref(), look.edge), 1.2)
                 };
                 items.push(floor_shape(shape, r, floor, paint));

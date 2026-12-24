@@ -2,8 +2,8 @@
 
 mod board;
 mod change;
-mod clock;
-mod data;
+pub(crate) mod clock;
+pub(crate) mod data;
 mod dialog;
 mod drawer;
 mod menu;
@@ -39,6 +39,7 @@ actions!(
         ShowTable,
         ShowBoard,
         Undo,
+        Redo,
         Refresh,
         Dismiss,
         Left,
@@ -90,7 +91,16 @@ pub fn init(cx: &mut App) {
         ],
     );
     // Typing has an undo of its own.
-    keys::bind(cx, "Home && !Input", [("/", Box::new(Search)), ("secondary-z", Box::new(Undo))]);
+    keys::bind(
+        cx,
+        "Home && !Input",
+        [
+            ("/", Box::new(Search)),
+            ("secondary-z", Box::new(Undo)),
+            ("secondary-shift-z", Box::new(Redo)),
+            ("secondary-y", Box::new(Redo)),
+        ],
+    );
     keys::bind(
         cx,
         "HomeList && !Input",

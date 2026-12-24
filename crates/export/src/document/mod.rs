@@ -8,14 +8,14 @@ mod outline;
 
 use nexmap_model::Document;
 
-use crate::{Export, diagram::DiagramOptions, names};
+use crate::{Export, Stamp, diagram::DiagramOptions, names};
 
 pub use outline::{Outline, Section, Table, outline};
 
 /// The document as one web page that needs nothing else: the diagram, fonts and
 /// styles are inside, and it holds no script.
 pub fn html(document: &Document, diagram: &DiagramOptions) -> Export {
-    let outline = outline(document, &diagram.date);
+    let outline = outline(document, diagram.stamp());
     Export {
         file_name: names::file_name(&format!("{} documentation", document.project.name), "html"),
         media_type: "text/html",
@@ -24,12 +24,12 @@ pub fn html(document: &Document, diagram: &DiagramOptions) -> Export {
     }
 }
 
-/// The document as text, for a wiki or a repository. `date` is `YYYY-MM-DD`.
-pub fn markdown(document: &Document, date: &str) -> Export {
+/// The document as text, for a wiki or a repository.
+pub fn markdown(document: &Document, stamp: impl Into<Stamp>) -> Export {
     Export {
         file_name: names::file_name(&format!("{} documentation", document.project.name), "md"),
         media_type: "text/markdown",
-        bytes: markdown::write(&outline(document, date)).into_bytes(),
+        bytes: markdown::write(&outline(document, stamp)).into_bytes(),
         notes: Vec::new(),
     }
 }

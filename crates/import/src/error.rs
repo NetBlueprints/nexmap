@@ -8,7 +8,7 @@ pub enum ImportError {
     #[error("This is {megabytes} MB. Imports can be up to {} MB, so try a smaller piece.", limits::MAX_INPUT_BYTES / MB)]
     TooLarge { megabytes: usize },
     #[error(
-        "NexMap does not recognise this file. It reads CSV, .vsdx, draw.io, GraphML, Nmap, NetBox and JSON files, and output from switches and routers."
+        "NexMap does not recognise this file. It reads CSV, .vsdx, draw.io, GraphML, Nmap, NetBox and JSON files, pictures, and output from switches and routers."
     )]
     Unrecognised,
     #[error(
@@ -52,6 +52,14 @@ pub enum ImportError {
     BadJson,
     #[error("The file has no \"{list}\" list, so there is nothing to import.")]
     NoList { list: &'static str },
+    #[error("This is not a picture NexMap can use. It takes PNG, JPG, WebP, GIF and SVG.")]
+    NotAPicture,
+    #[error("The picture is damaged, so it could not be read.")]
+    BadPicture,
+    #[error(
+        "This picture is {width} by {height} pixels, which is too large to open here. Make it smaller first."
+    )]
+    PictureTooLarge { width: u32, height: u32 },
     #[error("This is a NexMap project. Open it instead of importing it.")]
     IsProject,
 }

@@ -17,6 +17,7 @@ use super::{
 use crate::{
     editor::{Session, Workbench},
     frames::Shot,
+    intro::Look,
     project::Project,
     store::Store,
 };
@@ -34,6 +35,23 @@ impl Render for Scene {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div().size_full().child(self.under.clone()).child(self.transfer.clone())
     }
+}
+
+/// A floor plan, invented, and two files after it.
+fn plans() -> Vec<Input> {
+    let walls = "<rect x='20' y='20' width='860' height='500'/><path d='M320 20v210M320 300v220M320 260h240M620 20v160M620 240v280M620 330h260'/>";
+    let doors = "<path d='M320 230a70 70 0 0 1 70 70M620 180a60 60 0 0 0 -60 60'/>";
+    let names = "<text x='110' y='280'>Comms room</text><text x='400' y='150'>Open office</text><text x='690' y='170'>Meeting</text><text x='690' y='440'>Kitchen</text>";
+    let plan = format!(
+        "<svg xmlns='http://www.w3.org/2000/svg' width='900' height='540'><rect width='900' height='540' fill='#fbfbf9'/><g fill='none' stroke='#333' stroke-width='8'>{walls}</g><g fill='none' stroke='#999' stroke-width='2'>{doors}</g><g font-family='sans-serif' font-size='24' fill='#666'>{names}</g></svg>"
+    );
+    let path =
+        std::env::temp_dir().join(format!("nexmap-frames-{}", std::process::id())).join("Ground floor.svg");
+    if let Some(folder) = path.parent() {
+        let _ = std::fs::create_dir_all(folder);
+    }
+    let _ = std::fs::write(&path, plan);
+    vec![Input::File(path), Input::Text(CSV.into()), Input::Text(OUTPUT.into())]
 }
 
 type Set = fn(&mut Transfer, &mut Window, &mut Context<Transfer>);
@@ -108,6 +126,11 @@ pub fn shots() -> Vec<Shot> {
         });
     });
     add("blueprint", WIDE, harbour, Plain, |t, w, cx| {
+        let dark = gpui_kit::component::ActiveTheme::theme(&**cx).is_dark();
+        crate::settings::change(cx, |s| {
+            s.name = "Robin Example".into();
+            s.look = if dark { Look::Dark } else { Look::Light };
+        });
         open(Kind::Diagram, t, w, cx);
         choose(t, cx, |c| {
             c.projection = Drawn::Blueprint;
@@ -165,6 +188,12 @@ pub fn shots() -> Vec<Shot> {
     });
 
     add("import", WIDE, harbour, Nowhere, |t, w, cx| t.import(None, w, cx));
+    add("import-plan", WIDE, harbour, Nowhere, |t, w, cx| t.import_all(plans(), w, cx));
+    add("import-plan-small", SMALL, harbour, Nowhere, |t, w, cx| t.import_all(plans(), w, cx));
+    add("packet-png", WIDE, harbour, Plain, |t, w, cx| {
+        open(Kind::InstallPacket, t, w, cx);
+        choose(t, cx, |c| c.packet_png = true);
+    });
     add("import-small", SMALL, harbour, Nowhere, |t, w, cx| t.import(None, w, cx));
     add("import-failed", WIDE, harbour, Nowhere, |t, w, cx| {
         t.import(Some(Input::Text("Dear all, please find the plan attached.".into())), w, cx);
@@ -218,7 +247,8 @@ pub fn shots() -> Vec<Shot> {
     add("password", WIDE, harbour, Plain, |t, w, cx| t.password(w, cx));
     add("password-change", WIDE, harbour, Protected, |t, w, cx| t.password(w, cx));
     add("cards", WIDE, harbour, Nowhere, |t, _, cx| {
-        t.say(Card::Working { what: "Handoff package".into() }, cx);
+        let progress = std::sync::Arc::new(nexmap_export::progress::Progress::default());
+        t.say(Card::Working { what: "Handoff package".into(), progress }, cx);
         let file = Export {
             file_name: "Harbour House handoff.zip".into(),
             media_type: "application/zip",

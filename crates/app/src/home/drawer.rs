@@ -280,7 +280,7 @@ impl Drawer {
                         id.clone(),
                         "Client changed",
                         |p| p.client.clone_from(&client),
-                        move |d| d.client = to,
+                        move |d| d.client.clone_from(&to),
                         cx,
                     );
                 }
@@ -290,7 +290,7 @@ impl Drawer {
                         id,
                         "Notes changed",
                         |p| p.notes.clone_from(&notes),
-                        move |d| d.notes = to,
+                        move |d| d.notes.clone_from(&to),
                         cx,
                     );
                 }
@@ -309,17 +309,14 @@ impl Drawer {
     // ---------- tasks and milestones ----------
 
     fn add_milestone(&self, title: String, window: &mut Window, cx: &mut Context<Self>) {
-        let id = self.project.id.clone();
-        let made = Arc::new(std::sync::OnceLock::<Id>::new());
-        let (keep, project) = (made.clone(), id.clone());
+        let project = self.project.id.clone();
+        let new = Milestone { id: Id::new(), project, title, due: None, done_at: None };
         self.tell(window, cx, move |home, _, cx| {
+            let made = new.clone();
             home.quietly(
                 "Milestone added",
-                move |l| {
-                    let _ = keep.set(l.add_milestone(&id, &title, None)?);
-                    Ok(())
-                },
-                move |l| made.get().map_or(Ok(()), |made| l.delete_milestone(&project, made)),
+                move |l| l.restore_milestone(&new),
+                move |l| l.delete_milestone(&made.project, &made.id),
                 cx,
             );
         });
@@ -349,10 +346,7 @@ impl Drawer {
             home.quietly(
                 "Milestone removed",
                 move |l| l.delete_milestone(&project, &id),
-                move |l| {
-                    let again = l.add_milestone(&gone.project, &gone.title, gone.due)?;
-                    l.update_milestone(&Milestone { id: again, ..gone })
-                },
+                move |l| l.restore_milestone(&gone),
                 cx,
             );
         });
@@ -442,6 +436,14 @@ impl Drawer {
                     cx,
                 );
             });
+        });
+    }
+
+    /// Asks first: a version that is deleted cannot be brought back.
+    fn delete_version(&self, version: &Version, window: &mut Window, cx: &mut Context<Self>) {
+        let (project, version) = (self.project.id.clone(), version.clone());
+        self.tell(window, cx, move |home, window, cx| {
+            home.confirm_delete_version(project, version, window, cx)
         });
     }
 
@@ -1119,6 +1121,7 @@ impl Drawer {
                     format!("{}, {}", count(c.devices as usize, "device"), count(c.links as usize, "link"))
                 });
                 let (project, id, again) = (project.id.clone(), version.id.clone(), version.clone());
+                let gone = version.clone();
                 div()
                     .id(key("version", &version.id))
                     .min_h(px(58.))
@@ -1152,6 +1155,12 @@ impl Drawer {
                             ),
                     )
                     .when(version.locked, |el| el.child(badge(Tone::Neutral, "Earlier password", cx)))
+                    .child(
+                        icon_button(key("version-gone", &version.id), Icon::Trash, "Delete the version")
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.delete_version(&gone, window, cx);
+                            })),
+                    )
                     .when(!version.locked, |el| {
                         el.child(
                             Button::new(key("name", &version.id))

@@ -13,7 +13,7 @@ use crate::{
     draw::{Affine, Drawing, Item, Paint, Text},
     fonts::Font,
     names::{self, filled},
-    pdf, rules,
+    pdf, progress, rules,
     sheet::{self, Flow, Page},
 };
 
@@ -452,14 +452,17 @@ pub(crate) fn build(
     }
     pages.extend(rules_pages(document, print.page));
     // A drawing with the page to itself carries no number.
-    sheet::number(&mut pages, &options.date, usize::from(way == Pages::One));
+    sheet::number(&mut pages, &options.stamp(), usize::from(way == Pages::One));
     pages.iter_mut().for_each(|p| p.title.clone_from(project));
     (pages, notes)
 }
 
 /// The diagram as a PDF, with the declared rules after it.
 pub fn pdf(document: &Document, options: &DiagramOptions, print: &PdfOptions) -> Export {
+    let mut halves = progress::stage(2);
+    halves.next();
     let (pages, notes) = build(document, options, print);
+    halves.next();
     Export {
         file_name: names::file_name(&document.project.name, "pdf"),
         media_type: "application/pdf",

@@ -1,6 +1,6 @@
 //! The export window: what to take away, how, and what it will look like.
 
-use std::{cell::Cell, collections::HashSet, rc::Rc, sync::Arc};
+use std::{cell::Cell, collections::HashSet, rc::Rc, sync::Arc, time::Duration};
 
 use futures::{FutureExt as _, future::Shared};
 use gpui_kit::{
@@ -14,27 +14,38 @@ use gpui_kit::{
     *,
 };
 use nexmap_art::{Icon, Scene};
-use nexmap_export::Export;
+use nexmap_export::{
+    Export,
+    progress::{self, Progress},
+};
 use nexmap_model::{Document, Id};
+use nexmap_plan::colour::ColourBy;
 
 use super::{
     Close, Go,
-    bits::{Frame, key, mono, notes, nothing, quiet, working},
+    bits::{Frame, filling, key, mono, notes, nothing, quiet, working},
     formats::{self, Choices, Drawn, GROUPS, Kind, Picture, Reach, Sealed, Shown, View},
     save::{self, guard},
 };
 use crate::{
     assets::icon,
     audio::{self, Sound},
+    settings,
     store::Store,
     theme::Signal,
     ui::{Tone, eyebrow},
 };
 
 pub type Outcome = Result<Arc<Export>, SharedString>;
-/// A file being made. An engine cannot be stopped half way, so calling it off means
-/// that nobody waits for it and nothing is written.
-pub type Job = Shared<Task<Outcome>>;
+/// A file being made, how far along it is, and the way to stop it.
+#[derive(Clone)]
+pub struct Job {
+    pub made: Shared<Task<Outcome>>,
+    pub progress: Arc<Progress>,
+}
+
+/// How often a view asks how far along a job is.
+pub(super) const GLANCE: Duration = Duration::from_millis(120);
 
 /// What the window asks of the one that shows it.
 pub enum ExportEvent {
@@ -66,6 +77,7 @@ pub struct Start {
     pub rack: Option<Id>,
     pub selection: HashSet<Id>,
     pub projection: Drawn,
+    pub colour_by: Option<ColourBy>,
 }
 
 pub struct ExportWindow {
@@ -118,6 +130,8 @@ impl ExportWindow {
             kind: start.kind.unwrap_or(Kind::Diagram),
             selection: start.selection,
             projection: start.projection,
+            colour_by: start.colour_by,
+            author: settings::with(cx, |s| s.name.trim().to_owned()),
             ..Choices::default()
         };
         if let Some(rack) = start.rack {
@@ -233,7 +247,7 @@ impl ExportWindow {
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
         self.round += 1;
-        self.made = Made::Nothing;
+        self.stop();
         if !self.busy {
             self.look(cx);
         }
@@ -266,14 +280,38 @@ impl ExportWindow {
 
     fn make(&mut self, asked: bool, cx: &mut Context<Self>) {
         let (design, choices, round) = (self.design.clone(), self.choices.clone(), self.round);
-        let job: Job = cx
-            .background_spawn(async move { guard(|| formats::make(&design, &choices)).map(Arc::new) })
-            .shared();
+        let progress = Arc::new(Progress::default());
+        let watched = progress.clone();
+        let made = cx.background_spawn(async move {
+            // Stopped, it has nothing to say, and nobody is listening.
+            guard(|| {
+                progress::run(&watched, || formats::make(&design, &choices))
+                    .unwrap_or_else(|| Err("It was stopped.".into()))
+            })
+            .map(Arc::new)
+        });
+        let job = Job { made: made.shared(), progress };
+        self.stop();
         self.made = Made::Making { job: job.clone(), asked };
+        let watched = Arc::downgrade(&job.progress);
+        cx.spawn(async move |this, cx| {
+            // Until the job is over, or another has taken its place.
+            loop {
+                cx.background_executor().timer(GLANCE).await;
+                let going = this.update(cx, |this, cx| {
+                    cx.notify();
+                    matches!(&this.made, Made::Making { job, .. } if watched.ptr_eq(&Arc::downgrade(&job.progress)))
+                });
+                if !going.unwrap_or(false) {
+                    break;
+                }
+            }
+        })
+        .detach();
         // Only this waits for the answer, so dropping `made` does not stop it. The
         // round says whether anyone still wants it.
         cx.spawn(async move |this, cx| {
-            let made = job.await;
+            let made = job.made.await;
             let _ = this.update(cx, |this, cx| {
                 let Made::Making { asked, .. } = this.made else { return };
                 if round != this.round {
@@ -316,12 +354,19 @@ impl ExportWindow {
         cx.notify();
     }
 
-    /// Stops waiting for a file. What was made of it is thrown away.
+    /// Stops making a file. What there was of it is thrown away.
     pub fn cancel(&mut self, cx: &mut Context<Self>) {
         if matches!(self.made, Made::Making { .. }) {
             self.round += 1;
-            self.made = Made::Nothing;
+            self.stop();
             cx.notify();
+        }
+    }
+
+    /// Lets go of the file, and stops it being made if it still was.
+    fn stop(&mut self) {
+        if let Made::Making { job, .. } = std::mem::replace(&mut self.made, Made::Nothing) {
+            job.progress.stop();
         }
     }
 
@@ -330,6 +375,10 @@ impl ExportWindow {
         // Whoever takes the job over sees to it from here on.
         match std::mem::replace(&mut self.made, Made::Nothing) {
             Made::Making { job, asked: true } => Some((self.choices.kind.name().into(), job)),
+            Made::Making { job, .. } => {
+                job.progress.stop();
+                None
+            }
             _ => None,
         }
     }
@@ -600,7 +649,13 @@ impl ExportWindow {
     fn render_footer(&self, cx: &mut Context<Self>) -> Div {
         let asked = matches!(self.made, Made::Making { asked: true, .. });
         let blocked = self.is_empty() || matches!(self.view, None | Some(Err(_)));
-        let about = quiet(if asked { "This can take a while. You can leave it to run." } else { "" }, cx);
+        let about = match &self.made {
+            Made::Making { job, asked: true } => {
+                format!("{:.0}% done. You can leave it to run.", job.progress.share() * 100.)
+            }
+            _ => String::new(),
+        };
+        let about = quiet(about, cx);
         let row = div().w_full().flex().items_center().gap_2().child(about.flex_1().min_w_0());
         if asked {
             return row
@@ -648,7 +703,11 @@ impl Render for ExportWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let view = self.render_view(window, cx);
         let options = self.render_options(window, cx);
-        let making = self.busy || matches!(self.made, Made::Making { asked: true, .. });
+        let bar = match &self.made {
+            Made::Making { job, asked: true } => Some(filling(job.progress.share(), cx)),
+            _ if self.busy => Some(working(cx)),
+            _ => None,
+        };
         let rail = self.render_rail(window, cx).into_any_element();
         let theme = cx.theme();
         let body = div()
@@ -662,7 +721,7 @@ impl Render for ExportWindow {
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .child(div().flex_none().h(px(2.)).when(making, |el| el.child(working(cx))))
+                    .child(div().flex_none().h(px(2.)).children(bar))
                     .child(div().flex_1().min_h_0().w_full().bg(theme.background).child(view))
                     .children(self.render_facts(cx)),
             )
@@ -707,7 +766,9 @@ impl Render for ExportWindow {
 impl ExportWindow {
     /// Stands still where a long job is under way, for a picture of it.
     pub(super) fn pretend_making(&mut self, cx: &mut Context<Self>) {
-        let job: Job = Task::ready(Err("".into())).shared();
+        let progress = Arc::new(Progress::default());
+        progress::run(&progress.clone(), || ());
+        let job = Job { made: Task::ready(Err("".into())).shared(), progress };
         self.made = Made::Making { job, asked: true };
         cx.notify();
     }

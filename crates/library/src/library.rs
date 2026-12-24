@@ -188,8 +188,14 @@ impl Library {
     }
 
     pub fn create_folder(&mut self, name: &str, parent: Option<&Id>) -> Result<Id> {
-        let name = tidy_name(name).ok_or(Error::NameNeeded)?;
         let id = Id::new();
+        self.create_folder_as(&id, name, parent)?;
+        Ok(id)
+    }
+
+    /// Makes a folder with an id it had before, so that whatever knew it still does.
+    pub fn create_folder_as(&mut self, id: &Id, name: &str, parent: Option<&Id>) -> Result<()> {
+        let name = tidy_name(name).ok_or(Error::NameNeeded)?;
         let tx = self.write()?;
         if let Some(parent) = parent {
             folder_parent(&tx, parent)?;
@@ -198,8 +204,7 @@ impl Library {
             "INSERT INTO folders (id, parent_id, name) VALUES (?1, ?2, ?3)",
             params![id.as_str(), parent.map(Id::as_str), name],
         )?;
-        tx.commit()?;
-        Ok(id)
+        Ok(tx.commit()?)
     }
 
     pub fn rename_folder(&mut self, folder: &Id, name: &str) -> Result<()> {
@@ -260,10 +265,15 @@ impl Library {
 
     /// Makes a tag, or returns the one that already has this name.
     pub fn create_tag(&mut self, name: &str, color: &str) -> Result<Id> {
+        self.create_tag_as(&Id::new(), name, color)
+    }
+
+    /// Like [`Self::create_tag`], with the id it had before if it has to be made.
+    pub fn create_tag_as(&mut self, tag: &Id, name: &str, color: &str) -> Result<Id> {
         let name = tidy_name(name).ok_or(Error::NameNeeded)?;
         self.conn.execute(
             "INSERT INTO tags VALUES (?1, ?2, ?3) ON CONFLICT(name) DO NOTHING",
-            params![Id::new().as_str(), name, color],
+            params![tag.as_str(), name, color],
         )?;
         Ok(self.conn.query_row("SELECT id FROM tags WHERE name = ?1", [name], |r| id(r, 0))?)
     }

@@ -64,10 +64,11 @@ pub fn menus(scope: Scope) -> Vec<Menu> {
         item("Open\u{2026}", Box::new(k::OpenFile)),
     ];
     if design {
-        file.extend([rule(), item("Save", Box::new(k::Save))]);
-    }
-    if diagram {
         file.extend([
+            rule(),
+            item("Save", Box::new(k::Save)),
+            item("Version History\u{2026}", Box::new(k::ShowHistory)),
+            item("Compare with a File\u{2026}", Box::new(k::CompareFile)),
             rule(),
             item("Import\u{2026}", Box::new(e::Import)),
             item("Export\u{2026}", Box::new(e::Export)),
@@ -100,6 +101,7 @@ pub fn menus(scope: Scope) -> Vec<Menu> {
         ],
         _ => vec![
             known("Undo", Box::new(h::Undo), OsAction::Undo),
+            known("Redo", Box::new(h::Redo), OsAction::Redo),
             rule(),
             item("Rename", Box::new(h::Rename)),
             item("Duplicate", Box::new(h::Duplicate)),

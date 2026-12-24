@@ -8,6 +8,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     *,
 };
+use nexmap_library::VersionReason;
 use nexmap_model::Id;
 use nexmap_rack::{
     health::{Band, Health},
@@ -179,7 +180,12 @@ impl RackDesigner {
     pub fn fix_safe(&mut self, cx: &mut Context<Self>) {
         let Some(work) = self.work.clone() else { return };
         let mut count = 0;
-        if self.edit("Fix all safe", cx, |d| count = apply_safe_fixes(d, &work.analysis.suggestions)) {
+        let fixed = self.session.update(cx, |session, cx| {
+            session.edit_large(VersionReason::BeforeFixes, "Fix all safe", cx, |d| {
+                count = apply_safe_fixes(d, &work.analysis.suggestions);
+            })
+        });
+        if fixed {
             audio::play(Sound::Success, cx);
             let things = if count == 1 { "1 thing".into() } else { format!("{count} things") };
             self.say_done(format!("Filled in {things}."), cx);

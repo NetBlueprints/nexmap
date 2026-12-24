@@ -1,6 +1,6 @@
 //! The main window: the opening the first time, then the open project.
 
-use std::{collections::HashSet, mem::take, path::PathBuf};
+use std::{collections::HashSet, fs, mem::take, path::PathBuf, rc::Rc};
 
 use gpui_kit::{
     component::{
@@ -12,9 +12,8 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     *,
 };
-use jiff::{Timestamp, tz::TimeZone};
 use nexmap_art::Icon;
-use nexmap_library::{Error, NewProject, OnConflict, Opened, Version, VersionReason};
+use nexmap_library::{Error, NewProject, OnConflict, Opened, VersionReason, read_file};
 use nexmap_model::{Document, Id};
 use nexmap_plan::templates;
 use serde_json::json;
@@ -24,10 +23,11 @@ use crate::{
     app::Front,
     assets::icon,
     audio::{self, Sound},
-    editor::{Plane, Session, Workbench, WorkbenchEvent},
+    editor::{self, Plane, Session, Workbench, WorkbenchEvent},
+    history::{History, HistoryEvent},
     home::{Home, HomeEvent},
     intro::{Finished, Intro, Place},
-    keys::{GoHome, Save},
+    keys::{CompareFile, GoHome, Save, ShowHistory},
     project::{self, OldCopies, Project, SaveState, StateChanged},
     rack::{RackDesigner, RackEvent},
     settings::{self, PROFILE},
@@ -64,7 +64,22 @@ pub(crate) struct Design {
     /// Made when first shown.
     pub racks: Option<Entity<RackDesigner>>,
     pub showing: Side,
+    filing: Filing,
     _events: Vec<Subscription>,
+}
+
+/// Where a design that is no project of the library stands.
+#[derive(Default)]
+enum Filing {
+    #[default]
+    Nowhere,
+    /// Its project is being made.
+    Underway,
+    /// In a file, with no library to look after it. What was written there last tells
+    /// whether anything else has changed it since.
+    Loose { path: PathBuf, written: Vec<u8> },
+    /// The person chose to leave without it.
+    LetGo,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -108,6 +123,12 @@ impl Shell {
             settings::read(library)
         });
         cx.observe_window_appearance(window, |_, _, cx| settings::system_changed(cx)).detach();
+        cx.observe_window_activation(window, |_, window, cx| {
+            if window.is_window_active() {
+                settings::system_revisited(cx);
+            }
+        })
+        .detach();
         cx.spawn_in(window, async move |this, cx| {
             let found = found.await;
             let _ = this.update_in(cx, |this, window, cx| match found {
@@ -177,15 +198,39 @@ impl Shell {
     /// Makes a design a project of its own and opens it. Without a library it is
     /// still shown, so nothing already drawn is lost.
     pub fn create(&mut self, document: Document, window: &mut Window, cx: &mut Context<Self>) {
-        self.show(document.clone(), window, cx);
-        let Some(store) = Store::global(cx) else {
-            warn("The project library could not be opened. Your work will not be saved.", window, cx);
+        let again = document.clone();
+        if !self.may_leave(window, cx, move |this, window, cx| this.create(again.clone(), window, cx)) {
             return;
-        };
+        }
+        self.show(document, window, cx);
+        match Store::global(cx) {
+            Some(store) => self.put_in_file(None, store, window, cx),
+            None => warn(
+                "The project library could not be opened. Save asks where to put this design.",
+                window,
+                cx,
+            ),
+        }
+    }
+
+    /// Makes the design on screen a project, in a file of the person's choosing or one
+    /// named after it.
+    fn put_in_file(
+        &mut self,
+        path: Option<PathBuf>,
+        store: Entity<Store>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Stage::Design(design) = &mut self.stage else { return };
+        design.filing = Filing::Underway;
+        let session = design.session.clone();
+        let document = session.read(cx).document().clone();
         let opened = store.update(cx, |store, cx| {
-            store.write(cx, move |l| l.create_project(document, &NewProject::default()))
+            store.write(cx, move |l| {
+                l.create_project(document, &NewProject { path: path.as_deref(), ..Default::default() })
+            })
         });
-        let Some(session) = self.session() else { return };
         cx.spawn_in(window, async move |this, cx| {
             let opened = opened.await;
             let _ = this.update_in(cx, |this, window, cx| match opened {
@@ -198,10 +243,120 @@ impl Shell {
                         this.give_file(project, window, cx);
                     }
                 }
-                Err(error) => warn(format!("{error} Your work will not be saved."), window, cx),
+                Err(error) => {
+                    if let Stage::Design(design) = &mut this.stage
+                        && design.session == session
+                    {
+                        design.filing = Filing::Nowhere;
+                    }
+                    warn(
+                        format!("{error} This design is not in a file yet. Save asks where to put it."),
+                        window,
+                        cx,
+                    );
+                }
             });
         })
         .detach();
+    }
+
+    /// Asks where a design without a file should go, and puts it there.
+    fn save_as(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(session) = self.session() else { return };
+        session.update(cx, |session, cx| session.finish_typing(cx));
+        let name = nexmap_export::file_name(&session.read(cx).document().project.name, "nexmap");
+        let asked = cx.prompt_for_new_path(&transfer::first_folder(), Some(&name));
+        cx.spawn_in(window, async move |this, cx| {
+            let asked = asked.await;
+            let _ = this.update_in(cx, |this, window, cx| match asked {
+                Ok(Ok(Some(path))) if this.session().as_ref() == Some(&session) => {
+                    this.save_at(path, window, cx);
+                }
+                Ok(Err(error)) => {
+                    warn(format!("The save dialog could not be opened. {error}"), window, cx);
+                }
+                // Called off, or the design has gone from the screen.
+                Ok(Ok(_)) | Err(_) => {}
+            });
+        })
+        .detach();
+    }
+
+    /// Puts a design without a file at a path the person chose.
+    pub fn save_at(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let (path, renamed) = transfer::with_ending(path, "design.nexmap");
+        audio::play(Sound::Save, cx);
+        match Store::global(cx) {
+            Some(store) => self.put_in_file(Some(path), store, window, cx),
+            // The system asked about the name it returned, and about no other.
+            None => self.write_loose(path, None, !renamed, window, cx),
+        }
+    }
+
+    /// Writes the design to a file without the library, which could not be opened.
+    fn write_loose(
+        &mut self,
+        path: PathBuf,
+        known: Option<Vec<u8>>,
+        replace: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(session) = self.session() else { return };
+        session.update(cx, |session, cx| session.finish_typing(cx));
+        let document = session.read(cx).document().clone();
+        let (written, target) = (document.clone(), path.clone());
+        let work = cx.background_spawn(async move {
+            if let Some(known) = known
+                && fs::read(&target).is_ok_and(|now| now != known)
+            {
+                return Err("The file was changed elsewhere, so it was not replaced. Save again to choose another place.".to_owned());
+            }
+            let bytes = nexmap_model::to_json(&written).map_err(|e| e.to_string())?.into_bytes();
+            transfer::write_file(&target, &bytes, replace && target.exists())?;
+            Ok(bytes)
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let done = work.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let filing = match done {
+                    Ok(written) => {
+                        session.update(cx, |session, cx| session.mark_saved(document, cx));
+                        Filing::Loose { path, written }
+                    }
+                    Err(why) => {
+                        warn(why, window, cx);
+                        Filing::Nowhere
+                    }
+                };
+                if let Stage::Design(design) = &mut this.stage
+                    && design.session == session
+                {
+                    design.filing = filing;
+                }
+                this.show_state(window, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Whether the design on screen can be let go of. One that is in no file would be
+    /// lost, so the person is asked first; `then` runs if they choose to lose it.
+    fn may_leave(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> bool {
+        let Stage::Design(design) = &self.stage else { return true };
+        if design.project.is_some()
+            || matches!(design.filing, Filing::Underway | Filing::LetGo)
+            || !design.session.read(cx).has_unsaved_changes()
+        {
+            return true;
+        }
+        unfiled(then, window, cx);
+        false
     }
 
     /// The design on screen, whether or not it has a file yet.
@@ -227,27 +382,36 @@ impl Shell {
         let Stage::Design(design) = &mut self.stage else { return };
         design._events.extend([followed, warned]);
         design.project = Some(project.clone());
-        let session = design.session.clone();
-        self.transfer.update(cx, |transfer, cx| transfer.attach(session, Some(project), cx));
+        // The same design as before, so what is open over it stays.
+        self.transfer.update(cx, |transfer, cx| transfer.join(project, cx));
         self.show_state(window, cx);
         cx.notify();
     }
 
     /// Closes the window once the last edits have reached the disk.
     pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.may_leave(window, cx, |this, window, cx| this.close(window, cx)) {
+            return;
+        }
         let Some(store) = Store::global(cx) else { return window.remove_window() };
         if std::mem::replace(&mut self.closing, true) {
             return;
         }
-        let kept = match self.project() {
-            Some(project) => project.update(cx, Project::keep_now),
-            None => Task::ready(Ok(())),
-        };
         cx.spawn_in(window, async move |this, cx| {
-            let kept = kept.await;
-            // A project still being made has its file to write first.
-            let settled = store.read_with(cx, |store, cx| store.settled(cx));
-            settled.await;
+            // A project still being made has its file to write first, and only then can
+            // it take the edits made meanwhile.
+            while this.update(cx, |this, _| this.is_filing()).unwrap_or(false) {
+                store.read_with(cx, |store, cx| store.settled(cx)).await;
+            }
+            let kept = this.update(cx, |this, cx| match this.project() {
+                Some(project) => project.update(cx, Project::keep_now),
+                None => Task::ready(Ok(())),
+            });
+            let kept = match kept {
+                Ok(kept) => kept.await,
+                Err(_) => Ok(()),
+            };
+            store.read_with(cx, |store, cx| store.settled(cx)).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.closing = false;
                 match kept {
@@ -262,10 +426,17 @@ impl Shell {
         .detach();
     }
 
+    fn is_filing(&self) -> bool {
+        matches!(&self.stage, Stage::Design(Design { project: None, filing: Filing::Underway, .. }))
+    }
+
     /// Shows the library. Unsaved work in the open project is kept, not saved:
     /// the library offers it back.
     pub fn go_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if Store::global(cx).is_none() || matches!(self.stage, Stage::Home { .. }) {
+            return;
+        }
+        if !self.may_leave(window, cx, |this, window, cx| this.go_home(window, cx)) {
             return;
         }
         if let Some(project) = self.project() {
@@ -307,6 +478,13 @@ impl Shell {
     ) {
         let Some(store) = Store::global(cx) else { return };
         if self.opening.as_ref() == Some(&id) {
+            return;
+        }
+        let (wanted, next) = (id.clone(), then.clone());
+        let leave = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            this.open_project(wanted.clone(), next.clone(), window, cx);
+        };
+        if !self.may_leave(window, cx, leave) {
             return;
         }
         self.opening = Some(id.clone());
@@ -352,7 +530,11 @@ impl Shell {
                         });
                     }
                     Err(Error::PasswordNeeded | Error::Locked | Error::WrongPassword) => {
-                        ask_password(id, then, asked, window, cx);
+                        let answer =
+                            move |this: &mut Self, password, window: &mut Window, cx: &mut Context<Self>| {
+                                this.try_open(id.clone(), Some(password), then.clone(), window, cx);
+                            };
+                        ask_password(asked, answer, window, cx);
                     }
                     Err(error) => warn(error.to_string(), window, cx),
                 }
@@ -400,9 +582,8 @@ impl Shell {
         let Some(last) = paths.pop() else { return };
         if let Some(store) = Store::global(cx) {
             for path in paths {
-                store
-                    .update(cx, |store, cx| store.write(cx, move |l| l.add_file(&path)))
-                    .detach_and_log_err(cx);
+                let added = store.update(cx, |store, cx| store.write(cx, move |l| l.add_file(&path)));
+                report(added, window, cx);
             }
         }
         self.open_path(last, window, cx);
@@ -486,11 +667,8 @@ impl Shell {
                 WorkbenchEvent::Home => this.go_home(window, cx),
                 WorkbenchEvent::Save => this.save(&Save, window, cx),
                 WorkbenchEvent::OpenRacks => this.turn_to(Side::Racks, window, cx),
-                WorkbenchEvent::ChooseVersion => this.choose_version(window, cx),
-                WorkbenchEvent::Export => {
-                    let start = this.export_start(cx);
-                    this.transfer.update(cx, |transfer, cx| transfer.export(start, window, cx));
-                }
+                WorkbenchEvent::ChooseVersion => this.show_history(window, cx),
+                WorkbenchEvent::Export => this.export(window, cx),
                 WorkbenchEvent::Import => {
                     this.transfer.update(cx, |transfer, cx| transfer.import(None, window, cx));
                 }
@@ -507,6 +685,7 @@ impl Shell {
             diagram,
             racks: None,
             showing: Side::Diagram,
+            filing: Filing::default(),
             _events: events,
         });
         self.put_away();
@@ -576,9 +755,13 @@ impl Shell {
     fn show_state(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Stage::Design(design) = &self.stage else { return };
         let Some(project) = &design.project else {
-            design.diagram.update(cx, |diagram, cx| {
-                diagram.set_save_note(Some((Tone::Warning, "Not in a file".into())), cx);
-            });
+            let note = match &design.filing {
+                Filing::Loose { .. } => None,
+                Filing::Underway => Some((Tone::Neutral, "Saving".into())),
+                Filing::Nowhere | Filing::LetGo => Some((Tone::Warning, "Not in a file".into())),
+            };
+            window.set_window_title(&format!("{} – NexMap", design.session.read(cx).document().project.name));
+            design.diagram.update(cx, |diagram, cx| diagram.set_save_note(note, cx));
             return;
         };
         title(project, window, cx);
@@ -592,55 +775,134 @@ impl Shell {
         design.diagram.update(cx, |diagram, cx| diagram.set_save_note(note, cx));
     }
 
-    /// Offers the project's earlier versions, to compare with the design as it is.
-    fn choose_version(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(project), Some(store)) = (self.project(), Store::global(cx)) else {
-            inform("Save the project first. Versions are kept from then on.", window, cx);
+    /// Shows the project's earlier versions.
+    pub fn show_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_busy(window, cx) {
+            return;
+        }
+        let Some(project) = self.project().cloned() else {
+            if self.is_open() {
+                inform("Save the design first. Versions are kept from then on.", window, cx);
+            }
             return;
         };
-        let id = project.read(cx).id().clone();
-        let wanted = id.clone();
-        let versions = store.read(cx).read(cx, move |library| library.versions(&wanted));
-        cx.spawn_in(window, async move |this, cx| {
-            let versions = versions.await;
-            let _ = this.update_in(cx, |_, window, cx| match versions {
-                Ok(versions) if versions.is_empty() => {
-                    inform("There are no earlier versions yet. One is kept as you save.", window, cx);
+        let view = cx.new(|cx| History::new(project, window, cx));
+        let events = vec![
+            self.dismisses(&view, window, cx),
+            cx.subscribe_in(&view, window, |this, _, event: &HistoryEvent, window, cx| match event {
+                HistoryEvent::Compare { name, earlier } => {
+                    this.uncover(window, cx);
+                    this.compare(name.clone(), (**earlier).clone(), window, cx);
                 }
-                Ok(versions) => offer_versions(id, versions, window, cx),
+                HistoryEvent::CompareFile => {
+                    this.uncover(window, cx);
+                    this.choose_to_compare(window, cx);
+                }
+                HistoryEvent::Restored(words) => {
+                    this.uncover(window, cx);
+                    audio::play(Sound::Success, cx);
+                    inform(words.clone(), window, cx);
+                }
+                HistoryEvent::Said(words) => inform(words.clone(), window, cx),
+            }),
+        ];
+        self.cover(view, events, window, cx);
+    }
+
+    /// Shows how the design differs from another, on the diagram.
+    fn compare(
+        &mut self,
+        name: SharedString,
+        earlier: Document,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.turn_to(Side::Diagram, window, cx);
+        if let Stage::Design(design) = &self.stage {
+            design.diagram.update(cx, |diagram, cx| diagram.compare_with(name, earlier, cx));
+        }
+    }
+
+    /// Asks for a file to compare with, such as a colleague's.
+    fn choose_to_compare(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.is_open() {
+            return;
+        }
+        let chosen = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Compare".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let chosen = chosen.await;
+            let _ = this.update_in(cx, |this, window, cx| match chosen {
+                Ok(Ok(Some(paths))) => {
+                    if let Some(path) = paths.into_iter().next() {
+                        this.compare_file(path, None, window, cx);
+                    }
+                }
+                Ok(Err(error)) => {
+                    warn(format!("The file chooser could not be opened. {error}"), window, cx);
+                }
+                Ok(Ok(None)) | Err(_) => {}
+            });
+        })
+        .detach();
+    }
+
+    /// Compares the design with the one in a file. The file is only read, and does not
+    /// join the library.
+    pub fn compare_file(
+        &mut self,
+        path: PathBuf,
+        password: Option<Zeroizing<String>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (asked, from) = (password.is_some(), path.clone());
+        let read =
+            cx.background_spawn(async move { read_file(&from, password.as_ref().map(|p| p.as_str())) });
+        cx.spawn_in(window, async move |this, cx| {
+            let read = read.await;
+            let _ = this.update_in(cx, |this, window, cx| match read {
+                Ok(theirs) => {
+                    let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
+                    this.compare(name.unwrap_or_default().into(), theirs, window, cx);
+                }
+                Err(Error::PasswordNeeded | Error::WrongPassword) => {
+                    let answer =
+                        move |this: &mut Self, password, window: &mut Window, cx: &mut Context<Self>| {
+                            this.compare_file(path.clone(), Some(password), window, cx);
+                        };
+                    ask_password(asked, answer, window, cx);
+                }
                 Err(error) => warn(error.to_string(), window, cx),
             });
         })
         .detach();
     }
 
-    fn compare(&mut self, project: Id, version: Version, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(store) = Store::global(cx) else { return };
-        let name = version_name(&version);
-        let earlier = store.read(cx).read(cx, move |library| library.load_version(&project, &version.id));
-        cx.spawn_in(window, async move |this, cx| {
-            let earlier = earlier.await;
-            let _ = this.update_in(cx, |this, window, cx| match (earlier, &this.stage) {
-                (Ok(earlier), Stage::Design(design)) => {
-                    design.diagram.update(cx, |diagram, cx| diagram.compare_with(name, earlier, cx));
-                }
-                (Err(error), _) => warn(error.to_string(), window, cx),
-                _ => {}
-            });
-        })
-        .detach();
-    }
-
-    /// The export window starts with the drawing as it looks on the canvas.
+    /// The export window starts with what is showing: the drawing as it looks on the
+    /// canvas, or the racks.
     fn export_start(&self, cx: &App) -> Start {
         let Stage::Design(design) = &self.stage else { return Start::default() };
-        let canvas = design.diagram.read(cx).canvas().read(cx);
+        if let (Side::Racks, Some(racks)) = (design.showing, &design.racks) {
+            return transfer::from_racks(racks.read(cx).current_rack().cloned());
+        }
+        let diagram = design.diagram.read(cx);
+        let canvas = diagram.canvas().read(cx);
         let projection = match canvas.plane() {
             _ if canvas.is_blueprint() => Drawn::Blueprint,
             Plane::Iso => Drawn::Iso,
             Plane::Flat => Drawn::Flat,
         };
-        Start { projection, ..Start::default() }
+        Start { projection, colour_by: diagram.coloured_by(cx), ..Start::default() }
+    }
+
+    fn export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let start = self.export_start(cx);
+        self.transfer.update(cx, |transfer, cx| transfer.export(start, window, cx));
     }
 
     /// The export and import windows.
@@ -648,21 +910,31 @@ impl Shell {
         &self.transfer
     }
 
-    /// Files dropped on the window. A project is opened; anything else is imported.
-    fn dropped(&mut self, paths: &ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(path) = paths.paths().first().cloned() else { return };
-        if paths.paths().len() > 1 {
-            inform("One file at a time. The first of them was taken.", window, cx);
-        }
-        if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("nexmap")) {
+    /// Files dropped on the window. Projects are opened; anything else is imported
+    /// into the open design, one after another.
+    pub fn dropped(&mut self, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
+        let is_project = |path: &PathBuf| path.extension().is_some_and(|e| e.eq_ignore_ascii_case("nexmap"));
+        let (projects, others): (Vec<_>, Vec<_>) = paths.iter().cloned().partition(is_project);
+        if others.is_empty() {
             if self.ready {
-                self.open_path(path, window, cx);
+                self.open_from_system(projects, window, cx);
             }
-        } else if self.is_open() {
-            self.transfer.update(cx, |t, cx| t.import(Some(Incoming::File(path)), window, cx));
-        } else {
-            inform("Open a project first, then drop the file on it.", window, cx);
+            return;
         }
+        if !self.is_open() {
+            return inform("Open a project first, then drop the file on it.", window, cx);
+        }
+        // Opening a project would take the design away from under the import.
+        if let Some(store) = Store::global(cx).filter(|_| !projects.is_empty()) {
+            let words = if projects.len() == 1 { "The project" } else { "The projects" };
+            for path in projects {
+                let added = store.update(cx, |store, cx| store.write(cx, move |l| l.add_file(&path)));
+                report(added, window, cx);
+            }
+            inform(format!("{words} joined your library. The other files are imported here."), window, cx);
+        }
+        let files = others.into_iter().map(Incoming::File).collect();
+        self.transfer.update(cx, |transfer, cx| transfer.import_all(files, window, cx));
     }
 
     pub fn is_open(&self) -> bool {
@@ -681,10 +953,21 @@ impl Shell {
         }
     }
 
-    fn save(&mut self, _: &Save, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(project) = self.project() {
+    fn save(&mut self, _: &Save, window: &mut Window, cx: &mut Context<Self>) {
+        let Stage::Design(design) = &self.stage else { return };
+        if let Some(project) = &design.project {
             project.update(cx, |project, cx| project.save(OnConflict::Stop, cx));
             audio::play(Sound::Save, cx);
+            return;
+        }
+        match &design.filing {
+            Filing::Nowhere | Filing::LetGo => self.save_as(window, cx),
+            // The project takes edits made meanwhile as soon as its file is there.
+            Filing::Underway => inform("Its file is still being made. Save again in a moment.", window, cx),
+            Filing::Loose { path, written } => {
+                let (path, written) = (path.clone(), written.clone());
+                self.write_loose(path, Some(written), true, window, cx);
+            }
         }
     }
 }
@@ -697,49 +980,6 @@ pub enum Then {
     Select(Id),
     /// Put an earlier version in place, as an edit.
     Restore(Id),
-}
-
-fn version_name(version: &Version) -> SharedString {
-    let kept = Timestamp::from_millisecond(version.created_at).ok();
-    let when =
-        kept.map(|at| at.to_zoned_datetime(TimeZone::system()).strftime("%-d %b %Y, %H:%M").to_string());
-    match (&version.name, when) {
-        (Some(name), Some(when)) => format!("{name} · {when}").into(),
-        (Some(name), None) => name.clone().into(),
-        (None, Some(when)) => when.into(),
-        (None, None) => "Earlier version".into(),
-    }
-}
-
-fn offer_versions(project: Id, versions: Vec<Version>, window: &mut Window, cx: &mut Context<Shell>) {
-    let shell = cx.weak_entity();
-    window.open_dialog(cx, move |dialog, _, cx| {
-        let rows = versions.iter().enumerate().map(|(i, version)| {
-            let (shell, project, version) = (shell.clone(), project.clone(), version.clone());
-            div()
-                .id(("version", i))
-                .role(Role::Button)
-                .tab_index(0)
-                .cursor_pointer()
-                .px_3()
-                .py_2()
-                .rounded(cx.theme().radius)
-                .border_1()
-                .border_color(gpui_kit::transparent_black())
-                .hover(|el| el.bg(cx.theme().accent))
-                .focus_visible(|el| el.border_color(cx.theme().ring))
-                .text_sm()
-                .child(version_name(&version))
-                .on_click(move |_, window, cx| {
-                    window.close_dialog(cx);
-                    let (project, version) = (project.clone(), version.clone());
-                    let _ = shell.update(cx, |shell, cx| shell.compare(project, version, window, cx));
-                })
-        });
-        dialog.title("Compare with").w(px(420.)).child(
-            div().id("versions").pt_2().max_h(px(420.)).overflow_y_scroll().flex().flex_col().children(rows),
-        )
-    });
 }
 
 /// Offers a blank design and the ready-made ones.
@@ -812,21 +1052,26 @@ fn picture(template: &str) -> Icon {
     }
 }
 
-/// Asks for a protected project's password, then opens it.
-fn ask_password(id: Id, then: Then, wrong: bool, window: &mut Window, cx: &mut Context<Shell>) {
+/// Asks for the password of a protected file.
+fn ask_password(
+    wrong: bool,
+    answer: impl Fn(&mut Shell, Zeroizing<String>, &mut Window, &mut Context<Shell>) + 'static,
+    window: &mut Window,
+    cx: &mut Context<Shell>,
+) {
+    let answer = Rc::new(answer);
     let shell = cx.weak_entity();
     let input = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder("Password"));
     input.update(cx, |input, cx| input.focus(window, cx));
     window.open_dialog(cx, move |dialog, _, cx| {
         let open = {
-            let (shell, input, id, then) = (shell.clone(), input.clone(), id.clone(), then.clone());
+            let (shell, input, answer) = (shell.clone(), input.clone(), answer.clone());
             move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
                 let password = Zeroizing::new(input.read(cx).value().to_string());
                 if password.is_empty() {
                     return false;
                 }
-                let (id, then) = (id.clone(), then.clone());
-                let _ = shell.update(cx, |shell, cx| shell.try_open(id, Some(password), then, window, cx));
+                let _ = shell.update(cx, |shell, cx| answer(shell, password, window, cx));
                 true
             }
         };
@@ -868,6 +1113,52 @@ fn ask_password(id: Id, then: Then, wrong: bool, window: &mut Window, cx: &mut C
     });
 }
 
+/// The design is in no file, and leaving would lose it. That is only for the person to
+/// decide.
+fn unfiled(
+    then: impl Fn(&mut Shell, &mut Window, &mut Context<Shell>) + 'static,
+    window: &mut Window,
+    cx: &mut Context<Shell>,
+) {
+    let (shell, then) = (cx.weak_entity(), Rc::new(then));
+    window.open_dialog(cx, move |dialog, _, cx| {
+        let (save, lose, then) = (shell.clone(), shell.clone(), then.clone());
+        dialog
+            .title("This work is not in a file")
+            .w(px(440.))
+            .child(
+                div()
+                    .pt_2()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child("Leaving now loses what you have changed. Save it first to keep it."),
+            )
+            .footer(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap_2()
+                    .child(Button::new("unfiled-lose").danger().label("Leave and lose it").on_click(
+                        move |_, window, cx| {
+                            window.close_dialog(cx);
+                            let _ = lose.update(cx, |shell, cx| {
+                                if let Stage::Design(design) = &mut shell.stage {
+                                    design.filing = Filing::LetGo;
+                                }
+                                then(shell, window, cx);
+                            });
+                        },
+                    ))
+                    .child(Button::new("unfiled-save").primary().label("Save it").on_click(
+                        move |_, window, cx| {
+                            window.close_dialog(cx);
+                            let _ = save.update(cx, |shell, cx| shell.save(&Save, window, cx));
+                        },
+                    )),
+            )
+    });
+}
+
 /// The export and import windows, with what they ask of the shell.
 pub(crate) fn transfers(window: &mut Window, cx: &mut Context<Shell>) -> Entity<Transfer> {
     let transfer = cx.new(|_| Transfer::new());
@@ -885,6 +1176,16 @@ fn title(project: &Entity<Project>, window: &mut Window, cx: &App) {
     let name = &project.session.read(cx).document().project.name;
     window.set_window_title(&format!("{}{name} – NexMap", if unsaved { "● " } else { "" }));
     window.set_window_edited(unsaved);
+}
+
+/// Says so if a file could not join the library.
+fn report(added: Task<Result<Id, Error>>, window: &mut Window, cx: &mut Context<Shell>) {
+    cx.spawn_in(window, async move |_, cx| {
+        if let Err(error) = added.await {
+            let _ = cx.update(|window, cx| warn(error.to_string(), window, cx));
+        }
+    })
+    .detach();
 }
 
 fn inform(text: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
@@ -997,6 +1298,23 @@ impl Render for Shell {
             .text_color(cx.theme().foreground)
             .on_action(cx.listener(Self::save))
             .on_action(cx.listener(|this, _: &GoHome, window, cx| this.go_home(window, cx)))
+            .on_action(cx.listener(|this, _: &ShowHistory, window, cx| this.show_history(window, cx)))
+            .on_action(cx.listener(|this, _: &CompareFile, window, cx| {
+                if !this.is_busy(window, cx) {
+                    this.choose_to_compare(window, cx);
+                }
+            }))
+            // The diagram hears these two first; from the racks they come here.
+            .on_action(cx.listener(|this, _: &editor::Export, window, cx| {
+                if !this.is_busy(window, cx) {
+                    this.export(window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &editor::Import, window, cx| {
+                if !this.is_busy(window, cx) {
+                    this.transfer.update(cx, |transfer, cx| transfer.import(None, window, cx));
+                }
+            }))
             .on_action(cx.listener(|this, _: &SetPassword, window, cx| {
                 this.transfer.update(cx, |transfer, cx| transfer.password(window, cx));
             }))
@@ -1004,7 +1322,11 @@ impl Render for Shell {
                 let start = Start { kind: Some(transfer::Kind::SafeCopy), ..Start::default() };
                 this.transfer.update(cx, |transfer, cx| transfer.export(start, window, cx));
             }))
-            .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| this.dropped(paths, window, cx)))
+            .on_drop(
+                cx.listener(|this, paths: &ExternalPaths, window, cx| {
+                    this.dropped(paths.paths(), window, cx)
+                }),
+            )
             .when(!presenting, |el| {
                 el.child(
                     TitleBar::new()
@@ -1056,7 +1378,14 @@ pub fn shots() -> Vec<crate::frames::Shot> {
         "shell-password",
         1440.,
         900.,
-        over(|window, cx| ask_password("x".into(), Then::Show, true, window, cx)),
+        over(|window, cx| ask_password(true, |_, _, _, _| {}, window, cx)),
     ));
+    shots.extend(Shot::both(
+        "shell-unfiled",
+        1440.,
+        900.,
+        over(|window, cx| unfiled(|_, _, _| {}, window, cx)),
+    ));
+    shots.extend(crate::history::shots());
     shots
 }

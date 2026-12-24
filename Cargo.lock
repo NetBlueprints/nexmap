@@ -4769,6 +4769,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "flate2",
+ "jiff 1.1.1",
  "jpeg-encoder",
  "nexmap-art",
  "nexmap-engine",
@@ -4790,11 +4791,14 @@ dependencies = [
 name = "nexmap-import"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "flate2",
+ "image",
  "nexmap-engine",
  "nexmap-model",
  "quick-xml 0.43.0",
  "regex",
+ "resvg",
  "serde",
  "serde_json",
  "thiserror 2.0.24",
