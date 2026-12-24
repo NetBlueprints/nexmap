@@ -5,8 +5,7 @@ use std::collections::HashSet;
 use gpui_kit::{
     component::{
         ActiveTheme as _, Theme, ThemeMode, WindowExt as _,
-        button::Button,
-        dialog::DialogButtonProps,
+        button::{Button, ButtonVariants as _},
         input::{Input, InputState},
         notification::Notification,
     },
@@ -392,7 +391,7 @@ fn choose_start(window: &mut Window, cx: &mut Context<Shell>) {
                 .aria_label(name)
                 .tab_index(0)
                 .cursor_pointer()
-                .w(px(216.))
+                .w(px(218.))
                 .p_3()
                 .flex()
                 .flex_col()
@@ -406,6 +405,7 @@ fn choose_start(window: &mut Window, cx: &mut Context<Shell>) {
         dialog.title("Start a project").w(px(720.)).child(
             div()
                 .id("starts")
+                .pt_2()
                 .max_h(px(460.))
                 .overflow_y_scroll()
                 .flex()
@@ -416,11 +416,30 @@ fn choose_start(window: &mut Window, cx: &mut Context<Shell>) {
                         .on_click(start(None)),
                 )
                 .children(templates::TEMPLATES.iter().map(|template| {
-                    choice(template.key, Icon::Template, template.name, template.description, cx)
+                    choice(template.key, picture(template.key), template.name, template.description, cx)
                         .on_click(start(Some(template.key)))
                 })),
         )
     });
+}
+
+/// The device that says most about a template.
+fn picture(template: &str) -> Icon {
+    match template {
+        "home" => Icon::Router,
+        "home-lab" => Icon::Vm,
+        "small-office" => Icon::Switch,
+        "redundant-office" => Icon::Topology,
+        "campus" => Icon::Building,
+        "hub-and-spoke" => Icon::Location,
+        "hotel-wifi" => Icon::AccessPoint,
+        "cctv" => Icon::Camera,
+        "dmz" => Icon::Firewall,
+        "leaf-spine" => Icon::Rack,
+        "three-tier-app" => Icon::LoadBalancer,
+        "hybrid-cloud" => Icon::Cloud,
+        _ => Icon::Template,
+    }
 }
 
 /// Asks for a protected project's password, then opens it.
@@ -449,13 +468,32 @@ fn ask_password(id: Id, then: Then, wrong: bool, window: &mut Window, cx: &mut C
                     .flex()
                     .flex_col()
                     .gap_2()
+                    .pt_2()
                     .child(Input::new(&input).mask_toggle().aria_label("Password"))
                     .when(wrong, |el| {
                         let bad = Tone::Bad.colour(cx);
                         el.child(div().text_sm().text_color(bad).child("That password does not open it."))
                     }),
             )
-            .button_props(DialogButtonProps::default().ok_text("Open").show_cancel(true))
+            .footer(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap_2()
+                    .child(
+                        Button::new("password-cancel")
+                            .label("Cancel")
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    )
+                    .child(Button::new("password-open").primary().label("Open").on_click({
+                        let open = open.clone();
+                        move |event, window, cx| {
+                            if open(event, window, cx) {
+                                window.close_dialog(cx);
+                            }
+                        }
+                    })),
+            )
             .on_ok(open)
     });
 }
@@ -528,4 +566,31 @@ pub fn starter(place: Place) -> Document {
         Place::Learning => "home",
     };
     templates::build(key).unwrap_or_else(|| Document::new("My first network"))
+}
+
+/// Pictures of the dialogs the shell owns.
+#[cfg(feature = "frames")]
+pub fn shots() -> Vec<crate::frames::Shot> {
+    use crate::frames::Shot;
+    let over = |open: fn(&mut Window, &mut Context<Shell>)| {
+        move |window: &mut Window, cx: &mut App| -> AnyView {
+            let shell = cx.new(|cx| {
+                let mut shell = Shell { stage: Stage::Starting };
+                shell.show(starter(Place::Office), window, cx);
+                shell
+            });
+            // Dialogs belong to the window's root, which exists from the next turn.
+            let later = shell.clone();
+            window.defer(cx, move |window, cx| later.update(cx, |_, cx| open(window, cx)));
+            shell.into()
+        }
+    };
+    let mut shots = Vec::from(Shot::both("shell-start", 1440., 900., over(choose_start)));
+    shots.extend(Shot::both(
+        "shell-password",
+        1440.,
+        900.,
+        over(|window, cx| ask_password("x".into(), Then::Show, true, window, cx)),
+    ));
+    shots
 }

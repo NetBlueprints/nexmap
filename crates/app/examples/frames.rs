@@ -11,6 +11,9 @@ use std::{
 use gpui_kit::{platform::current_headless_renderer, *};
 use nexmap_app::{assets::Assets, frames, theme};
 
+/// Longer than any entrance.
+const ENTRANCE: Duration = Duration::from_millis(400);
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
     let folder = PathBuf::from(args.next().ok_or("usage: frames <folder> [name]")?);
@@ -31,6 +34,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             cx.new(|cx| component::Root::new(view, window, cx))
         })?;
         cx.run_until_parked();
+        // Let anything that fades in arrive before the picture is taken.
+        for _ in 0..2 {
+            cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))?;
+            std::thread::sleep(ENTRANCE);
+            cx.advance_clock(ENTRANCE);
+            cx.run_until_parked();
+        }
         let mut slowest = Duration::ZERO;
         for _ in 0..10 {
             let start = Instant::now();
