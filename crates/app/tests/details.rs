@@ -190,7 +190,9 @@ fn changing_one_word_of_a_note_changes_only_that_word(cx: &mut TestAppContext) {
     select(&session, "note", cx);
     let field = at(cx, "writer-Text");
     click(cx, field);
-    press(cx, "secondary-home down end up end");
+    // Each system has its own keys for the start of the text.
+    press(cx, if cfg!(target_os = "macos") { "cmd-up" } else { "ctrl-home" });
+    press(cx, "down end up end");
     press(cx, "shift-home");
     cx.simulate_input("Edge");
     cx.simulate_input(" move");
