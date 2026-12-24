@@ -533,6 +533,8 @@ fn a_damaged_catalogue_is_kept_and_rebuilt_from_the_files() {
     assert_eq!(library.projects(&ProjectFilter::default()).unwrap().len(), 3);
 }
 
+// Windows refuses to replace a file that is open, so this cannot happen there.
+#[cfg(unix)]
 #[test]
 fn a_catalogue_in_use_is_not_set_aside_under_another_window() {
     let place = Place::new();
