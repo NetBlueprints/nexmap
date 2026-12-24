@@ -154,22 +154,6 @@ fn locked_devices_stay_put(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn the_opening_leads_to_a_project(cx: &mut TestAppContext) {
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        nexmap_app::editor::init(cx);
-    });
-    let (shell, cx) = cx.add_window_view(nexmap_app::shell::Shell::first_launch);
-    cx.run_until_parked();
-    // Wake the network, skip the scene, then answer three questions with Enter.
-    for _ in 0..5 {
-        assert!(!shell.read_with(cx, |shell, _| shell.is_open()));
-        cx.simulate_keystrokes("enter");
-    }
-    assert!(shell.read_with(cx, |shell, _| shell.is_open()));
-}
-
-#[gpui_kit::test]
 fn a_name_can_have_a_space_in_it(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     let (intro, cx) = cx.add_window_view(nexmap_app::intro::Intro::new);
@@ -181,13 +165,4 @@ fn a_name_can_have_a_space_in_it(cx: &mut TestAppContext) {
     });
     cx.simulate_keystrokes("enter");
     intro.read_with(cx, |intro, _| assert_eq!(intro.question(), 1));
-}
-
-#[test]
-fn every_starter_is_a_connected_design() {
-    use nexmap_app::intro::Place;
-    for place in [Place::Home, Place::Office, Place::Campus, Place::DataCentre, Place::Learning] {
-        let document = nexmap_app::shell::starter(place);
-        assert_eq!(document.links.len(), document.devices.len() - 1, "{}", document.project.name);
-    }
 }

@@ -124,7 +124,7 @@ impl Project {
     }
 
     /// Stores the current design where a crash cannot lose it.
-    fn keep(&mut self, cx: &mut Context<Self>) {
+    pub fn keep(&mut self, cx: &mut Context<Self>) {
         let kept = self.kept(cx);
         cx.spawn(async move |this, cx| {
             if let Err(error) = kept.await {

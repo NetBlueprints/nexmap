@@ -2,7 +2,7 @@
 
 use gpui_kit::{component::ThemeMode, *};
 use nexmap_app::{
-    audio, editor,
+    audio, editor, home,
     shell::{self, Shell},
     store::Store,
     theme,
@@ -15,6 +15,7 @@ fn main() {
         theme::init(ThemeMode::Dark, cx);
         audio::init(cx);
         editor::init(cx);
+        home::init(cx);
         shell::init(cx);
         // Without a library the app still opens, and says that it cannot save.
         if let Err(error) = Places::system().and_then(|places| Store::init(places, cx)) {

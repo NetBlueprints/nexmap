@@ -68,15 +68,7 @@ impl Store {
             let _ = answer.send(value);
         })
         .detach();
-        cx.background_spawn(async move {
-            result.await.unwrap_or_else(|_| {
-                Err(Error::Io {
-                    action: "use",
-                    path: "the library".into(),
-                    source: std::io::Error::other("it stopped unexpectedly"),
-                })
-            })
-        })
+        cx.background_spawn(async move { result.await.unwrap_or_else(|_| Err(stopped())) })
     }
 
     /// Changes the library, then tells every list to read again.
@@ -86,12 +78,26 @@ impl Store {
         work: impl FnOnce(&mut Library) -> Result<T, Error> + Send + 'static,
     ) -> Task<Result<T, Error>> {
         let task = self.read(cx, work);
+        let (answer, result) = oneshot::channel();
+        // Announced from a task of its own, so lists hear of the change even if
+        // whoever asked for it has stopped waiting.
         cx.spawn(async move |this, cx| {
-            let result = task.await;
+            let value = task.await;
             // Even a failed change may have done part of its work.
             let _ = this.update(cx, |_, cx| cx.emit(Changed));
-            result
+            let _ = answer.send(value);
         })
+        .detach();
+        cx.background_spawn(async move { result.await.unwrap_or_else(|_| Err(stopped())) })
+    }
+}
+
+/// The library gave no answer, which only a bug in it can cause.
+fn stopped() -> Error {
+    Error::Io {
+        action: "use",
+        path: "the library".into(),
+        source: std::io::Error::other("it stopped unexpectedly"),
     }
 }
 

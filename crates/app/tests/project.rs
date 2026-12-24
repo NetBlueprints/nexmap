@@ -8,7 +8,7 @@ use std::{fs, path::PathBuf, time::Duration};
 use gpui_kit::{AppContext as _, Entity, TestAppContext, component::Root};
 use nexmap_app::{
     project::{Project, SaveState},
-    shell::Shell,
+    shell::{Shell, Then},
     store::Store,
 };
 use nexmap_library::{Mode, NewProject, OnConflict, Places};
@@ -130,6 +130,7 @@ async fn the_opening_is_shown_once_and_its_drawing_is_kept(cx: &mut TestAppConte
         cx.update(|cx| {
             gpui_kit::init(cx);
             nexmap_app::editor::init(cx);
+            nexmap_app::shell::init(cx);
         });
         let mut shell = None;
         let window = cx.add_window(|window, cx| {
@@ -155,8 +156,134 @@ async fn the_opening_is_shown_once_and_its_drawing_is_kept(cx: &mut TestAppConte
 
     let (_window, shell) = start(cx);
     settle(&store, cx).await;
-    settle(&store, cx).await;
-    let project = shell.read_with(cx, |shell, _| shell.project().cloned()).expect("the last project");
-    assert_eq!(name(&project, cx), "Home network");
+    assert!(shell.read_with(cx, |shell, _| shell.is_home()));
     assert_eq!(home.files().len(), 1);
+}
+
+/// A window on the library, for someone who has seen the opening.
+async fn at_home(
+    store: &Entity<Store>,
+    cx: &mut TestAppContext,
+) -> (gpui_kit::WindowHandle<Root>, Entity<Shell>) {
+    let seen = store.update(cx, |store, cx| {
+        store.write(cx, |l| l.set_setting("profile", &serde_json::json!({"look": "dark"})))
+    });
+    seen.await.unwrap();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        nexmap_app::editor::init(cx);
+        nexmap_app::shell::init(cx);
+    });
+    let mut shell = None;
+    let window = cx.add_window(|window, cx| {
+        let view = cx.new(|cx| Shell::start(window, cx));
+        shell = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    settle(store, cx).await;
+    (window, shell.unwrap())
+}
+
+#[gpui_kit::test]
+async fn restoring_a_version_can_be_undone_and_keeps_the_present_design(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let store = home.store(cx);
+    let (id, version) = store
+        .update(cx, |store, cx| {
+            store.write(cx, |l| {
+                let mut opened = l.create_project(Document::new("First"), &NewProject::default())?;
+                let version = l.add_version(
+                    &opened.project,
+                    &opened.document,
+                    nexmap_library::VersionReason::Named,
+                    Some("Start"),
+                )?;
+                opened.document.project.name = "Second".into();
+                let _ = l.save(&mut opened.project, &opened.document, OnConflict::Stop)?;
+                Ok((opened.project.id().clone(), version.unwrap()))
+            })
+        })
+        .await
+        .unwrap();
+    let (window, shell) = at_home(&store, cx).await;
+    window
+        .update(cx, |_, window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.open_project(id.clone(), Then::Restore(version), window, cx);
+            })
+        })
+        .unwrap();
+    settle(&store, cx).await;
+    let project = shell.read_with(cx, |shell, _| shell.project().cloned()).expect("an open project");
+    assert_eq!(name(&project, cx), "First");
+    let session = project.read_with(cx, |project, _| project.session.clone());
+    session.update(cx, |session, cx| session.undo(cx));
+    assert_eq!(name(&project, cx), "Second");
+    let kept = store.read_with(cx, |store, cx| store.read(cx, move |l| l.versions(&id))).await.unwrap();
+    assert_eq!(kept.len(), 2);
+}
+
+#[gpui_kit::test]
+async fn a_protected_project_opens_only_with_its_password(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let store = home.store(cx);
+    let id = store
+        .update(cx, |store, cx| {
+            store.write(cx, |l| {
+                let place = NewProject { password: Some("correct horse battery"), ..Default::default() };
+                Ok(l.create_project(Document::new("Secret"), &place)?.project.id().clone())
+            })
+        })
+        .await
+        .unwrap();
+    let (window, shell) = at_home(&store, cx).await;
+    window
+        .update(cx, |_, window, cx| {
+            shell.update(cx, |shell, cx| shell.open_project(id, Then::Show, window, cx))
+        })
+        .unwrap();
+    settle(&store, cx).await;
+    assert!(shell.read_with(cx, |shell, _| shell.project().is_none()));
+
+    cx.simulate_input(window.into(), "wrong password");
+    cx.simulate_keystrokes(window.into(), "enter");
+    settle(&store, cx).await;
+    assert!(shell.read_with(cx, |shell, _| shell.project().is_none()));
+
+    cx.simulate_input(window.into(), "correct horse battery");
+    cx.simulate_keystrokes(window.into(), "enter");
+    settle(&store, cx).await;
+    let project = shell.read_with(cx, |shell, _| shell.project().cloned()).expect("an open project");
+    assert_eq!(name(&project, cx), "Secret");
+}
+
+#[gpui_kit::test]
+async fn going_home_keeps_unsaved_work(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let store = home.store(cx);
+    let (window, shell) = at_home(&store, cx).await;
+    window
+        .update(cx, |_, window, cx| {
+            shell.update(cx, |shell, cx| shell.create(Document::new("Branch"), window, cx))
+        })
+        .unwrap();
+    settle(&store, cx).await;
+    let project = shell.read_with(cx, |shell, _| shell.project().cloned()).expect("an open project");
+    rename(&project, "Changed", cx);
+    drop(project);
+    cx.simulate_keystrokes(window.into(), "secondary-shift-h");
+    settle(&store, cx).await;
+    assert!(shell.read_with(cx, |shell, _| shell.is_home()));
+    let drafts = store.read_with(cx, |store, cx| store.read(cx, |l| l.drafts())).await.unwrap();
+    assert_eq!(drafts.len(), 1);
+}
+
+#[test]
+fn every_starter_passes_its_own_checks() {
+    use nexmap_app::intro::Place;
+    for place in [Place::Home, Place::Office, Place::Campus, Place::DataCentre, Place::Learning] {
+        let document = nexmap_app::shell::starter(place);
+        assert!(document.devices.len() > 3, "{place:?} is too small to be a starter");
+        assert_eq!(nexmap_engine::validate(&document), [], "{place:?}");
+    }
 }

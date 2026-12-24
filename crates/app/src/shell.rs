@@ -1,25 +1,38 @@
 //! The main window: the opening the first time, then the open project.
 
+use std::collections::HashSet;
+
 use gpui_kit::{
     component::{
-        ActiveTheme as _, Theme, ThemeMode, WindowExt as _, button::Button, notification::Notification,
+        ActiveTheme as _, Theme, ThemeMode, WindowExt as _,
+        button::Button,
+        dialog::DialogButtonProps,
+        input::{Input, InputState},
+        notification::Notification,
     },
+    prelude::FluentBuilder as _,
     *,
 };
-use nexmap_library::{Error, Mode, NewProject, OnConflict, Opened, ProjectFilter};
-use nexmap_model::{Device, DeviceType, Document, Id, Link};
+use nexmap_art::Icon;
+use nexmap_library::{Error, Mode, NewProject, OnConflict, Opened, VersionReason};
+use nexmap_model::{Document, Id};
+use nexmap_plan::templates;
 use serde_json::json;
+use zeroize::Zeroizing;
 
 use crate::{
+    assets::icon,
     audio::{self, Sound},
     editor::{Canvas, Session},
+    home::{Home, HomeEvent},
     intro::{Finished, Intro, Look, Place},
     keys,
     project::{Project, SaveState, StateChanged},
     store::Store,
+    ui::{self, Tone},
 };
 
-actions!(app, [Save]);
+actions!(app, [Save, GoHome]);
 
 /// Where the answers given at first launch are kept. Its presence means the
 /// opening has been seen.
@@ -27,7 +40,7 @@ const PROFILE: &str = "profile";
 
 /// Sets up shortcuts that work everywhere. Call once, at start-up.
 pub fn init(cx: &mut App) {
-    keys::bind(cx, "Shell", [("secondary-s", Box::new(Save))]);
+    keys::bind(cx, "Shell", [("secondary-s", Box::new(Save)), ("secondary-shift-h", Box::new(GoHome))]);
 }
 
 enum Stage {
@@ -35,6 +48,10 @@ enum Stage {
     Starting,
     Intro {
         view: Entity<Intro>,
+        _events: Subscription,
+    },
+    Home {
+        view: Entity<Home>,
         _events: Subscription,
     },
     Design {
@@ -49,7 +66,7 @@ pub struct Shell {
 }
 
 impl Shell {
-    /// Shows the opening to a new person, and the last project to anyone else.
+    /// Shows the opening to a new person, and the library to anyone else.
     pub fn start(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let Some(store) = Store::global(cx) else {
             return Self::first_launch(window, cx);
@@ -57,25 +74,16 @@ impl Shell {
         let found = store.read(cx).read(cx, |library| {
             // A failed scan is no reason not to start; the library reports it.
             let _ = library.rescan();
-            let last = library
-                .projects(&ProjectFilter::default())?
-                .into_iter()
-                .filter(|p| !p.missing && !p.protected)
-                .max_by_key(|p| p.opened_at)
-                .map(|p| p.id);
-            Ok((library.setting(PROFILE)?, last))
+            library.setting(PROFILE)
         });
         cx.spawn_in(window, async move |this, cx| {
             let found = found.await;
             let _ = this.update_in(cx, |this, window, cx| match found {
-                Ok((Some(profile), last)) => {
+                Ok(Some(profile)) => {
                     apply_look(Look::from_word(profile["look"].as_str().unwrap_or_default()), window, cx);
-                    match last {
-                        Some(id) => this.open_project(id, window, cx),
-                        None => this.create(Document::new("Untitled"), window, cx),
-                    }
+                    this.go_home(window, cx);
                 }
-                Ok((None, _)) => *this = Self::first_launch(window, cx),
+                Ok(None) => *this = Self::first_launch(window, cx),
                 Err(error) => {
                     this.show(Document::new("Untitled"), window, cx);
                     warn(format!("{error} Your work will not be saved."), window, cx);
@@ -120,11 +128,159 @@ impl Shell {
         self.take_over(opened, store, window, cx);
     }
 
-    pub fn open_project(&mut self, id: Id, window: &mut Window, cx: &mut Context<Self>) {
+    /// Shows the library. Unsaved work in the open project is kept, not saved:
+    /// the library offers it back.
+    pub fn go_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if Store::global(cx).is_none() || matches!(self.stage, Stage::Home { .. }) {
+            return;
+        }
+        if let Some(project) = self.project() {
+            project.update(cx, Project::keep);
+        }
+        let view = cx.new(|cx| Home::new(window, cx));
+        let events = cx.subscribe_in(&view, window, |this, _, event: &HomeEvent, window, cx| match event {
+            HomeEvent::Open(id) => this.open_project(id.clone(), Then::Show, window, cx),
+            HomeEvent::OpenAt { project, object } => {
+                this.open_project(project.clone(), Then::Select(object.clone()), window, cx);
+            }
+            HomeEvent::Restore { project, version } => {
+                this.open_project(project.clone(), Then::Restore(version.clone()), window, cx);
+            }
+            HomeEvent::New => choose_start(window, cx),
+            HomeEvent::OpenFile => this.open_file(window, cx),
+        });
+        window.set_window_title("NexMap");
+        window.set_window_edited(false);
+        self.stage = Stage::Home { view, _events: events };
+        cx.notify();
+    }
+
+    pub fn open_project(&mut self, id: Id, then: Then, window: &mut Window, cx: &mut Context<Self>) {
+        self.try_open(id, None, then, window, cx);
+    }
+
+    fn try_open(
+        &mut self,
+        id: Id,
+        password: Option<Zeroizing<String>>,
+        then: Then,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(store) = Store::global(cx) else { return };
-        let opened =
-            store.update(cx, |store, cx| store.write(cx, move |l| l.open_project(&id, None, Mode::Edit)));
-        self.take_over(opened, store, window, cx);
+        let (wanted, asked) = (id.clone(), password.is_some());
+        let restore = match &then {
+            Then::Restore(version) => Some(version.clone()),
+            _ => None,
+        };
+        let opened = store.update(cx, |store, cx| {
+            store.write(cx, move |library| {
+                let opened =
+                    library.open_project(&wanted, password.as_ref().map(|p| p.as_str()), Mode::Edit)?;
+                let earlier = match restore {
+                    Some(version) => {
+                        // Nothing is lost by restoring: the design as it is now goes
+                        // into the history first.
+                        library.add_version(
+                            &opened.project,
+                            &opened.document,
+                            VersionReason::BeforeRestore,
+                            None,
+                        )?;
+                        Some(library.load_version(opened.project.id(), &version)?)
+                    }
+                    None => None,
+                };
+                Ok((opened, earlier))
+            })
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let opened = opened.await;
+            let _ = this.update_in(cx, |this, window, cx| match opened {
+                Ok((opened, earlier)) => {
+                    let session = this.welcome(opened, store, window, cx);
+                    session.update(cx, |session, cx| match (then, earlier) {
+                        (Then::Select(object), _) => session.select(HashSet::from([object]), false, cx),
+                        (_, Some(earlier)) => {
+                            session.edit("Restore version", cx, |document| *document = earlier);
+                        }
+                        _ => {}
+                    });
+                }
+                Err(Error::PasswordNeeded | Error::Locked | Error::WrongPassword) => {
+                    ask_password(id, then, asked, window, cx);
+                }
+                Err(error) => warn(error.to_string(), window, cx),
+            });
+        })
+        .detach();
+    }
+
+    fn open_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let chosen = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Open".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let path = match chosen.await {
+                Ok(Ok(Some(paths))) => paths.into_iter().next(),
+                Ok(Ok(None)) | Err(_) => None,
+                Ok(Err(error)) => {
+                    let _ = this.update_in(cx, |_, window, cx| {
+                        warn(format!("The file chooser could not be opened. {error}"), window, cx);
+                    });
+                    None
+                }
+            };
+            let Some(path) = path else { return };
+            let added = this.update(cx, |_, cx| {
+                let store = Store::global(cx)?;
+                Some(store.update(cx, |store, cx| store.write(cx, move |l| l.add_file(&path))))
+            });
+            let Ok(Some(added)) = added else { return };
+            let added = added.await;
+            let _ = this.update_in(cx, |this, window, cx| match added {
+                Ok(id) => this.open_project(id, Then::Show, window, cx),
+                Err(error) => warn(error.to_string(), window, cx),
+            });
+        })
+        .detach();
+    }
+
+    /// Shows a project the library has just opened, and says what happened to it.
+    fn welcome(
+        &mut self,
+        opened: Opened,
+        store: Entity<Store>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<Session> {
+        let set_back = opened.draft.as_ref().is_some_and(|draft| draft.file_changed);
+        let project = Project::new(opened, store, cx);
+        let (recovered, repairs, session) = project.read_with(cx, |project, _| {
+            (project.recovered, project.repairs.clone(), project.session.clone())
+        });
+        self.hold(project, window, cx);
+        if recovered {
+            inform(
+                "Your unsaved changes from last time are back. Undo returns to the saved file.",
+                window,
+                cx,
+            );
+        }
+        if set_back {
+            warn(
+                "There is unsaved work from before this file was changed elsewhere. It has not been applied.",
+                window,
+                cx,
+            );
+        }
+        if let Some(repairs) = repairs {
+            warn(repairs, window, cx);
+        }
+        session
     }
 
     fn take_over(
@@ -138,27 +294,9 @@ impl Shell {
             let opened = opened.await;
             let _ = this.update_in(cx, |this, window, cx| match opened {
                 Ok(opened) => {
-                    let project = Project::new(opened, store, cx);
-                    let (recovered, repairs) =
-                        project.read_with(cx, |project, _| (project.recovered, project.repairs.clone()));
-                    this.hold(project, window, cx);
-                    if recovered {
-                        inform(
-                            "Your unsaved changes from last time are back. Undo returns to the saved file.",
-                            window,
-                            cx,
-                        );
-                    }
-                    if let Some(repairs) = repairs {
-                        warn(repairs, window, cx);
-                    }
+                    this.welcome(opened, store, window, cx);
                 }
-                Err(error) => {
-                    if matches!(this.stage, Stage::Starting) {
-                        this.show(Document::new("Untitled"), window, cx);
-                    }
-                    warn(error.to_string(), window, cx);
-                }
+                Err(error) => warn(format!("{error} Your work will not be saved."), window, cx),
             });
         })
         .detach();
@@ -205,6 +343,10 @@ impl Shell {
         matches!(self.stage, Stage::Design { .. })
     }
 
+    pub fn is_home(&self) -> bool {
+        matches!(self.stage, Stage::Home { .. })
+    }
+
     /// The open project, once it has a file.
     pub fn project(&self) -> Option<&Entity<Project>> {
         match &self.stage {
@@ -219,6 +361,103 @@ impl Shell {
             audio::play(Sound::Save, cx);
         }
     }
+}
+
+/// What to do once a project is open.
+#[derive(Clone)]
+pub enum Then {
+    Show,
+    /// Select one object in it.
+    Select(Id),
+    /// Put an earlier version in place, as an edit.
+    Restore(Id),
+}
+
+/// Offers a blank design and the ready-made ones.
+fn choose_start(window: &mut Window, cx: &mut Context<Shell>) {
+    let shell = cx.weak_entity();
+    window.open_dialog(cx, move |dialog, _, cx| {
+        let start = |key: Option<&'static str>| {
+            let shell = shell.clone();
+            move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                window.close_dialog(cx);
+                let design = key.and_then(templates::build).unwrap_or_else(|| Document::new("Untitled"));
+                let _ = shell.update(cx, |shell, cx| shell.create(design, window, cx));
+            }
+        };
+        let choice = |id: &'static str, glyph: Icon, name: &'static str, about: &'static str, cx: &App| {
+            ui::card(cx)
+                .id(id)
+                .role(Role::Button)
+                .aria_label(name)
+                .tab_index(0)
+                .cursor_pointer()
+                .w(px(216.))
+                .p_3()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .hover(|el| el.bg(cx.theme().accent))
+                .focus_visible(|el| el.border_color(cx.theme().ring))
+                .child(icon(glyph).size(px(18.)))
+                .child(div().mt_1().text_sm().font_weight(FontWeight::MEDIUM).child(name))
+                .child(div().text_xs().text_color(cx.theme().muted_foreground).child(about))
+        };
+        dialog.title("Start a project").w(px(720.)).child(
+            div()
+                .id("starts")
+                .max_h(px(460.))
+                .overflow_y_scroll()
+                .flex()
+                .flex_wrap()
+                .gap_2()
+                .child(
+                    choice("start-blank", Icon::NewFile, "Blank", "An empty drawing.", cx)
+                        .on_click(start(None)),
+                )
+                .children(templates::TEMPLATES.iter().map(|template| {
+                    choice(template.key, Icon::Template, template.name, template.description, cx)
+                        .on_click(start(Some(template.key)))
+                })),
+        )
+    });
+}
+
+/// Asks for a protected project's password, then opens it.
+fn ask_password(id: Id, then: Then, wrong: bool, window: &mut Window, cx: &mut Context<Shell>) {
+    let shell = cx.weak_entity();
+    let input = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder("Password"));
+    input.update(cx, |input, cx| input.focus(window, cx));
+    window.open_dialog(cx, move |dialog, _, cx| {
+        let open = {
+            let (shell, input, id, then) = (shell.clone(), input.clone(), id.clone(), then.clone());
+            move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                let password = Zeroizing::new(input.read(cx).value().to_string());
+                if password.is_empty() {
+                    return false;
+                }
+                let (id, then) = (id.clone(), then.clone());
+                let _ = shell.update(cx, |shell, cx| shell.try_open(id, Some(password), then, window, cx));
+                true
+            }
+        };
+        dialog
+            .title("This project is protected")
+            .w(px(400.))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(Input::new(&input).mask_toggle().aria_label("Password"))
+                    .when(wrong, |el| {
+                        let bad = Tone::Bad.colour(cx);
+                        el.child(div().text_sm().text_color(bad).child("That password does not open it."))
+                    }),
+            )
+            .button_props(DialogButtonProps::default().ok_text("Open").show_cancel(true))
+            .on_ok(open)
+    });
 }
 
 fn apply_look(look: Look, window: &mut Window, cx: &mut App) {
@@ -269,94 +508,24 @@ impl Render for Shell {
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .on_action(cx.listener(Self::save))
+            .on_action(cx.listener(|this, _: &GoHome, window, cx| this.go_home(window, cx)))
             .child(match &self.stage {
                 Stage::Starting => div().into_any_element(),
                 Stage::Intro { view, .. } => view.clone().into_any_element(),
+                Stage::Home { view, .. } => view.clone().into_any_element(),
                 Stage::Design { canvas, .. } => canvas.clone().into_any_element(),
             })
     }
 }
 
-/// A small first drawing to suit what the person said they look after.
+/// A first drawing to suit what the person said they look after.
 pub fn starter(place: Place) -> Document {
-    use DeviceType as T;
-    let (name, rows): (&str, Vec<Vec<(DeviceType, &str)>>) = match place {
-        Place::Home => (
-            "Home network",
-            vec![
-                vec![(T::Isp, "Internet")],
-                vec![(T::Router, "Router")],
-                vec![
-                    (T::AccessPoint, "Wi-Fi"),
-                    (T::Laptop, "Laptop"),
-                    (T::Nas, "Storage"),
-                    (T::Printer, "Printer"),
-                ],
-            ],
-        ),
-        Place::Office => (
-            "Office network",
-            vec![
-                vec![(T::Isp, "Internet")],
-                vec![(T::Firewall, "FW-1")],
-                vec![(T::Switch, "SW-1")],
-                vec![
-                    (T::AccessPoint, "AP-1"),
-                    (T::EndUser, "Desk 1"),
-                    (T::IpPhone, "Phone 1"),
-                    (T::Server, "Files"),
-                    (T::Printer, "Printer"),
-                ],
-            ],
-        ),
-        Place::Campus => (
-            "Campus network",
-            vec![
-                vec![(T::Isp, "Internet")],
-                vec![(T::Firewall, "FW-1")],
-                vec![(T::Router, "Core")],
-                vec![(T::Switch, "North"), (T::Switch, "East"), (T::Switch, "South"), (T::Switch, "West")],
-            ],
-        ),
-        Place::DataCentre => (
-            "Data centre",
-            vec![
-                vec![(T::Router, "Border")],
-                vec![(T::Switch, "Spine 1")],
-                vec![
-                    (T::Switch, "Leaf 1"),
-                    (T::Switch, "Leaf 2"),
-                    (T::Switch, "Leaf 3"),
-                    (T::Storage, "Storage"),
-                ],
-            ],
-        ),
-        Place::Learning => (
-            "My first network",
-            vec![
-                vec![(T::Router, "Router")],
-                vec![(T::Switch, "Switch")],
-                vec![(T::EndUser, "Computer A"), (T::EndUser, "Computer B")],
-            ],
-        ),
+    let key = match place {
+        Place::Home => "home",
+        Place::Office => "small-office",
+        Place::Campus => "campus",
+        Place::DataCentre => "leaf-spine",
+        Place::Learning => "home",
     };
-
-    let mut document = Document::new(name);
-    let Some(layer) = document.layers.at(0).map(|l| l.id.clone()) else { return document };
-    let mut parent = None;
-    for (y, row) in rows.into_iter().enumerate() {
-        let left = -(row.len() as f64 - 1.) * 70.;
-        let mut first = None;
-        for (x, (kind, label)) in row.into_iter().enumerate() {
-            let device = Device::new(kind, left + x as f64 * 140., y as f64 * 120., layer.clone());
-            let id = device.id.clone();
-            document.devices.insert(Device { name: label.into(), ..device });
-            if let Some(parent) = &parent {
-                document.links.insert(Link::new(Clone::clone(parent), id.clone(), layer.clone()));
-            }
-            first.get_or_insert(id);
-        }
-        parent = first;
-    }
-    document
+    templates::build(key).unwrap_or_else(|| Document::new("My first network"))
 }
