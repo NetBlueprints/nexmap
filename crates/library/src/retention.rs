@@ -12,9 +12,10 @@ pub const MAX_NAMED: usize = 100;
 const HOUR: Millis = 3_600_000;
 const DAY: Millis = 24 * HOUR;
 
-/// Which of one project's automatic versions to drop, given their times newest
-/// first. All of the last day stay, then one an hour for a week, then one a
-/// day, and never more than [`MAX_AUTOMATIC`].
+/// Which of one project's automatic versions to drop, given their times with the
+/// last one added first. All of the last day stay, then one an hour for a week, then
+/// one a day, and never more than [`MAX_AUTOMATIC`]. The last one added always stays:
+/// a computer's clock can be put back, so its time may not be the newest.
 pub(crate) fn to_drop(newest_first: &[Millis], now: Millis) -> Vec<usize> {
     let mut slots = HashSet::new();
     let mut kept = 0;
@@ -27,7 +28,7 @@ pub(crate) fn to_drop(newest_first: &[Millis], now: Millis) -> Vec<usize> {
             } else {
                 (false, at.div_euclid(HOUR))
             });
-        if crowded || kept >= MAX_AUTOMATIC {
+        if i > 0 && (crowded || kept >= MAX_AUTOMATIC) {
             drop.push(i);
         } else {
             kept += 1;
@@ -55,6 +56,13 @@ mod tests {
         let base = (NOW - 30 * DAY).div_euclid(DAY) * DAY;
         let old: Vec<_> = (0..48).map(|i| base + 2 * DAY - 1 - i * HOUR).collect();
         assert_eq!(old.len() - to_drop(&old, NOW).len(), 2);
+    }
+
+    #[test]
+    fn the_last_one_added_stays_whatever_its_time() {
+        let future: Vec<_> = (0..60).map(|i| NOW + DAY - i * 1000).collect();
+        let times = [&[NOW - 40 * DAY], &*future].concat();
+        assert_eq!(to_drop(&times, NOW), (50..61).collect::<Vec<_>>());
     }
 
     #[test]

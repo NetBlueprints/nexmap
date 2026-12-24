@@ -20,6 +20,7 @@ use gpui_kit::{
 use jiff::civil::Weekday;
 use nexmap_art::Icon;
 use time::{Date, Duration};
+use zeroize::Zeroizing;
 
 use super::{
     Submit,
@@ -55,7 +56,8 @@ pub struct Ask {
 /// What was typed.
 pub struct Answer {
     pub text: String,
-    pub password: Option<String>,
+    /// Wiped when dropped. Pass it on to one piece of work and keep it nowhere else.
+    pub password: Option<Zeroizing<String>>,
 }
 
 type OnAnswer = Rc<dyn Fn(&mut Home, Answer, &mut Context<Home>)>;
@@ -112,6 +114,11 @@ impl Toast {
 }
 
 impl Home {
+    /// What was said last, if it is still up, for tests.
+    pub fn said(&self) -> Option<String> {
+        self.toast.as_ref().map(|t| format!("{}. {}", t.title, t.detail))
+    }
+
     pub(super) fn say(&mut self, toast: Toast, cx: &mut Context<Self>) {
         let id = toast.id;
         self.toast = Some(toast);
@@ -256,8 +263,8 @@ impl Home {
                     dialog.error = Some("Enter a name.".into());
                     return cx.notify();
                 }
-                let password = password.as_ref().map(|p| p.read(cx).value().to_string());
-                if password.as_ref().is_some_and(String::is_empty) {
+                let password = password.as_ref().map(|p| Zeroizing::new(p.read(cx).value().to_string()));
+                if password.as_ref().is_some_and(|p| p.is_empty()) {
                     dialog.error = Some("Enter the password.".into());
                     return cx.notify();
                 }

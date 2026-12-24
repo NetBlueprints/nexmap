@@ -67,8 +67,15 @@ impl Library {
             .collect::<Result<_, _>>()?;
         let seen: HashSet<PathBuf> = paths.iter().cloned().collect();
         let known = rows.values().map(|e| &e.path).chain(copies.keys());
-        let elsewhere: HashSet<&PathBuf> = known.filter(|p| !seen.contains(*p) && p.exists()).collect();
-        paths.extend(elsewhere.into_iter().cloned());
+        // A link to a file that is listed anyway is that file, not a copy of it.
+        let elsewhere: HashSet<PathBuf> = known
+            .filter(|p| !seen.contains(*p) && p.exists())
+            .map(|p| {
+                if files::is_link(p) { fs::canonicalize(p).unwrap_or_else(|_| p.clone()) } else { p.clone() }
+            })
+            .filter(|p| !seen.contains(p))
+            .collect();
+        paths.extend(elsewhere);
         // Shortest first: "Office.nexmap" is the original, "Office copy.nexmap" the copy.
         paths.sort_by_cached_key(|p| (p.as_os_str().len(), p.clone()));
 
@@ -186,7 +193,10 @@ impl Library {
             (read, _) => read,
         };
         let tx = self.write()?;
-        if let Some((identity, stamp)) = read {
+        // Another window may have saved the file since it was read, and noted so. What was
+        // read is out of date then, and the next scan sees whatever is still to be seen.
+        let current = |stamp: &Stamp| files::glance(&path).is_ok_and(|now| now == (stamp.len, stamp.mtime));
+        if let Some((identity, stamp)) = read.filter(|(_, stamp)| row.is_none() || current(stamp)) {
             match row {
                 None => report.added.push(project.clone()),
                 Some(_) if own.is_none() => report.moved.push(project.clone()),

@@ -40,6 +40,10 @@ pub enum SaveState {
 /// The save state changed.
 pub struct StateChanged;
 
+/// The project is protected now, but damaged catalogues from before may still hold
+/// some of it unprotected.
+pub struct OldCopies;
+
 /// Opens a project so that nothing in it can be lost by what happens next.
 ///
 /// Unsaved work from last time goes into the history as well: it may not be put
@@ -88,6 +92,7 @@ pub struct Project {
 }
 
 impl EventEmitter<StateChanged> for Project {}
+impl EventEmitter<OldCopies> for Project {}
 
 impl Project {
     /// Takes over a project opened with [`open`]. Work that was not saved last time
@@ -274,12 +279,15 @@ impl Project {
             store.write(cx, move |library| {
                 let mut file = file.lock().unwrap_or_else(PoisonError::into_inner);
                 let password = password.as_ref().map(|p| p.as_str());
-                library.set_password(&mut file, &written, password).map(drop)
+                library.set_password(&mut file, &written, password)
             })
         });
         cx.spawn(async move |this, cx| {
-            set.await?;
+            let saved = set.await?;
             let _ = this.update(cx, |this, cx| {
+                if !saved.old_catalogues.is_empty() {
+                    cx.emit(OldCopies);
+                }
                 this.session.update(cx, |session, cx| session.mark_saved(document, cx));
                 let unsaved = this.session.read(cx).has_unsaved_changes();
                 this.set_state(if unsaved { SaveState::Unsaved } else { SaveState::Saved }, cx);

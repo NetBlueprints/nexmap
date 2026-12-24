@@ -128,16 +128,13 @@ pub fn handoff(document: &Document, options: &PackageOptions) -> Result<Export, 
     files.push(("validation-report.txt".into(), validation(document).into_bytes()));
     if options.configs {
         let configs = config::Configs::new(document);
-        let mut used = std::collections::HashSet::new();
+        let mut used = config::UsedNames::default();
         let supported = |d: &&nexmap_model::Device| {
             config::is_configurable(d) && !matches!(config::default_syntax(d).1, config::Fit::Unsupported(_))
         };
         for device in document.devices.iter().filter(supported) {
             let config = configs.build(device, None);
-            files.push((
-                format!("configs/{}", config::unique(config.file_name, &mut used)),
-                config.text.into_bytes(),
-            ));
+            files.push((format!("configs/{}", used.unique(config.file_name)), config.text.into_bytes()));
         }
     }
     if let Some(error) = missing {

@@ -123,6 +123,13 @@ const MAX_LINE: usize = 600;
 
 /// What each port or VLAN list may expand to.
 const MAX_RANGE: usize = 128;
+/// Ports and VLANs that ranges may stand for in one paste, counted each time a line
+/// names or changes them. A line of ten letters can stand for four thousand VLANs, so
+/// the length of the text alone does not bound the work. Five hundred switches that
+/// each list every VLAN stay well within this.
+const MAX_EXPANDED: usize = 8_000_000;
+/// What a port takes from that. Reading its name is slower than counting a VLAN.
+const PORT_WORK: usize = 8;
 
 pattern! {
     STATUS_HEADER = r"(?i)^ *port +name +status +vlan\b";
@@ -204,14 +211,21 @@ fn vlan_number(text: &str) -> Option<u16> {
     digits.then(|| text.parse().ok()).flatten().filter(|n| (1..=4094).contains(n))
 }
 
-/// `10,20-22` as numbers. Parts that make no sense are ignored.
-fn vlan_list(text: &str) -> BTreeSet<u16> {
+/// `10,20-22` as numbers. Parts that make no sense are ignored. Takes what it reads
+/// from `room`, and reads no more once that is gone.
+fn vlan_list(text: &str, room: &mut usize) -> BTreeSet<u16> {
     let mut out = BTreeSet::new();
     for part in text.split(',') {
         let (first, last) = part.split_once('-').unwrap_or((part, part));
         if let (Some(first), Some(last)) = (vlan_number(first.trim()), vlan_number(last.trim()))
             && out.len() < 4094
         {
+            let size = usize::from((last + 1).saturating_sub(first));
+            let Some(left) = room.checked_sub(size) else {
+                *room = 0;
+                break;
+            };
+            *room = left;
             out.extend(first..=last);
         }
     }
@@ -288,10 +302,16 @@ struct Reader {
     dropped_devices: usize,
     macs: usize,
     secrets: usize,
+    /// What is left of [`MAX_EXPANDED`].
+    room: usize,
 }
 
 /// Reads a paste of any size.
 pub(crate) fn read(text: &str) -> Facts {
+    read_lines(text).finish()
+}
+
+fn read_lines(text: &str) -> Reader {
     let mut reader = Reader {
         sessions: Vec::new(),
         by_name: HashMap::new(),
@@ -307,6 +327,7 @@ pub(crate) fn read(text: &str) -> Facts {
         dropped_devices: 0,
         macs: 0,
         secrets: 0,
+        room: MAX_EXPANDED,
     };
     let mut banner: Option<(String, usize)> = None;
     for raw in lines(text) {
@@ -320,7 +341,7 @@ pub(crate) fn read(text: &str) -> Facts {
         }
         banner = reader.line(raw).map(|end| (end, 0));
     }
-    reader.finish()
+    reader
 }
 
 impl Reader {
@@ -880,10 +901,15 @@ impl Reader {
         if let Some(found) = CONFIG_INTERFACE.captures(text) {
             self.config_vlans.clear();
             let names = found.get(2).map_or("", |m| m.as_str());
-            let names = if found.get(1).is_some() { port_range(names) } else { vec![names.to_owned()] };
+            let names = match found.get(1) {
+                Some(_) if self.room == 0 => Vec::new(),
+                Some(_) => port_range(names),
+                None => vec![names.to_owned()],
+            };
             let ports =
                 names.iter().filter(|n| iface::is_known_name(n)).filter_map(|n| self.port(n)).collect();
             self.config_ports = ports;
+            self.spend(self.config_ports.len());
             if !self.config_ports.is_empty() {
                 self.mark(Command::Config);
             }
@@ -891,7 +917,7 @@ impl Reader {
         }
         if let Some(list) = find(&VLAN_BLOCK) {
             self.config_ports.clear();
-            self.config_vlans = vlan_list(&list);
+            self.config_vlans = vlan_list(&list, &mut self.room);
             if !self.config_vlans.is_empty() {
                 self.mark(Command::Config);
             }
@@ -918,8 +944,20 @@ impl Reader {
         if NEW_BLOCK.is_match(line) {
             self.config_ports.clear();
         }
+        self.spend(self.config_ports.len());
         for place in self.config_ports.clone() {
             self.port_setting(place, text);
+        }
+    }
+
+    /// Counts work done for a range. Once there has been too much, ranges are let go;
+    /// single ports cost no more than the line that names them, so they carry on.
+    fn spend(&mut self, ports: usize) {
+        if ports > 1 {
+            self.room = self.room.saturating_sub(ports * PORT_WORK);
+            if self.room == 0 {
+                self.config_ports.clear();
+            }
         }
     }
 
@@ -985,6 +1023,9 @@ impl Reader {
             let left_out = count(self.secrets, "description or name was", "descriptions or names were");
             notes.add(format!("{left_out} left out for looking like a password."));
         }
+        if self.room == 0 {
+            notes.add("The ranges of ports and VLANs add up to too many to read, so the last of them were left out.");
+        }
         if self.dropped_devices > 0 {
             notes.add(format!("Only the first {} devices were read.", limits::MAX_SPEAKERS));
         }
@@ -1039,5 +1080,44 @@ impl Reader {
         }
         self.set_model(&main.product, Command::Inventory, Trust::Best);
         self.set_serial(&main.serial, Command::Inventory, Trust::Best);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// How many ports and VLANs were gone through for `text`, and what was made of it.
+    fn work(text: &str) -> (usize, Facts) {
+        let reader = read_lines(text);
+        (MAX_EXPANDED - reader.room, reader.finish())
+    }
+
+    #[test]
+    fn short_lines_that_stand_for_thousands_of_things_are_bounded() {
+        let vlans = "vlan 1-4094\n".repeat(20_000);
+        let lists = format!("vlan {}\n", "1-4093,".repeat(500)).repeat(100);
+        let ranges = "interface range Gi1/0/1 - 99999999\n".repeat(50_000);
+        let settings = format!("interface range Gi1/0/1 - 128\n{}", " speed 100\n".repeat(50_000));
+        for text in [vlans, lists, ranges, settings] {
+            let (work, facts) = work(&format!("hostname sw1\n{text}interface Gi2/0/1\n description last\n"));
+            assert_eq!(work, MAX_EXPANDED);
+            assert!(facts.notes.into_lines().iter().any(|n| n.contains("too many to read")));
+            // A port named on its own is read whatever came before it.
+            let ports = &facts.devices[0].ports;
+            assert!(ports.iter().any(|p| p.description.as_ref().is_some_and(|d| d.value == "last")));
+        }
+    }
+
+    #[test]
+    fn five_hundred_switches_with_every_vlan_are_read_whole() {
+        let text: String = (0..500)
+            .map(|i| format!("sw{i}#show run\nvlan 1-4094\ninterface range Gi1/0/1 - 48\n speed 1000\n"))
+            .collect();
+        let (work, facts) = work(&text);
+        assert_eq!(work, 500 * (4094 + (48 + 48) * PORT_WORK));
+        assert_eq!(facts.devices.len(), 500);
+        assert!(facts.devices.iter().all(|d| d.vlans.len() > 4000 && d.ports.len() == 48));
+        assert!(facts.notes.into_lines().is_empty());
     }
 }

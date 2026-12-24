@@ -380,4 +380,29 @@ pub enum OnConflict {
 pub struct Saved {
     /// Set when the file is safe but the catalogue could not be brought up to date.
     pub catalogue_error: Option<Error>,
+    /// Set when a password was just given: damaged catalogues kept from before, which
+    /// may still hold this project's notes, tasks and versions for anyone to read. Say
+    /// so, and offer `Library::delete_set_aside`.
+    pub old_catalogues: Vec<SetAside>,
+}
+
+/// A damaged catalogue that was kept when a new one was made. It holds whatever it
+/// held then, unprotected if it was so at the time.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SetAside {
+    pub path: PathBuf,
+    pub at: Millis,
+    /// In bytes.
+    pub size: u64,
+}
+
+/// What became of the file of a project deleted for good.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[must_use]
+pub enum FileFate {
+    Deleted,
+    /// There was no file at this path. It may be on a disk that is not connected.
+    NotFound(PathBuf),
+    /// The file there now holds something else, so it was left alone.
+    Kept(PathBuf),
 }

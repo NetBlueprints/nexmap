@@ -42,12 +42,13 @@ fn read_counts(text: &str) -> Option<Counts> {
 }
 
 impl Library {
-    /// A project's versions, newest first.
+    /// A project's versions, the last one added first. Not by their times, as the
+    /// computer's clock may have been put back in between.
     pub fn versions(&self, project: &Id) -> Result<Vec<Version>> {
         let sealer = self.sealer(project)?;
         let mut all = self.conn.prepare_cached(
             "SELECT id, created_at, reason, name, counts, size FROM versions WHERE project_id = ?1
-             ORDER BY created_at DESC, rowid DESC",
+             ORDER BY rowid DESC",
         )?;
         let mut rows = all.query([project.as_str()])?;
         let mut list = Vec::new();
@@ -98,7 +99,7 @@ impl Library {
             .conn
             .query_row(
                 "SELECT id, hash, name FROM versions WHERE project_id = ?1
-                 ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                 ORDER BY rowid DESC LIMIT 1",
                 [key],
                 |r| Ok((id(r, 0)?, r.get(1)?, r.get(2)?)),
             )
@@ -213,7 +214,7 @@ fn check_named(conn: &rusqlite::Connection, project: &Id) -> Result<()> {
 fn thin(conn: &rusqlite::Connection, project: &Id) -> Result<()> {
     let mut all = conn.prepare_cached(
         "SELECT rowid, created_at FROM versions WHERE project_id = ?1 AND name IS NULL
-         ORDER BY created_at DESC, rowid DESC",
+         ORDER BY rowid DESC",
     )?;
     let rows = all.query_map([project.as_str()], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Millis>(1)?)))?;
     let (rows, times): (Vec<_>, Vec<_>) = rows.collect::<Result<Vec<_>, _>>()?.into_iter().unzip();

@@ -28,7 +28,7 @@ use crate::{
     home::{Home, HomeEvent},
     intro::{Finished, Intro, Place},
     keys::{GoHome, Save},
-    project::{self, Project, SaveState, StateChanged},
+    project::{self, OldCopies, Project, SaveState, StateChanged},
     rack::{RackDesigner, RackEvent},
     settings::{self, PROFILE},
     store::Store,
@@ -115,6 +115,10 @@ impl Shell {
                     this.ready = true;
                     settings::adopt(&stored, cx);
                     this.go_home(window, cx);
+                    if let Some(store) = Store::global(cx).filter(|store| store.read(cx).rebuilt) {
+                        store.update(cx, |store, _| store.rebuilt = false);
+                        warn(REBUILT, window, cx);
+                    }
                     this.open_waiting(window, cx);
                 }
                 Ok(_) => *this = Self { waiting: take(&mut this.waiting), ..Self::first_launch(window, cx) },
@@ -218,8 +222,10 @@ impl Shell {
             }
             this.show_state(window, cx);
         });
+        let warned =
+            cx.subscribe_in(&project, window, |_, _, _: &OldCopies, window, cx| old_copies(window, cx));
         let Stage::Design(design) = &mut self.stage else { return };
-        design._events.push(followed);
+        design._events.extend([followed, warned]);
         design.project = Some(project.clone());
         let session = design.session.clone();
         self.transfer.update(cx, |transfer, cx| transfer.attach(session, Some(project), cx));
@@ -887,6 +893,38 @@ fn inform(text: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
 
 fn warn(text: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
     window.push_notification(Notification::warning(text).autohide(false), cx);
+}
+
+/// Shown once, after a damaged catalogue has been replaced.
+const REBUILT: &str = "The list of your projects was damaged, so it was made again from your files. \
+    Every design is here. Folders, tags, tasks and versions from before could not be read, and the \
+    damaged list was kept.";
+
+/// After protecting a project: says that a damaged list from before is still readable,
+/// and offers to delete it.
+fn old_copies(window: &mut Window, cx: &mut App) {
+    let text = "A damaged project list from before is still on this computer, and may hold parts of this \
+        project without a password. Deleting it also deletes any versions and unsaved work only it holds.";
+    let notice = Notification::warning(text).title("Older copies are not protected").autohide(false).action(
+        |_, _, _| {
+            Button::new("delete-old-copies").danger().label("Delete the old list").on_click(
+                |_, window, cx| {
+                    let Some(store) = Store::global(cx) else { return };
+                    let deleted = store.update(cx, |store, cx| store.write(cx, |l| l.delete_set_aside()));
+                    window
+                        .spawn(cx, async move |cx| {
+                            let deleted = deleted.await;
+                            let _ = cx.update(|window, cx| match deleted {
+                                Ok(()) => inform("The old list is deleted.", window, cx),
+                                Err(error) => warn(error.to_string(), window, cx),
+                            });
+                        })
+                        .detach();
+                },
+            )
+        },
+    );
+    window.push_notification(notice, cx);
 }
 
 /// Says the file changed on disk, and offers to keep this version. The other one

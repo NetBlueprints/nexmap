@@ -589,3 +589,26 @@ async fn a_project_can_be_opened_again_after_a_conflict(cx: &mut TestAppContext)
     settle(&store, cx).await;
     assert!(shell.read_with(cx, |s, _| s.project().is_some()), "locked out by its own notification");
 }
+
+#[gpui_kit::test]
+async fn a_rebuilt_catalogue_is_mentioned_and_every_design_is_there(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let data = home.0.path().join("data");
+    let places = Places { data: data.clone(), library: home.0.path().join("designs") };
+    let (mut library, _) = nexmap_library::Library::open(places).unwrap();
+    drop(library.create_project(Document::new("Branch"), &NewProject::default()).unwrap());
+    drop(library);
+    for entry in fs::read_dir(&data).unwrap().flatten() {
+        if entry.file_name().to_string_lossy().starts_with("catalogue.sqlite") {
+            fs::write(entry.path(), vec![0x5a; 8192]).unwrap();
+        }
+    }
+
+    let store = home.store(cx);
+    let (window, shell) = at_home(&store, cx).await;
+    assert!(shell.read_with(cx, |shell, _| shell.is_home()));
+    let said = window.update(cx, |_, window, cx| window.notifications(cx).len()).unwrap();
+    assert_eq!(said, 1);
+    let list = store.read_with(cx, |store, cx| store.read(cx, |l| l.projects(&Default::default())));
+    assert_eq!(list.await.unwrap()[0].name, "Branch");
+}

@@ -11,7 +11,7 @@ use std::{collections::HashSet, fmt, io, str::CharIndices};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{
     Map, Value, json,
-    ser::{Formatter, PrettyFormatter},
+    ser::{CompactFormatter, Formatter, PrettyFormatter},
 };
 
 use crate::*;
@@ -146,17 +146,63 @@ pub fn load(bytes: &[u8]) -> Result<Loaded, LoadError> {
 
 /// Writes a document the way the web version does, so either can open and diff
 /// the other's files.
+///
+/// Never returns text that [`load`] would refuse for its size or shape. A design
+/// too large to be laid out for reading is written without the spaces, and one
+/// that is too large even then is an error.
 pub fn to_json(document: &Document) -> serde_json::Result<String> {
-    let mut out = Vec::new();
-    document.serialize(&mut serde_json::Serializer::with_formatter(
-        &mut out,
-        PlainNumbers(PrettyFormatter::new()),
-    ))?;
-    String::from_utf8(out).map_err(serde::ser::Error::custom)
+    to_json_within(document, MAX_BYTES)
 }
 
-/// Pretty JSON that writes `120`, not `120.0`, like JavaScript.
-struct PlainNumbers(PrettyFormatter<'static>);
+fn to_json_within(document: &Document, limit: usize) -> serde_json::Result<String> {
+    let bytes = match write(document, PrettyFormatter::new(), limit) {
+        Err(e) if e.is_io() => write(document, CompactFormatter, limit)
+            .map_err(|e| if e.is_io() { refuse(format!("is larger than {} MB", limit >> 20)) } else { e })?,
+        written => written?,
+    };
+    check_shape(&bytes).map_err(|e| {
+        refuse(match e {
+            LoadError::TooDeep => format!("is nested more than {MAX_DEPTH} levels deep"),
+            _ => format!("holds more than {MAX_VALUES} values"),
+        })
+    })?;
+    String::from_utf8(bytes).map_err(serde::ser::Error::custom)
+}
+
+fn refuse(why: String) -> serde_json::Error {
+    serde::ser::Error::custom(format!(
+        "This design {why}, so NexMap could not open it again. It was not written. Take out some pictures or notes, or undo the last change."
+    ))
+}
+
+fn write<F: Formatter>(document: &Document, layout: F, limit: usize) -> serde_json::Result<Vec<u8>> {
+    let mut out = Bounded { bytes: Vec::new(), limit };
+    document.serialize(&mut serde_json::Serializer::with_formatter(&mut out, PlainNumbers(layout)))?;
+    Ok(out.bytes)
+}
+
+/// Stops at a limit, so that a small file made to grow cannot fill the memory.
+struct Bounded {
+    bytes: Vec<u8>,
+    limit: usize,
+}
+
+impl io::Write for Bounded {
+    fn write(&mut self, more: &[u8]) -> io::Result<usize> {
+        if self.bytes.len() + more.len() > self.limit {
+            return Err(io::ErrorKind::FileTooLarge.into());
+        }
+        self.bytes.extend_from_slice(more);
+        Ok(more.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// JSON that writes `120`, not `120.0`, like JavaScript.
+struct PlainNumbers<F>(F);
 
 macro_rules! delegate {
     ($($name:ident($($arg:ident: $ty:ty)?)),* $(,)?) => {$(
@@ -166,7 +212,7 @@ macro_rules! delegate {
     )*};
 }
 
-impl Formatter for PlainNumbers {
+impl<F: Formatter> Formatter for PlainNumbers<F> {
     delegate!(
         begin_array(),
         end_array(),
@@ -1130,5 +1176,31 @@ fn fix_view(view: &mut Fields, tally: &mut Tally) {
     if !(within("tx", 1e12) && within("ty", 1e12) && within("scale", 1e3)) {
         tally.values += usize::from(!camera.is_null());
         view.shift_remove("camera");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_design_too_large_to_lay_out_is_written_compactly_or_refused() {
+        let mut document = Document::new("Office");
+        document.other.insert("extra".into(), json!(vec![0; 1000]));
+        let pretty = to_json(&document).unwrap();
+        assert!(pretty.contains("\n  "));
+        let compact = to_json_within(&document, pretty.len() - 1).unwrap();
+        assert!(!compact.contains('\n'));
+        assert_eq!(load(compact.as_bytes()).unwrap().document, document);
+        let refusal = to_json_within(&document, compact.len() - 1).unwrap_err();
+        assert!(refusal.to_string().contains("could not open it again"), "{refusal}");
+    }
+
+    #[test]
+    fn a_design_nested_too_deeply_to_open_is_not_written() {
+        let mut document = Document::new("Office");
+        let deep = (0..MAX_DEPTH).fold(json!(0), |inner, _| json!([inner]));
+        document.other.insert("extra".into(), deep);
+        assert!(to_json(&document).is_err());
     }
 }

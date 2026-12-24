@@ -9,7 +9,7 @@ use std::{
 
 use rusqlite::{Connection, TransactionBehavior};
 
-use crate::{Error, Result, now};
+use crate::{Error, Result, SetAside, now};
 
 pub(crate) const FILE: &str = "catalogue.sqlite";
 
@@ -214,9 +214,11 @@ fn check(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+const ASIDE: (&str, &str) = ("catalogue.damaged-", ".sqlite");
+
 /// Moves a damaged catalogue out of the way, keeping it.
 pub(crate) fn set_aside(path: &Path) -> Result<PathBuf> {
-    let kept = path.with_file_name(format!("catalogue.damaged-{}.sqlite", now()));
+    let kept = path.with_file_name(format!("{}{}{}", ASIDE.0, now(), ASIDE.1));
     fs::rename(path, &kept).map_err(|e| Error::io("move", path, e))?;
     for side in ["-wal", "-shm"] {
         let from = with_suffix(path, side);
@@ -227,6 +229,42 @@ pub(crate) fn set_aside(path: &Path) -> Result<PathBuf> {
     }
     Ok(kept)
 }
+
+/// The catalogues that `set_aside` has kept in this folder, oldest first.
+pub(crate) fn kept_aside(folder: &Path) -> Result<Vec<SetAside>> {
+    let entries = fs::read_dir(folder).map_err(|e| Error::io("open", folder, e))?;
+    let mut list: Vec<SetAside> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name();
+            let at = name.to_str()?.strip_prefix(ASIDE.0)?.strip_suffix(ASIDE.1)?.parse().ok()?;
+            let path = entry.path();
+            // Its log counts too: it can hold the newest words.
+            let size = SIDES.iter().filter_map(|side| fs::metadata(with_suffix(&path, side)).ok());
+            Some(SetAside { at, size: size.map(|m| m.len()).sum(), path })
+        })
+        .collect();
+    list.sort_by_key(|kept| kept.at);
+    Ok(list)
+}
+
+/// Deletes one kept catalogue. The log goes first, so that if this stops part way the
+/// catalogue itself is still listed and can be asked for again.
+pub(crate) fn delete_aside(kept: &SetAside) -> Result<()> {
+    for side in SIDES.iter().rev() {
+        let path = with_suffix(&kept.path, side);
+        match fs::remove_file(&path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(Error::io("delete", path, e));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// A database and the files SQLite keeps beside it.
+const SIDES: [&str; 3] = ["", "-wal", "-shm"];
 
 fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     let mut name = path.as_os_str().to_owned();

@@ -76,7 +76,7 @@ pub fn device_config(document: &Document, device: &Device, chosen: Option<Syntax
 /// left out, unless one is picked for them in `chosen`.
 pub fn all_configs(document: &Document, chosen: &HashMap<Id, Syntax>) -> Result<Export, ExportError> {
     let configs = Configs::new(document);
-    let mut used = HashSet::new();
+    let mut used = UsedNames::default();
     let mut files = Vec::new();
     let mut skipped = 0;
     for device in document.devices.iter().filter(|d| is_configurable(d)) {
@@ -86,7 +86,7 @@ pub fn all_configs(document: &Document, chosen: &HashMap<Id, Syntax>) -> Result<
             continue;
         }
         let config = configs.build(device, pick);
-        files.push((unique(config.file_name, &mut used), config.text.into_bytes()));
+        files.push((used.unique(config.file_name), config.text.into_bytes()));
     }
     let mut notes = Vec::new();
     if skipped > 0 {
@@ -103,16 +103,37 @@ pub fn all_configs(document: &Document, chosen: &HashMap<Id, Syntax>) -> Result<
     })
 }
 
-/// Gives each file its own name, ignoring case as most desktops do.
-pub(crate) fn unique(name: String, used: &mut HashSet<String>) -> String {
-    let (stem, ext) = name.rsplit_once('.').unwrap_or((&name, ""));
-    let mut out = name.clone();
-    let mut n = 2;
-    while !used.insert(out.to_lowercase()) {
-        out = format!("{stem}-{n}.{ext}");
-        n += 1;
+/// The names given out in one archive.
+#[derive(Default)]
+pub(crate) struct UsedNames {
+    used: HashSet<String>,
+    /// The next number to try after a name, so that thousands of devices with one
+    /// name do not each count up from two.
+    next: HashMap<String, usize>,
+    #[cfg(test)]
+    tried: usize,
+}
+
+impl UsedNames {
+    /// Gives each file its own name, ignoring case as most desktops do.
+    pub fn unique(&mut self, name: String) -> String {
+        let (stem, ext) = name.rsplit_once('.').unwrap_or((&name, ""));
+        let next = self.next.entry(name.to_lowercase()).or_insert(1);
+        let mut out = name.clone();
+        loop {
+            #[cfg(test)]
+            {
+                self.tried += 1;
+            }
+            if *next > 1 {
+                out = format!("{stem}-{next}.{ext}");
+            }
+            *next += 1;
+            if self.used.insert(out.to_lowercase()) {
+                return out;
+            }
+        }
     }
-    out
 }
 
 #[cfg(test)]

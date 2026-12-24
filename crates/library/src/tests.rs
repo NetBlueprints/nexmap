@@ -663,13 +663,13 @@ fn trash_leaves_the_file_and_only_an_explicit_delete_removes_it() {
     library.trash_project(&id).unwrap();
     let mine = fs::read(&path).unwrap();
     fs::write(&path, nexmap_model::to_json(&design("Stranger")).unwrap()).unwrap();
-    assert!(!library.delete_forever(&id).unwrap());
+    assert_eq!(library.delete_forever(&id).unwrap(), FileFate::Kept(path.clone()));
     assert!(path.exists());
 
     fs::write(&path, mine).unwrap();
     library.rescan().unwrap();
     library.trash_project(&id).unwrap();
-    assert!(library.delete_forever(&id).unwrap());
+    assert_eq!(library.delete_forever(&id).unwrap(), FileFate::Deleted);
     assert!(!path.exists());
     assert!(matches!(library.project(&id), Err(Error::NotFound(_))));
 }
@@ -994,4 +994,325 @@ fn a_thousand_projects_list_and_search_quickly() {
     });
     drop((project, library));
     time("start with the catalogue ready", &mut || drop(place.open()));
+}
+
+// ---------- found by review ----------
+
+/// Fifty versions kept while the computer's clock was an hour fast.
+fn fifty_from_the_future(library: &mut Library, project: &OpenProject, document: &mut Document) {
+    for i in 0..MAX_AUTOMATIC as i64 {
+        document.project.name = format!("v{i}");
+        let at = now() + 3_600_000 + i;
+        library.add_version_at(project, document, VersionReason::Auto, None, at).unwrap();
+    }
+}
+
+#[test]
+fn a_clock_put_back_does_not_cost_the_newest_version() {
+    let place = Place::new();
+    let mut library = place.open();
+    let Opened { project, mut document, .. } = create(&mut library, "Office");
+    fifty_from_the_future(&mut library, &project, &mut document);
+    document.project.name = "Newest".into();
+    let kept = library.add_version(&project, &document, VersionReason::BeforeRestore, None).unwrap().unwrap();
+    assert_eq!(library.load_version(project.id(), &kept).unwrap(), document);
+    let versions = library.versions(project.id()).unwrap();
+    assert_eq!((versions.len(), &versions[0].id), (MAX_AUTOMATIC, &kept));
+    // It is known as the newest, so an unchanged design is not kept twice.
+    assert_eq!(library.add_version(&project, &document, VersionReason::Auto, None).unwrap(), None);
+}
+
+#[test]
+fn the_other_design_is_in_history_after_a_conflict_whatever_the_clock_says() {
+    let place = Place::new();
+    let mut library = place.open();
+    let Opened { mut project, mut document, .. } = create(&mut library, "Office");
+    fifty_from_the_future(&mut library, &project, &mut document);
+    let theirs = fs::read_to_string(project.path()).unwrap().replace("\"Office\"", "\"Theirs\"");
+    fs::write(project.path(), theirs).unwrap();
+    let _ = library.save(&mut project, &document, OnConflict::Replace).unwrap();
+    let id = project.id();
+    let versions = library.versions(id).unwrap();
+    assert!(versions.iter().any(|v| library.load_version(id, &v.id).unwrap().project.name == "Theirs"));
+}
+
+/// A project whose file holds `count` numbers from a newer version, deep inside lists.
+fn swollen(place: &Place, library: &mut Library, count: usize) -> Id {
+    let made = create(library, "Office");
+    let (id, path) = (made.project.id().clone(), made.project.path().to_owned());
+    drop(made);
+    let mut text = fs::read_to_string(&path).unwrap();
+    let extra = format!(",\"extra\":{}{}0{}", "[".repeat(60), "0,".repeat(count), "]".repeat(60));
+    text.insert_str(text.rfind('}').unwrap(), &extra);
+    fs::write(&path, &text).unwrap();
+    assert!(path.starts_with(fs::canonicalize(place.files()).unwrap()));
+    id
+}
+
+#[test]
+fn a_file_that_opens_can_be_saved_and_opened_again() {
+    let place = Place::new();
+    let mut library = place.open();
+    // Three megabytes that would be 187 if every number had a line of its own.
+    let id = swollen(&place, &mut library, 1_500_000);
+    let Opened { mut project, mut document, .. } = library.open_project(&id, None, Mode::Edit).unwrap();
+    document.project.name = "Edited".into();
+    library.save_draft(&project, &document).unwrap();
+    let _ = library.save(&mut project, &document, OnConflict::Stop).unwrap();
+    drop(project);
+    assert_eq!(library.open_project(&id, None, Mode::Edit).unwrap().document, document);
+}
+
+#[test]
+fn a_design_that_could_not_be_opened_again_is_refused_and_costs_nothing() {
+    let place = Place::new();
+    let mut library = place.open();
+    let Opened { mut project, mut document, .. } = create(&mut library, "Office");
+    let (id, before) = (project.id().clone(), fs::read(project.path()).unwrap());
+    document.project.name = "Edited".into();
+    library.save_draft(&project, &document).unwrap();
+    let sound = document.clone();
+    let deep = (0..120).fold(serde_json::json!(0), |inner, _| serde_json::json!([inner]));
+    document.other.insert("extra".into(), deep);
+    for on_conflict in [OnConflict::Stop, OnConflict::Replace] {
+        let error = library.save(&mut project, &document, on_conflict).unwrap_err();
+        assert!(error.to_string().contains("could not open it again"), "{error}");
+    }
+    assert!(library.set_password(&mut project, &document, Some("correct horse")).is_err());
+    assert_eq!(fs::read(project.path()).unwrap(), before);
+    assert_eq!(fs::read_dir(place.files()).unwrap().count(), 1);
+    drop(project);
+    let opened = library.open_project(&id, None, Mode::Edit).unwrap();
+    assert_eq!(opened.draft.unwrap().document, sound);
+}
+
+/// Damages the page of a small table, as a bad disk would.
+fn damage(catalogue: &Path) {
+    let conn = Connection::open(catalogue).unwrap();
+    conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE); PRAGMA journal_mode = DELETE;").unwrap();
+    let number = |sql: &str| conn.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap() as usize;
+    let page = number("SELECT rootpage FROM sqlite_schema WHERE name = 'tags'");
+    let at = (page - 1) * number("PRAGMA page_size");
+    drop(conn);
+    let mut bytes = fs::read(catalogue).unwrap();
+    bytes[at..at + 64].fill(0xee);
+    fs::write(catalogue, bytes).unwrap();
+}
+
+#[test]
+fn protecting_a_project_tells_of_old_catalogues_and_they_can_be_deleted() {
+    let place = Place::new();
+    let mut library = place.open();
+    let id = create(&mut library, "Office").project.id().clone();
+    let notes = Some("the spare key is under KESTRELWORD".into());
+    library.set_details(&id, &ProjectDetails { notes, ..Default::default() }).unwrap();
+    drop(library);
+    damage(&place.catalogue());
+
+    let (mut library, state) = place.open_with_state();
+    let CatalogueState::Rebuilt { set_aside } = state else { panic!("{state:?}") };
+    let Opened { mut project, document, .. } = library.open_project(&id, None, Mode::Edit).unwrap();
+    assert!(library.save(&mut project, &document, OnConflict::Stop).unwrap().old_catalogues.is_empty());
+    let saved = library.set_password(&mut project, &document, Some("correct horse")).unwrap();
+    assert_eq!(saved.old_catalogues, library.set_aside_catalogues().unwrap());
+    let [old] = saved.old_catalogues.as_slice() else { panic!("{saved:?}") };
+    assert!(old.path == set_aside && old.at > 0 && old.size > 0);
+    assert!(place.app_data_holds("KESTRELWORD"));
+
+    library.delete_set_aside().unwrap();
+    assert!(library.set_aside_catalogues().unwrap().is_empty());
+    assert!(!place.app_data_holds("KESTRELWORD"));
+    // The catalogue in use is not one of them.
+    assert!(library.project(&id).unwrap().protected);
+    let saved = library.set_password(&mut project, &document, Some("battery staple")).unwrap();
+    assert!(saved.old_catalogues.is_empty());
+}
+
+#[cfg(unix)]
+mod links {
+    use std::os::unix::fs::symlink;
+
+    use super::*;
+
+    /// A project whose file has been moved away and a link put in its place.
+    fn linked(place: &Place, library: &mut Library) -> (Id, PathBuf, PathBuf) {
+        let made = create(library, "Office");
+        let (id, link) = (made.project.id().clone(), made.project.path().to_owned());
+        drop(made);
+        let real = fs::canonicalize(place.dir.path()).unwrap().join("synced.nexmap");
+        fs::rename(&link, &real).unwrap();
+        symlink("../synced.nexmap", &link).unwrap();
+        (id, link, real)
+    }
+
+    #[test]
+    fn deleting_a_linked_project_for_good_deletes_the_file_and_not_only_the_link() {
+        let place = Place::new();
+        let mut library = place.open();
+        let (id, link, real) = linked(&place, &mut library);
+        library.trash_project(&id).unwrap();
+        assert_eq!(library.delete_forever(&id).unwrap(), FileFate::Deleted);
+        assert!(!real.exists() && !files::is_link(&link));
+    }
+
+    #[test]
+    fn a_file_that_was_not_there_is_not_said_to_be_deleted() {
+        let place = Place::new();
+        let mut library = place.open();
+        let (id, link, real) = linked(&place, &mut library);
+        library.trash_project(&id).unwrap();
+        fs::rename(&real, place.dir.path().join("unplugged")).unwrap();
+        assert_eq!(library.delete_forever(&id).unwrap(), FileFate::NotFound(link));
+    }
+
+    #[test]
+    fn saving_elsewhere_through_a_link_never_replaces_another_project() {
+        let place = Place::new();
+        let mut library = place.open();
+        let other = create(&mut library, "Other");
+        let Opened { mut project, document, .. } = create(&mut library, "Office");
+        let link = place.dir.path().join("shortcut.nexmap");
+        symlink(other.project.path(), &link).unwrap();
+        let error = library.save_to(&mut project, &document, &link, true).unwrap_err();
+        assert!(matches!(error, Error::FileExists { .. }));
+        assert_eq!(read_design(other.project.path()), other.document);
+
+        // Nor when it is the other project's path that is the link.
+        drop(other);
+        let (_, _, real) = linked(&place, &mut library);
+        let before = fs::read(&real).unwrap();
+        assert!(library.save_to(&mut project, &document, &real, true).is_err());
+        assert_eq!(fs::read(&real).unwrap(), before);
+    }
+
+    #[test]
+    fn moving_a_linked_project_moves_its_file() {
+        let place = Place::new();
+        let mut library = place.open();
+        let (id, link, real) = linked(&place, &mut library);
+        let folder = place.dir.path().join("other");
+        fs::create_dir(&folder).unwrap();
+        library.move_project_file(&id, &folder.join("moved.nexmap")).unwrap();
+        assert!(!real.exists() && !files::is_link(&link));
+        assert_eq!(library.open_project(&id, None, Mode::Edit).unwrap().document.project.id, id);
+    }
+
+    #[test]
+    fn a_link_beside_its_file_is_not_taken_for_a_copy() {
+        let place = Place::new();
+        let mut library = place.open();
+        let made = create(&mut library, "Office");
+        let (id, link) = (made.project.id().clone(), made.project.path().to_owned());
+        drop(made);
+        let real = link.with_file_name("Renamed.nexmap");
+        fs::rename(&link, &real).unwrap();
+        symlink("Renamed.nexmap", &link).unwrap();
+        let report = library.rescan().unwrap();
+        assert!(report.copies.is_empty() && report.missing.is_empty(), "{report:?}");
+        assert_eq!(library.project(&id).unwrap().path, real);
+        // Parting it from itself would leave the project without a file.
+        assert!(library.adopt_copy(&link, None).is_err());
+        library.open_project(&id, None, Mode::Edit).unwrap();
+    }
+}
+
+const ROUNDS: usize = 25;
+
+#[test]
+#[ignore = "run by two_running_apps_share_a_library_without_losing_anything"]
+fn busy_child() {
+    let Some(places) = child_place() else { return };
+    let me = std::env::var("NEXMAP_TEST_NAME").unwrap();
+    let start = places.data.with_file_name("start");
+    let (mut library, _) = Library::open(places).unwrap();
+    let shared =
+        library.projects(&ProjectFilter::default()).unwrap().into_iter().find(|p| p.name == "Shared");
+    let shared = shared.unwrap().id;
+    let Opened { mut project, mut document, .. } = create(&mut library, &me);
+    fs::write(start.with_file_name(format!("{me} ready")), "").unwrap();
+    while !start.exists() {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let mut turns = 0;
+    for round in 0..ROUNDS {
+        document.project.name = format!("{me} {round}");
+        library.save_draft(&project, &document).unwrap();
+        let saved = library.save(&mut project, &document, OnConflict::Stop).unwrap();
+        assert!(saved.catalogue_error.is_none(), "{saved:?}");
+        library.add_version(&project, &document, VersionReason::Auto, None).unwrap().unwrap();
+        let report = library.rescan().unwrap();
+        assert!(report.problems.is_empty() && report.missing.is_empty(), "{report:?}");
+        assert!(report.copies.is_empty(), "{report:?}");
+        library.drafts().unwrap();
+
+        // Both want this one. Whoever has it adds one to what the last one left.
+        match library.open_project(&shared, None, Mode::Edit) {
+            Ok(mut opened) => {
+                let count: usize = opened.document.project.description.parse().unwrap();
+                opened.document.project.description = (count + 1).to_string();
+                let _ = library.save(&mut opened.project, &opened.document, OnConflict::Stop).unwrap();
+                turns += 1;
+            }
+            Err(Error::InUse) => {}
+            Err(error) => panic!("{error:?}"),
+        }
+    }
+    println!("turns={turns};");
+}
+
+#[test]
+fn two_running_apps_share_a_library_without_losing_anything() {
+    let place = Place::new();
+    let mut library = place.open();
+    let mut document = design("Shared");
+    document.project.description = "0".into();
+    let shared = library.create_project(document, &NewProject::default()).unwrap().project.id().clone();
+    let apps: Vec<_> = ["North", "South"]
+        .into_iter()
+        .map(|name| {
+            Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "tests::busy_child", "--ignored", "--nocapture"])
+                .env("NEXMAP_TEST_DIR", place.dir.path())
+                .env("NEXMAP_TEST_NAME", name)
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .unwrap()
+        })
+        .collect();
+    // Neither starts until both are running, so that they truly run at once.
+    let ready = |name: &str| place.dir.path().join(format!("{name} ready")).exists();
+    let from = Instant::now();
+    while !(ready("North") && ready("South")) && from.elapsed().as_secs() < 60 {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    fs::write(place.dir.path().join("start"), "").unwrap();
+    let mut turns = 0;
+    for app in apps {
+        let output = app.wait_with_output().unwrap();
+        let said = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "{said}\n{}", String::from_utf8_lossy(&output.stderr));
+        let count = said.split_once("turns=").unwrap().1.split_once(';').unwrap().0;
+        turns += count.parse::<usize>().unwrap();
+    }
+
+    // The list is right as it stands: the last word on each project came from its save.
+    let list = library.projects(&ProjectFilter { sort: ProjectSort::Name, ..Default::default() }).unwrap();
+    assert_eq!(
+        names(&list),
+        [&*format!("North {}", ROUNDS - 1), "Shared", &*format!("South {}", ROUNDS - 1)]
+    );
+    for project in &list {
+        assert_eq!(read_design(&project.path).project.name, project.name);
+        assert!(!project.has_draft && !project.missing);
+        let kept = if project.id == shared { 0 } else { ROUNDS };
+        let versions = library.versions(&project.id).unwrap();
+        assert_eq!(versions.len(), kept);
+        versions.iter().for_each(|v| drop(library.load_version(&project.id, &v.id).unwrap()));
+    }
+    let opened = library.open_project(&shared, None, Mode::Edit).unwrap();
+    assert_eq!(opened.document.project.description, turns.to_string());
+    assert!(turns > 0);
+    let check: String = library.conn.query_row("PRAGMA integrity_check", [], |r| r.get(0)).unwrap();
+    assert_eq!(check, "ok");
 }

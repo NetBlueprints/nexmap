@@ -3,8 +3,10 @@
 use std::{
     collections::HashMap,
     fs::{self, File, OpenOptions},
+    io::ErrorKind,
     path::{Path, PathBuf},
     sync::{Arc, Weak},
+    time::Duration,
 };
 
 use nexmap_model::Id;
@@ -15,8 +17,8 @@ use serde_json::Value;
 use time::{Date, format_description::StaticFormatDescription, macros::format_description};
 
 use crate::{
-    Activity, ActivityKind, CatalogueState, Counts, Error, Folder, MatchKind, Millis, Project,
-    ProjectDetails, ProjectFilter, ProjectSort, Result, Status, Tag,
+    Activity, ActivityKind, CatalogueState, Counts, Error, FileFate, Folder, MatchKind, Millis, Project,
+    ProjectDetails, ProjectFilter, ProjectSort, Result, SetAside, Status, Tag,
     design::{Facts, tidy_name},
     files::{self, EditLock, Expect, Stamp},
     now, schema,
@@ -138,6 +140,18 @@ impl Library {
         files::write(&self.data.join(PLACES_FILE), text.as_bytes(), Expect::Anything)?;
         self.folder = folder;
         Ok(())
+    }
+
+    /// Damaged catalogues kept when a new one was made. Protecting a project does not
+    /// reach into them: they are too damaged to change safely.
+    pub fn set_aside_catalogues(&self) -> Result<Vec<SetAside>> {
+        schema::kept_aside(&self.data)
+    }
+
+    /// Deletes every catalogue in `set_aside_catalogues` for good, with the notes, tasks,
+    /// versions and drafts only they hold. Ask first.
+    pub fn delete_set_aside(&mut self) -> Result<()> {
+        self.set_aside_catalogues()?.iter().try_for_each(schema::delete_aside)
     }
 
     // ---------- settings ----------
@@ -528,16 +542,24 @@ impl Library {
 
     /// Deletes a project in the trash for good: its file, tasks, versions and drafts.
     ///
-    /// The file is deleted only if it still holds this project. Returns whether it was.
+    /// The file is deleted only if it still holds this project. Where the path is a link,
+    /// the file it names is the project's file, as it is for saving, so both go.
     /// Copies elsewhere are never touched.
-    pub fn delete_forever(&mut self, project: &Id) -> Result<bool> {
+    pub fn delete_forever(&mut self, project: &Id) -> Result<FileFate> {
         let row = entry(&self.conn, project)?;
         if !row.trashed {
             return Err(Error::NotInTrash);
         }
         let _lock = self.edit_lock(project)?;
-        let ours = match files::read(&row.path) {
-            Err(Error::FileMissing { .. }) => false,
+        let real = match fs::canonicalize(&row.path) {
+            Ok(real) => real,
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                self.purge(project)?;
+                return Ok(FileFate::NotFound(row.path));
+            }
+            Err(e) => return Err(Error::io("read", row.path, e)),
+        };
+        let ours = match files::read(&real) {
             Err(e) => return Err(e),
             Ok((_, stamp)) if row.hash.as_deref() == Some(&stamp.hash) => true,
             Ok((bytes, _)) if crate::vault::is_protected(&bytes) => {
@@ -546,10 +568,14 @@ impl Library {
             Ok((bytes, _)) => crate::design::parse(&bytes).is_ok_and(|l| l.document.project.id == *project),
         };
         if ours {
-            fs::remove_file(&row.path).map_err(|e| Error::io("delete", &row.path, e))?;
+            fs::remove_file(&real).map_err(|e| Error::io("delete", &real, e))?;
+            if files::is_link(&row.path) {
+                // It leads nowhere now. Left behind, it still would not hold the design.
+                let _ = fs::remove_file(&row.path);
+            }
         }
         self.purge(project)?;
-        Ok(ours)
+        Ok(if ours { FileFate::Deleted } else { FileFate::Kept(row.path) })
     }
 
     /// Takes a project out of the catalogue, with its tasks and versions, and leaves its file alone.
@@ -575,6 +601,17 @@ impl Library {
     }
 
     pub(crate) fn edit_lock(&self, project: &Id) -> Result<EditLock> {
+        // Another window may hold it for an instant, to see whether the project is open.
+        for _ in 0..5 {
+            match self.edit_lock_now(project) {
+                Err(Error::InUse) => std::thread::sleep(Duration::from_millis(20)),
+                result => return result,
+            }
+        }
+        self.edit_lock_now(project)
+    }
+
+    pub(crate) fn edit_lock_now(&self, project: &Id) -> Result<EditLock> {
         EditLock::take(&self.data.join("locks"), project)
     }
 
@@ -624,6 +661,17 @@ pub(crate) fn plain_path(path: &Path) -> Result<PathBuf> {
     let plain = folder.join(name);
     path_text(&plain)?;
     Ok(plain)
+}
+
+/// [`plain_path`], but for a link the file it names. A path with nothing there yet, or
+/// a link that leads nowhere, stays as it is.
+pub(crate) fn real_path(path: &Path) -> Result<PathBuf> {
+    let plain = plain_path(path)?;
+    match fs::canonicalize(&plain) {
+        Ok(real) => path_text(&real).map(PathBuf::from),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(plain),
+        Err(e) => Err(Error::io("open", plain, e)),
+    }
 }
 
 pub(crate) fn path_text(path: &Path) -> Result<&str> {

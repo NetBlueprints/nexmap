@@ -1,11 +1,14 @@
 //! Changes to the library: shown at once, made in the background, and undoable.
 
-use std::path::PathBuf;
+use std::{collections::HashSet, path::PathBuf, sync::Arc};
 
 use gpui_kit::*;
-use nexmap_library::{Error, Library, NewTask, Priority, Project, ProjectDetails, Status, Task, TaskState};
+use nexmap_library::{
+    Error, FileFate, Library, NewTask, Priority, Project, ProjectDetails, Status, Task, TaskState,
+};
 use nexmap_model::Id;
 use time::Date;
+use zeroize::Zeroizing;
 
 use super::{
     data::{Snapshot, count},
@@ -27,7 +30,28 @@ type Work = Box<dyn FnOnce(&mut Library) -> Result<(), Error> + Send>;
 pub struct Undo {
     /// What was done, as "Moved to Sites".
     what: SharedString,
-    back: Work,
+    back: Back,
+}
+
+enum Back {
+    Work(Work),
+    /// The project's file has to be opened again. Its password is asked for again:
+    /// it is never kept here, where it would stay for as long as the step does.
+    Asks(Arc<Asks>),
+}
+
+impl From<Work> for Back {
+    fn from(work: Work) -> Self {
+        Self::Work(work)
+    }
+}
+
+/// Work that needs the project's password. It may be tried again after a wrong one.
+type Unlocked = Box<dyn Fn(&mut Library, &str) -> Result<(), Error> + Send + Sync>;
+
+struct Asks {
+    project: String,
+    work: Unlocked,
 }
 
 /// What came of a change.
@@ -36,12 +60,14 @@ pub struct Outcome {
     /// Things that could not be done, each with its reason.
     failed: Vec<String>,
     /// Absent when there is nothing to put back.
-    back: Option<Work>,
+    back: Option<Back>,
+    /// The step this put back, now that it has worked.
+    undone: Option<Arc<Asks>>,
 }
 
 impl Outcome {
     fn undone_by(back: impl FnOnce(&mut Library) -> Result<(), Error> + Send + 'static) -> Self {
-        Self { failed: Vec::new(), back: Some(Box::new(back)) }
+        Self { back: Some(Back::Work(Box::new(back))), ..Self::default() }
     }
 }
 
@@ -86,6 +112,28 @@ fn each(
     (done, failed)
 }
 
+/// A file named in the warning before deleting.
+fn doomed(project: &Project) -> SharedString {
+    let path = project.path.display();
+    if project.missing { format!("{path} (not found)").into() } else { path.to_string().into() }
+}
+
+/// What to say when a project is gone but its file is not, or may not be.
+fn file_left(fate: FileFate, known: bool) -> Option<String> {
+    match fate {
+        FileFate::Deleted => None,
+        FileFate::NotFound(_) if known => None,
+        FileFate::NotFound(path) => Some(format!(
+            "The project is deleted, but there was no file at {}. If it is on a disk that is not connected, it is still there.",
+            path.display()
+        )),
+        FileFate::Kept(path) => Some(format!(
+            "The project is deleted, but {} now holds something else, so that file was left alone.",
+            path.display()
+        )),
+    }
+}
+
 impl Home {
     /// Makes a change. `guess` shows it on screen straight away; the library's own
     /// answer replaces the guess when it comes.
@@ -123,6 +171,9 @@ impl Home {
 
     fn settle(&mut self, said: Said, outcome: Outcome, cx: &mut Context<Self>) {
         self.dialog = self.dialog.take().filter(|d| !d.busy);
+        if let Some(done) = outcome.undone {
+            self.undo.retain(|u| !matches!(&u.back, Back::Asks(step) if Arc::ptr_eq(step, &done)));
+        }
         let undoable = outcome.back.is_some();
         if let Some(back) = outcome.back {
             self.undo.push(Undo { what: said.title.clone(), back });
@@ -157,11 +208,54 @@ impl Home {
     }
 
     pub(super) fn undo_last(&mut self, cx: &mut Context<Self>) {
-        let Some(undo) = self.undo.pop() else { return };
+        if let Some(Undo { what, back: Back::Asks(step) }) = self.undo.last() {
+            // The step stays until it has worked, so calling the question off loses nothing.
+            let (what, step) = (what.clone(), step.clone());
+            return self.ask_to_undo(what, step, cx);
+        }
+        let Some(Undo { what, back: Back::Work(back) }) = self.undo.pop() else { return };
         self.toast = None;
-        let said = Said::new("Undone", undo.what).with(Sound::Undo);
-        let back = undo.back;
+        let said = Said::new("Undone", what).with(Sound::Undo);
         self.change(said, |_| {}, move |l| back(l).map(|()| Outcome::default()), cx);
+    }
+
+    /// Asks for the password that putting a change back needs.
+    fn ask_to_undo(&mut self, what: SharedString, step: Arc<Asks>, cx: &mut Context<Self>) {
+        if self.dialog.is_some() {
+            return;
+        }
+        self.toast = None;
+        cx.notify();
+        let home = cx.weak_entity();
+        // Undo is called without its window, and there is only one.
+        cx.defer(move |cx| {
+            let Some(window) = cx.active_window().or_else(|| cx.windows().into_iter().next()) else { return };
+            let ask = Ask {
+                title: "Undo the change?".into(),
+                hint: format!("{} is protected. Enter its password to undo this: {what}.", step.project)
+                    .into(),
+                label: "",
+                value: String::new(),
+                verb: "Undo",
+                password: true,
+            };
+            let act = move |this: &mut Self, answer: Answer, cx: &mut Context<Self>| {
+                let Some(password) = answer.password else { return };
+                let step = step.clone();
+                this.change(
+                    Said::new("Undone", what.clone()).with(Sound::Undo),
+                    |_| {},
+                    move |l| {
+                        (step.work)(l, &password)?;
+                        Ok(Outcome { undone: Some(step), ..Outcome::default() })
+                    },
+                    cx,
+                );
+            };
+            let _ = window.update(cx, |_, window, cx| {
+                home.update(cx, |this, cx| this.ask(ask, window, cx, act)).ok();
+            });
+        });
     }
 
     /// Ids with names, for work that has to say which one failed.
@@ -193,7 +287,7 @@ impl Home {
             move |l| {
                 let (done, failed) = each(l, &named, |l, id| l.set_pinned(id, pin));
                 let back: Work = Box::new(move |l| done.iter().try_for_each(|id| l.set_pinned(id, !pin)));
-                Ok(Outcome { failed, back: Some(back) })
+                Ok(Outcome { failed, back: Some(back.into()), ..Outcome::default() })
             },
             cx,
         );
@@ -215,7 +309,7 @@ impl Home {
                 let (_, failed) = each(l, &named, |l, id| l.set_status(id, status));
                 let back: Work =
                     Box::new(move |l| before.iter().try_for_each(|(id, s)| l.set_status(id, *s)));
-                Ok(Outcome { failed, back: Some(back) })
+                Ok(Outcome { failed, back: Some(back.into()), ..Outcome::default() })
             },
             cx,
         );
@@ -244,7 +338,7 @@ impl Home {
                 let back: Work = Box::new(move |l| {
                     before.iter().try_for_each(|(id, folder)| l.set_project_folder(id, folder.as_ref()))
                 });
-                Ok(Outcome { failed, back: Some(back) })
+                Ok(Outcome { failed, back: Some(back.into()), ..Outcome::default() })
             },
             cx,
         );
@@ -281,7 +375,7 @@ impl Home {
                 });
                 let back: Work =
                     Box::new(move |l| before.iter().try_for_each(|(id, tags)| l.set_project_tags(id, tags)));
-                Ok(Outcome { failed, back: Some(back) })
+                Ok(Outcome { failed, back: Some(back.into()), ..Outcome::default() })
             },
             cx,
         );
@@ -347,13 +441,18 @@ impl Home {
         self.ask(ask, window, cx, move |this, answer, cx| {
             let Answer { text, password } = answer;
             let (id, before, name) = (id.clone(), project.name.clone(), text.clone());
-            // Undoing a rename must open the file again, so it needs the password too.
             this.change(
                 Said::new("Renamed", format!("{before} is now {name}")),
                 |_| {},
                 move |l| {
-                    l.rename_project(&id, &text, password.as_deref())?;
-                    Ok(Outcome::undone_by(move |l| l.rename_project(&id, &before, password.as_deref())))
+                    l.rename_project(&id, &text, password.as_ref().map(|p| p.as_str()))?;
+                    if password.is_none() {
+                        return Ok(Outcome::undone_by(move |l| l.rename_project(&id, &before, None)));
+                    }
+                    let work =
+                        move |l: &mut Library, password: &str| l.rename_project(&id, &before, Some(password));
+                    let step = Asks { project: text, work: Box::new(work) };
+                    Ok(Outcome { back: Some(Back::Asks(Arc::new(step))), ..Outcome::default() })
                 },
                 cx,
             );
@@ -383,12 +482,12 @@ impl Home {
         });
     }
 
-    fn copy(&mut self, id: Id, name: String, password: Option<String>, cx: &mut Context<Self>) {
+    fn copy(&mut self, id: Id, name: String, password: Option<Zeroizing<String>>, cx: &mut Context<Self>) {
         self.change(
             Said::new("Duplicated", name.clone()).with(Sound::Place),
             |_| {},
             move |l| {
-                let made = l.duplicate_project(&id, &name, password.as_deref())?;
+                let made = l.duplicate_project(&id, &name, password.as_ref().map(|p| p.as_str()))?;
                 Ok(Outcome::undone_by(move |l| l.trash_project(&made)))
             },
             cx,
@@ -410,10 +509,10 @@ impl Home {
             |data| data.remove(&ids),
             move |l| {
                 let (done, failed) = each(l, &named, |l, id| l.trash_project(id));
-                let back: Option<Work> = (!done.is_empty()).then(|| {
-                    Box::new(move |l: &mut Library| done.iter().try_for_each(|id| l.restore_project(id))) as _
+                let back = (!done.is_empty()).then(|| {
+                    Back::Work(Box::new(move |l| done.iter().try_for_each(|id| l.restore_project(id))))
                 });
-                Ok(Outcome { failed, back })
+                Ok(Outcome { failed, back, ..Outcome::default() })
             },
             cx,
         );
@@ -435,10 +534,7 @@ impl Home {
     /// Asks before deleting files, and says which.
     pub(super) fn confirm_delete(&mut self, id: Id, window: &mut Window, cx: &mut Context<Self>) {
         let Some(project) = self.data.trashed.iter().find(|p| p.id == id).cloned() else { return };
-        let mut lines: Vec<SharedString> = vec![project.path.display().to_string().into()];
-        if project.missing {
-            lines = vec![format!("{} (already gone)", project.path.display()).into()];
-        }
+        let lines = vec![doomed(&project)];
         self.confirm(
             format!("Delete {} for good?", project.name),
             "This deletes the file below, and the project's tasks, notes and versions.",
@@ -453,7 +549,7 @@ impl Home {
     pub(super) fn confirm_empty_trash(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let all: Vec<(Id, String)> =
             self.data.trashed.iter().map(|p| (p.id.clone(), p.name.clone())).collect();
-        let lines = self.data.trashed.iter().map(|p| p.path.display().to_string().into()).collect();
+        let lines = self.data.trashed.iter().map(|p| doomed(p)).collect();
         self.confirm(
             format!("Delete {} for good?", count(all.len(), "project")),
             "This deletes the files below, and every task, note and version that goes with them.",
@@ -471,12 +567,20 @@ impl Home {
             _ => count(all.len(), "project"),
         };
         let gone: Vec<Id> = all.iter().map(|(id, _)| id.clone()).collect();
+        // Those the question already said would not be found.
+        let known: HashSet<Id> =
+            self.data.trashed.iter().filter(|p| p.missing).map(|p| p.id.clone()).collect();
         self.change(
             Said::new("Deleted for good", detail).with(Sound::Delete),
             move |data| data.trashed.retain(|p| !gone.contains(&p.id)),
             move |l| {
-                let (_, failed) = each(l, &all, |l, id| l.delete_forever(id).map(drop));
-                Ok(Outcome { failed, back: None })
+                let mut left = Vec::new();
+                let (_, mut failed) = each(l, &all, |l, id| {
+                    left.extend(file_left(l.delete_forever(id)?, known.contains(id)));
+                    Ok(())
+                });
+                failed.extend(left);
+                Ok(Outcome { failed, ..Outcome::default() })
             },
             cx,
         );
@@ -602,12 +706,14 @@ impl Home {
         let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let adopt = {
             let name = name.clone();
-            move |this: &mut Self, password: Option<String>, cx: &mut Context<Self>| {
+            move |this: &mut Self, password: Option<Zeroizing<String>>, cx: &mut Context<Self>| {
                 let path = path.clone();
                 this.change(
                     Said::new("Now a project of its own", name.clone()).with(Sound::Success),
                     |_| {},
-                    move |l| l.adopt_copy(&path, password.as_deref()).map(|_| Outcome::default()),
+                    move |l| {
+                        l.adopt_copy(&path, password.as_ref().map(|p| p.as_str())).map(|_| Outcome::default())
+                    },
                     cx,
                 );
             }

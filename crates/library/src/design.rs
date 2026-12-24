@@ -17,7 +17,7 @@ const MAX_ID: usize = 200;
 pub(crate) fn parse(bytes: &[u8]) -> Result<Loaded> {
     let mut loaded = nexmap_model::load(bytes).map_err(|e| Error::BadProject(e.to_string()))?;
     let id = &mut loaded.document.project.id;
-    if id.as_str().is_empty() || id.as_str().len() > MAX_ID || id.as_str().contains('\0') {
+    if !is_sound(id) {
         return Err(Error::BadProject("Its project id is damaged.".into()));
     }
     // The loader invents an id for a file without one, a new one each time. Take it from
@@ -33,8 +33,16 @@ fn holds(bytes: &[u8], word: &str) -> bool {
     bytes.windows(word.len()).any(|w| w == word.as_bytes())
 }
 
-/// The text of a `.nexmap` file.
+fn is_sound(id: &Id) -> bool {
+    !id.as_str().is_empty() && id.as_str().len() <= MAX_ID && !id.as_str().contains('\0')
+}
+
+/// The text of a `.nexmap` file. Refuses what [`parse`] would not read back, so it is
+/// called before anything on disk is replaced.
 pub(crate) fn write(doc: &Document) -> Result<String> {
+    if !is_sound(&doc.project.id) {
+        return Err(Error::BadProject("Its project id is damaged.".into()));
+    }
     nexmap_model::to_json(doc).map_err(|e| Error::BadProject(e.to_string()))
 }
 

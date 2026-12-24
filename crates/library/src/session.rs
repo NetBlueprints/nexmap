@@ -15,7 +15,7 @@ use crate::{
     VersionReason,
     design::{self, Facts, tidy_name},
     files::{self, EditLock, Expect, Hash, Stamp},
-    library::{chore_due, entry, id, index_details, log, path_text, plain_path, record, remove},
+    library::{chore_due, entry, id, index_details, log, path_text, plain_path, real_path, record, remove},
     now,
     seal::{settle, store_keys, stored_keys},
     vault::{Envelope, Keyring, Lock, is_protected},
@@ -216,12 +216,21 @@ impl Library {
         if row.trashed {
             return Err(Error::InTrash);
         }
-        let Loaded { doc, stamp, lock, migrated_from, repairs } = load(&row.path, with_password(password))?;
-        let actual = doc.project.id.clone();
+        let mut loaded = load(&row.path, with_password(password))?;
+        let actual = loaded.doc.project.id.clone();
         if actual != *project && row.known {
             return Err(Error::FileMissing { path: row.path });
         }
         let edit = if mode == Mode::Edit { Some(self.edit_lock(&actual)?) } else { None };
+        // The id in the file says which lock to take, so it had to be read first. Another
+        // window may have saved and closed the project in between.
+        if edit.is_some() && files::read(&row.path)?.1.hash != loaded.stamp.hash {
+            loaded = load(&row.path, with_password(password))?;
+            if loaded.doc.project.id != actual {
+                return Err(Error::Conflict { path: row.path });
+            }
+        }
+        let Loaded { doc, stamp, lock, migrated_from, repairs } = loaded;
         if !row.known {
             self.claim(project, &actual, &row.path)?;
         }
@@ -293,7 +302,7 @@ impl Library {
         project.check(document)?;
         let bytes = contents(document, project.ring.file.as_ref())?;
         project.hash = self.replace_file(project, &bytes, on_conflict)?.hash;
-        Ok(Saved { catalogue_error: self.after_save(project, document).err() })
+        Ok(Saved { catalogue_error: self.after_save(project, document).err(), old_catalogues: Vec::new() })
     }
 
     /// Writes over the project's own file, minding changes made by anything else.
@@ -352,7 +361,8 @@ impl Library {
 
     /// Saves the open project to another file and carries on in that one. The old file
     /// stays, and is listed as a copy. With `replace`, a file already there is replaced:
-    /// ask first. A file belonging to another project in the library never is.
+    /// ask first. A file belonging to another project in the library never is, even when
+    /// `path` is a link to it.
     pub fn save_to(
         &mut self,
         project: &mut OpenProject,
@@ -361,33 +371,47 @@ impl Library {
         replace: bool,
     ) -> Result<Saved> {
         project.check(document)?;
-        let path = plain_path(path)?;
-        let real = fs::canonicalize(&path).ok();
-        if real.is_some() && real == fs::canonicalize(&project.path).ok() {
+        let path = real_path(path)?;
+        let taken = path.exists();
+        if taken && path == real_path(&project.path)? {
             return self.save(project, document, OnConflict::Stop);
         }
-        let of_another: bool = self.conn.query_row(
-            "SELECT EXISTS (SELECT 1 FROM projects WHERE path = ?1 AND id != ?2)",
-            params![path_text(&path)?, project.id.as_str()],
-            |r| r.get(0),
-        )?;
-        let expect =
-            if replace && !(of_another && real.is_some()) { Expect::Anything } else { Expect::Absent };
+        let expect = if replace && !(taken && self.is_of_another(&path, &project.id)?) {
+            Expect::Anything
+        } else {
+            Expect::Absent
+        };
         let stamp = files::write(&path, &contents(document, project.ring.file.as_ref())?, expect)?;
         project.path = path;
         project.hash = stamp.hash;
-        Ok(Saved { catalogue_error: self.after_save(project, document).err() })
+        Ok(Saved { catalogue_error: self.after_save(project, document).err(), old_catalogues: Vec::new() })
+    }
+
+    /// Whether a project other than this one keeps its design in the file at `real`,
+    /// by that path or through a link.
+    fn is_of_another(&self, real: &Path, project: &Id) -> Result<bool> {
+        let mut others = self.conn.prepare_cached("SELECT path FROM projects WHERE id != ?1")?;
+        let mut rows = others.query([project.as_str()])?;
+        while let Some(r) = rows.next()? {
+            let other = PathBuf::from(r.get::<_, String>(0)?);
+            if other == real || (files::is_link(&other) && fs::canonicalize(&other).is_ok_and(|o| o == real))
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Changes the name inside a project that is not open. Its file keeps its name.
     pub fn rename_project(&mut self, project: &Id, name: &str, password: Option<&str>) -> Result<()> {
         let name = tidy_name(name).ok_or(Error::NameNeeded)?;
+        // Before reading, so that what is read is not about to be replaced.
+        let _edit = self.edit_lock(project)?;
         let row = entry(&self.conn, project)?;
         let Loaded { mut doc, stamp: before, lock, .. } = load(&row.path, with_password(password))?;
         if doc.project.id != *project {
             return Err(Error::FileMissing { path: row.path });
         }
-        let _edit = self.edit_lock(project)?;
         doc.project.name.clone_from(&name);
         doc.project.updated_at = timestamp();
         let lock = lock.as_ref();
@@ -404,12 +428,17 @@ impl Library {
     }
 
     /// Moves or renames the file of a project that is not open. Never replaces a file.
+    /// Where the project's path is a link, the file it names moves and the link goes.
     pub fn move_project_file(&mut self, project: &Id, to: &Path) -> Result<()> {
         let to = plain_path(to)?;
         let text = path_text(&to)?;
         let _edit = self.edit_lock(project)?;
         let row = entry(&self.conn, project)?;
-        files::relocate(&row.path, &to)?;
+        let from = fs::canonicalize(&row.path).map_err(|e| Error::io("move", &row.path, e))?;
+        files::relocate(&from, &to)?;
+        if files::is_link(&row.path) {
+            let _ = fs::remove_file(&row.path);
+        }
         let stem = to.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let tx = self.write()?;
         tx.execute(
@@ -437,7 +466,8 @@ impl Library {
 
     /// Makes a copy found by a scan into a separate project, by giving the file a new project id.
     pub fn adopt_copy(&mut self, path: &Path, password: Option<&str>) -> Result<Id> {
-        let path = &*plain_path(path)?;
+        // Through a link this could be a project's own file, which must keep its id.
+        let path = &*real_path(path)?;
         let text = path_text(path)?;
         let owner: Option<(Id, bool)> = self
             .conn
@@ -501,7 +531,7 @@ impl Library {
             Ok(DraftInfo { project: id(r, 0)?, project_name: r.get(1)?, saved_at: r.get(2)? })
         })?;
         let mut list: Vec<DraftInfo> = rows.collect::<Result<_, _>>()?;
-        list.retain(|d| self.edit_lock(&d.project).is_ok());
+        list.retain(|d| self.edit_lock_now(&d.project).is_ok());
         Ok(list)
     }
 
@@ -532,7 +562,8 @@ impl Library {
     /// Sets, changes or (with `None`) removes the password, saving the design as it is now.
     ///
     /// Notes, tasks, the cover, drafts and versions already in the catalogue follow suit.
-    /// There is no recovery for a lost password: say so before calling this.
+    /// There is no recovery for a lost password: say so before calling this. Damaged
+    /// catalogues kept from before do not follow: see `Saved::old_catalogues`.
     pub fn set_password(
         &mut self,
         project: &mut OpenProject,
@@ -556,7 +587,13 @@ impl Library {
         self.hold_keys(&project.id.clone(), &project.ring);
         let catalogue_error = self.after_password(project, document, keys).err();
         self.finish_chores();
-        Ok(Saved { catalogue_error })
+        let old_catalogues = if project.is_protected() {
+            // The password is set either way, so failing to look is not failing.
+            self.set_aside_catalogues().unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        Ok(Saved { catalogue_error, old_catalogues })
     }
 
     fn after_password(

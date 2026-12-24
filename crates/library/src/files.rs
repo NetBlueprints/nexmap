@@ -158,7 +158,12 @@ pub(crate) fn write(path: &Path, bytes: &[u8], expect: Expect) -> Result<Stamp> 
     stage(path, bytes)?.commit(expect)
 }
 
-/// Moves a file without ever replacing another.
+pub(crate) fn is_link(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink())
+}
+
+/// Moves a file without ever replacing another. `from` must not be a link: a link
+/// may only lead somewhere from the folder it is in.
 pub(crate) fn relocate(from: &Path, to: &Path) -> Result<()> {
     match fs::hard_link(from, to) {
         Ok(()) => {}

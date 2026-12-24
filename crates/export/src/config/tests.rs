@@ -508,3 +508,15 @@ fn two_thousand_switches_are_written_quickly() {
     // About a second unoptimised; loose for a busy machine.
     assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
 }
+
+#[test]
+fn devices_with_one_name_get_a_file_each_without_counting_up_every_time() {
+    let mut names = UsedNames::default();
+    assert_eq!(names.unique("sw-3.cfg".into()), "sw-3.cfg");
+    let first: Vec<_> = ["sw.cfg", "SW.cfg", "sw.cfg", "sw-3.cfg"].map(|n| names.unique(n.into())).into();
+    assert_eq!(first, ["sw.cfg", "SW-2.cfg", "sw-4.cfg", "sw-3-2.cfg"]);
+    let mut names = UsedNames::default();
+    let all: HashSet<String> = (0..20_000).map(|_| names.unique("sw.cfg".into())).collect();
+    assert_eq!(all.len(), 20_000);
+    assert_eq!(names.tried, 20_000);
+}
