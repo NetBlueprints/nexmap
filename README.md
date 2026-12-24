@@ -1,17 +1,47 @@
+<p align="center"><img src="packaging/icon.svg" width="88" alt=""></p>
 <h1 align="center">NexMap</h1>
-
 <p align="center">Draw your network. See it think.</p>
 
-NexMap is a desktop app for designing networks and server racks. It understands
-what you draw: it checks addresses, finds single points of failure and tells you
-what would break, while you work.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.png">
+    <img src="docs/images/hero-light.png" alt="The network editor: a small office network coloured by VLAN, with a device library on the left and details on the right">
+  </picture>
+</p>
 
-It runs on Linux, macOS and Windows, is written in Rust, and draws with the GPU
-through [gpui-kit](https://gpui-kit.com).
+NexMap is a free desktop app for designing networks and server racks on Linux,
+macOS and Windows. It understands what you draw: it checks addresses, finds
+single points of failure and shows what would break, while you work.
 
 > [!IMPORTANT]
-> NexMap is in early development. There is no release yet, and parts of the app
-> are not connected to the interface.
+> NexMap is new and has not reached version 1.0. Keep copies of work you care about.
+
+## What it does
+
+**See what breaks before it does.** Fail any device and watch who loses their
+connection, and which backup paths take over.
+
+![A stress test: one switch has failed and eight devices are cut off](docs/images/stress-test.png)
+
+**Plan the racks too.** Place realistic gear, cable it port to port, and see what
+goes dark if a power feed fails.
+
+![Three racks with cabling, showing which units lose power when feed A fails](docs/images/racks.png)
+
+**Keep every project in order.** Folders, tags, tasks, milestones and versions, and
+one search across every device in every design. If the app or the computer stops,
+your unsaved work is there when you come back.
+
+![The project library: what needs doing, what needs attention, and recent projects](docs/images/library.png)
+
+**Hand it over.** Export pictures, PDF, full documentation, printable cable labels
+and starter device configurations. Import spreadsheets, Visio and draw.io files,
+scans, or what your switches print.
+
+![The export window with a preview of a network diagram](docs/images/export.png)
+
+It also checks rules you write in plain words, traces whether one device can reach
+another, plans subnets, compares versions, and shows your network in 3D.
 
 ## Private by design
 
@@ -21,7 +51,8 @@ the [web version](https://github.com/pateldev2511/NexMap) open here.
 
 ## Build it
 
-You need Rust 1.100 or newer and CMake.
+NexMap is written in Rust and draws with the GPU through
+[gpui-kit](https://gpui-kit.com). You need Rust 1.100 or newer and CMake.
 
 | System | Also needed |
 | --- | --- |
