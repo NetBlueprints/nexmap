@@ -1,0 +1,310 @@
+//! Lists for a spreadsheet.
+
+use nexmap_model::{Document, Id};
+use nexmap_rack::schedules::{self, Scope as RackScope};
+
+use crate::{
+    Export,
+    diagram::Scope,
+    names::{self, filled},
+    rules,
+};
+
+/// A cell that a spreadsheet shows as text. One that would start a formula gets a
+/// leading quote mark, so opening the file cannot run anything.
+pub fn cell(text: &str) -> String {
+    // The wide forms are read as formulas by some spreadsheets too.
+    const TRIGGERS: [char; 10] = ['=', '+', '-', '@', '\t', '\r', '＝', '＋', '－', '＠'];
+    let text: String = text.chars().filter(|c| *c != '\0').collect();
+    let mut out = if text.starts_with(TRIGGERS) { format!("'{text}") } else { text };
+    if out.contains([',', '"', '\n', '\r', ';', '\t']) {
+        out = format!("\"{}\"", out.replace('"', "\"\""));
+    }
+    out
+}
+
+fn table<'a>(titles: &[&str], rows: impl IntoIterator<Item = Vec<&'a str>>) -> String {
+    let line = |cells: &[&str]| cells.iter().map(|c| cell(c)).collect::<Vec<_>>().join(",");
+    let mut lines = vec![line(titles)];
+    lines.extend(rows.into_iter().map(|r| line(&r)));
+    lines.join("\r\n") + "\r\n"
+}
+
+fn file(document: &Document, suffix: &str, text: String) -> Export {
+    Export {
+        file_name: names::file_name(&format!("{} {suffix}", document.project.name), "csv"),
+        media_type: "text/csv",
+        // The mark tells Excel that the text is UTF-8.
+        bytes: format!("\u{feff}{text}").into_bytes(),
+        notes: Vec::new(),
+    }
+}
+
+fn own(text: &Option<String>) -> &str {
+    text.as_deref().unwrap_or_default()
+}
+
+fn covers(scope: &Scope, id: &Id) -> bool {
+    match scope {
+        Scope::Whole => true,
+        Scope::Only(ids) => ids.contains(id),
+    }
+}
+
+/// Every device. The columns are the ones the CSV import reads.
+pub fn inventory(document: &Document, scope: &Scope) -> Export {
+    let titles = [
+        "name",
+        "type",
+        "vendor",
+        "model",
+        "role",
+        "location",
+        "management_ip",
+        "status",
+        "serial",
+        "asset_tag",
+        "owner",
+        "warranty_expiry",
+        "notes",
+    ];
+    let rows = document.devices.iter().filter(|d| covers(scope, &d.id)).map(|d| {
+        vec![
+            d.name.as_str(),
+            d.device_type.label(),
+            own(&d.vendor),
+            own(&d.model),
+            own(&d.role),
+            own(&d.location),
+            own(&d.management_ip),
+            d.status.as_ref().map_or("active", |s| s.as_str()),
+            own(&d.serial),
+            own(&d.asset_tag),
+            own(&d.owner),
+            own(&d.warranty_expiry),
+            own(&d.notes),
+        ]
+    });
+    file(document, "inventory", table(&titles, rows))
+}
+
+/// Every link, by the names of its devices.
+pub fn links(document: &Document, scope: &Scope) -> Export {
+    let titles = [
+        "name",
+        "source",
+        "source_interface",
+        "target",
+        "target_interface",
+        "type",
+        "bandwidth",
+        "vlan",
+        "native_vlan",
+        "mode",
+        "lacp",
+        "circuit_id",
+    ];
+    let rows = document
+        .links
+        .iter()
+        .filter(|l| covers(scope, &l.source_id) && covers(scope, &l.target_id))
+        .map(|l| {
+            let end = |id: &Id, iface: Option<&Id>, typed: &'_ Option<String>| {
+                let device = document.devices.get(id.as_str());
+                let port = iface.and_then(|i| device?.interface(i.as_str())).map(|i| i.name.clone());
+                let port = filled(port.as_deref()).map(str::to_owned).or(typed.clone()).unwrap_or_default();
+                (device.map_or("", |d| d.name.as_str()), port)
+            };
+            let (a, a_port) = end(&l.source_id, l.source_iface_id.as_ref(), &l.source_interface);
+            let (b, b_port) = end(&l.target_id, l.target_iface_id.as_ref(), &l.target_interface);
+            let mode = l.mode.as_ref().map_or("", |m| m.as_str());
+            [own(&l.name), a, &a_port, b, &b_port, own(&l.link_type), own(&l.bandwidth), own(&l.vlan)]
+                .into_iter()
+                .chain([own(&l.native_vlan), mode, own(&l.lacp), own(&l.circuit_id)])
+                .map(str::to_owned)
+                .collect::<Vec<String>>()
+        });
+    let rows: Vec<Vec<String>> = rows.collect();
+    file(document, "links", table(&titles, borrow(&rows)))
+}
+
+fn borrow(rows: &[Vec<String>]) -> impl Iterator<Item = Vec<&str>> {
+    rows.iter().map(|r| r.iter().map(String::as_str).collect())
+}
+
+/// Every declared rule, with a row for each thing that breaks it. Always the whole
+/// design.
+pub fn rules(document: &Document) -> Export {
+    let report = rules::report(document);
+    let rows = report.iter().flat_map(|e| {
+        let status = e.status.label();
+        let row = move |object, reason| vec![e.label.as_str(), e.kind.as_str(), status, object, reason];
+        let mut rows: Vec<_> = e.offenders.iter().map(|o| row(o.name.as_str(), o.reason.as_str())).collect();
+        if rows.is_empty() {
+            rows.push(row("", e.detail.as_str()));
+        }
+        rows
+    });
+    file(document, "rules", table(&["rule", "kind", "status", "object", "reason"], rows))
+}
+
+/// "cables", or "CR1-A cables" for one rack.
+fn suffix(document: &Document, scope: RackScope, what: &str) -> String {
+    let rack = match scope {
+        RackScope::Rack(id) => document.racks.get(id).map(|r| r.name.as_str()),
+        RackScope::All => None,
+    };
+    rack.map_or(what.to_owned(), |r| format!("{} {what}", names::line(r, 60)))
+}
+
+/// Every patch cable: rack, unit and port at both ends, colour, label and length.
+pub fn cable_schedule(document: &Document, scope: RackScope) -> Export {
+    let titles = [
+        "color",
+        "label",
+        "from",
+        "from_rack",
+        "from_u",
+        "to",
+        "to_rack",
+        "to_u",
+        "cross_rack",
+        "vlan",
+        "length_ft",
+        "route",
+        "from_path",
+        "to_path",
+    ];
+    let rows = schedules::cable_rows(document, scope);
+    let rows = rows.iter().map(|r| {
+        vec![
+            r.colour.as_str(),
+            &r.label,
+            &r.from,
+            &r.from_rack,
+            &r.from_units,
+            &r.to,
+            &r.to_rack,
+            &r.to_units,
+            &r.cross_rack,
+            &r.vlan,
+            &r.length_ft,
+            &r.route,
+            &r.from_path,
+            &r.to_path,
+        ]
+    });
+    file(document, &suffix(document, scope, "cables"), table(&titles, rows))
+}
+
+/// Which outlet every power cord goes to.
+pub fn power_cords(document: &Document, scope: RackScope) -> Export {
+    let rows = schedules::power_cord_rows(document, scope);
+    let rows = rows.iter().map(|r| vec![r.rack.as_str(), &r.device, &r.units, &r.feed, &r.strip, &r.outlet]);
+    let text = table(&["rack", "device", "u", "feed", "strip", "outlet"], rows);
+    file(document, &suffix(document, scope, "power cords"), text)
+}
+
+/// The load on every power strip and UPS, now and if the other feed fails.
+pub fn power_sources(document: &Document, scope: RackScope) -> Export {
+    let rows = schedules::power_source_rows(document, scope);
+    let rows = rows
+        .iter()
+        .map(|r| vec![r.rack.as_str(), &r.source, &r.feed, &r.rating, &r.load, &r.failover, &r.status]);
+    let text =
+        table(&["rack", "source", "feed", "rating", "load", "load_if_other_feed_fails", "status"], rows);
+    file(document, &suffix(document, scope, "power strips"), text)
+}
+
+/// A parts list for ordering, one row for each make and model, with a total.
+pub fn bill_of_materials(document: &Document, scope: RackScope) -> Export {
+    let materials = schedules::bill_of_materials(document, scope);
+    let number = |n: f64| if n > 0. { format!("{}", (n * 100.).round() / 100.) } else { String::new() };
+    let mut rows: Vec<Vec<String>> = materials
+        .rows
+        .iter()
+        .map(|r| {
+            vec![
+                r.quantity.to_string(),
+                r.vendor.clone(),
+                r.model.clone(),
+                r.device_type.label().to_owned(),
+                number(r.watts),
+                number(r.weight_kg),
+                r.price_usd.map(number).unwrap_or_default(),
+            ]
+        })
+        .collect();
+    let total = match (materials.priced, materials.quantity) {
+        (p, q) if p == q => "Total".to_owned(),
+        // A sum of some prices must not pass for the cost of everything.
+        (p, q) => format!("Total ({p} of {q} units have a price)"),
+    };
+    rows.push(vec![
+        materials.quantity.to_string(),
+        total,
+        String::new(),
+        String::new(),
+        number(materials.watts),
+        number(materials.weight_kg),
+        number(materials.price_usd),
+    ]);
+    let titles = ["quantity", "vendor", "model", "type", "watts", "weight_kg", "price_usd"];
+    file(document, &suffix(document, scope, "bill of materials"), table(&titles, borrow(&rows)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::office;
+
+    fn text(export: Export) -> String {
+        String::from_utf8(export.bytes).unwrap()
+    }
+
+    #[test]
+    fn a_cell_that_would_run_is_made_inert() {
+        for bad in ["=1+1", "+1", "-1", "@SUM(A1)", "\t=1", "\r=1", "＝1", "=cmd|' /C calc'!A0"] {
+            assert!(cell(bad).trim_start_matches('"').starts_with('\''), "{bad:?}");
+        }
+        assert_eq!(cell("\0=1"), "'=1");
+        assert_eq!(cell("a,\"b\"\nc"), "\"a,\"\"b\"\"\nc\"");
+        assert_eq!((cell("sw-01"), cell("10.0.0.1/24")), ("sw-01".into(), "10.0.0.1/24".into()));
+    }
+
+    #[test]
+    fn the_inventory_keeps_addresses_as_entered_and_follows_the_selection() {
+        let mut d = office();
+        d.devices.update("fw-01", |x| x.management_ip = Some("10.20.99.2/24".into()));
+        let all = text(inventory(&d, &Scope::Whole));
+        assert_eq!(all.lines().count(), 1 + d.devices.len());
+        assert!(all.contains("fw-01,Firewall,Juniper,SRX345,firewall,Harbour Street,10.20.99.2/24,active"));
+        let some = Scope::Only(["fw-01".into(), "core-01".into()].into());
+        assert_eq!(text(inventory(&d, &some)).lines().count(), 3);
+        let links = text(links(&d, &some));
+        assert_eq!(
+            links.lines().nth(1),
+            Some(",fw-01,ge-0/0/1,core-01,Twe1/0/1,,10G,\"10,20,30,40,99\",99,trunk,,")
+        );
+    }
+
+    #[test]
+    fn rack_lists_name_the_rack_they_cover() {
+        let d = office();
+        let one = cable_schedule(&d, RackScope::Rack("ra"));
+        assert_eq!(one.file_name, "Harbour Street CR1-A cables.csv");
+        assert!(text(one).contains("CR1-B"));
+        assert_eq!(text(cable_schedule(&d, RackScope::All)).lines().count(), 1 + d.rack_cables.len());
+        assert!(text(power_cords(&d, RackScope::All)).contains("pdu-a-a"));
+        assert!(text(power_sources(&d, RackScope::All)).contains("16 A × 230 V"));
+        let bom = text(bill_of_materials(&d, RackScope::All));
+        assert!(bom.lines().last().unwrap().contains("units have a price"), "{bom}");
+    }
+
+    #[test]
+    fn a_broken_rule_has_a_row_for_each_offender() {
+        let rows = text(rules(&office()));
+        assert!(rows.contains("No single point of failure,built-in,Broken,wh-sw,"), "{rows}");
+        assert!(rows.contains("Every subnet has a gateway,built-in,Met,,"));
+    }
+}

@@ -1,0 +1,223 @@
+//! What stands beside the drawing: the legend, the key to risks, and the
+//! blueprint's sheet and title block.
+
+use nexmap_model::{Document, Link, Point, Rect};
+use nexmap_plan::colour::LinePattern;
+
+use super::{DiagramOptions, Health, Look, Placed, View, dash};
+use crate::{
+    draw::{Anchor, Item, Paint, Text},
+    fonts::Font,
+    names,
+};
+
+pub(super) struct Panel {
+    pub width: f64,
+    pub height: f64,
+    pub items: Vec<Item>,
+}
+
+const ROW: f64 = 19.;
+const COLUMN: f64 = 236.;
+const HEAD: f64 = 32.;
+
+struct Row {
+    name: String,
+    detail: String,
+    count: usize,
+    swatch: Paint,
+}
+
+/// A titled list, in as many columns as fit beside a drawing this tall.
+fn panel(title: &str, unit: &str, rows: Vec<Row>, look: &Look, tall: f64) -> Panel {
+    let per_column = (((tall - HEAD - 10.) / ROW) as usize).max(12);
+    let columns = rows.len().div_ceil(per_column).max(1);
+    let width = columns as f64 * COLUMN;
+    let height = HEAD + rows.len().min(per_column) as f64 * ROW + 8.;
+    let mut items = vec![
+        Item::rect(0., 0., width, height, 4., Paint::fill(look.card).edge(look.edge, 1.)),
+        Item::line(&[Point { x: 0., y: 24. }, Point { x: width, y: 24. }], Paint::line(look.edge, 1.)),
+        Item::Text(Text { colour: look.muted, ..Text::eyebrow(12., 16., 9., title) }),
+        Item::Text(Text {
+            colour: look.muted,
+            anchor: Anchor::End,
+            ..Text::eyebrow(COLUMN - 12., 16., 9., unit)
+        }),
+    ];
+    for (i, row) in rows.into_iter().enumerate() {
+        let x = 12. + (i / per_column) as f64 * COLUMN;
+        let y = HEAD + (i % per_column) as f64 * ROW;
+        items.push(Item::rect(x, y + 2., 14., 10., 2.5, row.swatch));
+        let count = Text::new(x + COLUMN - 24., y + 11., 10., row.count.to_string())
+            .font(Font::Mono)
+            .colour(look.muted)
+            .anchor(Anchor::End);
+        let room = COLUMN - 24. - 24. - count.width() - 10.;
+        let name = Text::new(x + 24., y + 11., 11., row.name).colour(look.ink).fit(room);
+        let left = room - name.width() - 7.;
+        if !row.detail.is_empty() && left > 24. {
+            let detail = Text::new(x + 31. + name.width(), y + 11., 10., row.detail).colour(look.muted);
+            items.push(Item::Text(detail.fit(left)));
+        }
+        items.push(Item::Text(name));
+        items.push(Item::Text(count));
+    }
+    Panel { width, height, items }
+}
+
+pub(super) fn panels(
+    view: View,
+    health: Health,
+    placed: &[Placed],
+    links: &[(&Link, usize, usize)],
+    look: &Look,
+    tall: f64,
+) -> Vec<Panel> {
+    let mut out = Vec::new();
+    if let Some(view) = view {
+        // Counted from what is drawn, which may be only a part of the design.
+        let count = |key: &str| {
+            placed
+                .iter()
+                .filter(|p| p.tag.as_ref().is_some_and(|t| t.marks.iter().any(|m| m.key == key)))
+                .count()
+        };
+        let mut rows: Vec<Row> = view
+            .groups
+            .iter()
+            .map(|g| {
+                let hue = look.hue(g.style);
+                let fill = if g.style.line == LinePattern::Solid { 0.85 } else { 0.2 };
+                Row {
+                    name: names::short(&g.label, 40),
+                    detail: names::short(g.detail.as_deref().unwrap_or_default(), 60),
+                    count: count(&g.key),
+                    swatch: Paint::tint(hue, fill).edge(hue, 1.4).dashed(dash(g.style.line)),
+                }
+            })
+            .filter(|r| r.count > 0)
+            .collect();
+        let none = placed.iter().filter(|p| p.tag.is_none()).count();
+        if none > 0 {
+            let swatch = Paint::tint(look.muted, 0.06).edge(look.edge, 1.);
+            rows.push(Row { name: view.by.none_label().into(), detail: String::new(), count: none, swatch });
+        }
+        if !rows.is_empty() {
+            out.push(panel(view.by.label(), "Devices", rows, look, tall));
+        }
+    }
+    if let Some(health) = health {
+        let is = |ids: &[nexmap_model::Id]| links.iter().filter(|(l, ..)| ids.contains(&l.id)).count();
+        let row = |name: &str, count, colour| Row {
+            name: name.into(),
+            detail: String::new(),
+            count,
+            swatch: Paint::tint(colour, 0.2).edge(colour, 1.6),
+        };
+        let rows = vec![
+            row("Single point of failure", placed.iter().filter(|p| p.single_point).count(), look.warning),
+            row("Link with no backup", is(&health.critical_links), look.warning),
+            row("Links that disagree", is(&health.conflicting_links), look.bad),
+        ];
+        out.push(panel("Risks", "Found", rows, look, tall));
+    }
+    out
+}
+
+/// The grid and ruled border of a blueprint.
+pub(super) fn sheet(frame: Rect, look: &Look) -> Vec<Item> {
+    let mut items = Vec::new();
+    let longest = frame.width.max(frame.height);
+    // Coarser on a large sheet, so the grid is never more than a few hundred lines.
+    let mut step = 16.;
+    while longest / step > 240. {
+        step *= 5.;
+    }
+    for (step, opacity) in [(step, 0.06), (step * 5., 0.14)] {
+        let mut segs = Vec::new();
+        let first = |from: f64| (from / step).ceil() as i64;
+        for i in first(frame.x)..=((frame.x + frame.width) / step) as i64 {
+            let x = i as f64 * step;
+            segs.push(crate::draw::Seg::Move(Point { x, y: frame.y }));
+            segs.push(crate::draw::Seg::Line(Point { x, y: frame.y + frame.height }));
+        }
+        for i in first(frame.y)..=((frame.y + frame.height) / step) as i64 {
+            let y = i as f64 * step;
+            segs.push(crate::draw::Seg::Move(Point { x: frame.x, y }));
+            segs.push(crate::draw::Seg::Line(Point { x: frame.x + frame.width, y }));
+        }
+        items.push(Item::Path { segs, paint: Paint::line(look.ink, 1.).faded(opacity) });
+    }
+    let inset = |m: f64, width: f64| {
+        Item::rect(
+            frame.x + m,
+            frame.y + m,
+            frame.width - 2. * m,
+            frame.height - 2. * m,
+            0.,
+            Paint::line(look.muted, width),
+        )
+    };
+    items.push(inset(10., 1.4));
+    items.push(inset(14., 0.6));
+    items
+}
+
+pub(super) const TITLE_WIDTH: f64 = 372.;
+/// The strip a title block takes at the foot of the sheet.
+pub(super) const TITLE_HEIGHT: f64 = 74.;
+
+/// What the drawing is, how much it shows and when it was made.
+pub(super) fn title_block(
+    document: &Document,
+    options: &DiagramOptions,
+    frame: Rect,
+    devices: usize,
+    links: usize,
+    look: &Look,
+) -> Vec<Item> {
+    const HEIGHT: f64 = 82.;
+    let x = frame.x + frame.width - 14. - TITLE_WIDTH;
+    let y = frame.y + frame.height - 14. - HEIGHT;
+    let rule = |a: (f64, f64), b: (f64, f64)| {
+        Item::line(&[Point { x: a.0, y: a.1 }, Point { x: b.0, y: b.1 }], Paint::line(look.muted, 0.75))
+    };
+    let middle = y + 46.;
+    let mut items = vec![
+        Item::rect(x, y, TITLE_WIDTH, HEIGHT, 0., Paint::fill(look.card).edge(look.ink, 1.2)),
+        rule((x, middle), (x + TITLE_WIDTH, middle)),
+    ];
+    let mut cell = |x: f64, y: f64, label: &str, value: String, size: f64, room: f64| {
+        items.push(Item::Text(Text { colour: look.muted, ..Text::eyebrow(x + 10., y + 13., 7.5, label) }));
+        let value = Text::new(x + 10., y + 17. + size, size, value).font(Font::MonoSemi).colour(look.ink);
+        items.push(Item::Text(value.fit(room - 20.)));
+    };
+    let name = names::short(&document.project.name, 80);
+    let name = if name.is_empty() { "Untitled".to_owned() } else { name };
+    cell(x, y, "Network diagram", name, 15., TITLE_WIDTH);
+    let date = names::short(&options.date, 10);
+    let cells = [
+        ("Date", if date.is_empty() { "–".to_owned() } else { date }),
+        ("Scale", "Not to scale".into()),
+        ("Devices", devices.to_string()),
+        ("Links", links.to_string()),
+    ];
+    let widths = [100., 118., 78., 76.];
+    let mut left = x;
+    for ((label, value), width) in cells.into_iter().zip(widths) {
+        cell(left, middle, label, value, 11., width);
+        left += width;
+    }
+    left = x;
+    for width in &widths[..3] {
+        left += width;
+        items.push(rule((left, middle), (left, y + HEIGHT)));
+    }
+    let brand = Text {
+        colour: look.muted,
+        anchor: Anchor::End,
+        ..Text::eyebrow(x + TITLE_WIDTH - 10., y + 13., 7.5, "NexMap")
+    };
+    items.push(Item::Text(brand));
+    items
+}

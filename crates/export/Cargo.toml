@@ -12,3 +12,20 @@ workspace = true
 [dependencies]
 nexmap-model.workspace = true
 nexmap-engine.workspace = true
+nexmap-plan.workspace = true
+nexmap-rack.workspace = true
+nexmap-art.workspace = true
+base64 = "0.22"
+flate2 = "1"
+jpeg-encoder = "0.7"
+pdf-writer = "0.16"
+qrcode = { version = "0.15", default-features = false }
+resvg = { version = "0.49", default-features = false, features = ["text", "system-fonts", "raster-images"] }
+sha2 = "0.11"
+thiserror = "2"
+ttf-parser = "0.25"
+unicode-normalization = "0.1"
+zip = { version = "9.10", default-features = false, features = ["deflate-flate2"] }
+
+[dev-dependencies]
+serde_json = "1"

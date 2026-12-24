@@ -13,7 +13,7 @@ opens a network connection.
 | `nexmap-plan` | Changes and what-ifs: path check, stress test, layout, addressing, NexText, templates, compare, redact | model, engine |
 | `nexmap-rack` | Rack placement, power, cabling, gear catalogue, rack drawings | model, engine |
 | `nexmap-import` | Reading other formats and command output | model, engine |
-| `nexmap-export` | SVG, PDF, images, documents, CSV, device configs, labels | model, engine, plan, art |
+| `nexmap-export` | SVG, PDF, images, documents, CSV, device configs, labels | model, engine, plan, rack, art |
 | `nexmap-library` | Projects on disk: catalogue, search, tasks, versions, recovery, encryption | model |
 | `nexmap-art` | Icons, device models and illustrations, all drawn as geometry | nothing of ours |
 | `nexmap-sound` | Interface sounds, all synthesised | nothing of ours |

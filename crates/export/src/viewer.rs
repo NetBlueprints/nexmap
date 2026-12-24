@@ -1,0 +1,217 @@
+//! The diagram as one web page to pan, zoom and search, for people without NexMap.
+//!
+//! The page holds one fixed script, and its security policy allows that script
+//! alone, by its hash. Everything from the design is written as escaped text, never
+//! into the script, so nothing in a design can run.
+
+use std::{collections::HashMap, fmt::Write};
+
+use base64::Engine as _;
+use nexmap_engine::topology::display_name;
+use nexmap_model::{Device, Document, Id};
+use sha2::{Digest as _, Sha256};
+
+use crate::{
+    Export,
+    colour::WHITE,
+    diagram::{self, DiagramOptions},
+    fonts::{Font, Used},
+    names::{self, filled, line, plural},
+    rules::{self, Status},
+    svg::{self, Fonts, escape},
+};
+
+const SCRIPT: &str = include_str!("viewer.js");
+const STYLE: &str = include_str!("viewer.css");
+
+fn e(text: &str) -> String {
+    escape(&line(text, 2000))
+}
+
+/// What a click on a device shows. Serial numbers, notes and prices stay out: the
+/// page is made to be passed around.
+fn details(document: &Document, device: &Device, links: &[&nexmap_model::Link], out: &mut String) {
+    let id = &device.id;
+    let _ = write!(
+        out,
+        "<article data-for=\"{}\" hidden><div class=\"own\"><p class=\"eyebrow\">{}</p><h2>{}</h2><dl>",
+        escape(id.as_str()),
+        e(device.device_type.label()),
+        e(display_name(device))
+    );
+    let make = [&device.vendor, &device.model].map(|t| t.as_deref().unwrap_or_default()).join(" ");
+    let status = device.status.as_ref().map_or("active", |s| s.as_str());
+    for (name, value, mono) in [
+        ("Address", device.management_ip.as_deref(), true),
+        ("Model", Some(make.as_str()), false),
+        ("Role", device.role.as_deref(), false),
+        ("Location", device.location.as_deref(), false),
+        ("Status", Some(status), false),
+    ] {
+        if let Some(value) = filled(value) {
+            let class = if mono { " class=\"mono\"" } else { "" };
+            let _ = write!(out, "<div><dt>{name}</dt><dd{class}>{}</dd></div>", e(value));
+        }
+    }
+    let _ = write!(out, "</dl></div><ul><li class=\"eyebrow\">{}</li>", plural(links.len(), "link"));
+    for l in links {
+        let near_first = l.source_id == *id;
+        let end = |first: bool| {
+            let (id, iface, typed) = if first == near_first {
+                (&l.source_id, &l.source_iface_id, &l.source_interface)
+            } else {
+                (&l.target_id, &l.target_iface_id, &l.target_interface)
+            };
+            let device = document.devices.get(id.as_str());
+            let named = iface.as_ref().and_then(|i| device?.interface(i.as_str())).map(|i| i.name.as_str());
+            (id, device, filled(named).or(filled(typed.as_deref())).unwrap_or_default())
+        };
+        let ((_, _, port), (far, device, far_port)) = (end(true), end(false));
+        let _ = write!(
+            out,
+            "<li><span class=\"mono\">{}</span> <button type=\"button\" data-target=\"{}\">{}</button> \
+             <span class=\"mono\">{}</span></li>",
+            e(port),
+            escape(far.as_str()),
+            e(device.map_or("missing device", display_name)),
+            e(far_port),
+        );
+    }
+    out.push_str("</ul></article>");
+}
+
+fn rules_panel(document: &Document, out: &mut String) {
+    let report = rules::report(document);
+    if report.is_empty() {
+        return;
+    }
+    let _ =
+        write!(out, "<section><p class=\"eyebrow\">Rules</p><h2>{}</h2><ul>", e(&rules::verdict(&report)));
+    for entry in &report {
+        let class = match entry.status {
+            Status::Met => "met",
+            Status::Broken => "broken",
+            Status::NotChecked => "unchecked",
+        };
+        let _ = write!(
+            out,
+            "<li><span class=\"dot {class}\"></span>{} <span class=\"why\">{}{}</span>",
+            e(&entry.label),
+            entry.status.label(),
+            if entry.detail.is_empty() { String::new() } else { format!(". {}", e(&entry.detail)) },
+        );
+        if !entry.offenders.is_empty() {
+            out.push_str("<ul>");
+            for o in &entry.offenders {
+                let _ = write!(
+                    out,
+                    "<li><button type=\"button\" data-target=\"{}\">{}</button> <span class=\"why\">{}</span></li>",
+                    escape(o.id.as_str()),
+                    e(&o.name),
+                    e(&o.reason)
+                );
+            }
+            out.push_str("</ul>");
+        }
+        out.push_str("</li>");
+    }
+    out.push_str("</ul></section>");
+}
+
+/// The diagram as a page that opens in any browser and needs nothing else.
+pub fn html(document: &Document, options: &DiagramOptions) -> Export {
+    let options = DiagramOptions { ground: options.ground.or(Some(WHITE)), ..options.clone() };
+    let scene = diagram::scene(document, &options);
+    let drawing = &scene.drawing;
+    let mut links: HashMap<&Id, Vec<&nexmap_model::Link>> = HashMap::new();
+    for l in document.links.iter() {
+        links.entry(&l.source_id).or_default().push(l);
+        if l.source_id != l.target_id {
+            links.entry(&l.target_id).or_default().push(l);
+        }
+    }
+    let mut side = String::new();
+    let mut shown = 0;
+    for device in scene.spots.iter().filter_map(|(id, _)| document.devices.get(id.as_str())) {
+        shown += 1;
+        details(document, device, links.get(&device.id).map_or(&[], Vec::as_slice), &mut side);
+    }
+    side.push_str("<p id=\"hint\" class=\"hint\">Click a device to see its details and links.</p>");
+    rules_panel(document, &mut side);
+
+    let title = line(&document.project.name, 200);
+    let title = if title.is_empty() { "Network diagram".to_owned() } else { title };
+    let page = format!(
+        "<header><h1>{}</h1><span class=\"count\">{}</span><span class=\"gap\"></span>\
+         <input id=\"search\" type=\"search\" placeholder=\"Find a device\" aria-label=\"Find a device\"></header>\
+         <main id=\"stage\">{}<div class=\"tools\">\
+         <button id=\"out\" type=\"button\" aria-label=\"Zoom out\">−</button>\
+         <button id=\"in\" type=\"button\" aria-label=\"Zoom in\">+</button>\
+         <button id=\"fit\" type=\"button\">Fit</button></div></main><aside>{side}</aside>",
+        e(&title),
+        plural(shown, "device"),
+        svg::write(drawing, Fonts::Named),
+    );
+    let mut used = Used::default();
+    drawing.each_text(&mut |t| used.add(t.font, &t.text));
+    let words = format!("{title}{side}Find a device0123456789−+Fit");
+    for font in [Font::Sans, Font::SansSemi, Font::Mono, Font::MonoMedium] {
+        used.add(font, &words);
+        used.add(font, &words.to_uppercase());
+    }
+    let hash = base64::engine::general_purpose::STANDARD.encode(Sha256::digest(SCRIPT.as_bytes()));
+    let [r, g, b] = drawing.ground.unwrap_or(WHITE);
+    let html = format!(
+        "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">\
+         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
+         <meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'sha256-{hash}'; \
+         style-src 'unsafe-inline'; font-src data:; img-src data:; base-uri 'none'; form-action 'none'\">\
+         <title>{}</title><style>{}{STYLE}#stage{{background:#{r:02x}{g:02x}{b:02x}}}</style></head>\
+         <body>{page}<script>{SCRIPT}</script></body></html>\n",
+        e(&title),
+        used.css(),
+    );
+    Export {
+        file_name: names::file_name(&format!("{} viewer", document.project.name), "html"),
+        media_type: "text/html",
+        bytes: html.into_bytes(),
+        notes: scene.notes,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::office;
+
+    fn text(document: &Document) -> String {
+        String::from_utf8(html(document, &DiagramOptions::default()).bytes).unwrap()
+    }
+
+    #[test]
+    fn only_its_own_script_may_run_and_nothing_is_fetched() {
+        let page = text(&office());
+        assert_eq!(page.matches("<script").count(), 1);
+        let policy =
+            page.split("Content-Security-Policy\" content=\"").nth(1).unwrap().split('"').next().unwrap();
+        let script = policy.split(';').find(|p| p.trim().starts_with("script-src")).unwrap();
+        assert!(!script.contains("unsafe") && script.contains("'sha256-"));
+        assert!(policy.starts_with("default-src 'none'"));
+        assert!(!SCRIPT.contains("</script") && !SCRIPT.contains("innerHTML") && !SCRIPT.contains("eval"));
+        let rest = page.replace("http://www.w3.org/2000/svg", "");
+        assert!(!rest.contains("http:") && !rest.contains("https:"));
+    }
+
+    #[test]
+    fn every_device_has_details_without_its_private_fields() {
+        let mut d = office();
+        d.devices.update("core-01", |x| {
+            x.serial = Some("SER-SECRET".into());
+            x.notes = Some("spare key under the mat".into());
+        });
+        let page = text(&d);
+        assert_eq!(page.matches("<article").count(), 20);
+        assert!(!page.contains("SER-SECRET") && !page.contains("under the mat"));
+        assert!(page.contains("data-target=\"wh-sw\""));
+    }
+}

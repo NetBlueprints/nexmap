@@ -1,0 +1,809 @@
+//! What the document says, before it is set in any format.
+
+use std::{
+    cmp::Ordering,
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    net::IpAddr,
+};
+
+use nexmap_engine::{
+    Severity, analyze_health,
+    health::single_points,
+    ip::{Cidr, CidrIndex, parse_host, strip_prefix},
+    topology::display_name,
+    validate,
+};
+use nexmap_model::{Device, DeviceType, Document, Id, Rack, Subnet};
+use nexmap_plan::colour::parse_vlan_list;
+use nexmap_rack::{Fleet, budget::rack_budget, power::kilowatts, racks_in_order};
+
+use crate::{
+    names::{filled, line, plural, plural_as, short},
+    rules::{self, Status},
+};
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Table {
+    pub columns: Vec<String>,
+    pub rows: Vec<Vec<String>>,
+}
+
+impl Table {
+    fn new(columns: &[&str], rows: Vec<Vec<String>>) -> Option<Self> {
+        Some(Self { columns: columns.iter().map(|c| (*c).to_owned()).collect(), rows })
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Section {
+    /// Unique in the document, for links to it.
+    pub id: String,
+    pub title: String,
+    pub intro: String,
+    /// Headline figures: a value and what it counts.
+    pub figures: Vec<(String, String)>,
+    pub paragraphs: Vec<String>,
+    pub bullets: Vec<String>,
+    pub table: Option<Table>,
+    pub sections: Vec<Section>,
+}
+
+impl Section {
+    fn new(title: &str) -> Self {
+        Self { title: title.into(), ..Self::default() }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Outline {
+    pub title: String,
+    pub subtitle: String,
+    pub sections: Vec<Section>,
+}
+
+/// Port maps list at most this many devices; the rest are counted.
+const MOST_PORT_MAPS: usize = 200;
+
+/// Orders names the way people do: "sw-2" before "sw-10", ignoring case.
+pub(crate) fn natural(a: &str, b: &str) -> Ordering {
+    let (mut a, mut b) = (a.chars().peekable(), b.chars().peekable());
+    loop {
+        match (a.peek().copied(), b.peek().copied()) {
+            (None, None) => return Ordering::Equal,
+            (None, _) => return Ordering::Less,
+            (_, None) => return Ordering::Greater,
+            (Some(x), Some(y)) if x.is_ascii_digit() && y.is_ascii_digit() => {
+                let number = |it: &mut std::iter::Peekable<std::str::Chars>| {
+                    let mut digits = String::new();
+                    while let Some(d) = it.next_if(char::is_ascii_digit) {
+                        digits.push(d);
+                    }
+                    digits.trim_start_matches('0').to_owned()
+                };
+                let (x, y) = (number(&mut a), number(&mut b));
+                let order = x.len().cmp(&y.len()).then_with(|| x.cmp(&y));
+                if order != Ordering::Equal {
+                    return order;
+                }
+            }
+            (Some(x), Some(y)) => {
+                let order = x.to_lowercase().cmp(y.to_lowercase());
+                if order != Ordering::Equal {
+                    return order;
+                }
+                a.next();
+                b.next();
+            }
+        }
+    }
+}
+
+fn own(text: &Option<String>) -> String {
+    text.clone().unwrap_or_default()
+}
+
+fn category(kind: &DeviceType) -> usize {
+    use DeviceType::*;
+    match kind {
+        Router | Switch | Firewall | AccessPoint | WirelessController | LoadBalancer | Modem | Isp
+        | InternetGateway | NatGateway | VpnGateway => 0,
+        Server | Vm | Container | Kubernetes => 1,
+        Storage | Nas | ManagedDb | ObjectStorage => 2,
+        EndUser | Laptop | IpPhone | Mobile | Printer | Camera | Iot => 3,
+        Cloud | Vpc | CloudSubnet | RouteTable | SecurityGroup => 4,
+        DeviceType::Rack | PatchPanel | Ups => 5,
+        Generic | Other(_) => 6,
+    }
+}
+
+const CATEGORIES: [&str; 7] =
+    ["Network", "Compute", "Storage", "Endpoints", "Cloud", "Rack and power", "Other"];
+
+/// Builds the document. `date` is `YYYY-MM-DD`.
+pub fn outline(document: &Document, date: &str) -> Outline {
+    let name = line(&document.project.name, 200);
+    let name = if name.is_empty() { "Untitled project".to_owned() } else { name };
+    let date = short(date, 10);
+    let empty = document.devices.is_empty()
+        && document.links.is_empty()
+        && document.subnets.is_empty()
+        && document.vlans.is_empty()
+        && document.racks.is_empty();
+    let mut sections = Vec::new();
+    if empty {
+        let mut summary = Section::new("Summary");
+        summary
+            .paragraphs
+            .push("This design is empty: it has no devices, links, subnets, VLANs or racks yet.".into());
+        sections.push(summary);
+    } else {
+        let findings = validate(document);
+        let points = single_points(document);
+        sections.push(summary(document, &findings, points.len()));
+        sections.extend(health(document, &points));
+        sections.extend(inventory(document));
+        sections.extend(addresses(document));
+        sections.extend(vlans(document));
+        sections.extend(connections(document));
+        sections.extend(port_maps(document));
+        sections.extend(racks(document));
+        sections.push(review(document, findings));
+        sections.extend(declared(document));
+    }
+    let notes: Vec<String> = document
+        .project
+        .description
+        .lines()
+        .map(|l| line(l, 4000))
+        .filter(|l| !l.is_empty())
+        .take(500)
+        .collect();
+    if !notes.is_empty() {
+        sections.push(Section { paragraphs: notes, ..Section::new("Notes") });
+    }
+    let mut used = HashSet::new();
+    sections.iter_mut().for_each(|s| name_ids(s, &mut used));
+    Outline { title: name, subtitle: format!("As-built network document, {date}"), sections }
+}
+
+/// Gives every section an id made from its title, in reading order.
+fn name_ids(section: &mut Section, used: &mut HashSet<String>) {
+    let mut base = String::new();
+    for c in section.title.to_lowercase().chars().take(60) {
+        if c.is_ascii_alphanumeric() {
+            base.push(c);
+        } else if !base.is_empty() && !base.ends_with('-') {
+            base.push('-');
+        }
+    }
+    let base = base.trim_end_matches('-');
+    let base = if base.is_empty() { "section" } else { base };
+    let mut id = base.to_owned();
+    let mut n = 2;
+    while !used.insert(id.clone()) {
+        id = format!("{base}-{n}");
+        n += 1;
+    }
+    section.id = id;
+    section.sections.iter_mut().for_each(|s| name_ids(s, used));
+}
+
+fn summary(document: &Document, findings: &[nexmap_engine::Issue], points: usize) -> Section {
+    let mut section = Section::new("Summary");
+    let count = |n: usize, name: &str| (n.to_string(), name.to_owned());
+    section.figures = vec![
+        count(document.devices.len(), "Devices"),
+        count(document.links.len(), "Links"),
+        count(document.subnets.len(), "Subnets"),
+        count(document.vlans.len(), "VLANs"),
+        count(document.racks.len(), "Racks"),
+    ];
+    let sites: HashSet<&str> =
+        document.devices.iter().filter_map(|d| filled(d.location.as_deref())).collect();
+    let across =
+        if sites.is_empty() { String::new() } else { format!(" across {}", plural(sites.len(), "site")) };
+    let risk = match points {
+        0 => "No single points of failure found.".to_owned(),
+        n => format!("{}.", plural_as(n, "single point of failure", "single points of failure")),
+    };
+    let level = |s: Severity| findings.iter().filter(|i| i.severity() == s).count();
+    let review: Vec<String> =
+        [(Severity::Error, "error"), (Severity::Warning, "warning"), (Severity::Info, "note")]
+            .into_iter()
+            .map(|(s, word)| (level(s), word))
+            .filter(|(n, _)| *n > 0)
+            .map(|(n, word)| plural(n, word))
+            .collect();
+    let review = match review.as_slice() {
+        [] => "Validation found nothing to review.".to_owned(),
+        [one] => format!("{one} to review."),
+        [first @ .., last] => format!("{} and {last} to review.", first.join(", ")),
+    };
+    section.paragraphs.push(format!("{}{across}. {risk} {review}", plural(document.devices.len(), "device")));
+    let mut counts = [0usize; CATEGORIES.len()];
+    document.devices.iter().for_each(|d| counts[category(&d.device_type)] += 1);
+    let rows = CATEGORIES
+        .iter()
+        .zip(counts)
+        .filter(|(_, n)| *n > 0)
+        .map(|(c, n)| vec![(*c).to_owned(), n.to_string()])
+        .collect();
+    section.table = Table::new(&["Kind of device", "Count"], rows);
+    section
+}
+
+fn health(document: &Document, points: &[nexmap_engine::health::SinglePoint]) -> Option<Section> {
+    if document.devices.is_empty() {
+        return None;
+    }
+    let health = analyze_health(document);
+    let mut section = Section::new("Health and risks");
+    section.figures = vec![
+        (format!("{} / 100", health.score), "Topology score".into()),
+        (points.len().to_string(), "Single points of failure".into()),
+        (health.critical_links.len().to_string(), "Links with no backup".into()),
+        (health.conflicting_links.len().to_string(), "Links that disagree".into()),
+    ];
+    if health.segments > 1 {
+        section.bullets.push(format!(
+            "The linked devices form {} separate groups with no path between them.",
+            health.segments
+        ));
+    }
+    if health.scan_derived {
+        section.bullets.push(
+            "Some links were guessed from a scan and not confirmed, so read these results with care.".into(),
+        );
+    }
+    if points.is_empty() {
+        section.intro = "No one device takes others off the network when it fails.".into();
+    } else {
+        section.intro = "Devices whose failure cuts others off, worst first.".into();
+        let rows = points
+            .iter()
+            .map(|p| {
+                let device = document.devices.get(p.device.as_str());
+                vec![
+                    device.map_or_else(|| p.device.to_string(), |d| display_name(d).to_owned()),
+                    device.map_or("", |d| d.device_type.label()).to_owned(),
+                    p.isolates.to_string(),
+                ]
+            })
+            .collect();
+        section.table = Table::new(&["Device", "Type", "Devices cut off"], rows);
+    }
+    Some(section)
+}
+
+fn inventory(document: &Document) -> Option<Section> {
+    const COLUMNS: [&str; 10] =
+        ["Name", "Type", "Vendor", "Model", "Role", "Location", "Address", "Status", "Serial", "Asset tag"];
+    if document.devices.is_empty() {
+        return None;
+    }
+    let place = |d: &Device| filled(d.location.as_deref()).unwrap_or_default().to_owned();
+    let mut groups: BTreeMap<String, Vec<&Device>> = BTreeMap::new();
+    document.devices.iter().for_each(|d| groups.entry(place(d)).or_default().push(d));
+    let table = |devices: &mut Vec<&Device>| {
+        devices.sort_by(|a, b| natural(&a.name, &b.name));
+        let rows = devices
+            .iter()
+            .map(|d| {
+                vec![
+                    display_name(d).to_owned(),
+                    d.device_type.label().to_owned(),
+                    own(&d.vendor),
+                    own(&d.model),
+                    own(&d.role),
+                    own(&d.location),
+                    own(&d.management_ip),
+                    d.status.as_ref().map_or("active", |s| s.as_str()).to_owned(),
+                    own(&d.serial),
+                    own(&d.asset_tag),
+                ]
+            })
+            .collect();
+        Table::new(&COLUMNS, rows)
+    };
+    let mut section = Section::new("Device inventory");
+    section.intro = format!("{}, by location and then name.", plural(document.devices.len(), "device"));
+    if groups.len() == 1 {
+        section.table = groups.values_mut().next().and_then(table);
+        return Some(section);
+    }
+    // Gear without a place comes last, so that named sites lead.
+    let mut groups: Vec<_> = groups.into_iter().collect();
+    groups.sort_by(|a, b| a.0.is_empty().cmp(&b.0.is_empty()).then_with(|| natural(&a.0, &b.0)));
+    section.sections = groups
+        .into_iter()
+        .map(|(place, mut devices)| Section {
+            intro: plural(devices.len(), "device"),
+            table: table(&mut devices),
+            ..Section::new(if place.is_empty() { "No location" } else { &place })
+        })
+        .collect();
+    Some(section)
+}
+
+struct Use {
+    text: String,
+    ip: Option<IpAddr>,
+    device: String,
+    port: String,
+}
+
+fn addresses(document: &Document) -> Option<Section> {
+    let mut uses: Vec<Use> = Vec::new();
+    for d in document.devices.iter() {
+        let own = d.management_ip.as_deref().map(|ip| (ip, "Management"));
+        let ports = d.interfaces.iter().filter_map(|p| Some((p.ip.as_deref()?, p.name.as_str())));
+        for (text, port) in own.into_iter().chain(ports).filter(|(ip, _)| !ip.trim().is_empty()) {
+            uses.push(Use {
+                text: strip_prefix(text.trim()).to_owned(),
+                ip: parse_host(text),
+                device: display_name(d).to_owned(),
+                port: port.to_owned(),
+            });
+        }
+    }
+    if document.subnets.is_empty() && uses.is_empty() {
+        return None;
+    }
+    uses.sort_by(|a, b| {
+        let rank = |u: &Use| (u.ip.is_none(), u.ip);
+        rank(a).cmp(&rank(b)).then_with(|| a.text.cmp(&b.text)).then_with(|| natural(&a.device, &b.device))
+    });
+    let mut subnets: Vec<(&Subnet, Option<Cidr>)> =
+        document.subnets.iter().map(|s| (s, Cidr::parse(&s.cidr))).collect();
+    subnets.sort_by_key(|(_, c)| (c.is_none(), c.map(|c| (c.network(), c.prefix()))));
+    let index: CidrIndex<usize> =
+        subnets.iter().enumerate().filter_map(|(i, (_, c))| Some(((*c)?, i))).collect();
+    let mut inside: Vec<Vec<&Use>> = vec![Vec::new(); subnets.len()];
+    let mut outside: Vec<&Use> = Vec::new();
+    for u in &uses {
+        match u.ip.and_then(|ip| index.best(ip)) {
+            Some((_, i)) => inside[*i].push(u),
+            None => outside.push(u),
+        }
+    }
+    let table = |list: &[&Use]| {
+        let rows = list.iter().map(|u| vec![u.text.clone(), u.device.clone(), u.port.clone()]).collect();
+        Table::new(&["Address", "Device", "Port"], rows)
+    };
+    let names: HashMap<i64, &str> = document.vlans.iter().map(|v| (v.vlan_id, v.name.as_str())).collect();
+    let mut section = Section::new("IP plan");
+    if !subnets.is_empty() {
+        section.intro = "Room in each subnet, without its network and broadcast addresses.".into();
+        let rows = subnets
+            .iter()
+            .zip(&inside)
+            .map(|((s, cidr), inside)| {
+                let vlan = s.vlan_id.map_or(String::new(), |id| match names.get(&id) {
+                    Some(name) if !name.trim().is_empty() => format!("{id} ({name})"),
+                    _ => id.to_string(),
+                });
+                let mut row = vec![own(&s.name), s.cidr.clone(), own(&s.gateway), vlan];
+                match cidr {
+                    // Nobody counts the room in an IPv6 subnet.
+                    Some(c) if !c.is_ipv4() && c.prefix() < 100 => {
+                        let used: HashSet<_> = inside.iter().filter_map(|u| u.ip).collect();
+                        row.extend(["–".into(), used.len().to_string(), "–".into(), "–".into()]);
+                    }
+                    Some(c) => {
+                        let gateway = s.gateway.as_deref().and_then(parse_host);
+                        let usage = c.usage(inside.iter().filter_map(|u| u.ip), gateway);
+                        row.extend([
+                            (usage.used + usage.free).to_string(),
+                            usage.used.to_string(),
+                            usage.free.to_string(),
+                            format!("{}%", (usage.fraction() * 100.).round()),
+                        ]);
+                    }
+                    None => row.push("not a valid subnet".into()),
+                }
+                row
+            })
+            .collect();
+        section.table =
+            Table::new(&["Name", "Subnet", "Gateway", "VLAN", "Hosts", "Used", "Free", "Used %"], rows);
+    }
+    for ((s, _), list) in subnets.iter().zip(&inside).filter(|(_, l)| !l.is_empty()) {
+        let title = match filled(s.name.as_deref()) {
+            Some(name) => format!("{name} ({})", s.cidr),
+            None => s.cidr.clone(),
+        };
+        let intro = format!("{} in use.", plural(list.len(), "address"));
+        section.sections.push(Section { intro, table: table(list), ..Section::new(&title) });
+    }
+    if !outside.is_empty() {
+        section.sections.push(Section {
+            intro: "These are in no declared subnet, or are not valid addresses.".into(),
+            table: table(&outside),
+            ..Section::new("Outside any subnet")
+        });
+    }
+    Some(section)
+}
+
+fn vlans(document: &Document) -> Option<Section> {
+    if document.vlans.is_empty() {
+        return None;
+    }
+    let mut ports: HashMap<i64, usize> = HashMap::new();
+    let tagged = document.devices.iter().flat_map(|d| &d.interfaces).filter_map(|p| p.vlan);
+    tagged.for_each(|v| *ports.entry(v.into()).or_default() += 1);
+    let known: BTreeSet<u16> = document.vlans.iter().filter_map(|v| u16::try_from(v.vlan_id).ok()).collect();
+    let mut links: HashMap<i64, usize> = HashMap::new();
+    for l in document.links.iter() {
+        let mut ids = parse_vlan_list(l.vlan.as_deref().unwrap_or_default(), &known);
+        ids.extend(parse_vlan_list(l.native_vlan.as_deref().unwrap_or_default(), &known));
+        ids.into_iter().for_each(|v| *links.entry(v.into()).or_default() += 1);
+    }
+    let mut subnets: HashMap<i64, Vec<String>> = HashMap::new();
+    for s in document.subnets.iter() {
+        if let Some(id) = s.vlan_id {
+            let text = filled(s.name.as_deref()).map_or(s.cidr.clone(), |n| format!("{n} ({})", s.cidr));
+            subnets.entry(id).or_default().push(text);
+        }
+    }
+    let mut vlans: Vec<_> = document.vlans.iter().collect();
+    vlans.sort_by(|a, b| a.vlan_id.cmp(&b.vlan_id).then_with(|| natural(&a.name, &b.name)));
+    let count = |map: &HashMap<i64, usize>, id| map.get(&id).copied().unwrap_or(0).to_string();
+    let rows = vlans
+        .into_iter()
+        .map(|v| {
+            vec![
+                v.vlan_id.to_string(),
+                v.name.clone(),
+                subnets.get(&v.vlan_id).map_or(String::new(), |s| s.join(", ")),
+                count(&ports, v.vlan_id),
+                count(&links, v.vlan_id),
+            ]
+        })
+        .collect();
+    Some(Section {
+        table: Table::new(&["ID", "Name", "Subnets", "Ports", "Links"], rows),
+        ..Section::new("VLANs")
+    })
+}
+
+/// The name of a link's port, and its speed when it is a real port.
+fn end<'a>(
+    document: &'a Document,
+    id: &Id,
+    iface: Option<&Id>,
+    typed: &'a Option<String>,
+) -> (&'a str, &'a str, &'a str) {
+    let Some(device) = document.devices.get(id.as_str()) else { return ("missing device", "", "") };
+    let port = iface.and_then(|i| device.interface(i.as_str()));
+    let name = port.map(|p| p.name.as_str()).or(typed.as_deref()).unwrap_or_default();
+    (display_name(device), name, port.and_then(|p| p.speed.as_deref()).unwrap_or_default())
+}
+
+fn connections(document: &Document) -> Option<Section> {
+    if document.links.is_empty() {
+        return None;
+    }
+    let mut rows: Vec<Vec<String>> = document
+        .links
+        .iter()
+        .map(|l| {
+            let a = end(document, &l.source_id, l.source_iface_id.as_ref(), &l.source_interface);
+            let b = end(document, &l.target_id, l.target_iface_id.as_ref(), &l.target_interface);
+            let native = filled(l.native_vlan.as_deref()).map(|n| format!("native {n}"));
+            let vlan: Vec<String> =
+                filled(l.vlan.as_deref()).map(str::to_owned).into_iter().chain(native).collect();
+            let speed = filled(l.bandwidth.as_deref()).or(filled(Some(a.2))).or(filled(Some(b.2)));
+            vec![
+                a.0.to_owned(),
+                a.1.to_owned(),
+                b.0.to_owned(),
+                b.1.to_owned(),
+                own(&l.name),
+                speed.unwrap_or_default().to_owned(),
+                own(&l.link_type),
+                l.mode.as_ref().map_or("", |m| m.as_str()).to_owned(),
+                vlan.join(", "),
+                own(&l.circuit_id),
+            ]
+        })
+        .collect();
+    rows.sort_by(|a, b| {
+        a.iter()
+            .zip(b)
+            .take(4)
+            .map(|(a, b)| natural(a, b))
+            .find(|o| *o != Ordering::Equal)
+            .unwrap_or(Ordering::Equal)
+    });
+    Some(Section {
+        intro: format!("{}, sorted by the device they start from.", plural(rows.len(), "link")),
+        table: Table::new(
+            &["From", "Port", "To", "Port", "Name", "Speed", "Type", "Mode", "VLAN", "Circuit"],
+            rows,
+        ),
+        ..Section::new("Connections")
+    })
+}
+
+fn port_maps(document: &Document) -> Option<Section> {
+    let mut devices: Vec<&Device> = document.devices.iter().filter(|d| !d.interfaces.is_empty()).collect();
+    if devices.is_empty() {
+        return None;
+    }
+    // What is at the far end of each port, by the port's id or by its typed name.
+    let mut far: HashMap<(&str, String), Vec<String>> = HashMap::new();
+    let describe = |(device, port, _): (&str, &str, &str), suffix: &str| {
+        format!("{device} {port}").trim().to_owned() + suffix
+    };
+    for l in document.links.iter() {
+        let a = end(document, &l.source_id, l.source_iface_id.as_ref(), &l.source_interface);
+        let b = end(document, &l.target_id, l.target_iface_id.as_ref(), &l.target_interface);
+        for (id, iface, own, other) in
+            [(&l.source_id, &l.source_iface_id, a, b), (&l.target_id, &l.target_iface_id, b, a)]
+        {
+            let key = match iface.as_ref().filter(|i| {
+                document.devices.get(id.as_str()).is_some_and(|d| d.interface(i.as_str()).is_some())
+            }) {
+                Some(iface) => format!("id:{iface}"),
+                None if own.1.is_empty() => continue,
+                None => format!("name:{}", own.1.to_lowercase()),
+            };
+            far.entry((id.as_str(), key)).or_default().push(describe(other, ""));
+        }
+    }
+    for c in document.rack_cables.iter() {
+        for (near, other) in [(&c.a_end, &c.b_end), (&c.b_end, &c.a_end)] {
+            let text =
+                describe(end(document, &other.device_id, Some(&other.iface_id), &None), " (patch cable)");
+            far.entry((near.device_id.as_str(), format!("id:{}", near.iface_id))).or_default().push(text);
+        }
+    }
+    devices.sort_by(|a, b| natural(&a.name, &b.name));
+    let mut section = Section::new("Port map");
+    section.intro = "Every port on each device, and what it connects to.".into();
+    if devices.len() > MOST_PORT_MAPS {
+        section.paragraphs.push(format!(
+            "This lists the first {MOST_PORT_MAPS} of {} devices with ports. The CSV exports have them all.",
+            devices.len()
+        ));
+    }
+    section.sections = devices
+        .into_iter()
+        .take(MOST_PORT_MAPS)
+        .map(|d| {
+            let in_use = |p: &nexmap_model::Interface| {
+                [format!("id:{}", p.id), format!("name:{}", p.name.to_lowercase())]
+                    .into_iter()
+                    .filter_map(|k| far.get(&(d.id.as_str(), k)))
+                    .flatten()
+                    .cloned()
+                    .collect::<Vec<_>>()
+            };
+            let mut used = 0;
+            let rows = d
+                .interfaces
+                .iter()
+                .map(|p| {
+                    let far = in_use(p);
+                    used += usize::from(!far.is_empty());
+                    vec![
+                        p.name.clone(),
+                        own(&p.speed),
+                        p.vlan.map_or(String::new(), |v| v.to_string()),
+                        own(&p.ip),
+                        far.join("; "),
+                    ]
+                })
+                .collect();
+            Section {
+                table: Table::new(&["Port", "Speed", "VLAN", "Address", "Connected to"], rows),
+                intro: format!("{used} of {} connected.", plural(d.interfaces.len(), "port")),
+                ..Section::new(display_name(d))
+            }
+        })
+        .collect();
+    Some(section)
+}
+
+fn racks(document: &Document) -> Option<Section> {
+    if document.racks.is_empty() {
+        return None;
+    }
+    let fleet = Fleet::new(document);
+    let one = |rack: &Rack| {
+        let mut gear = fleet.gear_in(rack.id.as_str()).to_vec();
+        let budget = rack_budget(rack, &gear);
+        let mut section = Section::new(&rack.name);
+        section.intro = format!("{} of {} units in use.", budget.used, budget.height);
+        let limit = |most: Option<f64>, unit: fn(f64) -> String| {
+            most.map_or(String::new(), |m| format!(" of {}", unit(m)))
+        };
+        if budget.watts > 0. {
+            section.bullets.push(format!(
+                "Power: {}{}",
+                kilowatts(budget.watts),
+                limit(budget.max_watts, kilowatts)
+            ));
+        }
+        if budget.weight_kg > 0. {
+            let kg = |n: f64| format!("{} kg", (n * 10.).round() / 10.);
+            section.bullets.push(format!(
+                "Weight: {}{}",
+                kg(budget.weight_kg),
+                limit(budget.max_weight_kg, kg)
+            ));
+        }
+        if gear.is_empty() {
+            section.paragraphs.push("Nothing is mounted in this rack.".into());
+            return section;
+        }
+        // Top first, as an elevation reads, with rail gear after the rest.
+        let slot = |d: &Device| nexmap_rack::placement::Slot::of(d);
+        gear.sort_by(|a, b| {
+            let rank = |d: &Device| (slot(d).fixing == nexmap_rack::placement::Fixing::Rail, -slot(d).top());
+            rank(a).cmp(&rank(b)).then_with(|| natural(&a.name, &b.name))
+        });
+        let rows = gear
+            .into_iter()
+            .map(|d| {
+                let slot = slot(d);
+                vec![
+                    slot.units(),
+                    display_name(d).to_owned(),
+                    d.device_type.label().to_owned(),
+                    slot.describe().split(" · ").skip(1).collect::<Vec<_>>().join(", "),
+                ]
+            })
+            .collect();
+        section.table = Table::new(&["Unit", "Device", "Type", "Position"], rows);
+        section
+    };
+    Some(Section {
+        intro: "Highest unit first, as a rack drawing reads.".into(),
+        sections: racks_in_order(document).into_iter().map(one).collect(),
+        ..Section::new("Racks")
+    })
+}
+
+fn review(document: &Document, mut findings: Vec<nexmap_engine::Issue>) -> Section {
+    let mut section = Section::new("Validation findings");
+    if findings.is_empty() {
+        section.paragraphs.push("Nothing to review.".into());
+        return section;
+    }
+    let name = |id: &Id| {
+        let id = id.as_str();
+        let device = |id: &Id| document.devices.get(id.as_str()).map(|d| display_name(d).to_owned());
+        document
+            .devices
+            .get(id)
+            .map(|d| display_name(d).to_owned())
+            .or_else(|| {
+                document.subnets.get(id).map(|s| filled(s.name.as_deref()).unwrap_or(&s.cidr).to_owned())
+            })
+            .or_else(|| document.vlans.get(id).map(|v| format!("VLAN {}", v.vlan_id)))
+            .or_else(|| document.racks.get(id).map(|r| r.name.clone()))
+            .or_else(|| {
+                let l = document.links.get(id)?;
+                Some(match filled(l.name.as_deref()) {
+                    Some(name) => name.to_owned(),
+                    None => format!("{} to {}", device(&l.source_id)?, device(&l.target_id)?),
+                })
+            })
+    };
+    let rank = |s: Severity| match s {
+        Severity::Error => 0,
+        Severity::Warning => 1,
+        _ => 2,
+    };
+    findings.sort_by_key(|i| rank(i.severity()));
+    section.intro = format!("{}, most serious first.", plural(findings.len(), "finding"));
+    let rows = findings
+        .iter()
+        .map(|i| {
+            let level = ["Error", "Warning", "Note"][rank(i.severity())];
+            let mut objects: Vec<String> = i.objects.iter().take(12).filter_map(name).collect();
+            if i.objects.len() > 12 {
+                objects.push(format!("{} more", i.objects.len() - 12));
+            }
+            vec![level.to_owned(), i.message.clone(), objects.join(", ")]
+        })
+        .collect();
+    section.table = Table::new(&["Severity", "Finding", "About"], rows);
+    section
+}
+
+fn declared(document: &Document) -> Option<Section> {
+    let report = rules::report(document);
+    if report.is_empty() {
+        return None;
+    }
+    let rows = report
+        .iter()
+        .map(|e| {
+            let offenders = e.offenders.iter().map(|o| format!("{}: {}", o.name, o.reason));
+            let detail: Vec<String> =
+                Some(e.detail.clone()).filter(|d| !d.is_empty()).into_iter().chain(offenders).collect();
+            vec![e.label.clone(), e.status.label().to_owned(), detail.join("; ")]
+        })
+        .collect();
+    let broken = report.iter().any(|e| e.status == Status::Broken);
+    Some(Section {
+        intro: format!(
+            "{}{}",
+            rules::verdict(&report),
+            if broken { ". Details say what to fix." } else { "." }
+        ),
+        table: Table::new(&["Rule", "Status", "Detail"], rows),
+        ..Section::new("Declared rules")
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::office;
+
+    fn find<'a>(o: &'a Outline, id: &str) -> &'a Section {
+        o.sections.iter().flat_map(|s| std::iter::once(s).chain(&s.sections)).find(|s| s.id == id).unwrap()
+    }
+
+    #[test]
+    fn names_sort_as_people_expect() {
+        let mut names = ["sw-10", "SW-2", "sw-1", "ap", "sw-02b"];
+        names.sort_by(|a, b| natural(a, b));
+        assert_eq!(names, ["ap", "sw-1", "SW-2", "sw-02b", "sw-10"]);
+    }
+
+    #[test]
+    fn an_office_is_described_in_full() {
+        let o = outline(&office(), "2026-03-14");
+        let titles: Vec<&str> = o.sections.iter().map(|s| s.title.as_str()).collect();
+        assert_eq!(
+            titles,
+            [
+                "Summary",
+                "Health and risks",
+                "Device inventory",
+                "IP plan",
+                "VLANs",
+                "Connections",
+                "Port map",
+                "Racks",
+                "Validation findings",
+                "Declared rules",
+                "Notes"
+            ]
+        );
+        assert!(o.sections[0].paragraphs[0].contains("across 2 sites"));
+        let servers = find(&o, "servers-10-20-40-0-26").table.as_ref().unwrap();
+        assert_eq!(servers.rows[0], ["10.20.40.10", "app-01", "Management"]);
+        let plan = find(&o, "ip-plan").table.as_ref().unwrap();
+        assert_eq!(plan.rows[3][..3], ["Servers", "10.20.40.0/26", "10.20.40.1"]);
+        assert_eq!(plan.rows[3][4..], ["62", "4", "58", "6%"]);
+        let ports = find(&o, "acc-01").table.as_ref().unwrap();
+        assert_eq!(ports.rows[24][4], "core-01 Twe1/0/2; core-01 Twe1/0/2 (patch cable)");
+        assert_eq!(find(&o, "cr1-a").table.as_ref().unwrap().rows[0][..2], ["U22", "pp-a"]);
+    }
+
+    #[test]
+    fn ids_are_unique_and_an_empty_design_says_so() {
+        let mut d = office();
+        for i in 0..3 {
+            let id = format!("x{i}");
+            let mut device = crate::testing::device(&d, &id, DeviceType::Switch, 0., 0.);
+            device.name = "Racks".into();
+            device.interfaces = vec![crate::testing::port("p", "1")];
+            d.devices.insert(device);
+        }
+        let mut ids = Vec::new();
+        let o = outline(&d, "2026-03-14");
+        o.sections
+            .iter()
+            .for_each(|s| ids.extend(std::iter::once(&s.id).chain(s.sections.iter().map(|s| &s.id))));
+        assert_eq!(ids.len(), ids.iter().collect::<HashSet<_>>().len());
+        let empty = outline(&Document::new(""), "2026-03-14");
+        assert_eq!((empty.title.as_str(), empty.sections.len()), ("Untitled project", 1));
+    }
+}

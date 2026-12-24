@@ -1,0 +1,204 @@
+//! Everything about a project in one ZIP, for handing over.
+
+use std::io::{Cursor, Write};
+
+use nexmap_engine::{Severity, validate};
+use nexmap_model::Document;
+use nexmap_rack::schedules::Scope as RackScope;
+use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
+
+use crate::{
+    Export, ExportError, config, csv,
+    diagram::{self, DiagramOptions, Scope},
+    document,
+    names::{self, line, plural},
+    pages::{self, Pages, PdfOptions},
+    racks,
+    sheet::{Page, Paper},
+};
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PackageOptions {
+    /// How the diagram is drawn. Its scope is ignored: a package is always the
+    /// whole project.
+    pub diagram: DiagramOptions,
+    /// Pixels to a unit of the drawing in the PNG.
+    pub scale: f64,
+    pub paper: Paper,
+    /// Add a starter configuration for each device that takes one.
+    pub configs: bool,
+    /// Put this in as the editable project instead of a plain copy, so that a
+    /// protected project stays protected.
+    pub project: Option<Vec<u8>>,
+}
+
+impl Default for PackageOptions {
+    fn default() -> Self {
+        Self { diagram: DiagramOptions::default(), scale: 2., paper: Paper::A4, configs: true, project: None }
+    }
+}
+
+/// Packs files. Names use `/` between folders. No times are stored, so the same
+/// files give the same bytes.
+pub(crate) fn zip(files: &[(String, Vec<u8>)]) -> Result<Vec<u8>, ExportError> {
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, bytes) in files {
+        // Pictures are compressed already.
+        let stored = [".png", ".pdf", ".zip"].iter().any(|e| name.ends_with(e));
+        let method = if stored { CompressionMethod::Stored } else { CompressionMethod::Deflated };
+        let options = SimpleFileOptions::default()
+            .compression_method(method)
+            .last_modified_time(zip::DateTime::default())
+            .unix_permissions(0o644);
+        zip.start_file(name.as_str(), options).map_err(|_| ExportError::Package)?;
+        zip.write_all(bytes).map_err(|_| ExportError::Package)?;
+    }
+    Ok(zip.finish().map_err(|_| ExportError::Package)?.into_inner())
+}
+
+/// Every finding as plain text, the most serious first.
+fn validation(document: &Document) -> String {
+    let mut findings = validate(document);
+    let rank = |s: Severity| match s {
+        Severity::Error => 0,
+        Severity::Warning => 1,
+        _ => 2,
+    };
+    findings.sort_by_key(|i| rank(i.severity()));
+    let mut out = format!(
+        "NexMap validation report\n{}\n\nDevices {}  Links {}  VLANs {}  Subnets {}  Racks {}\n{}\n\n",
+        line(&document.project.name, 200),
+        document.devices.len(),
+        document.links.len(),
+        document.vlans.len(),
+        document.subnets.len(),
+        document.racks.len(),
+        plural(findings.len(), "finding"),
+    );
+    if findings.is_empty() {
+        out += "Nothing to review.\n";
+    }
+    for i in findings {
+        out +=
+            &format!("[{}] {}\n", ["ERROR", "WARNING", "NOTE"][rank(i.severity())], line(&i.message, 1000));
+    }
+    out
+}
+
+/// The whole project: the editable file, the diagram as SVG, PNG and PDF, the lists,
+/// the documentation, and for racks their drawings and install packet.
+pub fn handoff(document: &Document, options: &PackageOptions) -> Result<Export, ExportError> {
+    let diagram = DiagramOptions { scope: Scope::Whole, ..options.diagram.clone() };
+    let mut files: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut notes = Vec::new();
+    let project = match &options.project {
+        Some(bytes) => bytes.clone(),
+        None => nexmap_model::to_json(document).map_err(|_| ExportError::Package)?.into_bytes(),
+    };
+    files.push(("project.nexmap".into(), project));
+    let mut add = |name: &str, export: Export| {
+        notes.extend(export.notes);
+        files.push((name.to_owned(), export.bytes));
+    };
+    add("diagram.svg", diagram::svg(document, &diagram));
+    // A picture too large for this computer should not cost the rest of the package.
+    let mut missing = None;
+    match diagram::png(document, &diagram, options.scale) {
+        Ok(png) => add("diagram.png", png),
+        Err(error) => missing = Some(error),
+    }
+    let page = Page { paper: options.paper, landscape: true };
+    add("diagram.pdf", pages::pdf(document, &diagram, &PdfOptions { page, pages: Pages::Auto }));
+    add("documentation.html", document::html(document, &diagram));
+    add("documentation.md", document::markdown(document, &diagram.date));
+    add("inventory.csv", csv::inventory(document, &Scope::Whole));
+    add("links.csv", csv::links(document, &Scope::Whole));
+    if !document.invariants.is_empty() || !document.custom_rules.is_empty() {
+        add("rules.csv", csv::rules(document));
+    }
+    if !document.racks.is_empty() {
+        let all = RackScope::All;
+        add("racks/install-packet.pdf", racks::install_packet(document, all, options.paper, &diagram.date));
+        add("racks/elevation.svg", racks::elevation_svg(document, all, &racks::ElevationOptions::default()));
+        add("racks/cables.csv", csv::cable_schedule(document, all));
+        add("racks/power-cords.csv", csv::power_cords(document, all));
+        add("racks/power-strips.csv", csv::power_sources(document, all));
+        add("racks/bill-of-materials.csv", csv::bill_of_materials(document, all));
+    }
+    files.push(("validation-report.txt".into(), validation(document).into_bytes()));
+    if options.configs {
+        let configs = config::Configs::new(document);
+        let mut used = std::collections::HashSet::new();
+        let supported = |d: &&nexmap_model::Device| {
+            config::is_configurable(d) && !matches!(config::default_syntax(d).1, config::Fit::Unsupported(_))
+        };
+        for device in document.devices.iter().filter(supported) {
+            let config = configs.build(device, None);
+            files.push((
+                format!("configs/{}", config::unique(config.file_name, &mut used)),
+                config.text.into_bytes(),
+            ));
+        }
+    }
+    if let Some(error) = missing {
+        notes.push(format!("diagram.png is not in the package. {error}"));
+    }
+    // The same thing said for two drawings is said once.
+    let mut said = std::collections::HashSet::new();
+    notes.retain(|n| said.insert(n.clone()));
+    Ok(Export {
+        file_name: names::file_name(&format!("{} handoff", document.project.name), "zip"),
+        media_type: "application/zip",
+        bytes: zip(&files)?,
+        notes,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{collections::HashSet, io::Read};
+
+    use super::*;
+    use crate::testing::office;
+
+    fn open(export: &Export) -> Vec<(String, Vec<u8>)> {
+        let mut zip = zip::ZipArchive::new(Cursor::new(&export.bytes)).unwrap();
+        (0..zip.len())
+            .map(|i| {
+                let mut file = zip.by_index(i).unwrap();
+                let mut bytes = Vec::new();
+                file.read_to_end(&mut bytes).unwrap();
+                (file.name().unwrap().into_owned(), bytes)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_package_is_the_whole_project_whatever_is_selected() {
+        let d = office();
+        let mut options = PackageOptions { scale: 0.25, ..Default::default() };
+        options.diagram.scope = Scope::Only(HashSet::from(["fw-01".into()]));
+        let files = open(&handoff(&d, &options).unwrap());
+        let get =
+            |name: &str| files.iter().find(|f| f.0 == name).unwrap_or_else(|| panic!("{name}")).1.clone();
+        let loaded = nexmap_model::load(&get("project.nexmap"));
+        assert_eq!(loaded.map(|l| l.document).ok().as_ref(), Some(&d));
+        for name in ["diagram.svg", "documentation.html", "documentation.md", "inventory.csv"] {
+            let text = String::from_utf8(get(name)).unwrap();
+            assert!(text.contains("wh-sw") && text.contains("core-02"), "{name}");
+        }
+        assert!(get("diagram.png").starts_with(b"\x89PNG") && get("diagram.pdf").starts_with(b"%PDF"));
+        assert!(get("racks/install-packet.pdf").starts_with(b"%PDF"));
+        assert!(String::from_utf8(get("configs/core-01.cfg")).unwrap().contains("hostname core-01"));
+        assert!(String::from_utf8(get("validation-report.txt")).unwrap().contains("[WARNING]"));
+        assert!(files.iter().all(|f| !f.0.contains("..") && !f.0.starts_with('/')));
+    }
+
+    #[test]
+    fn a_protected_project_stays_protected() {
+        let options = PackageOptions { scale: 0.1, project: Some(b"sealed".to_vec()), ..Default::default() };
+        let files = open(&handoff(&Document::new("x"), &options).unwrap());
+        assert_eq!(files[0], ("project.nexmap".into(), b"sealed".to_vec()));
+        assert!(!files.iter().any(|f| f.0.starts_with("racks/") || f.0 == "rules.csv"));
+    }
+}
