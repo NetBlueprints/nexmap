@@ -73,6 +73,7 @@ pub(crate) struct Entry {
     pub trashed: bool,
     pub missing: bool,
     pub protected: bool,
+    /// What a protected file is recognised by: [`Lock::mark`](crate::vault::Lock::mark).
     pub salt: Option<Vec<u8>>,
     pub hash: Option<Vec<u8>>,
     pub len: i64,
@@ -573,7 +574,7 @@ impl Library {
             Err(e) => return Err(e),
             Ok((_, stamp)) if row.hash.as_deref() == Some(&stamp.hash) => true,
             Ok((bytes, _)) if crate::vault::is_protected(&bytes) => {
-                Envelope::read(&bytes).is_ok_and(|e| Some(e.salt) == row.salt)
+                Envelope::read(&bytes).is_ok_and(|e| Some(e.mark()) == row.salt)
             }
             Ok((bytes, _)) => crate::design::parse(&bytes).is_ok_and(|l| l.document.project.id == *project),
         };

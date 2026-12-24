@@ -897,3 +897,185 @@ async fn versions_are_looked_at_and_restored_from_the_keyboard(cx: &mut TestAppC
     assert_eq!(name(&project, cx), "One");
     assert!(!shell.read_with(cx, |shell, _| shell.is_covered()));
 }
+
+fn session_of(shell: &Entity<Shell>, cx: &mut TestAppContext) -> Entity<nexmap_app::editor::Session> {
+    shell.read_with(cx, |s, _| s.diagram()).unwrap().read_with(cx, |d, _| d.session().clone())
+}
+
+fn retitle(shell: &Entity<Shell>, name: &str, cx: &mut TestAppContext) {
+    session_of(shell, cx).update(cx, |s, cx| s.edit("Rename", cx, |d| d.project.name = name.into()));
+    cx.run_until_parked();
+}
+
+/// "Leave and lose it", then the leaving does not happen after all.
+#[gpui_kit::test]
+async fn choosing_to_lose_work_once_does_not_lose_what_is_drawn_later(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let store = home.store(cx);
+    let id = store
+        .update(cx, |s, cx| {
+            s.write(cx, |l| {
+                let place = NewProject { password: Some("correct horse"), ..Default::default() };
+                Ok(l.create_project(Document::new("Vault"), &place)?.project.id().clone())
+            })
+        })
+        .await
+        .unwrap();
+    let (window, shell) = unfiled(&home, &store, cx).await;
+    retitle(&shell, "FIRST", cx);
+    window.update(cx, |_, w, cx| shell.update(cx, |s, cx| s.open_project(id, Then::Show, w, cx))).unwrap();
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, w, cx| w.click("unfiled-lose", cx)).unwrap();
+    settle(&store, cx).await;
+    // The project could not be opened, so the design is still on screen.
+    assert!(shell.read_with(cx, |s, _| s.is_open()));
+    retitle(&shell, "HOURS OF WORK", cx);
+    window.update(cx, |_, w, cx| shell.update(cx, |s, cx| s.close(w, cx))).unwrap();
+    settle(&store, cx).await;
+    settle(&store, cx).await;
+    assert!(window.update(cx, |_, _, _| ()).is_ok(), "closed without asking, and the work is gone");
+}
+
+#[gpui_kit::test]
+async fn closing_while_a_save_fails_asks_before_losing_the_design(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let store = home.store(cx);
+    let (window, shell) = unfiled(&home, &store, cx).await;
+    retitle(&shell, "HOURS OF WORK", cx);
+    let taken = home.0.path().join("taken.nexmap");
+    fs::write(&taken, "something").unwrap();
+    window
+        .update(cx, |_, w, cx| {
+            shell.update(cx, |s, cx| {
+                s.save_at(taken, w, cx);
+                s.close(w, cx)
+            })
+        })
+        .unwrap();
+    settle(&store, cx).await;
+    settle(&store, cx).await;
+    assert!(window.update(cx, |_, _, _| ()).is_ok(), "closed, though nothing was saved");
+}
+
+#[gpui_kit::test]
+async fn going_home_while_a_save_fails_does_not_lose_the_design(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let store = home.store(cx);
+    let (window, shell) = unfiled(&home, &store, cx).await;
+    retitle(&shell, "HOURS OF WORK", cx);
+    let taken = home.0.path().join("taken.nexmap");
+    fs::write(&taken, "something").unwrap();
+    window
+        .update(cx, |_, w, cx| {
+            shell.update(cx, |s, cx| {
+                s.save_at(taken, w, cx);
+                s.go_home(w, cx)
+            })
+        })
+        .unwrap();
+    settle(&store, cx).await;
+    settle(&store, cx).await;
+    assert!(shell.read_with(cx, |s, _| s.is_open()), "home, and the design is in no file");
+}
+
+/// A hundred named versions, and unsaved work beside a file that changed.
+#[gpui_kit::test]
+async fn a_project_with_a_full_history_still_opens(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let store = home.store(cx);
+    let opened = store
+        .update(cx, |s, cx| {
+            s.write(cx, |l| {
+                let o = l.create_project(Document::new("Branch"), &NewProject::default())?;
+                let id = o.project.id().clone();
+                let mut d = o.document.clone();
+                for i in 0..nexmap_library::MAX_NAMED {
+                    d.project.description = i.to_string();
+                    l.add_version(&o.project, &d, nexmap_library::VersionReason::Named, Some("v"))?;
+                }
+                d.project.name = "Unsaved".into();
+                l.save_draft(&o.project, &d)?;
+                let path = o.project.path().to_owned();
+                drop(o);
+                let theirs = fs::read_to_string(&path).unwrap().replace("Branch", "Theirs");
+                fs::write(&path, theirs).unwrap();
+                Ok(nexmap_app::project::open(l, &id, None, false).map(drop).map_err(|e| e.to_string()))
+            })
+        })
+        .await
+        .unwrap();
+    assert_eq!(opened, Ok(()));
+}
+
+#[gpui_kit::test]
+async fn bringing_back_the_oldest_version_from_the_library_brings_it_back(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let store = home.store(cx);
+    let (id, oldest) = store
+        .update(cx, |s, cx| {
+            s.write(cx, |l| {
+                let o = l.create_project(Document::new("Branch"), &NewProject::default())?;
+                let mut d = o.document.clone();
+                for i in 0..nexmap_library::MAX_AUTOMATIC {
+                    d.project.name = format!("v{i}");
+                    l.add_version(&o.project, &d, nexmap_library::VersionReason::Auto, None)?;
+                }
+                let id = o.project.id().clone();
+                let oldest = l.versions(&id)?.last().unwrap().id.clone();
+                Ok((id, oldest))
+            })
+        })
+        .await
+        .unwrap();
+    let (window, shell) = at_home(&store, cx).await;
+    let i = id.clone();
+    window
+        .update(cx, |_, w, cx| {
+            shell.update(cx, |s, cx| s.open_project(i, Then::Restore(oldest.clone()), w, cx))
+        })
+        .unwrap();
+    settle(&store, cx).await;
+    settle(&store, cx).await;
+    let shown = shell
+        .read_with(cx, |s, _| s.is_open())
+        .then(|| session_of(&shell, cx).read_with(cx, |s, _| s.document().project.name.clone()));
+    let left: Vec<String> = store
+        .read_with(cx, |s, cx| {
+            s.read(cx, move |l| {
+                l.versions(&id)?.iter().map(|v| Ok(l.load_version(&id, &v.id)?.project.name)).collect()
+            })
+        })
+        .await
+        .unwrap();
+    assert!(
+        shown.as_deref() == Some("v0"),
+        "shown {shown:?}; still in the history: {}",
+        left.contains(&"v0".into())
+    );
+}
+
+/// A restore that an enforced rule refuses, and the person makes anyway.
+#[gpui_kit::test]
+async fn a_large_change_made_anyway_keeps_the_design_before_it(cx: &mut TestAppContext) {
+    use nexmap_engine::rules::BuiltIn;
+    use nexmap_library::VersionReason;
+    cx.update(gpui_kit::init);
+    let mut design = Document::new("Now");
+    let layer = design.layers.at(0).unwrap().id.clone();
+    let mut d = nexmap_model::Device::new(nexmap_model::DeviceType::Switch, 0., 0., layer);
+    d.name = "sw".into();
+    let id = d.id.clone();
+    design.devices.insert(d);
+    let rule = BuiltIn::EveryDeviceNamed.id().to_owned();
+    design.invariants.push(rule.clone());
+    design.enforced_rules = Some(vec![rule]);
+    let session = cx.new(|_| nexmap_app::editor::Session::new(design.clone()));
+    session.update(cx, |s, cx| {
+        let done = s.edit_large(VersionReason::BeforeRestore, "Restore version", cx, |doc| {
+            doc.devices.update(id.as_str(), |d| d.name.clear());
+        });
+        assert!(!done && s.has_refused());
+        assert!(s.allow_refused(cx));
+        assert_eq!(s.take_earlier().len(), 1, "no version of the design from before it");
+    });
+}

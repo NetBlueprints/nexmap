@@ -65,6 +65,9 @@ pub(crate) struct Design {
     pub racks: Option<Entity<RackDesigner>>,
     pub showing: Side,
     filing: Filing,
+    /// The design as it was when the person chose to leave without keeping it. Anything
+    /// drawn after that is asked about again.
+    given_up: Option<Box<Document>>,
     _events: Vec<Subscription>,
 }
 
@@ -78,9 +81,9 @@ enum Filing {
     /// In a file, with no library to look after it. What was written there last tells
     /// whether anything else has changed it since.
     Loose { path: PathBuf, written: Vec<u8> },
-    /// The person chose to leave without it.
-    LetGo,
 }
+
+pub(crate) type Leave = Box<dyn Fn(&mut Shell, &mut Window, &mut Context<Shell>)>;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Side {
@@ -99,6 +102,8 @@ pub struct Shell {
     pub(crate) waiting: Vec<PathBuf>,
     /// The project being opened. Asking again, as a double-click does, is ignored.
     pub(crate) opening: Option<Id>,
+    /// Leaving the design on screen, once it is known whether it has a file.
+    pub(crate) after_filing: Option<Leave>,
     /// Waiting for the last edits to be stored.
     pub(crate) closing: bool,
     /// The export and import windows, over whatever is showing.
@@ -156,6 +161,7 @@ impl Shell {
             ready: false,
             waiting: Vec::new(),
             opening: None,
+            after_filing: None,
             closing: false,
             transfer: transfers(window, cx),
         }
@@ -190,6 +196,7 @@ impl Shell {
             ready: false,
             waiting: Vec::new(),
             opening: None,
+            after_filing: None,
             closing: false,
             transfer: transfers(window, cx),
         }
@@ -233,28 +240,31 @@ impl Shell {
         });
         cx.spawn_in(window, async move |this, cx| {
             let opened = opened.await;
-            let _ = this.update_in(cx, |this, window, cx| match opened {
-                Ok(opened) => {
-                    // The drawing has been open to edits all along, so it stays, and
-                    // the file joins it. If the person has moved on, the project still
-                    // takes those edits, and keeps them as it closes.
-                    let project = Project::attach(opened, session.clone(), store, cx);
-                    if this.session().as_ref() == Some(&session) {
-                        this.give_file(project, window, cx);
+            let _ = this.update_in(cx, |this, window, cx| {
+                match opened {
+                    Ok(opened) => {
+                        // The drawing has been open to edits all along, so it stays, and
+                        // the file joins it. If the person has moved on, the project still
+                        // takes those edits, and keeps them as it closes.
+                        let project = Project::attach(opened, session.clone(), store, cx);
+                        if this.session().as_ref() == Some(&session) {
+                            this.give_file(project, window, cx);
+                        }
+                    }
+                    Err(error) => {
+                        if let Stage::Design(design) = &mut this.stage
+                            && design.session == session
+                        {
+                            design.filing = Filing::Nowhere;
+                        }
+                        warn(
+                            format!("{error} This design is not in a file yet. Save asks where to put it."),
+                            window,
+                            cx,
+                        );
                     }
                 }
-                Err(error) => {
-                    if let Stage::Design(design) = &mut this.stage
-                        && design.session == session
-                    {
-                        design.filing = Filing::Nowhere;
-                    }
-                    warn(
-                        format!("{error} This design is not in a file yet. Save asks where to put it."),
-                        window,
-                        cx,
-                    );
-                }
+                this.filed(window, cx);
             });
         })
         .detach();
@@ -335,6 +345,7 @@ impl Shell {
                     design.filing = filing;
                 }
                 this.show_state(window, cx);
+                this.filed(window, cx);
             });
         })
         .detach();
@@ -349,14 +360,35 @@ impl Shell {
         then: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> bool {
         let Stage::Design(design) = &self.stage else { return true };
-        if design.project.is_some()
-            || matches!(design.filing, Filing::Underway | Filing::LetGo)
-            || !design.session.read(cx).has_unsaved_changes()
-        {
+        if design.project.is_some() {
+            return true;
+        }
+        if matches!(design.filing, Filing::Underway) {
+            // It may yet turn out to be in no file.
+            self.after_filing = Some(Box::new(then));
+            return false;
+        }
+        let session = design.session.read(cx);
+        if !session.has_unsaved_changes() || design.given_up.as_deref() == Some(session.document()) {
             return true;
         }
         unfiled(then, window, cx);
         false
+    }
+
+    /// Its file is made, or could not be: leaves, if that was waiting for it.
+    fn filed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(leave) = self.after_filing.take() {
+            leave(self, window, cx);
+        }
+    }
+
+    /// The person did not get to where they were going, so the design on screen is not
+    /// to be lost after all.
+    fn stay(&mut self) {
+        if let Stage::Design(design) = &mut self.stage {
+            design.given_up = None;
+        }
     }
 
     /// The design on screen, whether or not it has a file yet.
@@ -398,11 +430,6 @@ impl Shell {
             return;
         }
         cx.spawn_in(window, async move |this, cx| {
-            // A project still being made has its file to write first, and only then can
-            // it take the edits made meanwhile.
-            while this.update(cx, |this, _| this.is_filing()).unwrap_or(false) {
-                store.read_with(cx, |store, cx| store.settled(cx)).await;
-            }
             let kept = this.update(cx, |this, cx| match this.project() {
                 Some(project) => project.update(cx, Project::keep_now),
                 None => Task::ready(Ok(())),
@@ -424,10 +451,6 @@ impl Shell {
             });
         })
         .detach();
-    }
-
-    fn is_filing(&self) -> bool {
-        matches!(&self.stage, Stage::Design(Design { project: None, filing: Filing::Underway, .. }))
     }
 
     /// Shows the library. Unsaved work in the open project is kept, not saved:
@@ -499,6 +522,9 @@ impl Shell {
                 let opened = project::open(library, &wanted, password, restore.is_some())?;
                 let earlier = match restore {
                     Some(version) => {
+                        // Before anything else: adding a version can take the place of the
+                        // oldest, which may be this one.
+                        let earlier = library.load_version(opened.project.id(), &version)?;
                         // Nothing is lost by restoring: the design as it is now goes
                         // into the history first.
                         library.add_version(
@@ -507,7 +533,7 @@ impl Shell {
                             VersionReason::BeforeRestore,
                             None,
                         )?;
-                        Some(library.load_version(opened.project.id(), &version)?)
+                        Some(earlier)
                     }
                     None => None,
                 };
@@ -536,7 +562,10 @@ impl Shell {
                             };
                         ask_password(asked, answer, window, cx);
                     }
-                    Err(error) => warn(error.to_string(), window, cx),
+                    Err(error) => {
+                        this.stay();
+                        warn(error.to_string(), window, cx);
+                    }
                 }
             });
         })
@@ -694,6 +723,7 @@ impl Shell {
             racks: None,
             showing: Side::Diagram,
             filing: Filing::default(),
+            given_up: None,
             _events: events,
         });
         self.put_away();
@@ -766,7 +796,7 @@ impl Shell {
             let note = match &design.filing {
                 Filing::Loose { .. } => None,
                 Filing::Underway => Some((Tone::Neutral, "Saving".into())),
-                Filing::Nowhere | Filing::LetGo => Some((Tone::Warning, "Not in a file".into())),
+                Filing::Nowhere => Some((Tone::Warning, "Not in a file".into())),
             };
             window.set_window_title(&format!("{} – NexMap", design.session.read(cx).document().project.name));
             design.diagram.update(cx, |diagram, cx| diagram.set_save_note(note, cx));
@@ -984,7 +1014,7 @@ impl Shell {
             return;
         }
         match &design.filing {
-            Filing::Nowhere | Filing::LetGo => self.save_as(window, cx),
+            Filing::Nowhere => self.save_as(window, cx),
             // The project takes edits made meanwhile as soon as its file is there.
             Filing::Underway => inform("Its file is still being made. Save again in a moment.", window, cx),
             Filing::Loose { path, written } => {
@@ -1166,7 +1196,8 @@ fn unfiled(
                             window.close_dialog(cx);
                             let _ = lose.update(cx, |shell, cx| {
                                 if let Stage::Design(design) = &mut shell.stage {
-                                    design.filing = Filing::LetGo;
+                                    let now = design.session.read(cx).document().clone();
+                                    design.given_up = Some(Box::new(now));
                                 }
                                 then(shell, window, cx);
                             });

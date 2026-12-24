@@ -80,13 +80,15 @@ pub(super) struct Review {
     answer: Option<Answer>,
     /// Shown only when working it out takes long enough to notice.
     shown: bool,
+    /// Lines of a long list that are shown.
+    listed: usize,
     focus: FocusHandle,
     /// Where the keyboard was.
     back_to: Option<FocusHandle>,
     _work: [Task<()>; 2],
 }
 
-/// Longer lists are cut short. The rest are the same kind of change.
+/// Longer lists show this many, and as many again each time the rest is asked for.
 const LISTED: usize = 100;
 /// Work that takes less than this shows nothing until it is done.
 const SOON: Duration = Duration::from_millis(250);
@@ -191,8 +193,17 @@ impl Workbench {
             None => (false, cx.focus_handle(), None),
         };
         let _work = [work, slow];
-        self.review =
-            Some(Review { ask, before: document, gone, answer: None, shown, focus, back_to, _work });
+        self.review = Some(Review {
+            ask,
+            before: document,
+            gone,
+            answer: None,
+            shown,
+            listed: LISTED,
+            focus,
+            back_to,
+            _work,
+        });
         cx.notify();
     }
 
@@ -414,7 +425,7 @@ impl Workbench {
                     (
                         repair.title.clone().into(),
                         about.into(),
-                        changes(repair, cx).into_any_element(),
+                        self.changes(repair, review.listed, cx).into_any_element(),
                         buttons,
                     )
                 }
@@ -608,22 +619,39 @@ fn line(text: impl Into<SharedString>, tone: Tone, cx: &App) -> Div {
         .child(div().flex_1().min_w_0().child(text.into()))
 }
 
-/// What a repair changes, and what it leaves.
-fn changes(repair: &Repair, cx: &App) -> Div {
-    let count = repair.changes.len();
-    let more = count.saturating_sub(LISTED);
-    div()
-        .flex()
-        .flex_col()
-        .children(repair.changes.iter().take(LISTED).map(|c| line(c.text.clone(), Tone::Neutral, cx)))
-        .when(more > 0, |el| el.child(line(format!("And {more} more like these"), Tone::Neutral, cx)))
-        .when(!repair.left.is_empty(), |el| {
-            el.child(div().when(count > 0, |el| el.pt_3()).pb_1().child(eyebrow("Left as it is", cx)))
-                .children(repair.left.iter().take(LISTED).map(|t| line(t.clone(), Tone::Warning, cx)))
-        })
-        .when(count == 0 && repair.left.is_empty(), |el| {
-            el.child(line("It has been put right already.", Tone::Good, cx))
-        })
+impl Workbench {
+    /// What a repair changes, and what it leaves. Nothing is left out unsaid: what is
+    /// not shown may be another kind of change.
+    fn changes(&self, repair: &Repair, listed: usize, cx: &mut Context<Self>) -> Div {
+        let count = repair.changes.len();
+        let more = count.max(repair.left.len()).saturating_sub(listed);
+        div()
+            .flex()
+            .flex_col()
+            .children(repair.changes.iter().take(listed).map(|c| line(c.text.clone(), Tone::Neutral, cx)))
+            .when(count > listed, |el| {
+                el.child(line(format!("{} more changes are not shown", count - listed), Tone::Info, cx))
+            })
+            .when(!repair.left.is_empty(), |el| {
+                el.child(div().when(count > 0, |el| el.pt_3()).pb_1().child(eyebrow("Left as it is", cx)))
+                    .children(repair.left.iter().take(listed).map(|t| line(t.clone(), Tone::Warning, cx)))
+            })
+            .when(more > 0, |el| {
+                let button = Button::new("review-more")
+                    .ghost()
+                    .small()
+                    .label(format!("Show {} more", more.min(LISTED)));
+                el.child(div().flex().pt_2().child(button.on_click(cx.listener(|this, _, _, cx| {
+                    if let Some(review) = &mut this.review {
+                        review.listed += LISTED;
+                    }
+                    cx.notify();
+                }))))
+            })
+            .when(count == 0 && repair.left.is_empty(), |el| {
+                el.child(line("It has been put right already.", Tone::Good, cx))
+            })
+    }
 }
 
 /// A rule that a delete would break.

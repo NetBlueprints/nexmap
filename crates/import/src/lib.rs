@@ -19,7 +19,6 @@ mod kinds;
 pub mod limits;
 mod merge;
 mod names;
-mod picture;
 mod preview;
 mod text;
 mod visio;
@@ -32,7 +31,7 @@ pub use csv::{Field, Table, TableKind};
 pub use error::ImportError;
 pub use graph::Graph;
 pub use merge::{Match, MatchedBy, Output, PastedDevice, Target};
-pub use picture::{Picture, is_picture, read_picture};
+pub use nexmap_picture::{Picture, is_picture};
 pub use preview::{
     Applied, Change, DeviceValue, Edit, Group, LinkValues, PortValues, Preview, Source, Totals,
 };
@@ -88,6 +87,12 @@ pub fn read_text(text: &str, document: &Document) -> Result<Preview, ImportError
 /// Only the first part of a long text is looked at.
 pub fn detect_commands(text: &str) -> Vec<Command> {
     merge::detect(text)
+}
+
+/// Reads a PNG, JPG, WebP, GIF or SVG picture.
+pub fn read_picture(bytes: &[u8]) -> Result<Picture, ImportError> {
+    check_size(bytes.len())?;
+    Ok(nexmap_picture::read(bytes)?)
 }
 
 fn check_size(bytes: usize) -> Result<(), ImportError> {

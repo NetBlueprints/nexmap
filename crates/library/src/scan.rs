@@ -31,7 +31,7 @@ enum Identity {
 fn identify(path: &Path) -> Result<(Identity, Stamp)> {
     let (bytes, stamp) = files::read(path)?;
     if is_protected(&bytes) {
-        return Ok((Identity::Protected(Envelope::read(&bytes)?.salt), stamp));
+        return Ok((Identity::Protected(Envelope::read(&bytes)?.mark()), stamp));
     }
     let doc = design::parse(&bytes)?.document;
     let facts = Facts::of(&doc);

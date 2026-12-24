@@ -103,8 +103,8 @@ fn facts(doc: &Document, lock: Option<&Lock>) -> Option<Facts> {
     lock.is_none().then(|| Facts::of(doc))
 }
 
-fn salt(lock: Option<&Lock>) -> Option<&[u8]> {
-    lock.map(|l| l.salt.as_slice())
+fn mark(lock: Option<&Lock>) -> Option<Vec<u8>> {
+    lock.map(Lock::mark)
 }
 
 /// Reads a design from any file, without adding it to a library or changing it.
@@ -147,7 +147,7 @@ impl Library {
         };
         let tx = self.write()?;
         let lock = ring.file.as_ref();
-        record(&tx, &project, &path, &stamp, salt(lock), facts(&document, lock))?;
+        record(&tx, &project, &path, &stamp, mark(lock).as_deref(), facts(&document, lock))?;
         store_keys(&tx, &project, &keys)?;
         let n = tx.execute(
             "UPDATE projects SET opened_at = ?2, folder_id = (SELECT id FROM folders WHERE id = ?3) WHERE id = ?1",
@@ -248,7 +248,7 @@ impl Library {
         };
         let tx = self.write()?;
         let lock = ring.file.as_ref();
-        record(&tx, &actual, &row.path, &stamp, salt(lock), facts(&doc, lock))?;
+        record(&tx, &actual, &row.path, &stamp, mark(lock).as_deref(), facts(&doc, lock))?;
         let history_locked = settle(&tx, &actual, &ring, keys)?;
         // Again, now that anything a removed password was hiding is readable.
         index_details(&tx, &actual)?;
@@ -359,7 +359,7 @@ impl Library {
             mtime,
         };
         let tx = self.write()?;
-        record(&tx, &project.id, &project.path, &stamp, salt(lock), facts(doc, lock))?;
+        record(&tx, &project.id, &project.path, &stamp, mark(lock).as_deref(), facts(doc, lock))?;
         tx.execute("DELETE FROM drafts WHERE project_id = ?1", [project.id.as_str()])?;
         log(&tx, &project.id, ActivityKind::Saved, "")?;
         Ok(tx.commit()?)
@@ -413,8 +413,10 @@ impl Library {
         }
         let mut copy = document.clone();
         copy.project.id = Id::new();
+        // Otherwise it would be taken for the project itself.
+        let lock = project.ring.file.as_ref().map(Lock::for_copy).transpose()?;
         let expect = if replace { Expect::Anything } else { Expect::Absent };
-        files::write(&path, &contents(&copy, project.ring.file.as_ref())?, expect)?;
+        files::write(&path, &contents(&copy, lock.as_ref())?, expect)?;
         Ok(())
     }
 
@@ -449,7 +451,7 @@ impl Library {
         let lock = lock.as_ref();
         let stamp = files::write(&row.path, &contents(&doc, lock)?, Expect::Unchanged(&before.hash))?;
         let tx = self.write()?;
-        record(&tx, project, &row.path, &stamp, salt(lock), facts(&doc, lock))?;
+        record(&tx, project, &row.path, &stamp, mark(lock).as_deref(), facts(&doc, lock))?;
         // A draft was begun from the file as it was. Only the name differs, so it still fits.
         tx.execute(
             "UPDATE drafts SET base_hash = ?3 WHERE project_id = ?1 AND base_hash = ?2",
@@ -524,7 +526,7 @@ impl Library {
         if let Some((placeholder, _)) = owner {
             remove(&tx, &placeholder)?;
         }
-        record(&tx, &project, path, &stamp, salt(lock), facts(&doc, lock))?;
+        record(&tx, &project, path, &stamp, mark(lock).as_deref(), facts(&doc, lock))?;
         log(&tx, &project, ActivityKind::Added, "")?;
         tx.commit()?;
         Ok(project)

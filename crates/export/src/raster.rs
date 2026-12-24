@@ -70,10 +70,7 @@ pub(crate) fn options(plain: bool) -> usvg::Options<'static> {
     usvg::Options {
         font_family: "Geist".into(),
         fontdb: fonts::database(plain),
-        image_href_resolver: usvg::ImageHrefResolver {
-            resolve_data: usvg::ImageHrefResolver::default_data_resolver(),
-            resolve_string: Box::new(|_, _| None),
-        },
+        image_href_resolver: nexmap_picture::safe_resolver(),
         ..Default::default()
     }
 }

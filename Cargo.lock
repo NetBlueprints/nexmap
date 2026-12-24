@@ -4738,6 +4738,7 @@ dependencies = [
  "nexmap-import",
  "nexmap-library",
  "nexmap-model",
+ "nexmap-picture",
  "nexmap-plan",
  "nexmap-rack",
  "nexmap-sound",
@@ -4774,6 +4775,7 @@ dependencies = [
  "nexmap-art",
  "nexmap-engine",
  "nexmap-model",
+ "nexmap-picture",
  "nexmap-plan",
  "nexmap-rack",
  "pdf-writer",
@@ -4791,14 +4793,12 @@ dependencies = [
 name = "nexmap-import"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
  "flate2",
- "image",
  "nexmap-engine",
  "nexmap-model",
+ "nexmap-picture",
  "quick-xml 0.43.0",
  "regex",
- "resvg",
  "serde",
  "serde_json",
  "thiserror 2.0.24",
@@ -4838,6 +4838,18 @@ dependencies = [
  "serde",
  "serde_json",
  "time",
+]
+
+[[package]]
+name = "nexmap-picture"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "flate2",
+ "image",
+ "nexmap-model",
+ "resvg",
+ "thiserror 2.0.24",
 ]
 
 [[package]]

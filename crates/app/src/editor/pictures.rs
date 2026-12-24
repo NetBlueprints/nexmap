@@ -1,12 +1,18 @@
 //! Pictures embedded in a design, decoded when first shown and then kept.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::HashMap,
+    sync::{Arc, OnceLock},
+};
 
-use gpui_kit::{App, Image, ImageFormat, RenderImage, Window};
+use gpui_kit::{App, AppContext as _, Image, ImageFormat, RenderImage, Window};
 use nexmap_model::Id;
 
+/// Empty while a picture is still being looked at.
+type Slot = Arc<OnceLock<Option<Arc<Image>>>>;
+
 #[derive(Default)]
-pub struct Pictures(HashMap<Id, (usize, Option<Arc<Image>>)>);
+pub struct Pictures(HashMap<Id, (usize, Slot)>);
 
 impl Pictures {
     /// The picture for an object, or `None` while it is decoded or if it cannot be.
@@ -18,31 +24,63 @@ impl Pictures {
         cx: &mut App,
     ) -> Option<Arc<RenderImage>> {
         let known = self.0.get(id).filter(|(length, _)| *length == href.len());
-        let image = match known {
-            Some((_, image)) => image.clone(),
+        let slot = match known {
+            Some((_, slot)) => slot.clone(),
             None => {
-                let image = decode(href).map(Arc::new);
-                self.0.insert(id.clone(), (href.len(), image.clone()));
-                image
+                let slot = Slot::default();
+                self.0.insert(id.clone(), (href.len(), slot.clone()));
+                look(href, slot.clone(), window, cx);
+                slot
             }
         };
-        image?.use_render_image(window, cx)
+        slot.get()?.clone()?.use_render_image(window, cx)
     }
 }
 
-/// Reads `data:image/png;base64,…`.
+/// Fills the slot, at once for a photograph. A drawing can take a while to look through,
+/// so that is done aside.
+fn look(href: &str, slot: Slot, window: &mut Window, cx: &mut App) {
+    // One that lies about its kind is only slower to show.
+    if !href.starts_with("data:image/svg") {
+        let _ = slot.set(decode(href).map(Arc::new));
+        return;
+    }
+    let href = href.to_owned();
+    let work = cx.background_spawn(async move { decode(&href).map(Arc::new) });
+    window
+        .spawn(cx, async move |cx| {
+            let _ = slot.set(work.await);
+            let _ = cx.update(|window, _| window.refresh());
+        })
+        .detach();
+}
+
+/// Reads `data:image/png;base64,…`. Another program may have put it there, so one that
+/// would take too much memory or time to draw is left out. Slow for a drawing.
 pub fn decode(href: &str) -> Option<Image> {
     let (kind, data) = href.strip_prefix("data:")?.split_once(";base64,")?;
+    // The canvas shows what says it is a picture, whatever it is after that.
+    let bytes = base64(data).filter(|_| kind.starts_with("image/"))?;
+    let (kind, bytes) = nexmap_picture::to_draw(&bytes)?;
+    image(kind, bytes.into_owned())
+}
+
+/// The same for a picture NexMap has just made, which needs no second look.
+pub fn decode_own(href: &str) -> Option<Image> {
+    let (kind, data) = href.strip_prefix("data:")?.split_once(";base64,")?;
+    image(kind, base64(data)?)
+}
+
+fn image(kind: &str, bytes: Vec<u8>) -> Option<Image> {
     let format = match kind {
         "image/png" => ImageFormat::Png,
-        "image/jpeg" | "image/jpg" => ImageFormat::Jpeg,
+        "image/jpeg" => ImageFormat::Jpeg,
         "image/webp" => ImageFormat::Webp,
         "image/gif" => ImageFormat::Gif,
         "image/svg+xml" => ImageFormat::Svg,
-        "image/bmp" => ImageFormat::Bmp,
         _ => return None,
     };
-    Some(Image::from_bytes(format, base64(data)?))
+    Some(Image::from_bytes(format, bytes))
 }
 
 fn base64(text: &str) -> Option<Vec<u8>> {

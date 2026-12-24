@@ -59,14 +59,11 @@ pub fn open(
     let mut opened = library.open_project(id, password, Mode::Edit)?;
     let hidden = |draft: &Draft| replacing || draft.file_changed;
     if let Some(draft) = &opened.draft {
-        let (reason, name) = if hidden(draft) {
-            (VersionReason::Named, Some("Unsaved work"))
-        } else {
-            (VersionReason::Auto, None)
-        };
-        library.add_version(&opened.project, &draft.document, reason, name)?;
         if hidden(draft) {
+            library.keep_unsaved_work(&opened.project, &draft.document)?;
             library.discard_draft(opened.project.id())?;
+        } else {
+            library.add_version(&opened.project, &draft.document, VersionReason::Auto, None)?;
         }
     }
     if replacing {

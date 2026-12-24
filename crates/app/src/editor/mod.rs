@@ -39,7 +39,7 @@ pub use actions::*;
 pub use canvas::{Canvas, CanvasEvent};
 pub use library::{device_icon, device_types};
 pub use panels::Tab;
-pub(crate) use pictures::decode as embedded_picture;
+pub(crate) use pictures::decode_own as embedded_picture;
 pub use scene::Plane;
 pub use session::{Event, Notice, Session, Tool, is_blank};
 #[cfg(feature = "frames")]

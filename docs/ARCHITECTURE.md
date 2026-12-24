@@ -12,8 +12,9 @@ opens a network connection.
 | `nexmap-engine` | Facts about a design: addresses, validation, rules, health | model |
 | `nexmap-plan` | Changes and what-ifs: path check, stress test, layout, addressing, NexText, templates, compare, redact | model, engine |
 | `nexmap-rack` | Rack placement, power, cabling, gear catalogue, rack drawings | model, engine |
-| `nexmap-import` | Reading other formats and command output | model, engine |
-| `nexmap-export` | SVG, PDF, images, documents, CSV, device configs, labels | model, engine, plan, rack, art |
+| `nexmap-picture` | Pictures from anywhere, made safe to keep and to draw | nothing of ours |
+| `nexmap-import` | Reading other formats and command output | model, engine, picture |
+| `nexmap-export` | SVG, PDF, images, documents, CSV, device configs, labels | model, engine, plan, rack, art, picture |
 | `nexmap-library` | Projects on disk: catalogue, search, tasks, versions, recovery, encryption | model |
 | `nexmap-art` | Icons, device models and illustrations, all drawn as geometry | nothing of ours |
 | `nexmap-sound` | Interface sounds, all synthesised | nothing of ours |

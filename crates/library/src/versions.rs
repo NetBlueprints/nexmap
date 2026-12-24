@@ -81,6 +81,12 @@ impl Library {
         self.add_version_at(project, document, reason, name, now())
     }
 
+    /// Keeps work that was never saved, for good, however many versions have names
+    /// already: there is nowhere else for it to go.
+    pub fn keep_unsaved_work(&mut self, project: &OpenProject, document: &Document) -> Result<Option<Id>> {
+        self.put_version(project, document, VersionReason::Named, Some("Unsaved work"), now(), false)
+    }
+
     pub(crate) fn add_version_at(
         &mut self,
         project: &OpenProject,
@@ -88,6 +94,18 @@ impl Library {
         reason: VersionReason,
         name: Option<&str>,
         at: Millis,
+    ) -> Result<Option<Id>> {
+        self.put_version(project, document, reason, name, at, true)
+    }
+
+    fn put_version(
+        &mut self,
+        project: &OpenProject,
+        document: &Document,
+        reason: VersionReason,
+        name: Option<&str>,
+        at: Millis,
+        limited: bool,
     ) -> Result<Option<Id>> {
         project.check(document)?;
         let name = name.map(|n| tidy_name(n).ok_or(Error::NameNeeded)).transpose()?;
@@ -122,7 +140,7 @@ impl Library {
         let row = version.as_str();
         let body = sealer.bytes_in("version_bodies.body", row, pack(&text)?)?;
         let tx = self.write()?;
-        if name.is_some() {
+        if limited && name.is_some() {
             check_named(&tx, &project.id)?;
         }
         tx.execute(

@@ -3,8 +3,6 @@
 
 /// Largest file or paste that is read at all.
 pub const MAX_INPUT_BYTES: usize = 20 * 1024 * 1024;
-/// Pixels in a picture, which decide how much memory it takes to open.
-pub const MAX_PICTURE_PIXELS: u64 = 100_000_000;
 /// Longest name or short field kept, in characters.
 pub const MAX_NAME: usize = 256;
 /// Longest notes kept, in characters.

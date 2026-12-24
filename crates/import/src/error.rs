@@ -52,14 +52,8 @@ pub enum ImportError {
     BadJson,
     #[error("The file has no \"{list}\" list, so there is nothing to import.")]
     NoList { list: &'static str },
-    #[error("This is not a picture NexMap can use. It takes PNG, JPG, WebP, GIF and SVG.")]
-    NotAPicture,
-    #[error("The picture is damaged, so it could not be read.")]
-    BadPicture,
-    #[error(
-        "This picture is {width} by {height} pixels, which is too large to open here. Make it smaller first."
-    )]
-    PictureTooLarge { width: u32, height: u32 },
+    #[error(transparent)]
+    Picture(#[from] nexmap_picture::PictureError),
     #[error("This is a NexMap project. Open it instead of importing it.")]
     IsProject,
 }

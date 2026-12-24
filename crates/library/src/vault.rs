@@ -67,6 +67,8 @@ pub(crate) struct Lock {
     key: Key,
     pub salt: Vec<u8>,
     iterations: u32,
+    /// Tells a file from others under the same key. Empty for the first of them.
+    copy: Vec<u8>,
 }
 
 impl Lock {
@@ -87,7 +89,17 @@ impl Lock {
         let password: Zeroizing<String> = Zeroizing::new(password.nfkc().collect());
         let mut key = Key::default();
         pbkdf2::pbkdf2_hmac::<sha2::Sha256>(password.as_bytes(), &salt, iterations, &mut *key);
-        Self { key, salt, iterations }
+        Self { key, salt, iterations, copy: Vec::new() }
+    }
+
+    /// For another file under the same password, which is a project of its own.
+    pub fn for_copy(&self) -> Result<Self> {
+        Ok(Self { copy: random::<16>()?.to_vec(), ..self.clone() })
+    }
+
+    /// What a protected file is recognised by without its password.
+    pub fn mark(&self) -> Vec<u8> {
+        [&*self.salt, &self.copy].concat()
     }
 
     /// Wraps project text in the envelope a `.nexmap` file holds.
@@ -99,6 +111,7 @@ impl Lock {
             version: VERSION,
             kdf: Kdf { name: "PBKDF2-SHA-256", iterations: self.iterations, salt },
             cipher: Cipher { name: "AES-256-GCM", iv: BASE64.encode(iv) },
+            copy: BASE64.encode(&self.copy),
             data: BASE64.encode(data),
         };
         serde_json::to_string_pretty(&envelope).map_err(|e| Error::BadProject(e.to_string()))
@@ -111,6 +124,8 @@ struct EnvelopeOut {
     version: u32,
     kdf: Kdf,
     cipher: Cipher,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    copy: String,
     data: String,
 }
 #[derive(Serialize)]
@@ -148,6 +163,7 @@ pub(crate) struct Envelope {
     iv: [u8; 12],
     data: Vec<u8>,
     bound: Vec<u8>,
+    copy: Vec<u8>,
 }
 
 impl Envelope {
@@ -173,12 +189,20 @@ impl Envelope {
             n.fract() == 0. && (f64::from(MIN_ITERATIONS)..=f64::from(MAX_ITERATIONS)).contains(n)
         })? as u32;
         let bound = context(iterations, e["kdf"]["salt"].as_str()?);
-        known.then_some(Self { salt, iterations, iv, data, bound })
+        // Older versions and the web app do not write it, and pass over it.
+        let copy = bytes(&e["copy"]).filter(|c| c.len() == 16).unwrap_or_default();
+        known.then_some(Self { salt, iterations, iv, data, bound, copy })
+    }
+
+    /// The same as [`Lock::mark`].
+    pub fn mark(&self) -> Vec<u8> {
+        [&*self.salt, &self.copy].concat()
     }
 
     /// Slow on purpose. A wrong password and an altered file cannot be told apart.
     pub fn unlock(&self, password: &str) -> Result<(Zeroizing<String>, Lock)> {
-        let lock = Lock::derive(password, self.salt.clone(), self.iterations);
+        let lock =
+            Lock { copy: self.copy.clone(), ..Lock::derive(password, self.salt.clone(), self.iterations) };
         Ok((self.unlock_with(&lock)?, lock))
     }
 

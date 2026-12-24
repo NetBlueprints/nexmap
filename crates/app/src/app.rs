@@ -459,6 +459,7 @@ impl Shell {
             ready: true,
             waiting: Vec::new(),
             opening: None,
+            after_filing: None,
             closing: false,
             transfer: crate::shell::transfers(window, cx),
         };

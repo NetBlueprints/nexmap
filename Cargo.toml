@@ -22,6 +22,7 @@ unwrap_used = "warn"
 nexmap-model = { path = "crates/model" }
 nexmap-engine = { path = "crates/engine" }
 nexmap-plan = { path = "crates/plan" }
+nexmap-picture = { path = "crates/picture" }
 nexmap-import = { path = "crates/import" }
 nexmap-export = { path = "crates/export" }
 nexmap-art = { path = "crates/art" }

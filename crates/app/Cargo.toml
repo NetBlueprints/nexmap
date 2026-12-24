@@ -42,6 +42,7 @@ nexmap-art.workspace = true
 nexmap-engine.workspace = true
 nexmap-export.workspace = true
 nexmap-import.workspace = true
+nexmap-picture.workspace = true
 nexmap-library.workspace = true
 nexmap-plan.workspace = true
 nexmap-rack.workspace = true

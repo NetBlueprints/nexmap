@@ -61,6 +61,8 @@ struct Refused {
     before: Document,
     after: Document,
     rules: Vec<String>,
+    /// Set for a change too large to lose the design before it.
+    large: Option<VersionReason>,
 }
 
 /// A field being typed in. All of it becomes one undo step.
@@ -264,7 +266,17 @@ impl Session {
     ) -> bool {
         self.finish_typing(cx);
         let before = self.document().clone();
-        let changed = self.edit(label, cx, edit);
+        let changed = match self.attempt(label, cx, edit) {
+            Outcome::Changed => true,
+            Outcome::Same => false,
+            Outcome::Refused => {
+                // The person may still have it made anyway.
+                if let Some(refused) = &mut self.refused {
+                    refused.large = Some(reason);
+                }
+                false
+            }
+        };
         if changed && !is_blank(&before) {
             if self.earlier.len() >= MOST_EARLIER {
                 self.earlier.remove(0);
@@ -305,7 +317,8 @@ impl Session {
         cx: &mut Context<Self>,
     ) {
         let rules = blocked.violations.iter().map(|v| v.rule.clone()).collect();
-        self.refused = after.map(|after| Refused { label: label.to_owned(), before, after, rules });
+        self.refused =
+            after.map(|after| Refused { label: label.to_owned(), before, after, rules, large: None });
         cx.emit(Event::Notice(Notice { text: blocked.to_string().into(), refused: true }));
         cx.notify();
     }
@@ -327,9 +340,13 @@ impl Session {
             self.notice("The design has changed since. Make that change again.", cx);
             return false;
         }
-        let Refused { label, mut after, rules, .. } = refused;
+        let Refused { label, mut after, rules, large, .. } = refused;
         stop_enforcing(&mut after, &rules);
-        let done = self.edit(&label, cx, |document| *document = after);
+        let make = |document: &mut Document| *document = after;
+        let done = match large {
+            Some(reason) => self.edit_large(reason, &label, cx, make),
+            None => self.edit(&label, cx, make),
+        };
         if done {
             let which = if rules.len() == 1 { "that rule is" } else { "those rules are" };
             self.notice(format!("Done, and {which} no longer enforced. Undo takes both back."), cx);
