@@ -128,6 +128,9 @@ commands! {
         "Keyboard shortcuts" Keyboard Nothing "keys help cheat sheet hotkeys" => k::ShowShortcuts;
         "Glossary" Docs Nothing "help words meaning terms dictionary" => k::ShowGlossary;
         "About NexMap" Info Nothing "version licences help credits" => k::ShowAbout;
+        "What's new" Star Nothing "changelog release notes versions changes help" => k::ShowNews;
+        "Check for updates" Refresh Nothing "new version upgrade install latest" => k::CheckForUpdates;
+        "Report a problem" Warning Nothing "bug issue crash broken help feedback github" => k::ReportProblem;
         "Quit" Close Nothing "exit close" => k::Quit;
     }
     Diagram "Canvas" {

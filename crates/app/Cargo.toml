@@ -50,11 +50,13 @@ nexmap-picture.workspace = true
 nexmap-library.workspace = true
 nexmap-plan.workspace = true
 nexmap-rack.workspace = true
+nexmap-update.workspace = true
 nexmap-model.workspace = true
 dunce = "1.0.5"
 ttf-parser = "0.25"
 
 [dev-dependencies]
+ring = "0.17.14"
 zip = { version = "9.10", default-features = false, features = ["deflate-flate2"] }
 gpui-kit = { version = "1.1.0", features = ["test-support"] }
 

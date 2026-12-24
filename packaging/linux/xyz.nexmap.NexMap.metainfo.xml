@@ -18,7 +18,7 @@
       <li>Import spreadsheets, Visio and draw.io files, and what your switches print</li>
       <li>Export pictures, PDF, documentation, cable labels and device configurations</li>
     </ul>
-    <p>No account, no cloud and no telemetry. NexMap never opens a network connection.</p>
+    <p>No account, no cloud and no telemetry. NexMap only connects to look for new versions, and only if you say so.</p>
   </description>
   <launchable type="desktop-id">xyz.nexmap.NexMap.desktop</launchable>
   <url type="homepage">https://github.com/NetBlueprints/nexmap</url>

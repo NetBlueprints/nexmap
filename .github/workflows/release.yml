@@ -10,8 +10,23 @@ permissions:
   contents: read
 
 jobs:
+  # First, because without it the rest of a release would be for nothing.
+  key:
+    name: Signing key
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check that the app will trust it
+        if: startsWith(github.ref, 'refs/tags/')
+        env: { UPDATE_SIGNING_KEY: "${{ secrets.UPDATE_SIGNING_KEY }}" }
+        run: |
+          rustup toolchain install 1.100 --profile minimal
+          cargo +1.100 run --locked -q -p nexmap-update --example signing -- check-key
+
   package:
     name: ${{ matrix.name }}
+    needs: key
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     strategy:
@@ -168,6 +183,15 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { path: dist, pattern: "nexmap-*", merge-multiple: true }
+      # The app reads this list to find out about the new version. See docs/RELEASING.md.
+      - name: Describe and sign the files
+        env: { UPDATE_SIGNING_KEY: "${{ secrets.UPDATE_SIGNING_KEY }}" }
+        run: |
+          rustup toolchain install 1.100 --profile minimal
+          signing() { cargo +1.100 run --locked -q -p nexmap-update --example signing -- "$@"; }
+          signing describe dist "${GITHUB_REF_NAME#v}" "$(date -u +%F)" CHANGELOG.md
+          signing sign dist/update.json
+          signing verify dist/update.json
       - name: Create the draft
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |

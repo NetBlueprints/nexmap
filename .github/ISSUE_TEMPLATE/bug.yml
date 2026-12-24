@@ -29,3 +29,11 @@ body:
       label: System
       options: [Linux (Wayland), Linux (X11), macOS, Windows]
     validations: { required: true }
+  - type: textarea
+    id: details
+    attributes:
+      label: About your computer
+      description: >
+        "Report a problem" in NexMap's Help fills this in. If you write it yourself, say
+        which file you installed from, and which graphics card you have if something is
+        drawn wrong.

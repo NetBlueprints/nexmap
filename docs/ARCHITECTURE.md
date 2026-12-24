@@ -1,8 +1,9 @@
 # Architecture
 
 NexMap is a local-first desktop app for drawing, checking and documenting
-networks and server racks. No account, no cloud, no telemetry. The app never
-opens a network connection.
+networks and server racks. No account, no cloud, no telemetry. The app opens a
+network connection for one thing only, new versions of itself, and only once the
+person has agreed.
 
 ## Crates
 
@@ -17,6 +18,7 @@ opens a network connection.
 | `nexmap-export` | SVG, PDF, images, documents, CSV, device configs, labels | model, engine, plan, rack, art, picture |
 | `nexmap-library` | Projects on disk: catalogue, search, tasks, versions, recovery, encryption | model |
 | `nexmap-art` | Icons, device models and illustrations, all drawn as geometry | nothing of ours |
+| `nexmap-update` | Looking for, checking and installing new versions; reading release notes | nothing of ours |
 | `nexmap-sound` | Interface sounds, all synthesised | nothing of ours |
 | `nexmap-app` | The interface, built on gpui-kit | everything |
 
@@ -38,6 +40,12 @@ limits on size, depth and count, and say in the error which limit was hit.
 
 **Speed budget.** A design with 5,000 devices and 10,000 links should validate
 in under 50 ms in a release build. Avoid anything quadratic in devices or links.
+
+**One way out.** Only `nexmap-update` uses the network. It asks GitHub and nobody
+else, over HTTPS, sends nothing that tells one person from another, and believes
+only what is signed with a key compiled into the app. Nothing calls it before the
+person has asked or agreed. A problem report opens the person's own browser; the
+app does not send it.
 
 **Privacy.** Examples use documentation addresses (`192.0.2.0/24`,
 `198.51.100.0/24`, `203.0.113.0/24`, `2001:db8::/32`), private ranges and

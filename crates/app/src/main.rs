@@ -8,10 +8,12 @@ use gpui_kit::{
     *,
 };
 use nexmap_app::{
-    audio, editor, home, place, rack, settings,
+    audio, editor, home, place, rack,
+    report::crash,
+    settings,
     shell::{self, Shell},
     store::Store,
-    theme, transfer,
+    theme, transfer, updates,
 };
 use nexmap_library::Places;
 
@@ -21,6 +23,10 @@ fn file(url: &str) -> Option<PathBuf> {
 }
 
 fn main() {
+    // The version before this one may still be closing.
+    if nexmap_update::install::begin(std::env::args_os()) {
+        return;
+    }
     // Also how the packages are tested: it needs every library, but no screen.
     if std::env::args_os().nth(1).is_some_and(|arg| arg == "--version" || arg == "-V") {
         println!("NexMap {}", env!("CARGO_PKG_VERSION"));
@@ -50,7 +56,11 @@ fn main() {
         shell::init(cx);
         // Without a library the app still opens, and says that it cannot save.
         let mut before = None;
-        match Places::system().and_then(|places| Store::init(places, cx)) {
+        let places = Places::system().inspect(|places| {
+            crash::watch(places.data.clone());
+            updates::init(&places.data, cx);
+        });
+        match places.and_then(|places| Store::init(places, cx)) {
             Ok(store) => {
                 // Read before there is a window, so that it opens where it was and in
                 // the right colours.

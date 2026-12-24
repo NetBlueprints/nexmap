@@ -29,6 +29,7 @@ nexmap-art = { path = "crates/art" }
 nexmap-rack = { path = "crates/rack" }
 nexmap-library = { path = "crates/library" }
 nexmap-sound = { path = "crates/sound" }
+nexmap-update = { path = "crates/update" }
 
 # Interface code is slow without optimisation; our own crates stay debuggable.
 [profile.dev]

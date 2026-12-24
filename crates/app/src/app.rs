@@ -467,6 +467,15 @@ impl Shell {
         shell
     }
 
+    /// The library with nothing in front of it yet, for pictures.
+    #[cfg(feature = "frames")]
+    pub(crate) fn over_home(view: Entity<Home>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut shell = Self::over(nexmap_model::Document::new(""), window, cx);
+        let events = cx.subscribe(&view, |_, _, _, _| {});
+        shell.stage = Stage::Home { view, _events: events };
+        shell
+    }
+
     /// Puts something in front, for pictures.
     #[cfg(feature = "frames")]
     pub fn put_over<V: Render + Focusable>(
@@ -506,6 +515,11 @@ impl Shell {
             .on_action(cx.listener(|this, _: &ShowAbout, window, cx| {
                 this.open_help(HelpPage::About, window, cx);
             }))
+            .on_action(cx.listener(|this, _: &ShowNews, window, cx| {
+                this.open_help(HelpPage::News, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &CheckForUpdates, window, cx| this.open_updates(window, cx)))
+            .on_action(cx.listener(|this, _: &ReportProblem, window, cx| this.open_report(None, window, cx)))
             .on_action(cx.listener(|this, _: &ShowOutline, window, cx| this.open_outline(window, cx)))
             .on_action(cx.listener(|this, _: &Present, window, cx| this.start_presenting(window, cx)))
             .on_action(cx.listener(|this, _: &NewProject, window, cx| this.new_project(window, cx)))

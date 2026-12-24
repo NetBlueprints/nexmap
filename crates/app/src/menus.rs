@@ -48,6 +48,7 @@ pub fn menus(scope: Scope) -> Vec<Menu> {
 
     let app = vec![
         item("About NexMap", Box::new(k::ShowAbout)),
+        item("Check for Updates\u{2026}", Box::new(k::CheckForUpdates)),
         rule(),
         item("Settings\u{2026}", Box::new(k::OpenSettings)),
         rule(),
@@ -217,6 +218,9 @@ pub fn menus(scope: Scope) -> Vec<Menu> {
     all.push(Menu::new("Help").items([
         item("Keyboard Shortcuts", Box::new(k::ShowShortcuts)),
         item("Glossary", Box::new(k::ShowGlossary)),
+        rule(),
+        item("What's New", Box::new(k::ShowNews)),
+        item("Report a Problem\u{2026}", Box::new(k::ReportProblem)),
     ]));
     all
 }

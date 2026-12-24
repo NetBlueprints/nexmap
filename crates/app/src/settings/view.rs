@@ -16,19 +16,21 @@ use gpui_kit::{
 use nexmap_art::Icon;
 
 use super::{
-    Density, Grid, LinkArrow, LinkShape, Motion, NameSize, Section, Settings, Spark, TextSize, Wheel,
-    ZOOM_SPEEDS, keymap,
+    Density, Grid, LinkArrow, LinkShape, Motion, NameSize, Section, Settings, Spark, TextSize, Updates,
+    Wheel, ZOOM_SPEEDS, keymap,
 };
 use crate::{
     assets::icon,
     audio::{self, Sound},
     home::pieces::{mono, quiet, segment, segments},
     intro::Look,
+    keys::{CheckForUpdates, ShowNews},
     overlay::{self, Dismissed},
     palette::commands::{Command, Scope},
     store::Store,
     transfer,
     ui::{Tone, eyebrow, key_cap},
+    updates,
 };
 
 impl Section {
@@ -39,6 +41,7 @@ impl Section {
             Self::Pointer => "Mouse and touchpad",
             Self::Sound => "Sound and motion",
             Self::Library => "You and your library",
+            Self::Updates => "New versions",
             Self::Shortcuts => "Shortcuts",
         }
     }
@@ -50,6 +53,7 @@ impl Section {
             Self::Pointer => Icon::Select,
             Self::Sound => Icon::Sound,
             Self::Library => Icon::Folder,
+            Self::Updates => Icon::Refresh,
             Self::Shortcuts => Icon::Keyboard,
         }
     }
@@ -84,6 +88,9 @@ enum What {
     Folder,
     File,
     Opening,
+    Updates,
+    LookNow,
+    News,
 }
 
 /// One setting: what it is called, what it does and other words for it.
@@ -106,7 +113,7 @@ const fn line(
 }
 
 #[rustfmt::skip]
-static LINES: [Line; 23] = {
+static LINES: [Line; 26] = {
     use Section::*;
     [
         line(Appearance, What::Theme, "Theme", "System follows your computer.", "light dark mode look colour"),
@@ -132,6 +139,9 @@ static LINES: [Line; 23] = {
         line(Library, What::Folder, "Library folder", "New projects are saved here. Choosing another moves no files.", "location path place directory"),
         line(Library, What::File, "Settings file", "Take your settings to another computer. Your name and the library folder stay here.", "export import backup save read move"),
         line(Library, What::Opening, "The opening", "See the first-launch sequence again. Your projects stay as they are.", "intro replay welcome first launch"),
+        line(Section::Updates, What::Updates, "Look for new versions", "NexMap asks GitHub, which sees the request as any website does. Nothing about you or your designs is sent, and nothing is installed without you.", "update upgrade automatic daily internet network privacy github"),
+        line(Section::Updates, What::LookNow, "This version", concat!("You have NexMap ", env!("CARGO_PKG_VERSION"), "."), "check for updates upgrade latest"),
+        line(Section::Updates, What::News, "What's new", "What each version brought.", "changelog release notes changes"),
     ]
 };
 
@@ -765,6 +775,23 @@ impl SettingsView {
                 .when(self.folder.is_none(), |b| component::Disableable::disabled(b, true))
                 .on_click(cx.listener(|this, _, _, cx| this.choose_folder(cx)))
                 .into_any_element(),
+            What::Updates => {
+                // Nothing is looked for until the person has said so.
+                let on = now.updates == Updates::Automatic;
+                let now = if on { Updates::Automatic } else { Updates::Manual };
+                let all = [Updates::Automatic, Updates::Manual].map(|c| (c, c.word(), c.label()));
+                self.choices("updates", label, all, now, |s, v| s.updates = v, cx)
+            }
+            What::LookNow => Button::new("look-now")
+                .outline()
+                .label("Check for updates")
+                .on_click(|_, window, cx| window.dispatch_action(Box::new(CheckForUpdates), cx))
+                .into_any_element(),
+            What::News => Button::new("see-news")
+                .outline()
+                .label("See what's new")
+                .on_click(|_, window, cx| window.dispatch_action(Box::new(ShowNews), cx))
+                .into_any_element(),
             What::Opening => Button::new("replay")
                 .outline()
                 .icon(icon(Icon::Play))
@@ -779,10 +806,20 @@ impl SettingsView {
         let folder = self.folder.as_ref().filter(|_| line.what == What::Folder);
         let trouble = self.trouble.clone().filter(|_| line.what == What::Folder);
         let file = self.file.clone().filter(|_| line.what == What::File);
+        // Where it cannot look, there is nothing to choose.
+        let why_not = (line.what == What::Updates)
+            .then(|| updates::existing(cx).and_then(|updates| updates.read(cx).why_not()))
+            .flatten();
         // A row of choices needs a line of its own when there is little room.
         let wide = matches!(
             line.what,
-            What::Text | What::Density | What::Grid | What::LinkShape | What::Wheel | What::Motion
+            What::Text
+                | What::Density
+                | What::Grid
+                | What::LinkShape
+                | What::Wheel
+                | What::Motion
+                | What::Updates
         );
         let below = narrow && wide;
         div()
@@ -797,7 +834,10 @@ impl SettingsView {
                     .when(!below, |el| el.flex_1())
                     .min_w_0()
                     .child(div().font_weight(FontWeight::MEDIUM).child(line.label))
-                    .when(!line.hint.is_empty(), |el| el.child(quiet(line.hint, cx).mt_0p5()))
+                    .when(!line.hint.is_empty() && why_not.is_none(), |el| {
+                        el.child(quiet(line.hint, cx).mt_0p5())
+                    })
+                    .children(why_not.clone().map(|why| quiet(why, cx).mt_0p5()))
                     .when_some(folder, |el, folder| {
                         el.child(mono(folder.display().to_string()).mt_1p5().truncate())
                     })
@@ -815,7 +855,7 @@ impl SettingsView {
                         el.child(quiet(trouble, cx).mt_1().text_color(Tone::Bad.colour(cx)))
                     }),
             )
-            .child(div().flex_none().child(control))
+            .when(why_not.is_none(), |el| el.child(div().flex_none().child(control)))
     }
 
     fn render_shortcuts(&self, words: &[String], cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -884,9 +924,11 @@ impl Render for SettingsView {
         } else {
             section.lines().map(|l| self.render_line(l, narrow, cx).into_any_element()).collect()
         };
-        let usual = searching || section == Section::Library || super::with(cx, |s| s.is_usual(section));
+        // These are facts and answers, which have no usual state to go back to.
+        let fixed = matches!(section, Section::Library | Section::Updates);
+        let usual = searching || fixed || super::with(cx, |s| s.is_usual(section));
         let title = if searching { "Search results" } else { section.label() };
-        let reset = (section != Section::Library && !searching).then(|| {
+        let reset = (!fixed && !searching).then(|| {
             Button::new("reset")
                 .ghost()
                 .small()

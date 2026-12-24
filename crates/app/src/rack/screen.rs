@@ -403,6 +403,7 @@ fn more(menu: PopupMenu, empty: bool) -> PopupMenu {
         .menu_with_icon("Commands", icon(Icon::Search), Box::new(keys::OpenPalette))
         .menu_with_icon("Settings", icon(Icon::Settings), Box::new(keys::OpenSettings))
         .menu_with_icon("Keyboard shortcuts", icon(Icon::Keyboard), Box::new(keys::ShowShortcuts))
+        .menu_with_icon("Report a problem", icon(Icon::Warning), Box::new(keys::ReportProblem))
 }
 
 impl Render for RackDesigner {

@@ -34,6 +34,7 @@ use crate::{
     store::Store,
     transfer::{self, Drawn, Input as Incoming, SafeCopy, SetPassword, Start, Transfer, TransferEvent},
     ui::{self, Tone},
+    updates,
 };
 
 /// Sets up shortcuts that work everywhere. Call once, at start-up.
@@ -119,6 +120,8 @@ impl Shell {
             // `close` closes the window itself, a moment later.
             shell.update(cx, |shell, cx| shell.close(window, cx)).is_err()
         });
+        let news = updates::of(cx);
+        cx.observe(&news, |_, _, cx| cx.notify()).detach();
         let Some(store) = Store::global(cx) else {
             return Self::first_launch(window, cx);
         };
@@ -141,13 +144,17 @@ impl Shell {
                     this.ready = true;
                     settings::adopt(&stored, cx);
                     this.go_home(window, cx);
+                    updates::opened(true, cx);
                     if let Some(store) = Store::global(cx).filter(|store| store.read(cx).rebuilt) {
                         store.update(cx, |store, _| store.rebuilt = false);
                         warn(REBUILT, window, cx);
                     }
                     this.open_waiting(window, cx);
                 }
-                Ok(_) => *this = Self { waiting: take(&mut this.waiting), ..Self::first_launch(window, cx) },
+                Ok(_) => {
+                    *this = Self { waiting: take(&mut this.waiting), ..Self::first_launch(window, cx) };
+                    updates::opened(false, cx);
+                }
                 Err(error) => {
                     this.show(Document::new("Untitled"), window, cx);
                     warn(format!("{error} Your work will not be saved."), window, cx);
@@ -353,7 +360,7 @@ impl Shell {
 
     /// Whether the design on screen can be let go of. One that is in no file would be
     /// lost, so the person is asked first; `then` runs if they choose to lose it.
-    fn may_leave(
+    pub(crate) fn may_leave(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -425,7 +432,7 @@ impl Shell {
         if !self.may_leave(window, cx, |this, window, cx| this.close(window, cx)) {
             return;
         }
-        let Some(store) = Store::global(cx) else { return window.remove_window() };
+        let Some(store) = Store::global(cx) else { return self.leave(window, cx) };
         if std::mem::replace(&mut self.closing, true) {
             return;
         }
@@ -442,7 +449,7 @@ impl Shell {
             let _ = this.update_in(cx, |this, window, cx| {
                 this.closing = false;
                 match kept {
-                    Ok(()) => window.remove_window(),
+                    Ok(()) => this.leave(window, cx),
                     Err(error) => {
                         let shell = cx.weak_entity();
                         close_anyway(shell, error, window, cx);
@@ -451,6 +458,14 @@ impl Shell {
             });
         })
         .detach();
+    }
+
+    /// Closes the window, having the new version open next if one was just installed.
+    fn leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match updates::leave(cx) {
+            Ok(()) => window.remove_window(),
+            Err(why) => warn(why, window, cx),
+        }
     }
 
     /// Shows the library. Unsaved work in the open project is kept, not saved:
@@ -1310,7 +1325,7 @@ fn close_anyway(shell: WeakEntity<Shell>, error: Error, window: &mut Window, cx:
             let shell = shell.clone();
             Button::new("close-anyway").danger().label("Close and lose them").on_click(
                 move |_, window, cx| {
-                    let _ = shell.update(cx, |_, _| window.remove_window());
+                    let _ = shell.update(cx, |shell, cx| shell.leave(window, cx));
                 },
             )
         });
@@ -1346,6 +1361,8 @@ impl Render for Shell {
                 _ => design.diagram.clone().into_any_element(),
             },
         };
+        // Only at the library, where it interrupts nothing.
+        let notice = self.is_home().then(|| self.render_notice(cx)).flatten();
         let root = div().key_context("Shell").relative().size_full().flex().flex_col();
         self.listen(root, cx)
             .bg(cx.theme().background)
@@ -1393,10 +1410,12 @@ impl Render for Shell {
                                 .text_xs()
                                 .text_color(cx.theme().muted_foreground)
                                 .child(self.heading(cx)),
-                        ),
+                        )
+                        .children(self.render_chip(cx)),
                 )
             })
             .child(div().flex_1().min_h_0().child(screen))
+            .children(notice)
             .children(self.front.over())
             .child(self.transfer.clone())
     }
