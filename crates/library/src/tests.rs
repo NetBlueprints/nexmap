@@ -138,11 +138,9 @@ fn two_projects_of_one_name_get_a_file_each() {
 // ---------- saving ----------
 
 /// Runs one of the tests below in a process of its own, which it is free to break.
-fn child(test: &str, dir: &Path, shell: &str) -> std::process::Output {
-    let exe = std::env::current_exe().unwrap();
-    Command::new("sh")
-        .args(["-c", &format!("{shell} exec \"$0\" --exact tests::{test} --ignored --nocapture")])
-        .arg(exe)
+fn child(test: &str, dir: &Path) -> std::process::Output {
+    Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", &format!("tests::{test}"), "--ignored", "--nocapture"])
         .env("NEXMAP_TEST_DIR", dir)
         .output()
         .unwrap()
@@ -166,7 +164,6 @@ fn crash_child() {
     std::process::abort();
 }
 
-#[cfg(unix)]
 #[test]
 fn a_crash_between_write_and_rename_loses_nothing() {
     let place = Place::new();
@@ -174,7 +171,7 @@ fn a_crash_between_write_and_rename_loses_nothing() {
     let (id, path) = (made.project.id().clone(), made.project.path().to_owned());
     let before = fs::read(&path).unwrap();
     drop(made);
-    assert!(!child("crash_child", place.dir.path(), "").status.success());
+    assert!(!child("crash_child", place.dir.path()).status.success());
 
     // The old file is whole, and the half-made save is still lying beside it.
     assert_eq!(fs::read(&path).unwrap(), before);
@@ -193,13 +190,17 @@ fn a_crash_between_write_and_rename_loses_nothing() {
     // It may be another window's save in progress, so only an old one is cleared away.
     library.rescan().unwrap();
     assert_eq!(leftovers(), 1);
-    let temp = fs::read_dir(place.files()).unwrap().flatten().map(|e| e.path()).find(|p| *p != path).unwrap();
+    // By name, because a temporary folder can have two paths, as it does on macOS.
+    let left =
+        fs::read_dir(place.files()).unwrap().flatten().find(|e| Some(&*e.file_name()) != path.file_name());
+    let temp = left.unwrap().path();
     let old = std::time::SystemTime::now() - std::time::Duration::from_secs(7200);
     fs::File::options().write(true).open(temp).unwrap().set_modified(old).unwrap();
     assert!(library.rescan().unwrap().problems.is_empty());
     assert_eq!(leftovers(), 0);
 }
 
+#[cfg(unix)]
 #[test]
 #[ignore = "run by running_out_of_space_leaves_the_old_file"]
 fn full_disk_child() {
@@ -218,7 +219,15 @@ fn running_out_of_space_leaves_the_old_file() {
     let path = place.files().join("a.nexmap");
     fs::write(&path, "old").unwrap();
     // A limit on file size fails a write part way, as a full disk does.
-    let output = child("full_disk_child", place.dir.path(), "trap '' XFSZ; ulimit -f 1024;");
+    let output = Command::new("sh")
+        .args([
+            "-c",
+            "trap '' XFSZ; ulimit -f 1024; exec \"$0\" --exact tests::full_disk_child --ignored --nocapture",
+        ])
+        .arg(std::env::current_exe().unwrap())
+        .env("NEXMAP_TEST_DIR", place.dir.path())
+        .output()
+        .unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
     assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
     assert_eq!(fs::read(&path).unwrap(), b"old");
