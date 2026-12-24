@@ -8,7 +8,7 @@ use gpui_kit::{
     *,
 };
 use nexmap_app::{
-    audio, editor, home, rack,
+    audio, editor, home, place, rack, settings,
     shell::{self, Shell},
     store::Store,
     theme,
@@ -43,8 +43,20 @@ fn main() {
         rack::init(cx);
         shell::init(cx);
         // Without a library the app still opens, and says that it cannot save.
-        if let Err(error) = Places::system().and_then(|places| Store::init(places, cx)) {
-            eprintln!("nexmap: {error}");
+        let mut before = None;
+        match Places::system().and_then(|places| Store::init(places, cx)) {
+            Ok(store) => {
+                // Read before there is a window, so that it opens where it was and in
+                // the right colours.
+                let held = store.read(cx).now(|library| Ok((settings::read(library)?, place::read(library))));
+                if let Ok((stored, place)) = held {
+                    if stored.1.is_some() {
+                        settings::adopt(&stored, cx);
+                    }
+                    before = place;
+                }
+            }
+            Err(error) => eprintln!("nexmap: {error}"),
         }
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
@@ -52,9 +64,12 @@ fn main() {
             }
         })
         .detach();
+        let (screens, ids): (Vec<_>, Vec<_>) = place::screens(cx).into_iter().unzip();
+        let (bounds, screen) = place::Place::restore(before.as_ref(), &screens);
         let options = WindowOptions {
-            window_bounds: Some(WindowBounds::centered(None, size(px(1280.), px(820.)), cx)),
-            window_min_size: Some(size(px(880.), px(600.))),
+            window_bounds: Some(bounds),
+            display_id: screen.and_then(|i| ids.get(i).copied()),
+            window_min_size: Some(size(px(place::LEAST.0), px(place::LEAST.1))),
             app_id: Some("xyz.nexmap.NexMap".into()),
             // The app draws its own title bar, so it matches the theme on every system.
             window_decorations: Some(WindowDecorations::Client),
@@ -62,6 +77,7 @@ fn main() {
         };
         open_window(options, cx, |window, cx| {
             cx.new(|cx| {
+                place::watch(window, cx);
                 cx.spawn_in(window, async move |shell: WeakEntity<Shell>, cx| {
                     while let Some(paths) = requests.next().await {
                         let opened = shell

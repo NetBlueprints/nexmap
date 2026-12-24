@@ -9,7 +9,7 @@ use std::{
 };
 
 use gpui_kit::{platform::current_headless_renderer, *};
-use nexmap_app::{assets::Assets, frames, theme};
+use nexmap_app::{assets::Assets, editor, frames, home, rack, shell, theme};
 
 /// Longer than any entrance.
 const ENTRANCE: Duration = Duration::from_millis(400);
@@ -28,6 +28,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         cx.update(|cx| {
             init(cx);
             theme::init(shot.mode, cx);
+            // So that shortcuts are shown.
+            editor::init(cx);
+            home::init(cx);
+            rack::init(cx);
+            shell::init(cx);
         });
         let window = cx.open_window(size(px(shot.width), px(shot.height)), |window, cx| {
             let view = (shot.build)(window, cx);

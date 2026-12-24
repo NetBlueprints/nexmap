@@ -17,7 +17,7 @@ use gpui_kit::{
     *,
 };
 use nexmap_art::Scene;
-use nexmap_library::{Error, Library, Project, ProjectSort, Status};
+use nexmap_library::{Error, Library, MatchKind, Project, ProjectSort, SearchHit, Status};
 use nexmap_model::Id;
 use serde_json::json;
 
@@ -26,7 +26,6 @@ use super::{
     data::{Filter, Need, PREFERENCES, PROFILE, Snapshot, TaskRow, count, grouped, task_rows},
     dialog::{Dialog, Toast},
     drawer::{Drawer, Tab},
-    palette::Palette,
     pieces::{KitScale, dot_grid, ghost, header, nothing, panel, quiet},
     sketch::Sketch,
     *,
@@ -34,6 +33,8 @@ use super::{
 use crate::{
     audio::{self, Sound},
     intro::Look,
+    palette::{Around, Choice, Palette, PaletteEvent, Recent, commands::Scope},
+    settings,
     store::{Changed, Store},
     theme::SANS,
 };
@@ -166,7 +167,7 @@ pub struct Home {
     pub(super) covers: HashMap<Id, (i64, Cover)>,
 
     pub(super) drawer: Option<Entity<Drawer>>,
-    pub(super) palette: Option<Entity<Palette>>,
+    pub(super) palette: Option<(Entity<Palette>, Option<FocusHandle>, Subscription)>,
     pub(super) dialog: Option<Dialog>,
     pub(super) toast: Option<Toast>,
     pub(super) undo: Vec<super::change::Undo>,
@@ -220,6 +221,9 @@ impl Home {
 
     /// The screen before it has read anything.
     pub(super) fn bare(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        settings::observe(cx, |this, cx| {
+            settings::with(cx, |s| (this.look, this.name) = (s.look, s.name.clone()));
+        });
         let words = cx.new(|cx| InputState::new(window, cx).placeholder("Filter by name or client"));
         let events = vec![
             cx.subscribe(&words, |this, words, event: &InputEvent, cx| {
@@ -372,24 +376,11 @@ impl Home {
         self.remember(move |l| l.set_setting(PREFERENCES, &view), cx);
     }
 
-    /// Changes the theme, and keeps the choice where start-up looks for it.
-    pub(super) fn set_look(&mut self, look: Look, window: &mut Window, cx: &mut Context<Self>) {
-        use gpui_kit::component::{Theme, ThemeMode};
+    /// Changes the theme. The settings keep it.
+    pub(super) fn set_look(&mut self, look: Look, cx: &mut Context<Self>) {
         self.look = look;
-        match look {
-            Look::Light => Theme::change(ThemeMode::Light, Some(window), cx),
-            Look::Dark => Theme::change(ThemeMode::Dark, Some(window), cx),
-            Look::System => Theme::sync_system_appearance(Some(window), cx),
-        }
+        settings::change(cx, |settings| settings.look = look);
         audio::play(Sound::Toggle, cx);
-        self.remember(
-            move |l| {
-                let mut profile = l.setting(PROFILE)?.filter(|p| p.is_object()).unwrap_or_else(|| json!({}));
-                profile["look"] = look.word().into();
-                l.set_setting(PROFILE, &profile)
-            },
-            cx,
-        );
         cx.notify();
     }
 
@@ -666,17 +657,61 @@ impl Home {
             return;
         }
         if self.palette.is_none() {
-            let home = cx.weak_entity();
             let before = window.focused(cx);
-            self.palette = Some(cx.new(|cx| Palette::new(home, before, window, cx)));
+            let around = Around {
+                projects: Recent::list(self.data.projects.iter().map(Arc::as_ref)),
+                sealed: self.data.projects.iter().filter(|p| p.locked).count(),
+                ..Around::new(Scope::Home)
+            };
+            let palette = cx.new(|cx| Palette::new(around, window, cx));
+            let heard = cx.subscribe_in(&palette, window, |this, _, event: &PaletteEvent, window, cx| {
+                this.close_palette(window, cx);
+                if let PaletteEvent::Chosen(choice) = event {
+                    this.take(choice.clone(), window, cx);
+                }
+            });
+            self.palette = Some((palette, before, heard));
         }
         cx.notify();
     }
 
     pub(super) fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(palette) = self.palette.take() {
-            self.refocus(palette.read(cx).before.clone(), window, cx);
+        if let Some((_, before, _)) = self.palette.take() {
+            self.refocus(before, window, cx);
             cx.notify();
+        }
+    }
+
+    /// Does what was chosen in the palette.
+    fn take(&mut self, choice: Choice, window: &mut Window, cx: &mut Context<Self>) {
+        match choice {
+            Choice::Command(command) => {
+                self.list.focus(window, cx);
+                window.dispatch_action((command.action)(), cx);
+            }
+            Choice::Project(id) => self.open(&id, cx),
+            Choice::Hit(hit) => self.follow(hit, window, cx),
+            // Only offered over an open design.
+            _ => {}
+        }
+    }
+
+    /// Goes to what a search found.
+    fn follow(&mut self, hit: SearchHit, window: &mut Window, cx: &mut Context<Self>) {
+        match (hit.kind, hit.object) {
+            (MatchKind::Device | MatchKind::Rack | MatchKind::Subnet, Some(object)) => {
+                cx.emit(HomeEvent::OpenAt { project: hit.project, object });
+            }
+            (MatchKind::Tag, Some(tag)) => {
+                self.narrow(
+                    |f| *f = Filter { tag: Some(tag), sort: f.sort, ..Default::default() },
+                    window,
+                    cx,
+                );
+            }
+            (MatchKind::Task, _) => self.show_details(hit.project, Tab::Tasks, window, cx),
+            (MatchKind::Notes, _) => self.show_details(hit.project, Tab::About, window, cx),
+            _ => self.open(&hit.project, cx),
         }
     }
 
@@ -1001,7 +1036,7 @@ impl Render for Home {
             root.child(rail)
                 .child(page)
                 .children(self.drawer.clone())
-                .children(self.palette.clone())
+                .children(self.palette.as_ref().map(|(palette, ..)| palette.clone()))
                 .children(self.render_dialog(window, cx))
                 .children(self.render_toast(cx))
                 .into_any_element(),

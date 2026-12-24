@@ -8,8 +8,7 @@ mod dialog;
 mod drawer;
 mod menu;
 mod overview;
-mod palette;
-mod pieces;
+pub(crate) mod pieces;
 mod projects;
 mod rail;
 #[cfg(feature = "frames")]
@@ -61,9 +60,6 @@ actions!(
         Rename,
         Duplicate,
         Trash,
-        Previous,
-        Next,
-        Choose,
         MoveTaskUp,
         MoveTaskDown,
         Submit,
@@ -72,6 +68,7 @@ actions!(
 
 /// Sets up the library's shortcuts. Call once, at start-up, after `gpui_kit::init`.
 pub fn init(cx: &mut App) {
+    crate::palette::init(cx);
     keys::bind(
         cx,
         "Home",
@@ -119,17 +116,6 @@ pub fn init(cx: &mut App) {
             ("secondary-d", Box::new(Duplicate)),
             ("delete", Box::new(Trash)),
             ("backspace", Box::new(Trash)),
-        ],
-    );
-    keys::bind(
-        cx,
-        "HomePalette > Input",
-        [
-            ("up", Box::new(Previous)),
-            ("down", Box::new(Next)),
-            ("tab", Box::new(Next)),
-            ("shift-tab", Box::new(Previous)),
-            ("enter", Box::new(Choose)),
         ],
     );
     keys::bind(cx, "HomeDialog > Input", [("enter", Box::new(Submit))]);

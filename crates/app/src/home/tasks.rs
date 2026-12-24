@@ -75,7 +75,7 @@ impl Home {
                 div().flex_1().min_h_0().child(
                     panel(cx)
                         .max_h_full()
-                        .h(px(rows as f32 * ROW + 2.))
+                        .h(crate::settings::row(ROW, cx) * rows as f32 + px(2.))
                         .overflow_hidden()
                         .child(scrolls(list, &self.task_scroll)),
                 ),
@@ -127,7 +127,7 @@ impl Home {
             .id(("when", i))
             .role(gpui_kit::Role::Heading)
             .aria_label(format!("{}, {n}", when.label()))
-            .h(px(ROW))
+            .h(crate::settings::row(ROW, cx))
             .w_full()
             .px_4()
             .pb_2()
@@ -163,7 +163,7 @@ impl Home {
             .role(gpui_kit::Role::Button)
             .aria_label(format!("{}, {name}", task.title))
             .tab_index(0)
-            .h(px(ROW))
+            .h(crate::settings::row(ROW, cx))
             .w_full()
             .px_4()
             .flex()

@@ -57,8 +57,9 @@ pub struct Signal {
 impl Signal {
     pub fn of(cx: &App) -> Self {
         let hex = |light: u32, dark: u32| Hsla::from(rgb(if cx.theme().is_dark() { dark } else { light }));
+        let (light, dark) = crate::settings::with(cx, |s| s.spark.shades());
         Self {
-            spark: hex(0x2563eb, 0x4d8dff),
+            spark: hex(light, dark),
             good: hex(0x059669, 0x10b981),
             fair: hex(0x0d9488, 0x14b8a6),
             warning: hex(0xb45309, 0xfbbf24),

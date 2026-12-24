@@ -1,0 +1,373 @@
+//! The design on the whole screen, to show to other people. Nothing in it can be
+//! changed: it is drawn from a copy, and takes no tools.
+
+#[cfg(feature = "frames")]
+mod shots;
+
+use gpui_kit::{
+    component::{
+        ActiveTheme as _, Sizable as _,
+        button::{Button, ButtonVariants as _},
+    },
+    prelude::FluentBuilder as _,
+    *,
+};
+use nexmap_art::Icon;
+use nexmap_engine::topology::is_parked;
+use nexmap_model::{Document, Id, Projection, View};
+use nexmap_rack::Side;
+#[cfg(feature = "frames")]
+pub use shots::shots;
+
+use crate::{
+    assets::icon,
+    audio::{self, Sound},
+    editor::{Canvas, Session},
+    home::pieces::{KitScale, quiet},
+    keys,
+    rack::Racks,
+    theme::{MONO, SANS, Signal},
+    ui::eyebrow,
+};
+
+actions!(present, [Next, Previous, First, Last, Flip, Leave]);
+
+/// Sets up the keys for presenting. Call once, at start-up.
+pub fn init(cx: &mut App) {
+    keys::bind(
+        cx,
+        "Presentation",
+        [
+            ("right", Box::new(Next)),
+            ("down", Box::new(Next)),
+            ("space", Box::new(Next)),
+            ("enter", Box::new(Next)),
+            ("pagedown", Box::new(Next)),
+            ("left", Box::new(Previous)),
+            ("up", Box::new(Previous)),
+            ("backspace", Box::new(Previous)),
+            ("pageup", Box::new(Previous)),
+            ("home", Box::new(First)),
+            ("end", Box::new(Last)),
+            ("f", Box::new(Flip)),
+            ("escape", Box::new(Leave)),
+        ],
+    );
+}
+
+/// The presentation is over.
+pub struct Left;
+
+/// One thing to show.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Step {
+    /// The whole diagram.
+    Diagram,
+    View(Id),
+    /// A rack, by its place in the row.
+    Rack(usize),
+}
+
+pub struct Presentation {
+    title: SharedString,
+    steps: Vec<Step>,
+    names: Vec<SharedString>,
+    at: usize,
+    /// How the diagram stood when the presentation began.
+    plain: View,
+    /// The size of the canvas the saved views were kept in.
+    seen: Option<(f64, f64)>,
+    session: Entity<Session>,
+    canvas: Entity<Canvas>,
+    racks: Racks,
+    side: Side,
+    focus: FocusHandle,
+}
+
+impl EventEmitter<Left> for Presentation {}
+
+impl Focusable for Presentation {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Presentation {
+    /// Shows a design. `projection` is how its diagram is drawn now, `seen` the size of
+    /// the canvas it is drawn on, and `rack` the one to begin with.
+    pub fn new(
+        document: &Document,
+        projection: Projection,
+        seen: Option<(f64, f64)>,
+        rack: Option<&Id>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let racks = Racks::new(document);
+        let drawn = document.devices.iter().any(|d| !is_parked(d)) || !document.objects.is_empty();
+        let mut steps = Vec::new();
+        let mut names: Vec<SharedString> = Vec::new();
+        if drawn || racks.ids().is_empty() {
+            steps.push(Step::Diagram);
+            names.push("Whole diagram".into());
+        }
+        for view in document.views.iter() {
+            steps.push(Step::View(view.id.clone()));
+            names.push(view.name.clone().into());
+        }
+        for (i, id) in racks.ids().iter().enumerate() {
+            let name = document.racks.get(id.as_str()).map(|r| r.name.clone()).unwrap_or_default();
+            steps.push(Step::Rack(i));
+            names.push(name.into());
+        }
+        let mut plain = View::new("");
+        plain.hidden_layers = document.layers.iter().filter(|l| !l.visible).map(|l| l.id.clone()).collect();
+        plain.projection = Some(projection);
+        // A design of its own, so nothing done here can reach the real one.
+        let session = cx.new(|_| Session::new(document.clone()));
+        let canvas = cx.new(|cx| Canvas::new(session.clone(), cx));
+        let at = rack
+            .and_then(|id| racks.ids().iter().position(|r| r == id))
+            .and_then(|i| steps.iter().position(|s| *s == Step::Rack(i)))
+            .unwrap_or(0);
+        let mut this = Self {
+            title: document.project.name.clone().into(),
+            steps,
+            names,
+            at,
+            plain,
+            seen,
+            session,
+            canvas,
+            racks,
+            side: Side::Front,
+            focus: cx.focus_handle(),
+        };
+        this.show(cx);
+        this
+    }
+
+    pub fn step(&self) -> Option<&Step> {
+        self.steps.get(self.at)
+    }
+
+    pub fn steps(&self) -> &[Step] {
+        &self.steps
+    }
+
+    /// The copy being shown.
+    pub fn document<'a>(&self, cx: &'a App) -> &'a Document {
+        self.session.read(cx).document()
+    }
+
+    /// Goes to a step, or as near as there is.
+    pub fn go_to(&mut self, step: usize, cx: &mut Context<Self>) {
+        let step = step.min(self.steps.len().saturating_sub(1));
+        if step != self.at {
+            self.at = step;
+            audio::play(Sound::Toggle, cx);
+            self.show(cx);
+        }
+    }
+
+    fn show(&mut self, cx: &mut Context<Self>) {
+        let view = match self.step() {
+            Some(Step::Diagram) => Some((self.plain.clone(), true)),
+            Some(Step::View(id)) => {
+                self.session.read(cx).document().views.get(id.as_str()).cloned().map(|v| (v, false))
+            }
+            _ => None,
+        };
+        if let Some((view, whole)) = view {
+            self.session.update(cx, |session, cx| session.show_layers(&view, cx));
+            let seen = self.seen;
+            self.canvas.update(cx, |canvas, cx| {
+                canvas.show_view(&view, seen, cx);
+                if whole {
+                    canvas.fit(cx);
+                }
+            });
+        }
+        cx.notify();
+    }
+
+    fn by(&mut self, by: isize, cx: &mut Context<Self>) {
+        self.go_to(self.at.saturating_add_signed(by), cx);
+    }
+
+    fn is_rack(&self) -> bool {
+        matches!(self.step(), Some(Step::Rack(_)))
+    }
+
+    fn flip(&mut self, cx: &mut Context<Self>) {
+        if self.is_rack() {
+            self.side = self.side.opposite();
+            cx.notify();
+        }
+    }
+
+    fn bar(&self, cx: &mut Context<Self>) -> Div {
+        let (border, muted, page) = (cx.theme().border, cx.theme().muted_foreground, cx.theme().background);
+        let spark = Signal::of(cx).spark;
+        let (at, many) = (self.at, self.steps.len());
+        let turn = |id: &'static str, glyph: Icon, name: &'static str, off: bool, by: isize| {
+            Button::new(id)
+                .ghost()
+                .small()
+                .icon(icon(glyph))
+                .tooltip(name)
+                .when(off, |b| component::Disableable::disabled(b, true))
+                .on_click(cx.listener(move |this, _, _, cx| this.by(by, cx)))
+        };
+        let kind = match self.step() {
+            Some(Step::View(_)) => "View",
+            Some(Step::Rack(_)) if self.side == Side::Rear => "Rack, rear",
+            Some(Step::Rack(_)) => "Rack, front",
+            _ => "Diagram",
+        };
+        div()
+            .relative()
+            .flex_none()
+            .h(px(52.))
+            .px_5()
+            .flex()
+            .items_center()
+            .gap_4()
+            .bg(page)
+            .border_t_1()
+            .border_color(border)
+            // How far along we are, as a line that follows the edge.
+            .when(many > 1, |el| {
+                let done = (at + 1) as f32 / many as f32;
+                el.child(div().absolute().left_0().top_0().h(px(2.)).w(relative(done)).bg(spark))
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(div().flex_none().child(eyebrow(kind, cx)))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(self.names.get(at).cloned().unwrap_or_default()),
+                    ),
+            )
+            .when(many > 1, |el| {
+                el.child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap_1()
+                        .child(turn("present-previous", Icon::ArrowLeft, "Previous", at == 0, -1))
+                        .child(
+                            div()
+                                .w(px(64.))
+                                .text_center()
+                                .font_family(MONO)
+                                .text_xs()
+                                .text_color(muted)
+                                .child(format!("{} / {many}", at + 1)),
+                        )
+                        .child(turn("present-next", Icon::ArrowRight, "Next", at + 1 == many, 1)),
+                )
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap_4()
+                    .child(quiet(self.title.clone(), cx).min_w_0().truncate())
+                    .when(self.is_rack(), |el| {
+                        el.child(
+                            Button::new("present-flip")
+                                .ghost()
+                                .small()
+                                .icon(icon(Icon::Rotate))
+                                .tooltip("See the other side")
+                                .on_click(cx.listener(|this, _, _, cx| this.flip(cx))),
+                        )
+                    })
+                    .child(
+                        Button::new("present-leave")
+                            .outline()
+                            .small()
+                            .label("Leave")
+                            .tooltip_with_action("Leave", &Leave, Some("Presentation"))
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(Left))),
+                    ),
+            )
+    }
+}
+
+impl Render for Presentation {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let words = format!(
+            "{}, {} of {}",
+            self.names.get(self.at).cloned().unwrap_or_default(),
+            self.at + 1,
+            self.steps.len()
+        );
+        let picture = match self.step() {
+            Some(Step::Rack(i)) => self.racks.picture(*i, self.side).into_any_element(),
+            _ => self.canvas.clone().into_any_element(),
+        };
+        let canvas = self.canvas.clone();
+        let racks = self.is_rack();
+        KitScale(
+            div()
+                .id("presentation")
+                .debug_selector(|| "presentation".into())
+                .key_context("Presentation")
+                .track_focus(&self.focus)
+                .role(gpui_kit::Role::Group)
+                .aria_label(words)
+                .size_full()
+                .flex()
+                .flex_col()
+                .bg(cx.theme().background)
+                .text_color(cx.theme().foreground)
+                .font_family(SANS)
+                .text_sm()
+                .on_action(cx.listener(|this, _: &Next, _, cx| this.by(1, cx)))
+                .on_action(cx.listener(|this, _: &Previous, _, cx| this.by(-1, cx)))
+                .on_action(cx.listener(|this, _: &First, _, cx| this.go_to(0, cx)))
+                .on_action(cx.listener(|this, _: &Last, _, cx| this.go_to(usize::MAX, cx)))
+                .on_action(cx.listener(|this, _: &Flip, _, cx| this.flip(cx)))
+                .on_action(cx.listener(|_, _: &Leave, _, cx| cx.emit(Left)))
+                .child(
+                    div()
+                        .relative()
+                        .flex_1()
+                        .min_h_0()
+                        .child(picture)
+                        // A pane of glass: the pointer can look closer, and touch nothing.
+                        .child(
+                            div()
+                                .id("glass")
+                                .absolute()
+                                .inset_0()
+                                .occlude()
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.focus.focus(window, cx);
+                                    this.by(1, cx);
+                                }))
+                                .when(!racks, |el| {
+                                    el.on_scroll(move |event: &ScrollEvent, _, cx| {
+                                        canvas.update(cx, |canvas, cx| canvas.scroll(event, cx));
+                                    })
+                                }),
+                        ),
+                )
+                .child(self.bar(cx))
+                .into_any_element(),
+        )
+    }
+}

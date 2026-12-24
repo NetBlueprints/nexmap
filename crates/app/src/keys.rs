@@ -1,8 +1,36 @@
-//! Keyboard shortcuts.
+//! Keyboard shortcuts, and the actions that work everywhere in the app.
 
 use std::rc::Rc;
 
-use gpui_kit::{Action, App, KeyBinding, KeyBindingContextPredicate};
+use gpui_kit::{Action, App, KeyBinding, KeyBindingContextPredicate, actions};
+
+actions!(
+    app,
+    [
+        Save,
+        GoHome,
+        NewProject,
+        OpenFile,
+        OpenDiagram,
+        OpenRacks,
+        OpenPalette,
+        OpenSettings,
+        Present,
+        ShowOutline,
+        ShowShortcuts,
+        ShowGlossary,
+        ShowAbout,
+        ToggleSound,
+        ToggleTheme,
+        ToggleFullScreen,
+        Minimise,
+        Zoom,
+        HideApp,
+        HideOthers,
+        ShowAll,
+        Quit,
+    ]
+);
 
 /// Binds shortcuts within one context. `secondary-` means Command on a Mac and
 /// Control elsewhere. A shortcut that cannot be read is reported and skipped.

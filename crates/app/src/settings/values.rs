@@ -1,0 +1,440 @@
+//! What can be set, and how it is written down. A value that cannot be read is
+//! the default, so a damaged setting never stops the app or its neighbours.
+
+use std::collections::BTreeMap;
+
+use serde_json::{Value, json};
+
+use crate::intro::Look;
+
+/// A setting with a few named choices.
+macro_rules! choices {
+    ($(#[$doc:meta])* $name:ident { $($(#[$inner:meta])* $choice:ident = $word:literal $label:literal),+ $(,)? }) => {
+        $(#[$doc])*
+        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+        pub enum $name { $($(#[$inner])* $choice),+ }
+
+        impl $name {
+            pub const ALL: &[Self] = &[$(Self::$choice),+];
+
+            /// The word stored for this choice.
+            pub fn word(self) -> &'static str {
+                match self { $(Self::$choice => $word),+ }
+            }
+
+            /// The word shown for this choice.
+            pub fn label(self) -> &'static str {
+                match self { $(Self::$choice => $label),+ }
+            }
+
+            fn read(value: &Value) -> Self {
+                let word = value.as_str().unwrap_or_default();
+                Self::ALL.iter().copied().find(|c| c.word() == word).unwrap_or_default()
+            }
+        }
+    };
+}
+
+choices! {
+    /// The one live colour.
+    Spark {
+        #[default]
+        Blue = "blue" "Blue",
+        Violet = "violet" "Violet",
+        Teal = "teal" "Teal",
+        Orange = "orange" "Orange",
+        Pink = "pink" "Pink",
+    }
+}
+
+impl Spark {
+    /// The colour on light and on dark.
+    pub fn shades(self) -> (u32, u32) {
+        match self {
+            Self::Blue => (0x2563eb, 0x4d8dff),
+            Self::Violet => (0x7c3aed, 0xa78bfa),
+            Self::Teal => (0x0f766e, 0x2dd4bf),
+            Self::Orange => (0xc2410c, 0xfb923c),
+            Self::Pink => (0xbe185d, 0xf472b6),
+        }
+    }
+}
+
+choices! {
+    /// How tightly rows are packed.
+    Density {
+        #[default]
+        Comfortable = "comfortable" "Comfortable",
+        Compact = "compact" "Compact",
+    }
+}
+
+choices! {
+    /// The size of the interface's own words.
+    TextSize {
+        Small = "small" "Small",
+        #[default]
+        Normal = "normal" "Normal",
+        Large = "large" "Large",
+        Larger = "larger" "Larger",
+    }
+}
+
+impl TextSize {
+    pub fn scale(self) -> f32 {
+        match self {
+            Self::Small => 0.93,
+            Self::Normal => 1.,
+            Self::Large => 1.1,
+            Self::Larger => 1.2,
+        }
+    }
+}
+
+choices! {
+    /// The dots behind a drawing.
+    Grid {
+        Off = "off" "Off",
+        Faint = "faint" "Faint",
+        #[default]
+        Normal = "normal" "Normal",
+        Strong = "strong" "Strong",
+    }
+}
+
+impl Grid {
+    pub fn strength(self) -> f32 {
+        match self {
+            Self::Off => 0.,
+            Self::Faint => 0.12,
+            Self::Normal => 0.22,
+            Self::Strong => 0.45,
+        }
+    }
+}
+
+choices! {
+    /// The size of the names under devices.
+    NameSize {
+        Small = "small" "Small",
+        #[default]
+        Normal = "normal" "Normal",
+        Large = "large" "Large",
+    }
+}
+
+impl NameSize {
+    pub fn scale(self) -> f64 {
+        match self {
+            Self::Small => 0.85,
+            Self::Normal => 1.,
+            Self::Large => 1.2,
+        }
+    }
+}
+
+choices! {
+    /// How a new link runs.
+    LinkShape {
+        #[default]
+        Straight = "straight" "Straight",
+        RightAngled = "orthogonal" "Right-angled",
+        Curved = "curved" "Curved",
+    }
+}
+
+choices! {
+    /// The arrows a new link has.
+    LinkArrow {
+        None = "none" "None",
+        #[default]
+        End = "end" "One end",
+        Both = "both" "Both ends",
+    }
+}
+
+choices! {
+    /// What turning the wheel does without a key held.
+    Wheel {
+        #[default]
+        Pans = "pan" "Moves the view",
+        Zooms = "zoom" "Zooms",
+    }
+}
+
+/// Everything the person has chosen.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Settings {
+    pub look: Look,
+    pub spark: Spark,
+    pub density: Density,
+    pub text: TextSize,
+
+    pub grid: Grid,
+    pub snap: bool,
+    pub name_size: NameSize,
+    pub show_addresses: bool,
+    pub show_link_names: bool,
+    pub show_ports: bool,
+    pub link_shape: LinkShape,
+    pub link_arrow: LinkArrow,
+    pub minimap: bool,
+
+    pub wheel: Wheel,
+    /// 1 is the usual speed.
+    pub zoom_speed: f32,
+    pub zoom_reversed: bool,
+
+    pub sound: bool,
+    /// 0 to 1.
+    pub volume: f32,
+    pub reduce_motion: bool,
+
+    /// The person's name, as they gave it.
+    pub name: String,
+    /// Shortcuts changed by hand: an action's name, and its keys or nothing.
+    pub keys: BTreeMap<String, String>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            look: Look::System,
+            spark: Spark::default(),
+            density: Density::default(),
+            text: TextSize::default(),
+            grid: Grid::default(),
+            snap: false,
+            name_size: NameSize::default(),
+            show_addresses: true,
+            show_link_names: true,
+            show_ports: true,
+            link_shape: LinkShape::default(),
+            link_arrow: LinkArrow::default(),
+            minimap: true,
+            wheel: Wheel::default(),
+            zoom_speed: 1.,
+            zoom_reversed: false,
+            sound: true,
+            volume: 1.,
+            reduce_motion: false,
+            name: String::new(),
+            keys: BTreeMap::new(),
+        }
+    }
+}
+
+pub const ZOOM_SPEEDS: (f32, f32) = (0.25, 3.);
+/// Longer than any shortcut, and more of them than there are actions.
+const LONGEST_KEYS: usize = 64;
+const MOST_KEYS: usize = 500;
+const LONGEST_NAME: usize = 80;
+
+/// The parts that can be put back by themselves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Section {
+    Appearance,
+    Canvas,
+    Pointer,
+    Sound,
+    Library,
+    Shortcuts,
+}
+
+impl Section {
+    pub const ALL: [Self; 6] =
+        [Self::Appearance, Self::Canvas, Self::Pointer, Self::Sound, Self::Library, Self::Shortcuts];
+}
+
+impl Settings {
+    /// Reads what was stored. `profile` holds the answers given at first launch, which
+    /// older parts of the app read too.
+    pub fn read(stored: Option<&Value>, profile: Option<&Value>) -> Self {
+        let usual = Self::default();
+        let nothing = Value::Null;
+        let (stored, profile) = (stored.unwrap_or(&nothing), profile.unwrap_or(&nothing));
+        let on = |key: &str, usual: bool| stored[key].as_bool().unwrap_or(usual);
+        let number = |key: &str, usual: f32, (low, high): (f32, f32)| {
+            stored[key].as_f64().map_or(usual, |n| n.clamp(low.into(), high.into()) as f32)
+        };
+        let keys = stored["keys"].as_object().into_iter().flatten().take(MOST_KEYS);
+        Self {
+            look: Look::from_word(profile["look"].as_str().unwrap_or_default()),
+            spark: Spark::read(&stored["spark"]),
+            density: Density::read(&stored["density"]),
+            text: TextSize::read(&stored["text"]),
+            grid: Grid::read(&stored["grid"]),
+            snap: on("snap", usual.snap),
+            name_size: NameSize::read(&stored["nameSize"]),
+            show_addresses: on("showAddresses", usual.show_addresses),
+            show_link_names: on("showLinkNames", usual.show_link_names),
+            show_ports: on("showPorts", usual.show_ports),
+            link_shape: LinkShape::read(&stored["linkShape"]),
+            link_arrow: LinkArrow::read(&stored["linkArrow"]),
+            minimap: on("minimap", usual.minimap),
+            wheel: Wheel::read(&stored["wheel"]),
+            zoom_speed: number("zoomSpeed", usual.zoom_speed, ZOOM_SPEEDS),
+            zoom_reversed: on("zoomReversed", usual.zoom_reversed),
+            sound: on("sound", usual.sound),
+            volume: number("volume", usual.volume, (0., 1.)),
+            reduce_motion: on("reduceMotion", usual.reduce_motion),
+            name: profile["name"].as_str().unwrap_or_default().chars().take(LONGEST_NAME).collect(),
+            keys: keys
+                .filter_map(|(action, keys)| Some((action.clone(), keys.as_str()?.to_owned())))
+                .filter(|(_, keys)| keys.len() <= LONGEST_KEYS)
+                .collect(),
+        }
+    }
+
+    /// What is stored, apart from what belongs in the profile.
+    pub fn write(&self) -> Value {
+        json!({
+            "spark": self.spark.word(),
+            "density": self.density.word(),
+            "text": self.text.word(),
+            "grid": self.grid.word(),
+            "snap": self.snap,
+            "nameSize": self.name_size.word(),
+            "showAddresses": self.show_addresses,
+            "showLinkNames": self.show_link_names,
+            "showPorts": self.show_ports,
+            "linkShape": self.link_shape.word(),
+            "linkArrow": self.link_arrow.word(),
+            "minimap": self.minimap,
+            "wheel": self.wheel.word(),
+            "zoomSpeed": self.zoom_speed,
+            "zoomReversed": self.zoom_reversed,
+            "sound": self.sound,
+            "volume": self.volume,
+            "reduceMotion": self.reduce_motion,
+            "keys": self.keys,
+        })
+    }
+
+    /// Puts one part back as it comes. The person's name and the place of the library
+    /// are facts rather than preferences, so they stay.
+    pub fn reset(&mut self, section: Section) {
+        let usual = Self::default();
+        match section {
+            Section::Appearance => {
+                (self.look, self.spark) = (usual.look, usual.spark);
+                (self.density, self.text) = (usual.density, usual.text);
+            }
+            Section::Canvas => {
+                (self.grid, self.snap, self.name_size) = (usual.grid, usual.snap, usual.name_size);
+                self.show_addresses = usual.show_addresses;
+                self.show_link_names = usual.show_link_names;
+                self.show_ports = usual.show_ports;
+                (self.link_shape, self.link_arrow) = (usual.link_shape, usual.link_arrow);
+                self.minimap = usual.minimap;
+            }
+            Section::Pointer => {
+                (self.wheel, self.zoom_speed) = (usual.wheel, usual.zoom_speed);
+                self.zoom_reversed = usual.zoom_reversed;
+            }
+            Section::Sound => {
+                (self.sound, self.volume) = (usual.sound, usual.volume);
+                self.reduce_motion = usual.reduce_motion;
+            }
+            Section::Library => {}
+            Section::Shortcuts => self.keys.clear(),
+        }
+    }
+
+    /// Whether a part is as it comes.
+    pub fn is_usual(&self, section: Section) -> bool {
+        let mut reset = self.clone();
+        reset.reset(section);
+        reset == *self
+    }
+
+    /// How far one turn of the wheel zooms, from how far it turned.
+    pub fn zoom_factor(&self, turned: f64) -> f64 {
+        let way = if self.zoom_reversed { -1. } else { 1. };
+        (turned * 0.0055 * f64::from(self.zoom_speed) * way).exp()
+    }
+
+    /// Whether turning the wheel zooms, given whether Command or Control is held.
+    pub fn wheel_zooms(&self, held: bool) -> bool {
+        held != (self.wheel == Wheel::Zooms)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn unusual() -> Settings {
+        Settings {
+            look: Look::Light,
+            spark: Spark::Teal,
+            density: Density::Compact,
+            text: TextSize::Large,
+            grid: Grid::Off,
+            snap: true,
+            name_size: NameSize::Large,
+            show_addresses: false,
+            show_link_names: false,
+            show_ports: false,
+            link_shape: LinkShape::Curved,
+            link_arrow: LinkArrow::Both,
+            minimap: false,
+            wheel: Wheel::Zooms,
+            zoom_speed: 2.,
+            zoom_reversed: true,
+            sound: false,
+            volume: 0.5,
+            reduce_motion: true,
+            name: "Robin".into(),
+            keys: [("canvas::Fit".to_owned(), "ctrl-9".to_owned())].into(),
+        }
+    }
+
+    #[test]
+    fn every_setting_is_read_back_as_written() {
+        let settings = unusual();
+        let profile = json!({ "look": "light", "name": "Robin" });
+        assert_eq!(Settings::read(Some(&settings.write()), Some(&profile)), settings);
+    }
+
+    #[test]
+    fn damaged_values_fall_back_one_at_a_time() {
+        let stored = json!({
+            "spark": "octarine", "density": 7, "text": null, "grid": ["off"], "snap": "yes",
+            "zoomSpeed": 1e300, "volume": -4, "keys": { "canvas::Fit": 3, "canvas::Undo": "ctrl-u" },
+            "wheel": "zoom", "somethingNew": { "deep": true },
+        });
+        let read = Settings::read(Some(&stored), Some(&json!([1, 2])));
+        let expected = Settings {
+            zoom_speed: ZOOM_SPEEDS.1,
+            volume: 0.,
+            wheel: Wheel::Zooms,
+            keys: [("canvas::Undo".to_owned(), "ctrl-u".to_owned())].into(),
+            ..Settings::default()
+        };
+        assert_eq!(read, expected);
+        for broken in [json!(null), json!("x"), json!(3), json!([])] {
+            assert_eq!(Settings::read(Some(&broken), Some(&broken)), Settings::default());
+        }
+    }
+
+    #[test]
+    fn resetting_every_section_leaves_only_the_name() {
+        let mut settings = unusual();
+        for section in Section::ALL {
+            settings.reset(section);
+            assert!(settings.is_usual(section));
+        }
+        assert_eq!(settings, Settings { name: "Robin".into(), ..Settings::default() });
+    }
+
+    #[test]
+    fn the_wheel_does_the_other_thing_while_a_key_is_held() {
+        let pans = Settings::default();
+        assert!(!pans.wheel_zooms(false) && pans.wheel_zooms(true));
+        let zooms = Settings { wheel: Wheel::Zooms, ..Settings::default() };
+        assert!(zooms.wheel_zooms(false) && !zooms.wheel_zooms(true));
+        let reversed = Settings { zoom_reversed: true, ..Settings::default() };
+        assert!(pans.zoom_factor(10.) > 1. && reversed.zoom_factor(10.) < 1.);
+    }
+}

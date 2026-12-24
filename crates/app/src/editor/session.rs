@@ -4,8 +4,10 @@ use gpui_kit::{Context, EventEmitter, SharedString};
 use nexmap_engine::{rules, topology::is_parked};
 use nexmap_model::{
     CanvasObject, Device, DeviceType, Document, Editor, Id, Link, MAX_COORD, MergeKey, ObjectContent, Point,
-    Rect,
+    Rect, View,
 };
+
+use crate::settings::{self, LinkArrow, LinkShape};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tool {
@@ -400,6 +402,43 @@ impl Session {
         Some(id)
     }
 
+    /// Adds a device joined to another, as one step, and selects it.
+    pub fn add_joined(&mut self, kind: DeviceType, at: Point, to: &Id, cx: &mut Context<Self>) -> Option<Id> {
+        let layer = self.open_layer()?;
+        let mut device = Device::new(kind, at.x, at.y, layer);
+        device.x -= device.width / 2.;
+        device.y -= device.height / 2.;
+        let id = device.id.clone();
+        let link = self.new_link(to, &id, cx)?;
+        let added = self.edit("Add device", cx, |document| {
+            document.devices.insert(device);
+            document.links.insert(link);
+        });
+        self.set_selection(HashSet::from([id.clone()]), cx);
+        added.then_some(id)
+    }
+
+    /// A link drawn the way the person likes them.
+    fn new_link(&self, from: &Id, to: &Id, cx: &gpui_kit::App) -> Option<Link> {
+        let mut link = Link::new(from.clone(), to.clone(), self.open_layer()?);
+        let (shape, arrow) = settings::with(cx, |s| (s.link_shape, s.link_arrow));
+        // What is usual goes without saying in the file.
+        link.routing = (shape != LinkShape::default()).then(|| shape.word().into());
+        link.arrow = (arrow != LinkArrow::default()).then(|| arrow.word().into());
+        Some(link)
+    }
+
+    /// Shows and hides layers as a saved view has them.
+    pub fn show_layers(&mut self, view: &View, cx: &mut Context<Self>) -> bool {
+        let layers: Vec<Id> = self.document().layers.ids().cloned().collect();
+        self.edit("Show view", cx, |document| {
+            for id in &layers {
+                let visible = !view.hidden_layers.contains(id);
+                document.layers.update(id.as_str(), |l| l.visible = visible);
+            }
+        })
+    }
+
     /// Adds a note or zone and selects it.
     pub fn add_object(
         &mut self,
@@ -422,8 +461,7 @@ impl Session {
         if from == to || !devices.contains(from.as_str()) || !devices.contains(to.as_str()) {
             return false;
         }
-        let Some(layer) = self.open_layer() else { return false };
-        let link = Link::new(from.clone(), to.clone(), layer);
+        let Some(link) = self.new_link(from, to, cx) else { return false };
         self.edit("Connect", cx, |document| {
             document.links.insert(link);
         })

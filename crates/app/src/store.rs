@@ -46,6 +46,12 @@ impl Store {
         cx.try_global::<GlobalStore>().map(|store| store.0.clone())
     }
 
+    /// Reads from the library at once, holding everything up. Only for start-up, before
+    /// there is a window to hold up.
+    pub fn now<T>(&self, work: impl FnOnce(&mut Library) -> Result<T, Error>) -> Result<T, Error> {
+        work(&mut self.library.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
     /// Reads from the library.
     pub fn read<T: Send + 'static>(
         &self,

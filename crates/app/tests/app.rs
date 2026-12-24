@@ -1,0 +1,559 @@
+//! Drives what works everywhere in the app: settings, the palette, presenting, help
+//! and shortcuts, with real key and pointer events over a library on disk.
+
+#![allow(clippy::unwrap_used)]
+
+use std::{cell::RefCell, rc::Rc, time::Duration};
+
+use gpui_kit::{
+    AppContext as _, Bounds, Entity, Modifiers, Pixels, TestAppContext, VisualTestContext,
+    component::{ActiveTheme as _, Root},
+    point, px, size,
+    test::TestWindowExt as _,
+};
+use nexmap_app::{
+    editor::{self, Session},
+    home,
+    intro::Look,
+    keys,
+    palette::commands::{Command, Scope},
+    present::Step,
+    rack,
+    settings::{self, Section, SettingsView, Wheel, keymap},
+    shell::{self, Shell, Side},
+    store::Store,
+};
+use nexmap_library::{Library, Places};
+use nexmap_model::{Camera, Device, DeviceType, Document, Id, Rack, View};
+use nexmap_plan::templates;
+use serde_json::{Value, json};
+
+struct Bench {
+    shell: Entity<Shell>,
+    store: Entity<Store>,
+    folder: tempfile::TempDir,
+}
+
+/// Opens the app over a library that `fill` prepares, as someone who has been here.
+fn open(cx: &mut TestAppContext, fill: impl FnOnce(&mut Library)) -> (Bench, &mut VisualTestContext) {
+    let folder = tempfile::tempdir().unwrap();
+    let places = Places { data: folder.path().join("data"), library: folder.path().join("designs") };
+    let (mut library, _) = Library::open(places.clone()).unwrap();
+    library.set_setting("profile", &json!({ "look": "dark", "name": "Robin", "place": "office" })).unwrap();
+    fill(&mut library);
+    drop(library);
+    let store = cx.update(|cx| {
+        gpui_kit::init(cx);
+        nexmap_app::theme::init(gpui_kit::component::ThemeMode::Dark, cx);
+        editor::init(cx);
+        home::init(cx);
+        rack::init(cx);
+        shell::init(cx);
+        Store::init(places, cx).unwrap()
+    });
+    let slot = Rc::new(RefCell::new(None));
+    let inside = slot.clone();
+    let (_, cx) = cx.add_window_view(move |window, cx| {
+        let shell = cx.new(|cx| Shell::start(window, cx));
+        *inside.borrow_mut() = Some(shell.clone());
+        Root::new(shell, window, cx)
+    });
+    cx.simulate_resize(size(px(1440.), px(900.)));
+    let shell = slot.borrow().clone().unwrap();
+    settle(cx);
+    settle(cx);
+    (Bench { shell, store, folder }, cx)
+}
+
+fn settle(cx: &mut VisualTestContext) {
+    cx.run_until_parked();
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+}
+
+fn press(cx: &mut VisualTestContext, keys: &str) {
+    cx.simulate_keystrokes(keys);
+    settle(cx);
+}
+
+fn type_in(cx: &mut VisualTestContext, text: &str) {
+    cx.simulate_input(text);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx);
+}
+
+fn bounds(cx: &mut VisualTestContext, name: &str) -> Option<Bounds<Pixels>> {
+    cx.debug_bounds(Box::leak(name.to_owned().into_boxed_str()))
+}
+
+fn click(cx: &mut VisualTestContext, name: &str) {
+    let at = bounds(cx, name).unwrap_or_else(|| panic!("{name} is not on screen")).center();
+    cx.simulate_click(at, Modifiers::default());
+    settle(cx);
+}
+
+fn button(cx: &mut VisualTestContext, id: &'static str) {
+    cx.update(|window, cx| window.click(id, cx));
+    settle(cx);
+}
+
+impl Bench {
+    fn draw(&self, document: Document, cx: &mut VisualTestContext) -> Entity<Session> {
+        cx.update(|window, cx| self.shell.update(cx, |shell, cx| shell.create(document, window, cx)));
+        settle(cx);
+        settle(cx);
+        let project = self.shell.read_with(cx, |shell, _| shell.project().cloned()).expect("an open project");
+        project.read_with(cx, |project, _| project.session.clone())
+    }
+
+    fn stored(&self, key: &'static str, cx: &mut VisualTestContext) -> Option<Value> {
+        settle(cx);
+        self.store.read_with(cx, |store, _| store.now(|library| library.setting(key))).unwrap()
+    }
+
+    fn step(&self, cx: &mut VisualTestContext) -> Option<Step> {
+        let showing = self.shell.read_with(cx, |shell, _| shell.presentation())?;
+        showing.read_with(cx, |showing, _| showing.step().cloned())
+    }
+}
+
+fn office() -> Document {
+    templates::build("small-office").unwrap()
+}
+
+fn names(session: &Entity<Session>, cx: &mut VisualTestContext) -> Vec<String> {
+    session.read_with(cx, |s, _| s.document().devices.iter().map(|d| d.name.clone()).collect())
+}
+
+// ---------- settings ----------
+
+#[gpui_kit::test]
+fn settings_apply_at_once_and_are_kept(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, |_| {});
+    press(cx, "secondary-,");
+    assert!(bounds(cx, "settings").is_some());
+    assert!(cx.update(|_, cx| cx.theme().is_dark()));
+    click(cx, "theme-light");
+    click(cx, "spark-teal");
+    assert!(!cx.update(|_, cx| cx.theme().is_dark()));
+    click(cx, "section-Canvas");
+    click(cx, "snap");
+    let now = cx.update(|_, cx| settings::get(cx));
+    assert!(now.snap && now.look == Look::Light);
+
+    let stored = bench.stored("settings", cx).unwrap();
+    assert_eq!((&stored["snap"], &stored["spark"]), (&json!(true), &json!("teal")));
+    // The profile keeps what other parts of the app put there.
+    let profile = bench.stored("profile", cx).unwrap();
+    assert_eq!(profile, json!({ "look": "light", "name": "Robin", "place": "office" }));
+
+    button(cx, "reset");
+    assert!(!cx.update(|_, cx| settings::get(cx).snap));
+    assert_eq!(bench.stored("settings", cx).unwrap()["spark"], "teal", "only one section is reset");
+    press(cx, "escape");
+    assert!(bounds(cx, "settings").is_none());
+}
+
+#[gpui_kit::test]
+fn damaged_settings_do_not_stop_the_app(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, |library| {
+        library
+            .set_setting("settings", &json!({ "text": 99, "volume": "loud", "wheel": "zoom", "keys": [] }))
+            .unwrap();
+    });
+    assert!(bench.shell.read_with(cx, |shell, _| shell.is_home()));
+    let now = cx.update(|_, cx| settings::get(cx));
+    assert_eq!((now.wheel, now.volume, now.name.as_str()), (Wheel::Zooms, 1., "Robin"));
+}
+
+#[gpui_kit::test]
+fn a_search_finds_a_setting_in_any_section(cx: &mut TestAppContext) {
+    let (_, cx) = open(cx, |_| {});
+    press(cx, "secondary-,");
+    assert!(bounds(cx, "minimap").is_none());
+    type_in(cx, "minimap");
+    click(cx, "minimap");
+    assert!(!cx.update(|_, cx| settings::get(cx).minimap));
+}
+
+#[gpui_kit::test]
+fn another_library_folder_moves_no_files(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, |_| {});
+    bench.draw(Document::new("Harbour"), cx);
+    let elsewhere = bench.folder.path().join("elsewhere");
+    let view = cx.update(|window, cx| cx.new(|cx| SettingsView::new(window, cx)));
+    view.update(cx, |view, cx| view.move_to(elsewhere.clone(), cx));
+    settle(cx);
+    let folder = bench.store.read_with(cx, |s, _| s.now(|l| Ok(l.library_folder().to_owned()))).unwrap();
+    assert_eq!(folder, elsewhere.canonicalize().unwrap());
+    assert_eq!(std::fs::read_dir(bench.folder.path().join("designs")).unwrap().count(), 1);
+}
+
+#[gpui_kit::test]
+fn the_opening_can_be_seen_again_and_makes_nothing(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, |_| {});
+    press(cx, "secondary-,");
+    click(cx, "section-You and your library");
+    button(cx, "replay");
+    assert!(!bench.shell.read_with(cx, |shell, _| shell.is_home() || shell.is_covered()));
+    press(cx, "escape");
+    assert!(bench.shell.read_with(cx, |shell, _| shell.is_home()));
+    let now = cx.update(|_, cx| settings::get(cx));
+    assert_eq!((now.name.as_str(), now.look), ("Robin", Look::Dark), "skipping changes no answers");
+    let projects = bench.store.read_with(cx, |s, _| s.now(|l| l.projects(&Default::default()))).unwrap();
+    assert!(projects.is_empty());
+}
+
+#[gpui_kit::test]
+fn the_wheel_does_what_was_chosen(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, |_| {});
+    bench.draw(office(), cx);
+    let turn = |cx: &mut VisualTestContext| {
+        let before = scale(&bench, cx);
+        cx.simulate_event(gpui_kit::ScrollEvent {
+            position: point(px(700.), px(400.)),
+            delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(60.))),
+            ..Default::default()
+        });
+        settle(cx);
+        scale(&bench, cx) / before
+    };
+    assert_eq!(turn(cx), 1.);
+    cx.update(|_, cx| settings::change(cx, |s| s.wheel = Wheel::Zooms));
+    assert!(turn(cx) > 1.1);
+    cx.update(|_, cx| settings::change(cx, |s| s.zoom_reversed = true));
+    assert!(turn(cx) < 0.9);
+}
+
+fn scale(bench: &Bench, cx: &mut VisualTestContext) -> f64 {
+    let diagram = bench.shell.read_with(cx, |shell, _| shell.diagram()).unwrap();
+    diagram.read_with(cx, |diagram, cx| diagram.canvas().read(cx).scale())
+}
+
+#[gpui_kit::test]
+fn new_links_are_drawn_the_way_that_was_chosen(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, |_| {});
+    let session = bench.draw(office(), cx);
+    let join = |cx: &mut VisualTestContext| {
+        session.update(cx, |session, cx| {
+            let ids: Vec<Id> = session.document().devices.ids().cloned().collect();
+            session.connect(&ids[0], &ids[4], cx);
+            session.document().links.iter().last().cloned().unwrap()
+        })
+    };
+    let usual = join(cx);
+    assert_eq!((usual.routing, usual.arrow), (None, None), "what is usual is not written down");
+    cx.update(|_, cx| {
+        settings::change(cx, |s| {
+            s.link_shape = settings::LinkShape::Curved;
+            s.link_arrow = settings::LinkArrow::Both;
+        });
+    });
+    let chosen = join(cx);
+    assert_eq!(chosen.routing, Some(nexmap_model::Routing::Curved));
+    assert_eq!(chosen.arrow, Some(nexmap_model::Arrow::Both));
+}
+
+// ---------- shortcuts ----------
+
+#[gpui_kit::test]
+fn a_shortcut_can_be_changed_and_put_back(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, |_| {});
+    let session = bench.draw(office(), cx);
+    let selected = |cx: &mut VisualTestContext| session.read_with(cx, |s, _| s.selection().len());
+    cx.update(|_, cx| {
+        settings::change(cx, |s| drop(s.keys.insert("canvas::SelectAll".into(), "ctrl-shift-u".into())));
+    });
+    settle(cx);
+    press(cx, "ctrl-a");
+    assert_eq!(selected(cx), 0, "the old keys do nothing");
+    press(cx, "ctrl-shift-u");
+    assert!(selected(cx) > 5);
+    press(cx, "escape");
+    cx.update(|_, cx| settings::change(cx, |s| s.reset(Section::Shortcuts)));
+    settle(cx);
+    press(cx, "ctrl-shift-u");
+    assert_eq!(selected(cx), 0);
+    press(cx, "secondary-a");
+    assert!(selected(cx) > 5);
+}
+
+#[gpui_kit::test]
+fn keys_that_are_taken_are_given_over_only_when_asked(cx: &mut TestAppContext) {
+    let (_, cx) = open(cx, |_| {});
+    press(cx, "secondary-,");
+    // Duplicate has these keys, and works in the same place.
+    type_in(cx, "tidy up");
+    button(cx, "change-canvas::TidyUp");
+    press(cx, "secondary-d");
+    assert!(cx.update(|_, cx| settings::get(cx).keys.is_empty()));
+    button(cx, "take-canvas::TidyUp");
+    let keys = |name: &str, cx: &mut VisualTestContext| {
+        let command = Command::named(name).unwrap();
+        cx.update(|_, cx| keymap::keys_for(&*(command.action)(), cx)).len()
+    };
+    assert_eq!((keys("canvas::TidyUp", cx), keys("canvas::Duplicate", cx)), (1, 0));
+    button(cx, "usual-canvas::TidyUp");
+    assert!(keys("canvas::TidyUp", cx) >= 1);
+    // Nothing the person pressed while choosing reached the settings behind.
+    assert!(bounds(cx, "settings").is_some());
+}
+
+#[gpui_kit::test]
+fn no_two_usual_shortcuts_clash(cx: &mut TestAppContext) {
+    let (_, cx) = open(cx, |_| {});
+    let clashes: Vec<String> = cx.update(|_, cx| {
+        let clash = |command: &'static Command| {
+            let keys = keymap::keys_for(&*(command.action)(), cx);
+            let other = keys.iter().find_map(|k| keymap::clash(command, k, cx))?;
+            // The library answers these itself, which comes to the same thing.
+            let same = command.scope == Scope::Home || other.scope == Scope::Home;
+            (!same).then(|| format!("{} and {}", command.name(), other.name()))
+        };
+        Command::all().filter_map(clash).collect()
+    });
+    assert_eq!(clashes, Vec::<String>::new());
+}
+
+#[gpui_kit::test]
+fn a_question_mark_shows_the_shortcuts_but_not_while_typing(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, |_| {});
+    bench.draw(office(), cx);
+    press(cx, "?");
+    assert!(bounds(cx, "help").is_some());
+    press(cx, "?");
+    assert!(bounds(cx, "help").is_some());
+    press(cx, "escape");
+    assert!(bounds(cx, "help").is_none());
+    press(cx, "secondary-k");
+    press(cx, "?");
+    assert!(bounds(cx, "palette").is_some() && bounds(cx, "help").is_none());
+}
+
+// ---------- the palette ----------
+
+#[gpui_kit::test]
+fn the_palette_runs_an_action_on_the_canvas(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, |_| {});
+    let session = bench.draw(office(), cx);
+    press(cx, "secondary-k");
+    type_in(cx, "select every");
+    press(cx, "enter");
+    assert!(bounds(cx, "palette").is_none());
+    assert!(session.read_with(cx, |s, _| s.selection().len()) > 5);
+    // The keyboard is back on the canvas.
+    press(cx, "escape");
+    assert_eq!(session.read_with(cx, |s, _| s.selection().len()), 0);
+}
+
+#[gpui_kit::test]
+fn a_device_added_from_the_palette_joins_the_selected_one(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, |_| {});
+    let session = bench.draw(office(), cx);
+    let hub = session.read_with(cx, |s, _| s.document().devices.at(2).unwrap().id.clone());
+    session.update(cx, |s, cx| s.select([hub.clone()].into(), false, cx));
+    let links = session.read_with(cx, |s, _| s.document().links.len());
+    press(cx, "secondary-k");
+    type_in(cx, "add router");
+    press(cx, "enter");
+    session.read_with(cx, |s, _| {
+        assert_eq!(s.document().links.len(), links + 1);
+        let link = s.document().links.iter().last().unwrap();
+        assert_eq!(link.source_id, hub);
+        assert_eq!(
+            s.document().devices.get(link.target_id.as_str()).unwrap().device_type,
+            DeviceType::Router
+        );
+    });
+    press(cx, "secondary-z");
+    assert_eq!(session.read_with(cx, |s, _| s.document().links.len()), links, "one step back undoes both");
+}
+
+#[gpui_kit::test]
+fn a_template_goes_in_beside_the_design(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, |_| {});
+    let session = bench.draw(office(), cx);
+    let (before, count) = session.read_with(cx, |s, _| (s.bounds().unwrap(), s.document().devices.len()));
+    press(cx, "secondary-k");
+    type_in(cx, "insert home network");
+    press(cx, "enter");
+    session.read_with(cx, |s, _| {
+        assert!(s.document().devices.len() > count);
+        let chosen: Vec<&Device> = s.selected_devices().collect();
+        assert_eq!(chosen.len(), s.document().devices.len() - count);
+        assert!(chosen.iter().all(|d| d.x > before.x + before.width));
+    });
+}
+
+#[gpui_kit::test]
+fn a_rule_typed_in_plain_words_is_kept_once(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, |_| {});
+    let session = bench.draw(office(), cx);
+    for _ in 0..2 {
+        press(cx, "secondary-k");
+        type_in(cx, "at least 2 firewalls");
+        press(cx, "enter");
+        assert_eq!(session.read_with(cx, |s, _| s.document().custom_rules.len()), 1);
+    }
+    press(cx, "secondary-k");
+    type_in(cx, "at least 3 firewalls");
+    press(cx, "enter");
+    let rules =
+        session.read_with(cx, |s, _| s.document().custom_rules.iter().map(|r| r.min).collect::<Vec<_>>());
+    assert_eq!(rules, [3.]);
+}
+
+#[gpui_kit::test]
+fn the_palette_goes_to_devices_and_to_other_projects(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, |library| {
+        library.create_project(Document::new("Mill Lane"), &Default::default()).unwrap();
+    });
+    let session = bench.draw(office(), cx);
+    press(cx, "secondary-k");
+    type_in(cx, "10.10.99.2");
+    press(cx, "enter");
+    let chosen =
+        session.read_with(cx, |s, _| s.selected_devices().map(|d| d.name.clone()).collect::<Vec<_>>());
+    assert_eq!(chosen, ["SW-1"]);
+    press(cx, "secondary-k");
+    type_in(cx, "mill lane");
+    press(cx, "enter");
+    settle(cx);
+    let project = bench.shell.read_with(cx, |shell, _| shell.project().cloned()).unwrap();
+    let name = project.read_with(cx, |p, cx| p.session.read(cx).document().project.name.clone());
+    assert_eq!(name, "Mill Lane");
+}
+
+#[gpui_kit::test]
+fn the_same_keys_open_the_same_palette_in_the_library(cx: &mut TestAppContext) {
+    let (_, cx) = open(cx, |_| {});
+    press(cx, "secondary-k");
+    type_in(cx, "settings");
+    press(cx, "enter");
+    assert!(bounds(cx, "palette").is_none() && bounds(cx, "settings").is_some());
+}
+
+#[gpui_kit::test]
+fn the_size_of_the_window_is_remembered(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, |_| {});
+    cx.update(|window, cx| bench.shell.update(cx, |_, cx| nexmap_app::place::watch(window, cx)));
+    for width in [1300., 1200., 1100.] {
+        cx.simulate_resize(size(px(width), px(700.)));
+    }
+    cx.executor().advance_clock(Duration::from_secs(1));
+    let kept = bench.stored("window", cx).expect("a place");
+    assert_eq!((&kept["width"], &kept["height"]), (&json!(1100.), &json!(700.)));
+}
+
+// ---------- presenting, the outline and help ----------
+
+fn talk() -> Document {
+    let mut document = office();
+    let mut view = View::new("Core");
+    view.camera = Some(Camera { tx: 0., ty: 0., scale: 1. });
+    document.views.insert(view);
+    document.racks.insert(Rack::new("R1", 42));
+    document
+}
+
+#[gpui_kit::test]
+fn presenting_steps_through_views_and_racks_and_changes_nothing(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, |_| {});
+    let session = bench.draw(talk(), cx);
+    let before = session.read_with(cx, |s, _| s.document().clone());
+    press(cx, "f5");
+    assert_eq!(bench.step(cx), Some(Step::Diagram));
+    press(cx, "right");
+    assert!(matches!(bench.step(cx), Some(Step::View(_))));
+    press(cx, "right");
+    assert_eq!(bench.step(cx), Some(Step::Rack(0)));
+    press(cx, "right");
+    assert_eq!(bench.step(cx), Some(Step::Rack(0)), "it stops at the end");
+    press(cx, "left left");
+    // Keys and presses that would edit the diagram reach nothing.
+    press(cx, "secondary-a delete a n");
+    for at in [(500., 300.), (720., 420.)] {
+        cx.simulate_click(point(px(at.0), px(at.1)), Modifiers::default());
+    }
+    settle(cx);
+    assert!(session.read_with(cx, |s, _| *s.document() == before && s.selection().is_empty()));
+    let copy = bench.shell.read_with(cx, |shell, _| shell.presentation()).unwrap();
+    assert_eq!(copy.read_with(cx, |p, cx| p.document(cx).devices.len()), before.devices.len());
+    press(cx, "escape");
+    assert_eq!(bench.step(cx), None);
+    press(cx, "secondary-a");
+    assert!(session.read_with(cx, |s, _| s.selection().len()) > 5, "the canvas has the keyboard again");
+}
+
+#[gpui_kit::test]
+fn presenting_from_a_rack_begins_with_it(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, |_| {});
+    bench.draw(talk(), cx);
+    press(cx, "secondary-shift-r");
+    assert_eq!(bench.shell.read_with(cx, |shell, _| shell.showing()), Some(Side::Racks));
+    press(cx, "f5");
+    assert_eq!(bench.step(cx), Some(Step::Rack(0)));
+    press(cx, "escape");
+    assert_eq!(bench.shell.read_with(cx, |shell, _| shell.showing()), Some(Side::Racks));
+}
+
+#[gpui_kit::test]
+fn a_device_in_the_outline_leads_to_the_diagram(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, |_| {});
+    let session = bench.draw(office(), cx);
+    press(cx, "secondary-shift-o");
+    type_in(cx, "printer");
+    // The heading, the device it is joined to, that link, then the printer itself.
+    let line = (0..60).rfind(|i| bounds(cx, &format!("outline-{i}")).is_some()).unwrap();
+    click(cx, &format!("outline-{line}"));
+    assert!(bounds(cx, "outline").is_none());
+    let chosen =
+        session.read_with(cx, |s, _| s.selected_devices().map(|d| d.name.clone()).collect::<Vec<_>>());
+    assert_eq!(chosen, ["Printer"]);
+}
+
+#[gpui_kit::test]
+fn help_is_found_from_the_menu_actions(cx: &mut TestAppContext) {
+    let (_, cx) = open(cx, |_| {});
+    cx.dispatch_action(keys::ShowAbout);
+    settle(cx);
+    assert!(bounds(cx, "help").is_some());
+    type_in(cx, "gateway");
+    press(cx, "escape");
+    assert!(bounds(cx, "help").is_none());
+}
+
+#[gpui_kit::test]
+fn every_menu_item_is_an_action_the_app_knows(_: &mut TestAppContext) {
+    use gpui_kit::MenuItem;
+    let known = ["app::HideApp", "app::HideOthers", "app::ShowAll", "app::Minimise", "app::Zoom"];
+    for scope in Scope::ALL {
+        for menu in nexmap_app::menus::menus(scope) {
+            for item in menu.items {
+                let MenuItem::Action { action, name, .. } = item else { continue };
+                let action = action.name();
+                assert!(Command::named(action).is_some() || known.contains(&action), "{name}: {action}");
+            }
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn five_thousand_devices_can_be_searched_from_the_palette(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, |_| {});
+    let mut document = Document::new("Large");
+    let layer = document.layers.at(0).unwrap().id.clone();
+    for i in 0..5000 {
+        let (x, y) = (f64::from(i % 100) * 130., f64::from(i / 100) * 110.);
+        let device = Device::new(DeviceType::Switch, x, y, layer.clone());
+        document.devices.insert(Device { name: format!("SW-{i:04}"), ..device });
+    }
+    let session = bench.draw(document, cx);
+    assert_eq!(names(&session, cx).len(), 5000);
+    press(cx, "secondary-k");
+    type_in(cx, "sw-4321");
+    press(cx, "enter");
+    let chosen =
+        session.read_with(cx, |s, _| s.selected_devices().map(|d| d.name.clone()).collect::<Vec<_>>());
+    assert_eq!(chosen, ["SW-4321"]);
+}

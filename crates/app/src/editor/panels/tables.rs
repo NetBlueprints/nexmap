@@ -32,7 +32,7 @@ use crate::{
     ui::{Tone, badge, eyebrow},
 };
 
-const ROW: Pixels = px(30.);
+const ROW: f32 = 30.;
 
 /// The revision, whether these are links, the filter, and the sorted column.
 type Rows = (u64, bool, String, Option<(usize, bool)>);
@@ -274,7 +274,7 @@ impl Panel {
                             .relative()
                             .flex()
                             .items_center()
-                            .h(ROW)
+                            .h(crate::settings::row(ROW, cx))
                             .w_full()
                             .px_3()
                             .border_b_1()

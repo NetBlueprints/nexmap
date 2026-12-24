@@ -29,7 +29,10 @@ use super::{
     sprites::{Finish, Sprites},
     viewport::Viewport,
 };
-use crate::theme::{MONO, SANS, Signal};
+use crate::{
+    settings,
+    theme::{MONO, SANS, Signal},
+};
 
 /// Names are hidden below this zoom, where they could not be read.
 const NAME_SCALE: f64 = 0.4;
@@ -339,7 +342,10 @@ pub fn paint(
     if paper.blueprint {
         ruled(&mut pen, paper);
     } else {
-        grid(&mut pen, scene.plane, paper.muted.opacity(0.22));
+        let strength = settings::with(cx, |s| s.grid.strength());
+        if strength > 0. {
+            grid(&mut pen, scene.plane, paper.muted.opacity(strength));
+        }
     }
 
     for card in scene.cards.iter().filter(|c| c.picture && c.area.intersects(&visible)) {
@@ -557,6 +563,7 @@ fn paint_wires(pen: &mut Pen, look: &Look, visible: &Rect, paper: Paper, cx: &mu
     if zoom < LABEL_SCALE {
         return;
     }
+    let (link_names, ports) = settings::with(cx, |s| (s.show_link_names, s.show_ports));
     let labels = scene.labels();
     let size = px((10.5 * zoom).clamp(8., 16.) as f32);
     let (thin, clear) = (paper.muted, paper.page.opacity(0.92));
@@ -576,7 +583,7 @@ fn paint_wires(pen: &mut Pen, look: &Look, visible: &Rect, paper: Paper, cx: &mu
             ground: Some(clear),
         };
         let room = labels.get(i).copied().flatten();
-        let place = room.or_else(|| strong.then(|| along(&wire.path, 0.5)));
+        let place = room.filter(|_| link_names).or_else(|| strong.then(|| along(&wire.path, 0.5)));
         if let (Some(label), Some(at)) = (&wire.label, place) {
             let area = Rect {
                 x: at.x - label.chars().count() as f64 * LETTER / 2.,
@@ -599,7 +606,7 @@ fn paint_wires(pen: &mut Pen, look: &Look, visible: &Rect, paper: Paper, cx: &mu
                 pen.text(strand.label.clone(), at, Type { colour: paper.tint(strand.ink), ..style }, cx);
             }
         }
-        if zoom < PORT_SCALE && !strong {
+        if !strong && (zoom < PORT_SCALE || !ports) {
             continue;
         }
         let length: f64 = wire.path.windows(2).map(|p| (p[0].x - p[1].x).hypot(p[0].y - p[1].y)).sum();
@@ -716,7 +723,8 @@ fn words(
     cx: &mut App,
 ) {
     let zoom = pen.view.scale;
-    let height = px((12. * zoom).clamp(9., 20.) as f32);
+    let (scale, addresses) = settings::with(cx, |s| (s.name_size.scale(), s.show_addresses));
+    let height = px((12. * scale * zoom).clamp(9., 24.) as f32);
     let mut at = point(area.center().x, area.bottom() + px(3.));
     // Links run behind the name, so give it a clear ground.
     let style = Type {
@@ -744,6 +752,7 @@ fn words(
         let hue = tag.marks.first().map_or(0, |m| m.style.hue);
         pen.text(text.into(), at, Type { colour: paper.tint(Ink::Hue(hue)), ..small }, cx);
     } else if zoom >= DETAIL_SCALE
+        && addresses
         && let Some(detail) = &node.detail
     {
         pen.text(detail.clone(), at, Type { colour: paper.muted.opacity(strength), ..small }, cx);

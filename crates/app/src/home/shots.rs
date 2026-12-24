@@ -235,7 +235,7 @@ fn drawer(home: &mut Home, name: &str, tab: Tab, window: &mut Window, cx: &mut C
 
 fn found(home: &mut Home, words: &str, hits: Vec<SearchHit>, window: &mut Window, cx: &mut Context<Home>) {
     home.search(window, cx);
-    if let Some(palette) = &home.palette {
+    if let Some((palette, ..)) = &home.palette {
         palette.update(cx, |palette, cx| palette.pretend(words, hits, window, cx));
     }
 }

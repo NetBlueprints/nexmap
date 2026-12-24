@@ -4,7 +4,7 @@ use std::{collections::HashSet, mem::take, path::PathBuf};
 
 use gpui_kit::{
     component::{
-        ActiveTheme as _, Theme, ThemeMode, TitleBar, WindowExt as _,
+        ActiveTheme as _, TitleBar, WindowExt as _,
         button::{Button, ButtonVariants as _},
         input::{Input, InputState},
         notification::Notification,
@@ -21,30 +21,26 @@ use serde_json::json;
 use zeroize::Zeroizing;
 
 use crate::{
+    app::Front,
     assets::icon,
     audio::{self, Sound},
     editor::{Session, Workbench, WorkbenchEvent},
     home::{Home, HomeEvent},
-    intro::{Finished, Intro, Look, Place},
-    keys,
+    intro::{Finished, Intro, Place},
+    keys::{GoHome, Save},
     project::{Project, SaveState, StateChanged},
     rack::{RackDesigner, RackEvent},
+    settings::{self, PROFILE},
     store::Store,
     ui::{self, Tone},
 };
 
-actions!(app, [Save, GoHome]);
-
-/// Where the answers given at first launch are kept. Its presence means the
-/// opening has been seen.
-const PROFILE: &str = "profile";
-
 /// Sets up shortcuts that work everywhere. Call once, at start-up.
 pub fn init(cx: &mut App) {
-    keys::bind(cx, "Shell", [("secondary-s", Box::new(Save)), ("secondary-shift-h", Box::new(GoHome))]);
+    crate::app::init(cx);
 }
 
-enum Stage {
+pub(crate) enum Stage {
     /// Finding out what to show. Normally over within a frame or two.
     Starting,
     Intro {
@@ -59,14 +55,14 @@ enum Stage {
 }
 
 /// An open project, with a screen for each side of it.
-struct Design {
+pub(crate) struct Design {
     /// Absent while a design belongs to no file.
-    project: Option<Entity<Project>>,
-    session: Entity<Session>,
-    diagram: Entity<Workbench>,
+    pub project: Option<Entity<Project>>,
+    pub session: Entity<Session>,
+    pub diagram: Entity<Workbench>,
     /// Made when first shown.
-    racks: Option<Entity<RackDesigner>>,
-    showing: Side,
+    pub racks: Option<Entity<RackDesigner>>,
+    pub showing: Side,
     _events: Vec<Subscription>,
 }
 
@@ -78,13 +74,15 @@ pub enum Side {
 }
 
 pub struct Shell {
-    stage: Stage,
+    pub(crate) stage: Stage,
+    /// What is open over the stage.
+    pub(crate) front: Front,
     /// The opening is over, so files can be opened.
-    ready: bool,
+    pub(crate) ready: bool,
     /// Files the system asked for before then.
-    waiting: Vec<PathBuf>,
+    pub(crate) waiting: Vec<PathBuf>,
     /// The project being opened. Asking again, as a double-click does, is ignored.
-    opening: Option<Id>,
+    pub(crate) opening: Option<Id>,
 }
 
 impl Shell {
@@ -97,20 +95,19 @@ impl Shell {
         let found = store.read(cx).read(cx, |library| {
             // A failed scan is no reason not to start; the library reports it.
             let _ = library.rescan();
-            library.setting(PROFILE)
+            settings::read(library)
         });
+        cx.observe_window_appearance(window, |_, _, cx| settings::system_changed(cx)).detach();
         cx.spawn_in(window, async move |this, cx| {
             let found = found.await;
             let _ = this.update_in(cx, |this, window, cx| match found {
-                Ok(Some(profile)) => {
+                Ok(stored) if stored.1.is_some() => {
                     this.ready = true;
-                    apply_look(Look::from_word(profile["look"].as_str().unwrap_or_default()), window, cx);
+                    settings::adopt(&stored, cx);
                     this.go_home(window, cx);
                     this.open_waiting(window, cx);
                 }
-                Ok(None) => {
-                    *this = Self { waiting: take(&mut this.waiting), ..Self::first_launch(window, cx) }
-                }
+                Ok(_) => *this = Self { waiting: take(&mut this.waiting), ..Self::first_launch(window, cx) },
                 Err(error) => {
                     this.show(Document::new("Untitled"), window, cx);
                     warn(format!("{error} Your work will not be saved."), window, cx);
@@ -118,14 +115,19 @@ impl Shell {
             });
         })
         .detach();
-        Self { stage: Stage::Starting, ready: false, waiting: Vec::new(), opening: None }
+        Self {
+            stage: Stage::Starting,
+            front: Front::default(),
+            ready: false,
+            waiting: Vec::new(),
+            opening: None,
+        }
     }
 
     /// Starts with the opening.
     pub fn first_launch(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let intro = cx.new(|cx| Intro::new(window, cx));
         let events = cx.subscribe_in(&intro, window, |this, _, Finished(choices), window, cx| {
-            apply_look(choices.look, window, cx);
             if let Some(store) = Store::global(cx) {
                 let profile = json!({
                     "name": choices.name,
@@ -136,6 +138,7 @@ impl Shell {
                     .update(cx, |store, cx| store.write(cx, move |l| l.set_setting(PROFILE, &profile)))
                     .detach_and_log_err(cx);
             }
+            settings::change(cx, |s| (s.look, s.name) = (choices.look, choices.name.clone()));
             this.ready = true;
             if this.waiting.is_empty() {
                 this.create(starter(choices.place), window, cx);
@@ -143,12 +146,8 @@ impl Shell {
                 this.open_waiting(window, cx);
             }
         });
-        Self {
-            stage: Stage::Intro { view: intro, _events: events },
-            ready: false,
-            waiting: Vec::new(),
-            opening: None,
-        }
+        let stage = Stage::Intro { view: intro, _events: events };
+        Self { stage, front: Front::default(), ready: false, waiting: Vec::new(), opening: None }
     }
 
     /// Makes a design a project of its own and opens it. Without a library it is
@@ -188,7 +187,10 @@ impl Shell {
         });
         window.set_window_title("NexMap");
         window.set_window_edited(false);
+        // Without the keyboard no shortcut would work here until something was clicked.
+        view.focus_handle(cx).focus(window, cx);
         self.stage = Stage::Home { view, _events: events };
+        self.put_away();
         cx.notify();
     }
 
@@ -260,7 +262,7 @@ impl Shell {
         .detach();
     }
 
-    fn open_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let chosen = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -426,6 +428,7 @@ impl Shell {
             showing: Side::Diagram,
             _events: events,
         });
+        self.put_away();
         self.show_state(window, cx);
         cx.notify();
     }
@@ -464,6 +467,14 @@ impl Shell {
             }
         }
         cx.notify();
+    }
+
+    /// The open diagram.
+    pub fn diagram(&self) -> Option<Entity<Workbench>> {
+        match &self.stage {
+            Stage::Design(design) => Some(design.diagram.clone()),
+            _ => None,
+        }
     }
 
     /// Which side of the open project is showing.
@@ -611,7 +622,7 @@ fn offer_versions(project: Id, versions: Vec<Version>, window: &mut Window, cx: 
 }
 
 /// Offers a blank design and the ready-made ones.
-fn choose_start(window: &mut Window, cx: &mut Context<Shell>) {
+pub(crate) fn choose_start(window: &mut Window, cx: &mut Context<Shell>) {
     let shell = cx.weak_entity();
     window.open_dialog(cx, move |dialog, _, cx| {
         let start = |key: Option<&'static str>| {
@@ -736,14 +747,6 @@ fn ask_password(id: Id, then: Then, wrong: bool, window: &mut Window, cx: &mut C
     });
 }
 
-fn apply_look(look: Look, window: &mut Window, cx: &mut App) {
-    match look {
-        Look::Light => Theme::change(ThemeMode::Light, Some(window), cx),
-        Look::Dark => Theme::change(ThemeMode::Dark, Some(window), cx),
-        Look::System => Theme::sync_system_appearance(Some(window), cx),
-    }
-}
-
 /// Names the window after the project, with a dot while there is unsaved work.
 fn title(project: &Entity<Project>, window: &mut Window, cx: &App) {
     let project = project.read(cx);
@@ -777,21 +780,6 @@ fn conflict(project: Entity<Project>, reason: SharedString, window: &mut Window,
 }
 
 impl Shell {
-    /// Puts the keyboard back on the screen that is showing. A click can remove the
-    /// very thing it focused, and shortcuts would then have nowhere to go.
-    fn refocus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let focus = match &self.stage {
-            Stage::Starting => return,
-            Stage::Intro { view, .. } => view.focus_handle(cx),
-            Stage::Home { view, .. } => view.focus_handle(cx),
-            Stage::Design(design) => match (design.showing, &design.racks) {
-                (Side::Racks, Some(racks)) => racks.focus_handle(cx),
-                _ => design.diagram.focus_handle(cx),
-            },
-        };
-        focus.focus(window, cx);
-    }
-
     /// What the window is showing, for its title bar.
     fn heading(&self, cx: &App) -> SharedString {
         match &self.stage {
@@ -808,7 +796,10 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.show_menus(cx);
+        let presenting = self.presentation().is_some();
         let screen = match &self.stage {
+            _ if presenting => div().size_full().children(self.presentation()).into_any_element(),
             Stage::Starting => div().into_any_element(),
             Stage::Intro { view, .. } => view.clone().into_any_element(),
             Stage::Home { view, .. } => view.clone().into_any_element(),
@@ -817,27 +808,27 @@ impl Render for Shell {
                 _ => design.diagram.clone().into_any_element(),
             },
         };
-        div()
-            .key_context("Shell")
-            .size_full()
-            .flex()
-            .flex_col()
+        let root = div().key_context("Shell").relative().size_full().flex().flex_col();
+        self.listen(root, cx)
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .on_action(cx.listener(Self::save))
             .on_action(cx.listener(|this, _: &GoHome, window, cx| this.go_home(window, cx)))
-            .child(
-                TitleBar::new().child(
-                    div()
-                        .flex_1()
-                        .flex()
-                        .justify_center()
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(self.heading(cx)),
-                ),
-            )
+            .when(!presenting, |el| {
+                el.child(
+                    TitleBar::new().child(
+                        div()
+                            .flex_1()
+                            .flex()
+                            .justify_center()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(self.heading(cx)),
+                    ),
+                )
+            })
             .child(div().flex_1().min_h_0().child(screen))
+            .children(self.front.over())
     }
 }
 
@@ -859,12 +850,7 @@ pub fn shots() -> Vec<crate::frames::Shot> {
     use crate::frames::Shot;
     let over = |open: fn(&mut Window, &mut Context<Shell>)| {
         move |window: &mut Window, cx: &mut App| -> AnyView {
-            let shell = cx.new(|cx| {
-                let mut shell =
-                    Shell { stage: Stage::Starting, ready: true, waiting: Vec::new(), opening: None };
-                shell.show(starter(Place::Office), window, cx);
-                shell
-            });
+            let shell = cx.new(|cx| Shell::over(starter(Place::Office), window, cx));
             // Dialogs belong to the window's root, which exists from the next turn.
             let later = shell.clone();
             window.defer(cx, move |window, cx| later.update(cx, |_, cx| open(window, cx)));

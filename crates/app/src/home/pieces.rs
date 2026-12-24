@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use gpui_kit::{
-    component::{ActiveTheme as _, Sizable as _, button::Button, kbd::Kbd, tooltip::Tooltip},
+    component::{ActiveTheme as _, Sizable as _, button::Button, tooltip::Tooltip},
     prelude::FluentBuilder as _,
     *,
 };
@@ -129,25 +129,10 @@ pub fn tip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> A
 
 /// A shortcut, drawn as its keys. `secondary` is named for this computer.
 pub fn keys(stroke: &str, cx: &App) -> Div {
-    let os = if cfg!(target_os = "macos") {
-        OperatingSystem::Mac
-    } else if cfg!(target_os = "windows") {
-        OperatingSystem::Windows
-    } else {
-        OperatingSystem::Linux
-    };
-    let key = Keystroke::parse_with_os(stroke, os).map_or_else(|_| stroke.to_owned(), |k| Kbd::format(&k));
-    div()
-        .flex_none()
-        .px_1p5()
-        .py_0p5()
-        .border_1()
-        .border_color(cx.theme().input)
-        .rounded(px(3.))
-        .font_family(MONO)
-        .text_size(px(10.))
-        .text_color(cx.theme().muted_foreground)
-        .child(key)
+    match crate::settings::keymap::read(stroke, cx) {
+        Some(keys) => crate::ui::key_cap(&keys, cx),
+        None => mono(stroke.to_owned()),
+    }
 }
 
 /// An icon in a small frame, with a dot at its corner for how things stand.
@@ -259,10 +244,17 @@ pub fn segments(cx: &App) -> Div {
 }
 
 /// One of the choices in [`segments`].
-pub fn segment(id: &'static str, label: impl Into<SharedString>, chosen: bool, cx: &App) -> Stateful<Div> {
+pub fn segment(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    chosen: bool,
+    cx: &App,
+) -> Stateful<Div> {
+    let id = id.into();
+    let selector = id.to_string();
     div()
         .id(id)
-        .debug_selector(move || id.into())
+        .debug_selector(move || selector)
         .role(gpui_kit::Role::RadioButton)
         .aria_label(label)
         .aria_toggled(if chosen { Toggled::True } else { Toggled::False })
@@ -521,7 +513,9 @@ pub fn mark_tile(side: f32, cx: &App) -> impl IntoElement {
 /// text is 14px, and gpui-kit takes its root size from that.
 pub struct KitScale(pub AnyElement);
 
-const ROOT: Option<Pixels> = Some(px(16.));
+fn root(cx: &App) -> Option<Pixels> {
+    Some(px(16. * crate::settings::with(cx, |s| s.text.scale())))
+}
 
 impl Element for KitScale {
     type RequestLayoutState = ();
@@ -542,7 +536,7 @@ impl Element for KitScale {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, ()) {
-        (window.with_rem_size(ROOT, |window| self.0.request_layout(window, cx)), ())
+        (window.with_rem_size(root(cx), |window| self.0.request_layout(window, cx)), ())
     }
 
     fn prepaint(
@@ -554,7 +548,7 @@ impl Element for KitScale {
         window: &mut Window,
         cx: &mut App,
     ) {
-        window.with_rem_size(ROOT, |window| {
+        window.with_rem_size(root(cx), |window| {
             self.0.prepaint(window, cx);
         });
     }
@@ -569,6 +563,6 @@ impl Element for KitScale {
         window: &mut Window,
         cx: &mut App,
     ) {
-        window.with_rem_size(ROOT, |window| self.0.paint(window, cx));
+        window.with_rem_size(root(cx), |window| self.0.paint(window, cx));
     }
 }

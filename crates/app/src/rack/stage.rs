@@ -403,8 +403,10 @@ impl RackDesigner {
     fn scroll(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
         let delta = event.delta.pixel_delta(px(20.));
         let (dx, dy) = (f64::from(delta.x), f64::from(delta.y));
-        if event.modifiers.secondary(cx) || event.modifiers.control {
-            self.zoom((dy * 0.0055).exp(), Some(self.local(event.position)), cx);
+        let held = event.modifiers.secondary(cx) || event.modifiers.control;
+        if crate::settings::with(cx, |s| s.wheel_zooms(held)) {
+            let factor = crate::settings::with(cx, |s| s.zoom_factor(dy));
+            self.zoom(factor, Some(self.local(event.position)), cx);
         } else if event.modifiers.shift && dx == 0. {
             self.pan(dy, 0., cx);
         } else {

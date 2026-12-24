@@ -11,7 +11,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     *,
 };
-use nexmap_model::{CanvasObject, DeviceType, Id, ObjectContent, Point, Rect, ShapeKind};
+use nexmap_model::{CanvasObject, DeviceType, Id, ObjectContent, Point, Projection, Rect, ShapeKind, View};
 use nexmap_plan::{
     align::{Guide, SnapIndex},
     colour::{ColourBy, ColourView, Matches},
@@ -29,9 +29,12 @@ use super::{
     session::{Event, Session, Tool},
     sprites::Sprites,
     stress::Stress,
-    viewport::Viewport,
+    viewport::{MAX_SCALE, MIN_SCALE, Viewport},
 };
-use crate::audio::{self, Sound};
+use crate::{
+    audio::{self, Sound},
+    settings,
+};
 
 /// Pointer travel, in pixels, before a press becomes a drag.
 const DRAG_THRESHOLD: f64 = 4.;
@@ -138,6 +141,8 @@ pub struct Canvas {
     /// What was last fitted to the window. It stays fitted as panels open and close,
     /// until the person moves the view.
     fitted_to: Option<Rect>,
+    /// An area that fills the window exactly, as a saved view does, until the view moves.
+    filled: Option<Rect>,
     glide: Option<(Viewport, Viewport, Instant)>,
     pub(super) focus: FocusHandle,
     pub(super) plane: Plane,
@@ -179,6 +184,10 @@ impl Canvas {
             }
             cx.notify();
         });
+        settings::observe(cx, |this, cx| {
+            (this.minimap, this.grid_snap) = settings::with(cx, |s| (s.minimap, s.snap));
+        });
+        let (minimap, grid_snap) = settings::with(cx, |s| (s.minimap, s.snap));
         let scene = Rc::new(Scene::new(session.read(cx).document(), Plane::Flat));
         Self {
             made_for: None,
@@ -196,12 +205,13 @@ impl Canvas {
             space_used: false,
             pointer: None,
             guides: Vec::new(),
+            filled: None,
             glide: None,
             focus: cx.focus_handle().tab_stop(true),
             plane: Plane::Flat,
             blueprint: false,
-            minimap: true,
-            grid_snap: false,
+            minimap,
+            grid_snap,
             chrome: false,
             colour: None,
             picks: HashSet::new(),
@@ -268,7 +278,7 @@ impl Canvas {
         self.bounds.get().origin + point(px(at.x as f32), px(at.y as f32))
     }
 
-    pub(super) fn window_size(&self) -> (f64, f64) {
+    pub fn window_size(&self) -> (f64, f64) {
         let size = self.bounds.get().size;
         (size.width.into(), size.height.into())
     }
@@ -285,7 +295,7 @@ impl Canvas {
 
     /// Moves the view there smoothly, or at once when motion is reduced.
     pub(super) fn glide_to(&mut self, to: Viewport, cx: &mut Context<Self>) {
-        self.fitted_to = None;
+        (self.fitted_to, self.filled) = (None, None);
         if cx.reduce_motion() || self.viewport == to {
             self.viewport = to;
             self.glide = None;
@@ -393,6 +403,41 @@ impl Canvas {
 
     pub fn plane(&self) -> Plane {
         self.plane
+    }
+
+    /// Shows the drawing as a saved view has it. `seen` is the size of the window the
+    /// view was kept in, when it is not this one: the same part of the drawing is then
+    /// fitted here.
+    pub fn show_view(&mut self, view: &View, seen: Option<(f64, f64)>, cx: &mut Context<Self>) {
+        match view.projection {
+            Some(Projection::Iso) => self.set_plane(Plane::Iso, cx),
+            Some(_) => self.set_plane(Plane::Flat, cx),
+            None => {}
+        }
+        self.set_blueprint(view.projection == Some(Projection::Blueprint), cx);
+        let Some(camera) = &view.camera else { return self.fit(cx) };
+        if ![camera.scale, camera.tx, camera.ty].iter().all(|n| n.is_finite()) {
+            return;
+        }
+        let scale = camera.scale.clamp(MIN_SCALE, MAX_SCALE);
+        let to = Viewport { offset: Point { x: camera.tx, y: camera.ty }, scale };
+        match seen.filter(|(width, height)| *width > 0. && *height > 0.) {
+            Some((width, height)) => {
+                let area = to.visible(width, height);
+                self.glide_to(Viewport::fill(area, self.window_size()), cx);
+                self.filled = Some(area);
+            }
+            None => self.glide_to(to, cx),
+        }
+    }
+
+    /// How the drawing is drawn, as a saved view writes it.
+    pub fn projection(&self) -> Projection {
+        match (self.plane, self.blueprint) {
+            (Plane::Iso, _) => Projection::Iso,
+            (_, true) => Projection::Blueprint,
+            _ => Projection::Flat,
+        }
     }
 
     /// Changes how the drawing is laid out, keeping what is in the middle there.
@@ -885,9 +930,22 @@ impl Canvas {
         id
     }
 
+    /// Adds a device below another and joins the two, as one step.
+    pub fn add_joined(&mut self, kind: DeviceType, to: &Id, cx: &mut Context<Self>) -> Option<Id> {
+        let from = self.scene.node(to).map(|n| self.plane.unproject(n.tile.center()))?;
+        let at = self.free_near(Point { x: from.x, y: from.y + 150. });
+        let id = self.session.update(cx, |session, cx| session.add_joined(kind, at, to, cx))?;
+        audio::play(Sound::Connect, cx);
+        self.reveal(std::slice::from_ref(&id), cx);
+        Some(id)
+    }
+
     /// The middle of the view, moved along if a device already stands there.
     fn free_middle(&self) -> Point {
-        let middle = self.middle();
+        self.free_near(self.middle())
+    }
+
+    fn free_near(&self, middle: Point) -> Point {
         let taken = |p: Point| {
             let here = self.plane.project(p);
             self.scene.nodes.iter().any(|n| {
@@ -965,12 +1023,13 @@ impl Canvas {
         }
     }
 
-    fn scroll(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
-        (self.glide, self.fitted_to) = (None, None);
+    pub(crate) fn scroll(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
+        (self.glide, self.fitted_to, self.filled) = (None, None, None);
         let delta = event.delta.pixel_delta(px(20.));
         let (dx, dy) = (f64::from(delta.x), f64::from(delta.y));
-        if event.modifiers.secondary(cx) || event.modifiers.control {
-            self.viewport.zoom((dy * 0.0055).exp(), self.local(event.position));
+        let held = event.modifiers.secondary(cx) || event.modifiers.control;
+        if settings::with(cx, |s| s.wheel_zooms(held)) {
+            self.viewport.zoom(settings::with(cx, |s| s.zoom_factor(dy)), self.local(event.position));
         } else if event.modifiers.shift && dx == 0. {
             self.viewport.pan(dy, 0.);
         } else {
@@ -1425,12 +1484,12 @@ impl Render for Canvas {
                         if this.stress.is_some() { this.end_stress_test(cx) } else { this.start_stress_test(cx) }
                     };
                     ToggleMinimap => |this: &mut Self, cx: &mut Context<Self>| {
-                        this.minimap = !this.minimap;
-                        cx.notify();
+                        let shown = !this.minimap;
+                        settings::change(cx, |s| s.minimap = shown);
                     };
                     ToggleGridSnap => |this: &mut Self, cx: &mut Context<Self>| {
-                        this.grid_snap = !this.grid_snap;
-                        cx.notify();
+                        let snap = !this.grid_snap;
+                        settings::change(cx, |s| s.snap = snap);
                     };
                 )
             })
@@ -1459,7 +1518,10 @@ impl Render for Canvas {
                             // The room is known only now, so this frame is drawn right
                             // and the view is kept for the next one.
                             let size = (bounds.size.width.into(), bounds.size.height.into());
-                            let view = this.read_with(cx, |this, _| Some(this.view_of(this.fitted_to?, size)));
+                            let view = this.read_with(cx, |this, _| match this.filled {
+                                Some(area) => Some(Viewport::fill(area, size)),
+                                None => Some(this.view_of(this.fitted_to?, size)),
+                            });
                             if let Ok(Some(view)) = view {
                                 look.viewport = view;
                                 cx.defer(move |cx| {

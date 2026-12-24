@@ -12,9 +12,13 @@ use gpui_kit::{
     *,
 };
 use nexmap_art::Icon;
-use nexmap_engine::{Severity, topology::display_name};
-use nexmap_model::{Camera, Document, Id, Point, Projection, View};
-use nexmap_plan::colour::ColourBy;
+use nexmap_engine::{
+    Severity,
+    rules::{find_restated, rule_label},
+    topology::display_name,
+};
+use nexmap_model::{Camera, CustomRule, DeviceType, Document, Id, Point, View};
+use nexmap_plan::{colour::ColourBy, templates};
 
 use super::{
     actions::*,
@@ -26,13 +30,12 @@ use super::{
     library::{Carried, Library, LibraryEvent, art},
     panels::{Panel, PanelEvent, Tab},
     picker::{Choice, Picker, PickerEvent},
-    scene::Plane,
     session::{Event, Notice, Session},
-    viewport::Viewport,
 };
 use crate::{
     assets::icon,
     audio::{self, Sound},
+    keys,
     theme::{MONO, Signal},
     ui::{Tone, eyebrow},
 };
@@ -343,7 +346,7 @@ impl Workbench {
 
     fn save_view(&mut self, cx: &mut Context<Self>) {
         let canvas = self.canvas.read(cx);
-        let (viewport, plane, blueprint) = (canvas.viewport(), canvas.plane(), canvas.is_blueprint());
+        let (viewport, projection) = (canvas.viewport(), canvas.projection());
         self.session.update(cx, |session, cx| {
             let document = session.document();
             let mut view = View::new(format!("View {}", document.views.len() + 1));
@@ -351,44 +354,80 @@ impl Workbench {
                 document.layers.iter().filter(|l| !l.visible).map(|l| l.id.clone()).collect();
             view.camera =
                 Some(Camera { tx: viewport.offset.x, ty: viewport.offset.y, scale: viewport.scale });
-            view.projection = Some(match (plane, blueprint) {
-                (Plane::Iso, _) => Projection::Iso,
-                (_, true) => Projection::Blueprint,
-                _ => Projection::Flat,
-            });
+            view.projection = Some(projection);
             session.edit("Save view", cx, |document| {
                 document.views.insert(view);
             })
         });
     }
 
-    fn show_view(&mut self, id: &Id, cx: &mut Context<Self>) {
+    pub fn show_view(&mut self, id: &Id, cx: &mut Context<Self>) {
         let Some(view) = self.session.read(cx).document().views.get(id.as_str()).cloned() else { return };
+        self.session.update(cx, |session, cx| session.show_layers(&view, cx));
+        self.canvas.update(cx, |canvas, cx| canvas.show_view(&view, None, cx));
+    }
+
+    /// Adds a device in the middle of the view, or joined to the one that is selected.
+    pub fn add_kind(&mut self, kind: DeviceType, cx: &mut Context<Self>) {
+        let session = self.session.read(cx);
+        let mut chosen = session.selected_devices().map(|d| d.id.clone());
+        let only = chosen.next().filter(|_| chosen.next().is_none() && session.selection().len() == 1);
+        drop(chosen);
+        self.canvas.update(cx, |canvas, cx| {
+            let joined = only.and_then(|to| canvas.add_joined(kind.clone(), &to, cx));
+            if joined.is_none() {
+                canvas.add_device(kind, None, cx);
+            }
+        });
+    }
+
+    /// Puts a ready-made design into this one, beside what is there.
+    pub fn insert_template(&mut self, key: &'static str, name: &str, cx: &mut Context<Self>) {
+        let mut added = Vec::new();
         self.session.update(cx, |session, cx| {
-            let layers: Vec<Id> = session.document().layers.ids().cloned().collect();
-            session.edit("Show view", cx, |document| {
-                for id in &layers {
-                    let visible = !view.hidden_layers.contains(id);
-                    document.layers.update(id.as_str(), |l| l.visible = visible);
+            let beside = session.bounds();
+            session.edit("Insert template", cx, |document| {
+                let at = Point::default();
+                let Some(ids) = templates::insert(document, key, at) else { return };
+                added = ids;
+                let Some(beside) = beside else { return };
+                // Measured where it landed, then moved clear of the design.
+                let area = |document: &Document| {
+                    let device = |id: &Id| document.devices.get(id.as_str()).map(|d| d.bounds());
+                    let object = |id: &Id| document.objects.get(id.as_str()).map(|o| o.bounds());
+                    added.iter().filter_map(|id| device(id).or_else(|| object(id))).reduce(|a, b| a.union(&b))
+                };
+                let Some(own) = area(document) else { return };
+                let (dx, dy) = (beside.x + beside.width + 140. - own.x, beside.y - own.y);
+                for id in &added {
+                    let move_by = |x: &mut f64, y: &mut f64| (*x, *y) = (*x + dx, *y + dy);
+                    if document.devices.update(id.as_str(), |d| move_by(&mut d.x, &mut d.y)).is_none() {
+                        document.objects.update(id.as_str(), |o| move_by(&mut o.x, &mut o.y));
+                    }
                 }
+            });
+            if !added.is_empty() {
+                session.reveal(added.clone(), cx);
+            }
+        });
+        if !added.is_empty() {
+            self.say(Notice { text: format!("{name} is beside your design.").into(), refused: false }, cx);
+        }
+    }
+
+    /// Keeps a rule. One that says the same as another takes its place.
+    pub fn add_rule(&mut self, rule: CustomRule, cx: &mut Context<Self>) {
+        let words = rule_label(&rule);
+        let changed = self.session.update(cx, |session, cx| {
+            let same = find_restated(session.document(), &rule).map(|r| r.id.clone());
+            session.edit("Add rule", cx, |document| match same {
+                Some(id) => drop(document.custom_rules.update(id.as_str(), |r| r.min = rule.min)),
+                None => drop(document.custom_rules.insert(rule)),
             })
         });
-        self.canvas.update(cx, |canvas, cx| {
-            match view.projection {
-                Some(Projection::Iso) => canvas.set_plane(Plane::Iso, cx),
-                Some(_) => canvas.set_plane(Plane::Flat, cx),
-                None => {}
-            }
-            canvas.set_blueprint(view.projection == Some(Projection::Blueprint), cx);
-            if let Some(camera) = view.camera
-                && camera.scale.is_finite()
-                && camera.tx.is_finite()
-                && camera.ty.is_finite()
-            {
-                let scale = camera.scale.clamp(super::viewport::MIN_SCALE, super::viewport::MAX_SCALE);
-                canvas.set_viewport(Viewport { offset: Point { x: camera.tx, y: camera.ty }, scale }, cx);
-            }
-        });
+        self.open_tab(Tab::Rules, cx);
+        let text = if changed { format!("Added: {words}") } else { "That rule is already here.".into() };
+        self.say(Notice { text: text.into(), refused: false }, cx);
     }
 
     fn save_state(&self, cx: &App) -> (Tone, SharedString) {
@@ -558,7 +597,19 @@ impl Workbench {
                             PopupMenuItem::new("Snap to grid").checked(snap).action(Box::new(ToggleGridSnap)),
                         )
                         .separator()
+                        .menu_with_icon("Present", icon(Icon::Fullscreen), Box::new(keys::Present))
+                        .menu_with_icon("Topology outline", icon(Icon::Docs), Box::new(keys::ShowOutline))
                         .menu_with_icon("Import", icon(Icon::Import), Box::new(Import))
+                        .separator()
+                        .menu_with_icon("Commands", icon(Icon::Search), Box::new(keys::OpenPalette))
+                        .menu_with_icon("Settings", icon(Icon::Settings), Box::new(keys::OpenSettings))
+                        .menu_with_icon(
+                            "Keyboard shortcuts",
+                            icon(Icon::Keyboard),
+                            Box::new(keys::ShowShortcuts),
+                        )
+                        .menu_with_icon("Glossary", icon(Icon::Docs), Box::new(keys::ShowGlossary))
+                        .menu_with_icon("About NexMap", icon(Icon::Info), Box::new(keys::ShowAbout))
                 }
             }))
             .child(
@@ -958,6 +1009,39 @@ impl Render for Workbench {
             .on_action(cx.listener(|this, _: &OpenNexText, _, cx| this.open_tab(Tab::Text, cx)))
             .on_action(cx.listener(|this, _: &CompareVersions, _, cx| this.open_tab(Tab::Compare, cx)))
             .on_action(cx.listener(|this, _: &ShowIssues, _, cx| this.open_tab(Tab::Checks, cx)))
+            .on_action(cx.listener(|this, _: &ShowInventory, _, cx| this.open_tab(Tab::Inventory, cx)))
+            .on_action(cx.listener(|this, _: &ShowLinks, _, cx| this.open_tab(Tab::Links, cx)))
+            .on_action(cx.listener(|this, _: &ShowIpPlan, _, cx| this.open_tab(Tab::IpPlan, cx)))
+            .on_action(cx.listener(|this, _: &ShowVlans, _, cx| this.open_tab(Tab::Vlans, cx)))
+            .on_action(cx.listener(|this, _: &ShowHealth, _, cx| this.open_tab(Tab::Health, cx)))
+            .on_action(cx.listener(|this, _: &ShowRules, _, cx| this.open_tab(Tab::Rules, cx)))
+            .on_action(cx.listener(|this, _: &OpenCalculator, _, cx| {
+                this.panel.update(cx, |panel, cx| panel.open_calculator(cx));
+            }))
+            .on_action(cx.listener(|this, _: &KeepView, _, cx| {
+                this.save_view(cx);
+                let text = "This view is kept. Find it under Views.".into();
+                this.say(Notice { text, refused: false }, cx);
+            }))
+            .on_action(cx.listener(|this, _: &NoColours, _, cx| this.colour_by(None, cx)))
+            .on_action(cx.listener(|this, _: &ColourByVlan, _, cx| {
+                this.colour_by(Some(ColourBy::Vlan), cx);
+            }))
+            .on_action(cx.listener(|this, _: &ColourBySubnet, _, cx| {
+                this.colour_by(Some(ColourBy::Subnet), cx);
+            }))
+            .on_action(cx.listener(|this, _: &ColourBySite, _, cx| {
+                this.colour_by(Some(ColourBy::Site), cx);
+            }))
+            .on_action(cx.listener(|this, _: &ColourByLocation, _, cx| {
+                this.colour_by(Some(ColourBy::Location), cx);
+            }))
+            .on_action(cx.listener(|this, _: &ColourByStatus, _, cx| {
+                this.colour_by(Some(ColourBy::Status), cx);
+            }))
+            .on_action(cx.listener(|this, _: &ColourByVendor, _, cx| {
+                this.colour_by(Some(ColourBy::Vendor), cx);
+            }))
             .on_action(cx.listener(|this, _: &CheckPath, _, cx| {
                 this.open_tab(Tab::Path, cx);
                 this.panel.update(cx, |panel, cx| panel.path_from_selection(cx));

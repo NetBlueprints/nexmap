@@ -693,7 +693,7 @@ impl Home {
         );
         let rows = self.shown.len();
         // Short lists end where they end, instead of leaving an empty panel.
-        let height = rows as f32 * ROW + 39.;
+        let height = rows as f32 * f32::from(crate::settings::row(ROW, cx)) + 39.;
         div().size_full().px_6().pb_6().child(
             panel(cx).w_full().max_h_full().h(px(height)).overflow_hidden().child(header).child(
                 div().flex_1().min_h_0().child(scrolls(
@@ -760,7 +760,7 @@ impl Home {
             div()
                 .group(group.clone())
                 .relative()
-                .h(px(ROW))
+                .h(crate::settings::row(ROW, cx))
                 .w_full()
                 .border_b_1()
                 .border_color(cx.theme().table_row_border)
