@@ -6,7 +6,7 @@ use std::fmt;
 use gpui_kit::Action;
 use nexmap_art::Icon;
 
-use crate::{editor as e, home as h, keys as k, rack};
+use crate::{editor as e, home as h, keys as k, rack, transfer};
 
 /// Where an action works.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -199,6 +199,8 @@ commands! {
         "Colour by nothing" ColourBy Nothing "color off plain" => e::NoColours;
         "Import" Import Nothing "csv drawio visio configuration" => e::Import;
         "Export" Export Nothing "pdf svg png print document" => e::Export;
+        "Protect with a password" Lock Nothing "encrypt secure change remove" => transfer::SetPassword;
+        "Save a safe copy" Redact Nothing "redact share anonymous private" => transfer::SafeCopy;
         "Show or hide the library" SidebarLeft Nothing "panel devices sidebar" => e::ToggleLibrary;
         "Show or hide the inspector" SidebarRight Nothing "panel details sidebar" => e::ToggleInspector;
         "Show or hide the panels" BottomPanel Nothing "bottom tables" => e::TogglePanel;

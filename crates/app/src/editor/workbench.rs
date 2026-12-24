@@ -52,6 +52,8 @@ pub enum WorkbenchEvent {
     OpenRacks,
     /// Ask for an earlier version, then give it to [`Workbench::compare_with`].
     ChooseVersion,
+    /// What is on the clipboard may be rows or command output to import.
+    Paste,
 }
 
 /// Which edge is being dragged, with the pointer and size it started from.
@@ -133,6 +135,7 @@ impl Workbench {
                 CanvasEvent::ColourBy(by) => this.colour_by(*by, cx),
                 CanvasEvent::Picked(id) => this.panel.update(cx, |panel, cx| panel.picked(id, cx)),
                 CanvasEvent::StressChanged => cx.notify(),
+                CanvasEvent::PastedOther => cx.emit(WorkbenchEvent::Paste),
             }),
             cx.observe(&analysis, |this, analysis, cx| {
                 let colour = analysis.read(cx).colour.clone();

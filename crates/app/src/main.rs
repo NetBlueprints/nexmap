@@ -11,7 +11,7 @@ use nexmap_app::{
     audio, editor, home, place, rack, settings,
     shell::{self, Shell},
     store::Store,
-    theme,
+    theme, transfer,
 };
 use nexmap_library::Places;
 
@@ -41,6 +41,7 @@ fn main() {
         editor::init(cx);
         home::init(cx);
         rack::init(cx);
+        transfer::init(cx);
         shell::init(cx);
         // Without a library the app still opens, and says that it cannot save.
         let mut before = None;

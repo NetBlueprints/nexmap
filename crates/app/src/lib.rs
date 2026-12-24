@@ -21,4 +21,5 @@ pub mod settings;
 pub mod shell;
 pub mod store;
 pub mod theme;
+pub mod transfer;
 pub mod ui;

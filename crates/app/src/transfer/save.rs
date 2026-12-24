@@ -1,0 +1,185 @@
+//! Work done away from the interface: running an engine safely, and writing its
+//! file without ever leaving half of one.
+
+use std::{
+    fs,
+    io::{ErrorKind, Read, Write},
+    panic::{AssertUnwindSafe, catch_unwind},
+    path::{Path, PathBuf},
+};
+
+use gpui_kit::SharedString;
+use nexmap_import::{ImportError, limits::MAX_INPUT_BYTES};
+
+/// Runs work that reads untrusted data. A fault in it becomes words, not a crash.
+pub fn guard<T>(work: impl FnOnce() -> Result<T, String>) -> Result<T, SharedString> {
+    catch_unwind(AssertUnwindSafe(work))
+        .unwrap_or_else(|_| {
+            Err("Something in this design or file could not be handled. Nothing has been changed.".into())
+        })
+        .map_err(Into::into)
+}
+
+/// The path to write, given what the save dialog returned. The dialog may leave out
+/// the ending; adding it back names a file the person was never asked about.
+pub fn with_ending(path: PathBuf, file_name: &str) -> (PathBuf, bool) {
+    let Some(ending) = Path::new(file_name).extension() else { return (path, false) };
+    if path.extension().is_some_and(|e| e.eq_ignore_ascii_case(ending)) {
+        return (path, false);
+    }
+    let mut name = path.into_os_string();
+    name.push(".");
+    name.push(ending);
+    (name.into(), true)
+}
+
+/// Writes a whole file or nothing. `replace` is only for a file the system has
+/// asked about.
+pub fn write(path: &Path, bytes: &[u8], replace: bool) -> Result<(), String> {
+    let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned();
+    let explain = |error: std::io::Error| match error.kind() {
+        ErrorKind::AlreadyExists => {
+            format!(
+                "There is already a file called {name} there. It has not been changed. Pick another name."
+            )
+        }
+        ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem => {
+            format!("You do not have permission to write {name} there. Pick another folder.")
+        }
+        ErrorKind::StorageFull | ErrorKind::QuotaExceeded | ErrorKind::FileTooLarge => {
+            format!("There is not enough space for {name}. Nothing was written.")
+        }
+        ErrorKind::NotFound => "That folder is not there any more. Pick another.".to_owned(),
+        _ => format!("{name} could not be written. {error}"),
+    };
+    // A link is followed to the file it names, rather than replaced.
+    let target = if replace { fs::canonicalize(path).map_err(&explain)? } else { path.to_owned() };
+    let permissions = if replace {
+        // A rename would get round a read-only mark, so the mark is tried first.
+        fs::OpenOptions::new().write(true).open(&target).map_err(&explain)?;
+        Some(fs::metadata(&target).map_err(&explain)?.permissions())
+    } else {
+        None
+    };
+    let folder = target.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(".nexmap-export-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        // As for any new file, narrowed by the person's own settings.
+        builder.permissions(fs::Permissions::from_mode(0o666));
+    }
+    let mut temp = builder.tempfile_in(folder).map_err(&explain)?;
+    temp.write_all(bytes).map_err(&explain)?;
+    if let Some(permissions) = permissions {
+        temp.as_file().set_permissions(permissions).map_err(&explain)?;
+    }
+    temp.as_file().sync_all().map_err(&explain)?;
+    if replace { temp.persist(&target) } else { temp.persist_noclobber(&target) }
+        .map_err(|e| explain(e.error))?;
+    Ok(())
+}
+
+/// Reads a file to import. Pipes and devices are refused, as reading one could
+/// wait for ever.
+pub fn read(path: &Path) -> Result<Vec<u8>, String> {
+    let failed = |error: std::io::Error| match error.kind() {
+        ErrorKind::NotFound => "That file is not there any more.".to_owned(),
+        ErrorKind::PermissionDenied => "You do not have permission to read that file.".to_owned(),
+        _ => format!("The file could not be read. {error}"),
+    };
+    let about = fs::metadata(path).map_err(failed)?;
+    if about.is_dir() {
+        return Err("That is a folder. Choose one file in it.".into());
+    }
+    if !about.is_file() {
+        return Err("That is not an ordinary file, so it was not read.".into());
+    }
+    let too_large = |bytes: u64| {
+        let megabytes = bytes.div_ceil(1024 * 1024) as usize;
+        ImportError::TooLarge { megabytes }.to_string()
+    };
+    if about.len() > MAX_INPUT_BYTES as u64 {
+        return Err(too_large(about.len()));
+    }
+    let mut bytes = Vec::with_capacity(about.len() as usize);
+    // It may have grown since it was measured.
+    fs::File::open(path)
+        .and_then(|file| file.take(MAX_INPUT_BYTES as u64 + 1).read_to_end(&mut bytes))
+        .map_err(failed)?;
+    if bytes.len() > MAX_INPUT_BYTES {
+        return Err(too_large(bytes.len() as u64));
+    }
+    Ok(bytes)
+}
+
+/// "214 KB"
+pub fn size(bytes: usize) -> String {
+    match bytes {
+        0..1024 => format!("{bytes} bytes"),
+        1024..1_048_576 => format!("{} KB", bytes.div_ceil(1024)),
+        _ => format!("{:.1} MB", bytes as f64 / 1_048_576.),
+    }
+}
+
+/// "1 device", "2 devices"
+pub fn count(n: usize, one: &str, many: &str) -> String {
+    let digits = n.to_string();
+    let mut grouped = String::new();
+    for (i, digit) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            grouped.push(',');
+        }
+        grouped.push(digit);
+    }
+    format!("{grouped} {}", if n == 1 { one } else { many })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_file_never_replaces_one_nobody_was_asked_about() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("plan.csv");
+        write(&path, b"first", false).unwrap();
+        assert!(write(&path, b"second", false).unwrap_err().contains("already a file"));
+        assert_eq!(fs::read(&path).unwrap(), b"first");
+        write(&path, b"second", true).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"second");
+        assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 1, "nothing is left behind");
+    }
+
+    #[test]
+    fn a_missing_ending_is_put_back_and_said() {
+        assert_eq!(with_ending("a/plan".into(), "x.png"), ("a/plan.png".into(), true));
+        assert_eq!(with_ending("a/plan.v2".into(), "x.png"), ("a/plan.v2.png".into(), true));
+        assert_eq!(with_ending("a/plan.PNG".into(), "x.png"), ("a/plan.PNG".into(), false));
+    }
+
+    #[test]
+    fn only_ordinary_files_of_a_sane_size_are_read() {
+        let folder = tempfile::tempdir().unwrap();
+        assert!(read(folder.path()).unwrap_err().contains("folder"));
+        let big = folder.path().join("big.csv");
+        fs::File::create(&big).unwrap().set_len(3 << 30).unwrap();
+        assert!(read(&big).unwrap_err().contains("20 MB"));
+        #[cfg(unix)]
+        assert!(read(Path::new("/dev/zero")).unwrap_err().contains("ordinary"));
+    }
+
+    #[test]
+    fn a_fault_becomes_words() {
+        let odd: Vec<u8> = Vec::new();
+        assert!(guard(|| Ok(odd[..].first().copied().map(u32::from).expect("nothing"))).is_err());
+    }
+
+    #[test]
+    fn counts_and_sizes_read_well() {
+        assert_eq!(count(1, "row", "rows"), "1 row");
+        assert_eq!(count(12_345, "row", "rows"), "12,345 rows");
+        assert_eq!(size(2_097_152), "2.0 MB");
+    }
+}

@@ -1,0 +1,36 @@
+CORE-1#show version
+Cisco IOS XE Software, Version 17.09.04a
+CORE-1 uptime is 41 weeks, 2 days
+Model Number                       : C9300-48P
+System Serial Number               : FCW0000A001
+CORE-1#show vlan brief
+
+VLAN Name                             Status    Ports
+---- -------------------------------- --------- -------------------------------
+10   Sales                            active    Gi1/0/5, Gi1/0/6
+60   Cameras                          active    Gi1/0/20
+CORE-1#show interfaces status
+
+Port         Name               Status       Vlan       Duplex  Speed Type
+Gi1/0/5      Reception desk     connected    10         a-full a-1000 10/100/1000BaseTX
+Gi1/0/6      Meeting room       connected    10         a-full a-1000 10/100/1000BaseTX
+Gi1/0/20     Yard camera        connected    60         a-full  a-100 10/100/1000BaseTX
+Te1/1/1      Uplink             connected    trunk        full    10G SFP-10GBase-LR
+CORE-1#show cdp neighbors detail
+-------------------------
+Device ID: CORE-2.example.net
+Entry address(es):
+  IP address: 10.20.99.3
+Platform: cisco C9300-48P,  Capabilities: Router Switch IGMP
+Interface: TenGigabitEthernet1/1/1,  Port ID (outgoing port): TenGigabitEthernet1/1/1
+-------------------------
+Device ID: annex-sw1.example.net
+Entry address(es):
+  IP address: 10.20.99.41
+Platform: cisco C9200L-24T,  Capabilities: Switch IGMP
+Interface: GigabitEthernet1/0/22,  Port ID (outgoing port): GigabitEthernet1/0/24
+-------------------------
+Device ID: SW.example.net
+Entry address(es):
+Platform: cisco C9200L-24T,  Capabilities: Switch IGMP
+Interface: GigabitEthernet1/0/23,  Port ID (outgoing port): GigabitEthernet1/0/24

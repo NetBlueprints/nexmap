@@ -132,7 +132,9 @@ impl Shell {
 
     /// Questions and the opening come first; nothing opens over them.
     fn is_busy(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        matches!(self.stage, Stage::Starting | Stage::Intro { .. }) || window.has_active_dialog(cx)
+        matches!(self.stage, Stage::Starting | Stage::Intro { .. })
+            || window.has_active_dialog(cx)
+            || self.transfer.read(cx).is_open()
     }
 
     fn cover<V: Render + Focusable>(
@@ -156,6 +158,9 @@ impl Shell {
     /// Puts the keyboard on whatever is in front. A click can remove the very thing
     /// it focused, and shortcuts would then have nowhere to go.
     pub(crate) fn refocus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(window_in_front) = self.transfer.read(cx).front(cx) {
+            return window_in_front.focus(window, cx);
+        }
         let focus = match (&self.front.over, self.presentation(), &self.stage) {
             (Some(over), ..) => over.focus.clone(),
             (None, Some(presentation), _) => presentation.focus_handle(cx),
@@ -404,6 +409,7 @@ impl Shell {
             ready: true,
             waiting: Vec::new(),
             opening: None,
+            transfer: crate::shell::transfers(window, cx),
         };
         shell.show(document, window, cx);
         shell

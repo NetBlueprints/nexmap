@@ -1,0 +1,757 @@
+//! Drives the export and import windows with real pointer and key events, over a
+//! real library on disk. Every file is written to a temporary folder.
+
+#![allow(clippy::unwrap_used)]
+
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+use gpui_kit::{
+    AppContext as _, ClipboardItem, Entity, ExternalPaths, FileDropEvent, Modifiers, Pixels, Point,
+    TestAppContext, VisualTestContext, component::Root, point, px, size, test::TestWindowExt as _,
+};
+use nexmap_app::{
+    project::{Project, SaveState},
+    shell::{Shell, Side},
+    store::Store,
+    transfer::{Drawn, ExportWindow, ImportWindow, Input, Kind, Picture, Reach, StockPick, Transfer, View},
+};
+use nexmap_import::{Field, Group, TableKind, Target};
+use nexmap_library::{Library, Mode, Places};
+use nexmap_model::Document;
+use nexmap_plan::templates;
+
+const CSV: &str = include_str!("../src/transfer/samples/devices.csv");
+const OUTPUT: &str = include_str!("../src/transfer/samples/switches.txt");
+const DRAWING: &[u8] = include_bytes!("../src/transfer/samples/office.vsdx");
+const PASSWORD: &str = "an invented password";
+
+struct Bench {
+    shell: Entity<Shell>,
+    folder: tempfile::TempDir,
+}
+
+/// Opens a window on `design` as a project of its own.
+fn open(cx: &mut TestAppContext, design: Document) -> (Bench, &mut VisualTestContext) {
+    let folder = tempfile::tempdir().unwrap();
+    let places = Places { data: folder.path().join("data"), library: folder.path().join("designs") };
+    let (mut library, _) = Library::open(places.clone()).unwrap();
+    library.set_setting("profile", &serde_json::json!({ "look": "dark", "name": "Sam" })).unwrap();
+    // Never the person's own folders.
+    let out = folder.path().join("out");
+    fs::create_dir(&out).unwrap();
+    library.set_setting("export-folder", &out.to_str().unwrap().into()).unwrap();
+    drop(library);
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        nexmap_app::editor::init(cx);
+        nexmap_app::home::init(cx);
+        nexmap_app::rack::init(cx);
+        nexmap_app::transfer::init(cx);
+        nexmap_app::shell::init(cx);
+        cx.set_reduce_motion(true);
+        Store::init(places, cx).unwrap();
+    });
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let inside = slot.clone();
+    let (_, cx) = cx.add_window_view(move |window, cx| {
+        let shell = cx.new(|cx| Shell::start(window, cx));
+        *inside.borrow_mut() = Some(shell.clone());
+        Root::new(shell, window, cx)
+    });
+    cx.simulate_resize(size(px(1440.), px(900.)));
+    settle(cx);
+    let shell = slot.borrow().clone().unwrap();
+    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.create(design, window, cx)));
+    settle(cx);
+    (Bench { shell, folder }, cx)
+}
+
+fn settle(cx: &mut VisualTestContext) {
+    for _ in 0..3 {
+        cx.run_until_parked();
+        cx.update(|window, _| window.refresh());
+    }
+    cx.run_until_parked();
+}
+
+fn office() -> Document {
+    templates::build("small-office").unwrap()
+}
+
+/// An office with a rack in it.
+fn racked() -> Document {
+    let mut design = office();
+    nexmap_rack::templates::template("office-idf-12u").unwrap().add_to(&mut design).unwrap();
+    design
+}
+
+fn press(cx: &mut VisualTestContext, keys: &str) {
+    cx.simulate_keystrokes(keys);
+    settle(cx);
+}
+
+fn button(cx: &mut VisualTestContext, id: &'static str) {
+    cx.update(|window, cx| window.click(id, cx));
+    settle(cx);
+}
+
+fn centre(cx: &mut VisualTestContext, name: &'static str) -> Point<Pixels> {
+    cx.debug_bounds(name).unwrap_or_else(|| panic!("{name} is not on screen")).center()
+}
+
+fn click(cx: &mut VisualTestContext, name: &'static str) {
+    let at = centre(cx, name);
+    cx.simulate_click(at, Modifiers::default());
+    settle(cx);
+}
+
+fn copy(cx: &mut VisualTestContext, text: &str) {
+    cx.write_to_clipboard(ClipboardItem::new_string(text.into()));
+}
+
+impl Bench {
+    fn out(&self, name: &str) -> PathBuf {
+        self.folder.path().join("out").join(name)
+    }
+
+    fn transfer(&self, cx: &mut VisualTestContext) -> Entity<Transfer> {
+        self.shell.read_with(cx, |shell, _| shell.transfer().clone())
+    }
+
+    fn project(&self, cx: &mut VisualTestContext) -> Entity<Project> {
+        self.shell.read_with(cx, |shell, _| shell.project().cloned()).expect("an open project")
+    }
+
+    fn design(&self, cx: &mut VisualTestContext) -> Document {
+        let project = self.project(cx);
+        project.read_with(cx, |project, cx| project.session.read(cx).document().clone())
+    }
+
+    fn edit(&self, cx: &mut VisualTestContext, change: impl FnOnce(&mut Document)) {
+        let session = self.project(cx).read_with(cx, |project, _| project.session.clone());
+        session.update(cx, |session, cx| session.edit("Change", cx, change));
+        settle(cx);
+    }
+
+    fn undo(&self, cx: &mut VisualTestContext) {
+        let session = self.project(cx).read_with(cx, |project, _| project.session.clone());
+        session.update(cx, |session, cx| session.undo(cx));
+        settle(cx);
+    }
+
+    fn exporting(&self, cx: &mut VisualTestContext) -> Entity<ExportWindow> {
+        let transfer = self.transfer(cx);
+        transfer.read_with(cx, |t, _| t.export_window().cloned()).expect("the export window")
+    }
+
+    fn importing(&self, cx: &mut VisualTestContext) -> Entity<ImportWindow> {
+        let transfer = self.transfer(cx);
+        transfer.read_with(cx, |t, _| t.import_window().cloned()).expect("the import window")
+    }
+
+    /// Opens the import window on something.
+    fn import(&self, cx: &mut VisualTestContext, input: Input) -> Entity<ImportWindow> {
+        let transfer = self.transfer(cx);
+        cx.update(|window, cx| transfer.update(cx, |t, cx| t.import(Some(input), window, cx)));
+        settle(cx);
+        self.importing(cx)
+    }
+
+    fn is_open(&self, cx: &mut VisualTestContext) -> bool {
+        self.transfer(cx).read_with(cx, |t, _| t.is_open())
+    }
+
+    fn news(&self, cx: &mut VisualTestContext) -> String {
+        self.transfer(cx).read_with(cx, |t, _| t.news().join("\n"))
+    }
+
+    fn choose(&self, cx: &mut VisualTestContext, kind: Kind) -> Entity<ExportWindow> {
+        let view = self.exporting(cx);
+        view.update(cx, |view, cx| view.choose(kind, cx));
+        settle(cx);
+        view
+    }
+
+    /// Answers the save dialog with a name in the folder for files.
+    fn answer(&self, cx: &mut VisualTestContext, name: &str) {
+        assert!(cx.did_prompt_for_new_path(), "the system was asked where to");
+        let path = self.out(name);
+        cx.simulate_new_path_selection(|_| Some(path));
+        settle(cx);
+    }
+}
+
+fn devices(design: &Document) -> usize {
+    design.devices.len()
+}
+
+#[gpui_kit::test]
+fn a_picture_is_previewed_saved_whole_and_said(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, office());
+    // With the pointer: the layer that waits for dropped files must let it through.
+    button(cx, "export");
+    let view = bench.exporting(cx);
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.choices().kind, Kind::Diagram);
+        assert!(matches!(view.view(), Some(View::Picture { .. })));
+        assert!(view.file().is_some_and(|f| f.bytes.starts_with(b"\x89PNG")));
+    });
+    button(cx, "export-save");
+    bench.answer(cx, "Plan.png");
+    assert!(fs::read(bench.out("Plan.png")).unwrap().starts_with(b"\x89PNG"));
+    assert!(!bench.is_open(cx), "the window closes once the file is there");
+    assert!(bench.news(cx).starts_with("Saved") && bench.news(cx).contains("Plan.png"));
+    assert_eq!(fs::read_dir(bench.out("")).unwrap().count(), 1, "nothing half-written is left");
+}
+
+#[gpui_kit::test]
+fn the_keyboard_alone_picks_a_kind_and_saves_it(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, office());
+    press(cx, "secondary-e");
+    press(cx, "end");
+    assert_eq!(bench.exporting(cx).read_with(cx, |v, _| v.choices().kind), Kind::SafeCopy);
+    press(cx, "home down down down down down down");
+    assert_eq!(bench.exporting(cx).read_with(cx, |v, _| v.choices().kind), Kind::Inventory);
+    press(cx, "secondary-enter");
+    bench.answer(cx, "Gear.csv");
+    let text = fs::read_to_string(bench.out("Gear.csv")).unwrap();
+    assert!(text.contains("SW-1") && text.lines().count() > devices(&office()));
+}
+
+#[gpui_kit::test]
+fn escape_closes_and_gives_the_keyboard_back_to_the_canvas(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, office());
+    let before = devices(&bench.design(cx));
+    press(cx, "secondary-e");
+    // The canvas must not hear this through the window.
+    press(cx, "secondary-a delete");
+    press(cx, "escape");
+    assert!(!bench.is_open(cx));
+    assert_eq!(devices(&bench.design(cx)), before);
+    press(cx, "secondary-a delete");
+    assert_eq!(devices(&bench.design(cx)), 0);
+}
+
+#[gpui_kit::test]
+fn a_name_without_its_ending_never_replaces_a_file_nobody_was_asked_about(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, office());
+    fs::write(bench.out("Plan.svg"), "someone's own").unwrap();
+    press(cx, "secondary-e");
+    let view = bench.exporting(cx);
+    view.update(cx, |view, cx| view.set(cx, |c| c.picture = Picture::Svg));
+    settle(cx);
+    button(cx, "export-save");
+    bench.answer(cx, "Plan");
+    assert_eq!(fs::read_to_string(bench.out("Plan.svg")).unwrap(), "someone's own");
+    assert!(bench.news(cx).contains("already a file called Plan.svg"));
+    // With the whole name the system asks, and its answer counts.
+    button(cx, "export-save");
+    bench.answer(cx, "Plan.svg");
+    assert!(fs::read_to_string(bench.out("Plan.svg")).unwrap().starts_with("<svg"));
+}
+
+#[gpui_kit::test]
+fn calling_off_the_save_dialog_writes_nothing_and_loses_nothing(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, office());
+    press(cx, "secondary-e");
+    button(cx, "export-save");
+    cx.simulate_new_path_selection(|_| None);
+    settle(cx);
+    assert!(bench.is_open(cx) && bench.news(cx).is_empty());
+    assert_eq!(fs::read_dir(bench.out("")).unwrap().count(), 0);
+}
+
+#[gpui_kit::test]
+fn a_folder_that_has_gone_is_said_and_can_be_tried_again(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, office());
+    press(cx, "secondary-e");
+    button(cx, "export-save");
+    bench.answer(cx, "gone/Plan.png");
+    assert!(bench.is_open(cx));
+    assert!(bench.news(cx).contains("not there any more"), "{}", bench.news(cx));
+}
+
+#[gpui_kit::test]
+fn only_what_was_selected_is_exported(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, office());
+    press(cx, "tab enter");
+    press(cx, "secondary-e");
+    let view = bench.choose(cx, Kind::Inventory);
+    let rows = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, _| match v.view() {
+            Some(View::Table { total, .. }) => *total,
+            _ => 0,
+        })
+    };
+    assert_eq!(rows(cx), devices(&office()));
+    view.update(cx, |view, cx| view.set(cx, |c| c.reach = Reach::Selection));
+    settle(cx);
+    assert_eq!(rows(cx), 1);
+}
+
+#[gpui_kit::test]
+fn a_package_waits_to_be_asked_for_and_can_be_left_to_run(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, office());
+    press(cx, "secondary-e");
+    let view = bench.choose(cx, Kind::Package);
+    assert!(view.read_with(cx, |v, _| v.file().is_none()), "nothing is made unasked");
+    // Closed in the same turn as it was asked for, so it is still being made.
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| view.save(cx));
+        window.click("export-leave", cx);
+    });
+    assert!(!bench.is_open(cx));
+    settle(cx);
+    let news = bench.news(cx);
+    assert!(news.starts_with("Ready") && news.contains(".zip"), "{news}");
+    assert!(!cx.did_prompt_for_new_path(), "no dialog comes up over other work");
+    let transfer = bench.transfer(cx);
+    let at = cx.debug_bounds("transfer-card").unwrap();
+    // The save button is left of the one that closes the card.
+    cx.simulate_click(point(at.right() - px(80.), at.center().y), Modifiers::default());
+    settle(cx);
+    bench.answer(cx, "All.zip");
+    assert!(fs::read(bench.out("All.zip")).unwrap().starts_with(b"PK"));
+    assert!(transfer.read_with(cx, |t, _| t.news().iter().all(|n| n.starts_with("Saved"))));
+}
+
+#[gpui_kit::test]
+fn a_job_that_was_stopped_never_asks_where_to_save(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, office());
+    press(cx, "secondary-e");
+    let view = bench.choose(cx, Kind::Package);
+    view.update(cx, |view, cx| {
+        view.save(cx);
+        view.cancel(cx);
+    });
+    settle(cx);
+    assert!(!cx.did_prompt_for_new_path());
+    assert!(view.read_with(cx, |v, _| v.file().is_none()));
+}
+
+#[gpui_kit::test]
+fn a_click_on_the_sheet_starts_at_that_label_and_arrows_move_it(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, racked());
+    press(cx, "secondary-e");
+    let view = bench.choose(cx, Kind::Labels);
+    view.update(cx, |view, cx| {
+        view.set(cx, |c| {
+            c.label.kind = nexmap_export::labels::Kind::Devices;
+            // Three across and seven down, so the middle is label 11.
+            c.label.stock = StockPick::Sheet(1);
+        })
+    });
+    settle(cx);
+    let start = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.choices().label.start);
+    assert_eq!(start(cx), 1);
+    click(cx, "label-sheet");
+    assert_eq!(start(cx), 11);
+    press(cx, "down right");
+    assert_eq!(start(cx), 15);
+    press(cx, "down down down");
+    assert_eq!(start(cx), 21, "it stops at the last row");
+    assert!(view.read_with(cx, |v, _| v.file().is_some_and(|f| f.media_type == "application/pdf")));
+}
+
+#[gpui_kit::test]
+fn a_config_can_be_given_another_syntax_copied_and_saved_alone(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, office());
+    press(cx, "secondary-e");
+    let view = bench.choose(cx, Kind::Configs);
+    let first = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, _| match v.view() {
+            Some(View::Configs(rows)) => rows[0].clone(),
+            _ => panic!("no configs"),
+        })
+    };
+    let row = first(cx);
+    let id = row.id.clone();
+    view.update(cx, |view, cx| {
+        view.set(cx, |c| {
+            c.syntaxes.insert(id, nexmap_export::config::Syntax::Junos);
+        });
+    });
+    settle(cx);
+    let changed = first(cx);
+    assert_ne!(changed.text, row.text);
+    button(cx, "config-copy");
+    assert_eq!(cx.read_from_clipboard().and_then(|c| c.text()).as_deref(), Some(changed.text.as_str()));
+    button(cx, "config-save");
+    bench.answer(cx, &changed.file_name);
+    assert_eq!(fs::read_to_string(bench.out(&changed.file_name)).unwrap(), *changed.text);
+    assert!(bench.is_open(cx), "there may be more to save");
+}
+
+#[gpui_kit::test]
+fn an_empty_design_says_so_and_offers_nothing_to_save(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, Document::new("Empty"));
+    press(cx, "secondary-e");
+    for kind in [Kind::Diagram, Kind::RackDrawing, Kind::Links, Kind::Configs, Kind::Labels] {
+        let view = bench.choose(cx, kind);
+        assert!(view.read_with(cx, |v, _| matches!(v.view(), Some(View::Nothing(..)))), "{kind:?}");
+        press(cx, "secondary-enter");
+        assert!(!cx.did_prompt_for_new_path(), "{kind:?}");
+    }
+}
+
+#[gpui_kit::test]
+fn a_safe_copy_holds_no_name_or_address_of_the_original(cx: &mut TestAppContext) {
+    let mut design = office();
+    design.project.name = "Harbour House".into();
+    let addresses: Vec<String> = design.devices.iter().filter_map(|d| d.management_ip.clone()).collect();
+    let (bench, cx) = open(cx, design);
+    press(cx, "secondary-e");
+    bench.choose(cx, Kind::SafeCopy);
+    button(cx, "export-save");
+    bench.answer(cx, "Copy.nexmap");
+    let text = fs::read_to_string(bench.out("Copy.nexmap")).unwrap();
+    assert!(!text.contains("Harbour") && !text.contains("SW-1"));
+    // An address may be drawn again by chance, but not all of them.
+    assert!(addresses.iter().any(|a| !text.contains(&format!("\"{a}\""))));
+    assert!(nexmap_model::load(text.as_bytes()).is_ok());
+}
+
+#[gpui_kit::test]
+fn rows_pasted_on_the_canvas_are_shown_first_and_undone_in_one_step(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, office());
+    let before = bench.design(cx);
+    copy(cx, CSV);
+    press(cx, "secondary-v");
+    let view = bench.importing(cx);
+    assert_eq!(bench.design(cx), before, "nothing has changed yet");
+    view.read_with(cx, |view, _| {
+        let review = view.review().unwrap();
+        assert_eq!((review.totals.devices, review.skipped), (10, 1));
+        assert!(review.notes.iter().any(|n| n.contains("Row 7 has no name")));
+    });
+    press(cx, "secondary-enter");
+    assert!(!bench.is_open(cx));
+    assert_eq!(devices(&bench.design(cx)), devices(&before) + 10);
+    assert!(bench.news(cx).contains("Added 10 devices."));
+    bench.undo(cx);
+    assert_eq!(bench.design(cx).devices, before.devices);
+}
+
+#[gpui_kit::test]
+fn prose_pasted_on_the_canvas_opens_nothing(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, office());
+    let before = bench.design(cx);
+    copy(cx, "Dear all, please find the plan attached.");
+    press(cx, "secondary-v");
+    assert!(!bench.is_open(cx));
+    assert_eq!(bench.design(cx), before);
+}
+
+#[gpui_kit::test]
+fn a_device_copied_on_the_canvas_still_pastes_as_a_device(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, office());
+    let before = devices(&bench.design(cx));
+    press(cx, "tab enter");
+    press(cx, "secondary-c secondary-v");
+    assert!(!bench.is_open(cx));
+    assert_eq!(devices(&bench.design(cx)), before + 1);
+}
+
+#[gpui_kit::test]
+fn conflicts_are_off_until_ticked_and_tick_all_leaves_them_alone(cx: &mut TestAppContext) {
+    let mut design = office();
+    let switch = design.devices.iter().find(|d| d.name == "SW-1").unwrap().id.clone();
+    design.devices.update(switch.as_str(), |d| {
+        d.name = "CORE-1".into();
+        d.model = Some("Another model".into());
+    });
+    let (bench, cx) = open(cx, design);
+    let view = bench.import(cx, Input::Text(OUTPUT.into()));
+    let conflicts = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, _| {
+            let rows = &view.review().unwrap().rows;
+            let all: Vec<bool> = rows.iter().filter(|r| r.group == Group::Conflict).map(|r| r.on).collect();
+            (all.len(), all.iter().filter(|on| **on).count())
+        })
+    };
+    let (many, on) = conflicts(cx);
+    assert!(many > 0 && on == 0);
+    // Everything else off, then on again.
+    button(cx, "import-all");
+    button(cx, "import-all");
+    assert_eq!(conflicts(cx), (many, 0));
+    click(cx, "import-show-Conflicts");
+    button(cx, "import-all");
+    assert_eq!(conflicts(cx), (many, many));
+    button(cx, "import-apply");
+    let model = bench.design(cx).devices.get(switch.as_str()).unwrap().model.clone();
+    assert_eq!(model.as_deref(), Some("C9300-48P"));
+}
+
+#[gpui_kit::test]
+fn the_list_is_ticked_from_the_keyboard(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, office());
+    let view = bench.import(cx, Input::Text(CSV.into()));
+    let adds = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.review().unwrap().totals.devices);
+    press(cx, "space");
+    assert_eq!(adds(cx), 9);
+    press(cx, "down space end space");
+    assert_eq!(adds(cx), 7);
+    press(cx, "home space");
+    assert_eq!(adds(cx), 8);
+}
+
+#[gpui_kit::test]
+fn columns_nobody_recognised_are_matched_by_hand(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, Document::new("Empty"));
+    let view = bench.import(cx, Input::Text(CSV.replace("Hostname", "Label on the box")));
+    assert_eq!(view.read_with(cx, |v, _| v.review().unwrap().rows.len()), 0);
+    // Two changes at once: the second waits for the first.
+    view.update(cx, |view, cx| {
+        view.set_column(Field::Name, Some(0), cx);
+        view.set_column(Field::ManagementIp, Some(5), cx);
+    });
+    settle(cx);
+    button(cx, "import-apply");
+    let design = bench.design(cx);
+    let switch = design.devices.iter().find(|d| d.name == "quay-sw1").unwrap();
+    assert_eq!(switch.management_ip.as_deref(), Some("10.20.0.2"));
+}
+
+#[gpui_kit::test]
+fn a_table_can_be_read_as_something_else(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, Document::new("Empty"));
+    let view = bench.import(cx, Input::Text("vlan,name\n10,Staff\n20,Guests\n".into()));
+    assert_eq!(view.read_with(cx, |v, _| v.review().unwrap().totals.vlans), 2);
+    view.update(cx, |view, cx| view.read_as(TableKind::Devices, cx));
+    settle(cx);
+    view.read_with(cx, |v, _| {
+        let totals = v.review().unwrap().totals;
+        assert_eq!((totals.vlans, totals.devices), (0, 2));
+    });
+}
+
+#[gpui_kit::test]
+fn a_page_of_a_drawing_can_be_left_out(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, Document::new("Empty"));
+    let file = bench.out("Old map.vsdx");
+    fs::write(&file, DRAWING).unwrap();
+    let view = bench.import(cx, Input::File(file));
+    assert_eq!(view.read_with(cx, |v, _| v.review().unwrap().totals.devices), 18);
+    click(cx, "import-page-0");
+    assert_eq!(view.read_with(cx, |v, _| v.review().unwrap().totals.devices), 8);
+    button(cx, "import-apply");
+    let design = bench.design(cx);
+    assert!(design.devices.iter().any(|d| d.name == "till-1"));
+    assert!(!design.devices.iter().any(|d| d.name == "core-01"));
+}
+
+#[gpui_kit::test]
+fn output_goes_to_the_device_the_person_names(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, office());
+    let before = devices(&bench.design(cx));
+    let switch = bench.design(cx).devices.iter().find(|d| d.name == "SW-1").unwrap().id.clone();
+    let view = bench.import(cx, Input::Text("CORE-1#show version\nCisco IOS XE Software, Version 17.09.04a\nCORE-1 uptime is 2 days\nModel Number                       : C9300-48P\nSystem Serial Number               : FCW0000A001\n".into()));
+    let target = switch.clone();
+    view.update(cx, |view, cx| {
+        let key = match &view.review().unwrap().controls {
+            nexmap_app::transfer::Controls::Output { speakers, .. } => speakers[0].key.clone(),
+            _ => panic!("not output"),
+        };
+        view.match_to(key, Target::Existing(target), cx);
+    });
+    settle(cx);
+    button(cx, "import-apply");
+    let design = bench.design(cx);
+    assert_eq!(devices(&design), before, "no second copy of the switch");
+    assert_eq!(design.devices.get(switch.as_str()).unwrap().serial.as_deref(), Some("FCW0000A001"));
+}
+
+#[gpui_kit::test]
+fn a_dropped_file_opens_its_preview(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, office());
+    let file = bench.out("devices.csv");
+    fs::write(&file, CSV).unwrap();
+    let position = point(px(700.), px(450.));
+    let paths = ExternalPaths(vec![file].into());
+    cx.simulate_event(FileDropEvent::Entered { position, paths });
+    cx.simulate_event(FileDropEvent::Submit { position });
+    settle(cx);
+    let view = bench.importing(cx);
+    assert_eq!(view.read_with(cx, |v, _| v.review().unwrap().totals.devices), 10);
+}
+
+#[gpui_kit::test]
+fn a_file_that_is_a_project_is_opened_instead(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, office());
+    let file = bench.out("really a project.json");
+    fs::write(&file, nexmap_model::to_json(&Document::new("From a friend")).unwrap()).unwrap();
+    bench.import(cx, Input::File(file));
+    button(cx, "import-open-project");
+    settle(cx);
+    assert!(!bench.is_open(cx));
+}
+
+#[gpui_kit::test]
+fn hostile_and_hopeless_files_end_in_words(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, office());
+    let before = bench.design(cx);
+    let big = bench.out("huge.csv");
+    fs::File::create(&big).unwrap().set_len(4 << 30).unwrap();
+    let deep = bench.out("deep.json");
+    fs::write(&deep, format!("{{\"devices\":{}", "[".repeat(200_000))).unwrap();
+    let bomb = bench.out("bomb.drawio");
+    let entity =
+        "<!DOCTYPE x [<!ENTITY a \"aaaaaaaa\"><!ENTITY b \"&a;&a;&a;&a;&a;&a;\">]><mxfile>&b;</mxfile>";
+    fs::write(&bomb, entity).unwrap();
+    let zip = bench.out("not really.vsdx");
+    fs::write(&zip, [&b"PK\x03\x04"[..], &[0xff; 4000]].concat()).unwrap();
+    let missing = bench.out("missing.csv");
+    #[cfg(unix)]
+    let endless = PathBuf::from("/dev/zero");
+    #[cfg(not(unix))]
+    let endless = missing.clone();
+    for path in [big, deep, bomb, zip, missing, endless, bench.out("")] {
+        let shown = path.display().to_string();
+        let view = bench.import(cx, Input::File(path));
+        let why = view.read_with(cx, |v, _| v.trouble()).unwrap_or_else(|| panic!("{shown} was read"));
+        assert!(why.ends_with('.'), "{shown}: {why}");
+        press(cx, "escape");
+    }
+    assert_eq!(bench.design(cx), before);
+}
+
+#[gpui_kit::test]
+fn an_enforced_rule_keeps_the_window_open_and_says_why(cx: &mut TestAppContext) {
+    let mut design = office();
+    let rule = nexmap_engine::rules::BuiltIn::EveryDeviceAddressed.id();
+    design.invariants = vec![rule.to_owned()];
+    design.enforced_rules = Some(vec![rule.to_owned()]);
+    let (bench, cx) = open(cx, design);
+    let before = bench.design(cx);
+    let view = bench.import(cx, Input::Text("name,ip\nnowhere,\n".into()));
+    button(cx, "import-apply");
+    assert_eq!(devices(&bench.design(cx)), devices(&before));
+    assert!(bench.is_open(cx));
+    assert!(view.read_with(cx, |v, _| v.trouble()).is_some());
+}
+
+/// Opens the file as someone else would.
+fn opens(path: &Path, password: Option<&str>) -> bool {
+    let folder = tempfile::tempdir().unwrap();
+    let places = Places { data: folder.path().join("data"), library: folder.path().join("designs") };
+    let (mut library, _) = Library::open(places).unwrap();
+    let copy = folder.path().join("copy.nexmap");
+    fs::copy(path, &copy).unwrap();
+    let Ok(id) = library.add_file(&copy) else { return false };
+    library.open_project(&id, password, Mode::View).is_ok()
+}
+
+fn set_password(bench: &Bench, cx: &mut VisualTestContext) {
+    cx.dispatch_action(nexmap_app::transfer::SetPassword);
+    settle(cx);
+    cx.simulate_input(PASSWORD);
+    press(cx, "enter");
+    assert!(bench.is_open(cx), "one typing is not enough");
+    press(cx, "tab");
+    cx.simulate_input(PASSWORD);
+    press(cx, "enter");
+    assert!(bench.is_open(cx), "the warning has to be read");
+    button(cx, "password-understood");
+    button(cx, "password-submit");
+    settle(cx);
+}
+
+fn file_of(bench: &Bench) -> PathBuf {
+    let folder = bench.folder.path().join("designs");
+    let mut files = fs::read_dir(folder).unwrap().map(|f| f.unwrap().path());
+    files.find(|p| p.extension().is_some_and(|e| e == "nexmap")).unwrap()
+}
+
+#[gpui_kit::test]
+fn a_password_is_set_with_care_and_can_be_removed(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, office());
+    bench.edit(cx, |d| d.project.name = "Changed first".into());
+    assert!(opens(&file_of(&bench), None));
+    set_password(&bench, cx);
+    assert!(!bench.is_open(cx), "{}", bench.news(cx));
+    let file = file_of(&bench);
+    assert!(!opens(&file, None) && opens(&file, Some(PASSWORD)));
+    let project = bench.project(cx);
+    project.read_with(cx, |p, _| assert_eq!(*p.state(), SaveState::Saved));
+
+    // Saving again keeps it.
+    bench.edit(cx, |d| d.project.name = "Changed again".into());
+    press(cx, "secondary-s");
+    assert!(!opens(&file_of(&bench), None));
+
+    cx.dispatch_action(nexmap_app::transfer::SetPassword);
+    settle(cx);
+    click(cx, "password-remove");
+    button(cx, "password-submit");
+    assert!(opens(&file_of(&bench), None));
+}
+
+#[gpui_kit::test]
+fn the_project_in_a_package_keeps_its_password(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, office());
+    set_password(&bench, cx);
+    press(cx, "secondary-e");
+    bench.choose(cx, Kind::Package);
+    press(cx, "secondary-enter");
+    // The notes are read before the dialog; the second press goes on.
+    if !cx.did_prompt_for_new_path() {
+        press(cx, "secondary-enter");
+    }
+    bench.answer(cx, "All.zip");
+    let package = fs::read(bench.out("All.zip")).unwrap();
+    let sealed = fs::read(file_of(&bench)).unwrap();
+    let unpacked = unpack(&package, "project.nexmap");
+    assert_eq!(unpacked, sealed);
+}
+
+/// Takes one file out of a ZIP.
+fn unpack(zip: &[u8], name: &str) -> Vec<u8> {
+    use std::io::Read as _;
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(zip)).unwrap();
+    let mut bytes = Vec::new();
+    archive.by_name(name).unwrap().read_to_end(&mut bytes).unwrap();
+    bytes
+}
+
+#[gpui_kit::test]
+fn everything_still_fits_and_works_in_the_smallest_window(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, racked());
+    cx.simulate_resize(size(px(880.), px(600.)));
+    press(cx, "secondary-e");
+    for kind in Kind::all() {
+        bench.choose(cx, kind);
+        let window = cx.debug_bounds("export-window").unwrap();
+        assert!(window.left() >= px(0.) && window.right() <= px(880.) && window.bottom() <= px(600.));
+        let save = cx.update(|window, _| window.find("export-save").bounds());
+        assert!(save.right() <= px(880.) && save.bottom() <= px(600.), "{kind:?}");
+    }
+}
+
+#[gpui_kit::test]
+fn the_rack_designer_exports_its_racks(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, racked());
+    let shell = bench.shell.clone();
+    cx.update(|window, cx| shell.update(cx, |s, cx| s.turn_to(Side::Racks, window, cx)));
+    settle(cx);
+    button(cx, "rack-export");
+    let kind = bench.exporting(cx).read_with(cx, |v, _| v.choices().kind);
+    assert_eq!(kind, Kind::RackDrawing);
+    button(cx, "export-save");
+    bench.answer(cx, "Racks.pdf");
+    assert!(fs::read(bench.out("Racks.pdf")).unwrap().starts_with(b"%PDF"));
+}
+
+#[gpui_kit::test]
+fn the_export_starts_as_the_canvas_looks(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, office());
+    cx.dispatch_action(nexmap_app::editor::ToggleIsometric);
+    settle(cx);
+    press(cx, "secondary-e");
+    let drawn = bench.exporting(cx).read_with(cx, |v, _| v.choices().projection);
+    assert_eq!(drawn, Drawn::Iso);
+}

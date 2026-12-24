@@ -1,0 +1,714 @@
+//! The export window: what to take away, how, and what it will look like.
+
+use std::{cell::Cell, collections::HashSet, rc::Rc, sync::Arc};
+
+use futures::{FutureExt as _, future::Shared};
+use gpui_kit::{
+    component::{
+        ActiveTheme as _, Disableable as _,
+        button::{Button, ButtonVariants as _},
+        input::{InputEvent, InputState},
+        scroll::ScrollableElement as _,
+    },
+    prelude::FluentBuilder as _,
+    *,
+};
+use nexmap_art::{Icon, Scene};
+use nexmap_export::Export;
+use nexmap_model::{Document, Id};
+
+use super::{
+    Close, Go,
+    bits::{Frame, key, mono, notes, nothing, quiet, working},
+    formats::{self, Choices, Drawn, GROUPS, Kind, Picture, Reach, Sealed, Shown, View},
+    save::{self, guard},
+};
+use crate::{
+    assets::icon,
+    audio::{self, Sound},
+    store::Store,
+    theme::Signal,
+    ui::{Tone, eyebrow},
+};
+
+pub type Outcome = Result<Arc<Export>, SharedString>;
+/// A file being made. An engine cannot be stopped half way, so calling it off means
+/// that nobody waits for it and nothing is written.
+pub type Job = Shared<Task<Outcome>>;
+
+/// What the window asks of the one that shows it.
+pub enum ExportEvent {
+    /// Ask where to, and write it. `stay` keeps the window open afterwards.
+    Save {
+        file: Arc<Export>,
+        stay: bool,
+    },
+    Copied(SharedString),
+    Password,
+    Close,
+}
+
+enum Made {
+    Nothing,
+    Making {
+        job: Job,
+        /// The person pressed the button, so the save dialog comes next.
+        asked: bool,
+    },
+    Ready(Arc<Export>),
+    Failed(SharedString),
+}
+
+/// Where to start.
+#[derive(Clone, Debug, Default)]
+pub struct Start {
+    pub kind: Option<Kind>,
+    pub rack: Option<Id>,
+    pub selection: HashSet<Id>,
+    pub projection: Drawn,
+}
+
+pub struct ExportWindow {
+    pub(super) design: Document,
+    pub(super) choices: Choices,
+    pub(super) racks: Vec<(Id, SharedString)>,
+    /// Devices among what is selected.
+    pub(super) selected: usize,
+    view: Option<Result<View, SharedString>>,
+    /// The last picture that was decoded, shown until the next one is.
+    drawn: Option<(Shown, Arc<RenderImage>)>,
+    /// Counts changes, so an answer to an old one is known.
+    round: u64,
+    /// A view is being made. Changes meanwhile wait for it, so at most one runs.
+    busy: bool,
+    made: Made,
+    /// Whether the project's file has a password. `None` when it has no file.
+    pub(super) protected: Option<bool>,
+    /// The device whose configuration is shown.
+    pub(super) config: Option<Id>,
+    /// Where the sheet of labels was last painted.
+    pub(super) sheet: Rc<Cell<Bounds<Pixels>>>,
+    pub(super) over: Option<usize>,
+    /// Fields for a sheet someone measured, made when first needed.
+    pub(super) own: Vec<Entity<InputState>>,
+    pub(super) focus: FocusHandle,
+    rail: FocusHandle,
+    pub(super) sheet_focus: FocusHandle,
+    pub(super) list: UniformListScrollHandle,
+    pub(super) lines: UniformListScrollHandle,
+    _own: Vec<Subscription>,
+}
+
+impl EventEmitter<ExportEvent> for ExportWindow {}
+
+impl Focusable for ExportWindow {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.rail.clone()
+    }
+}
+
+impl ExportWindow {
+    pub fn new(design: Document, project: Option<Id>, start: Start, cx: &mut Context<Self>) -> Self {
+        let racks = nexmap_rack::racks_in_order(&design)
+            .into_iter()
+            .map(|r| (r.id.clone(), SharedString::from(r.name.clone())))
+            .collect();
+        let selected = design.devices.ids().filter(|id| start.selection.contains(*id)).count();
+        let mut choices = Choices {
+            kind: start.kind.unwrap_or(Kind::Diagram),
+            selection: start.selection,
+            projection: start.projection,
+            ..Choices::default()
+        };
+        if let Some(rack) = start.rack {
+            choices.reach = Reach::Rack(rack);
+        }
+        let mut this = Self {
+            design,
+            choices,
+            racks,
+            selected,
+            view: None,
+            drawn: None,
+            round: 0,
+            busy: false,
+            made: Made::Nothing,
+            protected: None,
+            config: None,
+            sheet: Rc::default(),
+            over: None,
+            own: Vec::new(),
+            focus: cx.focus_handle(),
+            rail: cx.focus_handle().tab_stop(true),
+            sheet_focus: cx.focus_handle().tab_stop(true),
+            list: UniformListScrollHandle::new(),
+            lines: UniformListScrollHandle::new(),
+            _own: Vec::new(),
+        };
+        if let Some(project) = project {
+            this.look_up(project, cx);
+        }
+        this.refresh(cx);
+        this
+    }
+
+    /// Finds out whether the project is protected. Its file then goes into a
+    /// package as it is, so that the password still guards it.
+    fn look_up(&mut self, project: Id, cx: &mut Context<Self>) {
+        let Some(store) = Store::global(cx) else { return };
+        self.choices.sealed = Sealed::Unread("The project is still being looked up. Try again.".into());
+        let found = store.read(cx).read(cx, move |library| library.project(&project));
+        cx.spawn(async move |this, cx| {
+            let found = found.await;
+            let (protected, sealed) = match found {
+                Ok(project) if project.protected => {
+                    let read = cx.background_spawn(async move { std::fs::read(&project.path) }).await;
+                    let sealed = read.map_or_else(
+                        |_| {
+                            Sealed::Unread(
+                                "The protected project file could not be read, so no package was made."
+                                    .into(),
+                            )
+                        },
+                        |bytes| Sealed::Protected(Arc::new(bytes)),
+                    );
+                    (Some(true), sealed)
+                }
+                Ok(_) => (Some(false), Sealed::Plain),
+                Err(error) => (None, Sealed::Unread(error.to_string())),
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.protected = protected;
+                this.choices.sealed = sealed;
+                if this.choices.kind == Kind::Package {
+                    // A package asked for in the meantime still comes.
+                    let asked = matches!(this.made, Made::Making { asked: true, .. } | Made::Failed(_));
+                    this.refresh(cx);
+                    if asked {
+                        this.make(true, cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn choices(&self) -> &Choices {
+        &self.choices
+    }
+
+    pub fn view(&self) -> Option<&View> {
+        self.view.as_ref()?.as_ref().ok()
+    }
+
+    /// The finished file, when there is one.
+    pub fn file(&self) -> Option<&Arc<Export>> {
+        match &self.made {
+            Made::Ready(file) => Some(file),
+            _ => None,
+        }
+    }
+
+    /// Changes what is wanted, and shows it.
+    pub fn set(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Choices)) {
+        let before = self.choices.clone();
+        change(&mut self.choices);
+        if self.choices.picture == Picture::Jpg && self.choices.ground == formats::Ground::Clear {
+            self.choices.ground = formats::Ground::White;
+        }
+        if before != self.choices {
+            self.refresh(cx);
+        }
+    }
+
+    pub fn choose(&mut self, kind: Kind, cx: &mut Context<Self>) {
+        if self.choices.kind != kind {
+            audio::play(Sound::Select, cx);
+            self.view = None;
+            self.over = None;
+            self.set(cx, |c| c.kind = kind);
+        }
+    }
+
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.round += 1;
+        self.made = Made::Nothing;
+        if !self.busy {
+            self.look(cx);
+        }
+        cx.notify();
+    }
+
+    fn look(&mut self, cx: &mut Context<Self>) {
+        self.busy = true;
+        let (design, choices, round) = (self.design.clone(), self.choices.clone(), self.round);
+        let view = cx.background_spawn(async move { guard(|| formats::view(&design, &choices)) });
+        cx.spawn(async move |this, cx| {
+            let view = view.await;
+            let _ = this.update(cx, |this, cx| {
+                if round != this.round {
+                    return this.look(cx);
+                }
+                this.busy = false;
+                let empty = matches!(view, Ok(View::Nothing(..)) | Err(_));
+                this.view = Some(view);
+                // Asked for while the view was still being made.
+                let asked = matches!(this.made, Made::Making { .. } | Made::Ready(_));
+                if !empty && !asked && !this.choices.is_heavy(&this.design) {
+                    this.make(false, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn make(&mut self, asked: bool, cx: &mut Context<Self>) {
+        let (design, choices, round) = (self.design.clone(), self.choices.clone(), self.round);
+        let job: Job = cx
+            .background_spawn(async move { guard(|| formats::make(&design, &choices)).map(Arc::new) })
+            .shared();
+        self.made = Made::Making { job: job.clone(), asked };
+        // Only this waits for the answer, so dropping `made` does not stop it. The
+        // round says whether anyone still wants it.
+        cx.spawn(async move |this, cx| {
+            let made = job.await;
+            let _ = this.update(cx, |this, cx| {
+                let Made::Making { asked, .. } = this.made else { return };
+                if round != this.round {
+                    return;
+                }
+                match made {
+                    Ok(file) => {
+                        // Anything worth knowing is read before the save dialog hides it.
+                        let ask = asked && file.notes.is_empty();
+                        this.made = Made::Ready(file);
+                        if ask {
+                            this.save(cx);
+                        }
+                    }
+                    Err(why) => {
+                        audio::play(Sound::Error, cx);
+                        this.made = Made::Failed(why);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Saves the file, making it first if need be.
+    pub fn save(&mut self, cx: &mut Context<Self>) {
+        if self.is_empty() {
+            return;
+        }
+        match &mut self.made {
+            Made::Ready(file) => {
+                let (file, stay) = (file.clone(), self.choices.kind == Kind::Configs);
+                cx.emit(ExportEvent::Save { file, stay });
+            }
+            Made::Making { asked, .. } => *asked = true,
+            Made::Nothing | Made::Failed(_) => self.make(true, cx),
+        }
+        cx.notify();
+    }
+
+    /// Stops waiting for a file. What was made of it is thrown away.
+    pub fn cancel(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.made, Made::Making { .. }) {
+            self.round += 1;
+            self.made = Made::Nothing;
+            cx.notify();
+        }
+    }
+
+    /// The file the person is waiting for, to carry on with once this has closed.
+    pub fn leave(&mut self) -> Option<(SharedString, Job)> {
+        // Whoever takes the job over sees to it from here on.
+        match std::mem::replace(&mut self.made, Made::Nothing) {
+            Made::Making { job, asked: true } => Some((self.choices.kind.name().into(), job)),
+            _ => None,
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        matches!(self.view, Some(Ok(View::Nothing(..))))
+    }
+
+    /// Moves along the list of kinds.
+    fn step(&mut self, by: isize, cx: &mut Context<Self>) {
+        let all: Vec<Kind> = Kind::all().collect();
+        let here = all.iter().position(|k| *k == self.choices.kind).unwrap_or(0);
+        self.choose(all[here.saturating_add_signed(by).min(all.len() - 1)], cx);
+    }
+
+    /// Fields for the sheet someone measured.
+    pub(super) fn ensure_own(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.own.is_empty() {
+            return;
+        }
+        let own = self.choices.label.own;
+        let values = [own.width, own.height, own.left, own.top, own.gap_x, own.gap_y];
+        for (i, value) in values.into_iter().enumerate() {
+            let input = cx.new(|cx| InputState::new(window, cx).default_value(value.to_string()));
+            self._own.push(cx.subscribe(&input, move |this: &mut Self, input, event: &InputEvent, cx| {
+                if !matches!(event, InputEvent::Change) {
+                    return;
+                }
+                let typed = input.read(cx).value().trim().replace(',', ".");
+                // Half a number changes nothing.
+                let Ok(value) = typed.parse::<f64>() else { return };
+                this.set(cx, |c| {
+                    let own = &mut c.label.own;
+                    let place = [
+                        &mut own.width,
+                        &mut own.height,
+                        &mut own.left,
+                        &mut own.top,
+                        &mut own.gap_x,
+                        &mut own.gap_y,
+                    ];
+                    if let Some(place) = place.into_iter().nth(i) {
+                        *place = value;
+                    }
+                });
+            }));
+            self.own.push(input);
+        }
+    }
+
+    /// The picture to paint now, which may be the one before while the next loads.
+    pub(super) fn painted(
+        &mut self,
+        wanted: &Shown,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<(Shown, Arc<RenderImage>)> {
+        if self.drawn.as_ref().is_none_or(|(shown, _)| shown.image.id() != wanted.image.id())
+            && let Some(ready) = wanted.image.clone().use_render_image(window, cx)
+            && let Some((old, _)) = self.drawn.replace((wanted.clone(), ready))
+        {
+            old.image.remove_asset(cx);
+        }
+        self.drawn.clone()
+    }
+
+    /// Gives back a function that changes one of the choices.
+    pub(super) fn pick<T: 'static, F: Fn(&mut Choices, T) + Clone + 'static>(
+        cx: &Context<Self>,
+        change: F,
+    ) -> impl Fn(T, &mut Window, &mut App) + Clone + use<T, F> {
+        let this = cx.entity().downgrade();
+        move |value, _, cx| {
+            let change = change.clone();
+            let _ = this.update(cx, |this, cx| {
+                audio::play(Sound::Toggle, cx);
+                this.set(cx, |choices| change(choices, value));
+            });
+        }
+    }
+
+    fn render_rail(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let spark = Signal::of(cx).spark;
+        let ring = self.rail.is_focused(window) && window.last_input_was_keyboard();
+        let row = |kind: Kind| {
+            let on = kind == self.choices.kind;
+            div()
+                .id(key("export", kind.name()))
+                .debug_selector(move || format!("export-{}", kind.name()))
+                .role(Role::Tab)
+                .aria_label(format!("{}. {}", kind.name(), kind.about()))
+                .aria_selected(on)
+                .relative()
+                .h(px(27.))
+                .px_2()
+                .flex()
+                .items_center()
+                .gap_2()
+                .rounded(px(4.))
+                .border_1()
+                .border_color(if on && ring { theme.ring } else { transparent_black() })
+                .cursor_pointer()
+                .text_sm()
+                .when(on, |el| el.bg(theme.muted).font_weight(FontWeight::MEDIUM))
+                .when(!on, |el| el.text_color(theme.muted_foreground))
+                .hover(|el| el.bg(theme.muted).text_color(theme.foreground))
+                .when(on, |el| {
+                    el.child(
+                        div()
+                            .absolute()
+                            .left(px(-8.))
+                            .top(px(5.))
+                            .bottom(px(5.))
+                            .w(px(2.))
+                            .rounded(px(1.))
+                            .bg(spark),
+                    )
+                })
+                .child(icon(kind.icon()).size(px(15.)))
+                .child(div().min_w_0().truncate().child(kind.name()))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.rail.focus(window, cx);
+                    this.choose(kind, cx);
+                }))
+        };
+        let groups = GROUPS.iter().map(|(name, kinds)| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(1.))
+                .child(div().px_2().pt_3().pb_1().child(eyebrow(*name, cx)))
+                .children(kinds.iter().map(|kind| row(*kind)))
+        });
+        let (state, tone) = match self.protected {
+            Some(true) => ("Password on", Tone::Good),
+            Some(false) => ("No password", Tone::Neutral),
+            None => ("Not in a file", Tone::Neutral),
+        };
+        div()
+            .flex()
+            .flex_none()
+            .flex_col()
+            .w(px(184.))
+            .border_r_1()
+            .border_color(theme.border)
+            .child(
+                div()
+                    .id("export-kinds")
+                    .role(Role::TabList)
+                    .aria_label("What to export")
+                    .track_focus(&self.rail)
+                    .flex_1()
+                    .min_h_0()
+                    .px_2()
+                    .pb_3()
+                    .overflow_y_scroll()
+                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                        let by = match event.keystroke.key.as_str() {
+                            "up" => -1,
+                            "down" => 1,
+                            "home" => isize::MIN,
+                            "end" => isize::MAX,
+                            _ => return,
+                        };
+                        this.step(by, cx);
+                        cx.stop_propagation();
+                    }))
+                    .children(groups),
+            )
+            .child(
+                div().flex_none().p_2().border_t_1().border_color(theme.border).child(
+                    div()
+                        .id("export-password")
+                        .debug_selector(|| "export-password".into())
+                        .role(Role::Button)
+                        .aria_label(format!("{state}. Change the project's password"))
+                        .h(px(30.))
+                        .px_2()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .rounded(px(4.))
+                        .border_1()
+                        .border_color(transparent_black())
+                        .text_sm()
+                        .text_color(theme.muted_foreground)
+                        .child(icon(Icon::Lock).size(px(15.)).text_color(tone.colour(cx)))
+                        .child(div().flex_1().child(state))
+                        .when(self.protected.is_some(), |el| {
+                            el.tab_index(0)
+                                .cursor_pointer()
+                                .hover(|el| el.bg(theme.muted).text_color(theme.foreground))
+                                .focus_visible(|el| el.border_color(theme.ring))
+                                .child(icon(Icon::ChevronRight).size(px(13.)))
+                                .on_click(cx.listener(|_, _, _, cx| cx.emit(ExportEvent::Password)))
+                        }),
+                ),
+            )
+    }
+
+    fn render_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let Some(view) = self.view.clone() else {
+            return div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(quiet("Drawing the preview", cx))
+                .into_any_element();
+        };
+        match view {
+            Err(why) => nothing(Scene::PathBlocked, "The preview could not be made", why, cx)
+                .size_full()
+                .into_any_element(),
+            Ok(View::Nothing(title, hint)) => {
+                let picture = match self.choices.kind {
+                    Kind::Links => Scene::NoLinks,
+                    kind if kind.needs_racks() => Scene::EmptyRack,
+                    _ => Scene::EmptyCanvas,
+                };
+                nothing(picture, title, hint, cx).size_full().into_any_element()
+            }
+            Ok(view) => self.render_shown(view, window, cx),
+        }
+    }
+
+    /// Which file it is, how large, and what the engine had to say.
+    fn render_facts(&self, cx: &App) -> Option<impl IntoElement> {
+        let (tone, lines, line) = match &self.made {
+            Made::Ready(file) => {
+                let mut facts = vec![save::size(file.bytes.len())];
+                if let Some(pages) = formats::page_count(file) {
+                    facts.push(save::count(pages, "page", "pages"));
+                }
+                if let Some((width, height)) = png_size(file) {
+                    facts.push(format!("{width} × {height} pixels"));
+                }
+                (Tone::Warning, file.notes.clone(), format!("{}  ·  {}", file.file_name, facts.join("  ·  ")))
+            }
+            Made::Failed(why) => (Tone::Bad, vec![why.to_string()], "The file could not be made".to_owned()),
+            _ => return None,
+        };
+        let said = lines.join(" ");
+        Some(
+            div()
+                .id("export-facts")
+                .debug_selector(|| "export-facts".into())
+                .role(Role::Status)
+                .aria_label(format!("{line}. {said}"))
+                .flex_none()
+                .max_h(px(120.))
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .px_4()
+                .py_2p5()
+                .border_t_1()
+                .border_color(cx.theme().border)
+                .child(mono(line).text_color(cx.theme().muted_foreground).truncate())
+                .when(!lines.is_empty(), |el| {
+                    el.child(notes(tone, lines.into_iter().map(SharedString::from), cx))
+                }),
+        )
+    }
+
+    fn render_footer(&self, cx: &mut Context<Self>) -> Div {
+        let asked = matches!(self.made, Made::Making { asked: true, .. });
+        let blocked = self.is_empty() || matches!(self.view, None | Some(Err(_)));
+        let about = quiet(if asked { "This can take a while. You can leave it to run." } else { "" }, cx);
+        let row = div().w_full().flex().items_center().gap_2().child(about.flex_1().min_w_0());
+        if asked {
+            return row
+                .child(
+                    Button::new("export-cancel")
+                        .outline()
+                        .label("Stop")
+                        .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
+                )
+                .child(
+                    Button::new("export-leave")
+                        .primary()
+                        .label("Leave it to run")
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(ExportEvent::Close))),
+                );
+        }
+        let ready = matches!(self.made, Made::Ready(_));
+        let verb = match (self.choices.kind, ready || !self.choices.is_heavy(&self.design)) {
+            (Kind::Configs, _) => "Save all…",
+            (_, true) => "Save as…",
+            (_, false) => "Make and save…",
+        };
+        row.child(
+            Button::new("export-close")
+                .outline()
+                .label("Close")
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(ExportEvent::Close))),
+        )
+        .child(
+            Button::new("export-save")
+                .primary()
+                .label(verb)
+                .disabled(blocked)
+                .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
+        )
+    }
+}
+
+fn png_size(file: &Export) -> Option<(u32, u32)> {
+    let side = |at: usize| Some(u32::from_be_bytes(file.bytes.get(at..at + 4)?.try_into().ok()?));
+    if file.media_type == "image/png" { Some((side(16)?, side(20)?)) } else { None }
+}
+
+impl Render for ExportWindow {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let view = self.render_view(window, cx);
+        let options = self.render_options(window, cx);
+        let making = self.busy || matches!(self.made, Made::Making { asked: true, .. });
+        let rail = self.render_rail(window, cx).into_any_element();
+        let theme = cx.theme();
+        let body = div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .child(rail)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(div().flex_none().h(px(2.)).when(making, |el| el.child(working(cx))))
+                    .child(div().flex_1().min_h_0().w_full().bg(theme.background).child(view))
+                    .children(self.render_facts(cx)),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(if window.viewport_size().width < px(1000.) { 220. } else { 264. }))
+                    .border_l_1()
+                    .border_color(theme.border)
+                    .child(
+                        div().id("export-options").size_full().child(
+                            div().size_full().overflow_y_scrollbar().child(
+                                div()
+                                    .p_4()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_4()
+                                    .child(quiet(self.choices.kind.about(), cx))
+                                    .children(options),
+                            ),
+                        ),
+                    ),
+            );
+        let close = cx.entity().downgrade();
+        Frame {
+            id: "export-window",
+            title: "Export".into(),
+            about: self.design.project.name.clone().into(),
+            width: 1240.,
+            height: Some(820.),
+        }
+        .render(&self.focus, body, self.render_footer(cx), window, cx, move |_, cx| {
+            let _ = close.update(cx, |_, cx| cx.emit(ExportEvent::Close));
+        })
+        .key_context("Transfer")
+        .on_action(cx.listener(|_, _: &Close, _, cx| cx.emit(ExportEvent::Close)))
+        .on_action(cx.listener(|this, _: &Go, _, cx| this.save(cx)))
+    }
+}
+
+#[cfg(feature = "frames")]
+impl ExportWindow {
+    /// Stands still where a long job is under way, for a picture of it.
+    pub(super) fn pretend_making(&mut self, cx: &mut Context<Self>) {
+        let job: Job = Task::ready(Err("".into())).shared();
+        self.made = Made::Making { job, asked: true };
+        cx.notify();
+    }
+}

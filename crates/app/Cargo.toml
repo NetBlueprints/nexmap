@@ -35,17 +35,20 @@ zeroize = "1"
 url = "2"
 jiff = "1.1"
 time = { version = "0.3.55", features = ["macros"] }
+tempfile = "3"
 futures = { version = "0.3", default-features = false, features = ["std"] }
 nexmap-sound.workspace = true
 nexmap-art.workspace = true
 nexmap-engine.workspace = true
+nexmap-export.workspace = true
+nexmap-import.workspace = true
 nexmap-library.workspace = true
 nexmap-plan.workspace = true
 nexmap-rack.workspace = true
 nexmap-model.workspace = true
 
 [dev-dependencies]
-tempfile = "3"
+zip = { version = "9.10", default-features = false, features = ["deflate-flate2"] }
 gpui-kit = { version = "1.1.0", features = ["test-support"] }
 
 [target."cfg(windows)".build-dependencies]

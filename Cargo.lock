@@ -4733,6 +4733,8 @@ dependencies = [
  "jiff 1.1.1",
  "nexmap-art",
  "nexmap-engine",
+ "nexmap-export",
+ "nexmap-import",
  "nexmap-library",
  "nexmap-model",
  "nexmap-plan",
@@ -4744,6 +4746,7 @@ dependencies = [
  "url",
  "winresource",
  "zeroize",
+ "zip",
 ]
 
 [[package]]
