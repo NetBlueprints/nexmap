@@ -190,7 +190,15 @@ pub(crate) fn is_temp(name: &str) -> bool {
 /// app exits, however it exits, so a crash never leaves a project stuck.
 #[derive(Debug)]
 pub(crate) struct EditLock {
-    _file: File,
+    file: File,
+}
+
+impl Drop for EditLock {
+    fn drop(&mut self) {
+        // Closing the file is not enough: a program being started at this moment
+        // holds a copy of it for an instant, and the lock would last as long.
+        let _ = self.file.unlock();
+    }
 }
 
 impl EditLock {
@@ -206,10 +214,10 @@ impl EditLock {
             .open(&path)
             .map_err(|e| Error::io("lock", &path, e))?;
         match file.try_lock() {
-            Ok(()) => Ok(Self { _file: file }),
+            Ok(()) => Ok(Self { file }),
             Err(TryLockError::WouldBlock) => Err(Error::InUse),
             // A disk that cannot lock: the check for changes on disk still guards every save.
-            Err(TryLockError::Error(e)) if e.kind() == ErrorKind::Unsupported => Ok(Self { _file: file }),
+            Err(TryLockError::Error(e)) if e.kind() == ErrorKind::Unsupported => Ok(Self { file }),
             Err(TryLockError::Error(e)) => Err(Error::io("lock", &path, e)),
         }
     }
