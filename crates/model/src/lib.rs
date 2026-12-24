@@ -6,10 +6,12 @@ mod entities;
 mod factory;
 mod history;
 mod id;
+mod load;
 mod types;
 
 pub use entities::{Entities, Entity, EntityMut};
 pub use factory::*;
 pub use history::{Editor, MergeKey};
 pub use id::Id;
+pub use load::{LoadError, Loaded, is_safe_colour, load, to_json};
 pub use types::*;

@@ -493,9 +493,9 @@ pub struct Leader {
     pub width: f64,
 }
 
-/// The fields every note, zone and picture shares.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+/// A note, zone or picture: the fields they share, and what makes each its own.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(try_from = "Other")]
 pub struct CanvasObject {
     pub id: Id,
     pub x: f64,
@@ -503,16 +503,10 @@ pub struct CanvasObject {
     pub width: f64,
     pub height: f64,
     pub layer_id: Id,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub z: Option<f64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub locked: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group_id: Option<Id>,
-    /// Holds the `kind` tag. Unrecognised fields end up in `other`.
-    #[serde(flatten)]
     pub content: ObjectContent,
-    #[serde(flatten)]
     pub other: Other,
 }
 entity!(CanvasObject);
@@ -520,6 +514,110 @@ entity!(CanvasObject);
 impl CanvasObject {
     pub fn bounds(&self) -> Rect {
         Rect { x: self.x, y: self.y, width: self.width, height: self.height }
+    }
+}
+
+/// The shared fields as they are written.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ObjectBase {
+    id: Id,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    layer_id: Id,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    z: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    locked: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    group_id: Option<Id>,
+    #[serde(flatten)]
+    rest: Other,
+}
+
+// Written by hand because serde cannot say which fields a flattened tagged enum
+// used. Derived code would leave a copy of a note's text among the unrecognised
+// fields, and saving would then write both, with the stale one last.
+impl TryFrom<Other> for CanvasObject {
+    type Error = serde_json::Error;
+
+    fn try_from(fields: Other) -> Result<Self, Self::Error> {
+        let base: ObjectBase = serde_json::from_value(Value::Object(fields))?;
+        let mut other = base.rest;
+        let kind = other.get("kind").and_then(Value::as_str).unwrap_or_default().to_owned();
+        let content = match ObjectContent::fields(&kind) {
+            Some(known) => {
+                let mut own = Other::new();
+                for name in known.iter().copied().chain(["kind"]) {
+                    if let Some(value) = other.shift_remove(name) {
+                        own.insert(name.to_owned(), value);
+                    }
+                }
+                serde_json::from_value(Value::Object(own))?
+            }
+            None => {
+                other.shift_remove("kind");
+                ObjectContent::Unknown { kind }
+            }
+        };
+        Ok(Self {
+            id: base.id,
+            x: base.x,
+            y: base.y,
+            width: base.width,
+            height: base.height,
+            layer_id: base.layer_id,
+            z: base.z,
+            locked: base.locked,
+            group_id: base.group_id,
+            content,
+            other,
+        })
+    }
+}
+
+impl Serialize for CanvasObject {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::Error;
+        let content = match &self.content {
+            ObjectContent::Unknown { kind } => {
+                Other::from_iter([("kind".to_owned(), Value::String(kind.clone()))])
+            }
+            known => match serde_json::to_value(known).map_err(S::Error::custom)? {
+                Value::Object(fields) => fields,
+                _ => return Err(S::Error::custom("an object's content must be a set of fields")),
+            },
+        };
+        // What the object says about itself wins over anything unrecognised.
+        let mut rest = self.other.clone();
+        rest.extend(content);
+        ObjectBase {
+            id: self.id.clone(),
+            x: self.x,
+            y: self.y,
+            width: self.width,
+            height: self.height,
+            layer_id: self.layer_id.clone(),
+            z: self.z,
+            locked: self.locked,
+            group_id: self.group_id.clone(),
+            rest,
+        }
+        .serialize(serializer)
+    }
+}
+
+impl ObjectContent {
+    /// The fields that belong to a kind of object, or `None` for an unknown kind.
+    fn fields(kind: &str) -> Option<&'static [&'static str]> {
+        match kind {
+            "text" => Some(&["blocks", "fontSize", "color", "anchor", "leader", "rackScope", "role"]),
+            "shape" => Some(&["shape", "label", "fill", "stroke"]),
+            "image" => Some(&["href", "opacity"]),
+            _ => None,
+        }
     }
 }
 
@@ -559,6 +657,10 @@ pub enum ObjectContent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         opacity: Option<f64>,
     },
+    /// Something a newer version made. It is not drawn, but is kept: its fields
+    /// are in the object's `other`.
+    #[serde(skip)]
+    Unknown { kind: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

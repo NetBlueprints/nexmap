@@ -1,0 +1,1134 @@
+//! Opening `.nexmap` files safely.
+//!
+//! A file is untrusted. It is limited in size, depth and count, upgraded, and
+//! repaired as loose JSON before any typed object is made. Each object is read
+//! on its own, so one that is beyond repair is left out instead of taking the
+//! whole file with it. Every repair is counted and told to the person, because
+//! the next save makes it permanent.
+
+use std::{collections::HashSet, fmt, io, str::CharIndices};
+
+use serde::{Serialize, de::DeserializeOwned};
+use serde_json::{
+    Map, Value, json,
+    ser::{Formatter, PrettyFormatter},
+};
+
+use crate::*;
+
+/// Files larger than this are refused. Embedded pictures make files large.
+const MAX_BYTES: usize = 128 * 1024 * 1024;
+/// Real files nest about ten deep. Kept under the parser's own limit of 128.
+const MAX_DEPTH: usize = 100;
+/// A design with 100,000 devices holds about two million values.
+const MAX_VALUES: usize = 10_000_000;
+/// Rack positions beyond ten times the tallest rack are damage, and code that
+/// walks a rack unit by unit would stall on them.
+const MAX_RU: i64 = 10 * Rack::MAX_UNITS as i64;
+
+/// A file that opened.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Loaded {
+    pub document: Document,
+    /// The older schema the file was upgraded from, if it was.
+    pub migrated_from: Option<u32>,
+    /// What had to be changed to open it, such as "1 rack height was limited to
+    /// 1000U". Empty for a sound file.
+    pub repairs: Vec<String>,
+    /// How many values the repairs cover.
+    pub repair_count: usize,
+}
+
+impl Loaded {
+    /// One sentence about the repairs, or `None` if there were none.
+    pub fn summary(&self) -> Option<String> {
+        const SHOWN: usize = 3;
+        if self.repairs.is_empty() {
+            return None;
+        }
+        let mut parts = self.repairs.iter().take(SHOWN).cloned().collect::<Vec<_>>();
+        if self.repairs.len() > SHOWN {
+            parts.push(format!("and {} more kinds of repair", self.repairs.len() - SHOWN));
+        }
+        let word = if self.repair_count == 1 { "repair" } else { "repairs" };
+        Some(format!("Opened with {} {word}: {}.", self.repair_count, parts.join("; ")))
+    }
+}
+
+/// Why a file did not open. Nothing has been changed when one of these returns.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LoadError {
+    /// Not readable as JSON at all.
+    Corrupt,
+    /// Written by a newer version. Opening it could lose what that version added.
+    TooNew {
+        schema: u64,
+    },
+    /// Readable, but not a NexMap document.
+    NotNexMap,
+    /// An encrypted envelope. Ask for the password and decrypt it first.
+    Protected,
+    TooLarge,
+    TooDeep,
+    TooManyValues,
+}
+
+impl fmt::Display for LoadError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Corrupt => f.write_str("This file is damaged and could not be read."),
+            Self::TooNew { schema } => write!(
+                f,
+                "This file was made by a newer version of NexMap (format {schema}, this version reads up to {SCHEMA_VERSION}). Update NexMap to open it."
+            ),
+            Self::NotNexMap => f.write_str("This is not a NexMap document."),
+            Self::Protected => f.write_str("This file is protected by a password."),
+            Self::TooLarge => {
+                write!(f, "This file is larger than {} MB, which is the most NexMap opens.", MAX_BYTES >> 20)
+            }
+            Self::TooDeep => write!(
+                f,
+                "This file is nested more than {MAX_DEPTH} levels deep, which NexMap does not open."
+            ),
+            Self::TooManyValues => {
+                write!(f, "This file holds more than {MAX_VALUES} values, which is the most NexMap opens.")
+            }
+        }
+    }
+}
+
+impl std::error::Error for LoadError {}
+
+/// Reads, upgrades and repairs a `.nexmap` file.
+pub fn load(bytes: &[u8]) -> Result<Loaded, LoadError> {
+    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    if bytes.len() > MAX_BYTES {
+        return Err(LoadError::TooLarge);
+    }
+    check_shape(bytes)?;
+
+    let mut tally = Tally::default();
+    let value = serde_json::from_slice(bytes).or_else(|_| {
+        let (text, replaced) = rescue(&String::from_utf8_lossy(bytes));
+        tally.values += replaced.max(1);
+        serde_json::from_str(&text).map_err(|_| LoadError::Corrupt)
+    })?;
+    let Value::Object(mut root) = value else { return Err(LoadError::NotNexMap) };
+
+    if root.get("format").and_then(Value::as_str) == Some("nexmap-protected") {
+        return Err(LoadError::Protected);
+    }
+    let version = root
+        .get("schemaVersion")
+        .and_then(Value::as_f64)
+        .filter(|v| v.fract() == 0. && *v >= 1.)
+        .ok_or(LoadError::NotNexMap)?;
+    if version > f64::from(SCHEMA_VERSION) {
+        return Err(LoadError::TooNew { schema: version as u64 });
+    }
+    // Without these there is nothing worth opening, and showing an empty drawing
+    // would invite saving it over the file.
+    let has = |name: &str, test: fn(&Value) -> bool| root.get(name).is_some_and(test);
+    if !has("project", Value::is_object) || !has("devices", Value::is_array) || !has("links", Value::is_array)
+    {
+        return Err(LoadError::NotNexMap);
+    }
+
+    let version = version as u32;
+    let document = read_document(&mut root, version, &mut tally);
+    Ok(Loaded {
+        document,
+        migrated_from: (version < SCHEMA_VERSION).then_some(version),
+        repair_count: tally.total(),
+        repairs: tally.describe(),
+    })
+}
+
+/// Writes a document the way the web version does, so either can open and diff
+/// the other's files.
+pub fn to_json(document: &Document) -> serde_json::Result<String> {
+    let mut out = Vec::new();
+    document.serialize(&mut serde_json::Serializer::with_formatter(
+        &mut out,
+        PlainNumbers(PrettyFormatter::new()),
+    ))?;
+    String::from_utf8(out).map_err(serde::ser::Error::custom)
+}
+
+/// Pretty JSON that writes `120`, not `120.0`, like JavaScript.
+struct PlainNumbers(PrettyFormatter<'static>);
+
+macro_rules! delegate {
+    ($($name:ident($($arg:ident: $ty:ty)?)),* $(,)?) => {$(
+        fn $name<W: ?Sized + io::Write>(&mut self, writer: &mut W $(, $arg: $ty)?) -> io::Result<()> {
+            self.0.$name(writer $(, $arg)?)
+        }
+    )*};
+}
+
+impl Formatter for PlainNumbers {
+    delegate!(
+        begin_array(),
+        end_array(),
+        begin_array_value(first: bool),
+        end_array_value(),
+        begin_object(),
+        end_object(),
+        begin_object_key(first: bool),
+        begin_object_value(),
+        end_object_value(),
+    );
+
+    fn write_f64<W: ?Sized + io::Write>(&mut self, writer: &mut W, value: f64) -> io::Result<()> {
+        // Beyond 2^53 neighbouring integers are not exact, so keep the float form.
+        if value.fract() == 0. && value.abs() < 9e15 {
+            write!(writer, "{}", value as i64)
+        } else {
+            self.0.write_f64(writer, value)
+        }
+    }
+}
+
+/// Limits nesting and count before the parser allocates anything.
+fn check_shape(bytes: &[u8]) -> Result<(), LoadError> {
+    let (mut depth, mut values, mut in_string, mut escaped) = (0usize, 0usize, false, false);
+    for byte in bytes {
+        if in_string {
+            match byte {
+                _ if escaped => escaped = false,
+                b'\\' => escaped = true,
+                b'"' => in_string = false,
+                _ => {}
+            }
+            continue;
+        }
+        match byte {
+            b'"' => in_string = true,
+            b'[' | b'{' => {
+                depth += 1;
+                values += 1;
+                if depth > MAX_DEPTH {
+                    return Err(LoadError::TooDeep);
+                }
+            }
+            b']' | b'}' => depth = depth.saturating_sub(1),
+            b',' => values += 1,
+            _ => {}
+        }
+        if values > MAX_VALUES {
+            return Err(LoadError::TooManyValues);
+        }
+    }
+    Ok(())
+}
+
+/// Fixes the two things JavaScript accepts and our parser refuses: half of an
+/// emoji (a name cut short by an older version) and numbers too large to hold.
+/// Returns how many it replaced.
+fn rescue(text: &str) -> (String, usize) {
+    let mut out = String::with_capacity(text.len());
+    let mut replaced = 0;
+    let mut chars = text.char_indices();
+    let mut in_string = false;
+    while let Some((at, c)) = chars.next() {
+        match c {
+            '"' => in_string = !in_string,
+            '\\' if in_string => {
+                let Some((_, next)) = chars.next() else { break };
+                if next != 'u' {
+                    out.extend([c, next]);
+                    continue;
+                }
+                let unit = unicode_escape(text, at);
+                let paired = matches!(unit, Some(0xD800..=0xDBFF))
+                    && matches!(unicode_escape(text, at + 6), Some(0xDC00..=0xDFFF));
+                let length = if paired { 12 } else { 6 };
+                if !paired && matches!(unit, Some(0xD800..=0xDFFF)) {
+                    out.push('\u{FFFD}');
+                    replaced += 1;
+                } else if unit.is_some() {
+                    out.push_str(&text[at..at + length]);
+                } else {
+                    // Not an escape at all; the parser will refuse it.
+                    out.push_str("\\u");
+                    continue;
+                }
+                skip_to(&mut chars, at + length);
+                continue;
+            }
+            '-' | '0'..='9' if !in_string => {
+                let rest = &text[at..];
+                let end = rest
+                    .find(|c: char| !matches!(c, '0'..='9' | '+' | '-' | '.' | 'e' | 'E'))
+                    .unwrap_or(rest.len());
+                let token = &rest[..end];
+                if token.parse::<f64>().is_ok_and(f64::is_infinite) {
+                    out.push_str("null");
+                    replaced += 1;
+                } else {
+                    out.push_str(token);
+                }
+                skip_to(&mut chars, at + end);
+                continue;
+            }
+            _ => {}
+        }
+        out.push(c);
+    }
+    (out, replaced)
+}
+
+/// The code unit of a `\uXXXX` escape starting at `at`.
+fn unicode_escape(text: &str, at: usize) -> Option<u32> {
+    let digits = text.get(at..at + 6)?.strip_prefix("\\u")?;
+    digits.bytes().all(|b| b.is_ascii_hexdigit()).then(|| u32::from_str_radix(digits, 16).ok())?
+}
+
+fn skip_to(chars: &mut CharIndices<'_>, end: usize) {
+    while chars.offset() < end && chars.next().is_some() {}
+}
+
+/// Counts repairs by kind, to report them in words.
+#[derive(Default)]
+struct Tally {
+    remote_images: usize,
+    unusable_images: usize,
+    rack_heights: usize,
+    geometry: usize,
+    colours: usize,
+    values: usize,
+    new_ids: usize,
+    unread_lists: usize,
+    /// Objects left out, by the words for one and for many.
+    dropped: Vec<(&'static str, &'static str, usize)>,
+}
+
+impl Tally {
+    fn drop(&mut self, (one, many): (&'static str, &'static str)) {
+        match self.dropped.iter_mut().find(|(name, ..)| *name == one) {
+            Some((.., count)) => *count += 1,
+            None => self.dropped.push((one, many, 1)),
+        }
+    }
+
+    fn total(&self) -> usize {
+        self.remote_images
+            + self.unusable_images
+            + self.rack_heights
+            + self.geometry
+            + self.colours
+            + self.values
+            + self.new_ids
+            + self.unread_lists
+            + self.dropped.iter().map(|(.., count)| count).sum::<usize>()
+    }
+
+    fn describe(&self) -> Vec<String> {
+        let limit = Rack::MAX_UNITS;
+        let kinds: [(usize, &str, &str); 8] = [
+            (
+                self.remote_images,
+                "image linked to an outside address was removed",
+                "images linked to an outside address were removed",
+            ),
+            (
+                self.unusable_images,
+                "image that was not stored in the file was removed",
+                "images that were not stored in the file were removed",
+            ),
+            (
+                self.rack_heights,
+                &format!("rack height was limited to {limit}U"),
+                &format!("rack heights were limited to {limit}U"),
+            ),
+            (
+                self.geometry,
+                "position or size was out of range and was limited",
+                "positions or sizes were out of range and were limited",
+            ),
+            (
+                self.colours,
+                "colour could not be used and was reset",
+                "colours could not be used and were reset",
+            ),
+            (
+                self.values,
+                "setting could not be read and was reset",
+                "settings could not be read and were reset",
+            ),
+            (
+                self.new_ids,
+                "object without an id of its own was given a new one",
+                "objects without an id of their own were given new ones",
+            ),
+            (
+                self.unread_lists,
+                "part of the file could not be read and was left out",
+                "parts of the file could not be read and were left out",
+            ),
+        ];
+        let dropped = self.dropped.iter().map(|(one, many, count)| match count {
+            1 => format!("1 {one} could not be read and was left out"),
+            _ => format!("{count} {many} could not be read and were left out"),
+        });
+        kinds
+            .into_iter()
+            .filter(|(count, ..)| *count > 0)
+            .map(|(count, one, many)| format!("{count} {}", if count == 1 { one } else { many }))
+            .chain(dropped)
+            .collect()
+    }
+}
+
+type Fields = Map<String, Value>;
+
+/// What a field must hold, and what to do when it does not.
+#[derive(Clone, Copy)]
+enum Rule {
+    /// Optional text.
+    Text,
+    /// Optional id of another object. Blank means none.
+    Reference,
+    TextOr(&'static str),
+    Number(f64, f64),
+    NumberOr(f64),
+    /// A position or size: required, and limited to the drawing area.
+    Geometry(f64),
+    Integer(i64, i64),
+    IntegerOr(i64),
+    Flag,
+    FlagOr(bool),
+    Colour,
+    ColourOr(&'static str),
+}
+use Rule::*;
+
+const ANY: Rule = Number(f64::MIN, f64::MAX);
+
+const LAYER: &[(&str, Rule)] =
+    &[("name", TextOr("")), ("visible", FlagOr(true)), ("locked", FlagOr(false)), ("order", ANY)];
+
+const DEVICE: &[(&str, Rule)] = &[
+    ("type", TextOr("generic")),
+    ("name", TextOr("")),
+    ("x", Geometry(0.)),
+    ("y", Geometry(0.)),
+    ("width", Geometry(DEVICE_WIDTH)),
+    ("height", Geometry(DEVICE_HEIGHT)),
+    ("layerId", Reference),
+    ("vendor", Text),
+    ("model", Text),
+    ("role", Text),
+    ("location", Text),
+    ("locationId", Reference),
+    ("managementIp", Text),
+    ("notes", Text),
+    ("descriptionHtml", Text),
+    ("iconScale", ANY),
+    ("labelHeight", ANY),
+    ("fill", Colour),
+    ("rackId", Reference),
+    ("ru", Integer(-MAX_RU, MAX_RU)),
+    ("ruSpan", Integer(-MAX_RU, MAX_RU)),
+    ("mount", Text),
+    ("side", Text),
+    ("bay", Text),
+    ("watts", ANY),
+    ("weightKg", ANY),
+    ("depthMm", ANY),
+    ("rackAccessory", Text),
+    ("topologyRole", Text),
+    ("priceUsd", ANY),
+    ("airflow", Text),
+    ("powerFeed", Text),
+    ("ratedAmps", ANY),
+    ("ratedVolts", ANY),
+    ("ratedPhases", Integer(0, u8::MAX as i64)),
+    ("ratedWatts", ANY),
+    ("status", Text),
+    ("serial", Text),
+    ("assetTag", Text),
+    ("owner", Text),
+    ("warrantyExpiry", Text),
+    ("locked", Flag),
+    ("z", ANY),
+    ("groupId", Reference),
+];
+
+const INTERFACE: &[(&str, Rule)] = &[
+    ("name", TextOr("")),
+    ("kind", Text),
+    ("speed", Text),
+    ("vlan", Integer(0, u16::MAX as i64)),
+    ("side", Text),
+    ("throughTo", Reference),
+    ("ip", Text),
+    ("notes", Text),
+];
+
+const LINK: &[(&str, Rule)] = &[
+    ("name", Text),
+    ("sourceId", Reference),
+    ("targetId", Reference),
+    ("sourceIfaceId", Reference),
+    ("targetIfaceId", Reference),
+    ("sourceInterface", Text),
+    ("targetInterface", Text),
+    ("linkType", Text),
+    ("bandwidth", Text),
+    ("mode", Text),
+    ("inferred", Flag),
+    ("layerId", Reference),
+    ("arrow", Text),
+    ("style", Text),
+    ("color", Colour),
+    ("width", ANY),
+    ("routing", Text),
+    ("splitVlans", Flag),
+    ("labelAt", Number(0., 1.)),
+    ("vlan", Text),
+    ("nativeVlan", Text),
+    ("lacp", Text),
+    ("circuitId", Text),
+];
+
+const OBJECT: &[(&str, Rule)] = &[
+    ("x", Geometry(0.)),
+    ("y", Geometry(0.)),
+    ("width", Geometry(100.)),
+    ("height", Geometry(40.)),
+    ("layerId", Reference),
+    ("z", ANY),
+    ("locked", Flag),
+    ("groupId", Reference),
+];
+const TEXT: &[(&str, Rule)] =
+    &[("fontSize", ANY), ("color", Colour), ("rackScope", Reference), ("role", Text)];
+const SHAPE: &[(&str, Rule)] =
+    &[("shape", TextOr("rect")), ("label", Text), ("fill", Colour), ("stroke", Colour)];
+const IMAGE: &[(&str, Rule)] = &[("opacity", Number(0., 1.))];
+
+const VLAN: &[(&str, Rule)] =
+    &[("vlanId", IntegerOr(0)), ("name", TextOr("")), ("color", Colour), ("zone", Text), ("notes", Text)];
+
+const SUBNET: &[(&str, Rule)] = &[
+    ("cidr", TextOr("")),
+    ("name", Text),
+    ("gateway", Text),
+    ("vlanId", Integer(i64::MIN, i64::MAX)),
+    ("zone", Text),
+    ("notes", Text),
+];
+
+const RACK: &[(&str, Rule)] = &[
+    ("name", TextOr("")),
+    ("ruHeight", IntegerOr(42)),
+    ("site", Text),
+    ("locationId", Reference),
+    ("notes", Text),
+    ("postType", Text),
+    ("widthIn", ANY),
+    ("presetId", Text),
+    ("maxWatts", ANY),
+    ("maxWeightKg", ANY),
+    ("depthMm", ANY),
+    ("order", ANY),
+    ("hideFaceplateText", Flag),
+];
+
+const CABLE: &[(&str, Rule)] = &[("color", ColourOr("#64748b")), ("label", Text), ("lengthFt", ANY)];
+const PORT: &[(&str, Rule)] = &[("deviceId", TextOr("")), ("ifaceId", TextOr(""))];
+const LOCATION: &[(&str, Rule)] = &[
+    ("name", TextOr("")),
+    ("kind", TextOr("site")),
+    ("parentId", Reference),
+    ("code", Text),
+    ("notes", Text),
+];
+const VIEW: &[(&str, Rule)] = &[("name", TextOr("")), ("projection", Text)];
+const RULE: &[(&str, Rule)] =
+    &[("toRole", TextOr("")), ("min", NumberOr(1.)), ("subnet", Text), ("pattern", Text)];
+const PROJECT: &[(&str, Rule)] = &[
+    ("name", TextOr("Untitled")),
+    ("createdAt", Text),
+    ("updatedAt", Text),
+    ("description", TextOr("")),
+    ("units", TextOr("px")),
+];
+
+fn apply(fields: &mut Fields, rules: &[(&str, Rule)], tally: &mut Tally) {
+    for (name, rule) in rules {
+        apply_one(fields, name, *rule, tally);
+    }
+}
+
+fn apply_one(fields: &mut Fields, name: &str, rule: Rule, tally: &mut Tally) {
+    let old = fields.get(name).filter(|v| !v.is_null());
+    let given = old.is_some();
+    // The value to store, or `None` to leave the field out.
+    let new: Option<Value> = match rule {
+        Text | Reference | TextOr(_) => match old {
+            Some(Value::String(text)) if text.is_empty() && matches!(rule, Reference) => {
+                fields.shift_remove(name);
+                return;
+            }
+            Some(Value::String(_)) => return,
+            Some(Value::Number(n)) => Some(n.to_string().into()),
+            _ => match rule {
+                TextOr(default) => Some(default.into()),
+                _ => None,
+            },
+        },
+        Number(..) | NumberOr(_) | Geometry(_) => {
+            let (low, high) = match rule {
+                Number(low, high) => (low, high),
+                Geometry(_) => (-MAX_COORD, MAX_COORD),
+                _ => (f64::MIN, f64::MAX),
+            };
+            let read = old.and_then(finite);
+            let kept = read.map(|n| n.clamp(low, high));
+            if read == kept && old.is_some_and(Value::is_number) {
+                return;
+            }
+            if matches!(rule, Geometry(_)) && kept.is_some() {
+                tally.geometry += 1;
+                fields.insert(name.into(), json!(kept));
+                return;
+            }
+            let default = match rule {
+                NumberOr(default) => Some(default),
+                Geometry(default) => {
+                    // A missing position is damage too, unlike a missing option.
+                    tally.values += usize::from(!given);
+                    Some(default)
+                }
+                _ => None,
+            };
+            kept.or(default).map(|n| json!(n))
+        }
+        Integer(..) | IntegerOr(_) => {
+            let (low, high) = if let Integer(low, high) = rule { (low, high) } else { (i64::MIN, i64::MAX) };
+            if old.and_then(Value::as_i64).is_some_and(|n| (low..=high).contains(&n)) {
+                return;
+            }
+            let read = old.and_then(finite);
+            // `as` saturates, and `finite` has ruled out NaN.
+            let kept = read.map(|n| (n.round() as i64).clamp(low, high));
+            // 42.0 is 42 written differently, not damage.
+            if let (Some(read), Some(kept)) = (read, kept)
+                && read == kept as f64
+                && old.is_some_and(Value::is_number)
+            {
+                fields.insert(name.into(), kept.into());
+                return;
+            }
+            let default = if let IntegerOr(default) = rule {
+                tally.values += usize::from(!given);
+                Some(default)
+            } else {
+                None
+            };
+            kept.or(default).map(Value::from)
+        }
+        Flag | FlagOr(_) => match old {
+            Some(Value::Bool(_)) => return,
+            _ => match rule {
+                FlagOr(default) => Some(default.into()),
+                _ => None,
+            },
+        },
+        Colour | ColourOr(_) => {
+            if old.and_then(Value::as_str).is_some_and(is_safe_colour) {
+                return;
+            }
+            tally.colours += usize::from(given);
+            match rule {
+                ColourOr(default) => {
+                    fields.insert(name.into(), default.into());
+                }
+                _ => {
+                    fields.shift_remove(name);
+                }
+            }
+            return;
+        }
+    };
+    tally.values += usize::from(given);
+    match new {
+        Some(value) => {
+            fields.insert(name.into(), value);
+        }
+        None => {
+            fields.shift_remove(name);
+        }
+    }
+}
+
+/// A finite number, also from text such as `"2"`.
+fn finite(value: &Value) -> Option<f64> {
+    match value {
+        Value::Number(n) => n.as_f64(),
+        Value::String(text) => text.trim().parse().ok(),
+        _ => None,
+    }
+    .filter(|n: &f64| n.is_finite())
+}
+
+/// Whether text is a plain colour. Above all, not `url(…)`: in an exported
+/// picture that would make the reader's program fetch something.
+pub fn is_safe_colour(text: &str) -> bool {
+    let text = text.trim();
+    let word = |s: &str, extra: &[char], max: usize| {
+        (1..=max).contains(&s.chars().count())
+            && s.chars().all(|c| c.is_ascii_alphanumeric() || extra.contains(&c))
+    };
+    if let Some(hex) = text.strip_prefix('#') {
+        return (3..=8).contains(&hex.len()) && hex.bytes().all(|b| b.is_ascii_hexdigit());
+    }
+    if let Some((name, inside)) = text.strip_suffix(')').and_then(|t| t.split_once('(')) {
+        return match name.to_ascii_lowercase().as_str() {
+            "rgb" | "rgba" | "hsl" | "hsla" => word(inside, &['-', '+', '.', ',', '%', ' ', '/'], 64),
+            "var" => inside.strip_prefix("--").is_some_and(|token| word(token, &['-', '_'], 64)),
+            _ => false,
+        };
+    }
+    (1..=32).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_alphabetic())
+}
+
+/// Whether an unusable picture address points outside the file.
+fn is_remote(href: &str) -> bool {
+    let href = href.trim_start();
+    let rest = match href.split_once(':') {
+        Some((scheme, rest)) if scheme.chars().all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c)) => {
+            rest
+        }
+        _ => href,
+    };
+    rest.starts_with("//")
+}
+
+/// Gives every object an id of its own.
+fn fix_id(fields: &mut Fields, seen: &mut HashSet<String>, tally: &mut Tally) {
+    if let Some(Value::Number(n)) = fields.get("id") {
+        let id = n.to_string();
+        fields.insert("id".into(), id.into());
+        tally.values += 1;
+    }
+    let sound = fields.get("id").and_then(Value::as_str).filter(|id| !id.is_empty());
+    match sound {
+        Some(id) if seen.insert(id.to_owned()) => {}
+        _ => {
+            fields.insert("id".into(), Id::new().as_str().into());
+            tally.new_ids += 1;
+        }
+    }
+}
+
+/// Reads one collection. `fix` finishes an entry off; returning false leaves the
+/// entry out without counting it here.
+fn read_list<T: Entity + DeserializeOwned>(
+    root: &mut Fields,
+    name: &str,
+    words: (&'static str, &'static str),
+    rules: &[(&str, Rule)],
+    tally: &mut Tally,
+    mut fix: impl FnMut(&mut Fields, &mut Tally) -> bool,
+) -> Entities<T> {
+    let mut seen = HashSet::new();
+    let mut entities = Entities::new();
+    for value in take_list(root, name, tally) {
+        let Value::Object(mut fields) = value else {
+            tally.drop(words);
+            continue;
+        };
+        apply(&mut fields, rules, tally);
+        if !fix(&mut fields, tally) {
+            continue;
+        }
+        // Last, so an entry that is left out does not claim its id.
+        fix_id(&mut fields, &mut seen, tally);
+        match serde_json::from_value(Value::Object(fields)) {
+            Ok(entity) => {
+                entities.insert(entity);
+            }
+            Err(_) => tally.drop(words),
+        }
+    }
+    entities
+}
+
+fn take_list(root: &mut Fields, name: &str, tally: &mut Tally) -> Vec<Value> {
+    match root.shift_remove(name) {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(list)) => list,
+        Some(_) => {
+            tally.unread_lists += 1;
+            Vec::new()
+        }
+    }
+}
+
+/// Declared rule ids.
+fn take_words(root: &mut Fields, name: &str, tally: &mut Tally) -> Vec<String> {
+    let mut words = Vec::new();
+    for value in take_list(root, name, tally) {
+        match value {
+            Value::String(word) => words.push(word),
+            _ => tally.values += 1,
+        }
+    }
+    words
+}
+
+fn read_document(root: &mut Fields, version: u32, tally: &mut Tally) -> Document {
+    let keep = |_: &mut Fields, _: &mut Tally| true;
+    let mut next_order = 0;
+    let mut layers: Entities<Layer> =
+        read_list(root, "layers", ("layer", "layers"), LAYER, tally, |layer, _| {
+            layer.entry("order").or_insert(next_order.into());
+            next_order += 1;
+            true
+        });
+    if layers.is_empty() {
+        layers.insert(Layer::new("Default", 0.));
+        tally.values += 1;
+    }
+    let first_layer = layers.at(0).map(|l| l.id.to_string()).unwrap_or_default();
+    let on_a_layer = |fields: &mut Fields| {
+        fields.entry("layerId").or_insert_with(|| first_layer.as_str().into());
+    };
+
+    let devices = read_list(root, "devices", ("device", "devices"), DEVICE, tally, |device, tally| {
+        on_a_layer(device);
+        fix_device(device, version, tally);
+        true
+    });
+    let links = read_list(root, "links", ("link", "links"), LINK, tally, |link, tally| {
+        on_a_layer(link);
+        if !link.contains_key("sourceId") || !link.contains_key("targetId") {
+            tally.drop(("link", "links"));
+            return false;
+        }
+        link.insert("kind".into(), "link".into());
+        fix_waypoints(link, tally);
+        true
+    });
+    let objects: Entities<CanvasObject> =
+        read_list(root, "objects", ("note or shape", "notes or shapes"), OBJECT, tally, |object, tally| {
+            on_a_layer(object);
+            fix_object(object, version, tally)
+        });
+
+    Document {
+        schema_version: SCHEMA_VERSION,
+        app_version: match root.shift_remove("appVersion") {
+            Some(Value::String(version)) => version,
+            _ => String::new(),
+        },
+        project: read_project(root, tally),
+        layers,
+        devices,
+        links,
+        objects,
+        vlans: read_list(root, "vlans", ("VLAN", "VLANs"), VLAN, tally, keep),
+        subnets: read_list(root, "subnets", ("subnet", "subnets"), SUBNET, tally, keep),
+        racks: read_list(root, "racks", ("rack", "racks"), RACK, tally, |rack, tally| {
+            let height = rack.get("ruHeight").and_then(Value::as_i64).unwrap_or(1);
+            let limited = height.clamp(1, Rack::MAX_UNITS.into());
+            if limited < height {
+                tally.rack_heights += 1;
+            } else if limited > height {
+                tally.values += 1;
+            }
+            rack.insert("ruHeight".into(), limited.into());
+            true
+        }),
+        rack_cables: read_list(root, "rackCables", ("cable", "cables"), CABLE, tally, |cable, tally| {
+            for end in ["aEnd", "bEnd"] {
+                match cable.get_mut(end) {
+                    Some(Value::Object(port)) => apply(port, PORT, tally),
+                    _ => {
+                        tally.drop(("cable", "cables"));
+                        return false;
+                    }
+                }
+            }
+            true
+        }),
+        locations: read_list(root, "locations", ("location", "locations"), LOCATION, tally, keep),
+        views: read_list(root, "views", ("view", "views"), VIEW, tally, |view, tally| {
+            fix_view(view, tally);
+            true
+        }),
+        invariants: take_words(root, "invariants", tally),
+        custom_rules: read_list(root, "customRules", ("rule", "rules"), RULE, tally, |rule, tally| {
+            let sound = ["kind", "fromRole"].iter().all(|f| rule.get(*f).is_some_and(Value::is_string));
+            if !sound {
+                tally.drop(("rule", "rules"));
+            }
+            sound
+        }),
+        enforced_rules: root.contains_key("enforcedRules").then(|| take_words(root, "enforcedRules", tally)),
+        // Reserved by the format, so passed through whatever they hold.
+        interfaces: take_reserved(root, "interfaces"),
+        assets: take_reserved(root, "assets"),
+        custom_fields: take_reserved(root, "customFields"),
+        other: {
+            root.shift_remove("schemaVersion");
+            std::mem::take(root)
+        },
+    }
+}
+
+fn take_reserved(root: &mut Fields, name: &str) -> Vec<Value> {
+    match root.shift_remove(name) {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(list)) => list,
+        Some(other) => vec![other],
+    }
+}
+
+fn read_project(root: &mut Fields, tally: &mut Tally) -> ProjectMeta {
+    let mut fields = match root.shift_remove("project") {
+        Some(Value::Object(fields)) => fields,
+        _ => Map::new(),
+    };
+    apply(&mut fields, PROJECT, tally);
+    fix_id(&mut fields, &mut HashSet::new(), tally);
+    for stamp in ["createdAt", "updatedAt"] {
+        fields.entry(stamp).or_insert_with(|| now().into());
+    }
+    serde_json::from_value(Value::Object(fields)).unwrap_or_else(|_| {
+        tally.values += 1;
+        Document::new("Untitled").project
+    })
+}
+
+fn fix_device(device: &mut Fields, version: u32, tally: &mut Tally) {
+    device.insert("kind".into(), "device".into());
+
+    // Types we do not know draw as a plain device and are kept, but free text has
+    // no business being one.
+    let is_key = |t: &str| {
+        t.len() <= 64
+            && t.starts_with(|c: char| c.is_ascii_alphanumeric())
+            && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    };
+    if !device.get("type").and_then(Value::as_str).is_some_and(is_key) {
+        device.insert("type".into(), "generic".into());
+        tally.values += 1;
+    }
+
+    // Schema 3 added the exact slot. Earlier racks were all front and full width.
+    if version < 3 && device.contains_key("rackId") {
+        for (field, value) in [("mount", "rack"), ("side", "front"), ("bay", "full")] {
+            device.entry(field).or_insert(value.into());
+        }
+    }
+
+    let ports = take_list(device, "interfaces", tally);
+    let mut kept = Vec::with_capacity(ports.len());
+    for port in ports {
+        let Value::Object(mut port) = port else {
+            tally.drop(("port", "ports"));
+            continue;
+        };
+        apply(&mut port, INTERFACE, tally);
+        // Repeated port ids are left alone: which port a link means is unknowable.
+        fix_id(&mut port, &mut HashSet::new(), tally);
+        kept.push(Value::Object(port));
+    }
+    device.insert("interfaces".into(), kept.into());
+}
+
+fn fix_waypoints(link: &mut Fields, tally: &mut Tally) {
+    if !link.contains_key("waypoints") {
+        return;
+    }
+    let mut points = Vec::new();
+    for value in take_list(link, "waypoints", tally) {
+        let coordinate = |axis| value.get(axis).and_then(Value::as_f64);
+        let (Some(x), Some(y)) = (coordinate("x"), coordinate("y")) else {
+            tally.values += 1;
+            continue;
+        };
+        let limited = [x, y].map(|n| n.clamp(-MAX_COORD, MAX_COORD));
+        tally.geometry += usize::from(limited[0] != x) + usize::from(limited[1] != y);
+        points.push(json!({"x": limited[0], "y": limited[1]}));
+    }
+    link.insert("waypoints".into(), points.into());
+}
+
+/// Returns false for an object that cannot be shown.
+fn fix_object(object: &mut Fields, version: u32, tally: &mut Tally) -> bool {
+    match object.get("kind").and_then(Value::as_str) {
+        Some("text") => {
+            apply(object, TEXT, tally);
+            fix_blocks(object, version, tally);
+            fix_leader(object, tally);
+            fix_anchor(object, tally);
+            true
+        }
+        Some("shape") => {
+            apply(object, SHAPE, tally);
+            true
+        }
+        Some("image") => {
+            apply(object, IMAGE, tally);
+            let href = object.get("href").and_then(Value::as_str).unwrap_or_default();
+            let embedded = is_embedded_image(href);
+            if is_remote(href) {
+                tally.remote_images += 1;
+            } else if !embedded {
+                tally.unusable_images += 1;
+            }
+            embedded
+        }
+        // A kind from a newer version: not drawn, but kept for it.
+        Some(kind) if !kind.is_empty() => true,
+        _ => {
+            tally.drop(("note or shape", "notes or shapes"));
+            false
+        }
+    }
+}
+
+/// Schema 4 folded a note's heading, subheading and text into ordered blocks.
+fn fix_blocks(object: &mut Fields, version: u32, tally: &mut Tally) {
+    let blocks = match object.get_mut("blocks").map(Value::take) {
+        Some(Value::Array(blocks)) => {
+            if version < 4 {
+                for old in ["heading", "subheading", "text"] {
+                    object.shift_remove(old);
+                }
+            }
+            blocks.into_iter().filter_map(|block| fix_block(block, tally)).collect()
+        }
+        damaged => {
+            tally.values += usize::from(damaged.is_some_and(|v| !v.is_null()));
+            let mut old = |field| match object.shift_remove(field) {
+                Some(Value::String(text)) => text,
+                _ => String::new(),
+            };
+            let line = |text: &str| match text {
+                "" => json!([]),
+                text => json!([{"text": text}]),
+            };
+            let mut blocks = Vec::new();
+            for kind in ["heading", "subheading"] {
+                let text = old(kind);
+                if !text.is_empty() {
+                    blocks.push(json!({"kind": kind, "spans": line(&text)}));
+                }
+            }
+            let body = old("text");
+            if !body.is_empty() || blocks.is_empty() {
+                blocks.extend(body.split('\n').map(|l| json!({"kind": "paragraph", "spans": line(l)})));
+            }
+            blocks
+        }
+    };
+    object.insert("blocks".into(), blocks.into());
+}
+
+fn fix_block(block: Value, tally: &mut Tally) -> Option<Value> {
+    let Value::Object(mut block) = block else {
+        tally.values += 1;
+        return None;
+    };
+    apply_one(&mut block, "align", Text, tally);
+    let kind = block.get("kind").and_then(Value::as_str).unwrap_or_default().to_owned();
+    let sound = match kind.as_str() {
+        "code" => block.get("text").is_some_and(Value::is_string),
+        "bullets" | "numbers" => match block.get_mut("items").map(Value::take) {
+            Some(Value::Array(items)) => {
+                let items: Vec<Value> = items.into_iter().filter_map(|item| fix_spans(item, tally)).collect();
+                block.insert("items".into(), items.into());
+                true
+            }
+            _ => false,
+        },
+        _ => {
+            let spans = block.get_mut("spans").map(Value::take).unwrap_or_default();
+            block.insert("spans".into(), fix_spans(spans, tally)?);
+            if !matches!(kind.as_str(), "heading" | "subheading" | "paragraph") {
+                block.insert("kind".into(), "paragraph".into());
+                tally.values += 1;
+            }
+            true
+        }
+    };
+    if !sound {
+        tally.values += 1;
+        return None;
+    }
+    Some(Value::Object(block))
+}
+
+fn fix_spans(spans: Value, tally: &mut Tally) -> Option<Value> {
+    let Value::Array(spans) = spans else {
+        tally.values += 1;
+        return None;
+    };
+    let mut kept = Vec::with_capacity(spans.len());
+    for mut span in spans {
+        if !span.get("text").is_some_and(Value::is_string) {
+            tally.values += 1;
+            continue;
+        }
+        if let Some(fields) = span.as_object_mut()
+            && fields.contains_key("marks")
+        {
+            let marks = take_words(fields, "marks", tally);
+            fields.insert("marks".into(), marks.into());
+        }
+        kept.push(span);
+    }
+    Some(kept.into())
+}
+
+fn fix_leader(object: &mut Fields, tally: &mut Tally) {
+    let Some(leader) = object.get_mut("leader") else { return };
+    let sound = leader.get("dash").is_some_and(Value::is_string)
+        && leader.get("width").is_some_and(|width| finite(width).is_some());
+    match leader {
+        Value::Object(fields) if sound => {
+            apply(fields, &[("width", ANY), ("color", ColourOr("#2563eb"))], tally);
+        }
+        damaged => {
+            tally.values += usize::from(!damaged.is_null());
+            object.shift_remove("leader");
+        }
+    }
+}
+
+fn fix_anchor(object: &mut Fields, tally: &mut Tally) {
+    let Some(anchor) = object.get("anchor") else { return };
+    let is_number = |axis| anchor.get(axis).is_some_and(Value::is_number);
+    let sound = match anchor.get("type").and_then(Value::as_str) {
+        Some("device") => anchor.get("id").is_some_and(Value::is_string),
+        Some("point") => is_number("x") && is_number("y"),
+        _ => false,
+    };
+    if !sound {
+        tally.values += usize::from(!anchor.is_null());
+        object.shift_remove("anchor");
+    }
+}
+
+fn fix_view(view: &mut Fields, tally: &mut Tally) {
+    let hidden = take_words(view, "hiddenLayers", tally);
+    view.insert("hiddenLayers".into(), hidden.into());
+
+    let Some(camera) = view.get("camera") else { return };
+    let within = |field, limit: f64| {
+        camera
+            .get(field)
+            .and_then(Value::as_f64)
+            .is_some_and(|n| n.abs() <= limit && (n > 0. || field != "scale"))
+    };
+    if !(within("tx", 1e12) && within("ty", 1e12) && within("scale", 1e3)) {
+        tally.values += usize::from(!camera.is_null());
+        view.shift_remove("camera");
+    }
+}

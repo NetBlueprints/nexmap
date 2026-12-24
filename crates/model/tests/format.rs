@@ -61,3 +61,81 @@ fn a_new_document_round_trips() {
     let text = serde_json::to_string(&document).unwrap();
     assert_eq!(serde_json::from_str::<Document>(&text).unwrap(), document);
 }
+
+/// Every key in an object must appear once. Parsed JSON hides repeats, so this
+/// looks at the text itself.
+fn assert_no_repeated_keys(text: &str) {
+    struct Strict;
+    impl<'de> serde::de::Visitor<'de> for Strict {
+        type Value = ();
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("any JSON")
+        }
+        fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+            let mut seen = std::collections::HashSet::new();
+            while let Some(key) = map.next_key::<String>()? {
+                assert!(seen.insert(key.clone()), "{key} is written twice");
+                map.next_value::<Any>()?;
+            }
+            Ok(())
+        }
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
+            while seq.next_element::<Any>()?.is_some() {}
+            Ok(())
+        }
+        fn visit_bool<E>(self, _: bool) -> Result<(), E> {
+            Ok(())
+        }
+        fn visit_i64<E>(self, _: i64) -> Result<(), E> {
+            Ok(())
+        }
+        fn visit_u64<E>(self, _: u64) -> Result<(), E> {
+            Ok(())
+        }
+        fn visit_f64<E>(self, _: f64) -> Result<(), E> {
+            Ok(())
+        }
+        fn visit_str<E>(self, _: &str) -> Result<(), E> {
+            Ok(())
+        }
+        fn visit_unit<E>(self) -> Result<(), E> {
+            Ok(())
+        }
+    }
+    struct Any;
+    impl<'de> serde::Deserialize<'de> for Any {
+        fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+            d.deserialize_any(Strict).map(|()| Any)
+        }
+    }
+    assert!(serde_json::from_str::<Any>(text).is_ok());
+}
+
+#[test]
+fn an_edited_note_saves_the_edit_and_nothing_twice() {
+    let mut document: Document = serde_json::from_value(sample()).unwrap();
+    document.objects.update("t", |note| {
+        if let ObjectContent::Text { font_size, anchor, .. } = &mut note.content {
+            (*font_size, *anchor) = (Some(22.), None);
+        }
+    });
+    let text = serde_json::to_string(&document).unwrap();
+    assert_no_repeated_keys(&text);
+    let saved: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(saved["objects"][0]["fontSize"], 22.);
+    assert!(saved["objects"][0].get("anchor").is_none());
+    assert_eq!(serde_json::from_str::<Document>(&text).unwrap(), document);
+}
+
+#[test]
+fn a_kind_of_object_from_a_newer_version_is_kept() {
+    let mut file = sample();
+    file["objects"][1]["kind"] = json!("hologram");
+    file["objects"][1]["beam"] = json!({"angle": 3});
+    let bytes = serde_json::to_vec(&file).unwrap();
+    let document = nexmap_model::load(&bytes).unwrap().document;
+    let saved: Value = serde_json::from_str(&nexmap_model::to_json(&document).unwrap()).unwrap();
+    for field in ["kind", "shape", "beam", "layerId"] {
+        assert_eq!(saved["objects"][1][field], file["objects"][1][field], "{field}");
+    }
+}
