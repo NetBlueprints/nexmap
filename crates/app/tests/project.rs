@@ -382,3 +382,210 @@ async fn shortcuts_work_after_what_was_clicked_has_gone(cx: &mut TestAppContext)
     settle(&store, cx).await;
     assert!(shell.read_with(cx, |shell, _| shell.is_home()));
 }
+
+async fn draft_names(store: &Entity<Store>, cx: &mut TestAppContext) -> Vec<String> {
+    settle(store, cx).await;
+    store
+        .read_with(cx, |s, cx| {
+            s.read(cx, |l| {
+                Ok(l.projects(&Default::default())?
+                    .into_iter()
+                    .filter(|p| p.has_draft)
+                    .map(|p| p.name)
+                    .collect())
+            })
+        })
+        .await
+        .unwrap()
+}
+
+/// A project with a draft whose file has since changed on disk.
+async fn stale_draft(home: &Home, store: &Entity<Store>, cx: &mut TestAppContext) -> Id {
+    let project = create(store, cx).await;
+    let id = project.read_with(cx, |p, _| p.id().clone());
+    rename(&project, "HOURS OF WORK", cx);
+    project.update(cx, |p, cx| p.keep(cx));
+    settle(store, cx).await;
+    drop(project);
+    cx.update(|_| {});
+    let file = home.files().remove(0);
+    let t = fs::read_to_string(&file).unwrap().replace("Branch", "Theirs");
+    fs::write(&file, t).unwrap();
+    assert_eq!(draft_names(store, cx).await.len(), 1);
+    id
+}
+
+#[gpui_kit::test]
+async fn opening_a_project_never_destroys_work_it_did_not_put_back(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let store = home.store(cx);
+    let id = stale_draft(&home, &store, cx).await;
+    let wanted = id.clone();
+    let (window, shell) = at_home(&store, cx).await;
+    window.update(cx, |_, w, cx| shell.update(cx, |s, cx| s.open_project(id, Then::Show, w, cx))).unwrap();
+    settle(&store, cx).await;
+    assert!(shell.read_with(cx, |s, _| s.project().is_some()));
+    window.update(cx, |_, w, cx| shell.update(cx, |s, cx| s.go_home(w, cx))).unwrap();
+    let kept = store
+        .read_with(cx, |s, cx| {
+            s.read(cx, move |l| {
+                let versions = l.versions(&wanted)?;
+                versions
+                    .iter()
+                    .map(|v| Ok(l.load_version(&wanted, &v.id)?.project.name))
+                    .collect::<Result<Vec<_>, _>>()
+            })
+        })
+        .await
+        .unwrap();
+    assert!(kept.iter().any(|name| name == "HOURS OF WORK"), "only {kept:?} left");
+}
+
+#[gpui_kit::test]
+async fn restoring_a_version_keeps_unsaved_work_in_the_history(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let store = home.store(cx);
+    let project = create(&store, cx).await;
+    let id = project.read_with(cx, |p, _| p.id().clone());
+    let i = id.clone();
+    drop(project);
+    cx.update(|_| {});
+    let version = store
+        .update(cx, |s, cx| {
+            s.write(cx, move |l| {
+                let o = l.open_project(&i, None, Mode::Edit)?;
+                let v =
+                    l.add_version(&o.project, &o.document, nexmap_library::VersionReason::Named, Some("v"))?;
+                let mut d = o.document.clone();
+                d.project.name = "HOURS OF WORK".into();
+                l.save_draft(&o.project, &d)?;
+                Ok(v.unwrap())
+            })
+        })
+        .await
+        .unwrap();
+    let (window, shell) = at_home(&store, cx).await;
+    window
+        .update(cx, |_, w, cx| {
+            shell.update(cx, |s, cx| s.open_project(id.clone(), Then::Restore(version), w, cx))
+        })
+        .unwrap();
+    settle(&store, cx).await;
+    let p = shell.read_with(cx, |s, _| s.project().cloned()).unwrap();
+    p.update(cx, |p, cx| p.save(OnConflict::Stop, cx));
+    settle(&store, cx).await;
+    drop(p);
+    window.update(cx, |_, w, cx| shell.update(cx, |s, cx| s.go_home(w, cx))).unwrap();
+    settle(&store, cx).await;
+    let i = id.clone();
+    let names = store
+        .read_with(cx, |s, cx| {
+            s.read(cx, move |l| {
+                let mut n = vec![l.open_project(&i, None, Mode::View)?.document.project.name];
+                for v in l.versions(&i)? {
+                    n.push(l.load_version(&i, &v.id)?.project.name);
+                }
+                Ok(n)
+            })
+        })
+        .await
+        .unwrap();
+    assert!(names.iter().any(|n| n == "HOURS OF WORK"), "only {names:?} left");
+}
+
+#[gpui_kit::test]
+async fn edits_made_while_a_new_project_is_being_written_survive(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let store = home.store(cx);
+    let (window, shell) = at_home(&store, cx).await;
+    window.update(cx, |_, w, cx| shell.update(cx, |s, cx| s.create(Document::new("Branch"), w, cx))).unwrap();
+    // The canvas is up and editable at once.
+    let d = shell.read_with(cx, |s, _| s.diagram()).unwrap();
+    let session = d.read_with(cx, |d, _| d.session().clone());
+    session.update(cx, |s, cx| s.edit("e", cx, |d| d.project.name = "EDITED".into()));
+    settle(&store, cx).await;
+    settle(&store, cx).await;
+    let p = shell.read_with(cx, |s, _| s.project().cloned()).unwrap();
+    assert_eq!(name(&p, cx), "EDITED");
+}
+
+#[gpui_kit::test]
+async fn edits_made_while_another_project_opens_survive(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let store = home.store(cx);
+    let other = create(&store, cx).await.read_with(cx, |p, _| p.id().clone());
+    cx.update(|_| {});
+    let (window, shell) = at_home(&store, cx).await;
+    window.update(cx, |_, w, cx| shell.update(cx, |s, cx| s.create(Document::new("First"), w, cx))).unwrap();
+    settle(&store, cx).await;
+    let p = shell.read_with(cx, |s, _| s.project().cloned()).unwrap();
+    // open_path / leave_for both `keep`, then open in the background.
+    window
+        .update(cx, |_, w, cx| {
+            shell.update(cx, |s, cx| {
+                p.update(cx, |p, cx| p.keep(cx));
+                s.open_project(other, Then::Show, w, cx)
+            })
+        })
+        .unwrap();
+    let session = p.read_with(cx, |p, _| p.session.clone());
+    drop(p);
+    session.update(cx, |s, cx| s.edit("e", cx, |d| d.project.name = "EDITED".into()));
+    drop(session);
+    settle(&store, cx).await;
+    cx.executor().advance_clock(Duration::from_secs(20));
+    assert_eq!(draft_names(&store, cx).await, ["First"]);
+}
+
+#[gpui_kit::test]
+async fn closing_the_window_keeps_the_last_edit(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let store = home.store(cx);
+    let (window, shell) = at_home(&store, cx).await;
+    // As main.rs does.
+    cx.update(|cx| {
+        cx.on_window_closed(|cx, _| {
+            if cx.windows().is_empty() {
+                cx.quit()
+            }
+        })
+        .detach()
+    });
+    window.update(cx, |_, w, cx| shell.update(cx, |s, cx| s.create(Document::new("First"), w, cx))).unwrap();
+    settle(&store, cx).await;
+    let p = shell.read_with(cx, |s, _| s.project().cloned()).unwrap();
+    rename(&p, "EDITED", cx);
+    drop(p);
+    drop(shell);
+    window.update(cx, |_, w, _| w.remove_window()).unwrap();
+    cx.update(|_| {});
+    cx.update(|cx| cx.shutdown());
+    drop(store);
+    let places = Places { data: home.0.path().join("data"), library: home.0.path().join("designs") };
+    std::thread::sleep(Duration::from_millis(300));
+    let (l, _) = nexmap_library::Library::open(places).unwrap();
+    assert_eq!(l.projects(&Default::default()).unwrap().iter().filter(|p| p.has_draft).count(), 1);
+}
+
+#[gpui_kit::test]
+async fn a_project_can_be_opened_again_after_a_conflict(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let store = home.store(cx);
+    let (window, shell) = at_home(&store, cx).await;
+    window.update(cx, |_, w, cx| shell.update(cx, |s, cx| s.create(Document::new("Branch"), w, cx))).unwrap();
+    settle(&store, cx).await;
+    let p = shell.read_with(cx, |s, _| s.project().cloned()).unwrap();
+    let id = p.read_with(cx, |p, _| p.id().clone());
+    let file = home.files().remove(0);
+    let t = fs::read_to_string(&file).unwrap().replace("Branch", "Theirs");
+    fs::write(&file, t).unwrap();
+    rename(&p, "Mine", cx);
+    p.update(cx, |p, cx| p.save(OnConflict::Stop, cx));
+    settle(&store, cx).await;
+    drop(p);
+    window.update(cx, |_, w, cx| shell.update(cx, |s, cx| s.go_home(w, cx))).unwrap();
+    settle(&store, cx).await;
+    window.update(cx, |_, w, cx| shell.update(cx, |s, cx| s.open_project(id, Then::Show, w, cx))).unwrap();
+    settle(&store, cx).await;
+    assert!(shell.read_with(cx, |s, _| s.project().is_some()), "locked out by its own notification");
+}

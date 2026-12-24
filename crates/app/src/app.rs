@@ -409,6 +409,7 @@ impl Shell {
             ready: true,
             waiting: Vec::new(),
             opening: None,
+            closing: false,
             transfer: crate::shell::transfers(window, cx),
         };
         shell.show(document, window, cx);
@@ -437,7 +438,9 @@ impl Shell {
     }
 
     pub(crate) fn listen(&self, el: Div, cx: &mut Context<Self>) -> Div {
-        el.on_action(cx.listener(|this, _: &OpenPalette, window, cx| this.open_palette(window, cx)))
+        // Quitting closes the window, which waits for the last edits to be stored.
+        el.on_action(cx.listener(|this, _: &Quit, window, cx| this.close(window, cx)))
+            .on_action(cx.listener(|this, _: &OpenPalette, window, cx| this.open_palette(window, cx)))
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings(window, cx)))
             .on_action(cx.listener(|this, _: &ShowShortcuts, window, cx| {
                 this.open_help(HelpPage::Shortcuts, window, cx);

@@ -37,6 +37,13 @@ impl Store {
             rebuilt: !matches!(state, CatalogueState::Ready | CatalogueState::New),
             last: RefCell::default(),
         });
+        // Work asked for in the last moment, such as a draft of a project that has
+        // just closed, still has to reach the disk.
+        cx.on_app_quit({
+            let store = store.clone();
+            move |cx| store.read(cx).settled(cx)
+        })
+        .detach();
         cx.set_global(GlobalStore(store.clone()));
         Ok(store)
     }
@@ -50,6 +57,14 @@ impl Store {
     /// there is a window to hold up.
     pub fn now<T>(&self, work: impl FnOnce(&mut Library) -> Result<T, Error>) -> Result<T, Error> {
         work(&mut self.library.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// Resolves once everything asked for so far has been done.
+    pub fn settled(&self, cx: &App) -> Task<()> {
+        let done = self.read(cx, |_| Ok(()));
+        cx.background_spawn(async move {
+            let _ = done.await;
+        })
     }
 
     /// Reads from the library.

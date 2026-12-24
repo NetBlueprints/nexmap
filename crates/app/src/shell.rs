@@ -14,7 +14,7 @@ use gpui_kit::{
 };
 use jiff::{Timestamp, tz::TimeZone};
 use nexmap_art::Icon;
-use nexmap_library::{Error, Mode, NewProject, OnConflict, Opened, Version, VersionReason};
+use nexmap_library::{Error, NewProject, OnConflict, Opened, Version, VersionReason};
 use nexmap_model::{Document, Id};
 use nexmap_plan::templates;
 use serde_json::json;
@@ -28,7 +28,7 @@ use crate::{
     home::{Home, HomeEvent},
     intro::{Finished, Intro, Place},
     keys::{GoHome, Save},
-    project::{Project, SaveState, StateChanged},
+    project::{self, Project, SaveState, StateChanged},
     rack::{RackDesigner, RackEvent},
     settings::{self, PROFILE},
     store::Store,
@@ -84,6 +84,8 @@ pub struct Shell {
     pub(crate) waiting: Vec<PathBuf>,
     /// The project being opened. Asking again, as a double-click does, is ignored.
     pub(crate) opening: Option<Id>,
+    /// Waiting for the last edits to be stored.
+    pub(crate) closing: bool,
     /// The export and import windows, over whatever is showing.
     pub(crate) transfer: Entity<Transfer>,
 }
@@ -92,6 +94,11 @@ impl Shell {
     /// Shows the opening to a new person, and the library to anyone else.
     pub fn start(window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.on_focus_lost(window, Self::refocus).detach();
+        let shell = cx.weak_entity();
+        window.on_window_should_close(cx, move |window, cx| {
+            // `close` closes the window itself, a moment later.
+            shell.update(cx, |shell, cx| shell.close(window, cx)).is_err()
+        });
         let Some(store) = Store::global(cx) else {
             return Self::first_launch(window, cx);
         };
@@ -124,6 +131,7 @@ impl Shell {
             ready: false,
             waiting: Vec::new(),
             opening: None,
+            closing: false,
             transfer: transfers(window, cx),
         }
     }
@@ -157,6 +165,7 @@ impl Shell {
             ready: false,
             waiting: Vec::new(),
             opening: None,
+            closing: false,
             transfer: transfers(window, cx),
         }
     }
@@ -172,7 +181,79 @@ impl Shell {
         let opened = store.update(cx, |store, cx| {
             store.write(cx, move |l| l.create_project(document, &NewProject::default()))
         });
-        self.take_over(opened, store, window, cx);
+        let Some(session) = self.session() else { return };
+        cx.spawn_in(window, async move |this, cx| {
+            let opened = opened.await;
+            let _ = this.update_in(cx, |this, window, cx| match opened {
+                Ok(opened) => {
+                    // The drawing has been open to edits all along, so it stays, and
+                    // the file joins it. If the person has moved on, the project still
+                    // takes those edits, and keeps them as it closes.
+                    let project = Project::attach(opened, session.clone(), store, cx);
+                    if this.session().as_ref() == Some(&session) {
+                        this.give_file(project, window, cx);
+                    }
+                }
+                Err(error) => warn(format!("{error} Your work will not be saved."), window, cx),
+            });
+        })
+        .detach();
+    }
+
+    /// The design on screen, whether or not it has a file yet.
+    fn session(&self) -> Option<Entity<Session>> {
+        match &self.stage {
+            Stage::Design(design) => Some(design.session.clone()),
+            _ => None,
+        }
+    }
+
+    /// Joins a file to the design on screen, and follows how saving it goes.
+    fn give_file(&mut self, project: Entity<Project>, window: &mut Window, cx: &mut Context<Self>) {
+        let followed = cx.subscribe_in(&project, window, |this, project, _: &StateChanged, window, cx| {
+            match project.read(cx).state().clone() {
+                SaveState::Failed(reason) => warn(reason, window, cx),
+                SaveState::Conflict(reason) => conflict(project, reason, window, cx),
+                _ => {}
+            }
+            this.show_state(window, cx);
+        });
+        let Stage::Design(design) = &mut self.stage else { return };
+        design._events.push(followed);
+        design.project = Some(project.clone());
+        let session = design.session.clone();
+        self.transfer.update(cx, |transfer, cx| transfer.attach(session, Some(project), cx));
+        self.show_state(window, cx);
+        cx.notify();
+    }
+
+    /// Closes the window once the last edits have reached the disk.
+    pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(store) = Store::global(cx) else { return window.remove_window() };
+        if std::mem::replace(&mut self.closing, true) {
+            return;
+        }
+        let kept = match self.project() {
+            Some(project) => project.update(cx, Project::keep_now),
+            None => Task::ready(Ok(())),
+        };
+        cx.spawn_in(window, async move |this, cx| {
+            let kept = kept.await;
+            // A project still being made has its file to write first.
+            let settled = store.read_with(cx, |store, cx| store.settled(cx));
+            settled.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.closing = false;
+                match kept {
+                    Ok(()) => window.remove_window(),
+                    Err(error) => {
+                        let shell = cx.weak_entity();
+                        close_anyway(shell, error, window, cx);
+                    }
+                }
+            });
+        })
+        .detach();
     }
 
     /// Shows the library. Unsaved work in the open project is kept, not saved:
@@ -230,8 +311,8 @@ impl Shell {
         };
         let opened = store.update(cx, |store, cx| {
             store.write(cx, move |library| {
-                let opened =
-                    library.open_project(&wanted, password.as_ref().map(|p| p.as_str()), Mode::Edit)?;
+                let password = password.as_ref().map(|p| p.as_str());
+                let opened = project::open(library, &wanted, password, restore.is_some())?;
                 let earlier = match restore {
                     Some(version) => {
                         // Nothing is lost by restoring: the design as it is now goes
@@ -361,7 +442,7 @@ impl Shell {
         }
         if set_back {
             warn(
-                "There is unsaved work from before this file was changed elsewhere. It has not been applied.",
+                "This file was changed elsewhere, so your unsaved work was not put back. It is in the project's versions as Unsaved work.",
                 window,
                 cx,
             );
@@ -370,25 +451,6 @@ impl Shell {
             warn(repairs, window, cx);
         }
         session
-    }
-
-    fn take_over(
-        &mut self,
-        opened: Task<Result<Opened, Error>>,
-        store: Entity<Store>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        cx.spawn_in(window, async move |this, cx| {
-            let opened = opened.await;
-            let _ = this.update_in(cx, |this, window, cx| match opened {
-                Ok(opened) => {
-                    this.welcome(opened, store, window, cx);
-                }
-                Err(error) => warn(format!("{error} Your work will not be saved."), window, cx),
-            });
-        })
-        .detach();
     }
 
     /// Shows a design that belongs to no file.
@@ -411,7 +473,7 @@ impl Shell {
     ) {
         let diagram = cx.new(|cx| Workbench::new(session.clone(), window, cx));
         diagram.focus_handle(cx).focus(window, cx);
-        let mut events = vec![cx.subscribe_in(
+        let events = vec![cx.subscribe_in(
             &diagram,
             window,
             |this, _, event: &WorkbenchEvent, window, cx| match event {
@@ -431,20 +493,10 @@ impl Shell {
                 }
             },
         )];
-        if let Some(project) = &project {
-            events.push(cx.subscribe_in(project, window, |this, project, _: &StateChanged, window, cx| {
-                match project.read(cx).state().clone() {
-                    SaveState::Failed(reason) => warn(reason, window, cx),
-                    SaveState::Conflict(reason) => conflict(project.clone(), reason, window, cx),
-                    _ => {}
-                }
-                this.show_state(window, cx);
-            }));
-        }
-        let (held, drawn) = (project.clone(), session.clone());
-        self.transfer.update(cx, |transfer, cx| transfer.attach(drawn, held, cx));
+        let drawn = session.clone();
+        self.transfer.update(cx, |transfer, cx| transfer.attach(drawn, None, cx));
         self.stage = Stage::Design(Design {
-            project,
+            project: None,
             session,
             diagram,
             racks: None,
@@ -452,7 +504,10 @@ impl Shell {
             _events: events,
         });
         self.put_away();
-        self.show_state(window, cx);
+        match project {
+            Some(project) => self.give_file(project, window, cx),
+            None => self.show_state(window, cx),
+        }
         cx.notify();
     }
 
@@ -836,13 +891,33 @@ fn warn(text: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
 
 /// Says the file changed on disk, and offers to keep this version. The other one
 /// is kept in the project's history.
-fn conflict(project: Entity<Project>, reason: SharedString, window: &mut Window, cx: &mut App) {
+///
+/// It must not hold the project itself, whose file would then stay locked for as
+/// long as the notice is up.
+fn conflict(project: &Entity<Project>, reason: SharedString, window: &mut Window, cx: &mut App) {
+    let project = project.downgrade();
     let notice =
         Notification::warning(reason).title("The file has changed").autohide(false).action(move |_, _, _| {
             let project = project.clone();
             Button::new("keep-mine").label("Save mine, keep the other in history").on_click(
                 move |_, _, cx| {
-                    project.update(cx, |project, cx| project.save(OnConflict::Replace, cx));
+                    let _ = project.update(cx, |project, cx| project.save(OnConflict::Replace, cx));
+                },
+            )
+        });
+    window.push_notification(notice, cx);
+}
+
+/// The last edits could not be stored, so closing would lose them. That is only
+/// for the person to decide.
+fn close_anyway(shell: WeakEntity<Shell>, error: Error, window: &mut Window, cx: &mut App) {
+    let text = format!("Your latest changes could not be kept. {error}");
+    let notice =
+        Notification::error(text).title("NexMap is still open").autohide(false).action(move |_, _, _| {
+            let shell = shell.clone();
+            Button::new("close-anyway").danger().label("Close and lose them").on_click(
+                move |_, window, cx| {
+                    let _ = shell.update(cx, |_, _| window.remove_window());
                 },
             )
         });
@@ -894,15 +969,17 @@ impl Render for Shell {
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| this.dropped(paths, window, cx)))
             .when(!presenting, |el| {
                 el.child(
-                    TitleBar::new().child(
-                        div()
-                            .flex_1()
-                            .flex()
-                            .justify_center()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(self.heading(cx)),
-                    ),
+                    TitleBar::new()
+                        .on_close_window(cx.listener(|this, _, window, cx| this.close(window, cx)))
+                        .child(
+                            div()
+                                .flex_1()
+                                .flex()
+                                .justify_center()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(self.heading(cx)),
+                        ),
                 )
             })
             .child(div().flex_1().min_h_0().child(screen))

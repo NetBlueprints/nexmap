@@ -6,8 +6,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, SharedString, Subscription, Task};
-use nexmap_library::{Error, OnConflict, OpenProject, Opened, VersionReason};
+use gpui_kit::{
+    App, AppContext as _, Context, Entity, EventEmitter, SharedString, Subscription, Task, TaskExt as _,
+};
+use nexmap_library::{Draft, Error, Library, Mode, OnConflict, OpenProject, Opened, VersionReason};
 use nexmap_model::Id;
 use zeroize::Zeroizing;
 
@@ -38,49 +40,103 @@ pub enum SaveState {
 /// The save state changed.
 pub struct StateChanged;
 
+/// Opens a project so that nothing in it can be lost by what happens next.
+///
+/// Unsaved work from last time goes into the history as well: it may not be put
+/// back, or it may be undone, and either would otherwise be the end of it.
+/// `named` keeps it for good, for when it will not be shown.
+pub fn open(
+    library: &mut Library,
+    id: &Id,
+    password: Option<&str>,
+    replacing: bool,
+) -> Result<Opened, Error> {
+    let mut opened = library.open_project(id, password, Mode::Edit)?;
+    let hidden = |draft: &Draft| replacing || draft.file_changed;
+    if let Some(draft) = &opened.draft {
+        let (reason, name) = if hidden(draft) {
+            (VersionReason::Named, Some("Unsaved work"))
+        } else {
+            (VersionReason::Auto, None)
+        };
+        library.add_version(&opened.project, &draft.document, reason, name)?;
+        if hidden(draft) {
+            library.discard_draft(opened.project.id())?;
+        }
+    }
+    if replacing {
+        opened.draft = None;
+    }
+    Ok(opened)
+}
+
 pub struct Project {
     pub session: Entity<Session>,
     store: Entity<Store>,
     id: Id,
     file: Arc<Mutex<OpenProject>>,
     state: SaveState,
-    /// Unsaved work found when opening: when it dates from, and whether the file
-    /// has changed since.
+    /// Unsaved work from last time was put back when this was opened.
     pub recovered: bool,
     pub repairs: Option<String>,
     unkept_since: Option<Instant>,
     keeping: Task<()>,
     last_version: Instant,
     _edits: Subscription,
+    _release: Subscription,
     _quit: Subscription,
 }
 
 impl EventEmitter<StateChanged> for Project {}
 
 impl Project {
-    /// Takes over a project the library has just opened. Work that was not saved
-    /// last time is put back as an edit, so one undo returns to the saved file.
+    /// Takes over a project opened with [`open`]. Work that was not saved last time
+    /// is put back as an edit, so one undo returns to the saved file.
     pub fn new(opened: Opened, store: Entity<Store>, cx: &mut App) -> Entity<Self> {
-        let session = cx.new(|_| Session::new(opened.document));
-        // If the file moved on without this work, putting it back unasked could
-        // undo someone's changes. The draft stays, and the library offers it.
-        let recovered = opened.draft.filter(|draft| !draft.file_changed).is_some_and(|draft| {
-            session.update(cx, |session, cx| {
+        let session = cx.new(|_| Session::new(opened.document.clone()));
+        Self::attach(opened, session, store, cx)
+    }
+
+    /// Gives a design that is already being edited its file. Edits made while the
+    /// file was being written are unsaved work of the new project.
+    pub fn attach(
+        opened: Opened,
+        session: Entity<Session>,
+        store: Entity<Store>,
+        cx: &mut App,
+    ) -> Entity<Self> {
+        let id = opened.project.id().clone();
+        let recovered = session.update(cx, |session, cx| {
+            if session.document().project.id != id {
+                session.edit("Save as a project", cx, |document| document.project.id = id.clone());
+            }
+            session.mark_saved(opened.document, cx);
+            // One whose file has moved on is not put back unasked, because that could
+            // undo someone's changes. `open` has kept it in the history.
+            let draft = opened.draft.filter(|draft| !draft.file_changed);
+            draft.is_some_and(|draft| {
                 session.edit("Recover unsaved work", cx, |document| *document = draft.document)
             })
         });
+        let unsaved = session.read(cx).has_unsaved_changes();
         cx.new(|cx| Self {
-            id: opened.project.id().clone(),
+            id,
             file: Arc::new(Mutex::new(opened.project)),
-            state: if recovered { SaveState::Unsaved } else { SaveState::Saved },
+            state: if unsaved { SaveState::Unsaved } else { SaveState::Saved },
             recovered,
             repairs: opened.repairs,
-            unkept_since: None,
+            unkept_since: (unsaved && !recovered).then(Instant::now),
             keeping: Task::ready(()),
             last_version: Instant::now(),
             _edits: cx.subscribe(&session, |this: &mut Self, _, event: &Event, cx| {
                 if matches!(event, Event::Edited) {
                     this.edited(cx);
+                }
+            }),
+            _release: cx.on_release(|this: &mut Self, cx| {
+                // However the project is let go of, its last edits are stored first.
+                if this.unkept_since.is_some() {
+                    this.kept(cx).detach_and_log_err(cx);
                 }
             }),
             _quit: cx.on_app_quit(|this: &mut Self, cx| {
@@ -138,7 +194,12 @@ impl Project {
         .detach();
     }
 
-    fn kept(&mut self, cx: &mut Context<Self>) -> Task<Result<(), Error>> {
+    /// Stores the current design, and says when it is safe.
+    pub fn keep_now(&mut self, cx: &mut Context<Self>) -> Task<Result<(), Error>> {
+        self.kept(cx)
+    }
+
+    fn kept(&mut self, cx: &App) -> Task<Result<(), Error>> {
         self.unkept_since = None;
         self.keeping = Task::ready(());
         let (file, document) = (self.file.clone(), self.session.read(cx).document().clone());
@@ -190,8 +251,9 @@ impl Project {
                     Err(error) => SaveState::Failed(error.to_string().into()),
                 };
                 this.set_state(state, cx);
-                // Saving clears the draft, so edits made meanwhile need a new one.
-                if this.state == SaveState::Unsaved {
+                // Edits made meanwhile need a draft of their own, and a draft written
+                // meanwhile may no longer be needed.
+                if matches!(this.state, SaveState::Saved | SaveState::Unsaved) {
                     this.keep(cx);
                 }
             });
