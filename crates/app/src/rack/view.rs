@@ -54,8 +54,6 @@ pub enum RackEvent {
     ShowOnDiagram(Id),
     /// Hand off one rack, or all of them: the drawing, or the list that is open.
     Export { rack: Option<Id>, list: Option<Schedule> },
-    /// Bring something in from a file.
-    Import,
 }
 
 /// What the colours on the gear stand for.
@@ -545,6 +543,11 @@ impl RackDesigner {
     /// The rack being looked at.
     pub fn current_rack(&self) -> Option<&Id> {
         self.rack.as_ref()
+    }
+
+    /// The rack that is looked at on its own, if one is.
+    pub fn close_up(&self) -> Option<&Id> {
+        self.rack.as_ref().filter(|_| self.single)
     }
 
     /// Looks at a rack, and at one device in it if there is one.

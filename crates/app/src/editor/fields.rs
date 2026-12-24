@@ -16,10 +16,7 @@ use gpui_kit::{
 use nexmap_engine::ip::{Cidr, is_valid_address, parse_ip};
 use nexmap_model::{Device, Document, Id, Interface, Link, ObjectContent};
 
-use super::{
-    notes,
-    session::{Event, Session},
-};
+use super::session::{Event, Session};
 use crate::{
     theme::{MONO, Signal},
     ui::eyebrow,
@@ -47,6 +44,8 @@ pub enum Field {
     PortSpeed(Id),
     PortVlan(Id),
     PortAddress(Id),
+    PortMedia(Id),
+    PortNotes(Id),
     LinkName,
     LinkType,
     Bandwidth,
@@ -55,8 +54,6 @@ pub enum Field {
     Lacp,
     Circuit,
     ZoneLabel,
-    NoteHeading,
-    NoteBody,
     SubnetRange,
     SubnetName,
     SubnetGateway,
@@ -65,6 +62,12 @@ pub enum Field {
     VlanNumber,
     VlanName,
     VlanNotes,
+    /// Of a place in the tree. [`Self::Place`] is where a device says it is, in words.
+    PlaceName,
+    PlaceCode,
+    PlaceNotes,
+    RackSite,
+    RackNotes,
 }
 
 fn filled(text: &str) -> Option<String> {
@@ -86,8 +89,16 @@ impl Field {
             Self::AssetTag => "Asset tag",
             Self::Owner => "Owner",
             Self::Warranty => "Warranty ends",
-            Self::Place => "Location",
-            Self::Notes | Self::SubnetNotes | Self::VlanNotes => "Notes",
+            Self::Place | Self::RackSite => "Location in words",
+            Self::PlaceName => "Name",
+            Self::PlaceCode => "Short code",
+            Self::Notes
+            | Self::SubnetNotes
+            | Self::VlanNotes
+            | Self::PortNotes(_)
+            | Self::PlaceNotes
+            | Self::RackNotes => "Notes",
+            Self::PortMedia(_) => "Media",
             Self::RackUnit => "Lowest unit",
             Self::PortSpeed(_) | Self::Bandwidth => "Speed",
             Self::PortVlan(_) | Self::SubnetVlan => "VLAN",
@@ -97,8 +108,6 @@ impl Field {
             Self::NativeVlan => "Native VLAN",
             Self::Lacp => "Port channel",
             Self::Circuit => "Circuit",
-            Self::NoteHeading => "Heading",
-            Self::NoteBody => "Text",
             Self::SubnetRange => "Range",
             Self::SubnetName | Self::VlanName => "Name",
             Self::SubnetGateway => "Gateway",
@@ -117,6 +126,8 @@ impl Field {
             Self::SubnetRange => "10.0.0.0/24",
             Self::SubnetGateway => "10.0.0.1",
             Self::Place => "Head office",
+            Self::PlaceCode => "HQ",
+            Self::PortMedia(_) => "RJ45, SFP+, LC",
             Self::ProjectName => "Untitled",
             _ => "",
         }
@@ -124,7 +135,7 @@ impl Field {
 
     /// Whether it may run over several lines.
     fn long(&self) -> bool {
-        matches!(self, Self::Notes | Self::NoteBody | Self::ProjectDescription)
+        matches!(self, Self::Notes | Self::ProjectDescription | Self::PlaceNotes)
     }
 
     /// Numbers, addresses and names of parts line up better in the mono face.
@@ -147,6 +158,7 @@ impl Field {
                 | Self::SubnetGateway
                 | Self::SubnetVlan
                 | Self::VlanNumber
+                | Self::PlaceCode
         )
     }
 
@@ -164,8 +176,6 @@ impl Field {
                 ObjectContent::Shape { label, .. } => some(label),
                 _ => return None,
             },
-            Self::NoteHeading => notes::to_plain(&document.objects.get(id)?.content).0,
-            Self::NoteBody => notes::to_plain(&document.objects.get(id)?.content).1,
             Self::SubnetRange => document.subnets.get(id)?.cidr.clone(),
             Self::SubnetName => some(&document.subnets.get(id)?.name),
             Self::SubnetGateway => some(&document.subnets.get(id)?.gateway),
@@ -181,6 +191,13 @@ impl Field {
             Self::NativeVlan => some(&document.links.get(id)?.native_vlan),
             Self::Lacp => some(&document.links.get(id)?.lacp),
             Self::Circuit => some(&document.links.get(id)?.circuit_id),
+            Self::PlaceName => document.locations.get(id)?.name.clone(),
+            Self::PlaceCode => some(&document.locations.get(id)?.code),
+            Self::PlaceNotes => some(&document.locations.get(id)?.notes),
+            Self::RackSite => some(&document.racks.get(id)?.site),
+            Self::RackNotes => some(&document.racks.get(id)?.notes),
+            Self::PortMedia(p) => some(&document.devices.get(id)?.interface(p.as_str())?.kind),
+            Self::PortNotes(p) => some(&document.devices.get(id)?.interface(p.as_str())?.notes),
             Self::PortName(p) => document.devices.get(id)?.interface(p.as_str())?.name.clone(),
             Self::PortSpeed(p) => some(&document.devices.get(id)?.interface(p.as_str())?.speed),
             Self::PortVlan(p) => number(document.devices.get(id)?.interface(p.as_str())?.vlan),
@@ -244,17 +261,6 @@ impl Field {
                     }
                 });
             }
-            Self::NoteHeading | Self::NoteBody => {
-                document.objects.update(id, |o| {
-                    let (heading, body) = notes::to_plain(&o.content);
-                    if let ObjectContent::Text { blocks, .. } = &mut o.content {
-                        *blocks = match self {
-                            Self::NoteHeading => notes::from_plain(text, &body),
-                            _ => notes::from_plain(&heading, text),
-                        };
-                    }
-                });
-            }
             Self::SubnetRange => {
                 document.subnets.update(id, |s| s.cidr = text.trim().to_owned());
             }
@@ -280,6 +286,13 @@ impl Field {
             Self::NativeVlan => link(document, id, |l| l.native_vlan = value),
             Self::Lacp => link(document, id, |l| l.lacp = value),
             Self::Circuit => link(document, id, |l| l.circuit_id = value),
+            Self::PlaceName => drop(document.locations.update(id, |l| l.name = text.to_owned())),
+            Self::PlaceCode => drop(document.locations.update(id, |l| l.code = value)),
+            Self::PlaceNotes => drop(document.locations.update(id, |l| l.notes = as_typed)),
+            Self::RackSite => drop(document.racks.update(id, |r| r.site = value)),
+            Self::RackNotes => drop(document.racks.update(id, |r| r.notes = as_typed)),
+            Self::PortMedia(p) => port(document, id, p, |i| i.kind = value),
+            Self::PortNotes(p) => port(document, id, p, |i| i.notes = as_typed),
             Self::PortName(p) => port(document, id, p, |i| i.name = text.to_owned()),
             Self::PortSpeed(p) => port(document, id, p, |i| i.speed = value),
             Self::PortAddress(p) => port(document, id, p, |i| i.ip = value),
@@ -297,10 +310,8 @@ impl Field {
             Self::AssetTag => device(document, id, |d| d.asset_tag = value),
             Self::Owner => device(document, id, |d| d.owner = value),
             Self::Warranty => device(document, id, |d| d.warranty_expiry = value),
-            Self::Place => device(document, id, |d| {
-                d.location = value;
-                d.location_id = None;
-            }),
+            // The words stand beside the place in the tree, and never clear it.
+            Self::Place => device(document, id, |d| d.location = value),
             Self::Notes => device(document, id, |d| d.notes = as_typed),
             Self::RackUnit => {
                 let unit: Option<i32> = text.trim().parse().ok().filter(|n| (1..=1000).contains(n));
@@ -318,6 +329,7 @@ impl Field {
             return match self {
                 Self::SubnetRange => Some("Write a range, such as 10.0.0.0/24.".into()),
                 Self::VlanNumber => Some("Write a number from 1 to 4094.".into()),
+                Self::PlaceName => Some("Give this place a name.".into()),
                 _ => None,
             };
         }
@@ -513,6 +525,12 @@ impl FieldInput {
             self.input.set(value, window, cx);
         }
         cx.notify();
+    }
+}
+
+impl Focusable for FieldInput {
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.input.focus_handle(cx)
     }
 }
 
@@ -729,6 +747,21 @@ mod tests {
         }
         assert_eq!(Field::Vendor.shared(&document, &ids), None);
         assert_eq!(Field::Role.shared(&document, &ids).as_deref(), Some(""));
+    }
+
+    #[test]
+    fn writing_a_location_in_words_keeps_the_place() {
+        let mut document = Document::new("Test");
+        let layer = document.layers.at(0).unwrap().id.clone();
+        let mut device = Device::new(DeviceType::Switch, 0., 0., layer);
+        device.location_id = Some("room".into());
+        let id = device.id.clone();
+        document.devices.insert(device);
+        for words in ["Behind the desk", ""] {
+            Field::Place.write(&mut document, &id, words);
+            assert_eq!(Field::Place.read(&document, &id).as_deref(), Some(words));
+            assert_eq!(document.devices.get(id.as_str()).unwrap().location_id, Some("room".into()));
+        }
     }
 
     #[test]

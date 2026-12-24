@@ -100,8 +100,12 @@ pub fn clash(command: &Command, keys: &Keystroke, cx: &App) -> Option<&'static C
     })
 }
 
-/// Whether two scopes can be in play at once.
+/// Whether two scopes can be in play at once. Formatted text has its keys to itself
+/// while it is written in, so Ctrl+I there is italic and import elsewhere.
 fn meet(a: Scope, b: Scope) -> bool {
+    if a == Scope::Writing || b == Scope::Writing {
+        return a == b;
+    }
     a == b || a == Scope::Everywhere || b == Scope::Everywhere
 }
 

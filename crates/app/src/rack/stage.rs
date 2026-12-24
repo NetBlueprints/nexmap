@@ -1113,10 +1113,9 @@ impl RackDesigner {
                 if self.camera.borrow().view.scale > 0.7 {
                     return None;
                 }
-                let (heading, body) = crate::editor::notes::to_plain(&note.content);
-                let mut lines: Vec<String> = body.lines().take(12).map(readable_line).collect();
-                let title = if heading.is_empty() && !lines.is_empty() { lines.remove(0) } else { heading };
-                (title.chars().take(120).collect(), lines)
+                let lines = crate::editor::notes::plain_lines(&note.content, 13);
+                let mut lines = lines.iter().map(|l| readable_line(l));
+                (lines.next().unwrap_or_default(), lines.collect())
             }
             Hit::Cable(_) | Hit::Cabinet(_) => return None,
         };
@@ -1193,7 +1192,7 @@ impl RackDesigner {
 
 /// A line of a note without the colour a legend's line starts with.
 fn readable_line(line: &str) -> String {
-    let words = line.trim_start_matches("- ");
+    let words = line.trim_start_matches("\u{2022} ");
     let words = match words.split_once(' ') {
         Some((colour, rest)) if colour.starts_with('#') && hex(colour).is_some() => rest,
         _ => words,

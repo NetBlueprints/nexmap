@@ -6,9 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use nexmap_model::{
-    Align, Anchor, Block, CanvasObject, Document, Id, Mark, ObjectContent, Point, Rack, Rect, Span,
-};
+use nexmap_model::{Anchor, Block, CanvasObject, Document, Id, Mark, ObjectContent, Point, Rack, Rect, Span};
 
 use crate::{
     Fleet,
@@ -418,18 +416,6 @@ pub fn is_current(document: &Document, rack: &str, note: &CanvasObject, what: Wr
         blocks.iter().filter(|b| !dated(b)).cloned().collect()
     };
     undated(blocks) == undated(&write(document, rack, what))
-}
-
-/// Whether a block is set out in a way that plain lines of text cannot hold.
-pub fn is_formatted(note: &CanvasObject) -> bool {
-    let ObjectContent::Text { blocks, .. } = &note.content else { return false };
-    let marked = |spans: &[Span]| spans.iter().any(|s| !s.marks.is_empty());
-    let placed = |align: &Option<Align>| align.as_ref().is_some_and(|a| *a != Align::Left);
-    blocks.iter().any(|b| match b {
-        Block::Heading { spans, align } | Block::Paragraph { spans, align } => marked(spans) || placed(align),
-        Block::Subheading { .. } | Block::Numbers { .. } | Block::Code { .. } => true,
-        Block::Bullets { items, align } => items.iter().any(|i| marked(i)) || placed(align),
-    })
 }
 
 #[cfg(test)]

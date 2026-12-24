@@ -78,6 +78,8 @@ pub struct Start {
     pub selection: HashSet<Id>,
     pub projection: Drawn,
     pub colour_by: Option<ColourBy>,
+    /// Whose configuration to show first.
+    pub device: Option<Id>,
 }
 
 pub struct ExportWindow {
@@ -136,6 +138,8 @@ impl ExportWindow {
         };
         if let Some(rack) = start.rack {
             choices.reach = Reach::Rack(rack);
+        } else if choices.kind == Kind::Labels && selected > 0 {
+            choices.reach = Reach::Selection;
         }
         let mut this = Self {
             design,
@@ -148,7 +152,7 @@ impl ExportWindow {
             busy: false,
             made: Made::Nothing,
             protected: None,
-            config: None,
+            config: start.device,
             sheet: Rc::default(),
             over: None,
             own: Vec::new(),

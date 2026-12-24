@@ -18,6 +18,7 @@ pub mod diff;
 pub mod layout;
 pub mod naming;
 pub mod nextext;
+pub mod places;
 pub mod reach;
 pub mod redact;
 pub mod repair;

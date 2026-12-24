@@ -73,6 +73,8 @@ pub struct Node {
     /// The line under the name: its address.
     pub detail: Option<SharedString>,
     pub locked: bool,
+    /// How far above it the name stands. 0 for a name under it, as is usual.
+    pub raised: f64,
     z: (f64, f64),
 }
 
@@ -478,7 +480,7 @@ impl Node {
         let width = self.tile.width.max(self.name.chars().count() as f64 * 6.6);
         let c = self.tile.center();
         let lines = if self.detail.is_some() { 35. } else { 21. };
-        Rect { x: c.x - width / 2., y: self.tile.y, width, height: self.tile.height + lines }
+        named(self.tile, c.x, width, lines, self.raised)
     }
 }
 
@@ -536,6 +538,7 @@ fn node(document: &Document, d: &Device, plane: Plane) -> Node {
         name: one_line(&d.name, 28).into(),
         detail: d.management_ip.as_deref().filter(|ip| !ip.is_empty()).map(|ip| one_line(ip, 40).into()),
         locked: d.is_locked(),
+        raised: raised(d),
         z: height(document, &d.layer_id, d.z),
     }
 }
@@ -554,7 +557,20 @@ pub fn covers(device: &Device) -> Rect {
     let width = tile.width.max(device.name.chars().count().min(28) as f64 * 6.6);
     let c = tile.center();
     let lines = if device.management_ip.is_some() { 35. } else { 21. };
-    Rect { x: c.x - width / 2., y: tile.y, width, height: tile.height + lines }
+    named(tile, c.x, width, lines, raised(device))
+}
+
+/// How far above a device its name stands. A height up to 12, which is what the web
+/// app gives every device, means the usual place under it.
+fn raised(device: &Device) -> f64 {
+    device.label_height.filter(|h| *h > 12.).unwrap_or(0.).min(160.)
+}
+
+/// The area of a device and its name, under it or above it.
+fn named(tile: Rect, middle: f64, width: f64, lines: f64, raised: f64) -> Rect {
+    let up = if raised > 0. { raised + lines } else { 0. };
+    let down = if raised > 0. { 0. } else { lines };
+    Rect { x: middle - width / 2., y: tile.y - up, width, height: tile.height + up + down }
 }
 
 /// The port a link uses at one end: the one assigned, or else what is written there.
@@ -894,6 +910,19 @@ mod tests {
         // Adding or removing goes further than it can follow.
         document.links.remove(scene.wires[0].id.as_str());
         assert!(!scene.follow(&document));
+    }
+
+    #[test]
+    fn a_raised_name_takes_room_above_and_none_below() {
+        let mut document = pair(0);
+        let below = Scene::new(&document, Plane::Flat).nodes[0].covers();
+        document.devices.update("a", |d| d.label_height = Some(12.));
+        assert_eq!(Scene::new(&document, Plane::Flat).nodes[0].covers(), below);
+        document.devices.update("a", |d| d.label_height = Some(60.));
+        let above = Scene::new(&document, Plane::Flat).nodes[0].covers();
+        assert_eq!(above.y, below.y - 81.);
+        assert_eq!(above.y + above.height, below.y + below.height - 21.);
+        assert_eq!(covers(document.devices.get("a").unwrap()).height, above.height);
     }
 
     #[test]

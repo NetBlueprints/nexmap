@@ -424,8 +424,8 @@ impl Canvas {
         if self.editing.is_some() {
             return Vec::new();
         }
-        if let Some((_, area)) = self.resizable(cx) {
-            return Self::GRIPS.into_iter().map(|g| grip(self.grip_at(area, g), false)).collect();
+        if let Some((_, area, stands)) = self.resizable(cx) {
+            return Self::GRIPS.into_iter().map(|g| grip(self.grip_at(area, g, stands), false)).collect();
         }
         let bends = self.bends(cx).map(|(_, bends)| bends).unwrap_or_default();
         bends.into_iter().map(|b| grip(self.viewport.to_screen(self.plane.project(b)), true)).collect()

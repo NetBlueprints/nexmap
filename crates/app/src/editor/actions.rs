@@ -91,6 +91,10 @@ actions!(
         ShowLinks,
         ShowIpPlan,
         ShowVlans,
+        ShowRackTable,
+        ShowPlaces,
+        ShowConfig,
+        MakeLabels,
         ShowHealth,
         ShowRules,
         FixSafe,
@@ -112,6 +116,7 @@ actions!(
 
 /// Sets up the editor's shortcuts. Call once, at start-up.
 pub fn init(cx: &mut App) {
+    super::writer::init(cx);
     keys::bind(
         cx,
         "Canvas",

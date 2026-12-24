@@ -4,7 +4,6 @@ use gpui_kit::{
     component::{
         ActiveTheme as _, Sizable as _,
         button::Button,
-        input::{Input, InputEvent, InputState, Textarea, TextareaState},
         menu::{DropdownMenu as _, PopupMenuItem},
     },
     prelude::FluentBuilder as _,
@@ -26,9 +25,8 @@ use super::{
 use crate::{
     assets::icon,
     audio::{self, Sound},
-    editor::notes as text,
+    editor::{ProseField, Source, notes as text},
     theme::MONO,
-    ui::eyebrow,
 };
 
 /// Room for the column of names beside a rack, in pixels.
@@ -50,32 +48,15 @@ pub fn place(floor: &Floor, index: usize, note: &CanvasObject, beside: f64) -> O
 
 /// The first words of a note, for a list.
 pub fn title(note: &CanvasObject) -> SharedString {
-    let (heading, body) = text::to_plain(&note.content);
-    let first = if heading.trim().is_empty() { body.lines().next().unwrap_or_default() } else { &heading };
-    let short: String = first.trim().chars().take(60).collect();
+    let first = text::plain_lines(&note.content, 1).into_iter().next().unwrap_or_default();
+    let short: String = first.chars().take(60).collect();
     if short.is_empty() { "Empty note".into() } else { short.into() }
 }
 
-/// The two fields a note is written in, and what they last held.
+/// The chosen note's text, in the inspector.
 pub struct Writing {
     note: Id,
-    title: Entity<InputState>,
-    body: Entity<TextareaState>,
-    known: (String, String),
-    _events: [Subscription; 2],
-}
-
-/// What typed words come back as once they have been stored.
-fn settled((title, body): &(String, String)) -> (String, String) {
-    text::to_plain(&ObjectContent::Text {
-        blocks: text::from_plain(title, body),
-        font_size: None,
-        color: None,
-        anchor: None,
-        leader: None,
-        rack_scope: None,
-        role: None,
-    })
+    field: Entity<ProseField>,
 }
 
 impl RackDesigner {
@@ -104,11 +85,8 @@ impl RackDesigner {
             self.show_note(note, cx);
             self.sync_note(window, cx);
             if let Some(writing) = &self.writing {
-                writing.title.update(cx, |input, cx| input.focus(window, cx));
                 // The word it starts with is there to be typed over.
-                window.on_next_frame(|window, cx| {
-                    window.dispatch_action(Box::new(component::input::SelectAll), cx);
-                });
+                writing.field.update(cx, |field, cx| field.select_all(window, cx));
             }
         }
     }
@@ -237,72 +215,25 @@ impl RackDesigner {
 
     // ---- writing ---------------------------------------------------------
 
-    /// Brings the note's fields in line with the note that is chosen.
+    /// Brings the note's text field in line with the note that is chosen.
     pub(super) fn sync_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let note = self.note.as_ref().and_then(|id| self.document().objects.get(id.as_str()));
-        let Some(note) = note else {
+        let there = |id: &&Id| self.document().objects.get(id.as_str()).is_some();
+        let Some(id) = self.note.as_ref().filter(there).cloned() else {
             self.writing = None;
             return;
         };
-        let (id, now) = (note.id.clone(), text::to_plain(&note.content));
-        match &mut self.writing {
-            Some(writing) if writing.note == id => {
-                let (title, body) = (writing.title.clone(), writing.body.clone());
-                // A line break just typed is not in the design yet, and must stay.
-                let typed = (title.read(cx).value().to_string(), body.read(cx).value().to_string());
-                if writing.known != now && settled(&typed) != now {
-                    writing.known = now.clone();
-                    if title.read(cx).value() != now.0 {
-                        title.update(cx, |input, cx| input.set_value(now.0, window, cx));
-                    }
-                    if body.read(cx).value() != now.1 {
-                        body.update(cx, |input, cx| input.set_value(now.1, window, cx));
-                    }
-                }
-            }
-            _ => {
-                let (heading, words) = now.clone();
-                let title =
-                    cx.new(|cx| InputState::new(window, cx).placeholder("No heading").default_value(heading));
-                let body = cx.new(|cx| TextareaState::new(window, cx).rows(6).default_value(words));
-                let typed = |this: &mut Self, event: &InputEvent, cx: &mut Context<Self>| match event {
-                    InputEvent::Change => this.type_note(cx),
-                    InputEvent::Blur => this.session.update(cx, |s, cx| s.finish_typing(cx)),
-                    _ => {}
-                };
-                let events = [
-                    cx.subscribe(&title, move |this, _, event, cx| typed(this, event, cx)),
-                    cx.subscribe(&body, move |this, _, event, cx| typed(this, event, cx)),
-                ];
-                self.writing = Some(Writing { note: id, title, body, known: now, _events: events });
-            }
+        if self.writing.as_ref().is_none_or(|w| w.note != id) {
+            let session = self.session.clone();
+            let field = cx.new(|cx| ProseField::new(session, Source::RackNote, id.clone(), window, cx));
+            self.writing = Some(Writing { note: id, field });
         }
     }
 
-    /// Stores what is typed as it is typed. All of it becomes one step.
-    fn type_note(&mut self, cx: &mut Context<Self>) {
-        let Some(writing) = &mut self.writing else { return };
-        let now = (writing.title.read(cx).value().to_string(), writing.body.read(cx).value().to_string());
-        // Setting the fields from the design is not typing.
-        if now == writing.known {
-            return;
-        }
-        writing.known.clone_from(&now);
-        let id = writing.note.clone();
-        let field = format!("rack-note-{id}");
-        let blocks = text::from_plain(&now.0, &now.1);
-        self.session.update(cx, |s, cx| {
-            s.type_in(&field, "Edit note", cx, |d| kept::set_blocks(d, &id, blocks));
-        });
-    }
-
-    /// Types into the note that is chosen, as a person would. Used by tests.
+    /// Types into the note that is chosen, over all it says, as a person would. Used by tests.
     pub fn type_in_note(&mut self, words: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_note(window, cx);
         if let Some(writing) = &self.writing {
-            let (body, words) = (writing.body.clone(), words.to_owned());
-            body.update(cx, |input, cx| input.set_value(words, window, cx));
-            self.type_note(cx);
+            writing.field.update(cx, |field, cx| field.type_over(words, cx));
         }
     }
 
@@ -322,7 +253,7 @@ impl RackDesigner {
     pub(super) fn render_note(&mut self, id: &Id, cx: &mut Context<Self>) -> Div {
         let Some(note) = self.document().objects.get(id.as_str()).cloned() else { return div() };
         let Some(writing) = &self.writing else { return div() };
-        let (heading, words) = (writing.title.clone(), writing.body.clone());
+        let field = writing.field.clone();
         let written = Written::of(&note);
         let ObjectContent::Text { rack_scope: Some(rack), .. } = &note.content else { return div() };
         let rack = rack.clone();
@@ -354,32 +285,7 @@ impl RackDesigner {
                 ),
             );
         }
-        page = page.child(
-            section("Words", cx)
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(eyebrow("Heading", cx))
-                        .child(Input::new(&heading).small().aria_label("Heading")),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(eyebrow("Text", cx))
-                        .child(Textarea::new(&words).aria_label("Text")),
-                )
-                .child(div().text_xs().text_color(muted).child(
-                    if kept::is_formatted(&note) && written.is_none() {
-                        "This note has formatting that plain text cannot hold. Typing here takes it out."
-                    } else {
-                        "A line that starts with a dash is a bullet."
-                    },
-                )),
-        );
+        page = page.child(div().px_4().py_3().child(field));
         let gear: Vec<(Id, String)> = self
             .floor
             .place_of(&rack)

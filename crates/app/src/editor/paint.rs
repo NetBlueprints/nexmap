@@ -734,6 +734,21 @@ fn words(
     let (scale, addresses) = settings::with(cx, |s| (s.name_size.scale(), s.show_addresses));
     let height = px((12. * scale * zoom).clamp(9., 24.) as f32);
     let mut at = point(area.center().x, area.bottom() + px(3.));
+    if node.raised > 0. {
+        // Above the device, on a line down to it.
+        let foot = area.top() + area.size.height * 0.12;
+        let lines = if tag.is_some() || (zoom >= DETAIL_SCALE && addresses && node.detail.is_some()) {
+            2.7
+        } else {
+            1.5
+        };
+        at.y = area.top() - px((node.raised * zoom) as f32) - height * lines;
+        let stem = Bounds {
+            origin: point(at.x, at.y + height * lines),
+            size: size(px(1.), foot - at.y - height * lines),
+        };
+        pen.window.paint_quad(fill(stem, paper.muted.opacity(0.55 * strength)));
+    }
     // Links run behind the name, so give it a clear ground.
     let style = Type {
         size: height,

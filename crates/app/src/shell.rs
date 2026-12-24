@@ -669,6 +669,14 @@ impl Shell {
                 WorkbenchEvent::OpenRacks => this.turn_to(Side::Racks, window, cx),
                 WorkbenchEvent::ChooseVersion => this.show_history(window, cx),
                 WorkbenchEvent::Export => this.export(window, cx),
+                WorkbenchEvent::OpenRack(rack) => {
+                    this.turn_to(Side::Racks, window, cx);
+                    if let Stage::Design(Design { racks: Some(racks), .. }) = &this.stage {
+                        racks.update(cx, |racks, cx| racks.show_rack(rack.clone(), cx));
+                    }
+                }
+                WorkbenchEvent::Configs => this.export_as(transfer::Kind::Configs, window, cx),
+                WorkbenchEvent::Labels => this.export_as(transfer::Kind::Labels, window, cx),
                 WorkbenchEvent::Import => {
                     this.transfer.update(cx, |transfer, cx| transfer.import(None, window, cx));
                 }
@@ -719,9 +727,6 @@ impl Shell {
                                     if let Stage::Design(design) = &this.stage {
                                         design.session.update(cx, |s, cx| s.reveal(vec![id.clone()], cx));
                                     }
-                                }
-                                RackEvent::Import => {
-                                    this.transfer.update(cx, |t, cx| t.import(None, window, cx));
                                 }
                                 RackEvent::Export { rack, list } => {
                                     let start = transfer::from_racks(rack.clone(), *list);
@@ -892,7 +897,7 @@ impl Shell {
         let Stage::Design(design) = &self.stage else { return Start::default() };
         if let (Side::Racks, Some(racks)) = (design.showing, &design.racks) {
             let racks = racks.read(cx);
-            return transfer::from_racks(racks.current_rack().cloned(), racks.open_schedule());
+            return transfer::from_racks(racks.close_up().cloned(), racks.open_schedule());
         }
         let diagram = design.diagram.read(cx);
         let canvas = diagram.canvas().read(cx);
@@ -906,6 +911,20 @@ impl Shell {
 
     fn export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let start = self.export_start(cx);
+        self.transfer.update(cx, |transfer, cx| transfer.export(start, window, cx));
+    }
+
+    /// Opens the export window on one kind of thing, for what is selected.
+    fn export_as(&mut self, kind: transfer::Kind, window: &mut Window, cx: &mut Context<Self>) {
+        let Stage::Design(design) = &self.stage else { return };
+        let session = design.session.read(cx);
+        let selection = session.selection().clone();
+        // In document order, so that the same selection always opens on the same one.
+        let first = |d: &&nexmap_model::Device| {
+            selection.contains(&d.id) && nexmap_export::config::is_configurable(d)
+        };
+        let device = session.document().devices.iter().find(first).map(|d| d.id.clone());
+        let start = Start { kind: Some(kind), selection, device, ..self.export_start(cx) };
         self.transfer.update(cx, |transfer, cx| transfer.export(start, window, cx));
     }
 

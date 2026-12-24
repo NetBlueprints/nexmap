@@ -16,10 +16,12 @@ pub enum Scope {
     Home,
     Diagram,
     Racks,
+    /// Formatted text, while it has the keyboard.
+    Writing,
 }
 
 impl Scope {
-    pub const ALL: [Self; 4] = [Self::Everywhere, Self::Diagram, Self::Racks, Self::Home];
+    pub const ALL: [Self; 5] = [Self::Everywhere, Self::Diagram, Self::Racks, Self::Home, Self::Writing];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -27,6 +29,7 @@ impl Scope {
             Self::Home => "Project library",
             Self::Diagram => "Diagram",
             Self::Racks => "Racks",
+            Self::Writing => "While writing",
         }
     }
 }
@@ -112,7 +115,7 @@ commands! {
         "Version history" History Project "earlier versions restore snapshot named backup" => k::ShowHistory;
         "Compare with a file" Compare Project "colleague diff changes other" => k::CompareFile;
         "Import" Import Project "csv drawio visio configuration picture floor plan" => e::Import;
-        "Export" Export Project "pdf svg png print document" => e::Export;
+        "Export" Export Project "pdf svg png print document drawing schedule packet" => e::Export;
         "Protect with a password" Lock Project "encrypt secure change remove" => transfer::SetPassword;
         "Save a safe copy" Redact Project "redact share anonymous private" => transfer::SafeCopy;
         "Add rack gear to the diagram" Topology Project "racks devices missing draw network cabled" => k::AddRackGear;
@@ -201,6 +204,10 @@ commands! {
         "Show the links" Link Nothing "connections table list" => e::ShowLinks;
         "Show the IP plan" Address Nothing "subnets addresses gateway" => e::ShowIpPlan;
         "Show the VLANs" Vlan Nothing "" => e::ShowVlans;
+        "Show the racks as a table" Rack Nothing "space power weight units list" => e::ShowRackTable;
+        "Show the places" Location Nothing "sites buildings floors rooms rows locations tree" => e::ShowPlaces;
+        "Starter configuration" Terminal Nothing "config cli commands ios junos device" => e::ShowConfig;
+        "Make labels" QrLabel Nothing "print cable port device sticker tape" => e::MakeLabels;
         "Show health" Health Nothing "score resilience redundancy single points of failure" => e::ShowHealth;
         "Show the rules" Rule Nothing "promises invariants" => e::ShowRules;
         "Fix what is safe" Validate Nothing "problems checks repair automatic" => e::FixSafe;
@@ -222,6 +229,12 @@ commands! {
         "Show or hide the panels" BottomPanel Nothing "bottom tables" => e::TogglePanel;
         "Next part of the window" ArrowRight Keyboard "region focus" => e::NextRegion;
         "Previous part of the window" ArrowLeft Keyboard "region focus" => e::PreviousRegion;
+    }
+    Writing "Writer" {
+        "Bold" Bold Keyboard "strong format" => e::Bold;
+        "Italic" Italic Keyboard "emphasis format" => e::Italic;
+        "Underline" Underline Keyboard "format" => e::Underline;
+        "Code in the line" InlineCode Keyboard "monospace format" => e::InlineCode;
     }
     Racks "RackDesigner" {
         "Undo" Undo Nothing "back" => rack::Undo;
@@ -259,8 +272,6 @@ commands! {
         "Add a note to the rack" Note Nothing "text callout label" => rack::AddNote;
         "Add a title block to the rack" Docs Nothing "note date project drawing" => rack::AddTitleBlock;
         "Add a legend to the rack" ColourBy Nothing "note cable colours key" => rack::AddLegend;
-        "Import" Import Nothing "csv drawio visio configuration file" => rack::Import;
-        "Export" Export Nothing "pdf svg png print drawing schedule packet" => rack::Export;
         "Move a note left" ArrowLeft Keyboard "nudge" => rack::NoteLeft;
         "Move a note right" ArrowRight Keyboard "nudge" => rack::NoteRight;
         "Select the gear above" ChevronUp Keyboard "" => rack::SelectUp;

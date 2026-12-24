@@ -4,6 +4,7 @@ mod calculator;
 mod checks;
 mod compare;
 mod path;
+mod places;
 mod rules;
 mod tables;
 mod text;
@@ -31,6 +32,7 @@ use super::{
     picker::{Choice, Picker, PickerEvent},
     review::Ask,
     session::{Event, Session},
+    spots::Spot,
 };
 use crate::{assets::icon, theme::MONO};
 
@@ -40,6 +42,8 @@ pub enum Tab {
     Links,
     IpPlan,
     Vlans,
+    Racks,
+    Places,
     Checks,
     Health,
     Rules,
@@ -50,11 +54,13 @@ pub enum Tab {
 }
 
 impl Tab {
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 12] = [
         Self::Inventory,
         Self::Links,
         Self::IpPlan,
         Self::Vlans,
+        Self::Racks,
+        Self::Places,
         Self::Checks,
         Self::Health,
         Self::Rules,
@@ -69,6 +75,8 @@ impl Tab {
             Self::Links => "Links",
             Self::IpPlan => "IP plan",
             Self::Vlans => "VLANs",
+            Self::Racks => "Racks",
+            Self::Places => "Places",
             Self::Checks => "Checks",
             Self::Health => "Health",
             Self::Rules => "Rules",
@@ -84,6 +92,10 @@ pub enum PanelEvent {
     Close,
     ChooseVersion,
     FocusCanvas,
+    /// Point out part of what was just selected, in the inspector.
+    PointOut(Spot),
+    /// Show a rack in the rack designer.
+    OpenRack(Id),
 }
 
 /// Which device a chooser is for.
@@ -105,6 +117,7 @@ pub struct Panel {
     filter: Entity<InputState>,
     tables: tables::State,
     checks: checks::State,
+    places: places::State,
     path: (Option<Id>, Option<Id>),
     pair: (Option<Id>, Option<Id>),
     /// The slot waiting for a device to be clicked on the canvas.
@@ -153,6 +166,7 @@ impl Panel {
             calculator: calculator::State::new(window, cx),
             tables: tables::State::default(),
             checks: checks::State::default(),
+            places: places::State::default(),
             session,
             canvas,
             analysis,
@@ -269,6 +283,10 @@ impl Panel {
         self.session.update(cx, |_, cx| cx.emit(Event::Propose(ask)));
     }
 
+    fn open_rack(&self, id: Id, cx: &mut Context<Self>) {
+        cx.emit(PanelEvent::OpenRack(id));
+    }
+
     fn edit(&self, label: &str, cx: &mut Context<Self>, edit: impl FnOnce(&mut Document)) -> bool {
         self.session.update(cx, |session, cx| session.edit(label, cx, edit))
     }
@@ -368,6 +386,8 @@ impl Panel {
             Tab::Links => Some((document.links.len(), None)),
             Tab::IpPlan => Some((document.subnets.len(), None)),
             Tab::Vlans => Some((document.vlans.len(), None)),
+            Tab::Racks => Some((document.racks.len(), None)),
+            Tab::Places => Some((document.locations.len(), None)),
             Tab::Checks => {
                 let worst = analysis.issues.iter().map(|i| i.severity()).max();
                 Some((analysis.issues.len(), worst.filter(|s| *s > Severity::Info)))
@@ -421,7 +441,7 @@ impl Panel {
                     }
                 }))
         });
-        let filters = self.shown && matches!(self.tab, Tab::Inventory | Tab::Links);
+        let filters = self.shown && matches!(self.tab, Tab::Inventory | Tab::Links | Tab::Racks);
         div()
             .flex()
             .flex_none()
@@ -473,6 +493,8 @@ impl Render for Panel {
             Tab::IpPlan if self.calculator.open => self.calculator(window, cx),
             Tab::IpPlan => self.ip_plan(window, cx),
             Tab::Vlans => self.vlans(window, cx),
+            Tab::Racks => self.racks(window, cx),
+            Tab::Places => self.places(window, cx),
             Tab::Checks => self.checks(window, cx),
             Tab::Health => self.health(window, cx),
             Tab::Rules => self.rules(window, cx),

@@ -74,13 +74,6 @@ pub fn menus(scope: Scope) -> Vec<Menu> {
             item("Export\u{2026}", Box::new(e::Export)),
         ]);
     }
-    if racks {
-        file.extend([
-            rule(),
-            item("Import\u{2026}", Box::new(rack::Import)),
-            item("Export\u{2026}", Box::new(rack::Export)),
-        ]);
-    }
     if design {
         file.extend([
             rule(),

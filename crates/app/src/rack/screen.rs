@@ -373,11 +373,12 @@ impl RackDesigner {
 /// What the designer can do that has no button of its own.
 fn more(menu: PopupMenu, empty: bool) -> PopupMenu {
     use super::commands as c;
-    let menu = menu.min_w(px(240.)).menu_with_icon("Import", icon(Icon::Import), Box::new(c::Import));
+    let menu =
+        menu.min_w(px(240.)).menu_with_icon("Import", icon(Icon::Import), Box::new(crate::editor::Import));
     let menu = if empty {
         menu
     } else {
-        menu.menu_with_icon("Export", icon(Icon::Export), Box::new(c::Export))
+        menu.menu_with_icon("Export", icon(Icon::Export), Box::new(crate::editor::Export))
             .separator()
             .menu_with_icon("Paste a parts list", icon(Icon::Paste), Box::new(c::PasteParts))
             .menu_with_icon("Clone this rack", icon(Icon::Duplicate), Box::new(c::CloneRack))

@@ -3,7 +3,7 @@
 use gpui_kit::*;
 use nexmap_rack::{Feed, notes::Written};
 
-use super::view::{RackDesigner, RackEvent, Schedule};
+use super::view::{RackDesigner, Schedule};
 use crate::{
     audio::{self, Sound},
     keys,
@@ -59,9 +59,7 @@ actions!(
         ShowCords,
         ShowStrips,
         ShowMaterials,
-        ShowCompare,
-        Import,
-        Export
+        ShowCompare
     ]
 );
 
@@ -70,13 +68,7 @@ pub fn init(cx: &mut App) {
     keys::bind(
         cx,
         "RackDesigner",
-        [
-            ("secondary-f", Box::new(Find)),
-            ("escape", Box::new(Cancel)),
-            ("secondary-0", Box::new(Fit)),
-            ("secondary-e", Box::new(Export)),
-            ("secondary-i", Box::new(Import)),
-        ],
+        [("secondary-f", Box::new(Find)), ("escape", Box::new(Cancel)), ("secondary-0", Box::new(Fit))],
     );
     keys::bind(
         cx,
@@ -264,11 +256,6 @@ impl RackDesigner {
             .on_action(cx.listener(|this, _: &ShowStrips, _, cx| this.open_list(Schedule::Sources, cx)))
             .on_action(cx.listener(|this, _: &ShowMaterials, _, cx| this.open_list(Schedule::Materials, cx)))
             .on_action(cx.listener(|this, _: &ShowCompare, _, cx| this.open_list(Schedule::Compare, cx)))
-            .on_action(cx.listener(|_, _: &Import, _, cx| cx.emit(RackEvent::Import)))
-            .on_action(cx.listener(|this, _: &Export, _, cx| {
-                let rack = this.rack.clone().filter(|_| this.single);
-                cx.emit(RackEvent::Export { rack, list: this.schedule });
-            }))
     }
 
     /// Opens one of the lists. Without a rack there is nothing to list.

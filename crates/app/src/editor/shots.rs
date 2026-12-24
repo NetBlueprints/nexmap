@@ -1,12 +1,13 @@
 use gpui_kit::{App, AppContext as _, Context, Window};
 use nexmap_engine::rules::{BuiltIn, make_rule};
 use nexmap_model::{
-    Anchor, Arrow, CanvasObject, CustomRule, Device, DeviceType, Document, Id, LineStyle, Link,
-    ObjectContent, Point, Rect, Routing, RuleKind, ShapeKind, Vlan,
+    Anchor, Arrow, Block, CanvasObject, CustomRule, Device, DeviceType, Document, Face, Id, Interface,
+    LineStyle, Link, Location, LocationKind, Mark, ObjectContent, Point, PortRef, Rack, RackCable, Rect,
+    Routing, RuleKind, ShapeKind, Span, Subnet, Vlan,
 };
 use nexmap_plan::{colour::ColourBy, templates};
 
-use super::{Canvas, Event, Plane, Session, Tab, Workbench, review::Ask};
+use super::{Canvas, Event, Plane, Session, Tab, Workbench, review::Ask, spots::Spot};
 use crate::frames::Shot;
 
 /// A picture of the whole editor, set up by `prepare`.
@@ -195,8 +196,47 @@ pub fn shots() -> Vec<Shot> {
         b.views_open = true;
         b.canvas().clone().update(cx, |c, cx| c.edit_text(&"note".into(), window, cx));
     }));
+    shots.extend(bench("write", FULL, notes, |b, window, cx| {
+        b.canvas().clone().update(cx, |c, cx| c.edit_text(&"note".into(), window, cx));
+    }));
+    shots.extend(bench("write-small", SMALL, notes, |b, window, cx| {
+        b.canvas().clone().update(cx, |c, cx| c.edit_text(&"note".into(), window, cx));
+    }));
+    shots.extend(bench("zone-iso", FULL, notes, |b, _, cx| {
+        b.canvas().clone().update(cx, |c, cx| c.set_plane(Plane::Iso, cx));
+        let zone = b.session().read(cx).document().objects.at(1).map(|o| o.id.clone());
+        b.session().update(cx, |s, cx| s.select(zone.into_iter().collect(), false, cx));
+    }));
+    shots.extend(tabbed("places", FULL, housed, Tab::Places, choose_room));
+    shots.extend(tabbed("places-small", SMALL, housed, Tab::Places, choose_room));
+    shots.extend(tabbed("places-empty", FULL, || template("small-office"), Tab::Places, |_, _, _| {}));
+    shots.extend(tabbed("racks", FULL, housed, Tab::Racks, |_, _, _| {}));
+    shots.extend(tabbed("racks-small", SMALL, housed, Tab::Racks, |_, _, _| {}));
+    for (name, size) in [("port", (1440., 1300.)), ("port-small", SMALL)] {
+        shots.extend(bench(name, size, housed, |b, _, cx| {
+            b.session().update(cx, |s, cx| s.select([Id::from("SW01")].into(), false, cx));
+            // Selecting closes what was open, so the port is opened a moment later.
+            let inspector = b.inspector().clone();
+            cx.defer(move |cx| inspector.update(cx, |i, cx| i.point_out(Spot::Port("gi13".into()), cx)));
+        }));
+    }
+    shots.extend(bench("description", (1440., 1300.), housed, |b, _, cx| {
+        b.session().update(cx, |s, cx| s.select([Id::from("PP1")].into(), false, cx));
+    }));
     shots.extend(bench("5000", FULL, large, |_, _, _| {}));
     shots.extend(tabbed("5000-panel", FULL, large, Tab::Inventory, |_, _, _| {}));
+    let scattered = || {
+        let mut document = large();
+        for i in 0..300 {
+            document.locations.insert(Location::new(format!("Site {i}"), LocationKind::Site));
+        }
+        let ids: Vec<Id> = document.devices.ids().cloned().collect();
+        for (i, id) in ids.iter().enumerate() {
+            document.devices.update(id.as_str(), |d| d.location = Some(format!("Room {}", i % 400)));
+        }
+        document
+    };
+    shots.extend(tabbed("5000-places", FULL, scattered, Tab::Places, |_, _, _| {}));
     for t in templates::TEMPLATES {
         let key = t.key;
         shots.extend(Shot::both(&format!("editor-template-{key}"), 1200., 800., move |_, cx| {
@@ -299,10 +339,25 @@ fn notes() -> Document {
         note.id = "note".into();
         (note.width, note.height) = (230., 90.);
         if let ObjectContent::Text { blocks, anchor, font_size, .. } = &mut note.content {
-            *blocks = super::notes::from_plain(
-                "Replace in spring",
-                "Out of support in March.\n- Order the new switch\n- Move the uplink first",
-            );
+            let words = |text: &str, marks: &[Mark]| Span { text: text.into(), marks: marks.into() };
+            *blocks = vec![
+                Block::Heading { spans: vec![words("Replace in spring", &[])], align: None },
+                Block::Paragraph {
+                    spans: vec![
+                        words("Out of support in ", &[]),
+                        words("March", &[Mark::Bold]),
+                        words(".", &[]),
+                    ],
+                    align: None,
+                },
+                Block::Bullets {
+                    items: vec![
+                        vec![words("Order the new switch", &[])],
+                        vec![words("Move ", &[]), words("Gi0/1", &[Mark::Code]), words(" first", &[])],
+                    ],
+                    align: None,
+                },
+            ];
             *anchor = Some(Anchor::Device { id });
             *font_size = Some(13.);
         }
@@ -320,6 +375,97 @@ fn notes() -> Document {
         document.objects.insert(zone);
     }
     document
+}
+
+/// A building with racks in it, cabled through patch panels, and raised names.
+fn housed() -> Document {
+    let mut document = Document::new("Harbour Street");
+    let Some(layer) = document.layers.at(0).map(|l| l.id.clone()) else { return document };
+    for (id, name, code, kind, parent) in [
+        ("hq", "Head office", "HQ", LocationKind::Site, ""),
+        ("b", "Main building", "MB", LocationKind::Building, "hq"),
+        ("f1", "First floor", "1", LocationKind::Floor, "b"),
+        ("28", "Comms room", "28", LocationKind::Room, "f1"),
+        ("30", "Meeting room", "30", LocationKind::Room, "f1"),
+        ("f2", "Second floor", "2", LocationKind::Floor, "b"),
+        ("wh", "Quay warehouse", "WH", LocationKind::Site, ""),
+    ] {
+        let place = Location::new(name, kind);
+        let parent_id = (!parent.is_empty()).then(|| parent.into());
+        document.locations.insert(Location { id: id.into(), code: Some(code.into()), parent_id, ..place });
+    }
+    for (id, name, place, watts) in [("rk1", "RK001", Some("28"), 1200.), ("rk2", "RK002", None, 3000.)] {
+        let rack = Rack::new(name, 24);
+        let (location_id, max_watts) = (place.map(Into::into), Some(watts));
+        document.racks.insert(Rack { id: id.into(), location_id, max_watts, ..rack });
+    }
+    document.subnets.insert(Subnet::new("10.20.0.0/24"));
+    let mut add = |id: &str, kind: DeviceType, x: f64, y: f64, change: &dyn Fn(&mut Device)| {
+        let mut device = Device::new(kind, x, y, layer.clone());
+        (device.id, device.name) = (id.into(), id.into());
+        change(&mut device);
+        document.devices.insert(device);
+    };
+    let racked = |d: &mut Device, rack: &str, ru: i32| {
+        (d.rack_id, d.ru, d.watts, d.weight_kg) = (Some(rack.into()), Some(ru), Some(650.), Some(9.5));
+    };
+    let port = |id: &str, name: &str, through: &str| Interface {
+        id: id.into(),
+        through_to: (!through.is_empty()).then(|| through.into()),
+        ..Interface::new(name)
+    };
+    add("SW01", DeviceType::Switch, 200., 160., &|d| {
+        racked(d, "rk1", 20);
+        d.management_ip = Some("10.20.0.2".into());
+        d.interfaces = (1..=16)
+            .map(|n| Interface {
+                speed: Some("1G".into()),
+                ..port(&format!("gi{n}"), &format!("Gi1/0/{n}"), "")
+            })
+            .collect();
+        if let Some(p) = d.interfaces.get_mut(12) {
+            (p.kind, p.vlan) = (Some("RJ45".into()), Some(20));
+            p.notes = Some("Feeds the front desk.".into());
+        }
+    });
+    for (id, rack, x) in [("PP1", "rk1", 20.), ("PP2", "rk2", 380.)] {
+        add(id, DeviceType::PatchPanel, x, 330., &|d| {
+            racked(d, rack, 22);
+            d.interfaces = vec![
+                port(&format!("{id}-1"), "13", &format!("{id}-1r")),
+                Interface { side: Some(Face::Rear), ..port(&format!("{id}-1r"), "13r", &format!("{id}-1")) },
+            ];
+            d.description_html = Some(
+                "<p>Copper panel for the <b>first floor</b>.</p><ul><li>Ports 1 to 12: desks</li><li>Port 13: <i>front desk</i></li></ul>"
+                    .into(),
+            );
+            d.label_height = Some(60.);
+        });
+    }
+    add("SRV-1", DeviceType::Server, 560., 160., &|d| {
+        racked(d, "rk2", 1);
+        d.interfaces = vec![port("eth0", "eth0", "")];
+    });
+    for (id, place, x) in [("AP-1", "30", 200.), ("AP-2", "f2", 380.)] {
+        add(id, DeviceType::AccessPoint, x, 0., &|d| d.location_id = Some(place.into()));
+    }
+    add("CAM-1", DeviceType::Camera, 560., 0., &|d| d.location = Some("Loading bay".into()));
+    let end = |device: &str, port: &str| PortRef { device_id: device.into(), iface_id: port.into() };
+    for (a, b) in [
+        (end("SW01", "gi13"), end("PP1", "PP1-1")),
+        (end("PP1", "PP1-1r"), end("PP2", "PP2-1r")),
+        (end("PP2", "PP2-1"), end("SRV-1", "eth0")),
+    ] {
+        document.rack_cables.insert(RackCable::new(a, b, "#2563eb"));
+    }
+    for (a, b) in [("SW01", "SRV-1"), ("SW01", "AP-1"), ("SW01", "AP-2")] {
+        document.links.insert(Link::new(a.into(), b.into(), layer.clone()));
+    }
+    document
+}
+
+fn choose_room(bench: &mut Workbench, _: &mut Window, cx: &mut Context<Workbench>) {
+    bench.panel().clone().update(cx, |panel, _| panel.choose_place("28".into()));
 }
 
 /// A design with something of every kind to put right.

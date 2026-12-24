@@ -1,4 +1,4 @@
-//! The design as tables: devices, links, subnets and VLANs.
+//! The design as tables: devices, links, subnets, VLANs and racks.
 
 use std::{cmp::Ordering, collections::HashMap, net::IpAddr, ops::Range};
 
@@ -17,7 +17,8 @@ use nexmap_engine::{
     topology::display_name,
 };
 use nexmap_model::{Device, Document, Id, Lifecycle, Link, Subnet, Vlan};
-use nexmap_plan::{address, colour::parse_vlan_list};
+use nexmap_plan::{address, colour::parse_vlan_list, places};
+use nexmap_rack::{Fleet, budget::rack_budget, power::kilowatts};
 
 use super::{Panel, bar, nothing};
 use crate::{
@@ -34,8 +35,16 @@ use crate::{
 
 const ROW: f32 = 30.;
 
-/// The revision, whether these are links, the filter, and the sorted column.
-type Rows = (u64, bool, String, Option<(usize, bool)>);
+/// What a table with a filter lists.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Of {
+    Devices,
+    Links,
+    Racks,
+}
+
+/// The revision, what is listed, the filter, and the sorted column.
+type Rows = (u64, Of, String, Option<(usize, bool)>);
 /// The cells of one row, or `None` when its device or link is gone.
 type Cells = fn(&Panel, &Id, &Document, &mut Context<Panel>) -> Option<Vec<AnyElement>>;
 
@@ -48,8 +57,21 @@ pub struct State {
     rows: Vec<Id>,
     /// What the rows were worked out for.
     made_for: Option<Rows>,
-    /// A subnet or VLAN to point out, after jumping here from a check.
-    pub marked: Option<Id>,
+    /// The paths of the places, for the devices listed.
+    paths: HashMap<Id, String>,
+    /// What is known of each rack, a value for each column.
+    racks: HashMap<Id, RackRow>,
+    /// A field of a subnet or VLAN to point out, after jumping here from a check.
+    pub marked: Option<(Id, Field)>,
+    /// It has only just been marked, and gets the keyboard when it is drawn.
+    pub fresh: bool,
+}
+
+struct RackRow {
+    values: [String; RACKS.len()],
+    fullness: f64,
+    /// It holds more, draws more or weighs more than it can take.
+    over: [bool; 3],
 }
 
 #[derive(Clone, Copy)]
@@ -84,11 +106,56 @@ const LINKS: [Column; 7] = [
     column("VLANs", 1.),
 ];
 
+const RACKS: [Column; 7] = [
+    column("Rack", 1.2),
+    column("Place", 1.4),
+    column("Units used", 1.3),
+    column("Devices", 0.7),
+    column("Power", 1.7),
+    column("Weight", 1.2),
+    column("Notes", 0.9),
+];
+
+/// What the racks hold, against what they can take.
+fn rack_rows(document: &Document) -> HashMap<Id, RackRow> {
+    let fleet = Fleet::new(document);
+    let whole = |n: f64| format!("{}", n.round());
+    let mut out = HashMap::new();
+    for rack in document.racks.iter() {
+        let gear = fleet.gear_in(rack.id.as_str());
+        let budget = rack_budget(rack, gear);
+        let place = rack.location_id.as_ref().map(|id| places::path(document, id)).filter(|p| !p.is_empty());
+        let of = |used: String, most: Option<String>| match most {
+            // The unit is said once: "1.30 of 3.00 kW".
+            Some(most) => match (used.rsplit_once(' '), most.rsplit_once(' ')) {
+                (Some((figure, a)), Some((_, b))) if a == b => format!("{figure} of {most}"),
+                _ => format!("{used} of {most}"),
+            },
+            None => used,
+        };
+        let values = [
+            rack.name.clone(),
+            place.or_else(|| rack.site.clone()).unwrap_or_default(),
+            format!("{} of {}", budget.used, budget.height),
+            gear.len().to_string(),
+            of(kilowatts(budget.watts), budget.max_watts.map(kilowatts)),
+            of(
+                format!("{} kg", whole(budget.weight_kg)),
+                budget.max_weight_kg.map(|w| format!("{} kg", whole(w))),
+            ),
+            rack.notes.clone().unwrap_or_default(),
+        ];
+        let over = [budget.used > budget.height, budget.over_watts(), budget.over_weight()];
+        out.insert(rack.id.clone(), RackRow { values, fullness: budget.fullness(), over });
+    }
+    out
+}
+
 fn some(text: &Option<String>) -> &str {
     text.as_deref().unwrap_or_default()
 }
 
-fn device_value(d: &Device, column: usize) -> &str {
+fn device_value<'a>(paths: &'a HashMap<Id, String>, d: &'a Device, column: usize) -> &'a str {
     match column {
         0 => display_name(d),
         1 => art(&d.device_type).label(),
@@ -96,7 +163,10 @@ fn device_value(d: &Device, column: usize) -> &str {
         3 => some(&d.role),
         4 => some(&d.vendor),
         5 => some(&d.model),
-        6 => some(&d.location),
+        6 => {
+            let path = d.location_id.as_ref().and_then(|id| paths.get(id));
+            path.map_or_else(|| some(&d.location), String::as_str)
+        }
         _ => d.status.as_ref().unwrap_or(&Lifecycle::Active).as_str(),
     }
 }
@@ -155,12 +225,12 @@ fn row_edge(cx: &App) -> Hsla {
 impl Panel {
     /// The rows to show, in order. Kept as they are while something is dragged,
     /// because a drag changes no value in these tables.
-    fn table_rows(&mut self, links: bool, cx: &App) -> usize {
+    fn table_rows(&mut self, of: Of, cx: &App) -> usize {
         let session = self.session.read(cx);
         let filter = self.filter.read(cx).value().to_lowercase();
         let revision = session.editor().revision();
         let dragging = !self.canvas.read(cx).at_rest();
-        let key = (revision, links, filter, self.tables.sort);
+        let key = (revision, of, filter, self.tables.sort);
         let same = |made: &Rows| {
             (made.0 == key.0 || dragging) && made.1 == key.1 && made.2 == key.2 && made.3 == key.3
         };
@@ -177,26 +247,48 @@ impl Panel {
             words.iter().all(|w| all.contains(w))
         };
         let order = |a: &str, b: &str, down: bool| if down { natural(b, a) } else { natural(a, b) };
-        self.tables.rows = if links {
-            let mut rows: Vec<&Link> = document
-                .links
-                .iter()
-                .filter(|l| hit(&mut (0..LINKS.len()).map(|c| link_value(document, l, c))))
-                .collect();
-            if let Some((c, down)) = self.tables.sort {
-                rows.sort_by(|a, b| order(link_value(document, a, c), link_value(document, b, c), down));
+        let sort = self.tables.sort;
+        self.tables.rows = match of {
+            Of::Links => {
+                let mut rows: Vec<&Link> = document
+                    .links
+                    .iter()
+                    .filter(|l| hit(&mut (0..LINKS.len()).map(|c| link_value(document, l, c))))
+                    .collect();
+                if let Some((c, down)) = sort {
+                    rows.sort_by(|a, b| order(link_value(document, a, c), link_value(document, b, c), down));
+                }
+                rows.into_iter().map(|l| l.id.clone()).collect()
             }
-            rows.into_iter().map(|l| l.id.clone()).collect()
-        } else {
-            let mut rows: Vec<&Device> = document
-                .devices
-                .iter()
-                .filter(|d| hit(&mut (0..INVENTORY.len()).map(|c| device_value(d, c))))
-                .collect();
-            if let Some((c, down)) = self.tables.sort {
-                rows.sort_by(|a, b| order(device_value(a, c), device_value(b, c), down));
+            Of::Devices => {
+                let paths: HashMap<Id, String> = places::paths(document).into_iter().collect();
+                let value = |d, c| device_value(&paths, d, c);
+                let mut rows: Vec<&Device> = document
+                    .devices
+                    .iter()
+                    .filter(|d| hit(&mut (0..INVENTORY.len()).map(|c| value(d, c))))
+                    .collect();
+                if let Some((c, down)) = sort {
+                    rows.sort_by(|a, b| order(value(a, c), value(b, c), down));
+                }
+                let rows = rows.into_iter().map(|d| d.id.clone()).collect();
+                self.tables.paths = paths;
+                rows
             }
-            rows.into_iter().map(|d| d.id.clone()).collect()
+            Of::Racks => {
+                let racks = rack_rows(document);
+                let values = |id: &Id| racks.get(id).map(|r| r.values.as_slice()).unwrap_or_default();
+                let mut rows: Vec<&Id> =
+                    nexmap_rack::racks_in_order(document).into_iter().map(|r| &r.id).collect();
+                rows.retain(|id| hit(&mut values(id).iter().map(String::as_str)));
+                if let Some((c, down)) = sort {
+                    let value = |id: &Id| values(id).get(c).map(String::as_str).unwrap_or_default();
+                    rows.sort_by(|a, b| order(value(a), value(b), down));
+                }
+                let rows = rows.into_iter().cloned().collect();
+                self.tables.racks = racks;
+                rows
+            }
         };
         self.tables.made_for = Some(key);
         self.tables.rows.len()
@@ -294,7 +386,7 @@ impl Panel {
                             )
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.tables.at = i;
-                                this.reveal(id.clone().into_iter().collect(), cx);
+                                this.open_row(id.clone(), cx);
                                 cx.notify();
                             }))
                     })
@@ -336,7 +428,7 @@ impl Panel {
                                     "end" => last,
                                     "enter" | "space" => {
                                         let id = this.tables.rows.get(this.tables.at).cloned();
-                                        this.reveal(id.into_iter().collect(), cx);
+                                        this.open_row(id, cx);
                                         cx.stop_propagation();
                                         return;
                                     }
@@ -353,6 +445,115 @@ impl Panel {
             .into_any_element()
     }
 
+    /// Shows what a row is about: on the drawing, or in the rack designer.
+    fn open_row(&mut self, id: Option<Id>, cx: &mut Context<Self>) {
+        let Some(id) = id else { return };
+        if self.session.read(cx).document().racks.contains(id.as_str()) {
+            self.open_rack(id, cx);
+        } else {
+            self.reveal(vec![id], cx);
+        }
+    }
+
+    /// Goes to a rack's row in the table, whatever the filter hides.
+    pub(super) fn show_row(&mut self, id: &Id, cx: &mut Context<Self>) {
+        self.table_rows(Of::Racks, cx);
+        if let Some(at) = self.tables.rows.iter().position(|r| r == id) {
+            self.tables.at = at;
+            self.tables.scroll.scroll_to_item(at, ScrollStrategy::Nearest);
+        }
+    }
+
+    pub(super) fn racks(&mut self, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        if self.session.read(cx).document().racks.is_empty() {
+            return nothing(
+                Scene::NoMatches,
+                "No racks yet",
+                "Racks you add in the rack designer are listed here with their place, space, power and weight.",
+                Some(
+                    Button::new("open-racks")
+                        .outline()
+                        .small()
+                        .label("Open the rack designer")
+                        .on_click(cx.listener(|_, _, window, cx| {
+                            window.dispatch_action(Box::new(crate::keys::OpenRacks), cx);
+                        }))
+                        .into_any_element(),
+                ),
+                cx,
+            );
+        }
+        let count = self.table_rows(Of::Racks, cx);
+        if count == 0 {
+            return self.no_match(cx);
+        }
+        self.table(
+            &RACKS,
+            count,
+            |this, id, _, cx| {
+                let row = this.tables.racks.get(id)?;
+                let (muted, track) = (cx.theme().muted_foreground, cx.theme().border);
+                let bad = Tone::Bad.colour(cx);
+                let spark = crate::theme::Signal::of(cx).spark;
+                let cell = |i: usize| div().truncate().text_xs().child(row.values[i].clone());
+                let limit = |i: usize, over: bool| {
+                    // The word says it too, so it never depends on the colour alone.
+                    let el = cell(i).font_family(MONO);
+                    div()
+                        .flex()
+                        .gap_1p5()
+                        .min_w_0()
+                        .child(el.when(over, |el| el.text_color(bad)))
+                        .when(over, |el| el.child(div().flex_none().text_xs().text_color(bad).child("over")))
+                };
+                Some(vec![
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .min_w_0()
+                        .child(icon(Icon::Rack).small().text_color(muted))
+                        .child(cell(0).text_sm().font_weight(FontWeight::MEDIUM))
+                        .into_any_element(),
+                    cell(1).into_any_element(),
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div().flex_1().h(px(4.)).rounded(px(2.)).bg(track).child(
+                                div()
+                                    .h_full()
+                                    .rounded(px(2.))
+                                    .bg(if row.over[0] { bad } else { spark })
+                                    .w(relative(row.fullness.clamp(0., 1.) as f32)),
+                            ),
+                        )
+                        .child(limit(2, row.over[0]).flex_none())
+                        .into_any_element(),
+                    cell(3).font_family(MONO).into_any_element(),
+                    limit(4, row.over[1]).into_any_element(),
+                    limit(5, row.over[2]).into_any_element(),
+                    cell(6).text_color(muted).into_any_element(),
+                ])
+            },
+            cx,
+        )
+    }
+
+    /// A cell of a table that is typed in. The one that was marked gets the keyboard.
+    fn typed_cell(&mut self, field: Field, id: &Id, window: &mut Window, cx: &mut App) -> AnyElement {
+        let marked = self.tables.marked.as_ref().is_some_and(|(at, f)| at == id && *f == field);
+        let cell = fields::cell(&self.session, field, id, window, cx);
+        if marked && std::mem::take(&mut self.tables.fresh) {
+            cell.focus_handle(cx).focus(window, cx);
+        }
+        let spark = crate::theme::Signal::of(cx).spark;
+        // The text of a cell lines up with its heading, not its edge.
+        let el = div().ml(px(-5.)).when(marked, |el| el.rounded(px(3.)).bg(spark.opacity(0.14)));
+        el.child(cell).into_any_element()
+    }
+
     fn no_match(&self, cx: &App) -> AnyElement {
         nothing(Scene::NoMatches, "Nothing matches", "Try fewer words, or clear the filter.", None, cx)
     }
@@ -367,15 +568,16 @@ impl Panel {
                 cx,
             );
         }
-        let count = self.table_rows(false, cx);
+        let count = self.table_rows(Of::Devices, cx);
         if count == 0 {
             return self.no_match(cx);
         }
         self.table(
             &INVENTORY,
             count,
-            |_, id, document, cx| {
+            |this, id, document, cx| {
                 let d = document.devices.get(id.as_str())?;
+                let device_value = |d, i| device_value(&this.tables.paths, d, i);
                 let muted = cx.theme().muted_foreground;
                 let text = |i: usize| div().truncate().text_xs().child(device_value(d, i).to_owned());
                 let (tone, status) = match d.status.as_ref().unwrap_or(&Lifecycle::Active) {
@@ -423,7 +625,7 @@ impl Panel {
                 cx,
             );
         }
-        let count = self.table_rows(true, cx);
+        let count = self.table_rows(Of::Links, cx);
         if count == 0 {
             return self.no_match(cx);
         }
@@ -493,18 +695,15 @@ impl Panel {
             );
         }
         let usage = usage(&document);
-        let marked = self.tables.marked.clone();
+        let marked = self.tables.marked.clone().map(|(id, _)| id);
         let (spark, edge) = (crate::theme::Signal::of(cx).spark, row_edge(cx));
         let (track, muted) = (cx.theme().border, cx.theme().muted_foreground);
         let rows: Vec<Stateful<Div>> = document
             .subnets
             .iter()
             .map(|s| {
-                // The text of a cell lines up with its heading, not its edge.
-                let field = |f: Field, window: &mut Window, cx: &mut App| {
-                    let cell = fields::cell(&self.session, f, &s.id, window, cx);
-                    div().ml(px(-5.)).child(cell).into_any_element()
-                };
+                let mut field =
+                    |f: Field, window: &mut Window, cx: &mut App| self.typed_cell(f, &s.id, window, cx);
                 let used = usage.get(&s.id).map(|u| {
                     let part = u.fraction().clamp(0., 1.);
                     let tone = match part {
@@ -628,16 +827,15 @@ impl Panel {
         let dark = cx.theme().is_dark();
         let (edge, muted) = (row_edge(cx), cx.theme().muted_foreground);
         let mark = crate::theme::Signal::of(cx).spark.opacity(0.08);
-        let marked = self.tables.marked.clone();
+        let marked = self.tables.marked.clone().map(|(id, _)| id);
         let rows: Vec<Stateful<Div>> = document
             .vlans
             .iter()
             .map(|v| {
                 let number = u16::try_from(v.vlan_id).unwrap_or_default();
-                let field = |f: Field, window: &mut Window, cx: &mut App| {
-                    let cell = fields::cell(&self.session, f, &v.id, window, cx);
-                    div().ml(px(-5.)).child(cell).into_any_element()
-                };
+                let session = self.session.clone();
+                let mut field =
+                    |f: Field, window: &mut Window, cx: &mut App| self.typed_cell(f, &v.id, window, cx);
                 let count = |n: usize, one: &str| match n {
                     0 => None,
                     1 => Some(format!("1 {one}")),
@@ -651,7 +849,7 @@ impl Panel {
                 .flatten()
                 .collect();
                 let used = if used.is_empty() { "Nothing yet".to_owned() } else { used.join(", ") };
-                let (session, id, gone) = (self.session.clone(), v.id.clone(), v.id.clone());
+                let (id, gone) = (v.id.clone(), v.id.clone());
                 let swatch = Button::new(ElementId::Name(format!("colour-{}", v.id).into()))
                     .outline()
                     .xsmall()
