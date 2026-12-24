@@ -1,0 +1,275 @@
+//! Every action in the app, with its name and where it works. The palette, the
+//! shortcut sheet, the settings and the menus all read this one list.
+
+use std::fmt;
+
+use gpui_kit::Action;
+use nexmap_art::Icon;
+
+use crate::{editor as e, home as h, keys as k, rack};
+
+/// Where an action works.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Scope {
+    Everywhere,
+    /// The project library.
+    Home,
+    Diagram,
+    Racks,
+}
+
+impl Scope {
+    pub const ALL: [Self; 4] = [Self::Everywhere, Self::Diagram, Self::Racks, Self::Home];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Everywhere => "Everywhere",
+            Self::Home => "Project library",
+            Self::Diagram => "Diagram",
+            Self::Racks => "Racks",
+        }
+    }
+}
+
+/// What has to be so before an action is worth offering.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Needs {
+    Nothing,
+    /// An open project.
+    Project,
+    /// Something selected.
+    Selection,
+    /// Several things selected.
+    Several,
+    /// One device selected.
+    Device,
+    /// Left out of the palette: it only makes sense from the keyboard.
+    Keyboard,
+}
+
+pub struct Command {
+    pub title: &'static str,
+    pub scope: Scope,
+    pub icon: Icon,
+    pub needs: Needs,
+    /// Other words people look for it by, in lower case.
+    pub also: &'static str,
+    pub action: fn() -> Box<dyn Action>,
+    /// Where new keys are listened for.
+    context: &'static str,
+}
+
+impl fmt::Debug for Command {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+impl Command {
+    pub fn all() -> impl Iterator<Item = &'static Self> {
+        COMMANDS.iter()
+    }
+
+    /// The action's own name, such as "canvas::Undo". It is what is stored.
+    pub fn name(&self) -> &'static str {
+        (self.action)().name()
+    }
+
+    pub fn named(name: &str) -> Option<&'static Self> {
+        COMMANDS.iter().find(|c| c.name() == name)
+    }
+
+    pub fn context(&self) -> &'static str {
+        self.context
+    }
+}
+
+macro_rules! commands {
+    ($($scope:ident $context:literal { $($title:literal $icon:ident $needs:ident $also:literal => $action:expr;)* })*) => {
+        static COMMANDS: &[Command] = &[$($(Command {
+            title: $title,
+            scope: Scope::$scope,
+            icon: Icon::$icon,
+            needs: Needs::$needs,
+            also: $also,
+            action: || Box::new($action),
+            context: $context,
+        }),*),*];
+    };
+}
+
+commands! {
+    Everywhere "Shell" {
+        "Search and commands" Search Keyboard "palette command" => k::OpenPalette;
+        "Save" Save Project "write file store" => k::Save;
+        "New project" NewFile Nothing "create blank template start" => k::NewProject;
+        "Open a file" FolderOpen Nothing "load import nexmap" => k::OpenFile;
+        "Go to the project library" ArrowLeft Project "home all projects close back" => k::GoHome;
+        "Go to the diagram" Topology Project "network designer switch" => k::OpenDiagram;
+        "Go to the racks" Rack Project "rack designer cabinet switch" => k::OpenRacks;
+        "Present" Fullscreen Project "presentation full screen slideshow show read-only" => k::Present;
+        "Topology outline" Docs Project "text list screen reader accessibility read summary" => k::ShowOutline;
+        "Settings" Settings Nothing "preferences options theme grid" => k::OpenSettings;
+        "Change between light and dark" ThemeDark Nothing "theme mode appearance" => k::ToggleTheme;
+        "Turn sound on or off" Sound Nothing "mute volume audio" => k::ToggleSound;
+        "Full screen" Maximise Nothing "window" => k::ToggleFullScreen;
+        "Keyboard shortcuts" Keyboard Nothing "keys help cheat sheet hotkeys" => k::ShowShortcuts;
+        "Glossary" Docs Nothing "help words meaning terms dictionary" => k::ShowGlossary;
+        "About NexMap" Info Nothing "version licences help credits" => k::ShowAbout;
+        "Quit" Close Nothing "exit close" => k::Quit;
+    }
+    Diagram "Canvas" {
+        "Undo" Undo Nothing "back" => e::Undo;
+        "Redo" Redo Nothing "again" => e::Redo;
+        "Select everything" Select Nothing "all" => e::SelectAll;
+        "Copy" Copy Selection "" => e::Copy;
+        "Cut" Cut Selection "" => e::Cut;
+        "Paste" Paste Nothing "" => e::Paste;
+        "Duplicate" Duplicate Selection "copy" => e::Duplicate;
+        "Delete" Trash Selection "remove" => e::Delete;
+        "Rename" Edit Selection "label text" => e::Rename;
+        "Group" Group Several "together" => e::Group;
+        "Ungroup" Ungroup Selection "apart" => e::Ungroup;
+        "Lock or unlock" Lock Selection "fix pin" => e::ToggleLock;
+        "Bring to front" BringForward Selection "above order" => e::BringToFront;
+        "Send to back" SendBackward Selection "below order" => e::SendToBack;
+        "Align left" AlignLeft Several "" => e::AlignLeft;
+        "Align centre" AlignCentre Several "center" => e::AlignCentre;
+        "Align right" AlignRight Several "" => e::AlignRight;
+        "Align top" AlignTop Several "" => e::AlignTop;
+        "Align middle" AlignMiddle Several "" => e::AlignMiddle;
+        "Align bottom" AlignBottom Several "" => e::AlignBottom;
+        "Space out across" DistributeHorizontal Several "distribute evenly horizontal" => e::DistributeAcross;
+        "Space out down" DistributeVertical Several "distribute evenly vertical" => e::DistributeDown;
+        "Tidy up" Tidy Nothing "straighten clean align layout" => e::TidyUp;
+        "Arrange in rows" Topology Nothing "auto layout automatic hierarchy" => e::ArrangeInRows;
+        "Add a device" Plus Nothing "new insert" => e::AddDevice;
+        "Add a backup beside it" Duplicate Device "redundant twin spare resilience" => e::AddTwin;
+        "Assign addresses" Address Nothing "auto ip automatic every device" => e::AssignAddresses;
+        "Isometric view" Isometric Nothing "3d toggle 2d flat" => e::ToggleIsometric;
+        "Blueprint" Blueprint Nothing "technical drawing paper" => e::ToggleBlueprint;
+        "Stress test" StressTest Nothing "scan single points of failure what if break simulate outage" => e::ToggleStressTest;
+        "Fit to window" Fit Nothing "zoom everything screen" => e::Fit;
+        "Zoom in" ZoomIn Nothing "bigger closer" => e::ZoomIn;
+        "Zoom out" ZoomOut Nothing "smaller further" => e::ZoomOut;
+        "Actual size" ActualSize Nothing "zoom 100%" => e::ActualSize;
+        "Zoom to the selection" Focus Selection "" => e::ZoomToSelection;
+        "Show or hide the map" Minimap Nothing "minimap overview" => e::ToggleMinimap;
+        "Snap to grid" Snap Nothing "align" => e::ToggleGridSnap;
+        "Select tool" Select Nothing "pointer arrow" => e::SelectTool;
+        "Lasso tool" Lasso Nothing "draw round" => e::LassoTool;
+        "Pan tool" Pan Nothing "move the view hand" => e::PanTool;
+        "Connect tool" Connect Nothing "link cable draw" => e::ConnectTool;
+        "Note tool" Note Nothing "text callout" => e::NoteTool;
+        "Zone tool" Zone Nothing "shape area rectangle" => e::ZoneTool;
+        "Move left" ArrowLeft Keyboard "nudge" => e::NudgeLeft;
+        "Move right" ArrowRight Keyboard "nudge" => e::NudgeRight;
+        "Move up" ChevronUp Keyboard "nudge" => e::NudgeUp;
+        "Move down" ChevronDown Keyboard "nudge" => e::NudgeDown;
+        "Move further left" ArrowLeft Keyboard "nudge" => e::ShoveLeft;
+        "Move further right" ArrowRight Keyboard "nudge" => e::ShoveRight;
+        "Move further up" ChevronUp Keyboard "nudge" => e::ShoveUp;
+        "Move further down" ChevronDown Keyboard "nudge" => e::ShoveDown;
+        "Next device" ArrowRight Keyboard "" => e::NextDevice;
+        "Previous device" ArrowLeft Keyboard "" => e::PreviousDevice;
+        "Select the device you are on" Check Keyboard "" => e::ToggleDevice;
+        "Open the menu for what is selected" Menu Keyboard "context right click" => e::OpenMenu;
+        "Step back or clear the selection" Close Keyboard "escape cancel deselect" => e::Cancel;
+    }
+    Diagram "Workbench" {
+        "Find a device or link" Search Nothing "search jump" => e::Find;
+        "Edit as text" Terminal Nothing "nextext type network code" => e::OpenNexText;
+        "Compare versions" Compare Nothing "diff history changes" => e::CompareVersions;
+        "Check a path" PathCheck Nothing "reach trace route ping" => e::CheckPath;
+        "Show problems" Validate Nothing "checks validation issues errors warnings" => e::ShowIssues;
+        "Show the inventory" Inventory Nothing "devices table list" => e::ShowInventory;
+        "Show the links" Link Nothing "connections table list" => e::ShowLinks;
+        "Show the IP plan" Address Nothing "subnets addresses gateway" => e::ShowIpPlan;
+        "Show the VLANs" Vlan Nothing "" => e::ShowVlans;
+        "Show health" Health Nothing "score resilience redundancy single points of failure" => e::ShowHealth;
+        "Show the rules" Rule Nothing "promises invariants" => e::ShowRules;
+        "Subnet calculator" Measure Nothing "cidr mask range" => e::OpenCalculator;
+        "Keep this view" Show Nothing "save zoom position" => e::KeepView;
+        "Colour by VLAN" ColourBy Nothing "color" => e::ColourByVlan;
+        "Colour by subnet" ColourBy Nothing "color" => e::ColourBySubnet;
+        "Colour by site" ColourBy Nothing "color" => e::ColourBySite;
+        "Colour by location" ColourBy Nothing "color room building" => e::ColourByLocation;
+        "Colour by status" ColourBy Nothing "color" => e::ColourByStatus;
+        "Colour by vendor" ColourBy Nothing "color maker" => e::ColourByVendor;
+        "Colour by nothing" ColourBy Nothing "color off plain" => e::NoColours;
+        "Import" Import Nothing "csv drawio visio configuration" => e::Import;
+        "Export" Export Nothing "pdf svg png print document" => e::Export;
+        "Show or hide the library" SidebarLeft Nothing "panel devices sidebar" => e::ToggleLibrary;
+        "Show or hide the inspector" SidebarRight Nothing "panel details sidebar" => e::ToggleInspector;
+        "Show or hide the panels" BottomPanel Nothing "bottom tables" => e::TogglePanel;
+        "Next part of the window" ArrowRight Keyboard "region focus" => e::NextRegion;
+        "Previous part of the window" ArrowLeft Keyboard "region focus" => e::PreviousRegion;
+    }
+    Racks "RackDesigner" {
+        "Undo" Undo Nothing "back" => rack::Undo;
+        "Redo" Redo Nothing "again" => rack::Redo;
+        "Find in the racks" Search Nothing "search gear" => rack::Find;
+        "Add a rack" Plus Nothing "cabinet template new" => rack::AddRack;
+        "See the other side" Rotate Nothing "front rear flip back" => rack::FlipSide;
+        "One rack or the whole row" Rack Nothing "single toggle" => rack::ToggleRow;
+        "Show or hide names" Tag Nothing "labels" => rack::ToggleNames;
+        "Show or hide cables" Cable Nothing "leads" => rack::ToggleCables;
+        "Fail power feed A" Power Nothing "what if outage dark" => rack::FailA;
+        "Fail power feed B" Power Nothing "what if outage dark" => rack::FailB;
+        "Fit to window" Fit Nothing "zoom everything" => rack::Fit;
+        "Zoom in" ZoomIn Nothing "bigger" => rack::ZoomIn;
+        "Zoom out" ZoomOut Nothing "smaller" => rack::ZoomOut;
+        "Select everything" Select Nothing "all" => rack::SelectAll;
+        "Take out of the rack" Export Selection "unmount remove" => rack::Unmount;
+        "Delete" Trash Selection "remove" => rack::Delete;
+        "Select the gear above" ChevronUp Keyboard "" => rack::SelectUp;
+        "Select the gear below" ChevronDown Keyboard "" => rack::SelectDown;
+        "Add the gear above" ChevronUp Keyboard "extend" => rack::ExtendUp;
+        "Add the gear below" ChevronDown Keyboard "extend" => rack::ExtendDown;
+        "Rack to the left" ArrowLeft Keyboard "" => rack::RackLeft;
+        "Rack to the right" ArrowRight Keyboard "" => rack::RackRight;
+        "Move gear up" ChevronUp Keyboard "" => rack::MoveUp;
+        "Move gear down" ChevronDown Keyboard "" => rack::MoveDown;
+        "Half width while placing" Measure Keyboard "" => rack::ToggleHalf;
+        "Put down what is in the hand" Check Keyboard "place mount" => rack::Confirm;
+        "Step back or clear the selection" Close Keyboard "escape cancel" => rack::Cancel;
+    }
+    Home "Home" {
+        "Search the library" Search Keyboard "find palette" => h::Search;
+        "Overview" Dashboard Nothing "start next attention" => h::ShowOverview;
+        "All projects" Topology Nothing "list designs" => h::ShowProjects;
+        "Tasks" Tasks Nothing "to do" => h::ShowTasks;
+        "Trash" Trash Nothing "deleted bin" => h::ShowTrash;
+        "Projects as cards" Dashboard Nothing "grid layout" => h::ShowGrid;
+        "Projects as a table" Table Nothing "list layout" => h::ShowTable;
+        "Projects by status" Layers Nothing "board columns kanban" => h::ShowBoard;
+        "Undo the last change" Undo Nothing "back" => h::Undo;
+        "Look for files again" Refresh Nothing "reload rescan" => h::Refresh;
+    }
+    Home "HomeList" {
+        "Open the project" FolderOpen Keyboard "" => h::Open;
+        "Show its details" Info Keyboard "drawer" => h::Details;
+        "Pin or unpin" Pin Keyboard "" => h::Pin;
+        "Rename the project" Edit Keyboard "" => h::Rename;
+        "Duplicate the project" Duplicate Keyboard "" => h::Duplicate;
+        "Move to the trash" Trash Keyboard "" => h::Trash;
+        "Select every project" Select Keyboard "" => h::SelectAll;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use super::*;
+
+    #[test]
+    fn every_command_is_listed_once_and_can_be_found_by_name() {
+        let mut names = HashSet::new();
+        for command in Command::all() {
+            assert!(names.insert(command.name()), "{} is listed twice", command.name());
+            assert_eq!(Command::named(command.name()).map(|c| c.title), Some(command.title));
+            assert_eq!(command.also, command.also.to_lowercase());
+        }
+    }
+}

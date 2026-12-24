@@ -1,0 +1,56 @@
+use gpui_kit::{AnyView, App, AppContext as _, Window};
+use nexmap_model::{Camera, Document, Projection, View};
+use nexmap_plan::templates;
+
+use super::Presentation;
+use crate::{frames::Shot, rack::hall};
+
+fn talk() -> Document {
+    let mut document = hall();
+    let office = templates::build("redundant-office").unwrap_or_else(|| Document::new(""));
+    let layer = document.layers.at(0).map(|l| l.id.clone()).unwrap_or_default();
+    let devices: Vec<_> = document.devices.ids().cloned().collect();
+    // The racks stay, and the diagram is the office's.
+    for id in devices {
+        document.devices.update(id.as_str(), |d| (d.x, d.y) = (-9999., -9999.));
+    }
+    document.links.retain(|_| false);
+    for device in office.devices.iter() {
+        let device = device.clone();
+        document.devices.insert(nexmap_model::Device { layer_id: layer.clone(), ..device });
+    }
+    for link in office.links.iter() {
+        document.links.insert(nexmap_model::Link { layer_id: layer.clone(), ..link.clone() });
+    }
+    document.project.name = "Harbour office".into();
+    let mut view = View::new("Core and edge");
+    view.camera = Some(Camera { tx: -120., ty: -60., scale: 1.3 });
+    document.views.insert(view);
+    let mut plan = View::new("As a blueprint");
+    plan.projection = Some(Projection::Blueprint);
+    document.views.insert(plan);
+    document
+}
+
+pub fn shots() -> Vec<Shot> {
+    let at = |step: usize| {
+        move |_: &mut Window, cx: &mut App| -> AnyView {
+            cx.set_reduce_motion(true);
+            let document = talk();
+            cx.new(|cx| {
+                let seen = Some((1000., 700.));
+                let mut show = Presentation::new(&document, Projection::Flat, seen, None, cx);
+                show.go_to(step, cx);
+                show
+            })
+            .into()
+        }
+    };
+    let mut shots = Vec::new();
+    for (name, step) in [("diagram", 0), ("view", 1), ("blueprint", 2), ("rack", 3)] {
+        shots.extend(Shot::both(&format!("present-{name}"), 1600., 900., at(step)));
+    }
+    shots.extend(Shot::both("present-small", 880., 600., at(0)));
+    shots.extend(Shot::both("present-small-rack", 880., 600., at(3)));
+    shots
+}

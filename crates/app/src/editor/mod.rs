@@ -30,6 +30,7 @@ mod workbench;
 
 pub use actions::*;
 pub use canvas::{Canvas, CanvasEvent};
+pub use library::{device_icon, device_types};
 pub use panels::Tab;
 pub use scene::Plane;
 pub use session::{Event, Notice, Session, Tool};

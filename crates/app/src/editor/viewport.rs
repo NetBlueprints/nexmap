@@ -53,6 +53,14 @@ impl Viewport {
         Self { scale, offset: Point { x: width / 2. - centre.x * scale, y: height / 2. - centre.y * scale } }
     }
 
+    /// Shows an area as large as it goes, with no room around it.
+    pub fn fill(area: Rect, (width, height): (f64, f64)) -> Self {
+        let scale = (width / area.width.max(1.)).min(height / area.height.max(1.));
+        let scale = scale.clamp(MIN_SCALE, MAX_SCALE);
+        let c = area.center();
+        Self { scale, offset: Point { x: width / 2. - c.x * scale, y: height / 2. - c.y * scale } }
+    }
+
     /// The part of the drawing a window of the given size shows.
     pub fn visible(self, width: f64, height: f64) -> Rect {
         let corner = self.to_scene(Point::default());

@@ -159,7 +159,7 @@ fn join(document: &mut Document, a: (&str, usize), b: (&str, usize), colour: &st
 }
 
 /// A server room of three racks, with an owner for everything.
-fn site() -> Document {
+pub fn site() -> Document {
     let mut document = Document::new("Harbour House");
     for (key, name) in [("ent-core-42u", "Core"), ("ent-compute-42u", "Compute"), ("ent-edge-42u", "Edge")] {
         if let Some(id) = template(key).and_then(|t| t.add_to(&mut document)) {

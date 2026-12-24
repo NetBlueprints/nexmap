@@ -28,7 +28,7 @@ pub struct State {
     scroll: UniformListScrollHandle,
 }
 
-const ROW: Pixels = px(34.);
+const ROW: f32 = 34.;
 
 impl Panel {
     /// Goes to what a finding is about: a row in a table, or a thing on the drawing.
@@ -163,7 +163,7 @@ impl Panel {
                                 .flex()
                                 .items_center()
                                 .gap_3()
-                                .h(ROW)
+                                .h(crate::settings::row(ROW, cx))
                                 .w_full()
                                 .px_3()
                                 .border_b_1()

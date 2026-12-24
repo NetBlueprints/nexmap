@@ -1,0 +1,182 @@
+//! The menu bar. macOS shows it at the top of the screen. The same actions are in
+//! the palette, the editor's own menu and the shortcuts on every system.
+
+use gpui_kit::{Action, App, Global, Menu, MenuItem, OsAction, SystemMenuType};
+
+use crate::{editor as e, home as h, keys as k, palette::commands::Scope, rack};
+
+/// What is on screen, which decides what Undo in the menu undoes.
+struct Shown(Scope);
+
+impl Global for Shown {}
+
+/// Shows the menus that suit what is on screen.
+pub fn show(scope: Scope, cx: &mut App) {
+    if cx.try_global::<Shown>().is_none_or(|shown| shown.0 != scope) {
+        cx.set_global(Shown(scope));
+        refresh(cx);
+    }
+}
+
+/// Makes the menus again, for when shortcuts have changed.
+pub fn refresh(cx: &mut App) {
+    let Some(Shown(scope)) = cx.try_global::<Shown>() else { return };
+    let menus = menus(*scope);
+    cx.set_menus(menus);
+}
+
+/// The menus for one part of the app. What does not work there is left out.
+pub fn menus(scope: Scope) -> Vec<Menu> {
+    let item = |name: &'static str, action: Box<dyn Action>| MenuItem::Action {
+        name: name.into(),
+        action,
+        os_action: None,
+        checked: false,
+        disabled: false,
+    };
+    // Which menu item the system takes for its own, such as in a text field.
+    let known = |name: &'static str, action: Box<dyn Action>, as_: OsAction| MenuItem::Action {
+        name: name.into(),
+        action,
+        os_action: Some(as_),
+        checked: false,
+        disabled: false,
+    };
+    let rule = MenuItem::separator;
+    let (diagram, racks) = (scope == Scope::Diagram, scope == Scope::Racks);
+    let design = diagram || racks;
+
+    let app = vec![
+        item("About NexMap", Box::new(k::ShowAbout)),
+        rule(),
+        item("Settings\u{2026}", Box::new(k::OpenSettings)),
+        rule(),
+        MenuItem::os_submenu("Services", SystemMenuType::Services),
+        rule(),
+        item("Hide NexMap", Box::new(k::HideApp)),
+        item("Hide Others", Box::new(k::HideOthers)),
+        item("Show All", Box::new(k::ShowAll)),
+        rule(),
+        item("Quit NexMap", Box::new(k::Quit)),
+    ];
+    let mut file = vec![
+        item("New Project\u{2026}", Box::new(k::NewProject)),
+        item("Open\u{2026}", Box::new(k::OpenFile)),
+    ];
+    if design {
+        file.extend([rule(), item("Save", Box::new(k::Save))]);
+    }
+    if diagram {
+        file.extend([
+            rule(),
+            item("Import\u{2026}", Box::new(e::Import)),
+            item("Export\u{2026}", Box::new(e::Export)),
+        ]);
+    }
+    if design {
+        file.extend([rule(), item("Project Library", Box::new(k::GoHome))]);
+    }
+    let mut edit = match scope {
+        Scope::Diagram => vec![
+            known("Undo", Box::new(e::Undo), OsAction::Undo),
+            known("Redo", Box::new(e::Redo), OsAction::Redo),
+            rule(),
+            known("Cut", Box::new(e::Cut), OsAction::Cut),
+            known("Copy", Box::new(e::Copy), OsAction::Copy),
+            known("Paste", Box::new(e::Paste), OsAction::Paste),
+            item("Duplicate", Box::new(e::Duplicate)),
+            item("Delete", Box::new(e::Delete)),
+            rule(),
+            known("Select All", Box::new(e::SelectAll), OsAction::SelectAll),
+            item("Find\u{2026}", Box::new(e::Find)),
+        ],
+        Scope::Racks => vec![
+            known("Undo", Box::new(rack::Undo), OsAction::Undo),
+            known("Redo", Box::new(rack::Redo), OsAction::Redo),
+            rule(),
+            item("Delete", Box::new(rack::Delete)),
+            known("Select All", Box::new(rack::SelectAll), OsAction::SelectAll),
+            item("Find\u{2026}", Box::new(rack::Find)),
+        ],
+        _ => vec![
+            known("Undo", Box::new(h::Undo), OsAction::Undo),
+            rule(),
+            item("Rename", Box::new(h::Rename)),
+            item("Duplicate", Box::new(h::Duplicate)),
+            item("Move to the Trash", Box::new(h::Trash)),
+            known("Select All", Box::new(h::SelectAll), OsAction::SelectAll),
+        ],
+    };
+    edit.extend([rule(), item("Search and Commands\u{2026}", Box::new(k::OpenPalette))]);
+    let mut view = match scope {
+        Scope::Diagram => vec![
+            item("Fit to Window", Box::new(e::Fit)),
+            item("Zoom In", Box::new(e::ZoomIn)),
+            item("Zoom Out", Box::new(e::ZoomOut)),
+            item("Actual Size", Box::new(e::ActualSize)),
+            rule(),
+            item("Isometric", Box::new(e::ToggleIsometric)),
+            item("Blueprint", Box::new(e::ToggleBlueprint)),
+            rule(),
+            item("Library", Box::new(e::ToggleLibrary)),
+            item("Panels", Box::new(e::TogglePanel)),
+            item("Inspector", Box::new(e::ToggleInspector)),
+            rule(),
+            item("Racks", Box::new(k::OpenRacks)),
+        ],
+        Scope::Racks => vec![
+            item("Fit to Window", Box::new(rack::Fit)),
+            item("Zoom In", Box::new(rack::ZoomIn)),
+            item("Zoom Out", Box::new(rack::ZoomOut)),
+            rule(),
+            item("Other Side", Box::new(rack::FlipSide)),
+            item("Names", Box::new(rack::ToggleNames)),
+            item("Cables", Box::new(rack::ToggleCables)),
+            rule(),
+            item("Diagram", Box::new(k::OpenDiagram)),
+        ],
+        _ => vec![
+            item("Overview", Box::new(h::ShowOverview)),
+            item("All Projects", Box::new(h::ShowProjects)),
+            item("Tasks", Box::new(h::ShowTasks)),
+            item("Trash", Box::new(h::ShowTrash)),
+        ],
+    };
+    if design {
+        view.extend([
+            rule(),
+            item("Present", Box::new(k::Present)),
+            item("Topology Outline", Box::new(k::ShowOutline)),
+        ]);
+    }
+    view.extend([rule(), item("Enter Full Screen", Box::new(k::ToggleFullScreen))]);
+    let mut all = vec![
+        Menu::new("NexMap").items(app),
+        Menu::new("File").items(file),
+        Menu::new("Edit").items(edit),
+        Menu::new("View").items(view),
+    ];
+    if diagram {
+        all.push(Menu::new("Design").items([
+            item("Add a Device\u{2026}", Box::new(e::AddDevice)),
+            item("Tidy Up", Box::new(e::TidyUp)),
+            item("Arrange in Rows", Box::new(e::ArrangeInRows)),
+            item("Assign Addresses", Box::new(e::AssignAddresses)),
+            rule(),
+            item("Show Problems", Box::new(e::ShowIssues)),
+            item("Check a Path", Box::new(e::CheckPath)),
+            item("Stress Test", Box::new(e::ToggleStressTest)),
+            rule(),
+            item("Edit as Text", Box::new(e::OpenNexText)),
+            item("Compare Versions", Box::new(e::CompareVersions)),
+        ]));
+    }
+    all.push(
+        Menu::new("Window").items([item("Minimise", Box::new(k::Minimise)), item("Zoom", Box::new(k::Zoom))]),
+    );
+    all.push(Menu::new("Help").items([
+        item("Keyboard Shortcuts", Box::new(k::ShowShortcuts)),
+        item("Glossary", Box::new(k::ShowGlossary)),
+    ]));
+    all
+}

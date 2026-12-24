@@ -214,13 +214,14 @@ impl Sketch {
         self.doc.locations.insert(site);
     }
 
-    /// A labelled area from one grid place to another, both included.
+    /// A labelled area from one grid place to another, both included. It ends below
+    /// the name and address written under its last row.
     fn zone(&mut self, label: &str, colour: &str, from: (f64, f64), to: (f64, f64)) {
         let bounds = Rect {
             x: LEFT + from.0 * COLUMN - 48.,
             y: TOP + from.1 * ROW - 72.,
             width: (to.0 - from.0) * COLUMN + DEVICE_WIDTH + 96.,
-            height: (to.1 - from.1) * ROW + DEVICE_HEIGHT + 104.,
+            height: (to.1 - from.1) * ROW + DEVICE_HEIGHT + 134.,
         };
         let mut zone = CanvasObject::shape(bounds, ShapeKind::Rect, self.layer.clone());
         zone.z = Some(-10.);

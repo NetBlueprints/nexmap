@@ -96,6 +96,16 @@ pub fn choices() -> Vec<Choice> {
     GROUPS.iter().flat_map(|(group, kinds)| kinds.iter().map(|k| choice(group, k))).collect()
 }
 
+/// Every device type, with its icon, its name and other words for it.
+pub fn device_types() -> impl Iterator<Item = (DeviceType, Icon, &'static str, &'static str)> {
+    let kinds = GROUPS.iter().flat_map(|(_, kinds)| kinds.iter());
+    kinds.map(|k| (k.clone(), art(k).icon(), art(k).label(), also(k)))
+}
+
+pub fn device_icon(kind: &DeviceType) -> Icon {
+    art(kind).icon()
+}
+
 /// A device being dragged out of the palette.
 #[derive(Clone)]
 pub struct Carried {

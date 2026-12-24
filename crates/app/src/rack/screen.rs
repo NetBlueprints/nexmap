@@ -200,6 +200,10 @@ impl RackDesigner {
                 )
             })
             .child(
+                tool("rack-commands", Icon::More, "Commands, settings and help", false)
+                    .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::keys::OpenPalette), cx)),
+            )
+            .child(
                 Button::new("rack-diagram")
                     .outline()
                     .small()

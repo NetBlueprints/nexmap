@@ -528,18 +528,34 @@ impl Home {
             ("look-dark", Icon::ThemeDark, "Dark", Look::Dark),
             ("look-system", Icon::ThemeSystem, "Match my system", Look::System),
         ];
-        div().flex_none().p_3().border_t_1().border_color(cx.theme().sidebar_border).child(
-            super::pieces::segments(cx)
-                .id("looks")
-                .role(gpui_kit::Role::RadioGroup)
-                .aria_label("Theme")
-                .children(looks.map(|(id, glyph, label, look)| {
-                    segment(id, label, self.look == look, cx)
-                        .flex_1()
-                        .child(icon(glyph).size(px(14.)))
-                        .tooltip(tip(label))
-                        .on_click(cx.listener(move |this, _, window, cx| this.set_look(look, window, cx)))
-                })),
-        )
+        div()
+            .flex_none()
+            .p_3()
+            .flex()
+            .items_center()
+            .gap_1()
+            .border_t_1()
+            .border_color(cx.theme().sidebar_border)
+            .child(
+                super::pieces::segments(cx)
+                    .flex_1()
+                    .id("looks")
+                    .role(gpui_kit::Role::RadioGroup)
+                    .aria_label("Theme")
+                    .children(looks.map(|(id, glyph, label, look)| {
+                        segment(id, label, self.look == look, cx)
+                            .flex_1()
+                            .child(icon(glyph).size(px(14.)))
+                            .tooltip(tip(label))
+                            .on_click(cx.listener(move |this, _, _, cx| this.set_look(look, cx)))
+                    })),
+            )
+            // The shell answers these.
+            .child(icon_button("rail-help", Icon::Help, "Help").on_click(|_, window, cx| {
+                window.dispatch_action(Box::new(crate::keys::ShowShortcuts), cx);
+            }))
+            .child(icon_button("rail-settings", Icon::Settings, "Settings").on_click(|_, window, cx| {
+                window.dispatch_action(Box::new(crate::keys::OpenSettings), cx);
+            }))
     }
 }

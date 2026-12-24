@@ -516,6 +516,12 @@ impl RackDesigner {
         cx.notify();
     }
 
+    /// Looks at a rack.
+    pub fn show_rack(&mut self, rack: Id, cx: &mut Context<Self>) {
+        self.clear_selection(cx);
+        self.go_to_rack(rack, cx);
+    }
+
     pub(super) fn go_to_rack(&mut self, rack: Id, cx: &mut Context<Self>) {
         if self.rack.as_ref() != Some(&rack) {
             self.keep_fields(cx);

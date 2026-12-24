@@ -23,6 +23,21 @@ pub fn figures(text: impl Into<SharedString>) -> Div {
     div().font_family(MONO).text_xs().child(text.into())
 }
 
+/// A shortcut, drawn as its keys.
+pub fn key_cap(keys: &Keystroke, cx: &App) -> Div {
+    div()
+        .flex_none()
+        .px_1p5()
+        .py_0p5()
+        .border_1()
+        .border_color(cx.theme().input)
+        .rounded(px(3.))
+        .font_family(MONO)
+        .text_size(px(10.))
+        .text_color(cx.theme().muted_foreground)
+        .child(component::kbd::Kbd::format(keys))
+}
+
 /// A flat panel with a hairline edge.
 pub fn card(cx: &App) -> Div {
     div().border_1().border_color(cx.theme().border).bg(cx.theme().background).rounded(cx.theme().radius)

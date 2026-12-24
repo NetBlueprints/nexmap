@@ -1,0 +1,228 @@
+//! Where the window was, and where to put it now.
+
+use std::time::Duration;
+
+use gpui_kit::{App, Bounds, Context, Pixels, Window, WindowBounds, point, px, size};
+use nexmap_library::Library;
+use serde_json::{Value, json};
+
+use crate::store::Store;
+
+/// Where it is kept in the library.
+const WINDOW: &str = "window";
+pub const USUAL: (f32, f32) = (1280., 820.);
+pub const LEAST: (f32, f32) = (880., 600.);
+/// Moving a window tells of every step. This long after the last is soon enough.
+const QUIET: Duration = Duration::from_millis(400);
+/// How much of the top edge has to show for the window to be taken hold of.
+const GRIP: (f32, f32) = (160., 24.);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Window,
+    Maximised,
+    FullScreen,
+}
+
+/// How the window stood when it was last moved.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Place {
+    /// Its place and size when it does not fill the screen.
+    pub bounds: Bounds<Pixels>,
+    pub mode: Mode,
+    /// The screen it was on, by the name the system keeps for it.
+    pub screen: Option<String>,
+}
+
+/// A screen there is now.
+#[derive(Clone, Debug)]
+pub struct Screen {
+    pub name: Option<String>,
+    /// All of it but the parts the system keeps for itself, measured the way
+    /// windows are.
+    pub area: Bounds<Pixels>,
+}
+
+impl Place {
+    /// Reads a stored place. Nothing in it is trusted: it may be from another
+    /// computer, or damaged.
+    pub fn read(value: &Value) -> Option<Self> {
+        let number =
+            |key: &str, low: f32, high: f32| Some(value[key].as_f64()?.clamp(low.into(), high.into()) as f32);
+        let (x, y) = (number("x", -1e5, 1e5)?, number("y", -1e5, 1e5)?);
+        let (width, height) = (number("width", LEAST.0, 2e4)?, number("height", LEAST.1, 2e4)?);
+        let mode = match value["mode"].as_str() {
+            Some("maximised") => Mode::Maximised,
+            Some("full screen") => Mode::FullScreen,
+            _ => Mode::Window,
+        };
+        let screen = value["screen"].as_str().map(str::to_owned);
+        let bounds = Bounds::new(point(px(x), px(y)), size(px(width), px(height)));
+        Some(Self { bounds, mode, screen })
+    }
+
+    pub fn write(&self) -> Value {
+        let Bounds { origin, size } = self.bounds;
+        json!({
+            "x": f32::from(origin.x),
+            "y": f32::from(origin.y),
+            "width": f32::from(size.width),
+            "height": f32::from(size.height),
+            "mode": match self.mode {
+                Mode::Window => "window",
+                Mode::Maximised => "maximised",
+                Mode::FullScreen => "full screen",
+            },
+            "screen": self.screen,
+        })
+    }
+
+    fn of(window: &Window, cx: &App) -> Self {
+        let bounds = window.window_bounds();
+        let mode = match bounds {
+            WindowBounds::Windowed(_) if window.is_maximized() => Mode::Maximised,
+            WindowBounds::Windowed(_) => Mode::Window,
+            WindowBounds::Maximized(_) => Mode::Maximised,
+            WindowBounds::Fullscreen(_) => Mode::FullScreen,
+        };
+        let screen = window.display(cx).and_then(|d| d.uuid().ok()).map(|id| id.to_string());
+        Self { bounds: bounds.get_bounds(), mode, screen }
+    }
+
+    /// Where to put the window, and on which screen, given the screens there are. It
+    /// goes back where it was if enough of it would show, and into the middle of the
+    /// first screen if not.
+    pub fn restore(place: Option<&Self>, screens: &[Screen]) -> (WindowBounds, Option<usize>) {
+        let wanted = place.map_or(size(px(USUAL.0), px(USUAL.1)), |p| p.bounds.size);
+        let shows = |place: &Self, screen: &Screen| {
+            let top = Bounds::new(place.bounds.origin, size(place.bounds.size.width, px(GRIP.1)));
+            let seen = top.intersect(&screen.area);
+            seen.size.width >= px(GRIP.0) && seen.size.height >= px(GRIP.1 / 2.)
+        };
+        let back = place.and_then(|place| {
+            let same =
+                screens.iter().position(|s| s.name.is_some() && s.name == place.screen && shows(place, s));
+            // Another screen may stand where that one did.
+            let other = || screens.iter().position(|s| shows(place, s));
+            same.or_else(other).map(|i| (i, place.bounds.origin))
+        });
+        let fitted = |screen: &Screen| wanted.min(&screen.area.size);
+        let (bounds, screen) = match (back, screens.first()) {
+            (Some((i, origin)), _) => (Bounds::new(origin, fitted(&screens[i])), Some(i)),
+            (None, Some(first)) => {
+                let (size, middle) = (fitted(first), first.area.center());
+                let corner = point(middle.x - size.width / 2., middle.y - size.height / 2.);
+                (Bounds::new(corner, size), Some(0))
+            }
+            (None, None) => (Bounds::new(point(px(0.), px(0.)), wanted), None),
+        };
+        let bounds = match place.map(|p| p.mode) {
+            Some(Mode::Maximised) => WindowBounds::Maximized(bounds),
+            // Starting in full screen, perhaps from a talk weeks ago, would only surprise.
+            _ => WindowBounds::Windowed(bounds),
+        };
+        (bounds, screen)
+    }
+}
+
+/// The screens there are, the main one first.
+pub fn screens(cx: &App) -> Vec<(Screen, gpui_kit::DisplayId)> {
+    let main = cx.primary_display().map(|d| d.id());
+    let mut all: Vec<_> = cx
+        .displays()
+        .into_iter()
+        .map(|display| {
+            let mut area = display.visible_bounds();
+            // macOS measures a window from the corner of the screen it is on.
+            if cfg!(target_os = "macos") {
+                area.origin -= display.bounds().origin;
+            }
+            (Screen { name: display.uuid().ok().map(|id| id.to_string()), area }, display.id())
+        })
+        .collect();
+    all.sort_by_key(|(_, id)| Some(*id) != main);
+    all
+}
+
+pub fn read(library: &Library) -> Option<Place> {
+    library.setting(WINDOW).ok().flatten().as_ref().and_then(Place::read)
+}
+
+/// Remembers where the window is from now on, whenever it comes to rest.
+pub fn watch<T: 'static>(window: &mut Window, cx: &mut Context<T>) {
+    let mut waiting = gpui_kit::Task::ready(());
+    let mut last = None;
+    cx.observe_window_bounds(window, move |_, window, cx| {
+        let place = Place::of(window, cx);
+        // In full screen the place to go back to is the one before it.
+        if last.as_ref() == Some(&place) || place.mode == Mode::FullScreen {
+            return;
+        }
+        last = Some(place.clone());
+        // The one before is dropped, and with it a place already out of date.
+        drop(std::mem::replace(
+            &mut waiting,
+            cx.spawn(async move |_, cx| {
+                cx.background_executor().timer(QUIET).await;
+                cx.update(|cx| {
+                    let Some(store) = Store::global(cx) else { return };
+                    store.read(cx).read(cx, move |l| l.set_setting(WINDOW, &place.write())).detach();
+                });
+            }),
+        ));
+    })
+    .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn area(x: f32, y: f32, width: f32, height: f32) -> Bounds<Pixels> {
+        Bounds::new(point(px(x), px(y)), size(px(width), px(height)))
+    }
+
+    fn screen(name: &str, x: f32, y: f32, width: f32, height: f32) -> Screen {
+        Screen { name: Some(name.into()), area: area(x, y, width, height) }
+    }
+
+    fn place(bounds: Bounds<Pixels>, screen: &str) -> Place {
+        Place { bounds, mode: Mode::Window, screen: Some(screen.into()) }
+    }
+
+    #[test]
+    fn a_window_goes_back_where_it_was() {
+        let screens = [screen("desk", 0., 0., 1920., 1080.), screen("wall", 1920., 0., 2560., 1440.)];
+        let was = place(area(2100., 80., 1400., 900.), "wall");
+        assert_eq!(Place::restore(Some(&was), &screens), (WindowBounds::Windowed(was.bounds), Some(1)));
+        assert_eq!(Place::read(&was.write()), Some(was));
+    }
+
+    #[test]
+    fn a_window_on_a_screen_that_has_gone_comes_to_the_one_that_is_left() {
+        let screens = [screen("desk", 0., 0., 1920., 1080.)];
+        for origin in [(2100., 80.), (-3000., 0.), (200., -900.), (1900., 100.), (300., 1079.)] {
+            let was = place(area(origin.0, origin.1, 1400., 900.), "wall");
+            let (now, at) = Place::restore(Some(&was), &screens);
+            assert_eq!((now.get_bounds(), at), (area(260., 90., 1400., 900.), Some(0)), "{origin:?}");
+        }
+    }
+
+    #[test]
+    fn a_window_is_never_larger_than_its_screen() {
+        let screens = [screen("laptop", 0., 25., 1280., 700.)];
+        let was = Place { mode: Mode::Maximised, ..place(area(10., 30., 3000., 2000.), "wall") };
+        let (now, _) = Place::restore(Some(&was), &screens);
+        assert_eq!(now, WindowBounds::Maximized(area(10., 30., 1280., 700.)));
+    }
+
+    #[test]
+    fn nonsense_is_as_good_as_nothing() {
+        for bad in [json!(null), json!({"x": "a"}), json!({"x": 1, "y": 2}), json!([1])] {
+            assert_eq!(Place::read(&bad), None);
+        }
+        let tiny = Place::read(&json!({"x": 1e300, "y": 0, "width": -5, "height": 1})).map(|p| p.bounds.size);
+        assert_eq!(tiny, Some(size(px(LEAST.0), px(LEAST.1))));
+        assert!(matches!(Place::restore(None, &[]), (WindowBounds::Windowed(_), None)));
+    }
+}

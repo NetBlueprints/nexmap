@@ -1,0 +1,459 @@
+//! What works wherever you are: the palette, settings, help, presenting, and the
+//! window itself. The shell holds what is open and runs these.
+
+use gpui_kit::{
+    component::{ActiveTheme as _, WindowExt as _, notification::Notification},
+    *,
+};
+use nexmap_library::MatchKind;
+use nexmap_model::Id;
+
+use crate::{
+    help::{Help, HelpPage, OutlineEvent, OutlineView},
+    home::Home,
+    intro::{Finished, Intro, Look},
+    keys::{self, *},
+    menus,
+    overlay::{self, Dismissed},
+    palette::{self, Around, Choice, Palette, PaletteEvent, commands::Scope},
+    present::{self, Left, Presentation},
+    project::Project,
+    rack::RackDesigner,
+    settings::{self, SettingsEvent, SettingsView},
+    shell::{Design, Shell, Side, Stage, Then, choose_start},
+};
+
+/// Sets up what works everywhere. The shell calls it at start-up.
+pub fn init(cx: &mut App) {
+    palette::init(cx);
+    overlay::init(cx);
+    present::init(cx);
+    keys::bind(
+        cx,
+        "Shell",
+        [
+            ("secondary-s", Box::new(Save)),
+            ("secondary-shift-h", Box::new(GoHome)),
+            ("secondary-n", Box::new(NewProject)),
+            ("secondary-o", Box::new(OpenFile)),
+            ("secondary-k", Box::new(OpenPalette)),
+            ("secondary-,", Box::new(OpenSettings)),
+            ("secondary-shift-r", Box::new(OpenRacks)),
+            ("secondary-shift-d", Box::new(OpenDiagram)),
+            ("secondary-shift-o", Box::new(ShowOutline)),
+            ("f5", Box::new(Present)),
+            ("f1", Box::new(ShowShortcuts)),
+            ("f11", Box::new(ToggleFullScreen)),
+            ("secondary-q", Box::new(Quit)),
+        ],
+    );
+    keys::bind(cx, "Shell && !Input", [("?", Box::new(ShowShortcuts))]);
+    if cfg!(target_os = "macos") {
+        keys::bind(
+            cx,
+            "Shell",
+            [
+                ("cmd-h", Box::new(HideApp)),
+                ("cmd-alt-h", Box::new(HideOthers)),
+                ("cmd-m", Box::new(Minimise)),
+                ("cmd-ctrl-f", Box::new(ToggleFullScreen)),
+            ],
+        );
+    }
+    cx.on_action(|_: &Quit, cx| cx.quit());
+    cx.on_action(|_: &HideApp, cx| cx.hide());
+    cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
+    cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
+}
+
+/// Something open over the window.
+struct Over {
+    view: AnyView,
+    /// What had the keyboard before.
+    before: Option<FocusHandle>,
+    _events: Vec<Subscription>,
+}
+
+struct Showing {
+    view: Entity<Presentation>,
+    /// The window filled the screen already, so leaving keeps it that way.
+    was_full: bool,
+    _left: Subscription,
+}
+
+/// What is in front of the project or the library.
+#[derive(Default)]
+pub(crate) struct Front {
+    over: Option<Over>,
+    showing: Option<Showing>,
+}
+
+impl Front {
+    pub fn over(&self) -> Option<AnyView> {
+        self.over.as_ref().map(|over| over.view.clone())
+    }
+}
+
+impl Shell {
+    fn scope(&self) -> Scope {
+        match &self.stage {
+            Stage::Design(design) if design.showing == Side::Racks => Scope::Racks,
+            Stage::Design(_) => Scope::Diagram,
+            _ => Scope::Home,
+        }
+    }
+
+    pub(crate) fn show_menus(&self, cx: &mut Context<Self>) {
+        let scope = self.scope();
+        cx.defer(move |cx| menus::show(scope, cx));
+    }
+
+    /// Forgets what was in front, because what was behind it has gone.
+    pub(crate) fn put_away(&mut self) {
+        self.front = Front::default();
+    }
+
+    /// Whether the palette, the settings, help or the outline is open.
+    pub fn is_covered(&self) -> bool {
+        self.front.over.is_some()
+    }
+
+    pub fn presentation(&self) -> Option<Entity<Presentation>> {
+        self.front.showing.as_ref().map(|s| s.view.clone())
+    }
+
+    fn design(&self) -> Option<&Design> {
+        match &self.stage {
+            Stage::Design(design) => Some(design),
+            _ => None,
+        }
+    }
+
+    /// Questions and the opening come first; nothing opens over them.
+    fn is_busy(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        matches!(self.stage, Stage::Starting | Stage::Intro { .. }) || window.has_active_dialog(cx)
+    }
+
+    fn cover<V: Render + Focusable>(
+        &mut self,
+        view: Entity<V>,
+        events: Vec<Subscription>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // One thing in front of another gives the keyboard back to what is behind both.
+        let before = match self.front.over.take() {
+            Some(over) => over.before,
+            None => window.focused(cx),
+        };
+        view.focus_handle(cx).focus(window, cx);
+        self.front.over = Some(Over { view: view.into(), before, _events: events });
+        cx.notify();
+    }
+
+    fn uncover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(over) = self.front.over.take() else { return };
+        let stage = match &self.stage {
+            Stage::Design(Design { showing: Side::Racks, racks: Some(racks), .. }) => racks.focus_handle(cx),
+            Stage::Design(design) => design.diagram.focus_handle(cx),
+            Stage::Home { view, .. } => view.focus_handle(cx),
+            Stage::Intro { view, .. } => view.focus_handle(cx),
+            Stage::Starting => return cx.notify(),
+        };
+        let back = match self.presentation() {
+            Some(presentation) => presentation.focus_handle(cx),
+            None => over.before.unwrap_or(stage),
+        };
+        back.focus(window, cx);
+        cx.notify();
+    }
+
+    fn dismisses<V: EventEmitter<Dismissed>>(
+        &self,
+        view: &Entity<V>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Subscription {
+        cx.subscribe_in(view, window, |this, _, _: &Dismissed, window, cx| this.uncover(window, cx))
+    }
+
+    // ---------- the palette ----------
+
+    pub fn open_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_busy(window, cx) || self.presentation().is_some() {
+            return;
+        }
+        if let Stage::Home { view, .. } = &self.stage {
+            let view = view.clone();
+            self.uncover(window, cx);
+            return view.update(cx, |home: &mut Home, cx| home.search(window, cx));
+        }
+        let Some(design) = self.design() else { return };
+        let session = design.session.read(cx);
+        let around = Around {
+            document: Some(session.document().clone()),
+            selection: session.selection().clone(),
+            current: design.project.as_ref().map(|p| p.read(cx).id().clone()),
+            ..Around::new(self.scope())
+        };
+        let palette = cx.new(|cx| Palette::new(around, window, cx));
+        let heard = cx.subscribe_in(&palette, window, |this, _, event: &PaletteEvent, window, cx| {
+            this.uncover(window, cx);
+            if let PaletteEvent::Chosen(choice) = event {
+                this.take(choice.clone(), window, cx);
+            }
+        });
+        self.cover(palette, vec![heard], window, cx);
+    }
+
+    /// Does what was chosen in the palette, over an open project.
+    fn take(&mut self, choice: Choice, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(design) = self.design() else { return };
+        let diagram = design.diagram.clone();
+        match choice {
+            Choice::Command(command) => {
+                // The canvas acts, whichever panel had the keyboard.
+                let focus = match (design.showing, &design.racks) {
+                    (Side::Racks, Some(racks)) => racks.focus_handle(cx),
+                    _ => diagram.focus_handle(cx),
+                };
+                focus.focus(window, cx);
+                window.dispatch_action((command.action)(), cx);
+            }
+            Choice::Project(id) => self.leave_for(id, Then::Show, window, cx),
+            Choice::Hit(hit) => {
+                let then = match (hit.kind, hit.object) {
+                    (MatchKind::Device | MatchKind::Rack | MatchKind::Subnet, Some(id)) => Then::Select(id),
+                    _ => Then::Show,
+                };
+                self.leave_for(hit.project, then, window, cx);
+            }
+            Choice::Add(kind) => {
+                self.turn_to(Side::Diagram, window, cx);
+                diagram.update(cx, |diagram, cx| diagram.add_kind(kind, cx));
+            }
+            Choice::Template(key) => {
+                self.turn_to(Side::Diagram, window, cx);
+                diagram
+                    .update(cx, |diagram, cx| diagram.insert_template(key, palette::template_name(key), cx));
+            }
+            Choice::Device(id) => self.show_device(id, window, cx),
+            Choice::View(id) => {
+                self.turn_to(Side::Diagram, window, cx);
+                diagram.update(cx, |diagram, cx| diagram.show_view(&id, cx));
+            }
+            Choice::Rack(id) => {
+                self.turn_to(Side::Racks, window, cx);
+                if let Some(racks) = self.design().and_then(|d| d.racks.clone()) {
+                    racks.update(cx, |racks: &mut RackDesigner, cx| racks.show_rack(id, cx));
+                }
+            }
+            Choice::Rule(rule) => {
+                self.turn_to(Side::Diagram, window, cx);
+                diagram.update(cx, |diagram, cx| diagram.add_rule(*rule, cx));
+            }
+        }
+    }
+
+    /// Goes to a device, on the side of the project that is showing if it is there.
+    fn show_device(&mut self, id: Id, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(design) = self.design() else { return };
+        let session = design.session.clone();
+        let device = session.read(cx).document().devices.get(id.as_str());
+        let racked = device.is_some_and(|d| d.rack_id.is_some());
+        let parked = device.is_some_and(nexmap_engine::topology::is_parked);
+        if racked && (design.showing == Side::Racks || parked) {
+            self.turn_to(Side::Racks, window, cx);
+            if let Some(racks) = self.design().and_then(|d| d.racks.clone()) {
+                racks.update(cx, |racks, cx| racks.reveal(&id, cx));
+            }
+        } else {
+            self.turn_to(Side::Diagram, window, cx);
+            session.update(cx, |session, cx| session.reveal(vec![id], cx));
+        }
+    }
+
+    /// Opens another project, keeping what is not saved in this one.
+    fn leave_for(&mut self, id: Id, then: Then, window: &mut Window, cx: &mut Context<Self>) {
+        self.keep(cx);
+        self.open_project(id, then, window, cx);
+    }
+
+    fn keep(&self, cx: &mut Context<Self>) {
+        if let Some(project) = self.project() {
+            project.update(cx, Project::keep);
+        }
+    }
+
+    // ---------- settings, help and the outline ----------
+
+    pub fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_busy(window, cx) {
+            return;
+        }
+        let view = cx.new(|cx| SettingsView::new(window, cx));
+        let events = vec![
+            self.dismisses(&view, window, cx),
+            cx.subscribe_in(&view, window, |this, _, SettingsEvent::ReplayOpening, window, cx| {
+                this.replay(window, cx);
+            }),
+        ];
+        self.cover(view, events, window, cx);
+    }
+
+    /// Shows the first launch again, then the library. Nothing is made this time.
+    fn replay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.keep(cx);
+        self.put_away();
+        let (name, look) = settings::with(cx, |s| (s.name.clone(), s.look));
+        let view = cx.new(|cx| {
+            let mut intro = Intro::new(window, cx);
+            intro.remember(&name, look, window, cx);
+            intro
+        });
+        let events = cx.subscribe_in(&view, window, |this, _, Finished(choices), window, cx| {
+            settings::change(cx, |s| (s.look, s.name) = (choices.look, choices.name.clone()));
+            this.go_home(window, cx);
+        });
+        self.stage = Stage::Intro { view, _events: events };
+        cx.notify();
+    }
+
+    pub fn open_help(&mut self, page: HelpPage, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_busy(window, cx) {
+            return;
+        }
+        let view = cx.new(|cx| Help::new(page, window, cx));
+        let events = vec![self.dismisses(&view, window, cx)];
+        self.cover(view, events, window, cx);
+    }
+
+    pub fn open_outline(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_busy(window, cx) {
+            return;
+        }
+        let Some(design) = self.design() else { return };
+        let document = design.session.read(cx).document().clone();
+        let view = cx.new(|cx| OutlineView::new(&document, window, cx));
+        let events = vec![
+            self.dismisses(&view, window, cx),
+            cx.subscribe_in(&view, window, |this, _, OutlineEvent::Show(id), window, cx| {
+                this.uncover(window, cx);
+                this.stop_presenting(window, cx);
+                this.show_device(id.clone(), window, cx);
+            }),
+        ];
+        self.cover(view, events, window, cx);
+    }
+
+    // ---------- presenting ----------
+
+    pub fn start_presenting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_busy(window, cx) || self.presentation().is_some() {
+            return;
+        }
+        let Some(design) = self.design() else { return };
+        let document = design.session.read(cx).document().clone();
+        let canvas = design.diagram.read(cx).canvas().read(cx);
+        let (projection, seen) = (canvas.projection(), canvas.window_size());
+        let racks = design.racks.as_ref().filter(|_| design.showing == Side::Racks);
+        let rack = racks.and_then(|r| r.read(cx).current_rack().cloned());
+        let view = cx.new(|cx| Presentation::new(&document, projection, Some(seen), rack.as_ref(), cx));
+        let left = cx.subscribe_in(&view, window, |this, _, _: &Left, window, cx| {
+            this.stop_presenting(window, cx);
+        });
+        self.uncover(window, cx);
+        view.focus_handle(cx).focus(window, cx);
+        let was_full = window.is_fullscreen();
+        if !was_full {
+            window.toggle_fullscreen();
+        }
+        self.front.showing = Some(Showing { view, was_full, _left: left });
+        cx.notify();
+    }
+
+    pub fn stop_presenting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(showing) = self.front.showing.take() else { return };
+        if !showing.was_full && window.is_fullscreen() {
+            window.toggle_fullscreen();
+        }
+        if let Some(side) = self.showing() {
+            self.turn_to(side, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// A design with nothing in front of it yet, for pictures.
+    #[cfg(feature = "frames")]
+    pub fn over(document: nexmap_model::Document, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut shell =
+            Self { stage: Stage::Starting, front: Front::default(), ready: true, waiting: Vec::new() };
+        shell.show(document, window, cx);
+        shell
+    }
+
+    /// Puts something in front, for pictures.
+    #[cfg(feature = "frames")]
+    pub fn put_over<V: Render + Focusable>(
+        &mut self,
+        view: Entity<V>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.cover(view, Vec::new(), window, cx);
+    }
+
+    // ---------- wiring ----------
+
+    fn new_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.is_busy(window, cx) && self.presentation().is_none() {
+            self.uncover(window, cx);
+            self.keep(cx);
+            choose_start(window, cx);
+        }
+    }
+
+    pub(crate) fn listen(&self, el: Div, cx: &mut Context<Self>) -> Div {
+        el.on_action(cx.listener(|this, _: &OpenPalette, window, cx| this.open_palette(window, cx)))
+            .on_action(cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings(window, cx)))
+            .on_action(cx.listener(|this, _: &ShowShortcuts, window, cx| {
+                this.open_help(HelpPage::Shortcuts, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ShowGlossary, window, cx| {
+                this.open_help(HelpPage::Glossary, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ShowAbout, window, cx| {
+                this.open_help(HelpPage::About, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ShowOutline, window, cx| this.open_outline(window, cx)))
+            .on_action(cx.listener(|this, _: &Present, window, cx| this.start_presenting(window, cx)))
+            .on_action(cx.listener(|this, _: &NewProject, window, cx| this.new_project(window, cx)))
+            .on_action(cx.listener(|this, _: &OpenFile, window, cx| {
+                if !this.is_busy(window, cx) {
+                    this.open_file(window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &OpenRacks, window, cx| {
+                if this.presentation().is_none() {
+                    this.turn_to(Side::Racks, window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &OpenDiagram, window, cx| {
+                if this.presentation().is_none() {
+                    this.turn_to(Side::Diagram, window, cx);
+                }
+            }))
+            .on_action(cx.listener(|_, _: &ToggleTheme, _, cx| {
+                let look = if cx.theme().is_dark() { Look::Light } else { Look::Dark };
+                settings::change(cx, |s| s.look = look);
+            }))
+            .on_action(cx.listener(|_, _: &ToggleSound, window, cx| {
+                settings::change(cx, |s| s.sound = !s.sound);
+                let words = if settings::with(cx, |s| s.sound) { "Sound is on." } else { "Sound is off." };
+                window.push_notification(Notification::info(words), cx);
+            }))
+            .on_action(cx.listener(|_, _: &ToggleFullScreen, window, _| window.toggle_fullscreen()))
+            .on_action(cx.listener(|_, _: &Minimise, window, _| window.minimize_window()))
+            .on_action(cx.listener(|_, _: &Zoom, window, _| window.zoom_window()))
+    }
+}

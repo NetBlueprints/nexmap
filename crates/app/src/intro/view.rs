@@ -200,6 +200,12 @@ impl Intro {
         this
     }
 
+    /// Starts from answers given before, for someone seeing the opening again.
+    pub fn remember(&mut self, name: &str, look: Look, window: &mut Window, cx: &mut Context<Self>) {
+        (self.choices.name, self.choices.look) = (name.to_owned(), look);
+        self.name.update(cx, |input, cx| input.set_value(name.to_owned(), window, cx));
+    }
+
     pub fn choices(&self) -> &Choices {
         &self.choices
     }

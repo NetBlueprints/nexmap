@@ -10,6 +10,7 @@ mod inspector;
 mod library;
 mod paint;
 mod palette;
+mod picture;
 mod schedules;
 mod screen;
 #[cfg(feature = "frames")]
@@ -17,7 +18,8 @@ mod shots;
 mod stage;
 mod view;
 
-pub use commands::init;
+pub use commands::*;
+pub use picture::Racks;
 #[cfg(feature = "frames")]
-pub use shots::shots;
+pub use shots::{shots, site as hall};
 pub use view::{Lens, RackDesigner, RackEvent, Schedule};

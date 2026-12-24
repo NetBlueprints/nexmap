@@ -1,15 +1,23 @@
 //! The NexMap interface.
 
+pub mod app;
 pub mod assets;
 pub mod audio;
 pub mod editor;
 #[cfg(feature = "frames")]
 pub mod frames;
+pub mod help;
 pub mod home;
 pub mod intro;
 pub mod keys;
+pub mod menus;
+pub mod overlay;
+pub mod palette;
+pub mod place;
+pub mod present;
 pub mod project;
 pub mod rack;
+pub mod settings;
 pub mod shell;
 pub mod store;
 pub mod theme;

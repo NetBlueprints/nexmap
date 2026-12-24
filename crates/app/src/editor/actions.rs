@@ -80,7 +80,22 @@ actions!(
         OpenNexText,
         CompareVersions,
         CheckPath,
-        ShowIssues
+        ShowIssues,
+        ShowInventory,
+        ShowLinks,
+        ShowIpPlan,
+        ShowVlans,
+        ShowHealth,
+        ShowRules,
+        OpenCalculator,
+        KeepView,
+        NoColours,
+        ColourByVlan,
+        ColourBySubnet,
+        ColourBySite,
+        ColourByLocation,
+        ColourByStatus,
+        ColourByVendor
     ]
 );
 
