@@ -3,7 +3,10 @@
 use std::path::PathBuf;
 
 use futures::{StreamExt as _, channel::mpsc};
-use gpui_kit::{component::ThemeMode, *};
+use gpui_kit::{
+    component::{ThemeMode, TitleBar},
+    *,
+};
 use nexmap_app::{
     audio, editor, home, rack,
     shell::{self, Shell},
@@ -43,12 +46,19 @@ fn main() {
         if let Err(error) = Places::system().and_then(|places| Store::init(places, cx)) {
             eprintln!("nexmap: {error}");
         }
+        cx.on_window_closed(|cx, _| {
+            if cx.windows().is_empty() {
+                cx.quit();
+            }
+        })
+        .detach();
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::centered(None, size(px(1280.), px(820.)), cx)),
             window_min_size: Some(size(px(880.), px(600.))),
             app_id: Some("xyz.nexmap.NexMap".into()),
-            titlebar: Some(TitlebarOptions { title: Some("NexMap".into()), ..Default::default() }),
-            ..Default::default()
+            // The app draws its own title bar, so it matches the theme on every system.
+            window_decorations: Some(WindowDecorations::Client),
+            ..TitleBar::window_options()
         };
         open_window(options, cx, |window, cx| {
             cx.new(|cx| {

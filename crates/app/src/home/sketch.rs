@@ -4,6 +4,7 @@ use std::{fs::File, io::Read, path::Path, rc::Rc};
 
 use gpui_kit::{component::ActiveTheme as _, *};
 use nexmap_art::{Device as ArtDevice, Icon};
+use nexmap_engine::topology::is_parked;
 use nexmap_model::{Document, Rect};
 
 use crate::theme::Signal;
@@ -41,6 +42,9 @@ impl Sketch {
     }
 
     pub fn of(document: &Document) -> Option<Self> {
+        // Gear that is only in a rack has no place on the diagram.
+        let mut document = document.clone();
+        document.devices.retain(|device| !is_parked(device));
         let whole = document
             .devices
             .iter()
@@ -195,6 +199,16 @@ mod tests {
         }
         let sketch = Sketch::of(&document).expect("a sketch");
         assert_eq!((sketch.devices.len(), sketch.links.len(), sketch.hub), (3, 2, Some(1)));
+    }
+
+    #[test]
+    fn gear_that_is_only_in_a_rack_does_not_shrink_the_cover() {
+        let mut document = Document::new("Test");
+        let layer = document.layers.at(0).expect("a layer").id.clone();
+        document.devices.insert(Device::new(DeviceType::Router, 100., 100., layer.clone()));
+        let alone = Sketch::of(&document);
+        document.devices.insert(Device::new(DeviceType::Server, -9999., -9999., layer));
+        assert_eq!(Sketch::of(&document), alone);
     }
 
     #[test]

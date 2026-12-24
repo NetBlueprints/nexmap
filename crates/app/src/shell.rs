@@ -4,7 +4,7 @@ use std::{collections::HashSet, mem::take, path::PathBuf};
 
 use gpui_kit::{
     component::{
-        ActiveTheme as _, Theme, ThemeMode, WindowExt as _,
+        ActiveTheme as _, Theme, ThemeMode, TitleBar, WindowExt as _,
         button::{Button, ButtonVariants as _},
         input::{Input, InputState},
         notification::Notification,
@@ -83,11 +83,14 @@ pub struct Shell {
     ready: bool,
     /// Files the system asked for before then.
     waiting: Vec<PathBuf>,
+    /// The project being opened. Asking again, as a double-click does, is ignored.
+    opening: Option<Id>,
 }
 
 impl Shell {
     /// Shows the opening to a new person, and the library to anyone else.
     pub fn start(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        cx.on_focus_lost(window, Self::refocus).detach();
         let Some(store) = Store::global(cx) else {
             return Self::first_launch(window, cx);
         };
@@ -115,7 +118,7 @@ impl Shell {
             });
         })
         .detach();
-        Self { stage: Stage::Starting, ready: false, waiting: Vec::new() }
+        Self { stage: Stage::Starting, ready: false, waiting: Vec::new(), opening: None }
     }
 
     /// Starts with the opening.
@@ -140,7 +143,12 @@ impl Shell {
                 this.open_waiting(window, cx);
             }
         });
-        Self { stage: Stage::Intro { view: intro, _events: events }, ready: false, waiting: Vec::new() }
+        Self {
+            stage: Stage::Intro { view: intro, _events: events },
+            ready: false,
+            waiting: Vec::new(),
+            opening: None,
+        }
     }
 
     /// Makes a design a project of its own and opens it. Without a library it is
@@ -197,6 +205,10 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let Some(store) = Store::global(cx) else { return };
+        if self.opening.as_ref() == Some(&id) {
+            return;
+        }
+        self.opening = Some(id.clone());
         let (wanted, asked) = (id.clone(), password.is_some());
         let restore = match &then {
             Then::Restore(version) => Some(version.clone()),
@@ -225,21 +237,24 @@ impl Shell {
         });
         cx.spawn_in(window, async move |this, cx| {
             let opened = opened.await;
-            let _ = this.update_in(cx, |this, window, cx| match opened {
-                Ok((opened, earlier)) => {
-                    let session = this.welcome(opened, store, window, cx);
-                    session.update(cx, |session, cx| match (then, earlier) {
-                        (Then::Select(object), _) => session.select(HashSet::from([object]), false, cx),
-                        (_, Some(earlier)) => {
-                            session.edit("Restore version", cx, |document| *document = earlier);
-                        }
-                        _ => {}
-                    });
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.opening = None;
+                match opened {
+                    Ok((opened, earlier)) => {
+                        let session = this.welcome(opened, store, window, cx);
+                        session.update(cx, |session, cx| match (then, earlier) {
+                            (Then::Select(object), _) => session.select(HashSet::from([object]), false, cx),
+                            (_, Some(earlier)) => {
+                                session.edit("Restore version", cx, |document| *document = earlier);
+                            }
+                            _ => {}
+                        });
+                    }
+                    Err(Error::PasswordNeeded | Error::Locked | Error::WrongPassword) => {
+                        ask_password(id, then, asked, window, cx);
+                    }
+                    Err(error) => warn(error.to_string(), window, cx),
                 }
-                Err(Error::PasswordNeeded | Error::Locked | Error::WrongPassword) => {
-                    ask_password(id, then, asked, window, cx);
-                }
-                Err(error) => warn(error.to_string(), window, cx),
             });
         })
         .detach();
@@ -761,24 +776,68 @@ fn conflict(project: Entity<Project>, reason: SharedString, window: &mut Window,
     window.push_notification(notice, cx);
 }
 
+impl Shell {
+    /// Puts the keyboard back on the screen that is showing. A click can remove the
+    /// very thing it focused, and shortcuts would then have nowhere to go.
+    fn refocus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let focus = match &self.stage {
+            Stage::Starting => return,
+            Stage::Intro { view, .. } => view.focus_handle(cx),
+            Stage::Home { view, .. } => view.focus_handle(cx),
+            Stage::Design(design) => match (design.showing, &design.racks) {
+                (Side::Racks, Some(racks)) => racks.focus_handle(cx),
+                _ => design.diagram.focus_handle(cx),
+            },
+        };
+        focus.focus(window, cx);
+    }
+
+    /// What the window is showing, for its title bar.
+    fn heading(&self, cx: &App) -> SharedString {
+        match &self.stage {
+            Stage::Design(design) => {
+                let name = design.session.read(cx).document().project.name.clone();
+                if design.showing == Side::Racks { format!("{name} · Racks").into() } else { name.into() }
+            }
+            Stage::Home { .. } => "NexMap".into(),
+            // The opening introduces itself.
+            Stage::Starting | Stage::Intro { .. } => "".into(),
+        }
+    }
+}
+
 impl Render for Shell {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let screen = match &self.stage {
+            Stage::Starting => div().into_any_element(),
+            Stage::Intro { view, .. } => view.clone().into_any_element(),
+            Stage::Home { view, .. } => view.clone().into_any_element(),
+            Stage::Design(design) => match (design.showing, &design.racks) {
+                (Side::Racks, Some(racks)) => racks.clone().into_any_element(),
+                _ => design.diagram.clone().into_any_element(),
+            },
+        };
         div()
             .key_context("Shell")
             .size_full()
+            .flex()
+            .flex_col()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .on_action(cx.listener(Self::save))
             .on_action(cx.listener(|this, _: &GoHome, window, cx| this.go_home(window, cx)))
-            .child(match &self.stage {
-                Stage::Starting => div().into_any_element(),
-                Stage::Intro { view, .. } => view.clone().into_any_element(),
-                Stage::Home { view, .. } => view.clone().into_any_element(),
-                Stage::Design(design) => match (design.showing, &design.racks) {
-                    (Side::Racks, Some(racks)) => racks.clone().into_any_element(),
-                    _ => design.diagram.clone().into_any_element(),
-                },
-            })
+            .child(
+                TitleBar::new().child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .justify_center()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(self.heading(cx)),
+                ),
+            )
+            .child(div().flex_1().min_h_0().child(screen))
     }
 }
 
@@ -801,7 +860,8 @@ pub fn shots() -> Vec<crate::frames::Shot> {
     let over = |open: fn(&mut Window, &mut Context<Shell>)| {
         move |window: &mut Window, cx: &mut App| -> AnyView {
             let shell = cx.new(|cx| {
-                let mut shell = Shell { stage: Stage::Starting, ready: true, waiting: Vec::new() };
+                let mut shell =
+                    Shell { stage: Stage::Starting, ready: true, waiting: Vec::new(), opening: None };
                 shell.show(starter(Place::Office), window, cx);
                 shell
             });

@@ -317,7 +317,7 @@ impl Home {
                 "Open issues",
                 if issues == 0 { "None".to_owned() } else { count(issues as usize, "issue") },
                 if issues == 0 {
-                    "Every design that was checked is sound.".to_owned()
+                    "Nothing to fix.".to_owned()
                 } else {
                     format!("In {}.", count(with_issues, "project"))
                 },

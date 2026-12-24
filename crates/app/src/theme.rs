@@ -29,6 +29,9 @@ pub fn init(mode: ThemeMode, cx: &mut App) {
 
     match serde_json::from_str::<ThemeSet>(THEMES) {
         Ok(set) => Theme::update(cx, |theme| {
+            // Clear of the buttons along the top, and of the tabs along the bottom.
+            theme.notification.placement = Anchor::BottomCenter;
+            theme.notification.margins.bottom = px(76.);
             for config in set.themes.into_iter().map(Rc::new) {
                 let slot = if config.mode.is_dark() { &mut theme.dark_theme } else { &mut theme.light_theme };
                 *slot = config;

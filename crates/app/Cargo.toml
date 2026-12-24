@@ -18,6 +18,8 @@ name = "frames"
 required-features = ["frames"]
 
 [features]
+# Lets a script use the running app, for testing. Works in debug builds only.
+driver = ["gpui-kit/driver"]
 # Draws the interface off screen, for tests and documentation pictures.
 frames = ["gpui-kit/test-support", "dep:gpui_renderer_wgpu", "dep:image"]
 

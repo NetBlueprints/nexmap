@@ -5,7 +5,10 @@
 
 use std::{fs, path::PathBuf, time::Duration};
 
-use gpui_kit::{AppContext as _, Entity, TestAppContext, component::Root};
+use gpui_kit::{
+    AppContext as _, Entity, TestAppContext,
+    component::{Root, WindowExt as _},
+};
 use nexmap_app::{
     project::{Project, SaveState},
     shell::{Shell, Side, Then},
@@ -333,4 +336,49 @@ async fn the_diagram_and_the_racks_are_two_sides_of_one_project(cx: &mut TestApp
     cx.simulate_keystrokes(window.into(), "secondary-s");
     settle(&store, cx).await;
     project.read_with(cx, |project, _| assert_eq!(*project.state(), SaveState::Saved));
+}
+
+#[gpui_kit::test]
+async fn asking_twice_opens_a_project_once(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let store = home.store(cx);
+    let id = create(&store, cx).await.read_with(cx, |project, _| project.id().clone());
+    cx.run_until_parked();
+    let (window, shell) = at_home(&store, cx).await;
+    window
+        .update(cx, |_, window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.open_project(id.clone(), Then::Show, window, cx);
+                shell.open_project(id.clone(), Then::Show, window, cx);
+            })
+        })
+        .unwrap();
+    settle(&store, cx).await;
+    settle(&store, cx).await;
+    assert!(shell.read_with(cx, |shell, _| shell.project().is_some()));
+    let warned = window.update(cx, |_, window, cx| window.notifications(cx).len()).unwrap();
+    assert_eq!(warned, 0);
+}
+
+#[gpui_kit::test]
+async fn shortcuts_work_after_what_was_clicked_has_gone(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let store = home.store(cx);
+    let (window, shell) = at_home(&store, cx).await;
+    window
+        .update(cx, |_, window, cx| {
+            shell.update(cx, |shell, cx| shell.create(Document::new("Branch"), window, cx))
+        })
+        .unwrap();
+    settle(&store, cx).await;
+    window
+        .update(cx, |_, window, cx| shell.update(cx, |shell, cx| shell.turn_to(Side::Racks, window, cx)))
+        .unwrap();
+    cx.run_until_parked();
+    // Something that is on screen for a moment, takes the keyboard, and is gone.
+    window.update(cx, |_, window, cx| cx.focus_handle().focus(window, cx)).unwrap();
+    cx.run_until_parked();
+    cx.simulate_keystrokes(window.into(), "secondary-shift-h");
+    settle(&store, cx).await;
+    assert!(shell.read_with(cx, |shell, _| shell.is_home()));
 }
