@@ -36,6 +36,14 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 opt-level = 2
 
+# For the build machines: quick to compile, small on disk.
+[profile.ci]
+inherits = "dev"
+debug = false
+
+[profile.ci.package."*"]
+opt-level = 0
+
 [profile.release]
 lto = "thin"
 codegen-units = 1
