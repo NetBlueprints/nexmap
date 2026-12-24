@@ -62,6 +62,7 @@ pub fn segments<T: Copy + PartialEq + 'static>(
             let choose = choose.clone();
             div()
                 .id(key(id, text))
+                .debug_selector(|| format!("{id}-{text}"))
                 .role(Role::RadioButton)
                 .aria_label(text)
                 .aria_selected(on)

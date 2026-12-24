@@ -419,7 +419,10 @@ fn the_rest_of_the_app_is_told_what_it_has_to_do(cx: &mut TestAppContext) {
         settle(cx);
     }
     let heard = events.borrow().clone();
-    assert_eq!(heard, [RackEvent::OpenDiagram, RackEvent::Export { rack: None }, RackEvent::GoHome]);
+    assert_eq!(
+        heard,
+        [RackEvent::OpenDiagram, RackEvent::Export { rack: None, list: None }, RackEvent::GoHome]
+    );
 }
 
 #[gpui_kit::test]
@@ -454,6 +457,315 @@ fn half_width_gear_goes_to_the_half_under_the_pointer(cx: &mut TestAppContext) {
     });
 }
 
+fn button(cx: &mut VisualTestContext, id: &'static str) {
+    settle(cx);
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.click(id, cx);
+    });
+    settle(cx);
+}
+
+fn cables(session: &Entity<Session>, cx: &mut VisualTestContext) -> Vec<(PortRef, PortRef)> {
+    session.read_with(cx, |s, _| {
+        s.document().rack_cables.iter().map(|c| (c.a_end.clone(), c.b_end.clone())).collect()
+    })
+}
+
+fn join(document: &mut Document, id: &str, a: PortRef, b: PortRef) {
+    let cable = nexmap_model::RackCable::new(a, b, "#059669");
+    document.rack_cables.insert(nexmap_model::RackCable { id: id.into(), ..cable });
+}
+
+#[gpui_kit::test]
+fn dragging_a_port_in_use_moves_that_end_of_its_cable(cx: &mut TestAppContext) {
+    let mut document = design();
+    join(&mut document, "one", port("sw", 3), port("srv", 0));
+    join(&mut document, "two", port("sw", 9), port("srv", 1));
+    let (session, view, _, cx) = open(document, cx);
+    let (from, to) = (at_port(&view, "sw", 3, cx), at_port(&view, "sw", 7, cx));
+    drag(cx, from, to);
+    drop_at(cx, to);
+    assert_eq!(cables(&session, cx)[0], (port("sw", 7), port("srv", 0)));
+    session.read_with(cx, |s, _| assert_eq!(s.editor().undo_label(), Some("Move cable end")));
+
+    // Dropped on a port in use, or on nothing, it goes back where it was.
+    for to in [at_port(&view, "sw", 9, cx), unit(&view, "r2", 6, cx)] {
+        let from = at_port(&view, "sw", 7, cx);
+        drag(cx, from, to);
+        drop_at(cx, to);
+        assert_eq!(cables(&session, cx)[0], (port("sw", 7), port("srv", 0)));
+    }
+    cx.simulate_keystrokes("secondary-z");
+    assert_eq!(cables(&session, cx)[0], (port("sw", 3), port("srv", 0)));
+}
+
+#[gpui_kit::test]
+fn an_end_can_be_moved_with_a_button_and_a_list(cx: &mut TestAppContext) {
+    let mut document = design();
+    join(&mut document, "one", port("sw", 3), port("srv", 0));
+    let (session, view, _, cx) = open(document, cx);
+    let at = at_port(&view, "sw", 3, cx);
+    cx.simulate_click(at, Modifiers::default());
+    settle(cx);
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.click(("rack-end-move", 0usize), cx);
+    });
+    settle(cx);
+    let at = at_port(&view, "sw", 12, cx);
+    cx.simulate_click(at, Modifiers::default());
+    settle(cx);
+    assert_eq!(cables(&session, cx), [(port("sw", 12), port("srv", 0))]);
+}
+
+#[gpui_kit::test]
+fn the_cable_tool_plugs_gear_into_its_first_free_port(cx: &mut TestAppContext) {
+    let mut document = design();
+    join(&mut document, "one", port("sw", 0), port("srv", 0));
+    let (session, view, _, cx) = open(document, cx);
+    cx.simulate_keystrokes("w");
+    assert!(view.read_with(cx, |v, _| v.has_cable_tool()));
+    // The left ends of both units, clear of any port.
+    let mut grip = |ru| {
+        let at = view.read_with(cx, |v, _| v.unit_point("r1", ru)).unwrap();
+        on_floor(&view, Point { x: at.x - 225., ..at }, cx)
+    };
+    let (from, to) = (grip(10), grip(5));
+    drag(cx, from, to);
+    drop_at(cx, to);
+    assert_eq!(cables(&session, cx)[1], (port("sw", 1), port("srv", 1)));
+    assert_eq!(slot(&session, "sw", cx), ("r1".into(), 10), "the gear stays where it is");
+    // The server has no port left, so nothing more is made.
+    drag(cx, from, to);
+    drop_at(cx, to);
+    assert_eq!(cables(&session, cx).len(), 2);
+    cx.simulate_keystrokes("escape");
+    assert!(!view.read_with(cx, |v, _| v.has_cable_tool()));
+}
+
+#[gpui_kit::test]
+fn a_run_carries_on_one_pair_or_all_of_them_in_one_step(cx: &mut TestAppContext) {
+    let mut document = design();
+    device(&mut document, "panel", "patch-24", "r1", 12);
+    join(&mut document, "used", port("panel", 2), port("srv", 0));
+    let (session, view, _, cx) = open(document, cx);
+    view.update(cx, |v, cx| v.connect(port("sw", 0), port("panel", 0), cx));
+    settle(cx);
+    cx.simulate_keystrokes(".");
+    assert_eq!(cables(&session, cx)[2], (port("sw", 1), port("panel", 1)));
+    // The third pair has a port in use, so it is skipped.
+    button(cx, "rack-run-all");
+    let all = cables(&session, cx);
+    assert_eq!((all.len(), &all[3]), (24, &(port("sw", 3), port("panel", 3))));
+    assert_eq!(view.read_with(cx, |v, _| v.run_left()), 0);
+    view.update_in(cx, |v, window, cx| v.focus_handle(cx).focus(window, cx));
+    cx.simulate_keystrokes("secondary-z");
+    assert_eq!(cables(&session, cx).len(), 3);
+}
+
+#[gpui_kit::test]
+fn ports_are_joined_from_lists_with_labels_that_count_up(cx: &mut TestAppContext) {
+    let mut document = design();
+    device(&mut document, "panel", "patch-24", "r2", 12);
+    join(&mut document, "used", port("sw", 0), port("srv", 0));
+    let (session, view, _, cx) = open(document, cx);
+    cx.simulate_keystrokes("p");
+    settle(cx);
+    // The first match is taken with Enter, and the other list is next.
+    cx.simulate_input("sw gi");
+    settle(cx);
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("panel r2");
+    settle(cx);
+    cx.simulate_keystrokes("enter");
+    settle(cx);
+    button(cx, "rack-ports-join");
+    assert_eq!(cables(&session, cx)[1], (port("sw", 1), port("panel", 0)));
+    // The next pair is ready.
+    button(cx, "rack-ports-join");
+    assert_eq!(cables(&session, cx)[2], (port("sw", 2), port("panel", 1)));
+    session.read_with(cx, |s, _| assert_eq!(s.editor().undo_label(), Some("Connect ports")));
+    let _ = view;
+}
+
+#[gpui_kit::test]
+fn gear_and_racks_are_copied_with_the_cables_inside_them(cx: &mut TestAppContext) {
+    let mut document = design();
+    join(&mut document, "one", port("sw", 3), port("srv", 0));
+    let (session, view, _, cx) = open(document, cx);
+    session.update(cx, |s, cx| s.select(HashSet::from(["sw".into(), "srv".into()]), false, cx));
+    cx.simulate_keystrokes("secondary-c");
+    view.update(cx, |v, cx| v.show_rack("r2".into(), cx));
+    cx.simulate_keystrokes("secondary-v");
+    settle(cx);
+    assert_eq!((count(&session, cx), cables(&session, cx).len()), (4, 2));
+    let mut pasted: Vec<_> =
+        selected(&session, cx).iter().map(|id| slot(&session, id.as_str(), cx)).collect();
+    pasted.sort();
+    assert_eq!(pasted, [("r2".into(), 5), ("r2".into(), 10)]);
+    cx.simulate_keystrokes("secondary-z");
+    assert_eq!((count(&session, cx), cables(&session, cx).len()), (2, 1));
+
+    // With nothing selected, the rack itself is copied.
+    view.update(cx, |v, cx| v.show_rack("r1".into(), cx));
+    cx.simulate_keystrokes("secondary-c secondary-v");
+    settle(cx);
+    session.read_with(cx, |s, _| {
+        let row: Vec<&str> =
+            nexmap_rack::racks_in_order(s.document()).iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(row, ["r1", "r3", "r2"]);
+        assert_eq!((s.document().devices.len(), s.document().rack_cables.len()), (4, 2));
+        assert_eq!(s.editor().undo_label(), Some("Paste"));
+    });
+    view.update(cx, |v, cx| v.clone_rack(cx));
+    session.read_with(cx, |s, _| assert_eq!(s.document().racks.len(), 4));
+}
+
+#[gpui_kit::test]
+fn a_panel_is_wired_front_to_back_at_a_press(cx: &mut TestAppContext) {
+    let mut document = design();
+    device(&mut document, "panel", "patch-24", "r1", 12);
+    let (session, view, _, cx) = open(document, cx);
+    cx.simulate_resize(size(px(1440.), px(2400.)));
+    view.update(cx, |v, cx| v.reveal(&"panel".into(), cx));
+    button(cx, "rack-wire-panel");
+    session.read_with(cx, |s, _| {
+        let panel = s.document().devices.get("panel").unwrap();
+        assert_eq!(panel.interfaces.len(), 48);
+        assert!(nexmap_rack::trace::is_fully_wired(panel));
+        assert_eq!(s.editor().undo_label(), Some("Wire panel"));
+    });
+}
+
+#[gpui_kit::test]
+fn airflow_phases_and_accessory_are_chosen_in_the_inspector(cx: &mut TestAppContext) {
+    let mut document = design();
+    device(&mut document, "strip", "pdu-full", "r1", 1);
+    document.devices.update("strip", |d| (d.rated_amps, d.rated_volts) = (Some(16.), Some(400.)));
+    device(&mut document, "part", "shelf", "r1", 2);
+    let (session, view, _, cx) = open(document, cx);
+    // Tall enough that the whole inspector shows.
+    cx.simulate_resize(size(px(1440.), px(2400.)));
+    for (id, button_id) in [
+        ("srv", "rack-airflow-Rear to front"),
+        ("strip", "rack-phases-Three-phase"),
+        ("part", "rack-accessory-Cable manager"),
+    ] {
+        view.update(cx, |v, cx| v.reveal(&id.into(), cx));
+        settle(cx);
+        let at = cx.debug_bounds(button_id).unwrap_or_else(|| panic!("{button_id} is not on screen"));
+        cx.simulate_click(at.center(), Modifiers::default());
+        settle(cx);
+    }
+    session.read_with(cx, |s, _| {
+        let d = |id: &str| s.document().devices.get(id).unwrap();
+        assert_eq!(d("srv").airflow, Some(nexmap_model::Airflow::RearToFront));
+        assert_eq!(nexmap_rack::power::strip_rating(d("strip")), Some(11085.));
+        assert!(nexmap_rack::gear::is_cable_manager(d("part")));
+    });
+}
+
+#[gpui_kit::test]
+fn what_is_drawn_and_what_is_patched_can_be_settled_line_by_line(cx: &mut TestAppContext) {
+    let mut document = design();
+    let layer = document.layers.at(0).unwrap().id.clone();
+    for (i, id) in ["sw", "srv"].into_iter().enumerate() {
+        document.devices.update(id, |d| (d.x, d.y) = (200. * i as f64, 0.));
+    }
+    document.links.insert(Link::new("sw".into(), "srv".into(), layer));
+    let (session, view, _, cx) = open(document, cx);
+    view.update(cx, |v, cx| v.show_schedule(Some(Schedule::Compare), cx));
+    button(cx, "rack-settle-0-0");
+    assert_eq!(cables(&session, cx).len(), 1);
+    session.read_with(cx, |s, _| assert_eq!(s.editor().undo_label(), Some("Patch")));
+
+    // A run that is only patched can be drawn.
+    session.update(cx, |s, cx| s.edit("Clear", cx, |d| d.links.retain(|_| false)));
+    button(cx, "rack-settle-0-0");
+    session.read_with(cx, |s, _| assert_eq!(s.document().links.len(), 1));
+}
+
+#[gpui_kit::test]
+fn a_note_is_written_moved_and_deleted_beside_its_rack(cx: &mut TestAppContext) {
+    let (session, view, _, cx) = open(design(), cx);
+    view.update(cx, |v, cx| v.reveal(&"srv".into(), cx));
+    view.update_in(cx, |v, window, cx| v.add_note(window, cx));
+    settle(cx);
+    let note = view.read_with(cx, |v, _| v.chosen_note().cloned()).expect("a note");
+    let at = |cx: &mut VisualTestContext| {
+        session.read_with(cx, |s, _| s.document().objects.get(note.as_str()).map(|o| o.bounds())).unwrap()
+    };
+    let words = |cx: &mut VisualTestContext| {
+        session
+            .read_with(cx, |s, _| format!("{:?}", s.document().objects.get(note.as_str()).unwrap().content))
+    };
+    assert!(words(cx).contains("Device { id: Id(\"srv\")") || words(cx).contains("srv"), "{}", words(cx));
+    view.update_in(cx, |v, window, cx| v.type_in_note("Swap it on Friday", window, cx));
+    view.update_in(cx, |v, window, cx| v.type_in_note("Swap it on Friday\n- Call first", window, cx));
+    settle(cx);
+    assert!(words(cx).contains("Swap it on Friday") && words(cx).contains("Bullets"));
+
+    // Drag it down. The whole drag is one step.
+    let before = at(cx);
+    let from = view.read_with(cx, |v, _| v.window_point(v.note_point(note.as_str()).unwrap()));
+    let to = point(from.x + px(20.), from.y + px(60.));
+    drag(cx, from, to);
+    drop_at(cx, to);
+    let after = at(cx);
+    assert!(after.y > before.y + 20. && after.x > before.x, "{before:?} {after:?}");
+    assert_eq!((after.width, after.height), (before.width, before.height));
+    view.update_in(cx, |v, window, cx| v.focus_handle(cx).focus(window, cx));
+    cx.simulate_keystrokes("secondary-z");
+    assert_eq!(at(cx), before);
+    // Typing was one step as well.
+    cx.simulate_keystrokes("secondary-z");
+    assert!(!words(cx).contains("Friday"));
+    cx.simulate_keystrokes("secondary-shift-z alt-down");
+    assert!(at(cx).y > before.y);
+    cx.simulate_keystrokes("delete");
+    session.read_with(cx, |s, _| {
+        assert!(s.document().objects.is_empty());
+        assert_eq!(s.document().devices.len(), 2);
+    });
+}
+
+#[gpui_kit::test]
+fn a_drag_of_a_note_is_called_off_with_escape(cx: &mut TestAppContext) {
+    let (session, view, _, cx) = open(design(), cx);
+    view.update(cx, |v, cx| v.write_note(nexmap_rack::notes::Written::TitleBlock, cx));
+    settle(cx);
+    let bounds = |cx: &mut VisualTestContext| {
+        session.read_with(cx, |s, _| s.document().objects.at(0).unwrap().bounds())
+    };
+    let before = bounds(cx);
+    let id = view.read_with(cx, |v, _| v.chosen_note().cloned()).unwrap();
+    let from = view.read_with(cx, |v, _| v.window_point(v.note_point(id.as_str()).unwrap()));
+    drag(cx, from, point(from.x, from.y + px(80.)));
+    assert_ne!(bounds(cx), before);
+    cx.simulate_keystrokes("escape");
+    drop_at(cx, from);
+    assert_eq!(bounds(cx), before);
+}
+
+#[gpui_kit::test]
+fn actions_that_need_a_rack_say_so(cx: &mut TestAppContext) {
+    let (session, view, _, cx) = open(Document::new("Test"), cx);
+    view.update_in(cx, |v, window, cx| {
+        v.copy(cx);
+        v.paste(cx);
+        v.clone_rack(cx);
+        v.add_note(window, cx);
+        v.open_ports(window, cx);
+        v.open_parts_list(window, cx);
+        v.use_cable_tool(true, cx);
+        v.continue_run(1, cx);
+        assert!(!v.has_cable_tool());
+    });
+    settle(cx);
+    session.read_with(cx, |s, _| assert_eq!(s.editor().undo_label(), None));
+}
+
 /// A damaged or odd file must never stop the screen from drawing.
 #[gpui_kit::test]
 fn odd_documents_draw_in_every_view(cx: &mut TestAppContext) {
@@ -475,10 +787,22 @@ fn odd_documents_draw_in_every_view(cx: &mut TestAppContext) {
         "not a colour",
     ));
     document.rack_cables.insert(nexmap_model::RackCable::new(port("sw", 1), port("sw", 1), "#fff"));
+    for role in [None, Some("legend"), Some("title-block"), Some("newer")] {
+        let mut note = nexmap_model::CanvasObject::text(f64::NAN, 1e300, "\u{0}é\n".repeat(900), "x".into());
+        (note.width, note.height) = (f64::INFINITY, -4.);
+        if let nexmap_model::ObjectContent::Text { rack_scope, role: own, anchor, .. } = &mut note.content {
+            *rack_scope = Some("r1".into());
+            *own = role.map(Into::into);
+            *anchor = Some(nexmap_model::Anchor::Device { id: "sw".into() });
+        }
+        document.objects.insert(note);
+    }
     let (session, view, _, cx) = open(document, cx);
     for single in [false, true] {
         for side in [Side::Rear, Side::Front] {
-            for schedule in [Schedule::Cables, Schedule::Cords, Schedule::Sources, Schedule::Materials] {
+            for schedule in
+                [Schedule::Cables, Schedule::Cords, Schedule::Sources, Schedule::Materials, Schedule::Compare]
+            {
                 view.update(cx, |v, cx| {
                     v.show_single(single, cx);
                     v.show_side(side, cx);
@@ -518,7 +842,7 @@ fn resting_on_a_port_lights_the_whole_run_through_a_panel(cx: &mut TestAppContex
         let at = at_port(&view, device, index, cx);
         cx.simulate_mouse_move(at, None, Modifiers::default());
         assert_eq!(lit(cx), run.map(Id::from), "from {device}");
-        cx.simulate_mouse_move(point(at.x, px(880.)), None, Modifiers::default());
+        cx.simulate_mouse_move(point(at.x, px(130.)), None, Modifiers::default());
         assert!(lit(cx).is_empty());
     }
 }

@@ -25,6 +25,8 @@ pub struct Floor {
     pub gear: Vec<Vec<Id>>,
     /// Ports with a cable in them.
     pub cabled: HashSet<PortRef>,
+    /// How many notes each rack has.
+    pub notes: HashMap<Id, usize>,
 }
 
 impl Floor {
@@ -41,7 +43,8 @@ impl Floor {
             })
             .collect();
         let cabled = document.rack_cables.iter().flat_map(|c| [c.a_end.clone(), c.b_end.clone()]).collect();
-        Self { row, racks, gear, cabled, document: document.clone() }
+        let notes = nexmap_rack::notes::counts(document).into_iter().map(|(id, n)| (id.clone(), n)).collect();
+        Self { row, racks, gear, cabled, notes, document: document.clone() }
     }
 
     pub fn rack(&self, index: usize) -> Option<&Rack> {
@@ -188,6 +191,8 @@ pub enum Hit {
     Port(PortRef),
     Cable(Id),
     Device(Id),
+    /// A note beside the rack.
+    Note(Id),
     /// Inside a cabinet, by its place in the row.
     Cabinet(usize),
 }

@@ -19,7 +19,7 @@ use crate::{
     palette::{self, Around, Choice, Palette, PaletteEvent, commands::Scope},
     present::{self, Left, Presentation},
     project::Project,
-    rack::RackDesigner,
+    rack::{AddToDiagram, Added, RackDesigner},
     settings::{self, Section, SettingsEvent, SettingsView},
     shell::{Design, Shell, Side, Stage, Then, choose_start},
 };
@@ -391,6 +391,28 @@ impl Shell {
         self.cover(view, events, window, cx);
     }
 
+    /// Shows what the racks have and the diagram lacks, and offers to add it.
+    pub fn add_rack_gear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_busy(window, cx) || self.presentation().is_some() {
+            return;
+        }
+        let Some(design) = self.design() else { return };
+        let session = design.session.clone();
+        session.update(cx, |session, cx| session.finish_typing(cx));
+        let view = cx.new(|cx| AddToDiagram::new(session, cx));
+        let events = vec![
+            self.dismisses(&view, window, cx),
+            cx.subscribe_in(&view, window, |this, _, Added(ids), window, cx| {
+                this.uncover(window, cx);
+                this.turn_to(Side::Diagram, window, cx);
+                if let Some(design) = this.design() {
+                    design.session.clone().update(cx, |session, cx| session.reveal(ids.clone(), cx));
+                }
+            }),
+        ];
+        self.cover(view, events, window, cx);
+    }
+
     // ---------- presenting ----------
 
     pub fn start_presenting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -496,6 +518,7 @@ impl Shell {
                     this.turn_to(Side::Racks, window, cx);
                 }
             }))
+            .on_action(cx.listener(|this, _: &AddRackGear, window, cx| this.add_rack_gear(window, cx)))
             .on_action(cx.listener(|this, _: &OpenDiagram, window, cx| {
                 if this.presentation().is_none() {
                     this.turn_to(Side::Diagram, window, cx);

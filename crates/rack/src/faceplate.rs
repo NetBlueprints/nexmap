@@ -482,12 +482,43 @@ impl<'a> Painter<'a> {
     }
 
     /// Room for the name at the left, with the status lights under it.
-    fn marking(&mut self, area: &mut Area, width: f64) {
+    /// Returns the strip the lights are on, clear to their right.
+    fn marking(&mut self, area: &mut Area, width: f64) -> Rect {
         let mut piece = Area(area.left(width.min(area.0.width * 0.2), 5.));
         let lights = piece.bottom(5., 1.);
         self.label(Area(piece.0).top(12., 0.));
         self.led(lights.x, lights.y + 1.5, Light::Power);
         self.led(lights.x + 4., lights.y + 1.5, Light::Status);
+        Rect { x: lights.x + 9., width: (lights.width - 9.).max(0.), ..lights }
+    }
+
+    /// What people service a unit by: a USB port, a mode button and a pinhole to
+    /// reset it, in a row beside the lights.
+    fn service(&mut self, strip: Rect) {
+        if !self.full || strip.width < 26. {
+            return;
+        }
+        let mut row = Area(strip);
+        let hole = row.right(2., 4.);
+        self.round(Rect { y: hole.y + 1.5, height: 2., ..hole }, Material::Recess, 1.);
+        let button = row.right(4., 4.);
+        self.round(Rect { y: button.y + 0.5, height: 4., ..button }, Material::Button, 2.);
+        let usb = row.right(10., 0.);
+        self.round(usb, Material::Cage, 0.5);
+        self.part(inset(usb, 0.9), Material::Recess);
+        self.part(Rect { x: usb.x + 2., y: usb.y + 2., width: 6., height: 1. }, Material::Contact);
+    }
+
+    /// Trays that slide out, each with a handle at either end and mesh between.
+    fn trays(&mut self, area: Rect, columns: usize, rows: usize) {
+        self.cells(area, columns, rows, Material::Module, |p, cell| {
+            let mut cell = Area(inset(cell, 2.5));
+            for handle in [cell.left(4., 3.), cell.right(4., 3.)] {
+                let short = Rect { y: handle.y + handle.height * 0.2, height: handle.height * 0.6, ..handle };
+                p.round(short, Material::Handle, 1.5);
+            }
+            p.vent(cell.0);
+        });
     }
 
     fn vent(&mut self, area: Rect) {
@@ -725,7 +756,13 @@ fn front(p: &mut Painter, mut area: Area, style: Style, span: i32) {
     }
     match style {
         Style::Switch | Style::Firewall => {
-            p.marking(&mut area, 52.);
+            // A chassis has its ports in the top unit, over the trays that cool it.
+            if units > 1 && p.ports.len() <= 48 {
+                let trays = area.bottom(UNIT_MM * (units - 1) as f64 - 2., 4.);
+                p.trays(trays, across(2), units - 1);
+            }
+            let strip = p.marking(&mut area, 52.);
+            p.service(strip);
             if style == Style::Firewall {
                 let stripe = area.left(4., 4.);
                 p.part(stripe, Material::Accent);
@@ -749,7 +786,8 @@ fn front(p: &mut Painter, mut area: Area, style: Style, span: i32) {
             p.vent(inset(area.0, 4.));
         }
         Style::Appliance => {
-            p.marking(&mut area, 70.);
+            let strip = p.marking(&mut area, 70.);
+            p.service(strip);
             let stripe = area.left(4., 6.);
             p.part(stripe, Material::Accent);
             let grid = Grid { rows: 1, bank: 4, along: false };
@@ -767,9 +805,16 @@ fn front(p: &mut Painter, mut area: Area, style: Style, span: i32) {
             p.screen(inset(end, 6.));
         }
         Style::Server => {
-            p.marking(&mut area, 60.);
-            let controls = area.left(9., 4.);
-            p.round(Area(inset(controls, 1.)).top(7., 0.), Material::Button, 3.5);
+            let strip = p.marking(&mut area, 60.);
+            p.service(strip);
+            let mut controls = Area(inset(area.left(9., 4.), 1.));
+            let power = controls.top(7., 3.);
+            p.round(power, Material::Button, 3.5);
+            if p.full {
+                // The tag that pulls out, with the serial number on it.
+                let tag = controls.bottom(controls.0.height.min(16.), 0.);
+                p.round(tag, Material::Module, 0.8);
+            }
             let room = p.port_room(ONE_ROW, area.0, 0.5);
             let block = area.left(room, if room > 0. { 6. } else { 0. });
             p.all_ports(block, ONE_ROW);
@@ -881,6 +926,11 @@ fn front(p: &mut Painter, mut area: Area, style: Style, span: i32) {
         Style::Patch => {
             let foot = area.bottom(8., 0.);
             p.label(Rect { width: foot.width.min(150.), ..foot });
+            if p.full && foot.width > 200. {
+                // A holder for the paper strip that names the ports.
+                let holder = Rect { x: foot.x + 156., width: foot.width - 156., ..foot };
+                p.round(inset(holder, 1.2), Material::Module, 0.8);
+            }
             let grid = Grid { rows: p.ports.len().div_ceil(across(24)).max(1), bank: 6, along: true };
             p.all_ports(area.0, grid);
         }

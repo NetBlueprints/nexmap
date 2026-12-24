@@ -1,0 +1,677 @@
+//! Cabling: the cable tool, moving a cable's end, carrying on a run, and the
+//! window that joins ports picked from lists.
+
+use std::{rc::Rc, sync::Arc};
+
+use gpui_kit::{
+    component::{
+        ActiveTheme as _, Disableable as _, Sizable as _,
+        button::{Button, ButtonVariants as _},
+        input::{Input, InputEvent, InputState},
+    },
+    prelude::FluentBuilder as _,
+    *,
+};
+use nexmap_art::Icon;
+use nexmap_model::{Document, Id, PortRef};
+use nexmap_rack::{
+    cabling::{COLOURS, Plug, check_move, connect_all, first_free, following, move_end, used_ports},
+    gear::is_power_port,
+    placement::Slot,
+};
+
+use super::{
+    bits::{key, row, tool},
+    dialogs::Dialog,
+    floor::Hit,
+    inspector::count_up,
+    palette::hex,
+    view::RackDesigner,
+};
+use crate::{
+    assets::icon,
+    audio::{self, Sound},
+    theme::{MONO, Signal},
+    ui::{Tone, eyebrow},
+};
+
+/// One end of a cable, out of its port.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Moving {
+    pub cable: Id,
+    pub plug: Plug,
+    /// The port it came out of.
+    pub origin: PortRef,
+}
+
+/// The cable just made, and the pairs of ports that would carry it on.
+pub(super) struct Run {
+    pub last: (PortRef, PortRef),
+    pub colour: SharedString,
+    pub next: Vec<(PortRef, PortRef)>,
+}
+
+impl RackDesigner {
+    /// Turns the cable tool on or off. With it, a press on gear means its first
+    /// free port, so nobody has to hit a jack.
+    pub fn use_cable_tool(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.floor.racks.is_empty() {
+            return self.refuse("Add a rack first, then cable what is in it.", cx);
+        }
+        self.cable_tool = on;
+        self.disarm(cx);
+        self.cables |= on;
+        audio::play(Sound::Toggle, cx);
+        cx.notify();
+    }
+
+    pub fn has_cable_tool(&self) -> bool {
+        self.cable_tool
+    }
+
+    /// The port a press or a drop means. With the cable tool, gear stands for its
+    /// first free port of the same kind as the other end.
+    pub(super) fn port_meant(&self, hit: &Hit, other: Option<&PortRef>) -> Option<PortRef> {
+        match hit {
+            Hit::Port(port) => Some(port.clone()),
+            Hit::Device(id) if self.cable_tool && other.is_none_or(|o| o.device_id != *id) => {
+                let power = other.is_some_and(|at| self.is_power(at));
+                first_free(self.floor.device(id)?, &self.floor.cabled, power)
+            }
+            _ => None,
+        }
+    }
+
+    fn is_power(&self, at: &PortRef) -> bool {
+        let device = self.floor.device(&at.device_id);
+        device.and_then(|d| Some(is_power_port(d, d.interface(at.iface_id.as_str())?))).unwrap_or(false)
+    }
+
+    /// The end of the cable in a port, and the port at its other end.
+    pub(super) fn plug_in(&self, port: &PortRef) -> Option<(Moving, PortRef)> {
+        let cable = self.cable_on(port)?;
+        let plug = if cable.a_end == *port { Plug::A } else { Plug::B };
+        let far = plug.of(cable).1.clone();
+        Some((Moving { cable: cable.id.clone(), plug, origin: port.clone() }, far))
+    }
+
+    /// Whether what is in the hand may end at a port.
+    pub(super) fn may_end(&self, from: &PortRef, moving: Option<&Moving>, to: &PortRef) -> bool {
+        match moving {
+            Some(m) => check_move(self.document(), m.cable.as_str(), m.plug, to).is_ok(),
+            None => self.may_connect(from, to).is_ok(),
+        }
+    }
+
+    /// Takes one end of a cable in hand, to be put in another port.
+    pub(super) fn take_plug(&mut self, port: &PortRef, cx: &mut Context<Self>) {
+        if let Some((moving, far)) = self.plug_in(port) {
+            self.placing = None;
+            self.cable_from = Some(far);
+            self.moving = Some(moving);
+            cx.notify();
+        }
+    }
+
+    /// Puts a cable's end in another port. Returns whether it went.
+    pub(super) fn move_plug(&mut self, moving: &Moving, to: PortRef, cx: &mut Context<Self>) -> bool {
+        if moving.origin == to {
+            return true;
+        }
+        let (device, port) = self.port_name(&to);
+        let done =
+            self.attempt("Move cable end", cx, |d| move_end(d, moving.cable.as_str(), moving.plug, to));
+        let Some(estimated) = done else { return false };
+        audio::play(Sound::Connect, cx);
+        self.edited(cx);
+        self.choose_cable(moving.cable.clone(), cx);
+        let check = if estimated { "" } else { " Its length was measured, so check it." };
+        self.say_done(format!("Moved to {device} {port}.{check}"), cx);
+        true
+    }
+
+    /// Remembers a new cable, so the run can be carried on.
+    pub(super) fn start_run(&mut self, a: PortRef, b: PortRef, colour: SharedString) {
+        let next = following(self.document(), &a, &b);
+        self.run = Some(Run { last: (a, b), colour, next });
+    }
+
+    /// Keeps the run in step with the design. It goes with the cable it began with.
+    pub(super) fn check_run(&mut self) {
+        let Some(run) = self.run.take() else { return };
+        let (a, b) = &run.last;
+        if self.document().rack_cables.iter().any(|c| c.a_end == *a && c.b_end == *b) {
+            let next = following(self.document(), a, b);
+            self.run = Some(Run { next, ..run });
+        }
+    }
+
+    /// Joins the next pairs of ports like the last one, as one step.
+    pub fn continue_run(&mut self, most: usize, cx: &mut Context<Self>) {
+        let Some(run) = &self.run else {
+            return self.refuse("Connect two ports first. Then the ones after them can follow.", cx);
+        };
+        let pairs: Vec<_> = run.next.iter().take(most).cloned().collect();
+        let Some(last) = pairs.last().cloned() else {
+            return self.refuse("There are no more free ports side by side to connect.", cx);
+        };
+        let colour = run.colour.clone();
+        let made = self.attempt("Continue the run", cx, |d| connect_all(d, &pairs, &colour));
+        if let Some(ids) = made {
+            audio::play(Sound::Connect, cx);
+            self.edited(cx);
+            self.start_run(last.0, last.1, colour);
+            let words = if ids.len() == 1 { "1 cable".into() } else { format!("{} cables", ids.len()) };
+            if let [only] = ids.as_slice() {
+                self.choose_cable(only.clone(), cx);
+            }
+            self.say_done(format!("Added {words}."), cx);
+        }
+    }
+
+    /// How many more pairs the last cable could be followed by.
+    pub fn run_left(&self) -> usize {
+        self.run.as_ref().map_or(0, |r| r.next.len())
+    }
+
+    /// Offers the next pair of ports after a cable has been made.
+    pub(super) fn render_run(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let run = self.run.as_ref()?;
+        let (a, b) = run.next.first()?;
+        let theme = cx.theme();
+        let [(a, pa), (b, pb)] = [a, b].map(|p| self.port_name(p));
+        let left = run.next.len();
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .pl_3()
+                .pr_1p5()
+                .py_1p5()
+                .rounded(px(5.))
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.popover)
+                .shadow_md()
+                .text_sm()
+                .occlude()
+                .child(div().flex_none().text_color(theme.muted_foreground).child("Next"))
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .font_family(MONO)
+                        .text_xs()
+                        .child(format!("{a} {pa} → {b} {pb}")),
+                )
+                .child(
+                    Button::new("rack-run-one")
+                        .outline()
+                        .xsmall()
+                        .label("Connect")
+                        .tooltip("Carry on the run with the next two ports")
+                        .on_click(cx.listener(|this, _, _, cx| this.continue_run(1, cx))),
+                )
+                .when(left > 1, |el| {
+                    el.child(
+                        Button::new("rack-run-all")
+                            .outline()
+                            .xsmall()
+                            .label(format!("All {left}"))
+                            .tooltip("Connect every free pair that follows")
+                            .on_click(cx.listener(|this, _, _, cx| this.continue_run(usize::MAX, cx))),
+                    )
+                })
+                .child(tool("rack-run-close", Icon::Close, "Stop here", false).xsmall().on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.run = None;
+                        cx.notify();
+                    }),
+                )),
+        )
+    }
+
+    // ---- the window ------------------------------------------------------
+
+    /// Opens the window that joins ports from lists. It starts from the port in
+    /// hand, or the device that is selected.
+    pub fn open_ports(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let has_ports = |id: &Id| self.floor.device(id).is_some_and(|d| !d.interfaces.is_empty());
+        if self.floor.gear.iter().flatten().filter(|id| has_ports(id)).count() < 2 {
+            return self.refuse("Put at least two devices with ports in a rack first.", cx);
+        }
+        let from = self.cable_from.take();
+        self.moving = None;
+        let device = match (&from, self.chosen(cx).as_slice()) {
+            (Some(port), _) => self.floor.device(&port.device_id).map(|d| d.name.clone()),
+            (None, [one]) => Some(one.name.clone()),
+            _ => None,
+        };
+        let ends = [device.unwrap_or_default(), String::new()].map(|text| {
+            let input = cx.new(|cx| {
+                InputState::new(window, cx).placeholder("Search by device, port or rack").default_value(text)
+            });
+            End { input, found: Arc::default(), chosen: None, searching: Task::ready(()) }
+        });
+        let events = [0, 1].map(|end| {
+            let input: Entity<InputState> = ends[end].input.clone();
+            cx.subscribe_in(&input, window, move |this, _, event: &InputEvent, window, cx| match event {
+                InputEvent::Change => this.search_ports(end, cx),
+                InputEvent::PressEnter { .. } => this.take_first_port(end, window, cx),
+                _ => {}
+            })
+        });
+        let label = cx.new(|cx| InputState::new(window, cx).placeholder("Optional, such as P-014"));
+        let [first, second] = ends;
+        let mut ends = [first, second];
+        ends[0].chosen = from;
+        let focus = ends[usize::from(ends[0].chosen.is_some())].input.clone();
+        self.keep_fields(cx);
+        self.dialog = Some(Dialog::Ports(PortDialog {
+            ends,
+            label,
+            all: Arc::default(),
+            _reading: None,
+            _events: events,
+        }));
+        focus.update(cx, |input, cx| input.focus(window, cx));
+        audio::play(Sound::Open, cx);
+        self.read_ports(cx);
+        cx.notify();
+    }
+
+    /// Lists every port again, after the design has changed.
+    pub(super) fn read_ports(&mut self, cx: &mut Context<Self>) {
+        let document = self.document().clone();
+        let Some(Dialog::Ports(dialog)) = &mut self.dialog else { return };
+        let read = cx.background_spawn(async move { list_ports(&document) });
+        dialog._reading = Some(cx.spawn(async move |this, cx| {
+            let all = read.await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(Dialog::Ports(dialog)) = &mut this.dialog {
+                    dialog.all = Arc::new(all);
+                    for end in &mut dialog.ends {
+                        // A port that has gone, or been used since, is let go.
+                        let there = |p: &PortRef| dialog.all.iter().any(|line| line.port == *p && !line.used);
+                        end.chosen = end.chosen.take().filter(there);
+                    }
+                    this.search_ports(0, cx);
+                    this.search_ports(1, cx);
+                }
+            });
+        }));
+    }
+
+    fn search_ports(&mut self, end: usize, cx: &mut Context<Self>) {
+        let Some(Dialog::Ports(dialog)) = &self.dialog else { return };
+        let (all, text) = (dialog.all.clone(), dialog.ends[end].input.read(cx).value().to_lowercase());
+        let other = dialog.ends[1 - end].chosen.clone();
+        let search = cx.background_spawn(async move {
+            let words: Vec<&str> = text.split_whitespace().collect();
+            let other = other.and_then(|port| all.iter().find(|l| l.port == port));
+            let fits = |line: &PortLine| {
+                !line.used
+                    && other.is_none_or(|o| o.port != line.port && o.power == line.power)
+                    && words.iter().all(|w| line.text.contains(w))
+            };
+            all.iter().enumerate().filter(|(_, l)| fits(l)).map(|(i, _)| i).collect::<Vec<_>>()
+        });
+        let searching = cx.spawn(async move |this, cx| {
+            let found = search.await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(Dialog::Ports(dialog)) = &mut this.dialog {
+                    dialog.ends[end].found = Arc::new(found);
+                    cx.notify();
+                }
+            });
+        });
+        if let Some(Dialog::Ports(dialog)) = &mut self.dialog {
+            dialog.ends[end].searching = searching;
+        }
+    }
+
+    fn take_first_port(&mut self, end: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Dialog::Ports(dialog)) = &self.dialog else { return };
+        let first = dialog.ends[end].found.first().and_then(|i| dialog.all.get(*i));
+        let Some(port) = first.map(|l| l.port.clone()) else { return };
+        let next = dialog.ends[1 - end].input.clone();
+        let waiting = dialog.ends[1 - end].chosen.is_none();
+        self.choose_port(end, port, cx);
+        if waiting {
+            next.update(cx, |input, cx| input.focus(window, cx));
+        }
+    }
+
+    fn choose_port(&mut self, end: usize, port: PortRef, cx: &mut Context<Self>) {
+        let Some(Dialog::Ports(dialog)) = &mut self.dialog else { return };
+        dialog.ends[end].chosen = Some(port);
+        audio::play(Sound::Select, cx);
+        // Only what this can be joined to is left on the other side.
+        self.search_ports(1 - end, cx);
+        cx.notify();
+    }
+
+    /// Picks both ports in the open window. Used by tests and pictures.
+    pub fn choose_ports(&mut self, a: PortRef, b: PortRef, cx: &mut Context<Self>) {
+        self.choose_port(0, a, cx);
+        self.choose_port(1, b, cx);
+    }
+
+    /// Joins the chosen ports, and as many of the pairs after them as asked. The
+    /// next pair is then chosen, ready to be joined.
+    pub fn join_ports(&mut self, more: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Dialog::Ports(dialog)) = &self.dialog else { return };
+        let [Some(a), Some(b)] = [&dialog.ends[0].chosen, &dialog.ends[1].chosen].map(Clone::clone) else {
+            return;
+        };
+        let input = dialog.label.clone();
+        let label = input.read(cx).value().trim().to_owned();
+        let mut pairs = vec![(a.clone(), b.clone())];
+        pairs.extend(following(self.document(), &a, &b).into_iter().take(more));
+        let colour = self.cable_colour.clone();
+        let made = self.attempt("Connect ports", cx, |d| {
+            let ids = connect_all(d, &pairs, &colour)?;
+            if !label.is_empty() {
+                for (i, id) in ids.iter().enumerate() {
+                    d.rack_cables.update(id.as_str(), |c| c.label = Some(count_up(&label, i)));
+                }
+            }
+            Ok::<_, nexmap_rack::cabling::ConnectError>(ids)
+        });
+        let Some(ids) = made else { return };
+        audio::play(Sound::Connect, cx);
+        self.edited(cx);
+        let (a, b) = pairs.last().cloned().unwrap_or((a, b));
+        self.start_run(a, b, colour);
+        if !label.is_empty() {
+            let next = count_up(&label, ids.len());
+            input.update(cx, |input, cx| input.set_value(next, window, cx));
+        }
+        let next = self.run.as_ref().and_then(|r| r.next.first().cloned());
+        if let Some(Dialog::Ports(dialog)) = &mut self.dialog {
+            let (a, b) = next.unzip();
+            (dialog.ends[0].chosen, dialog.ends[1].chosen) = (a, b);
+        }
+        let words = if ids.len() == 1 { "1 cable".into() } else { format!("{} cables", ids.len()) };
+        self.say_done(format!("Added {words}."), cx);
+    }
+
+    pub(super) fn render_ports_dialog(&self, dialog: &PortDialog, tall: f32, cx: &mut Context<Self>) -> Div {
+        let muted = cx.theme().muted_foreground;
+        let used = dialog.all.iter().filter(|l| l.used).count();
+        div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(div().flex().gap_4().children(
+                [(0, "From"), (1, "To")].map(|(end, name)| self.port_list(dialog, end, name, tall, cx)),
+            ))
+            .when(used > 0, |el| {
+                let words =
+                    if used == 1 { "1 port in use is".into() } else { format!("{used} ports in use are") };
+                el.child(div().text_xs().text_color(muted).child(format!("{words} left out.")))
+            })
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_end()
+                    .gap_6()
+                    .child(
+                        div()
+                            .w(px(200.))
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(eyebrow("Label", cx))
+                            .child(Input::new(&dialog.label).small().aria_label("Label")),
+                    )
+                    .child(div().flex().flex_col().gap_1().child(eyebrow("Colour", cx)).child(self.colours(
+                        &self.cable_colour,
+                        |this, value, cx| {
+                            this.cable_colour = value.into();
+                            cx.notify();
+                        },
+                        cx,
+                    ))),
+            )
+    }
+
+    fn port_list(
+        &self,
+        dialog: &PortDialog,
+        end: usize,
+        name: &'static str,
+        tall: f32,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let theme = cx.theme();
+        let (border, muted) = (theme.border, theme.muted_foreground);
+        let side = &dialog.ends[end];
+        let (all, found, chosen) = (dialog.all.clone(), side.found.clone(), side.chosen.clone());
+        let shown = chosen.as_ref().map(|p| self.port_name(p));
+        let count = found.len();
+        let this = cx.entity().downgrade();
+        let list = uniform_list(("rack-ports", end), count, move |range, _, cx| {
+            let muted = cx.theme().muted_foreground;
+            range
+                .filter_map(|i| Some((i, all.get(*found.get(i)?)?)))
+                .map(|(i, line)| {
+                    let on = chosen.as_ref() == Some(&line.port);
+                    let (this, port) = (this.clone(), line.port.clone());
+                    let words = format!("{} {}, {}", line.device, line.name, line.place);
+                    row(ElementId::Name(format!("rack-port-{end}-{i}").into()), words, on, cx)
+                        .w_full()
+                        .h(px(28.))
+                        .child(
+                            div()
+                                .size(px(6.))
+                                .flex_none()
+                                .rounded_full()
+                                .when(on, |el| el.bg(Signal::of(cx).spark)),
+                        )
+                        .child(div().min_w_0().truncate().text_sm().child(line.device.clone()))
+                        .child(div().flex_none().font_family(MONO).text_xs().child(line.name.clone()))
+                        .child(
+                            div()
+                                .ml_auto()
+                                .flex_none()
+                                .font_family(MONO)
+                                .text_size(px(10.5))
+                                .text_color(muted)
+                                .child(line.place.clone()),
+                        )
+                        .on_click(move |_, _, cx| {
+                            let _ = this.update(cx, |this, cx| this.choose_port(end, port.clone(), cx));
+                        })
+                })
+                .collect()
+        })
+        .size_full();
+        div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div().flex().items_baseline().gap_2().child(eyebrow(name, cx)).child(match shown {
+                    Some((device, port)) => div()
+                        .min_w_0()
+                        .truncate()
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(format!("{device} {port}")),
+                    None => div().text_sm().text_color(muted).child("Choose a port"),
+                }),
+            )
+            .child(
+                Input::new(&side.input)
+                    .small()
+                    .cleanable(true)
+                    .aria_label(format!("{name}: search ports"))
+                    .prefix(div().text_color(muted).child(icon(Icon::Search).xsmall())),
+            )
+            .child(div().h(px(tall)).rounded(px(4.)).border_1().border_color(border).p_1().map(|el| {
+                if count == 0 {
+                    let words = if dialog.all.is_empty() {
+                        "Reading the ports…"
+                    } else {
+                        "No free port matches. Try a device's name."
+                    };
+                    el.child(div().p_3().text_sm().text_color(muted).child(words))
+                } else {
+                    el.child(list)
+                }
+            }))
+    }
+
+    /// The buttons at the foot of the window.
+    pub(super) fn ports_actions(&self, dialog: &PortDialog, cx: &mut Context<Self>) -> Div {
+        let [a, b] = [&dialog.ends[0].chosen, &dialog.ends[1].chosen];
+        let more = match (a, b) {
+            (Some(a), Some(b)) => following(self.document(), a, b).len(),
+            _ => 0,
+        };
+        let ready = a.is_some() && b.is_some();
+        div()
+            .flex()
+            .gap_2()
+            .when(ready && more > 0, |el| {
+                el.child(
+                    Button::new("rack-ports-all")
+                        .outline()
+                        .label(format!("Connect all {}", more + 1))
+                        .tooltip("These two ports, and every free pair that follows them")
+                        .on_click(cx.listener(|this, _, window, cx| this.join_ports(usize::MAX, window, cx))),
+                )
+            })
+            .child(
+                Button::new("rack-ports-join")
+                    .primary()
+                    .label("Connect")
+                    .disabled(!ready)
+                    .on_click(cx.listener(|this, _, window, cx| this.join_ports(0, window, cx))),
+            )
+    }
+
+    /// The colours on offer for a cable, with one of them chosen.
+    pub(super) fn colours(
+        &self,
+        chosen: &str,
+        choose: impl Fn(&mut Self, &'static str, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let theme = cx.theme();
+        let (edge, ink, muted) = (theme.border, theme.foreground, theme.muted_foreground);
+        let spark = Signal::of(cx).spark;
+        let choose = Rc::new(choose);
+        div().flex().flex_wrap().gap_1p5().children(COLOURS.iter().map(|&(value, name)| {
+            let on = chosen.eq_ignore_ascii_case(value);
+            let choose = choose.clone();
+            div()
+                .id(key("rack-colour", name))
+                .role(Role::RadioButton)
+                .aria_label(name)
+                .aria_selected(on)
+                .tab_index(0)
+                .cursor_pointer()
+                .size(px(24.))
+                .p(px(3.))
+                .rounded(px(4.))
+                .border_1()
+                .border_color(if on { ink } else { gpui_kit::transparent_black() })
+                .focus_visible(|el| el.border_color(spark))
+                .child(
+                    div()
+                        .size_full()
+                        .rounded(px(2.))
+                        .border_1()
+                        .border_color(edge)
+                        .bg(hex(value).unwrap_or(muted)),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| choose(this, value, cx)))
+        }))
+    }
+
+    /// Wires the free front ports of a panel to its rear ones, and says how many.
+    pub fn wire_faces(&mut self, panel: &Id, cx: &mut Context<Self>) {
+        let mut count = 0;
+        self.edit("Wire panel", cx, |d| {
+            d.devices.update(panel.as_str(), |p| count = nexmap_rack::trace::wire_panel(p));
+        });
+        match count {
+            0 => self.say("Every front port is wired to the back.", Tone::Info, cx),
+            1 => self.say_done("Wired 1 front port to the back.", cx),
+            n => self.say_done(format!("Wired {n} front ports to the back."), cx),
+        }
+    }
+
+    /// Wires one port of a panel to another, or to nothing.
+    pub(super) fn wire_port(&mut self, at: &PortRef, to: Option<Id>, cx: &mut Context<Self>) {
+        self.edit("Wire panel port", cx, |d| {
+            d.devices.update(at.device_id.as_str(), |p| {
+                nexmap_rack::trace::wire_pair(p, &at.iface_id, to.as_ref());
+            });
+        });
+        audio::play(Sound::Connect, cx);
+    }
+}
+
+/// One port, ready to be listed and searched.
+pub(super) struct PortLine {
+    port: PortRef,
+    device: SharedString,
+    name: SharedString,
+    place: SharedString,
+    /// Everything it can be found by, in lower case.
+    text: String,
+    power: bool,
+    used: bool,
+}
+
+struct End {
+    input: Entity<InputState>,
+    /// Places in the list of all ports.
+    found: Arc<Vec<usize>>,
+    chosen: Option<PortRef>,
+    searching: Task<()>,
+}
+
+/// Joining ports picked from two lists.
+pub struct PortDialog {
+    ends: [End; 2],
+    label: Entity<InputState>,
+    all: Arc<Vec<PortLine>>,
+    _reading: Option<Task<()>>,
+    _events: [Subscription; 2],
+}
+
+/// Every port of every racked device, in the order the racks stand.
+fn list_ports(document: &Document) -> Vec<PortLine> {
+    let fleet = nexmap_rack::Fleet::new(document);
+    let used = used_ports(document);
+    let mut out = Vec::new();
+    for rack in fleet.racks() {
+        let mut gear = fleet.gear_in(rack.id.as_str()).to_vec();
+        gear.sort_by_key(|d| std::cmp::Reverse(Slot::of(d).top()));
+        for device in gear {
+            let place: SharedString = format!("{} U{}", rack.name, Slot::of(device).ru).into();
+            let name: SharedString = device.name.clone().into();
+            for port in &device.interfaces {
+                let at = PortRef { device_id: device.id.clone(), iface_id: port.id.clone() };
+                out.push(PortLine {
+                    text: format!("{} {} {place}", device.name, port.name).to_lowercase(),
+                    device: name.clone(),
+                    name: port.name.clone().into(),
+                    place: place.clone(),
+                    power: is_power_port(device, port),
+                    used: used.contains(&at),
+                    port: at,
+                });
+            }
+        }
+    }
+    out
+}

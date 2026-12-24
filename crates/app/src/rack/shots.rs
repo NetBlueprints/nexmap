@@ -8,6 +8,7 @@ use nexmap_rack::{
     Feed, Side,
     cabling::{connect, fill_lengths},
     catalogue::{gear, rack_kind},
+    notes as kept,
     placement::{Slot, mount_new, unmount},
     racks_in_order,
     templates::template,
@@ -125,11 +126,87 @@ pub fn shots() -> Vec<Shot> {
         this.pointer = this.unit_point("core", 36).map(|p| this.window_point(p)).unwrap_or_default();
         this.hover = Some(super::floor::Hit::Device(id));
     });
+    add("notes", 1440., 900., noted, |this, _, cx| {
+        this.show_single(true, cx);
+        let note = kept::on_rack(this.document(), "core").next().map(|n| n.id.clone());
+        if let Some(note) = note {
+            this.choose_note(note, cx);
+        }
+    });
+    add("notes-near", 1440., 900., noted, |this, _, cx| {
+        this.show_single(true, cx);
+        this.zoom(3., Some(nexmap_model::Point { x: 560., y: 90. }), cx);
+    });
+    add("notes-small", 880., 600., noted, |this, _, cx| this.show_single(true, cx));
+    add("cable-tool", 1440., 900., site, |this, _, cx| {
+        this.show_single(true, cx);
+        this.use_cable_tool(true, cx);
+    });
+    add("cable-move", 1440., 900., site, |this, _, cx| {
+        this.show_single(true, cx);
+        let ends = (port(this.document(), "core-01", 1), port(this.document(), "dist-03", 30));
+        if let (Some(at), Some(to)) = ends {
+            this.take_plug(&at, cx);
+            let aim = this.port_point(&to).map(|p| this.window_point(p));
+            this.pointer = aim.unwrap_or_default();
+            this.hover = Some(super::floor::Hit::Port(to));
+        }
+    });
+    add("run", 1440., 900., site, |this, _, cx| {
+        this.show_single(true, cx);
+        let ends = (port(this.document(), "patch-01", 20), port(this.document(), "dist-02", 20));
+        if let (Some(a), Some(b)) = ends {
+            this.connect(a, b, cx);
+        }
+    });
+    for (name, width, height) in [("ports", 1440., 900.), ("ports-small", 880., 600.)] {
+        add(name, width, height, site, |this, window, cx| {
+            this.open_ports(window, cx);
+            let ends = (port(this.document(), "patch-01", 20), port(this.document(), "dist-02", 20));
+            let (Some(a), Some(b)) = ends else { return };
+            // The lists are read on another thread.
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(std::time::Duration::from_millis(100)).await;
+                let _ = this.update(cx, |this, cx| this.choose_ports(a, b, cx));
+            })
+            .detach();
+        });
+    }
+    for (name, width, height) in [("compare", 1440., 900.), ("compare-small", 880., 600.)] {
+        add(name, width, height, partly_drawn, |this, _, cx| {
+            this.every_rack = true;
+            this.show_schedule(Some(Schedule::Compare), cx);
+        });
+    }
+    add("panel", 1440., 900., site, |this, _, cx| {
+        this.show_single(true, cx);
+        select(this, "patch-02", cx);
+    });
     // How fast it is with a room full of racks.
     add("full-20", 1440., 900., full, |_, _, _| {});
     add("full-20-all", 1440., 900., full, |this, _, cx| this.zoom(0.28, None, cx));
     add("full-20-middle", 1440., 900., full, |this, _, cx| this.zoom(1.25, None, cx));
     add("full-20-near", 1440., 900., full, |this, _, cx| this.zoom(2.2, None, cx));
+    let mut whole = |name: &str, width, height, document: fn() -> Document, open: bool| {
+        shots.extend(Shot::both(&format!("rack-{name}"), width, height, move |window, cx| {
+            cx.set_reduce_motion(true);
+            let shell = cx.new(|cx| crate::shell::Shell::over(document(), window, cx));
+            let later = shell.clone();
+            window.defer(cx, move |window, cx| {
+                later.update(cx, |shell, cx| {
+                    if open {
+                        shell.add_rack_gear(window, cx);
+                    }
+                });
+            });
+            shell.into()
+        }));
+    };
+    whole("onto", 1440., 900., partly_drawn, true);
+    whole("onto-small", 880., 600., partly_drawn, true);
+    whole("onto-empty", 1440., 900., site, true);
+    whole("offer", 1440., 900., partly_drawn, false);
+    whole("offer-small", 880., 600., partly_drawn, false);
     shots.retain(|s| !s.name.starts_with("rack-full") || s.mode == ThemeMode::Dark);
     shots
 }
@@ -249,6 +326,41 @@ pub fn site() -> Document {
             d.links.insert(link);
         }
     }
+    document
+}
+
+/// The same room with notes on the first rack.
+fn noted() -> Document {
+    let mut document = site();
+    let d = &mut document;
+    let [core, ups] = ["core-01", "ups-b"].map(|name| named(d, name));
+    kept::add(
+        d,
+        "core",
+        Some(&core),
+        "Swap on Friday",
+        "The spare is in the store room.\nCall the night desk first.",
+    );
+    kept::add(d, "core", Some(&ups), "Battery due in May", "- Order by March\n- Two people to lift it");
+    kept::add_written(d, "core", kept::Written::TitleBlock);
+    kept::add_written(d, "core", kept::Written::Legend);
+    document
+}
+
+/// The same room with its switches on the diagram, and only some of their links.
+fn partly_drawn() -> Document {
+    let mut document = site();
+    let mut plan = nexmap_rack::onto_diagram::plan(&document);
+    let kept: HashSet<Id> = document
+        .devices
+        .iter()
+        .filter(|d| ["core-", "dist-", "fw-", "lb-"].iter().any(|n| d.name.starts_with(n)))
+        .map(|d| d.id.clone())
+        .collect();
+    plan.places.retain(|(id, _)| kept.contains(id));
+    plan.links.retain(|l| kept.contains(&l.source_id) && kept.contains(&l.target_id));
+    plan.links.truncate(9);
+    plan.apply(&mut document);
     document
 }
 

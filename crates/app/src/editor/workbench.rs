@@ -38,6 +38,7 @@ use crate::{
     assets::icon,
     audio::{self, Sound},
     keys,
+    rack::Offer,
     theme::{MONO, Signal},
     ui::{Tone, eyebrow},
 };
@@ -105,6 +106,8 @@ pub struct Workbench {
     notice: Option<(Notice, Task<()>)>,
     /// A change being worked out, or shown before it is made.
     pub(super) review: Option<Review>,
+    /// Rack gear that is not on the diagram.
+    offer: Entity<Offer>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -166,8 +169,10 @@ impl Workbench {
                 PanelEvent::FocusCanvas => this.canvas.focus_handle(cx).focus(window, cx),
             }),
         ];
+        let offer = cx.new(|cx| Offer::new(session.clone(), false, cx));
         Self {
             session,
+            offer,
             canvas,
             library,
             inspector,
@@ -965,6 +970,17 @@ impl Render for Workbench {
                         this.add(carried, at, cx);
                         this.canvas.focus_handle(cx).focus(window, cx);
                     }))
+                    .child(
+                        div()
+                            .absolute()
+                            .bottom_3()
+                            .left_3()
+                            // Clear of the zoom in the corner.
+                            .right(px(148.))
+                            .flex()
+                            .justify_center()
+                            .child(self.offer.clone()),
+                    )
                     .children(self.toast(cx))
                     .children(self.finding.as_ref().map(|(picker, _)| {
                         deferred(

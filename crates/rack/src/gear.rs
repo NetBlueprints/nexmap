@@ -287,6 +287,11 @@ pub(crate) struct Names {
 }
 
 impl Names {
+    /// Knows the names of a document's racks instead of its devices.
+    pub fn of_racks(document: &Document) -> Self {
+        Self { taken: document.racks.iter().map(|r| r.name.clone()).collect(), next: Default::default() }
+    }
+
     pub fn of(document: &Document) -> Self {
         Self { taken: document.devices.iter().map(|d| d.name.clone()).collect(), next: Default::default() }
     }
@@ -299,6 +304,22 @@ impl Names {
             *next += 1;
         }
         name
+    }
+
+    /// A free name for a copy: "sw-01" gives "sw-02". A name that does not end in
+    /// a number gets one.
+    pub fn copy_of(&mut self, name: &str) -> String {
+        let digits = name.chars().rev().take_while(char::is_ascii_digit).count();
+        let (head, tail) = name.split_at(name.len() - digits);
+        let Ok(number) = tail.parse::<u32>() else { return self.claim(name) };
+        let mut next = u64::from(number) + 1;
+        loop {
+            let name = format!("{head}{next:0digits$}");
+            if self.taken.insert(name.clone()) {
+                return name;
+            }
+            next += 1;
+        }
     }
 }
 

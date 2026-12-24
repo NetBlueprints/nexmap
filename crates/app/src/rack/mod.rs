@@ -3,11 +3,16 @@
 
 mod bits;
 mod checks;
+mod clipboard;
 mod commands;
+mod compare;
+mod connect;
 mod dialogs;
 mod floor;
 mod inspector;
 mod library;
+mod notes;
+mod onto;
 mod paint;
 mod palette;
 mod picture;
@@ -19,6 +24,7 @@ mod stage;
 mod view;
 
 pub use commands::*;
+pub use onto::{AddToDiagram, Added, Offer};
 pub use picture::Racks;
 #[cfg(feature = "frames")]
 pub use shots::{shots, site as hall};

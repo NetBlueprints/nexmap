@@ -5,7 +5,7 @@ use gpui_kit::{
         ActiveTheme as _, Sizable as _,
         button::{Button, ButtonVariants as _},
         input::Input,
-        menu::{DropdownMenu as _, PopupMenuItem},
+        menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
         scroll::ScrollableElement as _,
     },
     prelude::FluentBuilder as _,
@@ -18,7 +18,13 @@ use super::{
     bits::{key, segments, tool},
     view::{Lens, RackDesigner, RackEvent, Tab},
 };
-use crate::{assets::icon, theme::MONO, ui::eyebrow};
+use crate::{
+    assets::icon,
+    keys::{self, AddRackGear},
+    theme::MONO,
+    transfer::{SafeCopy, SetPassword},
+    ui::eyebrow,
+};
 
 /// Below this width there is room for one side panel at a time.
 const WIDE: f32 = 1160.;
@@ -199,10 +205,13 @@ impl RackDesigner {
                     ),
                 )
             })
-            .child(
-                tool("rack-commands", Icon::More, "Commands, settings and help", false)
-                    .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::keys::OpenPalette), cx)),
-            )
+            .child(tool("rack-commands", Icon::More, "More", false).dropdown_menu_with_anchor(
+                Anchor::TopRight,
+                {
+                    let focus = self.focus.clone();
+                    move |menu, _, _| more(menu.action_context(focus.clone()), empty)
+                },
+            ))
             .child(
                 Button::new("rack-diagram")
                     .outline()
@@ -223,7 +232,7 @@ impl RackDesigner {
                         .accessibility_label("Export")
                         .on_click(cx.listener(|this, _, _, cx| {
                             let rack = this.rack.clone().filter(|_| this.single);
-                            cx.emit(RackEvent::Export { rack });
+                            cx.emit(RackEvent::Export { rack, list: this.schedule });
                         })),
                 )
             })
@@ -361,6 +370,35 @@ impl RackDesigner {
     }
 }
 
+/// What the designer can do that has no button of its own.
+fn more(menu: PopupMenu, empty: bool) -> PopupMenu {
+    use super::commands as c;
+    let menu = menu.min_w(px(240.)).menu_with_icon("Import", icon(Icon::Import), Box::new(c::Import));
+    let menu = if empty {
+        menu
+    } else {
+        menu.menu_with_icon("Export", icon(Icon::Export), Box::new(c::Export))
+            .separator()
+            .menu_with_icon("Paste a parts list", icon(Icon::Paste), Box::new(c::PasteParts))
+            .menu_with_icon("Clone this rack", icon(Icon::Duplicate), Box::new(c::CloneRack))
+            .menu_with_icon("Connect ports", icon(Icon::Port), Box::new(c::ConnectPorts))
+            .menu_with_icon("Patch from the diagram", icon(Icon::Cable), Box::new(c::PatchFromDiagram))
+            .menu_with_icon("Add rack gear to the diagram", icon(Icon::Topology), Box::new(AddRackGear))
+            .separator()
+            .menu_with_icon("Schedules", icon(Icon::Table), Box::new(c::ShowCables))
+            .menu_with_icon("Drawn against patched", icon(Icon::Compare), Box::new(c::ShowCompare))
+            .menu_with_icon("Add a title block", icon(Icon::Docs), Box::new(c::AddTitleBlock))
+            .menu_with_icon("Add a legend", icon(Icon::ColourBy), Box::new(c::AddLegend))
+    };
+    menu.separator()
+        .menu_with_icon("Protect with a password", icon(Icon::Lock), Box::new(SetPassword))
+        .menu_with_icon("Save a safe copy", icon(Icon::Redact), Box::new(SafeCopy))
+        .separator()
+        .menu_with_icon("Commands", icon(Icon::Search), Box::new(keys::OpenPalette))
+        .menu_with_icon("Settings", icon(Icon::Settings), Box::new(keys::OpenSettings))
+        .menu_with_icon("Keyboard shortcuts", icon(Icon::Keyboard), Box::new(keys::ShowShortcuts))
+}
+
 impl Render for RackDesigner {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_fields(window, cx);
@@ -403,7 +441,10 @@ impl Render for RackDesigner {
             screen
         };
         let screen = if empty {
-            screen.child(div().flex_1().min_h_0().child(self.render_empty(window, cx)))
+            let notice = self.render_notice(cx);
+            screen.child(div().flex_1().min_h_0().child(self.render_empty(window, cx))).child(
+                div().absolute().bottom_3().left_0().right_0().flex().justify_center().children(notice),
+            )
         } else {
             let shown = self.schedule.is_some();
             // A short window has room for the racks or a list, not both.

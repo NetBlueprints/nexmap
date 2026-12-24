@@ -598,3 +598,54 @@ fn motion_is_reduced_when_the_person_says_so_whatever_the_system_says(cx: &mut T
         });
     }
 }
+
+// ---------- rack gear on the diagram ----------
+
+#[gpui_kit::test]
+fn rack_gear_is_offered_on_both_sides_and_added_in_one_step(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, |_| {});
+    let mut document = Document::new("Racks");
+    nexmap_rack::templates::template("home-lab-6u").unwrap().add_to(&mut document).unwrap();
+    let parked =
+        |s: &Session| s.document().devices.iter().filter(|d| nexmap_engine::topology::is_parked(d)).count();
+    let session = bench.draw(document, cx);
+    let before = session.read_with(cx, |s, _| parked(s));
+    assert!(bounds(cx, "rack-offer").is_some(), "offered beside the diagram");
+
+    // From the racks, called off: nothing changes.
+    press(cx, "secondary-shift-r");
+    assert!(bounds(cx, "rack-offer").is_some(), "offered beside the racks");
+    button(cx, "rack-offer-show");
+    settle(cx);
+    assert!(bounds(cx, "onto-diagram").is_some());
+    press(cx, "escape");
+    assert!(bounds(cx, "onto-diagram").is_none());
+    assert_eq!(session.read_with(cx, |s, _| parked(s)), before);
+
+    button(cx, "rack-offer-show");
+    settle(cx);
+    button(cx, "onto-add");
+    settle(cx);
+    assert_eq!(bench.shell.read_with(cx, |s, _| s.showing()), Some(Side::Diagram));
+    let after = session.read_with(cx, |s, _| parked(s));
+    assert!(after < before, "power and patch panels stay in the rack");
+    assert!(bounds(cx, "rack-offer").is_none(), "nothing is left to offer");
+    press(cx, "secondary-z");
+    assert_eq!(session.read_with(cx, |s, _| parked(s)), before);
+}
+
+#[test]
+fn both_designers_have_the_same_ways_in_and_out() {
+    use gpui_kit::MenuItem;
+    for scope in [Scope::Diagram, Scope::Racks] {
+        let menus = nexmap_app::menus::menus(scope);
+        let names: Vec<String> = menus
+            .iter()
+            .flat_map(|m| &m.items)
+            .filter_map(|i| if let MenuItem::Action { name, .. } = i { Some(name.to_string()) } else { None })
+            .collect();
+        for want in ["Import", "Export", "Protect with a Password", "Save a Safe Copy", "Add"] {
+            assert!(names.iter().any(|n| n.starts_with(want)), "{want} in {scope:?}");
+        }
+    }
+}

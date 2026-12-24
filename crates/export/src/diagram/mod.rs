@@ -2,7 +2,7 @@
 
 mod legend;
 mod links;
-mod notes;
+pub(crate) mod notes;
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},

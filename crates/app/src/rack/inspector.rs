@@ -3,7 +3,7 @@
 use gpui_kit::{
     component::{
         ActiveTheme as _, Sizable as _,
-        button::Button,
+        button::{Button, ButtonVariants as _},
         input::{Input, InputEvent, InputState},
         menu::{DropdownMenu as _, PopupMenuItem},
     },
@@ -11,13 +11,17 @@ use gpui_kit::{
     *,
 };
 use nexmap_art::Icon;
-use nexmap_model::{Device, DeviceType, Id, Lifecycle, PortRef, PowerFeed, Rack};
+use nexmap_model::{
+    Airflow, Device, DeviceType, Id, Interface, Lifecycle, Mount, PortRef, PowerFeed, Rack, RackAccessory,
+};
 use nexmap_rack::{
     Side, Width,
     catalogue::RACK_KINDS,
-    gear::{is_pdu, is_rack_ups, needs_power_cord},
+    gear::{is_cable_manager, is_full_depth, is_pdu, is_rack_ups, needs_power_cord, passes_through},
+    models::{Model, apply_model, models_for},
     placement::{Fixing, Slot, place, resize_rack},
-    power::kilowatts,
+    power::{kilowatts, strip_rating},
+    trace::{is_fully_wired, wired_through},
 };
 
 use super::{
@@ -33,18 +37,6 @@ use crate::{
     ui::{Tone, eyebrow},
 };
 
-/// The colours on offer for a cable.
-const CABLE_COLOURS: [(&str, &str); 9] = [
-    ("#2563eb", "Blue"),
-    ("#0284c7", "Sky"),
-    ("#059669", "Green"),
-    ("#eab308", "Yellow"),
-    ("#ea580c", "Orange"),
-    ("#dc2626", "Red"),
-    ("#9333ea", "Purple"),
-    ("#737373", "Grey"),
-    ("#e5e5e5", "White"),
-];
 /// The most ports or devices listed at once.
 const LONGEST: usize = 200;
 
@@ -56,11 +48,14 @@ pub enum Target {
     Device(Id),
     Several(Vec<Id>),
     Cable(Id),
+    /// A note has fields of its own, as its text runs over several lines.
+    Note(Id),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Field {
     Name,
+    Role,
     Vendor,
     Model,
     Watts,
@@ -121,7 +116,7 @@ fn words(text: &str) -> Option<String> {
 }
 
 /// Counts a tag up: "A-0099" gives "A-0100". A tag without a number gets one.
-fn count_up(first: &str, by: usize) -> String {
+pub(super) fn count_up(first: &str, by: usize) -> String {
     let digits = first.chars().rev().take_while(char::is_ascii_digit).count().min(15);
     let (head, tail) = first.split_at(first.len() - digits);
     match tail.parse::<u64>() {
@@ -131,10 +126,23 @@ fn count_up(first: &str, by: usize) -> String {
     }
 }
 
+/// "1U · 350 W · 5 kg · 449 mm"
+fn figures(model: &Model) -> String {
+    let mut parts = vec![format!("{}U", model.span)];
+    parts.extend(model.watts.map(|w| format!("{w} W")));
+    parts.extend(model.output_watts.map(|w| format!("{w} W output")));
+    parts.push(format!("{} kg", model.weight_kg));
+    parts.extend(model.depth_mm.map(|d| format!("{d} mm")));
+    parts.join(" · ")
+}
+
 impl RackDesigner {
     fn target(&self, cx: &App) -> Target {
         if let Some(cable) = &self.cable {
             return Target::Cable(cable.clone());
+        }
+        if let Some(note) = &self.note {
+            return Target::Note(note.clone());
         }
         let chosen = self.chosen(cx);
         match chosen.as_slice() {
@@ -147,12 +155,12 @@ impl RackDesigner {
     fn fields_of(&self, target: &Target) -> Vec<Field> {
         use Field::*;
         match target {
-            Target::Nothing => vec![],
+            Target::Nothing | Target::Note(_) => vec![],
             Target::Rack(_) => vec![Name, Height, MaxWatts, MaxWeight, Depth, Notes],
             Target::Cable(_) => vec![Label, Length],
             Target::Several(_) => vec![Owner, FirstTag],
             Target::Device(id) => {
-                let mut fields = vec![Name, Vendor, Model, Watts, Weight, Depth, Span];
+                let mut fields = vec![Name, Vendor, Model, Role, Watts, Weight, Depth, Span];
                 if let Some(device) = self.floor.device(id) {
                     if is_pdu(device) {
                         fields.extend([Amps, Volts]);
@@ -195,6 +203,7 @@ impl RackDesigner {
                     Field::Name => d.name.clone(),
                     Field::Vendor => text(&d.vendor),
                     Field::Model => text(&d.model),
+                    Field::Role => text(&d.role),
                     Field::Watts => number(d.watts),
                     Field::Weight => number(d.weight_kg),
                     Field::Depth => number(d.depth_mm),
@@ -221,6 +230,7 @@ impl RackDesigner {
 
     /// Brings the text fields in line with what is chosen and what it says now.
     pub(super) fn sync_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sync_note(window, cx);
         let target = self.target(cx);
         let wanted = self.fields_of(&target);
         let same = self.fields.target == target
@@ -233,6 +243,7 @@ impl RackDesigner {
                     let hint = match field {
                         Field::Warranty => "2027-01-31",
                         Field::FirstTag => "A-0100",
+                        Field::Role => "core, access",
                         Field::Owner if matches!(target, Target::Several(_)) => "Same for all",
                         _ => "",
                     };
@@ -270,6 +281,8 @@ impl RackDesigner {
 
     /// Stores what has been typed since the fields were filled in.
     pub(super) fn keep_fields(&mut self, cx: &mut Context<Self>) {
+        // A note is stored as it is typed. This ends the step.
+        self.session.update(cx, |session, cx| session.finish_typing(cx));
         let target = self.fields.target.clone();
         let typed: Vec<(usize, Field, String)> = self
             .fields
@@ -297,7 +310,7 @@ impl RackDesigner {
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         match target {
-            Target::Nothing => {}
+            Target::Nothing | Target::Note(_) => {}
             Target::Rack(id) => {
                 let id = id.clone();
                 let value = value.to_owned();
@@ -398,6 +411,7 @@ impl RackDesigner {
                         Field::Name => d.name = value.trim().to_owned(),
                         Field::Vendor => d.vendor = words(value),
                         Field::Model => d.model = words(value),
+                        Field::Role => d.role = words(value),
                         Field::Watts => d.watts = number,
                         Field::Weight => d.weight_kg = number,
                         Field::Depth => d.depth_mm = number,
@@ -474,10 +488,11 @@ impl RackDesigner {
             Target::Device(id) => self.render_device(&id, cx),
             Target::Several(ids) => self.render_several(&ids, cx),
             Target::Cable(id) => self.render_cable(&id, cx),
+            Target::Note(id) => self.render_note(&id, cx),
         }
     }
 
-    fn title(&self, glyph: Icon, name: String, about: String, cx: &App) -> Div {
+    pub(super) fn title(&self, glyph: Icon, name: String, about: String, cx: &App) -> Div {
         let theme = cx.theme();
         div()
             .flex()
@@ -625,6 +640,7 @@ impl RackDesigner {
                 ))
                 .children(self.field(Field::Notes, "Notes", cx)),
         )
+        .child(self.render_notes(id, cx))
         .child(
             section(format!("Gear · {}", gear.len()), cx)
                 .when(gear.is_empty(), |el| {
@@ -651,9 +667,19 @@ impl RackDesigner {
         .child(
             div()
                 .flex()
+                .flex_wrap()
                 .gap_2()
                 .px_4()
                 .py_3()
+                .child(
+                    Button::new("rack-clone")
+                        .outline()
+                        .small()
+                        .icon(icon(Icon::Duplicate))
+                        .label("Clone rack")
+                        .tooltip("Another rack like this, with its gear, its cables and its notes")
+                        .on_click(cx.listener(|this, _, _, cx| this.clone_rack(cx))),
+                )
                 .child(
                     Button::new("rack-export-one")
                         .outline()
@@ -661,7 +687,7 @@ impl RackDesigner {
                         .icon(icon(Icon::Export))
                         .label("Export rack")
                         .on_click(cx.listener(|this, _, _, cx| {
-                            cx.emit(RackEvent::Export { rack: this.rack.clone() });
+                            cx.emit(RackEvent::Export { rack: this.rack.clone(), list: None });
                         })),
                 )
                 .child(
@@ -703,15 +729,26 @@ impl RackDesigner {
         let about = if mounted { slot.describe() } else { "Not in a rack".into() };
         let glyph = Icon::from_slug(device.device_type.as_str()).unwrap_or(Icon::Generic);
         let mut page = div().flex().flex_col().child(self.title(glyph, device.name.clone(), about, cx));
-        page =
-            page.child(section("Device", cx).children(self.field(Field::Name, "Name", cx)).child(
-                self.pair(self.field(Field::Vendor, "Make", cx), self.field(Field::Model, "Model", cx)),
-            ));
+        page = page.child(
+            section("Device", cx)
+                .children(self.field(Field::Name, "Name", cx))
+                .child(
+                    self.pair(self.field(Field::Vendor, "Make", cx), self.field(Field::Model, "Model", cx)),
+                )
+                .children(self.model_menu(&device, cx))
+                .children(self.field(Field::Role, "Role", cx)),
+        );
         page = page.child(self.render_placement(id, &slot, mounted, cx));
         page = page.child(self.render_power(&device, cx));
-        page = page.child(section("Hardware", cx).child(
-            self.pair(self.field(Field::Weight, "Weight, kg", cx), self.field(Field::Depth, "Depth, mm", cx)),
-        ));
+        page = page.child(
+            section("Hardware", cx)
+                .child(self.pair(
+                    self.field(Field::Weight, "Weight, kg", cx),
+                    self.field(Field::Depth, "Depth, mm", cx),
+                ))
+                .children(self.airflow_choice(&device, cx))
+                .children(self.accessory_choice(&device, cx)),
+        );
         page = page.child(
             section("Asset", cx)
                 .child(self.status_menu(vec![id.clone()], device.status.clone(), cx))
@@ -753,6 +790,22 @@ impl RackDesigner {
                         ),
                     )
                 })
+                .when(mounted, |el| {
+                    el.child(
+                        Button::new("rack-duplicate")
+                            .outline()
+                            .small()
+                            .label("Duplicate")
+                            .on_click(cx.listener(|this, _, _, cx| this.duplicate(cx))),
+                    )
+                    .child(
+                        Button::new("rack-note-device")
+                            .outline()
+                            .small()
+                            .label("Add a note")
+                            .on_click(cx.listener(|this, _, window, cx| this.add_note(window, cx))),
+                    )
+                })
                 .child(
                     Button::new("rack-delete-device")
                         .outline()
@@ -761,6 +814,135 @@ impl RackDesigner {
                         .on_click(cx.listener(|this, _, _, cx| this.delete(cx))),
                 ),
         )
+    }
+
+    /// Changes one property of a device from a choice, as one step.
+    fn choose_for(&mut self, label: &str, id: &Id, change: impl FnOnce(&mut Device), cx: &mut Context<Self>) {
+        self.edit(label, cx, |d| {
+            d.devices.update(id.as_str(), change);
+        });
+        audio::play(Sound::Toggle, cx);
+    }
+
+    /// The models whose figures are known, for this kind of gear.
+    fn model_menu(&self, device: &Device, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let mut known = models_for(device).peekable();
+        known.peek()?;
+        let known: Vec<&'static Model> = known.collect();
+        let (this, id) = (cx.entity().downgrade(), device.id.clone());
+        Some(
+            Button::new("rack-model")
+                .outline()
+                .small()
+                .w_full()
+                .label("Fill in from a known model")
+                .dropdown_caret(true)
+                .dropdown_menu(move |menu, _, _| {
+                    known.iter().fold(menu.scrollable(true).max_h(px(320.)), |menu, &model| {
+                        let (this, id) = (this.clone(), id.clone());
+                        menu.item(
+                            PopupMenuItem::new(format!("{} · {}", model.name, figures(model))).on_click(
+                                move |_, _, cx| {
+                                    let _ = this.update(cx, |this, cx| this.fill_model(&id, model, cx));
+                                },
+                            ),
+                        )
+                    })
+                })
+                .into_any_element(),
+        )
+    }
+
+    fn fill_model(&mut self, id: &Id, model: &'static Model, cx: &mut Context<Self>) {
+        self.keep_fields(cx);
+        if self.attempt("Fill in model", cx, |d| apply_model(d, id.as_str(), model)).is_some() {
+            audio::play(Sound::Snap, cx);
+            self.say_done(format!("Filled in the figures of the {}.", model.name), cx);
+        }
+    }
+
+    /// Which way air goes through. Thin parts have no fans to ask about.
+    fn airflow_choice(&self, device: &Device, cx: &mut Context<Self>) -> Option<Div> {
+        if !is_full_depth(&device.device_type) || device.mount == Some(Mount::Rail) {
+            return None;
+        }
+        let now = match device.airflow {
+            Some(Airflow::RearToFront) => 1,
+            Some(Airflow::Side) => 2,
+            None | Some(Airflow::FrontToRear) => 0,
+            // A word from a newer version is kept until another is chosen.
+            Some(_) => 3,
+        };
+        let (this, id) = (cx.entity().downgrade(), device.id.clone());
+        Some(div().flex().flex_col().gap_1().child(eyebrow("Airflow", cx)).child(segments(
+            "rack-airflow",
+            "Airflow",
+            &[(0u8, "Front to rear"), (1, "Rear to front"), (2, "Side")],
+            Some(now),
+            cx,
+            move |choice, _, cx| {
+                let way = match choice {
+                    1 => Airflow::RearToFront,
+                    2 => Airflow::Side,
+                    _ => Airflow::FrontToRear,
+                };
+                let _ = this.update(cx, |this, cx| {
+                    this.choose_for("Set airflow", &id, |d| d.airflow = Some(way), cx);
+                });
+            },
+        )))
+    }
+
+    /// Whether a plain part is a cable manager, which patch cords run through.
+    fn accessory_choice(&self, device: &Device, cx: &mut Context<Self>) -> Option<Div> {
+        if device.device_type != DeviceType::Generic {
+            return None;
+        }
+        let (this, id) = (cx.entity().downgrade(), device.id.clone());
+        Some(div().flex().flex_col().gap_1().child(eyebrow("Accessory", cx)).child(segments(
+            "rack-accessory",
+            "Accessory",
+            &[(false, "None"), (true, "Cable manager")],
+            Some(is_cable_manager(device)),
+            cx,
+            move |on, _, cx| {
+                let what = if on { RackAccessory::CableManager } else { RackAccessory::None };
+                let _ = this.update(cx, |this, cx| {
+                    this.choose_for("Set accessory", &id, |d| d.rack_accessory = Some(what), cx);
+                });
+            },
+        )))
+    }
+
+    /// One phase or three. A three-phase rating is given line to line.
+    fn phase_choice(&self, device: &Device, cx: &mut Context<Self>) -> Div {
+        let (this, id) = (cx.entity().downgrade(), device.id.clone());
+        let three = device.rated_phases == Some(3);
+        let whole = strip_rating(device).map(|w| format!("{} in all", kilowatts(w)));
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(eyebrow("Circuit", cx))
+            .child(segments(
+                "rack-phases",
+                "Circuit",
+                &[(false, "Single-phase"), (true, "Three-phase")],
+                Some(three),
+                cx,
+                move |three, _, cx| {
+                    let _ = this.update(cx, |this, cx| {
+                        let phases = Some(if three { 3 } else { 1 });
+                        this.choose_for("Set circuit", &id, |d| d.rated_phases = phases, cx);
+                    });
+                },
+            ))
+            .child(div().text_xs().text_color(cx.theme().muted_foreground).child(match (whole, three) {
+                (Some(whole), true) => format!("{whole}. Volts are between two lines."),
+                (Some(whole), false) => format!("{whole}."),
+                (None, true) => "Volts are between two lines.".into(),
+                (None, false) => "Fill in amps and volts to check its load.".into(),
+            }))
     }
 
     fn render_placement(&self, id: &Id, slot: &Slot, mounted: bool, cx: &mut Context<Self>) -> Div {
@@ -887,6 +1069,7 @@ impl RackDesigner {
             out = out.child(
                 self.pair(self.field(Field::Amps, "Rating, A", cx), self.field(Field::Volts, "Volts", cx)),
             );
+            out = out.child(self.phase_choice(device, cx));
         } else {
             out =
                 out.child(self.pair(
@@ -982,9 +1165,39 @@ impl RackDesigner {
         } else {
             format!("Ports · {used} of {} in use", device.interfaces.len())
         };
+        let panel = passes_through(&device.device_type) && !device.interfaces.is_empty();
+        let wired = panel && is_fully_wired(device);
+        let device_id = device.id.clone();
         section(title, cx)
             .when(device.interfaces.is_empty(), |el| {
                 el.child(div().text_sm().text_color(muted).child("None"))
+            })
+            .when(panel, |el| {
+                el.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(div().flex_1().min_w_0().text_xs().text_color(muted).child(if wired {
+                            "Every front port is wired to the back."
+                        } else {
+                            "A run stops at a front port that is not wired to the back."
+                        }))
+                        .when(!wired, |el| {
+                            el.child(
+                                Button::new("rack-wire-panel")
+                                    .outline()
+                                    .xsmall()
+                                    .label("Wire front to back")
+                                    .tooltip(
+                                        "Each free front port to a rear one. Missing rear ports are made",
+                                    )
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.wire_faces(&device_id, cx);
+                                    })),
+                            )
+                        }),
+                )
             })
             .child(div().flex().flex_col().mx(px(-8.)).children(device.interfaces.iter().take(LONGEST).map(
                 |port| {
@@ -1030,9 +1243,45 @@ impl RackDesigner {
                                 .text_color(muted)
                                 .child(far.unwrap_or_else(|| "Free".into())),
                         )
+                        .when(panel, |el| el.child(self.wire_menu(device, port, cx)))
                         .on_click(cx.listener(move |this, _, _, cx| this.pick_port(at.clone(), cx)))
                 },
             )))
+    }
+
+    /// What a panel port is wired to on the other face, and a way to change it.
+    fn wire_menu(&self, device: &Device, port: &Interface, cx: &Context<Self>) -> AnyElement {
+        let own = Side::of(port.side.as_ref());
+        let now = wired_through(device, port);
+        let label = now.map_or_else(|| "Not wired".into(), |p| format!("↔ {}", p.name));
+        // Ports on the other face with nothing behind them, and the one there now.
+        let others: Vec<(Id, String)> = device
+            .interfaces
+            .iter()
+            .filter(|p| Side::of(p.side.as_ref()) != own && wired_through(device, p).is_none())
+            .chain(now)
+            .take(LONGEST)
+            .map(|p| (p.id.clone(), p.name.clone()))
+            .collect();
+        let at = PortRef { device_id: device.id.clone(), iface_id: port.id.clone() };
+        let this = cx.entity().downgrade();
+        Button::new(key("rack-wire", element_name(&port.id)))
+            .ghost()
+            .xsmall()
+            .label(label.clone())
+            .accessibility_label(format!("{} {label}. Change what it is wired to", port.name))
+            .tooltip("What this port is wired to on the other face")
+            .dropdown_menu(move |menu, _, _| {
+                let choose = |to: Option<Id>, name: String| {
+                    let (this, at) = (this.clone(), at.clone());
+                    PopupMenuItem::new(name).on_click(move |_, _, cx| {
+                        let _ = this.update(cx, |this, cx| this.wire_port(&at, to.clone(), cx));
+                    })
+                };
+                let menu = menu.scrollable(true).max_h(px(280.)).item(choose(None, "Not wired".into()));
+                others.iter().fold(menu, |menu, (id, name)| menu.item(choose(Some(id.clone()), name.clone())))
+            })
+            .into_any_element()
     }
 
     fn render_several(&mut self, ids: &[Id], cx: &mut Context<Self>) -> Div {
@@ -1087,6 +1336,13 @@ impl RackDesigner {
                     .px_4()
                     .py_3()
                     .child(
+                        Button::new("rack-duplicate-several")
+                            .outline()
+                            .small()
+                            .label("Duplicate")
+                            .on_click(cx.listener(|this, _, _, cx| this.duplicate(cx))),
+                    )
+                    .child(
                         Button::new("rack-unmount-several")
                             .outline()
                             .small()
@@ -1105,7 +1361,7 @@ impl RackDesigner {
 
     fn render_cable(&mut self, id: &Id, cx: &mut Context<Self>) -> Div {
         let Some(cable) = self.document().rack_cables.get(id.as_str()).cloned() else { return div() };
-        let ends = [&cable.a_end, &cable.b_end].map(|end| (end.device_id.clone(), self.port_name(end)));
+        let ends = [&cable.a_end, &cable.b_end].map(|end| (end.clone(), self.port_name(end)));
         let name = cable.label.clone().filter(|l| !l.trim().is_empty()).unwrap_or_else(|| "Cable".into());
         let route = self
             .work
@@ -1119,18 +1375,29 @@ impl RackDesigner {
             .filter(|r| !r.is_empty());
         let theme = cx.theme();
         let muted = theme.muted_foreground;
-        let edge = theme.border;
-        let spark = crate::theme::Signal::of(cx).spark;
         let length = cable.length_ft.map_or("No length yet".into(), |l| format!("{l} ft"));
         div()
             .flex()
             .flex_col()
             .child(self.title(Icon::Cable, name, length, cx))
             .child(section("Ends", cx).child(div().flex().flex_col().mx(px(-8.)).children(
-                ends.into_iter().enumerate().map(|(i, (device, (name, port)))| {
+                ends.into_iter().enumerate().map(|(i, (at, (name, port)))| {
+                    let (device, words) = (at.device_id.clone(), format!("Move the end at {name} {port}"));
                     row(("rack-end", i), format!("{name} {port}"), false, cx)
                         .child(div().flex_1().min_w_0().truncate().text_sm().child(name))
                         .child(div().font_family(MONO).text_xs().text_color(muted).child(port))
+                        .child(
+                            Button::new(("rack-end-move", i))
+                                .outline()
+                                .xsmall()
+                                .label("Move")
+                                .accessibility_label(words)
+                                .tooltip("Then choose the port it goes to. You can also drag it there")
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.take_plug(&at, cx);
+                                })),
+                        )
                         .on_click(cx.listener(move |this, _, _, cx| this.reveal(&device, cx)))
                 }),
             )))
@@ -1140,45 +1407,16 @@ impl RackDesigner {
                         self.field(Field::Label, "Label", cx),
                         self.field(Field::Length, "Length, ft", cx),
                     ))
-                    .child(div().flex().flex_col().gap_1p5().child(eyebrow("Colour", cx)).child(
-                        div().flex().flex_wrap().gap_1p5().children(CABLE_COLOURS.iter().map(
-                            |&(value, name)| {
-                                let on = cable.color.eq_ignore_ascii_case(value);
-                                let id = id.clone();
-                                div()
-                                    .id(key("rack-colour", name))
-                                    .role(Role::RadioButton)
-                                    .aria_label(name)
-                                    .aria_selected(on)
-                                    .tab_index(0)
-                                    .cursor_pointer()
-                                    .size(px(24.))
-                                    .p(px(3.))
-                                    .rounded(px(4.))
-                                    .border_1()
-                                    .border_color(if on {
-                                        theme.foreground
-                                    } else {
-                                        gpui_kit::transparent_black()
-                                    })
-                                    .focus_visible(|el| el.border_color(spark))
-                                    .child(
-                                        div()
-                                            .size_full()
-                                            .rounded(px(2.))
-                                            .border_1()
-                                            .border_color(edge)
-                                            .bg(hex(value).unwrap_or(muted)),
-                                    )
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.cable_colour = value.into();
-                                        this.edit("Colour cable", cx, |d| {
-                                            d.rack_cables.update(id.as_str(), |c| c.color = value.into());
-                                        });
-                                    }))
-                            },
-                        )),
-                    ))
+                    .child(div().flex().flex_col().gap_1p5().child(eyebrow("Colour", cx)).child({
+                        let id = id.clone();
+                        let choose = move |this: &mut Self, value: &'static str, cx: &mut Context<Self>| {
+                            this.cable_colour = value.into();
+                            this.edit("Colour cable", cx, |d| {
+                                d.rack_cables.update(id.as_str(), |c| c.color = value.into());
+                            });
+                        };
+                        self.colours(&cable.color, choose, cx)
+                    }))
                     .children(route.map(|route| fact("Runs through", route, cx))),
             )
             .child(

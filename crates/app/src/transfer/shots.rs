@@ -137,9 +137,9 @@ pub fn shots() -> Vec<Shot> {
             c.picture = Picture::Svg;
         });
     });
-    add("racks", WIDE, harbour, Plain, |t, w, cx| t.export(from_racks(None), w, cx));
+    add("racks", WIDE, harbour, Plain, |t, w, cx| t.export(from_racks(None, None), w, cx));
     add("one-rack", WIDE, harbour, Plain, |t, w, cx| {
-        t.export(from_racks(Some("rack-b".into())), w, cx);
+        t.export(from_racks(Some("rack-b".into()), None), w, cx);
         choose(t, cx, |c| c.rack_picture = super::formats::RackPicture::Png);
     });
     add("pdf", WIDE, harbour, Plain, |t, w, cx| open(Kind::Pdf, t, w, cx));
@@ -181,7 +181,7 @@ pub fn shots() -> Vec<Shot> {
     });
     add("safe-copy", WIDE, harbour, Plain, |t, w, cx| open(Kind::SafeCopy, t, w, cx));
     add("empty", WIDE, || Document::new("Untitled"), Nowhere, |t, w, cx| open(Kind::Diagram, t, w, cx));
-    add("no-racks", WIDE, office, Nowhere, |t, w, cx| t.export(from_racks(None), w, cx));
+    add("no-racks", WIDE, office, Nowhere, |t, w, cx| t.export(from_racks(None, None), w, cx));
     add("nothing-selected", WIDE, office, Nowhere, |t, w, cx| {
         open(Kind::Inventory, t, w, cx);
         choose(t, cx, |c| c.reach = Reach::Selection);

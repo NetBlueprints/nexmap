@@ -5,12 +5,18 @@
 //! depth, with power supplies and without the bezel or cable brackets. A figure
 //! that could not be confirmed is left out.
 
-use nexmap_model::{Device, Document, Id};
+use nexmap_model::{Device, Document, Id, Mount};
 
-use crate::gear::positive;
+use crate::{
+    catalogue::gear,
+    gear::positive,
+    placement::{PlaceError, Slot, Space},
+};
 
 #[derive(Debug)]
 pub struct Model {
+    /// Its model number as it is written, for a list to choose from.
+    pub name: &'static str,
     /// Letters and digits that name it, lower case, in any of these spellings.
     numbers: &'static [&'static str],
     /// The kind of gear it is, as a catalogue key.
@@ -23,6 +29,7 @@ pub struct Model {
 }
 
 const fn model(
+    name: &'static str,
     numbers: &'static [&'static str],
     gear: &'static str,
     span: i32,
@@ -31,10 +38,11 @@ const fn model(
     depth_mm: f64,
 ) -> Model {
     let watts = if watts > 0. { Some(watts) } else { None };
-    Model { numbers, gear, span, watts, weight_kg, depth_mm: Some(depth_mm), output_watts: None }
+    Model { name, numbers, gear, span, watts, weight_kg, depth_mm: Some(depth_mm), output_watts: None }
 }
 
 const fn ups(
+    name: &'static str,
     number: &'static [&'static str],
     span: i32,
     weight_kg: f64,
@@ -42,45 +50,45 @@ const fn ups(
     output: f64,
 ) -> Model {
     let output_watts = if output > 0. { Some(output) } else { None };
-    Model { output_watts, ..model(number, "ups", span, 0., weight_kg, depth_mm) }
+    Model { output_watts, ..model(name, number, "ups", span, 0., weight_kg, depth_mm) }
 }
 
-static MODELS: [Model; 34] = [
-    model(&["930024t"], "sw-24", 1, 350., 5., 449.),
-    model(&["930048p"], "sw-48", 1, 715., 6.6, 449.),
-    model(&["9336cfx2", "n9k9336c", "nexus9336c"], "sw-spine", 1, 650., 9., 622.),
-    model(&["7050sx348yc8", "7050sx348"], "sw-48", 1, 250., 7., 468.),
-    model(&["ex430048t"], "sw-48", 1, 350., 5.5, 445.),
-    model(&["uswpro48"], "sw-48", 1, 60., 5., 285.),
-    model(&["6300m48g"], "sw-48", 1, 500., 6., 385.),
-    model(&["gs724t"], "sw-24", 1, 30., 3., 169.),
-    model(&["isr4331"], "router", 1, 100., 6., 438.),
-    model(&["asr1001x"], "router", 1, 250., 12., 462.),
-    model(&["mx204"], "router", 1, 400., 9., 519.),
-    model(&["ccr200416g"], "router", 1, 60., 3., 210.),
-    model(&["pa3220"], "firewall", 1, 150., 9., 522.),
-    model(&["fortigate100f", "fg100f"], "firewall", 1, 40., 4., 254.),
-    model(&["firepower1140", "fpr1140"], "firewall", 1, 100., 6., 269.),
-    model(&["netgate6100"], "firewall", 1, 35., 3., 254.),
-    model(&["bigipi2800", "f5i2800"], "lb", 1, 300., 11., 572.),
-    model(&["980040", "c980040"], "wlc", 1, 250., 8., 495.),
-    model(&["9800l"], "wlc", 1, 87., 1.8, 230.),
-    model(&["r650"], "server-1u", 1, 700., 18., 758.),
-    model(&["r750"], "server-2u", 2, 1100., 28., 758.),
-    model(&["dl360gen11", "dl360g11"], "server-1u", 1, 800., 18., 753.),
-    model(&["dl380gen11", "dl380g11"], "server-2u", 2, 1200., 28., 727.),
-    model(&["1029u"], "server-1u", 1, 750., 18., 724.),
-    model(&["sr650"], "server-2u", 2, 1100., 27., 764.),
-    model(&["5019d"], "server-short", 1, 0., 3.6, 249.),
-    model(&["rs3621xs"], "storage", 2, 350., 16., 724.),
-    model(&["me5024"], "storage", 2, 580., 30., 548.),
-    model(&["fas2750"], "storage", 2, 450., 24., 483.),
-    model(&["rs422"], "nas-1u", 1, 38., 4.4, 328.),
+pub static MODELS: [Model; 34] = [
+    model("9300-24T", &["930024t"], "sw-24", 1, 350., 5., 449.),
+    model("9300-48P", &["930048p"], "sw-48", 1, 715., 6.6, 449.),
+    model("9336C-FX2", &["9336cfx2", "n9k9336c", "nexus9336c"], "sw-spine", 1, 650., 9., 622.),
+    model("7050SX3-48YC8", &["7050sx348yc8", "7050sx348"], "sw-48", 1, 250., 7., 468.),
+    model("EX4300-48T", &["ex430048t"], "sw-48", 1, 350., 5.5, 445.),
+    model("USW-Pro-48", &["uswpro48"], "sw-48", 1, 60., 5., 285.),
+    model("6300M 48G", &["6300m48g"], "sw-48", 1, 500., 6., 385.),
+    model("GS724T", &["gs724t"], "sw-24", 1, 30., 3., 169.),
+    model("ISR 4331", &["isr4331"], "router", 1, 100., 6., 438.),
+    model("ASR 1001-X", &["asr1001x"], "router", 1, 250., 12., 462.),
+    model("MX204", &["mx204"], "router", 1, 400., 9., 519.),
+    model("CCR2004-16G", &["ccr200416g"], "router", 1, 60., 3., 210.),
+    model("PA-3220", &["pa3220"], "firewall", 1, 150., 9., 522.),
+    model("FG-100F", &["fortigate100f", "fg100f"], "firewall", 1, 40., 4., 254.),
+    model("FPR 1140", &["firepower1140", "fpr1140"], "firewall", 1, 100., 6., 269.),
+    model("Netgate 6100", &["netgate6100"], "firewall", 1, 35., 3., 254.),
+    model("F5 i2800", &["bigipi2800", "f5i2800"], "lb", 1, 300., 11., 572.),
+    model("9800-40", &["980040", "c980040"], "wlc", 1, 250., 8., 495.),
+    model("9800-L", &["9800l"], "wlc", 1, 87., 1.8, 230.),
+    model("R650", &["r650"], "server-1u", 1, 700., 18., 758.),
+    model("R750", &["r750"], "server-2u", 2, 1100., 28., 758.),
+    model("DL360 Gen11", &["dl360gen11", "dl360g11"], "server-1u", 1, 800., 18., 753.),
+    model("DL380 Gen11", &["dl380gen11", "dl380g11"], "server-2u", 2, 1200., 28., 727.),
+    model("1029U", &["1029u"], "server-1u", 1, 750., 18., 724.),
+    model("SR650", &["sr650"], "server-2u", 2, 1100., 27., 764.),
+    model("5019D", &["5019d"], "server-short", 1, 0., 3.6, 249.),
+    model("RS3621xs+", &["rs3621xs"], "storage", 2, 350., 16., 724.),
+    model("ME5024", &["me5024"], "storage", 2, 580., 30., 548.),
+    model("FAS2750", &["fas2750"], "storage", 2, 450., 24., 483.),
+    model("RS422+", &["rs422"], "nas-1u", 1, 38., 4.4, 328.),
     // Sold with either of two outputs, so none is assumed.
-    ups(&["srt2200"], 2, 23., 584., 0.),
-    ups(&["5px3000"], 2, 28., 648., 2700.),
-    ups(&["or1500lcdrm1u", "or1500"], 1, 13., 389., 900.),
-    ups(&["or600erm1u", "or600"], 1, 7.8, 235., 360.),
+    ups("SRT2200", &["srt2200"], 2, 23., 584., 0.),
+    ups("5PX 3000", &["5px3000"], 2, 28., 648., 2700.),
+    ups("OR1500LCDRM1U", &["or1500lcdrm1u", "or1500"], 1, 13., 389., 900.),
+    ups("OR600ERM1U", &["or600erm1u", "or600"], 1, 7.8, 235., 360.),
 ];
 
 /// The model a text names. The longest number wins, so a "9300-48P" is not taken
@@ -93,6 +101,37 @@ pub fn find_model(text: &str) -> Option<&'static Model> {
         found.map(|n| n.len()).max()
     };
     MODELS.iter().filter_map(|m| Some((longest(m)?, m))).max_by_key(|(len, _)| *len).map(|(_, m)| m)
+}
+
+/// The models that are the kind of thing a device is.
+pub fn models_for(device: &Device) -> impl Iterator<Item = &'static Model> {
+    let (kind, rail) = (device.device_type.clone(), device.mount == Some(Mount::Rail));
+    MODELS.iter().filter(move |m| !rail && gear(m.gear).is_some_and(|g| *g.device_type == kind))
+}
+
+/// Gives a device a model's number and figures. Its name, maker and ports stay,
+/// except that a device without ports gets the model's. In a rack, the model has
+/// to fit where the device is.
+pub fn apply_model(document: &mut Document, id: &str, model: &Model) -> Result<(), PlaceError> {
+    let device = document.devices.get(id).ok_or(PlaceError::NoDevice)?;
+    let mut next = device.clone();
+    next.model = Some(model.name.to_owned());
+    next.watts = model.watts.or(next.watts);
+    next.weight_kg = Some(model.weight_kg);
+    next.depth_mm = model.depth_mm.or(next.depth_mm);
+    next.rated_watts = model.output_watts.or(next.rated_watts);
+    next.ru_span = Some(model.span);
+    if next.interfaces.is_empty()
+        && let Some(gear) = gear(model.gear)
+    {
+        next.interfaces = gear.device("", next.layer_id.clone()).interfaces;
+    }
+    let mounted = device.rack_id.as_ref().filter(|_| device.ru.is_some());
+    if let Some(space) = mounted.and_then(|r| Space::in_document(document, r.as_str())) {
+        space.fit(&Slot::of(&next), Some(&next.id))?;
+    }
+    document.devices.insert(next);
+    Ok(())
 }
 
 /// Whether `number` is in `plain` without cutting a longer number in two.
@@ -130,12 +169,13 @@ pub fn fill_depths(document: &mut Document) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{catalogue::gear, testing::*};
+    use crate::testing::*;
 
     #[test]
     fn every_model_is_a_kind_of_gear_we_have() {
         for m in &MODELS {
             assert!(gear(m.gear).is_some(), "{m:?}");
+            assert_eq!(find_model(m.name).map(|f| f.name), Some(m.name));
             for number in m.numbers {
                 assert_eq!(find_model(number).unwrap().numbers, m.numbers, "{number}");
             }
@@ -170,5 +210,26 @@ mod tests {
         assert_eq!(fill_depths(&mut doc), 1);
         let depth = |id: &str| doc.devices.get(id).unwrap().depth_mm;
         assert_eq!((depth("a"), depth("b"), depth("c")), (Some(758.), Some(500.), None));
+    }
+
+    #[test]
+    fn a_model_fills_in_the_figures_and_must_fit_the_rack() {
+        use nexmap_model::DeviceType::{Server, Switch};
+        let mut doc = document(
+            [rack("r1", 4)],
+            [with_ports(racked("srv", Server, 1, 1), 1), racked("sw", Switch, 2, 1)],
+            [],
+        );
+        let pick = |name: &str| find_model(name).unwrap();
+        let before = doc.clone();
+        assert!(matches!(apply_model(&mut doc, "srv", pick("R750")), Err(PlaceError::Blocked(_))));
+        assert!(doc == before, "a taller model does not push its neighbour out");
+        apply_model(&mut doc, "srv", pick("R650")).unwrap();
+        let srv = doc.devices.get("srv").unwrap();
+        assert_eq!((srv.model.as_deref(), srv.watts, srv.interfaces.len()), (Some("R650"), Some(700.), 1));
+        apply_model(&mut doc, "sw", pick("9300-48P")).unwrap();
+        assert_eq!(doc.devices.get("sw").unwrap().interfaces.len(), 48);
+        let kinds: Vec<&str> = models_for(doc.devices.get("sw").unwrap()).map(|m| m.name).collect();
+        assert!(kinds.contains(&"9336C-FX2") && !kinds.contains(&"R650"));
     }
 }

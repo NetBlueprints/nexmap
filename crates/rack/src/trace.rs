@@ -372,6 +372,32 @@ pub fn wire_panel(panel: &mut Device) -> usize {
     fronts.len()
 }
 
+/// Whether every front port of a panel is wired to a rear one.
+pub fn is_fully_wired(panel: &Device) -> bool {
+    let mut fronts = panel.interfaces.iter().filter(|p| Side::of(p.side.as_ref()) == Side::Front);
+    fronts.all(|p| wired_through(panel, p).is_some())
+}
+
+/// Wires one port of a panel to another, or to nothing. Whatever either was wired
+/// to before is let go. Returns whether both ports were there.
+pub fn wire_pair(panel: &mut Device, port: &Id, to: Option<&Id>) -> bool {
+    let there = |id: &Id| panel.interfaces.iter().any(|p| p.id == *id);
+    if to == Some(port) || !there(port) || to.is_some_and(|to| !there(to)) {
+        return false;
+    }
+    for p in &mut panel.interfaces {
+        let points_at = |id: Option<&Id>| id.is_some() && p.through_to.as_ref() == id;
+        if p.id == *port {
+            p.through_to = to.cloned();
+        } else if Some(&p.id) == to {
+            p.through_to = Some(port.clone());
+        } else if points_at(Some(port)) || points_at(to) {
+            p.through_to = None;
+        }
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use nexmap_model::{DeviceType::*, Link};
@@ -613,5 +639,21 @@ mod tests {
         assert_eq!(odd.interfaces[0].through_to, Some("r1".into()));
         assert_eq!((odd.interfaces.len(), odd.interfaces[3].name.as_str()), (4, "f2r"));
         assert_eq!(wire_panel(&mut panel("x", 24)), 0);
+    }
+
+    #[test]
+    fn wiring_one_pair_lets_go_of_the_old_ones() {
+        let mut p = panel("x", 3);
+        assert!(is_fully_wired(&p));
+        assert!(wire_pair(&mut p, &"xf1".into(), Some(&"xr2".into())));
+        let partner = |p: &Device, id: &str| wired_through(p, p.interface(id).unwrap()).map(|q| q.id.clone());
+        assert_eq!(partner(&p, "xf1"), Some("xr2".into()));
+        assert_eq!((partner(&p, "xf2"), partner(&p, "xr1")), (None, None));
+        assert_eq!(partner(&p, "xf3"), Some("xr3".into()));
+        assert!(!is_fully_wired(&p));
+        assert!(wire_pair(&mut p, &"xf1".into(), None));
+        assert_eq!(partner(&p, "xr2"), None);
+        assert!(!wire_pair(&mut p, &"xf1".into(), Some(&"xf1".into())));
+        assert!(!wire_pair(&mut p, &"gone".into(), None));
     }
 }

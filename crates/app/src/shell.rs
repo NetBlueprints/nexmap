@@ -720,8 +720,11 @@ impl Shell {
                                         design.session.update(cx, |s, cx| s.reveal(vec![id.clone()], cx));
                                     }
                                 }
-                                RackEvent::Export { rack } => {
-                                    let start = transfer::from_racks(rack.clone());
+                                RackEvent::Import => {
+                                    this.transfer.update(cx, |t, cx| t.import(None, window, cx));
+                                }
+                                RackEvent::Export { rack, list } => {
+                                    let start = transfer::from_racks(rack.clone(), *list);
                                     this.transfer.update(cx, |t, cx| t.export(start, window, cx));
                                 }
                             },
@@ -888,7 +891,8 @@ impl Shell {
     fn export_start(&self, cx: &App) -> Start {
         let Stage::Design(design) = &self.stage else { return Start::default() };
         if let (Side::Racks, Some(racks)) = (design.showing, &design.racks) {
-            return transfer::from_racks(racks.read(cx).current_rack().cloned());
+            let racks = racks.read(cx);
+            return transfer::from_racks(racks.current_rack().cloned(), racks.open_schedule());
         }
         let diagram = design.diagram.read(cx);
         let canvas = diagram.canvas().read(cx);

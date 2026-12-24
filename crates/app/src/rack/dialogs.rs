@@ -25,6 +25,7 @@ use nexmap_rack::{
 
 use super::{
     bits::{key, tool},
+    connect::PortDialog,
     floor::{Faces, Floor},
     paint,
     view::RackDesigner,
@@ -39,6 +40,7 @@ pub enum Dialog {
     Templates,
     PartsList(PartsList),
     Patch(PatchPlan),
+    Ports(PortDialog),
 }
 
 pub struct PartsList {
@@ -91,6 +93,9 @@ impl RackDesigner {
     }
 
     pub fn open_parts_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.rack.is_none() {
+            return self.refuse("Add a rack first, then paste what goes into it.", cx);
+        }
         let input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .rows(9)
@@ -335,7 +340,7 @@ impl RackDesigner {
                     about,
                     760.,
                     self.render_parts(list, cx).into_any_element(),
-                    Some(action),
+                    Some(action.into_any_element()),
                 )
             }
             Dialog::Patch(plan) => {
@@ -354,10 +359,22 @@ impl RackDesigner {
                     "A cable for every link between racked devices, on the ports the link names.".to_owned(),
                     680.,
                     self.render_plan(plan, cx).into_any_element(),
-                    Some(action),
+                    Some(action.into_any_element()),
+                )
+            }
+            Dialog::Ports(dialog) => {
+                let tall = (f32::from(size.height) - 380.).clamp(120., 300.);
+                (
+                    "Connect ports",
+                    "Pick a port on each side. The next pair is then ready to connect.".to_owned(),
+                    820.,
+                    self.render_ports_dialog(dialog, tall, cx).into_any_element(),
+                    Some(self.ports_actions(dialog, cx).into_any_element()),
                 )
             }
         };
+        // This one stays open for the next cable, so there is nothing to cancel.
+        let leave = if matches!(self.dialog, Some(Dialog::Ports(_))) { "Done" } else { "Cancel" };
         let theme = cx.theme();
         let card = div()
             .id("rack-dialog")
@@ -408,7 +425,7 @@ impl RackDesigner {
                     .child(
                         Button::new("rack-dialog-cancel")
                             .outline()
-                            .label("Cancel")
+                            .label(leave)
                             .on_click(cx.listener(|this, _, window, cx| this.close_dialog(window, cx))),
                     )
                     .child(action)
