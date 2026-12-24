@@ -48,6 +48,17 @@ pub enum Place {
 }
 
 impl Place {
+    /// The word stored for this choice.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Home => "home",
+            Self::Office => "office",
+            Self::Campus => "campus",
+            Self::DataCentre => "data-centre",
+            Self::Learning => "learning",
+        }
+    }
+
     const ALL: [Self; 5] = [Self::Home, Self::Office, Self::Campus, Self::DataCentre, Self::Learning];
 
     fn words(self) -> (&'static str, &'static str) {
@@ -70,6 +81,20 @@ pub enum Look {
 }
 
 impl Look {
+    /// The word stored for this choice.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Light => "light",
+            Self::Dark => "dark",
+            Self::System => "system",
+        }
+    }
+
+    /// Reads a stored word. Anything unknown follows the system.
+    pub fn from_word(word: &str) -> Self {
+        Self::ALL.into_iter().find(|look| look.word() == word).unwrap_or(Self::System)
+    }
+
     const ALL: [Self; 3] = [Self::Light, Self::Dark, Self::System];
 
     fn words(self) -> (&'static str, &'static str) {

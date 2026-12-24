@@ -8,6 +8,7 @@ pub mod frames;
 pub mod home;
 pub mod intro;
 pub mod keys;
+pub mod project;
 pub mod rack;
 pub mod shell;
 pub mod store;

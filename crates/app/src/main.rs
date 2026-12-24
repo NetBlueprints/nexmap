@@ -1,7 +1,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use gpui_kit::{component::ThemeMode, *};
-use nexmap_app::{audio, editor, shell::Shell, theme};
+use nexmap_app::{
+    audio, editor,
+    shell::{self, Shell},
+    store::Store,
+    theme,
+};
+use nexmap_library::Places;
 
 fn main() {
     application().with_assets(nexmap_app::assets::Assets).run(|cx| {
@@ -9,6 +15,11 @@ fn main() {
         theme::init(ThemeMode::Dark, cx);
         audio::init(cx);
         editor::init(cx);
+        shell::init(cx);
+        // Without a library the app still opens, and says that it cannot save.
+        if let Err(error) = Places::system().and_then(|places| Store::init(places, cx)) {
+            eprintln!("nexmap: {error}");
+        }
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::centered(None, size(px(1280.), px(820.)), cx)),
             window_min_size: Some(size(px(880.), px(600.))),
@@ -16,7 +27,6 @@ fn main() {
             titlebar: Some(TitlebarOptions { title: Some("NexMap".into()), ..Default::default() }),
             ..Default::default()
         };
-        open_window(options, cx, |window, cx| cx.new(|cx| Shell::first_launch(window, cx)))
-            .detach_and_log_err(cx);
+        open_window(options, cx, |window, cx| cx.new(|cx| Shell::start(window, cx))).detach_and_log_err(cx);
     });
 }

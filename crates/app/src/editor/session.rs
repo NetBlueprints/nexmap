@@ -143,6 +143,16 @@ impl Session {
         self.after_change(changed, cx)
     }
 
+    /// Records that `document` reached disk. Edits made since then stay unsaved.
+    pub fn mark_saved(&mut self, document: Document, cx: &mut Context<Self>) {
+        self.editor.mark_saved(document);
+        cx.notify();
+    }
+
+    pub fn has_unsaved_changes(&self) -> bool {
+        self.editor.has_unsaved_changes()
+    }
+
     fn after_change(&mut self, changed: bool, cx: &mut Context<Self>) -> bool {
         if changed {
             let document = self.editor.document();
