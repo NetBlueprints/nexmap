@@ -61,20 +61,29 @@ impl RackDesigner {
     }
 
     /// A window position as stage pixels.
-    fn local(&self, at: gpui_kit::Point<Pixels>) -> Point {
+    pub(super) fn local(&self, at: gpui_kit::Point<Pixels>) -> Point {
         let p = at - self.camera.borrow().bounds.origin;
         Point { x: p.x.into(), y: p.y.into() }
     }
 
     fn on_floor(&self, at: gpui_kit::Point<Pixels>) -> Point {
-        let at = self.local(at);
-        self.camera.borrow().view.to_scene(at)
+        self.scene(self.local(at))
+    }
+
+    /// A place on the stage as a point of the floor.
+    fn scene(&self, at: Point) -> Point {
+        if self.space.on { self.room_to_floor(at) } else { self.camera.borrow().view.to_scene(at) }
     }
 
     /// Where a point of the floor is in the window. Used by tests.
     pub fn window_point(&self, at: Point) -> gpui_kit::Point<Pixels> {
         let camera = self.camera.borrow();
-        let p = camera.view.to_screen(at);
+        let p = match self.space.on {
+            true => {
+                self.floor_to_room(at).map_or(Point::default(), |(x, y)| Point { x: x.into(), y: y.into() })
+            }
+            false => camera.view.to_screen(at),
+        };
         camera.bounds.origin + point(px(p.x as f32), px(p.y as f32))
     }
 
@@ -172,12 +181,20 @@ impl RackDesigner {
         self.note_area(id).is_some_and(|r| r.x + r.width - at.x <= reach)
     }
 
+    /// What is under the pointer, at a window position or its place on the floor.
+    fn under(&self, position: gpui_kit::Point<Pixels>, at: Point) -> Option<Hit> {
+        if self.space.on { self.hit_room(self.local(position)) } else { self.hit(at) }
+    }
+
     // ---- the pointer -----------------------------------------------------
 
     pub(super) fn press(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.focus.focus(window, cx);
         self.pointer = event.position;
         let (local, at) = (self.local(event.position), self.on_floor(event.position));
+        if self.space.on && self.press_room(event, local, cx) {
+            return;
+        }
         if event.button != MouseButton::Left || self.space_held {
             self.gesture = Gesture::Pan { last: local };
             return;
@@ -192,7 +209,7 @@ impl RackDesigner {
             }
             return;
         }
-        let hit = self.hit(at);
+        let hit = self.under(event.position, at);
         if let Some(from) = self.cable_from.clone() {
             let port = hit.as_ref().and_then(|h| self.port_meant(h, Some(&from)));
             match (port, &hit) {
@@ -285,7 +302,7 @@ impl RackDesigner {
                 }
             }
             Gesture::None => {
-                let hit = if over { self.hit(at) } else { None };
+                let hit = if over { self.under(event.position, at) } else { None };
                 self.hover_over(hit, cx);
             }
             Gesture::Pan { last } => {
@@ -311,7 +328,7 @@ impl RackDesigner {
                 cx.notify();
             }
             Gesture::Cable { from, moving, .. } => {
-                let port = self.hit(at).and_then(|h| self.port_meant(&h, Some(&from)));
+                let port = self.under(event.position, at).and_then(|h| self.port_meant(&h, Some(&from)));
                 self.hover = port.filter(|p| *p != from).map(Hit::Port);
                 self.gesture = Gesture::Cable { from, to: at, moving };
                 cx.notify();
@@ -356,7 +373,7 @@ impl RackDesigner {
                     self.refuse(text, cx);
                     return;
                 }
-                let start = self.camera.borrow().view.to_scene(from);
+                let start = self.scene(from);
                 let index = device.rack_id.as_ref().and_then(|r| self.floor.place_of(r));
                 let grab = index
                     .and_then(|i| {
@@ -399,6 +416,9 @@ impl RackDesigner {
     }
 
     pub(super) fn release(&mut self, cx: &mut Context<Self>) {
+        if self.space.on {
+            self.release_room(self.local(self.pointer), cx);
+        }
         match std::mem::take(&mut self.gesture) {
             Gesture::Carry => {
                 if self.on_stage(self.pointer) {
@@ -455,6 +475,9 @@ impl RackDesigner {
     }
 
     fn pan(&mut self, dx: f64, dy: f64, cx: &mut Context<Self>) {
+        if self.space.on {
+            return self.drag_room(dx, dy, cx);
+        }
         let mut camera = self.camera.borrow_mut();
         camera.view.pan(dx, dy);
         camera.auto = false;
@@ -464,6 +487,9 @@ impl RackDesigner {
     }
 
     pub(super) fn zoom(&mut self, factor: f64, at: Option<Point>, cx: &mut Context<Self>) {
+        if self.space.on {
+            return self.zoom_room(factor, at, cx);
+        }
         let mut camera = self.camera.borrow_mut();
         let size = camera.bounds.size;
         let at = at.unwrap_or(Point { x: f64::from(size.width) / 2., y: f64::from(size.height) / 2. });
@@ -490,7 +516,7 @@ impl RackDesigner {
 
     // ---- drawing ---------------------------------------------------------
 
-    fn look(&self, cx: &App) -> Look {
+    pub(super) fn look(&self, cx: &App) -> Look {
         let still = cx.reduce_motion();
         let since = |at: std::time::Instant, length: f32| {
             if still { 1. } else { (at.elapsed().as_secs_f32() / length).min(1.) }
@@ -559,7 +585,7 @@ impl RackDesigner {
     }
 
     /// What a screen reader says about the stage: where the selection is.
-    fn stage_words(&self, cx: &App) -> String {
+    pub(super) fn stage_words(&self, cx: &App) -> String {
         let chosen = self.chosen(cx);
         let Some(rack) = self.active().and_then(|i| self.floor.rack(i)) else { return "No racks".into() };
         let count = self.active().and_then(|i| self.floor.gear.get(i)).map_or(0, Vec::len);
@@ -712,7 +738,8 @@ impl RackDesigner {
         });
         let tools = self.render_tools(cx);
         let (small_button, wide_button) = if narrow { (schedules, None) } else { (None, schedules) };
-        let zoom = (self.camera.borrow().view.scale * 100.).round();
+        let scale = if self.space.on { self.room_scale() } else { self.camera.borrow().view.scale };
+        let zoom = (scale * 100.).round();
         div()
             .absolute()
             .inset_0()
@@ -782,6 +809,7 @@ impl RackDesigner {
                     .when(quiet, |el| el.child(self.offer.clone()))
                     .children(self.render_notice(cx)),
             )
+            .children(self.space.on.then(|| self.render_room_tools(cx)))
             .children(self.render_tip(cx))
     }
 

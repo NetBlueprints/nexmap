@@ -216,6 +216,8 @@ pub struct RackDesigner {
     pub(super) lens: Lens,
     pub(super) names: bool,
     pub(super) cables: bool,
+    /// The racks in the round.
+    pub(super) space: super::space::Space,
 
     /// `None` follows the width of the window.
     pub(super) library_open: Option<bool>,
@@ -314,6 +316,7 @@ impl RackDesigner {
             lens: Lens::Material,
             names: true,
             cables: true,
+            space: Default::default(),
             library_open: None,
             inspector_open: None,
             tab: Tab::Details,
@@ -400,6 +403,7 @@ impl RackDesigner {
             }
         }
         self.think(cx);
+        self.build_room(cx);
         self.search_racks(cx);
         cx.notify();
     }
@@ -523,17 +527,24 @@ impl RackDesigner {
     }
 
     pub fn show_side(&mut self, side: Side, cx: &mut Context<Self>) {
+        if self.space.on {
+            return self.go_to_side(side, cx);
+        }
         if self.side != side {
-            self.side = side;
-            self.hover = None;
             self.trace = None;
-            if let Some(placing) = &mut self.placing {
-                placing.ghosts.clear();
-            }
-            self.relight();
+            self.set_side(side);
             audio::play(Sound::Toggle, cx);
             cx.notify();
         }
+    }
+
+    pub(super) fn set_side(&mut self, side: Side) {
+        self.side = side;
+        self.hover = None;
+        if let Some(placing) = &mut self.placing {
+            placing.ghosts.clear();
+        }
+        self.relight();
     }
 
     pub fn side(&self) -> Side {
@@ -561,6 +572,9 @@ impl RackDesigner {
         if self.active().is_some_and(|i| self.floor.seen_at(i, &device, self.side).is_none()) {
             self.show_side(slot.side, cx);
         }
+        if self.space.on {
+            self.bring_selection_near(cx);
+        }
         cx.notify();
     }
 
@@ -579,6 +593,8 @@ impl RackDesigner {
             }
             if self.single {
                 self.refit(cx);
+            } else if self.space.on {
+                self.bring_rack_near(cx);
             } else {
                 self.bring_into_view();
             }
@@ -617,6 +633,9 @@ impl RackDesigner {
 
     /// Goes back to showing everything.
     pub(super) fn refit(&mut self, cx: &mut Context<Self>) {
+        if self.space.on {
+            return self.refit_room(cx);
+        }
         let mut camera = self.camera.borrow_mut();
         camera.auto = true;
         camera.glide = None;

@@ -67,12 +67,12 @@ pub struct Lanes {
     pub unmanaged: Vec<(Id, usize)>,
 }
 
-struct Managers<'a> {
+pub(crate) struct Managers<'a> {
     by_place: HashMap<(&'a str, Side), Vec<(Slot, &'a Device)>>,
 }
 
 impl<'a> Managers<'a> {
-    fn new(fleet: &Fleet<'a>) -> Self {
+    pub(crate) fn new(fleet: &Fleet<'a>) -> Self {
         let mut by_place: HashMap<_, Vec<_>> = HashMap::new();
         for rack in fleet.racks() {
             for device in fleet.gear_in(rack.id.as_str()).iter().copied().filter(|d| is_cable_manager(d)) {
@@ -86,7 +86,7 @@ impl<'a> Managers<'a> {
     }
 
     /// The horizontal and vertical managers that hold a device's cords.
-    fn beside(&self, device: &Device) -> [Option<&'a Device>; 2] {
+    pub(crate) fn beside(&self, device: &Device) -> [Option<&'a Device>; 2] {
         let slot = Slot::of(device);
         let place = device.rack_id.as_ref().and_then(|r| self.by_place.get(&(r.as_str(), slot.side)));
         let Some(managers) = place.filter(|_| slot.fixing == Fixing::Rack && !is_cable_manager(device))

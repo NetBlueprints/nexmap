@@ -1,0 +1,348 @@
+//! Checks the solid racks by looking along many lines of sight.
+
+#![allow(clippy::unwrap_used)]
+
+use nexmap_model::{Bay, Document, Face as Facing, Id, Interface, Mount, PortRef, PostType, Rack};
+use nexmap_rack::{
+    Side,
+    cabling::connect,
+    catalogue::gear,
+    placement::{Fixing, Slot},
+    solid::{Art, Box3, Camera, Hit, Outlook, Room, Stuff, Thing, V3, v3},
+    templates::template,
+};
+
+/// A repeatable source of numbers.
+struct Dice(u64);
+
+impl Dice {
+    fn between(&mut self, low: f32, high: f32) -> f32 {
+        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        low + (self.0 >> 40) as f32 / (1u64 << 24) as f32 * (high - low)
+    }
+}
+
+fn add(document: &mut Document, name: &str, key: &str, rack: &str, ru: i32) {
+    let layer = document.layers.at(0).unwrap().id.clone();
+    let mut device = gear(key).unwrap().device(name, layer);
+    device.id = name.into();
+    for (i, port) in device.interfaces.iter_mut().enumerate() {
+        port.id = format!("{name}-{i}").as_str().into();
+    }
+    device.rack_id = Some(rack.into());
+    device.ru = Some(ru);
+    document.devices.insert(device);
+}
+
+fn port(device: &str, index: usize) -> PortRef {
+    PortRef { device_id: device.into(), iface_id: format!("{device}-{index}").as_str().into() }
+}
+
+fn change(document: &mut Document, id: &str, edit: impl FnOnce(&mut nexmap_model::Device)) {
+    document.devices.update(id, edit);
+}
+
+/// Three racks of different kinds with everything that is awkward to draw:
+/// halves, gear on the rear, strips, managers, and cables between all of them.
+fn hall() -> Document {
+    let mut d = Document::new("Test");
+    for (i, (id, height)) in [("a", 24), ("b", 42), ("c", 12)].into_iter().enumerate() {
+        d.racks.insert(Rack { id: id.into(), order: Some(i as f64), ..Rack::new(id, height) });
+    }
+    d.racks.update("c", |r| r.post_type = Some(PostType::TwoPost));
+    for rack in ["a", "b"] {
+        for (name, key, ru) in [
+            ("sw", "sw-48", 20),
+            ("cm", "cable-mgr", 19),
+            ("srv", "server-2u", 10),
+            ("srv2", "server-1u", 12),
+            ("ups", "ups", 1),
+            ("panel", "patch-24", 22),
+            ("back", "sw-24", 16),
+            ("left", "server-short", 7),
+            ("right", "server-short", 7),
+            ("strip", "pdu-full", 1),
+            ("duct", "vcm", 1),
+        ] {
+            add(&mut d, &format!("{rack}-{name}"), key, rack, ru);
+        }
+        change(&mut d, &format!("{rack}-back"), |x| x.side = Some(Facing::Rear));
+        change(&mut d, &format!("{rack}-left"), |x| x.bay = Some(Bay::Left));
+        change(&mut d, &format!("{rack}-right"), |x| x.bay = Some(Bay::Right));
+        change(&mut d, &format!("{rack}-strip"), |x| {
+            x.side = Some(Facing::Rear);
+            x.ru_span = Some(24);
+        });
+        change(&mut d, &format!("{rack}-duct"), |x| {
+            x.bay = Some(Bay::Left);
+            x.ru_span = Some(24);
+        });
+    }
+    add(&mut d, "c-sw", "sw-24", "c", 10);
+    add(&mut d, "c-panel", "patch-24", "c", 8);
+    for i in 0..8 {
+        connect(&mut d, port("a-sw", i), port("a-panel", i), "#2563eb").unwrap();
+        connect(&mut d, port("b-sw", i), port("b-srv", i.min(1)), "#059669").ok();
+        connect(&mut d, port("a-sw", 10 + i), port("b-sw", 20 + i), "#ea580c").unwrap();
+        connect(&mut d, port("a-sw", 30 + i), port("a-back", i), "#9333ea").unwrap();
+        connect(&mut d, port("b-back", i), port("c-sw", i), "#dc2626").unwrap();
+    }
+    d
+}
+
+fn eyes(dice: &mut Dice, room: &Room, count: usize) -> Vec<V3> {
+    let hull = room.bounds().unwrap();
+    let mut eyes: Vec<V3> = Vec::new();
+    while eyes.len() < count {
+        let eye = v3(dice.between(-3000., 5000.), dice.between(0., 5000.), dice.between(-5000., 4000.));
+        if !hull.grown(30.).holds(eye) {
+            eyes.push(eye);
+        }
+    }
+    eyes
+}
+
+fn drawn<'a>(room: &'a Room, eye: V3) -> Vec<&'a Thing> {
+    let mut out = Vec::new();
+    let overhead_first = eye.y < room.roof;
+    let overhead = |out: &mut Vec<&'a Thing>| room.overhead.back_to_front(eye, &mut |t| out.push(t));
+    if overhead_first {
+        overhead(&mut out);
+    }
+    for index in room.far_to_near(eye) {
+        room.racks[index].order.back_to_front(eye, &mut |t| out.push(t));
+    }
+    if !overhead_first {
+        overhead(&mut out);
+    }
+    out
+}
+
+/// Whether something solid is met by a line of sight, and where.
+fn met(thing: &Thing, eye: V3, along: V3) -> Option<f32> {
+    match thing {
+        Thing::Block(b) => b.bounds.meets(eye, along),
+        Thing::Sheet(s) if s.faces(eye) => s.area.meets(eye, along),
+        _ => None,
+    }
+}
+
+#[test]
+fn the_solid_nearest_the_eye_is_always_drawn_last() {
+    let room = Room::new(&hall(), None);
+    let mut dice = Dice(11);
+    let mut met_count = 0;
+    for eye in eyes(&mut dice, &room, 60) {
+        let order = drawn(&room, eye);
+        for _ in 0..250 {
+            let aim = v3(dice.between(-50., 2000.), dice.between(0., 2300.), dice.between(-900., 150.));
+            let along = (aim - eye).unit();
+            let hits: Vec<f32> = order.iter().filter_map(|t| met(t, eye, along)).collect();
+            let Some(last) = hits.last() else { continue };
+            met_count += 1;
+            let nearest = hits.iter().copied().fold(f32::INFINITY, f32::min);
+            // A face lies a hair in front of what it is on.
+            assert!(last - nearest < 0.5 / along.z.abs().max(0.02), "eye {eye:?}: {last} but {nearest}");
+        }
+    }
+    assert!(met_count > 8000, "only {met_count}");
+}
+
+#[test]
+fn cables_are_drawn_before_what_hides_them_and_after_what_they_hide() {
+    let room = Room::new(&hall(), None);
+    assert!(room.cords.len() > 30);
+    let mut dice = Dice(5);
+    let mut checked = 0;
+    for eye in eyes(&mut dice, &room, 24) {
+        let order = drawn(&room, eye);
+        for (place, thing) in order.iter().enumerate() {
+            let Thing::Cords(lines) = thing else { continue };
+            for line in lines.iter().step_by(3) {
+                let Some(pair) = line.points.windows(2).nth(line.points.len() / 3) else { continue };
+                let point = pair[0].lerp(pair[1], 0.5);
+                let to = point - eye;
+                let (far, along) = (to.length(), to.unit());
+                for (other, solid) in order.iter().enumerate() {
+                    let Some(at) = met(solid, eye, along) else { continue };
+                    // Within a cable's thickness either order looks the same.
+                    if (at - far).abs() > 8. {
+                        checked += 1;
+                        assert_eq!(
+                            at < far,
+                            other > place,
+                            "eye {eye:?} {point:?}: {solid:?} at {at}, cable at {far}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+    assert!(checked > 5000, "only {checked}");
+}
+
+#[test]
+fn cables_begin_and_end_at_their_ports() {
+    let document = hall();
+    let room = Room::new(&document, None);
+    assert_eq!(room.cords.len(), document.rack_cables.len());
+    for (cord, cable) in room.cords.iter().zip(document.rack_cables.iter()) {
+        assert_eq!(cord.id, cable.id);
+        for (point, end) in [(cord.points.first(), &cable.a_end), (cord.points.last(), &cable.b_end)] {
+            assert!((*point.unwrap() - room.ports[end].at).length() < 0.1);
+        }
+    }
+    // Nothing is lost when they are cut up, except what is inside a solid.
+    let whole: f32 = room.cords.iter().map(|c| c.length).sum();
+    let mut pieces = 0.;
+    for thing in room.racks.iter().flat_map(|r| r.order.all()).chain(room.overhead.all()) {
+        if let Thing::Cords(lines) = thing {
+            for line in lines.iter().filter(|l| !l.plug) {
+                pieces += line.points.windows(2).map(|p| (p[1] - p[0]).length()).sum::<f32>();
+            }
+        }
+    }
+    assert!(pieces > whole * 0.9 && pieces < whole * 1.001, "{pieces} of {whole}");
+}
+
+#[test]
+fn cables_stay_out_of_the_gear() {
+    let room = Room::new(&hall(), None);
+    for cord in &room.cords {
+        for pair in cord.points.windows(2) {
+            let middle = pair[0].lerp(pair[1], 0.5);
+            for unit in &room.units {
+                let body = unit.body.grown(-3.);
+                let same = room.ports.values().any(|p| (p.at - cord.points[0]).length() < 0.1);
+                assert!(same && !body.holds(middle), "{:?} runs through {}", cord.id, unit.id);
+            }
+        }
+    }
+}
+
+#[test]
+fn gear_reaches_as_far_back_as_it_is_deep() {
+    let room = Room::new(&hall(), None);
+    let of = |id: &str| room.units.iter().find(|u| u.id == Id::from(id)).unwrap();
+    assert!((of("a-srv").body.min.z + 750.).abs() < 0.1);
+    assert!((of("a-sw").body.min.z + 380.).abs() < 0.1);
+    let back = of("a-back");
+    let rack = &room.racks[0];
+    assert!((back.body.max.z - back.body.min.z - 290.).abs() < 3. && back.body.min.z <= -rack.post + 3.);
+    assert!(of("a-strip").slot.fixing == Fixing::Rail && of("a-strip").body.max.z < -rack.post + 60.);
+}
+
+#[test]
+fn pointing_at_a_port_finds_it_from_the_front_and_the_rear() {
+    let document = hall();
+    let room = Room::new(&document, None);
+    for (at, outlook) in [(port("b-sw", 5), Outlook::Front), (port("b-back", 7), Outlook::Rear)] {
+        let place = room.port(&document, &at).unwrap();
+        let (yaw, pitch) = outlook.angles();
+        let camera = Camera { target: place.at, yaw, pitch, distance: 1200. };
+        let frame = camera.frame(900., 700.);
+        let (x, y) = frame.project(place.at).unwrap();
+        let shot = room.look_along(frame.eye, frame.ray(x, y).unit(), None, true).unwrap();
+        let Hit::Face { face, x, y } = shot.hit else { panic!("{:?}", shot.hit) };
+        let face = &room.faces[face as usize];
+        assert_eq!(room.units[face.unit as usize].id, at.device_id);
+        let found = face
+            .drawing
+            .ports
+            .iter()
+            .find(|p| p.rect.contains(nexmap_model::Point { x: x.into(), y: y.into() }));
+        assert_eq!(found.unwrap().id, at.iface_id);
+    }
+    // From the side, a panel is in the way only while it is on.
+    let sideways = |panels| {
+        let eye = v3(-3000., 800., -200.);
+        let to = room.units.iter().find(|u| u.id == Id::from("a-srv")).unwrap().body.middle();
+        room.look_along(eye, (to - eye).unit(), None, panels).unwrap().hit
+    };
+    assert_eq!(sideways(true), Hit::Rack(0));
+    assert!(matches!(sideways(false), Hit::Unit(_)));
+}
+
+#[test]
+fn a_face_seen_from_behind_reads_the_right_way_round() {
+    let room = Room::new(&hall(), None);
+    let unit = room.units.iter().find(|u| u.id == Id::from("a-srv")).unwrap();
+    let [front, back] = unit.faces.map(|f| &room.faces[f as usize]);
+    assert!(front.side == Side::Front && front.across.x > 0. && front.at(0., 0.).z == 0.);
+    assert!(back.side == Side::Rear && back.across.x < 0. && back.at(0., 0.).z < -749.);
+    // The left half, seen from behind, is on the right.
+    let half = |id: &str| room.units.iter().find(|u| u.id == Id::from(id)).unwrap().body.middle().x;
+    assert!(half("a-left") < half("a-right"));
+}
+
+#[test]
+fn unchanged_faces_are_kept_when_the_design_changes() {
+    let mut document = hall();
+    let before = Room::new(&document, None);
+    change(&mut document, "a-srv", |d| d.ru = Some(4));
+    let after = Room::new(&document, Some(&before));
+    let drawing = |room: &Room, id: &str| {
+        let unit = room.units.iter().find(|u| u.id == Id::from(id)).unwrap();
+        room.faces[unit.faces[0] as usize].drawing.clone()
+    };
+    assert!(std::sync::Arc::ptr_eq(&drawing(&before, "a-sw"), &drawing(&after, "a-sw")));
+    assert!(!std::sync::Arc::ptr_eq(&drawing(&before, "a-srv"), &drawing(&after, "a-srv")));
+}
+
+#[test]
+fn odd_racks_are_built_without_trouble() {
+    assert!(Room::new(&Document::new(""), None).bounds().is_none());
+    let mut d = Document::new("");
+    for (id, height) in [("zero", 0), ("minus", -4), ("huge", i32::MAX)] {
+        d.racks.insert(Rack { id: id.into(), depth_mm: Some(f64::NAN), ..Rack::new(id, height) });
+    }
+    // Everything in one place, too deep, upside down and off the end.
+    for i in 0..30 {
+        let id = format!("x{i}");
+        add(&mut d, &id, "server-1u", if i % 2 == 0 { "zero" } else { "huge" }, 3);
+        change(&mut d, &id, |x| {
+            x.ru = Some([3, 3, -9, i32::MAX][i % 4]);
+            x.ru_span = Some([1, 0, i32::MAX, -2][i / 4 % 4]);
+            x.depth_mm = [None, Some(1e12), Some(-4.), Some(f64::INFINITY)][i % 4];
+            x.mount = (i % 5 == 0).then_some(Mount::Rail);
+            x.side = (i % 3 == 0).then_some(Facing::Rear);
+        });
+    }
+    connect(&mut d, port("x0", 0), port("x1", 0), "nonsense").unwrap();
+    let room = Room::new(&d, None);
+    let bounds = room.bounds().unwrap();
+    assert!(bounds.corners().iter().all(|c| c.length().is_finite()));
+    let slot = Slot { ru: i32::MAX, span: i32::MAX, ..Slot::new(1, 1) };
+    assert!(room.slot(&d, 0, &slot).is_some() && room.slot(&d, 99, &slot).is_none());
+}
+
+#[test]
+fn a_port_with_no_drawing_has_no_place() {
+    let mut document = hall();
+    change(&mut document, "c-sw", |d| {
+        d.interfaces.push(Interface { id: "extra".into(), ..Interface::new("x") })
+    });
+    let room = Room::new(&document, None);
+    let gone = PortRef { device_id: "c-sw".into(), iface_id: "missing".into() };
+    assert!(room.port(&document, &gone).is_none());
+    let extra = PortRef { device_id: "c-sw".into(), iface_id: "extra".into() };
+    assert!(room.port(&document, &extra).is_some());
+}
+
+#[test]
+fn a_template_rack_is_a_few_hundred_pieces() {
+    let mut document = Document::new("");
+    template("ent-core-42u").unwrap().add_to(&mut document);
+    let room = Room::new(&document, None);
+    let rack = &room.racks[0];
+    let things = rack.order.all();
+    assert!(things.len() < 400, "{}", things.len());
+    let doors = things.iter().filter(|t| matches!(t, Thing::Block(b) if b.stuff == Stuff::Door)).count();
+    assert_eq!(doors, 2);
+    let whole = |a: &Box3, b: &Box3| {
+        (0..3).all(|k| a.min.on(k) <= b.min.on(k) + 0.1 && a.max.on(k) >= b.max.on(k) - 0.1)
+    };
+    for sheet in things.iter().filter_map(|t| if let Thing::Sheet(s) = t { Some(s) } else { None }) {
+        assert!(!matches!(sheet.art, Art::Plaque) || whole(&rack.bounds.grown(1.), &sheet.area));
+    }
+}

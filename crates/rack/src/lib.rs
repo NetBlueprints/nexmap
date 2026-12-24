@@ -26,6 +26,7 @@ pub mod power;
 pub mod reconcile;
 pub mod schedules;
 pub mod search;
+pub mod solid;
 pub mod suggestions;
 pub mod templates;
 #[cfg(test)]

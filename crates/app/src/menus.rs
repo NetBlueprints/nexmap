@@ -140,6 +140,7 @@ pub fn menus(scope: Scope) -> Vec<Menu> {
             item("Zoom Out", Box::new(rack::ZoomOut)),
             rule(),
             item("Other Side", Box::new(rack::FlipSide)),
+            item("In 3D", Box::new(rack::ShowIn3d)),
             item("Names", Box::new(rack::ToggleNames)),
             item("Cables", Box::new(rack::ToggleCables)),
             rule(),

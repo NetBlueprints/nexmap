@@ -123,6 +123,7 @@ impl RackDesigner {
 
     /// Chooses a note and looks at its rack close up, where notes are drawn.
     pub(super) fn show_note(&mut self, note: Id, cx: &mut Context<Self>) {
+        self.show_in_3d(false, cx);
         if !self.single {
             self.show_single(true, cx);
         }

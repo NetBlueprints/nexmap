@@ -44,6 +44,10 @@ goes dark if a power feed fails.
 
 ![Three racks with cabling, showing which units lose power when feed A fails](docs/images/racks.png)
 
+**Walk round them.** See the same racks in 3D, open them up and follow each cable.
+
+![A rack in 3D, seen from the front, with coloured cables running through its managers](docs/images/racks-3d.png)
+
 **Keep every project in order.** Folders, tags, tasks, milestones and versions, and
 one search across every device in every design. If the app or the computer stops,
 your unsaved work is there when you come back.
@@ -56,8 +60,9 @@ scans, or what your switches print.
 
 ![The export window with a preview of a network diagram](docs/images/export.png)
 
-It also checks rules you write in plain words, traces whether one device can reach
-another, plans subnets, compares versions, and shows your network in 3D.
+It also checks rules you write in plain words and can fix what breaks them, traces
+whether one device can reach another, plans subnets, compares versions, and draws
+your network flat, in 3D or as a blueprint.
 
 ## Private by design
 

@@ -1,0 +1,1017 @@
+//! Builds the solids from a document: cabinets, gear with its faces, managers,
+//! trays, and the cables between them.
+
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
+
+use nexmap_model::{Device, DeviceType, Document, Id, PortRef, PostType, Rack, Rect};
+
+use super::{
+    Box3, Order, Piece, V3,
+    route::{CABLE_ROOM, Cord, Line, Lines, TRAY_CROSSING, routes},
+    v3,
+};
+use crate::{
+    Fleet,
+    faceplate::{Detail, Faceplate, Led, Light, Material, Part, Port, face},
+    gear::{Side, Width, is_cable_manager},
+    layout::{PANEL_MM, Row, STRIP_MM, UNIT_MM, slot_rect},
+    placement::{Fixing, Slot, height_of},
+};
+
+/// How thick a layer of cables is.
+pub const CORD_LAYER_MM: f32 = 6.;
+
+/// From the gear's front to the front of the cabinet, and the same behind.
+const FRONT: f32 = 100.;
+const BEHIND: f32 = 95.;
+/// The height of the cabinet's roof and base.
+const CAP: f32 = 50.;
+const FOOT: f32 = 18.;
+/// The mounting flange outside a unit's body.
+const EAR: f32 = 16.2;
+/// Room between a sheet and the solid it lies on.
+const LIFT: f32 = 2.;
+/// Mounting depth of a cabinet nobody measured.
+const DEPTH: f32 = 740.;
+const TRAY_ABOVE: f32 = 190.;
+
+/// What a solid is, for choosing its colour.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Stuff {
+    Frame,
+    Post,
+    /// The body of a unit.
+    Gear,
+    /// The rings of a cable manager.
+    Ring,
+    Tray,
+    /// Can be taken off.
+    Panel,
+    Door,
+}
+
+/// A solid box.
+#[derive(Clone, Debug)]
+pub struct Block {
+    pub bounds: Box3,
+    pub stuff: Stuff,
+    /// Which faces to draw: 1 and 2 for low and high x, then y, then z.
+    pub faces: u8,
+    /// The first unit it is the body of, and how many are stacked in it.
+    pub units: Option<(u32, u32)>,
+}
+
+/// Something flat, lying on a solid.
+#[derive(Clone, Debug)]
+pub struct Sheet {
+    pub axis: usize,
+    /// Which way it faces along its axis.
+    pub positive: bool,
+    pub area: Box3,
+    pub art: Art,
+}
+
+impl Sheet {
+    /// Whether it can be seen from a point.
+    pub fn faces(&self, eye: V3) -> bool {
+        let at = self.area.min.on(self.axis);
+        if self.positive { eye.on(self.axis) > at } else { eye.on(self.axis) < at }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum Art {
+    /// Faces of gear, by their place in [`Room::faces`].
+    Faces(Arc<[u32]>),
+    /// The sides of the units in a column.
+    Flanks(Arc<[Flank]>),
+    /// The holes of a mounting post, from the first unit up.
+    Holes { units: i32 },
+    /// Unit numbers up a corner of the cabinet.
+    Numbers { units: i32 },
+    /// The rack's name along the roof.
+    Plaque,
+}
+
+/// The side of a unit's body, on a sheet facing sideways.
+#[derive(Clone, Copy, Debug)]
+pub struct Flank {
+    pub unit: u32,
+    pub low: V3,
+    pub high: V3,
+}
+
+#[derive(Clone, Debug)]
+pub enum Thing {
+    Block(Block),
+    Sheet(Sheet),
+    Cords(Vec<Line>),
+}
+
+impl Piece for Thing {
+    fn bounds(&self) -> Box3 {
+        match self {
+            Self::Block(b) => b.bounds,
+            Self::Sheet(s) => s.area,
+            Self::Cords(lines) => {
+                let all = lines.iter().map(Line::bounds).reduce(|a, b| a.with(&b));
+                all.unwrap_or(Box3 { min: V3::default(), max: V3::default() })
+            }
+        }
+    }
+
+    fn split(self, axis: usize, at: f32) -> (Option<Self>, Option<Self>) {
+        let halves =
+            |b: Box3| (Box3 { max: b.max.with(axis, at), ..b }, Box3 { min: b.min.with(axis, at), ..b });
+        match self {
+            Self::Block(b) => {
+                let (low, high) = halves(b.bounds);
+                // The new faces are inside the solid, so nobody sees them.
+                let low = Block { bounds: low, faces: b.faces & !(2 << (2 * axis)), ..b };
+                let high = Block { bounds: high, faces: b.faces & !(1 << (2 * axis)), ..b };
+                (Some(Self::Block(low)), Some(Self::Block(high)))
+            }
+            Self::Sheet(s) => {
+                let (low, high) = halves(s.area);
+                let other = Sheet { area: high, ..s.clone() };
+                (Some(Self::Sheet(Sheet { area: low, ..s })), Some(Self::Sheet(other)))
+            }
+            Self::Cords(lines) => {
+                let (low, high) = Lines(lines).split(axis, at);
+                (low.map(|l| Self::Cords(l.0)), high.map(|l| Self::Cords(l.0)))
+            }
+        }
+    }
+
+    fn is_loose(&self) -> bool {
+        matches!(self, Self::Cords(_))
+    }
+
+    fn layer(&self) -> f32 {
+        if self.is_loose() { CORD_LAYER_MM } else { f32::INFINITY }
+    }
+
+    fn cuts(&self, axis: usize, at: f32) -> usize {
+        match self {
+            Self::Cords(lines) => lines
+                .iter()
+                .map(|l| l.points.windows(2).filter(|p| (p[0].on(axis) < at) != (p[1].on(axis) < at)).count())
+                .sum(),
+            _ => {
+                let b = self.bounds();
+                usize::from(b.min.on(axis) < at && b.max.on(axis) > at)
+            }
+        }
+    }
+}
+
+/// Rectangles of one material that do not hide each other.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Layer {
+    /// Layers with a higher step lie on top of those with a lower one.
+    pub step: u8,
+    pub material: Material,
+    /// Left, top, width, height and corner radius.
+    pub shapes: Vec<[f32; 5]>,
+}
+
+/// A face taken apart so that many can be drawn together: everything of one
+/// step and material, on every unit of a rack, is one shape.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Drawing {
+    pub full: Vec<Layer>,
+    /// The same with rows of ports and slots joined, for when the gaps between
+    /// them are too small to see.
+    pub mid: Vec<Layer>,
+    pub low: Vec<Layer>,
+    pub leds: Vec<Led>,
+    pub ports: Vec<Port>,
+    pub label: Option<Rect>,
+    pub width: f32,
+    pub height: f32,
+}
+
+/// The most steps a drawing has.
+const STEPS: u8 = 12;
+
+fn layers(parts: impl Iterator<Item = Part>) -> Vec<Layer> {
+    let mut layers: Vec<Layer> = Vec::new();
+    for part in parts {
+        let r = part.rect;
+        let shape = [r.x as f32, r.y as f32, r.width as f32, r.height as f32, part.radius as f32];
+        let over = |o: &[f32; 5]| {
+            o[0] < shape[0] + shape[2]
+                && shape[0] < o[0] + o[2]
+                && o[1] < shape[1] + shape[3]
+                && shape[1] < o[1] + o[3]
+        };
+        // One step above the highest thing it lies on.
+        let under = layers.iter().filter(|l| l.shapes.iter().any(over));
+        let step = under.map(|l| l.step + 1).max().unwrap_or(0).min(STEPS - 1);
+        match layers.iter_mut().find(|l| l.step == step && l.material == part.material) {
+            Some(layer) => layer.shapes.push(shape),
+            None => layers.push(Layer { step, material: part.material, shapes: vec![shape] }),
+        }
+    }
+    layers.sort_by_key(|l| l.step);
+    layers
+}
+
+/// Joins neighbours in a row that are alike and no more than `gap` apart.
+fn joined(rects: impl Iterator<Item = Rect>, gap: f64) -> Vec<Rect> {
+    let mut rects: Vec<Rect> = rects.collect();
+    rects.sort_by(|a, b| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)));
+    let mut out: Vec<Rect> = Vec::new();
+    for r in rects {
+        match out.last_mut() {
+            Some(last)
+                if (last.y - r.y).abs() < 0.01
+                    && (last.height - r.height).abs() < 0.01
+                    && r.x - last.x - last.width <= gap =>
+            {
+                last.width = r.x + r.width - last.x;
+            }
+            _ => out.push(r),
+        }
+    }
+    out
+}
+
+/// A face as it looks from a few steps back.
+fn mid(face: &Faceplate) -> Vec<Layer> {
+    let is_slot = |p: &Part| p.material == Material::Vent && p.radius > 0. && p.rect.height > p.rect.width;
+    let small = |p: &&Part| p.rect.width.min(p.rect.height) >= 1.4;
+    let mut parts: Vec<Part> = face.parts.iter().filter(|p| !is_slot(p)).filter(small).copied().collect();
+    let slots = joined(face.parts.iter().filter(|p| is_slot(p)).map(|p| p.rect), 4.);
+    // Half slot and half metal comes out as this.
+    parts.extend(slots.into_iter().map(|rect| Part { rect, material: Material::DriveBay, radius: 0. }));
+    let mut bodies: Vec<(Material, Vec<Rect>)> = Vec::new();
+    let mut holes = Vec::new();
+    for port in &face.ports {
+        let [body, hole, _] = port.parts();
+        match bodies.iter_mut().find(|(m, _)| *m == body.material) {
+            Some((_, all)) => all.push(body.rect),
+            None => bodies.push((body.material, vec![body.rect])),
+        }
+        holes.push(hole);
+    }
+    for (material, all) in bodies {
+        parts.extend(joined(all.into_iter(), 2.6).into_iter().map(|rect| Part {
+            rect,
+            material,
+            radius: 0.,
+        }));
+    }
+    layers(parts.into_iter().chain(holes))
+}
+
+impl Drawing {
+    pub fn new(full: Faceplate, low: Faceplate) -> Self {
+        let ports = full.ports.iter().flat_map(Port::parts);
+        Self {
+            width: full.width as f32,
+            height: full.height as f32,
+            mid: mid(&full),
+            full: layers(full.parts.iter().copied().chain(ports)),
+            low: layers(low.parts.into_iter()),
+            leds: full.leds,
+            ports: full.ports,
+            label: full.label,
+        }
+    }
+}
+
+/// A face in its place. A point of the drawing is at
+/// `origin + across * x + down * y`.
+#[derive(Clone, Debug)]
+pub struct Face {
+    pub unit: u32,
+    /// The side of the rack it can be seen from.
+    pub side: Side,
+    pub origin: V3,
+    pub across: V3,
+    pub down: V3,
+    pub drawing: Arc<Drawing>,
+    /// Which of its ports have a cable, and which of its lights are on.
+    pub used: Vec<bool>,
+    pub lit: Vec<bool>,
+}
+
+impl Face {
+    pub fn at(&self, x: f32, y: f32) -> V3 {
+        self.origin + self.across * x + self.down * y
+    }
+
+    /// Where a point of its plane is on the drawing.
+    fn find(&self, p: V3) -> (f32, f32) {
+        let d = p - self.origin;
+        (d.dot(self.across) / self.across.dot(self.across), d.dot(self.down) / self.down.dot(self.down))
+    }
+
+    /// The middle of a port.
+    pub fn port(&self, id: &Id) -> Option<V3> {
+        let port = self.drawing.ports.iter().find(|p| p.id == *id)?;
+        let at = port.centre();
+        Some(self.at(at.x as f32, at.y as f32))
+    }
+}
+
+/// A mounted device.
+#[derive(Clone, Debug)]
+pub struct Unit {
+    pub id: Id,
+    pub rack: u32,
+    pub slot: Slot,
+    /// Its chassis. The faceplate is wider.
+    pub body: Box3,
+    /// Its front and its back, by their place in [`Room::faces`].
+    pub faces: [u32; 2],
+}
+
+/// Where a port is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PortPlace {
+    pub at: V3,
+    /// 1 when it faces the front of the rack, -1 when it faces the rear.
+    pub out: f32,
+    /// Half its smaller side.
+    pub reach: f32,
+    pub side: Side,
+    pub rack: usize,
+    pub face: u32,
+}
+
+/// One rack.
+#[derive(Clone, Debug)]
+pub struct RackSolid {
+    pub id: Id,
+    /// The cabinet with everything in it.
+    pub bounds: Box3,
+    /// The plane behind all its gear.
+    pub rear: f32,
+    /// The rear mounting posts.
+    pub post: f32,
+    /// A frame of posts, with no sides or doors to show.
+    pub open: bool,
+    /// The left edge of a unit's faceplate, from the left of the cabinet.
+    pub panel: f32,
+    pub height: i32,
+    pub order: Order<Thing>,
+    /// Its units in [`Room::units`].
+    pub units: std::ops::Range<u32>,
+}
+
+/// What a line of sight meets first.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Hit {
+    /// A unit's face, with the place on it.
+    Face { face: u32, x: f32, y: f32 },
+    /// Some other part of a unit.
+    Unit(u32),
+    /// The cabinet, or the space inside it.
+    Rack(usize),
+}
+
+/// What is under a point, and how far away.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FaceShot {
+    pub far: f32,
+    pub hit: Hit,
+}
+
+type Art2 = (Arc<Device>, [Arc<Drawing>; 2]);
+
+/// All the racks of a document, standing on one floor.
+#[derive(Clone, Debug, Default)]
+pub struct Room {
+    pub racks: Vec<RackSolid>,
+    pub units: Vec<Unit>,
+    pub faces: Vec<Face>,
+    pub ports: HashMap<PortRef, PortPlace>,
+    pub cords: Vec<Cord>,
+    /// The cable trays, and the cables in them.
+    pub overhead: Order<Thing>,
+    /// Everything overhead is above this.
+    pub roof: f32,
+    art: HashMap<Id, Art2>,
+}
+
+fn box3(x: (f32, f32), y: (f32, f32), z: (f32, f32)) -> Box3 {
+    Box3::new(v3(x.0, y.0, z.0), v3(x.1, y.1, z.1))
+}
+
+fn block(bounds: Box3, stuff: Stuff) -> Thing {
+    Thing::Block(Block { bounds, stuff, faces: 63, units: None })
+}
+
+/// How far a unit reaches from its faceplate. Without a measurement, about what
+/// its kind usually is.
+fn depth_of(device: &Device, slot: &Slot, post: f32) -> f32 {
+    let usual = || match device.device_type {
+        _ if is_cable_manager(device) => 26.,
+        DeviceType::PatchPanel => 60.,
+        DeviceType::Generic => 18.,
+        _ if slot.full_depth => 450f32.min(post * 0.75),
+        _ => 320f32.min(post * 0.6),
+    };
+    slot.depth_mm.map_or_else(usual, |d| d as f32).clamp(14., 1500.)
+}
+
+/// How a rack's insides are measured out, from its own left, floor and front.
+struct Plan<'a> {
+    rack: &'a Rack,
+    x: f32,
+    width: f32,
+    height: f32,
+    /// The left edge of a faceplate.
+    panel: f32,
+    post: f32,
+    open: bool,
+}
+
+impl<'a> Plan<'a> {
+    fn new(rack: &'a Rack, cabinet: Rect, gear: &[&Device]) -> Self {
+        let deepest = gear
+            .iter()
+            .filter(|d| Slot::of(d).fixing == Fixing::Rack)
+            .map(|d| depth_of(d, &Slot::of(d), DEPTH) + 30.)
+            .fold(0., f32::max);
+        let open = rack.post_type == Some(PostType::TwoPost);
+        let known = rack.depth_mm.filter(|d| d.is_finite() && *d > 0.).map(|d| d as f32);
+        let post = if open { 78. } else { known.unwrap_or(deepest.max(DEPTH)).clamp(180., 1500.) };
+        let width = cabinet.width as f32;
+        let panel = (width - PANEL_MM as f32) / 2.;
+        Self { rack, x: cabinet.x as f32, width, height: cabinet.height as f32, panel, post, open }
+    }
+
+    /// A stretch across the rack given as seen from one side.
+    fn across(&self, from: f32, to: f32, side: Side) -> (f32, f32) {
+        match side {
+            Side::Front => (self.x + from, self.x + to),
+            Side::Rear => (self.x + self.width - to, self.x + self.width - from),
+        }
+    }
+
+    fn body(&self, device: &Device, slot: &Slot) -> Box3 {
+        let r = slot_rect(self.rack, slot);
+        let top = self.height - r.y as f32;
+        let y = (top - r.height as f32, top);
+        let (left, right) = (r.x as f32, (r.x + r.width) as f32);
+        let depth = if slot.fixing == Fixing::Rail { 44. } else { depth_of(device, slot, self.post) };
+        // The faceplate's ears are outside the body.
+        let (left, right) = match (slot.fixing, slot.width) {
+            (Fixing::Rail, _) => (left, right),
+            (_, Width::Full) => (left + EAR, right - EAR),
+            (_, Width::Left) => (left + EAR, right),
+            (_, Width::Right) => (left, right - EAR),
+        };
+        let z = match slot.side {
+            Side::Front => (-depth.max(LIFT + 2.), -LIFT),
+            // Never out through the front.
+            Side::Rear => (-self.post + LIFT, (-self.post + depth).clamp(-self.post + LIFT + 2., -LIFT)),
+        };
+        box3(self.across(left, right, slot.side), y, z)
+    }
+}
+
+/// Two units bolted back to back share the depth there is.
+fn part_neighbours(units: &mut [Unit]) {
+    for i in 0..units.len() {
+        for j in 0..units.len() {
+            let (a, b) = (&units[i], &units[j]);
+            if a.slot.side != Side::Front || b.slot.side != Side::Rear || a.slot.fixing != b.slot.fixing {
+                continue;
+            }
+            let (a, b) = (a.body, b.body);
+            let meet = (0..3).all(|k| a.min.on(k) < b.max.on(k) && b.min.on(k) < a.max.on(k));
+            if meet {
+                let (front, rear) = (a.max.z - a.min.z, b.max.z - b.min.z);
+                let at = a.max.z - (a.max.z - b.min.z) * front / (front + rear);
+                units[i].body.min.z = at + 1.;
+                units[j].body.max.z = at - 1.;
+            }
+        }
+    }
+}
+
+impl Room {
+    /// Builds the room. Faces that have not changed are taken from `before`.
+    pub fn new(document: &Document, before: Option<&Self>) -> Self {
+        let fleet = Fleet::new(document);
+        let row = Row::new(fleet.racks());
+        let mut room = Self { roof: row.height as f32 + TRAY_ABOVE, ..Self::default() };
+        let mut pieces: Vec<Vec<Thing>> = Vec::new();
+        let ends = document.rack_cables.iter().flat_map(|c| [&c.a_end, &c.b_end]);
+        let cabled: HashSet<(&str, &str)> =
+            ends.map(|e| (e.device_id.as_str(), e.iface_id.as_str())).collect();
+        for (index, rack) in fleet.racks().iter().enumerate() {
+            let Some(cabinet) = row.cabinets.get(index) else { continue };
+            let gear = fleet.gear_in(rack.id.as_str());
+            let plan = Plan::new(rack, cabinet.rect, gear);
+            pieces.push(room.add_rack(document, &plan, gear, &cabled, before));
+        }
+        room.find_ports(&fleet);
+        let tray = room.roof + 8.;
+        let mut above = Vec::new();
+        for (cord, lines) in routes(&fleet, &room.racks, &room.units, &room.ports, tray) {
+            for line in lines {
+                let (low, high) = Lines(vec![line]).split(1, room.roof);
+                above.extend(high.into_iter().flat_map(|l| l.0));
+                for line in low.into_iter().flat_map(|l| l.0) {
+                    let Some(x) = line.points.first().map(|p| p.x) else { continue };
+                    let home = room.racks.iter().position(|r| x >= r.bounds.min.x && x <= r.bounds.max.x);
+                    let Some(pieces) = home.and_then(|i| pieces.get_mut(i)) else { continue };
+                    match pieces.last_mut() {
+                        Some(Thing::Cords(lines)) => lines.push(line),
+                        _ => pieces.push(Thing::Cords(vec![line])),
+                    }
+                }
+            }
+            room.cords.push(cord);
+        }
+        for (rack, pieces) in room.racks.iter_mut().zip(pieces) {
+            rack.order = Order::new(pieces);
+        }
+        room.overhead = Order::new(trays(above, room.roof, tray));
+        room
+    }
+
+    /// The box round every rack, and the trays if there are any.
+    pub fn bounds(&self) -> Option<Box3> {
+        self.racks.iter().map(|r| r.bounds).reduce(|a, b| a.with(&b))
+    }
+
+    /// Whether cables run from rack to rack.
+    pub fn has_trays(&self) -> bool {
+        !matches!(&self.overhead, Order::Cell(things) if things.is_empty())
+    }
+
+    /// The racks in the order to draw them, the farthest first.
+    pub fn far_to_near(&self, eye: V3) -> Vec<usize> {
+        let mut order: Vec<usize> = (0..self.racks.len()).collect();
+        // They stand side by side, so distance along the row settles it.
+        let apart = |i: &usize| {
+            self.racks.get(*i).map_or(0., |r| (r.bounds.min.x - eye.x).max(eye.x - r.bounds.max.x).max(0.))
+        };
+        order.sort_by(|a, b| apart(b).total_cmp(&apart(a)));
+        order
+    }
+
+    fn drawings(&mut self, device: &Arc<Device>, before: Option<&Self>) -> [Arc<Drawing>; 2] {
+        if let Some((known, art)) = before.and_then(|b| b.art.get(&device.id))
+            && Arc::ptr_eq(known, device)
+        {
+            self.art.insert(device.id.clone(), (device.clone(), art.clone()));
+            return art.clone();
+        }
+        let art = [Side::Front, Side::Rear].map(|side| {
+            Arc::new(Drawing::new(face(device, side, Detail::Full), face(device, side, Detail::Low)))
+        });
+        self.art.insert(device.id.clone(), (device.clone(), art.clone()));
+        art
+    }
+
+    fn add_rack(
+        &mut self,
+        document: &Document,
+        plan: &Plan,
+        gear: &[&Device],
+        cabled: &HashSet<(&str, &str)>,
+        before: Option<&Self>,
+    ) -> Vec<Thing> {
+        let index = self.racks.len();
+        let first = self.units.len() as u32;
+        let mut units: Vec<Unit> = gear
+            .iter()
+            .map(|device| {
+                let slot = Slot::of(device);
+                let body = plan.body(device, &slot);
+                Unit { id: device.id.clone(), rack: index as u32, slot, body, faces: [0; 2] }
+            })
+            .collect();
+        // From the floor up, so that a stack is a run.
+        units.sort_by(|a, b| {
+            a.body.min.y.total_cmp(&b.body.min.y).then(a.body.min.x.total_cmp(&b.body.min.x))
+        });
+        part_neighbours(&mut units);
+        let rear = units.iter().map(|u| u.body.min.z).fold(-plan.post, f32::min);
+
+        let mut things = Vec::new();
+        for (i, unit) in units.iter_mut().enumerate() {
+            let Some(device) = document.devices.get_shared(unit.id.as_str()) else { continue };
+            let [front, back] = self.drawings(device, before);
+            let number = first + i as u32;
+            // The plate is flush with the posts, and covers them.
+            let panel = slot_rect(plan.rack, &unit.slot);
+            let (left, right) = plan.across(panel.x as f32, (panel.x + panel.width) as f32, unit.slot.side);
+            let plate = if unit.slot.side == Side::Front { 0. } else { -plan.post };
+            let top = unit.body.max.y;
+            let place = |side: Side, x: (f32, f32), z: f32, drawing: Arc<Drawing>| {
+                let width = (x.1 - x.0) / drawing.width.max(1.);
+                let (start, across) = if side == Side::Front { (x.0, width) } else { (x.1, -width) };
+                let has = |port: &Id| cabled.contains(&(device.id.as_str(), port.as_str()));
+                Face {
+                    unit: number,
+                    side,
+                    used: drawing.ports.iter().map(|p| has(&p.id)).collect(),
+                    lit: drawing
+                        .leds
+                        .iter()
+                        .map(|led| if let Light::Link(port) = &led.light { has(port) } else { true })
+                        .collect(),
+                    origin: v3(start, top, z),
+                    across: v3(across, 0., 0.),
+                    down: v3(0., -1., 0.),
+                    drawing,
+                }
+            };
+            let own = place(unit.slot.side, (left, right), plate, front);
+            let other = unit.slot.side.opposite();
+            let z = if other == Side::Rear { unit.body.min.z - 0.4 } else { unit.body.max.z + 0.4 };
+            let behind = place(other, (unit.body.min.x, unit.body.max.x), z, back);
+            unit.faces = [self.faces.len() as u32, self.faces.len() as u32 + 1];
+            self.faces.extend([own, behind]);
+        }
+        self.gear(plan, &units, first, &mut things);
+        frame(plan, rear, &mut things);
+        for unit in units.iter().filter(|u| u.slot.width == Width::Full || u.slot.fixing == Fixing::Rail) {
+            let device = document.devices.get(unit.id.as_str());
+            if device.is_some_and(|d| is_cable_manager(d) && d.interfaces.is_empty()) {
+                rings(unit, if unit.slot.side == Side::Front { 0. } else { rear }, &mut things);
+            }
+        }
+        let bounds = match plan.open {
+            true => box3((plan.x, plan.x + plan.width), (0., plan.height), (rear.min(-300.), 220.)),
+            false => box3((plan.x, plan.x + plan.width), (0., plan.height), (rear - BEHIND, FRONT)),
+        };
+        self.racks.push(RackSolid {
+            id: plan.rack.id.clone(),
+            bounds,
+            rear,
+            post: plan.post,
+            open: plan.open,
+            panel: plan.panel,
+            height: height_of(plan.rack),
+            order: Order::default(),
+            units: first..first + units.len() as u32,
+        });
+        self.units.extend(units);
+        things
+    }
+
+    /// The bodies and faces of the gear of one rack.
+    fn gear(&self, plan: &Plan, units: &[Unit], first: u32, things: &mut Vec<Thing>) {
+        let column = (plan.x + plan.panel + EAR, plan.x + plan.panel + PANEL_MM as f32 - EAR);
+        let near = |a: f32, b: f32| (a - b).abs() < 0.6;
+        // Neighbours of the same size are one solid, drawn in one go.
+        let mut run: Option<(Box3, u32, u32)> = None;
+        let mut runs = Vec::new();
+        for (i, unit) in units.iter().enumerate().filter(|(_, u)| u.slot.width == Width::Full) {
+            let b = unit.body;
+            let joins = |r: &Box3| {
+                near(r.min.x, b.min.x)
+                    && near(r.max.x, b.max.x)
+                    && near(r.min.z, b.min.z)
+                    && near(r.max.z, b.max.z)
+                    && (b.min.y - r.max.y).abs() < 2.
+            };
+            match &mut run {
+                Some((all, _, count)) if unit.slot.fixing == Fixing::Rack && joins(all) => {
+                    all.max.y = b.max.y;
+                    *count += 1;
+                }
+                _ => runs.extend(run.replace((b, first + i as u32, 1))),
+            }
+        }
+        runs.extend(run);
+        let halves = units.iter().enumerate().filter(|(_, u)| u.slot.width != Width::Full);
+        runs.extend(halves.map(|(i, u)| (u.body, first + i as u32, 1)));
+
+        // Fronts bolted to one pair of posts are one sheet.
+        let mut fronts: [Vec<u32>; 2] = Default::default();
+        for unit in units.iter().filter(|u| u.slot.side == Side::Front) {
+            fronts[0].push(unit.faces[0]);
+        }
+        for (bounds, start, count) in runs {
+            let own = |i: u32| units.get((i - first) as usize);
+            let (sides, side) = own(start).map_or((63, Side::Front), |u| {
+                // The outer sides are drawn as one sheet each.
+                let mut faces = 63 & !48;
+                if u.slot.fixing == Fixing::Rack {
+                    if near(bounds.min.x, column.0) {
+                        faces &= !1;
+                    }
+                    if near(bounds.max.x, column.1) {
+                        faces &= !2;
+                    }
+                }
+                (faces, u.slot.side)
+            });
+            things.push(Thing::Block(Block {
+                bounds,
+                stuff: Stuff::Gear,
+                faces: sides,
+                units: Some((start, count)),
+            }));
+            // Bodies in one run that a later unit splits would not be a run, so
+            // its units follow one another.
+            let members: Vec<&Unit> = units
+                .iter()
+                .skip((start - first) as usize)
+                .filter(|u| u.body.min.y >= bounds.min.y - 1. && u.body.max.y <= bounds.max.y + 1.)
+                .filter(|u| near(u.body.min.x, bounds.min.x) && near(u.body.min.z, bounds.min.z))
+                .take(count as usize)
+                .collect();
+            let mut sheet = |faces: Vec<u32>, z: f32, x: (f32, f32), positive: bool| {
+                let area = box3(x, (bounds.min.y, bounds.max.y), (z, z));
+                things.push(Thing::Sheet(Sheet { axis: 2, positive, area, art: Art::Faces(faces.into()) }));
+            };
+            let backs = members.iter().map(|u| u.faces[1]).collect();
+            match side {
+                Side::Front => sheet(backs, bounds.min.z - 0.4, (bounds.min.x, bounds.max.x), false),
+                Side::Rear => {
+                    sheet(backs, bounds.max.z + 0.4, (bounds.min.x, bounds.max.x), true);
+                    let plate = own(start).map(|u| slot_rect(plan.rack, &u.slot)).unwrap_or_default();
+                    let x = plan.across(plate.x as f32, (plate.x + plate.width) as f32, Side::Rear);
+                    sheet(members.iter().map(|u| u.faces[0]).collect(), -plan.post, x, false);
+                }
+            }
+        }
+        let [fronts, _] = fronts;
+        let corners = |f: &u32| {
+            let face = self.faces.get(*f as usize)?;
+            Some([face.at(0., 0.), face.at(face.drawing.width, face.drawing.height)])
+        };
+        if let Some(area) = Box3::round(fronts.iter().filter_map(corners).flatten()) {
+            things.push(Thing::Sheet(Sheet {
+                axis: 2,
+                positive: true,
+                area,
+                art: Art::Faces(fronts.into()),
+            }));
+        }
+        for (x, positive) in [(column.0, false), (column.1, true)] {
+            let flanks: Vec<Flank> = units
+                .iter()
+                .enumerate()
+                .filter(|(_, u)| u.slot.fixing == Fixing::Rack)
+                .filter(|(_, u)| near(if positive { u.body.max.x } else { u.body.min.x }, x))
+                .map(|(i, u)| Flank { unit: first + i as u32, low: u.body.min, high: u.body.max })
+                .collect();
+            let area = Box3::round(flanks.iter().flat_map(|f| [f.low, f.high]));
+            let x = if positive { x + 0.3 } else { x - 0.3 };
+            if let Some(area) = area {
+                let area = Box3 { min: area.min.with(0, x), max: area.max.with(0, x) };
+                things.push(Thing::Sheet(Sheet { axis: 0, positive, area, art: Art::Flanks(flanks.into()) }));
+            }
+        }
+    }
+
+    fn find_ports(&mut self, fleet: &Fleet) {
+        for cable in fleet.document.rack_cables.iter() {
+            for end in [&cable.a_end, &cable.b_end] {
+                if let Some(place) = self.port(fleet.document, end) {
+                    self.ports.insert(end.clone(), place);
+                }
+            }
+        }
+    }
+
+    /// Where a port of a mounted device is.
+    pub fn port(&self, document: &Document, at: &PortRef) -> Option<PortPlace> {
+        if let Some(known) = self.ports.get(at) {
+            return Some(*known);
+        }
+        let device = document.devices.get(at.device_id.as_str())?;
+        let port = device.interface(at.iface_id.as_str())?;
+        let unit = self.units.iter().find(|u| u.id == at.device_id)?;
+        let number = unit.faces[usize::from(Side::of(port.side.as_ref()) == Side::Rear)];
+        let face = self.faces.get(number as usize)?;
+        let drawn = face.drawing.ports.iter().find(|p| p.id == at.iface_id)?;
+        Some(PortPlace {
+            at: face.port(&at.iface_id)?,
+            out: if face.side == Side::Front { 1. } else { -1. },
+            reach: drawn.rect.width.min(drawn.rect.height) as f32 / 2.,
+            side: face.side,
+            rack: unit.rack as usize,
+            face: number,
+        })
+    }
+
+    /// What a line of sight meets first. Doors are mesh, so it goes through
+    /// them, and it stops at side panels only when they are on.
+    pub fn look_along(&self, eye: V3, along: V3, only: Option<usize>, panels: bool) -> Option<FaceShot> {
+        let mut best: Option<FaceShot> = None;
+        for (index, rack) in self.racks.iter().enumerate().filter(|(i, _)| only.is_none_or(|o| o == *i)) {
+            let Some(enters) = rack.bounds.meets(eye, along) else { continue };
+            if best.as_ref().is_some_and(|b| b.far < enters) {
+                continue;
+            }
+            let mut found: Option<FaceShot> = None;
+            for thing in rack.order.all() {
+                let Some(far) = thing.bounds().meets(eye, along) else { continue };
+                if found.as_ref().is_some_and(|b| b.far <= far) {
+                    continue;
+                }
+                if let Some(hit) = self.hit(index, thing, eye, eye + along * far, panels) {
+                    found = Some(FaceShot { far, hit });
+                }
+            }
+            // The empty space of a rack is still that rack.
+            let found = found.unwrap_or(FaceShot { far: enters, hit: Hit::Rack(index) });
+            if best.as_ref().is_none_or(|b| found.far < b.far) {
+                best = Some(found);
+            }
+        }
+        best
+    }
+
+    fn hit(&self, rack: usize, thing: &Thing, eye: V3, at: V3, panels: bool) -> Option<Hit> {
+        match thing {
+            Thing::Block(b) if b.stuff == Stuff::Door || b.stuff == Stuff::Panel && !panels => None,
+            Thing::Block(b) => Some(match b.units {
+                Some((first, count)) => {
+                    let units = first..first + count;
+                    let over =
+                        |u: &u32| self.units.get(*u as usize).is_some_and(|u| at.y <= u.body.max.y + 1.);
+                    Hit::Unit(units.clone().find(over).unwrap_or(units.end.saturating_sub(1)))
+                }
+                None => Hit::Rack(rack),
+            }),
+            Thing::Sheet(s) if !s.faces(eye) => None,
+            Thing::Sheet(s) => match &s.art {
+                Art::Faces(faces) => faces.iter().find_map(|&number| {
+                    let face = self.faces.get(number as usize)?;
+                    let (x, y) = face.find(at);
+                    let inside = x >= 0. && x <= face.drawing.width && y >= 0. && y <= face.drawing.height;
+                    inside.then_some(Hit::Face { face: number, x, y })
+                }),
+                Art::Flanks(flanks) => flanks
+                    .iter()
+                    .find(|f| Box3 { min: f.low.with(0, at.x), max: f.high.with(0, at.x) }.holds(at))
+                    .map(|f| Hit::Unit(f.unit)),
+                _ => Some(Hit::Rack(rack)),
+            },
+            Thing::Cords(_) => None,
+        }
+    }
+
+    /// The solid a slot would fill, for showing where something will go.
+    pub fn slot(&self, document: &Document, rack: usize, slot: &Slot) -> Option<Box3> {
+        let solid = self.racks.get(rack)?;
+        let model = document.racks.get(solid.id.as_str())?;
+        let r = slot_rect(model, slot);
+        let (x, width) = (solid.bounds.min.x, solid.bounds.max.x - solid.bounds.min.x);
+        let top = solid.bounds.max.y - r.y as f32;
+        let (left, right) = (r.x as f32, (r.x + r.width) as f32);
+        let depth = if slot.fixing == Fixing::Rail {
+            46.
+        } else {
+            slot.depth_mm.map_or(if slot.full_depth { 450. } else { 60. }, |d| d as f32).clamp(20., 1500.)
+        };
+        let (x, z) = match slot.side {
+            Side::Front => ((x + left, x + right), (-depth, 1.)),
+            Side::Rear => {
+                ((x + width - right, x + width - left), (-solid.post - 1., (-solid.post + depth).min(-LIFT)))
+            }
+        };
+        Some(box3(x, (top - r.height as f32, top), z))
+    }
+}
+
+/// The cabinet itself.
+fn frame(plan: &Plan, rear: f32, things: &mut Vec<Thing>) {
+    let (x, w, h) = (plan.x, plan.width, plan.height);
+    let both = |from: f32, to: f32| [(x + from, x + to), (x + w - to, x + w - from)];
+    let units = height_of(plan.rack);
+    let sheet = |axis, positive, area, art| Thing::Sheet(Sheet { axis, positive, area, art });
+    let holes = |z: f32, positive: bool, things: &mut Vec<Thing>| {
+        for side in both(plan.panel, plan.panel + 15.9) {
+            let area = box3(side, (60., h - 60.), (z, z));
+            things.push(sheet(2, positive, area, Art::Holes { units }));
+        }
+    };
+    if plan.open {
+        // Two posts on a wide foot, joined at the top.
+        for side in both(plan.panel - 22., plan.panel + 15.9) {
+            things.push(block(box3(side, (14., h - 30.), (-plan.post + 2., -LIFT)), Stuff::Post));
+        }
+        things.push(block(box3((x, x + w), (h - 30., h), (-plan.post + 2., -LIFT)), Stuff::Frame));
+        things.push(block(box3((x, x + w), (0., 14.), (-290., 210.)), Stuff::Frame));
+        holes(-LIFT + 0.4, true, things);
+        holes(-plan.post + LIFT - 0.4, false, things);
+        let name = |z: f32| box3((x + 20., x + w - 20.), (h - 28., h - 2.), (z, z));
+        things.push(sheet(2, true, name(-LIFT + 0.4), Art::Plaque));
+        things.push(sheet(2, false, name(-plan.post + LIFT - 0.4), Art::Plaque));
+        for (z, positive) in [(-LIFT + 0.4, true), (-plan.post + LIFT - 0.4, false)] {
+            let side = both(plan.panel - 20., plan.panel - 6.)[usize::from(!positive)];
+            things.push(sheet(2, positive, box3(side, (60., h - 60.), (z, z)), Art::Numbers { units }));
+        }
+        return;
+    }
+    let back = rear - BEHIND;
+    let depth = (back, FRONT);
+    things.push(block(box3((x, x + w), (h - CAP, h), depth), Stuff::Frame));
+    things.push(block(box3((x, x + w), (FOOT, CAP), depth), Stuff::Frame));
+    for foot in both(24., 62.) {
+        for z in [(FRONT - 70., FRONT - 32.), (back + 32., back + 70.)] {
+            things.push(block(box3(foot, (0., FOOT), z), Stuff::Post));
+        }
+    }
+    let between = (CAP, h - CAP);
+    for corner in both(3., 17.) {
+        things.push(block(box3(corner, between, (FRONT - 28., FRONT)), Stuff::Frame));
+        things.push(block(box3(corner, between, (back, back + 28.)), Stuff::Frame));
+    }
+    for side in both(0., 2.6) {
+        things.push(block(box3(side, between, depth), Stuff::Panel));
+    }
+    for post in both(plan.panel - 4., plan.panel + 15.9) {
+        things.push(block(box3(post, between, (-34., -LIFT)), Stuff::Post));
+        things.push(block(box3(post, between, (-plan.post + LIFT, -plan.post + 34.)), Stuff::Post));
+    }
+    // Bars that hold the posts apart.
+    for brace in both(plan.panel - 4., plan.panel + 4.) {
+        for y in [h * 0.25, h * 0.5, h * 0.75] {
+            let z = (-plan.post + 34., -34.);
+            if z.1 - z.0 > 40. {
+                things.push(block(box3(brace, (y - 14., y + 14.), z), Stuff::Post));
+            }
+        }
+    }
+    holes(-LIFT + 0.4, true, things);
+    holes(-plan.post + LIFT - 0.4, false, things);
+    for (z, positive) in [(FRONT + 0.4, true), (back - 0.4, false)] {
+        let left = both(3., 17.)[usize::from(!positive)];
+        things.push(sheet(2, positive, box3(left, (60., h - 60.), (z, z)), Art::Numbers { units }));
+        let name = box3((x + 18., x + w - 18.), (h - CAP + 4., h - 4.), (z, z));
+        things.push(sheet(2, positive, name, Art::Plaque));
+    }
+    let door = |z: (f32, f32)| block(box3((x + 1., x + w - 1.), (CAP - 14., h - CAP + 2.), z), Stuff::Door);
+    things.push(door((FRONT + 1., FRONT + 17.)));
+    things.push(door((back - 17., back - 1.)));
+}
+
+/// The rings that hold cables in front of a manager. `base` is the plane the
+/// cables stand out from.
+fn rings(unit: &Unit, base: f32, things: &mut Vec<Thing>) {
+    let b = unit.body;
+    let out = if unit.slot.side == Side::Front { 1. } else { -1. };
+    let plate = if out > 0. { 1. } else { b.min.z - 1. };
+    let far = base + out * CABLE_ROOM;
+    let mut ring = |x: (f32, f32), y: (f32, f32), arms: [((f32, f32), (f32, f32)); 2]| {
+        things.push(block(box3(x, y, (far, far + out * 4.)), Stuff::Ring));
+        for (x, y) in arms {
+            things.push(block(box3(x, y, (plate, far - out * 0.2)), Stuff::Ring));
+        }
+    };
+    if unit.slot.fixing == Fixing::Rail {
+        let (low, high) = (b.min.x + 1., b.min.x + STRIP_MM as f32 - 1.);
+        let step = UNIT_MM as f32 * 4.;
+        let count = ((b.max.y - b.min.y) / step).floor().max(1.) as usize;
+        for i in 0..count.min(60) {
+            let y = b.min.y + step * (i as f32 + 0.5);
+            let y = (y, y + 9.);
+            ring((low, high), y, [((low, low + 2.), y), ((high - 2., high), y)]);
+        }
+    } else {
+        let step = (b.max.x - b.min.x) / 5.;
+        let (low, high) = (b.min.y + 3., b.max.y - 3.);
+        for i in 0..5 {
+            let x = b.min.x + step * (i as f32 + 0.5);
+            let x = (x - 4., x + 4.);
+            ring(x, (low, high), [(x, (low, low + 2.)), (x, (high - 2., high))]);
+        }
+    }
+}
+
+/// Ladders over the racks for the cables that run between them.
+fn trays(cables: Vec<Line>, roof: f32, floor: f32) -> Vec<Thing> {
+    let mut things = Vec::new();
+    let runs = |front: bool| {
+        // What crosses from front to rear is higher, and needs no ladder.
+        let low = |p: &V3| p.y > floor && p.y < floor + TRAY_CROSSING - 10. && (p.z > -90.) == front;
+        Box3::round(cables.iter().flat_map(|l| l.points.iter().copied()).filter(low))
+    };
+    for front in [true, false] {
+        let Some(b) = runs(front) else { continue };
+        let (left, right) = (b.min.x - 70., b.max.x + 70.);
+        let (back, near) = (b.min.z - 16., b.max.z + 16.);
+        for z in [(back - 4., back), (near, near + 4.)] {
+            things.push(block(box3((left, right), (roof, floor + 38.), z), Stuff::Tray));
+        }
+        let count = (((right - left) / 260.).ceil() as usize).clamp(1, 400);
+        let step = (right - left) / count as f32;
+        for i in 0..=count {
+            let x = (left + i as f32 * step).min(right - 14.);
+            things.push(block(box3((x, x + 14.), (roof, floor), (back, near)), Stuff::Tray));
+        }
+    }
+    if !cables.is_empty() {
+        things.push(Thing::Cords(cables));
+    }
+    things
+}

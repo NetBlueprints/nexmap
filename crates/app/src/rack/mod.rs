@@ -23,9 +23,18 @@ mod shots;
 mod stage;
 mod view;
 
+#[path = "../rack3d/mod.rs"]
+mod space;
+
 pub use commands::*;
 pub use onto::{AddToDiagram, Added, Offer};
 pub use picture::Racks;
 #[cfg(feature = "frames")]
 pub use shots::{shots, site as hall};
+#[cfg(feature = "frames")]
+pub use space::shots::hall as busy_hall;
+pub use space::{
+    ShowIn3d, SlideDown, SlideLeft, SlideRight, SlideUp, TiltDown, TiltUp, ToggleDoors, ToggleSides,
+    TurnLeft, TurnRight, ViewCorner, ViewFront, ViewLeft, ViewRear, ViewRight,
+};
 pub use view::{Lens, RackDesigner, RackEvent, Schedule};

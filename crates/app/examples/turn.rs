@@ -1,0 +1,66 @@
+//! Times the racks in 3D while the view turns: twenty full racks, 800 cables.
+//!
+//! `cargo run -p nexmap-app --release --features frames --example turn`
+
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use gpui_kit::{component::ThemeMode, platform::current_headless_renderer, *};
+use nexmap_app::{assets::Assets, rack, theme};
+
+const FRAMES: usize = 120;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    for view in ["row", "all", "rear", "near"] {
+        let text = Arc::new(gpui_renderer_wgpu::CosmicTextSystem::new(theme::SANS));
+        let mut cx = HeadlessAppContext::with_platform(text, Arc::new(Assets), current_headless_renderer);
+        cx.allow_parking();
+        cx.update(|cx| {
+            init(cx);
+            theme::init(ThemeMode::Dark, cx);
+            rack::init(cx);
+        });
+        let mut designer = None;
+        let window = cx.open_window(size(px(1440.), px(900.)), |window, cx| {
+            let made = rack::busy_hall(view, window, cx);
+            designer = Some(made.clone());
+            cx.new(|cx| component::Root::new(made, window, cx))
+        })?;
+        let designer = designer.ok_or("no designer")?;
+        for _ in 0..3 {
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))?;
+        }
+        for turning in [true, false] {
+            // Long enough for full detail to come back.
+            std::thread::sleep(Duration::from_millis(200));
+            let mut times = Vec::with_capacity(FRAMES);
+            for _ in 0..FRAMES {
+                let start = Instant::now();
+                cx.update_window(window.into(), |_, window, cx| {
+                    designer.update(
+                        cx,
+                        |racks, cx| {
+                            if turning { racks.turn_room(0.004, 0., cx) } else { cx.notify() }
+                        },
+                    );
+                    window.draw(cx).clear(cx);
+                })?;
+                times.push(start.elapsed());
+            }
+            times.sort();
+            let at =
+                |share: f64| times.get((share * (FRAMES - 1) as f64) as usize).copied().unwrap_or_default();
+            println!(
+                "{view} {}: median {:.1?}, 19 in 20 under {:.1?}, slowest {:.1?}",
+                if turning { "turning" } else { "at rest, all drawn again" },
+                at(0.5),
+                at(0.95),
+                at(1.)
+            );
+        }
+    }
+    Ok(())
+}
