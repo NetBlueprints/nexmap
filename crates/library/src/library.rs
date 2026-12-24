@@ -116,7 +116,7 @@ impl Library {
             Err(e) => return Err(e),
         };
         let folder = chosen_folder(&data).unwrap_or(library);
-        let folder = fs::canonicalize(&folder).unwrap_or(folder);
+        let folder = dunce::canonicalize(&folder).unwrap_or(folder);
         let mut this = Self { conn, data, folder, keys: HashMap::new(), _in_use: in_use };
         this.finish_chores();
         if chore_due(&this.conn, "scan")? {
@@ -134,7 +134,7 @@ impl Library {
     /// Chooses another library folder. No file is moved. Call `rescan` to fill it in.
     pub fn set_library_folder(&mut self, folder: &Path) -> Result<()> {
         fs::create_dir_all(folder).map_err(|e| Error::io("create", folder, e))?;
-        let folder = fs::canonicalize(folder).map_err(|e| Error::io("open", folder, e))?;
+        let folder = dunce::canonicalize(folder).map_err(|e| Error::io("open", folder, e))?;
         // Kept beside the catalogue, not in it, so a rebuild knows where to look.
         let text = serde_json::json!({ "folder": path_text(&folder)? }).to_string();
         files::write(&self.data.join(PLACES_FILE), text.as_bytes(), Expect::Anything)?;
@@ -551,7 +551,7 @@ impl Library {
             return Err(Error::NotInTrash);
         }
         let _lock = self.edit_lock(project)?;
-        let real = match fs::canonicalize(&row.path) {
+        let real = match dunce::canonicalize(&row.path) {
             Ok(real) => real,
             Err(e) if e.kind() == ErrorKind::NotFound => {
                 self.purge(project)?;
@@ -657,7 +657,7 @@ pub(crate) fn plain_path(path: &Path) -> Result<PathBuf> {
     let (Some(folder), Some(name)) = (full.parent(), full.file_name()) else {
         return Err(Error::BadPath("Choose a file name.".into()));
     };
-    let folder = fs::canonicalize(folder).map_err(|e| Error::io("open", folder, e))?;
+    let folder = dunce::canonicalize(folder).map_err(|e| Error::io("open", folder, e))?;
     let plain = folder.join(name);
     path_text(&plain)?;
     Ok(plain)
@@ -667,7 +667,7 @@ pub(crate) fn plain_path(path: &Path) -> Result<PathBuf> {
 /// a link that leads nowhere, stays as it is.
 pub(crate) fn real_path(path: &Path) -> Result<PathBuf> {
     let plain = plain_path(path)?;
-    match fs::canonicalize(&plain) {
+    match dunce::canonicalize(&plain) {
         Ok(real) => path_text(&real).map(PathBuf::from),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(plain),
         Err(e) => Err(Error::io("open", plain, e)),

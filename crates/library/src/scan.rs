@@ -52,7 +52,7 @@ impl Library {
     /// copies. No file is changed. Quick when little has: unchanged files are not read.
     pub fn rescan(&mut self) -> Result<ScanReport> {
         let mut report = ScanReport::default();
-        let root = fs::canonicalize(self.library_folder()).unwrap_or(self.library_folder().to_owned());
+        let root = dunce::canonicalize(self.library_folder()).unwrap_or(self.library_folder().to_owned());
         let mut paths = walk(&root, &mut report);
 
         let rows: HashMap<Id, Entry> = self
@@ -71,7 +71,11 @@ impl Library {
         let elsewhere: HashSet<PathBuf> = known
             .filter(|p| !seen.contains(*p) && p.exists())
             .map(|p| {
-                if files::is_link(p) { fs::canonicalize(p).unwrap_or_else(|_| p.clone()) } else { p.clone() }
+                if files::is_link(p) {
+                    dunce::canonicalize(p).unwrap_or_else(|_| p.clone())
+                } else {
+                    p.clone()
+                }
             })
             .filter(|p| !seen.contains(p))
             .collect();
@@ -238,7 +242,7 @@ impl Library {
     /// Returns its project, which may be one the library already had.
     pub fn add_file(&mut self, path: &Path) -> Result<Id> {
         // A link is followed, so that the project is the file and not the link.
-        let path = plain_path(&fs::canonicalize(path).map_err(|e| Error::io("open", path, e))?)?;
+        let path = plain_path(&dunce::canonicalize(path).map_err(|e| Error::io("open", path, e))?)?;
         let (identity, stamp) = identify(&path)?;
         let tx = self.write()?;
         let here = |sql: &str, key: &dyn rusqlite::ToSql| tx.query_row(sql, [key], |r| id(r, 0)).optional();

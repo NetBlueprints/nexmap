@@ -257,14 +257,15 @@ fn an_outside_change_is_never_overwritten_unasked() {
     let mut library = place.open();
     let Opened { mut project, mut document, .. } = create(&mut library, "Office");
     let mut theirs = document.clone();
-    theirs.project.name = "Theirs".into();
+    // A different length, as clocks on some systems tick too slowly to tell two writes apart.
+    theirs.project.name = "Theirs now".into();
     fs::write(project.path(), nexmap_model::to_json(&theirs).unwrap()).unwrap();
     // Even once a scan has caught up with it, this session has not.
     assert_eq!(library.rescan().unwrap().changed, [project.id().clone()]);
     document.project.name = "Mine".into();
     let error = library.save(&mut project, &document, OnConflict::Stop).unwrap_err();
     assert!(matches!(error, Error::Conflict { .. }));
-    assert_eq!(read_design(project.path()).project.name, "Theirs");
+    assert_eq!(read_design(project.path()).project.name, "Theirs now");
 
     // Replacing it on purpose keeps what was there as a version.
     let _ = library.save(&mut project, &document, OnConflict::Replace).unwrap();
@@ -648,7 +649,8 @@ fn trash_leaves_the_file_and_only_an_explicit_delete_removes_it() {
     let place = Place::new();
     let mut library = place.open();
     let id = create(&mut library, "Office").project.id().clone();
-    let path = place.files().join("Office.nexmap");
+    // As the library knows it: a temporary folder can have two names.
+    let path = dunce::canonicalize(place.files()).unwrap().join("Office.nexmap");
     assert!(matches!(library.delete_forever(&id), Err(Error::NotInTrash)));
     library.trash_project(&id).unwrap();
     library.rescan().unwrap();
@@ -1045,7 +1047,7 @@ fn swollen(place: &Place, library: &mut Library, count: usize) -> Id {
     let extra = format!(",\"extra\":{}{}0{}", "[".repeat(60), "0,".repeat(count), "]".repeat(60));
     text.insert_str(text.rfind('}').unwrap(), &extra);
     fs::write(&path, &text).unwrap();
-    assert!(path.starts_with(fs::canonicalize(place.files()).unwrap()));
+    assert!(path.starts_with(dunce::canonicalize(place.files()).unwrap()));
     id
 }
 
@@ -1139,7 +1141,7 @@ mod links {
         let made = create(library, "Office");
         let (id, link) = (made.project.id().clone(), made.project.path().to_owned());
         drop(made);
-        let real = fs::canonicalize(place.dir.path()).unwrap().join("synced.nexmap");
+        let real = dunce::canonicalize(place.dir.path()).unwrap().join("synced.nexmap");
         fs::rename(&link, &real).unwrap();
         symlink("../synced.nexmap", &link).unwrap();
         (id, link, real)
@@ -1315,4 +1317,16 @@ fn two_running_apps_share_a_library_without_losing_anything() {
     assert!(turns > 0);
     let check: String = library.conn.query_row("PRAGMA integrity_check", [], |r| r.get(0)).unwrap();
     assert_eq!(check, "ok");
+}
+
+#[test]
+fn paths_are_kept_in_the_form_people_know() {
+    let place = Place::new();
+    let mut library = place.open();
+    let path = create(&mut library, "Office").project.path().to_owned();
+    library.rescan().unwrap();
+    let listed = library.projects(&ProjectFilter::default()).unwrap().remove(0).path;
+    for path in [&path, &listed, library.library_folder()] {
+        assert!(!path.to_string_lossy().starts_with(r"\\?\"), "{}", path.display());
+    }
 }

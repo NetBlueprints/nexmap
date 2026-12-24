@@ -53,7 +53,7 @@ pub fn write(path: &Path, bytes: &[u8], replace: bool) -> Result<(), String> {
         _ => format!("{name} could not be written. {error}"),
     };
     // A link is followed to the file it names, rather than replaced.
-    let target = if replace { fs::canonicalize(path).map_err(&explain)? } else { path.to_owned() };
+    let target = if replace { dunce::canonicalize(path).map_err(&explain)? } else { path.to_owned() };
     let permissions = if replace {
         // A rename would get round a read-only mark, so the mark is tried first.
         fs::OpenOptions::new().write(true).open(&target).map_err(&explain)?;

@@ -21,6 +21,11 @@ fn file(url: &str) -> Option<PathBuf> {
 }
 
 fn main() {
+    // Also how the packages are tested: it needs every library, but no screen.
+    if std::env::args_os().nth(1).is_some_and(|arg| arg == "--version" || arg == "-V") {
+        println!("NexMap {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     let (asked, mut requests) = mpsc::unbounded::<Vec<PathBuf>>();
     // Linux and Windows name the file on the command line…
     let named: Vec<PathBuf> =

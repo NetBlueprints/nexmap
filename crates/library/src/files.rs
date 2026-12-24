@@ -85,7 +85,7 @@ pub(crate) struct Staged {
 pub(crate) fn stage(path: &Path, bytes: &[u8]) -> Result<Staged> {
     let fail = |e| Error::io("save", path, e);
     // Write through a link to the file it names, rather than replacing the link.
-    let target = match fs::canonicalize(path) {
+    let target = match dunce::canonicalize(path) {
         Ok(target) => target,
         Err(e) if e.kind() == ErrorKind::NotFound => path.to_owned(),
         Err(e) => return Err(fail(e)),

@@ -185,7 +185,7 @@ fn another_library_folder_moves_no_files(cx: &mut TestAppContext) {
     view.update(cx, |view, cx| view.move_to(elsewhere.clone(), cx));
     settle(cx);
     let folder = bench.store.read_with(cx, |s, _| s.now(|l| Ok(l.library_folder().to_owned()))).unwrap();
-    assert_eq!(folder, elsewhere.canonicalize().unwrap());
+    assert_eq!(folder, dunce::canonicalize(&elsewhere).unwrap());
     assert_eq!(std::fs::read_dir(bench.folder.path().join("designs")).unwrap().count(), 1);
 }
 

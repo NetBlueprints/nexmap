@@ -46,6 +46,7 @@ nexmap-library.workspace = true
 nexmap-plan.workspace = true
 nexmap-rack.workspace = true
 nexmap-model.workspace = true
+dunce = "1.0.5"
 
 [dev-dependencies]
 zip = { version = "9.10", default-features = false, features = ["deflate-flate2"] }

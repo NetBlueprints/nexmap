@@ -394,7 +394,8 @@ impl Library {
         let mut rows = others.query([project.as_str()])?;
         while let Some(r) = rows.next()? {
             let other = PathBuf::from(r.get::<_, String>(0)?);
-            if other == real || (files::is_link(&other) && fs::canonicalize(&other).is_ok_and(|o| o == real))
+            if other == real
+                || (files::is_link(&other) && dunce::canonicalize(&other).is_ok_and(|o| o == real))
             {
                 return Ok(true);
             }
@@ -434,7 +435,7 @@ impl Library {
         let text = path_text(&to)?;
         let _edit = self.edit_lock(project)?;
         let row = entry(&self.conn, project)?;
-        let from = fs::canonicalize(&row.path).map_err(|e| Error::io("move", &row.path, e))?;
+        let from = dunce::canonicalize(&row.path).map_err(|e| Error::io("move", &row.path, e))?;
         files::relocate(&from, &to)?;
         if files::is_link(&row.path) {
             let _ = fs::remove_file(&row.path);

@@ -18,7 +18,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: Linux, os: ubuntu-24.04 }
+          # An older system on purpose: what is built here also runs on newer ones.
+          - { name: Linux, os: ubuntu-22.04 }
+          - { name: Linux ARM, os: ubuntu-22.04-arm }
           - { name: macOS, os: macos-15 }
           - { name: Windows, os: windows-2022 }
     defaults:
@@ -30,7 +32,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y clang cmake libfontconfig-dev libwayland-dev \
-            libxkbcommon-x11-dev libx11-xcb-dev libssl-dev libzstd-dev libasound2-dev
+            libxkbcommon-x11-dev libx11-xcb-dev libssl-dev libzstd-dev libasound2-dev \
+            rpm flatpak flatpak-builder
       - name: Install Rust
         run: |
           rustup toolchain install 1.100 --profile minimal
@@ -46,9 +49,41 @@ jobs:
           echo "version=$version" >>"$GITHUB_OUTPUT"
       - name: Build
         run: cargo build --release --locked -p nexmap-app
+      - name: Fetch the AppImage tools
+        if: runner.os == 'Linux'
+        run: |
+          tool="appimagetool-$(uname -m).AppImage" runtime="runtime-$(uname -m)"
+          base=https://github.com/AppImage
+          curl -fsSLO "$base/appimagetool/releases/download/1.9.1/$tool"
+          curl -fsSLO "$base/type2-runtime/releases/download/20251108/$runtime"
+          grep -E "  ($tool|$runtime)\$" packaging/linux/appimage.sha256 | sha256sum -c -
+          chmod +x "$tool"
+          echo "APPIMAGETOOL=$PWD/$tool" >>"$GITHUB_ENV"
+          echo "APPIMAGE_RUNTIME=$PWD/$runtime" >>"$GITHUB_ENV"
       - name: Package for Linux
         if: runner.os == 'Linux'
         run: packaging/linux/package.sh target/release/nexmap "${{ steps.version.outputs.version }}" dist
+      - name: Package for Arch
+        if: runner.os == 'Linux' && runner.arch == 'X64'
+        run: |
+          docker run --rm -e PKGVER="${{ steps.version.outputs.version }}" -e STAGE=/work/stage \
+            -v "$PWD:/work:ro" -v "$PWD/dist:/out" archlinux:base-devel bash -euc '
+              useradd -m build
+              install -d -o build /tmp/pkg
+              cp /work/packaging/linux/PKGBUILD /tmp/pkg/
+              cd /tmp/pkg
+              runuser -u build -- env PKGVER="$PKGVER" STAGE="$STAGE" PKGDEST=/tmp/pkg makepkg --nodeps
+              cp /tmp/pkg/*.pkg.tar.zst "/out/nexmap-$PKGVER-linux-x86_64.pkg.tar.zst"'
+      - name: Package for Flatpak
+        if: runner.os == 'Linux'
+        run: |
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak-builder --user --install-deps-from=flathub --repo=flatpak-repo flatpak-build \
+            packaging/linux/xyz.nexmap.NexMap.yml
+          flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo flatpak-repo \
+            "dist/nexmap-${{ steps.version.outputs.version }}-linux-$(uname -m).flatpak" xyz.nexmap.NexMap
+          flatpak install --user -y --noninteractive dist/*.flatpak
+          flatpak run xyz.nexmap.NexMap --version
       - name: Package for macOS
         if: runner.os == 'macOS'
         run: packaging/macos/package.sh target/release/nexmap "${{ steps.version.outputs.version }}" dist
@@ -60,14 +95,42 @@ jobs:
             //DOut="$(cygpath -w "$PWD/dist")" packaging/windows/nexmap.iss
       - uses: actions/upload-artifact@v4
         with:
-          name: nexmap-${{ runner.os }}
+          name: nexmap-${{ runner.os }}-${{ runner.arch }}
           path: dist/*
           if-no-files-found: error
+
+  install:
+    name: Install on ${{ matrix.image }}
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { image: "ubuntu:22.04", kind: deb }
+          - { image: "ubuntu:24.04", kind: deb }
+          - { image: "debian:12", kind: deb }
+          - { image: "debian:13", kind: deb }
+          - { image: "fedora:latest", kind: rpm }
+          - { image: "opensuse/tumbleweed", kind: rpm }
+          - { image: "archlinux:latest", kind: pkg.tar.zst }
+          - { image: "ubuntu:24.04", kind: AppImage }
+          - { image: "fedora:latest", kind: AppImage }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: nexmap-Linux-X64, path: dist }
+      - name: Install it and start it
+        env:
+          IMAGE: ${{ matrix.image }}
+          KIND: ${{ matrix.kind }}
+        run: docker run --rm -v "$PWD/dist:/dist:ro" -v "$PWD/packaging/linux:/test:ro" "$IMAGE" sh /test/try.sh "$KIND"
 
   draft:
     name: Draft release
     if: startsWith(github.ref, 'refs/tags/')
-    needs: package
+    needs: [package, install]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

@@ -1,0 +1,17 @@
+# Packs the files that package.sh has laid out, for Arch and its relatives.
+# Run by the release workflow, with STAGE and PKGVER set.
+pkgname=nexmap
+pkgver=$PKGVER
+pkgrel=1
+pkgdesc='Draw your network and see it think: a private, offline network and rack designer'
+arch=(x86_64)
+url='https://github.com/NetBlueprints/nexmap'
+license=(MIT OFL-1.1)
+depends=(alsa-lib gcc-libs glibc hicolor-icon-theme libxcb libxkbcommon libxkbcommon-x11 vulkan-icd-loader)
+optdepends=('vulkan-driver: draws the interface'
+            'xdg-desktop-portal: file dialogs')
+options=(!strip !debug)
+
+package() {
+  cp -a "$STAGE/." "$pkgdir/"
+}

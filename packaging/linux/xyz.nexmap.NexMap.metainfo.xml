@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>xyz.nexmap.NexMap</id>
+  <name>NexMap</name>
+  <summary>Draw your network and see it think</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <developer id="io.github.netblueprints"><name>NetBlueprints</name></developer>
+  <description>
+    <p>
+      NexMap designs networks and server racks. It understands what you draw: it checks
+      addresses, finds single points of failure and shows what would break, while you work.
+    </p>
+    <ul>
+      <li>Draw networks with 35 kinds of device, and racks with real-size gear</li>
+      <li>Test what happens when a device or a power feed fails</li>
+      <li>Keep projects in order with folders, tags, tasks and versions</li>
+      <li>Import spreadsheets, Visio and draw.io files, and what your switches print</li>
+      <li>Export pictures, PDF, documentation, cable labels and device configurations</li>
+    </ul>
+    <p>No account, no cloud and no telemetry. NexMap never opens a network connection.</p>
+  </description>
+  <launchable type="desktop-id">xyz.nexmap.NexMap.desktop</launchable>
+  <url type="homepage">https://github.com/NetBlueprints/nexmap</url>
+  <url type="bugtracker">https://github.com/NetBlueprints/nexmap/issues</url>
+  <provides>
+    <binary>nexmap</binary>
+    <mediatype>application/x-nexmap</mediatype>
+  </provides>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-12-24"/>
+  </releases>
+</component>
