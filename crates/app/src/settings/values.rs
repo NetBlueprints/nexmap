@@ -218,6 +218,8 @@ pub struct Settings {
     pub name: String,
     /// Shortcuts changed by hand: an action's name, and its keys or nothing.
     pub keys: BTreeMap<String, String>,
+    /// The look last chosen for each type of device, for the next one.
+    pub looks: BTreeMap<String, String>,
 }
 
 impl Default for Settings {
@@ -245,6 +247,7 @@ impl Default for Settings {
             updates: Updates::default(),
             name: String::new(),
             keys: BTreeMap::new(),
+            looks: BTreeMap::new(),
         }
     }
 }
@@ -376,6 +379,16 @@ impl Settings {
                 .filter_map(|(action, keys)| Some((action.clone(), keys.as_str()?.to_owned())))
                 .filter(|(_, keys)| keys.len() <= LONGEST_KEYS)
                 .collect(),
+            looks: stored["deviceLooks"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter_map(|(kind, look)| {
+                    // Only what this version can draw. The rest would never be offered.
+                    let look = nexmap_model::DeviceType::from(kind.as_str()).look(look.as_str()?)?;
+                    Some((kind.clone(), look.key.to_owned()))
+                })
+                .collect(),
         }
     }
 
@@ -403,6 +416,7 @@ impl Settings {
             "motion": self.motion.word(),
             "updates": self.updates.word(),
             "keys": self.keys,
+            "deviceLooks": self.looks,
         })
     }
 
@@ -475,6 +489,7 @@ impl Settings {
                 self.show_ports = usual.show_ports;
                 (self.link_shape, self.link_arrow) = (usual.link_shape, usual.link_arrow);
                 self.minimap = usual.minimap;
+                self.looks.clear();
             }
             Section::Pointer => {
                 (self.wheel, self.zoom_speed) = (usual.wheel, usual.zoom_speed);
@@ -535,6 +550,7 @@ mod tests {
             motion: Motion::Less,
             updates: Updates::Automatic,
             name: "Robin".into(),
+            looks: [("camera".to_owned(), "dome".to_owned())].into(),
             keys: [("canvas::Fit".to_owned(), "ctrl-9".to_owned())].into(),
         }
     }
@@ -574,7 +590,8 @@ being read, so do these in order. docs/FORMAT.md says more about each.
     const SHAPE: &str = "form number, spark text, density text, text text, grid text, snap yes or no, \
         nameSize text, showAddresses yes or no, showLinkNames yes or no, showPorts yes or no, \
         linkShape text, linkArrow text, minimap yes or no, wheel text, zoomSpeed number, \
-        zoomReversed yes or no, sound yes or no, volume number, motion text, updates text, keys list";
+        zoomReversed yes or no, sound yes or no, volume number, motion text, updates text, keys list, \
+        deviceLooks list";
 
     #[test]
     fn what_is_stored_changes_only_with_its_form() {

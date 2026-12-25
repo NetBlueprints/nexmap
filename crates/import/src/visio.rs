@@ -20,7 +20,7 @@ use nexmap_model::{
 use crate::{
     ImportError,
     archive::{Archive, Budget},
-    kinds::{guess_type, type_from_stencil},
+    kinds::{fit_look, guess_type, type_from_stencil},
     limits,
     preview::{Change, Edit, Group, ORIGIN, Plan, new_device},
     text::{Notes, clip, count, decode, long, pattern, short, thousands, tidy},
@@ -765,7 +765,8 @@ impl Drawing {
             kind.label().to_owned()
         };
         let data = shape.data.clone();
-        let device = new_device(kind, name);
+        let mut device = new_device(kind, name);
+        fit_look(&mut device, &shape.stencil);
         Device {
             x: pixels(x - device.width / 2.),
             y: pixels(y - device.height / 2.),

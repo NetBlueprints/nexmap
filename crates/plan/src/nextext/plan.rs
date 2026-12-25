@@ -366,7 +366,15 @@ fn edit_device(d: &mut Device, line: &DeviceLine, changes: &mut Changes) {
     let unspoken = matches!(d.device_type, DeviceType::Other(_)) && line.device_type == DeviceType::Generic;
     if d.device_type != line.device_type && !unspoken {
         note(changes, "type", d.device_type.as_str(), line.device_type.as_str());
-        d.device_type = line.device_type.clone();
+        d.set_type(line.device_type.clone());
+    }
+    // Like the rest of what the text always carries: a look that is gone was removed.
+    let look = find(a, "look").unwrap_or("");
+    let before = d.look_word().unwrap_or("").to_owned();
+    d.set_look(look);
+    let after = d.look_word().unwrap_or("");
+    if before != after {
+        note(changes, "look", &before, after);
     }
     let name = find(a, "name").unwrap_or(&line.handle);
     if d.name != name {
@@ -600,6 +608,37 @@ mod tests {
     fn changes<T>(updates: &[Update<T>]) -> Vec<String> {
         let show = |c: &FieldChange| format!("{}: {} -> {}", c.field, c.before, c.after);
         updates.iter().flat_map(|u| u.changes.iter().map(show)).collect()
+    }
+
+    #[test]
+    fn every_type_and_look_survives_as_text() {
+        let mut doc = Document::new("Looks");
+        for kind in DeviceType::ALL {
+            add(&mut doc, kind.clone(), &format!("{kind} usual"));
+            for look in kind.looks() {
+                let name = format!("{kind} {}", look.key);
+                add_with(&mut doc, kind.clone(), &name, |d| d.look = Some(look.key.into()));
+            }
+        }
+        add_with(&mut doc, DeviceType::Camera, "later", |d| d.look = Some("holographic".into()));
+        let parsed = parse(&serialise(&doc));
+        assert_eq!(parsed.problems.len(), 1, "only the look nobody here knows: {:?}", parsed.problems);
+        assert_eq!(plan(&doc, &parsed), NexTextPlan::default());
+        // Read afresh, everything looks the same.
+        let fresh = plan(&Document::new("New"), &parsed);
+        for device in &fresh.add_devices {
+            let old = doc.devices.iter().find(|d| d.name == device.name).unwrap();
+            assert_eq!((&device.device_type, device.look_word()), (&old.device_type, old.look_word()));
+        }
+    }
+
+    #[test]
+    fn a_look_is_changed_and_taken_away_in_text() {
+        let mut doc = branch();
+        doc.devices.update("SW1", |d| d.look = Some("stack".into()));
+        let changed = edit(&doc, "look=stack", "look=48-port");
+        assert_eq!(changed.update_devices[0].after.look.as_deref(), Some("rack-48"));
+        assert_eq!(edit(&doc, " look=stack", "").update_devices[0].after.look, None);
     }
 
     #[test]

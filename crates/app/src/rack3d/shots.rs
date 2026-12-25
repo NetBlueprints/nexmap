@@ -9,7 +9,7 @@ use nexmap_rack::{
 
 use super::super::{
     floor::Hit,
-    shots::{Set, build, full, named, select, site},
+    shots::{Set, build, every_gear, full, named, select, site},
     view::{Lens, RackDesigner},
 };
 use crate::frames::Shot;
@@ -43,6 +43,7 @@ pub fn shots() -> Vec<Shot> {
     };
     add("row", 1440., 900., site, |this, _, cx| row(this, cx));
     add("row-small", 880., 600., site, |this, _, cx| row(this, cx));
+    add("gear", 2000., 1200., every_gear, |this, _, cx| row(this, cx));
     add("one", 1440., 900., site, |this, _, cx| single(this, "core", cx));
     add("one-small", 880., 600., site, |this, _, cx| single(this, "core", cx));
     add("front", 1440., 900., site, |this, _, cx| {

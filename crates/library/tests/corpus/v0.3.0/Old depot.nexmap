@@ -1,7 +1,7 @@
 {
   "schemaVersion": 8,
   "madeWith": "nexmap-desktop",
-  "appVersion": "0.2.0",
+  "appVersion": "0.3.0",
   "project": {
     "id": "project-old-depot",
     "name": "Old depot",
@@ -67,6 +67,7 @@
       "id": "device-router",
       "kind": "device",
       "type": "router",
+      "look": "dome",
       "name": "Kestrel 0",
       "x": 0.5,
       "y": 0,
@@ -175,6 +176,7 @@
       "id": "device-switch",
       "kind": "device",
       "type": "switch",
+      "look": "dome",
       "name": "Kestrel 1",
       "x": 120.5,
       "y": 0,
@@ -283,6 +285,7 @@
       "id": "device-firewall",
       "kind": "device",
       "type": "firewall",
+      "look": "dome",
       "name": "Kestrel 2",
       "x": 240.5,
       "y": 0,

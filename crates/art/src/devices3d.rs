@@ -1,7 +1,6 @@
 //! The device models. Each is a thin-walled paper object with a cut top edge,
 //! ink lines and one blue part. The outline alone should say what it is.
 
-use crate::Device;
 use crate::model::LedKind::{Activity, Link, Power};
 use crate::model::{Line, Material};
 use crate::path::Pt;
@@ -11,51 +10,10 @@ use std::f32::consts::PI;
 
 const BODY: Skin = Skin::Body;
 
-/// Draws a device into the builder.
-pub(crate) fn build(device: Device, b: &mut Builder) {
-    match device {
-        Device::Router => router(b),
-        Device::Switch => switch(b),
-        Device::Firewall => firewall(b),
-        Device::AccessPoint => access_point(b),
-        Device::WirelessController => wireless_controller(b),
-        Device::Server => server(b),
-        Device::Storage => storage(b),
-        Device::LoadBalancer => load_balancer(b),
-        Device::EndUser => desktop(b),
-        Device::Printer => printer(b),
-        Device::Iot => iot(b),
-        Device::Isp => isp(b),
-        Device::Cloud => cloud(b),
-        Device::Vm => vm(b),
-        Device::Container => container(b),
-        Device::Rack => rack(b),
-        Device::PatchPanel => patch_panel(b),
-        Device::Ups => ups(b),
-        Device::Camera => camera(b),
-        Device::Laptop => laptop(b),
-        Device::IpPhone => ip_phone(b),
-        Device::Mobile => mobile(b),
-        Device::Modem => modem(b),
-        Device::Nas => nas(b),
-        Device::Vpc => vpc(b),
-        Device::CloudSubnet => cloud_subnet(b),
-        Device::InternetGateway => internet_gateway(b),
-        Device::NatGateway => nat_gateway(b),
-        Device::RouteTable => route_table(b),
-        Device::SecurityGroup => security_group(b),
-        Device::VpnGateway => vpn_gateway(b),
-        Device::Kubernetes => kubernetes(b),
-        Device::ManagedDb => managed_db(b),
-        Device::ObjectStorage => object_storage(b),
-        Device::Generic => generic(b),
-    }
-}
-
 // ---- shared parts ---------------------------------------------------------
 
 /// Low feet under a case.
-fn feet(b: &mut Builder, [x, y]: Pt, [w, d]: Pt) {
+pub(crate) fn feet(b: &mut Builder, [x, y]: Pt, [w, d]: Pt) {
     if b.high() {
         for (fx, fy) in [(x + 3., y + d - 6.), (x + w - 6., y + d - 6.), (x + w - 6., y + 3.)] {
             b.cube([fx, fy, 0.], [3., 3., 1.2], Skin::Of(Port));
@@ -64,7 +22,7 @@ fn feet(b: &mut Builder, [x, y]: Pt, [w, d]: Pt) {
 }
 
 /// A fan behind a round guard.
-fn fan(b: &mut Builder, f: Face, c: Pt, r: f32) {
+pub(crate) fn fan(b: &mut Builder, f: Face, c: Pt, r: f32) {
     b.disc(f, c, r, Port, 0., Line::Fine);
     if b.high() {
         for i in 0..5 {
@@ -78,7 +36,7 @@ fn fan(b: &mut Builder, f: Face, c: Pt, r: f32) {
 }
 
 /// A drive carrier with a handle and its own light.
-fn drive(b: &mut Builder, f: Face, at: Pt, size: Pt, live: bool) {
+pub(crate) fn drive(b: &mut Builder, f: Face, at: Pt, size: Pt, live: bool) {
     b.panel(f, at, size, Body, 0.35);
     let tall = size[1] > size[0];
     if b.high() {
@@ -99,7 +57,7 @@ fn drive(b: &mut Builder, f: Face, at: Pt, size: Pt, live: bool) {
 }
 
 /// The wide, flat outline shared by the two cloud shapes: x, z from the base.
-fn cloud_profile(b: &Builder, w: f32) -> Vec<Pt> {
+pub(crate) fn cloud_profile(b: &Builder, w: f32) -> Vec<Pt> {
     let k = w / 48.;
     let n = b.pick(8, 11, 16);
     let mut out = vec![[10., 0.], [38., 0.]];
@@ -109,20 +67,20 @@ fn cloud_profile(b: &Builder, w: f32) -> Vec<Pt> {
     out.iter().skip(2).map(|p| [p[0] * k, p[1] * k]).collect()
 }
 
-fn small_cloud(b: &mut Builder, at: V3, w: f32, depth: f32, skin: Skin) -> Face {
+pub(crate) fn small_cloud(b: &mut Builder, at: V3, w: f32, depth: f32, skin: Skin) -> Face {
     let profile: Vec<Pt> = cloud_profile(b, w).iter().map(|p| [p[0] + at[0], p[1] + at[2]]).collect();
     let f = b.prism(Axis::Y, &profile, at[1], at[1] + depth, skin);
     Face { o: f.at([at[0], at[2]]), ..f }
 }
 
 /// A flat plate for things that have no case of their own.
-fn plate(b: &mut Builder, w: f32, d: f32) -> Face {
+pub(crate) fn plate(b: &mut Builder, w: f32, d: f32) -> Face {
     b.slab([0., 0., 0.], [w, d, 2.4], 4., BODY).top
 }
 
 // ---- network --------------------------------------------------------------
 
-fn router(b: &mut Builder) {
+pub(crate) fn router(b: &mut Builder) {
     feet(b, [0., 0.], [44., 30.]);
     for x in [6., 38.] {
         if b.mid() {
@@ -160,7 +118,7 @@ fn router(b: &mut Builder) {
     }
 }
 
-fn switch(b: &mut Builder) {
+pub(crate) fn switch(b: &mut Builder) {
     if b.mid() {
         b.cube([-4., 24.6, 1.2], [4., 1.4, 8.6], Skin::Of(Metal));
     }
@@ -213,7 +171,7 @@ fn switch(b: &mut Builder) {
     }
 }
 
-fn firewall(b: &mut Builder) {
+pub(crate) fn firewall(b: &mut Builder) {
     let case = b.bevel([0., 0., 0.], [50., 20., 7.], 0.8, BODY);
     if b.mid() {
         for i in 0..b.pick(4, 4, 6) {
@@ -256,7 +214,7 @@ fn firewall(b: &mut Builder) {
     }
 }
 
-fn access_point(b: &mut Builder) {
+pub(crate) fn access_point(b: &mut Builder) {
     b.cylinder([0., 0., 0.], 18., 2., Skin::Of(Metal));
     b.group(|b| {
         let n = b.pick(20, 28, 48);
@@ -279,7 +237,7 @@ fn access_point(b: &mut Builder) {
     b.waves([0., 0., 15.], &[8., 14.5, 21.], b.pick(2.6, 2.1, 1.8), Print);
 }
 
-fn wireless_controller(b: &mut Builder) {
+pub(crate) fn wireless_controller(b: &mut Builder) {
     let case = b.bevel([0., 0., 0.], [56., 24., 8.], 0.9, BODY);
     for i in 0..b.pick(0, 6, 8) {
         let pitch = b.pick(8., 5., 4.2);
@@ -301,7 +259,7 @@ fn wireless_controller(b: &mut Builder) {
     b.waves([28., 12., 16.], &[5.5, 11.], b.pick(2.4, 1.9, 1.6), Print);
 }
 
-fn load_balancer(b: &mut Builder) {
+pub(crate) fn load_balancer(b: &mut Builder) {
     let case = b.bevel([0., 0., 0.], [54., 34., 7.], 0.9, BODY);
     b.led(case.front, [4., 2.], [2.6, 2.6], Power);
     if b.mid() {
@@ -330,7 +288,7 @@ fn load_balancer(b: &mut Builder) {
     }
 }
 
-fn modem(b: &mut Builder) {
+pub(crate) fn modem(b: &mut Builder) {
     b.slab([-3., -1., 0.], [17., 30., 2.], 4., Skin::Of(Metal));
     let lead = curve([5.5, 1., 24.], [5.5, -12., 26.], [5.5, -14., 1.], [22., -14., 1.], b.pick(8, 10, 20));
     b.tube(&lead, 1., Port);
@@ -355,7 +313,7 @@ fn modem(b: &mut Builder) {
     }
 }
 
-fn patch_panel(b: &mut Builder) {
+pub(crate) fn patch_panel(b: &mut Builder) {
     let plate = b.cube([0., 10., 5.], [60., 2.4, 17.], BODY);
     let f = plate.front;
     let count = b.pick(6, 12, 12);
@@ -398,7 +356,7 @@ fn patch_panel(b: &mut Builder) {
     }
 }
 
-fn isp(b: &mut Builder) {
+pub(crate) fn isp(b: &mut Builder) {
     let ground = b.cylinder([0., 0., 0.], 17., 2., BODY);
     b.disc(ground, [0., 0.], 13.6, BodyTop, -0.1, Line::Fine);
     b.group(|b| {
@@ -444,7 +402,7 @@ fn isp(b: &mut Builder) {
 
 // ---- compute and storage --------------------------------------------------
 
-fn server(b: &mut Builder) {
+pub(crate) fn server(b: &mut Builder) {
     feet(b, [0., 0.], [42., 34.]);
     for i in 0..3 {
         let z = 1.2 + i as f32 * 12.6;
@@ -478,7 +436,7 @@ fn server(b: &mut Builder) {
     }
 }
 
-fn storage(b: &mut Builder) {
+pub(crate) fn storage(b: &mut Builder) {
     let case = b.bevel([0., 0., 0.], [52., 30., 26.], 1., BODY);
     let f = case.front;
     b.panel(f, [2., 2.], [48., 21.6], Port, 0.2);
@@ -506,7 +464,7 @@ fn storage(b: &mut Builder) {
     }
 }
 
-fn nas(b: &mut Builder) {
+pub(crate) fn nas(b: &mut Builder) {
     feet(b, [0., 0.], [30., 28.]);
     let case = b.slab([0., 0., 1.2], [30., 28., 31.], 4., BODY);
     let f = case.front;
@@ -525,7 +483,7 @@ fn nas(b: &mut Builder) {
     b.vents(case.side, [6., 9.], [16., 14.], count);
 }
 
-fn rack(b: &mut Builder) {
+pub(crate) fn rack(b: &mut Builder) {
     for (x, y) in [(1., 25.), (24., 25.), (24., 1.)] {
         b.cube([x, y, 0.], [3., 3., 2.], Skin::Of(Port));
     }
@@ -582,7 +540,7 @@ fn rack(b: &mut Builder) {
     }
 }
 
-fn ups(b: &mut Builder) {
+pub(crate) fn ups(b: &mut Builder) {
     let case = b.slab([0., 0., 0.], [21., 34., 38.], 3., BODY);
     let f = case.front;
     b.panel(f, [3., 20.], [15., 13.], Glass, 0.);
@@ -607,7 +565,7 @@ fn ups(b: &mut Builder) {
     b.mark(case.side, &bolt, Print, 0., Line::None);
 }
 
-fn vm(b: &mut Builder) {
+pub(crate) fn vm(b: &mut Builder) {
     let base = b.bevel([0., 0., 0.], [40., 40., 7.], 1., BODY);
     b.led(base.front, [4., 2.], [3., 2.6], Power);
     if b.mid() {
@@ -630,7 +588,7 @@ fn vm(b: &mut Builder) {
     });
 }
 
-fn container(b: &mut Builder) {
+pub(crate) fn container(b: &mut Builder) {
     let case = b.cube([0., 0., 0.], [58., 24., 25.], BODY);
     let ribs = b.pick(5, 11, 15);
     let pitch = 52. / ribs as f32;
@@ -671,7 +629,7 @@ fn container(b: &mut Builder) {
     }
 }
 
-fn kubernetes(b: &mut Builder) {
+pub(crate) fn kubernetes(b: &mut Builder) {
     let hex = |c: Pt, r: f32| -> Vec<Pt> { (0..6).map(|i| point(c, r, i as f32 * PI / 3.)).collect() };
     let pods: Vec<(Pt, f32)> = {
         let mut all = vec![([0., 0.], 19.)];
@@ -717,11 +675,11 @@ fn kubernetes(b: &mut Builder) {
     }
 }
 
-fn point(c: Pt, r: f32, a: f32) -> Pt {
+pub(crate) fn point(c: Pt, r: f32, a: f32) -> Pt {
     [c[0] + r * a.cos(), c[1] + r * a.sin()]
 }
 
-fn managed_db(b: &mut Builder) {
+pub(crate) fn managed_db(b: &mut Builder) {
     let base = plate(b, 48., 48.);
     let c = [24., 24.];
     b.disc(base, c, 21., Accent, 0., Line::None);
@@ -764,7 +722,7 @@ fn managed_db(b: &mut Builder) {
     }
 }
 
-fn object_storage(b: &mut Builder) {
+pub(crate) fn object_storage(b: &mut Builder) {
     let n = b.pick(20, 28, 48);
     let (low, high) = (ring([0., 0.], 14.5, n), ring([0., 0.], 21., n));
     b.group(|b| {
@@ -788,7 +746,7 @@ fn object_storage(b: &mut Builder) {
 
 // ---- things people hold ---------------------------------------------------
 
-fn desktop(b: &mut Builder) {
+pub(crate) fn desktop(b: &mut Builder) {
     b.slab([13., 5., 0.], [18., 11., 1.6], 2., BODY);
     b.cube([20., 8.4, 1.6], [4., 3., 9.], Skin::Of(Metal));
     let screen = b.cube([0., 8., 9.6], [44., 3.4, 28.], BODY);
@@ -801,7 +759,7 @@ fn desktop(b: &mut Builder) {
 }
 
 /// A small topology on a screen: the app this model lives in.
-fn window(b: &mut Builder, f: Face, [x, y]: Pt, [w, h]: Pt) {
+pub(crate) fn window(b: &mut Builder, f: Face, [x, y]: Pt, [w, h]: Pt) {
     let at = |u: f32, v: f32| [x + w * u, y + h * v];
     let t = h * b.pick(0.07, 0.045, 0.035);
     b.trace(f, &[at(0.16, 0.26), at(0.34, 0.26), at(0.5, 0.7), at(0.84, 0.7)], t, Accent);
@@ -817,7 +775,7 @@ fn window(b: &mut Builder, f: Face, [x, y]: Pt, [w, h]: Pt) {
     }
 }
 
-fn keyboard(b: &mut Builder, f: Face, [x, y]: Pt, [w, h]: Pt) {
+pub(crate) fn keyboard(b: &mut Builder, f: Face, [x, y]: Pt, [w, h]: Pt) {
     if !b.mid() {
         return b.rect(f, [x, y], [w, h], Metal, 0.);
     }
@@ -843,7 +801,7 @@ fn keyboard(b: &mut Builder, f: Face, [x, y]: Pt, [w, h]: Pt) {
     }
 }
 
-fn laptop(b: &mut Builder) {
+pub(crate) fn laptop(b: &mut Builder) {
     b.group(|b| {
         let (w, z) = (42., 2.2);
         let lean = 7.;
@@ -861,7 +819,7 @@ fn laptop(b: &mut Builder) {
     });
 }
 
-fn mobile(b: &mut Builder) {
+pub(crate) fn mobile(b: &mut Builder) {
     b.slab([-5., -3., 0.], [30., 14., 2.4], 5., BODY);
     let n = b.pick(3, 5, 9);
     let shell = round_rect(0., 2.4, 20., 42., 3.4, n);
@@ -895,7 +853,7 @@ fn mobile(b: &mut Builder) {
     }
 }
 
-fn ip_phone(b: &mut Builder) {
+pub(crate) fn ip_phone(b: &mut Builder) {
     // A wedge: low at the front, high at the back.
     let wedge = [[0., 0.], [32., 0.], [32., 4.], [4., 17.], [0., 17.]];
     b.prism(Axis::X, &wedge, 0., 40., BODY);
@@ -933,7 +891,7 @@ fn ip_phone(b: &mut Builder) {
     });
 }
 
-fn printer(b: &mut Builder) {
+pub(crate) fn printer(b: &mut Builder) {
     // Paper waiting at the back.
     let sheet = [[3., 20.], [4., 20.], [-1., 38.], [-2., 38.]];
     b.prism(Axis::X, &sheet, 9., 35., BODY);
@@ -967,7 +925,7 @@ fn printer(b: &mut Builder) {
     });
 }
 
-fn camera(b: &mut Builder) {
+pub(crate) fn camera(b: &mut Builder) {
     let foot = b.cylinder([4., -14., 0.], 11., 2.6, BODY);
     b.disc(foot, [4., -14.], 8.6, BodyTop, -0.12, Line::Fine);
     let bend = curve([4., -14., 2.], [4., -14., 16.], [4., -14., 20.], [4., -5., 24.], b.pick(5, 8, 14));
@@ -994,7 +952,7 @@ fn camera(b: &mut Builder) {
     });
 }
 
-fn iot(b: &mut Builder) {
+pub(crate) fn iot(b: &mut Builder) {
     // A sensor the size of a coin, with legs like a chip and a stub aerial.
     let (lo, s) = (6., 32.);
     let legs = b.pick(2, 4, 5);
@@ -1029,7 +987,7 @@ fn iot(b: &mut Builder) {
 
 // ---- cloud ----------------------------------------------------------------
 
-fn cloud(b: &mut Builder) {
+pub(crate) fn cloud(b: &mut Builder) {
     let f = small_cloud(b, [0., 0., 0.], 58., 17., BODY);
     // A trace crosses it: somebody else's network, still a network.
     let w = b.pick(2.6, 2., 1.7);
@@ -1046,7 +1004,7 @@ fn cloud(b: &mut Builder) {
     }
 }
 
-fn vpc(b: &mut Builder) {
+pub(crate) fn vpc(b: &mut Builder) {
     let top = b.slab([0., 0., 0.], [54., 54., 3.], 3., BODY).top;
     b.trace(top, &[[14., 14.], [27., 14.], [40., 27.], [40., 38.]], b.pick(1.8, 1.4, 1.2), Accent);
     let tall = 9.;
@@ -1077,7 +1035,7 @@ fn vpc(b: &mut Builder) {
     }
 }
 
-fn cloud_subnet(b: &mut Builder) {
+pub(crate) fn cloud_subnet(b: &mut Builder) {
     // An address block, cut in half, then again, then again.
     if b.mid() {
         b.cube([0., 0., 0.], [52., 52., 2.6], Skin::Of(Port));
@@ -1097,13 +1055,13 @@ fn cloud_subnet(b: &mut Builder) {
     }
 }
 
-fn arch(b: &Builder, x: f32, w: f32, spring: f32, z: f32) -> Vec<Pt> {
+pub(crate) fn arch(b: &Builder, x: f32, w: f32, spring: f32, z: f32) -> Vec<Pt> {
     let mut out = vec![[x, z], [x + w, z]];
     out.extend(arc([x + w / 2., spring], w / 2., 0., PI, b.pick(12, 20, 36)));
     out
 }
 
-fn internet_gateway(b: &mut Builder) {
+pub(crate) fn internet_gateway(b: &mut Builder) {
     let top = plate(b, 52., 38.);
     b.trace(top, &[[26., 2.], [26., 36.]], b.pick(2.4, 1.8, 1.6), Accent);
     b.group(|b| {
@@ -1131,7 +1089,7 @@ fn internet_gateway(b: &mut Builder) {
 }
 
 /// Meridians and parallels on a ball, as seen by the viewer.
-fn globe_lines(b: &mut Builder, c: V3, r: f32) {
+pub(crate) fn globe_lines(b: &mut Builder, c: V3, r: f32) {
     let w = b.pick(1.1, 0.7, 0.6);
     let n = b.pick(8, 14, 24);
     let on = |lat: f32, lon: f32| -> V3 {
@@ -1154,7 +1112,7 @@ fn globe_lines(b: &mut Builder, c: V3, r: f32) {
     }
 }
 
-fn nat_gateway(b: &mut Builder) {
+pub(crate) fn nat_gateway(b: &mut Builder) {
     let top = plate(b, 72., 34.);
     let w = b.pick(1.9, 1.4, 1.2);
     for y in b.pick(&[17.][..], &[6., 17., 28.][..], &[6., 17., 28.][..]) {
@@ -1183,7 +1141,7 @@ fn nat_gateway(b: &mut Builder) {
     }
 }
 
-fn route_table(b: &mut Builder) {
+pub(crate) fn route_table(b: &mut Builder) {
     let base = b.cylinder([0., 0., 0.], 13., 2.6, BODY);
     if b.mid() {
         b.disc(base, [0., 0.], 9.8, BodyTop, -0.12, Line::Fine);
@@ -1221,7 +1179,7 @@ fn route_table(b: &mut Builder) {
     }
 }
 
-fn shield(b: &Builder, x: f32, z: f32, w: f32, h: f32) -> Vec<Pt> {
+pub(crate) fn shield(b: &Builder, x: f32, z: f32, w: f32, h: f32) -> Vec<Pt> {
     let n = b.pick(5, 9, 16);
     let half = w / 2.;
     // Right side from the point up, then the left side down.
@@ -1235,7 +1193,7 @@ fn shield(b: &Builder, x: f32, z: f32, w: f32, h: f32) -> Vec<Pt> {
     out
 }
 
-fn security_group(b: &mut Builder) {
+pub(crate) fn security_group(b: &mut Builder) {
     let top = plate(b, 46., 42.);
     if b.mid() {
         let ring = round_rect(3., 3., 40., 36., 3., 4);
@@ -1258,7 +1216,7 @@ fn security_group(b: &mut Builder) {
     b.lamp(f, [23., 28.], 1.6, Power);
 }
 
-fn vpn_gateway(b: &mut Builder) {
+pub(crate) fn vpn_gateway(b: &mut Builder) {
     let top = plate(b, 52., 48.);
     b.trace(top, &[[26., 0.5], [26., 16.]], b.pick(3., 2.4, 2.), Accent);
     b.group(|b| {
@@ -1305,7 +1263,7 @@ fn vpn_gateway(b: &mut Builder) {
     });
 }
 
-fn generic(b: &mut Builder) {
+pub(crate) fn generic(b: &mut Builder) {
     feet(b, [0., 0.], [34., 34.]);
     let case = b.bevel([0., 0., 1.2], [34., 34., 24.], 1.4, BODY);
     b.led(case.front, [4., 17.], [3., 3.], Power);

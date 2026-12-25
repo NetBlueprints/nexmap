@@ -117,6 +117,20 @@ fn a_model_is_stored_once_however_many_devices_use_it() {
 }
 
 #[test]
+fn a_device_is_exported_in_the_look_it_has() {
+    let mut d = pair();
+    let usual = drawn(&d, &plain());
+    let id = d.devices.at(0).unwrap().id.clone();
+    d.devices.update(id.as_str(), |x| x.look = Some("virtual".into()));
+    let kind = d.devices.get(id.as_str()).unwrap().device_type.clone();
+    let svg = drawn(&d, &plain());
+    assert_ne!(svg, usual);
+    assert!(svg.contains(&format!("nx-{kind}-virtual")), "the shared picture is the look's own");
+    d.devices.update(id.as_str(), |x| x.look = Some("holographic".into()));
+    assert_eq!(drawn(&d, &plain()), usual, "an unknown look is drawn as usual");
+}
+
+#[test]
 fn colour_comes_with_a_legend_in_words() {
     let mut d = office();
     d.devices.update("app-01", |x| x.status = Some(Lifecycle::Decommissioned));

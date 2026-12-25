@@ -7,7 +7,7 @@ use std::{
 };
 
 use gpui_kit::SharedString;
-use nexmap_art::Device as Art;
+use nexmap_art::Look;
 use nexmap_engine::topology::is_parked;
 use nexmap_model::{
     Arrow, Device, Document, Id, LineStyle, Link, ObjectContent, Point, Rect, Routing, ShapeKind,
@@ -66,7 +66,7 @@ impl Plane {
 
 pub struct Node {
     pub id: Id,
-    pub art: Art,
+    pub art: Look,
     /// The square its model is drawn in.
     pub tile: Rect,
     pub name: SharedString,
@@ -533,7 +533,7 @@ fn height(document: &Document, layer: &Id, z: Option<f64>) -> (f64, f64) {
 fn node(document: &Document, d: &Device, plane: Plane) -> Node {
     Node {
         id: d.id.clone(),
-        art: Art::from_slug(d.device_type.as_str()).unwrap_or(Art::Generic),
+        art: super::library::look(d),
         tile: tile(d, plane),
         name: one_line(&d.name, 28).into(),
         detail: d.management_ip.as_deref().filter(|ip| !ip.is_empty()).map(|ip| one_line(ip, 40).into()),

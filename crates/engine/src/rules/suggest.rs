@@ -30,13 +30,13 @@ pub enum Suggested {
 /// Devices at the edge of a network, where a second one is real redundancy.
 fn is_edge(kind: &DeviceType) -> bool {
     use DeviceType::*;
-    matches!(kind, Firewall | Router | LoadBalancer | Isp)
+    matches!(kind, Firewall | Router | SdwanEdge | LoadBalancer | Isp)
 }
 
 /// Two cameras are not redundancy; two of these are.
 fn is_infrastructure(kind: &DeviceType) -> bool {
     use DeviceType::*;
-    is_edge(kind) || matches!(kind, Switch | WirelessController | Storage)
+    is_edge(kind) || matches!(kind, Switch | WirelessController | Storage | Olt | Dns | MessageBroker)
 }
 
 /// A role as the design spells it, and the devices that have it.

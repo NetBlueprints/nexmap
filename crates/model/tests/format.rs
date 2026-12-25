@@ -139,3 +139,25 @@ fn a_kind_of_object_from_a_newer_version_is_kept() {
         assert_eq!(saved["objects"][1][field], file["objects"][1][field], "{field}");
     }
 }
+
+#[test]
+fn a_look_is_kept_even_when_nobody_here_knows_it() {
+    let mut file = sample();
+    let read = |file: &Value| nexmap_model::load(&serde_json::to_vec(file).unwrap()).unwrap();
+    for (stored, kept) in [
+        (json!("dome"), Some("dome")),
+        (json!("from-the-future"), Some("from-the-future")),
+        // Not text, or not a word at all: drawn as usual, and no reason to lose a device.
+        (json!(7), None),
+        (json!({"shape": "round"}), None),
+        (json!(""), None),
+        (Value::Null, None),
+    ] {
+        file["devices"][0]["look"] = stored.clone();
+        let loaded = read(&file);
+        assert_eq!(loaded.document.devices.len(), file["devices"].as_array().unwrap().len(), "{stored}");
+        assert_eq!(loaded.document.devices.at(0).unwrap().look.as_deref(), kept, "{stored}");
+        let saved: Value = serde_json::from_str(&nexmap_model::to_json(&loaded.document).unwrap()).unwrap();
+        assert_eq!(saved["devices"][0].get("look").and_then(Value::as_str), kept, "{stored}");
+    }
+}

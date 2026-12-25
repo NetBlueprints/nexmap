@@ -36,6 +36,35 @@ pub fn shots() -> Vec<Shot> {
     shots.extend(bench("frame-small", SMALL, || template("small-office"), |_, _, _| {}));
     shots.extend(bench("empty", FULL, || Document::new("Untitled"), |_, _, _| {}));
     shots.extend(bench("device", FULL, || template("small-office"), |b, _, cx| select(b, 1, cx)));
+    shots.extend(bench("looks", FULL, looks, |b, _, cx| {
+        b.session().update(cx, |s, cx| s.select([Id::from("camera/dome")].into(), false, cx));
+    }));
+    shots.extend(bench("looks-small", SMALL, looks, |b, window, cx| {
+        b.show_looks(DeviceType::Switch, window, cx)
+    }));
+    shots.extend(bench("looks-iso", FULL, looks, |b, _, cx| {
+        b.canvas().clone().update(cx, |c, cx| c.set_plane(Plane::Iso, cx));
+    }));
+    shots.extend(bench("looks-blueprint", FULL, looks, |b, _, cx| {
+        b.canvas().clone().update(cx, |c, cx| c.set_blueprint(true, cx));
+    }));
+    shots.extend(bench(
+        "library-open",
+        FULL,
+        || template("small-office"),
+        |b, window, cx| {
+            select(b, 2, cx);
+            b.show_looks(DeviceType::Switch, window, cx);
+        },
+    ));
+    shots.extend(bench(
+        "library-search",
+        FULL,
+        || template("small-office"),
+        |b, window, cx| {
+            b.search_library("dome", window, cx);
+        },
+    ));
     shots.extend(bench("several", FULL, || template("redundant-office"), |b, _, cx| select(b, 6, cx)));
     shots.extend(bench("link", FULL, links, |b, _, cx| {
         b.session().update(cx, |s, cx| s.select([Id::from("trunk")].into(), false, cx));
@@ -568,6 +597,25 @@ fn crossed() -> Document {
     ] {
         let link = Link::new(a.into(), b.into(), layer.clone());
         document.links.insert(Link { routing: Some(routing), ..link });
+    }
+    document
+}
+
+/// One of each look, in rows by type.
+fn looks() -> Document {
+    let mut document = Document::new("Looks");
+    let layer = document.layers.at(0).map(|l| l.id.clone()).unwrap_or_default();
+    let kinds = DeviceType::ALL.iter().flat_map(|kind| {
+        let keys: Vec<&str> = kind.looks().iter().map(|l| l.key).collect();
+        let keys = if keys.is_empty() { vec![""] } else { keys };
+        keys.into_iter().map(move |key| (kind.clone(), key))
+    });
+    for (i, (kind, key)) in kinds.enumerate() {
+        let (x, y) = ((i % 22) as f64 * 96., (i / 22) as f64 * 104.);
+        let mut device = Device::new(kind.clone(), x, y, layer.clone());
+        device.id = format!("{kind}/{key}").as_str().into();
+        device.set_look(key);
+        document.devices.insert(device);
     }
     document
 }

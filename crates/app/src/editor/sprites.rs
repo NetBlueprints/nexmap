@@ -4,7 +4,7 @@ use std::{
 };
 
 use gpui_kit::{App, DevicePixels, RenderImage, SvgRenderer, SvgSize, Window, size};
-use nexmap_art::{Detail, Device, Line, Material, Theme, VIEW, model, model_svg};
+use nexmap_art::{Detail, Line, Look, Material, Theme, VIEW, model, model_svg};
 
 /// Widths, in physical pixels, that models are drawn at. A model is shown from
 /// the next size up, so it is only ever scaled down, and slightly.
@@ -20,7 +20,7 @@ pub enum Finish {
     Blueprint,
 }
 
-type Key = (Device, u32);
+type Key = (Look, u32);
 /// Finished drawings, on their way back from other threads.
 type Inbox = Arc<Mutex<Vec<(Finish, Key, Option<Arc<RenderImage>>)>>>;
 
@@ -56,11 +56,18 @@ impl Sprites {
 
     /// The image for a device shown `width` logical pixels wide. While it is being
     /// drawn, that is the nearest size there is.
-    pub fn get(&mut self, device: Device, width: f32, window: &Window, cx: &App) -> Option<Arc<RenderImage>> {
+    pub fn get(
+        &mut self,
+        look: impl Into<Look>,
+        width: f32,
+        window: &Window,
+        cx: &App,
+    ) -> Option<Arc<RenderImage>> {
+        let look = look.into();
         let scale = window.scale_factor();
         let needed = (width * scale).ceil() as u32;
         let side = SIZES.into_iter().find(|side| *side >= needed).unwrap_or(SIZES[SIZES.len() - 1]);
-        let key = (device, side);
+        let key = (look, side);
         if let Some(image) = self.images.get(&key) {
             return Some(image.clone());
         }
@@ -70,14 +77,14 @@ impl Sprites {
             let (inbox, finish, renderer) = (self.inbox.clone(), self.finish, cx.svg_renderer());
             cx.background_executor()
                 .spawn(async move {
-                    let image = draw(&renderer, device, side, scale, finish);
+                    let image = draw(&renderer, look, side, scale, finish);
                     inbox.lock().unwrap_or_else(PoisonError::into_inner).push((finish, key, image));
                 })
                 .detach();
         }
         SIZES
             .into_iter()
-            .filter_map(|other| Some((other.abs_diff(side), self.images.get(&(device, other))?)))
+            .filter_map(|other| Some((other.abs_diff(side), self.images.get(&(look, other))?)))
             .min_by_key(|(distance, _)| *distance)
             .map(|(_, image)| image.clone())
     }
@@ -85,13 +92,13 @@ impl Sprites {
 
 fn draw(
     renderer: &SvgRenderer,
-    device: Device,
+    look: Look,
     side: u32,
     scale: f32,
     finish: Finish,
 ) -> Option<Arc<RenderImage>> {
     let wide = side as f32 / scale;
-    let model = model(device, Detail::for_size(wide));
+    let model = model(look, Detail::for_size(wide));
     // Hairlines are one logical pixel, so they match the rest of the interface.
     let svg = match finish {
         Finish::Light => model_svg(model, Theme::Light, wide),

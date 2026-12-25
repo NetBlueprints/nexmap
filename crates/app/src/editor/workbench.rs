@@ -29,7 +29,7 @@ use super::{
     fields::{self, Field, icon_button},
     floating::afloat,
     inspector::{Inspector, InspectorEvent},
-    library::{Carried, Library, LibraryEvent, art},
+    library::{Carried, Kind, Library, LibraryEvent, art, described},
     panels::{Panel, PanelEvent, Tab},
     picker::{Choice, Picker, PickerEvent},
     review::{Ask, Review},
@@ -209,6 +209,16 @@ impl Workbench {
         }
     }
 
+    /// Opens the looks of a type in the library.
+    pub fn show_looks(&mut self, kind: DeviceType, window: &mut Window, cx: &mut Context<Self>) {
+        self.library.update(cx, |library, cx| library.open_looks(Some(kind), window, cx));
+    }
+
+    /// Looks for something in the library.
+    pub fn search_library(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.library.update(cx, |library, cx| library.search_for(text, window, cx));
+    }
+
     pub fn session(&self) -> &Entity<Session> {
         &self.session
     }
@@ -315,6 +325,9 @@ impl Workbench {
     }
 
     fn add(&mut self, carried: &Carried, at: Option<Point>, cx: &mut Context<Self>) {
+        if carried.hardware.is_none() {
+            carried.kind.remember(cx);
+        }
         let id = self.canvas.update(cx, |canvas, cx| canvas.add_device(carried.kind.clone(), at, cx));
         if let (Some(id), Some(hardware)) = (id, carried.hardware) {
             self.session.update(cx, |session, cx| {
@@ -341,7 +354,7 @@ impl Workbench {
             detail: text(&d.management_ip).into(),
             also: format!(
                 "{} {} {} {} {} {}",
-                d.device_type.label(),
+                format_args!("{} {}", d.device_type.label(), described(d)),
                 text(&d.role),
                 text(&d.vendor),
                 text(&d.model),
@@ -349,6 +362,7 @@ impl Workbench {
                 text(&d.asset_tag)
             )
             .to_lowercase(),
+            deep: false,
         });
         let links = document.links.iter().filter_map(|l| {
             Some(Choice {
@@ -357,6 +371,7 @@ impl Workbench {
                 title: l.name.clone().filter(|n| !n.is_empty())?.into(),
                 detail: text(&l.bandwidth).into(),
                 also: String::new(),
+                deep: false,
             })
         });
         let choices: Vec<Choice> = devices.chain(links).collect();
@@ -425,7 +440,9 @@ impl Workbench {
     }
 
     /// Adds a device in the middle of the view, or joined to the one that is selected.
-    pub fn add_kind(&mut self, kind: DeviceType, cx: &mut Context<Self>) {
+    pub fn add_kind(&mut self, kind: impl Into<Kind>, cx: &mut Context<Self>) {
+        let kind = kind.into();
+        kind.remember(cx);
         let session = self.session.read(cx);
         let mut chosen = session.selected_devices().map(|d| d.id.clone());
         let only = chosen.next().filter(|_| chosen.next().is_none() && session.selection().len() == 1);

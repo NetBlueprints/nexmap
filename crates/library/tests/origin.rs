@@ -376,7 +376,9 @@ fn the_first_save_in_a_new_format_keeps_the_file_as_it_was() {
     assert_eq!(library.save(&mut project, &document, OnConflict::Stop).unwrap().original, None);
     let report = library.rescan().unwrap();
     assert!(report.copies.is_empty() && report.added.is_empty() && report.problems.is_empty());
-    assert_eq!(originals(&computer.files()), std::slice::from_ref(&kept));
+    // Some systems have two ways to write the folder for temporary files.
+    let found: Vec<_> = originals(&computer.files()).iter().map(|p| fs::canonicalize(p).unwrap()).collect();
+    assert_eq!(found, [fs::canonicalize(&kept).unwrap()]);
 
     // It opens as any file does.
     assert_eq!(library.read_file(&kept, None).unwrap().project.name, "Old");

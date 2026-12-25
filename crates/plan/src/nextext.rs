@@ -144,7 +144,7 @@ const TYPES: &[(DeviceType, &str)] = &[
     (DeviceType::Laptop, "laptop notebook"),
     (DeviceType::IpPhone, "phone ip-phone voip"),
     (DeviceType::Mobile, "mobile smartphone tablet"),
-    (DeviceType::Modem, "modem ont cpe"),
+    (DeviceType::Modem, "modem cpe"),
     (DeviceType::Nas, "nas"),
     (DeviceType::Vpc, "vpc vnet"),
     (DeviceType::CloudSubnet, "cloud-subnet"),
@@ -156,6 +156,62 @@ const TYPES: &[(DeviceType, &str)] = &[
     (DeviceType::Kubernetes, "k8s kubernetes kube"),
     (DeviceType::ManagedDb, "db managed-db database"),
     (DeviceType::ObjectStorage, "s3 object-storage bucket"),
+    (DeviceType::SdwanEdge, "sdwan sdwan-edge sd-wan"),
+    (DeviceType::CellularRouter, "cellular cellular-router lte"),
+    (DeviceType::MediaConverter, "media-converter converter"),
+    (DeviceType::PoeInjector, "poe poe-injector"),
+    (DeviceType::NetworkTap, "tap network-tap"),
+    (DeviceType::KvmSwitch, "kvm kvm-switch"),
+    (DeviceType::TimeServer, "ntp time-server"),
+    (DeviceType::PhoneSystem, "pbx phone-system"),
+    (DeviceType::SatelliteTerminal, "satellite satellite-terminal vsat"),
+    (DeviceType::MicrowaveLink, "microwave microwave-link"),
+    (DeviceType::BaseStation, "base-station cell-tower"),
+    (DeviceType::Dslam, "dslam"),
+    (DeviceType::Olt, "olt"),
+    (DeviceType::Ont, "ont onu"),
+    (DeviceType::OpticalMux, "wdm optical-mux dwdm cwdm"),
+    (DeviceType::IntrusionDetection, "ids ips"),
+    (DeviceType::AccessControl, "nac"),
+    (DeviceType::WebFirewall, "waf"),
+    (DeviceType::Proxy, "proxy"),
+    (DeviceType::PointOfSale, "pos till"),
+    (DeviceType::DigitalSign, "sign digital-sign signage"),
+    (DeviceType::Tv, "tv television"),
+    (DeviceType::ConferenceUnit, "conference conference-unit"),
+    (DeviceType::Projector, "projector"),
+    (DeviceType::SetTopBox, "set-top-box stb"),
+    (DeviceType::MediaPlayer, "media-player player"),
+    (DeviceType::Speaker, "speaker"),
+    (DeviceType::VideoRecorder, "nvr video-recorder dvr"),
+    (DeviceType::Plc, "plc"),
+    (DeviceType::Machine, "machine robot"),
+    (DeviceType::IotGateway, "iot-gateway"),
+    (DeviceType::Sensor, "sensor"),
+    (DeviceType::Meter, "meter"),
+    (DeviceType::EvCharger, "ev-charger charger"),
+    (DeviceType::DoorController, "door door-controller"),
+    (DeviceType::Intercom, "intercom"),
+    (DeviceType::SmartSpeaker, "smart-speaker"),
+    (DeviceType::Thermostat, "thermostat"),
+    (DeviceType::Doorbell, "doorbell"),
+    (DeviceType::Light, "light lamp"),
+    (DeviceType::GameConsole, "game-console console"),
+    (DeviceType::Wearable, "wearable watch"),
+    (DeviceType::Appliance, "appliance"),
+    (DeviceType::WebApp, "web web-app website"),
+    (DeviceType::ApiGateway, "api api-gateway"),
+    (DeviceType::Serverless, "serverless function lambda"),
+    (DeviceType::Queue, "queue"),
+    (DeviceType::MessageBroker, "broker message-broker"),
+    (DeviceType::Cache, "cache"),
+    (DeviceType::Cdn, "cdn"),
+    (DeviceType::Dns, "dns"),
+    (DeviceType::Identity, "identity idp"),
+    (DeviceType::SecretStore, "secrets secret-store vault"),
+    (DeviceType::Monitoring, "monitoring monitor"),
+    (DeviceType::MailServer, "mail mail-server email"),
+    (DeviceType::Repository, "repo repository git"),
     (DeviceType::Generic, "node generic device"),
 ];
 
@@ -166,7 +222,7 @@ fn type_from_word(word: &str) -> Option<DeviceType> {
 
 /// Spellings of each attribute, the written one first.
 const DEVICE_KEYS: &[&str] =
-    &["vendor", "model", "role", "ip mgmt managementip", "location loc", "notes", "name", "fill"];
+    &["look", "vendor", "model", "role", "ip mgmt managementip", "location loc", "notes", "name", "fill"];
 const LINK_KEYS: &[&str] = &["vlan", "bandwidth bw", "mode", "type", "native", "lacp", "circuit", "name"];
 const SUBNET_KEYS: &[&str] = &["name", "gateway gw", "zone", "vlan"];
 const VLAN_KEYS: &[&str] = &["name", "color colour", "zone"];
@@ -258,7 +314,25 @@ impl Parser {
             );
             return self.error(name.column, message);
         }
-        let attributes = self.attributes(rest, DEVICE_KEYS, None);
+        let mut attributes = self.attributes(rest, DEVICE_KEYS, None);
+        if let Some((_, look)) = attributes.iter_mut().find(|(k, v)| k == "look" && !v.is_empty()) {
+            match device_type.look_named(look) {
+                Some(known) => *look = known.key.to_owned(),
+                None => {
+                    let known: Vec<&str> = device_type.looks().iter().map(|l| l.key).take(4).collect();
+                    let hint = match &known[..] {
+                        [] => "This type has one look.".to_owned(),
+                        [others @ .., last] => format!("Try {} or {last}.", others.join(", ")),
+                    };
+                    self.warn(
+                        name.column,
+                        format!(
+                            "look=\"{look}\" is not a look NexMap knows, so it is drawn as usual. {hint}"
+                        ),
+                    );
+                }
+            }
+        }
         let device = DeviceLine { handle: handle.clone(), device_type, implied: false, attributes };
         let at = match known {
             Some((at, _)) => {

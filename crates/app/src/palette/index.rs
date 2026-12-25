@@ -10,7 +10,7 @@ use nexmap_engine::{
     topology::display_name,
 };
 use nexmap_library::{SearchHit, Status};
-use nexmap_model::{CustomRule, DeviceType, Document, Id};
+use nexmap_model::{CustomRule, Document, Id};
 use nexmap_plan::templates::{self, TEMPLATES};
 
 use super::commands::{Command, Needs, Scope};
@@ -24,7 +24,7 @@ pub enum Choice {
     /// Found in the library.
     Hit(SearchHit),
     /// Add a device of this type.
-    Add(DeviceType),
+    Add(editor::Kind),
     /// Insert a ready-made design, by its key.
     Template(&'static str),
     /// Show a device that is already there.
@@ -231,10 +231,20 @@ impl Index {
             let joined = around.chosen_device().map(|d| format!("joined to {}", display_name(d)));
             entries.extend(editor::device_types().map(|(kind, icon, label, also)| {
                 Entry::new(
-                    Choice::Add(kind),
+                    Choice::Add(kind.into()),
                     Group::Add,
                     icon,
                     label,
+                    joined.clone().unwrap_or_default(),
+                    &format!("add insert new a {also}"),
+                )
+            }));
+            entries.extend(editor::device_looks().map(|(kind, icon, title, also)| {
+                Entry::new(
+                    Choice::Add(kind),
+                    Group::Add,
+                    icon,
+                    title,
                     joined.clone().unwrap_or_default(),
                     &format!("add insert new a {also}"),
                 )
@@ -409,6 +419,7 @@ fn device(d: &nexmap_model::Device) -> Entry {
     let text = |t: &Option<String>| t.clone().unwrap_or_default();
     let also = [
         d.device_type.label(),
+        &editor::described(d),
         &text(&d.role),
         &text(&d.vendor),
         &text(&d.model),
@@ -448,7 +459,7 @@ mod tests {
 
     use std::time::Instant;
 
-    use nexmap_model::{Device, RuleKind};
+    use nexmap_model::{Device, DeviceType, RuleKind};
 
     use super::*;
 
@@ -465,6 +476,7 @@ mod tests {
     fn a_verb_before_a_device_type_finds_the_type_first() {
         assert_eq!(titles(office(), "add router")[0], "Router");
         assert_eq!(titles(office(), "Insert: Home network")[0], "Home network");
+        assert_eq!(titles(office(), "add dome camera")[0], "Camera, dome");
         assert_eq!(titles(office(), "auto address")[0], "Assign addresses");
     }
 

@@ -18,7 +18,7 @@ mod maximal;
 
 /// The fingerprint of each format's shape, as recorded in `tests/shape`. Add a line for
 /// a new format. Never change the line of a format that has been released.
-const FORMATS: &[(u32, u64)] = &[(8, 0x315b_a32c_46d6_f91e)];
+const FORMATS: &[(u32, u64)] = &[(8, 0xac86_c7b2_c1ba_3ed9)];
 
 const WHAT_TO_DO: &str = "
 The shape of a saved project has changed. Files of every released version must go on

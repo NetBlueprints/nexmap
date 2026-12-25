@@ -7,7 +7,7 @@ use nexmap_model::{Device, DeviceType, Id, Link};
 use crate::{
     ImportError,
     csv::too_many_devices,
-    kinds::type_from_label,
+    kinds::{fit_look, type_from_label, type_from_stencil},
     limits,
     preview::{Change, Plan, grid, new_device, next_grid_row},
     text::{Notes, count, pattern, short},
@@ -238,6 +238,14 @@ fn plain_label(html: &str) -> Option<String> {
     short(&ENTITY.replace_all(&TAG.replace_all(html, " "), " "))
 }
 
+/// The words in a network stencil's name: `shape=mxgraph.cisco.routers.atm_router;`
+/// gives `atm router`.
+fn stencil_name(style: &str) -> Option<String> {
+    let shape = style.split(';').find_map(|part| part.trim().strip_prefix("shape="))?;
+    let name = shape.strip_prefix("mxgraph.")?.rsplit('.').next()?;
+    Some(name.replace(['_', '-'], " "))
+}
+
 /// Reads one page and returns how many connectors reach nothing.
 fn read_page(cells: &[Cell<'_>], graph: &mut Graph) -> usize {
     let is = |cell: &Cell<'_>, what: &str| cell.node.attr(what) == Some("1");
@@ -253,7 +261,15 @@ fn read_page(cells: &[Cell<'_>], graph: &mut Graph) -> usize {
             }
             continue;
         }
-        if let Some(place) = graph.add_device(labelled_device(cell.label.clone(), graph.devices.len()))
+        let mut device = labelled_device(cell.label.clone(), graph.devices.len());
+        let stencil = cell.node.attr("style").and_then(stencil_name).unwrap_or_default();
+        if device.device_type == DeviceType::Generic
+            && let Some(kind) = type_from_stencil(&stencil)
+        {
+            device.device_type = kind;
+        }
+        fit_look(&mut device, &stencil);
+        if let Some(place) = graph.add_device(device)
             && let Some(id) = cell.id
         {
             places.insert(id, place);
@@ -297,7 +313,12 @@ pub(crate) fn read_nmap(text: &str) -> Result<Graph, ImportError> {
         let system = host.descendants_named("osmatch").find_map(|o| short(o.attr("name")?));
         let index = graph.devices.len();
         let name = named.or_else(|| ip.clone()).unwrap_or_else(|| format!("host-{index}"));
-        let kind = type_from_label(system.as_deref().unwrap_or(&name));
+        // Without a telling name, the scan's own word for the kind of thing it is.
+        let class = || host.descendants_named("osclass").find_map(|c| type_from_stencil(c.attr("type")?));
+        let kind = match type_from_label(system.as_deref().unwrap_or(&name)) {
+            DeviceType::Generic => class().unwrap_or(DeviceType::Generic),
+            kind => kind,
+        };
         graph.add_device(Device { management_ip: ip, notes: system, ..new_device(kind, name) });
     }
     if down > 0 {

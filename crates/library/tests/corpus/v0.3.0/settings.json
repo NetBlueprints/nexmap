@@ -21,6 +21,7 @@
     "sound": false,
     "volume": 0.5,
     "motion": "less",
+    "deviceLooks": {},
     "keys": {
       "canvas::Fit": "ctrl-9"
     }

@@ -57,6 +57,7 @@ fn device(n: usize, device_type: DeviceType) -> Device {
     Device {
         id: id(name.clone()),
         kind: DeviceKind::Device,
+        look: text("dome"),
         device_type,
         name: format!("Kestrel {n}"),
         x: 120. * (n % 7) as f64 + 0.5,

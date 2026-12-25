@@ -254,8 +254,14 @@ fn only_gateway<'a>(devices: &[&'a Device]) -> Option<&'a Id> {
 }
 
 fn is_gateway(device: &Device) -> bool {
-    matches!(device.device_type, DeviceType::Router | DeviceType::Firewall | DeviceType::Switch)
-        && routes_between_networks(device)
+    matches!(
+        device.device_type,
+        DeviceType::Router
+            | DeviceType::SdwanEdge
+            | DeviceType::CellularRouter
+            | DeviceType::Firewall
+            | DeviceType::Switch
+    ) && routes_between_networks(device)
 }
 
 /// Plans a new subnet for the devices in `selection` that have no address: the

@@ -7,7 +7,7 @@ use nexmap_model::{Device, Document, Id, Lifecycle, Link, PortRef, PowerFeed, Ra
 use nexmap_rack::{
     Feed, Side,
     cabling::{connect, fill_lengths},
-    catalogue::{gear, rack_kind},
+    catalogue::{GEAR, gear, rack_kind},
     notes as kept,
     placement::{Slot, mount_new, unmount},
     racks_in_order,
@@ -55,6 +55,8 @@ pub fn shots() -> Vec<Shot> {
     add("single", 1440., 900., site, |this, _, cx| this.show_single(true, cx));
     add("row", 1440., 900., site, |_, _, _| {});
     add("row-small", 880., 600., site, |_, _, _| {});
+    add("gear", 2400., 1500., every_gear, |this, _, cx| this.pick_gear("sw-chassis-7", cx));
+    add("gear-rear", 2400., 1500., every_gear, |this, _, cx| this.show_side(Side::Rear, cx));
     add("single-small", 880., 600., site, |this, _, cx| {
         this.show_single(true, cx);
         select(this, "core-01", cx);
@@ -365,6 +367,30 @@ fn partly_drawn() -> Document {
     plan.links.retain(|l| kept.contains(&l.source_id) && kept.contains(&l.target_id));
     plan.links.truncate(9);
     plan.apply(&mut document);
+    document
+}
+
+/// One of everything in the gear library, from the top down.
+pub(super) fn every_gear() -> Document {
+    let mut document = Document::new("Gear");
+    let Some(kind) = rack_kind("std-42u") else { return document };
+    let (mut rack, mut top) = (0, 0);
+    for gear in &GEAR {
+        let span = gear.span_in(42);
+        if gear.rail {
+            let _ = mount_new(&mut document, gear, &format!("g{rack}"), &gear.slot(1, span));
+            continue;
+        }
+        if top < span {
+            rack += 1;
+            top = 42;
+            let mut next = kind.rack(format!("Rack {rack}"));
+            (next.id, next.order) = (format!("g{rack}").as_str().into(), Some(f64::from(rack)));
+            document.racks.insert(next);
+        }
+        let _ = mount_new(&mut document, gear, &format!("g{rack}"), &gear.slot(top - span + 1, span));
+        top -= span;
+    }
     document
 }
 

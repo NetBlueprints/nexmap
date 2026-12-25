@@ -2,9 +2,36 @@
 
 Notable changes, newest first. Versions follow [Semantic Versioning](https://semver.org).
 
-## Unreleased
+## 0.3.0
 
-### Files
+Many more things to draw, new versions from inside the app, and a promise about your
+files.
+
+### More to draw
+
+- **Looks.** A type of device now comes in the forms it has in life: a camera is a
+  bullet, a dome, a turret or a fisheye, and a switch is a small box, a rack unit,
+  a stack or a chassis. Open a type in the library to see them, search for one by
+  name, or change it later in the inspector, for one device or many. Nothing else
+  about the device changes.
+- 56 new types of device, for carriers, security, shops and meeting rooms,
+  factories and buildings, homes, and software.
+- The gear library for racks holds 120 kinds instead of 37, among them chassis with
+  cards, angled and coax panels, fibre cassettes, level power strips, batteries,
+  DC power, ducts, drawers and screens.
+- Looks are carried by NexText (`look=dome`), spreadsheets, comparison and every
+  export. Older versions open these files, draw what they do not know plainly, and
+  keep it.
+
+### New versions
+
+- NexMap can look for new versions, once a day or only when you ask. It asks you first.
+  You see what is new, download it and install it without leaving the app, and your
+  work is kept before anything happens. Every new version is signed and checked.
+- **What's new** and **Report a problem** are in the Help menu. You see and can change
+  everything in a report before your browser opens.
+
+### Your files
 
 - Whatever an earlier version saved opens in this one and in every later one, with
   nothing lost. A file, project list or settings in an older form are kept as they were

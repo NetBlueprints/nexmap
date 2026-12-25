@@ -24,7 +24,7 @@ use super::{
     fields::{self, Field, Pick, choice, icon_button},
     hardware::{HARDWARE, Hardware},
     ink::{CHOICES, Ink, vlan_ink},
-    library::art,
+    library::{art, described, look},
     ports::port_path,
     rule_notes::RuleNotes,
     session::{Event, Session},
@@ -82,6 +82,15 @@ pub fn tone_of(severity: Severity) -> Tone {
 
 pub(super) fn row() -> Div {
     div().flex().items_start().gap_2()
+}
+
+/// Gives a device the ports and height its look usually has, where it has none.
+fn take_offers(device: &mut Device) {
+    let (ports, units) = device.look_offers();
+    if ports > 0 {
+        device.interfaces = (1..=ports).map(|n| nexmap_model::Interface::new(format!("Port {n}"))).collect();
+    }
+    device.ru_span = units.or(device.ru_span);
 }
 
 fn set(text: &str) -> Option<String> {
@@ -337,11 +346,11 @@ impl Inspector {
     fn device(&self, device: &Device, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let document = self.session.read(cx).document().clone();
         let ids = std::slice::from_ref(&device.id);
-        let picture = self.sprites.borrow_mut().get(art(&device.device_type), 40., window, cx);
-        let kind = art(&device.device_type).label();
+        let picture = self.sprites.borrow_mut().get(look(device), 40., window, cx);
+        let kind = described(device);
         let line = match &device.management_ip {
             Some(ip) if !ip.is_empty() => format!("{kind} · {ip}"),
-            _ => kind.to_owned(),
+            _ => kind,
         };
         let mut out = vec![self.heading(
             div().size(px(40.)).children(picture.map(|i| img(i).size_full())).into_any_element(),
@@ -356,6 +365,7 @@ impl Inspector {
         let identity =
             vec![self.field(Field::Name, ids, window, cx), self.type_choice(ids, cx).into_any_element()]
                 .into_iter()
+                .chain(self.look_choice(ids, window, cx))
                 .chain(self.hardware_choice(device, cx))
                 .chain([
                     row()
@@ -546,8 +556,126 @@ impl Inspector {
             ids,
             picks,
             |d| word(d.device_type.as_str()),
-            |d, key| d.device_type = key.into(),
+            |d, key| d.set_type(key.into()),
             cx,
+        )
+    }
+
+    /// The looks of the devices, as pictures to choose from. Devices of different types
+    /// have none in common.
+    fn look_choice(&self, ids: &[Id], window: &mut Window, cx: &App) -> Option<AnyElement> {
+        let document = self.session.read(cx).document().clone();
+        let devices: Vec<&Device> = ids.iter().filter_map(|id| document.devices.get(id.as_str())).collect();
+        let kind = &devices.first()?.device_type;
+        if !devices.iter().all(|d| d.device_type == *kind) {
+            return None;
+        }
+        // A part made for a rack keeps the look it has there until another is chosen.
+        let looks = kind.looks();
+        if looks.is_empty() {
+            return None;
+        }
+        let now = |key: &str| devices.iter().all(|d| d.look_word().unwrap_or(looks[0].key) == key);
+        let theme = cx.theme();
+        let (line, hover, ring, spark) = (theme.border, theme.accent, theme.ring, Signal::of(cx).spark);
+        let tiles: Vec<AnyElement> = looks
+            .iter()
+            .map(|look| {
+                let on = now(look.key);
+                let drawn = nexmap_art::Look::named(art(kind), Some(look.key));
+                let image = self.sprites.borrow_mut().get(drawn, 36., window, cx);
+                let (session, ids) = (self.session.clone(), ids.to_vec());
+                div()
+                    .id(look.key)
+                    .debug_selector(|| format!("look-{}", look.key))
+                    .tab_index(0)
+                    .role(Role::RadioButton)
+                    .aria_label(look.label)
+                    .aria_selected(on)
+                    .tooltip(move |window, cx| component::tooltip::Tooltip::new(look.label).build(window, cx))
+                    .size(px(44.))
+                    .p(px(3.))
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_color(if on { spark } else { line })
+                    .when(on, |el| el.bg(spark.opacity(0.08)))
+                    .cursor_pointer()
+                    .hover(move |el| el.bg(hover))
+                    .focus_visible(move |el| el.border_color(ring))
+                    .children(image.map(|i| img(i).size_full()))
+                    .on_click(move |_, _, cx| {
+                        session.update(cx, |session, cx| {
+                            session.edit("Look", cx, |document| {
+                                for id in &ids {
+                                    document.devices.update(id.as_str(), |d| d.set_look(look.key));
+                                }
+                            })
+                        });
+                    })
+                    .into_any_element()
+            })
+            .collect();
+        let shown = match devices.iter().filter_map(|d| d.shown_look()).next() {
+            Some(look) if now(look.key) => look.label,
+            _ if devices.iter().any(|d| d.look_word().is_some() && d.known_look().is_none()) => {
+                "Set by a newer version, so drawn as usual"
+            }
+            Some(look) if devices.len() == 1 => look.label,
+            _ => "They differ",
+        };
+        // What such a device usually has, for those that have none of it. Only ever offered.
+        let ports: usize = devices.iter().map(|d| d.look_offers().0).sum();
+        let units: Vec<i32> = devices.iter().filter_map(|d| d.look_offers().1).collect();
+        let offer = match (ports, units.as_slice()) {
+            (0, []) => None,
+            (0, [one]) => Some(format!("Set its height to {one}U")),
+            (0, _) => Some("Set their heights".to_owned()),
+            (n, []) => Some(format!("Add {n} ports")),
+            (n, [one]) => Some(format!("Add {n} ports and set {one}U")),
+            (n, _) => Some(format!("Add {n} ports and set their heights")),
+        };
+        let (session, ids) = (self.session.clone(), ids.to_vec());
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .flex()
+                        .justify_between()
+                        .gap_2()
+                        .child(eyebrow("Look", cx))
+                        .child(div().truncate().text_xs().text_color(theme.muted_foreground).child(shown)),
+                )
+                .child(
+                    div()
+                        .id("looks")
+                        .role(Role::RadioGroup)
+                        .aria_label("Look")
+                        .flex()
+                        .flex_wrap()
+                        .gap_1()
+                        .children(tiles),
+                )
+                .children(offer.map(|offer| {
+                    Button::new("look-offer")
+                        .outline()
+                        .xsmall()
+                        .icon(icon(Icon::Plus))
+                        .label(offer)
+                        .tooltip("What one like this usually has. Nothing you have set is changed.")
+                        .on_click(move |_, _, cx| {
+                            session.update(cx, |session, cx| {
+                                session.edit("Add ports", cx, |document| {
+                                    for id in &ids {
+                                        document.devices.update(id.as_str(), take_offers);
+                                    }
+                                })
+                            });
+                        })
+                }))
+                .into_any_element(),
         )
     }
 
@@ -1397,24 +1525,27 @@ impl Inspector {
             out.push(self.section("Arrange", None, |_| arrange, cx));
         }
         if !devices.is_empty() {
-            let shared = vec![
-                self.type_choice(&devices, cx).into_any_element(),
-                row()
-                    .child(self.field(Field::Vendor, &devices, window, cx))
-                    .child(self.field(Field::Model, &devices, window, cx))
-                    .into_any_element(),
-                self.field(Field::Role, &devices, window, cx),
-                self.status_choice(&devices, cx).into_any_element(),
-                self.place_choice(&devices, window, cx),
-                row()
-                    .child(self.field(Field::Place, &devices, window, cx))
-                    .child(self.field(Field::Owner, &devices, window, cx))
-                    .into_any_element(),
-                row()
-                    .child(self.size_choice(&devices, cx))
-                    .child(self.name_choice(&devices, cx))
-                    .into_any_element(),
-            ];
+            let shared: Vec<AnyElement> = vec![self.type_choice(&devices, cx).into_any_element()]
+                .into_iter()
+                .chain(self.look_choice(&devices, window, cx))
+                .chain([
+                    row()
+                        .child(self.field(Field::Vendor, &devices, window, cx))
+                        .child(self.field(Field::Model, &devices, window, cx))
+                        .into_any_element(),
+                    self.field(Field::Role, &devices, window, cx),
+                    self.status_choice(&devices, cx).into_any_element(),
+                    self.place_choice(&devices, window, cx),
+                    row()
+                        .child(self.field(Field::Place, &devices, window, cx))
+                        .child(self.field(Field::Owner, &devices, window, cx))
+                        .into_any_element(),
+                    row()
+                        .child(self.size_choice(&devices, cx))
+                        .child(self.name_choice(&devices, cx))
+                        .into_any_element(),
+                ])
+                .collect();
             let title = SharedString::from(format!("{} devices", devices.len()));
             out.push(self.papers(&title, cx));
             out.push(self.section("Devices", None, |_| shared, cx));

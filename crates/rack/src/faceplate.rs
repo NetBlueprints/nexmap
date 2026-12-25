@@ -103,6 +103,8 @@ pub enum Socket {
     Keystone,
     /// A fibre coupler in a panel.
     Fibre,
+    /// A threaded or locking coax socket.
+    Coax,
     /// A 10 A outlet.
     C13,
     /// A 16 A outlet.
@@ -118,6 +120,7 @@ impl Socket {
             Self::WideCage => (19., 10.2, 1.6),
             Self::Keystone => (14.6, 14.6, 1.8),
             Self::Fibre => (13.4, 10., 2.4),
+            Self::Coax => (14.5, 14.5, 5.),
             Self::C13 => (27., 20., 3.),
             Self::C19 => (27., 23., 3.),
         }
@@ -145,6 +148,9 @@ impl Socket {
 
         if device.device_type == DeviceType::PatchPanel {
             let named_glass = matches!(prefix, "lc" | "sc" | "mpo" | "mtp") && !copper;
+            if matches!(prefix, "bnc" | "coax") || ["bnc", "coax"].iter().any(|w| has_word(&kind, w)) {
+                return Self::Coax;
+            }
             return if glass || named_glass { Self::Fibre } else { Self::Keystone };
         }
         if copper {
@@ -227,6 +233,14 @@ impl Port {
                 inner(0.12, 0.24, 0.32, 0.52, Material::Recess),
                 inner(0.56, 0.24, 0.32, 0.52, Material::Recess),
             ],
+            Socket::Coax => {
+                let round = |part: Part| Part { radius: part.rect.width.min(part.rect.height) / 2., ..part };
+                [
+                    round(body(Material::Cage, 0.)),
+                    round(inner(0.2, 0.2, 0.6, 0.6, Material::Recess)),
+                    round(inner(0.4, 0.4, 0.2, 0.2, Material::Contact)),
+                ]
+            }
             Socket::C13 | Socket::C19 => [
                 body(Material::Outlet, 2.),
                 inner(0.12, 0.14, 0.76, 0.72, Material::Recess),
@@ -295,15 +309,97 @@ pub enum Style {
     Brush,
     Shelf,
     Blank,
+    /// Cards that slide into one frame.
+    Chassis,
+    /// An appliance with a screen to read it by.
+    Instrument,
+    Recorder,
+    Flash,
+    /// Drawers of drives reached from above.
+    TopLoading,
+    /// Four servers in one box.
+    MultiNode,
+    Battery,
+    Breakers,
+    /// A power strip that lies across the rack.
+    FlatStrip,
+    Transfer,
+    /// Plug-in fibre modules.
+    Cassettes,
+    Angled,
+    Vented,
+    FanTray,
+    Locker,
+    Duct,
+    Lacing,
+    Slack,
+    Earth,
+    RackScreen,
 }
 
 impl Style {
+    /// The front a look asks for, where it asks for one.
+    fn of_look(device: &Device, span: i32) -> Option<Self> {
+        use DeviceType::*;
+        Some(match (&device.device_type, device.look.as_deref()?) {
+            (Switch | Router | Firewall | Olt | Dslam | OpticalMux | MediaConverter, "chassis") => {
+                if span >= 3 { Self::Chassis } else { return None }
+            }
+            (Storage, "flash") => Self::Flash,
+            (Storage, "top-loading") => Self::TopLoading,
+            (Storage, "tape") => Self::Tape,
+            (Server, "blade") => Self::Blade,
+            (Server, "gpu") => Self::Gpu,
+            (Server, "multi-node") => Self::MultiNode,
+            (KvmSwitch, "drawer") => Self::Drawer,
+            (EndUser, "rack-screen") => Self::RackScreen,
+            (Ups, "strip") => Self::FlatStrip,
+            (Ups, "transfer") => Self::Transfer,
+            (Ups, "battery") => Self::Battery,
+            (Ups, "breakers") => Self::Breakers,
+            (Ups, "rectifier") => Self::PowerShelf,
+            (PatchPanel, "cassette") | (OpticalMux, "passive") => Self::Cassettes,
+            (PatchPanel, "angled") => Self::Angled,
+            (Generic, "vented") => Self::Vented,
+            (Generic, "brush") => Self::Brush,
+            (Generic, "shelf") => Self::Shelf,
+            (Generic, "drawer") => Self::Locker,
+            (Generic, "fans") => Self::FanTray,
+            (Generic, "rings") => Self::CableManager,
+            (Generic, "duct") => Self::Duct,
+            (Generic, "lacing") => Self::Lacing,
+            (Generic, "slack") => Self::Slack,
+            (Generic, "earth") => Self::Earth,
+            (Generic, "blank") => Self::Blank,
+            _ => return None,
+        })
+    }
+
+    /// Parts with nothing in them to run, which leave their middle to any ports.
+    fn is_passive(self) -> bool {
+        matches!(
+            self,
+            Self::CableManager
+                | Self::Brush
+                | Self::Shelf
+                | Self::Vented
+                | Self::Locker
+                | Self::Duct
+                | Self::Lacing
+                | Self::Slack
+                | Self::Earth
+        )
+    }
+
     pub fn of(device: &Device) -> Self {
         use DeviceType::*;
         let slot = Slot::of(device);
         let manager = is_cable_manager(device);
         if slot.fixing == Fixing::Rail {
             return if manager { Self::VerticalManager } else { Self::Strip };
+        }
+        if let Some(style) = Self::of_look(device, slot.span) {
+            return style;
         }
         if manager {
             return Self::CableManager;
@@ -318,7 +414,15 @@ impl Style {
                 if serial || says("console") { Self::Console } else { Self::Switch }
             }
             Firewall => Self::Firewall,
-            Router | LoadBalancer | AccessPoint | WirelessController | Modem => Self::Appliance,
+            Router | LoadBalancer | AccessPoint | WirelessController | Modem | SdwanEdge | CellularRouter => {
+                Self::Appliance
+            }
+            Olt | Dslam | OpticalMux if slot.span >= 3 => Self::Chassis,
+            Olt | Dslam | OpticalMux | MediaConverter | PoeInjector | NetworkTap | KvmSwitch => Self::Switch,
+            TimeServer | PhoneSystem | MediaPlayer | IntrusionDetection | AccessControl | WebFirewall => {
+                Self::Instrument
+            }
+            VideoRecorder => Self::Recorder,
             Server | Vm | Container if slot.span >= 4 && (says("blade") || says("chassis")) => Self::Blade,
             Server | Vm | Container if slot.span >= 5 && ports.is_empty() => Self::Blade,
             Server | Vm | Container if slot.span >= 2 && says("gpu") => Self::Gpu,
@@ -662,6 +766,13 @@ impl<'a> Painter<'a> {
         }
     }
 
+    /// Sets out the next few of the waiting ports.
+    fn some_ports(&mut self, area: Rect, grid: Grid, count: usize) {
+        let rest = self.ports.split_off(count.min(self.ports.len()));
+        self.all_ports(area, grid);
+        self.ports = rest;
+    }
+
     fn all_ports(&mut self, area: Rect, grid: Grid) {
         self.set_ports(area, grid, |_| true);
     }
@@ -687,7 +798,7 @@ pub fn face(device: &Device, side: Side, detail: Detail) -> Faceplate {
     let mut p = Painter { full: detail == Detail::Full, face: empty, ports };
 
     let plate = match (style, side) {
-        (Style::Patch | Style::Shelf, _) => Material::Steel,
+        (Style::Patch | Style::Angled | Style::Cassettes | Style::Shelf | Style::Slack, _) => Material::Steel,
         (_, Side::Rear) => Material::BackPlate,
         _ => Material::Plate,
     };
@@ -749,7 +860,7 @@ fn front(p: &mut Painter, mut area: Area, style: Style, span: i32) {
     let units = span as usize;
     let half = area.0.width < 300.;
     let across = |full: usize| if half { full.div_ceil(2) } else { full };
-    if matches!(style, Style::CableManager | Style::Brush | Style::Shelf) && !p.ports.is_empty() {
+    if style.is_passive() && !p.ports.is_empty() {
         let room = p.port_room(ONE_ROW, area.0, 0.5);
         let block = area.right(room, 6.);
         p.all_ports(block, ONE_ROW);
@@ -835,7 +946,7 @@ fn front(p: &mut Painter, mut area: Area, style: Style, span: i32) {
             let block = deck.left(room, if room > 0. { 6. } else { 0. });
             p.all_ports(block, ONE_ROW);
             p.drives(deck.0, across(4), 2);
-            p.fans(area.0, across(units.clamp(2, 6)), 1);
+            p.fans(area.0, across(units.clamp(2, 6)), (units / 3).clamp(1, 8));
         }
         Style::Blade => {
             let mut bezel = Area(area.top(16., 3.));
@@ -967,7 +1078,342 @@ fn front(p: &mut Painter, mut area: Area, style: Style, span: i32) {
             p.marking(&mut area, 150.);
             p.all_ports(area.0, ONE_ROW);
         }
+        Style::Chassis => chassis(p, area, units, half),
+        Style::Instrument => {
+            let strip = p.marking(&mut area, 66.);
+            p.service(strip);
+            let panel = area.left(58., 6.);
+            p.screen(inset(panel, 5.));
+            let grid = Grid { rows: if p.ports.len() > 12 { 2 } else { 1 }, bank: 4, along: false };
+            let room = p.port_room(grid, area.0, 0.8);
+            let block = area.right(room, 8.);
+            p.all_ports(block, grid);
+            link_lights(p);
+            p.vent(inset(area.0, 5.));
+        }
+        Style::Recorder => {
+            p.marking(&mut area, 44.);
+            let room = p.port_room(ONE_ROW, area.0, 0.3);
+            let block = area.right(room, if room > 0. { 6. } else { 0. });
+            p.all_ports(block, ONE_ROW);
+            // The dial that winds a picture back.
+            let dial = area.right(40., 5.);
+            let size = (dial.height - 6.).min(dial.width).max(0.);
+            let c = dial.center();
+            let round =
+                |size: f64| Rect { x: c.x - size / 2., y: c.y - size / 2., width: size, height: size };
+            p.round(round(size), Material::Button, size / 2.);
+            if p.full {
+                p.round(round(size * 0.45), Material::FanHub, size * 0.225);
+            }
+            p.drives(area.0, across(4), units.min(4));
+        }
+        Style::Flash => {
+            p.marking(&mut area, 40.);
+            let room = p.port_room(ONE_ROW, area.0, 0.4);
+            let block = area.left(room, if room > 0. { 6. } else { 0. });
+            p.all_ports(block, ONE_ROW);
+            p.tall_drives(area.0, across(24));
+        }
+        Style::TopLoading => {
+            p.marking(&mut area, 40.);
+            let room = p.port_room(ONE_ROW, area.0, 0.4);
+            let block = area.left(room, if room > 0. { 6. } else { 0. });
+            p.all_ports(block, ONE_ROW);
+            p.trays(area.0, 1, units.div_ceil(2).min(6));
+        }
+        Style::MultiNode => {
+            let room = p.port_room(ONE_ROW, area.0, 0.3);
+            p.marking(&mut area, 40.);
+            let block = area.left(room, if room > 0. { 6. } else { 0. });
+            p.all_ports(block, ONE_ROW);
+            let nodes = across(4);
+            let width = area.0.width / nodes as f64;
+            for _ in 0..nodes {
+                let mut node = Area(area.left(width, 0.));
+                node.right(4., 0.);
+                if p.full {
+                    let head = node.top(7., 2.);
+                    p.round(Rect { width: 6., height: 6., ..head }, Material::Button, 3.);
+                    p.led(head.x + 9., head.y + 2., Light::Power);
+                    p.led(head.x + 13., head.y + 2., Light::Status);
+                }
+                p.tall_drives(node.0, 6);
+            }
+        }
+        Style::Battery => {
+            p.marking(&mut area, 60.);
+            let room = p.port_room(ONE_ROW, area.0, 0.4);
+            let block = area.right(room, if room > 0. { 6. } else { 0. });
+            p.all_ports(block, ONE_ROW);
+            let stripe = area.left(4., 5.);
+            p.part(stripe, Material::Accent);
+            p.cells(area.0, across(2), 1, Material::Module, |p, cell| {
+                let mut cell = Area(inset(cell, 4.));
+                for handle in [cell.left(6., 4.), cell.right(6., 4.)] {
+                    p.round(handle, Material::Handle, 2.);
+                }
+                let middle =
+                    Rect { height: cell.0.height * 0.4, y: cell.0.y + cell.0.height * 0.3, ..cell.0 };
+                p.vent(middle);
+            });
+        }
+        Style::Breakers => {
+            p.marking(&mut area, 60.);
+            let room = p.port_room(ONE_ROW, area.0, 0.4);
+            let block = area.right(room, if room > 0. { 6. } else { 0. });
+            p.all_ports(block, ONE_ROW);
+            p.cells(area.0, across(16), units.min(4), Material::Module, |p, cell| {
+                let cell = inset(cell, 2.);
+                let slot = inset(cell, cell.width * 0.2);
+                p.part(slot, Material::Recess);
+                p.round(Rect { height: slot.height * 0.5, ..slot }, Material::Button, 1.);
+            });
+        }
+        Style::FlatStrip | Style::Transfer => {
+            p.marking(&mut area, 44.);
+            let changes_over = style == Style::Transfer;
+            let panel = area.left(if changes_over { 62. } else { 34. }, 5.);
+            p.screen(inset(panel, 5.));
+            if changes_over {
+                // One light for each supply, and the button that chooses.
+                let mut choice = Area(area.left(14., 5.));
+                for light in [Light::Power, Light::Status] {
+                    let place = choice.top(8., 0.);
+                    p.led(place.x + 2., place.y + 4., light);
+                }
+                let button = choice.bottom(12., 0.);
+                p.round(Rect { width: button.height, ..button }, Material::Button, button.height / 2.);
+            }
+            let grid = Grid { rows: units.min(4), bank: 4, along: true };
+            p.all_ports(area.0, grid);
+        }
+        Style::Cassettes => {
+            let foot = area.bottom(8., 0.);
+            p.label(Rect { width: foot.width.min(150.), ..foot });
+            let (columns, rows) = (across(4), units.min(8));
+            if !p.full {
+                let grid = Grid { rows: units, bank: 6, along: true };
+                return p.all_ports(area.0, grid);
+            }
+            let each = p.ports.len().div_ceil(columns * rows);
+            let height = area.0.height / rows as f64;
+            for _ in 0..rows {
+                let mut row = Area(area.top(height, 0.));
+                let width = row.0.width / columns as f64;
+                for _ in 0..columns {
+                    let mut cell = Area(inset(row.left(width, 0.), 1.5));
+                    for catch in [cell.left(3.5, 2.), cell.right(3.5, 2.)] {
+                        p.round(catch, Material::Latch, 1.);
+                    }
+                    if p.ports.is_empty() {
+                        p.part(inset(cell.0, 2.), Material::Module);
+                    } else {
+                        p.some_ports(cell.0, Grid { rows: 1, bank: 0, along: true }, each);
+                    }
+                }
+            }
+        }
+        Style::Angled => {
+            let foot = area.bottom(8., 0.);
+            p.label(Rect { width: foot.width.min(150.), ..foot });
+            // Two halves that lean back from a ridge in the middle.
+            let rows = units.max(p.ports.len().div_ceil(across(24))).max(1);
+            let half = (area.0.width - 10.).max(0.) / 2.;
+            let count = p.ports.len().div_ceil(2);
+            if !p.full {
+                let grid = Grid { rows, bank: 6, along: true };
+                return p.all_ports(area.0, grid);
+            }
+            let (left, right) = (area.left(half, 0.), area.right(half, 0.));
+            let mut ridge = Area(inset(area.0, 1.));
+            let lit = ridge.left(ridge.0.width / 2., 0.);
+            p.part(lit, Material::Ear);
+            p.part(ridge.0, Material::Vent);
+            let grid = Grid { rows, bank: 6, along: true };
+            p.some_ports(left, grid, count);
+            p.all_ports(right, grid);
+        }
+        Style::Vented => {
+            let foot = area.bottom(8., 1.);
+            p.label(Rect { width: foot.width.min(150.), ..foot });
+            let rows = units.min(3);
+            let height = area.0.height / rows as f64;
+            for _ in 0..rows {
+                let row = area.top(height, 0.);
+                p.vent(inset(row, 2.));
+            }
+        }
+        Style::FanTray => {
+            p.marking(&mut area, 60.);
+            let room = p.port_room(ONE_ROW, area.0, 0.3);
+            let block = area.right(room, if room > 0. { 6. } else { 0. });
+            p.all_ports(block, ONE_ROW);
+            p.fans(area.0, across(6), 1);
+        }
+        Style::Locker => {
+            let foot = area.bottom(10., 2.);
+            p.label(Rect { width: foot.width.min(150.), ..foot });
+            p.round(area.0, Material::Module, 1.5);
+            if p.full {
+                let c = area.0.center();
+                let grip = Rect { x: c.x - 40., y: c.y - 4., width: 80f64.min(area.0.width), height: 8. };
+                if grip.x > area.0.x {
+                    p.round(grip, Material::Handle, 4.);
+                }
+                let lock = area.right(18., 0.);
+                let lock = Rect { x: lock.x + 4., y: lock.center().y - 4., width: 8., height: 8. };
+                p.round(lock, Material::Screw, 4.);
+            }
+        }
+        Style::Duct => {
+            // A cover between two rows of fingers.
+            let foot = area.bottom(8., 0.);
+            p.label(Rect { width: foot.width.min(150.), ..foot });
+            p.part(area.0, Material::Recess);
+            let cover = inset(area.0, 0.);
+            let depth = (cover.height * 0.24).min(11.);
+            if p.full {
+                let count = (cover.width / 12.).clamp(1., 60.) as usize;
+                let pitch = cover.width / count as f64;
+                for i in 0..count {
+                    let x = cover.x + (i as f64 + 0.25) * pitch;
+                    let finger = Rect { x, width: pitch * 0.5, height: depth, ..cover };
+                    p.round(finger, Material::Plastic, 1.);
+                    p.round(Rect { y: cover.y + cover.height - depth, ..finger }, Material::Plastic, 1.);
+                }
+            }
+            let lid = Rect { y: cover.y + depth, height: (cover.height - 2. * depth).max(0.), ..cover };
+            p.round(lid, Material::Plastic, 1.);
+        }
+        Style::Lacing => {
+            let foot = area.bottom(8., 1.);
+            p.label(Rect { width: foot.width.min(150.), ..foot });
+            p.part(area.0, Material::Recess);
+            let bar = Rect { y: area.0.center().y - 4., height: 8f64.min(area.0.height), ..area.0 };
+            let bar = Rect { y: bar.y.max(area.0.y), ..bar };
+            p.round(bar, Material::Handle, 2.);
+            if p.full {
+                let count = across(9);
+                let pitch = bar.width / count as f64;
+                for i in 0..count {
+                    let x = bar.x + (i as f64 + 0.5) * pitch - 4.;
+                    p.round(Rect { x, y: bar.y + 2.5, width: 8., height: 3. }, Material::Recess, 1.5);
+                }
+            }
+        }
+        Style::Slack => {
+            let foot = area.bottom(8., 1.);
+            p.label(Rect { width: foot.width.min(150.), ..foot });
+            p.round(area.0, Material::Recess, 2.);
+            if p.full {
+                let count = across(4);
+                let pitch = area.0.width / count as f64;
+                let size = (area.0.height - 4.).min(pitch - 4.).max(1.);
+                for i in 0..count {
+                    let c = Point { x: area.0.x + (i as f64 + 0.5) * pitch, y: area.0.center().y };
+                    let ring = |size: f64| Rect {
+                        x: c.x - size / 2.,
+                        y: c.y - size / 2.,
+                        width: size,
+                        height: size,
+                    };
+                    p.round(ring(size), Material::Coupler, size / 2.);
+                    p.round(ring(size * 0.84), Material::Recess, size * 0.42);
+                    p.round(ring(size * 0.5), Material::Plastic, size * 0.25);
+                }
+            }
+        }
+        Style::Earth => {
+            let foot = area.bottom(8., 1.);
+            p.label(Rect { width: foot.width.min(150.), ..foot });
+            let bar = inset(area.0, (area.0.height * 0.18).min(8.));
+            p.round(bar, Material::Latch, 1.);
+            if p.full {
+                let count = across(14);
+                let pitch = bar.width / count as f64;
+                let size = (bar.height * 0.5).min(pitch * 0.6);
+                for i in 0..count {
+                    let x = bar.x + (i as f64 + 0.5) * pitch - size / 2.;
+                    let hole = Rect { x, y: bar.center().y - size / 2., width: size, height: size };
+                    p.round(hole, Material::Screw, size / 2.);
+                }
+            }
+        }
+        Style::RackScreen => {
+            let mut lip = Area(area.bottom(12., 2.));
+            p.marking(&mut lip, 90.);
+            let room = p.port_room(ONE_ROW, lip.0, 0.4);
+            let block = lip.right(room, 4.);
+            p.all_ports(block, ONE_ROW);
+            p.round(area.0, Material::Screen, 1.5);
+            if p.full {
+                // A few lines and a graph, as on a wall of monitoring.
+                let view = inset(area.0, area.0.height.min(area.0.width) * 0.08);
+                for (i, share) in [0.32, 0.22, 0.27].into_iter().enumerate() {
+                    let y = view.y + i as f64 * view.height * 0.1;
+                    let line = Rect { y, width: view.width * share, height: view.height * 0.035, ..view };
+                    p.part(line, Material::ScreenInk);
+                }
+                for (i, share) in [0.3, 0.5, 0.42, 0.66, 0.58, 0.8, 0.7].into_iter().enumerate() {
+                    let (width, height) = (view.width * 0.06, view.height * 0.8 * share);
+                    let x = view.x + view.width * (0.42 + 0.083 * i as f64);
+                    let bar = Rect { x, y: view.y + view.height - height, width, height };
+                    p.part(bar, Material::ScreenInk);
+                }
+            }
+        }
     }
+}
+
+/// Cards on their sides, one above another, over the supplies that feed them.
+fn chassis(p: &mut Painter, mut area: Area, units: usize, half: bool) {
+    let mut head = Area(area.top(16., 3.));
+    p.marking(&mut head, 110.);
+    p.vent(inset(head.0, 3.));
+    let feet = (area.0.height * 0.2).clamp(UNIT_MM * 0.7, UNIT_MM * 3.);
+    let supplies = area.bottom(feet, 3.);
+    p.supplies(supplies, if half { 2 } else { 4 });
+    let count = p.ports.len();
+    if !p.full {
+        if count == 0 {
+            return p.part(area.0, Material::Module);
+        }
+        let grid = Grid { rows: (units - 1).clamp(1, 32), bank: 0, along: true };
+        return p.all_ports(area.0, grid);
+    }
+    let cards = ((area.0.height / UNIT_MM).round() as usize).clamp(1, 40);
+    let height = area.0.height / cards as f64;
+    // The card in the middle runs the others and has no ports to give.
+    let brain = (cards >= 3).then_some(cards / 2);
+    let live = cards - usize::from(brain.is_some());
+    let each = count.div_ceil(live);
+    for i in 0..cards {
+        let mut card = Area(inset(area.top(height, 0.), 1.2));
+        if i > 0 {
+            let seam = Rect { y: card.0.y - 1.6, height: 0.8, ..card.0 };
+            p.part(seam, Material::Vent);
+        }
+        for grip in [card.left(5., 3.), card.right(5., 3.)] {
+            p.round(inset(grip, 0.6), Material::Handle, 1.5);
+        }
+        let lights = card.left(7., 2.);
+        p.led(lights.x, lights.y + 4., Light::Power);
+        p.led(lights.x, lights.y + 9., Light::Status);
+        if brain == Some(i) {
+            let stripe = card.left(4., 5.);
+            p.part(stripe, Material::Accent);
+            let screen = card.left(46., 6.);
+            p.screen(inset(screen, 4.));
+            p.vent(inset(card.0, 5.));
+        } else if p.ports.is_empty() {
+            p.vent(inset(card.0, 6.));
+        } else {
+            let grid = Grid { rows: if each > 24 { 2 } else { 1 }, bank: 6, along: false };
+            p.some_ports(card.0, grid, each);
+        }
+    }
+    link_lights(p);
 }
 
 /// Puts a light in the frame at the top corner of each jack.
@@ -988,12 +1434,24 @@ fn link_lights(p: &mut Painter) {
 /// Power supplies on the right, ports in the middle, fans in the rest.
 fn rear(p: &mut Painter, mut area: Area, style: Style) {
     match style {
-        Style::Patch => {
+        Style::Patch | Style::Angled | Style::Cassettes => {
             let grid = Grid { rows: p.ports.len().div_ceil(24).max(1), bank: 6, along: true };
             return p.all_ports(area.0, grid);
         }
-        Style::CableManager | Style::Brush | Style::Shelf | Style::Blank | Style::Drawer => {
+        Style::Blank | Style::Drawer | Style::Breakers | Style::RackScreen => {
             return p.all_ports(area.0, ONE_ROW);
+        }
+        style if style.is_passive() => return p.all_ports(area.0, ONE_ROW),
+        Style::Battery | Style::FlatStrip | Style::Transfer => {
+            // The heavy connectors that join it to the rest, or feed it.
+            let ends = area.right((area.0.width * 0.3).min(130.), 6.);
+            p.cells(ends, 2, 1, Material::Module, |p, cell| {
+                p.round(inset(cell, cell.width.min(cell.height) * 0.22), Material::Recess, 2.);
+            });
+            let room = p.port_room(ONE_ROW, area.0, 0.6);
+            let block = area.left(room, if room > 0. { 6. } else { 0. });
+            p.all_ports(block, ONE_ROW);
+            return p.vent(inset(area.0, 6.));
         }
         _ => {}
     }
@@ -1158,6 +1616,23 @@ mod tests {
                         let what = format!("{device_type} {name} {span}U {ports} ports");
                         check(&d, &what);
                         check(&Device { mount: Some(Mount::Rail), ..d }, &what);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_look_draws_cleanly_at_any_height_and_port_count() {
+        for device_type in nexmap_model::DeviceType::ALL {
+            for look in device_type.looks().iter().chain(device_type.rack_looks()) {
+                for span in [1, 2, 3, 7, 13, 42] {
+                    for ports in [0, 1, 8, 48, 288] {
+                        let mut d = with_ports(racked("d", device_type.clone(), 1, span), ports);
+                        d.look = Some(look.key.into());
+                        let what = format!("{device_type} {} {span}U {ports} ports", look.key);
+                        check(&d, &what);
+                        check(&Device { bay: Some(Bay::Left), ..d }, &what);
                     }
                 }
             }

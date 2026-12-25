@@ -106,10 +106,12 @@ fn egress_rank(device_type: &DeviceType) -> u8 {
     match device_type {
         DeviceType::Isp => 6,
         // The modem is the hand-off to the provider: the edge when none is drawn.
-        DeviceType::Modem | DeviceType::InternetGateway => 5,
+        DeviceType::Modem | DeviceType::Ont | DeviceType::SatelliteTerminal | DeviceType::InternetGateway => {
+            5
+        }
         DeviceType::NatGateway => 4,
         DeviceType::VpnGateway => 3,
-        DeviceType::Router => 2,
+        DeviceType::Router | DeviceType::SdwanEdge | DeviceType::CellularRouter => 2,
         // A load balancer is the way in to an application drawn on its own.
         DeviceType::Firewall | DeviceType::LoadBalancer => 1,
         _ => 0,
@@ -150,7 +152,10 @@ pub(crate) fn exits(devices: &[&Device], neighbours: &[Vec<Edge>]) -> Vec<usize>
         .filter(|&i| match devices[i].device_type {
             DeviceType::Isp => true,
             // Handing off to a drawn provider makes it part of the way out, not an exit.
-            DeviceType::Modem | DeviceType::InternetGateway => !neighbours[i].iter().any(|e| is_isp(e.to)),
+            DeviceType::Modem
+            | DeviceType::Ont
+            | DeviceType::SatelliteTerminal
+            | DeviceType::InternetGateway => !neighbours[i].iter().any(|e| is_isp(e.to)),
             _ => false,
         })
         .collect();

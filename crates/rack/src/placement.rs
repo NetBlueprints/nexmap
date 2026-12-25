@@ -521,15 +521,25 @@ pub fn unplaced(document: &Document) -> Vec<&Device> {
         d.ru_span.is_some() || d.rack_id.is_some() || d.rack_accessory.is_some() || crate::gear::is_parked(d)
     };
     let rack_gear = |d: &Device| {
-        is_full_depth(&d.device_type)
+        // A look made for a desk, a wall or a cloud says it belongs in none.
+        let for_a_rack = d.known_look().is_none_or(|look| look.units > 0);
+        let usually = is_full_depth(&d.device_type)
             && !matches!(
                 d.device_type,
                 nexmap_model::DeviceType::AccessPoint
                     | nexmap_model::DeviceType::Modem
                     | nexmap_model::DeviceType::Vm
                     | nexmap_model::DeviceType::Container
+                    | nexmap_model::DeviceType::SdwanEdge
+                    | nexmap_model::DeviceType::CellularRouter
+                    | nexmap_model::DeviceType::MediaConverter
+                    | nexmap_model::DeviceType::PoeInjector
+                    | nexmap_model::DeviceType::KvmSwitch
+                    | nexmap_model::DeviceType::MediaPlayer
+                    | nexmap_model::DeviceType::VideoRecorder
             )
-            || d.device_type == nexmap_model::DeviceType::PatchPanel
+            || d.device_type == nexmap_model::DeviceType::PatchPanel;
+        for_a_rack && usually
     };
     document.devices.iter().filter(|d| !fleet.is_mounted(d) && (rack_gear(d) || was_racked(d))).collect()
 }
@@ -742,6 +752,18 @@ mod tests {
         assert!(remove_rack(&mut doc, "r1"));
         assert_eq!(unplaced(&doc).iter().map(|d| d.id.as_str()).collect::<Vec<_>>(), ["a"]);
         assert_eq!(doc.devices.get("a").unwrap().ru_span, Some(2));
+    }
+
+    #[test]
+    fn what_is_made_for_a_desk_or_a_rail_does_not_wait_for_a_rack() {
+        let mut doc = document([], [device("sw", Switch), device("poe", PoeInjector)], []);
+        let waiting =
+            |doc: &Document| -> Vec<String> { unplaced(doc).iter().map(|d| d.id.to_string()).collect() };
+        assert_eq!(waiting(&doc), ["sw"]);
+        doc.devices.update("sw", |d| d.look = Some("rail".into()));
+        assert!(waiting(&doc).is_empty());
+        doc.devices.update("sw", |d| d.look = Some("rack-48".into()));
+        assert_eq!(waiting(&doc), ["sw"]);
     }
 
     #[test]

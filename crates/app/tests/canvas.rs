@@ -702,3 +702,87 @@ fn time_dragging_in_a_large_design(cx: &mut TestAppContext) {
     }
     println!("typing: slowest frame {slowest:.1?}");
 }
+
+/// Gives the element with a selector a click in its middle.
+fn press(cx: &mut VisualTestContext, selector: &'static str) {
+    let at = cx.debug_bounds(selector).unwrap_or_else(|| panic!("nothing is called {selector}")).center();
+    click(cx, at);
+}
+
+#[gpui_kit::test]
+fn a_type_opens_to_its_looks_and_the_last_one_chosen_is_offered_next(cx: &mut TestAppContext) {
+    let (bench, cx) = bench(design(), cx);
+    let session = session_of(&bench, cx);
+    let newest = |cx: &mut VisualTestContext| {
+        session.read_with(cx, |s, _| {
+            let only = s.selected_devices().next().expect("what was added is selected").clone();
+            (only.device_type, only.look, only.interfaces.len(), only.ru_span)
+        })
+    };
+    assert!(cx.debug_bounds("library-switch-chassis").is_none(), "looks stay out of the way until asked for");
+    press(cx, "looks-switch");
+    press(cx, "library-switch-chassis");
+    assert_eq!(newest(cx), (DeviceType::Switch, Some("chassis".into()), 0, None));
+    press(cx, "looks-switch");
+    assert!(cx.debug_bounds("library-switch-chassis").is_none());
+    press(cx, "library-switch");
+    assert_eq!(newest(cx).1.as_deref(), Some("chassis"), "the last look is where the next one starts");
+}
+
+#[gpui_kit::test]
+fn the_looks_open_and_close_from_the_keyboard(cx: &mut TestAppContext) {
+    let (bench, cx) = bench(design(), cx);
+    cx.update(|window, cx| {
+        bench.update(cx, |b, cx| b.show_looks(DeviceType::Switch, window, cx));
+    });
+    settle(cx);
+    // The first look has the keyboard, so the next stop is the second.
+    cx.update(|window, cx| window.focus_next(cx));
+    settle(cx);
+    cx.simulate_event(gpui_kit::KeyDownEvent {
+        keystroke: gpui_kit::Keystroke::parse("enter").unwrap(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    cx.simulate_event(gpui_kit::KeyUpEvent { keystroke: gpui_kit::Keystroke::parse("enter").unwrap() });
+    settle(cx);
+    let session = session_of(&bench, cx);
+    let look = session.read_with(cx, |s, _| s.selected_devices().next().and_then(|d| d.look.clone()));
+    assert_eq!(look.as_deref(), Some("desktop"));
+    cx.update(|window, cx| {
+        bench.update(cx, |b, cx| b.show_looks(DeviceType::Router, window, cx));
+    });
+    settle(cx);
+    assert!(cx.debug_bounds("library-router-chassis").is_some());
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+    assert!(cx.debug_bounds("library-router-chassis").is_none());
+}
+
+#[gpui_kit::test]
+fn a_look_changes_for_all_that_are_selected_and_loses_nothing(cx: &mut TestAppContext) {
+    let mut document = design();
+    document.devices.update("a", |d| {
+        d.interfaces = vec![nexmap_model::Interface::new("Gi1/0/1")];
+        d.ru_span = Some(2);
+        d.look = Some("from-the-future".into());
+    });
+    let layer = document.layers.at(0).unwrap().id.clone();
+    document.links.insert(Link::new("a".into(), "b".into(), layer));
+    let before = document.clone();
+    let (bench, cx) = bench(document, cx);
+    let session = session_of(&bench, cx);
+    session.update(cx, |s, cx| s.select(HashSet::from(["a".into(), "b".into()]), false, cx));
+    settle(cx);
+    press(cx, "look-stack");
+    let after = session.read_with(cx, |s, _| s.document().clone());
+    for id in ["a", "b"] {
+        let (old, new) = (before.devices.get(id).unwrap(), after.devices.get(id).unwrap());
+        assert_eq!(new.look.as_deref(), Some("stack"));
+        assert_eq!(*new, Device { look: new.look.clone(), ..old.clone() }, "only the look differs");
+    }
+    assert_eq!(after.links, before.links);
+    session.update(cx, |s, cx| s.undo(cx));
+    let undone = session.read_with(cx, |s, _| s.document().devices.get("a").unwrap().look.clone());
+    assert_eq!(undone.as_deref(), Some("from-the-future"), "a look nobody here knows is kept");
+}

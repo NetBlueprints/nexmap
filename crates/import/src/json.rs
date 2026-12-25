@@ -8,7 +8,7 @@ use serde::de::{Deserialize, Deserializer, IgnoredAny, MapAccess, SeqAccess, Vis
 use crate::{
     ImportError,
     graph::Graph,
-    kinds::{named_type, type_from_label},
+    kinds::{named_look, type_from_label},
     limits,
     names::{NameIndex, NameMatch, describe_ambiguous},
     preview::new_device,
@@ -302,8 +302,10 @@ fn read_topology(rows: &[Value], cut: usize, links: &List) -> Graph {
             continue;
         }
         let name = row.name("name").or(row.name("hostname")).unwrap_or_else(|| format!("node-{i}"));
-        let kind = row.text(&["type"]).and_then(named_type).unwrap_or(DeviceType::Generic);
+        let kind = row.text(&["type"]).and_then(named_look);
+        let (kind, look) = kind.unwrap_or((DeviceType::Generic, None));
         graph.add_device(Device {
+            look: look.map(|look| look.key.to_owned()),
             management_ip: row.field(&["managementIp"]).or(row.field(&["ip"])),
             vendor: row.field(&["vendor"]),
             notes: row.text(&["notes"]).and_then(long),

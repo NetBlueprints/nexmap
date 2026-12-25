@@ -407,6 +407,11 @@ fn block(bounds: Box3, stuff: Stuff) -> Thing {
     Thing::Block(Block { bounds, stuff, faces: 63, units: None })
 }
 
+/// Whether hoops stand out from a cable manager. A duct has a lid and a bar is bare.
+fn has_rings(device: &Device) -> bool {
+    is_cable_manager(device) && !matches!(device.look.as_deref(), Some("duct" | "lacing"))
+}
+
 /// How far a unit reaches from its faceplate. Without a measurement, about what
 /// its kind usually is.
 fn depth_of(device: &Device, slot: &Slot, post: f32) -> f32 {
@@ -639,7 +644,7 @@ impl Room {
         frame(plan, rear, &mut things);
         for unit in units.iter().filter(|u| u.slot.width == Width::Full || u.slot.fixing == Fixing::Rail) {
             let device = document.devices.get(unit.id.as_str());
-            if device.is_some_and(|d| is_cable_manager(d) && d.interfaces.is_empty()) {
+            if device.is_some_and(|d| has_rings(d) && d.interfaces.is_empty()) {
                 rings(unit, if unit.slot.side == Side::Front { 0. } else { rear }, &mut things);
             }
         }

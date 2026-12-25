@@ -41,6 +41,7 @@ devices[].layerId: text
 devices[].location: text
 devices[].locationId: text
 devices[].locked: yes or no
+devices[].look: text
 devices[].managementIp: text
 devices[].model: text
 devices[].mount: text

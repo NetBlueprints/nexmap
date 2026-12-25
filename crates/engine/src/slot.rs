@@ -92,6 +92,22 @@ pub fn is_full_depth(kind: &DeviceType) -> bool {
             | Container
             | Firewall
             | Ups
+            | SdwanEdge
+            | CellularRouter
+            | MediaConverter
+            | PoeInjector
+            | NetworkTap
+            | KvmSwitch
+            | TimeServer
+            | PhoneSystem
+            | Dslam
+            | Olt
+            | OpticalMux
+            | IntrusionDetection
+            | AccessControl
+            | WebFirewall
+            | VideoRecorder
+            | MediaPlayer
     )
 }
 

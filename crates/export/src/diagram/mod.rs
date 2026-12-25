@@ -9,7 +9,7 @@ use std::{
     rc::Rc,
 };
 
-use nexmap_art::{Detail, Device as Art, Line, Material, Rgb, Theme, VIEW, model};
+use nexmap_art::{Detail, Device as Kind, Line, Look as Art, Material, Rgb, Theme, VIEW, model};
 use nexmap_engine::{analyze_health, health::HealthReport, topology::is_parked};
 use nexmap_model::{Device, Document, Id, Link, Point, Projection, Rect, ShapeKind};
 use nexmap_plan::colour::{ColourBy, ColourView, DARK_COLOURS, LIGHT_COLOURS, LinePattern, Tag, colour_view};
@@ -223,7 +223,8 @@ fn raised(device: &Device) -> Option<f64> {
 
 impl<'a> Placed<'a> {
     fn new(device: &'a Device, floor: Floor, labels: bool, gap: f64) -> Self {
-        let art = Art::from_slug(device.device_type.as_str()).unwrap_or(Art::Generic);
+        let kind = Kind::from_slug(device.device_type.as_str()).unwrap_or(Kind::Generic);
+        let art = Art::named(kind, device.look.as_deref());
         let body = device.bounds();
         let grow = if floor == Floor::Iso { 1.45 } else { 1.2 };
         let side = body.width.max(body.height).clamp(8., 2000.)
@@ -278,7 +279,7 @@ impl<'a> Placed<'a> {
             items.push(ring(paint));
         }
         items.push(Item::Use {
-            symbol: self.art.slug(),
+            symbol: self.art.name(),
             x: self.corner.x,
             y: self.corner.y,
             scale: self.side / f64::from(VIEW),
@@ -524,7 +525,7 @@ pub(crate) fn scene<'a>(document: &'a Document, options: &DiagramOptions) -> Sce
     };
     let kinds: std::collections::BTreeSet<Art> = placed.iter().map(|p| p.art).collect();
     let symbols: BTreeMap<_, _> =
-        kinds.into_iter().map(|art| (art.slug(), Rc::new(symbol(art, detail, &look)))).collect();
+        kinds.into_iter().map(|art| (art.name(), Rc::new(symbol(art, detail, &look)))).collect();
     let spots =
         placed.iter().map(|p| (&p.device.id, p.name.map_or(p.bounds, |n| n.union(&p.bounds)))).collect();
     let drawing = Drawing {
