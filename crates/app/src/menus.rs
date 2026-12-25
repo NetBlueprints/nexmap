@@ -86,6 +86,7 @@ pub fn menus(scope: Scope, alone: bool) -> Vec<Menu> {
         ]);
         file.extend([rule(), item("Project Library", Box::new(k::GoHome))]);
     }
+    file.extend([rule(), item("Close Window", Box::new(k::CloseWindow))]);
     let mut edit = match scope {
         Scope::Diagram => vec![
             known("Undo", Box::new(e::Undo), OsAction::Undo),

@@ -9,6 +9,7 @@
 //   key <key> [cmd] [shift] [alt] [ctrl]
 //   type <words>
 //   windows <process>               the number, place and title of each window
+//   frame <process>                 where its window is: x y width height
 //   place <process> <x> <y> <width> <height>
 import AppKit
 import ApplicationServices
@@ -141,6 +142,9 @@ case "windows":
     print(window[kCGWindowNumber as String] ?? "", window[kCGWindowOwnerName as String] ?? "",
       window[kCGWindowLayer as String] ?? "", window[kCGWindowBounds as String] ?? "")
   }
+case "frame":
+  guard let window = (value(app(), kAXWindowsAttribute) as? [AXUIElement])?.first, let at = frame(window) else { fail("no window") }
+  print(Int(at.minX), Int(at.minY), Int(at.width), Int(at.height))
 case "place":
   guard let window = (value(app(), kAXWindowsAttribute) as? [AXUIElement])?.first else { fail("no window") }
   var (point, size) = (CGPoint(x: Double(words[1])!, y: Double(words[2])!), CGSize(width: Double(words[3])!, height: Double(words[4])!))

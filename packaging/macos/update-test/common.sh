@@ -40,6 +40,10 @@ recorded() { defaults read "${1:-$app}/Contents/Info.plist" CFBundleShortVersion
 kept() { python3 "$here/../../update-test/kept.py" "$data/catalogue.sqlite" "$projects"; }
 names() { find "$1" -mindepth 1 -maxdepth 1 -exec basename {} \; 2>/dev/null | sort | tr '\n' ' '; }
 
+# since <version>: whether the first version has what came with this one. $OWN is set when it
+# is made from this source, whatever number it has.
+since() { [[ -n "${OWN:-}" || "$(printf '%s\n%s\n' "$FROM" "$1" | sort -V | head -1)" == "$1" ]]; }
+
 # put <version> [folder]: the released app, as if it had been dragged there.
 put() {
   local image="$work/image" to="${2:-/Applications}"

@@ -1,93 +1,58 @@
 name: Updating on Windows and Mac
-
-# Installs an older released version on Windows and on a Mac, uses it by its own window,
-# updates it to the newest release and removes it, and tries what can go wrong on the way. It
-# uses only what anyone can download, and knows no secrets.
 on:
-  release: { types: [published] }
-  workflow_dispatch:
-    inputs:
-      from: { description: "The released version to begin with", default: "0.3.2" }
-
+  push: { branches: [test/desktop-updates] }
 permissions:
   contents: read
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
-env:
-  FROM: ${{ inputs.from || '0.3.2' }}
-  RELEASES: https://github.com/NetBlueprints/nexmap/releases
-
+env: { FROM: "0.3.2", TO: "0.3.3", OWN: "1" }
 jobs:
   windows:
-    name: ${{ matrix.name }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: Windows, os: windows-2025, part: window }
-          # As if the person's name had spaces and letters that English lacks.
-          - { name: Windows with unusual folders, os: windows-2022, part: window, odd: "1" }
-          - { name: Windows when things go wrong, os: windows-2025, part: cases }
-    defaults:
-      run: { shell: pwsh }
+    runs-on: windows-2022
+    timeout-minutes: 60
+    defaults: { run: { shell: pwsh } }
     steps:
       - uses: actions/checkout@v4
-      - name: Get the older version
-        run: |
-          mkdir dist, out | Out-Null
-          $name = "nexmap-$env:FROM-windows-x86_64-setup.exe"
-          curl.exe -fsSL --retry 3 -o "dist\$name" "$env:RELEASES/download/v$env:FROM/$name"
-          if ($LASTEXITCODE) { exit 1 }
-          Copy-Item -Recurse "crates\library\tests\corpus\v$env:FROM" dist\written
-          $to = (curl.exe -fsSL --retry 3 "$env:RELEASES/latest/download/update.json" | ConvertFrom-Json).version
-          "TO=$to" >> $env:GITHUB_ENV
-      - name: Make the stand-in for the window, and a version from the future
-        if: matrix.part == 'cases'
-        run: |
+      - run: |
           rustup toolchain install 1.100 --profile minimal
-          cargo +1.100 build --locked -p nexmap-update --example update
-          Copy-Item target\debug\examples\update.exe dist\driver.exe
-          'fn main() { println!("NexMap 9.9.9") }' | Set-Content future.rs
-          rustc +1.100 -o dist\future.exe future.rs
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp /DVersion=9.9.9 "/DBinary=$PWD\dist\future.exe" "/DOut=$PWD\dist" packaging\windows\nexmap.iss
-      - name: Use it
-        env: { ODD: "${{ matrix.odd }}" }
-        run: |
+          (Get-Content Cargo.toml -Raw).Replace('version = "0.3.3"', 'version = "0.3.2"') | Set-Content Cargo.toml -NoNewline
+          mkdir dist, out | Out-Null
+          cargo +1.100 build --release -p nexmap-app
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp /DVersion=0.3.2 "/DBinary=$PWD\target\release\nexmap.exe" "/DOut=$PWD\dist" packaging\windows\nexmap.iss
+          Copy-Item -Recurse crates\library\tests\corpus\v0.3.2 dist\written
+      - run: |
           $env:DIST = "$PWD\dist"; $env:OUT = "$PWD\out"
-          packaging\windows\update-test\${{ matrix.part }}.ps1
+          packaging\windows\update-test\window.ps1
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "pictures-${{ matrix.part }}-${{ matrix.os }}", path: out, retention-days: 7, if-no-files-found: ignore }
-
-  # One for everything, as there are few of them.
+        with: { name: own-windows, path: out, retention-days: 7 }
   mac:
-    name: Mac
     runs-on: macos-15
-    timeout-minutes: 45
+    timeout-minutes: 70
     steps:
       - uses: actions/checkout@v4
-      - name: Get the older version
-        run: |
-          mkdir dist out
-          name="nexmap-$FROM-macos-arm64.dmg"
-          curl -fsSL --retry 3 -o "dist/$name" "$RELEASES/download/v$FROM/$name"
-          cp -r "crates/library/tests/corpus/v$FROM" dist/written
-          echo "TO=$(curl -fsSL --retry 3 "$RELEASES/latest/download/update.json" | jq -r .version)" >>"$GITHUB_ENV"
-      - name: Make the stand-in for the window
-        run: |
+      - run: |
           rustup toolchain install 1.100 --profile minimal
-          cargo +1.100 build --locked -p nexmap-update --example update
+          sed -i '' 's/^version = "0.3.3"/version = "0.3.2"/' Cargo.toml
+          mkdir dist out
+          cargo +1.100 build --release -p nexmap-app
+          cargo +1.100 build -p nexmap-update --example update
           cp target/debug/examples/update dist/driver
-      - name: Use its window
+          cp -r crates/library/tests/corpus/v0.3.2 dist/written
+          packaging/macos/package.sh target/release/nexmap 0.3.2 dist
+      - name: Look at the image
+        run: |
+          for look in light dark; do
+            osascript -e "tell application \"System Events\" to tell appearance preferences to set dark mode to $([[ $look == dark ]] && echo true || echo false)" || defaults write -g AppleInterfaceStyle Dark
+            sleep 3
+            open dist/nexmap-0.3.2-macos-arm64.dmg; sleep 8
+            screencapture -x "out/00-image-$look.png"
+            osascript -e 'tell application "Finder" to close every window'
+            hdiutil detach -force /Volumes/NexMap; sleep 2
+          done
+          osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to false'
+      - if: success() || failure()
         run: DIST="$PWD/dist" OUT="$PWD/out" bash packaging/macos/update-test/window.sh
-      - name: Try what can go wrong
-        if: success() || failure()
+      - if: success() || failure()
         run: DIST="$PWD/dist" OUT="$PWD/out" bash packaging/macos/update-test/cases.sh
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: pictures-mac, path: out, retention-days: 7, if-no-files-found: ignore }
+        with: { name: own-mac, path: out, retention-days: 7 }

@@ -22,6 +22,10 @@ computers. This came out of it:
   could be off the screen.
 - A full disk is called that on a Mac too, and so is a connection that is lost during a
   download.
+- <kbd>Cmd</kbd>+<kbd>W</kbd> and **Close Window** in the **File** menu close the window on a
+  Mac, and ask about unsaved work as the red button does.
+- The Mac disk image shows what to do: NexMap on the left, Applications on the right.
+- A second window opens a little to the right and below the first, and not on top of it.
 - **Enter Full Screen** is in the **View** menu of a Mac once, and not twice.
 
 ### Linux

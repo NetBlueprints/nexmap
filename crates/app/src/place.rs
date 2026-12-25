@@ -1,8 +1,8 @@
 //! Where the window was, and where to put it now.
 
-use std::time::Duration;
+use std::{fs, path::Path, time::Duration};
 
-use gpui_kit::{App, Bounds, Context, Pixels, Window, WindowBounds, point, px, size};
+use gpui_kit::{App, Bounds, Context, Global, Pixels, Window, WindowBounds, point, px, size};
 use nexmap_library::Library;
 use serde_json::{Value, json};
 
@@ -22,6 +22,64 @@ pub enum Mode {
     Window,
     Maximised,
     FullScreen,
+}
+
+/// How far a second window is from the first, to the right and down.
+const STEP: f32 = 28.;
+/// This many windows are told apart. More than that start over.
+const MOST: usize = 8;
+
+/// How many windows of the app were open before this one. Each has its own number for as
+/// long as it lives, and a later one takes the first that is free.
+pub struct Turn {
+    before: usize,
+    /// Locked until this process ends, however it ends.
+    _held: Option<fs::File>,
+}
+
+impl Global for Turn {}
+
+impl Turn {
+    /// `data` is the app's own folder. Where nothing can be locked, every window is the first.
+    pub fn take(data: &Path) -> Self {
+        let folder = data.join("locks");
+        for before in 0..MOST {
+            let path = folder.join(format!("window-{}", before + 1));
+            let Ok(file) = fs::OpenOptions::new().create(true).truncate(false).write(true).open(path) else {
+                break;
+            };
+            match file.try_lock() {
+                Ok(()) => return Self { before, _held: Some(file) },
+                Err(fs::TryLockError::WouldBlock) => {}
+                Err(_) => break,
+            }
+        }
+        Self { before: 0, _held: None }
+    }
+
+    /// Moves a window clear of those before it, a little to the right and down. What would
+    /// then be off the screen is taken off its size.
+    pub fn beside(&self, bounds: WindowBounds, screen: Option<&Screen>) -> WindowBounds {
+        if self.before == 0 {
+            return bounds;
+        }
+        let was = bounds.get_bounds();
+        let step = px(STEP * self.before as f32);
+        let origin = was.origin + point(step, step);
+        let Some(Screen { area, .. }) = screen else {
+            return WindowBounds::Windowed(Bounds::new(origin, was.size));
+        };
+        let least = size(px(LEAST.0), px(LEAST.1)).min(&area.size);
+        let last = area.bottom_right() - point(least.width, least.height);
+        let mut origin = origin.min(&last).max(&area.origin);
+        if origin == was.origin {
+            // The first is in the far corner, so there is room on the other side only.
+            origin = (was.origin - point(step, step)).max(&area.origin);
+        }
+        let room = area.bottom_right() - origin;
+        let size = was.size.min(&size(room.x, room.y)).max(&least);
+        WindowBounds::Windowed(Bounds::new(origin, size))
+    }
 }
 
 /// How the window stood when it was last moved.
@@ -160,6 +218,10 @@ pub fn read(library: &Library) -> Option<Place> {
 
 /// Remembers where the window is from now on, whenever it comes to rest.
 pub fn watch<T: 'static>(window: &mut Window, cx: &mut Context<T>) {
+    // The place is that of the first window. Others are beside it, and would move it along.
+    if cx.try_global::<Turn>().is_some_and(|turn| turn.before > 0) {
+        return;
+    }
     let mut waiting = gpui_kit::Task::ready(());
     let mut last = None;
     cx.observe_window_bounds(window, move |_, window, cx| {
@@ -228,6 +290,32 @@ mod tests {
         let was = place(area(200., 60., 1800., 600.), "laptop");
         let (now, _) = Place::restore(Some(&was), &screens);
         assert_eq!(now, WindowBounds::Windowed(area(0., 60., 1280., 600.)));
+    }
+
+    #[test]
+    fn a_second_window_is_beside_the_first_and_on_the_screen() {
+        let folder = tempfile::tempdir().unwrap();
+        fs::create_dir(folder.path().join("locks")).unwrap();
+        let turns: Vec<Turn> = (0..3).map(|_| Turn::take(folder.path())).collect();
+        assert_eq!(turns.iter().map(|t| t.before).collect::<Vec<_>>(), [0, 1, 2]);
+        let desk = screen("desk", 0., 25., 1920., 1000.);
+        let beside = |turn: &Turn, bounds| turn.beside(bounds, Some(&desk));
+        let first = WindowBounds::Windowed(area(100., 80., 1280., 820.));
+        assert_eq!(beside(&turns[0], first), first);
+        assert_eq!(beside(&turns[1], first).get_bounds(), area(128., 108., 1280., 820.));
+        assert_eq!(beside(&turns[2], first).get_bounds(), area(156., 136., 1280., 820.));
+        // One that fills the screen would hide what is behind it.
+        let whole = WindowBounds::Maximized(area(0., 25., 1920., 1000.));
+        assert_eq!(beside(&turns[1], whole), WindowBounds::Windowed(area(28., 53., 1892., 972.)));
+        let corner = WindowBounds::Windowed(area(1040., 425., 880., 600.));
+        assert_eq!(beside(&turns[1], corner).get_bounds(), area(1012., 397., 880., 600.));
+
+        // The number of a window that has closed is free again.
+        let [first, second, _third] = turns.try_into().ok().unwrap();
+        drop(first);
+        assert_eq!(Turn::take(folder.path()).before, 0);
+        drop(second);
+        assert_eq!(Turn::take(&folder.path().join("missing")).before, 0);
     }
 
     #[test]

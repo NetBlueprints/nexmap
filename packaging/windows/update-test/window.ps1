@@ -58,6 +58,14 @@ Copy-Item "$Dist\written\Harbour office.nexmap" "$(Documents)\NexMap\"
 Start-Process explorer.exe "`"$(Documents)\NexMap\Harbour office.nexmap`""; Start-Sleep 7
 $second = App
 Is "windows" @(Get-Process nexmap).Count 2
+# $env:OWN is set when the first version is made from this source, whatever its number.
+if ($env:OWN -or [version]$From -ge [version]'0.4.0') {
+  $one, $two = (Get-Process nexmap | Where-Object Id -NE $second.Id), $second | ForEach-Object {
+    $r = New-Object Desk+Rect; [void][Desk]::GetWindowRect($_.MainWindowHandle, [ref]$r); $r
+  }
+  Is "the second is beside the first" "$($two.Left - $one.Left) $($two.Top - $one.Top)" '2? 2?'
+  Shot 09-beside
+}
 Place 1100 700
 [void](Press 'Add Server'); Start-Sleep 5
 Is "its title says that it is not saved" (App).MainWindowTitle '*Harbour office*'

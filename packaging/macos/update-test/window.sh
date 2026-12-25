@@ -45,13 +45,38 @@ key k cmd; shot 08-commands; key escape
 key comma cmd; shot 08-settings; key escape
 key f cmd ctrl; sleep 3; shot 08-full; key f cmd ctrl; sleep 3
 
+begin "The keys of a Mac"
+on_screen() { drive windows "$(process)" | grep -q ' 0 {'; }
+key m cmd; sleep 2
+if on_screen; then bad "Cmd+M left the window"; else ok "Cmd+M puts the window in the Dock"; fi
+open "$app"; sleep 3
+if on_screen; then ok "it comes back"; else bad "it did not come back"; fi
+key h cmd; sleep 2
+if on_screen; then bad "Cmd+H left the window"; else ok "Cmd+H hides NexMap"; fi
+open "$app"; sleep 3
+if on_screen; then ok "it comes back"; else bad "it did not come back"; fi
+if since 0.4.0; then
+  one=$(process)
+  at=$(drive frame "$one")
+  open -n "$app"; sleep 8
+  two=$(pgrep -x nexmap | grep -v "^$one$")
+  shot 08-second
+  read -r x y w h <<<"$at"
+  read -r x2 y2 w2 h2 <<<"$(drive frame "$two")"
+  echo "        $x $y $w $h, then $x2 $y2 $w2 $h2"
+  if ((x2 > x && y2 > y && x2 + w2 <= 1024 && y2 + h2 <= 768)); then ok "a second window is beside the first"; else bad "the second window is in a wrong place"; fi
+  key w cmd; sleep 3
+  is "after Cmd+W" "$(pgrep -x nexmap | tr '\n' ' ')" "$one "
+  open "$app"; sleep 2
+fi
+
 begin "Save, close and open again"
 project="$projects/Home network.nexmap"
 before=$(shasum "$project")
 # By its key, as the window is too narrow here for the list of what can be added.
 key a; key return; sleep 2
 shot 09-edited
-key q cmd; sleep 2
+key q cmd; sleep 3
 is "after Cmd+Q" "$(process)" ''
 open "$project"
 wait_for_window

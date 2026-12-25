@@ -526,7 +526,8 @@ fn help_is_found_from_the_menu_actions(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn every_menu_item_is_an_action_the_app_knows(_: &mut TestAppContext) {
     use gpui_kit::MenuItem;
-    let known = ["app::HideApp", "app::HideOthers", "app::ShowAll", "app::Minimise", "app::Zoom"];
+    let known =
+        ["app::HideApp", "app::HideOthers", "app::ShowAll", "app::Minimise", "app::Zoom", "app::CloseWindow"];
     for scope in Scope::ALL {
         for menu in nexmap_app::menus::menus(scope, false) {
             for item in menu.items {
