@@ -17,7 +17,7 @@ use nexmap_rack::{
     power::{FeedFailure, kilowatts},
     solid::{
         Art, Block, Box3, Drawing, Face, Flank, Frame, Line, NEAR, RackSolid, Room, Sheet, Stuff, Thing,
-        Unit, V3, clip_near, v3,
+        Turn, Unit, V3, clip_near, v3,
     },
 };
 
@@ -64,7 +64,10 @@ struct Tag {
 
 struct Artist<'a> {
     scene: &'a Scene<'a>,
+    /// The camera, as the rack being drawn has it. Racks are built upright, and for one that
+    /// hangs another way it is the camera that is turned.
     frame: Frame,
+    turn: Option<Turn>,
     c: Palette,
     ink: Ink,
     failure: Option<(&'a FeedFailure, f32)>,
@@ -206,6 +209,7 @@ impl<'a> Artist<'a> {
         Self {
             scene,
             frame: scene.frame,
+            turn: None,
             ink: Ink::new(bounds.origin, (scene.frame.width, scene.frame.height)),
             busy: false,
             c,
@@ -254,15 +258,25 @@ impl<'a> Artist<'a> {
             if !self.frame.may_see(&reach.grown(80.)) {
                 continue;
             }
-            let order = &rack.order;
-            order.back_to_front(eye, &mut |thing| self.thing(thing, index));
-            self.hang();
-            self.marks(index);
+            self.within(rack, |me| {
+                rack.order.back_to_front(me.frame.eye, &mut |thing| me.thing(thing, index));
+                me.hang();
+                me.marks(index);
+            });
+            self.name_above(index);
         }
         if whole_row && !under {
             self.overhead();
         }
         self.hang();
+    }
+
+    /// Draws something of one rack in the directions it is built in.
+    fn within(&mut self, rack: &RackSolid, draw: impl FnOnce(&mut Self)) {
+        let room = (self.frame, self.turn);
+        (self.frame, self.turn) = (rack.frame(&self.scene.frame), rack.turn);
+        draw(self);
+        (self.frame, self.turn) = room;
     }
 
     fn overhead(&mut self) {
@@ -575,6 +589,8 @@ impl<'a> Artist<'a> {
         } else {
             [-0.055, -0.085, -0.17, 0.05, -0.02, 0.]
         };
+        // The light comes from above the room, whichever way the rack hangs.
+        let face = self.turn.map_or(face, |t| t.side(face));
         shift(base, light.get(face).copied().unwrap_or(0.))
     }
 
@@ -602,7 +618,7 @@ impl<'a> Artist<'a> {
             _ => self.hang(),
         }
         let eye = self.frame.eye;
-        let middle = self.scene.room.racks.get(rack).map_or(0., |r| r.bounds.middle().x);
+        let middle = self.scene.room.racks.get(rack).map_or(0., |r| r.own.middle().x);
         let lines = scale * (b.bounds.max - b.bounds.min).length() > 14.
             && scale > if b.stuff == Stuff::Tray { 0.3 } else { 0.09 }
             && !(scene.moving && b.stuff == Stuff::Post && scale < 0.4);
@@ -1096,7 +1112,7 @@ impl<'a> Artist<'a> {
     /// Pixels to a millimetre on a rack's plaque, or nothing when it is too far
     /// away to be read.
     fn plaque_scale(&self, rack: usize) -> Option<f32> {
-        let b = self.scene.room.racks.get(rack)?.bounds;
+        let b = self.scene.room.racks.get(rack).filter(|r| r.turn.is_none())?.bounds;
         let z = if self.frame.eye.z > b.middle().z { b.max.z } else { b.min.z };
         let scale = self.frame.scale_at(self.frame.look(v3(b.middle().x, b.max.y, z)).z.max(NEAR));
         (scale >= 0.24).then_some(scale)
@@ -1371,19 +1387,28 @@ impl<'a> Artist<'a> {
             && !look.selection.contains(id)
             && let Some(unit) = scene.room.units.iter().find(|u| u.id == *id)
         {
-            self.boxed(&scene.whole(unit), self.c.ink.opacity(0.6), 1.2);
+            let rack = scene.room.racks.get(unit.rack as usize);
+            let edge = self.c.ink.opacity(0.6);
+            rack.into_iter().for_each(|rack| self.within(rack, |me| me.boxed(&scene.whole(unit), edge, 1.2)));
         }
         if let Some(Hit::Port(port)) = &look.hover {
             let ok = scene.wire.as_ref().is_none_or(|(.., ok)| *ok);
-            self.port_ring(port, None, if ok { self.c.spark } else { self.c.bad });
+            let colour = if ok { self.c.spark } else { self.c.bad };
+            let place = scene.room.port(&scene.floor.document, port);
+            if let Some(rack) = place.and_then(|p| scene.room.racks.get(p.rack)) {
+                self.within(rack, |me| me.port_ring(port, None, colour));
+            }
         }
         for ghost in &look.ghosts {
             let Some(b) = scene.room.slot(&scene.floor.document, ghost.rack, &ghost.slot) else { continue };
+            let Some(rack) = scene.room.racks.get(ghost.rack) else { continue };
             let colour = if ghost.fits { self.c.spark } else { self.c.bad };
-            self.filled(&b, colour);
-            self.boxed(&b, colour, 2.);
+            self.within(rack, |me| {
+                me.filled(&b, colour);
+                me.boxed(&b, colour, 2.);
+            });
             let front = b.middle().with(2, if look.side == Side::Front { b.max.z } else { b.min.z });
-            if let Some(at) = self.frame.project(front) {
+            if let Some(at) = self.frame.project(rack.out(front)) {
                 self.tags.push(Tag {
                     text: ghost.label.to_string(),
                     at,
@@ -1420,7 +1445,13 @@ impl<'a> Artist<'a> {
                 self.port_ring(port, Some(index), self.c.spark);
             }
         }
-        // From far off the plaque cannot be read, so the name floats above.
+    }
+
+    /// From far off the plaque cannot be read, so the name floats above.
+    fn name_above(&mut self, index: usize) {
+        let scene = self.scene;
+        let look = scene.look;
+        let Some(rack) = scene.room.racks.get(index) else { return };
         let b = rack.bounds;
         let scale = self.frame.scale_at(self.frame.look(b.middle()).z.max(NEAR));
         let named = self.plaque_scale(index).is_some();
@@ -1483,8 +1514,8 @@ impl<'a> Artist<'a> {
         let front = look.side == Side::Front;
         let z = if front { 1. } else { -rack.post - 1. };
         let across = match fixing {
-            Fixing::Rail => (rack.bounds.min.x + 5., rack.bounds.max.x - 5.),
-            Fixing::Rack => (rack.bounds.min.x + rack.panel, rack.bounds.max.x - rack.panel),
+            Fixing::Rail => (rack.own.min.x + 5., rack.own.max.x - 5.),
+            Fixing::Rack => (rack.own.min.x + rack.panel, rack.own.max.x - rack.panel),
         };
         let mut left = 0;
         let covered: Vec<bool> = starts
@@ -1497,7 +1528,9 @@ impl<'a> Artist<'a> {
         let mut from = 0;
         while let Some(start) = covered.iter().skip(from).position(|c| *c).map(|n| n + from) {
             let end = covered.iter().skip(start).position(|c| !c).map_or(covered.len(), |n| n + start);
-            let (low, high) = (60. + start as f32 * UNIT, 60. + end as f32 * UNIT);
+            // Also in a rack that hangs above the floor.
+            let first = rack.own.min.y + 60.;
+            let (low, high) = (first + start as f32 * UNIT, first + end as f32 * UNIT);
             let corners =
                 [v3(across.0, low, z), v3(across.1, low, z), v3(across.1, high, z), v3(across.0, high, z)];
             self.shape(self.c.spark.opacity(if self.c.dark { 0.2 } else { 0.15 }), &corners);
@@ -1534,14 +1567,10 @@ impl<'a> Artist<'a> {
     fn wire(&mut self) {
         let scene = self.scene;
         let Some((from, to, _)) = &scene.wire else { return };
-        let Some(place) = scene.room.port(&scene.floor.document, from) else { return };
-        let Some(start) = self.frame.project(place.at) else { return };
+        let at = |port: &PortRef| scene.room.port_in_room(&scene.floor.document, port);
+        let Some(start) = at(from).and_then(|at| self.frame.project(at)) else { return };
         let end = match &scene.look.hover {
-            Some(Hit::Port(port)) => scene
-                .room
-                .port(&scene.floor.document, port)
-                .and_then(|p| self.frame.project(p.at))
-                .unwrap_or(*to),
+            Some(Hit::Port(port)) => at(port).and_then(|p| self.frame.project(p)).unwrap_or(*to),
             _ => *to,
         };
         let sag = (end.0 - start.0).abs().min(300.) * 0.18 + 14.;

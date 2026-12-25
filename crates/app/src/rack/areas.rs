@@ -19,7 +19,7 @@ use nexmap_plan::places;
 use nexmap_rack::{
     areas::{self, AreaRow, NOWHERE},
     layout::{AISLE_MM, Shown, cabinet_size},
-    mounting::{self, millimetres, on_wall},
+    mounting::{self, Facing, millimetres, on_wall},
     power::kilowatts,
     schedules::Scope,
 };
@@ -888,7 +888,7 @@ impl RackDesigner {
         rooms.truncate(MOST_PLACES);
         let about = area.map(|l| areas::within(self.document(), Some(&l.id))).filter(|w| !w.is_empty());
         let wall = on_wall(rack);
-        let (stand, built, target) = (this.clone(), this.clone(), id.clone());
+        let (stand, built, turned, target) = (this.clone(), this.clone(), this.clone(), id.clone());
         let to_area = own.clone();
         let chooser = Button::new("rack-area")
             .outline()
@@ -969,10 +969,11 @@ impl RackDesigner {
                     segments(
                         "rack-built",
                         "How it is built",
-                        &[(0u8, "Fixed"), (1, "Swings out"), (2, "Open")],
+                        &[(0u8, "Fixed"), (1, "Swings out"), (2, "Open"), (3, "Bracket")],
                         Some(match rack.post_type {
                             Some(PostType::WallSwing) => 1,
                             Some(PostType::WallOpen) => 2,
+                            _ if mounting::bracket(rack).is_some() => 3,
                             _ => 0,
                         }),
                         cx,
@@ -982,6 +983,7 @@ impl RackDesigner {
                                     match kind {
                                         1 => PostType::WallSwing,
                                         2 => PostType::WallOpen,
+                                        3 => PostType::BracketUp,
                                         _ => PostType::Wall,
                                     },
                                     cx,
@@ -991,8 +993,22 @@ impl RackDesigner {
                     )
                     .w_full(),
                 )
+                .when_some(mounting::bracket(rack), |el, facing| {
+                    let ways = Facing::ALL.map(|f| (f, f.label()));
+                    el.child(
+                        div().flex().flex_col().gap_1().child(eyebrow("Ports face", cx)).child(
+                            segments("rack-faces", "Which way the ports face", &ways, Some(facing), cx, {
+                                move |facing, _, cx| {
+                                    let _ =
+                                        turned.update(cx, |this, cx| this.build_rack(facing.post_type(), cx));
+                                }
+                            })
+                            .w_full(),
+                        ),
+                    )
+                })
                 .child(div().flex().gap_2().children(self.field(Field::Lift, "Above the floor, mm", cx)))
-                .child(fact("Top edge", millimetres(mounting::lift(rack) + cabinet_size(rack).1), cx))
+                .child(fact("Top edge", millimetres(mounting::lift(rack) + mounting::tall(rack)), cx))
                 .child(fact("The wall holds about", format!("{whole:.0} kg, rack and gear"), cx));
         }
         out
@@ -1024,14 +1040,24 @@ impl RackDesigner {
 
     pub(super) fn build_rack(&mut self, posts: PostType, cx: &mut Context<Self>) {
         let Some(id) = self.rack.clone() else { return };
+        let was = self.document().racks.get(id.as_str()).cloned();
+        // What is said against it is known before anything changes.
+        let mut after = self.document().clone();
+        if let Err(why) = mounting::build(&mut after, id.as_str(), posts.clone()) {
+            return self.refuse(why.to_string(), cx);
+        }
         if self.edit("Change rack kind", cx, |d| {
-            d.racks.update(id.as_str(), |r| {
-                if r.post_type.as_ref() != Some(&posts) {
-                    (r.post_type, r.preset_id) = (Some(posts), None);
-                }
-            });
+            let _ = mounting::build(d, id.as_str(), posts);
         }) {
             audio::play(Sound::Toggle, cx);
+            let now = self.document().racks.get(id.as_str()).cloned();
+            if let (Some(was), Some(now)) = (was, now)
+                && was.ru_height != now.ru_height
+            {
+                let words =
+                    format!("It has {}U now, the most a bracket holds. All its gear fits.", now.ru_height);
+                self.say_done(words, cx);
+            }
         }
     }
 

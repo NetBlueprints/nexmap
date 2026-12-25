@@ -55,7 +55,9 @@ decides, and `PLAIN_VERSION` in [`factory.rs`](../crates/model/src/factory.rs) i
 older format. A file of format 8 is not upgraded, so no original is kept beside it.
 
 How a rack is built is a word in `postType`: `two-post`, `four-post`, `open-frame`, `wall`,
-`wall-swing` or `wall-open`. New words need no new format. An older version shows one it
+`wall-swing`, `wall-open`, or, for a vertical bracket, `wall-bracket-up`, `wall-bracket-down`,
+`wall-bracket-left` or `wall-bracket-right`, by the way its ports face. Its `depthMm` is how far
+it reaches along the wall. New words need no new format. An older version shows one it
 does not know as a cabinet on the floor, and keeps it.
 
 ## Which app made it

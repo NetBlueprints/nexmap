@@ -10,8 +10,11 @@ use nexmap_rack::{
     budget::rack_budget,
     cabling::{CablePath, cable_paths},
     faceplate::{Detail, Faceplate, Light, Material, face_seen},
-    layout::{Row, UNIT_MM, cabinet_size, device_rect, unit_top},
-    mounting::{self, lift, millimetres, on_wall},
+    layout::{
+        CABINET_END_MM, OFF_WALL_MM, Row, UNIT_MM, arms, cabinet_size, device_rect, frame_height, hanging,
+        hung, unit_top,
+    },
+    mounting::{self, bracket, lift, millimetres, on_wall},
     notes as rack_notes,
     placement::{Fixing, Slot},
     power::kilowatts,
@@ -177,11 +180,14 @@ impl Cables {
 
 /// One face of a cabinet: its frame, unit numbers, gear and cables.
 fn cabinet(fleet: &Fleet, rack: &Rack, view: Side, cables: &Cables, full: bool) -> Vec<Item> {
-    let (width, height) = cabinet_size(rack);
+    let (width, height) = (cabinet_size(rack).0, frame_height(rack));
     let inside =
         Item::rect(58.7, 60., width - 117.4, height - 120., 0., Paint::fill([0xe4; 3]).edge([0xb4; 3], 1.2));
     let mut items = Vec::new();
-    if mounting::is_open(rack) {
+    if bracket(rack).is_some() {
+        items.push(inside);
+        items.extend(bracketed(fleet, rack));
+    } else if mounting::is_open(rack) {
         // Bare posts with a bar at each end, and nothing round them.
         let metal = || Paint::fill([0xf1; 3]).edge([0x5a; 3], 2.);
         items.push(inside);
@@ -229,6 +235,65 @@ fn cabinet(fleet: &Fleet, rack: &Rack, view: Side, cables: &Cables, full: bool) 
         items.push(Item::group(Some(device.id.as_str().to_owned()), own));
     }
     items.extend(cables.lines(fleet, rack, view));
+    items
+}
+
+/// A vertical bracket: the rails its units are on, the wall they stand on, and under them
+/// the gear as it hangs. As the app draws it.
+fn bracketed(fleet: &Fleet, rack: &Rack) -> Vec<Item> {
+    let (Some(area), Some(facing), Some(arms)) = (hanging(rack), bracket(rack), arms(rack)) else {
+        return Vec::new();
+    };
+    let width = cabinet_size(rack).0;
+    let metal = || Paint::fill([0xf1; 3]).edge([0x5a; 3], 1.6);
+    let foot = frame_height(rack) - CABINET_END_MM + OFF_WALL_MM;
+    let mut items = Vec::new();
+    for x in [42., width - 66.] {
+        items.push(Item::rect(x, CABINET_END_MM - 8., 24., foot - CABINET_END_MM + 8., 1., metal()));
+    }
+    items.push(Item::rect(0., foot, width, 16., 0., Paint::fill([0xe6, 0xe4, 0xdf])));
+    let mut x = 16.;
+    while x <= width {
+        let stroke = [Point { x, y: foot }, Point { x: x - 16., y: foot + 16. }];
+        items.push(Item::line(&stroke, Paint::line([0x9a; 3], 0.9)));
+        x += 16.;
+    }
+    items.push(Item::line(
+        &[Point { x: 0., y: foot }, Point { x: width, y: foot }],
+        Paint::line([0x4a; 3], 2.),
+    ));
+    let wall = Text::new(width, foot + 32., 13., "wall").colour(MUTED).anchor(Anchor::End);
+    items.push(Item::Text(wall));
+    for arm in arms {
+        items.push(Item::rect(arm.x, arm.y, arm.width, arm.height, 1., metal()));
+    }
+    let units = hung(rack, fleet.gear_in(rack.id.as_str()));
+    // The words go on the largest unit when they fit there.
+    let size = |r: &Rect| r.width * r.height;
+    let large = units.iter().map(|u| u.rect).max_by(|a, b| size(a).total_cmp(&size(b)));
+    let middle = large.filter(|r| r.width >= 190. && r.height >= 90.).unwrap_or(area).center();
+    for unit in units {
+        // A dashed edge is a depth that nobody has given.
+        let edge = Paint::fill([0xec; 3]).edge([0x5a; 3], 1.6);
+        let edge = if unit.guessed { edge.dashed(&[8., 6.]) } else { edge };
+        items.push(Item::Rect { rect: unit.rect, radius: 1.5, paint: edge });
+        items.push(Item::Rect { rect: unit.front, radius: 0., paint: Paint::fill([0x8c; 3]) });
+    }
+    let (dx, dy) = match facing {
+        mounting::Facing::Up => (0., -1.),
+        mounting::Facing::Down => (0., 1.),
+        mounting::Facing::Left => (-1., 0.),
+        mounting::Facing::Right => (1., 0.),
+    };
+    let to = |along: f64, aside: f64| Point {
+        x: middle.x + dx * along - dy * aside,
+        y: middle.y - 22. + dy * along + dx * aside,
+    };
+    let ink = || Paint::line([0x5a; 3], 2.4);
+    items.push(Item::line(&[to(-18., 0.), to(18., 0.)], ink()));
+    items.push(Item::line(&[to(8., -10.), to(18., 0.), to(8., 10.)], ink()));
+    let words = Text::new(middle.x, middle.y + 26., 18., mounting::faces(facing));
+    items.push(Item::Text(words.colour(BODY).anchor(Anchor::Middle)));
     items
 }
 
@@ -464,8 +529,9 @@ fn wall(rack: &Rack, gap: f64, seen: bool, letters: f64) -> Vec<Item> {
         }
         // Skirting, so that it reads as a wall and not as a sheet of paper.
         items.push(Item::rect(left, floor - 9., right - left, 9., 0., Paint::fill([0xe6, 0xe4, 0xdf])));
-        // The plates it is screwed on by.
-        for x in [width * 0.18, width * 0.82 - 54.] {
+        // The plates it is screwed on by. A bracket has feet of its own.
+        let plates = [width * 0.18, width * 0.82 - 54.];
+        for x in plates.into_iter().filter(|_| bracket(rack).is_none()) {
             for y in [-15., height - 1.] {
                 items.push(Item::rect(x, y, 54., 16., 2., Paint::fill([0xd2; 3]).edge([0x6a; 3], 1.2)));
                 items.push(Item::dot(Point { x: x + 27., y: y + 8. }, 3.4, Paint::fill([0x6a; 3])));
@@ -1414,6 +1480,23 @@ mod tests {
             plain.racks.update(id.as_str(), |r| r.location_id = None);
         }
         assert_eq!(all_pages(&plain, Scope::All).len(), 4);
+    }
+
+    #[test]
+    fn a_bracket_is_drawn_with_its_fronts_and_as_it_hangs() {
+        let mut d = Document::new("Shop");
+        let rack = nexmap_rack::templates::template("counter-bracket-5u").unwrap().add_to(&mut d).unwrap();
+        for facing in mounting::Facing::ALL {
+            d.racks.update(rack.as_str(), |r| r.post_type = Some(facing.post_type()));
+            let drawing = elevation(&d, Scope::All, &ElevationOptions::default());
+            inside(&drawing);
+            let said = words(&drawing);
+            assert!(said.contains(&mounting::faces(facing)) && said.contains(&"wall"), "{said:?}");
+            for name in ["counter-panel", "counter-sw", "counter-fw", "counter-ups"] {
+                assert_eq!(said.iter().filter(|w| **w == name).count(), 1, "{said:?}");
+            }
+        }
+        assert_eq!(all_pages(&d, Scope::All).len(), 1);
     }
 
     #[test]

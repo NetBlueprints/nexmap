@@ -587,6 +587,9 @@ fn only_a_design_that_uses_the_newest_format_is_written_in_it() {
     let id = rack.id.clone();
     document.racks.insert(rack);
     assert_eq!(format(&document), (json!(8), json!(null)));
+    // A new word for how a rack is built needs no new format either.
+    document.racks.update(id.as_str(), |r| r.post_type = Some(PostType::BracketLeft));
+    assert_eq!(format(&document), (json!(8), json!(null)));
 
     document.racks.update(id.as_str(), |r| r.floor_mm = Some(1400.));
     assert_eq!(format(&document), (json!(9), json!(8)));

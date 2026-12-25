@@ -132,6 +132,28 @@ pub fn shots() -> Vec<Shot> {
             this.name_new_area("Warehouse", window, cx);
         });
     }
+    for (size, width, height) in [("", 1440., 900.), ("-small", 880., 600.)] {
+        add(&format!("bracket{size}"), width, height, shop, |this, _, cx| {
+            let rack = rack_named(this, "Counter");
+            this.go_to_rack(rack, cx);
+        });
+        add(&format!("bracket-single{size}"), width, height, shop, |this, _, cx| {
+            let rack = rack_named(this, "Counter");
+            this.show_single(true, cx);
+            this.go_to_rack(rack, cx);
+        });
+    }
+    add("bracket-ways", 1440., 900., brackets, |_, _, _| {});
+    add("bracket-rear", 1440., 900., shop, |this, _, cx| this.show_side(Side::Rear, cx));
+    add("bracket-device", 1440., 900., shop, |this, _, cx| select(this, "counter-sw", cx));
+    add("bracket-placing", 1440., 900., shop, |this, _, cx| {
+        this.pick_gear("pdu", cx);
+        let rack = rack_named(this, "Counter");
+        let at = this.unit_point(rack.as_str(), 2);
+        this.pointer = at.map(|p| this.window_point(p)).unwrap_or_default();
+        this.aim_at(at, cx);
+    });
+    add("brackets-20", 1440., 900., bracket_hall, |_, _, _| {});
     add("area-alone", 1440., 900., coloured, |this, _, cx| {
         let place = area_named(this, "Science block");
         this.look_at_area(Some(place), cx);
@@ -506,6 +528,71 @@ pub(super) fn many_areas() -> Document {
     for key in ["site-warehouse", "site-two-floors", "site-shop"] {
         if let Some(template) = template(key) {
             template.add_to(&mut document);
+        }
+    }
+    document
+}
+
+/// A shop whose counter has a vertical bracket on the wall behind it.
+pub(super) fn shop() -> Document {
+    let mut document = Document::new("Tern Street shop");
+    for (key, room, colour) in [
+        ("office-server-room-24u", "Back office", "#2563eb"),
+        ("counter-bracket-5u", "Counter", "#ea580c"),
+        ("home-lab-6u", "Stock room", "#059669"),
+    ] {
+        let Some(rack) = template(key).and_then(|t| t.add_to(&mut document)) else { continue };
+        let place = nexmap_rack::areas::make(&mut document, room, None, Some(colour.into()));
+        nexmap_rack::areas::put(&mut document, &[rack], Some(&place), None);
+    }
+    let d = &mut document;
+    for i in 0..2 {
+        join(d, ("counter-sw", 14 + i), ("patch-01", 20 + i), "#eab308");
+    }
+    document
+}
+
+/// The four ways a bracket hangs, beside a floor rack.
+pub(super) fn brackets() -> Document {
+    let mut document = Document::new("Tern Street shop");
+    let _ = template("office-server-room-24u").and_then(|t| t.add_to(&mut document));
+    for facing in nexmap_rack::mounting::Facing::ALL {
+        let Some(rack) = template("counter-bracket-5u").and_then(|t| t.add_to(&mut document)) else {
+            continue;
+        };
+        document.racks.update(rack.as_str(), |r| {
+            r.post_type = Some(facing.post_type());
+            r.name = facing.label().to_owned();
+        });
+    }
+    document
+}
+
+/// Twenty full brackets of six units with their cables, to time.
+pub(super) fn bracket_hall() -> Document {
+    let mut document = Document::new("Osprey Yard");
+    let Some(kind) = rack_kind("bracket-6u") else { return document };
+    let names = (1..=20).map(|i| format!("B-{i:02}")).collect();
+    let racks = nexmap_rack::areas::add_racks(&mut document, kind, names, None, None);
+    for (n, rack) in racks.iter().enumerate() {
+        let facing = nexmap_rack::mounting::Facing::ALL[n % 4];
+        document.racks.update(rack.as_str(), |r| r.post_type = Some(facing.post_type()));
+        let mut made = Vec::new();
+        for ru in 1..=6 {
+            let key = if ru % 2 == 0 { "patch-48" } else { "sw-48" };
+            let id = gear(key).map(|g| mount_new(&mut document, g, rack.as_str(), &Slot::new(ru, 1)));
+            made.extend(id.and_then(Result::ok));
+        }
+        for [switch, panel] in made.as_chunks::<2>().0 {
+            let ends = |id: &Id| -> Vec<PortRef> {
+                let ports = document.devices.get(id.as_str()).map(|d| d.interfaces.as_slice());
+                let port =
+                    |p: &nexmap_model::Interface| PortRef { device_id: id.clone(), iface_id: p.id.clone() };
+                ports.unwrap_or_default().iter().step_by(4).map(port).collect()
+            };
+            for (a, b) in ends(switch).into_iter().zip(ends(panel)) {
+                document.rack_cables.insert(RackCable::new(a, b, "#2563eb"));
+            }
         }
     }
     document

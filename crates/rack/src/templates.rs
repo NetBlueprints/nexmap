@@ -129,7 +129,7 @@ macro_rules! alone {
     };
 }
 
-pub static TEMPLATES: [Template; 14] = [
+pub static TEMPLATES: [Template; 15] = [
     alone! {
         key: "home-lab-6u",
         tier: Tier::Home,
@@ -144,6 +144,28 @@ pub static TEMPLATES: [Template; 14] = [
             at(4, "router", "edge-rtr"),
             at(3, "server-short", "lab-01"),
             at(1, "ups-1u", "ups-01"),
+        ],
+    },
+    Template {
+        key: "counter-bracket-5u",
+        tier: Tier::Home,
+        label: "Behind the counter (5U bracket)",
+        hint: "Flat on a wall: a panel, a switch, a firewall and a UPS",
+        rack: "bracket-5u",
+        rack_name: "Counter",
+        dual_corded: false,
+        // The heaviest is nearest the wall.
+        items: &[
+            at(5, "patch-24", "counter-panel"),
+            at(4, "sw-24", "counter-sw"),
+            at(3, "firewall", "counter-fw"),
+            at(1, "ups-1u", "counter-ups"),
+        ],
+        area: None,
+        also: &[],
+        cords: &[
+            patch(("counter-panel", 1), ("counter-sw", 1), 12, "#2563eb"),
+            patch(("counter-fw", 2), ("counter-sw", 24), 1, "#ea580c"),
         ],
     },
     alone! {

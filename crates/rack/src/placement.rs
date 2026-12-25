@@ -12,6 +12,7 @@ use crate::{
         Feed, Names, Side, Width, feed_of_source, has_slot, home_layer, is_full_depth, is_pdu, positive,
         span_of,
     },
+    mounting::{BRACKET_UNITS, bracket},
 };
 
 /// Whether a unit takes rack units or hangs on the side rail.
@@ -138,6 +139,10 @@ pub enum Blocked {
         "{name} is behind it on the {side}. Together they need {need:.0} mm and the rack has {have:.0} mm."
     )]
     TooDeep { by: Id, name: String, side: Side, need: f64, have: f64 },
+    #[error("{rack} is a vertical bracket, which has no side rails. Use a power strip that takes a unit.")]
+    NoRails { rack: String },
+    #[error("{rack} is a vertical bracket, which holds gear by its front only.")]
+    NoRear { rack: String },
     #[error("{name} is on the {channel} rail at the {side}, {units}.")]
     RailTaken { by: Id, name: String, units: String, side: Side, channel: Width },
 }
@@ -146,7 +151,9 @@ impl Blocked {
     /// The device in the way, if one is.
     pub fn device(&self) -> Option<&Id> {
         match self {
-            Self::NotAPosition | Self::OutsideRack { .. } => None,
+            Self::NotAPosition | Self::OutsideRack { .. } | Self::NoRails { .. } | Self::NoRear { .. } => {
+                None
+            }
             Self::Taken { by, .. }
             | Self::HalfTaken { by, .. }
             | Self::BackToBack { by, .. }
@@ -200,6 +207,14 @@ impl<'a> Space<'a> {
                 rack: self.rack.name.clone(),
                 height: self.height,
             });
+        }
+        if bracket(self.rack).is_some() {
+            let rack = self.rack.name.clone();
+            match (slot.fixing, slot.side) {
+                (Fixing::Rail, _) => return Err(Blocked::NoRails { rack }),
+                (_, Side::Rear) => return Err(Blocked::NoRear { rack }),
+                _ => {}
+            }
         }
         let in_the_way =
             self.taken.iter().find(|(s, d)| Some(&d.id) != moving && s.collides(slot, self.depth));
@@ -337,6 +352,12 @@ impl Load {
             in_the_way: space.fit(&aimed, moving).err(),
             label: match &found {
                 Some(slot) => format!("{} → {}", self.label, slot.units()),
+                None if bracket(space.rack).is_some() && slot.fixing == Fixing::Rail => {
+                    format!("{} has no side rails", space.rack.name)
+                }
+                None if bracket(space.rack).is_some() && slot.side == Side::Rear => {
+                    format!("{} holds gear by its front only", space.rack.name)
+                }
                 None => format!("No room in {}", space.rack.name),
             },
         }
@@ -448,7 +469,9 @@ pub fn resize_rack(document: &mut Document, rack: &str, height: i32) -> Option<i
         space.taken.iter().partition(|(_, d)| runs_full_height(d, space.rack));
     // Gear that was already outside the rack does not hold it up.
     let needed = rest.iter().map(|(s, _)| s.top()).filter(|top| *top <= i64::from(old)).max().unwrap_or(1);
-    let height = height.clamp(needed.clamp(1, i64::from(old)) as i32, Rack::MAX_UNITS);
+    // Brackets come no larger, but one from a file that is stays as it is.
+    let most = if bracket(space.rack).is_some() { BRACKET_UNITS.max(old) } else { Rack::MAX_UNITS };
+    let height = height.clamp(needed.clamp(1, i64::from(old)) as i32, most);
     let full: Vec<Id> = full.iter().map(|(_, d)| d.id.clone()).collect();
     document.racks.update(rack, |r| r.ru_height = height);
     for id in full {

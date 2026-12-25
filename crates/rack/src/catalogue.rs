@@ -981,8 +981,13 @@ const fn kind(
     RackKind { key, label, hint, height, posts, width_in, depth_mm }
 }
 
+const fn bracket(key: &'static str, label: &'static str, hint: &'static str, height: i32) -> RackKind {
+    let depth_mm = Some(crate::mounting::BRACKET_MM);
+    RackKind { key, label, hint, height, posts: PostType::BracketUp, width_in: 19., depth_mm }
+}
+
 /// The kinds of rack on offer. The keys are stored in files.
-pub static RACK_KINDS: [RackKind; 13] = {
+pub static RACK_KINDS: [RackKind; 19] = {
     use PostType::*;
     [
         kind(
@@ -1061,6 +1066,12 @@ pub static RACK_KINDS: [RackKind; 13] = {
             19.,
             Some(450.),
         ),
+        bracket("bracket-1u", "1U vertical bracket, 19-inch", "One switch flat against the wall", 1),
+        bracket("bracket-2u", "2U vertical bracket, 19-inch", "A switch and its panel, flat on a wall", 2),
+        bracket("bracket-3u", "3U vertical bracket, 19-inch", "Behind a counter or in a corridor", 3),
+        bracket("bracket-4u", "4U vertical bracket, 19-inch", "A shop or home lab without a cabinet", 4),
+        bracket("bracket-5u", "5U vertical bracket, 19-inch", "Stands about 250 mm off the wall", 5),
+        bracket("bracket-6u", "6U vertical bracket, 19-inch", "The most that hangs like this", 6),
         kind("wide-42u", "42U 4-post, 23-inch", "Wide carrier cabinet", 42, FourPost, 23., Some(900.)),
     ]
 };

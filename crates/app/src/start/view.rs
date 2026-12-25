@@ -98,6 +98,7 @@ fn groups(step: Option<Making>) -> Vec<Group> {
             vec![
                 group(Some(EMPTY), empty.collect()),
                 group(Some("Ready-made"), single.into_iter().map(Choice::Ready).collect()),
+                group(Some(FLAT), rooms::empty_brackets().into_iter().map(Choice::Empty).collect()),
                 group(Some("In several rooms"), sites.into_iter().map(Choice::Ready).collect()),
             ]
         }
@@ -111,6 +112,7 @@ fn groups(step: Option<Making>) -> Vec<Group> {
 }
 
 const EMPTY: &str = "Empty";
+const FLAT: &str = "Flat against a wall";
 
 pub struct Starts {
     /// What is being made, once that is chosen.
@@ -372,7 +374,7 @@ impl Starts {
                 lines.push(div().when(!first, |el| el.pt_2()).child(eyebrow(title, cx)).into_any_element());
             }
             // Empty racks say little, so more of them stand in a row.
-            let slim = group.title == Some(EMPTY);
+            let slim = matches!(group.title, Some(EMPTY | FLAT));
             let least = if slim {
                 112.
             } else if making == Making::Network {
@@ -462,7 +464,9 @@ impl Starts {
                 div().size_full().px_3().pt_2().child(art::room(room, 9.)).into_any_element()
             }
             Choice::Empty(kind) => {
-                div().size_full().px_2().pt_2().child(art::empty(kind, unit(48.))).into_any_element()
+                let flat = nexmap_rack::mounting::bracket(&kind.rack("")).is_some();
+                let units = if flat { 24. } else { 48. };
+                div().size_full().px_2().pt_2().child(art::empty(kind, unit(units))).into_any_element()
             }
             Choice::EmptyRoom => {
                 div().size_full().px_2().pt_2().child(art::empty_room(unit(48.))).into_any_element()

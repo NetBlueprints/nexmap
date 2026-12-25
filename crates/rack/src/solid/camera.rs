@@ -193,28 +193,15 @@ impl Camera {
             distance: mix(self.distance.max(1.).ln(), to.distance.max(1.).ln()).exp(),
         }
     }
-
-    /// The side of the racks this camera sees, or nothing when it is edge on to
-    /// gear that reaches back to `rear`.
-    pub fn sees(&self, rear: f32) -> Option<crate::Side> {
-        let z = self.eye().z;
-        if z > 0. {
-            Some(crate::Side::Front)
-        } else if z < rear {
-            Some(crate::Side::Rear)
-        } else {
-            None
-        }
-    }
 }
 
 /// A camera with a picture to fill.
 #[derive(Clone, Copy, Debug)]
 pub struct Frame {
     pub eye: V3,
-    right: V3,
-    up: V3,
-    back: V3,
+    pub(super) right: V3,
+    pub(super) up: V3,
+    pub(super) back: V3,
     focal: f32,
     pub width: f32,
     pub height: f32,

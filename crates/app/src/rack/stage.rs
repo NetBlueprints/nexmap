@@ -147,6 +147,13 @@ impl RackDesigner {
                 break;
             }
         }
+        if device.is_none()
+            && let Some(index) = index
+            && let Some(c) = self.floor.cabinet(index)
+        {
+            let at = Point { x: at.x - c.x, y: at.y - c.y };
+            device = super::brackets::unit_at(&self.floor, index, at);
+        }
         if self.cables
             && (detail == Detail::Full || index.is_none())
             && let Some(work) = &self.work
@@ -460,6 +467,10 @@ impl RackDesigner {
                 let grab = index
                     .and_then(|i| {
                         let (rack, cabinet) = (self.floor.rack(i)?, self.floor.cabinet(i)?);
+                        // From where a bracket's gear hangs, it is held by its first unit.
+                        if start.y - cabinet.y > nexmap_rack::layout::frame_height(rack) {
+                            return None;
+                        }
                         Some(unit_at(rack, start.y - cabinet.y).saturating_sub(Slot::of(device).ru))
                     })
                     .unwrap_or(0);

@@ -1,7 +1,7 @@
 //! What to do next with the racks, and fixes for what can be fixed at a press.
 
 use nexmap_engine::LengthUnit;
-use nexmap_model::{Document, Id, PowerFeed};
+use nexmap_model::{Airflow, Device, Document, Id, PowerFeed, Rack};
 
 use crate::{
     Fleet,
@@ -11,8 +11,9 @@ use crate::{
     catalogue::gear,
     checks::{Finding, MISFIT, against_the_airflow},
     gear::{Feed, Side, is_full_depth, plural, positive},
+    layout::bracket_length,
     models::{fill_depths, known_depth},
-    mounting::{is_shut_behind, on_wall},
+    mounting::{Facing, bracket, is_shut_behind, lift, millimetres, on_wall},
     placement::{Fixing, Slot, Space, mount_new, place},
     power::{FeedBalance, Load, LoadState, balance_feeds, kilowatts, percent, plan_balance},
     trace::Comparison,
@@ -103,6 +104,14 @@ impl Fix {
 pub fn add_strip(document: &mut Document, rack: &Id, feed: Feed) -> Option<Id> {
     let strip = gear("pdu")?;
     let space = Space::in_document(document, rack.as_str())?;
+    if bracket(space.rack).is_some() {
+        // It has no side rails, so the strip takes a unit.
+        let level = gear("pdu-1u")?;
+        let ru = space.lowest_free(&level.slot(1, level.span))?;
+        let id = mount_new(document, level, rack.as_str(), &level.slot(ru, level.span)).ok()?;
+        document.devices.update(id.as_str(), |d| d.power_feed = Some(PowerFeed::from(feed)));
+        return Some(id);
+    }
     let slot = [Side::Rear, Side::Front].into_iter().find_map(|side| {
         let slot = Slot { side, width: crate::Width::Full, ..strip.slot(1, strip.span) };
         space.nearest_free_rail(&slot, 1, None)
@@ -251,7 +260,11 @@ fn capacity(list: &mut List, fleet: &Fleet, report: &RackReport) {
         let s = list.add(Severity::Warn, Topic::Capacity, format!("wall-rear-{id}"), title, detail);
         (s.rack, s.objects) = (Some(id.clone()), behind);
     }
+    if let Some(rack) = rack {
+        hanging(list, fleet, rack);
+    }
     let Some(depth) = budget.depth_mm else { return };
+    let flat = rack.is_some_and(|r| bracket(r).is_some());
     if !budget.too_deep.is_empty() {
         let detail =
             format!("{name}: {} deeper than its {depth:.0} mm.", is_are(budget.too_deep.len(), "unit"));
@@ -259,7 +272,12 @@ fn capacity(list: &mut List, fleet: &Fleet, report: &RackReport) {
             Severity::Warn,
             Topic::Capacity,
             format!("depth-{id}"),
-            if wall { "Gear deeper than the wall cabinet" } else { "Gear deeper than the rack" }.into(),
+            match (flat, wall) {
+                (true, _) => "Gear reaches past its bracket",
+                (_, true) => "Gear deeper than the wall cabinet",
+                _ => "Gear deeper than the rack",
+            }
+            .into(),
             detail,
         );
         (s.rack, s.objects) = (Some(id.clone()), budget.too_deep.clone());
@@ -294,6 +312,88 @@ fn capacity(list: &mut List, fleet: &Fleet, report: &RackReport) {
     }
 }
 
+/// Nearer the floor than this, ports are out of sight and warm air has nowhere to go.
+const NEAR_FLOOR_MM: f64 = 300.;
+/// Higher than this, nobody standing on the floor looks down on a port.
+const EYES_MM: f64 = 1800.;
+
+/// What is wrong with how gear hangs in a vertical bracket. Only what is known counts: a
+/// height somebody measured, a depth and an airflow somebody gave.
+fn hanging(list: &mut List, fleet: &Fleet, rack: &Rack) {
+    let Some(facing) = bracket(rack) else { return };
+    let (id, name) = (&rack.id, rack.name.as_str());
+    let gear = fleet.gear_in(id.as_str());
+    let some = |which: &dyn Fn(&Device, &Slot) -> bool| -> Vec<Id> {
+        gear.iter().filter(|d| which(d, &Slot::of(d))).map(|d| d.id.clone()).collect()
+    };
+    let who = |units: &[Id]| match units {
+        [one] => fleet.name(one).to_owned(),
+        more => plural(more.len(), "unit"),
+    };
+    let mut say = |key: &str, title: &str, detail: String, units: Vec<Id>| {
+        let s = list.add(Severity::Warn, Topic::Capacity, format!("{key}-{id}"), title.into(), detail);
+        (s.rack, s.objects) = (Some(id.clone()), units);
+    };
+    let loose = some(&|_, s| s.fixing == Fixing::Rail || s.side == Side::Rear);
+    if !loose.is_empty() {
+        let detail = format!(
+            "{name} holds gear by its front and has no side rails, so {} would have nothing to hang on. Move it to the front.",
+            who(&loose)
+        );
+        say("bracket-loose", "Gear that a bracket cannot hold", detail, loose);
+    }
+    // Where it hangs is a guess until somebody has measured it.
+    if rack.floor_mm.is_none_or(|mm| !mm.is_finite() || mm < 0.) {
+        return;
+    }
+    let (low, high) = (lift(rack), lift(rack) + bracket_length(rack));
+    let ports = some(&|d, s| s.fixing == Fixing::Rack && !d.interfaces.is_empty());
+    if facing == Facing::Up && high > EYES_MM && !ports.is_empty() {
+        let detail = format!(
+            "The ports in {name} face up, {} above the floor. Hang it lower, or turn it so that they face down.",
+            millimetres(high)
+        );
+        say("bracket-reach", "Ports nobody can see from the floor", detail, ports);
+    } else if facing == Facing::Down && low < NEAR_FLOOR_MM && !ports.is_empty() {
+        let detail = format!(
+            "The ports in {name} face down, {} above the floor. Hang it higher, or turn it so that they face up.",
+            millimetres(low)
+        );
+        say("bracket-reach", "Ports nobody can reach", detail, ports);
+    }
+    if facing.is_sideways() {
+        return;
+    }
+    // The lowest edge of a unit: its rear when it faces up, and its front when it faces down.
+    let edge = |s: &Slot| match facing {
+        Facing::Up => s.depth_mm.map(|deep| high - deep),
+        _ => Some(low),
+    };
+    let under = some(&|_, s| s.fixing == Fixing::Rack && edge(s).is_some_and(|mm| mm < 0.));
+    if !under.is_empty() {
+        let detail = format!(
+            "{name} has its top edge {} above the floor, and {} hangs down farther than that. Hang it higher.",
+            millimetres(high),
+            who(&under)
+        );
+        say("bracket-floor", "Gear reaches the floor", detail, under);
+    }
+    let down = if facing == Facing::Up { Airflow::FrontToRear } else { Airflow::RearToFront };
+    let blows = some(&|d, s| {
+        s.fixing == Fixing::Rack
+            && d.airflow.as_ref() == Some(&down)
+            && edge(s).is_some_and(|mm| (0. ..NEAR_FLOOR_MM).contains(&mm))
+    });
+    if !blows.is_empty() {
+        let detail = format!(
+            "The fans of {} in {name} blow straight at the floor, less than {} below. Hang it higher or turn it round.",
+            who(&blows),
+            millimetres(NEAR_FLOOR_MM)
+        );
+        say("bracket-air", "Warm air blows at the floor", detail, blows);
+    }
+}
+
 fn power(list: &mut List, fleet: &Fleet, report: &RackReport) {
     let (id, power) = (&report.rack, &report.power);
     let name = rack_name(fleet, id);
@@ -321,7 +421,13 @@ fn power(list: &mut List, fleet: &Fleet, report: &RackReport) {
             continue;
         };
         let s = list.add(Severity::Warn, Topic::Power, format!("pdu-{key}-{id}-{feed}"), title, detail);
-        s.fix = Some(Fix::AddStrip { rack: id.clone(), feed });
+        // A bracket has room for one only among its units.
+        let room = fleet.document.racks.get(id.as_str()).is_none_or(|r| {
+            let level = gear("pdu-1u").map(|g| g.slot(1, g.span));
+            let space = Space::new(r, fleet.gear_in(id.as_str()).iter().copied());
+            bracket(r).is_none() || level.is_some_and(|slot| space.lowest_free(&slot).is_some())
+        });
+        s.fix = room.then(|| Fix::AddStrip { rack: id.clone(), feed });
         (s.rack, s.objects) = (Some(id.clone()), coverage.units);
     }
 

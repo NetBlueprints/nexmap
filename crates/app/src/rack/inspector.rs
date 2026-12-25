@@ -408,6 +408,9 @@ impl RackDesigner {
                 if field == Field::Height {
                     let asked = number.map(|n| n as i32);
                     match got {
+                        Some(got) if asked.is_some_and(|asked| asked > got) => {
+                            return Err(format!("A rack like this has {got}U at most."));
+                        }
                         Some(got) if asked != Some(got) => {
                             return Err(format!("The rack is {got}U, which is as low as its gear allows."));
                         }
@@ -631,7 +634,7 @@ impl RackDesigner {
             .collect();
         let this = cx.entity().downgrade();
         let muted = cx.theme().muted_foreground;
-        let wall = on_wall(&rack);
+        let (wall, flat) = (on_wall(&rack), mounting::bracket(&rack).is_some());
 
         let mut out = self.title(
             Icon::Rack,
@@ -726,7 +729,7 @@ impl RackDesigner {
                     )
                     .child(self.pair(
                         self.field(Field::Height, "Height, U", cx),
-                        self.field(Field::Depth, "Depth, mm", cx),
+                        self.field(Field::Depth, if flat { "Length, mm" } else { "Depth, mm" }, cx),
                     ))
                     .child(self.pair(
                         self.field(Field::MaxWatts, "Power cap, W", cx),
@@ -802,16 +805,15 @@ impl RackDesigner {
 
     fn set_kind(&mut self, kind: &'static nexmap_rack::catalogue::RackKind, cx: &mut Context<Self>) {
         let Some(id) = self.rack.clone() else { return };
-        let mut got = None;
+        let mut after = self.document().clone();
+        let got = match mounting::set_kind(&mut after, id.as_str(), kind) {
+            Ok(got) => got,
+            Err(why) => return self.refuse(why.to_string(), cx),
+        };
         self.edit("Change rack kind", cx, |d| {
-            got = resize_rack(d, id.as_str(), kind.height);
-            d.racks.update(id.as_str(), |rack| {
-                let height = rack.ru_height;
-                kind.apply(rack);
-                rack.ru_height = height;
-            });
+            let _ = mounting::set_kind(d, id.as_str(), kind);
         });
-        if let Some(got) = got.filter(|got| *got != kind.height) {
+        if got != kind.height {
             self.say(
                 format!("The rack stays {got}U, which is as low as its gear allows."),
                 Tone::Warning,

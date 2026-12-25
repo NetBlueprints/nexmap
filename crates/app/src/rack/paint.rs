@@ -18,14 +18,15 @@ use nexmap_rack::{
     cabling::CablePath,
     faceplate::{Detail, Light, Material},
     health::Band,
-    layout::{CABINET_END_MM, CHANNEL_MM, UNIT_MM, unit_top},
-    mounting::on_wall,
+    layout::{CABINET_END_MM, CHANNEL_MM, UNIT_MM, frame_height, unit_top},
+    mounting::{bracket, on_wall},
     notes as kept,
     placement::{Fixing, Slot, height_of},
     power::kilowatts,
 };
 
 use super::{
+    brackets,
     floor::{Faces, Floor, Hit, Plan, Work},
     notes,
     palette::{Palette, hex},
@@ -139,7 +140,7 @@ impl Pen<'_, '_> {
         self.window.paint_quad(fill(bounds, colour));
     }
 
-    fn ring(&mut self, bounds: Bounds<Pixels>, colour: Hsla, width: f32) {
+    pub fn ring(&mut self, bounds: Bounds<Pixels>, colour: Hsla, width: f32) {
         self.window.paint_quad(outline(bounds, colour, BorderStyle::Solid).border_widths(px(width)));
     }
 
@@ -493,10 +494,18 @@ fn cabinet(pen: &mut Pen, floor: &Floor, look: &Look, index: usize, c: &Palette,
     let s = pen.view.scale;
     let unit = UNIT_MM * s;
     let height = height_of(rack);
+    if bracket(rack).is_some() {
+        brackets::paint(pen, floor, look, index, c);
+    }
+    // Of a bracket, what shows its units ends where the gear as it hangs begins.
+    let place = Rect { height: frame_height(rack), ..place };
     let outer = pen.crisp(place);
     let active = look.active == Some(index) && look.only.is_none() && floor.racks.len() > 1;
 
-    let open = zones::paint_open(pen, rack, place, active, c);
+    let open = match bracket(rack) {
+        Some(_) => brackets::paint_rails(pen, place, active, look.names, c),
+        None => zones::paint_open(pen, rack, place, active, c),
+    };
     // Feet, then the body in three steps from the light outside to the dark inside.
     let feet =
         if open || on_wall(rack) { &[][..] } else { &[place.x + 30., place.x + place.width - 80.][..] };

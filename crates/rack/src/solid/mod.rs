@@ -5,11 +5,16 @@
 //! Lengths are millimetres. x runs along the row, y up from the floor, and z
 //! towards someone standing in front of the racks. The front of rack-mounted
 //! gear is at z = 0.
+//!
+//! A vertical wall bracket holds its gear turned: the fronts point along the wall. It is
+//! built standing up, like any rack, and a [`Turn`] says how it hangs. To look at it, turn
+//! the eye instead of the gear.
 
 mod build;
 mod camera;
 mod order;
 mod route;
+mod turn;
 
 pub use build::{
     AreaFloor, Art, Block, CORD_LAYER_MM, Drawing, Face, FaceShot, Flank, Hit, Layer, PortPlace, RackSolid,
@@ -18,6 +23,7 @@ pub use build::{
 pub use camera::{Camera, Frame, Gaps, MAX_PITCH, MIN_PITCH, NEAR, Outlook, clip_near};
 pub use order::{Box3, Order, Piece};
 pub use route::{Cord, Line};
+pub use turn::Turn;
 
 /// A point or a direction.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

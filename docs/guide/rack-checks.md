@@ -38,6 +38,18 @@ Click a suggestion to go to what it is about. Some have a button, such as **Esti
 - Gear is deeper than the cabinet.
 - Gear sits on the rear of a cabinet that is screwed flat to the wall.
 
+## What is checked about a vertical bracket
+
+The same, and how the gear in a [vertical bracket](rack-areas.md#vertical-brackets) hangs:
+
+- Gear is longer than the bracket.
+- Gear is on the rear or on side rails, where a bracket has nothing to hold it.
+- Gear reaches down to the floor.
+- Its fans blow at the floor from less than 300 mm.
+- Its ports face up more than 1,800 mm above the floor, or face down less than 300 mm above it.
+
+NexMap says the last three only when you have typed how high the bracket hangs. It also needs the depth of the gear, and for the fans its **Airflow**. It never guesses them.
+
 ## What is checked about cabling
 
 - Cables that close a loop between switches. Without spanning tree, a loop floods the network. A server joined to two switches is not a loop.

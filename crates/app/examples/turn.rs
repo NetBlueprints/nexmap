@@ -1,5 +1,5 @@
 //! Times the racks in 3D while the view turns, and in a flat row in five areas: twenty
-//! full racks, 800 cables.
+//! full racks, 800 cables. Then the same with twenty full vertical brackets.
 //!
 //! `cargo run -p nexmap-app --release --features frames --example turn`
 
@@ -14,7 +14,7 @@ use nexmap_app::{assets::Assets, rack, theme};
 const FRAMES: usize = 120;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    for view in ["row", "all", "rear", "near", "flat", "flat-all"] {
+    for view in ["row", "all", "rear", "near", "flat", "flat-all", "brackets", "flat-brackets"] {
         let text = Arc::new(gpui_renderer_wgpu::CosmicTextSystem::new(theme::SANS));
         let mut cx = HeadlessAppContext::with_platform(text, Arc::new(Assets), current_headless_renderer);
         cx.allow_parking();

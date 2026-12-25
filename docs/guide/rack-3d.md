@@ -31,7 +31,7 @@ The compass at the top right shows where you stand. Click a mark on it to go the
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/near-dark.webp"><img src="images/near-light.webp" alt="A rack from close by in 3D: coloured cables go from the patch panels through the managers to the switches"></picture>
 
-[Rooms](rack-areas.md) stand side by side, with their names on the floor. Click the floor of one for its details. A rack on a wall hangs on it. Seen from behind, walls are only outlines, so that they hide nothing.
+[Rooms](rack-areas.md) stand side by side, with their names on the floor. Click the floor of one for its details. A rack on a wall hangs on it, and gear in a [vertical bracket](rack-areas.md#vertical-brackets) has its ports where they are in life: tilt the view to look down on those that face up. Seen from behind, walls are only outlines, so that they hide nothing.
 
 ## Work in it
 

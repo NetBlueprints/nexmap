@@ -1,6 +1,6 @@
 # Racks, gear and ready-made racks
 
-This page lists what the rack designer offers: 120 kinds of gear, 13 kinds of rack and 14 complete racks to start from. [Put a rack together](rack-designer.md) shows how to use them.
+This page lists what the rack designer offers: 120 kinds of gear, 19 kinds of rack and 15 complete racks to start from. [Put a rack together](rack-designer.md) shows how to use them.
 
 Sizes, power, weight and depth are typical of each kind, not of any one maker's product. Change them in the inspector when you know the real figures, or use **Fill in from a known model**.
 
@@ -20,15 +20,22 @@ Sizes, power, weight and depth are typical of each kind, not of any one maker's 
 | 15U wall-mount, 19-inch | A floor with cameras and Wi-Fi | 15 | 500 mm |
 | 18U wall-mount, 19-inch | The most that goes on a wall | 18 | 550 mm |
 | 12U open wall frame, 19-inch | Bare frame on a wall, for a room that is locked | 12 | 450 mm |
+| 1U vertical bracket, 19-inch | One switch flat against the wall | 1 | 500 mm |
+| 2U vertical bracket, 19-inch | A switch and its panel, flat on a wall | 2 | 500 mm |
+| 3U vertical bracket, 19-inch | Behind a counter or in a corridor | 3 | 500 mm |
+| 4U vertical bracket, 19-inch | A shop or home lab without a cabinet | 4 | 500 mm |
+| 5U vertical bracket, 19-inch | Stands about 250 mm off the wall | 5 | 500 mm |
+| 6U vertical bracket, 19-inch | The most that hangs like this | 6 | 500 mm |
 | 42U 4-post, 23-inch | Wide carrier cabinet | 42 | 900 mm |
 
-The height can be anything from 1 to 1000 units. NexMap counts units from 1 at the bottom.
+The height can be anything from 1 to 1000 units. NexMap counts units from 1 at the bottom. A vertical bracket has at most 6, counted from the wall.
 
 ## Complete racks
 
 | Rack | What is in it |
 | --- | --- |
 | Home lab (6U) | Shallow wall cabinet with a switch, router, short server and UPS |
+| Behind the counter (5U bracket) | Flat on a wall: a panel, a switch, a firewall and a UPS |
 | Home media and NAS (12U) | Wall cabinet with a firewall, Wi-Fi controller, NAS and media server |
 | Small office IDF (12U) | Wall cabinet with two access switches, a firewall, Wi-Fi and power strip |
 | Office server room (24U) | Core switch, virtualisation hosts, storage and two UPS units |

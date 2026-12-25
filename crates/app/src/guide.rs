@@ -269,7 +269,7 @@ inspector when you know the real figures, or use **Fill in from a known model**.
         let depth = kind.depth_mm.map_or("Open".to_owned(), |d| format!("{d} mm"));
         let _ = writeln!(out, "| {} | {} | {} | {depth} |", kind.label, kind.hint, kind.height);
     }
-    out += "\nThe height can be anything from 1 to 1000 units. NexMap counts units from 1 at the bottom.\n\n\
+    out += "\nThe height can be anything from 1 to 1000 units. NexMap counts units from 1 at the bottom. A vertical bracket has at most 6, counted from the wall.\n\n\
 ## Complete racks\n\n| Rack | What is in it |\n| --- | --- |\n";
     for template in &RACK_TEMPLATES {
         let _ = writeln!(out, "| {} | {} |", template.label, template.hint);

@@ -205,6 +205,13 @@ vocabulary! {
         WallSwing = "wall-swing",
         /// A bare frame on a wall.
         WallOpen = "wall-open",
+        /// Two rails on a wall that hold gear flat against it. The fronts point up, and the
+        /// units count outwards from the wall.
+        BracketUp = "wall-bracket-up",
+        /// The same with the fronts pointing down, or to one side, seen from the room.
+        BracketDown = "wall-bracket-down",
+        BracketLeft = "wall-bracket-left",
+        BracketRight = "wall-bracket-right",
     }
 }
 vocabulary! {

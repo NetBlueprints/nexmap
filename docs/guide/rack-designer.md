@@ -11,7 +11,7 @@ A rack design needs no network diagram. It is a project of its own, with its own
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/startracks-dark.webp"><img src="images/startracks-light.webp" alt="The window New rack design: empty racks drawn at their true sizes, and ready-made designs with their cables below"></picture>
 
-Empty ones are a **Floor cabinet**, an **Open frame** or a **Wall cabinet** in several heights, and an **Empty room** with four floor cabinets. A **Wall frame** and other heights are under **Kind** later, and when you [add a rack](#add-a-rack).
+Empty ones are a **Floor cabinet**, an **Open frame** or a **Wall cabinet** in several heights, and an **Empty room** with four floor cabinets. Under **Flat against a wall** is a **Vertical bracket** of 1 to 6 units: see [Vertical brackets](rack-areas.md#vertical-brackets). A **Wall frame** and other heights are under **Kind** later, and when you [add a rack](#add-a-rack).
 
 | Ready-made | What is in it |
 | --- | --- |
@@ -54,7 +54,7 @@ A project opens on the side you used last. If only one side has something on it,
 2. **Room** says where it goes, **How many** adds several at once, and **Name** is what the first is called.
 3. Pick an empty rack, or a complete one that is close to yours.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="images/racktemplates-dark.webp"><img src="images/racktemplates-light.webp" alt="The window Add a rack: the room, how many and the name at the top, then empty racks, seven ready-made ones and seven sites with racks in several rooms"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/racktemplates-dark.webp"><img src="images/racktemplates-light.webp" alt="The window Add a rack: the room, how many and the name at the top, then empty racks, eight ready-made ones and seven sites with racks in several rooms"></picture>
 
 [Racks, gear and ready-made racks](rack-gear.md) lists them all.
 

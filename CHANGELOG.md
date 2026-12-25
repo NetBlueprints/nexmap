@@ -2,6 +2,31 @@
 
 Notable changes, newest first. Versions follow [Semantic Versioning](https://semver.org).
 
+## 0.3.3
+
+### Vertical wall brackets
+
+- **A new kind of rack for the wall**: a **Vertical bracket** of 1U to 6U, which holds gear
+  flat against the wall where no cabinet fits. It is under **Bracket** when a rack is on a
+  wall, among the kinds of rack, and in **Add a rack** and **New rack design**.
+- **Its ports face up, down, left or right**, as you say. The flat views show the fronts
+  turned towards you, so that you can read and cable them, and under them the gear as it
+  hangs, to scale. Drawings on paper show the same. In 3D it hangs as in life.
+- **Suggestions** say when gear is longer than its bracket or reaches the floor, when its fans
+  blow at the floor, and when its ports are too high or too low to see. They go by what you
+  have measured, and guess nothing.
+- A rack changes to a bracket and back with its gear. If something cannot hang in one, such as
+  a strip on the side rails, NexMap names it and changes nothing.
+- A new ready-made rack, **Behind the counter**, shows one in use.
+- NexMap 0.3.2 and earlier open such a design with nothing lost. They show the bracket as a
+  small floor cabinet and keep what it is.
+
+### Put right
+
+- In 3D, the slots that light up for a rack on a wall are where the rack hangs, and no longer
+  near the floor.
+- A height that a rack cannot have is told apart from one that its gear does not allow.
+
 ## 0.3.2
 
 Rooms that you can manage. Areas are called **rooms** now, everywhere.

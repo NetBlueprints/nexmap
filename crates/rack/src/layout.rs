@@ -2,12 +2,12 @@
 
 use std::ops::Range;
 
-use nexmap_model::{Device, Id, Point, Rack, Rect};
+use nexmap_model::{Device, DeviceType, Id, Point, Rack, Rect};
 
 use crate::{
     Fleet,
     gear::Width,
-    mounting::lift,
+    mounting::{BRACKET_MM, Facing, bracket, lift},
     placement::{Fixing, Slot, height_of},
 };
 
@@ -32,6 +32,10 @@ pub const AREA_LEAST_MM: f64 = 820.;
 pub const ROW_GAP_MM: f64 = 170.;
 /// The height of a room when there is no rack to measure it by.
 const EMPTY_MM: f64 = 2000.;
+/// Between the fronts of a bracket's gear, turned to the viewer, and the gear as it hangs.
+pub const FOLD_MM: f64 = 40.;
+/// From the wall to the first unit of a bracket.
+pub const OFF_WALL_MM: f64 = 12.;
 /// Keeps stacked faceplates from touching.
 const FACE_GAP_MM: f64 = 0.8;
 
@@ -39,10 +43,129 @@ fn panel_width(rack: &Rack) -> f64 {
     if rack.width_in == Some(23.) { 584.2 } else { PANEL_MM }
 }
 
-/// The outside of a cabinet.
+/// The outside of a rack as it is drawn from the front.
+///
+/// The gear in a vertical bracket has its ports on an edge that nobody in front of it can
+/// see. So its fronts are drawn turned to the viewer, unit over unit as in any rack, and the
+/// gear as it hangs is under them. All views draw it like that, but for the one in 3D.
 pub fn cabinet_size(rack: &Rack) -> (f64, f64) {
     let width = panel_width(rack) + 2. * CHANNEL_MM;
-    (width, f64::from(height_of(rack)) * UNIT_MM + 2. * CABINET_END_MM)
+    match hanging(rack) {
+        Some(hangs) => (width.max(hangs.width), hangs.y + hangs.height),
+        None => (width, frame_height(rack)),
+    }
+}
+
+/// The height of the part of a rack that shows its units.
+pub fn frame_height(rack: &Rack) -> f64 {
+    f64::from(height_of(rack)) * UNIT_MM + 2. * CABINET_END_MM
+}
+
+/// How far a bracket reaches along the wall.
+pub fn bracket_length(rack: &Rack) -> f64 {
+    rack.depth_mm.filter(|d| d.is_finite() && *d > 0.).unwrap_or(BRACKET_MM).clamp(100., 1500.)
+}
+
+/// The stretch of wall a vertical bracket takes, from the top left corner of its drawing.
+/// Nothing for any other rack.
+pub fn hanging(rack: &Rack) -> Option<Rect> {
+    let (facing, long) = (bracket(rack)?, bracket_length(rack));
+    let whole = panel_width(rack);
+    let (width, height) = if facing.is_sideways() { (long, whole) } else { (whole, long) };
+    let outside = (whole + 2. * CHANNEL_MM).max(width);
+    Some(Rect { x: (outside - width) / 2., y: frame_height(rack) + FOLD_MM, width, height })
+}
+
+/// A unit of a bracket as it hangs, seen from the room.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Hung {
+    pub device: Id,
+    /// From the top left corner of the rack's drawing. It may reach past the bracket.
+    pub rect: Rect,
+    /// Its front, seen from its edge.
+    pub front: Rect,
+    /// Nobody has said how deep it is, so this is what its kind usually is.
+    pub guessed: bool,
+}
+
+/// The gear of a bracket as it hangs, that nearest the wall first.
+pub fn hung(rack: &Rack, gear: &[&Device]) -> Vec<Hung> {
+    let (Some(area), Some(facing)) = (hanging(rack), bracket(rack)) else { return Vec::new() };
+    let mut gear: Vec<(Slot, &Device)> = gear.iter().map(|d| (Slot::of(d), *d)).collect();
+    gear.retain(|(s, _)| s.fixing == Fixing::Rack && s.side == crate::gear::Side::Front);
+    gear.sort_by_key(|(s, _)| s.ru);
+    let ear = 16.;
+    gear.into_iter()
+        .map(|(slot, device)| {
+            let (deep, wide) = (drawn_depth(device, &slot, bracket_length(rack)), PANEL_MM / 2. - ear);
+            let side = if facing.is_sideways() { area.height } else { area.width };
+            let edge = (side - PANEL_MM) / 2. + ear;
+            // Gear that points up has turned its back to the room, and its left is on the right.
+            let first = match facing {
+                Facing::Up | Facing::Right => Width::Right,
+                Facing::Down | Facing::Left => Width::Left,
+            };
+            let (from, across) = match slot.width {
+                Width::Full => (edge, 2. * wide),
+                half if half == first => (edge, wide),
+                _ => (edge + wide, wide),
+            };
+            let rect = match facing {
+                Facing::Up => Rect { x: from, y: 0., width: across, height: deep },
+                Facing::Down => Rect { x: from, y: area.height - deep, width: across, height: deep },
+                Facing::Left => Rect { x: 0., y: from, width: deep, height: across },
+                Facing::Right => Rect { x: area.width - deep, y: from, width: deep, height: across },
+            };
+            let rect = Rect { x: rect.x + area.x, y: rect.y + area.y, ..rect };
+            // The front is wider than the body by its ears.
+            let (thin, past) = (7., if slot.width == Width::Full { ear } else { 0. });
+            let front = match facing {
+                Facing::Up => Rect { x: rect.x - past, width: rect.width + 2. * past, height: thin, ..rect },
+                Facing::Down => Rect {
+                    x: rect.x - past,
+                    y: rect.y + rect.height - thin,
+                    width: rect.width + 2. * past,
+                    height: thin,
+                },
+                Facing::Left => {
+                    Rect { y: rect.y - past, height: rect.height + 2. * past, width: thin, ..rect }
+                }
+                Facing::Right => Rect {
+                    x: rect.x + rect.width - thin,
+                    y: rect.y - past,
+                    width: thin,
+                    height: rect.height + 2. * past,
+                },
+            };
+            Hung { device: device.id.clone(), rect, front, guessed: slot.depth_mm.is_none() }
+        })
+        .collect()
+}
+
+/// The rails of a bracket as they lie on the wall, from the top left corner of the rack's
+/// drawing.
+pub fn arms(rack: &Rack) -> Option<[Rect; 2]> {
+    let (area, facing) = (hanging(rack)?, bracket(rack)?);
+    let wide = 30.;
+    let ends = |from: f64, size: f64| [from - 18., from + size - wide + 18.];
+    Some(if facing.is_sideways() {
+        ends(area.y, area.height).map(|y| Rect { x: area.x, y, width: area.width, height: wide })
+    } else {
+        ends(area.x, area.width).map(|x| Rect { x, y: area.y, width: wide, height: area.height })
+    })
+}
+
+/// How deep to draw a unit. Without a measurement, about what its kind usually is.
+/// `room` is the depth there is for it.
+pub fn drawn_depth(device: &Device, slot: &Slot, room: f64) -> f64 {
+    let usual = || match device.device_type {
+        _ if crate::gear::is_cable_manager(device) => 26.,
+        DeviceType::PatchPanel => 60.,
+        DeviceType::Generic => 18.,
+        _ if slot.full_depth => (room * 0.75).min(450.),
+        _ => (room * 0.6).min(320.),
+    };
+    slot.depth_mm.unwrap_or_else(usual).clamp(14., 1500.)
 }
 
 /// The top edge of a unit, from the top of the cabinet.

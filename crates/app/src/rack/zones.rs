@@ -10,7 +10,7 @@ use nexmap_model::{Point, Rect};
 use nexmap_rack::{
     areas,
     layout::Zone,
-    mounting::{is_open, lift, millimetres, on_wall},
+    mounting::{bracket, is_open, lift, millimetres, on_wall},
     power::kilowatts,
 };
 
@@ -466,6 +466,10 @@ pub(super) fn paint_walls(pen: &mut Pen, floor: &Floor, look: &Look, shown: &[us
             to += 1;
         }
         let racks: Vec<Rect> = shown[from..to].iter().filter_map(|i| floor.cabinet(*i)).collect();
+        // Brackets have feet of their own.
+        let flat = |i: &&usize| floor.rack(**i).is_some_and(|r| bracket(r).is_none());
+        let plated: Vec<Rect> =
+            shown[from..to].iter().filter(flat).filter_map(|i| floor.cabinet(*i)).collect();
         from = to;
         let Some(all) = racks.iter().copied().reduce(|a, b| a.union(&b)) else { continue };
         let top = (all.y - 90.).max(-26.).min(all.y - 34.);
@@ -482,7 +486,7 @@ pub(super) fn paint_walls(pen: &mut Pen, floor: &Floor, look: &Look, shown: &[us
         let skirting = pen.crisp(Rect { y: bottom - 70., height: 70., ..wall });
         pen.quad(skirting, c.wall_foot);
         pen.quad(Bounds { origin: skirting.origin, size: size(area.size.width, px(1.)) }, c.wall_line);
-        for place in racks {
+        for place in plated {
             // The plates it is screwed on by stick out above and below.
             for x in [place.x + place.width * 0.16, place.x + place.width * 0.84 - 60.] {
                 for y in [place.y - 20., place.y + place.height - 4.] {

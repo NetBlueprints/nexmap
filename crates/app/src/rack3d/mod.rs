@@ -324,8 +324,14 @@ impl RackDesigner {
     /// is another one now.
     fn face_camera(&mut self) -> bool {
         let camera = self.space.eye.borrow().to;
-        let rear = self.active().and_then(|i| self.space.room.racks.get(i)).map_or(-900., |r| r.rear);
-        let Some(side) = camera.sees(rear).filter(|s| *s != self.side) else { return false };
+        let rack = self.active().and_then(|i| self.space.room.racks.get(i));
+        let eye = camera.eye();
+        let side = match rack {
+            Some(rack) => rack.side_seen(eye),
+            None if eye.z > 0. => Some(Side::Front),
+            None => (eye.z < -900.).then_some(Side::Rear),
+        };
+        let Some(side) = side.filter(|s| *s != self.side) else { return false };
         self.set_side(side);
         true
     }
@@ -390,7 +396,12 @@ impl RackDesigner {
     pub(super) fn bring_selection_near(&mut self, cx: &mut Context<Self>) {
         let chosen = self.session.read(cx).selection();
         let units = self.space.room.units.iter().filter(|u| chosen.contains(&u.id));
-        let Some(place) = units.map(|u| u.body).reduce(|a, b| a.with(&b)) else { return };
+        let rack = |u: &nexmap_rack::solid::Unit| self.space.room.racks.get(u.rack as usize);
+        let place = units.map(|u| match rack(u).and_then(|r| r.turn) {
+            Some(turn) => turn.out_box(u.body),
+            None => u.body,
+        });
+        let Some(place) = place.reduce(|a, b| a.with(&b)) else { return };
         let eye = self.space.eye.borrow().clone();
         let frame = eye.to.frame(eye.size.0.max(1.), eye.size.1.max(1.));
         let seen = frame
@@ -604,29 +615,25 @@ impl RackDesigner {
     pub(super) fn room_to_floor(&self, at: Flat) -> Flat {
         let room = &self.space.room;
         let (from, along) = self.sight(at);
-        let plane = |rack: Option<&nexmap_rack::solid::RackSolid>| match self.side {
-            Side::Front => 0.,
-            Side::Rear => -rack.map_or(740., |r| r.post),
-        };
-        let meet = |z: f32| {
-            let t = (z - from.z) / along.z;
-            (t.is_finite() && t > 0.).then(|| (t, from + along * t))
-        };
         let nearest = room
             .racks
             .iter()
             .enumerate()
             .filter(|(i, _)| self.sees(*i))
             .filter_map(|(i, rack)| {
-                let (t, p) = meet(plane(Some(rack)))?;
-                let b = rack.bounds;
+                // On the plane of its fronts or its rears, as it is built.
+                let (from, along) = rack.sight(from, along);
+                let plane = if self.side == Side::Front { 0. } else { -rack.post };
+                let t = (plane - from.z) / along.z;
+                let p = (t.is_finite() && t > 0.).then(|| from + along * t)?;
+                let b = rack.own;
                 let inside = p.x >= b.min.x && p.x <= b.max.x && p.y >= b.min.y - 40. && p.y <= b.max.y + 40.;
                 inside.then_some((t, i, p))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0));
         let p = match nearest {
             Some((_, index, p)) => {
-                let b = room.racks.get(index).map(|r| r.bounds);
+                let b = room.racks.get(index).map(|r| r.own);
                 match (self.side, b) {
                     // The flat rear view keeps the cabinets where they are and
                     // turns each one round.
@@ -643,22 +650,22 @@ impl RackDesigner {
     pub(super) fn floor_to_room(&self, at: Flat) -> Option<(f32, f32)> {
         let room = &self.space.room;
         let x = at.x as f32;
-        let rack = room.racks.iter().find(|r| x >= r.bounds.min.x && x <= r.bounds.max.x)?;
-        let b = rack.bounds;
+        let rack = room.racks.iter().find(|r| x >= r.own.min.x && x <= r.own.max.x)?;
+        let b = rack.own;
         let y = (self.floor.row.height - at.y) as f32;
         let point = match self.side {
             Side::Front => v3(x, y, 0.),
             Side::Rear => v3(b.min.x + b.max.x - x, y, -rack.post),
         };
         let eye = self.space.eye.borrow();
-        eye.now.frame(eye.size.0, eye.size.1).project(point)
+        eye.now.frame(eye.size.0, eye.size.1).project(rack.out(point))
     }
 
     /// Where a port is in the window, from whichever side it faces. Used by tests.
     pub fn port_in_room(&self, port: &PortRef) -> Option<gpui_kit::Point<Pixels>> {
-        let place = self.space.room.port(self.document(), port)?;
+        let place = self.space.room.port_in_room(self.document(), port)?;
         let eye = self.space.eye.borrow();
-        let (x, y) = eye.now.frame(eye.size.0, eye.size.1).project(place.at)?;
+        let (x, y) = eye.now.frame(eye.size.0, eye.size.1).project(place)?;
         Some(self.camera.borrow().bounds.origin + point(px(x), px(y)))
     }
 

@@ -10,8 +10,8 @@ use nexmap_rack::{
 use super::super::{
     floor::Hit,
     shots::{
-        Set, build, coloured, company, every_gear, full, named, only_a_room, select, site, warehouse,
-        with_spare,
+        Set, bracket_hall, brackets, build, coloured, company, every_gear, full, named, only_a_room, select,
+        shop, site, warehouse, with_spare,
     },
     view::{Lens, RackDesigner},
 };
@@ -139,6 +139,19 @@ pub fn shots() -> Vec<Shot> {
         add(&format!("areas{size}"), width, height, coloured, |this, _, cx| row(this, cx));
         add(&format!("wall{size}"), width, height, company, |this, _, cx| row(this, cx));
     }
+    for (size, width, height) in [("", 1440., 900.), ("-small", 880., 600.)] {
+        add(&format!("bracket{size}"), width, height, shop, |this, _, cx| row(this, cx));
+    }
+    add("bracket-ways", 1440., 900., brackets, |this, _, cx| row(this, cx));
+    add("bracket-one", 1440., 900., shop, |this, _, cx| {
+        let rack = this.floor.rack(1).map(|r| r.id.to_string()).unwrap_or_default();
+        single(this, &rack, cx);
+        this.go_to_stop(0.5, 0.6, cx);
+    });
+    add("bracket-hall", 1440., 900., bracket_hall, |this, _, cx| {
+        row(this, cx);
+        this.refit(cx);
+    });
     add("areas-rear", 1440., 900., coloured, |this, _, cx| {
         row(this, cx);
         this.go_to_stop(2.6, 0.3, cx);
@@ -177,9 +190,10 @@ fn in_areas(design: &mut Document) {
 /// timing, for the `turn` example.
 pub fn hall(view: &str, window: &mut Window, cx: &mut App) -> Entity<RackDesigner> {
     cx.set_reduce_motion(true);
-    let mut design = full();
+    let brackets = view.ends_with("brackets");
+    let mut design = if brackets { bracket_hall() } else { full() };
     let flat = view.starts_with("flat");
-    if flat {
+    if flat && !brackets {
         in_areas(&mut design);
     }
     let session = cx.new(|_| crate::editor::Session::new(design));
@@ -194,7 +208,7 @@ pub fn hall(view: &str, window: &mut Window, cx: &mut App) -> Entity<RackDesigne
         }
         row(this, cx);
         match view.as_str() {
-            "all" => this.refit(cx),
+            "all" | "brackets" => this.refit(cx),
             "rear" => this.go_to_stop(2.5, 0.3, cx),
             "near" => aim(this, (1000., 1200., 0.), 0.5, 0.2, 2600.),
             _ => {}

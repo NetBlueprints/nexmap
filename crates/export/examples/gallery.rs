@@ -125,6 +125,19 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut yard = nexmap_model::Document::new("Osprey Yard");
     nexmap_rack::templates::template("site-warehouse").ok_or("The yard is gone.")?.add_to(&mut yard);
     save("yard.png", racks::elevation_png(&yard, all, &metres, 0.5)?)?;
+    // Vertical brackets, one each way.
+    let mut flat = nexmap_model::Document::new("Tern Street shop");
+    let _ = nexmap_rack::templates::template("office-idf-12u").and_then(|t| t.add_to(&mut flat));
+    for facing in nexmap_rack::mounting::Facing::ALL {
+        let made = nexmap_rack::templates::template("counter-bracket-5u").and_then(|t| t.add_to(&mut flat));
+        if let Some(rack) = made {
+            flat.racks.update(rack.as_str(), |r| {
+                (r.post_type, r.name) = (Some(facing.post_type()), facing.label().to_owned());
+            });
+        }
+    }
+    save("brackets.png", racks::elevation_png(&flat, all, &metres, 0.5)?)?;
+    save("brackets.pdf", racks::elevation_pdf(&flat, all, &metres, Paper::A4))?;
     save("yard.pdf", racks::elevation_pdf(&yard, all, &metres, Paper::A4))?;
     save("areas.csv", csv::areas(&school))?;
     save("areas.html", document::html(&school, &plain))?;

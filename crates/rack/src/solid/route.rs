@@ -185,9 +185,8 @@ pub(super) fn routes(
     for (index, cable) in cables.into_iter().enumerate() {
         let (Some(a), Some(b)) = (end(&cable.a_end, index), end(&cable.b_end, index)) else { continue };
         let on_rail = |e: &End| e.unit.slot.fixing == Fixing::Rail;
-        let near_left = |e: &End| {
-            racks.get(e.place.rack).is_none_or(|r| e.place.at.x < (r.bounds.min.x + r.bounds.max.x) / 2.)
-        };
+        let near_left =
+            |e: &End| racks.get(e.place.rack).is_none_or(|r| e.place.at.x < (r.own.min.x + r.own.max.x) / 2.);
         let same_rack = a.place.rack == b.place.rack;
         let same_side = a.place.side == b.place.side;
         let shares = a.manager.is_some() && a.manager == b.manager;
@@ -202,6 +201,9 @@ pub(super) fn routes(
             let y = if on_rail(e) { at.y } else { e.exit };
             vec![at, v3(at.x, at.y, z), v3(at.x, y, z), v3(x, y, z)]
         };
+        // From the rack as it is built to the room.
+        let out_of = |e: &End, p: V3| racks.get(e.place.rack).map_or(p, |r| r.out(p));
+        let hangs = |e: &End| racks.get(e.place.rack).is_some_and(|r| r.turn.is_some());
         let mut points;
         if same_rack && same_side && (shares || own) {
             let count = level.entry(a.manager.unwrap_or(&a.unit.id)).or_default();
@@ -218,7 +220,7 @@ pub(super) fn routes(
                 let count = channels.entry((e.place.rack, e.place.side, left)).or_default();
                 let (x, layer) = (11. + (*count % LANES) as f32 * LAYER, *count / LANES + *count % LANES);
                 *count += 1;
-                let whole = racks.get(e.place.rack).map(|r| (r.bounds.min.x, r.bounds.max.x));
+                let whole = racks.get(e.place.rack).map(|r| (r.own.min.x, r.own.max.x));
                 let (low, high) = whole.unwrap_or_default();
                 (if left { low + x } else { high - x }, layer)
             };
@@ -231,7 +233,7 @@ pub(super) fn routes(
                 let zb = if same_side { za } else { depth(&b, layer) };
                 if !same_side && let Some(rack) = racks.get(a.place.rack) {
                     // Round the gear, under the lowest unit or over the highest.
-                    let (low, top) = (rack.bounds.min.y, rack.bounds.max.y);
+                    let (low, top) = (rack.own.min.y, rack.own.max.y);
                     let high = a.exit + b.exit > low + top;
                     let y = 53. + (layer % 3) as f32 * 2.5;
                     let y = if high { top - y } else { low + y };
@@ -240,7 +242,29 @@ pub(super) fn routes(
                 points.extend(leave(&b, zb, xa).into_iter().rev());
             } else {
                 let (xb, layer_b) = lane(&b, b.channel.unwrap_or_else(|| near_left(&b)));
-                let zb = depth(&b, layer_b);
+                let mut zb = depth(&b, layer_b);
+                let mut far = leave(&b, zb, xb);
+                let (mut xa, mut za, mut xb) = (xa, za, xb);
+                // From a bracket the cable comes out to the front of the row first.
+                for (e, way, x, z, layer) in
+                    [(&a, &mut points, &mut xa, &mut za, layer), (&b, &mut far, &mut xb, &mut zb, layer_b)]
+                {
+                    if hangs(e) {
+                        way.iter_mut().for_each(|p| *p = out_of(e, *p));
+                        *z = FIRST_LAYER + (layer % LAYERS) as f32 * LAYER;
+                        if let Some(last) = way.last().copied() {
+                            *x = last.x;
+                            way.push(last.with(2, *z));
+                        }
+                    }
+                }
+                let (hang_a, hang_b) = (hangs(&a), hangs(&b));
+                let same_side = match (hang_a, hang_b) {
+                    (true, true) => true,
+                    (true, false) => b.place.side == Side::Front,
+                    (false, true) => a.place.side == Side::Front,
+                    (false, false) => same_side,
+                };
                 let y = tray + tray_lane(overhead);
                 overhead += 1;
                 points.extend([v3(xa, y, za), v3(xb, y, za)]);
@@ -254,15 +278,20 @@ pub(super) fn routes(
                         points.extend([v3(xb, over, za), v3(xb, over, zb)]);
                     }
                 }
-                points.extend(leave(&b, zb, xb).into_iter().rev());
+                points.extend(far.into_iter().rev());
             }
+        }
+        if same_rack && hangs(&a) {
+            points.iter_mut().for_each(|p| *p = out_of(&a, *p));
         }
         let points = rounded(&points);
         let length = points.windows(2).map(|p| (p[1] - p[0]).length()).sum();
         let cord = out.len() as u32;
         let ends = [(&a, 0.), (&b, length)].map(|(end, from)| Line {
             cord,
-            points: vec![end.place.at, end.place.at + v3(0., 0., end.place.out * PLUG_LENGTH)],
+            points: [0., PLUG_LENGTH]
+                .map(|far| out_of(end, end.place.at + v3(0., 0., end.place.out * far)))
+                .to_vec(),
             radius: PLUG_MM.min(end.place.reach),
             plug: true,
             from,

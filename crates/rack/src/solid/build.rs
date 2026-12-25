@@ -6,10 +6,10 @@ use std::{
     sync::Arc,
 };
 
-use nexmap_model::{Device, DeviceType, Document, Id, PortRef, PostType, Rack, Rect};
+use nexmap_model::{Device, Document, Id, PortRef, PostType, Rack, Rect};
 
 use super::{
-    Box3, Order, Piece, V3,
+    Box3, Frame, Order, Piece, Turn, V3,
     route::{CABLE_ROOM, Cord, Line, Lines, TRAY_CROSSING, routes},
     v3,
 };
@@ -17,7 +17,10 @@ use crate::{
     Fleet,
     faceplate::{Detail, Faceplate, Led, Light, Material, Part, Port, face},
     gear::{Side, Width, is_cable_manager},
-    layout::{PANEL_MM, Row, STRIP_MM, UNIT_MM, slot_rect},
+    layout::{
+        CABINET_END_MM, OFF_WALL_MM, PANEL_MM, Row, STRIP_MM, UNIT_MM, bracket_length, drawn_depth,
+        frame_height, hanging, slot_rect,
+    },
     mounting,
     placement::{Fixing, Slot, height_of},
 };
@@ -334,7 +337,7 @@ pub struct Unit {
     pub faces: [u32; 2],
 }
 
-/// Where a port is.
+/// Where a port is, in its rack as that is built. [`RackSolid::out`] takes it to the room.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PortPlace {
     pub at: V3,
@@ -351,8 +354,12 @@ pub struct PortPlace {
 #[derive(Clone, Debug)]
 pub struct RackSolid {
     pub id: Id,
-    /// The cabinet with everything in it.
+    /// The cabinet with everything in it, where it is in the room.
     pub bounds: Box3,
+    /// The same as it is built, upright. Its order, units, faces and ports are given there.
+    pub own: Box3,
+    /// How it hangs, when that is not upright.
+    pub turn: Option<Turn>,
     /// The plane behind all its gear.
     pub rear: f32,
     /// The rear mounting posts.
@@ -367,6 +374,35 @@ pub struct RackSolid {
     pub order: Order<Thing>,
     /// Its units in [`Room::units`].
     pub units: std::ops::Range<u32>,
+}
+
+impl RackSolid {
+    /// Where a point of it is in the room.
+    pub fn out(&self, point: V3) -> V3 {
+        self.turn.map_or(point, |t| t.out(point))
+    }
+
+    /// Where a point of the room is, as it is built.
+    pub fn upright(&self, point: V3) -> V3 {
+        self.turn.map_or(point, |t| t.upright(point))
+    }
+
+    /// A line of sight as it meets the rack as it is built.
+    pub fn sight(&self, eye: V3, along: V3) -> (V3, V3) {
+        self.turn.map_or((eye, along), |t| (t.upright(eye), t.way_into(along)))
+    }
+
+    /// The side of its gear that can be seen from a point of the room, or nothing from
+    /// between its fronts and its rears.
+    pub fn side_seen(&self, eye: V3) -> Option<Side> {
+        let z = self.upright(eye).z;
+        if z > 0. { Some(Side::Front) } else { (z < self.rear).then_some(Side::Rear) }
+    }
+
+    /// The camera that sees it as it is built.
+    pub fn frame(&self, frame: &Frame) -> Frame {
+        self.turn.map_or(*frame, |t| t.frame(frame))
+    }
 }
 
 /// What a line of sight meets first.
@@ -438,15 +474,13 @@ fn has_rings(device: &Device) -> bool {
 /// How far a unit reaches from its faceplate. Without a measurement, about what
 /// its kind usually is.
 fn depth_of(device: &Device, slot: &Slot, post: f32) -> f32 {
-    let usual = || match device.device_type {
-        _ if is_cable_manager(device) => 26.,
-        DeviceType::PatchPanel => 60.,
-        DeviceType::Generic => 18.,
-        _ if slot.full_depth => 450f32.min(post * 0.75),
-        _ => 320f32.min(post * 0.6),
-    };
-    slot.depth_mm.map_or_else(usual, |d| d as f32).clamp(14., 1500.)
+    drawn_depth(device, slot, post.into()) as f32
 }
+
+/// How far from its drawing's lowest edge the wall is that a bracket's units stand on.
+const PLATE: f32 = (CABINET_END_MM - OFF_WALL_MM) as f32;
+/// How far a bracket's rails reach past its last unit.
+const RAIL_END: f32 = 8.;
 
 /// How a rack's insides are measured out, from its own left, lowest edge and front.
 struct Plan<'a> {
@@ -461,6 +495,8 @@ struct Plan<'a> {
     /// Hangs on a wall, this far above the floor.
     wall: bool,
     lift: f32,
+    /// How it hangs, when that is not upright.
+    turn: Option<Turn>,
 }
 
 impl<'a> Plan<'a> {
@@ -477,17 +513,28 @@ impl<'a> Plan<'a> {
         let post = if two_posts { 78. } else { known.unwrap_or(deepest.max(usual)).clamp(180., 1500.) };
         let width = cabinet.width as f32;
         let panel = (width - PANEL_MM as f32) / 2.;
-        Self {
-            rack,
-            x: cabinet.x as f32,
-            width,
-            height: cabinet.height as f32,
-            panel,
-            post,
-            open,
-            wall,
-            lift: mounting::lift(rack) as f32,
+        let own = frame_height(rack) as f32;
+        let mut lift = mounting::lift(rack) as f32;
+        let mut turn = None;
+        let mut post = post;
+        if let (Some(facing), Some(hangs)) = (mounting::bracket(rack), hanging(rack)) {
+            post = bracket_length(rack) as f32;
+            // Where the front of the middle of the gear is, on the wall.
+            let middle = cabinet.x as f32 + width / 2.;
+            let (across, up) = (hangs.width as f32 / 2., hangs.height as f32);
+            let front = match facing {
+                mounting::Facing::Up => v3(middle, lift + up, 0.),
+                mounting::Facing::Down => v3(middle, lift, 0.),
+                mounting::Facing::Left => v3(middle - across, lift + up / 2., 0.),
+                mounting::Facing::Right => v3(middle + across, lift + up / 2., 0.),
+            };
+            // It is built as high up as the flat views draw its units.
+            lift += cabinet.height as f32 - own;
+            // Its outermost gear is level with the fronts of the other racks.
+            let last = lift + own - CABINET_END_MM as f32;
+            turn = Some(Turn::new(facing, v3(middle, last, 0.), front));
         }
+        Self { rack, x: cabinet.x as f32, width, height: own, panel, post, open, wall, lift, turn }
     }
 
     /// A stretch across the rack given as seen from one side.
@@ -583,7 +630,12 @@ impl Room {
                 for line in low.into_iter().flat_map(|l| l.0) {
                     let Some(x) = line.points.first().map(|p| p.x) else { continue };
                     let home = room.racks.iter().position(|r| x >= r.bounds.min.x && x <= r.bounds.max.x);
-                    let Some(pieces) = home.and_then(|i| pieces.get_mut(i)) else { continue };
+                    let Some(home) = home else { continue };
+                    let Some(pieces) = pieces.get_mut(home) else { continue };
+                    let mut line = line;
+                    if let Some(turn) = room.racks.get(home).and_then(|r| r.turn) {
+                        line.points.iter_mut().for_each(|p| *p = turn.upright(*p));
+                    }
                     match pieces.last_mut() {
                         Some(Thing::Cords(lines)) => lines.push(line),
                         _ => pieces.push(Thing::Cords(vec![line])),
@@ -716,6 +768,11 @@ impl Room {
             }
             (false, _) => box3((plan.x, plan.x + plan.width), (0., plan.height), (rear - BEHIND, FRONT)),
         };
+        // A bracket is only as large as it is: it starts at the wall and ends with its rails.
+        let tight = plan.turn.map(|_| {
+            let top = plan.height - CABINET_END_MM as f32 + RAIL_END;
+            box3((plan.x, plan.x + plan.width), (PLATE, top), (rear, CABLE_ROOM + 10.))
+        });
         // What hangs is raised as a whole, with all that is in it.
         let up = v3(0., plan.lift, 0.);
         let raise = |b: Box3| Box3::new(b.min + up, b.max + up);
@@ -737,11 +794,17 @@ impl Room {
                 }
             }
         }
-        let bounds = raise(bounds);
+        let own = raise(bounds);
+        let bounds = match (plan.turn, tight) {
+            (Some(turn), Some(tight)) => turn.out_box(raise(tight)),
+            _ => own,
+        };
         self.racks.push(RackSolid {
             wall: plan.wall.then_some(bounds.min.z),
             id: plan.rack.id.clone(),
             bounds,
+            own,
+            turn: plan.turn,
             rear,
             post: plan.post,
             open: plan.open,
@@ -893,6 +956,12 @@ impl Room {
         })
     }
 
+    /// Where a port of a mounted device is in the room.
+    pub fn port_in_room(&self, document: &Document, at: &PortRef) -> Option<V3> {
+        let place = self.port(document, at)?;
+        Some(self.racks.get(place.rack)?.out(place.at))
+    }
+
     /// What a line of sight meets first. Doors are mesh, so it goes through
     /// them, and it stops at side panels only when they are on.
     pub fn look_along(&self, eye: V3, along: V3, only: Option<usize>, panels: bool) -> Option<FaceShot> {
@@ -910,6 +979,7 @@ impl Room {
         let mut best: Option<FaceShot> = None;
         for (index, rack) in self.racks.iter().enumerate().filter(|(i, _)| shows(*i)) {
             let Some(enters) = rack.bounds.meets(eye, along) else { continue };
+            let (eye, along) = rack.sight(eye, along);
             if best.as_ref().is_some_and(|b| b.far < enters) {
                 continue;
             }
@@ -962,13 +1032,15 @@ impl Room {
         }
     }
 
-    /// The solid a slot would fill, for showing where something will go.
+    /// The solid a slot would fill, in its rack as that is built, for showing where
+    /// something will go.
     pub fn slot(&self, document: &Document, rack: usize, slot: &Slot) -> Option<Box3> {
         let solid = self.racks.get(rack)?;
         let model = document.racks.get(solid.id.as_str())?;
         let r = slot_rect(model, slot);
-        let (x, width) = (solid.bounds.min.x, solid.bounds.max.x - solid.bounds.min.x);
-        let top = solid.bounds.max.y - r.y as f32;
+        let own = solid.own;
+        let (x, width) = (own.min.x, own.max.x - own.min.x);
+        let top = own.max.y - r.y as f32;
         let (left, right) = (r.x as f32, (r.x + r.width) as f32);
         let depth = if slot.fixing == Fixing::Rail {
             46.
@@ -997,6 +1069,9 @@ fn frame(plan: &Plan, rear: f32, things: &mut Vec<Thing>) {
             things.push(sheet(2, positive, area, Art::Holes { units }));
         }
     };
+    if plan.turn.is_some() {
+        return rails(plan, things);
+    }
     if plan.open && (plan.wall || plan.rack.post_type == Some(PostType::OpenFrame)) {
         // Four posts, held apart at the top and the bottom.
         let back = -plan.post;
@@ -1103,6 +1178,36 @@ fn frame(plan: &Plan, rear: f32, things: &mut Vec<Thing>) {
     let door = |z: (f32, f32)| block(box3((x + 1., x + w - 1.), (CAP - 14., h - CAP + 2.), z), Stuff::Door);
     things.push(door((FRONT + 1., FRONT + 17.)));
     things.push(door((back - 17., back - 1.)));
+}
+
+/// The two halves of a vertical bracket: a foot on the wall, a plate that stands out from
+/// it, and the rail the gear is screwed to.
+fn rails(plan: &Plan, things: &mut Vec<Thing>) {
+    let (x, w) = (plan.x, plan.width);
+    let units = height_of(plan.rack);
+    let end = plan.height - CABINET_END_MM as f32 + RAIL_END;
+    for (left, inner) in [(true, plan.panel), (false, w - plan.panel)] {
+        // Outwards from the gear, whichever half it is.
+        let out = |a: f32, b: f32| {
+            let (a, b) = if left { (inner - a, inner - b) } else { (inner + a, inner + b) };
+            (x + a.min(b), x + a.max(b))
+        };
+        let foot = box3(out(-15.9, 34.), (PLATE, PLATE + 4.), (-plan.post, -LIFT));
+        things.push(block(foot, Stuff::Frame));
+        things.push(block(box3(out(-15.9, 4.), (PLATE + 4., end), (-34., -LIFT)), Stuff::Post));
+        let plate = (PLATE + 4., PLATE + 4. + (end - PLATE) * 0.55);
+        if plan.post > 60. {
+            things.push(block(box3(out(1., 4.), plate, (-plan.post, -34.)), Stuff::Post));
+        }
+    }
+    let z = -LIFT + 0.4;
+    let height = plan.height - CABINET_END_MM as f32;
+    for side in [(plan.panel, plan.panel + 15.9), (w - plan.panel - 15.9, w - plan.panel)] {
+        let area = box3((x + side.0, x + side.1), (60., height), (z, z));
+        things.push(Thing::Sheet(Sheet { axis: 2, positive: true, area, art: Art::Holes { units } }));
+    }
+    let area = box3((x + plan.panel - 20., x + plan.panel - 6.), (60., height), (z, z));
+    things.push(Thing::Sheet(Sheet { axis: 2, positive: true, area, art: Art::Numbers { units } }));
 }
 
 /// The rings that hold cables in front of a manager. `base` is the plane the

@@ -4,6 +4,7 @@
 mod adding;
 mod areas;
 mod bits;
+mod brackets;
 mod changes;
 mod checks;
 mod clipboard;

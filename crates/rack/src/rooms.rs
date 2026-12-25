@@ -11,7 +11,7 @@ use nexmap_model::{Document, PortRef, PostType, PowerFeed, Rack};
 use crate::{
     Feed, Width,
     cabling::{connect, fill_lengths},
-    catalogue::{RackKind, gear, rack_kind},
+    catalogue::{RACK_KINDS, RackKind, gear, rack_kind},
     gear::needs_power_cord,
     onto_diagram::plan,
     placement::{Slot, mount_new},
@@ -154,6 +154,7 @@ pub fn plain_name(kind: &RackKind) -> &'static str {
     match kind.posts {
         PostType::Wall | PostType::WallSwing => "Wall cabinet",
         PostType::WallOpen => "Wall frame",
+        PostType::BracketUp => "Vertical bracket",
         PostType::TwoPost | PostType::OpenFrame => "Open frame",
         _ => "Floor cabinet",
     }
@@ -165,6 +166,11 @@ pub fn empty_kinds() -> Vec<&'static RackKind> {
     const FIRST: [&str; 7] =
         ["std-42u", "std-24u-deep", "open-42u", "wall-18u", "wall-12u", "wall-9u", "wall-6u"];
     FIRST.iter().filter_map(|key| rack_kind(key)).collect()
+}
+
+/// The vertical brackets to begin with, from the smallest up.
+pub fn empty_brackets() -> Vec<&'static RackKind> {
+    RACK_KINDS.iter().filter(|k| k.posts == PostType::BracketUp).collect()
 }
 
 /// One empty rack of a kind.
@@ -483,7 +489,7 @@ mod tests {
 
     #[test]
     fn empty_ones_have_racks_and_nothing_else() {
-        for kind in empty_kinds() {
+        for kind in empty_kinds().into_iter().chain(empty_brackets()) {
             let d = empty_rack(kind);
             assert_eq!((d.racks.len(), d.devices.len()), (1, 0));
         }
@@ -491,6 +497,6 @@ mod tests {
         assert!(empty_kinds().iter().any(|k| k.posts == PostType::Wall));
         assert_eq!(empty_room().racks.len(), EMPTY_ROOM);
         let names: HashSet<_> = RACK_KINDS.iter().map(plain_name).collect();
-        assert_eq!(names.len(), 4);
+        assert_eq!((names.len(), empty_brackets().len()), (5, 6));
     }
 }

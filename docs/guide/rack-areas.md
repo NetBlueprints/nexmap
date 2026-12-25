@@ -125,12 +125,45 @@ They are under **Schedules**. **This room** limits the other lists to the room o
 | **Fixed** | A cabinet screwed flat to the wall. Nobody can reach its rear. |
 | **Swings out** | A cabinet on a hinge, so that the rear can be reached |
 | **Open** | A bare frame |
+| **Bracket** | Two rails that hold gear [flat against the wall](#vertical-brackets) |
 
-Kinds for the wall have 4 to 18 units: see [Kinds of rack](rack-gear.md#kinds-of-rack). A floor rack that goes on the wall gets a depth that is usual there, as nothing 900 mm deep hangs on one. Change it under **Depth, mm**.
+Cabinets and frames for the wall have 4 to 18 units: see [Kinds of rack](rack-gear.md#kinds-of-rack). A floor rack that goes on the wall gets a depth that is usual there, as nothing 900 mm deep hangs on one. Change it under **Depth, mm**.
 
 **The wall holds about** adds the weight of the gear to what an empty rack of that size usually weighs. Give the rack a **Weight cap** for its gear, from what its maker says and what the wall takes. The [suggestions](rack-checks.md) then say when there is too much in it. They also mention gear that is deeper than the cabinet, and gear on the rear of a cabinet that does not swing out.
 
 A wall rack hangs at its height in every view, in 3D and on every drawing you export.
+
+## Vertical brackets
+
+A vertical bracket holds gear upright and flat against the wall, where a cabinet would stand out too far: behind a counter, in a corridor, in a home lab. It has 1 to 6 units. They count outwards from the wall: U1 is the one next to it.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/bracket-dark.webp"><img src="images/bracket-light.webp" alt="A vertical bracket between a floor rack and a wall cabinet. The fronts of its gear are drawn over a hatched line that stands for the wall, and the gear hangs below them"></picture>
+
+Choose one where you [add a rack](#add-racks-to-it), or turn a rack into one: choose **On a wall**, then **Bracket**. **Kind** has all six sizes. Then say which way the **Ports face**: **Up**, **Down**, **Left** or **Right**, as you stand in front of it.
+
+### Read the drawing
+
+The ports of such gear are on an edge that you cannot see from the front. So NexMap draws a bracket in two parts, one over the other and both to scale:
+
+| Part | What it shows |
+| --- | --- |
+| The upper one | The fronts, turned towards you, so that you can read and cable them. The hatched line is the wall. The height above it is how far the gear stands out into the room. |
+| The lower one | The gear as it hangs, seen from the room, with an arrow for the way its ports face. How far it reaches along the wall is the depth of the gear. A dashed edge is a depth that nobody has typed, so NexMap draws a usual one. |
+
+**Row**, **Single**, the overview, exports and paper all show it like that. **Rear** turns the backs of the gear towards you. In [3D](rack-3d.md) the bracket hangs as in life: tilt the view to look down on ports that face up. Those that face down are easier to cable in the flat view. Gear whose ports face up has its cover to the room, so port 1 is on your right as you face the wall.
+
+### Work with it
+
+Put gear in the upper part, and move, swap, cable, label and delete it as in any rack. Click gear in the lower part to choose it.
+
+- **Length, mm** is how far the bracket reaches along the wall. It starts at 500 mm.
+- **Above the floor, mm** goes to its lowest edge. Until you type it, the bracket hangs with its top 1.5 metres up when the ports face up, and just under 2 metres otherwise.
+- It holds gear by its front only. It has no side rails, so use a power strip that takes a unit, such as **PDU, level (1U, 8 outlets)**.
+- Heavy gear is best next to the wall, in U1.
+
+If you turn another rack into a bracket, its gear stays in its units. If something cannot hang there, because it is above U6, on the rear or on the side rails, NexMap names it and changes nothing. Move it first.
+
+**Behind the counter (5U bracket)** is a ready-made one, with its cables. The [suggestions](rack-checks.md#what-is-checked-about-a-vertical-bracket) say what may be wrong with how yours hangs.
 
 ## Print it
 

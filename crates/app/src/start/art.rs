@@ -76,9 +76,18 @@ pub fn room(ready: Ready, most: f64) -> AnyElement {
 }
 
 pub fn empty(kind: &'static RackKind, most: f64) -> AnyElement {
-    row((Of::Empty, kind.key), || RackRow::new(&rooms::empty_rack(kind), false))
-        .picture(most)
-        .into_any_element()
+    let made = || {
+        let mut document = rooms::empty_rack(kind);
+        // A bracket is small, so it is drawn near the floor, where it can be large.
+        for id in document.racks.ids().cloned().collect::<Vec<_>>() {
+            let near = |r: &mut nexmap_model::Rack| {
+                r.floor_mm = nexmap_rack::mounting::bracket(r).map(|_| 60.);
+            };
+            document.racks.update(id.as_str(), near);
+        }
+        RackRow::new(&document, false)
+    };
+    row((Of::Empty, kind.key), made).picture(most).into_any_element()
 }
 
 pub fn empty_room(most: f64) -> AnyElement {
