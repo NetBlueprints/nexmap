@@ -143,8 +143,8 @@ function UseOddFolders {
   }
 }
 function Documents { [Environment]::GetFolderPath('MyDocuments') }
-function Data { "$([Environment]::GetFolderPath('ApplicationData'))\nexmap" }
-function Kept { python "$PSScriptRoot\..\..\update-test\kept.py" "$(Data)\catalogue.sqlite" "$(Documents)\NexMap" }
+function DataFolder { "$([Environment]::GetFolderPath('ApplicationData'))\nexmap" }
+function Kept { python "$PSScriptRoot\..\..\update-test\kept.py" "$(DataFolder)\catalogue.sqlite" "$(Documents)\NexMap" }
 function Setup($version, [string[]]$more = '/CURRENTUSER') {
   $done = Start-Process "$Dist\nexmap-$version-windows-x86_64-setup.exe" (@('/SILENT', '/SUPPRESSMSGBOXES', '/NORESTART') + $more) -PassThru -Wait
   $done.ExitCode

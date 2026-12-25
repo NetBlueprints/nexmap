@@ -67,7 +67,7 @@ Shot 10-found
 [void](Press 'Download')
 $got = WaitFor { @(Tell $first.MainWindowHandle) -match "'Install and reopen'" } 180
 Shot 11-ready
-Is "downloaded" (Get-ChildItem "$(Data)\updates" -Filter '*.exe').Name "nexmap-$To-*"
+Is "downloaded" (Get-ChildItem "$(DataFolder)\updates" -Filter '*.exe').Name "nexmap-$To-*"
 Kept | Set-Content "$Out\before.txt"
 [void](Press 'Install and reopen')
 Start-Sleep 2; Shot 12-installing
@@ -77,7 +77,7 @@ Start-Sleep 12; Shot 13-reopened
 Is "Windows says" (Recorded) $To
 Is "what runs now" (App).Path $exe
 Is "windows" @(Get-Process nexmap).Count 1
-Is "downloads left" "$(Get-ChildItem "$(Data)\updates" -ErrorAction SilentlyContinue | ForEach-Object Name)" ''
+Is "downloads left" "$(Get-ChildItem "$(DataFolder)\updates" -ErrorAction SilentlyContinue | ForEach-Object Name)" ''
 Kept | Set-Content "$Out\after.txt"
 $changed = Compare-Object (Get-Content "$Out\before.txt") (Get-Content "$Out\after.txt")
 if ($changed) { Bad "projects or settings were changed"; $changed | Out-String -Width 400 | Write-Host } else { Ok "projects and settings are as they were" }
@@ -86,7 +86,7 @@ Begin "Remove it"
 CloseAll
 Start-Process "$(Folder)unins000.exe" '/SILENT' -Wait; Start-Sleep 5
 Is "left behind" "$(Traces)" ''
-Get-ChildItem (Data) -Recurse | ForEach-Object { "        $($_.FullName)" }
+Get-ChildItem (DataFolder) -Recurse | ForEach-Object { "        $($_.FullName)" }
 if (Test-Path $project) { Ok "projects stay" } else { Bad "a project is gone" }
 
 Write-Host ""; Write-Host "$Failures wrong"
