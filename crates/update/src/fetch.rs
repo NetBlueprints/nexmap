@@ -257,7 +257,7 @@ impl Client {
             file.sync_all().map_err(Error::disk(saving))?;
         }
         drop(file);
-        if !matches(hash, asset) {
+        if !matches(hash, &asset.sha256) {
             let _ = fs::remove_file(part);
             return Err(Error::Damaged);
         }
@@ -356,18 +356,21 @@ fn trouble(error: ureq::Error) -> Error {
     }
 }
 
-fn matches(hash: Context, asset: &Asset) -> bool {
+fn matches(hash: Context, sha256: &str) -> bool {
     let hex: String = hash.finish().as_ref().iter().map(|b| format!("{b:02x}")).collect();
-    hex.eq_ignore_ascii_case(&asset.sha256)
+    hex.eq_ignore_ascii_case(sha256)
 }
 
 /// Whether a file on disk is, right now, exactly what the signed list describes.
 pub(crate) fn is_intact(path: &Path, asset: &Asset) -> bool {
     let Ok(mut file) = File::open(path) else { return false };
-    if !file.metadata().is_ok_and(|m| m.is_file() && m.len() == asset.size) {
-        return false;
-    }
-    hash_file(&mut file).is_ok_and(|hash| matches(hash, asset))
+    is_this(&mut file, asset.size, &asset.sha256)
+}
+
+/// The same for a file that is open already.
+pub(crate) fn is_this(file: &mut File, size: u64, sha256: &str) -> bool {
+    file.metadata().is_ok_and(|m| m.is_file() && m.len() == size)
+        && hash_file(file).is_ok_and(|hash| matches(hash, sha256))
 }
 
 pub(crate) fn hash_file(file: &mut File) -> io::Result<Context> {

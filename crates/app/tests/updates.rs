@@ -411,6 +411,47 @@ fn a_report_holds_what_is_shown_and_nothing_of_the_design(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
+fn a_version_that_did_not_open_is_spoken_of_and_not_pointed_out_again(cx: &mut TestAppContext) {
+    let (server, folder) = (Server::new(), tempfile::tempdir().unwrap());
+    let kept = folder.path().join("data/updates");
+    std::fs::create_dir_all(&kept).unwrap();
+    std::fs::write(kept.join("nexmap-went-back"), "1.1.0").unwrap();
+    let (bench, cx) = open(cx, folder.path(), false, Some(server.client()), archive());
+    let notice = bench.updates.read_with(cx, |updates, _| updates.notice().cloned());
+    assert_eq!(notice, Some(updates::Notice::WentBack("1.1.0".into())));
+    button(cx, "notice-report");
+    assert!(bounds(cx, "report").is_some());
+    cx.update(|_, cx| settings::change(cx, |s| s.updates = Choice::Automatic));
+    settle(cx);
+    assert!(server.heard() > 0);
+    assert_eq!(bench.chip(cx), None);
+}
+
+#[gpui_kit::test]
+fn the_old_version_stays_until_a_window_has_been_drawn(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().unwrap();
+    let kept = folder.path().join("data/updates");
+    std::fs::create_dir_all(&kept).unwrap();
+    std::fs::write(kept.join("nexmap-updating-to"), "1.0.0\n0.9.0\n").unwrap();
+    let image = folder.path().join("NexMap.AppImage");
+    let old = folder.path().join(".NexMap.AppImage.before-update");
+    std::fs::write(&old, "old").unwrap();
+    let (_bench, cx) = open(cx, folder.path(), false, None, Install::AppImage(image));
+    wait(cx, Duration::from_secs(60));
+    assert!(old.exists() && !kept.join("nexmap-works").exists());
+    cx.update(|window, cx| {
+        updates::watch(window, cx);
+        window.simulate_next_frame(cx);
+    });
+    wait(cx, Duration::from_secs(60));
+    assert!(old.exists() && !kept.join("nexmap-works").exists(), "a frame has only begun");
+    cx.update(|window, cx| window.simulate_next_frame(cx));
+    assert!(old.exists() && kept.join("nexmap-works").exists());
+    wait(cx, Duration::from_secs(5));
+    assert!(!old.exists() && !kept.join("nexmap-updating-to").exists());
+}
+
+#[gpui_kit::test]
 fn everything_can_be_reached_from_anywhere(cx: &mut TestAppContext) {
     let folder = tempfile::tempdir().unwrap();
     let (_bench, cx) = open(cx, folder.path(), false, None, archive());

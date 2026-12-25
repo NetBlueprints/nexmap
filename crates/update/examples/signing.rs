@@ -66,6 +66,6 @@ fn new_key(file: &str) -> Result<(), Box<dyn Error>> {
     println!("The private key is in {file}. Keep a copy somewhere safe and offline.\n");
     println!("1. Put the public key in PUBLIC_KEYS in crates/update/src/lib.rs:\n\n    \"{public}\"\n");
     println!("2. Give the private key to the release workflow:\n");
-    println!("    gh secret set UPDATE_SIGNING_KEY --repo NetBlueprints/nexmap < {file}");
+    println!("    gh secret set UPDATE_SIGNING_KEY --env release --repo NetBlueprints/nexmap < {file}");
     Ok(())
 }

@@ -17,15 +17,19 @@ use std::{
 
 use semver::Version;
 
-use crate::{Asset, Error, Kind, Manifest, fetch, manifest::compare_systems};
+use crate::{Asset, Error, Kind, Manifest, fetch, manifest::compare_systems, starts};
 
 /// The first word after the app's name when it is opened by the version before it.
 const AFTER: &str = "--after-update";
 /// The same for the copy that runs the Windows installer.
 const FINISH: &str = "--finish-update";
 /// What the folder of downloads says about an update under way.
-const RECORD: &str = "nexmap-updating-to";
+pub(crate) const RECORD: &str = "nexmap-updating-to";
 const HELPER: &str = "nexmap-helper.exe";
+/// Inno Setup's entry for the app, as `AppId` in `nexmap.iss` names it.
+#[cfg(any(windows, test))]
+const UNINSTALL: &str =
+    r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{6C1C1B0E-6F0B-4B7C-9B0D-0F6E6B2E51A7}_is1";
 /// How long a new version may take to say its name.
 const START: Duration = Duration::from_secs(30);
 
@@ -88,6 +92,17 @@ impl Packager {
     }
 }
 
+/// Whom a copy on Windows was installed for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Who {
+    /// Only an administrator can change it.
+    Everyone,
+    Me,
+    /// Windows has no entry for it here. The installer looks for itself, and takes what
+    /// it was told the last time.
+    Unknown,
+}
+
 /// How this copy of NexMap came to be on this computer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Install {
@@ -99,8 +114,7 @@ pub enum Install {
     },
     Setup {
         exe: PathBuf,
-        /// Installed for everyone, which only an administrator can change.
-        everyone: bool,
+        who: Who,
     },
     Package(Packager),
     Flatpak,
@@ -119,6 +133,9 @@ pub struct Around<'a> {
     pub var: &'a dyn Fn(&str) -> Option<OsString>,
     /// Runs a program and gives what it printed, if it succeeded.
     pub ask: &'a dyn Fn(&str, &[&str]) -> Option<String>,
+    /// The folder that Windows says NexMap is installed in, for everyone or for this
+    /// person. There can be one of each.
+    pub entry: &'a dyn Fn(Who) -> Option<String>,
 }
 
 impl Install {
@@ -136,6 +153,7 @@ impl Install {
                 let done = command.args(args).env("LC_ALL", "C").stdin(Stdio::null()).output().ok()?;
                 done.status.success().then(|| String::from_utf8_lossy(&done.stdout).into_owned())
             },
+            entry: &entry,
         })
     }
 
@@ -157,12 +175,12 @@ impl Install {
                 if !folder.join("unins000.exe").is_file() {
                     return Self::Archive;
                 }
-                let everyone = ["ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"]
-                    .iter()
-                    .filter_map(|name| (around.var)(name))
-                    .filter(|programs| !programs.is_empty())
-                    .any(|programs| folder.starts_with(programs));
-                Self::Setup { exe: around.exe.clone(), everyone }
+                let plain = |path: &str| path.replace('/', r"\").trim_end_matches('\\').to_lowercase();
+                let here = plain(&folder.to_string_lossy());
+                let who = [Who::Everyone, Who::Me]
+                    .into_iter()
+                    .find(|who| (around.entry)(*who).is_some_and(|place| plain(&place) == here));
+                Self::Setup { exe: around.exe.clone(), who: who.unwrap_or(Who::Unknown) }
             }
             System::Linux => Self::tell_linux(around),
         }
@@ -264,8 +282,15 @@ impl Install {
     }
 
     /// Puts a downloaded version in place. Everything the person has drawn must be kept
-    /// before this. It blocks, and may wait for the person to give a password.
-    pub fn install(&self, file: &Path, asset: &Asset, version: &Version) -> Result<Outcome, Error> {
+    /// before this. It blocks, and may wait for the person to give a password. `from` is
+    /// the version in use.
+    pub fn install(
+        &self,
+        file: &Path,
+        asset: &Asset,
+        version: &Version,
+        from: &Version,
+    ) -> Result<Outcome, Error> {
         // It has been lying on the disk since it was fetched.
         if !fetch::is_intact(file, asset) {
             return Err(Error::Damaged);
@@ -295,13 +320,14 @@ impl Install {
                 replace_bundle(bundle, file, folder, version)?;
                 Restart::App(bundle.join("Contents/MacOS/nexmap"))
             }
-            Self::Setup { exe, everyone } => {
+            Self::Setup { exe, who } => {
                 let helper = folder.join(HELPER);
                 fs::copy(exe, &helper).map_err(Error::disk("get ready to install"))?;
-                Restart::Setup { helper, setup: file.into(), everyone: *everyone, reopen: exe.clone() }
+                let (size, sha256) = (asset.size, asset.sha256.clone());
+                Restart::Setup { helper, setup: file.into(), size, sha256, who: *who, reopen: exe.clone() }
             }
             Self::Package(packager) => {
-                if let Some(by_hand) = install_package(*packager, file)? {
+                if let Some(by_hand) = install_package(*packager, file, asset)? {
                     return Ok(by_hand);
                 }
                 Restart::App("/usr/bin/nexmap".into())
@@ -309,17 +335,18 @@ impl Install {
             Self::Flatpak | Self::Fixed | Self::Archive => return Err(Error::NoFile),
         };
         // Without it only the tidying afterwards is missed.
-        let _ = fs::write(folder.join(RECORD), version.to_string());
+        starts::reset(folder);
+        let _ = write_record(folder, version, from);
         Ok(Outcome::Restart(restart))
     }
 
-    /// Call once this version is open and working. If it has just taken an older one's
+    /// Call once this version has shown its window and gone on working. If it has just taken an older one's
     /// place, the older one and the downloads can go. Gives the version that did not get
     /// installed, if one was on its way.
     pub fn settle(&self, folder: &Path, version: &Version) -> Option<Version> {
         let record = folder.join(RECORD);
-        let going_to = Version::parse(fs::read_to_string(&record).ok()?.trim()).ok();
-        match going_to {
+        fs::metadata(&record).ok()?;
+        match read_record(folder).map(|(to, _)| to) {
             Some(to) if to > *version => {
                 // An older version is running. That is the installer's failure on Windows,
                 // and the person's own choice anywhere else.
@@ -362,7 +389,7 @@ pub enum Outcome {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Restart {
     App(PathBuf),
-    Setup { helper: PathBuf, setup: PathBuf, everyone: bool, reopen: PathBuf },
+    Setup { helper: PathBuf, setup: PathBuf, size: u64, sha256: String, who: Who, reopen: PathBuf },
 }
 
 impl Restart {
@@ -375,9 +402,10 @@ impl Restart {
                 command.arg(AFTER);
                 command
             }
-            Self::Setup { helper, setup, everyone, reopen } => {
+            Self::Setup { helper, setup, size, sha256, who, reopen } => {
                 let mut command = Command::new(helper);
-                command.arg(FINISH).arg(setup).arg(if *everyone { "everyone" } else { "me" }).arg(reopen);
+                command.arg(FINISH).arg(setup).args([&size.to_string(), sha256]);
+                command.arg(who_switch(*who).unwrap_or("-")).arg(reopen);
                 command
             }
         };
@@ -405,9 +433,10 @@ pub fn begin(args: impl IntoIterator<Item = OsString>) -> bool {
     }
     if first == FINISH {
         wait_for_close();
-        if let (Some(setup), Some(who), Some(reopen)) = (args.next(), args.next(), args.next()) {
+        let args: Vec<OsString> = args.collect();
+        if let [setup, size, sha256, who, reopen] = args.as_slice() {
             // If it fails, what reopens is the version from before, which says so.
-            let _ = Command::new(setup).args(setup_args(who == "everyone")).status();
+            let _ = run_setup(Path::new(setup), size, sha256, who);
             let _ = Command::new(reopen).spawn();
         }
         return true;
@@ -429,15 +458,71 @@ fn wait_for_close() {
     }
 }
 
-/// Quiet but for a progress window, no restart of the computer, and the same place and
-/// people as before.
-fn setup_args(everyone: bool) -> [&'static str; 6] {
-    let who = if everyone { "/ALLUSERS" } else { "/CURRENTUSER" };
-    ["/SP-", "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/NOCANCEL", who]
+/// Runs the installer, if it is what the signed list described. It stays open until the
+/// installer has finished, so that on Windows nothing can take its place after the check.
+fn run_setup(setup: &Path, size: &OsString, sha256: &OsString, who: &OsString) -> Result<(), Error> {
+    let action = "start the installation";
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        /// Others may read it, and may not write to it, rename it or delete it.
+        const FILE_SHARE_READ: u32 = 1;
+        std::os::windows::fs::OpenOptionsExt::share_mode(&mut options, FILE_SHARE_READ);
+    }
+    let mut held = options.open(setup).map_err(Error::disk(action))?;
+    let (size, sha256) = (size.to_string_lossy(), sha256.to_string_lossy());
+    if !size.parse().is_ok_and(|size| fetch::is_this(&mut held, size, &sha256)) {
+        return Err(Error::Damaged);
+    }
+    // Quiet but for a progress window, and no restart of the computer.
+    let mut command = Command::new(setup);
+    command.args(["/SP-", "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/NOCANCEL"]);
+    command.args([Who::Everyone, Who::Me].into_iter().filter_map(who_switch).filter(|switch| who == *switch));
+    let done = command.status().map_err(Error::disk(action));
+    drop(held);
+    if done?.success() { Ok(()) } else { Err(Error::InstallFailed(String::new())) }
+}
+
+/// Without either of these, Inno Setup goes by its own entry, but only if there is just
+/// one: with two it would take the person's own copy for the one to change.
+fn who_switch(who: Who) -> Option<&'static str> {
+    match who {
+        Who::Everyone => Some("/ALLUSERS"),
+        Who::Me => Some("/CURRENTUSER"),
+        Who::Unknown => None,
+    }
+}
+
+#[cfg(windows)]
+fn entry(who: Who) -> Option<String> {
+    let root = match who {
+        Who::Everyone => windows_registry::LOCAL_MACHINE,
+        Who::Me => windows_registry::CURRENT_USER,
+        Who::Unknown => return None,
+    };
+    root.open(UNINSTALL).and_then(|key| key.get_string("InstallLocation")).ok()
+}
+
+#[cfg(not(windows))]
+fn entry(_: Who) -> Option<String> {
+    None
+}
+
+/// Notes that an update is under way, and which version there was before it.
+pub(crate) fn write_record(folder: &Path, to: &Version, from: &Version) -> io::Result<()> {
+    fs::write(folder.join(RECORD), format!("{to}\n{from}\n"))
+}
+
+/// The version on its way, and the one before it.
+pub(crate) fn read_record(folder: &Path) -> Option<(Version, Option<Version>)> {
+    let text = fs::read_to_string(folder.join(RECORD)).ok()?;
+    let mut lines = text.lines().map(|line| Version::parse(line.trim()).ok());
+    Some((lines.next()??, lines.next().flatten()))
 }
 
 /// Where the old version waits until the new one has started.
-fn before(path: &Path) -> PathBuf {
+pub(crate) fn before(path: &Path) -> PathBuf {
     let mut name = OsString::from(".");
     name.push(path.file_name().unwrap_or_default());
     name.push(".before-update");
@@ -509,20 +594,95 @@ fn replace_bundle(bundle: &Path, image: &Path, work: &Path, version: &Version) -
     ready
 }
 
-/// Folders cannot be swapped in one step, so the old one goes back if the new one fails
-/// to take its place.
+/// Puts a folder in the place of another, which is kept beside it.
 fn replace_folder(old: &Path, new: &Path) -> io::Result<()> {
     let kept = before(old);
     if kept.exists() {
         fs::remove_dir_all(&kept)?;
     }
-    fs::rename(old, &kept)?;
-    fs::rename(new, old).inspect_err(|_| drop(fs::rename(&kept, old)))
+    // Waiting under the name of the kept one, the two change places in a single step.
+    fs::rename(new, &kept)?;
+    if exchange(old, &kept).is_ok() {
+        return Ok(());
+    }
+    // Some disks cannot do that. Then the old one goes back if the new one fails to take
+    // its place.
+    fs::rename(&kept, new)?;
+    move_folder(old, new, &kept)
+}
+
+/// Two steps: `old` to `kept`, then `new` to `old`.
+fn move_folder(old: &Path, new: &Path, kept: &Path) -> io::Result<()> {
+    fs::rename(old, kept)?;
+    fs::rename(new, old).inspect_err(|_| drop(fs::rename(kept, old)))
+}
+
+/// Has two files or folders change places at once.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn exchange(a: &Path, b: &Path) -> io::Result<()> {
+    use rustix::fs::{CWD, RenameFlags, renameat_with};
+    Ok(renameat_with(CWD, a, CWD, b, RenameFlags::EXCHANGE)?)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn exchange(_: &Path, _: &Path) -> io::Result<()> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
+/// Undoes an update: `kept` goes where it was, and what took its place is removed.
+pub(crate) fn put_back(place: &Path, kept: &Path) -> io::Result<()> {
+    if !kept.is_dir() {
+        return fs::rename(kept, place);
+    }
+    if exchange(place, kept).is_err() {
+        let aside = place.with_file_name(".NexMap-new.app");
+        let _ = fs::remove_dir_all(&aside);
+        move_folder(place, kept, &aside)?;
+        let _ = fs::remove_dir_all(aside);
+    }
+    // Only what is left over, so nothing is lost if it stays.
+    let _ = fs::remove_dir_all(kept);
+    Ok(())
+}
+
+/// What runs as the administrator. Everything it is told comes as arguments of its own.
+///
+/// The download is in a folder that any program of this person's can write to, also while
+/// the password is asked for. So it is first copied to where only the administrator can,
+/// and that copy is what is checked and installed.
+const AS_ADMINISTRATOR: &str = r#"
+set -u
+umask 077
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+from=$1 name=$2 size=$3 want=$4
+shift 4
+dir=$(mktemp -d /var/tmp/nexmap.XXXXXXXXXX) || exit 4
+trap 'rm -rf -- "$dir"' EXIT
+trap 'exit 4' HUP INT TERM
+# One byte more than it should be, so that a longer file does not pass for this one.
+head -c "$((size + 1))" <"$from" >"$dir/$name" || exit 4
+got=$(sha256sum <"$dir/$name") || exit 4
+[ "${got%% *}" = "$want" ] || exit 3
+"$@" "$dir/$name"
+done=$?
+# pkexec uses these two for itself.
+[ "$done" -lt 126 ] || done=1
+exit "$done"
+"#;
+
+/// The arguments of `/bin/sh` that install a package with it.
+fn as_administrator(tool: &Path, args: &[&str], file: &Path, asset: &Asset) -> Vec<OsString> {
+    let mut all: Vec<OsString> = vec!["-c".into(), AS_ADMINISTRATOR.into(), "nexmap".into(), file.into()];
+    all.extend([asset.name.clone(), asset.size.to_string(), asset.sha256.to_lowercase()].map(OsString::from));
+    all.push(tool.into());
+    all.extend(args.iter().map(OsString::from));
+    all
 }
 
 /// Has the system's own tool install a package, with the password it asks for. Gives
 /// the last step to the person when nothing here can ask for one.
-fn install_package(packager: Packager, file: &Path) -> Result<Option<Outcome>, Error> {
+fn install_package(packager: Packager, file: &Path, asset: &Asset) -> Result<Option<Outcome>, Error> {
     let root = Path::new("/");
     let tool = find(root, packager.tool())
         .ok_or_else(|| Error::InstallFailed(format!("It has no {}.", packager.tool())))?;
@@ -533,13 +693,16 @@ fn install_package(packager: Packager, file: &Path) -> Result<Option<Outcome>, E
     };
     let Some(pkexec) = find(root, "pkexec") else { return Ok(Some(by_hand)) };
     let mut command = Command::new(pkexec);
-    command.arg(tool).args(packager.args()).arg(file).stdin(Stdio::null());
+    command.arg("/bin/sh").args(as_administrator(&tool, packager.args(), file, asset)).stdin(Stdio::null());
     outside(&mut command);
     let done = command.output().map_err(Error::disk("start the installation"))?;
     match done.status.code() {
         Some(0) => Ok(None),
         // The person closed the question.
         Some(126) => Err(Error::NotAllowed),
+        // It was changed after it was downloaded.
+        Some(3) => Err(Error::Damaged),
+        Some(4) => Err(Error::InstallFailed("The download could not be copied to a safe place.".into())),
         // Nobody could be asked.
         Some(127) => Ok(Some(by_hand)),
         _ => {
@@ -586,6 +749,11 @@ fn run(program: &str, args: &[OsString]) -> Result<(), Error> {
 /// Runs a new version just far enough to say its name. That needs every library the app
 /// does, so one that cannot run here is found out while the old one is still in place.
 fn says_its_version(program: &Path, version: &Version) -> Result<(), Error> {
+    if version_of(program).as_ref() == Some(version) { Ok(()) } else { Err(Error::DoesNotStart) }
+}
+
+/// The version a program says it is, if it runs.
+pub(crate) fn version_of(program: &Path) -> Option<Version> {
     let mut command = Command::new(program);
     command.arg("--version").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
     outside(&mut command);
@@ -599,7 +767,7 @@ fn says_its_version(program: &Path, version: &Version) -> Result<(), Error> {
                 tries += 1;
                 thread::sleep(Duration::from_millis(50));
             }
-            Err(_) => return Err(Error::DoesNotStart),
+            Err(_) => return None,
         }
     };
     let began = Instant::now();
@@ -610,7 +778,7 @@ fn says_its_version(program: &Path, version: &Version) -> Result<(), Error> {
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(Error::DoesNotStart);
+                return None;
             }
         }
     }
@@ -618,12 +786,12 @@ fn says_its_version(program: &Path, version: &Version) -> Result<(), Error> {
     if let Some(out) = child.stdout.take() {
         let _ = out.take(1024).read_to_string(&mut said);
     }
-    if said.trim() == format!("NexMap {version}") { Ok(()) } else { Err(Error::DoesNotStart) }
+    Version::parse(said.trim().strip_prefix("NexMap ")?).ok()
 }
 
 /// Starts a program as if this one had not been run from an AppImage, whose own
 /// libraries would otherwise follow it.
-fn outside(command: &mut Command) {
+pub(crate) fn outside(command: &mut Command) {
     let Some(inside) = env::var_os("APPDIR").filter(|dir| !dir.is_empty()) else { return };
     for name in ["APPDIR", "APPIMAGE", "ARGV0", "OWD"] {
         command.env_remove(name);
@@ -659,11 +827,17 @@ mod tests {
         root: tempfile::TempDir,
         vars: HashMap<&'static str, OsString>,
         answers: Vec<(&'static str, &'static str)>,
+        entries: Vec<(Who, String)>,
     }
 
     impl Place {
         fn new() -> Self {
-            Self { root: tempfile::tempdir().unwrap(), vars: HashMap::new(), answers: Vec::new() }
+            Self {
+                root: tempfile::tempdir().unwrap(),
+                vars: HashMap::new(),
+                answers: Vec::new(),
+                entries: Vec::new(),
+            }
         }
 
         fn file(&self, path: &str) -> PathBuf {
@@ -682,6 +856,7 @@ mod tests {
                 ask: &|program, _| {
                     self.answers.iter().find(|(p, _)| *p == program).map(|(_, said)| (*said).to_owned())
                 },
+                entry: &|who| self.entries.iter().find(|(w, _)| *w == who).map(|(_, place)| place.clone()),
             })
         }
     }
@@ -757,9 +932,18 @@ mod tests {
         let exe = place.file("Programs/NexMap/nexmap.exe");
         assert_eq!(place.tell(System::Windows, &exe), Install::Archive);
         place.file("Programs/NexMap/unins000.exe");
-        assert_eq!(place.tell(System::Windows, &exe), Install::Setup { exe: exe.clone(), everyone: false });
-        place.vars.insert("ProgramFiles", exe.parent().unwrap().parent().unwrap().into());
-        assert_eq!(place.tell(System::Windows, &exe), Install::Setup { exe, everyone: true });
+        let found = |place: &Place| place.tell(System::Windows, &exe);
+        let as_who = |who| Install::Setup { exe: exe.clone(), who };
+        assert_eq!(found(&place), as_who(Who::Unknown));
+        // For everyone, in a folder of the administrator's choosing.
+        let folder = exe.parent().unwrap().to_string_lossy().to_uppercase();
+        place.entries = vec![(Who::Everyone, format!("{folder}\\"))];
+        assert_eq!(found(&place), as_who(Who::Everyone));
+        // With both there, it is the one this copy runs from that counts.
+        place.entries = vec![(Who::Everyone, r"D:\Apps\NexMap\".into()), (Who::Me, format!("{folder}\\"))];
+        assert_eq!(found(&place), as_who(Who::Me));
+        let id = UNINSTALL.split(r"\").last().unwrap().strip_suffix("_is1").unwrap();
+        assert!(include_str!("../../../packaging/windows/nexmap.iss").contains(id));
     }
 
     #[test]
@@ -779,7 +963,14 @@ mod tests {
         assert!(old.join("old").exists());
         let new = place.file("new.app/new").parent().unwrap().to_owned();
         replace_folder(&old, &new).unwrap();
-        assert!(old.join("new").exists() && before(&old).join("old").exists());
+        assert!(old.join("new").exists() && before(&old).join("old").exists() && !new.exists());
+        // In two steps, on a disk that cannot do it in one.
+        let (first, kept) = (place.file("1.app/one"), old.with_file_name("kept.app"));
+        let first = first.parent().unwrap();
+        assert!(move_folder(&old, &old.with_file_name("missing.app"), &kept).is_err());
+        assert!(old.join("new").exists());
+        move_folder(&old, first, &kept).unwrap();
+        assert!(old.join("one").exists() && kept.join("new").exists());
     }
 
     #[cfg(unix)]
@@ -817,7 +1008,7 @@ mod tests {
             fs::set_permissions(&new, fs::Permissions::from_mode(0o600)).unwrap();
             let install = Install::AppImage(image.clone());
             let (old, next) = (Version::new(1, 0, 0), Version::new(1, 1, 0));
-            let done = install.install(&new, &asset(&new), &next).unwrap();
+            let done = install.install(&new, &asset(&new), &next, &Version::new(1, 0, 0)).unwrap();
             assert!(matches!(done, Outcome::Restart(Restart::App(p)) if p == image));
             says_its_version(&image, &next).unwrap();
             let kept = before(&image);
@@ -832,6 +1023,86 @@ mod tests {
             fs::write(&kept, "mine").unwrap();
             install.settle(&downloads, &next);
             assert!(kept.exists());
+        }
+
+        /// Runs what the administrator would, as this person, with a tool that only looks.
+        #[cfg(target_os = "linux")]
+        fn administer(folder: &Path, file: &Path, asset: &Asset, says: &str) -> (Option<i32>, String) {
+            let tool = folder.join("tool");
+            let log = folder.join("log");
+            let _ = fs::remove_file(&log);
+            // What it was told, who may see the copy, and what is in it.
+            let body = format!(
+                "#!/bin/sh\n{{ echo \"$1 $2 $#\"; for f; do :; done; ls -ld \"${{f%/*}}\" | cut -c1-10; echo \"$f\"; cat \"$f\"; }} >'{}'\n{says}\n",
+                log.display()
+            );
+            fs::write(&tool, body).unwrap();
+            fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
+            let args = as_administrator(&tool, &["install", "--yes"], file, asset);
+            let done = Command::new("/bin/sh").args(args).output().unwrap();
+            (done.status.code(), fs::read_to_string(log).unwrap_or_default())
+        }
+
+        #[cfg(target_os = "linux")]
+        #[test]
+        fn the_administrator_installs_a_copy_nobody_else_can_change() {
+            let folder = tempfile::tempdir().unwrap();
+            let odd = folder.path().join("it's $(here) \"now\"");
+            fs::create_dir(&odd).unwrap();
+            let file = odd.join("nexmap.deb");
+            fs::write(&file, "package").unwrap();
+            let asset = Asset { name: "nexmap-1.1.0-linux-x86_64.deb".into(), ..asset(&file) };
+            let (code, log) = administer(folder.path(), &file, &asset, "exit 0");
+            let lines: Vec<&str> = log.lines().collect();
+            assert_eq!(
+                (code, lines[0], lines[1], lines[3]),
+                (Some(0), "install --yes 3", "drwx------", "package")
+            );
+            let copy = Path::new(lines[2]);
+            assert!(copy.starts_with("/var/tmp") && copy.ends_with("nexmap-1.1.0-linux-x86_64.deb"));
+            assert!(!copy.parent().unwrap().exists(), "the copy is cleaned up");
+
+            // The tool's own failure is told from pkexec's.
+            assert_eq!(administer(folder.path(), &file, &asset, "exit 100").0, Some(100));
+            assert_eq!(administer(folder.path(), &file, &asset, "exit 126").0, Some(1));
+            // Swapped while the password was asked for: the tool never runs.
+            for other in ["packagf", "package and more", "", "p"] {
+                fs::write(&file, other).unwrap();
+                assert_eq!(administer(folder.path(), &file, &asset, "exit 0"), (Some(3), String::new()));
+            }
+            fs::remove_file(&file).unwrap();
+            assert_eq!(administer(folder.path(), &file, &asset, "exit 0"), (Some(4), String::new()));
+        }
+
+        #[test]
+        fn an_installer_only_runs_if_it_is_the_right_one() {
+            let folder = tempfile::tempdir().unwrap();
+            let (setup, log) = (folder.path().join("setup"), folder.path().join("log"));
+            fs::write(&setup, format!("#!/bin/sh\necho \"$@\" >'{}'\n", log.display())).unwrap();
+            fs::set_permissions(&setup, fs::Permissions::from_mode(0o755)).unwrap();
+            let right = asset(&setup);
+            let run = |who: &str, size: u64| {
+                run_setup(&setup, &size.to_string().into(), &right.sha256.clone().into(), &who.into())
+            };
+            assert!(matches!(run("-", right.size + 1), Err(Error::Damaged)) && !log.exists());
+            let quiet = "/SP- /SILENT /SUPPRESSMSGBOXES /NORESTART /NOCANCEL";
+            for (who, more) in
+                [("-", ""), ("/ALLUSERS", " /ALLUSERS"), ("/CURRENTUSER", " /CURRENTUSER"), ("/X", "")]
+            {
+                run(who, right.size).unwrap();
+                assert_eq!(fs::read_to_string(&log).unwrap(), format!("{quiet}{more}\n"));
+            }
+        }
+
+        #[test]
+        fn two_folders_change_places_at_once() {
+            let place = Place::new();
+            let (a, b) = (place.file("a.app/x"), place.file("b.app/y"));
+            let (a, b) = (a.parent().unwrap(), b.parent().unwrap());
+            // Not every disk can; the other way is tested above.
+            if exchange(a, b).is_ok() {
+                assert!(a.join("y").exists() && b.join("x").exists());
+            }
         }
 
         /// Runs as the old version in a process of its own, and as the test otherwise.
@@ -869,13 +1140,17 @@ mod tests {
             let new = folder.path().join("nexmap-1.1.0-linux-x86_64.AppImage");
             for body in ["#!/bin/sh\nexit 1\n", "#!/bin/sh\necho 'NexMap 0.9.0'\n", "not a program"] {
                 fs::write(&new, body).unwrap();
-                let tried = install.install(&new, &asset(&new), &Version::new(1, 1, 0));
+                let tried =
+                    install.install(&new, &asset(&new), &Version::new(1, 1, 0), &Version::new(1, 0, 0));
                 assert!(matches!(tried, Err(Error::DoesNotStart)), "{body}");
             }
             // Changed since it was checked.
             let right = asset(&new);
             fs::write(&new, "something else").unwrap();
-            assert!(matches!(install.install(&new, &right, &Version::new(1, 1, 0)), Err(Error::Damaged)));
+            assert!(matches!(
+                install.install(&new, &right, &Version::new(1, 1, 0), &Version::new(1, 0, 0)),
+                Err(Error::Damaged)
+            ));
             says_its_version(&image, &Version::new(1, 0, 0)).unwrap();
             assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 2, "nothing is left behind");
         }
@@ -891,8 +1166,9 @@ mod tests {
             fs::set_permissions(&shut, fs::Permissions::from_mode(0o500)).unwrap();
             // Someone who may write anywhere cannot see this.
             if tempfile::tempfile_in(&shut).is_err() {
-                let done =
-                    Install::AppImage(image).install(&new, &asset(&new), &Version::new(1, 1, 0)).unwrap();
+                let done = Install::AppImage(image)
+                    .install(&new, &asset(&new), &Version::new(1, 1, 0), &Version::new(1, 0, 0))
+                    .unwrap();
                 assert!(matches!(done, Outcome::ByHand { show: Some(_), .. }));
             }
             fs::set_permissions(&shut, fs::Permissions::from_mode(0o700)).unwrap();
@@ -902,7 +1178,7 @@ mod tests {
     #[test]
     fn an_installer_that_did_not_finish_is_told_of_once() {
         let folder = tempfile::tempdir().unwrap();
-        let setup = Install::Setup { exe: "nexmap.exe".into(), everyone: false };
+        let setup = Install::Setup { exe: "nexmap.exe".into(), who: Who::Me };
         fs::write(folder.path().join(RECORD), "1.1.0").unwrap();
         let now = Version::new(1, 0, 0);
         assert_eq!(setup.settle(folder.path(), &now), Some(Version::new(1, 1, 0)));

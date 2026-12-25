@@ -32,6 +32,13 @@ fn main() {
         println!("NexMap {}", env!("CARGO_PKG_VERSION"));
         return;
     }
+    // A new version that twice showed no window gives way to the one before it. This comes
+    // ahead of everything that could be what goes wrong.
+    if let Ok(places) = Places::system()
+        && nexmap_update::starts::guard(&updates::folder(&places.data), &updates::this_version())
+    {
+        return;
+    }
     let (asked, mut requests) = mpsc::unbounded::<Vec<PathBuf>>();
     // Linux and Windows name the file on the command line…
     let named: Vec<PathBuf> =
@@ -94,7 +101,8 @@ fn main() {
             window_decorations: Some(WindowDecorations::Client),
             ..TitleBar::window_options()
         };
-        open_window(options, cx, |window, cx| {
+        let opened = open_window(options, cx, |window, cx| {
+            updates::watch(window, cx);
             cx.new(|cx| {
                 place::watch(window, cx);
                 cx.spawn_in(window, async move |shell: WeakEntity<Shell>, cx| {
@@ -109,7 +117,14 @@ fn main() {
                 .detach();
                 Shell::start(window, cx)
             })
+        });
+        cx.spawn(async move |cx| {
+            if let Err(error) = opened.await {
+                // Without a window there is nothing to stay for.
+                eprintln!("nexmap: the window could not be opened: {error}");
+                cx.update(|cx| cx.quit());
+            }
         })
-        .detach_and_log_err(cx);
+        .detach();
     });
 }
