@@ -73,7 +73,13 @@ fn renamed(font: &[u8], family: &str) -> Option<Vec<u8>> {
     let mut font = font.to_vec();
     font.resize(font.len().next_multiple_of(4), 0);
     let (at, length) = (u32::try_from(font.len()).ok()?, u32::try_from(table.len()).ok()?);
-    let entry = font.get_mut(12..)?.chunks_exact_mut(16).take(64).find(|entry| entry.starts_with(b"name"))?;
+    let entry = font
+        .get_mut(12..)?
+        .as_chunks_mut::<16>()
+        .0
+        .iter_mut()
+        .take(64)
+        .find(|entry| entry.starts_with(b"name"))?;
     entry[8..12].copy_from_slice(&at.to_be_bytes());
     entry[12..16].copy_from_slice(&length.to_be_bytes());
     font.extend(table);

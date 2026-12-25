@@ -136,11 +136,15 @@ begin "The new version does not open"
 start_over; go; until_said '^ready'
 # What was kept has to be the released app.
 cp "$work/released" "$work/back" && mv "$work/back" "$app/$inside"
+# It is watched for before it can begin, as its window is there within a second.
+caught() { if wait "$1"; then ok "start $2 was ended before its window"; else bad "start $2 was not seen"; fi; }
+drive catch "$downloads/nexmap-start-1" 60 & watching=$!
 press_install; finish
-for n in 1 2; do
-  if drive catch "$downloads/nexmap-start-$n" 60; then ok "start $n was ended before its window"; else bad "start $n was not seen"; fi
-  sleep 1; open "$app"
-done
+caught $watching 1
+drive catch "$downloads/nexmap-start-2" 60 & watching=$!
+open "$app"
+caught $watching 2
+sleep 1; open "$app"
 wait_for_window; sleep 6
 shot 32-went-back
 is "the app is" "$(recorded) $(says)" "$FROM NexMap $FROM"

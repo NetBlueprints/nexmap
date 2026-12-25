@@ -505,7 +505,7 @@ fn run_setup(setup: &Path, size: &OsString, sha256: &OsString, who: &OsString) -
     let mut command = Command::new(setup);
     command.args(["/SP-", "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/NOCANCEL"]);
     command.args([Who::Everyone, Who::Me].into_iter().filter_map(who_switch).filter(|switch| who == *switch));
-    let done = command.status().map_err(Error::disk(action));
+    let done = spawn(&mut command).and_then(|mut setup| setup.wait()).map_err(Error::disk(action));
     drop(held);
     if done?.success() { Ok(()) } else { Err(Error::InstallFailed(String::new())) }
 }

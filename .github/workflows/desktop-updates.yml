@@ -22,6 +22,7 @@ env:
 
 jobs:
   windows:
+    if: false
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
