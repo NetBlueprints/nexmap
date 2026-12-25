@@ -48,15 +48,16 @@ key f cmd ctrl; sleep 3; shot 08-full; key f cmd ctrl; sleep 3
 begin "Save, close and open again"
 project="$projects/Home network.nexmap"
 before=$(shasum "$project")
-# The window is too narrow here to show what can be added by itself.
-press Library; press 'Add Firewall'; sleep 2
+# By its key, as the window is too narrow here for the list of what can be added.
+key a; key return; sleep 2
 shot 09-edited
 key q cmd; sleep 2
 is "after Cmd+Q" "$(process)" ''
 open "$project"
 wait_for_window
 shot 10-again
-is "a double-click opens it, with what was not saved" "$(tell | grep -c 'Home network')" '[1-9]*'
+is "a double-click opens it" "$(tell | grep -c 'Home network')" '[1-9]*'
+if wait_for 10 eval 'tell | grep -q "●"'; then ok "what was not saved is there"; else bad "what was not saved is gone"; fi
 key s cmd; sleep 2
 if [[ "$(shasum "$project")" != "$before" ]]; then ok "Cmd+S writes the file"; else bad "Cmd+S did not write the file"; fi
 first=$(process); first=${first:-none}

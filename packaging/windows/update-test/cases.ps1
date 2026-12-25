@@ -175,7 +175,8 @@ PressInstall; Finish; UntilInstalled
 IsAsBefore
 CloseAll; Copy-Item "$work\released.exe" $Program -Force
 Start-Process $Program; [void](WaitForWindow); Start-Sleep 6; Shot c04-may-not
-if ($env:OWN) { Is "it says so" (Tell | Select-String "$To was not installed" | Measure-Object).Count '[1-9]*' }
+# Before 0.4.0 this waited behind the question about looking for new versions.
+if ([version]$From -ge [version]'0.4.0') { if (Shows "$To was not installed") { Ok "it says so" } else { Bad "it does not say so" } }
 
 Begin "A newer version than that is there"
 StartOver; Go; [void](UntilSaid '^ready')

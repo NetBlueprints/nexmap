@@ -138,12 +138,7 @@ start_over; go; until_said '^ready'
 cp "$work/released" "$work/back" && mv "$work/back" "$app/$inside"
 press_install; finish
 for n in 1 2; do
-  caught=
-  for _ in $(seq 6000); do
-    if [[ -s "$downloads/nexmap-start-$n" ]]; then pkill -9 -x nexmap; caught=1; break; fi
-    sleep 0.005
-  done
-  if [[ -n $caught && -e "$downloads/nexmap-start-$n" ]]; then ok "start $n was ended before its window"; else bad "start $n was not seen"; fi
+  if drive catch "$downloads/nexmap-start-$n" 60; then ok "start $n was ended before its window"; else bad "start $n was not seen"; fi
   sleep 1; open "$app"
 done
 wait_for_window; sleep 6

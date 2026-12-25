@@ -40,7 +40,7 @@ foreach ($kind in 'png', 'pdf') {
   [void](Press 'Save as*'); Start-Sleep 3
   Shot "07-$kind"
   # As it is offered. Before 0.4.0 the folder was not always the person's own.
-  $offered = if ([version]$From -lt [version]'0.4.0' -and -not $env:OWN) { "$env:USERPROFILE\Documents" } else { Documents }
+  $offered = if ([version]$From -lt [version]'0.4.0' ) { "$env:USERPROFILE\Documents" } else { Documents }
   $file = "$offered\Home network.$kind"
   Keys '{ENTER}'
   if (WaitFor { (Test-Path -LiteralPath $file) -and (Get-Item -LiteralPath $file).Length -gt 0 } 20) { Ok "saved $((Get-Item -LiteralPath $file).Length) bytes" } else { Bad "no $kind" }
@@ -82,7 +82,7 @@ Start-Sleep 12; Shot 13-reopened
 Is "Windows says" (Recorded) $To
 Is "what runs now" (App).Path $exe
 Is "windows" @(Get-Process nexmap).Count 1
-Is "unsaved work of the other window" (Tell | Select-String "Unsaved work: 1" | Measure-Object).Count 1
+if (Shows 'Unsaved work: 1') { Ok "the other window's work is there to recover" } else { Bad "the other window's work is not there" }
 Is "downloads left" "$(Get-ChildItem "$(DataFolder)\updates" -ErrorAction SilentlyContinue | ForEach-Object Name)" ''
 Kept | Set-Content "$Out\after.txt"
 $changed = Compare-Object (Get-Content "$Out\before.txt") (Get-Content "$Out\after.txt")

@@ -3,6 +3,7 @@
 //   tell <process>                  everything a screen reader is told is in its windows
 //   press <process> <name> [menu]   clicks the thing of that name, or the menu
 //   scroll <x> <y> <lines>
+//   catch <file> <seconds>          ends every nexmap as soon as the file has something in it
 //   may                             what this program is allowed to do
 //   click <x> <y> [double|right]    on the screen
 //   key <key> [cmd] [shift] [alt] [ctrl]
@@ -113,6 +114,27 @@ case "type":
       post(event)
     }
   }
+case "catch":
+  func full() -> Bool {
+    var about = stat()
+    return stat(words[0], &about) == 0 && about.st_size > 0
+  }
+  let end = Date().addingTimeInterval(Double(words[1])!)
+  while Date() < end {
+    if full() {
+      var all = [pid_t](repeating: 0, count: 4096)
+      let count = proc_listallpids(&all, Int32(all.count * MemoryLayout<pid_t>.size))
+      for one in all.prefix(Int(max(count, 0))) {
+        var called = [CChar](repeating: 0, count: 256)
+        proc_name(one, &called, 256)
+        if String(cString: called) == "nexmap" { kill(one, SIGKILL) }
+      }
+      usleep(200_000)
+      exit(full() ? 0 : 1)
+    }
+    usleep(500)
+  }
+  fail("nothing came")
 case "windows":
   let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
   for window in all where words.isEmpty || window[kCGWindowOwnerPID as String] as? Int == Int(words[0]) {

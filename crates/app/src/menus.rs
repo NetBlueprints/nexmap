@@ -164,7 +164,8 @@ pub fn menus(scope: Scope, alone: bool) -> Vec<Menu> {
             item("Topology Outline", Box::new(k::ShowOutline)),
         ]);
     }
-    view.extend([rule(), item("Enter Full Screen", Box::new(k::ToggleFullScreen))]);
+    // macOS adds full screen to this menu by itself, and calls it what fits at the time.
+    // One of ours stood there as a second.
     let mut all = vec![
         Menu::new("NexMap").items(app),
         Menu::new("File").items(file),

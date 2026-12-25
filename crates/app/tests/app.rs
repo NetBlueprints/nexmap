@@ -532,6 +532,7 @@ fn every_menu_item_is_an_action_the_app_knows(_: &mut TestAppContext) {
             for item in menu.items {
                 let MenuItem::Action { action, name, .. } = item else { continue };
                 let action = action.name();
+                assert_ne!(action, "app::ToggleFullScreen", "macOS adds this, and would show it twice");
                 assert!(Command::named(action).is_some() || known.contains(&action), "{name}: {action}");
             }
         }

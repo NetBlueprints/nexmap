@@ -22,6 +22,7 @@ computers. This came out of it:
   could be off the screen.
 - A full disk is called that on a Mac too, and so is a connection that is lost during a
   download.
+- **Enter Full Screen** is in the **View** menu of a Mac once, and not twice.
 
 ### Linux
 
