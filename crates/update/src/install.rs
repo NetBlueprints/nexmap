@@ -10,7 +10,7 @@ use std::{
     fs,
     io::{self, IsTerminal as _, Read as _},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
     thread,
     time::{Duration, Instant},
 };
@@ -225,6 +225,17 @@ impl Install {
         Self::Archive
     }
 
+    /// The program that is opened to start NexMap, where it can be put in place from here.
+    fn program(&self) -> Option<PathBuf> {
+        match self {
+            Self::AppImage(image) => Some(image.clone()),
+            Self::MacApp { bundle, hidden: false } => Some(bundle.join("Contents/MacOS/nexmap")),
+            Self::Setup { exe, .. } => Some(exe.clone()),
+            Self::Package(_) => Some(PACKAGED.into()),
+            _ => None,
+        }
+    }
+
     /// What it is called in a report.
     pub fn label(&self) -> &'static str {
         match self {
@@ -298,6 +309,15 @@ impl Install {
             return Err(Error::Damaged);
         }
         let folder = file.parent().unwrap_or(Path::new("."));
+        // Updated outside the app since it was opened. An older version never takes the
+        // place of a newer one, and there is nothing left to do but open what is there.
+        if let Some(program) = self.program()
+            && version_of(&program).is_some_and(|there| there >= *version)
+        {
+            starts::reset(folder);
+            let _ = write_record(folder, version, from);
+            return Ok(Outcome::Restart(Restart::App(program)));
+        }
         let restart = match self {
             Self::AppImage(image) => {
                 let Some(()) = replace_file(image, file, version)? else {
@@ -416,7 +436,7 @@ impl Restart {
             }
         };
         outside(&mut command);
-        let mut child = command.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
+        let mut child = spawn(command.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()))?;
         // The other end reads until this pipe closes, which the system does when this
         // process ends, however it ends.
         std::mem::forget(child.stdin.take());
@@ -725,11 +745,6 @@ fn install_package(
 ) -> Result<Option<Outcome>, Error> {
     let root = Path::new("/");
     let program = Path::new(PACKAGED);
-    // Updated outside the app since it was opened. There is nothing left to ask for but to
-    // open it, and some tools would put this version in the place of a newer one.
-    if version_of(program).is_some_and(|there| there >= *version) {
-        return Ok(None);
-    }
     let tool = find(root, packager.tool())
         .ok_or_else(|| Error::InstallFailed(format!("It has no {}.", packager.tool())))?;
     let by_hand = Outcome::ByHand {
@@ -831,24 +846,27 @@ fn says_its_version(program: &Path, version: &Version) -> Result<(), Error> {
     if version_of(program).as_ref() == Some(version) { Ok(()) } else { Err(Error::DoesNotStart) }
 }
 
+/// Starts a program that may only just have been written. Such a file can be held open for
+/// a moment longer, by another program that was starting at the time.
+fn spawn(command: &mut Command) -> io::Result<Child> {
+    let mut tries = 0;
+    loop {
+        match command.spawn() {
+            Err(e) if e.kind() == io::ErrorKind::ExecutableFileBusy && tries < 40 => {
+                tries += 1;
+                thread::sleep(Duration::from_millis(50));
+            }
+            done => return done,
+        }
+    }
+}
+
 /// The version a program says it is, if it runs.
 pub(crate) fn version_of(program: &Path) -> Option<Version> {
     let mut command = Command::new(program);
     command.arg("--version").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
     outside(&mut command);
-    // A file that was just written can be held open for a moment longer, by a program
-    // that was starting at the time. It is not the fault of the new version.
-    let mut tries = 0;
-    let mut child = loop {
-        match command.spawn() {
-            Ok(child) => break child,
-            Err(e) if e.kind() == io::ErrorKind::ExecutableFileBusy && tries < 40 => {
-                tries += 1;
-                thread::sleep(Duration::from_millis(50));
-            }
-            Err(_) => return None,
-        }
-    };
+    let mut child = spawn(&mut command).ok()?;
     let began = Instant::now();
     loop {
         match child.try_wait() {
@@ -1278,6 +1296,29 @@ mod tests {
             ));
             says_its_version(&image, &Version::new(1, 0, 0)).unwrap();
             assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 2, "nothing is left behind");
+        }
+
+        #[test]
+        fn an_older_version_never_takes_the_place_of_a_newer_one() {
+            let folder = tempfile::tempdir().unwrap();
+            let bundle = folder.path().join("NexMap.app");
+            let inside = bundle.join("Contents/MacOS/nexmap");
+            let new = folder.path().join("nexmap-1.1.0");
+            fs::create_dir_all(inside.parent().unwrap()).unwrap();
+            script(&new, "1.1.0");
+            for (install, place) in [
+                (Install::AppImage(folder.path().join("a")), folder.path().join("a")),
+                (Install::MacApp { bundle, hidden: false }, inside),
+                (Install::Setup { exe: folder.path().join("s"), who: Who::Me }, folder.path().join("s")),
+            ] {
+                for there in ["1.1.0", "2.0.0"] {
+                    script(&place, there);
+                    let done =
+                        install.install(&new, &asset(&new), &Version::new(1, 1, 0), &Version::new(1, 0, 0));
+                    assert!(matches!(done, Ok(Outcome::Restart(Restart::App(p))) if p == place), "{there}");
+                    says_its_version(&place, &Version::parse(there).unwrap()).unwrap();
+                }
+            }
         }
 
         #[test]

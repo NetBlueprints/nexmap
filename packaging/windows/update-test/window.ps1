@@ -1,63 +1,93 @@
+# Uses the released app by its own window, updates it there and removes it.
 . "$PSScriptRoot\common.ps1"
-"screen: $([Desk]::Screen(1920,1080))"
-$setup = "$Dist\nexmap-$From-windows-x86_64-setup.exe"
-(New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 2
-# As a browser leaves it.
-Set-Content "${setup}:Zone.Identifier" "[ZoneTransfer]`r`nZoneId=3`r`nReferrerUrl=https://github.com/`r`nHostUrl=https://github.com/"
-Start-Process explorer.exe $setup
-Start-Sleep 12
-Shot w0-smartscreen
-Get-Process | Where-Object MainWindowTitle | Format-Table Id, ProcessName, MainWindowTitle | Out-Host
-function Wizard { Get-Process *setup* | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -Last 1 }
-ClickAt 746 380; Start-Sleep 1; Shot w0-moreinfo
-ClickAt 1010 707; Start-Sleep 6
-"wizard after Run anyway: $([bool](Wizard))"
-if (-not (Wizard)) { Start-Process $setup; Start-Sleep 5; Shot w0-setup }
-foreach ($step in 1..8) {
-  if (-not (Wizard)) { break }
-  $w = (Wizard).MainWindowHandle
-  "--- step $step"; Tell $w | Out-Host
-  Shot "w$step"
-  $next = $null
-  foreach ($want in 'Install for me only*', 'I accept the agreement', 'Next', 'Install', 'Finish') {
-    $next = Parts $w | Where-Object { $_.Current.Name -like $want -and $_.Current.IsEnabled } | Select-Object -First 1
-    if ($next) {
-      $r = $next.Current.BoundingRectangle; "press $($next.Current.Name)"
-      ClickAt ([int]($r.X + $r.Width / 2)) ([int]($r.Y + $r.Height / 2))
-      if ($want -ne 'I accept the agreement') { break }
-    }
-  }
-  Start-Sleep 4
+[void][Desk]::Screen(1920, 1080)
+(New-Object -ComObject Shell.Application).MinimizeAll()
+if ($env:ODD) { Begin "A person with an unusual name"; UseOddFolders }
+
+Begin "Install $From"
+Is "it ends with" (Setup $From) 0
+Is "Windows says" (Recorded) $From
+Is "it is in" (Folder) "$([Environment]::GetFolderPath('LocalApplicationData'))\Programs\NexMap\"
+$exe = "$(Folder)nexmap.exe"
+
+Begin "Open it"
+Start-Process $exe
+if (WaitForWindow) { Ok "its window is there" } else { Bad "no window" }
+Shot 01-first
+[void](Press 'Skip'); Start-Sleep 4; Place
+Shot 02-design -Window
+
+Begin "Save, close and open again"
+$project = "$(Documents)\NexMap\Home network.nexmap"
+$before = (Get-FileHash $project).Hash
+[void](Press 'Add Firewall'); Start-Sleep 2
+Shot 03-edited -Window
+Keys '%{F4}'
+if (WaitFor { -not (Get-Process nexmap -ErrorAction SilentlyContinue) } 15) { Ok "Alt+F4 closes it" } else { Bad "Alt+F4 did not close it"; Shot 03-open; CloseAll }
+Start-Process explorer.exe "`"$project`""
+if (WaitForWindow) { Ok "a double-click opens the file" } else { Bad "a double-click did not open it" }
+Shot 04-again -Window
+Is "its title" (App).MainWindowTitle 'Home network*'
+Is "devices, with the one not saved" (Tell | Select-String "'Firewall" | Measure-Object).Count '[1-9]*'
+Keys '^s'; Start-Sleep 2
+if ((Get-FileHash $project).Hash -ne $before) { Ok "Ctrl+S writes the file" } else { Bad "Ctrl+S did not write the file" }
+Shot 05-saved -Window
+
+Begin "Export"
+foreach ($kind in 'png', 'pdf') {
+  Keys '^e'; Start-Sleep 2
+  if ($kind -eq 'pdf') { [void](Press 'PDF.*'); Start-Sleep 2 }
+  Shot "06-$kind" -Window
+  [void](Press 'Save as*'); Start-Sleep 3
+  Shot "07-$kind"
+  $file = "$(Documents)\Größe & test.$kind"
+  Set-Clipboard $file; Keys '^a'; Keys '^v'; Keys '{ENTER}'
+  if (WaitFor { (Test-Path -LiteralPath $file) -and (Get-Item -LiteralPath $file).Length -gt 0 } 20) { Ok "saved $((Get-Item -LiteralPath $file).Length) bytes" } else { Bad "no $kind" }
+  Start-Sleep 1; Shot "08-$kind" -Window
+  if (Test-Path -LiteralPath $file) { Copy-Item -LiteralPath $file "$Out\exported.$kind" }
+  Keys '{ESC}'; Keys '{ESC}'
 }
-"recorded $(Recorded) in $(Folder)"
-"window: $(WaitForWindow 20)"
-Shot x1-open
-$projects = "$([Environment]::GetFolderPath('MyDocuments'))\NexMap"
-Press 'Skip'; Start-Sleep 4; Place
-Get-ChildItem $projects | Out-Host
-Click 25 55; Start-Sleep 3; Shot x2-library -Window; Note x2
-Get-Process nexmap | Stop-Process; Start-Sleep 2
-Copy-Item "$Dist\written\*.nexmap" ([Environment]::GetFolderPath('Desktop'))
-$file = "$([Environment]::GetFolderPath('Desktop'))\Harbour office.nexmap"
-cmd /c assoc .nexmap; cmd /c ftype NexMap.Project
-Start-Process explorer.exe "`"$file`""
-"window: $(WaitForWindow 20)"; Place
-Shot x3-file; Note x3
-Start-Process "$(Folder)nexmap.exe"; Start-Sleep 6
-Get-Process nexmap | Format-Table Id, MainWindowTitle, StartTime | Out-Host
-Shot x4-second; Note x4
-Get-Process nexmap | Sort-Object StartTime -Descending | Select-Object -First 1 | Stop-Process
-Start-Sleep 2
-[void][Desk]::SetForegroundWindow((App).MainWindowHandle); Start-Sleep 1
-Keys '{F1}'; Shot x5-help -Window; Keys '{ESC}'
-Keys '^k'; Start-Sleep 1; Shot x6-palette -Window; Keys '{ESC}'
-Click 770 400 -Right; Shot x7-menu -Window; Keys '{ESC}'
-Keys '^n'; Start-Sleep 1; Shot x8-new -Window; Note x8; Keys '{ESC}'
-Keys '^,'; Start-Sleep 1; Shot x9-settings -Window; Note x9; Keys '{ESC}'
-Keys '{F11}'; Start-Sleep 2; Shot x10-full; Keys '{F11}'; Start-Sleep 1
-Press 'Export'; Start-Sleep 2; Shot x11-export -Window; Note x11; Keys '{ESC}'
-Keys '^o'; Start-Sleep 3; Shot x12-open; Keys '{ESC}'
-Press 'Maximize'; Start-Sleep 2; Shot x13-max; Note x13
-[void](Press 'Restore'); Start-Sleep 1; Shot x14-restored
-Keys '%{F4}'; Start-Sleep 3
-"after Alt+F4: $(@(Get-Process nexmap -ErrorAction SilentlyContinue).Count)"
+
+Begin "Update in the window, with another one open"
+Copy-Item "$Dist\written\Harbour office.nexmap" "$(Documents)\NexMap\"
+Start-Process $exe; Start-Sleep 5
+$second = App
+Is "windows" @(Get-Process nexmap).Count 2
+Place 1100 700
+[void](Press 'Open Home network'); Start-Sleep 3
+[void](Press 'Add Server'); Start-Sleep 3
+Shot 09-second
+$first = Get-Process nexmap | Where-Object Id -NE $second.Id
+[void][Desk]::SetForegroundWindow($first.MainWindowHandle); Start-Sleep 1
+Keys '^+h'; Start-Sleep 2
+$script:Only = $first.Id
+Keys '^k'; Start-Sleep 1; Keys 'check for updates'; Start-Sleep 1; Keys '{ENTER}'
+if (WaitFor { @(Tell $first.MainWindowHandle) -match "'Download'" } 30) { Ok "it found the new version" } else { Bad "it found nothing" }
+Shot 10-found
+[void](Press 'Download')
+$got = WaitFor { @(Tell $first.MainWindowHandle) -match "'Install and reopen'" } 180
+Shot 11-ready
+Is "downloaded" (Get-ChildItem "$(Data)\updates" -Filter '*.exe').Name "nexmap-$To-*"
+Kept | Set-Content "$Out\before.txt"
+[void](Press 'Install and reopen')
+Start-Sleep 2; Shot 12-installing
+$script:Only = $null
+if (WaitFor { (Recorded) -eq $To -and (App) } 120) { Ok "it opened again" } else { Bad "it did not open again" }
+Start-Sleep 12; Shot 13-reopened
+Is "Windows says" (Recorded) $To
+Is "what runs now" (App).Path $exe
+Is "windows" @(Get-Process nexmap).Count 1
+Is "downloads left" "$(Get-ChildItem "$(Data)\updates" -ErrorAction SilentlyContinue | ForEach-Object Name)" ''
+Kept | Set-Content "$Out\after.txt"
+$changed = Compare-Object (Get-Content "$Out\before.txt") (Get-Content "$Out\after.txt")
+if ($changed) { Bad "projects or settings were changed"; $changed | Out-String -Width 400 | Write-Host } else { Ok "projects and settings are as they were" }
+
+Begin "Remove it"
+CloseAll
+Start-Process "$(Folder)unins000.exe" '/SILENT' -Wait; Start-Sleep 5
+Is "left behind" "$(Traces)" ''
+Get-ChildItem (Data) -Recurse | ForEach-Object { "        $($_.FullName)" }
+if (Test-Path $project) { Ok "projects stay" } else { Bad "a project is gone" }
+
+Write-Host ""; Write-Host "$Failures wrong"
+exit [int]($Failures -gt 0)

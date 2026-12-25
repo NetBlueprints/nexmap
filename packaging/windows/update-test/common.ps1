@@ -63,9 +63,11 @@ function Shot($name, [switch]$Window) {
   $picture.Save((Join-Path $Out "$name.png")); $draw.Dispose(); $picture.Dispose()
 }
 
-# The newest running NexMap that has a window.
+# The newest running NexMap that has a window, or the one that $Only names.
+$Only = $null
 function App {
-  Get-Process nexmap -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } |
+  Get-Process nexmap -ErrorAction SilentlyContinue |
+    Where-Object { $_.MainWindowHandle -ne 0 -and (-not $script:Only -or $_.Id -eq $script:Only) } |
     Sort-Object StartTime -Descending | Select-Object -First 1
 }
 function WaitForWindow($seconds = 60) {
@@ -120,3 +122,40 @@ $Entry = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{6C1C1B0E-6F0B-4B7
 function Recorded($hive = 'HKCU:') { (Get-ItemProperty "$hive\$Entry" -ErrorAction SilentlyContinue)?.DisplayVersion }
 function Note($name) { Tell | Set-Content "$Out\$name.txt" }
 function Folder { (Get-ItemProperty "HKCU:\$Entry" -ErrorAction SilentlyContinue)?.InstallLocation }
+
+# Moves the person's folders to somewhere with spaces and letters that English lacks, as
+# they are when the person's name has them.
+Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public static class Known {
+  [DllImport("shell32", CharSet = CharSet.Unicode)]
+  static extern int SHSetKnownFolderPath(ref Guid id, uint flags, IntPtr token, string path);
+  public static int Move(string id, string path) { Guid g = new Guid(id); return SHSetKnownFolderPath(ref g, 0, IntPtr.Zero, path); }
+}
+'@
+function UseOddFolders {
+  $odd = Join-Path $env:SystemDrive "People\Zoë Müller & Søn (Łódź)"
+  foreach ($one in @('{FDD39AD0-238F-46AF-ADB4-6C85480369C7}', 'Documents'), @('{3EB685DB-65F9-4CF6-A03A-E3EF65729F3D}', 'AppData\Roaming'),
+      @('{F1B32785-6FBA-4FCF-9D55-7B8E7F157091}', 'AppData\Local')) {
+    [void](New-Item -ItemType Directory -Force "$odd\$($one[1])")
+    Is "folder $($one[1])" ([Known]::Move($one[0], "$odd\$($one[1])")) 0
+  }
+}
+function Documents { [Environment]::GetFolderPath('MyDocuments') }
+function Data { "$([Environment]::GetFolderPath('ApplicationData'))\nexmap" }
+function Kept { python "$PSScriptRoot\..\..\update-test\kept.py" "$(Data)\catalogue.sqlite" "$(Documents)\NexMap" }
+function Setup($version, [string[]]$more = '/CURRENTUSER') {
+  $done = Start-Process "$Dist\nexmap-$version-windows-x86_64-setup.exe" (@('/SILENT', '/SUPPRESSMSGBOXES', '/NORESTART') + $more) -PassThru -Wait
+  $done.ExitCode
+}
+function CloseAll { Get-Process nexmap, nexmap-helper -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1 }
+# What the app has put on this computer besides the person's own things.
+function Traces {
+  if (Test-Path "HKCU:\$Entry") { "HKCU:\$Entry" }
+  foreach ($key in '.nexmap', 'NexMap.Project') { if (Test-Path "HKCU:\Software\Classes\$key") { "HKCU:\Software\Classes\$key" } }
+  foreach ($place in 'LocalApplicationData', 'Programs', 'DesktopDirectory') {
+    Get-ChildItem ([Environment]::GetFolderPath($place)) -Recurse -Force -Include 'NexMap', 'NexMap.lnk', 'nexmap.exe', 'unins000.*' -ErrorAction SilentlyContinue |
+      ForEach-Object FullName
+  }
+}

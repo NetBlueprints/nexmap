@@ -21,7 +21,7 @@ jobs:
       - name: Use it
         shell: pwsh
         run: |
-          $env:DIST = "$PWD\dist"; $env:OUT = "$PWD\out"; mkdir dist, out | Out-Null
+          $env:DIST = "$PWD\dist"; $env:OUT = "$PWD\out"; mkdir dist, out | Out-Null; $env:ODD = "1"
           $base = 'https://github.com/NetBlueprints/nexmap/releases/download'
           curl.exe -fsSL --retry 3 -o "dist\nexmap-$env:FROM-windows-x86_64-setup.exe" "$base/v$env:FROM/nexmap-$env:FROM-windows-x86_64-setup.exe"
           Copy-Item -Recurse "crates\library\tests\corpus\v$env:FROM" dist\written

@@ -1,0 +1,19 @@
+#!/usr/bin/env python3
+"""Prints what the app has written down, but for what it notes about updates and its
+window, and the checksum of every project: kept.py <catalogue.sqlite> <folder of projects>
+"""
+import hashlib
+import pathlib
+import sqlite3
+import sys
+
+catalogue, projects = map(pathlib.Path, sys.argv[1:])
+sys.stdout.reconfigure(encoding="utf-8")
+db = sqlite3.connect(catalogue.absolute().as_uri() + "?mode=ro", uri=True)
+passing = ("updates", "place", "window", "issues-counted-by")
+for (table,) in db.execute("select name from sqlite_master where type = 'table' order by 1").fetchall():
+    rows = [row for row in db.execute('select * from "%s"' % table) if row[0] not in passing]
+    print(table, len(rows), sorted(map(repr, rows)))
+for path in sorted(projects.rglob("*")):
+    if path.is_file():
+        print(hashlib.sha256(path.read_bytes()).hexdigest(), path.relative_to(projects))
