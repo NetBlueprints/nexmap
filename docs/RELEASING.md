@@ -3,7 +3,8 @@
 1. Give `CHANGELOG.md` a section for the new version, headed `## 1.2.3`. The app shows
    it to people before and after they update, so write it for them. Headings, lists,
    bold, `code` and links to this repository are understood.
-2. Change `version` in `Cargo.toml`, and run `cargo check` to update `Cargo.lock`.
+2. Change `version` in `Cargo.toml`, and run `cargo check` to update `Cargo.lock`. Put the
+   same version in `docs/guide` (`nav.json`, `index.md`, `install.md`): a test checks it.
 3. Bring the guide in [docs/guide](guide) up to date. Everything new in `CHANGELOG.md` has
    to be told there, and what is gone has to go. Give `version` in `nav.json` and the
    version in `index.md` and `install.md` the new number. Draw pictures again

@@ -16,7 +16,7 @@ Press <kbd>F1</kbd>, or choose the question mark at the bottom left of the libra
 
 The box at the top searches the page you are on. None of this needs a connection.
 
-**Read the guide** opens this guide in your browser. It is not in version 0.3.0, but in the versions after it. Everything here is about the newest version.
+**Read the guide** opens this guide in your browser. Everything here is about the newest version.
 
 ## Report a problem
 

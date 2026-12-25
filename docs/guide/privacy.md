@@ -21,7 +21,7 @@ The **Flatpak** has no permission to use the network at all.
 
 Some buttons hand an address to your browser. NexMap itself connects to nothing then.
 
-- **Read the guide**, in versions after 0.3.0, opens this guide on the website.
+- **Read the guide** opens this guide on the website.
 - **Open the download page** opens the page with new versions.
 - **Report a problem** opens a form with the text you agreed to. Nothing is posted until you post it there.
 - Links in the notes about a new version lead to the project's own pages.

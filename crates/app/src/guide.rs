@@ -870,3 +870,12 @@ fn the_guide_holds_together() {
     }
     missing.tell();
 }
+
+#[test]
+fn the_guide_is_for_this_version() {
+    let version = env!("CARGO_PKG_VERSION");
+    let read = |name: &str| fs::read_to_string(folder().join(name)).unwrap();
+    assert!(read("nav.json").contains(&format!("\"version\": \"{version}\"")), "docs/guide/nav.json");
+    assert!(read("index.md").contains(&format!("for version {version} of")), "docs/guide/index.md");
+    assert!(read("install.md").contains(&format!("nexmap-{version}-")), "docs/guide/install.md");
+}
