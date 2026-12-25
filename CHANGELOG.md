@@ -55,6 +55,8 @@ Large networks by site, handoffs people can read, and a first example to learn f
 Installing, using, updating and removing NexMap is now tested on real Windows and Mac
 computers. This came out of it:
 
+- **NexMap starts on a new Windows.** It needed a library from Microsoft that many computers
+  have and a new one does not, and said "VCRUNTIME140.dll was not found". It brings its own now.
 - **Removing NexMap on Windows** while it is open left the program behind, and Windows no
   longer listed it. It now asks you to close NexMap first. Removing it also clears downloads of
   new versions. Your projects and settings stay.
