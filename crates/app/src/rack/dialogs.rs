@@ -284,7 +284,7 @@ impl RackDesigner {
                 div()
                     .border_t_1()
                     .border_color(edge)
-                    .h(px(if hints { 112. } else { 70. }))
+                    .h(px(if hints { 138. } else { 70. }))
                     .px_2()
                     .pt_2()
                     .flex()
