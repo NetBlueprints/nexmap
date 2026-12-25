@@ -245,12 +245,12 @@ fn a_later_file_that_does_not_let_us_in_is_refused() {
     assert!(matches!(load(absurd.to_string().as_bytes()), Err(LoadError::TooNew { .. })));
     // In a file no newer than this version it says nothing.
     let odd = with(full(), json!({"minReader": 99}));
-    assert_eq!(open(&odd).document.min_reader, None);
+    assert_eq!(open(&odd).document.min_reader, Some(MIN_READER));
 }
 
 #[test]
 fn every_older_schema_opens_and_keeps_its_content() {
-    for version in 1..SCHEMA_VERSION {
+    for version in 1..PLAIN_VERSION {
         let loaded = open(&with(full(), json!({"schemaVersion": version})));
         assert_eq!(loaded.migrated_from, Some(version));
         assert_eq!(loaded.repairs, Vec::<String>::new());
@@ -270,7 +270,7 @@ fn files_that_cannot_be_opened_say_why() {
     assert_eq!(error(&with(blank(8), json!({"schemaVersion": "8"})).to_string()), LoadError::NotNexMap);
     assert_eq!(error(&with(blank(8), json!({"schemaVersion": 1.5})).to_string()), LoadError::NotNexMap);
     assert_eq!(error(&with(blank(8), json!({"devices": {}})).to_string()), LoadError::NotNexMap);
-    assert_eq!(error(&blank(SCHEMA_VERSION + 1).to_string()), LoadError::TooNew { schema: 9 });
+    assert_eq!(error(&blank(SCHEMA_VERSION + 1).to_string()), LoadError::TooNew { schema: 10 });
     assert_eq!(error(r#"{"format": "nexmap-protected", "version": 1, "data": ""}"#), LoadError::Protected);
     assert_eq!(error(&"[".repeat(200_000)), LoadError::TooDeep);
     assert_eq!(error(&format!("[{}]", "0,".repeat(10_000_001))), LoadError::TooManyValues);
@@ -570,4 +570,34 @@ fn a_long_list_with_repeated_ids_loads_quickly() {
     let start = Instant::now();
     assert_eq!(load(text.as_bytes()).unwrap().document.devices.len(), 20_000);
     assert!(start.elapsed().as_secs() < 10);
+}
+
+/// 0.1.0 and 0.2.0 refuse every format above 8, so only a design that uses what came with
+/// format 9 is written as one.
+#[test]
+fn only_a_design_that_uses_the_newest_format_is_written_in_it() {
+    let format = |document: &Document| {
+        let file: Value = serde_json::from_str(&to_json(document).unwrap()).unwrap();
+        (file["schemaVersion"].clone(), file["minReader"].clone())
+    };
+    let mut document = open(&full()).document;
+    assert_eq!((open(&full()).migrated_from, format(&document)), (None, (json!(8), json!(null))));
+    let mut rack = Rack::new("Reception", 9);
+    rack.post_type = Some(PostType::Wall);
+    let id = rack.id.clone();
+    document.racks.insert(rack);
+    assert_eq!(format(&document), (json!(8), json!(null)));
+
+    document.racks.update(id.as_str(), |r| r.floor_mm = Some(1400.));
+    assert_eq!(format(&document), (json!(9), json!(8)));
+    let again = open(&serde_json::from_str(&to_json(&document).unwrap()).unwrap());
+    assert_eq!((again.migrated_from, again.newer, &again.document), (None, None, &document));
+
+    document.racks.update(id.as_str(), |r| r.floor_mm = None);
+    document
+        .locations
+        .insert(Location { color: Some("#0d9488".into()), ..Location::new("Reception", LocationKind::Room) });
+    assert_eq!(format(&document), (json!(9), json!(8)));
+    document.locations.retain(|_| false);
+    assert_eq!(format(&document), (json!(8), json!(null)));
 }

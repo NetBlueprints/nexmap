@@ -6,11 +6,13 @@ use nexmap_model::{Document, Id, PowerFeed};
 use crate::{
     Fleet,
     analysis::RackReport,
+    areas::is_between,
     cabling::{Lanes, MANAGER_REACH, fill_lengths},
     catalogue::gear,
     checks::{Finding, MISFIT, against_the_airflow},
     gear::{Feed, Side, is_full_depth, plural, positive},
     models::{fill_depths, known_depth},
+    mounting::{is_shut_behind, on_wall},
     placement::{Fixing, Slot, Space, mount_new, place},
     power::{FeedBalance, Load, LoadState, balance_feeds, kilowatts, percent, plan_balance},
     trace::Comparison,
@@ -197,6 +199,8 @@ fn rack_name<'a>(fleet: &Fleet<'a>, id: &Id) -> &'a str {
 fn capacity(list: &mut List, fleet: &Fleet, report: &RackReport) {
     let (id, budget) = (&report.rack, &report.budget);
     let name = rack_name(fleet, id);
+    let rack = fleet.document.racks.get(id.as_str());
+    let wall = rack.is_some_and(on_wall);
     let over = [
         (budget.over_watts(), "power", kilowatts(budget.watts), budget.max_watts.map(kilowatts)),
         (
@@ -207,7 +211,13 @@ fn capacity(list: &mut List, fleet: &Fleet, report: &RackReport) {
         ),
     ];
     for (_, what, used, cap) in over.into_iter().filter(|(over, ..)| *over) {
-        let detail = format!("It holds {used} and its cap is {}.", cap.unwrap_or_default());
+        let cap = cap.unwrap_or_default();
+        let detail = match wall && what == "weight" {
+            true => format!(
+                "It hangs on a wall with {used} of gear in it, and may hold {cap}. Move heavy gear to a rack on the floor."
+            ),
+            false => format!("It holds {used} and its cap is {cap}."),
+        };
         list.add(
             Severity::Error,
             Topic::Capacity,
@@ -217,6 +227,30 @@ fn capacity(list: &mut List, fleet: &Fleet, report: &RackReport) {
         )
         .rack = Some(id.clone());
     }
+    if wall && budget.max_weight_kg.is_none() && budget.weight_kg > 0. {
+        let detail = format!(
+            "{name} hangs on a wall with {:.0} kg of gear in it. Give it a weight cap, and NexMap says when it is too much. The rack's maker and the wall set it.",
+            budget.weight_kg
+        );
+        let title = "What the wall can hold is not known".into();
+        let s = list.add(Severity::Info, Topic::Inventory, format!("wall-weight-{id}"), title, detail);
+        s.rack = Some(id.clone());
+    }
+    let behind: Vec<Id> = fleet
+        .gear_in(id.as_str())
+        .iter()
+        .filter(|d| Slot::of(d).side == Side::Rear && Slot::of(d).fixing == Fixing::Rack)
+        .map(|d| d.id.clone())
+        .collect();
+    if rack.is_some_and(is_shut_behind) && !behind.is_empty() {
+        let detail = format!(
+            "{name} is screwed flat to the wall, so {} on its rear cannot be reached. Move it to the front, or choose a cabinet that swings out.",
+            plural(behind.len(), "unit")
+        );
+        let title = "Gear behind a wall cabinet".into();
+        let s = list.add(Severity::Warn, Topic::Capacity, format!("wall-rear-{id}"), title, detail);
+        (s.rack, s.objects) = (Some(id.clone()), behind);
+    }
     let Some(depth) = budget.depth_mm else { return };
     if !budget.too_deep.is_empty() {
         let detail =
@@ -225,7 +259,7 @@ fn capacity(list: &mut List, fleet: &Fleet, report: &RackReport) {
             Severity::Warn,
             Topic::Capacity,
             format!("depth-{id}"),
-            "Gear deeper than the rack".into(),
+            if wall { "Gear deeper than the wall cabinet" } else { "Gear deeper than the rack" }.into(),
             detail,
         );
         (s.rack, s.objects) = (Some(id.clone()), budget.too_deep.clone());
@@ -449,7 +483,14 @@ fn cabling(list: &mut List, fleet: &Fleet, findings: &[Finding], comparison: &Co
     }
 
     let lengths = crate::cabling::Lengths::new(fleet, LengthUnit::default());
-    let missing: Vec<_> = fleet.document.rack_cables.iter().filter(|c| c.length_ft.is_none()).collect();
+    let missing = fleet.document.rack_cables.iter().filter(|c| c.length_ft.is_none());
+    let (apart, missing): (Vec<_>, Vec<_>) = missing.partition(|c| is_between(fleet, c));
+    if !apart.is_empty() {
+        let title = format!("{} between areas without a length", plural(apart.len(), "cable"));
+        let detail = "The drawing cannot tell how far apart the rooms are. Measure the way each cable takes, and type its length.";
+        list.add(Info, Cabling, "between-lengths".into(), title, detail.into()).objects =
+            apart.iter().map(|c| c.id.clone()).collect();
+    }
     if !missing.is_empty() {
         let can = missing.iter().any(|c| lengths.between(&c.a_end.device_id, &c.b_end.device_id).is_some());
         let title = format!("{} without a length", plural(missing.len(), "cable"));
@@ -752,5 +793,38 @@ mod tests {
         assert_eq!(s.fix.unwrap().apply(&mut d, LengthUnit::Feet), 1);
         assert_eq!(d.devices.get("b").unwrap().ru, Some(7));
         assert!(analyse(&d, focus).suggestions.iter().all(|s| s.id != "fit-b"));
+    }
+
+    #[test]
+    fn a_wall_rack_that_is_too_heavy_too_deep_or_shut_behind_is_mentioned() {
+        use nexmap_model::{Face, PostType};
+        let said = |posts: PostType, cap: Option<f64>, depth: f64, rear: bool| {
+            let rack =
+                Rack { post_type: Some(posts), max_weight_kg: cap, depth_mm: Some(400.), ..rack("r1", 12) };
+            let gear = Device {
+                weight_kg: Some(25.),
+                depth_mm: Some(depth),
+                side: rear.then_some(Face::Rear),
+                ..racked("s", Switch, 3, 1)
+            };
+            let found = analyse(&document([rack], [gear], []), Focus::default()).suggestions;
+            let ours = found.into_iter().filter(|s| {
+                ["weight-cap", "wall-weight", "wall-rear", "depth-r1"].iter().any(|w| s.id.starts_with(w))
+            });
+            ours.map(|s| (s.id, s.severity)).collect::<Vec<_>>()
+        };
+        use Severity::*;
+        let is = |found: Vec<(String, Severity)>, wanted: &[(&str, Severity)]| {
+            let found: Vec<_> = found.iter().map(|(id, s)| (id.as_str(), *s)).collect();
+            assert_eq!(found, wanted);
+        };
+        is(said(PostType::Wall, Some(40.), 300., false), &[]);
+        is(said(PostType::Wall, Some(20.), 300., false), &[("weight-cap-r1", Error)]);
+        is(said(PostType::Wall, None, 300., false), &[("wall-weight-r1", Info)]);
+        is(said(PostType::Wall, Some(40.), 450., false), &[("depth-r1", Warn)]);
+        is(said(PostType::Wall, Some(40.), 300., true), &[("wall-rear-r1", Warn)]);
+        // One that swings out shows its rear, and the floor holds anything.
+        is(said(PostType::WallSwing, Some(40.), 300., true), &[]);
+        is(said(PostType::FourPost, None, 300., true), &[]);
     }
 }

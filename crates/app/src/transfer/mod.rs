@@ -797,8 +797,15 @@ pub fn from_racks(rack: Option<Id>, list: Option<Schedule>) -> Start {
         Some(Schedule::Cords) => Kind::PowerCords,
         Some(Schedule::Sources) => Kind::PowerStrips,
         Some(Schedule::Materials) => Kind::PartsList,
+        Some(Schedule::Areas) => Kind::RackDrawing,
+        Some(Schedule::Between) => Kind::Cables,
         // The comparison is for settling here, and has no file of its own.
         Some(Schedule::Compare) | None => Kind::RackDrawing,
     };
     Start { kind: Some(kind), rack, ..Start::default() }
+}
+
+/// The same for the racks of one area, or those that have none.
+pub fn from_area(place: Option<Id>, list: Option<Schedule>) -> Start {
+    Start { area: Some(place), ..from_racks(None, list) }
 }

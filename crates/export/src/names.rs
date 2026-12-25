@@ -65,6 +65,14 @@ pub(crate) fn plural_as(count: usize, one: &str, many: &str) -> String {
     format!("{count} {}", if count == 1 { one } else { many })
 }
 
+/// "A, B and 3 more"
+pub(crate) fn few(words: &[String], most: usize) -> String {
+    match words.len().saturating_sub(most) {
+        0 => words.join(", "),
+        more => format!("{} and {more} more", words[..most].join(", ")),
+    }
+}
+
 /// A file name that Windows, macOS and Linux all accept, and that cannot leave
 /// the folder it is saved in. `ext` has no dot.
 pub fn file_name(stem: &str, ext: &str) -> String {

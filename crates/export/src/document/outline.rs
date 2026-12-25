@@ -7,7 +7,7 @@ use std::{
 };
 
 use nexmap_engine::{
-    Severity, analyze_health,
+    LengthUnit, Severity, analyze_health,
     health::single_points,
     ip::{Cidr, CidrIndex, parse_host, strip_prefix},
     topology::display_name,
@@ -15,7 +15,7 @@ use nexmap_engine::{
 };
 use nexmap_model::{Device, DeviceType, Document, Id, Rack, Subnet};
 use nexmap_plan::colour::parse_vlan_list;
-use nexmap_rack::{Fleet, budget::rack_budget, power::kilowatts, racks_in_order};
+use nexmap_rack::{Fleet, areas, budget::rack_budget, mounting, power::kilowatts, schedules::Scope};
 
 use crate::{
     Stamp,
@@ -642,6 +642,9 @@ fn port_maps(document: &Document) -> Option<Section> {
     Some(section)
 }
 
+/// Cables from one area to others that are worth naming in a document.
+const MOST_RUNS: usize = 40;
+
 fn racks(document: &Document) -> Option<Section> {
     if document.racks.is_empty() {
         return None;
@@ -651,7 +654,13 @@ fn racks(document: &Document) -> Option<Section> {
         let mut gear = fleet.gear_in(rack.id.as_str()).to_vec();
         let budget = rack_budget(rack, &gear);
         let mut section = Section::new(&rack.name);
-        section.intro = format!("{} of {} units in use.", budget.used, budget.height);
+        section.intro = format!(
+            "{} of {} units in use. {}. {}.",
+            budget.used,
+            budget.height,
+            mounting::describe(rack),
+            mounting::standing(rack)
+        );
         let limit = |most: Option<f64>, unit: fn(f64) -> String| {
             most.map_or(String::new(), |m| format!(" of {}", unit(m)))
         };
@@ -695,9 +704,56 @@ fn racks(document: &Document) -> Option<Section> {
         section.table = Table::new(&["Unit", "Device", "Type", "Position"], rows);
         section
     };
+    let intro = "Highest unit first, as a rack drawing reads.".to_owned();
+    if fleet.areas().is_empty() {
+        let sections = fleet.racks().iter().copied().map(one).collect();
+        return Some(Section { intro, sections, ..Section::new("Racks") });
+    }
+    let rows = areas::area_rows(document);
+    let kg = |n: f64| if n > 0. { format!("{} kg", n.round()) } else { String::new() };
+    let table = rows
+        .iter()
+        .map(|r| {
+            vec![
+                r.name.clone(),
+                r.within.clone(),
+                r.racks.len().to_string(),
+                format!("{} of {}", r.used, r.height),
+                if r.watts > 0. { kilowatts(r.watts) } else { String::new() },
+                kg(r.weight_kg),
+                r.runs.to_string(),
+            ]
+        })
+        .collect();
+    let sections = fleet
+        .areas()
+        .iter()
+        .zip(&rows)
+        .map(|(area, row)| {
+            let mut section = Section::new(&row.name);
+            section.intro = row.within.clone();
+            section.paragraphs.extend(filled(Some(&row.note)).map(str::to_owned));
+            let runs = areas::cables_between(
+                document,
+                Scope::Area(area.place.as_ref().map(Id::as_str)),
+                LengthUnit::default(),
+            );
+            section.bullets.extend(runs.iter().take(MOST_RUNS).map(|r| {
+                let label = if r.label.is_empty() { String::new() } else { format!("{}: ", r.label) };
+                format!("{label}{} ({}) to {} ({}, {})", r.from, r.from_rack, r.to, r.to_rack, r.to_area)
+            }));
+            if runs.len() > MOST_RUNS {
+                let more = runs.len() - MOST_RUNS;
+                section.bullets.push(format!("{more} more. The cable list has them all."));
+            }
+            section.sections = fleet.racks()[area.racks.clone()].iter().copied().map(one).collect();
+            section
+        })
+        .collect();
     Some(Section {
-        intro: "Highest unit first, as a rack drawing reads.".into(),
-        sections: racks_in_order(document).into_iter().map(one).collect(),
+        intro,
+        table: Table::new(&["Area", "In", "Racks", "Units in use", "Power", "Weight", "Cables out"], table),
+        sections,
         ..Section::new("Racks")
     })
 }
@@ -782,7 +838,10 @@ mod tests {
     use crate::testing::office;
 
     fn find<'a>(o: &'a Outline, id: &str) -> &'a Section {
-        o.sections.iter().flat_map(|s| std::iter::once(s).chain(&s.sections)).find(|s| s.id == id).unwrap()
+        fn seek<'a>(sections: &'a [Section], id: &str) -> Option<&'a Section> {
+            sections.iter().find_map(|s| if s.id == id { Some(s) } else { seek(&s.sections, id) })
+        }
+        seek(&o.sections, id).unwrap()
     }
 
     #[test]

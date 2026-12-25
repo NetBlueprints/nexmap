@@ -97,7 +97,7 @@ impl RackDesigner {
 
     /// The middle of a port on the floor, when it faces this way. Used by tests.
     pub fn port_point(&self, port: &PortRef) -> Option<Point> {
-        paint::find_port(&self.floor, self.side, self.only(), port).map(|r| r.center())
+        paint::find_port(&self.floor, self.side, (self.only(), self.focused()), port).map(|r| r.center())
     }
 
     pub(super) fn only(&self) -> Option<usize> {
@@ -106,13 +106,20 @@ impl RackDesigner {
 
     fn hit(&self, at: Point) -> Option<Hit> {
         let camera = self.camera.borrow();
-        let (scale, detail) = (camera.view.scale, camera.detail);
+        let (view, detail) = (camera.view, camera.detail);
+        let scale = view.scale;
         drop(camera);
         if let Some(note) = self.note_at(at, scale) {
             return Some(Hit::Note(note));
         }
-        let index = self.floor.row.cabinets.iter().position(|c| c.rect.contains(at));
-        let index = index.filter(|i| self.only().is_none_or(|only| only == *i));
+        let index = self.floor.row.cabinets.iter().position(|c| !c.hidden && c.rect.contains(at));
+        let index = index.filter(|i| self.sees(*i));
+        if self.only().is_none()
+            && index.is_none()
+            && let Some(hit) = self.name_at(at, view)
+        {
+            return Some(hit);
+        }
         let mut device = None;
         if let Some(index) = index {
             for id in self.floor.gear.get(index).into_iter().flatten().rev() {
@@ -156,7 +163,13 @@ impl RackDesigner {
                 return Some(Hit::Cable(path.cable.clone()));
             }
         }
-        device.map(Hit::Device).or(index.map(Hit::Cabinet))
+        // The roof and the base of a cabinet are where it is picked up.
+        let edge =
+            index.filter(|_| self.only().is_none()).and_then(|i| self.floor.cabinet(i)).is_some_and(|c| {
+                let end = nexmap_rack::layout::CABINET_END_MM * 0.8;
+                at.y < c.y + end || at.y > c.y + c.height - end
+            });
+        device.map(Hit::Device).or(index.map(if edge { Hit::Plate } else { Hit::Cabinet }))
     }
 
     /// The note under a point, the one drawn last first.
@@ -257,6 +270,19 @@ impl RackDesigner {
                 audio::play(Sound::Select, cx);
                 self.choose_cable(cable.clone(), cx);
             }
+            Some(Hit::Plate(index)) => {
+                self.clear_selection(cx);
+                if let Some(rack) = self.floor.racks.get(*index).cloned() {
+                    self.go_to_rack(rack, cx);
+                }
+                audio::play(Sound::Select, cx);
+            }
+            Some(Hit::Area(index)) => {
+                let index = *index;
+                if self.press_area(index, at, event.click_count, cx) {
+                    return;
+                }
+            }
             Some(Hit::Cabinet(index)) => {
                 if !add {
                     self.clear_selection(cx);
@@ -282,6 +308,7 @@ impl RackDesigner {
         self.keep_fields(cx);
         self.cable = None;
         self.note = None;
+        self.area = None;
         self.unfollow(cx);
         self.session.update(cx, |session, cx| session.select(HashSet::new(), false, cx));
         cx.notify();
@@ -338,6 +365,14 @@ impl RackDesigner {
                 let corner = if widen { at } else { Point { x: at.x - grab.x, y: at.y - grab.y } };
                 self.drag_note(&id, corner, widen, cx);
             }
+            Gesture::Rack { rack, grab, .. } => {
+                self.gesture = Gesture::Rack { rack, grab, to: at };
+                cx.notify();
+            }
+            Gesture::Area { area, .. } => {
+                self.gesture = Gesture::Area { area, to: at };
+                cx.notify();
+            }
             Gesture::Marquee { from, add, .. } => {
                 self.gesture = Gesture::Marquee { from, to: at, add };
                 cx.notify();
@@ -355,6 +390,15 @@ impl RackDesigner {
                     None => (port, None),
                 };
                 self.gesture = Gesture::Cable { from, to: at, moving };
+            }
+            Some(Hit::Plate(rack)) => {
+                let start = self.camera.borrow().view.to_scene(from);
+                let Some(cabinet) = self.floor.cabinet(rack) else { return };
+                let grab = Point { x: start.x - cabinet.x, y: start.y - cabinet.y };
+                self.gesture = Gesture::Rack { rack, grab, to: at };
+            }
+            Some(Hit::Area(area)) if self.floor.area(area).is_some_and(|a| a.place.is_some()) => {
+                self.gesture = Gesture::Area { area, to: at };
             }
             Some(Hit::Note(id)) => {
                 let start = self.camera.borrow().view.to_scene(from);
@@ -429,6 +473,8 @@ impl RackDesigner {
                 self.carried.clear();
             }
             Gesture::Note { .. } => self.session.update(cx, |session, _| session.finish_drag()),
+            Gesture::Rack { rack, to, .. } if self.on_stage(self.pointer) => self.drop_rack(rack, to, cx),
+            Gesture::Area { area, to } if self.on_stage(self.pointer) => self.drop_area(area, to, cx),
             Gesture::Press { hit: Some(Hit::Port(port)), .. } if self.cable_tool => {
                 self.pick_port(port, cx);
                 audio::play(Sound::Select, cx);
@@ -457,7 +503,7 @@ impl RackDesigner {
                 let scale = self.camera.borrow().view.scale;
                 if area.width.max(area.height) * scale >= DRAG_THRESHOLD {
                     let inside: HashSet<Id> = (0..self.floor.racks.len())
-                        .filter(|i| self.only().is_none_or(|only| only == *i))
+                        .filter(|i| self.sees(*i))
                         .flat_map(|i| self.floor.gear[i].iter().map(move |id| (i, id)))
                         .filter(|(i, id)| {
                             self.floor
@@ -533,7 +579,8 @@ impl RackDesigner {
         let colour = cabled.map_or(self.cable_colour.as_ref(), |c| c.color.as_str());
         let wire_colour = hex(colour).unwrap_or(Signal::of(cx).spark);
         let wire = wire.and_then(|(from, to, moving)| {
-            let seen = |port| paint::find_port(&self.floor, self.side, self.only(), port);
+            let shown = (self.only(), self.focused());
+            let seen = |port| paint::find_port(&self.floor, self.side, shown, port);
             // The far end may be on the other side, or in a rack that is not shown.
             let start = seen(&from).or_else(|| seen(&moving.as_ref()?.origin))?.center();
             let ok = match &self.hover {
@@ -547,6 +594,11 @@ impl RackDesigner {
             view: camera.view,
             side: self.side,
             only: self.only(),
+            zone: self.focused(),
+            area: self.area.as_ref().and_then(|a| self.floor.area_with(a.as_ref())),
+            whole: self.whole,
+            drop: self.drop_mark(),
+            held: self.held(),
             active: self.active(),
             detail: camera.detail,
             names: self.names,
@@ -611,7 +663,7 @@ impl RackDesigner {
         let still = cx.reduce_motion();
         let cursor = match &self.gesture {
             Gesture::Pan { .. } => CursorStyle::ClosedHand,
-            Gesture::Carry => CursorStyle::ClosedHand,
+            Gesture::Carry | Gesture::Rack { .. } | Gesture::Area { .. } => CursorStyle::ClosedHand,
             _ if self.space_held => CursorStyle::OpenHand,
             Gesture::Cable { .. } => CursorStyle::Crosshair,
             Gesture::Note { widen: true, .. } => CursorStyle::ResizeLeftRight,
@@ -623,8 +675,8 @@ impl RackDesigner {
                 Some(Hit::Note(id)) if self.on_note_edge(id, self.on_floor(self.pointer)) => {
                     CursorStyle::ResizeLeftRight
                 }
-                Some(Hit::Note(_)) => CursorStyle::OpenHand,
-                Some(Hit::Device(_) | Hit::Cable(_)) => CursorStyle::PointingHand,
+                Some(Hit::Note(_) | Hit::Plate(_)) => CursorStyle::OpenHand,
+                Some(Hit::Device(_) | Hit::Cable(_) | Hit::Area(_)) => CursorStyle::PointingHand,
                 _ => CursorStyle::Arrow,
             },
         };
@@ -672,7 +724,7 @@ impl RackDesigner {
                         let mut camera = camera.borrow_mut();
                         camera.bounds = bounds;
                         if camera.auto && bounds.size.width > px(0.) {
-                            let target = paint::fit(&floor, &look, bounds);
+                            let target = paint::fit(&floor, work.as_deref(), &look, bounds);
                             camera.view = match camera.glide {
                                 Some((from, _, since)) => {
                                     let t = since.elapsed().as_secs_f32() / GLIDE;
@@ -793,7 +845,8 @@ impl RackDesigner {
                     .items_center()
                     .gap_2()
                     .children(self.render_hand(cx))
-                    .children(self.render_failure(cx)),
+                    .children(self.render_failure(cx))
+                    .children(self.render_focus_bar(cx)),
             )
             .child(
                 div()
@@ -1151,7 +1204,18 @@ impl RackDesigner {
                 let mut lines = lines.iter().map(|l| readable_line(l));
                 (lines.next().unwrap_or_default(), lines.collect())
             }
-            Hit::Cable(_) | Hit::Cabinet(_) => return None,
+            Hit::Area(index) => {
+                let zone = self.floor.area(*index)?;
+                let place = zone.place.as_ref();
+                let mut facts = vec![nexmap_rack::areas::within(self.document(), place)];
+                let note = place.and_then(|id| self.document().locations.get(id.as_str())?.notes.clone());
+                facts.extend(
+                    note.iter().flat_map(|n| n.lines()).take(4).map(|l| l.chars().take(160).collect()),
+                );
+                facts.retain(|f| !f.trim().is_empty());
+                (nexmap_rack::areas::name(self.document(), place), facts)
+            }
+            Hit::Cable(_) | Hit::Cabinet(_) | Hit::Plate(_) => return None,
         };
         let camera = self.camera.borrow();
         let at = self.pointer - camera.bounds.origin;

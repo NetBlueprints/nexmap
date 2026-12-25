@@ -160,6 +160,10 @@ These work in the rack designer, in 3D too.
 | Redo | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> or <kbd>Ctrl</kbd>+<kbd>Y</kbd> | <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> or <kbd>Cmd</kbd>+<kbd>Y</kbd> |
 | Find in the racks | <kbd>Ctrl</kbd>+<kbd>F</kbd> or <kbd>/</kbd> | <kbd>Cmd</kbd>+<kbd>F</kbd> or <kbd>/</kbd> |
 | Add a rack | <kbd>Shift</kbd>+<kbd>A</kbd> | <kbd>Shift</kbd>+<kbd>A</kbd> |
+| New area | <kbd>Shift</kbd>+<kbd>G</kbd> | <kbd>Shift</kbd>+<kbd>G</kbd> |
+| Look at one area, or all | <kbd>G</kbd> | <kbd>G</kbd> |
+| Close or open an area | <kbd>T</kbd> | <kbd>T</kbd> |
+| Overview of all racks | <kbd>O</kbd> | <kbd>O</kbd> |
 | See the other side | <kbd>F</kbd> | <kbd>F</kbd> |
 | One rack or the whole row | <kbd>V</kbd> | <kbd>V</kbd> |
 | See the racks in 3D | <kbd>3</kbd> | <kbd>3</kbd> |
@@ -195,6 +199,8 @@ These work in the rack designer, in 3D too.
 | Show the power cords | - | - |
 | Show the power strips | - | - |
 | Show the materials | - | - |
+| Show the areas | - | - |
+| Show the cables between areas | - | - |
 | Show what is drawn against what is patched | - | - |
 | Add a note to the rack | <kbd>Shift</kbd>+<kbd>N</kbd> | <kbd>Shift</kbd>+<kbd>N</kbd> |
 | Add a title block to the rack | - | - |

@@ -136,6 +136,11 @@
           "summary": "Fill a rack, move gear and link it to the diagram."
         },
         {
+          "file": "rack-areas.md",
+          "title": "Racks on a wall and in several rooms",
+          "summary": "Hang racks on walls, group them by room and print each room."
+        },
+        {
           "file": "rack-cabling.md",
           "title": "Cable a rack",
           "summary": "Cable port to port, follow a run and estimate lengths."

@@ -5,9 +5,11 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 use crate::*;
 
-/// The newest `.nexmap` format this build reads and the one it writes. docs/FORMAT.md
-/// says when to raise it, and what else that takes.
-pub const SCHEMA_VERSION: u32 = 8;
+/// The newest `.nexmap` format this build reads, and the one it writes for a design that
+/// has something of it. docs/FORMAT.md says when to raise it, and what else that takes.
+pub const SCHEMA_VERSION: u32 = 9;
+/// The format of every other design, so that older versions can go on opening it.
+pub const PLAIN_VERSION: u32 = 8;
 /// The oldest format whose readers may open and save what this build writes, without
 /// losing anything or getting it wrong.
 pub const MIN_READER: u32 = 8;
@@ -341,6 +343,7 @@ impl Location {
             parent_id: None,
             code: None,
             notes: None,
+            color: None,
             other: Map::new(),
         }
     }
@@ -363,6 +366,7 @@ impl Rack {
             max_watts: None,
             max_weight_kg: None,
             depth_mm: None,
+            floor_mm: None,
             order: None,
             hide_faceplate_text: None,
             other: Map::new(),

@@ -20,6 +20,8 @@ pub enum LabelScope {
     #[default]
     All,
     Rack(Id),
+    /// The racks of one area, or those that have none.
+    Area(Option<Id>),
     Devices(HashSet<Id>),
 }
 

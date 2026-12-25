@@ -195,24 +195,23 @@ pub fn stock_length(feet: f64, unit: LengthUnit) -> f64 {
 pub struct Lengths<'a> {
     fleet: &'a Fleet<'a>,
     unit: LengthUnit,
-    place: HashMap<&'a str, usize>,
 }
 
 impl<'a> Lengths<'a> {
     pub fn new(fleet: &'a Fleet<'a>, unit: LengthUnit) -> Self {
-        let place = fleet.racks().iter().enumerate().map(|(i, r)| (r.id.as_str(), i)).collect();
-        Self { fleet, unit, place }
+        Self { fleet, unit }
     }
 
     /// Feet of cable between two devices, rounded up to a length on sale. `None`
-    /// unless both are racked. It allows for the height between them, 2.5 ft for
+    /// unless both are racked, and in one area: nobody can tell from the row how far one
+    /// room is from another. It allows for the height between them, 2.5 ft for
     /// each cabinet crossed, and slack at the ends.
     pub fn between(&self, a: &Id, b: &Id) -> Option<f64> {
         Some(stock_length(self.needed(a, b)?, self.unit))
     }
 
     /// Whether a length is what would be estimated, in one unit or the other.
-    fn is_estimate(&self, feet: f64, a: &Id, b: &Id) -> bool {
+    pub(crate) fn is_estimate(&self, feet: f64, a: &Id, b: &Id) -> bool {
         let needed = self.needed(a, b);
         needed.is_some_and(|n| LengthUnit::ALL.iter().any(|unit| stock_length(n, *unit) == feet))
     }
@@ -220,9 +219,12 @@ impl<'a> Lengths<'a> {
     fn needed(&self, a: &Id, b: &Id) -> Option<f64> {
         let place = |id: &Id| {
             let device = self.fleet.device(id)?;
-            Some((*self.place.get(device.rack_id.as_ref()?.as_str())?, device.ru?))
+            Some((self.fleet.place_of(device.rack_id.as_ref()?.as_str())?, device.ru?))
         };
         let ((rack_a, ru_a), (rack_b, ru_b)) = (place(a)?, place(b)?);
+        if self.fleet.area_at(rack_a) != self.fleet.area_at(rack_b) {
+            return None;
+        }
         let height = (i64::from(ru_a) - i64::from(ru_b)).unsigned_abs() as f64 * 1.75 / 12.;
         let across = rack_a.abs_diff(rack_b) as f64 * 2.5;
         let slack = if rack_a == rack_b { 3. } else { 6. };
@@ -451,6 +453,9 @@ pub struct CablePath {
     pub sides: [Side; 2],
     /// Leaves its rack and runs overhead.
     pub overhead: bool,
+    /// For a cable to another area: which of its points is where it leaves the one. The
+    /// next is where it enters the other. What lies between is nobody's drawing.
+    pub gap: Option<usize>,
 }
 
 /// Cables side by side in a channel before they start to share a line.
@@ -476,8 +481,6 @@ struct End<'a> {
 /// at the other end. A run to another rack goes overhead.
 pub fn cable_paths(fleet: &Fleet, row: &Row) -> Vec<CablePath> {
     let managers = Managers::new(fleet);
-    let place: HashMap<&str, usize> =
-        fleet.racks().iter().enumerate().map(|(i, r)| (r.id.as_str(), i)).collect();
     let mut faces: HashMap<(&Id, Side), HashMap<Id, Point>> = HashMap::new();
     let mut lanes: HashMap<(usize, bool), usize> = HashMap::new();
     let mut overhead = 0usize;
@@ -487,7 +490,7 @@ pub fn cable_paths(fleet: &Fleet, row: &Row) -> Vec<CablePath> {
     for (index, cable) in fleet.document.rack_cables.iter().enumerate() {
         let mut end = |at: &PortRef| -> Option<End> {
             let (device, port) = wiring.port(at)?;
-            let rack = *place.get(device.rack_id.as_ref()?.as_str())?;
+            let rack = fleet.place_of(device.rack_id.as_ref()?.as_str())?;
             device.ru?;
             let cabinet = row.cabinets.get(rack)?;
             let slot = Slot::of(device);
@@ -520,6 +523,14 @@ pub fn cable_paths(fleet: &Fleet, row: &Row) -> Vec<CablePath> {
         };
         let (Some(a), Some(b)) = (end(&cable.a_end), end(&cable.b_end)) else { continue };
 
+        let areas = [a.rack, b.rack].map(|rack| row.area_of(rack));
+        let hidden = [a.rack, b.rack].map(|rack| row.cabinets.get(rack).is_some_and(|c| c.hidden));
+        let between = areas[0] != areas[1];
+        if hidden == [true; 2] && !between {
+            continue;
+        }
+
+        let mut gap = None;
         let mut points = vec![a.port];
         let near_middle = |end: &End| {
             let cabinet = &row.cabinets[end.rack].rect;
@@ -557,19 +568,38 @@ pub fn cable_paths(fleet: &Fleet, row: &Row) -> Vec<CablePath> {
             } else {
                 let tray = -TRAY_MM - (overhead % LANES) as f64 * 6.;
                 overhead += 1;
-                let xb = lane(&b, is_left(b.channel).unwrap_or_else(|| near_middle(&b)));
-                points.extend([Point { x: xa, y: tray }, Point { x: xb, y: tray }]);
-                let y = if on_rail(&b) { b.port.y } else { b.exit };
-                points.extend([Point { x: xb, y }, Point { x: b.port.x, y }]);
+                if hidden[0] {
+                    points.clear();
+                } else {
+                    points.push(Point { x: xa, y: tray });
+                }
+                if let [Some(from), Some(to)] = areas.map(|a| Some(row.areas.get(a?)?.rect))
+                    && between
+                {
+                    // Out of the side that faces the other area, and in at the side facing back.
+                    let (out, back) =
+                        if from.x < to.x { (from.x + from.width, to.x) } else { (from.x, to.x + to.width) };
+                    points.dedup();
+                    gap = Some(points.len());
+                    points.extend([Point { x: out, y: tray }, Point { x: back, y: tray }]);
+                }
+                if !hidden[1] {
+                    let xb = lane(&b, is_left(b.channel).unwrap_or_else(|| near_middle(&b)));
+                    let y = if on_rail(&b) { b.port.y } else { b.exit };
+                    points.extend([Point { x: xb, y: tray }, Point { x: xb, y }, Point { x: b.port.x, y }]);
+                }
             }
         }
-        points.push(b.port);
+        if !hidden[1] {
+            points.push(b.port);
+        }
         points.dedup();
         out.push(CablePath {
             cable: cable.id.clone(),
             points,
             sides: [a.side, b.side],
             overhead: !same_rack,
+            gap,
         });
     }
     out
@@ -739,7 +769,7 @@ mod tests {
             cables.concat(),
         );
         let fleet = Fleet::new(&doc);
-        let row = Row::new(fleet.racks());
+        let row = Row::new(&fleet);
         let paths = cable_paths(&fleet, &row);
         assert_eq!(paths.len(), 23);
         for path in &paths {

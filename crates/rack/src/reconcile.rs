@@ -164,8 +164,8 @@ pub fn lines(document: &Document, scope: Scope) -> Vec<Line> {
     let short: HashSet<&Id> = plan.out_of_ports.iter().map(|(id, _)| id).collect();
     let in_scope = |ids: &[&Id]| match scope {
         Scope::All => true,
-        Scope::Rack(rack) => ids.iter().any(|id| {
-            fleet.device(id).is_some_and(|d| d.rack_id.as_ref().is_some_and(|r| r.as_str() == rack))
+        _ => ids.iter().any(|id| {
+            fleet.device(id).is_some_and(|d| d.rack_id.as_ref().is_some_and(|r| scope.covers(document, r)))
         }),
     };
     let name = |id: &Id| document.devices.get(id.as_str()).map_or("A missing device", |d| d.name.as_str());

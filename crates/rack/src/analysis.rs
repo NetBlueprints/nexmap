@@ -212,7 +212,7 @@ mod tests {
             }
         }
         let fleet = Fleet::new(doc);
-        let row = crate::layout::Row::new(fleet.racks());
+        let row = crate::layout::Row::new(&fleet);
         for path in cable_paths(&fleet, &row) {
             assert!(path.points.iter().all(|p| p.x.is_finite() && p.y.is_finite()));
         }
@@ -265,7 +265,7 @@ mod tests {
         };
         time("analyse", Box::new(|| drop(analyse(&doc, Focus::default()))));
         let fleet = Fleet::new(&doc);
-        let row = crate::layout::Row::new(fleet.racks());
+        let row = crate::layout::Row::new(&fleet);
         time("cable paths", Box::new(|| drop(crate::cabling::cable_paths(&fleet, &row))));
         for detail in [crate::faceplate::Detail::Full, crate::faceplate::Detail::Low] {
             let draw = || {

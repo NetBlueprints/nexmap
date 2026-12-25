@@ -1024,6 +1024,10 @@ impl Shell {
                                     let start = transfer::from_racks(rack.clone(), *list);
                                     this.transfer.update(cx, |t, cx| t.export(start, window, cx));
                                 }
+                                RackEvent::ExportArea { place, list } => {
+                                    let start = transfer::from_area(place.clone(), *list);
+                                    this.transfer.update(cx, |t, cx| t.export(start, window, cx));
+                                }
                             },
                         ));
                         design.racks.insert(racks).clone()

@@ -6,11 +6,12 @@ use nexmap_art::Rgb;
 use nexmap_engine::{LengthUnit, topology::display_name};
 use nexmap_model::{Block, CanvasObject, Device, Document, Id, ObjectContent, Point, Rack, Rect};
 use nexmap_rack::{
-    Fleet, Side,
+    Fleet, Side, areas,
     budget::rack_budget,
     cabling::{CablePath, cable_paths},
     faceplate::{Detail, Faceplate, Light, Material, face_seen},
     layout::{Row, UNIT_MM, cabinet_size, device_rect, unit_top},
+    mounting::{self, lift, millimetres, on_wall},
     notes as rack_notes,
     placement::{Fixing, Slot},
     power::kilowatts,
@@ -39,13 +40,22 @@ pub struct ElevationOptions {
     pub names: bool,
     /// `None` is transparent.
     pub ground: Option<Rgb>,
+    /// What the lengths of cables between areas are in.
+    pub unit: LengthUnit,
     /// Who drew it, for the foot of a page. Empty when nobody is to be named.
     pub author: String,
 }
 
 impl Default for ElevationOptions {
     fn default() -> Self {
-        Self { rear: true, cables: true, names: true, ground: Some(WHITE), author: String::new() }
+        Self {
+            rear: true,
+            cables: true,
+            names: true,
+            ground: Some(WHITE),
+            unit: LengthUnit::default(),
+            author: String::new(),
+        }
     }
 }
 
@@ -54,6 +64,15 @@ const RULER: f64 = 44.;
 /// Room for the names between front and rear.
 const NAMES: f64 = 330.;
 const HEAD: f64 = 92.;
+/// One more line there, for where a rack is.
+const WHERE: f64 = 24.;
+/// Over the racks of an area, for its name.
+const AREA_HEAD: f64 = 104.;
+/// Between a rack and the frame of its area.
+const AREA_EDGE: f64 = 36.;
+/// The gap drawn under a wall rack on its own sheet, where its true height would leave no
+/// room for the rack. A break in the line says that it is cut short.
+const CUT_LIFT: f64 = 300.;
 /// Between one rack and the next.
 const APART: f64 = 90.;
 const PADDING: f64 = 48.;
@@ -125,7 +144,7 @@ struct Cables {
 
 impl Cables {
     fn new(fleet: &Fleet) -> Self {
-        let row = Row::new(fleet.racks());
+        let row = Row::new(fleet);
         let paths = cable_paths(fleet, &row);
         Self { row, paths }
     }
@@ -159,10 +178,23 @@ impl Cables {
 /// One face of a cabinet: its frame, unit numbers, gear and cables.
 fn cabinet(fleet: &Fleet, rack: &Rack, view: Side, cables: &Cables, full: bool) -> Vec<Item> {
     let (width, height) = cabinet_size(rack);
-    let mut items = vec![
-        Item::rect(0., 0., width, height, 6., Paint::fill([0xf1; 3]).edge([0x5a; 3], 2.4)),
-        Item::rect(58.7, 60., width - 117.4, height - 120., 0., Paint::fill([0xe4; 3]).edge([0xb4; 3], 1.2)),
-    ];
+    let inside =
+        Item::rect(58.7, 60., width - 117.4, height - 120., 0., Paint::fill([0xe4; 3]).edge([0xb4; 3], 1.2));
+    let mut items = Vec::new();
+    if mounting::is_open(rack) {
+        // Bare posts with a bar at each end, and nothing round them.
+        let metal = || Paint::fill([0xf1; 3]).edge([0x5a; 3], 2.);
+        items.push(inside);
+        for y in [6., height - 36.] {
+            items.push(Item::rect(42., y, width - 84., 30., 2., metal()));
+        }
+        for x in [40., width - 62.] {
+            items.push(Item::rect(x, 0., 22., height, 1., metal()));
+        }
+    } else {
+        items.push(Item::rect(0., 0., width, height, 6., Paint::fill([0xf1; 3]).edge([0x5a; 3], 2.4)));
+        items.push(inside);
+    }
     for unit in 1..=i64::from(rack.ru_height.clamp(1, Rack::MAX_UNITS)) {
         let y = unit_top(rack, unit);
         let line = [Point { x: 58.7, y }, Point { x: width - 58.7, y }];
@@ -384,7 +416,12 @@ fn reach(notes: &[Note], (width, height): (f64, f64)) -> [f64; 4] {
 }
 
 /// A rack's name over its drawing, with what it holds.
-fn title(fleet: &Fleet, rack: &Rack, width: f64) -> Vec<Item> {
+fn title(fleet: &Fleet, rack: &Rack, width: f64, frame: Frame) -> Vec<Item> {
+    if frame == Frame::Room {
+        // Drawn small, over a table that says the rest.
+        let name = Text::new(0., 72., 56., short(&rack.name, 60)).font(Font::SansSemi);
+        return vec![Item::Text(name.fit(width))];
+    }
     let budget = rack_budget(rack, fleet.gear_in(rack.id.as_str()));
     let mut facts = vec![format!("{} U", budget.height), format!("{} free", budget.free())];
     if budget.watts > 0. {
@@ -393,41 +430,166 @@ fn title(fleet: &Fleet, rack: &Rack, width: f64) -> Vec<Item> {
     if budget.weight_kg > 0. {
         facts.push(format!("{} kg", budget.weight_kg.round()));
     }
-    vec![
+    let mut items = vec![
         Item::Text(Text::new(0., 26., 28., short(&rack.name, 60)).font(Font::SansSemi).fit(width)),
-        Item::Text(Text::new(0., 50., 14., facts.join("  ·  ")).font(Font::Mono).colour(MUTED)),
-    ]
+        Item::Text(Text::new(0., 50., 14., facts.join("  ·  ")).font(Font::Mono).colour(MUTED).fit(width)),
+    ];
+    let stands = whereabouts(fleet, rack, frame);
+    if !stands.is_empty() {
+        items.push(Item::Text(Text::new(0., 72., 14., stands).colour(BODY).fit(width)));
+    }
+    items
 }
 
-fn scope_racks<'a>(fleet: &Fleet<'a>, scope: Scope) -> Vec<&'a Rack> {
-    let covers = |r: &&Rack| match scope {
-        Scope::Rack(id) => r.id.as_str() == id,
-        Scope::All => true,
+/// A rack's area, unless the drawing says it already, and how it hangs.
+fn whereabouts(fleet: &Fleet, rack: &Rack, frame: Frame) -> String {
+    let place = areas::area_of(fleet.document, rack).filter(|_| frame == Frame::Sheet);
+    let place = place.map(|l| short(&l.name, 60));
+    let stands = on_wall(rack).then(|| mounting::standing(rack));
+    place.into_iter().chain(stands).collect::<Vec<_>>().join("  ·  ")
+}
+
+/// The wall behind a rack that hangs, the floor under it, and how far apart they are.
+/// Measured from the rack's own top left corner.
+fn wall(rack: &Rack, gap: f64, seen: bool, letters: f64) -> Vec<Item> {
+    let (width, height) = cabinet_size(rack);
+    let past = if seen { 34. } else { 0. };
+    let (left, right, floor) = (-past, width + past, height + gap);
+    let mut items = Vec::new();
+    if seen {
+        let plaster = Rect { x: left, y: -4., width: right - left, height: floor + 4. };
+        items.push(Item::Rect { rect: plaster, radius: 0., paint: Paint::fill([0xf6, 0xf5, 0xf2]) });
+        for x in [left, right] {
+            items.push(Item::line(&[Point { x, y: -4. }, Point { x, y: floor }], Paint::line([0xd6; 3], 1.)));
+        }
+        // Skirting, so that it reads as a wall and not as a sheet of paper.
+        items.push(Item::rect(left, floor - 9., right - left, 9., 0., Paint::fill([0xe6, 0xe4, 0xdf])));
+        // The plates it is screwed on by.
+        for x in [width * 0.18, width * 0.82 - 54.] {
+            for y in [-15., height - 1.] {
+                items.push(Item::rect(x, y, 54., 16., 2., Paint::fill([0xd2; 3]).edge([0x6a; 3], 1.2)));
+                items.push(Item::dot(Point { x: x + 27., y: y + 8. }, 3.4, Paint::fill([0x6a; 3])));
+            }
+        }
+    }
+    let y = floor + 1.;
+    items.push(Item::line(&[Point { x: left, y }, Point { x: right, y }], Paint::line([0x4a; 3], 2.2)));
+    if gap < 40. || !seen {
+        return items;
+    }
+    let (x, top) = (width / 2., height + 16.);
+    let cut = (lift(rack) - gap).abs() > 1.;
+    let hue = [0x5a; 3];
+    let mut line = |from: f64, to: f64| {
+        items.push(Item::line(&[Point { x, y: from }, Point { x, y: to }], Paint::line(hue, 1.5)));
     };
-    fleet.racks().iter().copied().filter(covers).collect()
+    let middle = (top + floor) / 2.;
+    if cut {
+        line(top, middle - 8.);
+        line(middle + 8., floor);
+        for y in [middle - 8., middle + 8.] {
+            let slash = [Point { x: x - 12., y: y + 5. }, Point { x: x + 12., y: y - 5. }];
+            items.push(Item::line(&slash, Paint::line(hue, 1.5)));
+        }
+    } else {
+        line(top, floor);
+    }
+    for (y, way) in [(top, 9.), (floor, -9.)] {
+        for side in [-5., 5.] {
+            items.push(Item::line(
+                &[Point { x, y }, Point { x: x + side, y: y + way }],
+                Paint::line(hue, 1.5),
+            ));
+        }
+    }
+    let words = Text::new(x + 18., middle + letters * 0.36, letters, millimetres(lift(rack)))
+        .font(Font::Mono)
+        .colour(BODY);
+    items.push(Item::Text(words));
+    items
+}
+
+/// "To Reception: T-01, T-02"
+fn runs_from(document: &Document, place: Option<&Id>) -> Vec<String> {
+    let mut to: Vec<(String, Vec<String>, usize)> = Vec::new();
+    let scope = Scope::Area(place.map(Id::as_str));
+    for row in areas::cables_between(document, scope, LengthUnit::default()) {
+        let at = to.iter().position(|(area, ..)| *area == row.to_area).unwrap_or_else(|| {
+            to.push((row.to_area.clone(), Vec::new(), 0));
+            to.len() - 1
+        });
+        to[at].2 += 1;
+        if !row.label.trim().is_empty() {
+            to[at].1.push(line(&row.label, 40));
+        }
+    }
+    to.into_iter()
+        .map(|(area, labels, count)| {
+            let cables = names::plural(count, "cable");
+            match labels.is_empty() {
+                true => format!("To {}: {cables}", short(&area, 60)),
+                false => format!("To {}: {cables}, {}", short(&area, 60), names::few(&labels, 6)),
+            }
+        })
+        .collect()
 }
 
 /// Draws one rack or all of them, front and rear. A unit of the drawing is a
 /// millimetre of the rack.
 pub fn elevation(document: &Document, scope: Scope, options: &ElevationOptions) -> Drawing {
     let fleet = Fleet::new(document);
-    draw_racks(&fleet, &scope_racks(&fleet, scope), options)
+    draw_racks(&fleet, &scope.racks(&fleet), options, Frame::Areas)
 }
 
-fn draw_racks(fleet: &Fleet, racks: &[&Rack], options: &ElevationOptions) -> Drawing {
+/// How racks are set out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Frame {
+    /// As they stand in life, each area with its name round it.
+    Areas,
+    /// The same without the areas.
+    Room,
+    /// One on a sheet of its own. It hangs nearer the floor than in life, so that it can be
+    /// read, and the drawing says so.
+    Sheet,
+}
+
+fn draw_racks(fleet: &Fleet, racks: &[&Rack], options: &ElevationOptions, frame: Frame) -> Drawing {
+    let gap = |rack: &Rack| if frame == Frame::Sheet { lift(rack).min(CUT_LIFT) } else { lift(rack) };
+    let area = |rack: &Rack| fleet.area_at(fleet.place_of(rack.id.as_str())?);
+    let framed = frame == Frame::Areas && !fleet.areas().is_empty();
+    let over = if framed { AREA_HEAD } else { 0. };
+    let says = racks.iter().any(|r| !whereabouts(fleet, r, frame).is_empty());
+    let head = if says { HEAD + WHERE } else { HEAD };
+    // A room is drawn smaller than a rack on its own sheet.
+    let letters = match frame {
+        Frame::Sheet => 17.,
+        Frame::Areas => 30.,
+        Frame::Room => 56.,
+    };
     let full = racks.len() <= MOST_RACKS_IN_FULL;
     let cables = if options.cables && full { Cables::new(fleet) } else { Cables::default() };
-    let tallest = racks.iter().map(|r| cabinet_size(r).1).fold(0., f64::max);
+    let tallest = racks.iter().map(|r| cabinet_size(r).1 + gap(r)).fold(0., f64::max);
     let mut notes: Vec<Vec<Note>> = racks.iter().map(|r| notes_on(fleet.document, r)).collect();
     let reaches: Vec<[f64; 4]> = racks.iter().zip(&notes).map(|(r, n)| reach(n, cabinet_size(r))).collect();
     // Racks of different heights stand on one floor, so they rise together.
     let rise = reaches.iter().map(|r| r[2]).fold(0., f64::max);
     let mut items = Vec::new();
-    let mut x = PADDING;
+    let mut frames: Vec<(usize, f64, f64)> = Vec::new();
+    let floor = PADDING + over + head + rise + tallest;
+    let mut x = PADDING + if framed { AREA_EDGE } else { 0. };
     let mut foot = 0f64;
     for ((rack, notes), [left, right, up, down]) in racks.iter().zip(&mut notes).zip(&reaches) {
         let (width, height) = cabinet_size(rack);
-        let top = PADDING + HEAD + rise + tallest - height;
+        let hang = gap(rack);
+        let top = floor - hang - height;
+        if let Some(own) = area(rack).filter(|_| framed)
+            && frames.last().is_none_or(|(last, ..)| *last != own)
+        {
+            if !frames.is_empty() {
+                x += 2. * AREA_EDGE;
+            }
+            frames.push((own, x, x));
+        }
         x += left;
         let names = if options.names { NAMES } else { 0. };
         // Notes stand between the names and the back of the rack.
@@ -435,9 +597,9 @@ fn draw_racks(fleet: &Fleet, racks: &[&Rack], options: &ElevationOptions) -> Dra
         let gap = if options.names { 0. } else { 40. };
         let span = RULER + width + names + room + if options.rear { gap + RULER + width } else { 0. };
         items.push(Item::placed(
-            Affine::shift(x + RULER, top - HEAD - up),
+            Affine::shift(x + RULER, top - head - up),
             None,
-            title(fleet, rack, span - RULER),
+            title(fleet, rack, span - RULER, frame),
         ));
         let mut faces = vec![(x + RULER, Side::Front, "Front")];
         if options.rear {
@@ -445,7 +607,9 @@ fn draw_racks(fleet: &Fleet, racks: &[&Rack], options: &ElevationOptions) -> Dra
         }
         for (left, side, word) in faces {
             let word = Text::eyebrow(0., -12., 12., word);
-            let mut face = vec![Item::Text(word)];
+            let mut face =
+                if on_wall(rack) { wall(rack, hang, side == Side::Front, letters) } else { Vec::new() };
+            face.push(Item::Text(word));
             face.extend(cabinet(fleet, rack, side, &cables, full));
             items.push(Item::placed(Affine::shift(left, top), None, face));
         }
@@ -470,7 +634,7 @@ fn draw_racks(fleet: &Fleet, racks: &[&Rack], options: &ElevationOptions) -> Dra
             })
             .collect();
         if options.names && !rails.is_empty() {
-            let y = top + height + 26.;
+            let y = floor + 26.;
             items.push(Item::Text(Text::eyebrow(x + RULER, y, 12., "Side rails")));
             let text = Text::new(x + RULER + 110., y, 14., rails.join(", ")).colour(BODY);
             // Notes that hang below the rack keep to the right of this line.
@@ -478,14 +642,53 @@ fn draw_racks(fleet: &Fleet, racks: &[&Rack], options: &ElevationOptions) -> Dra
             items.push(Item::Text(text.fit(wide - 110.)));
             foot = foot.max(34.);
         }
+        if let Some(frame) = frames.last_mut() {
+            frame.2 = x + span;
+        }
         x += span + APART;
     }
-    let mut view = Rect {
-        x: 0.,
-        y: 0.,
-        width: (x - APART + PADDING).max(480.),
-        height: 2. * PADDING + HEAD + rise + tallest + foot,
-    };
+    // The areas go under everything, once it is known how far down it reaches.
+    let runs: Vec<Vec<String>> = frames
+        .iter()
+        .map(|(area, ..)| runs_from(fleet.document, fleet.areas().get(*area).and_then(|a| a.place.as_ref())))
+        .collect();
+    let lines = runs.iter().map(Vec::len).max().unwrap_or(0);
+    let under = foot;
+    if framed {
+        foot += 26. + 20. * lines as f64;
+        x += AREA_EDGE;
+    }
+    let mut rooms = Vec::new();
+    for ((area, from, to), runs) in frames.into_iter().zip(runs) {
+        let Some(row) = fleet.areas().get(area) else { continue };
+        let place = row.place.as_ref().and_then(|id| fleet.document.locations.get(id.as_str()));
+        let (left, width) = (from - AREA_EDGE, to - from + 2. * AREA_EDGE);
+        let hue = colour::or(place.and_then(|p| p.color.as_deref()), [0x8a; 3]);
+        let edge = Paint::fill(mix(WHITE, hue, 0.035)).edge(mix(WHITE, hue, 0.55), 1.8);
+        rooms.push(Item::rect(left, PADDING, width, floor + foot - PADDING + 8., 6., edge));
+        rooms.push(Item::rect(left, PADDING, width, 7., 3., Paint::fill(hue)));
+        let name = Text::new(
+            left + 26.,
+            PADDING + 48.,
+            32.,
+            short(&areas::name(fleet.document, row.place.as_ref()), 60),
+        );
+        rooms.push(Item::Text(name.font(Font::SansSemi).fit(width - 52.)));
+        let count = names::plural(row.racks.len(), "rack");
+        let within = areas::within(fleet.document, row.place.as_ref());
+        let about = if within.is_empty() { count } else { format!("{}  ·  {count}", short(&within, 90)) };
+        rooms.push(Item::Text(
+            Text::new(left + 26., PADDING + 74., 16., about).colour(MUTED).fit(width - 52.),
+        ));
+        for (i, words) in runs.into_iter().enumerate() {
+            let y = floor + under + 26. + 20. * i as f64;
+            rooms.push(Item::Text(Text::new(left + 26., y, 14., words).colour(BODY).fit(width - 52.)));
+        }
+    }
+    rooms.append(&mut items);
+    let mut items = rooms;
+    let mut view =
+        Rect { x: 0., y: 0., width: (x - APART + PADDING).max(480.), height: floor + PADDING + foot };
     if racks.is_empty() {
         view = Rect { x: 0., y: 0., width: 480., height: 240. };
         let text =
@@ -509,6 +712,7 @@ fn document_name(document: &Document) -> String {
 fn stem(document: &Document, scope: Scope, what: &str) -> String {
     let rack = match scope {
         Scope::Rack(id) => document.racks.get(id).map_or("rack".into(), |r| line(&r.name, 60)),
+        Scope::Area(id) => line(&areas::name(document, id.map(Id::from).as_ref()), 60),
         Scope::All => "racks".into(),
     };
     format!("{} {rack} {what}", document.project.name)
@@ -539,11 +743,12 @@ pub fn elevation_png(
     })
 }
 
-/// A page for each rack, turned whichever way shows it larger.
+/// A page for each rack, turned whichever way shows it larger. Racks in areas come area by
+/// area, each after a page about it, and a list of contents when there are several.
 pub fn elevation_pdf(document: &Document, scope: Scope, options: &ElevationOptions, paper: Paper) -> Export {
     let fleet = Fleet::new(document);
-    let mut pages: Vec<Drawing> =
-        scope_racks(&fleet, scope).into_iter().map(|r| elevation_page(&fleet, r, options, paper)).collect();
+    let mut pages =
+        by_area(&fleet, scope, options, paper, |rack| vec![elevation_page(&fleet, rack, options, paper)]);
     if pages.is_empty() {
         pages.push(nothing(document, paper));
     }
@@ -563,8 +768,227 @@ fn nothing(document: &Document, paper: Paper) -> Drawing {
     flow.pages.remove(0)
 }
 
+/// The pages of every rack, area by area, with one about each area first.
+fn by_area(
+    fleet: &Fleet,
+    scope: Scope,
+    options: &ElevationOptions,
+    paper: Paper,
+    mut one: impl FnMut(&Rack) -> Vec<Drawing>,
+) -> Vec<Drawing> {
+    let racks = scope.racks(fleet);
+    if fleet.areas().is_empty() || matches!(scope, Scope::Rack(_)) {
+        return racks.into_iter().flat_map(&mut one).collect();
+    }
+    let rows = areas::area_rows(fleet.document);
+    let mut sections = Vec::new();
+    for (area, row) in fleet.areas().iter().zip(rows) {
+        let own: Vec<&Rack> = racks.iter().copied().filter(|r| row.racks.contains(&r.id)).collect();
+        if own.is_empty() {
+            continue;
+        }
+        progress::check();
+        let mut pages = area_pages(fleet, area.place.as_ref(), &row, &own, options, paper);
+        pages.extend(own.into_iter().flat_map(&mut one));
+        sections.push((row, pages));
+    }
+    if scope != Scope::All || sections.len() < 2 {
+        return sections.into_iter().flat_map(|(_, pages)| pages).collect();
+    }
+    // The list has to know how long it is itself, and says so once it does.
+    let mut first = contents(fleet, &sections, options, paper, 1);
+    first = contents(fleet, &sections, options, paper, first.len());
+    first.extend(sections.into_iter().flat_map(|(_, pages)| pages));
+    first
+}
+
+/// The areas, what each holds and the page it is on, and the cables between them.
+fn contents(
+    fleet: &Fleet,
+    sections: &[(areas::AreaRow, Vec<Drawing>)],
+    options: &ElevationOptions,
+    paper: Paper,
+    before: usize,
+) -> Vec<Drawing> {
+    let mut flow = Flow::new(Page { paper, landscape: true }, "Areas", &fleet.document.project.name);
+    let count: usize = sections.iter().map(|(row, _)| row.racks.len()).sum();
+    flow.section(
+        "Where the racks are",
+        &format!("{} in {}.", names::plural(count, "rack"), names::plural(sections.len(), "area")),
+    );
+    let mut page = before + 1;
+    let rows: Vec<Vec<Cell>> = sections
+        .iter()
+        .map(|(row, pages)| {
+            let at = page;
+            page += pages.len();
+            let mut cells = area_cells(row);
+            cells.push(at.to_string().into());
+            cells
+        })
+        .collect();
+    let mut columns = area_columns();
+    columns.push(Column::mono("Page"));
+    flow.table(&columns, &rows);
+    between(&mut flow, fleet.document, Scope::All, options.unit, false);
+    flow.pages
+}
+
+fn area_columns() -> Vec<Column> {
+    vec![
+        Column::text("Area"),
+        Column::text("In"),
+        Column::mono("Racks"),
+        Column::mono("On a wall"),
+        Column::mono("Units in use"),
+        Column::mono("Power"),
+        Column::mono("Weight"),
+        Column::mono("To other areas"),
+    ]
+}
+
+fn area_cells(row: &areas::AreaRow) -> Vec<Cell> {
+    let some = |yes: bool, text: String| if yes { text } else { String::new() };
+    let swatch = row.colour.as_deref().map(|c| colour::or(Some(c), [0x8a; 3]));
+    vec![
+        Cell { text: short(&row.name, 80), swatch },
+        short(&row.within, 120).into(),
+        row.racks.len().to_string().into(),
+        some(row.on_wall > 0, row.on_wall.to_string()).into(),
+        format!("{} of {}", row.used, row.height).into(),
+        some(row.watts > 0., kilowatts(row.watts)).into(),
+        some(row.weight_kg > 0., format!("{} kg", row.weight_kg.round())).into(),
+        some(row.runs > 0, names::plural(row.runs, "cable")).into(),
+    ]
+}
+
+/// Lists the cables between areas, if there are any. `tick` adds a box to each.
+fn between(flow: &mut Flow, document: &Document, scope: Scope, unit: LengthUnit, tick: bool) {
+    let cables = areas::cables_between(document, scope, unit);
+    if cables.is_empty() {
+        return;
+    }
+    let unknown = cables.iter().filter(|c| c.length.is_empty()).count();
+    let intro = match unknown {
+        0 => names::plural(cables.len(), "cable") + ".",
+        n => format!(
+            "{}. {} not known: measure the way the cable takes.",
+            names::plural(cables.len(), "cable"),
+            if n == 1 { "The length of one is".to_owned() } else { format!("The lengths of {n} are") }
+        ),
+    };
+    flow.section("Between areas", &intro);
+    let place = |rack: String, units: String| if units.is_empty() { rack } else { format!("{rack} {units}") };
+    let rows: Vec<Vec<Cell>> = cables
+        .into_iter()
+        .map(|r| {
+            let hue = colour::or(Some(&r.colour), [0x6b, 0x72, 0x80]);
+            let length = match r.length.as_str() {
+                "" => "not known".to_owned(),
+                number => format!("{number} {}", unit.short()),
+            };
+            let own = [
+                Cell { text: colour::name(hue).to_owned(), swatch: Some(hue) },
+                r.label.into(),
+                r.from_area.into(),
+                place(r.from_rack, r.from_units).into(),
+                r.from.into(),
+                r.to_area.into(),
+                place(r.to_rack, r.to_units).into(),
+                r.to.into(),
+                length.into(),
+            ];
+            let mark = tick.then(|| Cell { text: String::new(), swatch: Some(WHITE) });
+            mark.into_iter().chain(own).collect()
+        })
+        .collect();
+    let mut columns = vec![
+        Column::text("Colour"),
+        Column::mono("Label"),
+        Column::text("Area"),
+        Column::mono("Rack"),
+        Column::mono("From"),
+        Column::text("Area"),
+        Column::mono("Rack"),
+        Column::mono("To"),
+        Column::mono("Length"),
+    ];
+    if tick {
+        columns.insert(0, Column::mono("Done"));
+    }
+    flow.table(&columns, &rows);
+}
+
+/// One area: how its racks stand, what it holds, what to know there, and its cables to
+/// other areas.
+fn area_pages(
+    fleet: &Fleet,
+    place: Option<&Id>,
+    row: &areas::AreaRow,
+    racks: &[&Rack],
+    options: &ElevationOptions,
+    paper: Paper,
+) -> Vec<Drawing> {
+    let title = match place {
+        Some(_) => line(&row.name, 80),
+        None => "Racks without an area".to_owned(),
+    };
+    let page = Page { paper, landscape: true };
+    let mut flow = Flow::new(page, &title, &fleet.document.project.name);
+    if !row.within.is_empty() {
+        flow.paragraph(&row.within, 10., Font::Sans, MUTED, 0.);
+    }
+    for note in row.note.lines().filter(|l| !l.trim().is_empty()).take(40) {
+        flow.paragraph(note, 10., Font::Sans, BODY, 0.);
+    }
+    flow.space(6.);
+    let plain = ElevationOptions { rear: false, names: false, ground: None, ..options.clone() };
+    flow.drawing(draw_racks(fleet, racks, &plain, Frame::Room), page.body().height * 0.44);
+    flow.space(4.);
+    let rows: Vec<Vec<Cell>> = racks
+        .iter()
+        .map(|rack| {
+            let budget = rack_budget(rack, fleet.gear_in(rack.id.as_str()));
+            let of = |used: String, most: Option<String>| match most {
+                Some(most) => format!("{used} of {most}"),
+                None => used,
+            };
+            let kg = |n: f64| format!("{} kg", n.round());
+            [
+                line(&rack.name, 80),
+                mounting::describe(rack).into(),
+                if on_wall(rack) { format!("Wall, {} up", millimetres(lift(rack))) } else { "Floor".into() },
+                format!("{} of {}", budget.used, budget.height),
+                of(kilowatts(budget.watts), budget.max_watts.map(kilowatts)),
+                of(kg(budget.weight_kg), budget.max_weight_kg.map(kg)),
+                rack.depth_mm.filter(|d| d.is_finite()).map_or(String::new(), millimetres),
+            ]
+            .map(Cell::from)
+            .into()
+        })
+        .collect();
+    let columns = [
+        Column::mono("Rack"),
+        Column::text("Kind"),
+        Column::text("Stands"),
+        Column::mono("Units in use"),
+        Column::mono("Power"),
+        Column::mono("Weight"),
+        Column::mono("Depth"),
+    ];
+    flow.section("Racks", "");
+    flow.table(&columns, &rows);
+    between(&mut flow, fleet.document, Scope::Area(place.map(Id::as_str)), options.unit, false);
+    flow.pages
+}
+
 fn elevation_page(fleet: &Fleet, rack: &Rack, options: &ElevationOptions, paper: Paper) -> Drawing {
-    let drawing = draw_racks(fleet, &[rack], &ElevationOptions { ground: Some(WHITE), ..options.clone() });
+    let drawing = draw_racks(
+        fleet,
+        &[rack],
+        &ElevationOptions { ground: Some(WHITE), ..options.clone() },
+        Frame::Sheet,
+    );
     let ratio = |body: Rect| (body.width / drawing.view.width).min(body.height / drawing.view.height);
     let [upright, turned] = [false, true].map(|landscape| Page { paper, landscape });
     let page = if ratio(turned.body()) > ratio(upright.body()) { turned } else { upright };
@@ -659,7 +1083,7 @@ fn packet_pages(
     unit: LengthUnit,
 ) -> Vec<Drawing> {
     let fleet = Fleet::new(document);
-    let racks = scope_racks(&fleet, scope);
+    let racks = scope.racks(&fleet);
     let mut pages = Vec::new();
     let page = Page { paper, landscape: true };
     let project = &document.project.name;
@@ -669,9 +1093,10 @@ fn packet_pages(
             by_rack.entry(rack.as_str()).or_default().extend(note_text(blocks));
         }
     }
-    for rack in &racks {
+    let options = ElevationOptions { unit, ..ElevationOptions::default() };
+    let mut one = |rack: &Rack| {
         progress::check();
-        pages.push(elevation_page(&fleet, rack, &ElevationOptions::default(), paper));
+        let mut pages = vec![elevation_page(&fleet, rack, &options, paper)];
         let mut notes: Vec<String> =
             filled(rack.notes.as_deref()).into_iter().flat_map(str::lines).map(str::to_owned).collect();
         notes.extend(by_rack.remove(rack.id.as_str()).unwrap_or_default());
@@ -683,16 +1108,22 @@ fn packet_pages(
             }
             pages.append(&mut flow.pages);
         }
-    }
+        pages
+    };
+    pages.extend(by_area(&fleet, scope, &options, paper, &mut one));
 
     let tick = || Cell { text: String::new(), swatch: Some(WHITE) };
     let cables = schedules::cable_rows(document, scope, unit);
     let title = match (scope, racks.first()) {
         (Scope::Rack(_), Some(rack)) => format!("{} cabling and power", rack.name),
+        (Scope::Area(place), _) => {
+            format!("{} cabling and power", areas::name(document, place.map(Id::from).as_ref()))
+        }
         _ => "Cabling and power".to_owned(),
     };
     let mut flow = Flow::new(page, &title, project);
     let missing = |flow: &mut Flow, text: &str| flow.paragraph(text, 9., Font::Sans, MUTED, 0.);
+    between(&mut flow, document, scope, unit, true);
     flow.section(
         "Patch cables",
         &format!(
@@ -893,6 +1324,7 @@ mod tests {
             names: false,
             cables: false,
             ground: None,
+            unit: LengthUnit::Metres,
             author: String::new(),
         };
         for options in [&all, &plain] {
@@ -922,5 +1354,108 @@ mod tests {
         }
         inside(&elevation(&d, Scope::All, &ElevationOptions::default()));
         inside(&elevation(&d, Scope::Rack("ra"), &ElevationOptions { names: false, ..Default::default() }));
+    }
+
+    /// A school with a floor rack and three wall cabinets, each in its own area.
+    fn school() -> Document {
+        let mut d = Document::new("Alder School");
+        nexmap_rack::templates::template("site-school").unwrap().add_to(&mut d);
+        d
+    }
+
+    fn all_pages(d: &Document, scope: Scope) -> Vec<Vec<String>> {
+        let fleet = Fleet::new(d);
+        let options = ElevationOptions { unit: LengthUnit::Metres, ..Default::default() };
+        let one = |rack: &Rack| vec![elevation_page(&fleet, rack, &options, Paper::A4)];
+        let pages = by_area(&fleet, scope, &options, Paper::A4, one);
+        pages.iter().map(|p| words(p).into_iter().map(str::to_owned).collect()).collect()
+    }
+
+    #[test]
+    fn a_drawing_goes_area_by_area_after_a_list_that_names_the_right_pages() {
+        let d = school();
+        let pages = all_pages(&d, Scope::All);
+        let first = &pages[0];
+        assert!(first.contains(&"Where the racks are".to_owned()));
+        let rows = areas::area_rows(&d);
+        let names: Vec<&str> = rows.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, ["Comms room", "Library", "Science block", "Sports hall"]);
+        for name in names {
+            let at = first.iter().position(|w| w == name).unwrap();
+            let page: usize = first[at..].iter().find_map(|w| w.parse().ok().filter(|n| *n > 1)).unwrap();
+            assert_eq!(pages[page - 1][0], name, "page {page}");
+        }
+        // One area alone needs no list, and brings nothing of the others.
+        let hall = rows[3].place.as_ref().map(Id::as_str);
+        let one = all_pages(&d, Scope::Area(hall));
+        assert_eq!(one[0][0], "Sports hall");
+        assert_eq!(one.len(), 2);
+        assert!(one[0].iter().any(|w| w.contains("Bring a ladder")));
+        assert!(one[0].contains(&"210 m".to_owned()));
+        // Without places it is as it always was: a page for each rack.
+        let mut plain = d.clone();
+        for id in d.racks.ids() {
+            plain.racks.update(id.as_str(), |r| r.location_id = None);
+        }
+        assert_eq!(all_pages(&plain, Scope::All).len(), 4);
+    }
+
+    #[test]
+    fn a_cable_between_areas_without_a_length_is_said_to_have_none() {
+        let mut d = school();
+        for id in d.rack_cables.ids().cloned().collect::<Vec<_>>() {
+            d.rack_cables.update(id.as_str(), |c| c.length_ft = None);
+        }
+        let first = &all_pages(&d, Scope::All)[0];
+        assert_eq!(first.iter().filter(|w| *w == "not known").count(), 6);
+        let packet = packet_pages(&d, Scope::All, Paper::A4, &Stamp::from(""), LengthUnit::Feet);
+        assert!(
+            packet.iter().any(|p| words(p).iter().any(|w| w.contains("Cabling and power"))
+                && words(p).contains(&"not known"))
+        );
+    }
+
+    #[test]
+    fn a_wall_rack_is_drawn_and_said_to_hang() {
+        let mut d = school();
+        let id = d.racks.iter().find(|r| r.name == "Library").unwrap().id.clone();
+        d.racks.update(id.as_str(), |r| r.floor_mm = Some(1234.));
+        for scope in [Scope::All, Scope::Rack(id.as_str())] {
+            let drawing = elevation(&d, scope, &ElevationOptions::default());
+            inside(&drawing);
+            assert!(words(&drawing).contains(&"1,234 mm"));
+        }
+        let page = all_pages(
+            &d,
+            Scope::Area(d.racks.get(id.as_str()).unwrap().location_id.as_ref().map(Id::as_str)),
+        );
+        assert!(page[0].contains(&"Wall, 1,234 mm up".to_owned()));
+        assert!(page[1].iter().any(|w| w.contains("On the wall, 1,234 mm above the floor")));
+    }
+
+    #[test]
+    fn odd_areas_draw_without_trouble() {
+        let mut d = school();
+        let ids: Vec<Id> = d.locations.ids().cloned().collect();
+        for (i, id) in ids.iter().enumerate() {
+            d.locations.update(id.as_str(), |l| {
+                l.name = ["", "\u{0}\n", "A very long name ".repeat(60).as_str()][i % 3].to_owned();
+                l.color = Some("nonsense".into());
+                l.notes = Some("line\n".repeat(5000));
+            });
+        }
+        for id in d.racks.ids().cloned().collect::<Vec<_>>() {
+            d.racks.update(id.as_str(), |r| (r.floor_mm, r.depth_mm) = (Some(f64::MAX), Some(f64::NAN)));
+        }
+        inside(&elevation(&d, Scope::All, &ElevationOptions::default()));
+        assert!(!elevation_pdf(&d, Scope::All, &ElevationOptions::default(), Paper::Letter).bytes.is_empty());
+        assert!(
+            !elevation_pdf(&d, Scope::Area(Some("gone")), &ElevationOptions::default(), Paper::A4)
+                .bytes
+                .is_empty()
+        );
+        assert!(
+            !elevation_pdf(&d, Scope::Area(None), &ElevationOptions::default(), Paper::A4).bytes.is_empty()
+        );
     }
 }

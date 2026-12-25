@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use nexmap_art::Rgb;
 use nexmap_engine::{LengthUnit, topology::display_name};
 use nexmap_model::{Device, DeviceType, Document, Id, Mount, PortRef, RackCable};
-use nexmap_rack::{Side, racks_in_order, schedules::device_path, trace::wired_through};
+use nexmap_rack::{Side, areas::area_of, racks_in_order, schedules::device_path, trace::wired_through};
 
 use super::LabelScope;
 use crate::{colour, names};
@@ -166,6 +166,10 @@ impl<'a> Index<'a> {
             // A cloud or a laptop has nothing to stick a label on.
             LabelScope::All => racked(d),
             LabelScope::Rack(id) => d.rack_id.as_ref() == Some(id),
+            LabelScope::Area(place) => {
+                let rack = d.rack_id.as_ref().and_then(|r| self.document.racks.get(r.as_str()));
+                rack.is_some_and(|r| area_of(self.document, r).map(|l| &l.id) == place.as_ref())
+            }
             LabelScope::Devices(ids) => ids.contains(&d.id),
         };
         self.ordered.iter().filter(covers).copied().collect()
@@ -458,5 +462,19 @@ mod tests {
         let f = Fields { qr: true, ..Fields::default() };
         let all = labels(&design(), Kind::Cables, &LabelScope::All, f, false);
         assert!(all.iter().any(|l| l.qr.as_deref() == Some("HQ/28/Rack A/SW01/Gi1/0/1")));
+    }
+
+    #[test]
+    fn labels_of_one_area_are_those_of_its_racks() {
+        let mut d = Document::new("t");
+        nexmap_rack::templates::template("site-company").unwrap().add_to(&mut d);
+        let place = d.locations.iter().find(|l| l.name == "Reception").map(|l| l.id.clone());
+        let names = |scope: LabelScope| labels(&d, Kind::Devices, &scope, Fields::default(), false).len();
+        assert_eq!((names(LabelScope::All), names(LabelScope::Area(place.clone()))), (13, 4));
+        assert_eq!(names(LabelScope::Area(None)), 0);
+        // The two cables to the server room are labelled at this end only, if asked.
+        let ends =
+            |near| labels(&d, Kind::Cables, &LabelScope::Area(place.clone()), Fields::default(), near).len();
+        assert_eq!((ends(false), ends(true)), (20, 18));
     }
 }

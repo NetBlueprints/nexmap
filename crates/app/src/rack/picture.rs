@@ -36,7 +36,7 @@ impl Racks {
                 // The designer leaves room below for its tools. There are none here.
                 let mut room = bounds;
                 room.size.height += px(44.);
-                look.view = paint::fit(&floor, &look, room);
+                look.view = paint::fit(&floor, None, &look, room);
                 look.detail = Detail::Low.for_zoom(look.view.scale * UNIT_MM);
                 paint::paint(&floor, None, &look, &mut faces.borrow_mut(), bounds, window, cx);
             },
@@ -57,6 +57,8 @@ pub fn cut_down(document: &Document) -> Document {
     small.devices.extend(
         document.devices.iter().filter(|d| d.rack_id.as_ref().is_some_and(|r| racks.contains(r))).cloned(),
     );
+    // Racks in different areas stand apart in the picture too.
+    small.locations = document.locations.clone();
     small
 }
 

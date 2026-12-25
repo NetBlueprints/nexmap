@@ -4,8 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## 0.3.1
 
-Two designers side by side, things that did not work as they should, and cable lengths in
-metres.
+Two designers side by side, racks on walls and in several rooms, things that did not work as
+they should, and cable lengths in metres.
 
 ### Network diagrams and rack designs
 
@@ -25,6 +25,30 @@ metres.
 - Export opens on the rack drawing for a design that is only racks. Its documentation and
   handoff package leave out the empty diagram, and comparing shows the racks then and now.
 - A server joined to two switches is no longer called a loop.
+
+### Racks on a wall, and in several rooms
+
+- **Racks hang on the wall.** Under **Where it is**, choose **On the floor** or **On a wall**,
+  whether a wall cabinet is fixed, swings out or is open, and how high it hangs. It is drawn
+  on its wall at that height, to scale beside floor racks, also in 3D and on every drawing.
+  Wall cabinets in older designs do so at once.
+- New kinds: wall cabinets of 4, 9, 15 and 18 units, an open wall frame and an open 4-post
+  frame. The suggestions mention a rack that is too heavy for its wall or whose limit nobody
+  knows, gear deeper than the cabinet, and gear nobody can reach behind it.
+- **Areas** show which room each rack is in. Make one with a name and, if you like, a colour,
+  and drag racks into it. Close an area, look at one alone, move a whole one, or see an
+  overview of all. Areas are the rooms in **Places**, so labels, lists and **Colour by
+  location** agree, and racks that have a place stand in its area at once.
+- **Cables between areas** leave one and enter the other, and say where they go. NexMap does
+  not guess their length: it asks, and says "not known" until then. The lists have **Areas**
+  and **Between areas**.
+- Rack drawings, install packets and documentation go area by area, with a list of contents,
+  what each area holds, its note and its cables to others. Lists and labels can be limited to
+  one area.
+- Five sites to start from: a small company, an office on two floors, a shop, a warehouse and
+  a school.
+- Places can have a colour. A design that uses that, or a height above the floor, opens in
+  0.3.0 but not in 0.1.0 or 0.2.0. Every other design still opens there.
 
 ### Everything else
 

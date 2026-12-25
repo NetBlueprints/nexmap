@@ -12,8 +12,8 @@ mod order;
 mod route;
 
 pub use build::{
-    Art, Block, CORD_LAYER_MM, Drawing, Face, FaceShot, Flank, Hit, Layer, PortPlace, RackSolid, Room, Sheet,
-    Stuff, Thing, Unit,
+    AreaFloor, Art, Block, CORD_LAYER_MM, Drawing, Face, FaceShot, Flank, Hit, Layer, PortPlace, RackSolid,
+    Room, Sheet, Stuff, Thing, Unit,
 };
 pub use camera::{Camera, Frame, Gaps, MAX_PITCH, MIN_PITCH, NEAR, Outlook, clip_near};
 pub use order::{Box3, Order, Piece};

@@ -155,10 +155,11 @@ pub fn rules(document: &Document) -> Export {
 /// "cables", or "CR1-A cables" for one rack.
 fn suffix(document: &Document, scope: RackScope, what: &str) -> String {
     let rack = match scope {
-        RackScope::Rack(id) => document.racks.get(id).map(|r| r.name.as_str()),
+        RackScope::Rack(id) => document.racks.get(id).map(|r| r.name.clone()),
+        RackScope::Area(id) => Some(nexmap_rack::areas::name(document, id.map(Id::from).as_ref())),
         RackScope::All => None,
     };
-    rack.map_or(what.to_owned(), |r| format!("{} {what}", names::line(r, 60)))
+    rack.map_or(what.to_owned(), |r| format!("{} {what}", names::line(&r, 60)))
 }
 
 /// Every patch cable: rack, unit and port at both ends, colour, label and length.
@@ -179,6 +180,8 @@ pub fn cable_schedule(document: &Document, scope: RackScope, unit: LengthUnit) -
         "route",
         "from_path",
         "to_path",
+        "from_area",
+        "to_area",
     ];
     let rows = schedules::cable_rows(document, scope, unit);
     let rows = rows.iter().map(|r| {
@@ -197,9 +200,49 @@ pub fn cable_schedule(document: &Document, scope: RackScope, unit: LengthUnit) -
             &r.route,
             &r.from_path,
             &r.to_path,
+            &r.from_area,
+            &r.to_area,
         ]
     });
     file(document, &suffix(document, scope, "cables"), table(&titles, rows))
+}
+
+/// Every area with what it holds. Empty without areas.
+pub fn areas(document: &Document) -> Export {
+    let number = |n: f64| if n > 0. { format!("{}", (n * 10.).round() / 10.) } else { String::new() };
+    let rows: Vec<Vec<String>> = nexmap_rack::areas::area_rows(document)
+        .into_iter()
+        .map(|r| {
+            let racks = r.racks.iter().filter_map(|id| Some(document.racks.get(id.as_str())?.name.as_str()));
+            vec![
+                r.name,
+                r.within,
+                racks.collect::<Vec<_>>().join("; "),
+                r.on_wall.to_string(),
+                r.used.to_string(),
+                r.height.to_string(),
+                number(r.watts),
+                number(r.weight_kg),
+                r.runs.to_string(),
+                r.unmeasured.to_string(),
+                r.note,
+            ]
+        })
+        .collect();
+    let titles = [
+        "area",
+        "in",
+        "racks",
+        "on_a_wall",
+        "units_used",
+        "units",
+        "watts",
+        "weight_kg",
+        "cables_to_other_areas",
+        "of_those_without_length",
+        "note",
+    ];
+    file(document, "areas", table(&titles, borrow(&rows)))
 }
 
 /// Which outlet every power cord goes to.

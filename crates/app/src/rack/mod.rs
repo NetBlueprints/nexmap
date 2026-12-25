@@ -1,6 +1,7 @@
 //! The rack designer: the racks of an open project, what is in them, how they
 //! are powered and cabled, and what to put right.
 
+mod areas;
 mod bits;
 mod changes;
 mod checks;
@@ -23,6 +24,7 @@ mod screen;
 mod shots;
 mod stage;
 mod view;
+mod zones;
 
 #[path = "../rack3d/mod.rs"]
 mod space;

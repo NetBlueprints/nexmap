@@ -299,10 +299,11 @@ impl RackDesigner {
                     .min_w_0()
                     .flex_shrink(1.)
                     .overflow_x_scroll()
-                    .children(racks.into_iter().map(|(id, name)| {
-                        let on = self.rack.as_ref() == Some(&id);
+                    .children(racks.into_iter().enumerate().flat_map(|(i, (id, name))| {
+                        let area = self.area_tab(i, cx).map(IntoElement::into_any_element);
+                        let on = self.rack.as_ref() == Some(&id) && self.area.is_none();
                         let to = id.clone();
-                        div()
+                        let tab = div()
                             .id(key("rack-tab", super::library::element_name(&id)))
                             .role(Role::Tab)
                             .aria_label(name.clone())
@@ -325,13 +326,18 @@ impl RackDesigner {
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.clear_selection(cx);
                                 this.go_to_rack(to.clone(), cx);
-                            }))
+                            }));
+                        area.into_iter().chain([tab.into_any_element()]).collect::<Vec<_>>()
                     })),
             )
             .child(
                 tool("rack-add", Icon::Plus, "Add a rack", false)
                     .mx_1()
                     .on_click(cx.listener(|this, _, window, cx| this.open_templates(window, cx))),
+            )
+            .child(
+                tool("rack-new-area", Icon::Location, "New area", false)
+                    .on_click(cx.listener(|this, _, window, cx| this.open_new_area(window, cx))),
             )
             .child(div().flex_1())
             .child(div().flex_none().overflow_hidden().px_4().children(self.render_summary(cx)))
@@ -407,6 +413,7 @@ fn more(menu: PopupMenu, empty: bool, alone: bool) -> PopupMenu {
         menu.menu_with_icon("Export", icon(Icon::Export), Box::new(crate::editor::Export))
             .separator()
             .menu_with_icon("Paste a parts list", icon(Icon::Paste), Box::new(c::PasteParts))
+            .menu_with_icon("New area", icon(Icon::Location), Box::new(c::NewArea))
             .menu_with_icon("Clone this rack", icon(Icon::Duplicate), Box::new(c::CloneRack))
             .menu_with_icon("Connect ports", icon(Icon::Port), Box::new(c::ConnectPorts))
             // What joins the two sides says nothing to a design that is only racks.
@@ -522,7 +529,9 @@ impl Render for RackDesigner {
                                         .relative()
                                         .flex_1()
                                         .min_h_0()
-                                        .child(if self.space.on {
+                                        .child(if self.shows_cards() {
+                                            self.render_cards(cx).into_any_element()
+                                        } else if self.space.on {
                                             self.show_room(cx).into_any_element()
                                         } else {
                                             self.render_stage(cx).into_any_element()

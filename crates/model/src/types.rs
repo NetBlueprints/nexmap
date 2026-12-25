@@ -28,12 +28,12 @@ entity!(Layer, Device, Link, Vlan, Subnet, View, Location, Rack, RackCable, Cust
 /// Declares a closed set of words that tolerates words it does not know, so
 /// opening and saving a newer file keeps them.
 macro_rules! vocabulary {
-    ($(#[$meta:meta])* $name:ident { $($variant:ident = $text:literal),* $(,)? }) => {
+    ($(#[$meta:meta])* $name:ident { $($(#[$about:meta])* $variant:ident = $text:literal),* $(,)? }) => {
         $(#[$meta])*
         #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
         #[serde(from = "String", into = "String")]
         pub enum $name {
-            $($variant,)*
+            $($(#[$about])* $variant,)*
             /// A value this version does not know, kept as written.
             Other(Box<str>),
         }
@@ -192,7 +192,21 @@ vocabulary! { Arrow { None = "none", End = "end", Both = "both" } }
 vocabulary! { LineStyle { Solid = "solid", Dashed = "dashed" } }
 vocabulary! { Routing { Straight = "straight", Orthogonal = "orthogonal", Curved = "curved" } }
 vocabulary! { Projection { Flat = "flat", Iso = "iso", Blueprint = "blueprint" } }
-vocabulary! { PostType { TwoPost = "two-post", FourPost = "four-post", Wall = "wall" } }
+vocabulary! {
+    /// How a rack is built, and so whether it stands on the floor or hangs on a wall.
+    PostType {
+        TwoPost = "two-post",
+        FourPost = "four-post",
+        /// Four posts with no sides or doors.
+        OpenFrame = "open-frame",
+        /// A cabinet screwed to a wall. Its back cannot be reached.
+        Wall = "wall",
+        /// A wall cabinet hinged at its back plate, which swings out to show its rear.
+        WallSwing = "wall-swing",
+        /// A bare frame on a wall.
+        WallOpen = "wall-open",
+    }
+}
 vocabulary! {
     LocationKind { Site = "site", Building = "building", Floor = "floor", Room = "room", Row = "row" }
 }
@@ -821,6 +835,9 @@ pub struct Location {
     pub code: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notes: Option<String>,
+    /// The colour of its area in the rack designer, and of what is in it. Since format 9.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
     #[serde(flatten)]
     pub other: Other,
 }
@@ -850,6 +867,9 @@ pub struct Rack {
     pub max_weight_kg: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub depth_mm: Option<f64>,
+    /// How far the lowest edge of a rack on a wall is above the floor. Since format 9.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub floor_mm: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub order: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

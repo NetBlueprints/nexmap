@@ -29,7 +29,7 @@ use nexmap_plan::{
     colour::ColourBy,
     redact::{Dropped, RedactOptions, redact},
 };
-use nexmap_rack::{racks_in_order, schedules::Scope as RackScope};
+use nexmap_rack::{Fleet, schedules::Scope as RackScope};
 
 use super::save::count;
 
@@ -181,6 +181,8 @@ pub enum Reach {
     All,
     Selection,
     Rack(Id),
+    /// The racks of one area, or those that have none.
+    Area(Option<Id>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -367,14 +369,13 @@ impl Choices {
         match self.covers() {
             Reach::All => Scope::Whole,
             Reach::Selection => Scope::Only(self.selection.clone()),
-            Reach::Rack(rack) => Scope::Only(
-                design
-                    .devices
-                    .iter()
-                    .filter(|d| d.rack_id.as_ref() == Some(&rack))
-                    .map(|d| d.id.clone())
-                    .collect(),
-            ),
+            reach => {
+                let racks: Vec<&Id> =
+                    racked(&reach).racks(&Fleet::new(design)).into_iter().map(|r| &r.id).collect();
+                let inside =
+                    |d: &&nexmap_model::Device| d.rack_id.as_ref().is_some_and(|r| racks.contains(&r));
+                Scope::Only(design.devices.iter().filter(inside).map(|d| d.id.clone()).collect())
+            }
         }
     }
 
@@ -409,6 +410,7 @@ impl Choices {
             cables: self.cables,
             names: self.names,
             ground: (self.ground != Ground::Clear).then_some([255; 3]),
+            unit: self.unit,
             author: self.author.clone(),
         }
     }
@@ -418,6 +420,7 @@ impl Choices {
             Reach::All => LabelScope::All,
             Reach::Selection => LabelScope::Devices(self.selection.clone()),
             Reach::Rack(rack) => LabelScope::Rack(rack),
+            Reach::Area(place) => LabelScope::Area(place),
         }
     }
 
@@ -488,6 +491,7 @@ impl Choices {
 fn racked(reach: &Reach) -> RackScope<'_> {
     match reach {
         Reach::Rack(rack) => RackScope::Rack(rack.as_str()),
+        Reach::Area(place) => RackScope::Area(place.as_ref().map(Id::as_str)),
         _ => RackScope::All,
     }
 }
@@ -655,11 +659,16 @@ pub fn preview(design: &Document) -> Result<Option<Shown>, String> {
 
 fn sketch_racks(design: &Document, choices: &Choices) -> Result<Shown, String> {
     let reach = choices.covers();
-    // The first rack stands for them all on a page, as each has a page of its own.
+    // The first rack stands for them all on a page, as each has a page of its own. So does
+    // the first area.
     let paged = choices.kind == Kind::InstallPacket || choices.rack_picture == RackPicture::Pdf;
-    let first = racks_in_order(design).first().map(|r| r.id.clone());
+    let fleet = Fleet::new(design);
+    let first = match fleet.areas().first() {
+        Some(area) => Some(Reach::Area(area.place.clone())),
+        None => fleet.racks().first().map(|r| Reach::Rack(r.id.clone())),
+    };
     let reach = match (reach, first) {
-        (Reach::All, Some(first)) if paged => Reach::Rack(first),
+        (Reach::All, Some(first)) if paged => first,
         (reach, _) => reach,
     };
     let options =

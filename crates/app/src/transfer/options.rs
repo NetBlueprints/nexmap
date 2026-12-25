@@ -179,7 +179,7 @@ impl ExportWindow {
                 if c.covers() != Reach::All =>
             {
                 out.push(
-                    quiet("Cables that run to other racks are included, with the far rack named.", cx)
+                    quiet("Cables that leave it are included, with the far rack named.", cx)
                         .into_any_element(),
                 );
             }
@@ -196,6 +196,7 @@ impl ExportWindow {
         if !racks_only && self.selected > 0 {
             picks.push((Reach::Selection, format!("What is selected ({})", self.selected).into()));
         }
+        picks.extend(self.areas.iter().map(|(id, name)| (Reach::Area(id.clone()), name.clone())));
         picks.extend(
             self.racks.iter().map(|(id, name)| (Reach::Rack(id.clone()), format!("Rack {name}").into())),
         );

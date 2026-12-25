@@ -178,7 +178,7 @@ pub fn load_any(bytes: &[u8]) -> Result<Loaded, LoadError> {
         document,
         origin,
         newer: (version > SCHEMA_VERSION).then_some(version),
-        migrated_from: (version < SCHEMA_VERSION).then_some(version),
+        migrated_from: (version < PLAIN_VERSION).then_some(version),
         repair_count: tally.total(),
         repairs: tally.describe(),
     })
@@ -193,7 +193,18 @@ pub fn to_json(document: &Document) -> serde_json::Result<String> {
     to_json_within(document, MAX_BYTES)
 }
 
+/// Whether a design has anything that came with the newest format.
+fn is_plain(document: &Document) -> bool {
+    document.racks.iter().all(|r| r.floor_mm.is_none())
+        && document.locations.iter().all(|l| l.color.is_none())
+}
+
 fn to_json_within(document: &Document, limit: usize) -> serde_json::Result<String> {
+    let mut plain = None;
+    if document.schema_version == SCHEMA_VERSION && is_plain(document) {
+        plain = Some(Document { schema_version: PLAIN_VERSION, min_reader: None, ..document.clone() });
+    }
+    let document = plain.as_ref().unwrap_or(document);
     let bytes = match write(document, PrettyFormatter::new(), limit) {
         Err(e) if e.is_io() => write(document, CompactFormatter, limit)
             .map_err(|e| if e.is_io() { refuse(format!("is larger than {} MB", limit >> 20)) } else { e })?,
@@ -617,6 +628,7 @@ const RACK: &[(&str, Rule)] = &[
     ("maxWatts", ANY),
     ("maxWeightKg", ANY),
     ("depthMm", ANY),
+    ("floorMm", ANY),
     ("order", ANY),
     ("hideFaceplateText", Flag),
 ];
@@ -629,6 +641,7 @@ const LOCATION: &[(&str, Rule)] = &[
     ("parentId", Reference),
     ("code", Text),
     ("notes", Text),
+    ("color", Colour),
 ];
 const VIEW: &[(&str, Rule)] = &[("name", TextOr("")), ("projection", Text)];
 const RULE: &[(&str, Rule)] =

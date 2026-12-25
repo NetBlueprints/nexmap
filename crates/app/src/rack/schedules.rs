@@ -14,12 +14,14 @@ use nexmap_art::Icon;
 use nexmap_engine::LengthUnit;
 use nexmap_model::{Document, Id};
 use nexmap_rack::{
+    areas,
     power::kilowatts,
     reconcile::Settle,
     schedules::{Scope, bill_of_materials, cable_rows, power_cord_rows, power_source_rows},
 };
 
 use super::{
+    areas::Covers,
     bits::{segments, tool},
     compare,
     palette::hex,
@@ -49,6 +51,8 @@ pub struct Line {
     stands: Option<Tone>,
     ways: Vec<Settle>,
     objects: Vec<Id>,
+    /// Set for an area, by its place.
+    area: Option<Option<Id>>,
 }
 
 /// A list ready to show.
@@ -69,8 +73,8 @@ const fn code(name: &'static str, share: f32) -> Column {
 }
 
 impl Table {
-    pub fn new(document: &Document, kind: Schedule, rack: Option<&str>, unit: LengthUnit) -> Self {
-        let scope = rack.map_or(Scope::All, Scope::Rack);
+    pub fn new(document: &Document, kind: Schedule, scope: Scope, unit: LengthUnit) -> Self {
+        let alone = matches!(scope, Scope::Rack(_));
         let plain = |cells: Vec<String>| Line {
             cells: cells.into_iter().map(SharedString::from).collect(),
             colour: None,
@@ -78,6 +82,7 @@ impl Table {
             stands: None,
             ways: Vec::new(),
             objects: Vec::new(),
+            area: None,
         };
         let mut total = None;
         let mut additions = Vec::new();
@@ -95,9 +100,11 @@ impl Table {
                 cable_rows(document, scope, unit)
                     .into_iter()
                     .map(|r| {
+                        let between = r.is_between();
                         let to =
                             if r.cross_rack.is_empty() { r.to } else { format!("{} · {}", r.to, r.to_rack) };
                         let length = match r.length.as_str() {
+                            "" if between => "not known".to_owned(),
                             "" => "–".to_owned(),
                             number => format!("{number} {}", unit.short()),
                         };
@@ -138,6 +145,73 @@ impl Table {
                     .map(|r| plain(vec![r.rack, r.source, r.feed, r.rating, r.load, r.failover, r.status]))
                     .collect(),
             ),
+            Schedule::Areas => {
+                // They are for all of the design, whichever rack is in hand.
+                let some = |yes: bool, text: String| if yes { text } else { "–".into() };
+                let rows = areas::area_rows(document).into_iter().map(|r| Line {
+                    colour: r.colour.clone().map(Into::into),
+                    area: Some(r.place.clone()),
+                    ..plain(vec![
+                        r.name,
+                        r.within,
+                        match r.on_wall {
+                            0 => r.racks.len().to_string(),
+                            n => format!("{}, {n} on a wall", r.racks.len()),
+                        },
+                        format!("{}/{}U", r.used, r.height),
+                        some(r.watts > 0., kilowatts(r.watts)),
+                        some(r.weight_kg > 0., format!("{:.0} kg", r.weight_kg)),
+                        some(r.runs > 0, r.runs.to_string()),
+                        r.note.lines().collect::<Vec<_>>().join(" "),
+                    ])
+                });
+                let columns = vec![
+                    self::words("Area", 1.6),
+                    self::words("In", 1.4),
+                    code("Racks", 1.1),
+                    code("Units", 0.8),
+                    code("Power", 0.8),
+                    code("Weight", 0.8),
+                    code("Cables out", 0.8),
+                    self::words("Note", 2.2),
+                ];
+                (columns, rows.collect())
+            }
+            Schedule::Between => {
+                let list = areas::cables_between(document, scope, unit);
+                let unknown = list.iter().filter(|r| r.length.is_empty()).count();
+                if unknown > 0 {
+                    let need = if unknown == 1 { "needs a length" } else { "need a length" };
+                    total = Some(format!("{} · {unknown} {need}", list.len()));
+                }
+                let columns = vec![
+                    self::words("Label", 0.9),
+                    self::words("Area", 1.3),
+                    code("From", 2.),
+                    self::words("Area", 1.3),
+                    code("To", 2.),
+                    code("Length", 0.9),
+                ];
+                let place = |port: String, rack: String| {
+                    if rack.is_empty() { port } else { format!("{port} · {rack}") }
+                };
+                let rows = list.into_iter().map(|r| Line {
+                    colour: Some(r.colour.into()),
+                    cable: Some(r.cable),
+                    ..plain(vec![
+                        r.label,
+                        r.from_area,
+                        place(r.from, r.from_rack),
+                        r.to_area,
+                        place(r.to, r.to_rack),
+                        match r.length.as_str() {
+                            "" => "not known".into(),
+                            number => format!("{number} {}", unit.short()),
+                        },
+                    ])
+                });
+                (columns, rows.collect())
+            }
             Schedule::Compare => {
                 let (lines, words) = compare::list(document, scope);
                 total = Some(words);
@@ -206,7 +280,7 @@ impl Table {
         };
         let mut table = Self { kind, columns, rows, total, additions };
         // One rack's own name on every line says nothing.
-        if rack.is_some() && table.columns.first().is_some_and(|c| c.name == "Rack") {
+        if alone && table.columns.first().is_some_and(|c| c.name == "Rack") {
             table.columns.remove(0);
             for row in &mut table.rows {
                 if !row.cells.is_empty() {
@@ -225,6 +299,8 @@ impl Table {
             Schedule::Compare => {
                 "Nothing to compare yet. It needs links between racked devices, or cables in the racks."
             }
+            Schedule::Areas => "No areas yet. Make one, and put racks in it.",
+            Schedule::Between => "No cable runs between two areas.",
             Schedule::Materials => "Nothing to buy yet. Gear you add is listed here.",
         }
     }
@@ -234,6 +310,11 @@ impl RackDesigner {
     /// The list that is open below the racks.
     pub fn open_schedule(&self) -> Option<Schedule> {
         self.schedule
+    }
+
+    /// The lines of the open list, as a screen reader says them. Used by tests.
+    pub fn schedule_words(&self) -> Vec<String> {
+        self.table.iter().flat_map(|t| &t.rows).map(|r| r.cells.join(", ")).collect()
     }
 
     pub fn show_schedule(&mut self, schedule: Option<Schedule>, cx: &mut Context<Self>) {
@@ -274,6 +355,27 @@ impl RackDesigner {
             }
             Some(table) => self.table(table.clone(), cx).into_any_element(),
         };
+        let grouped = self.has_areas();
+        let reach: &[(u8, &str)] = match (grouped, wide) {
+            (true, true) => &[(0, "This rack"), (1, "This area"), (2, "All racks")],
+            (true, false) => &[(0, "Rack"), (1, "Area"), (2, "All")],
+            _ => &[(0, "This rack"), (2, "All racks")],
+        };
+        // Short names where there is little room, or the lists about areas take some.
+        let long = wide && !grouped;
+        let mut kinds = vec![
+            (Schedule::Cables, "Cables"),
+            (Schedule::Cords, if long { "Power cords" } else { "Cords" }),
+            (Schedule::Sources, if long { "Power strips" } else { "Strips" }),
+            (Schedule::Materials, "Materials"),
+        ];
+        if grouped {
+            kinds.extend([(Schedule::Areas, "Areas"), (Schedule::Between, "Between areas")]);
+        }
+        // The last one is about the diagram, if there is one.
+        if !self.alone {
+            kinds.push((Schedule::Compare, if long { "Against the diagram" } else { "Diagram" }));
+        }
         let additions = table.as_ref().map(|t| t.additions.clone()).filter(|a| a.len() > 1);
         let count = table.as_ref().map_or(String::new(), |t| t.rows.len().to_string());
         Some(
@@ -298,24 +400,7 @@ impl RackDesigner {
                         .child(segments(
                             "rack-schedule",
                             "Schedule",
-                            // The last one is about the diagram, if there is one.
-                            &(if wide {
-                                [
-                                    (Schedule::Cables, "Cables"),
-                                    (Schedule::Cords, "Power cords"),
-                                    (Schedule::Sources, "Power strips"),
-                                    (Schedule::Materials, "Materials"),
-                                    (Schedule::Compare, "Against the diagram"),
-                                ]
-                            } else {
-                                [
-                                    (Schedule::Cables, "Cables"),
-                                    (Schedule::Cords, "Cords"),
-                                    (Schedule::Sources, "Strips"),
-                                    (Schedule::Materials, "Materials"),
-                                    (Schedule::Compare, "Diagram"),
-                                ]
-                            })[..if self.alone { 4 } else { 5 }],
+                            &kinds,
                             Some(schedule),
                             cx,
                             move |schedule, _, cx| {
@@ -325,12 +410,16 @@ impl RackDesigner {
                         .child(segments(
                             "rack-schedule-scope",
                             "Which racks",
-                            &[(false, "This rack"), (true, "All racks")],
-                            Some(self.every_rack),
+                            reach,
+                            Some(match (self.every_rack, self.whole_area && grouped) {
+                                (true, _) => 2,
+                                (_, true) => 1,
+                                _ => 0,
+                            }),
                             cx,
-                            move |all, _, cx| {
+                            move |reach, _, cx| {
                                 let _ = every.update(cx, |this, cx| {
-                                    this.every_rack = all;
+                                    (this.every_rack, this.whole_area) = (reach == 2, reach == 1);
                                     this.think(cx);
                                     cx.notify();
                                 });
@@ -346,7 +435,7 @@ impl RackDesigner {
                                 .child(table.as_ref().and_then(|t| t.total.clone()).unwrap_or(count)),
                         )
                         .child(div().flex_1())
-                        .when(wide && schedule == Schedule::Cables, |el| {
+                        .when(long && schedule == Schedule::Cables, |el| {
                             el.child(
                                 Button::new("rack-fill-lengths")
                                     .ghost()
@@ -381,9 +470,13 @@ impl RackDesigner {
                             el.child(
                                 tool("rack-schedule-export", Icon::Export, "Export this list", false)
                                     .on_click(cx.listener(|this, _, _, cx| {
-                                        cx.emit(RackEvent::Export {
-                                            rack: this.scope(),
-                                            list: this.schedule,
+                                        let list = this.schedule;
+                                        cx.emit(match this.scope() {
+                                            Covers::Rack(rack) if list != Some(Schedule::Areas) => {
+                                                RackEvent::Export { rack: Some(rack), list }
+                                            }
+                                            Covers::Area(place) => RackEvent::ExportArea { place, list },
+                                            _ => RackEvent::Export { rack: None, list },
                                         });
                                     })),
                             )
@@ -409,7 +502,9 @@ impl RackDesigner {
             .border_color(border)
             .children(table.columns.iter().enumerate().map(|(i, column)| {
                 cell(column.share)
-                    .when(i == 0 && table.kind == Schedule::Cables, |el| el.pl_5())
+                    .when(i == 0 && matches!(table.kind, Schedule::Cables | Schedule::Between), |el| {
+                        el.pl_5()
+                    })
                     .child(eyebrow(column.name, cx))
             }))
             .when(table.kind == Schedule::Compare, |el| el.child(div().w(px(WAYS)).flex_none()));
@@ -437,7 +532,7 @@ impl RackDesigner {
                     let on = row.cable.is_some() && row.cable == chosen;
                     let colour = row.colour.as_ref().map(|c| hex(c).unwrap_or(muted));
                     let label: SharedString = row.cells.join(", ").into();
-                    let (this, cable) = (this.clone(), row.cable.clone());
+                    let (this, cable, area) = (this.clone(), row.cable.clone(), row.area.clone());
                     div()
                         .id(("rack-row", i))
                         .role(Role::Row)
@@ -463,11 +558,12 @@ impl RackDesigner {
                                 component::tooltip::Tooltip::new(why.clone()).build(window, cx)
                             })
                         })
-                        .when(cable.is_some() || !objects.is_empty(), |el| {
+                        .when(cable.is_some() || area.is_some() || !objects.is_empty(), |el| {
                             el.tab_index(0).cursor_pointer().on_click(move |_, _, cx| {
-                                let _ = this.update(cx, |this, cx| match &cable {
-                                    Some(cable) => this.choose_cable(cable.clone(), cx),
-                                    None => this.show_pair(&objects, cx),
+                                let _ = this.update(cx, |this, cx| match (&cable, &area) {
+                                    (Some(cable), _) => this.choose_cable(cable.clone(), cx),
+                                    (_, Some(place)) => this.choose_area(place.clone(), cx),
+                                    _ => this.show_pair(&objects, cx),
                                 });
                             })
                         })

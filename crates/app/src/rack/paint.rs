@@ -19,6 +19,7 @@ use nexmap_rack::{
     faceplate::{Detail, Light, Material},
     health::Band,
     layout::{CABINET_END_MM, CHANNEL_MM, UNIT_MM, unit_top},
+    mounting::on_wall,
     notes as kept,
     placement::{Fixing, Slot, height_of},
     power::kilowatts,
@@ -28,6 +29,7 @@ use super::{
     floor::{Faces, Floor, Hit, Plan, Work},
     notes,
     palette::{Palette, hex},
+    zones,
 };
 use crate::{
     editor::Viewport,
@@ -63,6 +65,16 @@ pub struct Look {
     pub side: Side,
     /// Show one rack and hide the rest.
     pub only: Option<usize>,
+    /// Show one area and hide the others.
+    pub zone: Option<usize>,
+    /// The area whose details show.
+    pub area: Option<usize>,
+    /// Make everything fit, however small it gets.
+    pub whole: bool,
+    /// Where a rack or an area in the hand would go: the area, and the place along the floor.
+    pub drop: Option<(Option<usize>, f64)>,
+    /// What is in the hand, with its name.
+    pub held: Option<(Rect, SharedString)>,
     pub active: Option<usize>,
     pub detail: Detail,
     pub names: bool,
@@ -91,20 +103,20 @@ pub struct Look {
     pub found: HashSet<Id>,
 }
 
-struct Pen<'a, 'b> {
-    bounds: Bounds<Pixels>,
-    view: Viewport,
-    window: &'a mut Window,
-    cx: &'b mut App,
+pub(super) struct Pen<'a, 'b> {
+    pub bounds: Bounds<Pixels>,
+    pub view: Viewport,
+    pub window: &'a mut Window,
+    pub cx: &'b mut App,
 }
 
 impl Pen<'_, '_> {
-    fn at(&self, p: Point) -> gpui_kit::Point<Pixels> {
+    pub fn at(&self, p: Point) -> gpui_kit::Point<Pixels> {
         let p = self.view.to_screen(p);
         point(self.bounds.origin.x + px(p.x as f32), self.bounds.origin.y + px(p.y as f32))
     }
 
-    fn rect(&self, r: Rect) -> Bounds<Pixels> {
+    pub fn rect(&self, r: Rect) -> Bounds<Pixels> {
         let s = self.view.scale;
         Bounds {
             origin: self.at(Point { x: r.x, y: r.y }),
@@ -113,13 +125,13 @@ impl Pen<'_, '_> {
     }
 
     /// The same, with its edges on whole pixels, for things with hairlines.
-    fn crisp(&self, r: Rect) -> Bounds<Pixels> {
+    pub fn crisp(&self, r: Rect) -> Bounds<Pixels> {
         let b = self.rect(r);
         let (left, top) = (b.left().round(), b.top().round());
         Bounds::from_corners(point(left, top), point(b.right().round(), b.bottom().round()))
     }
 
-    fn quad(&mut self, bounds: Bounds<Pixels>, colour: Hsla) {
+    pub fn quad(&mut self, bounds: Bounds<Pixels>, colour: Hsla) {
         self.window.paint_quad(fill(bounds, colour));
     }
 
@@ -128,7 +140,7 @@ impl Pen<'_, '_> {
     }
 
     /// Writes a line and returns its width. Text that is too long is cut short.
-    fn text(&mut self, text: &str, at: gpui_kit::Point<Pixels>, style: Style) -> Pixels {
+    pub fn text(&mut self, text: &str, at: gpui_kit::Point<Pixels>, style: Style) -> Pixels {
         let Some(line) = self.shape(text, style) else { return px(0.) };
         let height = px(style.size * 1.3);
         let x = match style.align {
@@ -180,17 +192,17 @@ impl Pen<'_, '_> {
 }
 
 #[derive(Clone, Copy)]
-struct Style {
-    size: f32,
-    colour: Hsla,
-    mono: bool,
-    weight: FontWeight,
-    align: TextAlign,
-    most: f32,
-    ground: Option<Hsla>,
+pub(super) struct Style {
+    pub size: f32,
+    pub colour: Hsla,
+    pub mono: bool,
+    pub weight: FontWeight,
+    pub align: TextAlign,
+    pub most: f32,
+    pub ground: Option<Hsla>,
 }
 
-fn style(size: f32, colour: Hsla) -> Style {
+pub(super) fn style(size: f32, colour: Hsla) -> Style {
     Style {
         size,
         colour,
@@ -215,11 +227,12 @@ pub fn paint(
     let visible = look.view.visible(bounds.size.width.into(), bounds.size.height.into());
     let mut pen = Pen { bounds, view: look.view, window, cx };
     let shown: Vec<usize> = (0..floor.racks.len())
-        .filter(|i| look.only.is_none_or(|only| only == *i))
+        .filter(|i| look.shows(floor, *i))
         .filter(|i| {
             floor.cabinet(*i).is_some_and(|c| {
-                let near =
-                    Rect { x: c.x - 80., y: c.y - 400., width: c.width + 160., height: c.height + 900. };
+                // Down to the floor, where its name is, also for one that hangs over it.
+                let height = floor.row.height - c.y + 900.;
+                let near = Rect { x: c.x - 80., y: c.y - 400., width: c.width + 160., height };
                 near.intersects(&visible)
             })
         })
@@ -227,6 +240,16 @@ pub fn paint(
 
     layer(&mut pen, |pen| {
         ground(pen, floor, look, &colours);
+        if look.cables
+            && look.only.is_none()
+            && let Some(work) = work
+        {
+            crossings(pen, floor, look, &work.paths, &colours);
+        }
+    });
+    layer(&mut pen, |pen| {
+        zones::paint_areas(pen, floor, work, look, &colours);
+        zones::paint_walls(pen, floor, look, &shown, &colours);
         for &index in &shown {
             cabinet(pen, floor, look, index, &colours, &visible);
         }
@@ -386,6 +409,42 @@ fn layer(pen: &mut Pen, draw: impl FnOnce(&mut Pen)) {
     });
 }
 
+/// The cables from one area to the next, between the two. They pass behind any area that
+/// lies in the way.
+fn crossings(pen: &mut Pen, floor: &Floor, look: &Look, paths: &[CablePath], c: &Palette) {
+    if look.zone.is_some() {
+        return;
+    }
+    let width = px(((3. * pen.view.scale) as f32).clamp(1.2, 7.));
+    let busy = look.trace.is_some() || look.cable.is_some() || look.lit.is_some();
+    for path in paths {
+        let Some([a, b]) = path.gap.and_then(|at| path.points.get(at..at + 2)) else { continue };
+        let Some(cable) = floor.document.rack_cables.get(path.cable.as_str()) else { continue };
+        let live = look.trace.as_ref().is_some_and(|t| t.cables.contains(&path.cable))
+            || look.cable.as_ref() == Some(&path.cable);
+        let colour = readable(hex(&cable.color).unwrap_or(c.muted), c);
+        let (from, to) = (pen.at(*a), pen.at(*b));
+        let (left, right) = (from.x.min(to.x), from.x.max(to.x));
+        if right < pen.bounds.left() || left > pen.bounds.right() {
+            continue;
+        }
+        // Dashes say that this stretch is not to scale.
+        let (dash, gap) = (px(7.), px(4.));
+        let mut x = left;
+        while x < right {
+            if x + dash > pen.bounds.left() && x < pen.bounds.right() {
+                let long = dash.min(right - x);
+                let at = Bounds { origin: point(x, from.y - width / 2.), size: size(long, width) };
+                if live {
+                    pen.quad(at.dilate(px(2.)), c.spark.opacity(0.38));
+                }
+                pen.quad(at, colour.opacity(if busy && !live { 0.16 } else { 0.92 }));
+            }
+            x += dash + gap;
+        }
+    }
+}
+
 /// The floor the cabinets stand on.
 fn ground(pen: &mut Pen, floor: &Floor, look: &Look, colours: &Palette) {
     let y = pen.at(Point { x: 0., y: floor.row.height }).y.round();
@@ -424,30 +483,37 @@ fn cabinet(pen: &mut Pen, floor: &Floor, look: &Look, index: usize, c: &Palette,
     let outer = pen.crisp(place);
     let active = look.active == Some(index) && look.only.is_none() && floor.racks.len() > 1;
 
+    let open = zones::paint_open(pen, rack, place, active, c);
     // Feet, then the body in three steps from the light outside to the dark inside.
-    for x in [place.x + 30., place.x + place.width - 80.] {
+    let feet =
+        if open || on_wall(rack) { &[][..] } else { &[place.x + 30., place.x + place.width - 80.][..] };
+    for &x in feet {
         let foot = pen.rect(Rect { x, y: place.y + place.height, width: 50., height: 4. / s });
         pen.quad(foot, c.frame_line);
     }
-    pen.window.paint_quad(
-        fill(outer, c.frame).corner_radii(px(3.)).border_widths(px(1.)).border_color(if active {
-            c.ink.opacity(0.7)
-        } else {
-            c.frame_line
-        }),
-    );
+    if !open {
+        pen.window.paint_quad(
+            fill(outer, c.frame).corner_radii(px(3.)).border_widths(px(1.)).border_color(if active {
+                c.ink.opacity(0.7)
+            } else {
+                c.frame_line
+            }),
+        );
+    }
     let inner = Rect {
         x: place.x + 8.,
         y: place.y + CABINET_END_MM - 8.,
         width: place.width - 16.,
         height: f64::from(height) * UNIT_MM + 16.,
     };
-    let opening = pen.crisp(inner);
-    pen.quad(opening, c.inside);
-    pen.window.paint_quad(outline(opening, c.frame_line, BorderStyle::Solid));
+    if !open {
+        let opening = pen.crisp(inner);
+        pen.quad(opening, c.inside);
+        pen.window.paint_quad(outline(opening, c.frame_line, BorderStyle::Solid));
+    }
 
     // Vents in the roof, and a kick plate at the foot.
-    if s > 0.18 {
+    if s > 0.18 && !open {
         for i in 0..14 {
             let slot = Rect {
                 x: place.x + place.width / 2. - 126. + f64::from(i) * 18.,
@@ -470,10 +536,15 @@ fn cabinet(pen: &mut Pen, floor: &Floor, look: &Look, index: usize, c: &Palette,
         height: f64::from(height) * UNIT_MM,
     };
     let bay_px = pen.crisp(bay);
-    pen.quad(bay_px, c.deep);
     let back = Rect { x: bay.x + 34., width: bay.width - 68., ..bay };
-    let back_px = pen.crisp(back);
-    pen.quad(back_px, c.inside.blend(c.deep.opacity(0.35)));
+    if open {
+        // What is behind it shows through.
+        pen.quad(bay_px, c.deep.opacity(if c.dark { 0.45 } else { 0.3 }));
+    } else {
+        pen.quad(bay_px, c.deep);
+        let back_px = pen.crisp(back);
+        pen.quad(back_px, c.inside.blend(c.deep.opacity(0.35)));
+    }
     if s > 0.1 {
         for x in [back.x, back.x + back.width - 12.] {
             let far = pen.crisp(Rect { x, width: 12., ..back });
@@ -737,6 +808,7 @@ const ROUND_LIMIT: usize = 260;
 fn cables(pen: &mut Pen, floor: &Floor, look: &Look, paths: &[CablePath], c: &Palette, visible: &Rect) {
     let s = pen.view.scale;
     let only = look.only.and_then(|i| floor.cabinet(i));
+    let zone = look.zone.and_then(|i| floor.area(i)).map(|z| z.rect);
     let near: Vec<(&CablePath, &str)> = paths
         .iter()
         .filter(|p| p.sides.contains(&look.side) && look.lifted.as_ref() != Some(&p.cable))
@@ -745,6 +817,11 @@ fn cables(pen: &mut Pen, floor: &Floor, look: &Look, paths: &[CablePath], c: &Pa
                 p.points
                     .iter()
                     .any(|q| q.x >= cabinet.x && q.x <= cabinet.x + cabinet.width && q.y >= cabinet.y)
+            })
+        })
+        .filter(|p| {
+            zone.is_none_or(|zone| {
+                p.points.iter().any(|q| q.x >= zone.x - 1. && q.x <= zone.x + zone.width + 1.)
             })
         })
         .filter(|p| surrounding(&p.points).is_some_and(|r| r.intersects(visible)))
@@ -763,6 +840,11 @@ fn cables(pen: &mut Pen, floor: &Floor, look: &Look, paths: &[CablePath], c: &Pa
             height: cabinet.height + 260.,
         });
         area.intersect(&pen.bounds)
+    });
+    let clip = clip.or_else(|| {
+        let zone = zone?;
+        let area = pen.rect(Rect { y: -1e5, height: 2e5, ..zone });
+        Some(area.intersect(&pen.bounds))
     });
     if let Some(cabinet) = only {
         leaving(pen, floor, look, &near, cabinet, c);
@@ -784,14 +866,18 @@ fn leaving(
     c: &Palette,
 ) {
     let home = look.only.and_then(|i| floor.racks.get(i));
-    let mut sides: [(Vec<&str>, f64); 2] = [(Vec::new(), f64::INFINITY), (Vec::new(), f64::INFINITY)];
+    let mut sides: [(Vec<String>, f64); 2] = [(Vec::new(), f64::INFINITY), (Vec::new(), f64::INFINITY)];
     for (path, _) in near.iter().filter(|(p, _)| p.overhead) {
         let Some(cable) = floor.document.rack_cables.get(path.cable.as_str()) else { continue };
         for (end, at) in [(&cable.a_end, path.points.first()), (&cable.b_end, path.points.last())] {
             let rack = floor.device(&end.device_id).and_then(|d| d.rack_id.as_ref());
             let (Some(rack), Some(at)) = (rack.filter(|r| Some(*r) != home), at) else { continue };
-            let Some(name) = floor.document.racks.get(rack.as_str()).map(|r| r.name.as_str()) else {
-                continue;
+            let Some(far) = floor.document.racks.get(rack.as_str()) else { continue };
+            let area =
+                path.gap.and(nexmap_rack::areas::area_of(&floor.document, far)).map(|l| l.name.as_str());
+            let name = match area.filter(|a| *a != far.name) {
+                Some(area) => format!("{} ({area})", far.name),
+                None => far.name.clone(),
             };
             let side = &mut sides[usize::from(at.x > cabinet.x)];
             if !side.0.contains(&name) {
@@ -846,7 +932,10 @@ fn draw_cables(
             }
         } else {
             for path in paths {
-                for pair in path.points.windows(2) {
+                for (i, pair) in path.points.windows(2).enumerate() {
+                    if path.gap == Some(i) {
+                        continue;
+                    }
                     let (a, b) = (pen.at(pair[0]), pen.at(pair[1]));
                     let half = px(width / 2.);
                     let area = Bounds::from_corners(
@@ -880,7 +969,7 @@ fn draw_cables(
 }
 
 /// A cable the colour of the page could not be seen, so it is moved away from it.
-fn readable(mut colour: Hsla, c: &Palette) -> Hsla {
+pub(super) fn readable(mut colour: Hsla, c: &Palette) -> Hsla {
     colour.l = if c.dark { colour.l.max(0.42) } else { colour.l.min(0.66) };
     colour
 }
@@ -921,6 +1010,15 @@ fn stroke(pen: &mut Pen, paths: &[&CablePath], width: f32, colour: Hsla, share: 
                 if long < 0.01 {
                     continue;
                 }
+                if path.gap == Some(i - 1) {
+                    // Between two areas it is drawn as a crossing.
+                    left -= long;
+                    if left <= 0. {
+                        break;
+                    }
+                    shape.move_to(at(to));
+                    continue;
+                }
                 let along = |d: f64| Point {
                     x: from.x + (to.x - from.x) * d / long,
                     y: from.y + (to.y - from.y) * d / long,
@@ -930,7 +1028,7 @@ fn stroke(pen: &mut Pen, paths: &[&CablePath], width: f32, colour: Hsla, share: 
                     break;
                 }
                 left -= long;
-                match points.get(i + 1) {
+                match points.get(i + 1).filter(|_| path.gap != Some(i)) {
                     Some(next) => {
                         let then = (next.x - to.x).hypot(next.y - to.y);
                         let r = radius.min(long / 2.).min(then / 2.);
@@ -1035,7 +1133,13 @@ fn labels(
 
     // The plate under the cabinet.
     let Some(rack) = floor.rack(index) else { return };
-    let foot = pen.at(Point { x: place.x + place.width / 2., y: place.y + place.height });
+    let middle = place.x + place.width / 2.;
+    let foot = if look.only.is_some() && on_wall(rack) {
+        // Looked at alone, the floor may be far below what shows.
+        pen.at(Point { x: middle, y: place.y + place.height }) + point(px(0.), px(10.))
+    } else {
+        pen.at(Point { x: middle, y: floor.row.height })
+    };
     let wide = (place.width * s) as f32;
     let active = look.active == Some(index);
     let name = Style {
@@ -1114,6 +1218,7 @@ fn on_plate(
 
 /// What the pointer is doing: ghosts, a cable in hand, a box, a lit port.
 fn overlay(pen: &mut Pen, floor: &Floor, look: &Look, c: &Palette) {
+    zones::paint_drop(pen, floor, look, c);
     for ghost in &look.ghosts {
         let Some(area) = floor.slot_at(ghost.rack, &ghost.slot) else { continue };
         let area = pen.crisp(area);
@@ -1172,15 +1277,30 @@ fn overlay(pen: &mut Pen, floor: &Floor, look: &Look, c: &Palette) {
     }
 }
 
-/// Where a port is on the floor, when it can be seen.
-pub fn port_rect(floor: &Floor, look: &Look, at: &PortRef) -> Option<Rect> {
-    find_port(floor, look.side, look.only, at)
+/// Whether a rack is on the stage when only one rack, or one area, is looked at.
+pub fn shows(floor: &Floor, only: Option<usize>, zone: Option<usize>, rack: usize) -> bool {
+    match (only, zone.and_then(|z| floor.area(z))) {
+        (Some(only), _) => only == rack,
+        (None, Some(zone)) => zone.racks.contains(&rack),
+        (None, None) => floor.cabinet(rack).is_some(),
+    }
 }
 
-pub fn find_port(floor: &Floor, view: Side, only: Option<usize>, at: &PortRef) -> Option<Rect> {
+/// Where a port is on the floor, when it can be seen.
+pub fn port_rect(floor: &Floor, look: &Look, at: &PortRef) -> Option<Rect> {
+    find_port(floor, look.side, (look.only, look.zone), at)
+}
+
+/// `shown` is the one rack, or the one area, that is looked at.
+pub fn find_port(
+    floor: &Floor,
+    view: Side,
+    (only, zone): (Option<usize>, Option<usize>),
+    at: &PortRef,
+) -> Option<Rect> {
     let device = floor.device(&at.device_id)?;
     let index = floor.place_of(device.rack_id.as_ref()?)?;
-    if only.is_some_and(|only| only != index) {
+    if !shows(floor, only, zone, index) {
         return None;
     }
     let place = floor.seen_at(index, device, view)?;
@@ -1191,10 +1311,12 @@ pub fn find_port(floor: &Floor, view: Side, only: Option<usize>, at: &PortRef) -
 
 /// How large the stage draws the racks when nobody has moved it: all of them,
 /// or as much of the row as stays readable, with the active rack in view.
-pub fn fit(floor: &Floor, look: &Look, bounds: Bounds<Pixels>) -> Viewport {
+pub fn fit(floor: &Floor, work: Option<&Work>, look: &Look, bounds: Bounds<Pixels>) -> Viewport {
     let (width, height) = (f64::from(bounds.size.width), f64::from(bounds.size.height));
     let only = look.only.and_then(|i| floor.cabinet(i));
     let row = Rect { x: 0., y: 0., width: floor.row.width, height: floor.row.height };
+    // One area, or the whole row.
+    let row = look.zone.and_then(|i| floor.area(i)).map_or(row, |z| z.rect);
     let area = only.map_or(row, |cabinet| {
         // Room for the notes beside a lone rack. The names have a place of their own.
         let index = look.only.unwrap_or(0);
@@ -1209,42 +1331,61 @@ pub fn fit(floor: &Floor, look: &Look, bounds: Bounds<Pixels>) -> Viewport {
             height: cabinet.height + 800.,
         };
         let (x, y) = (all.x.max(most.x), all.y.max(most.y));
+        let hangs = floor.rack(index).is_some_and(on_wall);
+        // As much of the wall below it as leaves the rack large enough to work on.
+        let below = if hangs { floor.row.height - cabinet.y - cabinet.height } else { 0. };
+        let reach = ((height - 180.) / 0.5 - cabinet.height).clamp(120., below.max(120.));
+        let foot = cabinet.y + cabinet.height + if hangs { reach } else { 0. };
         Rect {
             x,
             y,
             width: (all.x + all.width).min(most.x + most.width) - x,
-            height: (all.y + all.height).min(most.y + most.height) - y,
+            height: (all.y + all.height).min(most.y + most.height).max(foot) - y,
         }
     });
     let small = height < 520.;
-    let top = if only.is_some() { 58. } else { 54. } - if small { 16. } else { 0. };
-    let bottom = if small { 98. } else { 104. };
+    let areas = only.is_none() && !floor.row.areas.is_empty();
+    let top = match (only.is_some(), areas) {
+        (true, _) => 58.,
+        // One area alone has the way back to the others over it.
+        (_, true) => zones::head(work, look.cables) + if look.zone.is_some() { 62. } else { 18. },
+        _ => 54.,
+    } - if small && !areas { 16. } else { 0. };
+    let bottom = if small { 98. } else { 104. } + if areas { 14. } else { 0. };
     // The column of names needs units tall enough to put one beside each.
     let tall = (height - top - bottom) / area.height.max(1.) * UNIT_MM >= 9.;
     let names = if only.is_some() && look.names && tall && width > 480. { 190. } else { 0. };
-    let (left, right) = (40., 28. + names);
+    let (left, right) = if areas { (22., 22.) } else { (40., 28. + names) };
     // Cables between racks run above the row.
     let crossing = look.cables && only.is_none() && floor.racks.len() > 1;
-    let above = if crossing { 160. } else { 0. };
+    let above = match areas {
+        true => zones::above(work, look.cables),
+        false if crossing => 160.,
+        false => 0.,
+    };
     let across = (width - left - right).max(40.) / area.width.max(1.);
     let down = (height - top - bottom).max(40.) / (area.height + above).max(1.);
     let scale = across.min(down).min(1.3);
     // Below this the names on the gear could not be read.
-    let readable = down.min(0.23);
-    let scale = if only.is_none() && scale < readable { readable } else { scale };
+    let readable = down.min(if areas { 0.2 } else { 0.23 });
+    let scale = if only.is_none() && !look.whole && scale < readable { readable } else { scale };
     let y = top + above * scale + ((height - top - bottom) - (area.height + above) * scale).max(0.) / 2.;
     let room = width - left - right;
     let x = if area.width * scale <= room {
         left + (room - area.width * scale) / 2. - area.x * scale
     } else {
-        let active = look.active.and_then(|i| floor.cabinet(i)).unwrap_or(area);
+        let active = look.active.and_then(|i| {
+            let closed = || floor.area_at_rack(i).and_then(|a| floor.area(a)).map(|a| a.rect);
+            floor.cabinet(i).or_else(closed)
+        });
+        let active = active.unwrap_or(area);
         let centred = width / 2. - active.center().x * scale;
         centred.clamp(width - right - area.width * scale, left)
     };
     Viewport { scale, offset: Point { x, y: y - area.y * scale } }
 }
 
-/// A small picture of the first rack on a floor, standing at the foot of its
+/// A small picture of the racks on a floor, standing at the foot of its
 /// box. `tallest` units would fill the height, so pictures share a scale.
 pub fn miniature(
     floor: &Floor,
@@ -1258,15 +1399,21 @@ pub fn miniature(
     let Some(place) = floor.cabinet(0) else { return };
     let colours = Palette::of(cx);
     let (width, height) = (f64::from(bounds.size.width), f64::from(bounds.size.height));
-    let scale = ((height - 5.) / (tallest * UNIT_MM + 2. * CABINET_END_MM)).min(width / place.width);
-    let offset =
-        Point { x: (width - place.width * scale) / 2., y: height - 5. - (place.y + place.height) * scale };
-    let look = Look { view: Viewport { offset, scale }, side, ..Look::plain() };
-    let visible = Rect { x: -1e4, y: -1e4, width: 2e4, height: 2e4 };
+    // The whole row, where there is one, with a wall rack at its height over the floor.
+    let wide = floor.row.width.max(place.width);
+    let scale = ((height - 5.) / (tallest * UNIT_MM + 2. * CABINET_END_MM)).min((width - 6.) / wide);
+    let offset = Point { x: (width - wide * scale) / 2., y: height - 5. - floor.row.height * scale };
+    let look = Look { view: Viewport { offset, scale }, side, only: None, ..Look::plain() };
+    let visible = Rect { x: -1e4, y: -1e4, width: 4e4, height: 2e4 };
+    let all: Vec<usize> = (0..floor.racks.len()).collect();
     let mut pen = Pen { bounds, view: look.view, window, cx };
     layer(&mut pen, |pen| {
-        cabinet(pen, floor, &look, 0, &colours, &visible);
-        gear(pen, floor, None, &look, faces, 0, &colours, &visible);
+        zones::paint_floors(pen, floor, &colours);
+        zones::paint_walls(pen, floor, &look, &all, &colours);
+        for &index in &all {
+            cabinet(pen, floor, &look, index, &colours, &visible);
+            gear(pen, floor, None, &look, faces, index, &colours, &visible);
+        }
     });
 }
 
@@ -1304,8 +1451,11 @@ pub fn row(
     };
     let visible = look.view.visible(width, height);
     let mut pen = Pen { bounds, view: look.view, window, cx };
+    let all: Vec<usize> = (0..floor.racks.len()).collect();
     layer(&mut pen, |pen| {
-        for index in 0..floor.racks.len() {
+        zones::paint_floors(pen, floor, &colours);
+        zones::paint_walls(pen, floor, &look, &all, &colours);
+        for &index in &all {
             cabinet(pen, floor, &look, index, &colours, &visible);
         }
     });
@@ -1341,12 +1491,22 @@ pub fn portrait(plan: &Plan, bounds: Bounds<Pixels>, window: &mut Window, cx: &m
 }
 
 impl Look {
+    /// Whether a rack is on the stage.
+    pub fn shows(&self, floor: &Floor, rack: usize) -> bool {
+        shows(floor, self.only, self.zone, rack)
+    }
+
     /// Nothing chosen, nothing going on.
     pub fn plain() -> Self {
         Self {
             view: Viewport::default(),
             side: Side::Front,
             only: Some(0),
+            zone: None,
+            area: None,
+            whole: false,
+            drop: None,
+            held: None,
             active: None,
             detail: Detail::Low,
             names: false,

@@ -24,6 +24,7 @@ use nexmap_rack::{
 };
 
 use super::{
+    areas::AreaForm,
     bits::{key, tool},
     connect::PortDialog,
     floor::{Faces, Floor},
@@ -41,6 +42,7 @@ pub enum Dialog {
     PartsList(PartsList),
     Patch(PatchPlan),
     Ports(PortDialog),
+    Area(AreaForm),
 }
 
 pub struct PartsList {
@@ -185,73 +187,23 @@ impl RackDesigner {
 
     /// The racks on offer, standing in a row at their true relative heights.
     fn render_offer(&self, tall: f32, hints: bool, cx: &mut Context<Self>) -> Div {
-        let theme = cx.theme();
-        let (edge, muted, hover) = (theme.border, theme.muted_foreground, theme.muted);
-        let spark = Signal::of(cx).spark;
         let pictures = PICTURES.with(Rc::clone);
+        let (sites, single): (Vec<&Picture>, Vec<&Picture>) =
+            pictures.iter().partition(|(template, ..)| template.area.is_some());
         div()
             .flex()
             .flex_col()
             .gap_4()
-            .child(div().flex().items_end().children(pictures.iter().map(|(template, floor, faces)| {
-                let (floor, faces, template) = (floor.clone(), faces.clone(), *template);
+            .child(
+                div().flex().items_end().children(single.into_iter().map(|p| self.offer(p, tall, hints, cx))),
+            )
+            .child(eyebrow("Racks in several rooms", cx))
+            .child(
                 div()
-                    .id(key("rack-template", template.key))
-                    .debug_selector(|| format!("rack-template-{}", template.key))
-                    .role(Role::Button)
-                    .aria_label(format!("{}. {}", template.label, template.hint))
-                    .tab_index(0)
-                    .cursor_pointer()
-                    .flex_1()
-                    .min_w_0()
                     .flex()
-                    .flex_col()
-                    .rounded(px(4.))
-                    .border_1()
-                    .border_color(gpui_kit::transparent_black())
-                    .hover(|el| el.bg(hover))
-                    .focus_visible(|el| el.border_color(spark))
-                    .child(
-                        canvas(
-                            |_, _, _| (),
-                            move |bounds, (), window, cx| {
-                                let faces = &mut faces.borrow_mut();
-                                paint::miniature(&floor, faces, Side::Front, TALLEST, bounds, window, cx);
-                            },
-                        )
-                        .w_full()
-                        .h(px(tall)),
-                    )
-                    .child(
-                        div()
-                            .border_t_1()
-                            .border_color(edge)
-                            .h(px(if hints { 112. } else { 70. }))
-                            .px_2()
-                            .pt_2()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .overflow_hidden()
-                            .child(eyebrow(template.tier.label(), cx))
-                            .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child(template.label))
-                            .when(hints, |el| {
-                                el.child(
-                                    div()
-                                        .text_size(px(11.))
-                                        .line_height(px(14.))
-                                        .text_color(muted)
-                                        .child(template.hint),
-                                )
-                            }),
-                    )
-                    .when(!hints, |el| {
-                        el.tooltip(move |window, cx| {
-                            component::tooltip::Tooltip::new(template.hint).build(window, cx)
-                        })
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| this.add_template(template, cx)))
-            })))
+                    .items_end()
+                    .children(sites.into_iter().map(|p| self.offer(p, (tall * 0.45).max(110.), hints, cx))),
+            )
             .child(
                 div()
                     .flex()
@@ -268,6 +220,77 @@ impl RackDesigner {
                             .on_click(cx.listener(move |this, _, _, cx| this.add_rack(kind, cx)))
                     })),
             )
+    }
+
+    /// One ready-made start: its picture, its name and what it is for.
+    fn offer(
+        &self,
+        (template, floor, faces): &Picture,
+        tall: f32,
+        hints: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let theme = cx.theme();
+        let (edge, muted, hover) = (theme.border, theme.muted_foreground, theme.muted);
+        let spark = Signal::of(cx).spark;
+
+        let (floor, faces, template) = (floor.clone(), faces.clone(), *template);
+        div()
+            .id(key("rack-template", template.key))
+            .debug_selector(|| format!("rack-template-{}", template.key))
+            .role(Role::Button)
+            .aria_label(format!("{}. {}", template.label, template.hint))
+            .tab_index(0)
+            .cursor_pointer()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .rounded(px(4.))
+            .border_1()
+            .border_color(gpui_kit::transparent_black())
+            .hover(|el| el.bg(hover))
+            .focus_visible(|el| el.border_color(spark))
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, (), window, cx| {
+                        let faces = &mut faces.borrow_mut();
+                        paint::miniature(&floor, faces, Side::Front, TALLEST, bounds, window, cx);
+                    },
+                )
+                .w_full()
+                .h(px(tall)),
+            )
+            .child(
+                div()
+                    .border_t_1()
+                    .border_color(edge)
+                    .h(px(if hints { 112. } else { 70. }))
+                    .px_2()
+                    .pt_2()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .overflow_hidden()
+                    .child(eyebrow(template.tier.label(), cx))
+                    .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child(template.label))
+                    .when(hints, |el| {
+                        el.child(
+                            div()
+                                .text_size(px(11.))
+                                .line_height(px(14.))
+                                .text_color(muted)
+                                .child(template.hint),
+                        )
+                    }),
+            )
+            .when(!hints, |el| {
+                el.tooltip(move |window, cx| {
+                    component::tooltip::Tooltip::new(template.hint).build(window, cx)
+                })
+            })
+            .on_click(cx.listener(move |this, _, _, cx| this.add_template(template, cx)))
     }
 
     /// What the screen shows before there is a rack.
@@ -311,7 +334,7 @@ impl RackDesigner {
         let size = window.viewport_size();
         let (title, about, width, body, action) = match self.dialog.as_ref()? {
             Dialog::Templates => {
-                let tall = (f32::from(size.height) - 420.).clamp(130., 320.);
+                let tall = (f32::from(size.height) - 680.).clamp(120., 260.);
                 (
                     "Add a rack",
                     "Each one is a starting point. You can change every part of it.".to_owned(),
@@ -362,6 +385,13 @@ impl RackDesigner {
                     Some(action.into_any_element()),
                 )
             }
+            Dialog::Area(form) => (
+                "New area",
+                "A room, or a part of one, where racks stand.".to_owned(),
+                460.,
+                self.render_area_form(form, cx).into_any_element(),
+                Some(self.area_action(form, cx).into_any_element()),
+            ),
             Dialog::Ports(dialog) => {
                 let tall = (f32::from(size.height) - 380.).clamp(120., 300.);
                 (

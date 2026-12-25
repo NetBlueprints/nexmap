@@ -9,7 +9,7 @@ use nexmap_rack::{
 
 use super::super::{
     floor::Hit,
-    shots::{Set, build, every_gear, full, named, select, site},
+    shots::{Set, build, coloured, company, every_gear, full, named, select, site, warehouse},
     view::{Lens, RackDesigner},
 };
 use crate::frames::Shot;
@@ -132,6 +132,22 @@ pub fn shots() -> Vec<Shot> {
         this.pick_port(PortRef { device_id: id, iface_id: port.unwrap_or_default() }, cx);
         this.pointer = this.camera.borrow().bounds.center();
     });
+    for (size, width, height) in [("", 1440., 900.), ("-mid", 1000., 700.), ("-small", 880., 600.)] {
+        add(&format!("areas{size}"), width, height, coloured, |this, _, cx| row(this, cx));
+        add(&format!("wall{size}"), width, height, company, |this, _, cx| row(this, cx));
+    }
+    add("areas-rear", 1440., 900., coloured, |this, _, cx| {
+        row(this, cx);
+        this.go_to_stop(2.6, 0.3, cx);
+    });
+    add("areas-frames", 1440., 900., warehouse, |this, _, cx| {
+        row(this, cx);
+        this.go_to_stop(-0.55, 0.3, cx);
+    });
+    add("wall-one", 1440., 900., company, |this, _, cx| {
+        let rack = this.floor.racks.last().map(|r| r.to_string()).unwrap_or_default();
+        single(this, &rack, cx);
+    });
     add("hall", 1440., 900., full, |this, _, cx| row(this, cx));
     add("hall-all", 1440., 900., full, |this, _, cx| {
         row(this, cx);
@@ -140,14 +156,37 @@ pub fn shots() -> Vec<Shot> {
     shots
 }
 
+/// Puts the racks of the hall in five rooms, some of them on the wall.
+fn in_areas(design: &mut Document) {
+    let racks: Vec<Id> = nexmap_rack::racks_in_order(design).iter().map(|r| r.id.clone()).collect();
+    for (i, some) in racks.chunks(4).enumerate() {
+        let place = nexmap_rack::areas::make(design, &format!("Hall {}", i + 1), None, None);
+        nexmap_rack::areas::put(design, some, Some(&place), None);
+        if let Some(rack) = some.last() {
+            design.racks.update(rack.as_str(), |r| nexmap_rack::mounting::stand(r, true));
+        }
+    }
+}
+
 /// A hall of twenty full racks and 800 cables with one of the views worth
 /// timing, for the `turn` example.
 pub fn hall(view: &str, window: &mut Window, cx: &mut App) -> Entity<RackDesigner> {
     cx.set_reduce_motion(true);
-    let session = cx.new(|_| crate::editor::Session::new(full()));
+    let mut design = full();
+    let flat = view.starts_with("flat");
+    if flat {
+        in_areas(&mut design);
+    }
+    let session = cx.new(|_| crate::editor::Session::new(design));
     let designer = cx.new(|cx| RackDesigner::new(session, window, cx));
     let view = view.to_owned();
     designer.update(cx, |this, cx| {
+        if flat {
+            if view == "flat-all" {
+                this.zoom(0.45, None, cx);
+            }
+            return;
+        }
         row(this, cx);
         match view.as_str() {
             "all" => this.refit(cx),

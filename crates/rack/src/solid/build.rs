@@ -18,6 +18,7 @@ use crate::{
     faceplate::{Detail, Faceplate, Led, Light, Material, Part, Port, face},
     gear::{Side, Width, is_cable_manager},
     layout::{PANEL_MM, Row, STRIP_MM, UNIT_MM, slot_rect},
+    mounting,
     placement::{Fixing, Slot, height_of},
 };
 
@@ -37,6 +38,8 @@ const LIFT: f32 = 2.;
 /// Mounting depth of a cabinet nobody measured.
 const DEPTH: f32 = 740.;
 const TRAY_ABOVE: f32 = 190.;
+/// From the gear in an open frame to the wall it is on.
+const WALL_FRAME: f32 = 60.;
 
 /// What a solid is, for choosing its colour.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -356,6 +359,8 @@ pub struct RackSolid {
     pub post: f32,
     /// A frame of posts, with no sides or doors to show.
     pub open: bool,
+    /// The face of the wall it hangs on.
+    pub wall: Option<f32>,
     /// The left edge of a unit's faceplate, from the left of the cabinet.
     pub panel: f32,
     pub height: i32,
@@ -382,12 +387,29 @@ pub struct FaceShot {
     pub hit: Hit,
 }
 
+/// The room of one area: its floor, with a wall behind the racks.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AreaFloor {
+    pub name: String,
+    pub colour: Option<String>,
+    /// From the floor to the top of the walls.
+    pub bounds: Box3,
+    pub racks: std::ops::Range<usize>,
+}
+
+/// How high the walls of a room are drawn.
+const ROOM_MM: f32 = 2500.;
+/// From the racks to the front of their room, where its name is on the floor.
+const FRONT_ROOM: f32 = 620.;
+
 type Art2 = (Arc<Device>, [Arc<Drawing>; 2]);
 
 /// All the racks of a document, standing on one floor.
 #[derive(Clone, Debug, Default)]
 pub struct Room {
     pub racks: Vec<RackSolid>,
+    /// Rooms side by side, when the racks are in areas.
+    pub areas: Vec<AreaFloor>,
     pub units: Vec<Unit>,
     pub faces: Vec<Face>,
     pub ports: HashMap<PortRef, PortPlace>,
@@ -425,7 +447,7 @@ fn depth_of(device: &Device, slot: &Slot, post: f32) -> f32 {
     slot.depth_mm.map_or_else(usual, |d| d as f32).clamp(14., 1500.)
 }
 
-/// How a rack's insides are measured out, from its own left, floor and front.
+/// How a rack's insides are measured out, from its own left, lowest edge and front.
 struct Plan<'a> {
     rack: &'a Rack,
     x: f32,
@@ -435,6 +457,9 @@ struct Plan<'a> {
     panel: f32,
     post: f32,
     open: bool,
+    /// Hangs on a wall, this far above the floor.
+    wall: bool,
+    lift: f32,
 }
 
 impl<'a> Plan<'a> {
@@ -444,12 +469,24 @@ impl<'a> Plan<'a> {
             .filter(|d| Slot::of(d).fixing == Fixing::Rack)
             .map(|d| depth_of(d, &Slot::of(d), DEPTH) + 30.)
             .fold(0., f32::max);
-        let open = rack.post_type == Some(PostType::TwoPost);
+        let two_posts = rack.post_type == Some(PostType::TwoPost);
+        let (open, wall) = (mounting::is_open(rack), mounting::on_wall(rack));
+        let usual = if wall { 420. } else { DEPTH };
         let known = rack.depth_mm.filter(|d| d.is_finite() && *d > 0.).map(|d| d as f32);
-        let post = if open { 78. } else { known.unwrap_or(deepest.max(DEPTH)).clamp(180., 1500.) };
+        let post = if two_posts { 78. } else { known.unwrap_or(deepest.max(usual)).clamp(180., 1500.) };
         let width = cabinet.width as f32;
         let panel = (width - PANEL_MM as f32) / 2.;
-        Self { rack, x: cabinet.x as f32, width, height: cabinet.height as f32, panel, post, open }
+        Self {
+            rack,
+            x: cabinet.x as f32,
+            width,
+            height: cabinet.height as f32,
+            panel,
+            post,
+            open,
+            wall,
+            lift: mounting::lift(rack) as f32,
+        }
     }
 
     /// A stretch across the rack given as seen from one side.
@@ -506,7 +543,7 @@ impl Room {
     /// Builds the room. Faces that have not changed are taken from `before`.
     pub fn new(document: &Document, before: Option<&Self>) -> Self {
         let fleet = Fleet::new(document);
-        let row = Row::new(fleet.racks());
+        let row = Row::new(&fleet);
         let mut room = Self { roof: row.height as f32 + TRAY_ABOVE, ..Self::default() };
         let mut pieces: Vec<Vec<Thing>> = Vec::new();
         let ends = document.rack_cables.iter().flat_map(|c| [&c.a_end, &c.b_end]);
@@ -517,6 +554,22 @@ impl Room {
             let gear = fleet.gear_in(rack.id.as_str());
             let plan = Plan::new(rack, cabinet.rect, gear);
             pieces.push(room.add_rack(document, &plan, gear, &cabled, before));
+        }
+        for area in row.areas.iter().filter(|a| !a.racks.is_empty()) {
+            let racks = room.racks.get(area.racks.clone()).unwrap_or_default();
+            let back = racks.iter().map(|r| r.wall.unwrap_or(r.bounds.min.z - 90.)).fold(0., f32::min);
+            let top = racks.iter().map(|r| r.bounds.max.y + 120.).fold(ROOM_MM, f32::max);
+            let place = area.place.as_ref().and_then(|id| document.locations.get(id.as_str()));
+            room.areas.push(AreaFloor {
+                name: crate::areas::name(document, area.place.as_ref()),
+                colour: place.and_then(|l| l.color.clone()),
+                bounds: box3(
+                    (area.rect.x as f32, (area.rect.x + area.rect.width) as f32),
+                    (0., top),
+                    (back, FRONT + FRONT_ROOM),
+                ),
+                racks: area.racks.clone(),
+            });
         }
         room.find_ports(&fleet);
         let tray = room.roof + 8.;
@@ -605,6 +658,7 @@ impl Room {
         let rear = units.iter().map(|u| u.body.min.z).fold(-plan.post, f32::min);
 
         let mut things = Vec::new();
+        let faces = self.faces.len();
         for (i, unit) in units.iter_mut().enumerate() {
             let Some(device) = document.devices.get_shared(unit.id.as_str()) else { continue };
             let [front, back] = self.drawings(device, before);
@@ -648,11 +702,37 @@ impl Room {
                 rings(unit, if unit.slot.side == Side::Front { 0. } else { rear }, &mut things);
             }
         }
-        let bounds = match plan.open {
-            true => box3((plan.x, plan.x + plan.width), (0., plan.height), (rear.min(-300.), 220.)),
-            false => box3((plan.x, plan.x + plan.width), (0., plan.height), (rear - BEHIND, FRONT)),
+        let bounds = match (plan.open, plan.wall) {
+            (true, false) => box3((plan.x, plan.x + plan.width), (0., plan.height), (rear.min(-300.), 220.)),
+            (true, true) => {
+                box3((plan.x, plan.x + plan.width), (0., plan.height), (rear - WALL_FRAME, CABLE_ROOM + 10.))
+            }
+            (false, _) => box3((plan.x, plan.x + plan.width), (0., plan.height), (rear - BEHIND, FRONT)),
         };
+        // What hangs is raised as a whole, with all that is in it.
+        let up = v3(0., plan.lift, 0.);
+        let raise = |b: Box3| Box3::new(b.min + up, b.max + up);
+        if plan.lift > 0. {
+            units.iter_mut().for_each(|u| u.body = raise(u.body));
+            let faces = self.faces.iter_mut().skip(faces);
+            faces.for_each(|f| f.origin = f.origin + up);
+            for thing in &mut things {
+                match thing {
+                    Thing::Block(b) => b.bounds = raise(b.bounds),
+                    Thing::Sheet(s) => {
+                        s.area = raise(s.area);
+                        if let Art::Flanks(flanks) = &s.art {
+                            let raised = |f: &Flank| Flank { low: f.low + up, high: f.high + up, ..*f };
+                            s.art = Art::Flanks(flanks.iter().map(raised).collect());
+                        }
+                    }
+                    Thing::Cords(_) => {}
+                }
+            }
+        }
+        let bounds = raise(bounds);
         self.racks.push(RackSolid {
+            wall: plan.wall.then_some(bounds.min.z),
             id: plan.rack.id.clone(),
             bounds,
             rear,
@@ -809,8 +889,19 @@ impl Room {
     /// What a line of sight meets first. Doors are mesh, so it goes through
     /// them, and it stops at side panels only when they are on.
     pub fn look_along(&self, eye: V3, along: V3, only: Option<usize>, panels: bool) -> Option<FaceShot> {
+        self.look_among(eye, along, |rack| only.is_none_or(|only| only == rack), panels)
+    }
+
+    /// The same among the racks that `shows` lets through.
+    pub fn look_among(
+        &self,
+        eye: V3,
+        along: V3,
+        shows: impl Fn(usize) -> bool,
+        panels: bool,
+    ) -> Option<FaceShot> {
         let mut best: Option<FaceShot> = None;
-        for (index, rack) in self.racks.iter().enumerate().filter(|(i, _)| only.is_none_or(|o| o == *i)) {
+        for (index, rack) in self.racks.iter().enumerate().filter(|(i, _)| shows(*i)) {
             let Some(enters) = rack.bounds.meets(eye, along) else { continue };
             if best.as_ref().is_some_and(|b| b.far < enters) {
                 continue;
@@ -899,6 +990,50 @@ fn frame(plan: &Plan, rear: f32, things: &mut Vec<Thing>) {
             things.push(sheet(2, positive, area, Art::Holes { units }));
         }
     };
+    if plan.open && (plan.wall || plan.rack.post_type == Some(PostType::OpenFrame)) {
+        // Four posts, held apart at the top and the bottom.
+        let back = -plan.post;
+        let posts = both(plan.panel - 4., plan.panel + 15.9);
+        let foot = if plan.wall { 0. } else { FOOT };
+        for post in posts {
+            for z in [(-34., -LIFT), (back + LIFT, back + 34.)] {
+                things.push(block(box3(post, (foot, h), z), Stuff::Post));
+            }
+            for y in [(foot + 4., foot + 34.), (h - 34., h - 4.)] {
+                if back + 34. < -40. {
+                    things.push(block(box3(post, y, (back + 34., -34.)), Stuff::Frame));
+                }
+                // Out to the plates on the wall.
+                if plan.wall {
+                    things.push(block(box3(post, y, (rear - WALL_FRAME, back + LIFT)), Stuff::Frame));
+                }
+            }
+            if !plan.wall {
+                things.push(block(
+                    box3((post.0 - 6., post.1 + 6.), (0., FOOT), (back - 40., 40.)),
+                    Stuff::Frame,
+                ));
+            }
+        }
+        for y in [(foot + 4., foot + 34.), (h - 34., h - 4.)] {
+            for z in [(-30., -LIFT - 2.), (back + LIFT + 2., back + 30.)] {
+                things.push(block(
+                    box3((x + plan.panel + 15.9, x + w - plan.panel - 15.9), y, z),
+                    Stuff::Frame,
+                ));
+            }
+        }
+        holes(-LIFT + 0.4, true, things);
+        holes(back + LIFT - 0.4, false, things);
+        let name = |z: f32| box3((x + plan.panel + 20., x + w - plan.panel - 20.), (h - 33., h - 5.), (z, z));
+        things.push(sheet(2, true, name(-LIFT - 1.5), Art::Plaque));
+        things.push(sheet(2, false, name(back + LIFT + 1.5), Art::Plaque));
+        for (z, positive) in [(-LIFT + 0.4, true), (back + LIFT - 0.4, false)] {
+            let side = both(plan.panel - 20., plan.panel - 6.)[usize::from(!positive)];
+            things.push(sheet(2, positive, box3(side, (60., h - 60.), (z, z)), Art::Numbers { units }));
+        }
+        return;
+    }
     if plan.open {
         // Two posts on a wide foot, joined at the top.
         for side in both(plan.panel - 22., plan.panel + 15.9) {
@@ -922,6 +1057,9 @@ fn frame(plan: &Plan, rear: f32, things: &mut Vec<Thing>) {
     things.push(block(box3((x, x + w), (h - CAP, h), depth), Stuff::Frame));
     things.push(block(box3((x, x + w), (FOOT, CAP), depth), Stuff::Frame));
     for foot in both(24., 62.) {
+        if plan.wall {
+            break;
+        }
         for z in [(FRONT - 70., FRONT - 32.), (back + 32., back + 70.)] {
             things.push(block(box3(foot, (0., FOOT), z), Stuff::Post));
         }

@@ -20,6 +20,8 @@ pub(crate) const STEPS: [fn(&mut Fields); SCHEMA_VERSION as usize - 1] = [
     |root| set_if_missing(root, "invariants", json!([])),
     |root| set_if_missing(root, "customRules", json!([])),
     |root| set_if_missing(root, "locations", json!([])),
+    // A place may have a colour, and a rack on a wall a height. None of them has to.
+    |_| {},
 ];
 
 /// Brings a file of format `from` up to the present one.
@@ -170,6 +172,12 @@ mod tests {
             assert_eq!(step(from, json!({})), json!({ list: [] }));
             assert_eq!(step(from, json!({ list: [1] })), json!({ list: [1] }));
         }
+    }
+
+    #[test]
+    fn to_format_9_nothing_changes() {
+        let file = json!({"racks": [{"id": "r", "postType": "wall"}], "locations": [{"id": "l"}]});
+        assert_eq!(step(8, file.clone()), file);
     }
 
     #[test]

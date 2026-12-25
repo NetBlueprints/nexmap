@@ -11,7 +11,7 @@ are stored in it, and nothing is ever fetched.
 
 | Field | Holds |
 | --- | --- |
-| `schemaVersion` | The format, a whole number. Now 8. |
+| `schemaVersion` | The format, a whole number: 9, or 8 for a design with nothing in it that came with 9. |
 | `minReader` | Optional. The oldest format whose readers may open and save this file. |
 | `madeWith` | Which app made it: `"nexmap-desktop"`. |
 | `appVersion` | The version that saved it last. |
@@ -24,7 +24,7 @@ are stored in it, and nothing is ever fetched.
 
 Every object has an `id` that is text and never changes. Things refer to each other by it,
 never by name. The whole list of fields is in
-[`crates/model/tests/shape/8.txt`](../crates/model/tests/shape/8.txt), and their meaning in
+[`crates/model/tests/shape/9.txt`](../crates/model/tests/shape/9.txt), and their meaning in
 [`types.rs`](../crates/model/src/types.rs).
 
 A project with a password is an envelope around that object, encrypted:
@@ -42,6 +42,21 @@ A project with a password is an envelope around that object, encrypted:
 ```
 
 `format` comes first. `copy` is only in copies, and tells them from the original.
+
+## What came with each format
+
+| Format | What it added |
+| --- | --- |
+| 9 | `floorMm` on a rack: how far its lowest edge is above the floor, in millimetres, when it hangs on a wall. `color` on a place. Both may be absent, and format 8 opens a file with them and keeps them. |
+
+0.1.0 and 0.2.0 refuse every format above 8. So a design that has neither is written as
+format 8, and goes on opening there. `is_plain` in [`load.rs`](../crates/model/src/load.rs)
+decides, and `PLAIN_VERSION` in [`factory.rs`](../crates/model/src/factory.rs) is that
+older format. A file of format 8 is not upgraded, so no original is kept beside it.
+
+How a rack is built is a word in `postType`: `two-post`, `four-post`, `open-frame`, `wall`,
+`wall-swing` or `wall-open`. New words need no new format. An older version shows one it
+does not know as a cabinet on the floor, and keeps it.
 
 ## Which app made it
 
@@ -93,6 +108,8 @@ something plain and write it back.
    does not compile without one. Never change a step that has been released.
 4. Add the new field to `crates/model/tests/support/maximal.rs`. That does not compile
    without it either.
+   If only some designs use the new field, let `is_plain` in `load.rs` write the others as
+   before.
 5. Record the shape: `NEXMAP_RECORD=1 cargo test -p nexmap-model --test guard`. Add the
    line it prints to `FORMATS` in `crates/model/tests/guard.rs`. Never change the line or
    the file of a format that has been released.

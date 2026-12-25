@@ -76,6 +76,8 @@ enum Made {
 pub struct Start {
     pub kind: Option<Kind>,
     pub rack: Option<Id>,
+    /// Only the racks of one area, or those that have none.
+    pub area: Option<Option<Id>>,
     pub selection: HashSet<Id>,
     pub projection: Drawn,
     pub colour_by: Option<ColourBy>,
@@ -87,6 +89,7 @@ pub struct ExportWindow {
     pub(super) design: Document,
     pub(super) choices: Choices,
     pub(super) racks: Vec<(Id, SharedString)>,
+    pub(super) areas: Vec<(Option<Id>, SharedString)>,
     /// Devices among what is selected.
     pub(super) selected: usize,
     view: Option<Result<View, SharedString>>,
@@ -124,10 +127,17 @@ impl Focusable for ExportWindow {
 
 impl ExportWindow {
     pub fn new(design: Document, project: Option<Id>, start: Start, cx: &mut Context<Self>) -> Self {
-        let racks = nexmap_rack::racks_in_order(&design)
-            .into_iter()
-            .map(|r| (r.id.clone(), SharedString::from(r.name.clone())))
-            .collect();
+        let fleet = nexmap_rack::Fleet::new(&design);
+        let areas = fleet.areas().iter().map(|a| {
+            let name = match &a.place {
+                Some(place) => format!("Area {}", nexmap_rack::areas::name(&design, Some(place))),
+                None => "Racks without an area".into(),
+            };
+            (a.place.clone(), SharedString::from(name))
+        });
+        let areas = areas.collect();
+        let racks =
+            fleet.racks().iter().map(|r| (r.id.clone(), SharedString::from(r.name.clone()))).collect();
         let selected = design.devices.ids().filter(|id| start.selection.contains(*id)).count();
         let mut choices = Choices {
             // A design that is only racks has no diagram to begin with.
@@ -145,6 +155,8 @@ impl ExportWindow {
         };
         if let Some(rack) = start.rack {
             choices.reach = Reach::Rack(rack);
+        } else if let Some(area) = start.area {
+            choices.reach = Reach::Area(area);
         } else if choices.kind == Kind::Labels && selected > 0 {
             choices.reach = Reach::Selection;
         }
@@ -152,6 +164,7 @@ impl ExportWindow {
             design,
             choices,
             racks,
+            areas,
             selected,
             view: None,
             drawn: None,

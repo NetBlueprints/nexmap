@@ -1,6 +1,6 @@
 # Racks, gear and ready-made racks
 
-This page lists what the rack designer offers: 120 kinds of gear, 7 kinds of rack and 7 complete racks to start from. [Put a rack together](rack-designer.md) shows how to use them.
+This page lists what the rack designer offers: 120 kinds of gear, 13 kinds of rack and 12 complete racks to start from. [Put a rack together](rack-designer.md) shows how to use them.
 
 Sizes, power, weight and depth are typical of each kind, not of any one maker's product. Change them in the inspector when you know the real figures, or use **Fill in from a known model**.
 
@@ -12,8 +12,14 @@ Sizes, power, weight and depth are typical of each kind, not of any one maker's 
 | 24U 4-post, 19-inch | Half-height network cabinet | 24 | 550 mm |
 | 24U server, 19-inch | Half-height server cabinet | 24 | 915 mm |
 | 42U open 2-post, 19-inch | Relay rack for telecoms and patching | 42 | Open |
-| 12U wall-mount, 19-inch | Small office or closet | 12 | 400 mm |
+| 42U open 4-post, 19-inch | Bare frame for a room that is locked and cooled | 42 | 750 mm |
+| 4U wall-mount, 19-inch | A switch and a panel behind a door | 4 | 300 mm |
 | 6U wall-mount, 19-inch | Home lab or branch | 6 | 300 mm |
+| 9U wall-mount, 19-inch | One floor of a small office | 9 | 400 mm |
+| 12U wall-mount, 19-inch | Small office or closet | 12 | 400 mm |
+| 15U wall-mount, 19-inch | A floor with cameras and Wi-Fi | 15 | 500 mm |
+| 18U wall-mount, 19-inch | The most that goes on a wall | 18 | 550 mm |
+| 12U open wall frame, 19-inch | Bare frame on a wall, for a room that is locked | 12 | 450 mm |
 | 42U 4-post, 23-inch | Wide carrier cabinet | 42 | 900 mm |
 
 The height can be anything from 1 to 1000 units. NexMap counts units from 1 at the bottom.
@@ -29,6 +35,11 @@ The height can be anything from 1 to 1000 units. NexMap counts units from 1 at t
 | Enterprise core (42U) | Paired core and distribution switches, routers, firewalls and load balancers |
 | Enterprise compute (42U) | Top-of-rack switches, a blade chassis, hosts and paired storage |
 | Enterprise edge (42U open) | Open rack with border routers, firewalls, fibre and VPN |
+| Small company, two rooms | A floor rack in the server room and a small one on the wall at reception |
+| Office on two floors | One wall cabinet to a floor, joined by two cables up the riser |
+| Shop with a back office | The main cabinet on the back office wall, and a small one under the tills |
+| Warehouse and its office | An open frame on the office wall, and two cabinets out among the shelves |
+| School with four areas | A comms room, and wall cabinets in the library, the science block and the sports hall |
 
 ## Gear
 

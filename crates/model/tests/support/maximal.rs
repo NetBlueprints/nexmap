@@ -278,6 +278,7 @@ pub fn maximal(name: &str) -> Document {
             max_watts: Some(5000.),
             max_weight_kg: Some(900.),
             depth_mm: Some(1070.),
+            floor_mm: Some(1250.5),
             order: Some(n as f64),
             hide_faceplate_text: Some(true),
             other: unknown("rack"),
@@ -308,6 +309,7 @@ pub fn maximal(name: &str) -> Document {
             parent_id: above.replace(place),
             code: text("HBR"),
             notes: text("Badge needed"),
+            color: text("#0d9488"),
             other: unknown("location"),
         });
     }

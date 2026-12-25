@@ -11,7 +11,7 @@ use nexmap_model::{Document, PortRef, PostType, PowerFeed, Rack};
 use crate::{
     Feed, Width,
     cabling::{connect, fill_lengths},
-    catalogue::{RACK_KINDS, RackKind, gear, rack_kind},
+    catalogue::{RackKind, gear, rack_kind},
     gear::needs_power_cord,
     onto_diagram::plan,
     placement::{Slot, mount_new},
@@ -107,6 +107,11 @@ impl Ready {
         }
     }
 
+    /// Whether its racks stand in several areas, such as the rooms of an office.
+    pub fn is_site(self) -> bool {
+        matches!(self, Self::Template(template) if template.area.is_some())
+    }
+
     /// Cables come in lengths of `unit`.
     pub fn document(self, unit: LengthUnit) -> Document {
         match self {
@@ -147,23 +152,19 @@ pub const EMPTY_ROOM: usize = 4;
 /// What someone who does not think in rack units would call a kind of rack.
 pub fn plain_name(kind: &RackKind) -> &'static str {
     match kind.posts {
-        PostType::Wall => "Wall cabinet",
-        PostType::TwoPost => "Open frame",
+        PostType::Wall | PostType::WallSwing => "Wall cabinet",
+        PostType::WallOpen => "Wall frame",
+        PostType::TwoPost | PostType::OpenFrame => "Open frame",
         _ => "Floor cabinet",
     }
 }
 
-/// The kinds of empty rack: floor cabinets, then those for the wall, then open frames,
-/// each from the tallest down.
+/// The empty racks to begin with: floor cabinets, an open frame, then those for the wall,
+/// each from the tallest down. They fit in one row. A rack becomes any other kind later.
 pub fn empty_kinds() -> Vec<&'static RackKind> {
-    let mut kinds: Vec<&'static RackKind> = RACK_KINDS.iter().collect();
-    let place = |kind: &RackKind| match kind.posts {
-        PostType::Wall => 1,
-        PostType::TwoPost => 2,
-        _ => 0,
-    };
-    kinds.sort_by_key(|k| (place(k), -k.height));
-    kinds
+    const FIRST: [&str; 7] =
+        ["std-42u", "std-24u-deep", "open-42u", "wall-18u", "wall-12u", "wall-9u", "wall-6u"];
+    FIRST.iter().filter_map(|key| rack_kind(key)).collect()
 }
 
 /// One empty rack of a kind.
@@ -419,6 +420,7 @@ mod tests {
     use super::*;
     use crate::{
         analysis::analyse,
+        catalogue::RACK_KINDS,
         placement::Space,
         suggestions::{Focus, Severity},
     };
@@ -476,9 +478,10 @@ mod tests {
             let d = empty_rack(kind);
             assert_eq!((d.racks.len(), d.devices.len()), (1, 0));
         }
-        assert_eq!(empty_kinds().len(), RACK_KINDS.len());
+        assert_eq!(empty_kinds().len(), 7);
+        assert!(empty_kinds().iter().any(|k| k.posts == PostType::Wall));
         assert_eq!(empty_room().racks.len(), EMPTY_ROOM);
         let names: HashSet<_> = RACK_KINDS.iter().map(plain_name).collect();
-        assert_eq!(names.len(), 3);
+        assert_eq!(names.len(), 4);
     }
 }

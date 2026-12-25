@@ -24,6 +24,10 @@ pub struct Palette {
     pub deep: Hsla,
     pub post: Hsla,
     pub hole: Hsla,
+    /// The wall a rack hangs on, its edges, and the skirting at the floor.
+    pub wall: Hsla,
+    pub wall_line: Hsla,
+    pub wall_foot: Hsla,
     /// The lit top edge and shaded bottom edge of a unit.
     pub lit: Hsla,
     pub shade: Hsla,
@@ -96,6 +100,9 @@ impl Palette {
             deep: pick(0xd4d4d4, 0x050505),
             post: pick(0xefefef, 0x1c1c1c),
             hole: pick(0xa6a6a6, 0x050505),
+            wall: pick(0xf4f3ef, 0x1b1b1c),
+            wall_line: pick(0xdcdad3, 0x2e2e30),
+            wall_foot: pick(0xe9e7e0, 0x232325),
             lit: pick(0xffffff, 0x4c4c4c),
             shade: pick(0xb3b3b3, 0x090909),
             off: pick(0xc4c4c4, 0x3a3a3a),

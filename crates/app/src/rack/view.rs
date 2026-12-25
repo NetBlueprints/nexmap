@@ -20,7 +20,7 @@ use nexmap_rack::{
     catalogue::{Gear, RackKind},
     faceplate::Detail,
     gear::{is_cable_manager, is_pdu},
-    layout::unit_at,
+    layout::{Shown, unit_at},
     placement::{
         Fixing, Landing, Load, Slot, Space, height_of, mount_new, place, remove_rack, shift, unmount,
     },
@@ -29,6 +29,7 @@ use nexmap_rack::{
 };
 
 use super::{
+    areas::{Card, Covers},
     connect::{Moving, Run},
     dialogs::Dialog,
     floor::{Faces, Floor, Hit, Work},
@@ -57,6 +58,11 @@ pub enum RackEvent {
         rack: Option<Id>,
         list: Option<Schedule>,
     },
+    /// Hand off one area, or the racks that have none.
+    ExportArea {
+        place: Option<Id>,
+        list: Option<Schedule>,
+    },
 }
 
 /// What the colours on the gear stand for.
@@ -76,6 +82,10 @@ pub enum Schedule {
     Cords,
     Sources,
     Materials,
+    /// Every area with what it holds.
+    Areas,
+    /// The cables that run from one area to another.
+    Between,
     /// What is drawn on the diagram against what is patched here.
     Compare,
 }
@@ -137,6 +147,18 @@ pub(super) enum Gesture {
         /// Set when an end of a cable is being moved instead of a new one drawn.
         moving: Option<Moving>,
     },
+    /// A rack in the hand, held `grab` from its corner, and where it is let go: the place
+    /// in the row of its area, and the rack it goes before.
+    Rack {
+        rack: usize,
+        grab: Point,
+        to: Point,
+    },
+    /// A whole area, on its way along the row.
+    Area {
+        area: usize,
+        to: Point,
+    },
     /// A note in the hand, held `grab` from its corner, or by its right edge.
     Note {
         id: Id,
@@ -196,6 +218,16 @@ pub struct RackDesigner {
     pub(super) camera: Rc<RefCell<Camera>>,
     pub(super) faces: Rc<RefCell<Faces>>,
     pub(super) single: bool,
+    /// The areas that are closed, and the empty ones made here.
+    pub(super) shown: Shown,
+    /// The one area that is looked at, by its place.
+    pub(super) zone: Option<Option<Id>>,
+    /// The area whose details show.
+    pub(super) area: Option<Option<Id>>,
+    /// The areas in the overview, while it shows.
+    pub(super) cards: Option<Vec<Card>>,
+    /// Everything fits on the stage, however small it gets.
+    pub(super) whole: bool,
     pub(super) side: Side,
     pub(super) rack: Option<Id>,
     pub(super) cable: Option<Id>,
@@ -234,6 +266,8 @@ pub struct RackDesigner {
     pub(super) tabs: ScrollHandle,
     pub(super) schedule: Option<Schedule>,
     pub(super) every_rack: bool,
+    /// The lists cover the area of the rack rather than the rack.
+    pub(super) whole_area: bool,
     pub(super) table: Option<Rc<Table>>,
     pub(super) dialog: Option<Dialog>,
     pub(super) dialog_focus: FocusHandle,
@@ -308,6 +342,11 @@ impl RackDesigner {
                 glide: None,
             })),
             faces: Rc::default(),
+            shown: Shown::default(),
+            zone: None,
+            area: None,
+            whole: false,
+            cards: None,
             side: Side::Front,
             cable: None,
             gesture: Gesture::None,
@@ -336,6 +375,7 @@ impl RackDesigner {
             tabs: ScrollHandle::new(),
             schedule: None,
             every_rack: false,
+            whole_area: false,
             table: None,
             dialog: None,
             dialog_focus: cx.focus_handle(),
@@ -405,12 +445,24 @@ impl RackDesigner {
 
     pub(super) fn edited(&mut self, cx: &mut Context<Self>) {
         let before = self.floor.racks.clone();
-        self.floor = Rc::new(Floor::new(self.session.read(cx).document()));
+        let areas: Vec<_> = self.floor.row.areas.iter().map(|a| a.place.clone()).collect();
+        self.floor = Rc::new(self.arrange(cx));
         self.faces.borrow_mut().tidy(&self.floor.document);
         if self.active().is_none() {
             // A rack that has gone gives way to its neighbour.
             let place = self.rack.as_ref().and_then(|r| before.iter().position(|b| b == r)).unwrap_or(0);
             self.rack = self.floor.racks.get(place.min(self.floor.racks.len().saturating_sub(1))).cloned();
+        }
+        let gone = |place: &Option<Id>| self.floor.area_with(place.as_ref()).is_none();
+        if self.zone.as_ref().is_some_and(gone) {
+            self.zone = None;
+            self.camera.borrow_mut().auto = true;
+        }
+        if self.area.as_ref().is_some_and(gone) {
+            self.area = None;
+        }
+        if areas != self.floor.row.areas.iter().map(|a| a.place.clone()).collect::<Vec<_>>() {
+            self.camera.borrow_mut().auto = true;
         }
         if self.cable.as_ref().is_some_and(|c| !self.document().rack_cables.contains(c.as_str())) {
             self.cable = None;
@@ -445,6 +497,7 @@ impl RackDesigner {
                 placing.lit = lit;
             }
         }
+        self.draw_overview();
         self.think(cx);
         self.build_room(cx);
         self.search_racks(cx);
@@ -458,6 +511,7 @@ impl RackDesigner {
         if !chosen.is_empty() {
             self.cable = None;
             self.note = None;
+            self.area = None;
             self.tab = Tab::Details;
         }
         if let Some(rack) = rack.filter(|r| self.floor.place_of(r).is_some()) {
@@ -472,10 +526,10 @@ impl RackDesigner {
         let document = self.document().clone();
         let rack = self.rack.clone();
         let (schedule, unit) = (self.schedule, self.unit);
-        let scope = self.scope();
+        let (scope, shown) = (self.scope(), self.closed_now());
         let work = cx.background_spawn(async move {
-            let work = Work::new(&document, rack.as_ref().map(Id::as_str), None);
-            let table = schedule.map(|s| Table::new(&document, s, scope.as_ref().map(Id::as_str), unit));
+            let work = Work::arranged(&document, &shown, rack.as_ref().map(Id::as_str), None);
+            let table = schedule.map(|s| Table::new(&document, s, scope.scope(), unit));
             (work, table)
         });
         self.thinking = cx.spawn(async move |this, cx| {
@@ -488,9 +542,15 @@ impl RackDesigner {
         });
     }
 
-    /// The rack the lists cover, or nothing for all of them.
-    pub(super) fn scope(&self) -> Option<Id> {
-        self.rack.clone().filter(|_| !self.every_rack)
+    /// What the lists cover.
+    pub(super) fn scope(&self) -> Covers {
+        let rack = self.rack.clone().filter(|_| !self.every_rack);
+        let area = self.active().and_then(|i| self.floor.row.area_of(i)).and_then(|a| self.floor.area(a));
+        match (rack, area) {
+            (Some(_), Some(area)) if self.whole_area => Covers::Area(area.place.clone()),
+            (Some(rack), _) => Covers::Rack(rack),
+            (None, _) => Covers::All,
+        }
     }
 
     // ---- saying things ---------------------------------------------------
@@ -561,6 +621,8 @@ impl RackDesigner {
     /// Shows one rack up close, or the whole row.
     pub fn show_single(&mut self, single: bool, cx: &mut Context<Self>) {
         self.single = single;
+        self.whole = false;
+        self.cards = None;
         self.refit(cx);
         audio::play(Sound::Toggle, cx);
     }
@@ -628,6 +690,7 @@ impl RackDesigner {
     }
 
     pub(super) fn go_to_rack(&mut self, rack: Id, cx: &mut Context<Self>) {
+        self.uncover(&rack, cx);
         if self.rack.as_ref() != Some(&rack) {
             self.keep_fields(cx);
             self.rack = Some(rack);
@@ -667,6 +730,8 @@ impl RackDesigner {
     }
 
     pub(super) fn step_rack(&mut self, by: isize, cx: &mut Context<Self>) {
+        self.keep_fields(cx);
+        self.area = None;
         let at = self.active().unwrap_or(0) as isize + by;
         if let Some(rack) = usize::try_from(at).ok().and_then(|i| self.floor.racks.get(i)).cloned() {
             self.session.update(cx, |s, cx| s.select(HashSet::new(), false, cx));
@@ -755,6 +820,10 @@ impl RackDesigner {
         let Some(at) = self.active() else { return };
         let Some(to) = at.checked_add_signed(by).filter(|to| *to < self.floor.racks.len()) else { return };
         let mut racks = self.floor.racks.clone();
+        // Past the edge of its area it would only come back.
+        if self.floor.row.area_of(at) != self.floor.row.area_of(to) {
+            return self.say("It is at the edge of its area. Drag it, or choose its area.", Tone::Info, cx);
+        }
         racks.swap(at, to);
         self.edit("Move rack", cx, |d| {
             for (i, id) in racks.iter().enumerate() {
@@ -900,9 +969,13 @@ impl RackDesigner {
     pub(super) fn aim_at(&mut self, at: Option<Point>, cx: &mut Context<Self>) {
         let Some(placing) = &self.placing else { return };
         let index = at.and_then(|p| {
-            self.floor.row.cabinets.iter().position(|c| p.x >= c.rect.x && p.x <= c.rect.x + c.rect.width)
+            self.floor
+                .row
+                .cabinets
+                .iter()
+                .position(|c| !c.hidden && p.x >= c.rect.x && p.x <= c.rect.x + c.rect.width)
         });
-        let index = index.filter(|i| !self.single || self.active() == Some(*i));
+        let index = index.filter(|i| self.sees(*i));
         let ghosts = match (index, at) {
             (Some(index), Some(at)) => {
                 let (Some(rack), Some(cabinet)) = (self.floor.rack(index), self.floor.cabinet(index)) else {
@@ -1161,6 +1234,7 @@ impl RackDesigner {
         let end = self.document().rack_cables.get(cable.as_str()).map(|c| c.a_end.clone());
         self.cable = Some(cable);
         self.note = None;
+        self.area = None;
         self.tab = Tab::Details;
         if let Some(end) = end {
             self.follow(&end, cx);

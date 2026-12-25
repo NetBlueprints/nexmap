@@ -11,7 +11,7 @@ A rack design needs no network diagram. It is a project of its own, with its own
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/startracks-dark.webp"><img src="images/startracks-light.webp" alt="The window New rack design: empty racks drawn at their true sizes, and ready-made designs with their cables below"></picture>
 
-Empty ones are a **Floor cabinet**, a **Wall cabinet** or an **Open frame** in several heights, and an **Empty room** with four floor cabinets.
+Empty ones are a **Floor cabinet**, an **Open frame** or a **Wall cabinet** in several heights, and an **Empty room** with four floor cabinets. A **Wall frame** and other heights are under **Kind** later, and when you [add a rack](#add-a-rack).
 
 | Ready-made | What is in it |
 | --- | --- |
@@ -21,7 +21,7 @@ Empty ones are a **Floor cabinet**, a **Wall cabinet** or an **Open frame** in s
 | Server room rack | 24U with hosts, storage and two UPS units |
 | Data centre row | Four 42U racks: one for the network, three for servers |
 
-The [complete racks](rack-gear.md#complete-racks) are there too.
+The [complete racks](rack-gear.md#complete-racks) are there too. **In several rooms** has whole sites, such as an office with a cabinet on each floor: see [Racks on a wall and in several rooms](rack-areas.md).
 
 ## The two designers
 
@@ -43,7 +43,7 @@ A project opens on the side you used last. If only one side has something on it,
 | Two small buttons | **Show or hide names** (<kbd>N</kbd>) and **Show or hide cables** (<kbd>C</kbd>) |
 | **If a feed fails** | See [Power](rack-power.md). |
 | **Find in the racks** | <kbd>/</kbd> |
-| Tabs | One for each rack, and a plus to add one. Space, power and weight are at the right. |
+| Tabs | One for each rack, under its [area](rack-areas.md), and a plus to add one. The pin makes a new area. Space, power and weight are at the right. |
 | Library | Gear to put in, and gear that has no place yet. |
 | Name, **Save**, **Export** | Click the name to rename the project. A dot beside it means that there are changes not saved yet. |
 | **Details**, **Suggestions** | What is chosen, and [what to do next](rack-checks.md). |
@@ -53,11 +53,13 @@ A project opens on the side you used last. If only one side has something on it,
 1. Choose the plus beside the tabs. The command is **Add a rack** (<kbd>Shift</kbd>+<kbd>A</kbd>).
 2. Pick a complete rack that is close to yours, or an empty one under **Or an empty one**.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="images/racktemplates-dark.webp"><img src="images/racktemplates-light.webp" alt="Seven ready-made racks to choose from, drawn at their true heights, and empty ones below"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/racktemplates-dark.webp"><img src="images/racktemplates-light.webp" alt="Seven ready-made racks to choose from, drawn at their true heights, five sites with racks in several rooms, and empty ones below"></picture>
 
 [Racks, gear and ready-made racks](rack-gear.md) lists them all.
 
 With nothing selected, the details show the rack itself. You can change its name, kind, height, depth and notes, and give it a **Power cap** and a **Weight cap**. A rack never gets lower than the gear in it. The arrows move it along the row.
+
+**Where it is** says whether it stands **On the floor** or hangs **On a wall**, and in which room. See [Racks on a wall and in several rooms](rack-areas.md).
 
 ## Put gear in
 
@@ -120,6 +122,7 @@ The other way round, set **Rack** in the diagram's inspector. Or place the devic
 
 ## Next
 
+- [Racks on a wall and in several rooms](rack-areas.md)
 - [Cable a rack](rack-cabling.md)
 - [Power](rack-power.md)
 - [Notes, lists and drawings](rack-handoff.md)

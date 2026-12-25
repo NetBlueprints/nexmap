@@ -184,6 +184,10 @@ pub fn write(document: &Document, rack: &str, what: Written) -> Vec<Block> {
                 blocks.push(line(format!("Date: {date}")));
             }
             blocks.push(line(format!("Height: {}U", rack.ru_height)));
+            // Only what somebody has said, so that older title blocks stay up to date.
+            if rack.floor_mm.is_some() && crate::mounting::on_wall(rack) {
+                blocks.push(line(crate::mounting::standing(rack)));
+            }
             blocks.push(line(format!("Devices: {}", gear.len())));
             blocks
         }

@@ -12,7 +12,7 @@ use nexmap_rack::{
     Analysis, Fleet, Focus, Side, Width, analyse,
     cabling::{CablePath, cable_paths},
     faceplate::{Detail, Faceplate, Led, Part, Port, face_seen},
-    layout::{Row, cabinet_size, slot_rect},
+    layout::{Row, Shown, Zone, cabinet_size, slot_rect},
     placement::{Fixing, Slot},
 };
 
@@ -31,8 +31,13 @@ pub struct Floor {
 
 impl Floor {
     pub fn new(document: &Document) -> Self {
+        Self::arranged(document, &Shown::default())
+    }
+
+    /// With some areas closed, or shown though they are empty.
+    pub fn arranged(document: &Document, shown: &Shown) -> Self {
         let fleet = Fleet::new(document);
-        let row = Row::new(fleet.racks());
+        let row = Row::arranged(&fleet, shown);
         let racks: Vec<Id> = fleet.racks().iter().map(|r| r.id.clone()).collect();
         let gear = racks
             .iter()
@@ -59,8 +64,24 @@ impl Floor {
         self.document.devices.get(id.as_str())
     }
 
+    /// Where a rack is. Nothing for one whose area is closed.
     pub fn cabinet(&self, index: usize) -> Option<Rect> {
-        self.row.cabinets.get(index).map(|c| c.rect)
+        self.row.cabinets.get(index).filter(|c| !c.hidden).map(|c| c.rect)
+    }
+
+    /// The area at a place in the row.
+    pub fn area(&self, index: usize) -> Option<&Zone> {
+        self.row.areas.get(index)
+    }
+
+    /// The area of a rack, given by its place in the row.
+    pub fn area_at_rack(&self, rack: usize) -> Option<usize> {
+        self.row.area_of(rack)
+    }
+
+    /// Where the area of a place is in the row.
+    pub fn area_with(&self, place: Option<&Id>) -> Option<usize> {
+        self.row.areas.iter().position(|a| a.place.as_ref() == place)
     }
 
     /// The gear of one rack from the top down, which is how people read a rack.
@@ -102,12 +123,96 @@ impl Floor {
 pub struct Work {
     pub analysis: Analysis,
     pub paths: Vec<CablePath>,
+    /// What leaves each area for others, in the order of the areas.
+    pub runs: Vec<Vec<RunOut>>,
+}
+
+/// Cables from one area to one rack of another.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RunOut {
+    /// Leaves on the right.
+    pub right: bool,
+    pub count: usize,
+    /// How many of them have no length.
+    pub unmeasured: usize,
+    pub rack: String,
+    pub area: String,
+}
+
+impl RunOut {
+    /// Where they go, in at most about `room` letters.
+    pub fn words(&self, room: usize) -> String {
+        let to = match self.rack == self.area {
+            true => self.area.clone(),
+            false => format!("{}, {}", self.rack, self.area),
+        };
+        let unknown = if self.unmeasured > 0 { ", no length" } else { "" };
+        let say = |to: &str, more: &str| match self.right {
+            true => format!("{} to {to}{more} →", self.count),
+            false => format!("← {} to {to}{more}", self.count),
+        };
+        // The area says more than the rack when only one of them fits.
+        let ways = [say(&to, unknown), say(&self.area, unknown), say(&self.area, "")];
+        let last = ways[2].clone();
+        ways.into_iter().find(|w| w.chars().count() <= room).unwrap_or(last)
+    }
+}
+
+/// Counts the cables that leave each area, by the rack they go to.
+fn runs_out(document: &Document, fleet: &Fleet, row: &Row) -> Vec<Vec<RunOut>> {
+    let mut out: Vec<Vec<RunOut>> = vec![Vec::new(); row.areas.len()];
+    if out.len() < 2 {
+        return out;
+    }
+    let place = |end: &PortRef| {
+        let device = document.devices.get(end.device_id.as_str())?;
+        let rack = fleet.place_of(device.rack_id.as_ref()?.as_str())?;
+        device.ru?;
+        Some((rack, row.area_of(rack)?))
+    };
+    for cable in document.rack_cables.iter() {
+        let (Some(a), Some(b)) = (place(&cable.a_end), place(&cable.b_end)) else { continue };
+        if a.1 == b.1 {
+            continue;
+        }
+        for ((_, near), (far, area)) in [(a, b), (b, a)] {
+            let (Some(runs), Some(rack), Some(zone)) =
+                (out.get_mut(near), fleet.racks().get(far), row.areas.get(area))
+            else {
+                continue;
+            };
+            let name = nexmap_rack::areas::name(document, zone.place.as_ref());
+            let unmeasured = usize::from(cable.length_ft.is_none());
+            match runs.iter_mut().find(|r| r.rack == rack.name && r.area == name) {
+                Some(run) => {
+                    run.count += 1;
+                    run.unmeasured += unmeasured;
+                }
+                None => runs.push(RunOut {
+                    right: area > near,
+                    count: 1,
+                    unmeasured,
+                    rack: rack.name.clone(),
+                    area: name,
+                }),
+            }
+        }
+    }
+    for runs in &mut out {
+        runs.sort_by_key(|r| (r.right, std::cmp::Reverse(r.count)));
+    }
+    out
 }
 
 impl Work {
+    /// With every area open.
     pub fn new(document: &Document, rack: Option<&str>, device: Option<&str>) -> Self {
+        Self::arranged(document, &Shown::default(), rack, device)
+    }
+
+    pub fn arranged(document: &Document, shown: &Shown, rack: Option<&str>, device: Option<&str>) -> Self {
         let fleet = Fleet::new(document);
-        let row = Row::new(fleet.racks());
+        let row = Row::arranged(&fleet, shown);
         let mut paths = cable_paths(&fleet, &row);
         let ends: HashMap<&Id, [&PortRef; 2]> =
             document.rack_cables.iter().map(|c| (&c.id, [&c.a_end, &c.b_end])).collect();
@@ -131,7 +236,8 @@ impl Work {
                 }
             }
         }
-        Self { analysis: analyse(document, Focus { rack, device }), paths }
+        let runs = runs_out(document, &fleet, &row);
+        Self { analysis: analyse(document, Focus { rack, device }), paths, runs }
     }
 }
 
@@ -195,6 +301,10 @@ pub enum Hit {
     Note(Id),
     /// Inside a cabinet, by its place in the row.
     Cabinet(usize),
+    /// The name under a cabinet, or its roof or base: what it is picked up by.
+    Plate(usize),
+    /// The name over an area, by its place in the row.
+    Area(usize),
 }
 
 /// How far a point is from a line of straight pieces.

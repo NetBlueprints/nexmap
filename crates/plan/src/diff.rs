@@ -598,6 +598,7 @@ fn compare_racks(f: &mut Fields, b: &Rack, a: &Rack, (old, new): Sides) {
     f.text("name", "Name", &b.name, &a.name);
     f.value("ruHeight", "Height (U)", Some(b.ru_height), Some(a.ru_height));
     f.value("depthMm", "Depth (mm)", b.depth_mm, a.depth_mm);
+    f.value("floorMm", "Above the floor (mm)", b.floor_mm, a.floor_mm);
     f.value("maxWatts", "Max power (W)", b.max_watts, a.max_watts);
     f.value("maxWeightKg", "Max weight (kg)", b.max_weight_kg, a.max_weight_kg);
     f.opt("presetId", "Preset", &b.preset_id, &a.preset_id);
@@ -621,6 +622,7 @@ fn compare_locations(f: &mut Fields, b: &Location, a: &Location, (old, new): Sid
     f.value("kind", "Kind", Some(&b.kind), Some(&a.kind));
     f.opt("code", "Code", &b.code, &a.code);
     f.shown("parent", "Inside", old.place(&b.parent_id, &None), new.place(&a.parent_id, &None));
+    f.opt("color", "Colour", &b.color, &a.color);
     f.notes(&b.notes, &a.notes);
 }
 

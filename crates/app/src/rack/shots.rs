@@ -109,6 +109,54 @@ pub fn shots() -> Vec<Shot> {
             .collect();
         this.session.update(cx, |s, cx| s.select(ids, false, cx));
     });
+    for (size, width, height) in [("", 1440., 900.), ("-mid", 1000., 700.), ("-small", 880., 600.)] {
+        add(&format!("areas{size}"), width, height, school, |_, _, _| {});
+        add(&format!("areas-rear{size}"), width, height, school, |this, _, cx| {
+            this.show_side(Side::Rear, cx)
+        });
+        add(&format!("wall{size}"), width, height, company, |this, _, cx| {
+            let rack = rack_named(this, "Reception");
+            this.go_to_rack(rack, cx);
+        });
+        add(&format!("wall-single{size}"), width, height, company, |this, _, cx| {
+            let rack = rack_named(this, "Reception");
+            this.show_single(true, cx);
+            this.go_to_rack(rack, cx);
+        });
+        add(&format!("area{size}"), width, height, coloured, |this, _, cx| {
+            let place = area_named(this, "Science block");
+            this.choose_area(place, cx);
+        });
+        add(&format!("area-new{size}"), width, height, company, |this, window, cx| {
+            this.open_new_area(window, cx);
+            this.name_new_area("Warehouse", window, cx);
+        });
+    }
+    add("area-alone", 1440., 900., coloured, |this, _, cx| {
+        let place = area_named(this, "Science block");
+        this.look_at_area(Some(place), cx);
+    });
+    add("area-closed", 1440., 900., coloured, |this, _, cx| {
+        let place = area_named(this, "Comms room");
+        this.fold_area(place, cx);
+    });
+    add("areas-overview", 1440., 900., many_areas, |this, _, cx| this.toggle_overview(cx));
+    add("areas-list", 1440., 900., coloured, |this, _, cx| this.show_schedule(Some(Schedule::Areas), cx));
+    add("areas-between", 1440., 900., coloured, |this, _, cx| {
+        this.every_rack = true;
+        this.unit = LengthUnit::Metres;
+        this.show_schedule(Some(Schedule::Between), cx);
+    });
+    add("area-drag", 1440., 900., coloured, |this, _, _| {
+        let to = this.area_point(area_named(this, "Science block").as_ref().map(|p| p.as_str()));
+        let rack = this.floor.place_of(&rack_named(this, "Sports hall"));
+        if let (Some(to), Some(rack)) = (to, rack) {
+            let to = nexmap_model::Point { x: to.x + 500., y: to.y + 900. };
+            let grab = nexmap_model::Point { x: 300., y: 12. };
+            this.gesture = super::view::Gesture::Rack { rack, grab, to };
+        }
+    });
+    add("area-plain", 1440., 900., floor_and_wall, |_, _, _| {});
     add("templates", 1440., 900., site, |this, window, cx| this.open_templates(window, cx));
     add("parts", 1440., 900., site, |this, window, cx| {
         this.open_parts_list(window, cx);
@@ -228,6 +276,78 @@ pub fn shots() -> Vec<Shot> {
     shots.extend(super::space::shots::shots());
     shots.retain(|s| !s.name.starts_with("rack-full") || s.mode == ThemeMode::Dark);
     shots
+}
+
+fn from_template(key: &str) -> Document {
+    let mut document = Document::new("Alder School");
+    if let Some(template) = template(key) {
+        template.add_to(&mut document);
+        document.project.name = template.label.to_owned();
+    }
+    document
+}
+
+pub(super) fn school() -> Document {
+    from_template("site-school")
+}
+
+pub(super) fn company() -> Document {
+    from_template("site-company")
+}
+
+pub(super) fn warehouse() -> Document {
+    from_template("site-warehouse")
+}
+
+pub(super) fn coloured() -> Document {
+    let mut document = school();
+    let ids: Vec<(Id, String)> = document.locations.iter().map(|l| (l.id.clone(), l.name.clone())).collect();
+    for (name, colour) in [
+        ("Comms room", "#2563eb"),
+        ("Library", "#eab308"),
+        ("Science block", "#059669"),
+        ("Sports hall", "#9333ea"),
+    ] {
+        for (id, _) in ids.iter().filter(|(_, n)| n == name) {
+            document.locations.update(id.as_str(), |l| l.color = Some(colour.to_owned()));
+        }
+    }
+    // One run that nobody has measured yet.
+    let tie = document.rack_cables.iter().find(|c| c.label.as_deref() == Some("T-05")).map(|c| c.id.clone());
+    if let Some(tie) = tie {
+        document.rack_cables.update(tie.as_str(), |c| c.length_ft = None);
+    }
+    document
+}
+
+/// Three sites in one design.
+pub(super) fn many_areas() -> Document {
+    let mut document = school();
+    for key in ["site-warehouse", "site-two-floors", "site-shop"] {
+        if let Some(template) = template(key) {
+            template.add_to(&mut document);
+        }
+    }
+    document
+}
+
+/// Floor and wall racks of a design that says nothing about places.
+fn floor_and_wall() -> Document {
+    let mut document = Document::new("Harbour House");
+    for key in ["office-server-room-24u", "office-idf-12u", "home-lab-6u", "ent-edge-42u"] {
+        if let Some(template) = template(key) {
+            template.add_to(&mut document);
+        }
+    }
+    document
+}
+
+fn rack_named(this: &RackDesigner, name: &str) -> Id {
+    this.document().racks.iter().find(|r| r.name == name).map(|r| r.id.clone()).unwrap_or_default()
+}
+
+fn area_named(this: &RackDesigner, name: &str) -> Option<Id> {
+    this.document().locations.iter().find(|l| l.name == name).map(|l| l.id.clone())
 }
 
 pub(super) fn named(document: &Document, name: &str) -> Id {

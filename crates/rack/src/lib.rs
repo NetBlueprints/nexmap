@@ -6,6 +6,7 @@
 //! `&mut Document` make a change that belongs in one undo step.
 
 mod analysis;
+pub mod areas;
 pub mod budget;
 pub mod cabling;
 pub mod catalogue;
@@ -17,6 +18,7 @@ pub mod gear;
 pub mod health;
 pub mod layout;
 pub mod models;
+pub mod mounting;
 pub mod notes;
 pub mod onto_diagram;
 pub mod parts_list;

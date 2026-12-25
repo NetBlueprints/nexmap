@@ -39,6 +39,10 @@ actions!(
         MoveUp,
         MoveDown,
         AddRack,
+        NewArea,
+        FocusArea,
+        FoldArea,
+        ShowOverview,
         Copy,
         Paste,
         Duplicate,
@@ -59,6 +63,8 @@ actions!(
         ShowCords,
         ShowStrips,
         ShowMaterials,
+        ShowAreas,
+        ShowBetween,
         ShowCompare
     ]
 );
@@ -108,6 +114,10 @@ pub fn init(cx: &mut App) {
             ("alt-up", Box::new(MoveUp)),
             ("alt-down", Box::new(MoveDown)),
             ("shift-a", Box::new(AddRack)),
+            ("shift-g", Box::new(NewArea)),
+            ("g", Box::new(FocusArea)),
+            ("t", Box::new(FoldArea)),
+            ("o", Box::new(ShowOverview)),
             ("secondary-c", Box::new(Copy)),
             ("secondary-v", Box::new(Paste)),
             ("secondary-d", Box::new(Duplicate)),
@@ -160,6 +170,8 @@ impl RackDesigner {
             self.focus.focus(window, cx);
         } else if self.failure.is_some() {
             self.fail_feed(None, cx);
+        } else if self.zone.is_some() && self.focus.is_focused(window) && self.nothing_chosen(cx) {
+            self.look_at_area(None, cx);
         } else if self.focus.is_focused(window) {
             self.clear_selection(cx);
         } else {
@@ -167,10 +179,20 @@ impl RackDesigner {
         }
     }
 
+    fn nothing_chosen(&self, cx: &App) -> bool {
+        self.area.is_none()
+            && self.cable.is_none()
+            && self.note.is_none()
+            && self.session.read(cx).selection().is_empty()
+    }
+
     fn select_all(&mut self, cx: &mut Context<Self>) {
         let shown = match self.only() {
             Some(index) => self.floor.gear.get(index).cloned().unwrap_or_default(),
-            None => self.floor.gear.iter().flatten().cloned().collect(),
+            None => {
+                let shown = self.floor.gear.iter().enumerate().filter(|(i, _)| self.sees(*i));
+                shown.flat_map(|(_, gear)| gear).cloned().collect()
+            }
         };
         self.session.update(cx, |session, cx| session.select(shown.into_iter().collect(), false, cx));
     }
@@ -237,6 +259,12 @@ impl RackDesigner {
                 this.nudge_note(10., 0., cx);
             }))
             .on_action(cx.listener(|this, _: &AddRack, window, cx| this.open_templates(window, cx)))
+            .on_action(cx.listener(|this, _: &NewArea, window, cx| this.open_new_area(window, cx)))
+            .on_action(cx.listener(|this, _: &FocusArea, _, cx| this.toggle_focus(cx)))
+            .on_action(cx.listener(|this, _: &FoldArea, _, cx| this.toggle_fold(cx)))
+            .on_action(cx.listener(|this, _: &ShowOverview, _, cx| this.toggle_overview(cx)))
+            .on_action(cx.listener(|this, _: &ShowAreas, _, cx| this.open_list(Schedule::Areas, cx)))
+            .on_action(cx.listener(|this, _: &ShowBetween, _, cx| this.open_list(Schedule::Between, cx)))
             .on_action(cx.listener(|this, _: &Copy, _, cx| this.copy(cx)))
             .on_action(cx.listener(|this, _: &Paste, _, cx| this.paste(cx)))
             .on_action(cx.listener(|this, _: &Duplicate, _, cx| this.duplicate(cx)))

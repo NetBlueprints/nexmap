@@ -12,8 +12,9 @@ NexMap makes labels for cables, devices and patch panels from what your design s
    - **Cables**: one label for each end of each cable.
    - **Devices**: one for each device.
    - **Ports**: one for each front port of your patch panels.
-4. Choose the **Stock** you print on.
-5. Choose **Save as...** and print the PDF.
+4. **Include** takes all racks, one [area](rack-areas.md) or one rack.
+5. Choose the **Stock** you print on.
+6. Choose **Save as...** and print the PDF.
 
 > [!WARNING]
 > Print at 100%, not "fit to page". Otherwise the labels do not line up. Try it on plain paper first, and hold it against a sheet.

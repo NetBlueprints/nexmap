@@ -6,7 +6,7 @@ use nexmap_model::{Point, Rect};
 
 use crate::{
     colour::{BODY, EDGE, INK, MUTED, RULE, WASH},
-    draw::{Anchor, Drawing, Item, Paint, Text, Unit},
+    draw::{Affine, Anchor, Drawing, Item, Paint, Text, Unit},
     fonts::{self, Font},
     names,
 };
@@ -191,6 +191,17 @@ impl Flow {
 
     pub fn space(&mut self, height: f64) {
         self.y += height;
+    }
+
+    /// Places a drawing across the page, no higher than `most`, with what follows under it.
+    pub fn drawing(&mut self, drawing: Drawing, most: f64) {
+        let body = self.page.body();
+        let (width, height) = (drawing.view.width.max(1.), drawing.view.height.max(1.));
+        let k = (body.width / width).min(most / height).min(0.75);
+        self.need(height * k);
+        let at = Affine::place(body.x + (body.width - width * k) / 2., self.y, k);
+        self.push(Item::placed(at, None, drawing.items));
+        self.y += height * k;
     }
 
     /// Text over as many lines as it takes, `indent` from the margin.

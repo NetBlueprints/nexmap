@@ -101,6 +101,34 @@ fn main() -> Result<(), Box<dyn Error>> {
         racks::install_packet(&design, all, Paper::A4, "2026-03-14", LengthUnit::Metres),
     )?;
 
+    // Racks in several areas, on the floor and on walls.
+    let mut school = nexmap_model::Document::new("Alder School");
+    let site = nexmap_rack::templates::template("site-school").ok_or("The school is gone.")?;
+    site.add_to(&mut school);
+    let unmeasured = school.rack_cables.iter().find(|c| c.label.as_deref() == Some("T-05"));
+    if let Some(id) = unmeasured.map(|c| c.id.clone()) {
+        school.rack_cables.update(id.as_str(), |c| c.length_ft = None);
+    }
+    let hall = school.locations.iter().find(|l| l.name == "Sports hall").map(|l| l.id.clone());
+    if let Some(id) = &hall {
+        school.locations.update(id.as_str(), |l| l.color = Some("#9333ea".into()));
+    }
+    let metres = ElevationOptions { unit: LengthUnit::Metres, ..front.clone() };
+    save("areas.png", racks::elevation_png(&school, all, &metres, 0.5)?)?;
+    save("areas.pdf", racks::elevation_pdf(&school, all, &metres, Paper::A4))?;
+    save(
+        "areas-packet.pdf",
+        racks::install_packet(&school, all, Paper::A4, "2026-03-14", LengthUnit::Metres),
+    )?;
+    let one = nexmap_rack::schedules::Scope::Area(hall.as_ref().map(|id| id.as_str()));
+    save("area.pdf", racks::elevation_pdf(&school, one, &metres, Paper::A4))?;
+    let mut yard = nexmap_model::Document::new("Osprey Yard");
+    nexmap_rack::templates::template("site-warehouse").ok_or("The yard is gone.")?.add_to(&mut yard);
+    save("yard.png", racks::elevation_png(&yard, all, &metres, 0.5)?)?;
+    save("yard.pdf", racks::elevation_pdf(&yard, all, &metres, Paper::A4))?;
+    save("areas.csv", csv::areas(&school))?;
+    save("areas.html", document::html(&school, &plain))?;
+
     let fields = Fields { qr: true, ..Fields::default() };
     let every = LabelScope::All;
     for (name, kind, stock, style) in [

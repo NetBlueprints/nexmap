@@ -16,10 +16,11 @@ use nexmap_model::{
     Airflow, Device, DeviceType, Id, Interface, Lifecycle, Mount, PortRef, PowerFeed, Rack, RackAccessory,
 };
 use nexmap_rack::{
-    Side, Width,
-    catalogue::RACK_KINDS,
+    Fleet, Side, Width, areas,
+    catalogue::{RACK_KINDS, RackKind},
     gear::{is_cable_manager, is_full_depth, is_pdu, is_rack_ups, needs_power_cord, passes_through},
     models::{Model, apply_model, models_for},
+    mounting::{self, MOST_LIFT_MM, millimetres, on_wall, usual_lift},
     placement::{Fixing, Slot, place, resize_rack},
     power::{kilowatts, strip_rating},
     trace::{is_fully_wired, wired_through},
@@ -49,6 +50,8 @@ pub enum Target {
     Device(Id),
     Several(Vec<Id>),
     Cable(Id),
+    /// An area, by its place. `None` is for the racks without one.
+    Area(Option<Id>),
     /// A note has fields of its own, as its text runs over several lines.
     Note(Id),
 }
@@ -77,6 +80,10 @@ pub enum Field {
     Label,
     Length,
     FirstTag,
+    /// How far a rack on a wall is above the floor.
+    Lift,
+    AreaName,
+    AreaNote,
 }
 
 struct Entry {
@@ -159,6 +166,9 @@ impl RackDesigner {
         if let Some(note) = &self.note {
             return Target::Note(note.clone());
         }
+        if let Some(place) = &self.area {
+            return Target::Area(place.clone());
+        }
         let chosen = self.chosen(cx);
         match chosen.as_slice() {
             [] => self.rack.clone().map_or(Target::Nothing, Target::Rack),
@@ -171,7 +181,15 @@ impl RackDesigner {
         use Field::*;
         match target {
             Target::Nothing | Target::Note(_) => vec![],
-            Target::Rack(_) => vec![Name, Height, MaxWatts, MaxWeight, Depth, Notes],
+            Target::Area(None) => vec![],
+            Target::Area(Some(_)) => vec![AreaName, AreaNote],
+            Target::Rack(id) => {
+                let mut fields = vec![Name, Height, MaxWatts, MaxWeight, Depth, Notes];
+                if self.document().racks.get(id.as_str()).is_some_and(on_wall) {
+                    fields.push(Lift);
+                }
+                fields
+            }
             Target::Cable(_) => vec![Label, Length],
             Target::Several(_) => vec![Owner, FirstTag],
             Target::Device(id) => {
@@ -200,7 +218,16 @@ impl RackDesigner {
                     Field::MaxWatts => number(rack.max_watts),
                     Field::MaxWeight => number(rack.max_weight_kg),
                     Field::Depth => number(rack.depth_mm),
+                    Field::Lift => number(rack.floor_mm),
                     Field::Notes => text(&rack.notes),
+                    _ => String::new(),
+                }
+            }
+            Target::Area(place) => {
+                let place = place.as_ref().and_then(|id| self.document().locations.get(id.as_str()));
+                match (field, place) {
+                    (Field::AreaName, Some(place)) => place.name.clone(),
+                    (Field::AreaNote, Some(place)) => text(&place.notes),
                     _ => String::new(),
                 }
             }
@@ -251,6 +278,12 @@ impl RackDesigner {
         let same = self.fields.target == target
             && self.fields.entries.iter().map(|e| e.field).eq(wanted.iter().copied());
         if !same {
+            // Until somebody measures it, a rack hangs at the usual height.
+            let usual = match &target {
+                Target::Rack(id) => self.document().racks.get(id.as_str()).map(usual_lift),
+                _ => None,
+            };
+            let lift = usual.map_or(String::new(), |mm| format!("Usually {mm}"));
             let entries = wanted
                 .into_iter()
                 .map(|field| {
@@ -259,10 +292,12 @@ impl RackDesigner {
                         Field::Warranty => "2027-01-31",
                         Field::FirstTag => "A-0100",
                         Field::Role => "core, access",
+                        Field::Lift => lift.as_str(),
                         Field::Owner if matches!(target, Target::Several(_)) => "Same for all",
                         _ => "",
                     };
                     let value = known.clone();
+                    let hint = hint.to_owned();
                     let input =
                         cx.new(|cx| InputState::new(window, cx).placeholder(hint).default_value(value));
                     let events = cx.subscribe(&input, move |this, _, event: &InputEvent, cx| {
@@ -292,6 +327,15 @@ impl RackDesigner {
             let text = text.to_owned();
             entry.input.update(cx, |input, cx| input.set_value(text, window, cx));
         }
+    }
+
+    /// Types how high a rack hangs, and leaves the field. Used by tests.
+    pub fn type_height(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(entry) = self.fields.entries.iter().find(|e| e.field == Field::Lift) {
+            let text = text.to_owned();
+            entry.input.update(cx, |input, cx| input.set_value(text, window, cx));
+        }
+        self.keep_fields(cx);
     }
 
     /// Stores what has been typed since the fields were filled in.
@@ -336,6 +380,12 @@ impl RackDesigner {
                 if field == Field::Name && value.trim().is_empty() {
                     return Err("A rack needs a name. The old one is kept.".into());
                 }
+                if field == Field::Lift && number.is_some_and(|mm| mm > MOST_LIFT_MM) {
+                    return Err(format!(
+                        "That is more than {} above the floor. The old height is kept.",
+                        millimetres(MOST_LIFT_MM)
+                    ));
+                }
                 let mut got = None;
                 self.edit("Edit rack", cx, |d| {
                     if field == Field::Height {
@@ -348,6 +398,7 @@ impl RackDesigner {
                         Field::MaxWatts => r.max_watts = number,
                         Field::MaxWeight => r.max_weight_kg = number,
                         Field::Depth => r.depth_mm = number,
+                        Field::Lift => r.floor_mm = number,
                         _ => {}
                     });
                 });
@@ -361,6 +412,18 @@ impl RackDesigner {
                         _ => {}
                     }
                 }
+            }
+            Target::Area(place) => {
+                let Some(id) = place else { return Ok(()) };
+                if field == Field::AreaName && value.trim().is_empty() {
+                    return Err("An area needs a name. The old one is kept.".into());
+                }
+                self.edit("Edit area", cx, |d| {
+                    d.locations.update(id.as_str(), |l| match field {
+                        Field::AreaName => l.name = value.trim().chars().take(120).collect(),
+                        _ => l.notes = words(value),
+                    });
+                });
             }
             Target::Cable(id) => {
                 let number = if field == Field::Length { length(value, self.unit)? } else { None };
@@ -478,7 +541,7 @@ impl RackDesigner {
 
     // ---- drawing ---------------------------------------------------------
 
-    fn field(&self, field: Field, label: &'static str, cx: &App) -> Option<Div> {
+    pub(super) fn field(&self, field: Field, label: &'static str, cx: &App) -> Option<Div> {
         let entry = self.fields.entries.iter().find(|e| e.field == field)?;
         Some(
             div()
@@ -500,6 +563,7 @@ impl RackDesigner {
         match self.fields.target.clone() {
             Target::Nothing => div(),
             Target::Rack(id) => self.render_rack(&id, cx),
+            Target::Area(place) => self.render_area(place, cx),
             Target::Device(id) => self.render_device(&id, cx),
             Target::Several(ids) => self.render_several(&ids, cx),
             Target::Cable(id) => self.render_cable(&id, cx),
@@ -559,11 +623,15 @@ impl RackDesigner {
             .collect();
         let this = cx.entity().downgrade();
         let muted = cx.theme().muted_foreground;
+        let wall = on_wall(&rack);
 
         let mut out = self.title(
             Icon::Rack,
             rack.name.clone(),
-            kind.map_or_else(|| format!("{}U", rack.ru_height), |k| k.label.to_owned()),
+            kind.map_or_else(
+                || format!("{}U · {}", rack.ru_height, mounting::describe(&rack)),
+                |k| k.label.to_owned(),
+            ),
             cx,
         );
         out = out.child(
@@ -624,96 +692,104 @@ impl RackDesigner {
             );
             page = page.child(self.render_health(&report.health, cx));
         }
-        page.child(
-            section("Rack", cx)
-                .children(self.field(Field::Name, "Name", cx))
-                .child(
-                    div().flex().flex_col().gap_1().child(eyebrow("Kind", cx)).child(
-                        Button::new("rack-kind")
-                            .outline()
-                            .small()
-                            .w_full()
-                            .label(kind.map_or("Choose a kind", |k| k.label))
-                            .dropdown_caret(true)
-                            .dropdown_menu(move |menu, _, _| {
-                                RACK_KINDS.iter().fold(menu, |menu, kind| {
-                                    let this = this.clone();
-                                    menu.item(PopupMenuItem::new(kind.label).on_click(move |_, _, cx| {
-                                        let _ = this.update(cx, |this, cx| this.set_kind(kind, cx));
-                                    }))
-                                })
-                            }),
-                    ),
-                )
-                .child(self.pair(
-                    self.field(Field::Height, "Height, U", cx),
-                    self.field(Field::Depth, "Depth, mm", cx),
-                ))
-                .child(self.pair(
-                    self.field(Field::MaxWatts, "Power cap, W", cx),
-                    self.field(Field::MaxWeight, "Weight cap, kg", cx),
-                ))
-                .children(self.field(Field::Notes, "Notes", cx)),
-        )
-        .child(self.render_notes(id, cx))
-        .child(
-            section(format!("Gear · {}", gear.len()), cx)
-                .when(gear.is_empty(), |el| {
-                    el.child(
-                        div()
-                            .text_sm()
-                            .text_color(muted)
-                            .child("Nothing here yet. Pick something from the library, then a lit slot."),
+        page.child(self.render_whereabouts(id, cx))
+            .child(
+                section("Rack", cx)
+                    .children(self.field(Field::Name, "Name", cx))
+                    .child(
+                        div().flex().flex_col().gap_1().child(eyebrow("Kind", cx)).child(
+                            Button::new("rack-kind")
+                                .outline()
+                                .small()
+                                .w_full()
+                                .label(kind.map_or("Choose a kind", |k| k.label))
+                                .dropdown_caret(true)
+                                .dropdown_menu(move |menu, _, _| {
+                                    // Those that go where the rack is, floor or wall.
+                                    let same = |kind: &&'static RackKind| on_wall(&kind.rack("")) == wall;
+                                    RACK_KINDS.iter().filter(same).fold(menu, |menu, kind| {
+                                        let this = this.clone();
+                                        menu.item(PopupMenuItem::new(kind.label).on_click(move |_, _, cx| {
+                                            let _ = this.update(cx, |this, cx| this.set_kind(kind, cx));
+                                        }))
+                                    })
+                                }),
+                        ),
                     )
-                })
-                .child(div().flex().flex_col().mx(px(-8.)).children(gear.into_iter().take(LONGEST).map(
-                    |(id, name, units, rear)| {
-                        let to = id.clone();
-                        row(key("rack-gear-row", element_name(&id)), format!("{name}, {units}"), false, cx)
+                    .child(self.pair(
+                        self.field(Field::Height, "Height, U", cx),
+                        self.field(Field::Depth, "Depth, mm", cx),
+                    ))
+                    .child(self.pair(
+                        self.field(Field::MaxWatts, "Power cap, W", cx),
+                        self.field(Field::MaxWeight, "Weight cap, kg", cx),
+                    ))
+                    .children(self.field(Field::Notes, "Notes", cx)),
+            )
+            .child(self.render_notes(id, cx))
+            .child(
+                section(format!("Gear · {}", gear.len()), cx)
+                    .when(gear.is_empty(), |el| {
+                        el.child(
+                            div()
+                                .text_sm()
+                                .text_color(muted)
+                                .child("Nothing here yet. Pick something from the library, then a lit slot."),
+                        )
+                    })
+                    .child(div().flex().flex_col().mx(px(-8.)).children(gear.into_iter().take(LONGEST).map(
+                        |(id, name, units, rear)| {
+                            let to = id.clone();
+                            row(
+                                key("rack-gear-row", element_name(&id)),
+                                format!("{name}, {units}"),
+                                false,
+                                cx,
+                            )
                             .child(div().flex_1().min_w_0().truncate().text_sm().child(name))
                             .when(rear, |el| el.child(div().text_xs().text_color(muted).child("rear")))
                             .child(
                                 div().flex_none().font_family(MONO).text_xs().text_color(muted).child(units),
                             )
                             .on_click(cx.listener(move |this, _, _, cx| this.reveal(&to, cx)))
-                    },
-                ))),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .gap_2()
-                .px_4()
-                .py_3()
-                .child(
-                    Button::new("rack-clone")
-                        .outline()
-                        .small()
-                        .icon(icon(Icon::Duplicate))
-                        .label("Clone rack")
-                        .tooltip("Another rack like this, with its gear, its cables and its notes")
-                        .on_click(cx.listener(|this, _, _, cx| this.clone_rack(cx))),
-                )
-                .child(
-                    Button::new("rack-export-one")
-                        .outline()
-                        .small()
-                        .icon(icon(Icon::Export))
-                        .label("Export rack")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            cx.emit(RackEvent::Export { rack: this.rack.clone(), list: None });
-                        })),
-                )
-                .child(
-                    Button::new("rack-delete")
-                        .outline()
-                        .small()
-                        .icon(icon(Icon::Trash))
-                        .label("Delete rack")
-                        .on_click(cx.listener(|this, _, _, cx| this.delete_rack(cx))),
-                ),
-        )
+                        },
+                    ))),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .px_4()
+                    .py_3()
+                    .child(
+                        Button::new("rack-clone")
+                            .outline()
+                            .small()
+                            .icon(icon(Icon::Duplicate))
+                            .label("Clone rack")
+                            .tooltip("Another rack like this, with its gear, its cables and its notes")
+                            .on_click(cx.listener(|this, _, _, cx| this.clone_rack(cx))),
+                    )
+                    .child(
+                        Button::new("rack-export-one")
+                            .outline()
+                            .small()
+                            .icon(icon(Icon::Export))
+                            .label("Export rack")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                cx.emit(RackEvent::Export { rack: this.rack.clone(), list: None });
+                            })),
+                    )
+                    .child(
+                        Button::new("rack-delete")
+                            .outline()
+                            .small()
+                            .icon(icon(Icon::Trash))
+                            .label("Delete rack")
+                            .on_click(cx.listener(|this, _, _, cx| this.delete_rack(cx))),
+                    ),
+            )
     }
 
     fn set_kind(&mut self, kind: &'static nexmap_rack::catalogue::RackKind, cx: &mut Context<Self>) {
@@ -1435,7 +1511,9 @@ impl RackDesigner {
         };
         let theme = cx.theme();
         let muted = theme.muted_foreground;
-        let length = cable.length_ft.map_or("No length yet".into(), |feet| self.unit.text(feet));
+        let between = areas::is_between(&Fleet::new(self.document()), &cable);
+        let unknown = if between { "Length not known" } else { "No length yet" };
+        let length = cable.length_ft.map_or(unknown.into(), |feet| self.unit.text(feet));
         div()
             .flex()
             .flex_col()
@@ -1477,7 +1555,14 @@ impl RackDesigner {
                         };
                         self.colours(&cable.color, choose, cx)
                     }))
-                    .children(route.map(|route| fact("Runs through", route, cx))),
+                    .children(route.map(|route| fact("Runs through", route, cx)))
+                    .when(between, |el| {
+                        el.child(div().text_xs().text_color(muted).child(if cable.length_ft.is_some() {
+                            "It runs between areas, so its length is the one you typed."
+                        } else {
+                            "It runs between areas, so NexMap cannot work out its length. Measure the way it takes, and type it above."
+                        }))
+                    }),
             )
             .child(
                 div().px_4().py_3().child(

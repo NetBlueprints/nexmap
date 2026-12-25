@@ -248,6 +248,10 @@ commands! {
         "Redo" Redo Nothing "again" => rack::Redo;
         "Find in the racks" Search Nothing "search gear" => rack::Find;
         "Add a rack" Plus Nothing "cabinet template new" => rack::AddRack;
+        "New area" Location Nothing "room zone group racks place" => rack::NewArea;
+        "Look at one area, or all" Focus Nothing "room focus alone zoom" => rack::FocusArea;
+        "Close or open an area" Location Nothing "collapse expand fold room" => rack::FoldArea;
+        "Overview of all racks" Fit Nothing "areas everything whole row small" => rack::ShowOverview;
         "See the other side" Rotate Nothing "front rear flip back" => rack::FlipSide;
         "One rack or the whole row" Rack Nothing "single toggle" => rack::ToggleRow;
         "See the racks in 3D" Isometric Nothing "three dimensions room solid perspective flat" => rack::ShowIn3d;
@@ -283,6 +287,8 @@ commands! {
         "Show the power cords" Power Nothing "schedule list outlets" => rack::ShowCords;
         "Show the power strips" Ups Nothing "schedule list pdu load" => rack::ShowStrips;
         "Show the materials" Inventory Nothing "parts bill order bom schedule list" => rack::ShowMaterials;
+        "Show the areas" Location Nothing "rooms schedule list space power weight" => rack::ShowAreas;
+        "Show the cables between areas" Cable Nothing "rooms runs schedule list lengths" => rack::ShowBetween;
         "Show what is drawn against what is patched" Compare Nothing "cabling diagram differences reconcile settle" => rack::ShowCompare;
         "Add a note to the rack" Note Nothing "text callout label" => rack::AddNote;
         "Add a title block to the rack" Docs Nothing "note date project drawing" => rack::AddTitleBlock;

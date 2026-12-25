@@ -238,16 +238,18 @@ impl<'a> Artist<'a> {
         let scene = self.scene;
         let eye = self.frame.eye;
         self.ground();
-        let whole_row = scene.look.only.is_none();
+        self.rooms();
+        let whole_row = scene.look.only.is_none() && scene.look.zone.is_none();
         let under = eye.y < scene.room.roof;
         if whole_row && under {
             self.overhead();
         }
         for index in scene.room.far_to_near(eye) {
             let Some(rack) = scene.room.racks.get(index) else { continue };
-            if scene.look.only.is_some_and(|only| only != index) {
+            if !scene.look.shows(scene.floor, index) {
                 continue;
             }
+            self.wall(rack);
             let reach = Box3 { max: rack.bounds.max.with(1, scene.room.roof), ..rack.bounds };
             if !self.frame.may_see(&reach.grown(80.)) {
                 continue;
@@ -413,7 +415,8 @@ impl<'a> Artist<'a> {
             let grow = 6. + 250. * out.powf(1.6);
             let colour = shade.opacity(most + step as f32 * 1e-5);
             for (i, rack) in self.scene.room.racks.iter().enumerate() {
-                if self.scene.look.only.is_some_and(|only| only != i) {
+                // What hangs high up leaves no shadow round its feet.
+                if !self.scene.look.shows(self.scene.floor, i) || rack.bounds.min.y > 200. {
                     continue;
                 }
                 let b = rack.bounds;
@@ -421,6 +424,110 @@ impl<'a> Artist<'a> {
                 self.shape(colour, &corners);
             }
         }
+    }
+
+    /// The rooms of the areas: a floor with its name on it, and the walls behind and beside
+    /// the racks, cut away where they would hide them.
+    fn rooms(&mut self) {
+        let scene = self.scene;
+        if scene.look.only.is_some() {
+            return;
+        }
+        for (index, area) in scene.room.areas.iter().enumerate() {
+            let zone = scene.floor.area_at_rack(area.racks.start);
+            if scene.look.zone.is_some_and(|only| zone != Some(only)) {
+                continue;
+            }
+            let b = area.bounds;
+            if !self.frame.may_see(&b) {
+                continue;
+            }
+            let tint = area.colour.as_deref().and_then(hex).map(|t| readable(t, &self.c));
+            let page = self.c.page;
+            let ground = match tint {
+                Some(t) => page.blend(t.opacity(if self.c.dark { 0.13 } else { 0.09 })),
+                None => page.blend(self.c.ink.opacity(if self.c.dark { 0.05 } else { 0.03 })),
+            };
+            let (l, h) = (b.min, b.max);
+            // Shades that differ a hair keep one room's shapes apart from another's.
+            let apart = index as f32 * 1e-4;
+            let floor = [v3(l.x, 0., l.z), v3(h.x, 0., l.z), v3(h.x, 0., h.z), v3(l.x, 0., h.z)];
+            self.shape(shift(ground, apart), &floor);
+            let eye = self.frame.eye;
+            let wall = mix(self.c.wall, tint.unwrap_or(self.c.wall), if self.c.dark { 0.08 } else { 0.06 });
+            let line = self.c.wall_line;
+            if eye.z > l.z {
+                let back = [v3(l.x, 0., l.z), v3(h.x, 0., l.z), v3(h.x, h.y, l.z), v3(l.x, h.y, l.z)];
+                self.shape(shift(wall, apart), &back);
+                self.outline(line, &back, 1.);
+            }
+            // A side wall is as deep as the racks, and only where it is behind them.
+            for (x, seen, by) in [(l.x, eye.x > l.x, -0.012), (h.x, eye.x < h.x, -0.024)] {
+                if seen {
+                    let near = 140f32.min(h.z);
+                    let side = [v3(x, 0., l.z), v3(x, 0., near), v3(x, h.y, near), v3(x, h.y, l.z)];
+                    self.shape(shift(wall, by + apart), &side);
+                    self.outline(line, &side, 1.);
+                }
+            }
+            self.outline(tint.map_or(line, |t| mix(line, t, 0.6)), &floor, 1.);
+            // Written to be read by whoever looks at the racks from this side.
+            let front = eye.z > l.z;
+            let (at, across, down) = match front {
+                true => (v3(l.x + 70., 1., h.z - 90.), v3(1., 0., 0.), v3(0., 0., 1.)),
+                false => (v3(h.x - 70., 1., l.z + 60.), v3(-1., 0., 0.), v3(0., 0., -1.)),
+            };
+            if front || !scene.moving {
+                let most = h.x - l.x - 140.;
+                let long = write(&area.name, Pen::Sans, 1000., |_| {}).max(0.1);
+                let size = (most / long * 0.98).clamp(60., 150.);
+                self.words(
+                    mix(self.c.muted, self.c.ink, 0.35),
+                    &[Word { text: area.name.clone(), at, across, down, size, most, pen: Pen::Sans }],
+                );
+            }
+        }
+    }
+
+    /// The stretch of wall a rack hangs on, and the line down to the floor.
+    fn wall(&mut self, rack: &RackSolid) {
+        let Some(z) = rack.wall else { return };
+        let (b, eye) = (rack.bounds, self.frame.eye);
+        let (left, right) = (b.min.x - 60., b.max.x + 60.);
+        let top = (b.max.y + 90.).max(b.max.y);
+        if eye.z <= z {
+            // From behind, a wall would hide what hangs on it, so only its edge shows.
+            let edge = [v3(left, 0., z), v3(right, 0., z), v3(right, top, z), v3(left, top, z)];
+            self.outline(self.c.wall_line, &edge, 1.);
+            return;
+        }
+        let face = shift(self.c.wall, if self.c.dark { 0.02 } else { -0.012 });
+        let front = [v3(left, 0., z), v3(right, 0., z), v3(right, top, z), v3(left, top, z)];
+        // As thick as it takes to reach the back of its room.
+        let areas = self.scene.room.areas.iter();
+        let mut areas = areas.filter(|a| b.min.x >= a.bounds.min.x && b.max.x <= a.bounds.max.x);
+        let back =
+            areas.next().filter(|_| self.scene.look.only.is_none()).map_or(z - 90., |a| a.bounds.min.z);
+        if back < z - 1. {
+            for (x, seen) in [(left, eye.x < left), (right, eye.x > right)] {
+                if seen {
+                    let side = [v3(x, 0., back), v3(x, 0., z), v3(x, top, z), v3(x, top, back)];
+                    self.shape(shift(face, -0.03), &side);
+                    self.outline(self.c.wall_line, &side, 1.);
+                }
+            }
+            if eye.y > top {
+                let cap = [v3(left, top, back), v3(right, top, back), v3(right, top, z), v3(left, top, z)];
+                self.shape(shift(face, 0.02), &cap);
+                self.outline(self.c.wall_line, &cap, 1.);
+            }
+        }
+        self.shape(face, &front);
+        self.outline(self.c.wall_line, &front, 1.);
+        let foot =
+            [v3(left, 0., z + 1.), v3(right, 0., z + 1.), v3(right, 70., z + 1.), v3(left, 70., z + 1.)];
+        self.shape(self.c.wall_foot, &foot);
+        self.outline(self.c.wall_line, &foot, 1.);
     }
 
     // ---- solids ----------------------------------------------------------

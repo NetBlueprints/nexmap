@@ -1,4 +1,5 @@
-//! Times the racks in 3D while the view turns: twenty full racks, 800 cables.
+//! Times the racks in 3D while the view turns, and in a flat row in five areas: twenty
+//! full racks, 800 cables.
 //!
 //! `cargo run -p nexmap-app --release --features frames --example turn`
 
@@ -13,7 +14,7 @@ use nexmap_app::{assets::Assets, rack, theme};
 const FRAMES: usize = 120;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    for view in ["row", "all", "rear", "near"] {
+    for view in ["row", "all", "rear", "near", "flat", "flat-all"] {
         let text = Arc::new(gpui_renderer_wgpu::CosmicTextSystem::new(theme::SANS));
         let mut cx = HeadlessAppContext::with_platform(text, Arc::new(Assets), current_headless_renderer);
         cx.allow_parking();
@@ -40,12 +41,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             for _ in 0..FRAMES {
                 let start = Instant::now();
                 cx.update_window(window.into(), |_, window, cx| {
-                    designer.update(
-                        cx,
-                        |racks, cx| {
-                            if turning { racks.turn_room(0.004, 0., cx) } else { cx.notify() }
-                        },
-                    );
+                    designer.update(cx, |racks, cx| {
+                        if turning && racks.is_in_3d() { racks.turn_room(0.004, 0., cx) } else { cx.notify() }
+                    });
                     window.draw(cx).clear(cx);
                 })?;
                 times.push(start.elapsed());

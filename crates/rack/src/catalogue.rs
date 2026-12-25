@@ -954,6 +954,9 @@ impl RackKind {
     pub fn apply(&self, rack: &mut Rack) {
         rack.ru_height = self.height;
         rack.post_type = Some(self.posts.clone());
+        if !crate::mounting::on_wall(rack) {
+            rack.floor_mm = None;
+        }
         rack.width_in = Some(self.width_in);
         rack.preset_id = Some(self.key.to_owned());
         rack.depth_mm = self.depth_mm;
@@ -979,7 +982,7 @@ const fn kind(
 }
 
 /// The kinds of rack on offer. The keys are stored in files.
-pub static RACK_KINDS: [RackKind; 7] = {
+pub static RACK_KINDS: [RackKind; 13] = {
     use PostType::*;
     [
         kind(
@@ -1010,8 +1013,54 @@ pub static RACK_KINDS: [RackKind; 7] = {
             19.,
             None,
         ),
-        kind("wall-12u", "12U wall-mount, 19-inch", "Small office or closet", 12, Wall, 19., Some(400.)),
+        kind(
+            "frame-42u",
+            "42U open 4-post, 19-inch",
+            "Bare frame for a room that is locked and cooled",
+            42,
+            OpenFrame,
+            19.,
+            Some(750.),
+        ),
+        kind(
+            "wall-4u",
+            "4U wall-mount, 19-inch",
+            "A switch and a panel behind a door",
+            4,
+            Wall,
+            19.,
+            Some(300.),
+        ),
         kind("wall-6u", "6U wall-mount, 19-inch", "Home lab or branch", 6, Wall, 19., Some(300.)),
+        kind("wall-9u", "9U wall-mount, 19-inch", "One floor of a small office", 9, Wall, 19., Some(400.)),
+        kind("wall-12u", "12U wall-mount, 19-inch", "Small office or closet", 12, Wall, 19., Some(400.)),
+        kind(
+            "wall-15u",
+            "15U wall-mount, 19-inch",
+            "A floor with cameras and Wi-Fi",
+            15,
+            Wall,
+            19.,
+            Some(500.),
+        ),
+        kind(
+            "wall-18u",
+            "18U wall-mount, 19-inch",
+            "The most that goes on a wall",
+            18,
+            Wall,
+            19.,
+            Some(550.),
+        ),
+        kind(
+            "wall-open-12u",
+            "12U open wall frame, 19-inch",
+            "Bare frame on a wall, for a room that is locked",
+            12,
+            WallOpen,
+            19.,
+            Some(450.),
+        ),
         kind("wide-42u", "42U 4-post, 23-inch", "Wide carrier cabinet", 42, FourPost, 23., Some(900.)),
     ]
 };

@@ -1,11 +1,19 @@
-//! Complete racks to start from.
+//! Complete racks to start from, and whole sites with a rack in each of several areas.
 
-use nexmap_model::{Device, Document, Id, PowerFeed};
+mod sites;
+
+use std::collections::HashMap;
+
+use nexmap_engine::LengthUnit;
+use nexmap_model::{Device, Document, Id, Location, LocationKind, PortRef, PowerFeed, RackCable};
 
 use crate::{
+    areas,
+    cabling::fill_lengths,
     catalogue::{gear, rack_kind},
-    gear::{Feed, Side, Width, home_layer, is_pdu, needs_power_cord},
+    gear::{Feed, Side, Width, home_layer, is_pdu, needs_power_cord, passes_through},
     placement::next_strip_feed,
+    trace::{wire_panel, wired_through},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -50,6 +58,58 @@ pub struct Template {
     /// Everything with a cord has one on each feed.
     pub dual_corded: bool,
     pub items: &'static [Item],
+    /// Where that rack is, when it is part of a site.
+    pub area: Option<Spot>,
+    /// The other racks of the site.
+    pub also: &'static [Stand],
+    /// Its cables.
+    cords: &'static [Cord],
+}
+
+/// A place, from the outside in, with what somebody going there has to know.
+#[derive(Clone, Copy, Debug)]
+pub struct Spot {
+    pub path: &'static [(&'static str, LocationKind)],
+    pub note: &'static str,
+}
+
+/// One more rack of a site.
+#[derive(Debug)]
+pub struct Stand {
+    pub spot: Spot,
+    pub rack: &'static str,
+    pub rack_name: &'static str,
+    pub items: &'static [Item],
+}
+
+/// Cables side by side: from these two ports on, each port to the next. Ports are counted
+/// from 1.
+#[derive(Debug)]
+struct Cord {
+    from: (&'static str, usize),
+    to: (&'static str, usize),
+    count: usize,
+    colour: &'static str,
+    /// Between the backs of two panels, over this many metres of building.
+    metres: Option<f64>,
+}
+
+const fn patch(
+    from: (&'static str, usize),
+    to: (&'static str, usize),
+    count: usize,
+    colour: &'static str,
+) -> Cord {
+    Cord { from, to, count, colour, metres: None }
+}
+const fn tie(
+    from: (&'static str, usize),
+    to: (&'static str, usize),
+    count: usize,
+    metres: f64,
+    colour: &'static str,
+) -> Cord {
+    Cord { from, to, count, colour, metres: Some(metres) }
 }
 
 const fn at(ru: i32, gear: &'static str, name: &'static str) -> Item {
@@ -62,8 +122,15 @@ const fn on(feed: Feed, item: Item) -> Item {
 const STRIP_A: Item = on(Feed::A, at(1, "pdu-full", "pdu-a"));
 const STRIP_B: Item = Item { channel: Width::Left, ..on(Feed::B, at(1, "pdu-full", "pdu-b")) };
 
-pub static TEMPLATES: [Template; 7] = [
-    Template {
+/// A rack on its own.
+macro_rules! alone {
+    ($($field:ident: $value:expr),* $(,)?) => {
+        Template { $($field: $value,)* area: None, also: &[], cords: &[] }
+    };
+}
+
+pub static TEMPLATES: [Template; 12] = [
+    alone! {
         key: "home-lab-6u",
         tier: Tier::Home,
         label: "Home lab (6U)",
@@ -79,7 +146,7 @@ pub static TEMPLATES: [Template; 7] = [
             at(1, "ups-1u", "ups-01"),
         ],
     },
-    Template {
+    alone! {
         key: "home-media-12u",
         tier: Tier::Home,
         label: "Home media and NAS (12U)",
@@ -98,7 +165,7 @@ pub static TEMPLATES: [Template; 7] = [
             at(1, "ups-1u", "ups-01"),
         ],
     },
-    Template {
+    alone! {
         key: "office-idf-12u",
         tier: Tier::Office,
         label: "Small office IDF (12U)",
@@ -121,7 +188,7 @@ pub static TEMPLATES: [Template; 7] = [
             on(Feed::A, at(1, "pdu", "pdu-01")),
         ],
     },
-    Template {
+    alone! {
         key: "office-server-room-24u",
         tier: Tier::Office,
         label: "Office server room (24U)",
@@ -147,7 +214,7 @@ pub static TEMPLATES: [Template; 7] = [
             STRIP_A,
         ],
     },
-    Template {
+    alone! {
         key: "ent-core-42u",
         tier: Tier::Enterprise,
         label: "Enterprise core (42U)",
@@ -181,7 +248,7 @@ pub static TEMPLATES: [Template; 7] = [
             STRIP_B,
         ],
     },
-    Template {
+    alone! {
         key: "ent-compute-42u",
         tier: Tier::Enterprise,
         label: "Enterprise compute (42U)",
@@ -206,7 +273,7 @@ pub static TEMPLATES: [Template; 7] = [
             STRIP_B,
         ],
     },
-    Template {
+    alone! {
         key: "ent-edge-42u",
         tier: Tier::Enterprise,
         label: "Enterprise edge (42U open)",
@@ -231,6 +298,11 @@ pub static TEMPLATES: [Template; 7] = [
             on(Feed::A, at(1, "pdu-full", "pdu-a")),
         ],
     },
+    sites::COMPANY,
+    sites::TWO_FLOORS,
+    sites::SHOP,
+    sites::WORKSHOP,
+    sites::SCHOOL,
 ];
 
 /// Finds a template by its key.
@@ -239,9 +311,37 @@ pub fn template(key: &str) -> Option<&'static Template> {
 }
 
 impl Template {
-    /// Adds the rack, with its gear, at the end of the row. Returns the rack's id.
+    /// How many racks it has.
+    pub fn racks(&self) -> usize {
+        1 + self.also.len()
+    }
+
+    /// Adds its racks, with their gear, areas and cables, at the end of the row. Returns
+    /// the id of the first.
     pub fn add_to(&self, document: &mut Document) -> Option<Id> {
-        let kind = rack_kind(self.rack)?;
+        let mut places: Vec<Id> = Vec::new();
+        let mut made: HashMap<&str, Id> = HashMap::new();
+        let first = self.add_rack(document, self.rack, self.rack_name, self.items, &mut made)?;
+        if let Some(spot) = &self.area {
+            spot.put(document, &first, &mut places);
+        }
+        for stand in self.also {
+            let id = self.add_rack(document, stand.rack, stand.rack_name, stand.items, &mut made)?;
+            stand.spot.put(document, &id, &mut places);
+        }
+        self.add_cables(document, &made);
+        Some(first)
+    }
+
+    fn add_rack(
+        &self,
+        document: &mut Document,
+        kind: &str,
+        name: &str,
+        items: &[Item],
+        made: &mut HashMap<&'static str, Id>,
+    ) -> Option<Id> {
+        let kind = rack_kind(kind)?;
         let layer = home_layer(document);
         let last = document
             .racks
@@ -249,10 +349,10 @@ impl Template {
             .enumerate()
             .map(|(i, r)| r.order.unwrap_or(i as f64))
             .max_by(f64::total_cmp);
-        let mut rack = kind.rack(self.rack_name);
+        let mut rack = kind.rack(name);
         rack.order = Some(last.map_or(0., |last| last + 1.));
-        let mut added: Vec<Device> = Vec::with_capacity(self.items.len());
-        for item in self.items {
+        let mut added: Vec<Device> = Vec::with_capacity(items.len());
+        for item in items {
             let Some(gear) = gear(item.gear) else { continue };
             let slot = gear.slot(item.ru, gear.span_in(kind.height));
             let width = if gear.rail { item.channel } else { Width::Full };
@@ -270,12 +370,74 @@ impl Template {
                 None if self.dual_corded && needs_power_cord(&device) => Some(PowerFeed::Both),
                 None => None,
             };
+            if !self.cords.is_empty() && passes_through(&device.device_type) {
+                wire_panel(&mut device);
+            }
+            made.insert(item.name, device.id.clone());
             added.push(device);
         }
         let id = rack.id.clone();
         document.racks.insert(rack);
         document.devices.extend(added);
         Some(id)
+    }
+
+    fn add_cables(&self, document: &mut Document, made: &HashMap<&str, Id>) {
+        let port = |document: &Document, (name, number): (&str, usize), rear: bool| {
+            let device = document.devices.get(made.get(name)?.as_str())?;
+            let front = device.interfaces.get(number.checked_sub(1)?)?;
+            let port = if rear { wired_through(device, front)? } else { front };
+            Some(PortRef { device_id: device.id.clone(), iface_id: port.id.clone() })
+        };
+        let (mut patches, mut ties) = (0, 0);
+        for cord in self.cords {
+            for i in 0..cord.count {
+                let rear = cord.metres.is_some();
+                let ends = [cord.from, cord.to].map(|(name, n)| port(document, (name, n + i), rear));
+                let [Some(a), Some(b)] = ends else { continue };
+                let label = if rear {
+                    ties += 1;
+                    format!("T-{ties:02}")
+                } else {
+                    patches += 1;
+                    format!("P-{patches:03}")
+                };
+                document.rack_cables.insert(RackCable {
+                    label: Some(label),
+                    length_ft: cord.metres.map(|m| LengthUnit::Metres.to_feet(m)),
+                    ..RackCable::new(a, b, cord.colour)
+                });
+            }
+        }
+        if !self.cords.is_empty() {
+            fill_lengths(document, LengthUnit::Metres);
+        }
+    }
+}
+
+impl Spot {
+    /// Puts a rack here, making the places that are not there yet. `places` are the ones
+    /// this site has made: those of the design may only be called the same.
+    fn put(&self, document: &mut Document, rack: &Id, places: &mut Vec<Id>) {
+        let mut above: Option<Id> = None;
+        for (name, kind) in self.path {
+            let found = places.iter().find(|id| {
+                document.locations.get(id.as_str()).is_some_and(|l| l.name == *name && l.parent_id == above)
+            });
+            let id = found.cloned().unwrap_or_else(|| {
+                let place = Location { parent_id: above.clone(), ..Location::new(*name, kind.clone()) };
+                let id = place.id.clone();
+                document.locations.insert(place);
+                places.push(id.clone());
+                id
+            });
+            above = Some(id);
+        }
+        let Some(area) = above else { return };
+        if !self.note.is_empty() {
+            document.locations.update(area.as_str(), |l| l.notes = Some(self.note.to_owned()));
+        }
+        areas::put(document, std::slice::from_ref(rack), Some(&area), None);
     }
 }
 
@@ -293,16 +455,18 @@ mod tests {
     fn every_template_fits_its_rack_with_nothing_colliding() {
         for template in &TEMPLATES {
             let mut doc = Document::new("t");
-            let id = template.add_to(&mut doc).unwrap();
-            assert_eq!(doc.devices.len(), template.items.len(), "{}", template.key);
-            let space = Space::in_document(&doc, id.as_str()).unwrap();
+            template.add_to(&mut doc).unwrap();
+            let items = template.items.len() + template.also.iter().map(|s| s.items.len()).sum::<usize>();
+            assert_eq!((doc.devices.len(), doc.racks.len()), (items, template.racks()), "{}", template.key);
             for device in doc.devices.iter() {
+                let space = Space::in_document(&doc, device.rack_id.as_ref().unwrap().as_str()).unwrap();
                 let slot = Slot::of(device);
                 assert_eq!(space.fit(&slot, Some(&device.id)), Ok(()), "{}: {}", template.key, device.name);
                 assert!(slot.top() <= i64::from(space.height()));
             }
-            let budget = &analyse(&doc, Focus::default()).racks[0].budget;
-            assert!(!budget.over_depth(), "{}", template.key);
+            for report in analyse(&doc, Focus::default()).racks {
+                assert!(!report.budget.over_depth(), "{}: {:?}", template.key, report.budget.too_deep);
+            }
         }
         for tier in Tier::ALL {
             assert!(TEMPLATES.iter().any(|t| t.tier == tier));
@@ -314,8 +478,13 @@ mod tests {
         for template in &TEMPLATES {
             let mut doc = Document::new("t");
             template.add_to(&mut doc);
-            for s in analyse(&doc, Focus::default()).suggestions {
-                let expected = s.severity > Severity::Warn || s.id == "single-corded";
+            let analysis = analyse(&doc, Focus::default());
+            // A small site hangs on its one main switch, and says so.
+            let small = analysis.cabling.iter().all(|f| ["rack-spof", "rack-bridge"].contains(&f.code));
+            for s in analysis.suggestions {
+                let expected = s.severity > Severity::Warn
+                    || s.id == "single-corded"
+                    || s.id == "cabling-issues" && small;
                 assert!(expected, "{}: {} {}", template.key, s.title, s.detail);
             }
         }
@@ -333,5 +502,45 @@ mod tests {
         let row: Vec<&Id> = crate::racks_in_order(&doc).iter().map(|r| &r.id).collect();
         assert_eq!(row, [&"r1".into(), &id, &second]);
         assert_eq!(doc.devices.get("a").unwrap().ru, Some(1));
+    }
+
+    #[test]
+    fn every_site_has_its_areas_and_every_cable_that_belongs_to_it() {
+        let sites: Vec<_> = TEMPLATES.iter().filter(|t| t.area.is_some()).collect();
+        assert!(sites.len() >= 4);
+        for site in sites {
+            let mut doc = Document::new("t");
+            site.add_to(&mut doc);
+            let rows = areas::area_rows(&doc);
+            assert!(rows.len() >= 2 && rows.iter().all(|r| r.place.is_some()), "{}", site.key);
+            assert!(rows.iter().all(|r| !r.note.is_empty() && !r.within.is_empty()), "{}", site.key);
+            assert!(rows.iter().all(|r| r.runs > 0 && r.unmeasured == 0), "{}", site.key);
+            assert!(rows.iter().any(|r| r.on_wall > 0), "{}", site.key);
+            let cables: usize = site.cords.iter().map(|c| c.count).sum();
+            assert_eq!(doc.rack_cables.len(), cables, "{}: a port is not there", site.key);
+            assert!(doc.rack_cables.iter().all(|c| c.length_ft.is_some()), "{}", site.key);
+            let mut used = std::collections::HashSet::new();
+            for cable in doc.rack_cables.iter() {
+                assert!(
+                    used.insert(&cable.a_end) && used.insert(&cable.b_end),
+                    "{}: {:?}",
+                    site.key,
+                    cable.label
+                );
+                nexmap_engine::fit::check_ports(&doc, &cable.a_end, &cable.b_end).unwrap();
+            }
+            // Nothing in it needs the newest format, so older versions open it too.
+            assert!(nexmap_model::to_json(&doc).unwrap().contains("\"schemaVersion\": 8"));
+        }
+    }
+
+    #[test]
+    fn a_site_added_twice_has_places_of_its_own_each_time() {
+        let mut doc = Document::new("t");
+        let site = template("site-company").unwrap();
+        site.add_to(&mut doc);
+        let places = doc.locations.len();
+        site.add_to(&mut doc);
+        assert_eq!((doc.locations.len(), areas::area_rows(&doc).len()), (2 * places, 4));
     }
 }

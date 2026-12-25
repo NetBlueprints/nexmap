@@ -231,9 +231,10 @@ pub(super) fn routes(
                 let zb = if same_side { za } else { depth(&b, layer) };
                 if !same_side && let Some(rack) = racks.get(a.place.rack) {
                     // Round the gear, under the lowest unit or over the highest.
-                    let high = a.exit + b.exit > rack.bounds.max.y;
+                    let (low, top) = (rack.bounds.min.y, rack.bounds.max.y);
+                    let high = a.exit + b.exit > low + top;
                     let y = 53. + (layer % 3) as f32 * 2.5;
-                    let y = if high { rack.bounds.max.y - y } else { y };
+                    let y = if high { top - y } else { low + y };
                     points.extend([v3(xa, y, za), v3(xa, y, zb)]);
                 }
                 points.extend(leave(&b, zb, xa).into_iter().rev());

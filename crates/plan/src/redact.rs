@@ -219,6 +219,7 @@ pub fn redact(doc: &Document, options: RedactOptions) -> Redacted {
         out.locations.insert(Location {
             id: ids.add(&l.id),
             parent_id: ids.opt(&l.parent_id),
+            color: keep(&l.color, is_colour),
             ..Location::new(names.next(word), kind)
         });
     }
@@ -231,6 +232,7 @@ pub fn redact(doc: &Document, options: RedactOptions) -> Redacted {
             max_watts: r.max_watts,
             max_weight_kg: r.max_weight_kg,
             depth_mm: r.depth_mm,
+            floor_mm: r.floor_mm,
             order: r.order,
             hide_faceplate_text: r.hide_faceplate_text,
             ..Rack::new(names.next("Rack"), r.ru_height)

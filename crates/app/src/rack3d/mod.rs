@@ -185,6 +185,12 @@ fn gaps(size: (f32, f32)) -> Gaps {
     }
 }
 
+/// The same down to the floor, so that a rack on a wall is seen over it.
+fn to_floor(mut b: Box3) -> Box3 {
+    b.min.y = 0.;
+    b
+}
+
 fn smooth(t: f32) -> f32 {
     let t = t.clamp(0., 1.);
     t * t * t * (t * (t * 6. - 15.) + 10.)
@@ -197,8 +203,9 @@ impl RackDesigner {
             return;
         }
         self.space.on = on;
-        self.hover = None;
         self.gesture = Gesture::None;
+        // The room has every area open, so the two agree on where things are.
+        self.rearrange(cx);
         if on {
             let (yaw, pitch) = Outlook::Corner.angles();
             let yaw = if self.side == Side::Front { yaw } else { PI - yaw };
@@ -252,12 +259,19 @@ impl RackDesigner {
         if let Some(only) = self.only() {
             return room.racks.get(only).map(|r| r.bounds);
         }
-        let whole = room.bounds()?;
+        if let Some(zone) = self.focused().and_then(|i| self.floor.area(i)) {
+            let racks = room.racks.get(zone.racks.clone()).unwrap_or_default();
+            return racks.iter().map(|r| r.bounds).reduce(|a, b| a.with(&b)).map(to_floor);
+        }
+        let whole = room.bounds().map(to_floor)?;
+        // With the names on the floors in front of the racks.
+        let front = room.areas.iter().map(|a| a.bounds.max.z).fold(whole.max.z, f32::max);
+        let whole = Box3 { max: whole.max.with(2, front), ..whole };
         const MANY: usize = 6;
         if self.space.nearby && room.racks.len() > MANY {
             let from = self.active().unwrap_or(0).min(room.racks.len() - MANY + 1);
             let some = room.racks.iter().skip(from).take(MANY - 1).map(|r| r.bounds);
-            return some.reduce(|a, b| a.with(&b));
+            return some.reduce(|a, b| a.with(&b)).map(to_floor);
         }
         Some(whole)
     }
@@ -480,7 +494,7 @@ impl RackDesigner {
     pub(super) fn hit_room(&self, at: Flat) -> Option<Hit> {
         let room = &self.space.room;
         let (from, along) = self.sight(at);
-        let shot = room.look_along(from, along, self.only(), self.space.panels);
+        let shot = room.look_among(from, along, |i| self.sees(i), self.space.panels);
         let eye = self.space.eye.borrow();
         let frame = eye.now.frame(eye.size.0, eye.size.1);
         let mut hit = None;
@@ -580,11 +594,11 @@ impl RackDesigner {
             .racks
             .iter()
             .enumerate()
-            .filter(|(i, _)| self.only().is_none_or(|only| only == *i))
+            .filter(|(i, _)| self.sees(*i))
             .filter_map(|(i, rack)| {
                 let (t, p) = meet(plane(Some(rack)))?;
                 let b = rack.bounds;
-                let inside = p.x >= b.min.x && p.x <= b.max.x && p.y >= -40. && p.y <= b.max.y + 40.;
+                let inside = p.x >= b.min.x && p.x <= b.max.x && p.y >= b.min.y - 40. && p.y <= b.max.y + 40.;
                 inside.then_some((t, i, p))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0));

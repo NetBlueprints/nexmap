@@ -31,6 +31,13 @@ Click a suggestion to go to what it is about. Some have a button, such as **Esti
 
 **Fix all safe** presses the buttons that only fill in blanks: missing lengths, and the depths of known models. It moves nothing.
 
+## What is checked about a wall rack
+
+- Its gear weighs more than its **Weight cap**.
+- It has gear in it and no weight cap, so nobody can say whether the wall holds it.
+- Gear is deeper than the cabinet.
+- Gear sits on the rear of a cabinet that is screwed flat to the wall.
+
 ## What is checked about cabling
 
 - Cables that close a loop between switches. Without spanning tree, a loop floods the network. A server joined to two switches is not a loop.
@@ -39,6 +46,7 @@ Click a suggestion to go to what it is about. Some have a button, such as **Esti
 - Cables between ports that do [not fit](rack-cabling.md#what-fits-what), such as a power outlet and a network port. **Remove the cable** takes them out.
 - Ends that disagree on speed or VLAN.
 - Cables on gear that is in no rack, and cables between racks without a length.
+- Cables [between areas](rack-areas.md#cables-between-areas) whose length is not known.
 - Runs that go nowhere. Often a panel port is not wired through to its rear.
 - Cable managers that are too full, and busy gear with none near.
 - Gear that blows air the other way from its neighbours.

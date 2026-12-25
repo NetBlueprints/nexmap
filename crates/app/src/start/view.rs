@@ -94,9 +94,11 @@ fn groups(step: Option<Making>) -> Vec<Group> {
         }
         Some(Making::Racks) => {
             let empty = rooms::empty_kinds().into_iter().map(Choice::Empty).chain([Choice::EmptyRoom]);
+            let (sites, single): (Vec<Ready>, Vec<Ready>) = rooms::ready().partition(|r| r.is_site());
             vec![
                 group(Some(EMPTY), empty.collect()),
-                group(Some("Ready-made"), rooms::ready().map(Choice::Ready).collect()),
+                group(Some("Ready-made"), single.into_iter().map(Choice::Ready).collect()),
+                group(Some("In several rooms"), sites.into_iter().map(Choice::Ready).collect()),
             ]
         }
         Some(Making::Both) => {

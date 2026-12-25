@@ -1,9 +1,13 @@
 //! Where racks and gear stand, in millimetres. One unit is 44.45 mm.
 
+use std::ops::Range;
+
 use nexmap_model::{Device, Id, Point, Rack, Rect};
 
 use crate::{
+    Fleet,
     gear::Width,
+    mounting::lift,
     placement::{Fixing, Slot, height_of},
 };
 
@@ -18,6 +22,12 @@ pub const CHANNEL_MM: f64 = 58.7;
 pub const STRIP_MM: f64 = 46.;
 /// Space between cabinets in the row.
 pub const AISLE_MM: f64 = 120.;
+/// Between one area and the next, where the cables between them can be seen.
+pub const AREA_GAP_MM: f64 = 320.;
+/// From an area's edge to the first cabinet in it.
+pub const AREA_PAD_MM: f64 = 110.;
+/// Narrower than this an area could not show its name.
+pub const AREA_LEAST_MM: f64 = 820.;
 /// Keeps stacked faceplates from touching.
 const FACE_GAP_MM: f64 = 0.8;
 
@@ -80,44 +90,122 @@ pub fn device_rect(rack: &Rack, device: &Device) -> Rect {
 pub struct Cabinet {
     pub rack: Id,
     pub rect: Rect,
+    /// In an area that is closed, so it is not drawn.
+    pub hidden: bool,
 }
 
-/// Racks side by side on one floor.
+/// The place of one area in the row, over the whole height of it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Zone {
+    pub place: Option<Id>,
+    pub racks: Range<usize>,
+    pub rect: Rect,
+    /// Shown as its name only.
+    pub closed: bool,
+}
+
+/// Which areas to close, and which to show though they have no rack.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Shown {
+    pub closed: Vec<Option<Id>>,
+    pub empty: Vec<Id>,
+}
+
+/// Racks side by side over one floor: those on a wall at their height above it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Row {
     pub cabinets: Vec<Cabinet>,
+    /// Empty when no rack has a place.
+    pub areas: Vec<Zone>,
     pub width: f64,
+    /// From the top of the highest rack to the floor.
     pub height: f64,
 }
 
 impl Row {
-    /// `racks` go from left to right, as [`crate::racks_in_order`] gives them.
-    pub fn new(racks: &[&Rack]) -> Self {
-        let height = racks.iter().map(|r| cabinet_size(r).1).fold(0., f64::max);
+    /// Every rack, area by area.
+    pub fn new(fleet: &Fleet) -> Self {
+        Self::arranged(fleet, &Shown::default())
+    }
+
+    pub fn arranged(fleet: &Fleet, shown: &Shown) -> Self {
+        let racks = fleet.racks();
+        let height = racks.iter().map(|r| lift(r) + cabinet_size(r).1).fold(0., f64::max);
+        let mut row = Self { height, ..Self::default() };
+        if fleet.areas().is_empty() && shown.empty.is_empty() {
+            row.stand(racks, 0., false);
+            row.width = row.right();
+            return row;
+        }
+        let mut areas: Vec<(Option<Id>, Range<usize>)> =
+            fleet.areas().iter().map(|a| (a.place.clone(), a.racks.clone())).collect();
+        if areas.is_empty() && !racks.is_empty() {
+            areas.push((None, 0..racks.len()));
+        }
+        // Those without a rack go before the racks without an area.
+        let at = areas.iter().position(|(place, _)| place.is_none()).unwrap_or(areas.len());
+        let next = areas.get(at).map_or(racks.len(), |(_, r)| r.start);
+        let empty = shown.empty.iter().filter(|id| fleet.document.locations.contains(id.as_str()));
+        let empty = empty.filter(|id| areas.iter().all(|(place, _)| place.as_ref() != Some(id)));
+        let empty: Vec<_> = empty.map(|id| (Some(id.clone()), next..next)).collect();
+        areas.splice(at..at, empty);
         let mut x = 0.;
-        let cabinets = racks
-            .iter()
-            .map(|rack| {
-                let (width, own) = cabinet_size(rack);
-                let rect = Rect { x, y: height - own, width, height: own };
+        for (place, range) in areas {
+            let closed = !range.is_empty() && shown.closed.contains(&place);
+            let own = racks.get(range.clone()).unwrap_or_default();
+            let wide: f64 = own.iter().map(|r| cabinet_size(r).0 + AISLE_MM).sum::<f64>() - AISLE_MM;
+            let width = if closed { AREA_LEAST_MM } else { (wide + 2. * AREA_PAD_MM).max(AREA_LEAST_MM) };
+            let rect = Rect { x, y: 0., width, height };
+            row.stand(own, if closed { x + width / 2. } else { x + (width - wide) / 2. }, closed);
+            row.areas.push(Zone { place, racks: range, rect, closed });
+            x += width + AREA_GAP_MM;
+        }
+        row.width = x - AREA_GAP_MM;
+        row
+    }
+
+    fn stand(&mut self, racks: &[&Rack], mut x: f64, hidden: bool) {
+        for rack in racks {
+            let (width, own) = cabinet_size(rack);
+            let y = self.height - lift(rack) - own;
+            let rect = match hidden {
+                true => Rect { x, y: self.height, width: 0., height: 0. },
+                false => Rect { x, y, width, height: own },
+            };
+            self.cabinets.push(Cabinet { rack: rack.id.clone(), rect, hidden });
+            if !hidden {
                 x += width + AISLE_MM;
-                Cabinet { rack: rack.id.clone(), rect }
-            })
-            .collect();
-        Self { cabinets, width: (x - AISLE_MM).max(0.), height }
+            }
+        }
+    }
+
+    fn right(&self) -> f64 {
+        self.cabinets.last().map_or(0., |c| c.rect.x + c.rect.width)
+    }
+
+    /// The area of a rack, given by its place in the row.
+    pub fn area_of(&self, rack: usize) -> Option<usize> {
+        self.areas.iter().position(|a| a.racks.contains(&rack))
+    }
+
+    /// The area over or under a point.
+    pub fn area_at(&self, x: f64) -> Option<usize> {
+        self.areas.iter().position(|a| x >= a.rect.x && x <= a.rect.x + a.rect.width)
     }
 
     /// The cabinet under a point.
     pub fn cabinet_at(&self, point: Point) -> Option<&Cabinet> {
         let next = self.cabinets.partition_point(|c| c.rect.x <= point.x);
-        self.cabinets.get(next.checked_sub(1)?).filter(|c| c.rect.contains(point))
+        self.cabinets.get(next.checked_sub(1)?).filter(|c| !c.hidden && c.rect.contains(point))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::rack;
+    use nexmap_model::{Location, LocationKind, PostType};
+
+    use crate::testing::{document, rack};
 
     #[test]
     fn gear_sits_between_the_rails_and_strips_beside_it() {
@@ -145,13 +233,59 @@ mod tests {
     #[test]
     fn racks_of_different_heights_stand_on_one_floor() {
         let (a, b) = (rack("a", 42), rack("b", 12));
-        let row = Row::new(&[&a, &b]);
+        let doc = document([a, b], [], []);
+        let row = Row::new(&Fleet::new(&doc));
         let bottom = |i: usize| row.cabinets[i].rect.y + row.cabinets[i].rect.height;
         assert_eq!(bottom(0), bottom(1));
         assert_eq!(row.width, 2. * 600. + AISLE_MM);
         assert_eq!(row.cabinet_at(Point { x: 800., y: row.height - 1. }).unwrap().rack, "b".into());
         assert!(row.cabinet_at(Point { x: 800., y: 1. }).is_none());
         assert!(row.cabinet_at(Point { x: 650., y: row.height - 1. }).is_none());
-        assert_eq!(Row::new(&[]).width, 0.);
+        assert_eq!(Row::new(&Fleet::new(&document([], [], []))).width, 0.);
+    }
+
+    #[test]
+    fn a_rack_on_a_wall_hangs_over_the_floor_the_others_stand_on() {
+        let wall = Rack { post_type: Some(PostType::Wall), floor_mm: Some(1000.), ..rack("b", 6) };
+        let row = Row::new(&Fleet::new(&document([rack("a", 42), wall], [], [])));
+        let under = |i: usize| row.height - row.cabinets[i].rect.y - row.cabinets[i].rect.height;
+        assert_eq!((under(0), under(1)), (0., 1000.));
+        // The highest one sets the height, even off the floor.
+        let high = Rack { post_type: Some(PostType::Wall), floor_mm: Some(3000.), ..rack("c", 6) };
+        let row = Row::new(&Fleet::new(&document([rack("a", 42), high], [], [])));
+        assert_eq!((row.cabinets[1].rect.y.round(), row.height), (0., 3000. + cabinet_size(&rack("c", 6)).1));
+    }
+
+    #[test]
+    fn areas_stand_apart_and_a_closed_one_is_only_as_wide_as_its_name() {
+        let at = |id: &str, place: &str| Rack { location_id: Some(place.into()), ..rack(id, 12) };
+        let mut doc = document([at("a", "one"), at("b", "one"), at("c", "two"), rack("d", 12)], [], []);
+        for id in ["one", "two", "three"] {
+            doc.locations.insert(Location { id: id.into(), ..Location::new(id, LocationKind::Room) });
+        }
+        let fleet = Fleet::new(&doc);
+        let row = Row::new(&fleet);
+        assert_eq!(row.areas.len(), 3);
+        for pair in row.areas.windows(2) {
+            assert_eq!(pair[1].rect.x - pair[0].rect.x - pair[0].rect.width, AREA_GAP_MM);
+        }
+        for area in &row.areas {
+            for i in area.racks.clone() {
+                let cabinet = row.cabinets[i].rect;
+                assert!(cabinet.x >= area.rect.x + AREA_PAD_MM - 1e-9);
+                assert!(cabinet.x + cabinet.width <= area.rect.x + area.rect.width - AREA_PAD_MM + 1e-9);
+            }
+        }
+        let shown = Shown { closed: vec![Some("one".into())], empty: vec!["three".into(), "two".into()] };
+        let row = Row::arranged(&fleet, &shown);
+        let places: Vec<_> = row.areas.iter().map(|a| a.place.as_ref().map(Id::as_str)).collect();
+        assert_eq!(places, [Some("one"), Some("two"), Some("three"), None]);
+        assert!(row.areas[0].closed && row.cabinets[0].hidden && !row.cabinets[2].hidden);
+        assert_eq!(row.areas[0].rect.width, AREA_LEAST_MM);
+        assert!(row.areas[2].racks.is_empty());
+        // A hidden cabinet is under no point.
+        assert!(
+            (0..20).all(|i| row.cabinet_at(Point { x: f64::from(i) * 43., y: row.height - 1. }).is_none())
+        );
     }
 }

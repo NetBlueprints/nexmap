@@ -15,6 +15,7 @@ use nexmap_art::{Icon, Scene};
 use nexmap_engine::topology::display_name;
 use nexmap_model::{Document, Id, Location, LocationKind};
 use nexmap_plan::places;
+use nexmap_rack::cabling::COLOURS;
 
 use super::{Panel, bar, nothing};
 use crate::{
@@ -197,7 +198,7 @@ impl Panel {
             }
             Carried::Rack(id, _) => {
                 self.edit("Move rack", cx, |d| {
-                    d.racks.update(id.as_str(), |r| r.location_id = place.cloned());
+                    nexmap_rack::areas::set_place(d, id.as_str(), place);
                 });
             }
             Carried::Device(id, _) => {
@@ -599,6 +600,16 @@ impl Panel {
         };
         let kinds =
             LocationKind::ALL.iter().map(|k| Pick::new(k.as_str().to_owned(), kind_name(k))).collect();
+        let paint = edit.clone();
+        let colours = [Pick::new("", "None")];
+        let colours = colours.into_iter().chain(COLOURS.map(|(hex, name)| Pick::new(hex, name))).collect();
+        let now = place.color.clone().unwrap_or_default().to_lowercase();
+        let colour = choice("place-colour", "Colour", Some(now.into()), colours, cx, move |key, _, cx| {
+            let colour = (!key.is_empty()).then(|| key.to_string());
+            paint("Colour place", cx, &|d, id| {
+                d.locations.update(id.as_str(), |l| l.color = colour.clone());
+            });
+        });
         let retype = edit.clone();
         let kind = choice(
             "place-kind",
@@ -750,7 +761,7 @@ impl Panel {
             choice("bring-rack", "Bring a rack here", Some("".into()), picks, cx, move |key, _, cx| {
                 session.update(cx, |session, cx| {
                     session.edit("Move rack", cx, |d| {
-                        d.racks.update(key.as_ref(), |r| r.location_id = Some(id.clone()));
+                        nexmap_rack::areas::set_place(d, key.as_ref(), Some(&id));
                     })
                 });
             })
@@ -783,7 +794,7 @@ impl Panel {
             )
             .children(question)
             .child(div().flex().items_start().gap_2().child(name).child(div().w(px(110.)).flex_none().child(code)))
-            .child(div().flex().gap_2().child(kind).child(inside))
+            .child(div().flex().gap_2().child(kind).child(inside).child(colour))
             .child(eyebrow("Here", cx))
             .when(empty, |el| {
                 el.child(div().text_xs().text_color(muted).child(

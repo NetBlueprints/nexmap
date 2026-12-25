@@ -301,6 +301,23 @@ fn assign_styles(keys: &[&str], keep: &HashMap<&str, GroupStyle>) -> Vec<GroupSt
         .collect()
 }
 
+/// Which of the hues is most like a colour in a file. None for a grey, which is like none.
+fn nearest_hue(colour: &str) -> Option<usize> {
+    let read = |hex: &str| {
+        let value = u32::from_str_radix(hex.strip_prefix('#').filter(|d| d.len() == 6)?, 16).ok()?;
+        Some([16, 8, 0].map(|shift| f64::from(value >> shift & 255)))
+    };
+    let own = read(colour)?;
+    let (most, least) = own.iter().fold((0f64, 255f64), |(m, l), c| (m.max(*c), l.min(*c)));
+    if most - least < 24. {
+        return None;
+    }
+    let apart = |hex: &str| {
+        read(hex).map_or(f64::INFINITY, |c| c.iter().zip(own).map(|(a, b)| (a - b).powi(2)).sum())
+    };
+    (0..LIGHT_COLOURS.len()).min_by(|a, b| apart(LIGHT_COLOURS[*a]).total_cmp(&apart(LIGHT_COLOURS[*b])))
+}
+
 /// FNV-1a over UTF-16, as the web version hashes, so a design keeps its colours.
 fn hash(text: &str) -> u32 {
     text.encode_utf16().fold(2_166_136_261, |h, c| (h ^ u32::from(c)).wrapping_mul(16_777_619))
@@ -508,6 +525,8 @@ fn by_place(doc: &Document, top: bool) -> Members {
             key: format!("loc:{}", l.id),
             detail: Some(path).filter(|p| *p != label),
             label,
+            // A place with a colour of its own keeps it, as near as these come to it.
+            hue: l.color.as_deref().and_then(nearest_hue),
             ..Found::default()
         }
     };
@@ -737,6 +756,23 @@ mod tests {
         assert_eq!(names(&place), ["Floor 1", "Floor 1", "HQ", "Annex", "-"]);
         let floor = place.groups.iter().find(|g| g.label == "Floor 1").unwrap();
         assert_eq!(floor.detail.as_deref(), Some("HQ/Floor 1"));
+    }
+
+    #[test]
+    fn a_place_with_a_colour_of_its_own_keeps_it() {
+        let mut doc = located();
+        let hue = |doc: &Document| {
+            view(doc, ColourBy::Location).groups.iter().find(|g| g.label == "Floor 1").unwrap().style.hue
+        };
+        let usual = hue(&doc);
+        for (colour, wanted) in [("#059669", 2), ("#dc2626", 3), ("#2563eb", 0), ("#eab308", 1)] {
+            doc.locations.update("f1", |l| l.color = Some(colour.into()));
+            assert_eq!(hue(&doc), wanted, "{colour}");
+        }
+        for colour in ["#777777", "red", ""] {
+            doc.locations.update("f1", |l| l.color = Some(colour.into()));
+            assert_eq!(hue(&doc), usual, "{colour}");
+        }
     }
 
     #[test]

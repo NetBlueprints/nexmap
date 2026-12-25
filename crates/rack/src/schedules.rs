@@ -8,6 +8,7 @@ use nexmap_model::{Device, DeviceType, Document, Id, PortRef, Rack, RackCable};
 
 use crate::{
     Fleet,
+    areas::area_of,
     cabling::Lanes,
     gear::{figure, positive},
     placement::Slot,
@@ -20,20 +21,26 @@ use crate::{
 pub enum Scope<'a> {
     /// One rack, with every cable that has an end in it.
     Rack(&'a str),
+    /// The racks of one area, by the id of its place, or those that have none.
+    Area(Option<&'a str>),
     All,
 }
 
 impl Scope<'_> {
-    fn covers(self, rack: &Id) -> bool {
+    pub(crate) fn covers(self, document: &Document, rack: &Id) -> bool {
         match self {
             Self::Rack(id) => rack.as_str() == id,
+            Self::Area(place) => document
+                .racks
+                .get(rack.as_str())
+                .is_some_and(|rack| area_of(document, rack).map(|l| l.id.as_str()) == place),
             Self::All => true,
         }
     }
 
     /// The racks it covers, in row order.
-    fn racks<'a>(self, fleet: &Fleet<'a>) -> Vec<&'a Rack> {
-        fleet.racks().iter().copied().filter(|r| self.covers(&r.id)).collect()
+    pub fn racks<'a>(self, fleet: &Fleet<'a>) -> Vec<&'a Rack> {
+        fleet.racks().iter().copied().filter(|r| self.covers(fleet.document, &r.id)).collect()
     }
 }
 
@@ -53,6 +60,9 @@ pub struct CableRow {
     /// "to IDF-2" in one rack's list, "MDF → IDF-2" otherwise. Empty for a cable
     /// that stays in its rack.
     pub cross_rack: String,
+    /// The areas of the two ends, where the racks have places.
+    pub from_area: String,
+    pub to_area: String,
     /// One number when both ends agree, "10/20" when they do not.
     pub vlan: String,
     /// The number alone, in the unit asked for.
@@ -62,6 +72,14 @@ pub struct CableRow {
     /// "HQ/28/MDF/sw-01/Gi1/0/1", when the design has locations.
     pub from_path: String,
     pub to_path: String,
+    between: bool,
+}
+
+impl CableRow {
+    /// Whether it runs from one area to another.
+    pub fn is_between(&self) -> bool {
+        self.between
+    }
 }
 
 /// Every cable, in file order. In one rack's list that rack's end comes first.
@@ -73,15 +91,15 @@ pub fn cable_rows(document: &Document, scope: Scope, unit: LengthUnit) -> Vec<Ca
     let rack_of = |end: &PortRef| mounted(end).and_then(|d| document.racks.get(d.rack_id.as_ref()?.as_str()));
     let covered = |c: &&RackCable| {
         scope == Scope::All
-            || [&c.a_end, &c.b_end].iter().any(|e| rack_of(e).is_some_and(|r| scope.covers(&r.id)))
+            || [&c.a_end, &c.b_end].iter().any(|e| rack_of(e).is_some_and(|r| scope.covers(document, &r.id)))
     };
     let mut paths = Paths::new(document);
 
     let mut rows = Vec::new();
     for cable in document.rack_cables.iter().filter(covered) {
         let (mut near, mut far) = (&cable.a_end, &cable.b_end);
-        if let Scope::Rack(home) = scope {
-            let at_home = |end| rack_of(end).is_some_and(|r| r.id.as_str() == home);
+        if scope != Scope::All {
+            let at_home = |end| rack_of(end).is_some_and(|r| scope.covers(document, &r.id));
             if !at_home(near) && at_home(far) {
                 std::mem::swap(&mut near, &mut far);
             }
@@ -102,6 +120,12 @@ pub fn cable_rows(document: &Document, scope: Scope, unit: LengthUnit) -> Vec<Ca
                 }
             }
             _ => String::new(),
+        };
+        let area = |end: &PortRef| fleet.area_at(fleet.place_of(rack_of(end)?.id.as_str())?);
+        let (from_area, to_area) = (area(near), area(far));
+        let called = |area: Option<usize>| {
+            area.and_then(|i| fleet.areas().get(i))
+                .map_or(String::new(), |a| crate::areas::name(document, a.place.as_ref()))
         };
         let vlan = match (port(near).and_then(|p| p.vlan), port(far).and_then(|p| p.vlan)) {
             (Some(a), Some(b)) if a != b => format!("{a}/{b}"),
@@ -126,6 +150,9 @@ pub fn cable_rows(document: &Document, scope: Scope, unit: LengthUnit) -> Vec<Ca
             to_rack: rack(far),
             to_units: units(far),
             cross_rack,
+            between: from_area.is_some() && to_area.is_some() && from_area != to_area,
+            from_area: called(from_area),
+            to_area: called(to_area),
             vlan,
             length: cable.length_ft.map_or(String::new(), |feet| unit.number(feet)),
             route: lanes.describe(&fleet, &cable.id),
@@ -330,7 +357,7 @@ pub fn bill_of_materials(document: &Document, scope: Scope) -> Materials {
     let mut out = Materials::default();
     let covered = |d: &&Device| match scope {
         Scope::All => true,
-        Scope::Rack(_) => d.ru.is_some() && d.rack_id.as_ref().is_some_and(|r| scope.covers(r)),
+        _ => d.ru.is_some() && d.rack_id.as_ref().is_some_and(|r| scope.covers(document, r)),
     };
     for device in document.devices.iter().filter(covered) {
         let vendor = device.vendor.as_deref().unwrap_or_default().trim();

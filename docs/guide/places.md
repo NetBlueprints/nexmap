@@ -18,12 +18,15 @@ You can leave levels out. A site with only rooms is fine. If the order is unusua
 | Move it with the keyboard | Choose it, then <kbd>Alt</kbd> and the arrow keys (<kbd>Option</kbd> on a Mac) |
 | Change its kind | **Kind** |
 | Put it inside another | **Inside** |
+| Give it a colour | **Colour**. **Colour by location** then comes as near to it as it can. |
 | Delete it | The bin. What was in it is kept, and moves out. |
 
 ## Put things in a place
 
 - **Devices**: select them on the drawing, choose the place, then **Put the selected device here**. Or choose the place under **Place** in the inspector.
 - **Racks**: choose the place, then **Bring a rack here**. What is in the rack is there too, unless a device has a place of its own.
+
+In the rack designer, a room with racks in it is an [area](rack-areas.md): you can make rooms there, and drag racks from one to another.
 
 **Here** lists what stands in the place. Click something to go to it, or the cross to take it out.
 
@@ -37,6 +40,7 @@ You can leave levels out. A site with only rooms is fine. If the order is unusua
 - A PDF can have [a page for each site](export.md#pdf).
 - [Labels](rack-labels.md) print the full path, also as a QR code.
 - The cable schedule gives both ends in full.
+- Racks stand in their [areas](rack-areas.md), on screen and on every rack drawing.
 - [Racks](tables.md) lists each rack with its place.
 
 ## Places and zones

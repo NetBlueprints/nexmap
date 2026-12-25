@@ -50,6 +50,7 @@ fn hall() -> Document {
     for (i, (id, height)) in [("a", 24), ("b", 42), ("c", 12)].into_iter().enumerate() {
         d.racks.insert(Rack { id: id.into(), order: Some(i as f64), ..Rack::new(id, height) });
     }
+    d.racks.update("b", |r| (r.post_type, r.floor_mm) = (Some(PostType::WallSwing), Some(650.)));
     d.racks.update("c", |r| r.post_type = Some(PostType::TwoPost));
     for rack in ["a", "b"] {
         for (name, key, ru) in [
@@ -130,7 +131,20 @@ fn met(thing: &Thing, eye: V3, along: V3) -> Option<f32> {
 
 #[test]
 fn the_solid_nearest_the_eye_is_always_drawn_last() {
-    let room = Room::new(&hall(), None);
+    nearest_last(&hall());
+}
+
+/// The same for bare frames, on the floor and on a wall.
+#[test]
+fn an_open_frame_is_drawn_in_the_right_order_too() {
+    let mut d = hall();
+    d.racks.update("a", |r| r.post_type = Some(PostType::OpenFrame));
+    d.racks.update("b", |r| r.post_type = Some(PostType::WallOpen));
+    nearest_last(&d);
+}
+
+fn nearest_last(document: &Document) {
+    let room = Room::new(document, None);
     let mut dice = Dice(11);
     let mut met_count = 0;
     for eye in eyes(&mut dice, &room, 60) {
@@ -146,7 +160,7 @@ fn the_solid_nearest_the_eye_is_always_drawn_last() {
             assert!(last - nearest < 0.5 / along.z.abs().max(0.02), "eye {eye:?}: {last} but {nearest}");
         }
     }
-    assert!(met_count > 8000, "only {met_count}");
+    assert!(met_count > 7000, "only {met_count}");
 }
 
 #[test]
