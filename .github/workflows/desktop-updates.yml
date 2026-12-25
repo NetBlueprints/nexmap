@@ -4,7 +4,7 @@ name: Updating on Windows and Mac
 # updates it to the newest release and removes it, and tries what can go wrong on the way. It
 # uses only what anyone can download, and knows no secrets.
 on:
-  push: { branches: [test/desktop-updates] }
+  release: { types: [published] }
   workflow_dispatch:
     inputs:
       from: { description: "The released version to begin with", default: "0.3.2" }
@@ -22,7 +22,6 @@ env:
 
 jobs:
   windows:
-    if: false
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
