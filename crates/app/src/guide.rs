@@ -314,9 +314,12 @@ fn with_keys<T>(cx: &mut TestAppContext, read: impl FnOnce(&App) -> T) -> T {
     })
 }
 
-// Command stands where Control does on a Mac, so its keys are read elsewhere.
+// Command stands where Control does on a Mac, so the lists are compared elsewhere.
 #[gpui_kit::test]
 fn the_lists_in_the_guide_are_those_of_the_app(cx: &mut TestAppContext) {
+    if cfg!(target_os = "macos") {
+        return;
+    }
     let written = with_keys(cx, written);
     let pages = pages();
     let mut old = Vec::new();
