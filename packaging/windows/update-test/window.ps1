@@ -9,8 +9,9 @@ Start-Sleep 12
 Shot w0-smartscreen
 Get-Process | Where-Object MainWindowTitle | Format-Table Id, ProcessName, MainWindowTitle | Out-Host
 function Wizard { Get-Process *setup* | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -Last 1 }
-if (-not (Wizard)) { Get-Process smartscreen -ErrorAction SilentlyContinue | Out-Host }
-Unblock-File $setup
+ClickAt 746 380; Start-Sleep 1; Shot w0-moreinfo
+ClickAt 1010 707; Start-Sleep 6
+"wizard after Run anyway: $([bool](Wizard))"
 if (-not (Wizard)) { Start-Process $setup; Start-Sleep 5; Shot w0-setup }
 foreach ($step in 1..8) {
   if (-not (Wizard)) { break }
