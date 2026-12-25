@@ -313,7 +313,6 @@ fn with_keys<T>(cx: &mut TestAppContext, read: impl FnOnce(&App) -> T) -> T {
 }
 
 // Command stands where Control does on a Mac, so its keys are read elsewhere.
-#[cfg(not(target_os = "macos"))]
 #[gpui_kit::test]
 fn the_lists_in_the_guide_are_those_of_the_app(cx: &mut TestAppContext) {
     let written = with_keys(cx, written);

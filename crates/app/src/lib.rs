@@ -6,7 +6,9 @@ pub mod audio;
 pub mod editor;
 #[cfg(feature = "frames")]
 pub mod frames;
+// The guide lists the keys of Linux and Windows, so it is checked there.
 #[cfg(test)]
+#[cfg(not(target_os = "macos"))]
 mod guide;
 pub mod help;
 pub mod history;
