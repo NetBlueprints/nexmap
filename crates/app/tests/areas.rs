@@ -160,7 +160,7 @@ fn a_rack_is_dragged_into_an_area_and_its_estimate_goes(cx: &mut TestAppContext)
     is_row(&session, &[("Server room", "a"), ("Reception", "w b"), ("No area yet", "x")], cx);
     assert_eq!(length(cx), None, "nobody can estimate it any more");
     // It is one step, length and all.
-    cx.simulate_keystrokes("ctrl-z");
+    cx.simulate_keystrokes("secondary-z");
     settle(cx);
     is_row(&session, &[("Server room", "a b"), ("Reception", "w"), ("No area yet", "x")], cx);
     assert!(length(cx).is_some());

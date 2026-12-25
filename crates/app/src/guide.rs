@@ -8,7 +8,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Write as _,
     fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 use gpui_kit::{App, Keystroke, TestAppContext};
@@ -881,4 +881,17 @@ fn the_guide_is_for_this_version() {
     assert!(read("nav.json").contains(&format!("\"version\": \"{version}\"")), "docs/guide/nav.json");
     assert!(read("index.md").contains(&format!("for version {version} of")), "docs/guide/index.md");
     assert!(read("install.md").contains(&format!("nexmap-{version}-")), "docs/guide/install.md");
+}
+
+/// Tests run on every system, and a Mac has Command where others have Control.
+#[test]
+fn tests_press_the_keys_of_the_system_they_run_on() {
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    for file in fs::read_dir(tests).unwrap().map(|entry| entry.unwrap().path()) {
+        let Ok(text) = fs::read_to_string(&file) else { continue };
+        for (i, line) in text.lines().enumerate() {
+            let fixed = line.contains("simulate_keystrokes(\"ctrl-") && !line.contains("cfg!");
+            assert!(!fixed, "{}:{}: write secondary- instead of ctrl-", file.display(), i + 1);
+        }
+    }
 }
