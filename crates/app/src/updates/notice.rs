@@ -12,6 +12,7 @@ use gpui_kit::{
     *,
 };
 use nexmap_art::Icon;
+use nexmap_update::DOWNLOADS;
 
 use super::{Notice, UpdatesEvent, UpdatesView, existing, of};
 use crate::{
@@ -169,12 +170,18 @@ impl Shell {
                 Icon::Warning,
                 Some(Tone::Warning),
                 format!("Version {wanted} was not installed").into(),
-                format!("The installer did not finish, so you still have {version}. Nothing is lost.").into(),
+                format!("The installer did not finish, so you still have {version}. Nothing is lost. It may lack room on the disk, or the right to change the folder NexMap is in.").into(),
                 vec![button("notice-again", "Try again").primary().on_click(cx.listener({
                     let updates = updates.clone();
                     move |this, _, window, cx| {
                         updates.update(cx, |updates, cx| updates.dismiss(cx));
                         this.open_updates(window, cx);
+                    }
+                })), button("notice-page", "Open the download page").ghost().on_click(cx.listener({
+                    let updates = updates.clone();
+                    move |_, _, _, cx| {
+                        updates.update(cx, |updates, cx| updates.dismiss(cx));
+                        cx.open_url(DOWNLOADS);
                     }
                 }))],
             ),

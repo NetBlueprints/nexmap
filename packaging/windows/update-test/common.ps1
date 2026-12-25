@@ -121,7 +121,7 @@ function Press($name, $seconds = 20) {
 $Entry = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{6C1C1B0E-6F0B-4B7C-9B0D-0F6E6B2E51A7}_is1'
 function Recorded($hive = 'HKCU:') { (Get-ItemProperty "$hive\$Entry" -ErrorAction SilentlyContinue)?.DisplayVersion }
 function Note($name) { Tell | Set-Content "$Out\$name.txt" }
-function Folder { (Get-ItemProperty "HKCU:\$Entry" -ErrorAction SilentlyContinue)?.InstallLocation }
+function Folder($hive = 'HKCU:') { (Get-ItemProperty "$hive\$Entry" -ErrorAction SilentlyContinue)?.InstallLocation }
 
 # Moves the person's folders to somewhere with spaces and letters that English lacks, as
 # they are when the person's name has them.

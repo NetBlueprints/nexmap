@@ -29,7 +29,7 @@ use nexmap_app::{
 };
 use nexmap_library::{Library, NewProject, Places};
 use nexmap_model::Document;
-use nexmap_update::{Client, Install, SigningKey, Version};
+use nexmap_update::{Client, Install, SigningKey, Version, install::Who};
 use serde_json::json;
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -425,6 +425,25 @@ fn a_version_that_did_not_open_is_spoken_of_and_not_pointed_out_again(cx: &mut T
     settle(cx);
     assert!(server.heard() > 0);
     assert_eq!(bench.chip(cx), None);
+}
+
+#[gpui_kit::test]
+fn an_installer_that_did_not_finish_is_spoken_of_first(cx: &mut TestAppContext) {
+    let (server, folder) = (Server::new(), tempfile::tempdir().unwrap());
+    let kept = folder.path().join("data/updates");
+    std::fs::create_dir_all(&kept).unwrap();
+    std::fs::write(kept.join("nexmap-updating-to"), "1.1.0\n1.0.0\n").unwrap();
+    let setup = Install::Setup { exe: folder.path().join("nexmap.exe"), who: Who::Me };
+    let (bench, cx) = open(cx, folder.path(), false, Some(server.client()), setup);
+    cx.update(|window, cx| {
+        updates::watch(window, cx);
+        window.simulate_next_frame(cx);
+        window.simulate_next_frame(cx);
+    });
+    wait(cx, Duration::from_secs(5));
+    let notice = bench.updates.read_with(cx, |updates, _| updates.notice().cloned());
+    // Whether to look for new versions has not been answered yet, and waits.
+    assert_eq!(notice, Some(updates::Notice::NotInstalled("1.1.0".into())));
 }
 
 #[gpui_kit::test]

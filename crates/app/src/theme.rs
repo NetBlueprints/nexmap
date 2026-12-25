@@ -135,7 +135,8 @@ mod tests {
     fn a_font_goes_by_another_name() {
         let font = renamed(include_bytes!("../assets/fonts/Geist-Regular.ttf"), "Other").unwrap();
         let face = ttf_parser::Face::parse(&font, 0).unwrap();
-        let names: Vec<_> = face.names().into_iter().filter_map(|n| Some((n.name_id, n.to_string()?))).collect();
+        let names: Vec<_> =
+            face.names().into_iter().filter_map(|n| Some((n.name_id, n.to_string()?))).collect();
         assert_eq!(names[0], (1, "Other".into()));
         assert!(names.iter().all(|(_, name)| !name.contains("Geist")));
         assert!(face.glyph_index('m').is_some());

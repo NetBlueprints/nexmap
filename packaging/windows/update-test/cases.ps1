@@ -18,6 +18,18 @@ public class Talk {
     It.OutputDataReceived += (from, line) => { lock (said) said.AppendLine(line.Data); };
     It.Start(); It.BeginOutputReadLine();
   }
+  // Ends every NexMap as soon as one has noted that it starts, before it has a window.
+  public static bool Catch(string mark, int seconds) {
+    DateTime end = DateTime.Now.AddSeconds(seconds);
+    while (DateTime.Now < end) {
+      if (System.IO.File.Exists(mark)) {
+        foreach (Process one in Process.GetProcessesByName("nexmap")) { one.Kill(); one.WaitForExit(); }
+        return System.IO.File.Exists(mark);
+      }
+      System.Threading.Thread.Sleep(1);
+    }
+    return false;
+  }
   public string Said { get { lock (said) return said.ToString(); } }
 }
 '@
@@ -26,11 +38,13 @@ $downloads = "$(DataFolder)\updates"
 $talk = $null
 
 # The released version, with the stand-in for its window.
-function StartOver([string[]]$more = '/CURRENTUSER', [switch]$Real) {
+function StartOver([string[]]$more = '/CURRENTUSER', [switch]$Real, [switch]$Everyone) {
   CloseAll
+  # Only one at a time, so that it is clear which is which.
+  if ($Everyone) { Start-Process "$(Folder)unins000.exe" '/SILENT' -Wait; Start-Sleep 4 }
   Remove-Item $downloads -Recurse -Force -ErrorAction SilentlyContinue
   if ((Setup $From $more) -ne 0) { Bad "$From could not be installed" }
-  $script:Program = "$(Folder)nexmap.exe"
+  $script:Program = "$(Folder $(if ($Everyone) { 'HKLM:' } else { 'HKCU:' }))nexmap.exe"
   Copy-Item $Program "$work\released.exe" -Force
   if (-not $Real) { Copy-Item "$Dist\driver.exe" $Program -Force }
 }
@@ -47,7 +61,7 @@ function PressInstall { $talk.It.StandardInput.WriteLine() }
 function Finish($seconds = 120) {
   if (-not $talk.It.WaitForExit($seconds * 1000)) { Bad "it had not finished after $seconds seconds"; $talk.It.Kill() }
   Start-Sleep 1
-  $talk.Said.Trim() -split "`n" | ForEach-Object { Write-Host "        $_" }
+  $talk.Said.Trim() -split "`r?`n" | ForEach-Object { Write-Host "        $_" }
 }
 function Last { ($talk.Said -split "`r?`n") -match '^(installed|by hand|error|newest)' | Select-Object -Last 1 }
 # Whatever the installer does, it is over once nothing of ours is running but the app.
@@ -99,6 +113,17 @@ $file = Join-Path $downloads "nexmap-$To-windows-x86_64-setup.exe"
 Damage $file; PressInstall; Finish
 Is "it ends with" (Last) 'error The download was damaged*'
 IsAsBefore
+
+Begin "Installed for everyone"
+StartOver '/ALLUSERS' -Everyone
+Is "it is in" $Program "$env:ProgramFiles\NexMap\nexmap.exe"
+Go; [void](UntilSaid '^ready'); PressInstall; Finish; UntilInstalled
+Is "Windows says" (Recorded HKLM:) $To
+Is "for this person alone" (Recorded) ''
+if (WaitForWindow) { Ok "it opened again" } else { Bad "it did not open again" }
+CloseAll
+Start-Process "$env:ProgramFiles\NexMap\unins000.exe" '/SILENT' -Wait; Start-Sleep 4
+Is "left behind" (Test-Path "$env:ProgramFiles\NexMap") False
 
 Begin "Damaged after NexMap has closed"
 StartOver; Go 'NEXMAP_TEST_STAY=1'; [void](UntilSaid '^ready'); PressInstall; Finish
@@ -161,9 +186,7 @@ Begin "The new version does not open"
 StartOver; Go; [void](UntilSaid '^ready'); PressInstall; Finish
 foreach ($n in 1, 2) {
   $mark = "$downloads\nexmap-start-$n"
-  $caught = WaitFor { (Test-Path $mark) -and (Get-Process nexmap -ErrorAction SilentlyContinue) } 60
-  Get-Process nexmap -ErrorAction SilentlyContinue | Stop-Process -Force
-  if ($caught) { Ok "start $n was stopped before its window" } else { Bad "start $n was not seen" }
+  if ([Talk]::Catch($mark, 60)) { Ok "start $n was ended before its window" } else { Bad "start $n was not seen" }
   Start-Sleep 1
   Start-Process $Program
 }
@@ -176,21 +199,21 @@ Kept | Set-Content "$Out\kept-after.txt"
 $changed = Compare-Object (Get-Content "$Out\kept-before.txt") (Get-Content "$Out\kept-after.txt")
 if ($changed) { Bad "projects or settings were changed"; $changed | Out-String -Width 400 | Write-Host } else { Ok "projects and settings are as they were" }
 
-Begin "Remove it while it is open"
-StartOver -Real
-Start-Process $Program; [void](WaitForWindow)
-$gone = Start-Process "$(Folder)unins000.exe" '/SILENT', '/SUPPRESSMSGBOXES' -PassThru -Wait; Start-Sleep 4
-"        it ended with $($gone.ExitCode)"
-Shot c06-removed-while-open
-Get-ChildItem (Split-Path $Program) -ErrorAction SilentlyContinue | Out-String | Write-Host
-Is "Windows says" (Recorded) '*'
-CloseAll
-
 Begin "Remove what is made from this source"
+CloseAll
 if ((Setup 9.9.9) -ne 0) { Bad "could not be installed" }
 Is "Windows says" (Recorded) 9.9.9
+# It is open, and Windows would then forget it and leave the program behind.
+Copy-Item "$work\released.exe" $Program -Force
+Start-Process $Program; [void](WaitForWindow)
+function Remove { (Start-Process "$(Folder)unins000.exe" '/SILENT', '/SUPPRESSMSGBOXES' -PassThru -Wait).ExitCode; Start-Sleep 4 }
+Is "while it is open" (Remove) '[1-9]*'
+Is "Windows says" (Recorded) 9.9.9
+Start-Process "$(Folder)unins000.exe" '/SILENT'; Start-Sleep 5; Shot c06-remove-while-open
+Get-Process _unins*, unins000 -ErrorAction SilentlyContinue | Stop-Process -Force
+CloseAll
 [void](New-Item -ItemType Directory -Force $downloads); Set-Content "$downloads\nexmap-9.9.9.part" x
-Start-Process "$(Folder)unins000.exe" '/SILENT' -Wait; Start-Sleep 4
+Is "once it is closed" (Remove) 0
 Is "left behind" "$(Traces)" ''
 Is "downloads left" (Test-Path $downloads) False
 Is "projects left" @(Get-ChildItem "$(Documents)\NexMap" -Filter *.nexmap).Count 4

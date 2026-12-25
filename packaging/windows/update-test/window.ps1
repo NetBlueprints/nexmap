@@ -59,7 +59,7 @@ $second = App
 Is "windows" @(Get-Process nexmap).Count 2
 Place 1100 700
 [void](Press 'Open Harbour office'); Start-Sleep 3
-[void](Press 'Add Device'); Start-Sleep 5
+Shot 09-other; Note 09-other; [void](Press 'Add Server'); Start-Sleep 5
 Shot 09-second
 $first = Get-Process nexmap | Where-Object Id -NE $second.Id
 [void][Desk]::SetForegroundWindow($first.MainWindowHandle); Start-Sleep 1

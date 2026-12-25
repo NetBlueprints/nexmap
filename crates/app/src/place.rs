@@ -108,7 +108,17 @@ impl Place {
         });
         let fitted = |screen: &Screen| wanted.min(&screen.area.size);
         let (bounds, screen) = match (back, screens.first()) {
-            (Some((i, origin)), _) => (Bounds::new(origin, fitted(&screens[i])), Some(i)),
+            (Some((i, origin)), _) => {
+                let (size, area) = (fitted(&screens[i]), screens[i].area);
+                // One that had to shrink is put where all of it shows, with its buttons.
+                let origin = if size == wanted {
+                    origin
+                } else {
+                    let last = area.bottom_right() - point(size.width, size.height);
+                    origin.min(&last).max(&area.origin)
+                };
+                (Bounds::new(origin, size), Some(i))
+            }
             (None, Some(first)) => {
                 let (size, middle) = (fitted(first), first.area.center());
                 let corner = point(middle.x - size.width / 2., middle.y - size.height / 2.);
@@ -213,7 +223,11 @@ mod tests {
         let screens = [screen("laptop", 0., 25., 1280., 700.)];
         let was = Place { mode: Mode::Maximised, ..place(area(10., 30., 3000., 2000.), "wall") };
         let (now, _) = Place::restore(Some(&was), &screens);
-        assert_eq!(now, WindowBounds::Maximized(area(10., 30., 1280., 700.)));
+        assert_eq!(now, WindowBounds::Maximized(area(0., 25., 1280., 700.)));
+        // From a wide screen to a small one: the buttons at its right still show.
+        let was = place(area(200., 60., 1800., 600.), "laptop");
+        let (now, _) = Place::restore(Some(&was), &screens);
+        assert_eq!(now, WindowBounds::Windowed(area(0., 60., 1280., 600.)));
     }
 
     #[test]

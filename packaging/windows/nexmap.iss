@@ -46,3 +46,36 @@ Type: filesandordirs; Name: "{userappdata}\nexmap\updates"
 
 [Run]
 Filename: "{app}\nexmap.exe"; Description: "Open NexMap"; Flags: nowait postinstall skipifsilent
+
+[Code]
+{ A running program cannot be deleted, and one that is still there cannot be removed again
+  later, because Windows no longer lists it. }
+function IsOpen(): Boolean;
+var
+  Program: String;
+  Held: TFileStream;
+  Tries: Integer;
+begin
+  Program := ExpandConstant('{app}\nexmap.exe');
+  Result := FileExists(Program);
+  Tries := 0;
+  while Result and (Tries < 5) do begin
+    try
+      Held := TFileStream.Create(Program, fmOpenReadWrite or fmShareExclusive);
+      Held.Free;
+      Result := False;
+    except
+      { Something may only be looking at it for a moment. }
+      Sleep(300);
+    end;
+    Tries := Tries + 1;
+  end;
+end;
+
+function InitializeUninstall(): Boolean;
+begin
+  Result := True;
+  while Result and IsOpen() do
+    Result := SuppressibleMsgBox('NexMap is open. Close it, then choose Retry.', mbInformation,
+      MB_RETRYCANCEL, IDCANCEL) = IDRETRY;
+end;
