@@ -4,7 +4,7 @@ NexMap is a free app for designing networks and server racks, on Linux, macOS an
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/frame-dark.webp"><img src="images/frame-light.webp" alt="A small office network in NexMap: the device library on the left, the drawing in the middle, and the project's name, figures and next steps on the right"></picture>
 
-This guide is for version 0.3.2 of the desktop app. The [web app](https://nexmap.xyz/app/) is a separate product with a guide of its own. Its projects and the desktop app's do not work with each other: see [Desktop and web projects](files.md#desktop-and-web-projects).
+This guide is for version 0.3.3 of the desktop app. The [web app](https://nexmap.xyz/app/) is a separate product with a guide of its own. Its projects and the desktop app's do not work with each other: see [Desktop and web projects](files.md#desktop-and-web-projects).
 
 ## Begin here
 

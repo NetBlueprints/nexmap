@@ -25,9 +25,17 @@ NexMap checks every download against a signature before it uses it. If something
 | How you installed it | What happens |
 | --- | --- |
 | Windows, AppImage, Mac | NexMap replaces itself. |
-| `.deb`, `.rpm`, Arch package | Your system asks for your password, because it installs the package. If it cannot ask, NexMap shows a command to copy into a terminal. |
+| `.deb`, `.rpm`, Arch package | Your system asks for your password, because it installs the package. If it cannot ask, or the password is wrong, NexMap shows a command to copy into a terminal, and **Try again**. |
 | Flatpak, or a Linux whose own files cannot change | Get the new version from the download page. |
 | Archive, or your own build | Get the new version from the download page. |
+
+### On Linux, with a package
+
+The question for your password names `/bin/sh` and begins with **Install the new NexMap**. Some systems want the password of an administrator instead of yours.
+
+- **Another program is installing software.** NexMap waits for it. After a minute it says so, and you can try again when the other one is done. On Fedora it goes on waiting, and installs then.
+- **You updated NexMap in another way while it was open.** Choose **Install and reopen**, and it opens the version that is there now. An older version never takes the place of a newer one.
+- **You typed the command yourself.** Close NexMap and open it again to have the new version.
 
 ## If a new version does not open
 

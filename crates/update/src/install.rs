@@ -30,6 +30,8 @@ const HELPER: &str = "nexmap-helper.exe";
 #[cfg(any(windows, test))]
 const UNINSTALL: &str =
     r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{6C1C1B0E-6F0B-4B7C-9B0D-0F6E6B2E51A7}_is1";
+/// Where every package puts the app.
+const PACKAGED: &str = "/usr/bin/nexmap";
 /// How long a new version may take to say its name.
 const START: Duration = Duration::from_secs(30);
 
@@ -327,10 +329,14 @@ impl Install {
                 Restart::Setup { helper, setup: file.into(), size, sha256, who: *who, reopen: exe.clone() }
             }
             Self::Package(packager) => {
-                if let Some(by_hand) = install_package(*packager, file, asset)? {
+                if let Some(by_hand) = install_package(*packager, file, asset, version)? {
+                    // Whoever types the command opens the new version some other time. It
+                    // then tidies the download away, as after any update.
+                    starts::reset(folder);
+                    let _ = write_record(folder, version, from);
                     return Ok(by_hand);
                 }
-                Restart::App("/usr/bin/nexmap".into())
+                Restart::App(PACKAGED.into())
             }
             Self::Flatpak | Self::Fixed | Self::Archive => return Err(Error::NoFile),
         };
@@ -650,72 +656,145 @@ pub(crate) fn put_back(place: &Path, kept: &Path) -> io::Result<()> {
 /// The download is in a folder that any program of this person's can write to, also while
 /// the password is asked for. So it is first copied to where only the administrator can,
 /// and that copy is what is checked and installed.
-const AS_ADMINISTRATOR: &str = r#"
+///
+/// The question for the password shows the first few words of this, so they say what it is
+/// for. While another program is installing something, it tries again for a minute: asking
+/// for the password a second time would be worse.
+const AS_ADMINISTRATOR: &str = r##"# Install the new NexMap
 set -u
 umask 077
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
-export PATH
-from=$1 name=$2 size=$3 want=$4
-shift 4
-dir=$(mktemp -d /var/tmp/nexmap.XXXXXXXXXX) || exit 4
+# So that what the tools say can be read below, and matches the app's own language.
+LC_ALL=C.UTF-8
+export PATH LC_ALL
+from=$1 name=$2 size=$3 want=$4 tries=$5
+shift 5
+stop() {
+  if printf '%s\n' "$said" | grep -qiE "$full"; then exit 116; fi
+  exit "$1"
+}
+full='no space left|quota exceeded|enough free (disk )?space|not enough (disk )?space|more space needed'
+busy='could not get lock|unable to acquire the dpkg|unable to lock|is locked by|transaction lock'
+rpm=/var/lib/rpm/.rpm.lock
+# Dnf does not say that rpm is in use by something else, only that it failed.
+is_busy() {
+  printf '%s\n' "$said" | grep -qiE "$busy" ||
+    { [ -e "$rpm" ] && grep -q ":$(stat -c %i "$rpm") " /proc/locks; }
+}
+said=$(mktemp -d /var/tmp/nexmap.XXXXXXXXXX 2>&1) || stop 114
+dir=$said
 trap 'rm -rf -- "$dir"' EXIT
-trap 'exit 4' HUP INT TERM
+trap 'exit 114' HUP INT TERM
 # One byte more than it should be, so that a longer file does not pass for this one.
-head -c "$((size + 1))" <"$from" >"$dir/$name" || exit 4
-got=$(sha256sum <"$dir/$name") || exit 4
-[ "${got%% *}" = "$want" ] || exit 3
-"$@" "$dir/$name"
-done=$?
-# pkexec uses these two for itself.
-[ "$done" -lt 126 ] || done=1
-exit "$done"
-"#;
+said=$({ head -c "$((size + 1))" <"$from" >"$dir/$name"; } 2>&1) || stop 114
+got=$(sha256sum <"$dir/$name") || exit 114
+[ "${got%% *}" = "$want" ] || exit 113
+while :; do
+  said=$("$@" "$dir/$name" 2>&1)
+  done=$?
+  [ "$done" -ne 0 ] || exit 0
+  is_busy || break
+  [ "$tries" -gt 0 ] || exit 115
+  tries=$((tries - 1))
+  sleep 5
+done
+printf '%s\n' "$said"
+# pkexec uses 126 and 127 for itself, and the rest of these are used above.
+[ "$done" -lt 113 ] || done=1
+stop "$done"
+"##;
+/// How often it tries while another program is installing something, five seconds apart.
+const TRIES: u32 = 12;
 
 /// The arguments of `/bin/sh` that install a package with it.
-fn as_administrator(tool: &Path, args: &[&str], file: &Path, asset: &Asset) -> Vec<OsString> {
+fn as_administrator(tool: &Path, args: &[&str], file: &Path, asset: &Asset, tries: u32) -> Vec<OsString> {
     let mut all: Vec<OsString> = vec!["-c".into(), AS_ADMINISTRATOR.into(), "nexmap".into(), file.into()];
     all.extend([asset.name.clone(), asset.size.to_string(), asset.sha256.to_lowercase()].map(OsString::from));
-    all.push(tool.into());
+    all.extend([tries.to_string().into(), tool.into()]);
     all.extend(args.iter().map(OsString::from));
     all
 }
 
 /// Has the system's own tool install a package, with the password it asks for. Gives
 /// the last step to the person when nothing here can ask for one.
-fn install_package(packager: Packager, file: &Path, asset: &Asset) -> Result<Option<Outcome>, Error> {
+fn install_package(
+    packager: Packager,
+    file: &Path,
+    asset: &Asset,
+    version: &Version,
+) -> Result<Option<Outcome>, Error> {
     let root = Path::new("/");
+    let program = Path::new(PACKAGED);
+    // Updated outside the app since it was opened. There is nothing left to ask for but to
+    // open it, and some tools would put this version in the place of a newer one.
+    if version_of(program).is_some_and(|there| there >= *version) {
+        return Ok(None);
+    }
     let tool = find(root, packager.tool())
         .ok_or_else(|| Error::InstallFailed(format!("It has no {}.", packager.tool())))?;
     let by_hand = Outcome::ByHand {
-        words: "NexMap could not ask for your password. The new version is downloaded and checked: this command installs it.".into(),
+        words: "Your system did not let NexMap install it. The new version is downloaded and checked: this command installs it. Then close NexMap and open it again.".into(),
         command: Some(by_terminal(packager, file)),
         show: None,
     };
     let Some(pkexec) = find(root, "pkexec") else { return Ok(Some(by_hand)) };
     let mut command = Command::new(pkexec);
-    command.arg("/bin/sh").args(as_administrator(&tool, packager.args(), file, asset)).stdin(Stdio::null());
+    command
+        .arg("/bin/sh")
+        .args(as_administrator(&tool, packager.args(), file, asset, TRIES))
+        .stdin(Stdio::null());
     outside(&mut command);
     let done = command.output().map_err(Error::disk("start the installation"))?;
-    match done.status.code() {
-        Some(0) => Ok(None),
+    let said = [done.stdout, done.stderr].map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+    let installed = administered(done.status.code(), &said, version, || version_of(program))?;
+    Ok(if installed { None } else { Some(by_hand) })
+}
+
+/// What it means that the administrator's part ended as it did. False if nobody could be
+/// asked for a password, or it was not the right one. `there` tells which version is in
+/// place now.
+fn administered(
+    code: Option<i32>,
+    said: &[String],
+    version: &Version,
+    there: impl Fn() -> Option<Version>,
+) -> Result<bool, Error> {
+    match code {
         // The person closed the question.
-        Some(126) => Err(Error::NotAllowed),
+        Some(126) => return Err(Error::NotAllowed),
+        Some(127) => return Ok(false),
         // It was changed after it was downloaded.
-        Some(3) => Err(Error::Damaged),
-        Some(4) => Err(Error::InstallFailed("The download could not be copied to a safe place.".into())),
-        // Nobody could be asked.
-        Some(127) => Ok(Some(by_hand)),
-        _ => {
-            let said = [done.stderr, done.stdout].map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
-            Err(Error::InstallFailed(last_words(&said)))
+        Some(113) => return Err(Error::Damaged),
+        Some(114) => {
+            return Err(Error::InstallFailed("The download could not be copied to a safe place.".into()));
         }
+        Some(115) => return Err(Error::Busy),
+        Some(116) => return Err(Error::DiskFull),
+        _ => {}
+    }
+    // What is in place counts, and not the tool's word for it. One may succeed without doing
+    // anything, when the package is held back, and another report some trouble that has
+    // nothing to do with this package.
+    match there() {
+        Some(there) if there >= *version => Ok(true),
+        Some(_) if code == Some(0) => {
+            Err(Error::InstallFailed("Its tool for packages kept the version you have.".into()))
+        }
+        None if code == Some(0) => Err(Error::PackageDoesNotStart),
+        _ => Err(Error::InstallFailed(last_words(said))),
     }
 }
 
-/// The last thing a tool said, which is usually why it stopped.
+/// The last thing a tool said that looks like a reason, or else the last thing it said.
 fn last_words(said: &[String]) -> String {
-    let line = said.iter().find_map(|text| text.lines().map(str::trim).rfind(|line| !line.is_empty()));
-    match line {
+    let lines = || said.iter().flat_map(|text| text.lines()).map(str::trim).filter(|line| !line.is_empty());
+    let is_reason = |line: &&str| {
+        let line = line.to_lowercase();
+        ["e: ", "error: ", "failed", "problem: ", "transaction failed"]
+            .iter()
+            .any(|start| line.starts_with(start))
+    };
+    match lines().rfind(is_reason).or_else(|| lines().next_back()) {
         Some(line) => {
             format!("It said: {}", line.chars().filter(|c| !c.is_control()).take(200).collect::<String>())
         }
@@ -956,6 +1035,38 @@ mod tests {
     }
 
     #[test]
+    fn what_is_in_place_counts_and_not_what_the_tool_says() {
+        let (old, new, newer) = (Version::new(1, 0, 0), Version::new(1, 1, 0), Version::new(1, 2, 0));
+        let ended = |code: i32, there: Option<&Version>| {
+            administered(Some(code), &["E: some trouble".into(), String::new()], &new, || there.cloned())
+        };
+        assert!(ended(0, Some(&new)).unwrap());
+        // Zypper's way of saying that something should be started again.
+        assert!(ended(102, Some(&new)).unwrap());
+        assert!(ended(1, Some(&newer)).unwrap());
+        let words = |ended: Result<bool, Error>| ended.unwrap_err().to_string();
+        assert!(words(ended(0, Some(&old))).ends_with("kept the version you have."));
+        assert!(words(ended(100, Some(&old))).ends_with("It said: E: some trouble"));
+        assert!(matches!(ended(0, None), Err(Error::PackageDoesNotStart)));
+        assert!(!ended(127, Some(&old)).unwrap());
+        assert!(matches!(ended(126, Some(&old)), Err(Error::NotAllowed)));
+        assert!(matches!(ended(115, Some(&old)), Err(Error::Busy)));
+        assert!(matches!(ended(116, Some(&old)), Err(Error::DiskFull)));
+    }
+
+    #[test]
+    fn a_reason_is_told_from_the_rest_of_what_a_tool_says() {
+        let said = |text: &str| last_words(&[text.into(), "Warning: something else\n".into()]);
+        assert_eq!(said("reading\nE: Held packages\nbye\n"), "It said: E: Held packages");
+        assert_eq!(
+            said("error: could not open file\nErrors occurred, no packages were upgraded.\n"),
+            "It said: error: could not open file"
+        );
+        assert_eq!(said("nothing"), "It said: Warning: something else");
+        assert_eq!(last_words(&[String::new()]), "It did not say why.");
+    }
+
+    #[test]
     fn a_folder_goes_back_if_the_new_one_cannot_take_its_place() {
         let place = Place::new();
         let old = place.file("NexMap.app/old").parent().unwrap().to_owned();
@@ -1038,7 +1149,7 @@ mod tests {
             );
             fs::write(&tool, body).unwrap();
             fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
-            let args = as_administrator(&tool, &["install", "--yes"], file, asset);
+            let args = as_administrator(&tool, &["install", "--yes"], file, asset, 0);
             let done = Command::new("/bin/sh").args(args).output().unwrap();
             (done.status.code(), fs::read_to_string(log).unwrap_or_default())
         }
@@ -1065,13 +1176,27 @@ mod tests {
             // The tool's own failure is told from pkexec's.
             assert_eq!(administer(folder.path(), &file, &asset, "exit 100").0, Some(100));
             assert_eq!(administer(folder.path(), &file, &asset, "exit 126").0, Some(1));
+            assert_eq!(administer(folder.path(), &file, &asset, "exit 113").0, Some(1));
+            assert_eq!(administer(folder.path(), &file, &asset, "exit 4").0, Some(4), "zypper's own");
+            for (says, code) in [
+                ("E: Could not get lock /var/lib/dpkg/lock-frontend. It is held by process 1 (apt)", 115),
+                ("error: failed to init transaction (unable to lock database)", 115),
+                ("System management is locked by the application with pid 1 (zypper).", 115),
+                ("tar: write error: No space left on device", 116),
+                ("error: failed to commit transaction (not enough free disk space)", 116),
+                ("E: You don't have enough free space in /var/cache/apt/archives/.", 116),
+                ("E: Unable to correct problems", 100),
+            ] {
+                let says = format!("echo \"{says}\" >&2; exit 100");
+                assert_eq!(administer(folder.path(), &file, &asset, &says).0, Some(code), "{says}");
+            }
             // Swapped while the password was asked for: the tool never runs.
             for other in ["packagf", "package and more", "", "p"] {
                 fs::write(&file, other).unwrap();
-                assert_eq!(administer(folder.path(), &file, &asset, "exit 0"), (Some(3), String::new()));
+                assert_eq!(administer(folder.path(), &file, &asset, "exit 0"), (Some(113), String::new()));
             }
             fs::remove_file(&file).unwrap();
-            assert_eq!(administer(folder.path(), &file, &asset, "exit 0"), (Some(4), String::new()));
+            assert_eq!(administer(folder.path(), &file, &asset, "exit 0"), (Some(114), String::new()));
         }
 
         #[test]

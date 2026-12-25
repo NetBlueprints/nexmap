@@ -81,6 +81,10 @@ cp -a "$stage/." "%{buildroot}/"
 /usr/share/applications/$id.desktop
 /usr/share/metainfo/$id.metainfo.xml
 /usr/share/mime/packages/$id.xml
+# Not every system has these, and then they are to go with the package.
+%dir /usr/share/icons/hicolor
+%dir /usr/share/icons/hicolor/scalable
+%dir /usr/share/icons/hicolor/scalable/apps
 /usr/share/icons/hicolor/scalable/apps/$id.svg
 %license /usr/share/licenses/nexmap
 SPEC

@@ -125,7 +125,7 @@ pub fn shots() -> Vec<Shot> {
                 install: Install::Package(Packager::Apt),
                 ..scene(
                     State::ByHand {
-                        words: "NexMap could not ask for your password. The new version is downloaded and checked: this command installs it.".into(),
+                        words: "Your system did not let NexMap install it. The new version is downloaded and checked: this command installs it. Then close NexMap and open it again.".into(),
                         command: Some("sudo apt-get install --yes '/files/updates/nexmap-1.4.0-linux-x86_64.deb'".into()),
                         show: None,
                     },

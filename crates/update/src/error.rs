@@ -49,6 +49,12 @@ pub enum Error {
     DoesNotStart,
     #[error("The installation was not allowed, so nothing was changed.")]
     NotAllowed,
+    #[error("Another program is installing software at the moment. Wait until it is done, then try again.")]
+    Busy,
+    #[error(
+        "The new version is installed, but does not start on this computer. The download page has the one you had."
+    )]
+    PackageDoesNotStart,
     #[error("The system could not install the new version. {0}")]
     InstallFailed(String),
 }
@@ -72,6 +78,7 @@ impl Error {
                 | Self::Unreadable(_)
                 | Self::NoFile
                 | Self::DoesNotStart
+                | Self::PackageDoesNotStart
                 | Self::InstallFailed(_)
         )
     }

@@ -4,7 +4,7 @@ Get the newest version from the [download page](https://github.com/NetBlueprints
 
 ## Pick the right file
 
-The names of the files hold the version, such as `nexmap-0.3.2-windows-x86_64-setup.exe`.
+The names of the files hold the version, such as `nexmap-0.3.3-windows-x86_64-setup.exe`.
 
 | Your computer | File | Needs |
 | --- | --- | --- |
@@ -40,10 +40,10 @@ You do this once. Always open NexMap from Applications and not from the disk ima
 Install the file you downloaded with your package tool. Change the name to that of your file.
 
 ```sh
-sudo apt install ./nexmap-0.3.2-linux-x86_64.deb
-sudo dnf install ./nexmap-0.3.2-linux-x86_64.rpm
-sudo zypper install ./nexmap-0.3.2-linux-x86_64.rpm
-sudo pacman -U nexmap-0.3.2-linux-x86_64.pkg.tar.zst
+sudo apt install ./nexmap-0.3.3-linux-x86_64.deb
+sudo dnf install ./nexmap-0.3.3-linux-x86_64.rpm
+sudo zypper install ./nexmap-0.3.3-linux-x86_64.rpm
+sudo pacman -U nexmap-0.3.3-linux-x86_64.pkg.tar.zst
 ```
 
 The app is then in your menu, `.nexmap` files open with it, and `nexmap` works in a terminal.
@@ -53,14 +53,14 @@ The app is then in your menu, `.nexmap` files open with it, and `nexmap` works i
 An AppImage is one file that needs no installing. Keep it in a folder you may change, so that NexMap can replace it with a newer one.
 
 ```sh
-chmod +x nexmap-0.3.2-linux-x86_64.AppImage
-./nexmap-0.3.2-linux-x86_64.AppImage
+chmod +x nexmap-0.3.3-linux-x86_64.AppImage
+./nexmap-0.3.3-linux-x86_64.AppImage
 ```
 
 ## Flatpak
 
 ```sh
-flatpak install ./nexmap-0.3.2-linux-x86_64.flatpak
+flatpak install ./nexmap-0.3.3-linux-x86_64.flatpak
 flatpak run xyz.nexmap.NexMap
 ```
 

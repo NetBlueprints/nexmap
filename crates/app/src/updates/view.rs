@@ -229,7 +229,7 @@ impl UpdatesView {
                 ),
             State::Installing => row()
                 .child(Spinner::new().small())
-                .child(words("Installing. Your system may ask for your password.".into(), cx)),
+                .child(words("Installing. Your system may ask for your password. If it is installing something else, this waits.".into(), cx)),
             State::ByHand { words: said, command, show } => div()
                 .flex()
                 .flex_col()
@@ -251,6 +251,14 @@ impl UpdatesView {
                                     cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
                                 },
                             )),
+                    )
+                    .child(
+                        // The password may only have been mistyped. The download is still there.
+                        row().justify_end().child(
+                            Button::new("updates-again").outline().label("Try again").on_click(cx.listener(
+                                |this, _, _, cx| this.updates.update(cx, |updates, cx| updates.fetch(cx)),
+                            )),
+                        ),
                     )
                 })
                 .when_some(show, |el, path| {

@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## 0.3.3
 
+Vertical wall brackets, and updates on Linux that cope with what can go wrong.
+
 ### Vertical wall brackets
 
 - **A new kind of rack for the wall**: a **Vertical bracket** of 1U to 6U, which holds gear
@@ -20,6 +22,21 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - A new ready-made rack, **Behind the counter**, shows one in use.
 - NexMap 0.3.2 and earlier open such a design with nothing lost. They show the bracket as a
   small floor cabinet and keep what it is.
+
+### Updating on Linux
+
+Updating the `.deb`, `.rpm` and Arch packages is now tested on Ubuntu, Debian, Fedora, openSUSE
+and Arch. This came out of it:
+
+- If another program is installing something, NexMap waits for it, and says so after a minute.
+  It used to stop at once with words that did not help.
+- If a newer version was put there outside the app in the meantime, NexMap opens that one. On
+  Fedora and Arch it put the older one back.
+- After a wrong password you can choose **Try again**. The question for the password begins
+  with what it is for.
+- A full disk is called that, also while the package is installed.
+- NexMap looks at what is in place before it closes, and stays open if that is not the new
+  version.
 
 ### Put right
 

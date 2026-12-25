@@ -1,0 +1,114 @@
+name: Updating packages
+
+# Installs an older released package on several systems and updates it to the newest
+# release, with the system's own password question and package tools. It uses only what
+# anyone can download, and knows no secrets.
+on:
+  release: { types: [published] }
+  workflow_dispatch:
+    inputs:
+      from: { description: "The released version to begin with", default: "0.3.1" }
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FROM: ${{ inputs.from || '0.3.1' }}
+
+jobs:
+  gather:
+    name: Gather what is needed
+    # As old as what releases are built on, so that it runs on all of them.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    outputs:
+      to: ${{ steps.old.outputs.to }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get the older packages
+        id: old
+        run: |
+          mkdir -p dist/old dist/newer
+          base=https://github.com/NetBlueprints/nexmap/releases
+          for kind in deb rpm pkg.tar.zst; do
+            curl -fsSL --retry 3 -o "dist/old/nexmap-$FROM-linux-x86_64.$kind" \
+              "$base/download/v$FROM/nexmap-$FROM-linux-x86_64.$kind"
+          done
+          to="$(curl -fsSL --retry 3 "$base/latest/download/update.json" | jq -r .version)"
+          echo "From $FROM to $to"
+          echo "to=$to" >>"$GITHUB_OUTPUT"
+      - name: Build the stand-in for the window
+        run: |
+          rustup toolchain install 1.100 --profile minimal
+          cargo +1.100 build --locked -p nexmap-update --example update
+          cp target/debug/examples/update dist/driver
+      - name: Take the sample files of the older version
+        run: cp -r "crates/library/tests/corpus/v$FROM" dist/written
+      - name: Make packages of a version from the future
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y rpm
+          printf '#!/bin/sh\necho "NexMap 9.9.9"\n' >future
+          chmod +x future
+          packaging/linux/package.sh future 9.9.9 dist/newer
+          docker run --rm -e PKGVER=9.9.9 -e STAGE=/work/dist/stage \
+            -v "$PWD:/work:ro" -v "$PWD/dist/newer:/out" archlinux:base-devel bash -euc '
+              useradd -m build
+              install -d -o build /tmp/pkg
+              cp /work/packaging/linux/PKGBUILD /tmp/pkg/
+              cd /tmp/pkg
+              runuser -u build -- env PKGVER="$PKGVER" STAGE="$STAGE" PKGDEST=/tmp/pkg makepkg --nodeps
+              cp /tmp/pkg/*.pkg.tar.zst "/out/nexmap-$PKGVER-linux-x86_64.pkg.tar.zst"'
+      - name: Make a package that takes long to install
+        run: |
+          printf '%s\n' 'Name: slow' 'Version: 1' 'Release: 1' 'Summary: Takes long' 'License: MIT' \
+            'BuildArch: noarch' '%description' 'Takes long.' '%pre' 'sleep "$(cat /tmp/slow)"' '%files' >slow.spec
+          rpmbuild --quiet -bb --define "_topdir $PWD/slow" slow.spec
+          cp slow/RPMS/noarch/*.rpm dist/newer/slow.rpm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gathered
+          path: |
+            dist/old
+            dist/newer
+            dist/driver
+            dist/written
+          if-no-files-found: error
+          retention-days: 3
+
+  update:
+    name: Update the ${{ matrix.kind }} on ${{ matrix.image }}
+    needs: gather
+    # A computer that is thrown away, as the test changes it as it likes.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        include:
+          - { image: "ubuntu:24.04", kind: deb, name: ubuntu }
+          - { image: "debian:13", kind: deb, name: debian }
+          - { image: "fedora:latest", kind: rpm, name: fedora }
+          - { image: "opensuse/tumbleweed", kind: rpm, name: opensuse }
+          - { image: "archlinux:latest", kind: pkg.tar.zst, name: arch }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: gathered, path: dist }
+      - name: Update it
+        env:
+          TO: ${{ needs.gather.outputs.to }}
+          IMAGE: ${{ matrix.image }}
+          KIND: ${{ matrix.kind }}
+        run: |
+          chmod +x dist/driver
+          mkdir -m 777 out
+          DIST="$PWD/dist" OUT="$PWD/out" sh packaging/linux/update-test/run.sh "$IMAGE" "$KIND"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "pictures-${{ matrix.name }}", path: out, retention-days: 7, if-no-files-found: ignore }

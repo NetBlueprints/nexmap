@@ -16,6 +16,11 @@
    draft release. If you push the tag again, the draft gets the new files. A release that
    is published already is left alone.
 6. Read the draft and publish it. From then on the app offers it to people.
+7. Look at the run of **Updating packages** that this starts. It updates an older released
+   package to the new one on Ubuntu, Debian, Fedora, openSUSE and Arch, once by the app's own
+   window and once for each thing that can go wrong. It uses only what anyone can download
+   and has no access to the key. Its pictures are kept with the run. Start it by hand to
+   begin from another version.
 
 ## How the app finds a new version
 
