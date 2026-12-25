@@ -298,8 +298,9 @@ impl RackDesigner {
                         .child(segments(
                             "rack-schedule",
                             "Schedule",
-                            if wide {
-                                &[
+                            // The last one is about the diagram, if there is one.
+                            &(if wide {
+                                [
                                     (Schedule::Cables, "Cables"),
                                     (Schedule::Cords, "Power cords"),
                                     (Schedule::Sources, "Power strips"),
@@ -307,14 +308,14 @@ impl RackDesigner {
                                     (Schedule::Compare, "Against the diagram"),
                                 ]
                             } else {
-                                &[
+                                [
                                     (Schedule::Cables, "Cables"),
                                     (Schedule::Cords, "Cords"),
                                     (Schedule::Sources, "Strips"),
                                     (Schedule::Materials, "Materials"),
                                     (Schedule::Compare, "Diagram"),
                                 ]
-                            },
+                            })[..if self.alone { 4 } else { 5 }],
                             Some(schedule),
                             cx,
                             move |schedule, _, cx| {
@@ -354,13 +355,17 @@ impl RackDesigner {
                                     .tooltip("Fills in every length that is missing")
                                     .on_click(cx.listener(|this, _, _, cx| this.estimate_lengths(cx))),
                             )
-                            .child(
-                                Button::new("rack-patch")
-                                    .ghost()
-                                    .small()
-                                    .label("Patch from the diagram")
-                                    .on_click(cx.listener(|this, _, window, cx| this.open_patch(window, cx))),
-                            )
+                            .when(!self.alone, |el| {
+                                el.child(
+                                    Button::new("rack-patch")
+                                        .ghost()
+                                        .small()
+                                        .label("Patch from the diagram")
+                                        .on_click(
+                                            cx.listener(|this, _, window, cx| this.open_patch(window, cx)),
+                                        ),
+                                )
+                            })
                         })
                         .when_some(additions, |el, ways| {
                             el.child(

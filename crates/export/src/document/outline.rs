@@ -131,7 +131,9 @@ pub fn outline(document: &Document, stamp: impl Into<Stamp>) -> Outline {
     let name = line(&document.project.name, 200);
     let name = if name.is_empty() { "Untitled project".to_owned() } else { name };
     let Stamp { date, author } = stamp.into();
-    let mut subtitle = format!("As-built network document, {}", short(&date, 10));
+    let racks_only = super::is_only_racks(document);
+    let kind = if racks_only { "As-built rack document" } else { "As-built network document" };
+    let mut subtitle = format!("{kind}, {}", short(&date, 10));
     let author = short(&author, 80);
     if !author.is_empty() {
         subtitle.push_str(&format!(", by {author}"));
@@ -151,8 +153,12 @@ pub fn outline(document: &Document, stamp: impl Into<Stamp>) -> Outline {
     } else {
         let findings = validate(document);
         let points = single_points(document);
-        sections.push(summary(document, &findings, points.len()));
-        sections.extend(health(document, &points));
+        if racks_only {
+            sections.push(rack_summary(document));
+        } else {
+            sections.push(summary(document, &findings, points.len()));
+            sections.extend(health(document, &points));
+        }
         sections.extend(inventory(document));
         sections.extend(addresses(document));
         sections.extend(vlans(document));
@@ -198,6 +204,24 @@ fn name_ids(section: &mut Section, used: &mut HashSet<String>) {
     }
     section.id = id;
     section.sections.iter_mut().for_each(|s| name_ids(s, used));
+}
+
+fn rack_summary(document: &Document) -> Section {
+    let fleet = Fleet::new(document);
+    let budgets: Vec<_> =
+        document.racks.iter().map(|r| rack_budget(r, fleet.gear_in(r.id.as_str()))).collect();
+    let used: i64 = budgets.iter().map(|b| i64::from(b.used)).sum();
+    let height: i64 = budgets.iter().map(|b| i64::from(b.height)).sum();
+    let watts: f64 = budgets.iter().map(|b| b.watts).sum();
+    let mut section = Section::new("Summary");
+    section.figures = vec![
+        (document.racks.len().to_string(), "Racks".into()),
+        (document.devices.len().to_string(), "Devices".into()),
+        (document.rack_cables.len().to_string(), "Cables".into()),
+        (format!("{used} of {height}"), "Units used".into()),
+        (kilowatts(watts), "Power".into()),
+    ];
+    section
 }
 
 fn summary(document: &Document, findings: &[nexmap_engine::Issue], points: usize) -> Section {

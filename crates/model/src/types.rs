@@ -580,7 +580,24 @@ pub struct CanvasObject {
 }
 entity!(CanvasObject);
 
+impl Device {
+    /// Whether it has no place on the diagram. Gear made in the rack designer waits far
+    /// off it until someone puts it there.
+    pub fn is_parked(&self) -> bool {
+        self.x <= -9000. && self.y <= -9000.
+    }
+}
+
 impl CanvasObject {
+    /// Whether it belongs on the diagram, rather than on a rack's own drawing or to a
+    /// newer version.
+    pub fn is_on_diagram(&self) -> bool {
+        !matches!(
+            self.content,
+            ObjectContent::Text { rack_scope: Some(_), .. } | ObjectContent::Unknown { .. }
+        )
+    }
+
     pub fn bounds(&self) -> Rect {
         Rect { x: self.x, y: self.y, width: self.width, height: self.height }
     }

@@ -2,6 +2,7 @@
 //! are powered and cabled, and what to put right.
 
 mod bits;
+mod changes;
 mod checks;
 mod clipboard;
 mod commands;
@@ -26,9 +27,10 @@ mod view;
 #[path = "../rack3d/mod.rs"]
 mod space;
 
+pub use changes::{Changes, ShowChange};
 pub use commands::*;
 pub use onto::{AddToDiagram, Added, Offer};
-pub use picture::Racks;
+pub use picture::{RackRow, Racks, cut_down};
 #[cfg(feature = "frames")]
 pub use shots::{shots, site as hall};
 #[cfg(feature = "frames")]

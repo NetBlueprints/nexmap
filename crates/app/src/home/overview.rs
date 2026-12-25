@@ -23,6 +23,7 @@ use super::{
 };
 use crate::{
     assets::icon,
+    start::Making,
     theme::Signal,
     ui::{Tone, eyebrow},
 };
@@ -181,11 +182,19 @@ impl Home {
                     .flex()
                     .gap_3()
                     .child(way(
-                        "start-new",
-                        Icon::NewFile,
-                        "New project",
-                        "Draw a network, a rack, or both. It is saved as a file you own.",
-                        HomeEvent::New,
+                        "start-network",
+                        Icon::Topology,
+                        "Network diagram",
+                        "Draw what is connected to what, and check it as you go.",
+                        HomeEvent::Make(Making::Network),
+                        cx,
+                    ))
+                    .child(way(
+                        "start-racks",
+                        Icon::Rack,
+                        "Rack design",
+                        "Put gear in racks. Plan the space, the power and the cables.",
+                        HomeEvent::Make(Making::Racks),
                         cx,
                     ))
                     .child(way(

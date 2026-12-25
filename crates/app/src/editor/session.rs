@@ -4,7 +4,7 @@ use gpui_kit::{Context, EventEmitter, SharedString};
 use nexmap_engine::{rules, topology::is_parked};
 use nexmap_library::VersionReason;
 use nexmap_model::{
-    CanvasObject, Device, Document, Editor, Id, Link, MAX_COORD, MergeKey, ObjectContent, Point, Rect, View,
+    CanvasObject, Device, Document, Editor, Id, Link, MAX_COORD, MergeKey, Point, Rect, View,
 };
 use nexmap_plan::naming::new_name;
 
@@ -142,7 +142,7 @@ impl Session {
     pub fn bounds(&self) -> Option<Rect> {
         let document = self.document();
         let devices = document.devices.iter().filter(|d| self.is_drawn(d)).map(Device::bounds);
-        let objects = document.objects.iter().filter(|o| self.is_visible(&o.layer_id) && on_diagram(o));
+        let objects = document.objects.iter().filter(|o| self.is_visible(&o.layer_id) && o.is_on_diagram());
         let objects = objects.map(CanvasObject::bounds);
         devices.chain(objects).reduce(|a, b| a.union(&b))
     }
@@ -194,7 +194,7 @@ impl Session {
                 self.document()
                     .objects
                     .iter()
-                    .filter(|o| self.is_visible(&o.layer_id) && on_diagram(o))
+                    .filter(|o| self.is_visible(&o.layer_id) && o.is_on_diagram())
                     .map(|o| o.id.clone()),
             )
             .collect();
@@ -695,10 +695,4 @@ pub fn is_blank(document: &Document) -> bool {
         && document.racks.is_empty()
         && document.subnets.is_empty()
         && document.vlans.is_empty()
-}
-
-/// Whether an object belongs on the diagram, rather than on a rack drawing or to a
-/// newer version.
-pub fn on_diagram(object: &CanvasObject) -> bool {
-    !matches!(object.content, ObjectContent::Text { rack_scope: Some(_), .. } | ObjectContent::Unknown { .. })
 }

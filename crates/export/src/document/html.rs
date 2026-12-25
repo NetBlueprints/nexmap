@@ -137,9 +137,11 @@ fn section(s: &Section, depth: usize, out: &mut String) {
 
 pub(super) fn write(outline: &Outline, document: &Document, options: &DiagramOptions) -> String {
     let mut body = String::new();
+    let only_racks = super::is_only_racks(document);
     let _ = write!(
         body,
-        "<header><p class=\"eyebrow\">Network documentation</p><h1>{}</h1><p class=\"subtitle\">{}</p></header>",
+        "<header><p class=\"eyebrow\">{}</p><h1>{}</h1><p class=\"subtitle\">{}</p></header>",
+        if only_racks { "Rack documentation" } else { "Network documentation" },
         e(&outline.title),
         e(&outline.subtitle)
     );
@@ -159,19 +161,19 @@ pub(super) fn write(outline: &Outline, document: &Document, options: &DiagramOpt
 
     let mut drawn = String::new();
     let mut used = Used::default();
-    let drawing = diagram::draw(
-        document,
-        &DiagramOptions { ground: options.ground.or(Some(WHITE)), ..options.clone() },
-    );
-    if document.devices.is_empty() && document.objects.is_empty() {
+    let (drawing, label) = if only_racks {
+        let options = crate::racks::ElevationOptions::default();
+        (crate::racks::elevation(document, nexmap_rack::schedules::Scope::All, &options), "Rack drawing")
+    } else {
+        let ground = options.ground.or(Some(WHITE));
+        (diagram::draw(document, &DiagramOptions { ground, ..options.clone() }), "Network diagram")
+    };
+    if document.devices.is_empty() && document.objects.is_empty() && !only_racks {
         // Nothing to show.
     } else {
         drawing.each_text(&mut |t| used.add(t.font, &t.text));
         let svg = svg::write(&drawing, Fonts::Named);
-        let _ = write!(
-            drawn,
-            "<figure class=\"diagram\" role=\"img\" aria-label=\"Network diagram\">{svg}</figure>"
-        );
+        let _ = write!(drawn, "<figure class=\"diagram\" role=\"img\" aria-label=\"{label}\">{svg}</figure>");
     }
     for (i, s) in outline.sections.iter().enumerate() {
         section(s, 2, &mut body);

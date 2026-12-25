@@ -194,6 +194,7 @@ impl Library {
             tx.execute("DELETE FROM copies WHERE path = ?1", [path_text(path)?])?;
         }
         tx.commit()?;
+        self.look_at_sides()?;
         self.finish_chores();
         Ok(report)
     }

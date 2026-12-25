@@ -18,6 +18,7 @@ use nexmap_export::{
     Export,
     progress::{self, Progress},
 };
+use nexmap_library::{Shape, Side};
 use nexmap_model::{Document, Id};
 use nexmap_plan::colour::ColourBy;
 
@@ -129,7 +130,12 @@ impl ExportWindow {
             .collect();
         let selected = design.devices.ids().filter(|id| start.selection.contains(*id)).count();
         let mut choices = Choices {
-            kind: start.kind.unwrap_or(Kind::Diagram),
+            // A design that is only racks has no diagram to begin with.
+            kind: start.kind.unwrap_or(if Shape::of(&design).only() == Some(Side::Racks) {
+                Kind::RackDrawing
+            } else {
+                Kind::Diagram
+            }),
             selection: start.selection,
             projection: start.projection,
             colour_by: start.colour_by,

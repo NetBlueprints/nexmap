@@ -13,8 +13,9 @@ pub fn shots() -> Vec<Shot> {
         ("intro-6-gather", Moment::Woken(4.8)),
         ("intro-7-mark", Moment::Woken(7.2)),
         ("intro-8-name", Moment::Question(0)),
-        ("intro-9-place", Moment::Question(1)),
-        ("intro-10-look", Moment::Question(2)),
+        ("intro-9-making", Moment::Question(1)),
+        ("intro-10-place", Moment::Question(2)),
+        ("intro-11-look", Moment::Question(3)),
     ];
     moments
         .into_iter()

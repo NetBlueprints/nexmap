@@ -106,6 +106,8 @@ commands! {
         "Search and commands" Search Keyboard "palette command" => k::OpenPalette;
         "Save" Save Project "write file store" => k::Save;
         "New project" NewFile Nothing "create blank template start" => k::NewProject;
+        "New network diagram" Topology Nothing "create project blank template start draw" => k::NewDiagram;
+        "New rack design" Rack Nothing "create project cabinet template start server room" => k::NewRackDesign;
         "Open a file" FolderOpen Nothing "load import nexmap" => k::OpenFile;
         "Go to the project library" ArrowLeft Project "home all projects close back" => k::GoHome;
         "Go to the diagram" Topology Project "network designer switch" => k::OpenDiagram;

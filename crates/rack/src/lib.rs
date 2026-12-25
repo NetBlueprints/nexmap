@@ -24,6 +24,7 @@ pub mod patching;
 pub mod placement;
 pub mod power;
 pub mod reconcile;
+pub mod rooms;
 pub mod schedules;
 pub mod search;
 pub mod solid;

@@ -19,6 +19,7 @@ mod schema;
 mod seal;
 mod search;
 mod session;
+mod sides;
 mod tasks;
 #[cfg(test)]
 mod tests;

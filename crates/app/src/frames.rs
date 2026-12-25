@@ -35,6 +35,7 @@ impl Shot {
 pub fn all() -> Vec<Shot> {
     let mut shots = crate::intro::shots();
     shots.extend(crate::shell::shots());
+    shots.extend(crate::start::shots());
     shots.extend(crate::home::shots());
     shots.extend(crate::editor::shots());
     shots.extend(crate::rack::shots());

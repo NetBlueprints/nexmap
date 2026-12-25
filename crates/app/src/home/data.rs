@@ -5,9 +5,10 @@ use std::{
     sync::Arc,
 };
 
+use nexmap_art::Icon;
 use nexmap_library::{
-    Activity, CopyFile, DraftInfo, Error, Folder, Library, Project, ProjectFilter, ProjectSort, Status, Tag,
-    Task, TaskState,
+    Activity, CopyFile, Counts, DraftInfo, Error, Folder, Library, Project, ProjectFilter, ProjectSort, Side,
+    Status, Tag, Task, TaskState,
 };
 use nexmap_model::Id;
 use time::{Date, Duration, Month};
@@ -211,6 +212,70 @@ impl Need {
     }
 }
 
+/// What a project is about, by what is in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Network,
+    Racks,
+    Both,
+}
+
+impl Kind {
+    pub const ALL: [Self; 3] = [Self::Network, Self::Racks, Self::Both];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Network => "Network diagrams",
+            Self::Racks => "Rack designs",
+            Self::Both => "Both together",
+        }
+    }
+
+    pub fn icon(self) -> Icon {
+        match self {
+            Self::Network => Icon::Topology,
+            Self::Racks => Icon::Rack,
+            Self::Both => Icon::Layers,
+        }
+    }
+
+    /// `None` for a protected project, about which nothing is kept in the open. One with
+    /// nothing in it yet is what it was begun as.
+    pub fn of(project: &Project) -> Option<Self> {
+        let shape = project.shape?;
+        Some(match shape.only().or(project.side).unwrap_or_default() {
+            _ if shape.is_both() => Self::Both,
+            Side::Racks => Self::Racks,
+            Side::Diagram => Self::Network,
+        })
+    }
+}
+
+/// How much is in a project: "3 racks, 41 units used", or "12 devices".
+pub fn holds(project: &Project) -> String {
+    let Some(counts) = project.counts else { return "Protected".into() };
+    let racks = count(counts.racks as usize, "rack");
+    let devices = count(counts.devices as usize, "device");
+    match (Kind::of(project), project.shape.map_or(0, |s| s.units)) {
+        (Some(Kind::Racks), 0) if counts.devices == 0 => format!("{racks}, empty"),
+        (Some(Kind::Racks), 0) => format!("{racks}, {devices}"),
+        (Some(Kind::Racks), units) => format!("{racks}, {} used", count(units as usize, "unit")),
+        (Some(Kind::Both), _) => format!("{devices}, {racks}"),
+        _ => devices,
+    }
+}
+
+/// What a version holds. A design that is only racks has no links to speak of.
+pub fn in_words(counts: Counts) -> String {
+    let devices = count(counts.devices as usize, "device");
+    let racks = count(counts.racks as usize, "rack");
+    match (counts.links, counts.racks) {
+        (0, 1..) => format!("{racks}, {devices}"),
+        (links, 0) => format!("{devices}, {}", count(links as usize, "link")),
+        (links, _) => format!("{devices}, {}, {racks}", count(links as usize, "link")),
+    }
+}
+
 /// Late, and not already finished with.
 pub fn overdue(project: &Project, today: Date) -> bool {
     !matches!(project.status, Status::Live | Status::Archived) && project.due.is_some_and(|due| due < today)
@@ -223,6 +288,7 @@ pub struct Filter {
     pub tag: Option<Id>,
     pub status: Option<Status>,
     pub need: Option<Need>,
+    pub kind: Option<Kind>,
     pub words: String,
     pub sort: ProjectSort,
 }
@@ -231,7 +297,7 @@ impl Filter {
     /// Whether anything is left out besides what the folder or tag chosen in the
     /// rail leaves out.
     pub fn narrows(&self) -> bool {
-        self.status.is_some() || self.need.is_some() || !self.words.trim().is_empty()
+        self.status.is_some() || self.need.is_some() || self.kind.is_some() || !self.words.trim().is_empty()
     }
 
     pub fn apply(&self, data: &Snapshot, today: Date) -> Vec<Arc<Project>> {
@@ -245,6 +311,7 @@ impl Filter {
                     && self.tag.as_ref().is_none_or(|t| p.tags.contains(t))
                     && self.status.is_none_or(|s| p.status == s)
                     && self.need.is_none_or(|n| n.of(p, today))
+                    && self.kind.is_none_or(|k| Kind::of(p) == Some(k))
             })
             .map(|p| (p.name.to_lowercase(), p))
             .filter(|(name, p)| {
@@ -395,6 +462,7 @@ pub fn grouped(n: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    use nexmap_library::Shape;
     use time::macros::date;
 
     use super::*;
@@ -446,6 +514,8 @@ mod tests {
             notes: None,
             due: None,
             counts: None,
+            shape: None,
+            side: None,
             open_issues: None,
             has_cover: false,
             open_tasks: 0,
@@ -486,6 +556,40 @@ mod tests {
         // What is live is finished, so it cannot be late.
         assert_eq!(names(Filter { need: Some(Need::Overdue), ..base.clone() }), ["Harbour office"]);
         assert_eq!(names(Filter { need: Some(Need::Issues), ..base }), ["Clinic"]);
+    }
+
+    #[test]
+    fn a_project_is_what_is_in_it_or_else_what_it_was_begun_as() {
+        let made = |shape, counts: (u32, u32, u32), side| {
+            let (devices, links, racks) = counts;
+            project("p", |p| {
+                (p.shape, p.counts, p.side) = (Some(shape), Some(Counts { devices, links, racks }), side);
+            })
+        };
+        let shape = |network, racks, units| Shape { network, racks, units };
+        let seen = |p: Arc<Project>| (Kind::of(&p), holds(&p));
+        let racks = made(shape(false, true, 41), (30, 0, 3), Some(Side::Diagram));
+        assert_eq!(seen(racks), (Some(Kind::Racks), "3 racks, 41 units used".into()));
+        let one = made(shape(false, true, 0), (0, 0, 1), None);
+        assert_eq!(seen(one), (Some(Kind::Racks), "1 rack, empty".into()));
+        let network = made(shape(true, false, 0), (12, 11, 0), Some(Side::Racks));
+        assert_eq!(seen(network), (Some(Kind::Network), "12 devices".into()));
+        let both = made(shape(true, true, 9), (12, 11, 1), None);
+        assert_eq!(seen(both), (Some(Kind::Both), "12 devices, 1 rack".into()));
+        let begun = made(Shape::default(), (0, 0, 0), Some(Side::Racks));
+        assert_eq!(seen(begun).0, Some(Kind::Racks));
+        assert_eq!(seen(made(Shape::default(), (0, 0, 0), None)).0, Some(Kind::Network));
+        assert_eq!(seen(project("p", |_| {})), (None, "Protected".into()));
+        let filter = Filter { kind: Some(Kind::Both), ..Default::default() };
+        let data = Snapshot {
+            projects: vec![
+                made(shape(true, true, 9), (12, 11, 1), None),
+                made(shape(false, true, 1), (1, 0, 1), None),
+            ],
+            ..Default::default()
+        };
+        assert!(filter.narrows());
+        assert_eq!(filter.apply(&data, TODAY).len(), 1);
     }
 
     #[test]

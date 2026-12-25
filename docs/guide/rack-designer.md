@@ -2,11 +2,38 @@
 
 Plan a rack before you lift anything: what goes where, whether it fits, how it is powered and how it is cabled. On a Mac, press <kbd>Cmd</kbd> where this page says <kbd>Ctrl</kbd>, and <kbd>Option</kbd> for <kbd>Alt</kbd>.
 
+## Start a rack design
+
+A rack design needs no network diagram. It is a project of its own, with its own checks, drawings and lists.
+
+1. Choose **New project**, then **Rack design**. Or run **New rack design**.
+2. Pick an empty rack or a ready-made design.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/startracks-dark.webp"><img src="images/startracks-light.webp" alt="The window New rack design: empty racks drawn at their true sizes, and ready-made designs with their cables below"></picture>
+
+Empty ones are a **Floor cabinet**, a **Wall cabinet** or an **Open frame** in several heights, and an **Empty room** with four floor cabinets.
+
+| Ready-made | What is in it |
+| --- | --- |
+| Home lab | One 6U cabinet for the wall, cabled |
+| Small office wall rack | 12U with two switches, a firewall and Wi-Fi |
+| Edge site | 12U for a shop or a branch, with a spare way out |
+| Server room rack | 24U with hosts, storage and two UPS units |
+| Data centre row | Four 42U racks: one for the network, three for servers |
+
+The [complete racks](rack-gear.md#complete-racks) are there too.
+
+## The two designers
+
+The middle of the bar at the very top says which designer you are in. A design that is only racks says **Rack design**, and has **Add a network diagram** beside it. Until you choose that, nothing in the rack designer is about a diagram.
+
+In a project with both sides, **Diagram** and **Racks** change between them. The two share one design: gear you put in a rack can go on the diagram, and devices you drew can go in a rack. The commands are **Go to the racks** (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd>) and **Go to the diagram** (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd>).
+
+A project opens on the side you used last. If only one side has something on it, it opens there.
+
 ## The rack designer
 
-Open a project and choose **Racks** at the top. **Diagram** takes you back. The two share one design: gear you put in a rack can go on the diagram, and devices you drew can go in a rack. The commands are **Go to the racks** and **Go to the diagram**.
-
-<picture><source media="(prefers-color-scheme: dark)" srcset="images/racks-dark.webp"><img src="images/racks-light.webp" alt="Three racks side by side: gear library on the left, the racks with their cables in the middle, and details of one rack on the right"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/racks-dark.webp"><img src="images/racks-light.webp" alt="Four racks side by side: gear library on the left, the racks with their cables in the middle, and details of one rack on the right"></picture>
 
 | Part | What it is for |
 | --- | --- |
@@ -18,6 +45,7 @@ Open a project and choose **Racks** at the top. **Diagram** takes you back. The 
 | **Find in the racks** | <kbd>/</kbd> |
 | Tabs | One for each rack, and a plus to add one. Space, power and weight are at the right. |
 | Library | Gear to put in, and gear that has no place yet. |
+| Name, **Save**, **Export** | Click the name to rename the project. A dot beside it means that there are changes not saved yet. |
 | **Details**, **Suggestions** | What is chosen, and [what to do next](rack-checks.md). |
 
 ## Add a rack
@@ -84,7 +112,9 @@ Units are counted from 1 at the bottom. A device's place reads like U20, or U20-
 
 ## Put rack gear on the diagram
 
-When the racks hold gear that the diagram lacks, a line at the bottom says so. Choose **Preview**, or **Add rack gear to the diagram**. NexMap adds the gear beside what you have drawn, joined the way it is cabled. Nothing already drawn moves. Power strips, patch panels and cable managers stay in the rack.
+A design that is only racks has **Add a network diagram** at the very top. The empty drawing then offers **Put your rack gear on it**.
+
+In a project with both sides, a line at the bottom says when the racks hold gear that the diagram lacks. Choose **Preview**, or **Add rack gear to the diagram**. NexMap adds the gear beside what you have drawn, joined the way it is cabled. Nothing already drawn moves. Power strips, patch panels and cable managers stay in the rack.
 
 The other way round, set **Rack** in the diagram's inspector. Or place the device from **Unplaced gear**.
 

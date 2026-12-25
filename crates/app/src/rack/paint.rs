@@ -1270,6 +1270,55 @@ pub fn miniature(
     });
 }
 
+/// Every rack on a floor in a row, standing at the foot of the box, with a unit never
+/// taller than `most` pixels. Small, and with nothing written on it.
+pub fn row(
+    floor: &Floor,
+    work: Option<&Work>,
+    faces: &mut Faces,
+    most: f64,
+    bounds: Bounds<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if floor.racks.is_empty() {
+        return;
+    }
+    let colours = Palette::of(cx);
+    let (width, height) = (f64::from(bounds.size.width), f64::from(bounds.size.height));
+    // Cables between racks run above them.
+    let above = if work.is_some() && floor.racks.len() > 1 { 170. } else { 0. };
+    let (wide, tall) = (floor.row.width.max(1.), (floor.row.height + above).max(1.));
+    let scale = (width / wide).min((height - 4.) / tall).min(most / UNIT_MM);
+    if scale <= 0. {
+        return;
+    }
+    let offset = Point { x: (width - wide * scale) / 2., y: height - 4. - floor.row.height * scale };
+    let detail = Detail::Low.for_zoom(scale * UNIT_MM);
+    let look = Look {
+        view: Viewport { offset, scale },
+        only: None,
+        cables: work.is_some(),
+        detail,
+        ..Look::plain()
+    };
+    let visible = look.view.visible(width, height);
+    let mut pen = Pen { bounds, view: look.view, window, cx };
+    layer(&mut pen, |pen| {
+        for index in 0..floor.racks.len() {
+            cabinet(pen, floor, &look, index, &colours, &visible);
+        }
+    });
+    layer(&mut pen, |pen| {
+        for index in 0..floor.racks.len() {
+            gear(pen, floor, None, &look, faces, index, &colours, &visible);
+        }
+    });
+    if let Some(work) = work {
+        layer(&mut pen, |pen| cables(pen, floor, &look, &work.paths, &colours, &visible));
+    }
+}
+
 /// One face on its own, filling the width of its box.
 pub fn portrait(plan: &Plan, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
     // Most of a long list is scrolled out of sight, and costs nothing there.

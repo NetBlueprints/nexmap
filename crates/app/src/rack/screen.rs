@@ -23,7 +23,7 @@ use crate::{
     keys::{self, AddRackGear},
     theme::MONO,
     transfer::{SafeCopy, SetPassword},
-    ui::eyebrow,
+    ui::{Tone, eyebrow},
 };
 
 /// Below this width there is room for one side panel at a time.
@@ -37,7 +37,14 @@ impl RackDesigner {
         (library, inspector && (wide || !library))
     }
 
-    fn render_header(&mut self, width: f32, cx: &mut Context<Self>) -> Div {
+    fn render_header(&mut self, width: f32, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let title = crate::editor::project_name(&self.session, window, cx);
+        let unsaved = self.session.read(cx).has_unsaved_changes();
+        let (tone, saved) = self.save_note.clone().unwrap_or(if unsaved {
+            (Tone::Warning, "Not saved yet".into())
+        } else {
+            (Tone::Good, "Saved".into())
+        });
         let theme = cx.theme();
         let (border, muted) = (theme.border, theme.muted_foreground);
         let roomy = width >= 1240.;
@@ -61,7 +68,9 @@ impl RackDesigner {
         };
         let undo = self.session.read(cx).editor().undo_label().is_some();
         let redo = self.session.read(cx).editor().redo_label().is_some();
-        let name = self.document().project.name.clone();
+        // The field is as wide as the name, so the unsaved mark stays beside it.
+        let letters = self.document().project.name.chars().count() as f32;
+        let name_width = (letters * 7.6 + 20.).clamp(76., if roomy { 210. } else { 112. });
 
         div()
             .flex()
@@ -78,11 +87,24 @@ impl RackDesigner {
             )
             .child(
                 div()
-                    .min_w_0()
+                    .w(px(name_width))
+                    .min_w(px(60.))
                     .flex_shrink(1.)
-                    .max_w(px(if roomy { 200. } else { 120. }))
-                    .child(div().truncate().text_sm().font_weight(FontWeight::SEMIBOLD).child(name))
-                    .child(div().text_size(px(10.5)).font_family(MONO).text_color(muted).child("Racks")),
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(title),
+            )
+            .child(
+                div()
+                    .id("rack-saved")
+                    .w(px(8.))
+                    .flex_none()
+                    .tooltip(move |window, cx| {
+                        component::tooltip::Tooltip::new(saved.clone()).build(window, cx)
+                    })
+                    .when(tone != Tone::Good, |el| {
+                        el.child(div().size(px(6.)).rounded_full().bg(tone.colour(cx)))
+                    }),
             )
             .when(!empty, |el| {
                 el.child(div().w(px(1.)).h(px(20.)).mx_1().bg(border))
@@ -214,23 +236,14 @@ impl RackDesigner {
                 Anchor::TopRight,
                 {
                     let focus = self.focus.clone();
-                    move |menu, _, _| more(menu.action_context(focus.clone()), empty)
+                    let alone = self.alone;
+                    move |menu, _, _| more(menu.action_context(focus.clone()), empty, alone)
                 },
             ))
-            .child(
-                Button::new("rack-diagram")
-                    .outline()
-                    .small()
-                    .icon(icon(Icon::Topology))
-                    .when(roomy, |b| b.label("Diagram"))
-                    .accessibility_label("Go to the network diagram")
-                    .tooltip("Go to the network diagram")
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(RackEvent::OpenDiagram))),
-            )
             .when(!empty, |el| {
                 el.child(
                     Button::new("rack-export")
-                        .primary()
+                        .outline()
                         .small()
                         .icon(icon(Icon::Export))
                         .when(roomy, |b| b.label("Export"))
@@ -241,6 +254,14 @@ impl RackDesigner {
                         })),
                 )
             })
+            .child(
+                Button::new("rack-save")
+                    .debug_selector(|| "rack-save".into())
+                    .primary()
+                    .small()
+                    .label("Save")
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(RackEvent::Save))),
+            )
     }
 
     /// Chooses what the colours on the gear stand for.
@@ -376,7 +397,7 @@ impl RackDesigner {
 }
 
 /// What the designer can do that has no button of its own.
-fn more(menu: PopupMenu, empty: bool) -> PopupMenu {
+fn more(menu: PopupMenu, empty: bool, alone: bool) -> PopupMenu {
     use super::commands as c;
     let menu =
         menu.min_w(px(240.)).menu_with_icon("Import", icon(Icon::Import), Box::new(crate::editor::Import));
@@ -388,17 +409,33 @@ fn more(menu: PopupMenu, empty: bool) -> PopupMenu {
             .menu_with_icon("Paste a parts list", icon(Icon::Paste), Box::new(c::PasteParts))
             .menu_with_icon("Clone this rack", icon(Icon::Duplicate), Box::new(c::CloneRack))
             .menu_with_icon("Connect ports", icon(Icon::Port), Box::new(c::ConnectPorts))
-            .menu_with_icon("Patch from the diagram", icon(Icon::Cable), Box::new(c::PatchFromDiagram))
-            .menu_with_icon("Add rack gear to the diagram", icon(Icon::Topology), Box::new(AddRackGear))
+            // What joins the two sides says nothing to a design that is only racks.
+            .when(!alone, |menu| {
+                menu.menu_with_icon(
+                    "Patch from the diagram",
+                    icon(Icon::Cable),
+                    Box::new(c::PatchFromDiagram),
+                )
+                .menu_with_icon(
+                    "Add rack gear to the diagram",
+                    icon(Icon::Topology),
+                    Box::new(AddRackGear),
+                )
+            })
             .separator()
             .menu_with_icon("Schedules", icon(Icon::Table), Box::new(c::ShowCables))
-            .menu_with_icon("Drawn against patched", icon(Icon::Compare), Box::new(c::ShowCompare))
+            .when(!alone, |menu| {
+                menu.menu_with_icon("Drawn against patched", icon(Icon::Compare), Box::new(c::ShowCompare))
+            })
             .menu_with_icon("Add a title block", icon(Icon::Docs), Box::new(c::AddTitleBlock))
             .menu_with_icon("Add a legend", icon(Icon::ColourBy), Box::new(c::AddLegend))
     };
     menu.separator()
         .menu_with_icon("Protect with a password", icon(Icon::Lock), Box::new(SetPassword))
         .menu_with_icon("Save a safe copy", icon(Icon::Redact), Box::new(SafeCopy))
+        .separator()
+        .menu_with_icon("Present", icon(Icon::Fullscreen), Box::new(keys::Present))
+        .menu_with_icon("Version history", icon(Icon::History), Box::new(keys::ShowHistory))
         .separator()
         .menu_with_icon("Commands", icon(Icon::Search), Box::new(keys::OpenPalette))
         .menu_with_icon("Settings", icon(Icon::Settings), Box::new(keys::OpenSettings))
@@ -439,7 +476,7 @@ impl Render for RackDesigner {
                 )
             })
             .child(canvas(move |bounds, _, _| root.set(bounds), |_, (), _, _| {}).absolute().inset_0())
-            .child(self.render_header(width, cx));
+            .child(self.render_header(width, window, cx));
         // The stage normally holds the focus. Without one on screen, shortcuts such as
         // saving would have nowhere to start from.
         let short = window.viewport_size().height < px(700.);

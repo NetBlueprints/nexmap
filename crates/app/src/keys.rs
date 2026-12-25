@@ -10,6 +10,8 @@ actions!(
         Save,
         GoHome,
         NewProject,
+        NewDiagram,
+        NewRackDesign,
         OpenFile,
         OpenDiagram,
         OpenRacks,

@@ -125,6 +125,59 @@ words! {
     }
 }
 
+words! {
+    /// One side of a project. Each has a designer of its own.
+    Side {
+        #[default] Diagram = "diagram", "Network diagram";
+        Racks = "racks", "Rack design";
+    }
+}
+
+/// Which sides of a project have something on them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Shape {
+    /// Something is drawn on the diagram, or planned for the network.
+    pub network: bool,
+    /// There are racks, or gear waiting for one.
+    pub racks: bool,
+    /// Rack units with something in them, in all racks together.
+    pub units: u32,
+}
+
+impl Shape {
+    pub fn has(self, side: Side) -> bool {
+        match side {
+            Side::Diagram => self.network,
+            Side::Racks => self.racks,
+        }
+    }
+
+    pub fn is_blank(self) -> bool {
+        !self.network && !self.racks
+    }
+
+    pub fn is_both(self) -> bool {
+        self.network && self.racks
+    }
+
+    /// The one side it is about, when it is about one.
+    pub fn only(self) -> Option<Side> {
+        match (self.network, self.racks) {
+            (true, false) => Some(Side::Diagram),
+            (false, true) => Some(Side::Racks),
+            _ => None,
+        }
+    }
+
+    /// The side to open it on: the one used last, unless only the other has anything.
+    pub fn opens_on(self, last: Option<Side>) -> Side {
+        match (self.only(), last) {
+            (Some(only), _) => only,
+            (None, last) => last.unwrap_or_default(),
+        }
+    }
+}
+
 /// How much a design holds.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Counts {
@@ -157,6 +210,10 @@ pub struct Project {
     pub due: Option<Date>,
     /// `None` for a protected project.
     pub counts: Option<Counts>,
+    /// `None` for a protected project.
+    pub shape: Option<Shape>,
+    /// The side the person was on last. `None` until there was one.
+    pub side: Option<Side>,
     pub open_issues: Option<u32>,
     pub has_cover: bool,
     /// Tasks not done, and all tasks.

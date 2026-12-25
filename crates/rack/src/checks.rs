@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 
 use nexmap_engine::fit;
-use nexmap_model::{Airflow, Device, Id};
+use nexmap_model::{Airflow, Device, DeviceType, Id};
 
 use crate::{
     Fleet,
@@ -27,7 +27,7 @@ pub(crate) const MISFIT: &str = "rack-cable-misfit";
 pub(crate) fn check_cabling(fleet: &Fleet, wiring: &Wiring, circuits: &[Circuit]) -> Vec<Finding> {
     let mut out = Vec::new();
     let mut found = |code, message: String, objects: Vec<Id>| out.push(Finding { code, message, objects });
-    let graph = Graph::new(circuits);
+    let graph = Graph::new(circuits, |id| fleet.device(id).is_some_and(passes_frames));
 
     for &i in &graph.loops {
         let Circuit { a, b, cables, .. } = &circuits[i];
@@ -133,6 +133,12 @@ pub(crate) fn check_cabling(fleet: &Fleet, wiring: &Wiring, circuits: &[Circuit]
     out
 }
 
+/// Whether what comes in at one port goes out at the others. A server with two network
+/// cards, a router or a firewall does not do that, so it cannot be part of a loop.
+fn passes_frames(device: &Device) -> bool {
+    matches!(device.device_type, DeviceType::Switch | DeviceType::AccessPoint | DeviceType::Other(_))
+}
+
 /// Checks a document's cabling.
 pub fn cabling_findings(document: &nexmap_model::Document) -> Vec<Finding> {
     let wiring = Wiring::new(document);
@@ -151,7 +157,7 @@ struct Graph<'a> {
 }
 
 impl<'a> Graph<'a> {
-    fn new(circuits: &'a [Circuit]) -> Self {
+    fn new(circuits: &'a [Circuit], passes: impl Fn(&Id) -> bool) -> Self {
         let mut index: HashMap<&Id, usize> = HashMap::new();
         let mut ids: Vec<&Id> = Vec::new();
         let mut edges: HashMap<(usize, usize), usize> = HashMap::new();
@@ -187,6 +193,10 @@ impl<'a> Graph<'a> {
             let runs = edges[&(a, b)];
             near[a].push((b, runs));
             near[b].push((a, runs));
+            // A ring needs gear all the way round that hands on whatever it hears.
+            if !passes(ids[a]) || !passes(ids[b]) {
+                continue;
+            }
             let (ra, rb) = (root(&mut parent, a), root(&mut parent, b));
             if ra == rb { loops.push(i) } else { parent[ra] = rb }
         }
@@ -306,6 +316,17 @@ mod tests {
         assert_eq!(count(&net(&["ab", "bc", "ca"]), "rack-loop"), 1);
         assert_eq!(count(&net(&["ab", "bc"]), "rack-loop"), 0);
         assert_eq!(net(&["ab", "ab"]), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn a_server_joined_to_two_switches_is_not_a_loop() {
+        let server = with_ports(racked("s", Server, 5, 1), 2);
+        let cables = vec![
+            cable("1", ("a", "a-0"), ("b", "b-0")),
+            cable("2", ("s", "s-0"), ("a", "a-1")),
+            cable("3", ("s", "s-1"), ("b", "b-1")),
+        ];
+        assert_eq!(codes(vec![switch("a"), switch("b"), server], cables), Vec::<&str>::new());
     }
 
     #[test]

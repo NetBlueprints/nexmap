@@ -18,12 +18,13 @@ use time::{Date, format_description::StaticFormatDescription, macros::format_des
 
 use crate::{
     Activity, ActivityKind, CatalogueState, Counts, Error, FileFate, Folder, MatchKind, Millis, Project,
-    ProjectDetails, ProjectFilter, ProjectSort, Result, SetAside, Status, Tag,
+    ProjectDetails, ProjectFilter, ProjectSort, Result, SetAside, Shape, Status, Tag,
     design::{Facts, tidy_name},
     files::{self, EditLock, Expect, Stamp},
     now, schema,
     seal::Sealer,
     search::{self, Item},
+    sides,
     vault::{Envelope, Keyring},
 };
 
@@ -382,7 +383,8 @@ impl Library {
              EXISTS (SELECT 1 FROM covers c WHERE c.project_id = p.id),
              (SELECT count(*) FROM tasks t WHERE t.project_id = p.id AND t.state != 'done'),
              (SELECT count(*) FROM tasks t WHERE t.project_id = p.id),
-             EXISTS (SELECT 1 FROM drafts d WHERE d.project_id = p.id)
+             EXISTS (SELECT 1 FROM drafts d WHERE d.project_id = p.id),
+             (SELECT s.value FROM settings s WHERE s.key = 'design:' || p.id), file_hash
              FROM projects p {one}"
         ))?;
         let mut rows = all.query([only])?;
@@ -392,6 +394,20 @@ impl Library {
             let key = project.as_str();
             let sealer = self.sealer_for(&project, r.get(17)?);
             let count = |i| r.get::<_, Option<u32>>(i);
+            let counts = match (count(9)?, count(10)?, count(11)?) {
+                (Some(devices), Some(links), Some(racks)) => Some(Counts { devices, links, racks }),
+                _ => None,
+            };
+            let (row, hash) = (r.get::<_, Option<String>>(23)?, r.get::<_, Option<Vec<u8>>>(24)?);
+            let (shape, side) = sides::read(row.as_deref(), hash.as_deref());
+            // Until the file has been looked into, how much it holds has to do.
+            let shape = counts.map(|c| {
+                shape.unwrap_or(Shape {
+                    network: c.links > 0 || (c.devices > 0 && c.racks == 0),
+                    racks: c.racks > 0,
+                    units: 0,
+                })
+            });
             list.push(Project {
                 name: r.get(1)?,
                 path: r.get::<_, String>(2)?.into(),
@@ -402,10 +418,9 @@ impl Library {
                 client: sealer.text_out("projects.client", key, r.get(6)?),
                 notes: sealer.text_out("projects.notes", key, r.get(7)?),
                 due: date(r, 8)?,
-                counts: match (count(9)?, count(10)?, count(11)?) {
-                    (Some(devices), Some(links), Some(racks)) => Some(Counts { devices, links, racks }),
-                    _ => None,
-                },
+                counts,
+                shape,
+                side: side.filter(|_| !sealer.protected),
                 open_issues: r.get(12)?,
                 added_at: r.get(13)?,
                 modified_at: r.get(14)?,
@@ -834,6 +849,7 @@ pub(crate) fn entry(conn: &Connection, project: &Id) -> Result<Entry> {
 /// Takes a project, and everything kept about it, out of the catalogue.
 pub(crate) fn remove(conn: &Connection, project: &Id) -> Result<()> {
     search::sync(conn, project, MatchKind::ALL, Vec::new())?;
+    sides::forget(conn, project)?;
     found(conn.execute("DELETE FROM projects WHERE id = ?1", [project.as_str()])?, "project")
 }
 
@@ -874,9 +890,9 @@ pub(crate) fn record(
     let id = project.as_str();
     let path = path_text(path)?;
     let stem = || Path::new(path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    let (name, counts, items) = match facts {
-        Some(f) => (f.name, Some(f.counts), f.items),
-        None => (stem(), None, Vec::new()),
+    let (name, counts, shape, items) = match facts {
+        Some(f) => (f.name, Some(f.counts), Some(f.shape), f.items),
+        None => (stem(), None, None, Vec::new()),
     };
     let was_open: Option<bool> =
         conn.query_row("SELECT NOT protected FROM projects WHERE id = ?1", [id], |r| r.get(0)).optional()?;
@@ -904,6 +920,10 @@ pub(crate) fn record(
         stamp.len,
         stamp.mtime,
     ])?;
+    match shape {
+        Some(shape) => sides::note(conn, project, shape, &stamp.hash)?,
+        None => sides::forget(conn, project)?,
+    }
     conn.execute("DELETE FROM copies WHERE path = ?1", [path])?;
     if salt.is_some() && was_open == Some(true) {
         // It has just become protected. What was typed is sealed once there is a key;

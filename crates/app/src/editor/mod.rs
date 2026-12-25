@@ -53,3 +53,12 @@ pub use shots::shots;
 pub use viewport::Viewport;
 pub use workbench::{Workbench, WorkbenchEvent};
 pub use writer::{Bold, InlineCode, Italic, ProseField, Source, Underline};
+
+/// The project's name, to read and to change, for the bar at the top of a designer.
+pub(crate) fn project_name(
+    session: &gpui_kit::Entity<Session>,
+    window: &mut gpui_kit::Window,
+    cx: &mut gpui_kit::App,
+) -> impl gpui_kit::IntoElement + use<> {
+    fields::cell(session, fields::Field::ProjectName, &nexmap_model::Id::from("project"), window, cx)
+}

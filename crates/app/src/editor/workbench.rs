@@ -52,9 +52,7 @@ pub enum WorkbenchEvent {
     Save,
     Export,
     Import,
-    /// Show the same project's racks.
-    OpenRacks,
-    /// Show one of them.
+    /// Show one of the project's racks.
     OpenRack(Id),
     /// Show the starter configuration of the selected device, or of them all.
     Configs,
@@ -643,17 +641,6 @@ impl Workbench {
                     .accessibility_label("Find a device")
                     .on_click(cx.listener(|this, _, window, cx| this.find(window, cx))),
             )
-            .child(rule())
-            .child(
-                Button::new("racks")
-                    .ghost()
-                    .small()
-                    .icon(icon(Icon::Rack))
-                    .when(!narrow, |b| b.label("Racks"))
-                    .accessibility_label("Open the rack designer")
-                    .tooltip("Open the rack designer")
-                    .on_click(emit(WorkbenchEvent::OpenRacks)),
-            )
             .child(icon_button("more", Icon::More, "More").dropdown_menu_with_anchor(Anchor::TopRight, {
                 let this = cx.entity();
                 let focus = self.canvas.focus_handle(cx);
@@ -1049,7 +1036,10 @@ impl Render for Workbench {
                             .right(px(148.))
                             .flex()
                             .justify_center()
-                            .child(self.offer.clone()),
+                            // An empty drawing offers the same in its middle.
+                            .when(self.session.read(cx).document().is_drawn(), |el| {
+                                el.child(self.offer.clone())
+                            }),
                     )
                     .children(self.toast(cx))
                     .children(self.finding.as_ref().map(|(picker, _)| {

@@ -9,7 +9,7 @@ use nexmap_engine::{
     rules::{find_restated, parse_rule, rule_label},
     topology::display_name,
 };
-use nexmap_library::{SearchHit, Status};
+use nexmap_library::{SearchHit, Side, Status};
 use nexmap_model::{CustomRule, Document, Id};
 use nexmap_plan::templates::{self, TEMPLATES};
 
@@ -184,6 +184,8 @@ pub struct Around {
     /// The open design, with what is selected in it and its project.
     pub document: Option<Document>,
     pub selection: HashSet<Id>,
+    /// The side the design is about, while it has only that one.
+    pub alone: Option<Side>,
     pub current: Option<Id>,
 }
 
@@ -195,6 +197,7 @@ impl Around {
             sealed: 0,
             document: None,
             selection: HashSet::new(),
+            alone: None,
             current: None,
         }
     }
@@ -206,6 +209,11 @@ impl Around {
     }
 
     fn offers(&self, command: &Command) -> bool {
+        // What joins the two sides says nothing to a design that has one.
+        const JOINING: [&str; 3] = ["app::AddRackGear", "rack::PatchFromDiagram", "rack::ShowCompare"];
+        if self.alone.is_some() && JOINING.contains(&command.name()) {
+            return false;
+        }
         let here = command.scope == Scope::Everywhere || command.scope == self.scope;
         here && match command.needs {
             Needs::Nothing => true,
@@ -229,7 +237,9 @@ impl Index {
             Command::all().filter(|c| around.offers(c)).map(|c| Entry::command(c, Group::Actions)).collect();
         if let Some(document) = &around.document {
             let joined = around.chosen_device().map(|d| format!("joined to {}", display_name(d)));
-            entries.extend(editor::device_types().map(|(kind, icon, label, also)| {
+            // These are for the diagram, and a design that is only racks has none.
+            let draws = around.alone != Some(Side::Racks);
+            entries.extend(editor::device_types().filter(|_| draws).map(|(kind, icon, label, also)| {
                 Entry::new(
                     Choice::Add(kind.into()),
                     Group::Add,
@@ -239,7 +249,7 @@ impl Index {
                     &format!("add insert new a {also}"),
                 )
             }));
-            entries.extend(editor::device_looks().map(|(kind, icon, title, also)| {
+            entries.extend(editor::device_looks().filter(|_| draws).map(|(kind, icon, title, also)| {
                 Entry::new(
                     Choice::Add(kind),
                     Group::Add,
@@ -249,7 +259,7 @@ impl Index {
                     &format!("add insert new a {also}"),
                 )
             }));
-            entries.extend(TEMPLATES.iter().map(|t| {
+            entries.extend(TEMPLATES.iter().filter(|_| draws).map(|t| {
                 Entry::new(
                     Choice::Template(t.key),
                     Group::Templates,
@@ -320,7 +330,10 @@ impl Index {
                     &["home::ShowOverview", "home::ShowProjects", "home::ShowTasks"],
                     Group::Places,
                 ));
-                all.extend(named(&["app::NewProject", "app::OpenFile", "app::OpenSettings"], Group::Actions));
+                all.extend(named(
+                    &["app::NewDiagram", "app::NewRackDesign", "app::OpenFile", "app::OpenSettings"],
+                    Group::Actions,
+                ));
                 all
             }
             scope => {
@@ -359,7 +372,9 @@ impl Index {
                 };
                 let mut all = named(suited, Group::Suggested);
                 let other = if scope == Scope::Racks { "app::OpenDiagram" } else { "app::OpenRacks" };
-                all.extend(named(&[other], Group::Places));
+                if self.around.alone.is_none() {
+                    all.extend(named(&[other], Group::Places));
+                }
                 all.extend(self.entries.iter().filter(|e| e.group == Group::Places).take(5).cloned());
                 all.extend(recent(3));
                 all
@@ -396,7 +411,7 @@ impl Index {
 
     /// The rule a sentence makes, if it is one.
     fn rule(&self, text: &str) -> Option<Entry> {
-        let document = self.around.document.as_ref()?;
+        let document = self.around.document.as_ref().filter(|_| self.around.alone != Some(Side::Racks))?;
         let rule = parse_rule(document, text)?;
         let detail = match find_restated(document, &rule) {
             Some(same) if same.min == rule.min => "Already a rule here",

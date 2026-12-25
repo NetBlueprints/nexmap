@@ -28,14 +28,16 @@ use super::{
     dialog::{Dialog, Toast},
     drawer::{Drawer, Tab},
     pieces::{KitScale, dot_grid, ghost, header, nothing, panel, quiet},
-    sketch::Sketch,
+    sketch::{Drawing, Sketch},
     *,
 };
 use crate::{
     audio::{self, Sound},
     intro::Look,
     palette::{Around, Choice, Palette, PaletteEvent, Recent, commands::Scope},
+    rack::RackRow,
     settings,
+    start::Making,
     store::{Changed, Store},
     theme::SANS,
 };
@@ -56,8 +58,10 @@ pub enum HomeEvent {
     OpenAt { project: Id, object: Id },
     /// Open this project and put this earlier version in place, as an edit.
     Restore { project: Id, version: Id },
-    /// Start a new project.
+    /// Start something new, and ask what.
     New,
+    /// Start something new of this kind.
+    Make(Making),
     /// Choose a file to open.
     OpenFile,
 }
@@ -108,8 +112,19 @@ pub enum Cover {
     Waiting,
     Picture(Arc<Image>),
     Drawn(Rc<Sketch>),
+    /// The racks of a design that is only racks.
+    Racks(Rc<RackRow>),
     /// The design is empty or cannot be read.
     Blank,
+}
+
+impl From<Drawing> for Cover {
+    fn from(drawing: Drawing) -> Self {
+        match drawing {
+            Drawing::Diagram(sketch) => Self::Drawn(Rc::new(sketch)),
+            Drawing::Racks(racks) => Self::Racks(Rc::new(RackRow::new(&racks, false))),
+        }
+    }
 }
 
 /// Projects under the pointer, on their way to a folder, a tag or a column.
@@ -448,8 +463,8 @@ impl Home {
             let cover = match picture {
                 Some(picture) => Cover::Picture(picture),
                 None => {
-                    let drawn = cx.background_spawn(async move { Sketch::read(&path) }).await;
-                    drawn.map_or(Cover::Blank, |sketch| Cover::Drawn(Rc::new(sketch)))
+                    let drawn = cx.background_spawn(async move { Drawing::read(&path) }).await;
+                    drawn.map_or(Cover::Blank, Cover::from)
                 }
             };
             let _ = this.update(cx, |this, cx| {

@@ -411,7 +411,7 @@ fn a_deleted_rack_leaves_its_gear_waiting(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_rest_of_the_app_is_told_what_it_has_to_do(cx: &mut TestAppContext) {
     let (_, _, events, cx) = open(design(), cx);
-    for button in ["rack-diagram", "rack-export", "rack-home"] {
+    for button in ["rack-save", "rack-export", "rack-home"] {
         cx.update(|window, cx| {
             window.render_frame(cx);
             window.click(button, cx);
@@ -419,10 +419,7 @@ fn the_rest_of_the_app_is_told_what_it_has_to_do(cx: &mut TestAppContext) {
         settle(cx);
     }
     let heard = events.borrow().clone();
-    assert_eq!(
-        heard,
-        [RackEvent::OpenDiagram, RackEvent::Export { rack: None, list: None }, RackEvent::GoHome]
-    );
+    assert_eq!(heard, [RackEvent::Save, RackEvent::Export { rack: None, list: None }, RackEvent::GoHome]);
 }
 
 #[gpui_kit::test]

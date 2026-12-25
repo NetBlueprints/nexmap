@@ -5,11 +5,21 @@ In about ten minutes you draw a small network, give it addresses, see what NexMa
 ## Start a project
 
 1. In the project library, choose **New project**, or press <kbd>Ctrl</kbd>+<kbd>N</kbd>.
-2. Choose **Blank**. The others are [ready-made designs](examples.md) to change.
+2. NexMap asks what you would like to make:
+   - **Network diagram**: what is connected to what. Choose this one now.
+   - **Rack design**: gear in racks. See [Put a rack together](rack-designer.md).
+   - **Both together**: one project with a diagram and racks that share the same gear.
+3. Choose **Blank**. The others are [ready-made designs](examples.md) to change.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/start-dark.webp"><img src="images/start-light.webp" alt="The question What would you like to make, with two large choices, Network diagram and Rack design, and Both together below them"></picture>
 
 An empty drawing opens. It is a file already, called Untitled, in your library folder.
 
-3. Click the name at the top left and type `Harbour office`.
+The arrow keys move between the choices, <kbd>Enter</kbd> chooses and <kbd>Backspace</kbd> goes back. What you made last is under the keyboard the next time. **New network diagram** and **New rack design** in [Search and commands](network-designer.md#search-for-anything) skip the question.
+
+You are not tied to your choice. The middle of the bar at the very top has **Add racks** or **Add a network diagram**, whenever you want the other side.
+
+4. Click the name at the top left and type `Harbour office`.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/empty-dark.webp"><img src="images/empty-light.webp" alt="An empty drawing, with the words Draw your network, and buttons to start from a ready-made design"></picture>
 

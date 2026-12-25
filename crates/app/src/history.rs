@@ -23,7 +23,7 @@ use crate::{
     audio::{self, Sound},
     home::{
         clock::Clock,
-        data::{count, day},
+        data::{count, day, in_words},
         pieces::{icon_button, key, mono, nothing, quiet},
     },
     overlay::{self, Dismissed},
@@ -465,14 +465,7 @@ impl History {
     fn render_chosen(&self, version: &Version, window: &Window, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme();
         let small = window.viewport_size().height < px(700.);
-        let counts = version.counts.map(|c| {
-            let mut words =
-                format!("{}, {}", count(c.devices as usize, "device"), count(c.links as usize, "link"));
-            if c.racks > 0 {
-                words.push_str(&format!(", {}", count(c.racks as usize, "rack")));
-            }
-            words
-        });
+        let counts = version.counts.map(in_words);
         let why = (version.name.is_some() && version.reason != VersionReason::Named)
             .then(|| version.reason.label());
         let about = [Some(self.when(version)), counts, why.map(str::to_owned)];
@@ -618,7 +611,7 @@ impl History {
                 .outline()
                 .small()
                 .label("Compare")
-                .tooltip("Marks on the diagram what has changed since")
+                .tooltip("Shows what has changed since")
                 .disabled(!ready)
                 .on_click(cx.listener(|this, _, _, cx| this.compare(cx))),
         )

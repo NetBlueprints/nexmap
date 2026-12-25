@@ -7,7 +7,7 @@ pub const PARKED: f64 = -9999.;
 
 /// Whether a device is still waiting to be placed on the diagram.
 pub fn is_parked(device: &Device) -> bool {
-    device.x <= -9000. && device.y <= -9000.
+    device.is_parked()
 }
 
 /// The device's name, or its type when it has none.

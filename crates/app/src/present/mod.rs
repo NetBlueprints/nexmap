@@ -13,7 +13,6 @@ use gpui_kit::{
     *,
 };
 use nexmap_art::Icon;
-use nexmap_engine::topology::is_parked;
 use nexmap_model::{Document, Id, Projection, View};
 use nexmap_rack::Side;
 #[cfg(feature = "frames")]
@@ -103,7 +102,8 @@ impl Presentation {
         cx: &mut Context<Self>,
     ) -> Self {
         let racks = Racks::new(document);
-        let drawn = document.devices.iter().any(|d| !is_parked(d)) || !document.objects.is_empty();
+        // Notes on a rack's own drawing are not on the diagram.
+        let drawn = document.is_drawn();
         let mut steps = Vec::new();
         let mut names: Vec<SharedString> = Vec::new();
         if drawn || racks.ids().is_empty() {

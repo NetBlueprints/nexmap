@@ -10,7 +10,7 @@ use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 use crate::{
     Export, ExportError, config, csv,
     diagram::{self, DiagramOptions, Scope},
-    document,
+    document::{self, is_only_racks},
     names::{self, line, plural},
     pages::{self, Pages, PdfOptions},
     progress, racks,
@@ -115,23 +115,33 @@ pub fn handoff(document: &Document, options: &PackageOptions) -> Result<Export, 
         notes.extend(export.notes);
         files.push((name.to_owned(), export.bytes));
     };
+    // A design that is only racks has no diagram to hand over, and no links to list.
+    let has_diagram = !is_only_racks(document);
     parts.next();
-    add("diagram.svg", diagram::svg(document, &diagram));
+    if has_diagram {
+        add("diagram.svg", diagram::svg(document, &diagram));
+    }
     // A picture too large for this computer should not cost the rest of the package.
     let mut missing = None;
     parts.next();
-    match diagram::png(document, &diagram, options.scale) {
-        Ok(png) => add("diagram.png", png),
-        Err(error) => missing = Some(error),
+    if has_diagram {
+        match diagram::png(document, &diagram, options.scale) {
+            Ok(png) => add("diagram.png", png),
+            Err(error) => missing = Some(error),
+        }
     }
     let page = Page { paper: options.paper, landscape: true };
     parts.next();
-    add("diagram.pdf", pages::pdf(document, &diagram, &PdfOptions { page, pages: Pages::Auto }));
+    if has_diagram {
+        add("diagram.pdf", pages::pdf(document, &diagram, &PdfOptions { page, pages: Pages::Auto }));
+    }
     parts.next();
     add("documentation.html", document::html(document, &diagram));
     add("documentation.md", document::markdown(document, diagram.stamp()));
     add("inventory.csv", csv::inventory(document, &Scope::Whole));
-    add("links.csv", csv::links(document, &Scope::Whole));
+    if has_diagram {
+        add("links.csv", csv::links(document, &Scope::Whole));
+    }
     if !document.invariants.is_empty() || !document.custom_rules.is_empty() {
         add("rules.csv", csv::rules(document));
     }
@@ -222,5 +232,21 @@ mod tests {
         let files = open(&handoff(&Document::new("x"), &options).unwrap());
         assert_eq!(files[0], ("project.nexmap".into(), b"sealed".to_vec()));
         assert!(!files.iter().any(|f| f.0.starts_with("racks/") || f.0 == "rules.csv"));
+    }
+
+    #[test]
+    fn a_design_that_is_only_racks_comes_without_an_empty_diagram() {
+        let design = nexmap_rack::rooms::ROOMS[0].document(Default::default());
+        let made = handoff(&design, &PackageOptions::default()).unwrap();
+        let text = String::from_utf8_lossy(&made.bytes).into_owned();
+        assert!(!text.contains("diagram.svg") && !text.contains("links.csv"));
+        assert!(text.contains("racks/install-packet.pdf") && text.contains("documentation.html"));
+        let page = document::html(&design, &DiagramOptions::default());
+        let page = String::from_utf8_lossy(&page.bytes).into_owned();
+        assert!(page.contains("Rack documentation") && page.contains("aria-label=\"Rack drawing\""));
+        assert!(!page.contains("Topology score") && !page.contains("Network"));
+        let both = nexmap_rack::rooms::Ready::Room(&nexmap_rack::rooms::ROOMS[0]);
+        let both = both.on_both_sides(Default::default()).unwrap();
+        assert!(!is_only_racks(&both));
     }
 }

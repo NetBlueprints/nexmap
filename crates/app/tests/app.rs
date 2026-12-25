@@ -528,7 +528,7 @@ fn every_menu_item_is_an_action_the_app_knows(_: &mut TestAppContext) {
     use gpui_kit::MenuItem;
     let known = ["app::HideApp", "app::HideOthers", "app::ShowAll", "app::Minimise", "app::Zoom"];
     for scope in Scope::ALL {
-        for menu in nexmap_app::menus::menus(scope) {
+        for menu in nexmap_app::menus::menus(scope, false) {
             for item in menu.items {
                 let MenuItem::Action { action, name, .. } = item else { continue };
                 let action = action.name();
@@ -606,6 +606,9 @@ fn rack_gear_is_offered_on_both_sides_and_added_in_one_step(cx: &mut TestAppCont
     let (bench, cx) = open(cx, |_| {});
     let mut document = Document::new("Racks");
     nexmap_rack::templates::template("home-lab-6u").unwrap().add_to(&mut document).unwrap();
+    // A design that is only racks is left alone. This one has a diagram too.
+    let layer = document.layers.at(0).unwrap().id.clone();
+    document.devices.insert(Device::new(DeviceType::Isp, 0., 0., layer));
     let parked =
         |s: &Session| s.document().devices.iter().filter(|d| nexmap_engine::topology::is_parked(d)).count();
     let session = bench.draw(document, cx);
@@ -638,7 +641,7 @@ fn rack_gear_is_offered_on_both_sides_and_added_in_one_step(cx: &mut TestAppCont
 fn both_designers_have_the_same_ways_in_and_out() {
     use gpui_kit::MenuItem;
     for scope in [Scope::Diagram, Scope::Racks] {
-        let menus = nexmap_app::menus::menus(scope);
+        let menus = nexmap_app::menus::menus(scope, false);
         let names: Vec<String> = menus
             .iter()
             .flat_map(|m| &m.items)

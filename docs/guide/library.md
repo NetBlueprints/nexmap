@@ -4,6 +4,10 @@ The library is the first screen. It holds every project, with folders, tags, tas
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/library-dark.webp"><img src="images/library-light.webp" alt="The library's overview: what to do next, what needs attention, some figures, and recent projects"></picture>
 
+## Start something
+
+**New project** asks [what you would like to make](getting-started.md#start-a-project): a network diagram, a rack design or both together. An empty library offers the first two at once. **Open a file** brings in a project you have.
+
 ## Overview
 
 **Next up** lists what is waiting for you: work that was not saved, files that are missing, and tasks that are due. Each has a button to deal with it. Below are figures about all your projects, the ones you opened last, and what has happened lately.
@@ -26,9 +30,12 @@ Double-click a project to open it. Click it once to choose it. With several chos
 
 Pinned projects come first.
 
+The picture on a project is its diagram, or its racks if that is all it has. Below its name is how much it holds, such as `12 devices` or `3 racks, 41 units used`.
+
 ### Find the ones you mean
 
 - Type in **Filter by name or client**.
+- **Kind** shows **Network diagrams**, **Rack designs** or those with **Both together**.
 - **Status**, **Tag** and **Needs** narrow the list. **Needs** has **Open issues**, **Overdue**, **Unsaved work** and **File missing**.
 - The order can be **Last opened**, **Name**, **Last changed**, **Due date** or **Status**.
 

@@ -85,7 +85,7 @@ A cell that a spreadsheet would run as a formula gets a quote mark in front, so 
 
 ### Handoff package
 
-Everything in one ZIP: the project file, the diagram as SVG, PNG and PDF, the documentation, the lists, and a report of the checks. For racks it adds the drawing, the install packet and the rack lists. **Starter configs** can be left out.
+Everything in one ZIP. A design that is only racks comes without the diagram and the links. Otherwise it is the project file, the diagram as SVG, PNG and PDF, the documentation, the lists, and a report of the checks. For racks it adds the drawing, the install packet and the rack lists. **Starter configs** can be left out.
 
 > [!WARNING]
 > Anyone with the package can open everything in it. If your project has a password, only the project file in it stays protected.

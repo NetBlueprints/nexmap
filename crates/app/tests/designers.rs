@@ -1,0 +1,512 @@
+//! The two designers: starting something for either, opening each project on the side it
+//! is about, and leaving the other side out of it. With real key and pointer events, over
+//! a library on disk.
+
+#![allow(clippy::unwrap_used)]
+
+use std::{cell::RefCell, rc::Rc, time::Duration};
+
+use gpui_kit::{
+    AppContext as _, Bounds, Entity, Modifiers, Pixels, TestAppContext, VisualTestContext, component::Root,
+    px, size, test::TestWindowExt as _,
+};
+use nexmap_app::{
+    editor::{self, Session},
+    home,
+    palette::commands::Command,
+    present::Step,
+    rack::{self, RackDesigner},
+    shell::{self, Shell, Side, Then},
+    store::Store,
+    transfer::{self, Kind as ExportKind},
+};
+use nexmap_library::{Library, NewProject, Places};
+use nexmap_model::{Device, DeviceType, Document, Id};
+use nexmap_plan::templates;
+use nexmap_rack::rooms;
+use serde_json::{Value, json};
+
+struct Bench {
+    shell: Entity<Shell>,
+    store: Entity<Store>,
+    _folder: tempfile::TempDir,
+}
+
+/// Opens the app over a library that `fill` prepares. Without a profile it is a first start.
+fn open_as(
+    cx: &mut TestAppContext,
+    profile: bool,
+    fill: impl FnOnce(&mut Library),
+) -> (Bench, &mut VisualTestContext) {
+    let folder = tempfile::tempdir().unwrap();
+    let places = Places { data: folder.path().join("data"), library: folder.path().join("designs") };
+    let (mut library, _) = Library::open(places.clone()).unwrap();
+    if profile {
+        library
+            .set_setting("profile", &json!({ "look": "dark", "name": "Robin", "place": "office" }))
+            .unwrap();
+    }
+    fill(&mut library);
+    drop(library);
+    let store = cx.update(|cx| {
+        gpui_kit::init(cx);
+        nexmap_app::theme::init(gpui_kit::component::ThemeMode::Dark, cx);
+        cx.set_reduce_motion(true);
+        editor::init(cx);
+        home::init(cx);
+        rack::init(cx);
+        shell::init(cx);
+        transfer::init(cx);
+        Store::init(places, cx).unwrap()
+    });
+    let slot = Rc::new(RefCell::new(None));
+    let inside = slot.clone();
+    let (_, cx) = cx.add_window_view(move |window, cx| {
+        let shell = cx.new(|cx| Shell::start(window, cx));
+        *inside.borrow_mut() = Some(shell.clone());
+        Root::new(shell, window, cx)
+    });
+    cx.simulate_resize(size(px(1440.), px(900.)));
+    let shell = slot.borrow().clone().unwrap();
+    settle(cx);
+    settle(cx);
+    (Bench { shell, store, _folder: folder }, cx)
+}
+
+fn open(cx: &mut TestAppContext, fill: impl FnOnce(&mut Library)) -> (Bench, &mut VisualTestContext) {
+    open_as(cx, true, fill)
+}
+
+fn settle(cx: &mut VisualTestContext) {
+    cx.run_until_parked();
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+}
+
+fn press(cx: &mut VisualTestContext, keys: &str) {
+    cx.simulate_keystrokes(keys);
+    settle(cx);
+}
+
+/// Presses and lets go, which is what a card that has the keyboard waits for.
+fn enter(cx: &mut VisualTestContext) {
+    cx.simulate_keystrokes("enter");
+    cx.simulate_event(gpui_kit::KeyUpEvent { keystroke: gpui_kit::Keystroke::parse("enter").unwrap() });
+    settle(cx);
+}
+
+fn type_in(cx: &mut VisualTestContext, text: &str) {
+    cx.simulate_input(text);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx);
+}
+
+fn bounds(cx: &mut VisualTestContext, name: &str) -> Option<Bounds<Pixels>> {
+    cx.debug_bounds(Box::leak(name.to_owned().into_boxed_str()))
+}
+
+fn shown(cx: &mut VisualTestContext, name: &str) -> bool {
+    bounds(cx, name).is_some()
+}
+
+fn click(cx: &mut VisualTestContext, name: &str) {
+    let at = bounds(cx, name).unwrap_or_else(|| panic!("{name} is not on screen")).center();
+    cx.simulate_click(at, Modifiers::default());
+    settle(cx);
+}
+
+fn button(cx: &mut VisualTestContext, id: &'static str) {
+    cx.update(|window, cx| window.click(id, cx));
+    settle(cx);
+}
+
+impl Bench {
+    fn showing(&self, cx: &mut VisualTestContext) -> Option<Side> {
+        settle(cx);
+        self.shell.read_with(cx, |shell, _| shell.showing())
+    }
+
+    fn alone(&self, cx: &mut VisualTestContext) -> Option<Side> {
+        self.shell.read_with(cx, |shell, cx| shell.alone(cx))
+    }
+
+    fn session(&self, cx: &mut VisualTestContext) -> Entity<Session> {
+        settle(cx);
+        let project = self.shell.read_with(cx, |shell, _| shell.project().cloned()).expect("an open project");
+        project.read_with(cx, |project, _| project.session.clone())
+    }
+
+    fn document(&self, cx: &mut VisualTestContext) -> Document {
+        self.session(cx).read_with(cx, |session, _| session.document().clone())
+    }
+
+    fn racks(&self, cx: &mut VisualTestContext) -> Entity<RackDesigner> {
+        self.shell.read_with(cx, |shell, _| shell.racks()).expect("the rack designer")
+    }
+
+    fn go(&self, id: &Id, then: Then, cx: &mut VisualTestContext) {
+        cx.update(|window, cx| self.shell.update(cx, |s, cx| s.open_project(id.clone(), then, window, cx)));
+        settle(cx);
+        settle(cx);
+    }
+
+    fn home(&self, cx: &mut VisualTestContext) {
+        cx.update(|window, cx| self.shell.update(cx, |s, cx| s.go_home(window, cx)));
+        settle(cx);
+        settle(cx);
+    }
+
+    fn stored(&self, key: &'static str, cx: &mut VisualTestContext) -> Option<Value> {
+        settle(cx);
+        self.store.read_with(cx, |store, _| store.now(|library| library.setting(key))).unwrap()
+    }
+
+    fn listed(&self, id: &Id, cx: &mut VisualTestContext) -> nexmap_library::Project {
+        settle(cx);
+        self.store.read_with(cx, |store, _| store.now(|library| library.project(id))).unwrap()
+    }
+}
+
+fn server_room() -> Document {
+    rooms::room("server-room").unwrap().document(Default::default())
+}
+
+fn office() -> Document {
+    templates::build("small-office").unwrap()
+}
+
+fn add(library: &mut Library, document: Document) -> Id {
+    library.create_project(document, &NewProject::default()).unwrap().project.id().clone()
+}
+
+// ---------- starting ----------
+
+#[gpui_kit::test]
+fn new_project_asks_what_to_make_and_then_where_to_begin(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, |_| {});
+    button(cx, "new-project");
+    for choice in ["make-network", "make-racks", "make-both"] {
+        assert!(shown(cx, choice), "{choice}");
+    }
+    click(cx, "make-racks");
+    assert!(!shown(cx, "make-racks") && shown(cx, "start-server-room") && shown(cx, "start-std-42u"));
+    // A second thought costs one press.
+    click(cx, "starts-back");
+    click(cx, "make-network");
+    assert!(shown(cx, "start-blank") && shown(cx, "start-small-office"));
+    click(cx, "starts-back");
+    click(cx, "make-racks");
+    click(cx, "start-server-room");
+    assert_eq!(bench.showing(cx), Some(Side::Racks));
+    let made = bench.document(cx);
+    assert_eq!((made.racks.len(), made.project.name.as_str()), (1, "Server room rack"));
+    assert!(!made.is_drawn() && made.links.is_empty());
+}
+
+#[gpui_kit::test]
+fn everything_can_be_started_from_the_keyboard_and_the_last_choice_comes_first(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, |_| {});
+    press(cx, "secondary-n");
+    // To the racks, to the row below and back, and in.
+    press(cx, "right");
+    press(cx, "down");
+    press(cx, "up");
+    enter(cx);
+    assert!(shown(cx, "start-empty-room"));
+    press(cx, "backspace");
+    assert!(shown(cx, "make-racks"), "back to the question");
+    enter(cx);
+    // The first is an empty floor cabinet, and the end of the row is a room of them.
+    enter(cx);
+    assert_eq!(bench.showing(cx), Some(Side::Racks));
+    let made = bench.document(cx);
+    assert_eq!((made.racks.len(), made.devices.len()), (1, 0));
+    assert_eq!(bench.stored("start", cx), Some(json!({ "making": "racks" })));
+
+    // Asked again, not skipped, with the last answer under the keyboard.
+    press(cx, "secondary-n");
+    assert!(shown(cx, "make-network"));
+    enter(cx);
+    assert!(shown(cx, "start-empty-room"));
+    press(cx, "escape");
+    assert!(!shown(cx, "starts"));
+    assert_eq!(bench.showing(cx), Some(Side::Racks), "the design behind it is still there");
+}
+
+#[gpui_kit::test]
+fn the_last_choice_is_known_the_next_time_the_app_starts(cx: &mut TestAppContext) {
+    let (_, cx) = open(cx, |l| l.set_setting("start", &json!({ "making": "both" })).unwrap());
+    press(cx, "secondary-n");
+    enter(cx);
+    assert!(shown(cx, "start-blank") && !shown(cx, "start-std-42u"));
+}
+
+#[gpui_kit::test]
+fn the_palette_and_the_menu_have_a_command_for_each(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, |_| {});
+    press(cx, "secondary-k");
+    type_in(cx, "new rack design");
+    enter(cx);
+    assert!(shown(cx, "start-server-room") && !shown(cx, "make-racks"));
+    click(cx, "start-empty-room");
+    assert_eq!(bench.showing(cx), Some(Side::Racks));
+    assert_eq!(bench.document(cx).racks.len(), rooms::EMPTY_ROOM);
+    // Over an open design as well.
+    press(cx, "secondary-k");
+    type_in(cx, "new network diagram");
+    enter(cx);
+    click(cx, "start-small-office");
+    assert_eq!(bench.showing(cx), Some(Side::Diagram));
+    assert!(bench.document(cx).is_drawn());
+
+    for name in ["app::NewDiagram", "app::NewRackDesign"] {
+        let command = Command::named(name).unwrap();
+        for scope in [nexmap_app::palette::commands::Scope::Home, nexmap_app::palette::commands::Scope::Racks]
+        {
+            let menus = nexmap_app::menus::menus(scope, true);
+            let file = menus.iter().find(|m| m.name == "File").unwrap();
+            let action = (command.action)();
+            let listed = file.items.iter().any(|item| {
+                matches!(item, gpui_kit::MenuItem::Action { action: a, .. } if a.partial_eq(action.as_ref()))
+            });
+            assert!(listed, "{name} is not in the File menu");
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn an_empty_library_offers_both_designers(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, |_| {});
+    assert!(shown(cx, "start-network"));
+    click(cx, "start-racks");
+    assert!(shown(cx, "start-home-lab") && !shown(cx, "make-racks"));
+    click(cx, "start-home-lab");
+    assert_eq!(bench.showing(cx), Some(Side::Racks));
+}
+
+#[gpui_kit::test]
+fn the_first_start_asks_too(cx: &mut TestAppContext) {
+    let (bench, cx) = open_as(cx, false, |_| {});
+    // Motion is reduced, so the questions are there at once: name, what, where, look.
+    enter(cx);
+    click(cx, "intro-option-1");
+    for _ in 0..3 {
+        button(cx, "intro-next");
+    }
+    assert_eq!(bench.showing(cx), Some(Side::Racks));
+    let made = bench.document(cx);
+    assert!(!made.racks.is_empty() && !made.is_drawn());
+    assert_eq!(bench.stored("start", cx), Some(json!({ "making": "racks" })));
+}
+
+#[gpui_kit::test]
+fn both_together_is_one_project_with_two_sides(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, |_| {});
+    press(cx, "secondary-n");
+    click(cx, "make-both");
+    click(cx, "start-office-wall");
+    assert_eq!((bench.showing(cx), bench.alone(cx)), (Some(Side::Diagram), None));
+    let made = bench.document(cx);
+    assert!(made.is_drawn() && !made.links.is_empty() && made.racks.len() == 1);
+    assert!(shown(cx, "side-racks") && !shown(cx, "add-side"));
+    // A blank one of both knows of both sides as well.
+    press(cx, "secondary-n");
+    click(cx, "make-both");
+    click(cx, "start-blank");
+    assert_eq!((bench.showing(cx), bench.alone(cx)), (Some(Side::Diagram), None));
+}
+
+// ---------- opening ----------
+
+#[gpui_kit::test]
+fn a_project_opens_on_the_side_that_has_something_or_was_used_last(cx: &mut TestAppContext) {
+    let (mut racks, mut network, mut both) = (Id::default(), Id::default(), Id::default());
+    let (bench, cx) = open(cx, |l| {
+        racks = add(l, server_room());
+        network = add(l, office());
+        let ready = rooms::Ready::Room(rooms::room("office-wall").unwrap());
+        both = add(l, ready.on_both_sides(Default::default()).unwrap());
+    });
+    let opens_on = |id: &Id, cx: &mut VisualTestContext| {
+        bench.go(id, Then::Show, cx);
+        bench.showing(cx)
+    };
+    assert_eq!(opens_on(&racks, cx), Some(Side::Racks));
+    assert_eq!(opens_on(&network, cx), Some(Side::Diagram));
+    assert_eq!(opens_on(&both, cx), Some(Side::Diagram));
+    click(cx, "side-racks");
+    assert_eq!(bench.showing(cx), Some(Side::Racks));
+    bench.home(cx);
+    assert_eq!(opens_on(&both, cx), Some(Side::Racks), "where it was left");
+    // Only a look at the empty side does not make it what the design is about.
+    bench.go(&racks, Then::Show, cx);
+    press(cx, "secondary-shift-d");
+    assert_eq!(bench.showing(cx), Some(Side::Diagram));
+    bench.home(cx);
+    assert_eq!(opens_on(&racks, cx), Some(Side::Racks));
+}
+
+#[gpui_kit::test]
+fn what_a_search_finds_opens_on_the_side_it_is_on(cx: &mut TestAppContext) {
+    let ready = rooms::Ready::Room(rooms::room("office-wall").unwrap());
+    let design = ready.on_both_sides(Default::default()).unwrap();
+    let rack = design.racks.ids().next().cloned().unwrap();
+    let panel = design.devices.iter().find(|d| d.name == "patch-01").unwrap().id.clone();
+    let switch = design.devices.iter().find(|d| d.name == "access-01").unwrap().id.clone();
+    let mut id = Id::default();
+    let (bench, cx) = open(cx, |l| id = add(l, design));
+    for (object, side) in [(&rack, Side::Racks), (&switch, Side::Diagram), (&panel, Side::Racks)] {
+        bench.home(cx);
+        bench.go(&id, Then::Select(object.clone()), cx);
+        assert_eq!(bench.showing(cx), Some(side));
+    }
+    assert!(bench.session(cx).read_with(cx, |s, _| s.selection().contains(&panel)));
+}
+
+// ---------- standing alone ----------
+
+#[gpui_kit::test]
+fn a_rack_design_says_nothing_of_a_diagram_until_it_is_asked_for(cx: &mut TestAppContext) {
+    let mut id = Id::default();
+    let (bench, cx) = open(cx, |l| id = add(l, server_room()));
+    bench.go(&id, Then::Show, cx);
+    assert_eq!(bench.alone(cx), Some(Side::Racks));
+    assert!(shown(cx, "designer-name") && !shown(cx, "side-diagram") && !shown(cx, "rack-offer"));
+    assert!(bench.racks(cx).read_with(cx, |r, _| r.is_alone()));
+    // Nothing for the diagram among the commands either.
+    press(cx, "secondary-k");
+    type_in(cx, "patch from the diagram");
+    enter(cx);
+    press(cx, "escape");
+    assert!(!shown(cx, "rack-dialog"));
+
+    click(cx, "add-side");
+    assert_eq!((bench.showing(cx), bench.alone(cx)), (Some(Side::Diagram), None));
+    assert!(shown(cx, "side-racks"));
+    // The gear can go straight on it, and going back is one press.
+    click(cx, "welcome-gear");
+    assert!(shown(cx, "onto-diagram"));
+    press(cx, "escape");
+    click(cx, "side-racks");
+    assert_eq!(bench.showing(cx), Some(Side::Racks));
+    assert!(shown(cx, "rack-offer"), "from now on the two sides know of each other");
+}
+
+#[gpui_kit::test]
+fn drawing_something_joins_the_sides_and_undoing_it_parts_them(cx: &mut TestAppContext) {
+    let mut id = Id::default();
+    let (bench, cx) = open(cx, |l| id = add(l, server_room()));
+    bench.go(&id, Then::Show, cx);
+    let session = bench.session(cx);
+    session.update(cx, |session, cx| {
+        session.edit("Add device", cx, |d| {
+            let layer = d.layers.at(0).unwrap().id.clone();
+            d.devices.insert(Device::new(DeviceType::Router, 0., 0., layer));
+        })
+    });
+    settle(cx);
+    assert!(bench.alone(cx).is_none() && shown(cx, "side-diagram") && shown(cx, "rack-offer"));
+    session.update(cx, |session, cx| session.undo(cx));
+    settle(cx);
+    assert_eq!(bench.alone(cx), Some(Side::Racks));
+    assert!(!shown(cx, "rack-offer"));
+}
+
+#[gpui_kit::test]
+fn a_network_diagram_says_nothing_of_racks_until_they_are_asked_for(cx: &mut TestAppContext) {
+    let mut id = Id::default();
+    let (bench, cx) = open(cx, |l| id = add(l, office()));
+    bench.go(&id, Then::Show, cx);
+    assert_eq!(bench.alone(cx), Some(Side::Diagram));
+    assert!(!shown(cx, "side-racks") && !shown(cx, "rack-offer"));
+    click(cx, "add-side");
+    assert_eq!((bench.showing(cx), bench.alone(cx)), (Some(Side::Racks), None));
+    assert!(shown(cx, "rack-template-home-lab-6u"));
+    click(cx, "side-diagram");
+    assert_eq!(bench.showing(cx), Some(Side::Diagram));
+}
+
+#[gpui_kit::test]
+fn a_rack_design_is_renamed_saved_exported_and_shown_as_racks(cx: &mut TestAppContext) {
+    let mut design = server_room();
+    let rack = design.racks.ids().next().cloned().unwrap();
+    // A note on the rack's own drawing is not on the diagram.
+    nexmap_rack::notes::add(&mut design, rack.as_str(), None, "Mind the step", "");
+    let mut id = Id::default();
+    let (bench, cx) = open(cx, |l| id = add(l, design));
+    bench.go(&id, Then::Show, cx);
+    bench.session(cx).update(cx, |s, cx| {
+        s.edit("Rename", cx, |d| d.project.name = "Harbour racks".into());
+    });
+    settle(cx);
+    click(cx, "rack-save");
+    settle(cx);
+    assert_eq!(bench.listed(&id, cx).name, "Harbour racks");
+
+    press(cx, "secondary-e");
+    let transfer = bench.shell.read_with(cx, |shell, _| shell.transfer().clone());
+    let kind = transfer.read_with(cx, |t, cx| t.export_window().map(|e| e.read(cx).choices().kind));
+    assert_eq!(kind, Some(ExportKind::RackDrawing));
+    press(cx, "escape");
+    settle(cx);
+
+    press(cx, "f5");
+    let showing = bench.shell.read_with(cx, |shell, _| shell.presentation()).unwrap();
+    showing.read_with(cx, |show, _| assert_eq!(show.steps(), [Step::Rack(0)]));
+}
+
+#[gpui_kit::test]
+fn comparing_a_rack_design_stays_with_the_racks(cx: &mut TestAppContext) {
+    let design = server_room();
+    let switch = design.devices.iter().find(|d| d.name == "core-01").unwrap().id.clone();
+    let mut id = Id::default();
+    let (bench, cx) = open(cx, |l| id = add(l, design));
+    bench.go(&id, Then::Show, cx);
+    bench.session(cx).update(cx, |s, cx| {
+        s.edit("Set model", cx, |d| {
+            d.devices.update(switch.as_str(), |d| d.model = Some("N900".into()));
+        });
+    });
+    press(cx, "secondary-s");
+    settle(cx);
+    cx.update(|window, cx| bench.shell.update(cx, |s, cx| s.show_history(window, cx)));
+    settle(cx);
+    click(cx, "history-compare");
+    assert!(shown(cx, "rack-changes"));
+    assert_eq!(bench.showing(cx), Some(Side::Racks));
+    click(cx, "rack-change-core-01");
+    assert!(!shown(cx, "rack-changes"));
+    assert!(bench.session(cx).read_with(cx, |s, _| s.selection().contains(&switch)));
+}
+
+// ---------- the library ----------
+
+#[gpui_kit::test]
+fn the_library_shows_and_filters_rack_designs_as_such(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, |l| {
+        add(l, server_room());
+        add(l, office());
+        let ready = rooms::Ready::Room(rooms::room("office-wall").unwrap());
+        add(l, ready.on_both_sides(Default::default()).unwrap());
+    });
+    press(cx, "secondary-2");
+    let names = ["Server room rack", "Small office", "Small office wall rack"];
+    let seen = |cx: &mut VisualTestContext| names.map(|n| shown(cx, &format!("project-{n}")));
+    assert_eq!(seen(cx), [true; 3]);
+    for (down, wanted) in [(2, [false, true, false]), (3, [true, false, false]), (4, [false, false, true])] {
+        button(cx, "filter-kind");
+        for _ in 0..down {
+            press(cx, "down");
+        }
+        enter(cx);
+        assert_eq!(seen(cx), wanted, "after {down}");
+    }
+    let listed = bench.store.read_with(cx, |s, _| s.now(|l| l.projects(&Default::default()))).unwrap();
+    let racks = listed.iter().find(|p| p.name == names[0]).unwrap();
+    let work = nexmap_rack::budget::rack_budget;
+    let design = server_room();
+    let fleet = nexmap_rack::Fleet::new(&design);
+    let rack = design.racks.iter().next().unwrap();
+    let used = work(rack, fleet.gear_in(rack.id.as_str())).used;
+    assert_eq!(racks.shape.unwrap().units, used as u32, "as the rack designer counts them");
+}

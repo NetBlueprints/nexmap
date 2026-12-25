@@ -809,7 +809,7 @@ impl RackDesigner {
                     .children(self.render_legend(cx))
                     .children(self.render_trace(cx))
                     .children(self.render_run(cx))
-                    .when(quiet, |el| el.child(self.offer.clone()))
+                    .when(quiet && !self.alone, |el| el.child(self.offer.clone()))
                     .children(self.render_notice(cx)),
             )
             .children(self.space.on.then(|| self.render_room_tools(cx)))

@@ -61,7 +61,10 @@ pub fn outline(document: &Document) -> Vec<Line> {
     // In rows from the top, as people read a diagram.
     let row = |d: &Device| ((d.y + d.height / 2.) / 60.).round();
     order.sort_by(|(_, a), (_, b)| row(a).total_cmp(&row(b)).then(a.x.total_cmp(&b.x)));
-    let (waiting, drawn): (Vec<_>, Vec<_>) = order.into_iter().partition(|(_, d)| is_parked(d));
+    // A design that is only racks has no diagram for its gear to be missing from.
+    let only_racks = !document.is_drawn() && !document.racks.is_empty();
+    let (waiting, drawn): (Vec<_>, Vec<_>) =
+        order.into_iter().partition(|(_, d)| is_parked(d) && !only_racks);
 
     let mut lines = Vec::new();
     for (name, devices) in [("Devices", drawn), ("Not on the diagram", waiting)] {
@@ -76,7 +79,7 @@ pub fn outline(document: &Document) -> Vec<Line> {
                 name: display_name(device).to_owned().into(),
                 about: about(document, device).into(),
             });
-            if graph.edges(at).is_empty() {
+            if graph.edges(at).is_empty() && !only_racks {
                 lines.push(Line::Link("No links".into()));
             }
             for edge in graph.edges(at) {
@@ -410,6 +413,14 @@ mod tests {
     use nexmap_model::{Device, DeviceType, Document, Interface, Link};
 
     use super::{outline, to_text};
+
+    #[test]
+    fn gear_in_a_rack_design_is_not_missing_from_a_diagram() {
+        let room = &nexmap_rack::rooms::ROOMS[0];
+        let text = to_text("Lab", &outline(&room.document(Default::default())));
+        assert!(text.contains("Devices, 5") && text.contains("Racks, 1"), "{text}");
+        assert!(!text.contains("Not on the diagram") && !text.contains("No links"));
+    }
 
     #[test]
     fn a_link_is_told_from_both_of_its_ends() {

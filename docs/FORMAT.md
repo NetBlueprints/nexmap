@@ -105,7 +105,12 @@ did.
 
 **The catalogue** is the list of projects, with folders, tags, tasks, versions and unsaved
 work, in SQLite. It changes only by a new step at the end of `MIGRATIONS` in
-[`schema.rs`](../crates/library/src/schema.rs). Words stored there never change. **Settings**
+[`schema.rs`](../crates/library/src/schema.rs). Words stored there never change.
+Its `settings` table also has a row for each project without a password, called `design:` and
+the project's id: which side the person was on last, whether there is anything on the diagram
+and in the racks, and how many rack units are used. All but the side is worked out from the
+file, and again whenever the file is not the one it was worked out from. So versions that do
+not know these rows, 0.3.0 and before, lose nothing by them and need no new step. **Settings**
 have a form of their own, with `FORM` and `STEPS` in
 [`values.rs`](../crates/app/src/settings/values.rs), and `minReader` works for them too.
 Tests guard both in the same way and say what to do. **The password envelope** has

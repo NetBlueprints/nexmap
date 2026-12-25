@@ -13,7 +13,7 @@ Click a version. You see the design as it was, and under **If you restore it** w
 | Button | What it does |
 | --- | --- |
 | **Restore** | Puts this version in place. Your present design becomes a version first, and **Undo** takes it back. |
-| **Compare** | Shows on the diagram what has changed since. |
+| **Compare** | Shows what has changed since: on the diagram, or in a list beside the racks then and now if the design is only racks. |
 | **Save as a file** | Writes the version to a `.nexmap` file, as a project of its own. |
 | **Delete** | Deletes this version for good. Your design stays as it is. |
 
@@ -46,7 +46,9 @@ Automatic versions thin out as they age. All of the last day stay, then one an h
 
 ## Compare two versions
 
-Open **Compare** below the drawing, or run **Compare versions**. At first it compares your design with how it was when you opened it.
+For a design that is only racks, choose **Compare** or **Compare with a file** in the version history. Click a line of the list to go to what has changed.
+
+In the diagram, open **Compare** below the drawing, or run **Compare versions**. At first it compares your design with how it was when you opened it.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/compare-dark.webp"><img src="images/compare-light.webp" alt="The Compare panel: devices that were added, removed and changed, with the old and new values, and rings round them on the drawing"></picture>
 

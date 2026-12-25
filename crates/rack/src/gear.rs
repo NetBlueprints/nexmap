@@ -279,7 +279,7 @@ pub fn belongs_on_diagram(device: &Device) -> bool {
 
 /// Whether the device has no place on the network diagram yet.
 pub fn is_parked(device: &Device) -> bool {
-    device.x <= -9000. && device.y <= -9000.
+    device.is_parked()
 }
 
 /// The layer new gear goes on, made if the document has none.

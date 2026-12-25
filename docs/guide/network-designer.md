@@ -1,8 +1,14 @@
 # The screen, part by part
 
-A project has two sides: the **diagram**, where you draw the network, and the **racks**. The [project library](library.md) is the screen in front of them. This page shows the diagram's side. [Put a rack together](rack-designer.md#the-rack-designer) shows the other one.
+A project has two sides, each with a designer of its own: the **diagram**, where you draw the network, and the **racks**. You need not use both. The [project library](library.md) is the screen in front of them. This page shows the diagram's side. [Put a rack together](rack-designer.md#the-rack-designer) shows the other one.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/checks-dark.webp"><img src="images/checks-light.webp" alt="The diagram with every part of the window open: the library, the drawing, the inspector, and the Checks panel below"></picture>
+
+## The bar at the very top
+
+Its middle says which designer you are in. A project that is only a network diagram says **Network diagram**, with **Add racks** beside it. Until you choose that, nothing here is about racks. In a project with both sides, **Diagram** and **Racks** change between them, as do **Go to the diagram** and **Go to the racks**.
+
+A project opens on the side you used last, or on the only side that has something on it.
 
 ## The bar at the top
 
@@ -13,7 +19,6 @@ A project has two sides: the **diagram**, where you draw the network, and the **
 | **Undo** and **Redo** | Point at them to see what they would undo or redo. NexMap remembers up to 500 steps. |
 | **Views** | [Saved views](views-and-colours.md#keep-a-view) of the drawing. |
 | **Find a device** | Finds a device or a link by name, address, model and more. |
-| **Racks** | Opens the rack designer. |
 | Three dots | Commands that have no button of their own, the settings and help. |
 | **Export** and **Save** | See [Export](export.md) and [Saving and recovery](saving.md). |
 | Three small squares | Open and close the library, the panels and the inspector. |
@@ -62,7 +67,7 @@ Click a name in the bar below the drawing to open a panel, and again to look at 
 | Links | Show the links | Every link in a table |
 | IP plan | Show the IP plan | [Subnets](addressing.md) and the calculator |
 | VLANs | Show the VLANs | [VLANs](vlans.md), their colours and who uses them |
-| Racks | Show the racks as a table | Space, power and weight of each rack |
+| Racks | Show the racks as a table | Space, power and weight of each rack. Shown once there are racks |
 | Places | Show the places | [Sites, buildings, floors and rooms](places.md) |
 | Checks | Show problems | [What NexMap found](checking-your-design.md) |
 | Health | Show health | [How well it copes with failure](health-and-tests.md#the-soundness-score) |

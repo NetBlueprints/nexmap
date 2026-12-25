@@ -12,6 +12,15 @@ use crate::{Export, Stamp, diagram::DiagramOptions, names};
 
 pub use outline::{Outline, Section, Table, outline};
 
+/// Whether a design is racks alone. Without a diagram there is nothing to say of links,
+/// or of failures on the network.
+pub fn is_only_racks(document: &Document) -> bool {
+    !document.racks.is_empty()
+        && !document.is_drawn()
+        && document.links.is_empty()
+        && document.subnets.is_empty()
+}
+
 /// The document as one web page that needs nothing else: the diagram, fonts and
 /// styles are inside, and it holds no script.
 pub fn html(document: &Document, diagram: &DiagramOptions) -> Export {

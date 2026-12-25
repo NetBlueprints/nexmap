@@ -33,7 +33,7 @@ Click a suggestion to go to what it is about. Some have a button, such as **Esti
 
 ## What is checked about cabling
 
-- Cables that close a loop. Without spanning tree, a loop floods the network.
+- Cables that close a loop between switches. Without spanning tree, a loop floods the network. A server joined to two switches is not a loop.
 - A device, or a single cable, that the cabled network depends on.
 - Ports with more than one cable, and cables to a port that is gone.
 - Cables between ports that do [not fit](rack-cabling.md#what-fits-what), such as a power outlet and a network port. **Remove the cable** takes them out.

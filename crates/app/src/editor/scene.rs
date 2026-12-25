@@ -17,7 +17,6 @@ use nexmap_plan::colour::parse_vlan_list;
 use super::{
     ink::{Ink, vlan_ink},
     notes,
-    session::on_diagram,
 };
 
 /// How far apart links between the same two devices run.
@@ -299,7 +298,7 @@ impl Scene {
         let (plane, nodes, index) = (self.plane, &self.nodes, &self.index);
         let mut zones = Vec::new();
         let mut cards = Vec::new();
-        for o in document.objects.iter().filter(|o| !hidden.contains(&&o.layer_id) && on_diagram(o)) {
+        for o in document.objects.iter().filter(|o| !hidden.contains(&&o.layer_id) && o.is_on_diagram()) {
             let flat = o.bounds();
             match &o.content {
                 ObjectContent::Shape { shape, label, fill, stroke } => {

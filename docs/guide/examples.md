@@ -2,12 +2,13 @@
 
 NexMap comes with twelve small designs. Each is an ordinary drawing that you can change, with addresses and VLANs filled in where that makes sense. All names and addresses in them are invented.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="images/start-dark.webp"><img src="images/start-light.webp" alt="The window Start a project, with Blank and twelve ready-made designs"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/startnetwork-dark.webp"><img src="images/startnetwork-light.webp" alt="The window New network diagram, with Blank and a small drawing of each ready-made design"></picture>
 
 ## Begin a new project with one
 
 1. Choose **New project**, or press <kbd>Ctrl</kbd>+<kbd>N</kbd> (<kbd>Cmd</kbd>+<kbd>N</kbd> on a Mac).
-2. Choose a design. It opens as a project of its own.
+2. Choose **Network diagram**. Or run **New network diagram**, which goes straight here.
+3. Choose a design. It opens as a project of its own.
 
 An empty drawing also offers six of them under **Or start from**.
 
@@ -42,4 +43,4 @@ It lands beside what you have drawn, and is one step to undo. NexMap also keeps 
 
 Any project can be a starting point. In the project library, right-click it and choose **Duplicate**. The copy is a project of its own, with none of the first one's history.
 
-For a team, keep a project with your usual layers, VLANs and [rules](rules.md) in it, and duplicate that. Racks have [ready-made ones](rack-gear.md#complete-racks) too, and **Clone this rack** copies one you made.
+For a team, keep a project with your usual layers, VLANs and [rules](rules.md) in it, and duplicate that. [Rack designs](rack-designer.md#start-a-rack-design) have ready-made ones too, and **Clone this rack** copies one you made.

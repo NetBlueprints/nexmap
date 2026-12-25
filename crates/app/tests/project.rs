@@ -148,7 +148,7 @@ async fn the_opening_is_shown_once_and_its_drawing_is_kept(cx: &mut TestAppConte
     let (window, shell) = start(cx);
     settle(&store, cx).await;
     assert!(!shell.read_with(cx, |shell, _| shell.is_open()));
-    for _ in 0..5 {
+    for _ in 0..6 {
         cx.simulate_keystrokes(window.into(), "enter");
     }
     settle(&store, cx).await;

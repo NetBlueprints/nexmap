@@ -49,12 +49,14 @@ use crate::{
 pub enum RackEvent {
     /// Leave the project for the home screen.
     GoHome,
-    /// Show the network diagram of the same project.
-    OpenDiagram,
+    Save,
     /// Show one device in the network diagram.
     ShowOnDiagram(Id),
     /// Hand off one rack, or all of them: the drawing, or the list that is open.
-    Export { rack: Option<Id>, list: Option<Schedule> },
+    Export {
+        rack: Option<Id>,
+        list: Option<Schedule>,
+    },
 }
 
 /// What the colours on the gear stand for.
@@ -183,6 +185,10 @@ pub(super) struct Readout {
 /// The rack designer. It shares its [`Session`] with the network editor.
 pub struct RackDesigner {
     pub(super) session: Entity<Session>,
+    /// The project is only racks, so nothing here talks of a diagram.
+    pub(super) alone: bool,
+    /// What the shell says about saving, when it knows more than "not saved yet".
+    pub(super) save_note: Option<(Tone, SharedString)>,
     pub(super) floor: Rc<Floor>,
     pub(super) work: Option<Rc<Work>>,
     thinking: Task<()>,
@@ -288,6 +294,8 @@ impl RackDesigner {
         let mut this = Self {
             rack: floor.racks.first().cloned(),
             single: floor.racks.len() == 1,
+            alone: !nexmap_library::Shape::has_network(&floor.document),
+            save_note: None,
             session,
             floor,
             work: None,
@@ -357,6 +365,24 @@ impl RackDesigner {
         });
         this.think(cx);
         this
+    }
+
+    /// Whether the project is only racks.
+    pub fn set_alone(&mut self, alone: bool, cx: &mut Context<Self>) {
+        if self.alone != alone {
+            self.alone = alone;
+            cx.notify();
+        }
+    }
+
+    pub fn is_alone(&self) -> bool {
+        self.alone
+    }
+
+    /// Replaces what is said about saving. `None` goes back to working it out.
+    pub fn set_save_note(&mut self, note: Option<(Tone, SharedString)>, cx: &mut Context<Self>) {
+        self.save_note = note;
+        cx.notify();
     }
 
     // ---- what the document says ------------------------------------------
@@ -1117,6 +1143,16 @@ impl RackDesigner {
         self.start_run(ends.0, ends.1, colour);
         self.choose_cable(cable.clone(), cx);
         Some(cable)
+    }
+
+    /// Looks at a cable, in the rack its first end is in.
+    pub fn show_cable(&mut self, cable: Id, cx: &mut Context<Self>) {
+        let end = self.document().rack_cables.get(cable.as_str()).map(|c| c.a_end.device_id.clone());
+        let rack = end.and_then(|d| self.floor.device(&d)?.rack_id.clone());
+        if let Some(rack) = rack {
+            self.go_to_rack(rack, cx);
+        }
+        self.choose_cable(cable, cx);
     }
 
     pub(super) fn choose_cable(&mut self, cable: Id, cx: &mut Context<Self>) {

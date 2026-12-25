@@ -9,8 +9,7 @@ use std::{
 use gpui_kit::{Image, ImageFormat, SharedString};
 use jiff::{Timestamp, tz::TimeZone};
 use nexmap_art::Icon;
-use nexmap_engine::LengthUnit;
-use nexmap_engine::topology::{display_name, is_parked};
+use nexmap_engine::{LengthUnit, topology::display_name};
 use nexmap_export::{
     Export, Stamp,
     config::{self, Configs, Fit, Syntax},
@@ -458,6 +457,12 @@ impl Choices {
             return Some(("There are no racks yet", "Add a rack in the rack designer. It will show here."));
         }
         match self.kind {
+            Kind::Diagram | Kind::Pdf | Kind::Viewer if !design.racks.is_empty() && !design.is_drawn() => {
+                Some((
+                    "This design is only racks",
+                    "Rack drawing and Install packet have them, ready to hand over.",
+                ))
+            }
             Kind::Diagram | Kind::Pdf | Kind::Viewer | Kind::Inventory | Kind::SafeCopy
                 if design.devices.is_empty() && design.objects.is_empty() =>
             {
@@ -637,9 +642,8 @@ fn sketch(design: &Document, choices: &Choices) -> Result<Shown, String> {
 
 /// A small picture of a whole design: its diagram, or its racks if that is all it has.
 pub fn preview(design: &Document) -> Result<Option<Shown>, String> {
-    let drawn = !design.objects.is_empty() || design.devices.iter().any(|d| !is_parked(d));
     let choices = Choices::default();
-    if drawn {
+    if design.is_drawn() {
         sketch(design, &choices).map(Some)
     } else if design.racks.is_empty() {
         Ok(None)
@@ -709,7 +713,7 @@ pub fn view(design: &Document, choices: &Choices) -> Result<View, String> {
         }
         Kind::Documentation => View::Document {
             outline: Arc::new(document::outline(design, choices.stamp())),
-            picture: if design.devices.is_empty() { None } else { Some(sketch(design, choices)?) },
+            picture: if design.is_drawn() { Some(sketch(design, choices)?) } else { preview(design)? },
         },
         Kind::Inventory
         | Kind::Links
@@ -824,11 +828,13 @@ fn contents(design: &Document, choices: &Choices) -> Vec<(SharedString, SharedSt
             }
             .into(),
         ),
-        ("diagram.svg, .png, .pdf".into(), "The diagram, as you set it here".into()),
         ("documentation.html, .md".into(), "The design as built".into()),
         ("inventory.csv".into(), devices.into()),
-        ("links.csv".into(), count(design.links.len(), "link", "links").into()),
     ];
+    if !document::is_only_racks(design) {
+        files.insert(1, ("diagram.svg, .png, .pdf".into(), "The diagram, as you set it here".into()));
+        files.push(("links.csv".into(), count(design.links.len(), "link", "links").into()));
+    }
     if !design.invariants.is_empty() || !design.custom_rules.is_empty() {
         files.push(("rules.csv".into(), "Your rules, and whether each holds".into()));
     }

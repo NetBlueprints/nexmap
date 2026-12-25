@@ -400,6 +400,12 @@ impl CustomRule {
 }
 
 impl Document {
+    /// Whether there is anything to see on the diagram. A design that is only racks has
+    /// nothing there.
+    pub fn is_drawn(&self) -> bool {
+        self.devices.iter().any(|d| !d.is_parked()) || self.objects.iter().any(CanvasObject::is_on_diagram)
+    }
+
     pub fn new(name: impl Into<String>) -> Self {
         let now = now();
         Self {

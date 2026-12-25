@@ -21,7 +21,8 @@ use crate::{
     project::Project,
     rack::{AddToDiagram, Added, RackDesigner},
     settings::{self, Section, SettingsEvent, SettingsView},
-    shell::{Design, Shell, Side, Stage, Then, choose_start},
+    shell::{Design, Shell, Side, Stage, Then},
+    start::{self, Chosen, Making, Starts},
 };
 
 /// Sets up what works everywhere. The shell calls it at start-up.
@@ -29,6 +30,7 @@ pub fn init(cx: &mut App) {
     palette::init(cx);
     overlay::init(cx);
     present::init(cx);
+    start::init(cx);
     keys::bind(
         cx,
         "Shell",
@@ -108,8 +110,8 @@ impl Shell {
     }
 
     pub(crate) fn show_menus(&self, cx: &mut Context<Self>) {
-        let scope = self.scope();
-        cx.defer(move |cx| menus::show(scope, cx));
+        let (scope, alone) = (self.scope(), self.alone(cx).is_some());
+        cx.defer(move |cx| menus::show(scope, alone, cx));
     }
 
     /// Forgets what was in front, because what was behind it has gone.
@@ -213,6 +215,7 @@ impl Shell {
         let around = Around {
             document: Some(session.document().clone()),
             selection: session.selection().clone(),
+            alone: self.alone(cx),
             current: design.project.as_ref().map(|p| p.read(cx).id().clone()),
             ..Around::new(self.scope())
         };
@@ -262,16 +265,49 @@ impl Shell {
                 self.turn_to(Side::Diagram, window, cx);
                 diagram.update(cx, |diagram, cx| diagram.show_view(&id, cx));
             }
-            Choice::Rack(id) => {
-                self.turn_to(Side::Racks, window, cx);
-                if let Some(racks) = self.design().and_then(|d| d.racks.clone()) {
-                    racks.update(cx, |racks: &mut RackDesigner, cx| racks.show_rack(id, cx));
-                }
-            }
+            Choice::Rack(id) => self.show_the_rack(id, window, cx),
             Choice::Rule(rule) => {
                 self.turn_to(Side::Diagram, window, cx);
                 diagram.update(cx, |diagram, cx| diagram.add_rule(*rule, cx));
             }
+        }
+    }
+
+    /// Goes to something a search found: a rack, a device, or whatever else there is.
+    pub(crate) fn show_object(&mut self, id: Id, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(design) = self.design() else { return };
+        let session = design.session.clone();
+        let document = session.read(cx).document();
+        if !crate::shell::holds(document, &id) {
+            let text = "What this is about is no longer in the design.";
+            return window.push_notification(Notification::info(text), cx);
+        }
+        let device = document.devices.get(id.as_str());
+        let in_racks = device.is_some_and(nexmap_engine::topology::is_parked);
+        if document.racks.contains(id.as_str()) {
+            self.show_the_rack(id, window, cx);
+        } else if in_racks {
+            self.show_device(id, window, cx);
+        } else {
+            self.turn_to(Side::Diagram, window, cx);
+            session.update(cx, |session, cx| session.select([id].into(), false, cx));
+        }
+    }
+
+    /// Goes to something in the racks that has changed.
+    pub(crate) fn show_changed(&mut self, id: Id, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(racks) = self.design().and_then(|d| d.racks.clone()) else { return };
+        if self.design().is_some_and(|d| d.session.read(cx).document().rack_cables.contains(id.as_str())) {
+            racks.update(cx, |racks, cx| racks.show_cable(id, cx));
+        } else {
+            self.show_object(id, window, cx);
+        }
+    }
+
+    fn show_the_rack(&mut self, id: Id, window: &mut Window, cx: &mut Context<Self>) {
+        self.turn_to(Side::Racks, window, cx);
+        if let Some(racks) = self.design().and_then(|d| d.racks.clone()) {
+            racks.update(cx, |racks: &mut RackDesigner, cx| racks.show_rack(id, cx));
         }
     }
 
@@ -489,12 +525,22 @@ impl Shell {
 
     // ---------- wiring ----------
 
-    fn new_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.is_busy(window, cx) && self.presentation().is_none() {
-            self.uncover(window, cx);
-            self.keep(cx);
-            choose_start(window, cx);
+    /// Asks what to make, or where to begin with what was asked for.
+    pub fn begin(&mut self, making: Option<Making>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_busy(window, cx) || self.presentation().is_some() {
+            return;
         }
+        self.keep(cx);
+        let view = cx.new(|cx| Starts::new(making, cx));
+        let events = vec![
+            self.dismisses(&view, window, cx),
+            cx.subscribe_in(&view, window, |this, _, Chosen { document, making }, window, cx| {
+                this.uncover(window, cx);
+                start::remember(*making, cx);
+                this.create_as(document.clone(), Some(*making), window, cx);
+            }),
+        ];
+        self.cover(view, events, window, cx);
     }
 
     pub(crate) fn listen(&self, el: Div, cx: &mut Context<Self>) -> Div {
@@ -523,7 +569,13 @@ impl Shell {
             .on_action(cx.listener(|this, _: &ReportProblem, window, cx| this.open_report(None, window, cx)))
             .on_action(cx.listener(|this, _: &ShowOutline, window, cx| this.open_outline(window, cx)))
             .on_action(cx.listener(|this, _: &Present, window, cx| this.start_presenting(window, cx)))
-            .on_action(cx.listener(|this, _: &NewProject, window, cx| this.new_project(window, cx)))
+            .on_action(cx.listener(|this, _: &NewProject, window, cx| this.begin(None, window, cx)))
+            .on_action(cx.listener(|this, _: &NewDiagram, window, cx| {
+                this.begin(Some(Making::Network), window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &NewRackDesign, window, cx| {
+                this.begin(Some(Making::Racks), window, cx);
+            }))
             .on_action(cx.listener(|this, _: &OpenFile, window, cx| {
                 if !this.is_busy(window, cx) {
                     this.open_file(window, cx);

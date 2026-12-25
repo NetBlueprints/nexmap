@@ -6,27 +6,28 @@ use gpui_kit::{Action, App, Global, Menu, MenuItem, OsAction, SystemMenuType};
 use crate::{editor as e, home as h, keys as k, palette::commands::Scope, rack, transfer};
 
 /// What is on screen, which decides what Undo in the menu undoes.
-struct Shown(Scope);
+struct Shown(Scope, bool);
 
 impl Global for Shown {}
 
 /// Shows the menus that suit what is on screen.
-pub fn show(scope: Scope, cx: &mut App) {
-    if cx.try_global::<Shown>().is_none_or(|shown| shown.0 != scope) {
-        cx.set_global(Shown(scope));
+pub fn show(scope: Scope, alone: bool, cx: &mut App) {
+    if cx.try_global::<Shown>().is_none_or(|shown| (shown.0, shown.1) != (scope, alone)) {
+        cx.set_global(Shown(scope, alone));
         refresh(cx);
     }
 }
 
 /// Makes the menus again, for when shortcuts have changed.
 pub fn refresh(cx: &mut App) {
-    let Some(Shown(scope)) = cx.try_global::<Shown>() else { return };
-    let menus = menus(*scope);
+    let Some(Shown(scope, alone)) = cx.try_global::<Shown>() else { return };
+    let menus = menus(*scope, *alone);
     cx.set_menus(menus);
 }
 
-/// The menus for one part of the app. What does not work there is left out.
-pub fn menus(scope: Scope) -> Vec<Menu> {
+/// The menus for one part of the app. What does not work there is left out, and so is what
+/// joins the two sides while a design has only one: `alone`.
+pub fn menus(scope: Scope, alone: bool) -> Vec<Menu> {
     let item = |name: &'static str, action: Box<dyn Action>| MenuItem::Action {
         name: name.into(),
         action,
@@ -62,6 +63,8 @@ pub fn menus(scope: Scope) -> Vec<Menu> {
     ];
     let mut file = vec![
         item("New Project\u{2026}", Box::new(k::NewProject)),
+        item("New Network Diagram\u{2026}", Box::new(k::NewDiagram)),
+        item("New Rack Design\u{2026}", Box::new(k::NewRackDesign)),
         item("Open\u{2026}", Box::new(k::OpenFile)),
     ];
     if design {
@@ -133,7 +136,7 @@ pub fn menus(scope: Scope) -> Vec<Menu> {
             item("Panels", Box::new(e::TogglePanel)),
             item("Inspector", Box::new(e::ToggleInspector)),
             rule(),
-            item("Racks", Box::new(k::OpenRacks)),
+            item(if alone { "Add Racks" } else { "Racks" }, Box::new(k::OpenRacks)),
         ],
         Scope::Racks => vec![
             item("Fit to Window", Box::new(rack::Fit)),
@@ -145,7 +148,7 @@ pub fn menus(scope: Scope) -> Vec<Menu> {
             item("Names", Box::new(rack::ToggleNames)),
             item("Cables", Box::new(rack::ToggleCables)),
             rule(),
-            item("Diagram", Box::new(k::OpenDiagram)),
+            item(if alone { "Add a Network Diagram" } else { "Diagram" }, Box::new(k::OpenDiagram)),
         ],
         _ => vec![
             item("Overview", Box::new(h::ShowOverview)),
@@ -184,12 +187,13 @@ pub fn menus(scope: Scope) -> Vec<Menu> {
             rule(),
             item("Edit as Text", Box::new(e::OpenNexText)),
             item("Compare Versions", Box::new(e::CompareVersions)),
-            rule(),
-            item("Add Rack Gear\u{2026}", Box::new(k::AddRackGear)),
         ]));
+        if !alone && let Some(design) = all.last_mut() {
+            design.items.extend([rule(), item("Add Rack Gear\u{2026}", Box::new(k::AddRackGear))]);
+        }
     }
     if racks {
-        all.push(Menu::new("Rack").items([
+        let mut items = vec![
             item("Add a Rack\u{2026}", Box::new(rack::AddRack)),
             item("Clone This Rack", Box::new(rack::CloneRack)),
             item("Paste a Parts List\u{2026}", Box::new(rack::PasteParts)),
@@ -197,7 +201,11 @@ pub fn menus(scope: Scope) -> Vec<Menu> {
             item("Cable Tool", Box::new(rack::UseCableTool)),
             item("Connect Ports\u{2026}", Box::new(rack::ConnectPorts)),
             item("Continue the Run", Box::new(rack::ContinueRun)),
-            item("Patch from the Diagram\u{2026}", Box::new(rack::PatchFromDiagram)),
+        ];
+        if !alone {
+            items.push(item("Patch from the Diagram\u{2026}", Box::new(rack::PatchFromDiagram)));
+        }
+        items.extend([
             rule(),
             item("Add a Note", Box::new(rack::AddNote)),
             item("Add a Title Block", Box::new(rack::AddTitleBlock)),
@@ -207,10 +215,15 @@ pub fn menus(scope: Scope) -> Vec<Menu> {
             item("Power Cords", Box::new(rack::ShowCords)),
             item("Power Strips", Box::new(rack::ShowStrips)),
             item("Materials", Box::new(rack::ShowMaterials)),
-            item("Drawn Against Patched", Box::new(rack::ShowCompare)),
-            rule(),
-            item("Add Gear to the Diagram\u{2026}", Box::new(k::AddRackGear)),
-        ]));
+        ]);
+        if !alone {
+            items.extend([
+                item("Drawn Against Patched", Box::new(rack::ShowCompare)),
+                rule(),
+                item("Add Gear to the Diagram\u{2026}", Box::new(k::AddRackGear)),
+            ]);
+        }
+        all.push(Menu::new("Rack").items(items));
     }
     all.push(
         Menu::new("Window").items([item("Minimise", Box::new(k::Minimise)), item("Zoom", Box::new(k::Zoom))]),

@@ -78,7 +78,7 @@ On a Mac the command is `shasum -a 256 -c SHA256SUMS`. It also complains about t
 
 ## The first time you open it
 
-NexMap shows a short opening. Press and hold the light in the middle, or choose **Skip**. Then it asks three things: what to call you, what you will map first, and how the app should look. From the second answer it makes a first drawing to suit.
+NexMap shows a short opening. Press and hold the light in the middle, or choose **Skip**. Then it asks four things: what to call you, what you would like to make, what it is for, and how the app should look. From the second and third answers it makes a first design to suit: a network diagram, a rack design or both.
 
 Your name appears on drawings you export. It never leaves this computer. You can change every answer later in [Settings](settings.md), and see the opening again there.
 

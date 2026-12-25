@@ -406,7 +406,10 @@ impl Panel {
     fn tabs(&self, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme();
         let (muted, ink, ring, border) = (theme.muted_foreground, theme.foreground, theme.ring, theme.border);
-        let tabs = Tab::ALL.map(|tab| {
+        // A design without racks has nothing to say about them until someone asks.
+        let racks = !self.session.read(cx).document().racks.is_empty() || self.tab == Tab::Racks;
+        let shown = Tab::ALL.into_iter().filter(|tab| *tab != Tab::Racks || racks);
+        let tabs = shown.map(|tab| {
             let on = self.is_open(tab);
             let count = self.count(tab, cx).map(|(n, worst)| {
                 let colour = worst.map_or(muted, |s| super::inspector::tone_of(s).colour(cx));
@@ -462,7 +465,7 @@ impl Panel {
                     .min_w_0()
                     .h_full()
                     .overflow_x_scroll()
-                    .children(tabs),
+                    .children(tabs.collect::<Vec<_>>()),
             )
             .when(filters, |el| {
                 el.child(

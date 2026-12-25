@@ -24,7 +24,7 @@ use super::{
     MoveTaskDown, MoveTaskUp,
     change::Said,
     clock::Clock,
-    data::{ago, count, day, due_words, grouped, overdue},
+    data::{Kind, ago, day, due_words, grouped, in_words, overdue},
     dialog::{Answer, Ask, field},
     menu::{self, item},
     pieces::{
@@ -763,9 +763,17 @@ impl Drawer {
             .child(
                 div()
                     .flex()
-                    .child(figure("Devices", counts.map(|c| c.devices), false))
-                    .child(figure("Links", counts.map(|c| c.links), false))
-                    .child(figure("Racks", counts.map(|c| c.racks), false))
+                    .map(|el| match Kind::of(project) {
+                        // Links are drawn on a diagram, and this has none.
+                        Some(Kind::Racks) => el
+                            .child(figure("Racks", counts.map(|c| c.racks), false))
+                            .child(figure("Units used", project.shape.map(|s| s.units), false))
+                            .child(figure("Devices", counts.map(|c| c.devices), false)),
+                        _ => el
+                            .child(figure("Devices", counts.map(|c| c.devices), false))
+                            .child(figure("Links", counts.map(|c| c.links), false))
+                            .child(figure("Racks", counts.map(|c| c.racks), false)),
+                    })
                     .child(figure(
                         "Open issues",
                         project.open_issues,
@@ -1133,9 +1141,7 @@ impl Drawer {
                     day(clock.date(version.created_at), clock.today),
                     clock.time(version.created_at)
                 );
-                let detail = version.counts.map(|c| {
-                    format!("{}, {}", count(c.devices as usize, "device"), count(c.links as usize, "link"))
-                });
+                let detail = version.counts.map(in_words);
                 let (project, id, again) = (project.id.clone(), version.id.clone(), version.clone());
                 let gone = version.clone();
                 div()

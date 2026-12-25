@@ -18,6 +18,7 @@ use super::{
 };
 use crate::{
     audio::{self, Sound},
+    start::Making,
     theme::{MONO, SANS},
 };
 
@@ -32,6 +33,7 @@ actions!(intro, [Advance, Back, Skip]);
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Choices {
     pub name: String,
+    pub making: Making,
     pub place: Place,
     pub look: Look,
     pub quiet: bool,
@@ -61,12 +63,23 @@ impl Place {
 
     const ALL: [Self; 5] = [Self::Home, Self::Office, Self::Campus, Self::DataCentre, Self::Learning];
 
-    fn words(self) -> (&'static str, &'static str) {
+    fn words(self, making: Making) -> (&'static str, &'static str) {
+        let racks = making == Making::Racks;
+        let pick = |network, rack| if racks { rack } else { network };
         match self {
-            Self::Home => ("A home", "Wi-Fi, a few computers, maybe a lab"),
-            Self::Office => ("An office", "Switches, phones, printers, guests"),
-            Self::Campus => ("Several sites", "Buildings, floors, links between them"),
-            Self::DataCentre => ("Racks and servers", "Rows, power, cabling, spines"),
+            Self::Home => {
+                ("A home", pick("Wi-Fi, a few computers, maybe a lab", "A small cabinet on the wall"))
+            }
+            Self::Office => {
+                ("An office", pick("Switches, phones, printers, guests", "A wall rack in a cupboard"))
+            }
+            Self::Campus => (
+                "Several sites",
+                pick("Buildings, floors, links between them", "A small rack at each of them"),
+            ),
+            Self::DataCentre => {
+                ("A data centre", pick("Rows, power, cabling, spines", "A row of full-size racks"))
+            }
             Self::Learning => ("I am learning", "Start small and see how it works"),
         }
     }
@@ -106,7 +119,16 @@ impl Look {
     }
 }
 
-const QUESTIONS: usize = 3;
+const QUESTIONS: usize = 4;
+
+/// What to make, as the opening words it.
+fn making_words(making: Making) -> (&'static str, &'static str) {
+    match making {
+        Making::Network => ("A network diagram", "What is connected to what"),
+        Making::Racks => ("A rack design", "Gear in racks, with power and cables"),
+        Making::Both => ("Both together", "One project, seen from two sides"),
+    }
+}
 
 /// Sent once, when the opening is over or skipped.
 pub struct Finished(pub Choices);
@@ -333,9 +355,14 @@ impl Intro {
                 "What should we call you?",
                 "It appears on drawings you export. It never leaves this computer.",
             ),
-            1 => (
-                "What will you map first?",
-                "We will set up a first drawing to match. You can change everything.",
+            1 => ("What would you like to make?", "Each has a designer of its own. You can use both later."),
+            2 => (
+                match self.choices.making {
+                    Making::Network => "What will you map first?",
+                    Making::Racks => "Where will the racks stand?",
+                    Making::Both => "What is it for?",
+                },
+                "We will set up a first design to match. You can change everything.",
             ),
             _ => ("How should it look?", "You can switch at any time from the sidebar."),
         };
@@ -347,9 +374,18 @@ impl Intro {
         let body = match self.question {
             0 => div().child(Input::new(&self.name).large().aria_label("Your name")).into_any_element(),
             1 => self
-                .options(Place::ALL.map(|p| (p.words(), self.choices.place == p)), cx, |this, i| {
-                    this.choices.place = Place::ALL[i];
+                .options(Making::ALL.map(|m| (making_words(m), self.choices.making == m)), cx, |this, i| {
+                    this.choices.making = Making::ALL[i]
                 })
+                .into_any_element(),
+            2 => self
+                .options(
+                    Place::ALL.map(|p| (p.words(self.choices.making), self.choices.place == p)),
+                    cx,
+                    |this, i| {
+                        this.choices.place = Place::ALL[i];
+                    },
+                )
                 .into_any_element(),
             _ => self
                 .options(Look::ALL.map(|l| (l.words(), self.choices.look == l)), cx, |this, i| {
@@ -407,7 +443,7 @@ impl Intro {
                             .child(
                                 button::Button::new("intro-next")
                                     .map(button::ButtonVariants::primary)
-                                    .label(if last { "Open my map" } else { "Continue" })
+                                    .label(if last { "Open my design" } else { "Continue" })
                                     .on_click(cx.listener(|this, _, window, cx| this.advance(window, cx))),
                             ),
                     ),
@@ -424,6 +460,7 @@ impl Intro {
             |(i, ((title, detail), chosen))| {
                 div()
                     .id(("intro-option", i))
+                    .debug_selector(move || format!("intro-option-{i}"))
                     .role(Role::RadioButton)
                     .aria_label(title)
                     .aria_selected(chosen)

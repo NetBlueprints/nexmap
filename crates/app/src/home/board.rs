@@ -11,7 +11,7 @@ use nexmap_art::Icon;
 use nexmap_library::{Project, Status};
 
 use super::{
-    data::count,
+    data::{count, holds},
     pieces::{dot, key, mono, panel, quiet, scrolls, status_tone},
     view::{Dragged, Home},
 };
@@ -131,12 +131,7 @@ impl Home {
         let under = match () {
             () if project.missing => quiet("File not found", cx).text_color(signal.bad),
             () if project.has_draft => quiet("Unsaved work", cx).text_color(signal.warning),
-            () => quiet(
-                project.client.clone().unwrap_or_else(|| {
-                    project.counts.map_or("Protected".into(), |c| count(c.devices as usize, "device"))
-                }),
-                cx,
-            ),
+            () => quiet(project.client.clone().unwrap_or_else(|| holds(project)), cx),
         };
         let el = div()
             .id(key("project", &project.id))

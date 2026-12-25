@@ -17,7 +17,7 @@ use nexmap_library::{Project, ProjectSort, Status};
 use nexmap_model::Id;
 
 use super::{
-    data::{Need, ago, count, due_words, grouped, overdue},
+    data::{Kind, Need, ago, count, due_words, grouped, holds, overdue},
     drawer::Tab,
     menu,
     pieces::{
@@ -158,6 +158,29 @@ impl Home {
                     })
                 })
         };
+        let by_kind = {
+            let (home, now) = (home.clone(), self.filter.kind);
+            Button::new("filter-kind")
+                .label(now.map_or("Kind", Kind::label))
+                .selected(now.is_some())
+                .dropdown_caret(true)
+                .dropdown_menu(move |menu, _, _| {
+                    let menu = menu.item(
+                        menu::item("Any kind", &home, |home, window, cx| {
+                            home.narrow(|f| f.kind = None, window, cx);
+                        })
+                        .checked(now.is_none()),
+                    );
+                    Kind::ALL.into_iter().fold(menu, |menu, kind| {
+                        menu.item(
+                            menu::item(kind.label(), &home, move |home, window, cx| {
+                                home.narrow(|f| f.kind = Some(kind), window, cx);
+                            })
+                            .checked(now == Some(kind)),
+                        )
+                    })
+                })
+        };
         let by_order = Button::new("sort")
             .icon(icon(Icon::Sort).size(px(14.)))
             .when(!small, |b| b.label(sort.label()))
@@ -192,8 +215,10 @@ impl Home {
                         .aria_label("Filter by name or client"),
                 ),
             )
+            .child(by_kind)
             .child(by_status)
-            .when(!self.data.tags.is_empty(), |el| el.child(by_tag))
+            // A small window has them in the rail alone.
+            .when(!self.data.tags.is_empty() && !small, |el| el.child(by_tag))
             .child(by_need)
             .when(self.filter.narrows(), |el| {
                 el.child(
@@ -221,6 +246,7 @@ impl Home {
             |f| {
                 f.status = None;
                 f.need = None;
+                f.kind = None;
                 f.words.clear();
             },
             window,
@@ -342,6 +368,9 @@ impl Home {
     /// A project in a sentence, for screen readers.
     fn spoken(&self, project: &Project) -> String {
         let mut words = vec![project.name.clone(), project.status.label().to_owned()];
+        if let Some(kind) = Kind::of(project) {
+            words.extend([kind.label().to_lowercase(), holds(project)]);
+        }
         if project.pinned {
             words.push("pinned".into());
         }
@@ -456,6 +485,10 @@ impl Home {
                     img(picture).size_full().object_fit(ObjectFit::Cover).into_any_element()
                 }
                 Cover::Drawn(drawing) => sketch(drawing).into_any_element(),
+                Cover::Racks(racks) => {
+                    let inset = if large { 14. } else { 10. };
+                    div().size_full().pt(px(inset)).px_4().child(racks.picture(8.)).into_any_element()
+                }
                 Cover::Blank => {
                     sign(Icon::Topology, "Nothing drawn yet", muted.opacity(0.7)).into_any_element()
                 }
@@ -512,10 +545,12 @@ impl Home {
             .client
             .clone()
             .or_else(|| project.folder.as_ref().map(|f| self.data.folder_path(f)))
-            .unwrap_or_else(|| match project.counts {
-                Some(c) => count(c.devices as usize, "device"),
-                None => "Protected".into(),
-            });
+            .map(|under| match project.counts {
+                Some(_) => format!("{under} \u{b7} {}", holds(project)),
+                None => under,
+            })
+            .unwrap_or_else(|| holds(project));
+        let kind = Kind::of(project);
         let flags = div()
             .absolute()
             .left_2()
@@ -599,7 +634,19 @@ impl Home {
                                 el.child(icon(Icon::Pin).size(px(13.)).text_color(signal.spark))
                             }),
                     )
-                    .child(quiet(under, cx).truncate())
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .children(kind.map(|k| {
+                                icon(k.icon())
+                                    .size(px(12.))
+                                    .flex_none()
+                                    .text_color(cx.theme().muted_foreground)
+                            }))
+                            .child(quiet(under, cx).min_w_0().truncate()),
+                    )
                     .child(div().flex_1())
                     .child(
                         div()
@@ -736,6 +783,9 @@ impl Home {
                     .flex()
                     .items_center()
                     .gap_1p5()
+                    .children(
+                        Kind::of(project).map(|k| icon(k.icon()).size(px(13.)).flex_none().text_color(muted)),
+                    )
                     .child(
                         div()
                             .min_w_0()

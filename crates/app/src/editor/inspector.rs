@@ -440,7 +440,10 @@ impl Inspector {
         if device.rack_id.is_some() {
             rack.push(self.field(Field::RackUnit, ids, window, cx));
         }
-        out.push(self.section("Rack", None, |_| rack, cx));
+        // A design that is only a network says nothing of racks.
+        if device.rack_id.is_some() || !document.racks.is_empty() {
+            out.push(self.section("Rack", None, |_| rack, cx));
+        }
 
         let asset = vec![
             self.status_choice(ids, cx).into_any_element(),

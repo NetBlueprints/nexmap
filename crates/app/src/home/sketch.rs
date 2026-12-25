@@ -30,7 +30,14 @@ pub struct Sketch {
     hub: Option<usize>,
 }
 
-impl Sketch {
+/// What a cover shows: the diagram, or the racks of a design that is only racks.
+pub enum Drawing {
+    Diagram(Sketch),
+    /// The design, with no more in it than the picture needs.
+    Racks(Box<Document>),
+}
+
+impl Drawing {
     /// Reads a project's file. `None` if there is nothing to draw, or it cannot be read.
     pub fn read(path: &Path) -> Option<Self> {
         let mut bytes = Vec::new();
@@ -42,6 +49,16 @@ impl Sketch {
         Self::of(&nexmap_model::load_any(&bytes).ok()?.document)
     }
 
+    pub fn of(document: &Document) -> Option<Self> {
+        match Sketch::of(document) {
+            Some(sketch) => Some(Self::Diagram(sketch)),
+            None if document.racks.is_empty() => None,
+            None => Some(Self::Racks(Box::new(crate::rack::cut_down(document)))),
+        }
+    }
+}
+
+impl Sketch {
     pub fn of(document: &Document) -> Option<Self> {
         // Gear that is only in a rack has no place on the diagram.
         let mut document = document.clone();
@@ -184,7 +201,23 @@ fn paint(drawing: &Sketch, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut
 mod tests {
     use nexmap_model::{Device, DeviceType, Document, Link};
 
-    use super::{MAX_DEVICES, Sketch};
+    use super::{Drawing, MAX_DEVICES, Sketch};
+
+    #[test]
+    fn the_cover_of_a_rack_design_is_its_racks() {
+        let mut document = nexmap_rack::rooms::ROOMS[4].document(Default::default());
+        let Some(Drawing::Racks(small)) = Drawing::of(&document) else { panic!("not the racks") };
+        assert_eq!((small.racks.len(), small.devices.len()), (4, document.devices.len()));
+        // Notes on a rack are no diagram.
+        let rack = document.racks.ids().next().cloned().expect("a rack");
+        nexmap_rack::notes::add(&mut document, rack.as_str(), None, "Mind the step", "");
+        assert!(matches!(Drawing::of(&document), Some(Drawing::Racks(_))));
+        let both = nexmap_rack::rooms::Ready::Room(&nexmap_rack::rooms::ROOMS[4])
+            .on_both_sides(Default::default())
+            .expect("it has cables");
+        assert!(matches!(Drawing::of(&both), Some(Drawing::Diagram(_))));
+        assert!(Drawing::of(&Document::new("Blank")).is_none());
+    }
 
     #[test]
     fn a_cover_shows_the_design_and_finds_its_hub() {

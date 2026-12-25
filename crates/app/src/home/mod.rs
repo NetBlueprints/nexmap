@@ -13,7 +13,7 @@ mod projects;
 mod rail;
 #[cfg(feature = "frames")]
 mod shots;
-mod sketch;
+pub(crate) mod sketch;
 mod tasks;
 mod trash;
 mod view;

@@ -370,6 +370,7 @@ impl Canvas {
         let art = nexmap_art::scene_svg(nexmap_art::Scene::EmptyCanvas, art);
         let art = std::sync::Arc::new(Image::from_bytes(ImageFormat::Svg, art.into_bytes()));
         let muted = theme.muted_foreground;
+        let gear = nexmap_rack::onto_diagram::waiting(self.session.read(cx).document()).next().is_some();
         let starters = ["home", "small-office", "redundant-office", "campus", "leaf-spine", "hybrid-cloud"];
         let starters =
             nexmap_plan::templates::TEMPLATES.iter().filter(|t| starters.contains(&t.key)).map(|t| {
@@ -399,6 +400,21 @@ impl Canvas {
                 .child(div().text_sm().text_center().text_color(muted).child(
                     "Drag a device here from the library, or double-click anywhere to add one by name.",
                 ))
+                .when(gear, |el| {
+                    el.child(
+                        div().pt_3().occlude().child(
+                            Button::new("welcome-gear")
+                                .debug_selector(|| "welcome-gear".into())
+                                .primary()
+                                .small()
+                                .icon(icon(Icon::Rack))
+                                .label("Put your rack gear on it")
+                                .on_click(|_, window, cx| {
+                                    window.dispatch_action(Box::new(crate::keys::AddRackGear), cx);
+                                }),
+                        ),
+                    )
+                })
                 .child(div().pt_4().child(eyebrow("Or start from", cx)))
                 .child(
                     div().pt_1().flex().flex_wrap().justify_center().gap_1p5().occlude().children(starters),

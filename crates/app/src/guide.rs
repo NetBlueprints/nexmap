@@ -20,6 +20,7 @@ use nexmap_model::{Document, RuleKind};
 use nexmap_plan::{colour::ColourBy, nextext, templates::TEMPLATES};
 use nexmap_rack::{
     catalogue::{GEAR, Group, RACK_KINDS},
+    rooms::{ROOMS, plain_name},
     templates::TEMPLATES as RACK_TEMPLATES,
 };
 use serde_json::Value;
@@ -27,9 +28,10 @@ use serde_json::Value;
 use crate::{
     editor::{DEVICE_GROUPS, HARDWARE, SCORE_EXPLAINED, Tab, device_types},
     help::{BY_HAND, GLOSSARY, HelpPage},
-    home::data::Need,
+    home::data::{Kind, Need},
     palette::commands::{Command, Needs, Scope},
     settings::{self, keymap},
+    start::Making,
     transfer::{EXPORTS, ExportKind},
 };
 
@@ -512,6 +514,18 @@ fn everything_else_the_app_offers_is_in_the_guide() {
     }
     for sort in ProjectSort::ALL {
         missing.need(&pages, "library.md", "the order", sort.label());
+    }
+    for kind in Kind::ALL {
+        missing.need(&pages, "library.md", "the kind of project", kind.label());
+    }
+    for making in Making::ALL {
+        missing.need(&pages, "getting-started.md", "the choice", making.name());
+    }
+    for room in &ROOMS {
+        missing.need(&pages, "rack-designer.md", "the starting point", room.label);
+    }
+    for kind in &RACK_KINDS {
+        missing.need(&pages, "rack-designer.md", "the empty rack", plain_name(kind));
     }
     for need in Need::ALL {
         missing.need(&pages, "library.md", "the filter", need.label());

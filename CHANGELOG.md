@@ -4,7 +4,29 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## 0.3.1
 
-Things that did not work as they should, and cable lengths in metres.
+Two designers side by side, things that did not work as they should, and cable lengths in
+metres.
+
+### Network diagrams and rack designs
+
+- **New project asks what you want to make**: a network diagram, a rack design, or both
+  together. Then it offers what fits: ready-made networks, or empty floor cabinets, wall
+  cabinets and open frames, an empty room, and ready-made racks. The first start asks too,
+  and **New network diagram** and **New rack design** are commands of their own.
+- Five rack designs to start from, with their cables in place: home lab, small office wall
+  rack, edge site, server room rack and a data centre row.
+- **A rack design stands on its own.** It has its name and **Save** at the top, opens on its
+  racks, and says nothing of a diagram until you choose **Add a network diagram** or draw
+  something. A network diagram says nothing of racks until you choose **Add racks**.
+- The middle of the bar at the very top says which designer you are in, and leads to the
+  other. A project opens on the side you used last.
+- The library shows racks on the cover of a rack design, and how much is in it. **Kind**
+  shows network diagrams, rack designs or those with both.
+- Export opens on the rack drawing for a design that is only racks. Its documentation and
+  handoff package leave out the empty diagram, and comparing shows the racks then and now.
+- A server joined to two switches is no longer called a loop.
+
+### Everything else
 
 - **Help opens the user guide**, a page for everything NexMap does.
 - **Only ports that fit can be joined.** A power inlet or outlet does not take a network

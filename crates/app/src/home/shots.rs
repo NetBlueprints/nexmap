@@ -21,7 +21,7 @@ use super::{
     dialog::{Ask, Toast},
     drawer::Tab,
     pieces::series_word,
-    sketch::Sketch,
+    sketch::Drawing as Picture,
     view::{Cover, Home, Layout, Load, Page},
 };
 use crate::{frames::Shot, store::Store, ui::Tone};
@@ -204,7 +204,7 @@ fn draw_covers(home: &mut Home) {
     let folder = Path::new("/files/Documents/NexMap");
     let projects = home.data.projects.clone();
     for project in projects.iter().filter(|p| !p.missing && !p.locked) {
-        let cover = Sketch::read(&project.path).map_or(Cover::Blank, |s| Cover::Drawn(Rc::new(s)));
+        let cover = Picture::read(&project.path).map_or(Cover::Blank, Cover::from);
         home.covers.insert(project.id.clone(), (project.modified_at, cover));
     }
     edit(home, |data| {
@@ -466,7 +466,7 @@ const SAMPLES: [Sample; 15] = [
         due: None,
         tags: &["Racks", "Fibre"],
         issues: Some(0),
-        shape: || fabric("Data hall 2", 4, 10),
+        shape: || racked("Data hall 2", "data-centre-row", false),
         tasks: &[("Swap the failed fan tray", None, High, Done)],
     },
     Sample {
@@ -510,7 +510,7 @@ const SAMPLES: [Sample; 15] = [
         due: None,
         tags: &["Lab"],
         issues: Some(0),
-        shape: || star("Mill Lane home lab", 5),
+        shape: || racked("Mill Lane home lab", "home-lab", false),
         tasks: &[("Move the old server to the loft", None, Normal, ToDo)],
     },
     Sample {
@@ -576,7 +576,7 @@ const SAMPLES: [Sample; 15] = [
         due: None,
         tags: &["Racks"],
         issues: Some(0),
-        shape: || fabric("Storage refresh", 2, 6),
+        shape: || racked("Storage refresh", "server-room", true),
         tasks: &[],
     },
     Sample {
@@ -678,6 +678,16 @@ fn fill(root: &Path) -> Result<(), Error> {
     Ok(())
 }
 
+/// A ready-made rack design under another name, on the diagram as well or not.
+fn racked(name: &str, room: &str, both: bool) -> Document {
+    let Some(room) = nexmap_rack::rooms::room(room) else { return Document::new(name) };
+    let unit = Default::default();
+    let drawn = nexmap_rack::rooms::Ready::Room(room).on_both_sides(unit).filter(|_| both);
+    let mut document = drawn.unwrap_or_else(|| room.document(unit));
+    document.project.name = name.into();
+    document
+}
+
 /// Builds a drawing from rows of devices, and links between their places in it.
 struct Drawing {
     document: Document,
@@ -763,26 +773,6 @@ fn ring(name: &str, sites: usize) -> Document {
         let (x, y) = around(i, 420.);
         let edge = d.device(if i % 2 == 0 { T::AccessPoint } else { T::Camera }, x, y);
         d.link(site, &edge);
-    }
-    d.document
-}
-
-fn fabric(name: &str, spines: usize, leaves: usize) -> Document {
-    use DeviceType as T;
-    let mut d = Drawing::new(name);
-    let width = leaves as f64 * 140.;
-    let tops: Vec<Id> =
-        (0..spines).map(|i| d.device(T::Router, (i as f64 + 0.5) * width / spines as f64, 0.)).collect();
-    for l in 0..leaves {
-        let x = l as f64 * 140. + 70.;
-        let leaf = d.device(T::Switch, x, 220.);
-        for top in &tops {
-            d.link(top, &leaf);
-        }
-        for row in 0..2 {
-            let server = d.device(T::Server, x, 340. + row as f64 * 110.);
-            d.link(&leaf, &server);
-        }
     }
     d.document
 }
