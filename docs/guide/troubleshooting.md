@@ -4,6 +4,8 @@ Find what you see, and try the steps in order. If nothing helps, [report it](hel
 
 ## NexMap does not open
 
+**"VCRUNTIME140.dll was not found" on Windows.** Versions before 0.4.0 needed a library that a new Windows does not have. [Download the newest version](https://nexmap.xyz/#download) and install it over the old one. Your projects stay.
+
 **Windows says it protected your PC, or macOS says it cannot check the app.** That is expected, as the app is not signed yet. [Install NexMap](install.md) says what to choose.
 
 **On Linux, nothing happens.** Start it in a terminal and read what it says: `nexmap`, or the path of the AppImage.
