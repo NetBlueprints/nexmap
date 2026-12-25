@@ -54,12 +54,12 @@ if ((Get-Item -LiteralPath $file -ErrorAction SilentlyContinue)?.LastWriteTime -
 
 Begin "Update in the window, with another one open"
 Copy-Item "$Dist\written\Harbour office.nexmap" "$(Documents)\NexMap\"
-Start-Process $exe; Start-Sleep 5
+Start-Process explorer.exe "`"$(Documents)\NexMap\Harbour office.nexmap`""; Start-Sleep 7
 $second = App
 Is "windows" @(Get-Process nexmap).Count 2
 Place 1100 700
-[void](Press 'Open Harbour office'); Start-Sleep 3
-Shot 09-other; Note 09-other; [void](Press 'Add Server'); Start-Sleep 5
+[void](Press 'Add Server'); Start-Sleep 5
+Is "its title says that it is not saved" (App).MainWindowTitle '*Harbour office*'
 Shot 09-second
 $first = Get-Process nexmap | Where-Object Id -NE $second.Id
 [void][Desk]::SetForegroundWindow($first.MainWindowHandle); Start-Sleep 1
@@ -81,6 +81,7 @@ Start-Sleep 12; Shot 13-reopened
 Is "Windows says" (Recorded) $To
 Is "what runs now" (App).Path $exe
 Is "windows" @(Get-Process nexmap).Count 1
+Is "unsaved work of the other window" (Tell | Select-String "Unsaved work: 1" | Measure-Object).Count 1
 Is "downloads left" "$(Get-ChildItem "$(DataFolder)\updates" -ErrorAction SilentlyContinue | ForEach-Object Name)" ''
 Kept | Set-Content "$Out\after.txt"
 $changed = Compare-Object (Get-Content "$Out\before.txt") (Get-Content "$Out\after.txt")

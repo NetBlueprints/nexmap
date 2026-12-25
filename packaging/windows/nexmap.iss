@@ -52,16 +52,16 @@ Filename: "{app}\nexmap.exe"; Description: "Open NexMap"; Flags: nowait postinst
   later, because Windows no longer lists it. }
 function IsOpen(): Boolean;
 var
-  Program: String;
+  Name: String;
   Held: TFileStream;
   Tries: Integer;
 begin
-  Program := ExpandConstant('{app}\nexmap.exe');
-  Result := FileExists(Program);
+  Name := ExpandConstant('{app}\nexmap.exe');
+  Result := FileExists(Name);
   Tries := 0;
   while Result and (Tries < 5) do begin
     try
-      Held := TFileStream.Create(Program, fmOpenReadWrite or fmShareExclusive);
+      Held := TFileStream.Create(Name, fmOpenReadWrite or fmShareExclusive);
       Held.Free;
       Result := False;
     except
