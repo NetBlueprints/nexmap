@@ -556,7 +556,7 @@ enum Frame {
 fn draw_racks(fleet: &Fleet, racks: &[&Rack], options: &ElevationOptions, frame: Frame) -> Drawing {
     let gap = |rack: &Rack| if frame == Frame::Sheet { lift(rack).min(CUT_LIFT) } else { lift(rack) };
     let area = |rack: &Rack| fleet.area_at(fleet.place_of(rack.id.as_str())?);
-    let framed = frame == Frame::Areas && !fleet.areas().is_empty();
+    let framed = frame == Frame::Areas && in_rooms(fleet);
     let over = if framed { AREA_HEAD } else { 0. };
     let says = racks.iter().any(|r| !whereabouts(fleet, r, frame).is_empty());
     let head = if says { HEAD + WHERE } else { HEAD };
@@ -768,6 +768,11 @@ fn nothing(document: &Document, paper: Paper) -> Drawing {
     flow.pages.remove(0)
 }
 
+/// Whether any rack is in a room. Rooms that wait for a rack are only listed.
+fn in_rooms(fleet: &Fleet) -> bool {
+    fleet.areas().iter().any(|a| a.place.is_some() && !a.racks.is_empty())
+}
+
 /// The pages of every rack, area by area, with one about each area first.
 fn by_area(
     fleet: &Fleet,
@@ -777,14 +782,18 @@ fn by_area(
     mut one: impl FnMut(&Rack) -> Vec<Drawing>,
 ) -> Vec<Drawing> {
     let racks = scope.racks(fleet);
-    if fleet.areas().is_empty() || matches!(scope, Scope::Rack(_)) {
+    if !in_rooms(fleet) || matches!(scope, Scope::Rack(_)) {
         return racks.into_iter().flat_map(&mut one).collect();
     }
     let rows = areas::area_rows(fleet.document);
     let mut sections = Vec::new();
+    let mut waiting = Vec::new();
     for (area, row) in fleet.areas().iter().zip(rows) {
         let own: Vec<&Rack> = racks.iter().copied().filter(|r| row.racks.contains(&r.id)).collect();
         if own.is_empty() {
+            if row.racks.is_empty() {
+                waiting.push(row);
+            }
             continue;
         }
         progress::check();
@@ -796,8 +805,8 @@ fn by_area(
         return sections.into_iter().flat_map(|(_, pages)| pages).collect();
     }
     // The list has to know how long it is itself, and says so once it does.
-    let mut first = contents(fleet, &sections, options, paper, 1);
-    first = contents(fleet, &sections, options, paper, first.len());
+    let mut first = contents(fleet, &sections, &waiting, options, paper, 1);
+    first = contents(fleet, &sections, &waiting, options, paper, first.len());
     first.extend(sections.into_iter().flat_map(|(_, pages)| pages));
     first
 }
@@ -806,15 +815,16 @@ fn by_area(
 fn contents(
     fleet: &Fleet,
     sections: &[(areas::AreaRow, Vec<Drawing>)],
+    waiting: &[areas::AreaRow],
     options: &ElevationOptions,
     paper: Paper,
     before: usize,
 ) -> Vec<Drawing> {
-    let mut flow = Flow::new(Page { paper, landscape: true }, "Areas", &fleet.document.project.name);
+    let mut flow = Flow::new(Page { paper, landscape: true }, "Rooms", &fleet.document.project.name);
     let count: usize = sections.iter().map(|(row, _)| row.racks.len()).sum();
     flow.section(
         "Where the racks are",
-        &format!("{} in {}.", names::plural(count, "rack"), names::plural(sections.len(), "area")),
+        &format!("{} in {}.", names::plural(count, "rack"), names::plural(sections.len(), "room")),
     );
     let mut page = before + 1;
     let rows: Vec<Vec<Cell>> = sections
@@ -826,6 +836,12 @@ fn contents(
             cells.push(at.to_string().into());
             cells
         })
+        // Those without a rack have no page.
+        .chain(waiting.iter().map(|row| {
+            let mut cells = area_cells(row);
+            cells.push(String::new().into());
+            cells
+        }))
         .collect();
     let mut columns = area_columns();
     columns.push(Column::mono("Page"));
@@ -836,14 +852,14 @@ fn contents(
 
 fn area_columns() -> Vec<Column> {
     vec![
-        Column::text("Area"),
+        Column::text("Room"),
         Column::text("In"),
         Column::mono("Racks"),
         Column::mono("On a wall"),
         Column::mono("Units in use"),
         Column::mono("Power"),
         Column::mono("Weight"),
-        Column::mono("To other areas"),
+        Column::mono("To other rooms"),
     ]
 }
 
@@ -877,7 +893,7 @@ fn between(flow: &mut Flow, document: &Document, scope: Scope, unit: LengthUnit,
             if n == 1 { "The length of one is".to_owned() } else { format!("The lengths of {n} are") }
         ),
     };
-    flow.section("Between areas", &intro);
+    flow.section("Between rooms", &intro);
     let place = |rack: String, units: String| if units.is_empty() { rack } else { format!("{rack} {units}") };
     let rows: Vec<Vec<Cell>> = cables
         .into_iter()
@@ -905,10 +921,10 @@ fn between(flow: &mut Flow, document: &Document, scope: Scope, unit: LengthUnit,
     let mut columns = vec![
         Column::text("Colour"),
         Column::mono("Label"),
-        Column::text("Area"),
+        Column::text("Room"),
         Column::mono("Rack"),
         Column::mono("From"),
-        Column::text("Area"),
+        Column::text("Room"),
         Column::mono("Rack"),
         Column::mono("To"),
         Column::mono("Length"),
@@ -931,7 +947,7 @@ fn area_pages(
 ) -> Vec<Drawing> {
     let title = match place {
         Some(_) => line(&row.name, 80),
-        None => "Racks without an area".to_owned(),
+        None => "Racks without a room".to_owned(),
     };
     let page = Page { paper, landscape: true };
     let mut flow = Flow::new(page, &title, &fleet.document.project.name);
@@ -1398,6 +1414,21 @@ mod tests {
             plain.racks.update(id.as_str(), |r| r.location_id = None);
         }
         assert_eq!(all_pages(&plain, Scope::All).len(), 4);
+    }
+
+    #[test]
+    fn a_room_that_waits_for_a_rack_is_listed_and_has_no_page() {
+        let mut d = school();
+        let before = all_pages(&d, Scope::All).len();
+        areas::make(&mut d, "Boiler house", None, None);
+        let pages = all_pages(&d, Scope::All);
+        assert_eq!(pages.len(), before);
+        assert_eq!(pages.iter().filter(|p| p.contains(&"Boiler house".to_owned())).count(), 1);
+        assert!(String::from_utf8_lossy(&crate::csv::areas(&d).bytes).contains("Boiler house"));
+        // Where no rack is in a room, the drawing is as it is without rooms.
+        let ids: Vec<Id> = d.racks.ids().cloned().collect();
+        areas::put(&mut d, &ids, None, None);
+        assert_eq!(all_pages(&d, Scope::All).len(), 4);
     }
 
     #[test]

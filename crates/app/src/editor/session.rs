@@ -695,4 +695,5 @@ pub fn is_blank(document: &Document) -> bool {
         && document.racks.is_empty()
         && document.subnets.is_empty()
         && document.vlans.is_empty()
+        && document.locations.is_empty()
 }

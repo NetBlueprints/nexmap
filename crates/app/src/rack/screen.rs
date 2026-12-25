@@ -48,7 +48,7 @@ impl RackDesigner {
         let theme = cx.theme();
         let (border, muted) = (theme.border, theme.muted_foreground);
         let roomy = width >= 1240.;
-        let empty = self.floor.racks.is_empty();
+        let empty = self.is_bare();
         let (library, inspector) = self.panels(width);
         let this = cx.entity().downgrade();
         let (row, side, lens) = (this.clone(), this.clone(), this);
@@ -281,6 +281,16 @@ impl RackDesigner {
             .iter()
             .filter_map(|id| Some((id.clone(), self.document().racks.get(id.as_str())?.name.clone())))
             .collect();
+        // Every room comes before its racks, also one that has none.
+        let areas = &self.floor.row.areas;
+        let mut tabs: Vec<Result<usize, usize>> = Vec::with_capacity(racks.len() + areas.len());
+        for (i, area) in areas.iter().enumerate() {
+            tabs.push(Err(i));
+            tabs.extend(area.racks.clone().map(Ok));
+        }
+        if areas.is_empty() {
+            tabs.extend((0..racks.len()).map(Ok));
+        }
         div()
             .flex()
             .flex_none()
@@ -299,9 +309,13 @@ impl RackDesigner {
                     .min_w_0()
                     .flex_shrink(1.)
                     .overflow_x_scroll()
-                    .children(racks.into_iter().enumerate().flat_map(|(i, (id, name))| {
-                        let area = self.area_tab(i, cx).map(IntoElement::into_any_element);
-                        let on = self.rack.as_ref() == Some(&id) && self.area.is_none();
+                    .children(tabs.into_iter().filter_map(|tab| {
+                        let (id, name) = match tab {
+                            Err(area) => return self.area_tab(area, cx).map(IntoElement::into_any_element),
+                            Ok(rack) => racks.get(rack).cloned()?,
+                        };
+                        let picked = self.picked.contains(&id);
+                        let on = (self.rack.as_ref() == Some(&id) || picked) && self.area.is_none();
                         let to = id.clone();
                         let tab = div()
                             .id(key("rack-tab", super::library::element_name(&id)))
@@ -323,11 +337,18 @@ impl RackDesigner {
                             .hover(|el| el.text_color(ink))
                             .focus_visible(|el| el.border_color(spark))
                             .child(name)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.clear_selection(cx);
-                                this.go_to_rack(to.clone(), cx);
+                            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                                let held = event.modifiers();
+                                let (range, add) = (held.shift, held.secondary(cx));
+                                match this.floor.place_of(&to) {
+                                    Some(at) if range || add => this.pick_rack(at, range, add, cx),
+                                    _ => {
+                                        this.clear_selection(cx);
+                                        this.go_to_rack(to.clone(), cx);
+                                    }
+                                }
                             }));
-                        area.into_iter().chain([tab.into_any_element()]).collect::<Vec<_>>()
+                        Some(tab.into_any_element())
                     })),
             )
             .child(
@@ -336,8 +357,14 @@ impl RackDesigner {
                     .on_click(cx.listener(|this, _, window, cx| this.open_templates(window, cx))),
             )
             .child(
-                tool("rack-new-area", Icon::Location, "New area", false)
+                tool("rack-new-area", Icon::Location, "New room", false)
+                    .debug_selector(|| "rack-new-area".into())
                     .on_click(cx.listener(|this, _, window, cx| this.open_new_area(window, cx))),
+            )
+            .child(
+                tool("rack-all-rooms", Icon::Table, "All rooms", false)
+                    .debug_selector(|| "rack-all-rooms".into())
+                    .on_click(cx.listener(|this, _, window, cx| this.open_rooms(window, cx))),
             )
             .child(div().flex_1())
             .child(div().flex_none().overflow_hidden().px_4().children(self.render_summary(cx)))
@@ -413,7 +440,8 @@ fn more(menu: PopupMenu, empty: bool, alone: bool) -> PopupMenu {
         menu.menu_with_icon("Export", icon(Icon::Export), Box::new(crate::editor::Export))
             .separator()
             .menu_with_icon("Paste a parts list", icon(Icon::Paste), Box::new(c::PasteParts))
-            .menu_with_icon("New area", icon(Icon::Location), Box::new(c::NewArea))
+            .menu_with_icon("New room", icon(Icon::Location), Box::new(c::NewArea))
+            .menu_with_icon("All rooms", icon(Icon::Table), Box::new(c::ShowRooms))
             .menu_with_icon("Clone this rack", icon(Icon::Duplicate), Box::new(c::CloneRack))
             .menu_with_icon("Connect ports", icon(Icon::Port), Box::new(c::ConnectPorts))
             // What joins the two sides says nothing to a design that is only racks.
@@ -457,7 +485,7 @@ impl Render for RackDesigner {
         let measured = f32::from(self.root.get().size.width);
         let width = if measured > 0. { measured } else { f32::from(window.viewport_size().width) };
         let (library, inspector) = self.panels(width);
-        let empty = self.floor.racks.is_empty();
+        let empty = self.is_bare();
         let border = cx.theme().border;
         let wide = width >= WIDE;
         let root = self.root.clone();
@@ -477,8 +505,8 @@ impl Render for RackDesigner {
                 [MouseButton::Left, MouseButton::Middle, MouseButton::Right].into_iter().fold(
                     el,
                     |el, button| {
-                        el.on_mouse_up(button, cx.listener(|this, _, _, cx| this.release(cx)))
-                            .on_mouse_up_out(button, cx.listener(|this, _, _, cx| this.release(cx)))
+                        el.on_mouse_up(button, cx.listener(Self::lift))
+                            .on_mouse_up_out(button, cx.listener(Self::lift))
                     },
                 )
             })
@@ -493,7 +521,7 @@ impl Render for RackDesigner {
             screen
         };
         let screen = if empty {
-            let notice = self.render_notice(cx);
+            let notice = self.dialog.is_none().then(|| self.render_notice(cx)).flatten();
             screen.child(div().flex_1().min_h_0().child(self.render_empty(window, cx))).child(
                 div().absolute().bottom_3().left_0().right_0().flex().justify_center().children(notice),
             )
@@ -554,7 +582,10 @@ impl Render for RackDesigner {
                     }),
             )
         };
-        let screen = screen.children(self.render_in_hand(cx)).children(self.render_dialog(window, cx));
+        let screen = screen
+            .children(self.render_in_hand(cx))
+            .children(self.render_dialog(window, cx))
+            .children(self.render_popup());
         self.listen(screen, cx)
     }
 }

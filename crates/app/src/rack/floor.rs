@@ -305,6 +305,8 @@ pub enum Hit {
     Plate(usize),
     /// The name over an area, by its place in the row.
     Area(usize),
+    /// A button of an area.
+    Tool(usize, super::zones::Tool),
 }
 
 /// How far a point is from a line of straight pieces.

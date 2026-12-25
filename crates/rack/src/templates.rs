@@ -11,7 +11,7 @@ use crate::{
     areas,
     cabling::fill_lengths,
     catalogue::{gear, rack_kind},
-    gear::{Feed, Side, Width, home_layer, is_pdu, needs_power_cord, passes_through},
+    gear::{Feed, Names, Side, Width, home_layer, is_pdu, needs_power_cord, passes_through},
     placement::next_strip_feed,
     trace::{wire_panel, wired_through},
 };
@@ -129,7 +129,7 @@ macro_rules! alone {
     };
 }
 
-pub static TEMPLATES: [Template; 12] = [
+pub static TEMPLATES: [Template; 14] = [
     alone! {
         key: "home-lab-6u",
         tier: Tier::Home,
@@ -299,10 +299,12 @@ pub static TEMPLATES: [Template; 12] = [
         ],
     },
     sites::COMPANY,
+    sites::SERVER_ROOM,
     sites::TWO_FLOORS,
     sites::SHOP,
     sites::WORKSHOP,
     sites::SCHOOL,
+    sites::TWO_ROOMS,
 ];
 
 /// Finds a template by its key.
@@ -342,6 +344,7 @@ impl Template {
         made: &mut HashMap<&'static str, Id>,
     ) -> Option<Id> {
         let kind = rack_kind(kind)?;
+        let mut names = Names::of(document);
         let layer = home_layer(document);
         let last = document
             .racks
@@ -349,7 +352,7 @@ impl Template {
             .enumerate()
             .map(|(i, r)| r.order.unwrap_or(i as f64))
             .max_by(f64::total_cmp);
-        let mut rack = kind.rack(name);
+        let mut rack = kind.rack(Names::of_racks(document).free(name));
         rack.order = Some(last.map_or(0., |last| last + 1.));
         let mut added: Vec<Device> = Vec::with_capacity(items.len());
         for item in items {
@@ -362,7 +365,7 @@ impl Template {
                 ru_span: Some(slot.span),
                 side: Some(Side::into(slot.side)),
                 bay: Some(width.into()),
-                ..gear.device(item.name, layer.clone())
+                ..gear.device(names.free(item.name), layer.clone())
             };
             device.power_feed = match item.feed {
                 Some(feed) => Some(feed.into()),
@@ -515,7 +518,8 @@ mod tests {
             assert!(rows.len() >= 2 && rows.iter().all(|r| r.place.is_some()), "{}", site.key);
             assert!(rows.iter().all(|r| !r.note.is_empty() && !r.within.is_empty()), "{}", site.key);
             assert!(rows.iter().all(|r| r.runs > 0 && r.unmeasured == 0), "{}", site.key);
-            assert!(rows.iter().any(|r| r.on_wall > 0), "{}", site.key);
+            let varied = rows.iter().any(|r| r.on_wall > 0 || r.racks.len() > 1);
+            assert!(varied, "{}", site.key);
             let cables: usize = site.cords.iter().map(|c| c.count).sum();
             assert_eq!(doc.rack_cables.len(), cables, "{}: a port is not there", site.key);
             assert!(doc.rack_cables.iter().all(|c| c.length_ft.is_some()), "{}", site.key);
@@ -529,9 +533,22 @@ mod tests {
                 );
                 nexmap_engine::fit::check_ports(&doc, &cable.a_end, &cable.b_end).unwrap();
             }
+            // Names are what cables and lists go by, so none is there twice.
+            let names: std::collections::HashSet<_> = doc.devices.iter().map(|d| &d.name).collect();
+            assert_eq!(names.len(), doc.devices.len(), "{}", site.key);
             // Nothing in it needs the newest format, so older versions open it too.
             assert!(nexmap_model::to_json(&doc).unwrap().contains("\"schemaVersion\": 8"));
         }
+    }
+
+    #[test]
+    fn rooms_with_several_racks_are_among_the_examples() {
+        let several = |t: &&Template| {
+            let mut doc = Document::new("t");
+            t.add_to(&mut doc);
+            areas::area_rows(&doc).iter().any(|r| r.place.is_some() && r.racks.len() > 1)
+        };
+        assert!(TEMPLATES.iter().filter(several).count() >= 3);
     }
 
     #[test]

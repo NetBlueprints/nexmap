@@ -73,8 +73,12 @@ pub struct Look {
     pub whole: bool,
     /// Where a rack or an area in the hand would go: the area, and the place along the floor.
     pub drop: Option<(Option<usize>, f64)>,
-    /// What is in the hand, with its name.
-    pub held: Option<(Rect, SharedString)>,
+    /// A room that gear in the hand would be let go over.
+    pub aimed: Option<usize>,
+    /// The racks or the area in the hand. The first has the name.
+    pub held: Vec<(Rect, Option<SharedString>)>,
+    /// Racks that are chosen together, by their places in the row.
+    pub picked: HashSet<usize>,
     pub active: Option<usize>,
     pub detail: Detail,
     pub names: bool,
@@ -267,6 +271,15 @@ pub fn paint(
     layer(&mut pen, |pen| {
         for &index in &shown {
             labels(pen, floor, work, look, index, &colours, &visible);
+        }
+    });
+    layer(&mut pen, |pen| {
+        for &index in shown.iter().filter(|i| look.picked.contains(i)) {
+            let Some(place) = floor.cabinet(index) else { continue };
+            let area = pen.crisp(place).dilate(px(3.));
+            pen.window.paint_quad(
+                outline(area, colours.spark, BorderStyle::Solid).border_widths(px(2.)).corner_radii(px(5.)),
+            );
         }
     });
     if let Some(index) = look.only {
@@ -1169,6 +1182,10 @@ fn labels(
         let text = text + &notes;
         pen.text(&text, foot + point(px(0.), px(36.)), line);
     }
+    if wide < 48. {
+        // Those of neighbours would run into each other.
+        return;
+    }
     // Health as signal strength, with the number beside it.
     let colour = band(report.health.band(), c);
     let bars = (f32::from(report.health.score) / 20.).ceil() as i32;
@@ -1351,7 +1368,8 @@ pub fn fit(floor: &Floor, work: Option<&Work>, look: &Look, bounds: Bounds<Pixel
         (_, true) => zones::head(work, look.cables) + if look.zone.is_some() { 62. } else { 18. },
         _ => 54.,
     } - if small && !areas { 16. } else { 0. };
-    let bottom = if small { 98. } else { 104. } + if areas { 14. } else { 0. };
+    let rows = if areas { zones::foot(floor) - zones::FOOT_PX } else { 0. };
+    let bottom = if small { 98. } else { 104. } + if areas { 14. } else { 0. } + rows;
     // The column of names needs units tall enough to put one beside each.
     let tall = (height - top - bottom) / area.height.max(1.) * UNIT_MM >= 9.;
     let names = if only.is_some() && look.names && tall && width > 480. { 190. } else { 0. };
@@ -1378,9 +1396,13 @@ pub fn fit(floor: &Floor, work: Option<&Work>, look: &Look, bounds: Bounds<Pixel
             let closed = || floor.area_at_rack(i).and_then(|a| floor.area(a)).map(|a| a.rect);
             floor.cabinet(i).or_else(closed)
         });
-        let active = active.unwrap_or(area);
+        // A room whose details show and that the rack in hand is not in.
+        let room = look.area.and_then(|i| floor.area(i));
+        let room = room.filter(|a| look.active.is_none_or(|i| !a.racks.contains(&i))).map(|a| a.rect);
+        let active = room.or(active).unwrap_or(area);
         let centred = width / 2. - active.center().x * scale;
-        centred.clamp(width - right - area.width * scale, left)
+        // The area may be anywhere along the row.
+        centred.clamp(width - right - (area.x + area.width) * scale, left - area.x * scale)
     };
     Viewport { scale, offset: Point { x, y: y - area.y * scale } }
 }
@@ -1506,7 +1528,9 @@ impl Look {
             area: None,
             whole: false,
             drop: None,
-            held: None,
+            aimed: None,
+            held: Vec::new(),
+            picked: HashSet::new(),
             active: None,
             detail: Detail::Low,
             names: false,

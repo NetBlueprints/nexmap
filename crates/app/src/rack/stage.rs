@@ -27,6 +27,7 @@ use super::{
     notes,
     paint::{self, Look},
     palette::hex,
+    rooms::{Later, Named},
     view::{Gesture, RackDesigner, Schedule, What},
 };
 use crate::{
@@ -195,6 +196,11 @@ impl RackDesigner {
         self.note_area(id).is_some_and(|r| r.x + r.width - at.x <= reach)
     }
 
+    /// What is under a place in the window.
+    pub(super) fn under_window(&self, position: gpui_kit::Point<Pixels>) -> Option<Hit> {
+        self.under(position, self.on_floor(position))
+    }
+
     /// What is under the pointer, at a window position or its place on the floor.
     fn under(&self, position: gpui_kit::Point<Pixels>, at: Point) -> Option<Hit> {
         if self.space.on { self.hit_room(self.local(position)) } else { self.hit(at) }
@@ -205,6 +211,8 @@ impl RackDesigner {
     pub(super) fn press(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.focus.focus(window, cx);
         self.pointer = event.position;
+        self.popup = None;
+        self.right = (event.button == MouseButton::Right && !self.space_held).then_some(event.position);
         let (local, at) = (self.local(event.position), self.on_floor(event.position));
         if self.space.on && self.press_room(event, local, cx) {
             return;
@@ -217,6 +225,9 @@ impl RackDesigner {
             self.aim_at(Some(at), cx);
             let width = self.placing.as_ref().map_or(Width::Full, |p| p.width);
             let placed = self.put_down(cx);
+            if self.later.is_some() {
+                return;
+            }
             if !placed || event.modifiers.shift {
                 self.arm(what, 0, cx);
                 self.set_width(width, cx);
@@ -271,11 +282,20 @@ impl RackDesigner {
                 self.choose_cable(cable.clone(), cx);
             }
             Some(Hit::Plate(index)) => {
-                self.clear_selection(cx);
-                if let Some(rack) = self.floor.racks.get(*index).cloned() {
-                    self.go_to_rack(rack, cx);
-                }
+                let index = *index;
                 audio::play(Sound::Select, cx);
+                let (range, more) = (event.modifiers.shift, event.modifiers.secondary(cx));
+                self.pick_rack(index, range, more, cx);
+                if event.click_count == 2 && !add {
+                    let rack = self.floor.racks.get(index).cloned();
+                    self.later = rack.map(|id| Later::Name(Named::Rack(id)));
+                    self.gesture = Gesture::None;
+                    return;
+                }
+                if add {
+                    self.gesture = Gesture::None;
+                    return;
+                }
             }
             Some(Hit::Area(index)) => {
                 let index = *index;
@@ -290,8 +310,14 @@ impl RackDesigner {
                 if let Some(rack) = self.floor.racks.get(*index).cloned() {
                     self.go_to_rack(rack, cx);
                 }
-                self.gesture = Gesture::Marquee { from: at, to: at, add };
+                self.gesture = Gesture::Marquee { from: at, to: at, add, racks: false };
                 cx.notify();
+                return;
+            }
+            Some(Hit::Tool(..)) => {}
+            // With Shift or Control, a box from the ground chooses racks.
+            None if add && !self.space.on && self.only().is_none() => {
+                self.gesture = Gesture::Marquee { from: at, to: at, add, racks: true };
                 return;
             }
             None => {
@@ -309,6 +335,7 @@ impl RackDesigner {
         self.cable = None;
         self.note = None;
         self.area = None;
+        self.picked.clear();
         self.unfollow(cx);
         self.session.update(cx, |session, cx| session.select(HashSet::new(), false, cx));
         cx.notify();
@@ -317,7 +344,17 @@ impl RackDesigner {
     pub(super) fn drag(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
         // The button can come up outside the window, where no event reaches us.
         if event.pressed_button.is_none() && !matches!(self.gesture, Gesture::None) {
+            self.right = None;
             self.release(cx);
+        }
+        if let Some(from) = self.right {
+            let by = event.position - from;
+            if f64::from(by.x).hypot(by.y.into()) >= DRAG_THRESHOLD {
+                self.right = None;
+            } else if matches!(self.gesture, Gesture::Pan { .. }) {
+                // A hand is never quite still, and this may be a press for the menu.
+                return;
+            }
         }
         self.pointer = event.position;
         let (local, at) = (self.local(event.position), self.on_floor(event.position));
@@ -373,8 +410,8 @@ impl RackDesigner {
                 self.gesture = Gesture::Area { area, to: at };
                 cx.notify();
             }
-            Gesture::Marquee { from, add, .. } => {
-                self.gesture = Gesture::Marquee { from, to: at, add };
+            Gesture::Marquee { from, add, racks, .. } => {
+                self.gesture = Gesture::Marquee { from, to: at, add, racks };
                 cx.notify();
             }
         }
@@ -460,6 +497,17 @@ impl RackDesigner {
         cx.notify();
     }
 
+    /// The button of the mouse has come up, with the window at hand for what that opens.
+    pub(super) fn lift(&mut self, event: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.release(cx);
+        if let Some(at) = self.right.take().filter(|_| event.button == MouseButton::Right)
+            && self.on_stage(at)
+        {
+            self.later = Some(Later::Menu(at));
+        }
+        self.after_release(window, cx);
+    }
+
     pub(super) fn release(&mut self, cx: &mut Context<Self>) {
         if self.space.on {
             self.release_room(self.local(self.pointer), cx);
@@ -470,11 +518,19 @@ impl RackDesigner {
                     self.put_down(cx);
                 }
                 self.placing = None;
+                self.aimed = None;
                 self.carried.clear();
             }
             Gesture::Note { .. } => self.session.update(cx, |session, _| session.finish_drag()),
             Gesture::Rack { rack, to, .. } if self.on_stage(self.pointer) => self.drop_rack(rack, to, cx),
             Gesture::Area { area, to } if self.on_stage(self.pointer) => self.drop_area(area, to, cx),
+            Gesture::Press { hit: Some(Hit::Tool(area, tool)), .. } => {
+                self.later = Some(Later::Tool(area, tool));
+            }
+            // A press on one of several, without a drag, chooses that one.
+            Gesture::Press { hit: Some(Hit::Plate(rack)), .. } if self.picked.len() > 1 => {
+                self.picked = self.floor.racks.get(rack).cloned().into_iter().collect();
+            }
             Gesture::Press { hit: Some(Hit::Port(port)), .. } if self.cable_tool => {
                 self.pick_port(port, cx);
                 audio::play(Sound::Select, cx);
@@ -498,7 +554,18 @@ impl RackDesigner {
                 // Let go over nothing, a cable stays in the port it was in.
                 _ => {}
             },
-            Gesture::Marquee { from, to, add } => {
+            Gesture::Marquee { from, to, racks: true, .. } => {
+                let area = between(from, to);
+                let inside = (0..self.floor.racks.len())
+                    .filter(|i| self.sees(*i) && self.floor.cabinet(*i).is_some_and(|c| c.intersects(&area)));
+                let inside: Vec<Id> = inside.filter_map(|i| self.floor.racks.get(i).cloned()).collect();
+                if !inside.is_empty() {
+                    let mut all = self.picked.clone();
+                    all.extend(inside.into_iter().filter(|id| !self.picked.contains(id)));
+                    self.pick_racks(all, cx);
+                }
+            }
+            Gesture::Marquee { from, to, add, .. } => {
                 let area = between(from, to);
                 let scale = self.camera.borrow().view.scale;
                 if area.width.max(area.height) * scale >= DRAG_THRESHOLD {
@@ -598,7 +665,9 @@ impl RackDesigner {
             area: self.area.as_ref().and_then(|a| self.floor.area_with(a.as_ref())),
             whole: self.whole,
             drop: self.drop_mark(),
+            aimed: self.aimed.filter(|_| self.placing.is_some()),
             held: self.held(),
+            picked: (0..self.floor.racks.len()).filter(|i| self.is_picked(*i)).collect(),
             active: self.active(),
             detail: camera.detail,
             names: self.names,
@@ -642,6 +711,15 @@ impl RackDesigner {
     /// What a screen reader says about the stage: where the selection is.
     pub(super) fn stage_words(&self, cx: &App) -> String {
         let chosen = self.chosen(cx);
+        if let Some(place) = &self.area {
+            let area = self.floor.area_with(place.as_ref()).and_then(|i| self.floor.area(i));
+            let racks = area.map_or(0, |a| a.racks.len());
+            let racks = if racks == 1 { "1 rack".to_owned() } else { format!("{racks} racks") };
+            return format!("Room {}, {racks}", nexmap_rack::areas::name(self.document(), place.as_ref()));
+        }
+        if self.picked.len() > 1 {
+            return format!("{} racks selected", self.picked.len());
+        }
         let Some(rack) = self.active().and_then(|i| self.floor.rack(i)) else { return "No racks".into() };
         let count = self.active().and_then(|i| self.floor.gear.get(i)).map_or(0, Vec::len);
         let place =
@@ -676,7 +754,9 @@ impl RackDesigner {
                     CursorStyle::ResizeLeftRight
                 }
                 Some(Hit::Note(_) | Hit::Plate(_)) => CursorStyle::OpenHand,
-                Some(Hit::Device(_) | Hit::Cable(_) | Hit::Area(_)) => CursorStyle::PointingHand,
+                Some(Hit::Device(_) | Hit::Cable(_) | Hit::Area(_) | Hit::Tool(..)) => {
+                    CursorStyle::PointingHand
+                }
                 _ => CursorStyle::Arrow,
             },
         };
@@ -690,7 +770,7 @@ impl RackDesigner {
             .role(Role::Group)
             .aria_label(words)
             .aria_description(
-                "Arrow keys choose gear and racks. Alt with up or down moves gear. Delete removes it.",
+                "Arrow keys choose gear, racks and empty rooms. Alt with an arrow moves them. Delete removes them. The menu key has more.",
             )
             .relative()
             .size_full()
@@ -863,8 +943,10 @@ impl RackDesigner {
                     .children(self.render_trace(cx))
                     .children(self.render_run(cx))
                     .when(quiet && !self.alone, |el| el.child(self.offer.clone()))
-                    .children(self.render_notice(cx)),
+                    // Over a window it is shown beside that instead.
+                    .children(self.dialog.is_none().then(|| self.render_notice(cx)).flatten()),
             )
+            .children(self.render_renaming(cx))
             .children(self.space.on.then(|| self.render_room_tools(cx)))
             .children(self.render_tip(cx))
     }
@@ -941,7 +1023,13 @@ impl RackDesigner {
             What::Device(id) => self.floor.device(id).map(|d| d.name.clone()).unwrap_or_default(),
         };
         let ghost = placing.ghosts.first();
+        let aimed = self.aimed.and_then(|i| self.floor.area(i));
         let hint: SharedString = match ghost {
+            _ if aimed.is_some() => {
+                let room = aimed.and_then(|a| a.place.as_ref());
+                let name = nexmap_rack::areas::name(self.document(), room);
+                format!("{name} has no rack yet. Let go to add one").into()
+            }
             Some(ghost) => match &ghost.reason {
                 Some(reason) if ghost.fits => {
                     format!("{reason} It goes in {} instead.", ghost.slot.units()).into()
@@ -1153,7 +1241,8 @@ impl RackDesigner {
 
     /// A few facts about what is under the pointer.
     fn render_tip(&self, cx: &App) -> Option<Div> {
-        if !matches!(self.gesture, Gesture::None) || self.placing.is_some() {
+        let busy = self.popup.is_some() || self.renaming.is_some();
+        if !matches!(self.gesture, Gesture::None) || self.placing.is_some() || busy {
             return None;
         }
         let theme = cx.theme();
@@ -1215,6 +1304,7 @@ impl RackDesigner {
                 facts.retain(|f| !f.trim().is_empty());
                 (nexmap_rack::areas::name(self.document(), place), facts)
             }
+            Hit::Tool(_, tool) => (tool.label().to_owned(), Vec::new()),
             Hit::Cable(_) | Hit::Cabinet(_) | Hit::Plate(_) => return None,
         };
         let camera = self.camera.borrow();
@@ -1280,6 +1370,7 @@ impl RackDesigner {
     pub(super) fn stop_gesture(&mut self) -> bool {
         let busy = !matches!(self.gesture, Gesture::None | Gesture::Library { .. });
         self.gesture = Gesture::None;
+        self.aimed = None;
         if busy {
             self.placing = None;
             self.carried.clear();

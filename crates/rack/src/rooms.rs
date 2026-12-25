@@ -61,7 +61,7 @@ pub static ROOMS: [Room; 5] = [
     Room {
         key: "data-centre-row",
         label: "Data centre row",
-        hint: "Four 42U racks: one for the network, three for servers",
+        hint: "Four 42U racks in one room: one for the network, three for servers",
         instead_of: "",
         build: data_centre_row,
     },
@@ -174,12 +174,18 @@ pub fn empty_rack(kind: &RackKind) -> Document {
     document
 }
 
-/// A row of empty full-size racks.
+/// A room of empty full-size racks.
 pub fn empty_room() -> Document {
     let mut document = Document::new("Untitled");
+    let room = crate::areas::make(&mut document, "Server room", None, None);
     let Some(kind) = rack_kind("std-42u") else { return document };
     for i in 0..EMPTY_ROOM {
-        document.racks.insert(Rack { order: Some(i as f64), ..kind.rack(format!("Rack {}", i + 1)) });
+        let location_id = Some(room.clone());
+        document.racks.insert(Rack {
+            order: Some(i as f64),
+            location_id,
+            ..kind.rack(format!("Rack {}", i + 1))
+        });
     }
     document
 }
@@ -410,6 +416,9 @@ fn data_centre_row(d: &mut Document, unit: LengthUnit) -> Option<()> {
             }
         }
     }
+    let hall = crate::areas::make(d, "Data hall", None, None);
+    let racks: Vec<_> = d.racks.ids().cloned().collect();
+    crate::areas::put(d, &racks, Some(&hall), None);
     Some(())
 }
 

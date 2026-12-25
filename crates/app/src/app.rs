@@ -299,6 +299,9 @@ impl Shell {
         let Some(racks) = self.design().and_then(|d| d.racks.clone()) else { return };
         if self.design().is_some_and(|d| d.session.read(cx).document().rack_cables.contains(id.as_str())) {
             racks.update(cx, |racks, cx| racks.show_cable(id, cx));
+        } else if self.design().is_some_and(|d| d.session.read(cx).document().locations.contains(id.as_str()))
+        {
+            racks.update(cx, |racks, cx| racks.go_to_room(Some(id), cx));
         } else {
             self.show_object(id, window, cx);
         }

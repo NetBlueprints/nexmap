@@ -128,10 +128,11 @@ impl Focusable for ExportWindow {
 impl ExportWindow {
     pub fn new(design: Document, project: Option<Id>, start: Start, cx: &mut Context<Self>) -> Self {
         let fleet = nexmap_rack::Fleet::new(&design);
-        let areas = fleet.areas().iter().map(|a| {
+        // One without racks has nothing to draw or to list.
+        let areas = fleet.areas().iter().filter(|a| !a.racks.is_empty()).map(|a| {
             let name = match &a.place {
-                Some(place) => format!("Area {}", nexmap_rack::areas::name(&design, Some(place))),
-                None => "Racks without an area".into(),
+                Some(place) => format!("Room: {}", nexmap_rack::areas::name(&design, Some(place))),
+                None => "Racks without a room".into(),
             };
             (a.place.clone(), SharedString::from(name))
         });

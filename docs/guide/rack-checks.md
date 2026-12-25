@@ -46,7 +46,7 @@ Click a suggestion to go to what it is about. Some have a button, such as **Esti
 - Cables between ports that do [not fit](rack-cabling.md#what-fits-what), such as a power outlet and a network port. **Remove the cable** takes them out.
 - Ends that disagree on speed or VLAN.
 - Cables on gear that is in no rack, and cables between racks without a length.
-- Cables [between areas](rack-areas.md#cables-between-areas) whose length is not known.
+- Cables [between rooms](rack-areas.md#cables-between-rooms) whose length is not known.
 - Runs that go nowhere. Often a panel port is not wired through to its rear.
 - Cable managers that are too full, and busy gear with none near.
 - Gear that blows air the other way from its neighbours.

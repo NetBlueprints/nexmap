@@ -2,6 +2,47 @@
 
 Notable changes, newest first. Versions follow [Semantic Versioning](https://semver.org).
 
+## 0.3.2
+
+Rooms that you can manage. Areas are called **rooms** now, everywhere.
+
+### Rooms
+
+- **A room can be deleted**, from its details, its menu or with the Delete key. If there is
+  something in it, NexMap asks whether its racks stay without a room, move to another one or
+  go too, and names what else is there. One undo brings all of it back.
+- **Racks go into the room you mean.** Every room has a plus, and **Add a rack** asks which
+  room, starting with the one you are looking at. It used to put every new rack outside the
+  rooms, even out of sight. It also adds several at once, with names in sequence.
+- **An empty room stays** until you delete it, also after the project is closed, and says how
+  to fill it. Drop gear on it, and it offers a rack. A rack design can begin with a room.
+- **All rooms** (R) lists them with what they hold, to rename, sort, merge, copy and delete,
+  and to find one of many. Rooms that only the diagram uses are listed there and stay out of
+  the racks.
+- **Choose several racks** by their names with Shift or Ctrl, or in a box, then move, copy or
+  delete them together, or make a room of them. **Move to room** (M) works without a mouse.
+- Rename a room or a rack where it stands: double-click its name or press F2. A button in
+  the room's head looks at it alone, which a double-click did before.
+- Duplicate a room with everything in it, merge two, and put one in a building or on a floor
+  without going to the diagram.
+- Racks in **rows** of a room stand together, with the name of the row under them.
+- The right mouse button, or Shift+F10, opens a menu for rooms, racks and gear.
+
+### Put right
+
+- The buttons and the triangle of a room now follow its name when you scroll sideways.
+- A rack pasted while another room is in view lands there, and not in the room it came from.
+- Gear that was said to be in the room of its rack moves along with the rack.
+- After you add a rack, the keyboard works on the racks at once, undo too.
+- Gear in a ready-made rack that is added twice gets names of its own.
+- The spreadsheets of racks say `room`, `from_room`, `to_room` and `cables_to_other_rooms`, and
+  the list of rooms in the handoff package is `rooms.csv`.
+
+### Examples
+
+- **Server room with three racks** and **Two computer rooms**. The empty room and the data
+  centre row stand in a room.
+
 ## 0.3.1
 
 Two designers side by side, racks on walls and in several rooms, things that did not work as

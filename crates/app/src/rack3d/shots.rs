@@ -9,7 +9,10 @@ use nexmap_rack::{
 
 use super::super::{
     floor::Hit,
-    shots::{Set, build, coloured, company, every_gear, full, named, select, site, warehouse},
+    shots::{
+        Set, build, coloured, company, every_gear, full, named, only_a_room, select, site, warehouse,
+        with_spare,
+    },
     view::{Lens, RackDesigner},
 };
 use crate::frames::Shot;
@@ -144,6 +147,8 @@ pub fn shots() -> Vec<Shot> {
         row(this, cx);
         this.go_to_stop(-0.55, 0.3, cx);
     });
+    add("waiting", 1440., 900., with_spare, |this, _, cx| row(this, cx));
+    add("bare", 1440., 900., only_a_room, |this, _, cx| this.show_in_3d(true, cx));
     add("wall-one", 1440., 900., company, |this, _, cx| {
         let rack = this.floor.racks.last().map(|r| r.to_string()).unwrap_or_default();
         single(this, &rack, cx);

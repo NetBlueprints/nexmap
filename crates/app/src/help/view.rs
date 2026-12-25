@@ -68,11 +68,13 @@ impl Focusable for Help {
 }
 
 /// What the pointer does, which no shortcut list would say.
-pub(crate) const BY_HAND: [(&str, &str); 7] = [
+pub(crate) const BY_HAND: [(&str, &str); 9] = [
     ("Scroll, or drag with two fingers", "Move the view"),
     ("Space and drag, or drag with the right button", "Move the view"),
     ("Ctrl or Command and scroll, or pinch", "Zoom"),
-    ("Double-click it", "Change a name"),
+    ("Double-click it", "Change a name, also of a room or a rack"),
+    ("Click with the right button", "Open the menu of what is there"),
+    ("Shift and drag from an empty place, in the racks", "Choose racks in a box"),
     ("Double-click an empty place", "Add a device"),
     ("Alt while dragging", "Place freely, off the grid"),
     ("Drag it by the middle", "Bend a link"),

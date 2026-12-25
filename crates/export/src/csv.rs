@@ -180,8 +180,8 @@ pub fn cable_schedule(document: &Document, scope: RackScope, unit: LengthUnit) -
         "route",
         "from_path",
         "to_path",
-        "from_area",
-        "to_area",
+        "from_room",
+        "to_room",
     ];
     let rows = schedules::cable_rows(document, scope, unit);
     let rows = rows.iter().map(|r| {
@@ -207,7 +207,7 @@ pub fn cable_schedule(document: &Document, scope: RackScope, unit: LengthUnit) -
     file(document, &suffix(document, scope, "cables"), table(&titles, rows))
 }
 
-/// Every area with what it holds. Empty without areas.
+/// Every room with what it holds. Empty without rooms.
 pub fn areas(document: &Document) -> Export {
     let number = |n: f64| if n > 0. { format!("{}", (n * 10.).round() / 10.) } else { String::new() };
     let rows: Vec<Vec<String>> = nexmap_rack::areas::area_rows(document)
@@ -230,7 +230,7 @@ pub fn areas(document: &Document) -> Export {
         })
         .collect();
     let titles = [
-        "area",
+        "room",
         "in",
         "racks",
         "on_a_wall",
@@ -238,11 +238,11 @@ pub fn areas(document: &Document) -> Export {
         "units",
         "watts",
         "weight_kg",
-        "cables_to_other_areas",
+        "cables_to_other_rooms",
         "of_those_without_length",
         "note",
     ];
-    file(document, "areas", table(&titles, borrow(&rows)))
+    file(document, "rooms", table(&titles, borrow(&rows)))
 }
 
 /// Which outlet every power cord goes to.

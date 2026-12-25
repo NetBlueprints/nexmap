@@ -309,6 +309,16 @@ impl Names {
         Self { taken: document.devices.iter().map(|d| d.name.clone()).collect(), next: Default::default() }
     }
 
+    /// Knows these names.
+    pub fn among(taken: impl IntoIterator<Item = String>) -> Self {
+        Self { taken: taken.into_iter().collect(), next: Default::default() }
+    }
+
+    /// The name itself while it is free, otherwise the next one.
+    pub fn free(&mut self, name: &str) -> String {
+        if self.taken.insert(name.to_owned()) { name.to_owned() } else { self.copy_of(name) }
+    }
+
     pub fn claim(&mut self, base: &str) -> String {
         let mut name = base.to_owned();
         let next = self.next.entry(base.to_owned()).or_insert(2);

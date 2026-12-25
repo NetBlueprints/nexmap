@@ -137,8 +137,8 @@
         },
         {
           "file": "rack-areas.md",
-          "title": "Racks on a wall and in several rooms",
-          "summary": "Hang racks on walls, group them by room and print each room."
+          "title": "Rooms, and racks on a wall",
+          "summary": "Put racks in rooms, manage the rooms, hang racks on walls and print each room."
         },
         {
           "file": "rack-cabling.md",

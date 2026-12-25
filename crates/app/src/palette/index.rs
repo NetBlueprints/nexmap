@@ -514,6 +514,17 @@ mod tests {
     }
 
     #[test]
+    fn rooms_are_found_by_their_older_name_too() {
+        let racks = || Around { scope: Scope::Racks, ..office() };
+        for word in ["area", "room"] {
+            let found = titles(racks(), word);
+            for title in ["New room", "All rooms", "Move to room"] {
+                assert!(found.contains(&title.to_owned()), "{word}: {title} is not among {found:?}");
+            }
+        }
+    }
+
+    #[test]
     fn five_thousand_devices_are_searched_within_a_frame() {
         let mut document = Document::new("Large");
         let layer = document.layers.at(0).unwrap().id.clone();

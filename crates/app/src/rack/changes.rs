@@ -9,7 +9,7 @@ use gpui_kit::{
     *,
 };
 use nexmap_art::{Icon, Scene};
-use nexmap_model::{Document, Id};
+use nexmap_model::{Document, Id, LocationKind};
 use nexmap_plan::diff::{Change, DesignDiff, DiffKind, compare};
 
 use super::{
@@ -87,8 +87,12 @@ impl Changes {
                 Change::Added => Tone::Good,
                 Change::Changed => Tone::Warning,
             };
-            let there = entry.change != Change::Removed
-                && matches!(entry.kind, DiffKind::Device | DiffKind::Cable | DiffKind::Rack);
+            let place = self.session.read(cx).document().locations.get(entry.id.as_str());
+            let there = match entry.kind {
+                DiffKind::Device | DiffKind::Cable | DiffKind::Rack => entry.change != Change::Removed,
+                DiffKind::Location => place.is_some_and(|l| l.kind == LocationKind::Room),
+                _ => false,
+            };
             let target = there.then(|| entry.id.clone());
             let fields = entry.fields.iter().take(12).map(|f| {
                 let shown = |t: &str| if t.is_empty() { "nothing".to_owned() } else { t.to_owned() };

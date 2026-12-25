@@ -24,8 +24,19 @@ impl RackDesigner {
             let words = copied.describe();
             return (!copied.is_empty()).then_some((copied, words));
         }
-        let copied = Copied::rack(self.document(), self.rack.as_ref()?.as_str())?;
-        let name = copied.rack.as_ref().map(|r| r.name.clone()).unwrap_or_default();
+        // A room stands for its racks.
+        let racks = match &self.area {
+            Some(place) => {
+                let area = self.floor.area_with(place.as_ref()).and_then(|i| self.floor.area(i));
+                area.and_then(|a| self.floor.racks.get(a.racks.clone())).unwrap_or_default().to_vec()
+            }
+            None => self.racks_meant(),
+        };
+        let copied = Copied::racks(self.document(), &racks)?;
+        let name = match copied.racks.as_slice() {
+            [one] => one.name.clone(),
+            many => format!("{} racks", many.len()),
+        };
         Some((copied, name))
     }
 
@@ -34,7 +45,7 @@ impl RackDesigner {
             return self.refuse("There is nothing to copy. Add a rack first.", cx);
         };
         // Other programs get the names, one to a line.
-        let names = copied.rack.iter().map(|r| r.name.as_str());
+        let names = copied.racks.iter().map(|r| r.name.as_str());
         let names: Vec<&str> = names.chain(copied.devices.iter().map(|d| d.name.as_str())).collect();
         let text = names.join("\n");
         *COPIED.lock().unwrap_or_else(PoisonError::into_inner) = Some((text.clone(), copied));
@@ -52,8 +63,11 @@ impl RackDesigner {
         self.put(&copied, "Paste", cx);
     }
 
-    /// Another of what is selected, or of the rack when nothing is.
+    /// Another of what is selected: gear, racks, a room, or the rack when nothing is.
     pub fn duplicate(&mut self, cx: &mut Context<Self>) {
+        if let Some(Some(place)) = self.area.clone() {
+            return self.duplicate_room(&place, cx);
+        }
         if let Some((copied, _)) = self.take_copy(cx) {
             self.put(&copied, "Duplicate", cx);
         }
@@ -63,25 +77,16 @@ impl RackDesigner {
     pub fn clone_rack(&mut self, cx: &mut Context<Self>) {
         let copied = self.rack.as_ref().and_then(|r| Copied::rack(self.document(), r.as_str()));
         match copied {
-            Some(copied) => self.put(&copied, "Clone rack", cx),
+            Some(copied) => self.put_racks(&copied, "Clone rack", true, cx),
             None => self.refuse("There is no rack to clone. Add one first.", cx),
         }
     }
 
     fn put(&mut self, copied: &Copied, label: &str, cx: &mut Context<Self>) {
-        let here = self.rack.clone();
-        if copied.rack.is_some() {
-            let mut added = None;
-            let after = here.as_ref().map(|r| r.as_str().to_owned());
-            if self.edit(label, cx, |d| added = copied.paste_rack(d, after.as_deref()))
-                && let Some(rack) = added
-            {
-                self.arrive(rack.clone(), cx);
-                let name = self.document().racks.get(rack.as_str()).map(|r| r.name.clone());
-                self.say_done(format!("Added {}, with {}.", name.unwrap_or_default(), copied.describe()), cx);
-            }
-            return;
+        if !copied.racks.is_empty() {
+            return self.put_racks(copied, label, label == "Duplicate", cx);
         }
+        let here = self.rack.clone();
         let Some(rack) = here else {
             return self.refuse("Add a rack first, then paste the gear into it.", cx);
         };

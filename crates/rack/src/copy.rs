@@ -18,13 +18,24 @@ use crate::{
 /// What was copied. It keeps no hold on the document it came from.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Copied {
-    /// Set when a whole rack was copied.
-    pub rack: Option<Rack>,
+    /// Whole racks that were copied, from left to right.
+    pub racks: Vec<Rack>,
     pub devices: Vec<Device>,
     /// Cables with both ends among the devices.
     pub cables: Vec<RackCable>,
-    /// Notes on the copied rack's drawing.
+    /// Notes on the drawings of the copied racks.
     pub notes: Vec<CanvasObject>,
+}
+
+/// Where copies of whole racks go.
+#[derive(Clone, Copy, Debug)]
+pub enum Goes<'a> {
+    /// Where each original is.
+    Same,
+    /// A room, or none. One that comes from a row of that room stays in it.
+    Room(Option<&'a Id>),
+    /// Places by those of the originals.
+    Mapped(&'a HashMap<Id, Id>),
 }
 
 /// Why nothing was pasted.
@@ -50,15 +61,23 @@ impl Copied {
 
     /// Takes a copy of a rack and everything on it.
     pub fn rack(document: &Document, rack: &str) -> Option<Self> {
-        let rack = document.racks.get(rack)?.clone();
-        let devices: Vec<Device> =
-            Fleet::new(document).gear_in(rack.id.as_str()).iter().map(|d| (*d).clone()).collect();
-        let notes = notes::on_rack(document, rack.id.as_str()).cloned().collect();
-        Some(Self { cables: cables_among(document, &devices), rack: Some(rack), devices, notes })
+        Self::racks(document, &[rack.into()])
+    }
+
+    /// Takes a copy of racks, everything on them and the cables between them.
+    pub fn racks(document: &Document, chosen: &[Id]) -> Option<Self> {
+        let fleet = Fleet::new(document);
+        let racks: Vec<Rack> =
+            fleet.racks().iter().filter(|r| chosen.contains(&r.id)).map(|r| (*r).clone()).collect();
+        let gear = racks.iter().flat_map(|r| fleet.gear_in(r.id.as_str()));
+        let devices: Vec<Device> = gear.map(|d| (*d).clone()).collect();
+        let notes = racks.iter().flat_map(|r| notes::on_rack(document, r.id.as_str())).cloned().collect();
+        let cables = cables_among(document, &devices);
+        (!racks.is_empty()).then_some(Self { cables, racks, devices, notes })
     }
 
     pub fn is_empty(&self) -> bool {
-        self.rack.is_none() && self.devices.is_empty()
+        self.racks.is_empty() && self.devices.is_empty()
     }
 
     /// Puts copied gear in a rack. It keeps its units where they are free, or
@@ -70,7 +89,7 @@ impl Copied {
             self.slots(space)?
         };
         let rack = Id::from(rack);
-        Ok(self.add(document, &rack, &slots))
+        Ok(self.add(document, |_| Some(rack.clone()), &slots))
     }
 
     fn slots<'a>(&'a self, mut space: Space<'a>) -> Result<Vec<Slot>, PasteError> {
@@ -81,7 +100,8 @@ impl Copied {
             .map(|d| {
                 let slot = Slot::of(d);
                 // A strip as high as its old rack is as high as its new one.
-                let full = self.rack.as_ref().is_some_and(|r| runs_full_height(d, r));
+                let own = self.racks.iter().find(|r| d.rack_id.as_ref() == Some(&r.id));
+                let full = own.is_some_and(|r| runs_full_height(d, r));
                 if full { Slot { ru: 1, span: height, ..slot } } else { slot }
             })
             .collect();
@@ -119,25 +139,55 @@ impl Copied {
         Ok(out)
     }
 
-    /// Adds a copy of the whole rack beside `after`, or at the end of the row.
-    /// `None` when no rack was copied.
+    /// Adds a copy of the one rack beside `after`, or at the end of the row. `None` when
+    /// no rack was copied.
     pub fn paste_rack(&self, document: &mut Document, after: Option<&str>) -> Option<Id> {
-        let original = self.rack.as_ref()?;
-        let mut rack = original.clone();
-        rack.id = Id::new();
-        rack.name = Names::of_racks(document).copy_of(&original.name);
-        rack.location_id = rack.location_id.filter(|id| document.locations.contains(id.as_str()));
-        let id = rack.id.clone();
+        self.paste_racks(document, &Goes::Same, after.map(Id::from).as_ref()).into_iter().next()
+    }
+
+    /// Adds copies of the racks beside `after`, or as the last ones where they go.
+    pub fn paste_racks(&self, document: &mut Document, to: &Goes, after: Option<&Id>) -> Vec<Id> {
+        crate::areas::keeping_order(document, |d| self.paste_all(d, to, after))
+    }
+
+    fn paste_all(&self, document: &mut Document, to: &Goes, after: Option<&Id>) -> Vec<Id> {
+        let mut names = Names::of_racks(document);
+        let mut now: HashMap<&Id, Id> = HashMap::new();
+        let mut made = Vec::with_capacity(self.racks.len());
         let mut row: Vec<Id> = crate::racks_in_order(document).iter().map(|r| r.id.clone()).collect();
-        let place = after.and_then(|a| row.iter().position(|r| r.as_str() == a)).map_or(row.len(), |i| i + 1);
-        row.insert(place, id.clone());
-        document.racks.insert(rack);
+        for original in &self.racks {
+            let mut rack = original.clone();
+            rack.id = Id::new();
+            rack.name = names.copy_of(&original.name);
+            let own = rack.location_id.filter(|id| document.locations.contains(id.as_str()));
+            rack.location_id = match to {
+                Goes::Same => own,
+                Goes::Mapped(places) => own.and_then(|id| places.get(&id).cloned()),
+                Goes::Room(room) => {
+                    let there = Rack { location_id: own.clone(), ..original.clone() };
+                    let same = crate::areas::area_of(document, &there).map(|l| &l.id) == *room;
+                    if same { own } else { room.cloned() }
+                }
+            };
+            now.insert(&original.id, rack.id.clone());
+            made.push(rack);
+        }
+        let ids: Vec<Id> = made.iter().map(|r| r.id.clone()).collect();
+        let place = after.and_then(|a| row.iter().position(|r| r == a)).map_or(row.len(), |i| i + 1);
+        row.splice(place..place, ids.iter().cloned());
+        document.racks.extend(made);
         for (i, id) in row.iter().enumerate() {
             document.racks.update(id.as_str(), |r| r.order = Some(i as f64));
         }
         // Everything stands exactly as it did, so nothing has to be fitted in.
         let slots: Vec<Slot> = self.devices.iter().map(Slot::of).collect();
-        let copies = self.add(document, &id, &slots);
+        let copies = self.add(document, |d| now.get(d.rack_id.as_ref()?).cloned(), &slots);
+        // What was said to be in a room of its own went with its rack.
+        if !matches!(to, Goes::Same) {
+            for id in &copies {
+                document.devices.update(id.as_str(), |d| d.location_id = None);
+            }
+        }
         let new: HashMap<&Id, &Id> = self.devices.iter().map(|d| &d.id).zip(&copies).collect();
         for original in &self.notes {
             let mut note = original.clone();
@@ -147,7 +197,7 @@ impl Copied {
                 note.layer_id = home_layer(document);
             }
             if let ObjectContent::Text { anchor, rack_scope, .. } = &mut note.content {
-                *rack_scope = Some(id.clone());
+                *rack_scope = rack_scope.as_ref().and_then(|id| now.get(id)).cloned();
                 if let Some(Anchor::Device { id }) = anchor {
                     match new.get(id) {
                         Some(copy) => *id = (*copy).clone(),
@@ -157,11 +207,13 @@ impl Copied {
             }
             document.objects.insert(note);
         }
-        notes::refresh(document, id.as_str());
-        Some(id)
+        for id in &ids {
+            notes::refresh(document, id.as_str());
+        }
+        ids
     }
 
-    fn add(&self, document: &mut Document, rack: &Id, slots: &[Slot]) -> Vec<Id> {
+    fn add(&self, document: &mut Document, rack: impl Fn(&Device) -> Option<Id>, slots: &[Slot]) -> Vec<Id> {
         let layer = home_layer(document);
         let mut names = Names::of(document);
         let mut ports: HashMap<PortRef, PortRef> = HashMap::new();
@@ -175,7 +227,7 @@ impl Copied {
                 copy.layer_id = layer.clone();
             }
             copy.location_id = copy.location_id.filter(|id| document.locations.contains(id.as_str()));
-            copy.rack_id = Some(rack.clone());
+            copy.rack_id = rack(original);
             (copy.ru, copy.ru_span) = (Some(slot.ru), Some(slot.span));
             copy.bay = Some(slot.width.into());
             (copy.group_id, copy.locked) = (None, None);
@@ -216,6 +268,9 @@ impl Copied {
     pub fn describe(&self) -> String {
         use crate::gear::plural;
         let mut out = plural(self.devices.len(), "device");
+        if self.racks.len() > 1 {
+            out = format!("{} with {out}", plural(self.racks.len(), "rack"));
+        }
         if !self.cables.is_empty() {
             out += &format!(" and {}", plural(self.cables.len(), "cable"));
         }

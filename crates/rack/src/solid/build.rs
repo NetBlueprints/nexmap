@@ -390,6 +390,7 @@ pub struct FaceShot {
 /// The room of one area: its floor, with a wall behind the racks.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AreaFloor {
+    pub place: Option<Id>,
     pub name: String,
     pub colour: Option<String>,
     /// From the floor to the top of the walls.
@@ -555,12 +556,13 @@ impl Room {
             let plan = Plan::new(rack, cabinet.rect, gear);
             pieces.push(room.add_rack(document, &plan, gear, &cabled, before));
         }
-        for area in row.areas.iter().filter(|a| !a.racks.is_empty()) {
+        for area in &row.areas {
             let racks = room.racks.get(area.racks.clone()).unwrap_or_default();
             let back = racks.iter().map(|r| r.wall.unwrap_or(r.bounds.min.z - 90.)).fold(0., f32::min);
             let top = racks.iter().map(|r| r.bounds.max.y + 120.).fold(ROOM_MM, f32::max);
             let place = area.place.as_ref().and_then(|id| document.locations.get(id.as_str()));
             room.areas.push(AreaFloor {
+                place: area.place.clone(),
                 name: crate::areas::name(document, area.place.as_ref()),
                 colour: place.and_then(|l| l.color.clone()),
                 bounds: box3(
@@ -597,9 +599,14 @@ impl Room {
         room
     }
 
-    /// The box round every rack, and the trays if there are any.
+    /// The box round every rack, and the floor of every room that waits for one.
     pub fn bounds(&self) -> Option<Box3> {
-        self.racks.iter().map(|r| r.bounds).reduce(|a, b| a.with(&b))
+        let waiting = self.areas.iter().filter(|a| a.racks.is_empty());
+        // A room of its own needs its walls to be seen by.
+        let high = if self.racks.is_empty() { f32::MAX } else { 1. };
+        let floors =
+            waiting.map(|a| Box3 { max: a.bounds.max.with(1, a.bounds.max.y.min(high)), ..a.bounds });
+        self.racks.iter().map(|r| r.bounds).chain(floors).reduce(|a, b| a.with(&b))
     }
 
     /// Whether cables run from rack to rack.

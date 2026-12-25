@@ -238,7 +238,9 @@ impl Panel {
         let here = rows.iter().position(|r| r.id == id);
         let next = here.and_then(|i| rows.get(i + 1).or(i.checked_sub(1).and_then(|i| rows.get(i))));
         let next = next.map(|r| r.id.clone());
-        if self.edit("Delete place", cx, |document| places::remove(document, &id)) {
+        if self.edit("Delete place", cx, |document| {
+            nexmap_rack::areas::keeping_order(document, |document| places::remove(document, &id));
+        }) {
             audio::play(Sound::Delete, cx);
             self.places.at = next;
         }

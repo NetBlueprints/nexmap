@@ -26,7 +26,7 @@ You can leave levels out. A site with only rooms is fine. If the order is unusua
 - **Devices**: select them on the drawing, choose the place, then **Put the selected device here**. Or choose the place under **Place** in the inspector.
 - **Racks**: choose the place, then **Bring a rack here**. What is in the rack is there too, unless a device has a place of its own.
 
-In the rack designer, a room with racks in it is an [area](rack-areas.md): you can make rooms there, and drag racks from one to another.
+The rack designer shows your [rooms](rack-areas.md) with their racks. You can make rooms there, drag racks from one to another, and delete or merge rooms. A room in which only devices of the diagram stand does not show there.
 
 **Here** lists what stands in the place. Click something to go to it, or the cross to take it out.
 
@@ -40,7 +40,7 @@ In the rack designer, a room with racks in it is an [area](rack-areas.md): you c
 - A PDF can have [a page for each site](export.md#pdf).
 - [Labels](rack-labels.md) print the full path, also as a QR code.
 - The cable schedule gives both ends in full.
-- Racks stand in their [areas](rack-areas.md), on screen and on every rack drawing.
+- Racks stand in their [rooms](rack-areas.md), on screen and on every rack drawing.
 - [Racks](tables.md) lists each rack with its place.
 
 ## Places and zones

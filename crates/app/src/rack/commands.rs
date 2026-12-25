@@ -43,6 +43,10 @@ actions!(
         FocusArea,
         FoldArea,
         ShowOverview,
+        ShowRooms,
+        MoveToRoom,
+        Rename,
+        OpenMenu,
         Copy,
         Paste,
         Duplicate,
@@ -118,6 +122,11 @@ pub fn init(cx: &mut App) {
             ("g", Box::new(FocusArea)),
             ("t", Box::new(FoldArea)),
             ("o", Box::new(ShowOverview)),
+            ("r", Box::new(ShowRooms)),
+            ("m", Box::new(MoveToRoom)),
+            ("f2", Box::new(Rename)),
+            ("shift-f10", Box::new(OpenMenu)),
+            ("menu", Box::new(OpenMenu)),
             ("secondary-c", Box::new(Copy)),
             ("secondary-v", Box::new(Paste)),
             ("secondary-d", Box::new(Duplicate)),
@@ -147,7 +156,9 @@ impl RackDesigner {
     /// Escape undoes the most recent intention: the dialog, the gesture, what
     /// is in the hand, then the selection.
     fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.dialog.is_some() {
+        if self.renaming.is_some() {
+            self.finish_naming(false, window, cx);
+        } else if self.dialog.is_some() {
             self.close_dialog(window, cx);
         } else if let super::view::Gesture::Note { id, was, .. } = self.gesture.clone() {
             self.stop_gesture();
@@ -181,6 +192,7 @@ impl RackDesigner {
 
     fn nothing_chosen(&self, cx: &App) -> bool {
         self.area.is_none()
+            && self.picked.is_empty()
             && self.cable.is_none()
             && self.note.is_none()
             && self.session.read(cx).selection().is_empty()
@@ -203,7 +215,11 @@ impl RackDesigner {
             .on_action(cx.listener(|this, _: &Undo, _, cx| this.undo(cx)))
             .on_action(cx.listener(|this, _: &Redo, _, cx| this.redo(cx)))
             .on_action(cx.listener(|this, _: &SelectAll, _, cx| this.select_all(cx)))
-            .on_action(cx.listener(|this, _: &Delete, _, cx| this.delete(cx)))
+            .on_action(cx.listener(|this, _: &Delete, window, cx| match this.area.clone() {
+                Some(Some(place)) => this.delete_room(&place, window, cx),
+                Some(None) => this.refuse("These racks have no room, so there is none to delete.", cx),
+                None => this.delete(cx),
+            }))
             .on_action(cx.listener(|this, _: &Unmount, _, cx| this.unmount_selection(cx)))
             .on_action(cx.listener(|this, _: &Cancel, window, cx| this.cancel(window, cx)))
             .on_action(cx.listener(|this, _: &Confirm, _, cx| {
@@ -253,16 +269,24 @@ impl RackDesigner {
                 }
             }))
             .on_action(cx.listener(|this, _: &NoteLeft, _, cx| {
-                this.nudge_note(-10., 0., cx);
+                if !this.nudge_note(-10., 0., cx) {
+                    this.shift_along(-1, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &NoteRight, _, cx| {
-                this.nudge_note(10., 0., cx);
+                if !this.nudge_note(10., 0., cx) {
+                    this.shift_along(1, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &AddRack, window, cx| this.open_templates(window, cx)))
             .on_action(cx.listener(|this, _: &NewArea, window, cx| this.open_new_area(window, cx)))
             .on_action(cx.listener(|this, _: &FocusArea, _, cx| this.toggle_focus(cx)))
             .on_action(cx.listener(|this, _: &FoldArea, _, cx| this.toggle_fold(cx)))
             .on_action(cx.listener(|this, _: &ShowOverview, _, cx| this.toggle_overview(cx)))
+            .on_action(cx.listener(|this, _: &ShowRooms, window, cx| this.open_rooms(window, cx)))
+            .on_action(cx.listener(|this, _: &MoveToRoom, window, cx| this.open_move(window, cx)))
+            .on_action(cx.listener(|this, _: &Rename, window, cx| this.rename(window, cx)))
+            .on_action(cx.listener(|this, _: &OpenMenu, window, cx| this.open_menu(window, cx)))
             .on_action(cx.listener(|this, _: &ShowAreas, _, cx| this.open_list(Schedule::Areas, cx)))
             .on_action(cx.listener(|this, _: &ShowBetween, _, cx| this.open_list(Schedule::Between, cx)))
             .on_action(cx.listener(|this, _: &Copy, _, cx| this.copy(cx)))
@@ -290,7 +314,7 @@ impl RackDesigner {
 
     /// Opens one of the lists. Without a rack there is nothing to list.
     fn open_list(&mut self, list: Schedule, cx: &mut Context<Self>) {
-        if self.floor.racks.is_empty() {
+        if self.floor.racks.is_empty() && list != Schedule::Areas {
             return self.refuse("Add a rack first. Its lists are made from what is in it.", cx);
         }
         self.show_schedule(Some(list), cx);

@@ -663,7 +663,7 @@ fn sketch_racks(design: &Document, choices: &Choices) -> Result<Shown, String> {
     // the first area.
     let paged = choices.kind == Kind::InstallPacket || choices.rack_picture == RackPicture::Pdf;
     let fleet = Fleet::new(design);
-    let first = match fleet.areas().first() {
+    let first = match fleet.areas().iter().find(|a| !a.racks.is_empty()) {
         Some(area) => Some(Reach::Area(area.place.clone())),
         None => fleet.racks().first().map(|r| Reach::Rack(r.id.clone())),
     };

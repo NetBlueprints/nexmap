@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use nexmap_model::{Device, Document, Id, Rack};
 
 use crate::{
-    areas::{Area, grouped},
+    areas::{Area, arranged, grouped},
     gear::has_slot,
 };
 
@@ -26,12 +26,13 @@ impl<'a> Fleet<'a> {
                 gear.entry(rack.as_str()).or_default().push(device);
             }
         }
-        let (racks, areas) = grouped(document, in_order(document));
+        let (racks, areas) = arranged(document, in_order(document));
         let place = racks.iter().enumerate().map(|(i, r)| (r.id.as_str(), i)).collect();
         Self { document, racks, place, areas, gear }
     }
 
-    /// The areas from left to right. None when no rack has a place.
+    /// The areas from left to right, also those that wait for a rack. None when no rack has
+    /// a place and no room waits.
     pub fn areas(&self) -> &[Area] {
         &self.areas
     }

@@ -24,11 +24,14 @@ use nexmap_rack::{
 };
 
 use super::{
+    adding::AddForm,
     areas::AreaForm,
     bits::{key, tool},
     connect::PortDialog,
     floor::{Faces, Floor},
     paint,
+    room_list::{HomeForm, RoomList},
+    rooms::{ChooseForm, DeleteForm, NameForm},
     view::RackDesigner,
 };
 use crate::{
@@ -38,11 +41,21 @@ use crate::{
 };
 
 pub enum Dialog {
-    Templates,
+    /// Choosing racks to add.
+    Templates(AddForm),
     PartsList(PartsList),
     Patch(PatchPlan),
     Ports(PortDialog),
     Area(AreaForm),
+    /// What becomes of the racks of a room that is deleted.
+    Delete(DeleteForm),
+    /// One room of many.
+    Choose(ChooseForm),
+    Name(NameForm),
+    /// The building or the floor a room is in.
+    Home(HomeForm),
+    /// All rooms.
+    Rooms(RoomList),
 }
 
 pub struct PartsList {
@@ -74,7 +87,7 @@ thread_local! {
 const TALLEST: f64 = 42.;
 
 impl RackDesigner {
-    fn open_dialog(&mut self, dialog: Dialog, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_dialog(&mut self, dialog: Dialog, window: &mut Window, cx: &mut Context<Self>) {
         self.keep_fields(cx);
         self.dialog = Some(dialog);
         self.dialog_focus.focus(window, cx);
@@ -83,15 +96,16 @@ impl RackDesigner {
     }
 
     pub(super) fn close_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let list = matches!(self.dialog, Some(Dialog::Rooms(_)));
         if self.dialog.take().is_some() {
             audio::play(Sound::Close, cx);
+            if self.listing && !list {
+                return self.open_rooms(window, cx);
+            }
+            self.listing = false;
             self.focus.focus(window, cx);
             cx.notify();
         }
-    }
-
-    pub fn open_templates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_dialog(Dialog::Templates, window, cx);
     }
 
     pub fn open_parts_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -185,15 +199,33 @@ impl RackDesigner {
         }
     }
 
-    /// The racks on offer, standing in a row at their true relative heights.
-    fn render_offer(&self, tall: f32, hints: bool, cx: &mut Context<Self>) -> Div {
+    /// The racks on offer, standing in a row at their true relative heights. `empty_first`
+    /// is for when it is known where they go.
+    fn render_offer(&self, tall: f32, hints: bool, empty_first: bool, cx: &mut Context<Self>) -> Div {
         let pictures = PICTURES.with(Rc::clone);
         let (sites, single): (Vec<&Picture>, Vec<&Picture>) =
             pictures.iter().partition(|(template, ..)| template.area.is_some());
+        let empty = div().flex().flex_col().gap_2().child(eyebrow("Empty racks", cx)).child(
+            div().flex().flex_wrap().items_center().gap_2().children(RACK_KINDS.iter().map(|kind| {
+                Button::new(key("rack-kind", kind.key))
+                    .debug_selector(|| format!("rack-kind-{}", kind.key))
+                    .outline()
+                    .xsmall()
+                    .label(kind.label)
+                    .tooltip(kind.hint)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.add_rack(kind, cx);
+                        this.focus.focus(window, cx);
+                    }))
+            })),
+        );
+        let (before, after) = if empty_first { (Some(empty), None) } else { (None, Some(empty)) };
         div()
             .flex()
             .flex_col()
             .gap_4()
+            .children(before)
+            .when(empty_first, |el| el.child(eyebrow("Ready-made racks", cx)))
             .child(
                 div().flex().items_end().children(single.into_iter().map(|p| self.offer(p, tall, hints, cx))),
             )
@@ -204,22 +236,7 @@ impl RackDesigner {
                     .items_end()
                     .children(sites.into_iter().map(|p| self.offer(p, (tall * 0.45).max(110.), hints, cx))),
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_2()
-                    .child(div().mr_1().child(eyebrow("Or an empty one", cx)))
-                    .children(RACK_KINDS.iter().map(|kind| {
-                        Button::new(key("rack-kind", kind.key))
-                            .outline()
-                            .xsmall()
-                            .label(kind.label)
-                            .tooltip(kind.hint)
-                            .on_click(cx.listener(move |this, _, _, cx| this.add_rack(kind, cx)))
-                    })),
-            )
+            .children(after)
     }
 
     /// One ready-made start: its picture, its name and what it is for.
@@ -290,7 +307,10 @@ impl RackDesigner {
                     component::tooltip::Tooltip::new(template.hint).build(window, cx)
                 })
             })
-            .on_click(cx.listener(move |this, _, _, cx| this.add_template(template, cx)))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.add_template(template, cx);
+                this.focus.focus(window, cx);
+            }))
     }
 
     /// What the screen shows before there is a rack.
@@ -324,22 +344,42 @@ impl RackDesigner {
                             div()
                                 .text_color(cx.theme().muted_foreground)
                                 .child("Pick one that is close to yours. You can change every part of it."),
+                        )
+                        .child(
+                            div().flex().items_center().gap_3().pt_2().child(
+                                Button::new("rack-empty-room")
+                                    .debug_selector(|| "rack-empty-room".into())
+                                    .outline()
+                                    .small()
+                                    .icon(crate::assets::icon(Icon::Location))
+                                    .label("Start with a room")
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.open_new_room(None, window, cx);
+                                    })),
+                            ),
                         ),
                 )
-                .child(self.render_offer(tall, size.width >= px(1000.), cx)),
+                .child(self.render_offer(tall, size.width >= px(1000.), false, cx)),
         )
     }
 
     pub(super) fn render_dialog(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
         let size = window.viewport_size();
         let (title, about, width, body, action) = match self.dialog.as_ref()? {
-            Dialog::Templates => {
-                let tall = (f32::from(size.height) - 680.).clamp(120., 260.);
+            Dialog::Templates(form) => {
+                let tall = (f32::from(size.height) - 760.).clamp(110., 240.);
+                let offer = self.render_offer(tall, size.width >= px(1000.), true, cx);
                 (
                     "Add a rack",
-                    "Each one is a starting point. You can change every part of it.".to_owned(),
+                    "Say where it goes, then choose one. You can change every part of it.".to_owned(),
                     1040.,
-                    self.render_offer(tall, size.width >= px(1000.), cx).into_any_element(),
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_4()
+                        .child(self.render_add_form(form, cx))
+                        .child(offer)
+                        .into_any_element(),
                     None,
                 )
             }
@@ -386,12 +426,45 @@ impl RackDesigner {
                 )
             }
             Dialog::Area(form) => (
-                "New area",
-                "A room, or a part of one, where racks stand.".to_owned(),
-                460.,
+                "New room",
+                "Where racks stand: a room, a corner of one or a whole floor.".to_owned(),
+                480.,
                 self.render_area_form(form, cx).into_any_element(),
                 Some(self.area_action(form, cx).into_any_element()),
             ),
+            Dialog::Delete(form) => (
+                "Delete room",
+                self.delete_words(form),
+                480.,
+                self.render_delete(form, cx).into_any_element(),
+                Some(self.delete_action(form, cx).into_any_element()),
+            ),
+            Dialog::Choose(form) => {
+                let (title, about) = self.choose_words(form.why());
+                (title, about, 480., self.render_choose(form, cx).into_any_element(), None)
+            }
+            Dialog::Name(form) => {
+                let (title, about) = self.name_words(&form.what);
+                let action = self.name_action(form, cx).into_any_element();
+                (title, about, 400., self.render_name_form(form).into_any_element(), Some(action))
+            }
+            Dialog::Home(form) => (
+                "Building or floor",
+                self.home_words(form),
+                480.,
+                self.render_home_form(form, cx).into_any_element(),
+                Some(self.home_action(form, cx).into_any_element()),
+            ),
+            Dialog::Rooms(list) => {
+                let wide = 1040f32.min(f32::from(size.width) - 32.);
+                (
+                    "All rooms",
+                    "Everything about your rooms in one place. Click one to go to it.".to_owned(),
+                    1040.,
+                    self.render_rooms(list, wide, cx).into_any_element(),
+                    None,
+                )
+            }
             Dialog::Ports(dialog) => {
                 let tall = (f32::from(size.height) - 380.).clamp(120., 300.);
                 (
@@ -433,6 +506,7 @@ impl RackDesigner {
                     .child(
                         div()
                             .flex_1()
+                            .min_w_0()
                             .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child(title))
                             .child(div().text_sm().text_color(theme.muted_foreground).child(about)),
                     )
@@ -476,8 +550,21 @@ impl RackDesigner {
                 .child(
                     div()
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_key_down(cx.listener(Self::dialog_key))
                         .child(card)
                         .focus_trap("rack-dialog-trap", &self.dialog_focus),
+                )
+                // What was just done, with its undo, would be hidden under the window.
+                .child(
+                    div()
+                        .absolute()
+                        .bottom_3()
+                        .left_0()
+                        .right_0()
+                        .flex()
+                        .justify_center()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .children(self.render_notice(cx)),
                 ),
         )
     }

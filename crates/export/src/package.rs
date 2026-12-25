@@ -155,7 +155,7 @@ pub fn handoff(document: &Document, options: &PackageOptions) -> Result<Export, 
         add("racks/elevation.svg", racks::elevation_svg(document, all, &racks::ElevationOptions::default()));
         add("racks/cables.csv", csv::cable_schedule(document, all, options.unit));
         if document.racks.iter().any(|r| r.location_id.is_some()) {
-            add("racks/areas.csv", csv::areas(document));
+            add("racks/rooms.csv", csv::areas(document));
         }
         add("racks/power-cords.csv", csv::power_cords(document, all));
         add("racks/power-strips.csv", csv::power_sources(document, all));

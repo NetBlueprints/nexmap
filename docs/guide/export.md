@@ -31,7 +31,7 @@ Hidden layers are left out. A picture is at most 16,384 pixels on a side. If you
 
 ### Rack drawing
 
-Every rack from the front and the back, as PDF, PNG or SVG. **The back**, **Patch cables** and **Names** can be left out. Notes, title blocks and legends come along. Cables between racks are left out of the drawing. They are in the cable list. Racks on a wall hang at their height, and racks in rooms come [area by area](rack-areas.md#print-it). **Include** takes one area or one rack only.
+Every rack from the front and the back, as PDF, PNG or SVG. **The back**, **Patch cables** and **Names** can be left out. Notes, title blocks and legends come along. Cables between racks are left out of the drawing. They are in the cable list. Racks on a wall hang at their height, and racks in rooms come [room by room](rack-areas.md#print-it). **Include** takes one room or one rack only.
 
 ## Document
 
@@ -56,7 +56,7 @@ The design as built: inventory, addresses, ports, racks, rules and findings. As 
 
 ### Install packet
 
-For the person at the rack: the drawing of each rack, area by area if you use [areas](rack-areas.md#print-it), then every cable, power cord and part, with a box to tick. As PDF or PNG. Several pages of PNG come in a ZIP.
+For the person at the rack: the drawing of each rack, room by room if you use [rooms](rack-areas.md#print-it), then every cable, power cord and part, with a box to tick. As PDF or PNG. Several pages of PNG come in a ZIP.
 
 ## Data
 
@@ -69,7 +69,7 @@ These are CSV files. They open in any spreadsheet.
 | **Devices** | Every device with all its details |
 | **Links** | Every connection |
 | **Rules** | Every rule, whether it holds, and what breaks it |
-| **Cables** | Every patch cable with both ends, their racks and areas, colour, label and length. The heading says `length_m` or `length_ft`, by your [settings](settings.md#canvas). |
+| **Cables** | Every patch cable with both ends, their racks and rooms, colour, label and length. The heading says `length_m` or `length_ft`, by your [settings](settings.md#canvas). |
 | **Power cords** | Which device plugs into which outlet |
 | **Power strips** | The load on every strip and UPS |
 | **Parts list** | What to order, one row for each make and model |
@@ -85,7 +85,7 @@ A cell that a spreadsheet would run as a formula gets a quote mark in front, so 
 
 ### Handoff package
 
-Everything in one ZIP. A design that is only racks comes without the diagram and the links. Otherwise it is the project file, the diagram as SVG, PNG and PDF, the documentation, the lists, and a report of the checks. For racks it adds the drawing, the install packet, the rack lists and a list of the [areas](rack-areas.md). **Starter configs** can be left out.
+Everything in one ZIP. A design that is only racks comes without the diagram and the links. Otherwise it is the project file, the diagram as SVG, PNG and PDF, the documentation, the lists, and a report of the checks. For racks it adds the drawing, the install packet, the rack lists and a list of the [rooms](rack-areas.md). **Starter configs** can be left out.
 
 > [!WARNING]
 > Anyone with the package can open everything in it. If your project has a password, only the project file in it stays protected.

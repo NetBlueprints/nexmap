@@ -49,6 +49,8 @@ pub enum Target {
     Rack(Id),
     Device(Id),
     Several(Vec<Id>),
+    /// Racks chosen together.
+    Racks(Vec<Id>),
     Cable(Id),
     /// An area, by its place. `None` is for the racks without one.
     Area(Option<Id>),
@@ -171,6 +173,7 @@ impl RackDesigner {
         }
         let chosen = self.chosen(cx);
         match chosen.as_slice() {
+            [] if self.picked.len() > 1 => Target::Racks(self.picked.clone()),
             [] => self.rack.clone().map_or(Target::Nothing, Target::Rack),
             [one] => Target::Device(one.id.clone()),
             many => Target::Several(many.iter().map(|d| d.id.clone()).collect()),
@@ -181,7 +184,7 @@ impl RackDesigner {
         use Field::*;
         match target {
             Target::Nothing | Target::Note(_) => vec![],
-            Target::Area(None) => vec![],
+            Target::Area(None) | Target::Racks(_) => vec![],
             Target::Area(Some(_)) => vec![AreaName, AreaNote],
             Target::Rack(id) => {
                 let mut fields = vec![Name, Height, MaxWatts, MaxWeight, Depth, Notes];
@@ -369,7 +372,7 @@ impl RackDesigner {
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         match target {
-            Target::Nothing | Target::Note(_) => {}
+            Target::Nothing | Target::Note(_) | Target::Racks(_) => {}
             Target::Rack(id) => {
                 let id = id.clone();
                 let value = value.to_owned();
@@ -416,9 +419,9 @@ impl RackDesigner {
             Target::Area(place) => {
                 let Some(id) = place else { return Ok(()) };
                 if field == Field::AreaName && value.trim().is_empty() {
-                    return Err("An area needs a name. The old one is kept.".into());
+                    return Err("A room needs a name. The old one is kept.".into());
                 }
-                self.edit("Edit area", cx, |d| {
+                self.edit("Edit room", cx, |d| {
                     d.locations.update(id.as_str(), |l| match field {
                         Field::AreaName => l.name = value.trim().chars().take(120).collect(),
                         _ => l.notes = words(value),
@@ -561,7 +564,12 @@ impl RackDesigner {
 
     pub(super) fn render_details(&mut self, cx: &mut Context<Self>) -> Div {
         match self.fields.target.clone() {
-            Target::Nothing => div(),
+            Target::Nothing => section("Rooms and racks", cx).child(
+                div().text_sm().text_color(cx.theme().muted_foreground).child(
+                    "Nothing is chosen. Click a room to see what is known about it, or add a rack to it.",
+                ),
+            ),
+            Target::Racks(ids) => self.render_racks_together(&ids, cx),
             Target::Rack(id) => self.render_rack(&id, cx),
             Target::Area(place) => self.render_area(place, cx),
             Target::Device(id) => self.render_device(&id, cx),
@@ -787,7 +795,7 @@ impl RackDesigner {
                             .small()
                             .icon(icon(Icon::Trash))
                             .label("Delete rack")
-                            .on_click(cx.listener(|this, _, _, cx| this.delete_rack(cx))),
+                            .on_click(cx.listener(|this, _, _, cx| this.delete_current_rack(cx))),
                     ),
             )
     }
@@ -1558,9 +1566,9 @@ impl RackDesigner {
                     .children(route.map(|route| fact("Runs through", route, cx)))
                     .when(between, |el| {
                         el.child(div().text_xs().text_color(muted).child(if cable.length_ft.is_some() {
-                            "It runs between areas, so its length is the one you typed."
+                            "It runs between rooms, so its length is the one you typed."
                         } else {
-                            "It runs between areas, so NexMap cannot work out its length. Measure the way it takes, and type it above."
+                            "It runs between rooms, so NexMap cannot work out its length. Measure the way it takes, and type it above."
                         }))
                     }),
             )

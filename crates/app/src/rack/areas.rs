@@ -1,5 +1,5 @@
-//! Areas on the stage and beside it: racks put into rooms, rooms moved, closed and looked
-//! at alone, and what is known about each.
+//! Rooms, or areas as the code calls them, on the stage and beside it: racks put into them, moved,
+//! closed and looked at alone, and what is known about each.
 
 use std::rc::Rc;
 
@@ -14,7 +14,7 @@ use gpui_kit::{
     *,
 };
 use nexmap_art::Icon;
-use nexmap_model::{Document, Id, Location, LocationKind, Point, PostType, Rect};
+use nexmap_model::{Document, Id, LocationKind, Point, PostType, Rect};
 use nexmap_plan::places;
 use nexmap_rack::{
     areas::{self, AreaRow, NOWHERE},
@@ -32,7 +32,9 @@ use super::{
     library::element_name,
     palette::hex,
     picture::RackRow,
-    view::{Gesture, RackDesigner, RackEvent, Schedule},
+    room_list::Home,
+    rooms::{Later, Named, fill, lengths},
+    view::{Gesture, RackDesigner, Schedule},
     zones,
 };
 use crate::{
@@ -68,9 +70,9 @@ impl Covers {
 pub struct AreaForm {
     name: Entity<InputState>,
     /// The place round it, when it is in one.
-    inside: Option<Id>,
+    pub(super) home: Home,
     colour: Option<&'static str>,
-    /// The racks there are without an area, and any other that was asked for.
+    /// The racks there are without a room, and any other that was asked for.
     racks: Vec<(Id, SharedString, bool)>,
     _events: Subscription,
 }
@@ -117,6 +119,7 @@ impl RackDesigner {
 
     /// The name of an area or a rack at a place on the floor.
     pub(super) fn name_at(&self, at: Point, view: Viewport) -> Option<Hit> {
+        let stage = self.camera.borrow().bounds.size.width.into();
         let p = view.to_screen(at);
         let floor_y = view.to_screen(Point { x: 0., y: self.floor.row.height }).y;
         if p.y > floor_y + 4. && p.y < floor_y + zones::FOOT_PX - 4. {
@@ -127,8 +130,51 @@ impl RackDesigner {
                 return Some(Hit::Plate(rack));
             }
         }
-        let area = zones::at(&self.floor, self.work.as_deref(), view, self.cables, p)?;
-        self.focused().is_none_or(|only| only == area).then_some(Hit::Area(area))
+        let (area, tool) = match self.focused() {
+            // The others are not there while one is looked at alone.
+            Some(only) => {
+                let mut one = zones::at(&self.floor, self.work.as_deref(), view, self.cables, stage, p);
+                one = one.filter(|(area, _)| *area == only);
+                one?
+            }
+            None => zones::at(&self.floor, self.work.as_deref(), view, self.cables, stage, p)?,
+        };
+        Some(tool.map_or(Hit::Area(area), |tool| Hit::Tool(area, tool)))
+    }
+
+    /// The box of an area on the stage, in pixels.
+    fn area_frame(&self, area: usize) -> Option<Rect> {
+        let view = self.camera.borrow().view;
+        Some(zones::frame(&self.floor, self.work.as_deref(), view, self.cables, self.floor.area(area)?))
+    }
+
+    /// The room under a place in the window, also between its racks.
+    pub(super) fn room_under(&self, at: gpui_kit::Point<Pixels>) -> Option<Option<Id>> {
+        let p = self.local(at);
+        let area = if self.space.on {
+            self.floor_area(p)
+        } else {
+            let mut areas = 0..self.floor.row.areas.len();
+            areas.find(|i| {
+                let shown = self.focused().is_none_or(|only| only == *i) && self.only().is_none();
+                shown && self.area_frame(*i).is_some_and(|f| f.contains(p))
+            })
+        };
+        self.floor.area(area?).map(|a| a.place.clone())
+    }
+
+    /// Brings the room whose details show onto the stage.
+    pub(super) fn bring_room_into_view(&mut self) {
+        let Some(area) = self.area.as_ref().and_then(|a| self.floor.area_with(a.as_ref())) else { return };
+        let Some(frame) = self.area_frame(area) else { return };
+        let mut camera = self.camera.borrow_mut();
+        let width = f64::from(camera.bounds.size.width);
+        if self.space.on || width <= 0. || (frame.x >= 0. && frame.x + frame.width <= width) {
+            return;
+        }
+        // Its left edge, where the name is, matters most.
+        let x = if frame.width + 48. > width { 24. } else { (width - frame.width) / 2. };
+        camera.view.offset.x += x - frame.x;
     }
 
     // ---- the pointer -----------------------------------------------------
@@ -143,16 +189,18 @@ impl RackDesigner {
         cx: &mut Context<Self>,
     ) -> bool {
         let Some(zone) = self.floor.area(area).cloned() else { return true };
-        let view = self.camera.borrow().view;
-        let on_mark =
-            zones::on_mark(&self.floor, self.work.as_deref(), view, self.cables, &zone, view.to_screen(at));
-        if on_mark || (zone.closed && clicks == 2) {
+        let (view, stage) = {
+            let camera = self.camera.borrow();
+            (camera.view, f64::from(camera.bounds.size.width))
+        };
+        let frame = zones::frame(&self.floor, self.work.as_deref(), view, self.cables, &zone);
+        if zones::on_mark(frame, &zone, stage, view.to_screen(at)) || (zone.closed && clicks == 2) {
             self.fold_area(zone.place, cx);
             return true;
         }
-        if clicks == 2 {
-            let now = self.zone.is_some();
-            self.look_at_area((!now).then_some(zone.place), cx);
+        if let (2, Some(place)) = (clicks, &zone.place) {
+            // Once the button is up: a press gives the stage the keyboard.
+            self.later = Some(Later::Name(Named::Room(place.clone())));
             return true;
         }
         audio::play(Sound::Select, cx);
@@ -160,7 +208,7 @@ impl RackDesigner {
         false
     }
 
-    fn landing(&self, x: f64, rack: usize) -> Option<Landing> {
+    fn landing(&self, x: f64, moving: &[usize]) -> Option<Landing> {
         let areas = &self.floor.row.areas;
         let near = |a: &Rect| (a.x - x).max(x - a.x - a.width).max(0.);
         let area = match self.focused() {
@@ -170,7 +218,7 @@ impl RackDesigner {
         let zone = area.and_then(|i| areas.get(i));
         let range = zone.map_or(0..self.floor.racks.len(), |z| z.racks.clone());
         let mut last = None;
-        for i in range.filter(|i| *i != rack) {
+        for i in range.filter(|i| !moving.contains(i)) {
             let Some(cabinet) = self.floor.cabinet(i) else { continue };
             if cabinet.center().x > x {
                 let before = self.floor.racks.get(i).cloned();
@@ -185,8 +233,7 @@ impl RackDesigner {
     /// Where an area let go at `x` comes to stand among the others.
     fn area_landing(&self, x: f64, area: usize) -> Option<usize> {
         let rooms = self.floor.row.areas.iter().enumerate();
-        let mut rooms = rooms.filter(|(_, a)| a.place.is_some() && !a.racks.is_empty());
-        // One without racks has nothing to move.
+        let mut rooms = rooms.filter(|(_, a)| a.place.is_some());
         rooms.clone().find(|(i, _)| *i == area)?;
         let before = |(i, a): &(usize, &nexmap_rack::layout::Zone)| *i != area && a.rect.center().x < x;
         Some(rooms.by_ref().filter(before).count())
@@ -195,14 +242,12 @@ impl RackDesigner {
     /// What the stage marks while a rack or an area is in the hand.
     pub(super) fn drop_mark(&self) -> Option<(Option<usize>, f64)> {
         match self.gesture {
-            Gesture::Rack { rack, to, .. } => self.landing(to.x, rack).map(|l| (l.area, l.at)),
+            Gesture::Rack { rack, to, .. } => self.landing(to.x, &self.in_hand(rack)).map(|l| (l.area, l.at)),
             Gesture::Area { area, to } => {
                 let to = self.area_landing(to.x, area)?;
                 let rooms = self.floor.row.areas.iter().enumerate();
-                let rooms: Vec<Rect> = rooms
-                    .filter(|(i, a)| *i != area && a.place.is_some() && !a.racks.is_empty())
-                    .map(|(_, a)| a.rect)
-                    .collect();
+                let rooms: Vec<Rect> =
+                    rooms.filter(|(i, a)| *i != area && a.place.is_some()).map(|(_, a)| a.rect).collect();
                 let half = nexmap_rack::layout::AREA_GAP_MM / 2.;
                 let at = match rooms.get(to) {
                     Some(next) => next.x - half,
@@ -215,43 +260,65 @@ impl RackDesigner {
     }
 
     /// The outline and the name of what is in the hand.
-    pub(super) fn held(&self) -> Option<(Rect, SharedString)> {
+    pub(super) fn held(&self) -> Vec<(Rect, Option<SharedString>)> {
         match self.gesture {
             Gesture::Rack { rack, grab, to } => {
-                let model = self.floor.rack(rack)?;
+                let Some(model) = self.floor.rack(rack) else { return Vec::new() };
                 let (width, height) = cabinet_size(model);
-                Some((Rect { x: to.x - grab.x, y: to.y - grab.y, width, height }, model.name.clone().into()))
+                let first = Rect { x: to.x - grab.x, y: to.y - grab.y, width, height };
+                let many = self.in_hand(rack).len();
+                let name = if many > 1 { format!("{many} racks") } else { model.name.clone() };
+                // The others show as edges behind the one that is held.
+                let more = (1..many.min(4)).map(|i| {
+                    let by = i as f64 * 70.;
+                    (Rect { x: first.x + by, y: first.y - by * 0.6, ..first }, None)
+                });
+                [(first, Some(name.into()))].into_iter().chain(more).collect()
             }
             Gesture::Area { area, to } => {
-                let zone = self.floor.area(area)?;
+                let Some(zone) = self.floor.area(area) else { return Vec::new() };
                 let (width, height) = (zone.rect.width.min(1200.), 260.);
                 let name = areas::name(self.document(), zone.place.as_ref());
-                Some((Rect { x: to.x - width / 2., y: to.y - height / 2., width, height }, name.into()))
+                let place = Rect { x: to.x - width / 2., y: to.y - height / 2., width, height };
+                vec![(place, Some(name.into()))]
             }
-            _ => None,
+            _ => Vec::new(),
         }
     }
 
     pub(super) fn drop_rack(&mut self, rack: usize, to: Point, cx: &mut Context<Self>) {
-        let (Some(landing), Some(id)) = (self.landing(to.x, rack), self.floor.racks.get(rack).cloned())
-        else {
-            return;
-        };
+        let moving = self.in_hand(rack);
+        let Some(landing) = self.landing(to.x, &moving) else { return };
+        let ids: Vec<Id> = moving.iter().filter_map(|i| self.floor.racks.get(*i).cloned()).collect();
         let own = self.floor.row.area_of(rack);
-        let place = landing.area.and_then(|a| self.floor.area(a)).and_then(|a| a.place.clone());
+        let zone = landing.area.and_then(|a| self.floor.area(a));
+        let place = zone.and_then(|a| a.place.clone());
         let next = self.floor.racks.get(rack + 1).filter(|_| self.floor.row.area_of(rack + 1) == own);
-        if landing.area == own && landing.before.as_ref() == next {
+        if ids.len() == 1 && landing.area == own && landing.before.as_ref() == next {
             return;
         }
-        self.put_in_area(vec![id], place, landing.before, landing.area != own, cx);
+        let moved = moving.iter().any(|i| self.floor.row.area_of(*i) != landing.area);
+        // Among racks that are in rows, it joins the row it is let go in.
+        let rows = zone.is_some_and(|z| !z.rows.is_empty());
+        let beside = landing.before.clone().or_else(|| {
+            let range = zone?.racks.clone();
+            range.rev().find(|i| !moving.contains(i)).and_then(|i| self.floor.racks.get(i).cloned())
+        });
+        let exact = beside.filter(|_| rows).and_then(|b| self.document().racks.get(b.as_str()));
+        match exact.map(|r| r.location_id.clone()) {
+            Some(exact) => self.put_exactly(ids, place, exact, landing.before, moved, cx),
+            None => self.put_in_area(ids, place, landing.before, moved, cx),
+        }
     }
 
     pub(super) fn drop_area(&mut self, area: usize, to: Point, cx: &mut Context<Self>) {
         let Some(to) = self.area_landing(to.x, area) else { return };
         let Some(place) = self.floor.area(area).and_then(|a| a.place.clone()) else { return };
-        self.edit("Move area", cx, |d| {
+        if self.edit("Move room", cx, |d| {
             areas::move_area(d, &place, to);
-        });
+        }) {
+            audio::play(Sound::Place, cx);
+        }
     }
 
     // ---- what areas can do -----------------------------------------------
@@ -266,27 +333,54 @@ impl RackDesigner {
         cx: &mut Context<Self>,
     ) {
         let mut lost = 0;
-        if !self.edit("Move rack", cx, |d| lost = areas::put(d, &racks, place.as_ref(), before.as_ref())) {
-            return;
+        if self.edit("Move rack", cx, |d| lost = areas::put(d, &racks, place.as_ref(), before.as_ref())) {
+            self.say_moved(&racks, place, lost, moved, cx);
+        }
+    }
+
+    /// Puts racks in one row of an area, or beside those that are in none.
+    fn put_exactly(
+        &mut self,
+        racks: Vec<Id>,
+        place: Option<Id>,
+        exact: Option<Id>,
+        before: Option<Id>,
+        moved: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let mut lost = 0;
+        if self.edit("Move rack", cx, |d| lost = areas::stand(d, &racks, exact.as_ref(), before.as_ref())) {
+            self.say_moved(&racks, place, lost, moved, cx);
+        }
+    }
+
+    fn say_moved(
+        &mut self,
+        racks: &[Id],
+        place: Option<Id>,
+        lost: usize,
+        moved: bool,
+        cx: &mut Context<Self>,
+    ) {
+        // The room they came from still shows, and the one they are in now has to.
+        if self.zone.as_ref().is_some_and(|zone| *zone != place) {
+            self.zone = None;
+            self.refit(cx);
         }
         audio::play(Sound::Place, cx);
         if !moved {
             return;
         }
-        let what = match racks.as_slice() {
+        let what = match racks {
             [one] => self.document().racks.get(one.as_str()).map_or("the rack".into(), |r| r.name.clone()),
             many => format!("{} racks", many.len()),
         };
         let to = match &place {
             Some(place) => format!("Moved {what} to {}.", areas::name(self.document(), Some(place))),
-            None => format!("{what} is in no area now."),
+            None if racks.len() == 1 => format!("{what} is in no room now."),
+            None => format!("{what} are in no room now."),
         };
-        let lengths = match lost {
-            0 => String::new(),
-            1 => " 1 cable now runs between areas, so its length is not known.".into(),
-            n => format!(" {n} cables now run between areas, so their lengths are not known."),
-        };
-        self.say_done(format!("{to}{lengths}"), cx);
+        self.say_done(format!("{to}{}", lengths(lost)), cx);
     }
 
     /// Shows what is known about an area.
@@ -314,7 +408,7 @@ impl RackDesigner {
     pub fn fold_area(&mut self, place: Option<Id>, cx: &mut Context<Self>) {
         if self.space.on {
             return self.say(
-                "Areas close to their names in the flat view. In 3D, look at one alone.",
+                "Rooms close to their names in the flat view. In 3D, look at one alone.",
                 Tone::Info,
                 cx,
             );
@@ -332,13 +426,17 @@ impl RackDesigner {
         if let Some(place) = &place {
             self.shown.closed.retain(|p| p != place);
             // The rack in hand is one of those that show.
-            let area = self.floor.area_with(place.as_ref()).and_then(|a| self.floor.area(a));
-            let first =
-                area.and_then(|a| Some((a.racks.clone(), self.floor.racks.get(a.racks.start)?.clone())));
+            let area = self.floor.area_with(place.as_ref());
+            let first = area
+                .and_then(|a| self.floor.area(a))
+                .and_then(|a| Some((a.racks.clone(), self.floor.racks.get(a.racks.start)?.clone())));
             if let Some((racks, first)) = first
                 && self.active().is_none_or(|i| !racks.contains(&i))
             {
                 self.rack = Some(first);
+            }
+            if let Some(area) = area {
+                self.show_tab_of(area);
             }
         }
         self.zone = place;
@@ -373,7 +471,7 @@ impl RackDesigner {
     }
 
     /// The area commands are about: the chosen one, or that of the rack in hand.
-    fn area_meant(&self) -> Option<Option<Id>> {
+    pub(super) fn area_meant(&self) -> Option<Option<Id>> {
         self.area.clone().or_else(|| self.active().and_then(|i| self.area_of_rack(i)))
     }
 
@@ -396,7 +494,7 @@ impl RackDesigner {
     }
 
     fn no_areas(&mut self, cx: &mut Context<Self>) {
-        self.refuse("There are no areas yet. Make one, and put racks in it.", cx);
+        self.refuse("There are no rooms yet. Make one, and put racks in it.", cx);
     }
 
     /// The areas as cards, made again when the design has changed.
@@ -430,8 +528,8 @@ impl RackDesigner {
         let page = theme.background;
         let runs = |row: &AreaRow| match (row.runs, row.unmeasured) {
             (0, _) => None,
-            (n, 0) => Some(format!("{n} to other areas")),
-            (n, m) => Some(format!("{n} to other areas, {m} without a length")),
+            (n, 0) => Some(format!("{n} to other rooms")),
+            (n, m) => Some(format!("{n} to other rooms, {m} without a length")),
         };
         let bounds = self.camera.clone();
         div()
@@ -455,19 +553,21 @@ impl RackDesigner {
                 let row = &card.row;
                 let place = row.place.clone();
                 let tint = row.colour.as_deref().and_then(hex);
+                let menu = row.place.clone();
                 let count = match (row.racks.len(), row.on_wall) {
+                    (0, _) => "No racks yet".to_owned(),
                     (1, 0) => "1 rack".to_owned(),
                     (1, _) => "1 rack, on the wall".to_owned(),
                     (n, 0) => format!("{n} racks"),
                     (n, w) => format!("{n} racks, {w} on a wall"),
                 };
-                let facts = format!(
-                    "{}/{}U · {} · {:.0} kg",
-                    row.used,
-                    row.height,
-                    kilowatts(row.watts),
-                    row.weight_kg
-                );
+                let facts = match row.racks.len() {
+                    0 => "Click it, then add a rack".to_owned(),
+                    _ => {
+                        let (power, weight) = (kilowatts(row.watts), row.weight_kg);
+                        format!("{}/{}U · {power} · {weight:.0} kg", row.used, row.height)
+                    }
+                };
                 div().w(relative(1. / across)).p_1p5().child(
                     div()
                         .id(("rack-overview-area", i))
@@ -519,6 +619,15 @@ impl RackDesigner {
                                 .child(div().truncate().font_family(MONO).text_size(px(10.5)).child(facts))
                                 .child(div().h(px(16.)).truncate().children(runs(row))),
                         )
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                                cx.stop_propagation();
+                                this.area = Some(menu.clone());
+                                let entries = this.room_entries(&menu);
+                                this.show_menu(event.position, entries, window, cx);
+                            }),
+                        )
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.look_at_area(Some(place.clone()), cx);
                             this.area = Some(place.clone());
@@ -545,10 +654,9 @@ impl RackDesigner {
 
     /// The middle of an area's name, on the floor. Used by tests.
     pub fn area_point(&self, place: Option<&str>) -> Option<Point> {
-        let zone = self.floor.area(self.floor.area_with(place.map(Id::from).as_ref())?)?;
-        let view = self.camera.borrow().view;
-        let frame = zones::frame(&self.floor, self.work.as_deref(), view, self.cables, zone);
-        Some(view.to_scene(Point { x: frame.x + 60., y: frame.y + 20. }))
+        let area = self.floor.area_with(place.map(Id::from).as_ref())?;
+        let head = zones::head_box(self.area_frame(area)?, self.camera.borrow().bounds.size.width.into());
+        Some(self.camera.borrow().view.to_scene(Point { x: head.x + 60., y: head.y + 20. }))
     }
 
     /// Where a rack is picked up, on the floor. Used by tests.
@@ -559,11 +667,20 @@ impl RackDesigner {
 
     // ---- a new area ------------------------------------------------------
 
-    /// Asks for the name of a new area. The rack in hand goes into it if it has none.
+    /// Asks for the name of a new room. The rack in hand goes into it if it has none.
     pub fn open_new_area(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.floor.racks.is_empty() {
-            return self.refuse("Add a rack first, then an area to put it in.", cx);
-        }
+        let some = (self.picked.len() > 1).then(|| self.picked.clone());
+        self.open_new_room(some, window, cx);
+    }
+
+    /// Asks for the name of a new room for these racks, or for the one in hand if it has
+    /// none.
+    pub(super) fn open_new_room(
+        &mut self,
+        some: Option<Vec<Id>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let name = cx.new(|cx| InputState::new(window, cx).placeholder("Server room"));
         let events = cx.subscribe_in(&name, window, |this, _, event: &InputEvent, window, cx| match event {
             InputEvent::PressEnter { .. } => this.make_area(window, cx),
@@ -574,10 +691,14 @@ impl RackDesigner {
         let racks = self.floor.racks.iter().enumerate().filter_map(|(i, id)| {
             let own = self.area_of_rack(i).flatten();
             let is_active = active.as_ref() == Some(id);
-            // What is in an area already is offered only when it is the one in hand.
-            (own.is_none() || is_active).then(|| {
+            let on = match &some {
+                Some(some) => some.contains(id),
+                None => is_active && own.is_none(),
+            };
+            // What is in a room already is offered only when it was asked for.
+            (own.is_none() || is_active || on).then(|| {
                 let name = self.floor.rack(i).map(|r| r.name.clone()).unwrap_or_default();
-                (id.clone(), name.into(), is_active && own.is_none())
+                (id.clone(), name.into(), on)
             })
         });
         let racks: Vec<_> = racks.collect();
@@ -587,11 +708,10 @@ impl RackDesigner {
         });
         let first = homes.next().flatten();
         let inside = first.filter(|p| homes.all(|h| h.as_ref() == Some(p)));
+        let home = Home::new(inside, window, cx);
+        let form = AreaForm { name: name.clone(), home, colour: None, racks, _events: events };
+        self.open_dialog(Dialog::Area(form), window, cx);
         name.update(cx, |name, cx| name.focus(window, cx));
-        self.keep_fields(cx);
-        self.dialog = Some(Dialog::Area(AreaForm { name, inside, colour: None, racks, _events: events }));
-        audio::play(Sound::Open, cx);
-        cx.notify();
     }
 
     /// Types the new area's name. Used by tests and pictures.
@@ -607,48 +727,46 @@ impl RackDesigner {
         let Some(Dialog::Area(form)) = &self.dialog else { return };
         let name = form.name.read(cx).value().trim().chars().take(120).collect::<String>();
         if name.is_empty() {
-            return self.refuse("Give the area a name first, such as Server room.", cx);
+            return self.refuse("Give the room a name first, such as Server room.", cx);
         }
         let racks: Vec<Id> = form.racks.iter().filter(|(.., on)| *on).map(|(id, ..)| id.clone()).collect();
-        let (inside, colour) = (form.inside.clone(), form.colour.map(str::to_owned));
+        if form.home.lacks_name(cx) {
+            return self.refuse("Give the new building or floor a name too, or choose another place.", cx);
+        }
+        let (inside, home) = (form.home.inside.clone(), form.home.made(cx));
+        let colour = form.colour.map(str::to_owned);
         let mut made = None;
         let mut lost = 0;
-        let done = self.edit("New area", cx, |d| {
-            let place = areas::make(d, &name, inside, colour);
+        let done = self.edit("New room", cx, |d| {
+            let home = home.map(|place| {
+                let id = place.id.clone();
+                d.locations.insert(place);
+                id
+            });
+            let place = areas::make(d, &name, home.or(inside), colour);
             if !racks.is_empty() {
                 lost = areas::put(d, &racks, Some(&place), None);
             }
             made = Some(place);
         });
-        self.dialog = None;
-        self.focus.focus(window, cx);
+        self.finish_dialog(window, cx);
         let Some(place) = made.filter(|_| done) else { return };
-        if racks.is_empty() {
-            self.shown.empty.push(place.clone());
-        }
         audio::play(Sound::Place, cx);
+        // The document is only read again when the edit's event arrives.
+        self.edited(cx);
         self.zone = None;
         self.single = false;
         self.rearrange(cx);
-        self.area = Some(Some(place));
-        let hint = if racks.is_empty() { " Drag a rack into it by its name." } else { "" };
-        let lengths = if lost > 0 { " Cables that now run between areas have no length." } else { "" };
+        if self.dialog.is_none() {
+            self.choose_area(Some(place), cx);
+        }
+        let hint = if racks.is_empty() { " Now add a rack to it, or drag one in." } else { "" };
+        let lengths = if lost > 0 { " Cables that now run between rooms have no length." } else { "" };
         self.say_done(format!("Made {name}.{hint}{lengths}"), cx);
     }
 
     pub(super) fn render_area_form(&self, form: &AreaForm, cx: &mut Context<Self>) -> Div {
-        let this = cx.entity().downgrade();
         let muted = cx.theme().muted_foreground;
-        let inside = form
-            .inside
-            .as_ref()
-            .map_or("Nothing, it stands alone".into(), |id| places::path(self.document(), id));
-        // A room in a room would be odd, so only what is larger is offered.
-        let homes: Vec<(Id, String)> = places::paths(self.document())
-            .into_iter()
-            .filter(|(id, _)| self.document().locations.get(id.as_str()).is_some_and(is_larger))
-            .take(MOST_PLACES)
-            .collect();
         div()
             .flex()
             .flex_col()
@@ -659,7 +777,7 @@ impl RackDesigner {
                     .flex_col()
                     .gap_1()
                     .child(eyebrow("Name", cx))
-                    .child(Input::new(&form.name).aria_label("Name of the area")),
+                    .child(Input::new(&form.name).aria_label("Name of the room")),
             )
             .child(div().flex().flex_col().gap_1p5().child(eyebrow("Colour, if you like", cx)).child(
                 self.colours(
@@ -673,41 +791,7 @@ impl RackDesigner {
                     cx,
                 ),
             ))
-            .when(!homes.is_empty(), |el| {
-                el.child(
-                    div().flex().flex_col().gap_1().child(eyebrow("Inside", cx)).child(
-                        Button::new("area-inside")
-                            .outline()
-                            .small()
-                            .w_full()
-                            .justify_between()
-                            .label(inside.clone())
-                            .accessibility_label(format!("Inside: {inside}"))
-                            .dropdown_caret(true)
-                            .dropdown_menu(move |menu, _, _| {
-                                let none = [(None, "Nothing, it stands alone".to_owned())];
-                                let all = none
-                                    .into_iter()
-                                    .chain(homes.iter().map(|(id, p)| (Some(id.clone()), p.clone())));
-                                all.fold(
-                                    menu.max_h(px(300.)).scrollable(homes.len() > 8),
-                                    |menu, (id, path)| {
-                                        let this = this.clone();
-                                        menu.item(PopupMenuItem::new(path).on_click(move |_, _, cx| {
-                                            let id = id.clone();
-                                            let _ = this.update(cx, |this, cx| {
-                                                if let Some(Dialog::Area(form)) = &mut this.dialog {
-                                                    form.inside = id;
-                                                    cx.notify();
-                                                }
-                                            });
-                                        }))
-                                    },
-                                )
-                            }),
-                    ),
-                )
-            })
+            .child(self.render_home(&form.home, cx))
             .child(
                 div()
                     .flex()
@@ -715,9 +799,11 @@ impl RackDesigner {
                     .gap_1p5()
                     .child(eyebrow("Racks to put in it", cx))
                     .when(form.racks.is_empty(), |el| {
-                        el.child(div().text_sm().text_color(muted).child(
-                            "Every rack has an area. You can drag them into this one once it is there.",
-                        ))
+                        el.child(div().text_sm().text_color(muted).child(if self.floor.racks.is_empty() {
+                            "There are none yet. You can add them once the room is there."
+                        } else {
+                            "Every rack has a room. You can drag them into this one once it is there."
+                        }))
                     })
                     .child(div().flex().flex_wrap().gap_1p5().children(form.racks.iter().take(60).map(
                         |(id, name, on)| {
@@ -743,7 +829,7 @@ impl RackDesigner {
         let empty = form.name.read(cx).value().trim().is_empty();
         Button::new("area-make")
             .primary()
-            .label("Make area")
+            .label("Make room")
             .disabled(empty)
             .on_click(cx.listener(|this, _, window, cx| this.make_area(window, cx)))
     }
@@ -777,7 +863,7 @@ impl RackDesigner {
                     Button::new("rack-all-areas")
                         .outline()
                         .xsmall()
-                        .label("Show all areas")
+                        .label("Show all rooms")
                         .on_click(cx.listener(|this, _, _, cx| this.look_at_area(None, cx))),
                 ),
         )
@@ -810,17 +896,18 @@ impl RackDesigner {
             .w_full()
             .justify_between()
             .label(label.clone())
-            .accessibility_label(format!("Area: {label}"))
+            .accessibility_label(format!("Room: {label}"))
             .dropdown_caret(true)
             .dropdown_menu(move |menu, _, _| {
                 let menu = menu.min_w(px(220.)).max_h(px(360.)).scrollable(rooms.len() > 9);
-                let new = this.clone();
-                let menu = menu.item(PopupMenuItem::new("New area\u{2026}").icon(icon(Icon::Plus)).on_click(
+                let (new, fresh) = (this.clone(), target.clone());
+                let menu = menu.item(PopupMenuItem::new("New room\u{2026}").icon(icon(Icon::Plus)).on_click(
                     move |_, window, cx| {
-                        let _ = new.update(cx, |this, cx| this.open_new_area(window, cx));
+                        let some = vec![fresh.clone()];
+                        let _ = new.update(cx, |this, cx| this.open_new_room(Some(some), window, cx));
                     },
                 ));
-                let none = own.is_some().then(|| (None, "No area".to_owned()));
+                let none = own.is_some().then(|| (None, "No room".to_owned()));
                 let all = none.into_iter().chain(rooms.iter().map(|(id, p)| (Some(id.clone()), p.clone())));
                 all.fold(menu.separator(), |menu, (place, name)| {
                     let (this, rack) = (this.clone(), target.clone());
@@ -832,13 +919,19 @@ impl RackDesigner {
                 })
             });
         let muted = cx.theme().muted_foreground;
+        let weak = cx.entity().downgrade();
+        // A row says something only where racks stand together.
+        let in_row = areas::row_of(self.document(), rack).map(|l| areas::name(self.document(), Some(&l.id)));
+        let zone = self.floor.place_of(id).and_then(|i| self.floor.row.area_of(i));
+        let with_others = area.is_some_and(|l| l.kind == LocationKind::Room)
+            && zone.and_then(|a| self.floor.area(a)).is_some_and(|a| a.racks.len() > 1);
         let mut out = section("Where it is", cx)
-            .child(div().flex().flex_col().gap_1().child(eyebrow("Area", cx)).child(
+            .child(div().flex().flex_col().gap_1().child(eyebrow("Room", cx)).child(
                 div().flex().gap_1().child(div().flex_1().min_w_0().child(chooser)).when(
                     area.is_some(),
                     |el| {
                         el.child(
-                            tool("rack-area-details", Icon::ArrowRight, "Show this area", false).on_click(
+                            tool("rack-area-details", Icon::ArrowRight, "Show this room", false).on_click(
                                 cx.listener(move |this, _, _, cx| this.choose_area(to_area.clone(), cx)),
                             ),
                         )
@@ -846,6 +939,11 @@ impl RackDesigner {
                 ),
             ))
             .children(about.map(|w| div().text_xs().text_color(muted).child(w)))
+            .when(in_row.is_some() || with_others, |el| {
+                let label = in_row.clone().unwrap_or_else(|| "No row".into());
+                let button = self.row_button("rack-row", label.into(), vec![id.clone()], weak, cx);
+                el.child(div().flex().flex_col().gap_1().child(eyebrow("Row", cx)).child(button))
+            })
             .child(
                 segments(
                     "rack-stands",
@@ -959,7 +1057,14 @@ impl RackDesigner {
         let at = rooms.iter().position(|p| *p == place);
         let (fold, look, step) = (place.clone(), place.clone(), place.clone());
         let looking = self.zone.is_some();
+        let (add, more, this) = (place.clone(), place.clone(), cx.entity().downgrade());
         let mut head = self.title(Icon::Location, area.name.clone(), count, cx);
+        let menu = tool("area-more", Icon::More, "More for this room", false)
+            .debug_selector(|| "area-more".into())
+            .dropdown_menu(move |menu, window, cx| {
+                let entries = this.upgrade().map(|t| t.read(cx).room_entries(&more));
+                fill(menu.min_w(px(210.)), entries.unwrap_or_default(), &this, window, cx)
+            });
         if let (Some(at), Some(step)) = (at, step) {
             let (left, right) = (step.clone(), step);
             head = head.child(
@@ -969,22 +1074,19 @@ impl RackDesigner {
                         tool("area-left", Icon::ArrowLeft, "Move left along the row", false)
                             .disabled(at == 0)
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.edit("Move area", cx, |d| {
-                                    areas::move_area(d, &left, at.saturating_sub(1));
-                                });
+                                this.move_room(&left, -1, cx);
                             })),
                     )
                     .child(
                         tool("area-right", Icon::ArrowRight, "Move right along the row", false)
                             .disabled(at + 1 >= rooms.len())
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.edit("Move area", cx, |d| {
-                                    areas::move_area(d, &right, at + 1);
-                                });
+                                this.move_room(&right, 1, cx);
                             })),
                     ),
             );
         }
+        let head = head.child(menu);
         let mut page = div().flex().flex_col().child(head).child(
             div()
                 .flex()
@@ -994,6 +1096,18 @@ impl RackDesigner {
                 .py_3()
                 .border_b_1()
                 .border_color(cx.theme().border)
+                .child(
+                    Button::new("area-add")
+                        .debug_selector(|| "area-add".into())
+                        .when(area.racks.is_empty(), |b| b.primary())
+                        .when(!area.racks.is_empty(), |b| b.outline())
+                        .small()
+                        .icon(icon(Icon::Plus))
+                        .label("Add a rack")
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.open_add(add.clone(), None, window, cx);
+                        })),
+                )
                 .child(
                     Button::new("area-focus")
                         .outline()
@@ -1020,9 +1134,11 @@ impl RackDesigner {
                 .colour
                 .clone()
                 .or_else(|| self.document().locations.get(id.as_str()).and_then(|l| l.color.clone()));
-            let (paint, clear) = (id.clone(), id);
+            let (paint, clear, home, rows) = (id.clone(), id.clone(), id.clone(), id);
+            let within =
+                if area.within.is_empty() { "Nothing, it stands alone".into() } else { area.within.clone() };
             page = page.child(
-                section("Area", cx)
+                section("Room", cx)
                     .children(self.field(Field::AreaName, "Name", cx))
                     .children(self.field(Field::AreaNote, "Note: key, hours, the way there", cx))
                     .child(
@@ -1050,17 +1166,28 @@ impl RackDesigner {
                                 cx,
                             )),
                     )
-                    .children((!area.within.is_empty()).then(|| fact("In", area.within.clone(), cx))),
+                    .child(
+                        div().flex().flex_col().gap_1().child(eyebrow("Inside", cx)).child(
+                            Button::new("area-home")
+                                .debug_selector(|| "area-home".into())
+                                .outline()
+                                .small()
+                                .w_full()
+                                .justify_between()
+                                .accessibility_label(format!("Inside: {within}. Change it"))
+                                .label(within)
+                                .dropdown_caret(true)
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.open_home(&home, window, cx);
+                                })),
+                        ),
+                    ),
             );
+            page = page.children(self.render_rows(&rows, cx));
         } else {
-            page = page.child(
-                section("No area", cx).child(
-                    div()
-                        .text_sm()
-                        .text_color(muted)
-                        .child("These racks have no place yet. Drag each into an area by its name, or choose one in its details."),
-                ),
-            );
+            page = page.child(section("No room", cx).child(div().text_sm().text_color(muted).child(
+                "These racks have no room yet. Drag them into one by their names, or make a room of them.",
+            )));
         }
         if !area.racks.is_empty() {
             let weight = format!("{:.0} kg", area.weight_kg);
@@ -1084,7 +1211,7 @@ impl RackDesigner {
                         div()
                             .text_sm()
                             .text_color(muted)
-                            .child("Drag a rack here by its name. An empty area is not kept on this screen, but stays in Places."),
+                            .child("None yet. Add one, or drag one here by its name. The room stays until you delete it."),
                     )
                 })
                 .child(div().flex().flex_col().mx(px(-8.)).children(racks.into_iter().take(200).map(
@@ -1105,7 +1232,7 @@ impl RackDesigner {
             .unwrap_or_default();
         if !runs.is_empty() {
             page = page.child(
-                section("Cables to other areas", cx)
+                section("Cables to other rooms", cx)
                     .children(runs.iter().take(12).map(|run| {
                         let to = if run.rack == run.area {
                             run.area.clone()
@@ -1124,31 +1251,61 @@ impl RackDesigner {
                     )),
             );
         }
-        let export = place;
+        let (export, twin, gone) = (place.clone(), place.clone(), place);
         page.child(
-            div().px_4().py_3().child(
-                Button::new("area-export")
-                    .outline()
-                    .small()
-                    .icon(icon(Icon::Export))
-                    .label("Export area")
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        cx.emit(RackEvent::ExportArea { place: export.clone(), list: None });
-                    })),
-            ),
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_2()
+                .px_4()
+                .py_3()
+                .when_some(twin, |el, id| {
+                    el.child(
+                        Button::new("area-duplicate")
+                            .outline()
+                            .small()
+                            .icon(icon(Icon::Duplicate))
+                            .label("Duplicate room")
+                            .on_click(cx.listener(move |this, _, _, cx| this.duplicate_room(&id, cx))),
+                    )
+                })
+                .when(!area.racks.is_empty(), |el| {
+                    el.child(
+                        Button::new("area-export")
+                            .outline()
+                            .small()
+                            .icon(icon(Icon::Export))
+                            .label("Export room")
+                            .on_click(
+                                cx.listener(move |this, _, _, cx| this.export_room(export.clone(), cx)),
+                            ),
+                    )
+                })
+                .when_some(gone, |el, id| {
+                    el.child(
+                        Button::new("area-delete")
+                            .debug_selector(|| "area-delete".into())
+                            .outline()
+                            .small()
+                            .icon(icon(Icon::Trash))
+                            .label("Delete room")
+                            .on_click(
+                                cx.listener(move |this, _, window, cx| this.delete_room(&id, window, cx)),
+                            ),
+                    )
+                }),
         )
     }
 
     fn colour_area(&mut self, id: &Id, colour: Option<&'static str>, cx: &mut Context<Self>) {
-        self.edit("Colour area", cx, |d| {
+        self.edit("Colour room", cx, |d| {
             d.locations.update(id.as_str(), |l| l.color = colour.map(str::to_owned));
         });
     }
 
     /// The areas among the tabs of the racks.
-    pub(super) fn area_tab(&self, rack: usize, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        let area = self.floor.row.area_of(rack)?;
-        let zone = self.floor.area(area).filter(|a| a.racks.start == rack)?;
+    pub(super) fn area_tab(&self, area: usize, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let zone = self.floor.area(area)?;
         let place = zone.place.clone();
         let name = areas::name(self.document(), place.as_ref());
         let location = place.as_ref().and_then(|id| self.document().locations.get(id.as_str()));
@@ -1160,8 +1317,9 @@ impl RackDesigner {
         Some(
             div()
                 .id(key("rack-area-tab", id))
+                .debug_selector(|| format!("room-tab-{name}"))
                 .role(Role::Button)
-                .aria_label(format!("Area {name}"))
+                .aria_label(format!("Room {name}"))
                 .tab_index(0)
                 .cursor_pointer()
                 .flex()
@@ -1170,8 +1328,8 @@ impl RackDesigner {
                 .gap_1p5()
                 .h_full()
                 .pl_3()
-                .pr_1()
-                .when(rack > 0, |el| el.border_l_1().border_color(border))
+                .pr(px(if zone.racks.is_empty() { 12. } else { 4. }))
+                .when(area > 0, |el| el.border_l_1().border_color(border))
                 .font_family(MONO)
                 .text_size(px(10.5))
                 .text_color(if on { ink } else { muted })
@@ -1179,11 +1337,7 @@ impl RackDesigner {
                 .focus_visible(|el| el.text_color(ink))
                 .children(colour.map(|c| div().size(px(7.)).flex_none().rounded(px(1.)).bg(c)))
                 .child(div().max_w(px(170.)).truncate().child(name.to_uppercase()))
-                .on_click(cx.listener(move |this, _, _, cx| this.choose_area(place.clone(), cx))),
+                .on_click(cx.listener(move |this, _, _, cx| this.go_to_room(place.clone(), cx))),
         )
     }
-}
-
-fn is_larger(place: &Location) -> bool {
-    matches!(place.kind, LocationKind::Site | LocationKind::Building | LocationKind::Floor)
 }

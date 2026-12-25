@@ -1,8 +1,116 @@
-# Racks on a wall and in several rooms
+# Rooms, and racks on a wall
 
-One rack in the server room, a small one on the wall at reception, two more in the warehouse: show each where it is. On a Mac, press <kbd>Cmd</kbd> where this page says <kbd>Ctrl</kbd>.
+One rack in the server room, three more beside it, a small one on the wall at reception: show each where it is. On a Mac, press <kbd>Cmd</kbd> where this page says <kbd>Ctrl</kbd>, and <kbd>Option</kbd> for <kbd>Alt</kbd>.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="images/areas-dark.webp"><img src="images/areas-light.webp" alt="Four areas side by side, each with its name and colour: a floor rack in the comms room, and wall cabinets in the library, the science block and the sports hall, with dashed cables between them"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/areas-dark.webp"><img src="images/areas-light.webp" alt="Two rooms side by side: a server room with three racks, and a front desk with a small cabinet on the wall, joined by a dashed cable"></picture>
+
+## Rooms
+
+A room holds any number of racks, side by side. It can be a real room, a corner of one or a whole floor. It is the same thing as a room in [Places](places.md), so labels, lists and **Colour by location** agree with it.
+
+### Make a room
+
+1. Choose the pin beside the tabs. The command is **New room** (<kbd>Shift</kbd>+<kbd>G</kbd>). A design without racks has **Start with a room**.
+2. Type a name, such as *Reception*. Pick a colour if you like.
+3. Under **Inside**, choose the building or floor it is in, or make one there.
+4. Choose the racks to put in it, then **Make room**.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/areanew-dark.webp"><img src="images/areanew-light.webp" alt="The window New room, with a name, colours, the building it is in and the racks to put in it"></picture>
+
+You can also make one while you add a rack, from a rack's details under **Where it is**, or from racks you have chosen, with **Make a room of these**. That is how you split a room in two.
+
+An empty room stays, on the screen and in the file, until you delete it.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/roomempty-dark.webp"><img src="images/roomempty-light.webp" alt="A room without racks beside two others. In the middle it says Add a rack, or drag one here"></picture>
+
+### Add racks to it
+
+1. Choose the plus in the room's head, or **Add a rack** in the middle of an empty one.
+2. **Room** says where the rack goes. It starts with the room you are looking at, and can make a new one.
+3. **How many** adds up to 50 at once. **Name** is the first one's name, and the others count on: *A-01*, *A-02*, *A-03*.
+4. Choose an empty rack or a ready-made one.
+
+If you drop gear from the library on an empty room, NexMap asks which rack to add, and puts the gear in it. To copy a rack into a room, copy it with <kbd>Ctrl</kbd>+<kbd>C</kbd>, click the room, and press <kbd>Ctrl</kbd>+<kbd>V</kbd>.
+
+### Move racks from room to room
+
+- Drag a rack by its name, or by its roof or base. A blue line shows where it will stand, and the room gets a blue frame.
+- Or press <kbd>M</kbd> for **Move to room**, type part of the room's name and press <kbd>Enter</kbd>.
+- Or choose the room under **Where it is** in the rack's details, or in the menu of the right mouse button.
+
+To move several, choose them first. They move together, by any of these ways.
+
+| To choose | Do this |
+| --- | --- |
+| One more, or one less | Hold <kbd>Ctrl</kbd> and click its name |
+| All from one to another | Click the first name, then hold <kbd>Shift</kbd> and click the last |
+| All in a box | Hold <kbd>Shift</kbd> and drag from an empty place |
+| All of a room | **Choose its racks** in the room's menu |
+
+Racks without a room stand together at the end, under **No room yet**. If there are no rooms, the row is just a row.
+
+### Rows in a room
+
+Racks in a large room can stand in rows. Choose them, then **Row** in their details or their menu, and **New row**. Each row has its name under it and a gap beside it. A rack you drag between two others joins their row. **Rows** in the room's details renames and deletes them. The racks of a deleted row stay in the room.
+
+### Change a room
+
+Click its name to see its details: what it holds, its racks, its cables to other rooms, and a **Note** for the way there, who has the key and the hours. The three dots in its head have everything it can do. So has the right mouse button, and <kbd>Shift</kbd>+<kbd>F10</kbd>.
+
+| To | Do this |
+| --- | --- |
+| **Rename the room or rack** | Double-click its name, or press <kbd>F2</kbd> |
+| Move it along the row | Drag it by its name, or press <kbd>Alt</kbd>+<kbd>Left</kbd> or <kbd>Alt</kbd>+<kbd>Right</kbd> |
+| Make another like it | **Duplicate room**, or <kbd>Ctrl</kbd>+<kbd>D</kbd>: with its rows, racks, gear and the cables inside it |
+| Make two rooms one | **Merge into**. Racks, rows and note go to the other room. |
+| Say which building or floor it is in | **Inside** |
+| **Look at one room, or all** | The target in its head, or <kbd>G</kbd>. <kbd>Esc</kbd> goes back to all. |
+| **Close or open a room** | The triangle before its name, or <kbd>T</kbd>. Closed, it shows its name and small outlines. |
+
+Closing a room or looking at it alone changes only what you see, not the design. If the head is too narrow for all its buttons, they are in the menu.
+
+### Delete a room
+
+Choose **Delete room** in its details or its menu, or click its name and press <kbd>Delete</kbd>. An empty room goes at once. If there is something in it, NexMap asks what happens to the racks:
+
+- **Leave them without a room**
+- **Move them to another room**, each in the row it was in
+- **Delete them too**, with their gear. It says how many racks, devices and cables that is, and how many of the devices are on the diagram as well.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/roomdelete-dark.webp"><img src="images/roomdelete-light.webp" alt="The question before a room with three racks is deleted: leave them without a room, move them to another room, or delete them too, with 25 devices and their cables"></picture>
+
+It also names whatever else is in the room, such as devices on the diagram. Those move out and are not deleted. One undo brings all of it back.
+
+### All rooms in one list
+
+**All rooms** (<kbd>R</kbd>), the table beside the tabs, lists every room with its racks, space, power, weight, cables to other rooms and note. Click a line to go there. Each line can add a rack, change the order, and has the same menu as the room itself. With many rooms, type to find one. Below them are your sites, buildings and floors, to rename or delete.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/roomlist-dark.webp"><img src="images/roomlist-light.webp" alt="The window All rooms: ten rooms with racks, space, power, weight, cables and notes, and the buildings they are in"></picture>
+
+**Overview of all racks** (<kbd>O</kbd>) has a card for each room, with its racks drawn small.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/areasoverview-dark.webp"><img src="images/areasoverview-light.webp" alt="An overview with a card for each of ten rooms: its name, its building, small racks and how full it is"></picture>
+
+### Rooms that only the diagram uses
+
+A room with devices of the network diagram in it and no rack does not show among the racks. You find it in **All rooms**, under **Only on the diagram**. It shows as soon as it has a rack. A room with nothing at all in it does show, as it waits for one.
+
+In 3D, rooms stand side by side with their names on the floor. Click the floor for the room's details.
+
+## Cables between rooms
+
+A cable to another room leaves one and enters the other, dashed in between. Each room says where its cables go: *2 to Science, Science block*.
+
+NexMap cannot tell how far one room is from another. So it does not estimate the length of such a cable, and says **not known** until you type it. If you move a rack to another room, estimated lengths that no longer hold are taken out. Lengths you typed stay.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/areasbetween-dark.webp"><img src="images/areasbetween-light.webp" alt="The list Between rooms: six cables, with the room, rack and port at both ends, and their lengths. One is not known"></picture>
+
+| List | Command | What it holds |
+| --- | --- | --- |
+| **Rooms** | Show the rooms | Racks, units, power, weight, cables to other rooms and the note |
+| **Between rooms** | Show the cables between rooms | Every cable that leaves one room for another, with both ends and its length |
+
+They are under **Schedules**. **This room** limits the other lists to the room of the rack.
 
 ## Hang a rack on the wall
 
@@ -24,66 +132,11 @@ Kinds for the wall have 4 to 18 units: see [Kinds of rack](rack-gear.md#kinds-of
 
 A wall rack hangs at its height in every view, in 3D and on every drawing you export.
 
-## Areas
-
-An area is a room, or a part of one, where racks stand. It is the same thing as a [place](places.md), so the tree of places, **Colour by location**, labels and lists agree with it. You do not need to know about the tree to use areas.
-
-### Make an area
-
-1. Choose the pin beside the tabs. The command is **New area** (<kbd>Shift</kbd>+<kbd>G</kbd>).
-2. Type a name, such as *Reception*. Pick a colour if you like.
-3. Choose the racks to put in it, then **Make area**.
-
-<picture><source media="(prefers-color-scheme: dark)" srcset="images/areanew-dark.webp"><img src="images/areanew-light.webp" alt="The window New area, with a name, colours, the building it is in and the racks to put in it"></picture>
-
-**Inside** says which site, building or floor it is in, if you have made any.
-
-### Put racks in it
-
-- Drag a rack by its name, or by its roof or base. A blue line shows where it will stand. Dropped before another rack, it stands before it.
-- Or choose the area under **Where it is** in the rack's details. **New area...** is there too.
-
-Racks without an area stand together at the end, under **No area yet**. If no rack has a place, there are no areas, and the row looks as it always did.
-
-Rows are not areas of their own. Racks in two rows of one room are in one area.
-
-### Work with an area
-
-Click its name to see its details: what it holds, its racks, its cables to other areas, and a **Note** for the way there, who has the key and the hours. The note is that of the place.
-
-| To | Do this |
-| --- | --- |
-| **Look at one area, or all** | Double-click its name, or press <kbd>G</kbd>. <kbd>Esc</kbd> goes back to all. |
-| **Close or open an area** | The triangle before its name, or <kbd>T</kbd>. Closed, it shows its name and small outlines. |
-| **Overview of all racks** | <kbd>O</kbd>. Each area is a card with its racks, space, power and weight. Click one to look at it alone. |
-| Move it along the row | Drag it by its name, or use the arrows in its details |
-
-<picture><source media="(prefers-color-scheme: dark)" srcset="images/areasoverview-dark.webp"><img src="images/areasoverview-light.webp" alt="An overview with a card for each of ten areas: its name, its building, small racks and how full it is"></picture>
-
-Closing an area or looking at it alone changes only what you see, not the design. An area without racks shows until you close the project. It stays in [Places](places.md), and in the list under **Where it is**.
-
-In 3D, areas are rooms side by side, with their names on the floor.
-
-## Cables between areas
-
-A cable to another area leaves one and enters the other, dashed in between. Each area says where its cables go: *2 to Science, Science block*.
-
-NexMap cannot tell how far one room is from another. So it does not estimate the length of such a cable, and says **not known** until you type it. If you move a rack to another area, estimated lengths that no longer hold are taken out. Lengths you typed stay.
-
-<picture><source media="(prefers-color-scheme: dark)" srcset="images/areasbetween-dark.webp"><img src="images/areasbetween-light.webp" alt="The list Between areas: six cables, with the area, rack and port at both ends, and their lengths. One is not known"></picture>
-
-| List | Command | What it holds |
-| --- | --- | --- |
-| **Areas** | Show the areas | Racks, units, power, weight, cables to other areas and the note |
-| **Between areas** | Show the cables between areas | Every cable that leaves one area for another, with both ends and its length |
-
-They are under **Schedules**. **This area** limits the other lists to the area of the rack.
-
 ## Print it
 
-The [rack drawing](export.md#rack-drawing) and the install packet go area by area. A list of contents comes first, with the racks, space, power, weight and page of each area and the cables between them. Each area then has a page of its own with its racks as they stand, its note and its cables to others, and after it a page for each rack.
+The [rack drawing](export.md#rack-drawing) and the install packet go room by room. A list of contents comes first, with the racks, space, power, weight and page of each room and the cables between them. Rooms without racks are only listed. Each room then has a page of its own with its racks as they stand, its note and its cables to others, and after it a page for each rack.
 
-**Include** takes one area only, also for lists and [labels](rack-labels.md). **Export area** in its details does the same.
+**Include** takes one room only, also for lists and [labels](rack-labels.md). **Export room** in its details does the same.
 
 A wall rack on a page of its own hangs nearer the floor than in life, so that you can read it. A break in the line shows that, and the figure beside it is the true height.
 
@@ -92,12 +145,14 @@ A wall rack on a page of its own hangs nearer the floor than in life, so that yo
 | Name | What it shows |
 | --- | --- |
 | Small company, two rooms | A floor rack in the server room and a small one on the wall at reception |
+| Server room with three racks | Network, servers and storage side by side, and a wall cabinet at the front desk |
 | Office on two floors | One wall cabinet to a floor, joined by two cables up the riser |
 | Shop with a back office | The main cabinet on the back office wall, and a small one under the tills |
 | Warehouse and its office | An open frame on the office wall, and two cabinets among the shelves |
-| School with four areas | A comms room and three wall cabinets, joined by fibre |
+| School with four rooms | A comms room and three wall cabinets, joined by fibre |
+| Two computer rooms | Three racks in each of two rooms, joined by fibre |
 
-They are under **In several rooms** when you start a rack design, and under **Add a rack**.
+They are under **In several rooms** when you start a rack design, and under **Add a rack**. The **Empty room** there has four floor cabinets in one room, and so has the **Data centre row**, with gear and cables.
 
 ## Next
 

@@ -77,7 +77,7 @@ Put a horizontal manager within three units of the gear, and cords go through it
 
 Lengths are in metres, or in feet where people use feet. **Cable lengths** in the [settings](settings.md#canvas) changes that. A length keeps its real size when you do: 10 ft becomes 3.05 m. You can also type the unit, such as `10 ft` or `3 m`, whichever you use.
 
-A cable [between areas](rack-areas.md#cables-between-areas) gets no estimate: NexMap cannot tell how far apart two rooms are. Measure the way it takes, and type it.
+A cable [between rooms](rack-areas.md#cables-between-rooms) gets no estimate: NexMap cannot tell how far apart two rooms are. Measure the way it takes, and type it.
 
 A cable between racks that has no length is a finding, because it is the one most often ordered wrong.
 

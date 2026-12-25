@@ -261,6 +261,9 @@ impl RackDesigner {
         }
         if let Some(zone) = self.focused().and_then(|i| self.floor.area(i)) {
             let racks = room.racks.get(zone.racks.clone()).unwrap_or_default();
+            if racks.is_empty() {
+                return room.areas.iter().find(|a| a.place == zone.place).map(|a| a.bounds);
+            }
             return racks.iter().map(|r| r.bounds).reduce(|a, b| a.with(&b)).map(to_floor);
         }
         let whole = room.bounds().map(to_floor)?;
@@ -477,11 +480,30 @@ impl RackDesigner {
             return;
         }
         self.clear_selection(cx);
+        // The floor of a room stands for the room.
+        if hit.is_none()
+            && let Some(place) = self.floor_area(at).and_then(|i| self.floor.area(i)).map(|a| a.place.clone())
+        {
+            self.choose_area(place, cx);
+        }
         if let Some(Hit::Cabinet(index)) = hit
             && let Some(rack) = self.floor.racks.get(index).cloned()
         {
             self.go_to_rack(rack, cx);
         }
+    }
+
+    /// The area whose floor is under a place in the picture.
+    pub(super) fn floor_area(&self, at: Flat) -> Option<usize> {
+        let (from, along) = self.sight(at);
+        if self.only().is_some() || along.y >= -1e-4 {
+            return None;
+        }
+        let on = from + along * (from.y / -along.y);
+        let inside = |b: &Box3| on.x >= b.min.x && on.x <= b.max.x && on.z >= b.min.z && on.z <= b.max.z;
+        let area = self.space.room.areas.iter().find(|a| inside(&a.bounds))?;
+        let area = self.floor.area_with(area.place.as_ref())?;
+        self.focused().is_none_or(|only| only == area).then_some(area)
     }
 
     fn sight(&self, at: Flat) -> (V3, V3) {

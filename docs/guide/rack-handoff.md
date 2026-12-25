@@ -26,12 +26,12 @@ Choose **Schedules** at the bottom right, or one of these commands:
 | **Power cords** | Show the power cords | Which outlet each device plugs into |
 | **Power strips** | Show the power strips | The rating and load of each strip and UPS, now and if the other feed fails |
 | **Materials** | Show the materials | What to order, one line for each make and model |
-| **Areas**, **Between areas** | Show the areas, Show the cables between areas | [What each room holds, and the cables from one to another](rack-areas.md#cables-between-areas) |
+| **Rooms**, **Between rooms** | Show the rooms, Show the cables between rooms | [What each room holds, and the cables from one to another](rack-areas.md#cables-between-rooms) |
 | **Against the diagram** | Show what is drawn against what is patched | [Where the two differ](rack-checks.md#compare-the-diagram-with-the-cabling) |
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/schedule-dark.webp"><img src="images/schedule-light.webp" alt="The cable schedule under three racks, with the label, ends, units, length and route of each cable"></picture>
 
-**This rack**, **This area** and **All racks** decide how much is listed. Click a line to go to what it is about. The arrow at the right exports the list you see.
+**This rack**, **This room** and **All racks** decide how much is listed. Click a line to go to what it is about. The arrow at the right exports the list you see.
 
 A project from elsewhere may have prices for its gear. **Materials** adds them up, and says how many items have one. The app has no field to type a price.
 
@@ -40,7 +40,7 @@ A project from elsewhere may have prices for its gear. **Materials** adds them u
 **Export** in the rack designer starts with the rack you are looking at.
 
 - **Rack drawing** has every rack from the front and the back, as PDF, PNG or SVG.
-- **Install packet** has that, and then every cable, power cord and part, with a box to tick for each. Racks in [areas](rack-areas.md#print-it) come area by area, after a list of contents.
+- **Install packet** has that, and then every cable, power cord and part, with a box to tick for each. Racks in [rooms](rack-areas.md#print-it) come room by room, after a list of contents.
 - [Labels](rack-labels.md) go on the cables, devices and panels.
 
 [Export](export.md) explains the choices each has.

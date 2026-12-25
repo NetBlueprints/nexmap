@@ -166,7 +166,7 @@ impl Table {
                     ])
                 });
                 let columns = vec![
-                    self::words("Area", 1.6),
+                    self::words("Room", 1.6),
                     self::words("In", 1.4),
                     code("Racks", 1.1),
                     code("Units", 0.8),
@@ -186,9 +186,9 @@ impl Table {
                 }
                 let columns = vec![
                     self::words("Label", 0.9),
-                    self::words("Area", 1.3),
+                    self::words("Room", 1.3),
                     code("From", 2.),
-                    self::words("Area", 1.3),
+                    self::words("Room", 1.3),
                     code("To", 2.),
                     code("Length", 0.9),
                 ];
@@ -299,8 +299,8 @@ impl Table {
             Schedule::Compare => {
                 "Nothing to compare yet. It needs links between racked devices, or cables in the racks."
             }
-            Schedule::Areas => "No areas yet. Make one, and put racks in it.",
-            Schedule::Between => "No cable runs between two areas.",
+            Schedule::Areas => "No rooms yet. Make one, and put racks in it.",
+            Schedule::Between => "No cable runs between two rooms.",
             Schedule::Materials => "Nothing to buy yet. Gear you add is listed here.",
         }
     }
@@ -357,8 +357,8 @@ impl RackDesigner {
         };
         let grouped = self.has_areas();
         let reach: &[(u8, &str)] = match (grouped, wide) {
-            (true, true) => &[(0, "This rack"), (1, "This area"), (2, "All racks")],
-            (true, false) => &[(0, "Rack"), (1, "Area"), (2, "All")],
+            (true, true) => &[(0, "This rack"), (1, "This room"), (2, "All racks")],
+            (true, false) => &[(0, "Rack"), (1, "Room"), (2, "All")],
             _ => &[(0, "This rack"), (2, "All racks")],
         };
         // Short names where there is little room, or the lists about areas take some.
@@ -370,7 +370,7 @@ impl RackDesigner {
             (Schedule::Materials, "Materials"),
         ];
         if grouped {
-            kinds.extend([(Schedule::Areas, "Areas"), (Schedule::Between, "Between areas")]);
+            kinds.extend([(Schedule::Areas, "Rooms"), (Schedule::Between, "Between rooms")]);
         }
         // The last one is about the diagram, if there is one.
         if !self.alone {

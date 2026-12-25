@@ -752,7 +752,7 @@ fn racks(document: &Document) -> Option<Section> {
         .collect();
     Some(Section {
         intro,
-        table: Table::new(&["Area", "In", "Racks", "Units in use", "Power", "Weight", "Cables out"], table),
+        table: Table::new(&["Room", "In", "Racks", "Units in use", "Power", "Weight", "Cables out"], table),
         sections,
         ..Section::new("Racks")
     })

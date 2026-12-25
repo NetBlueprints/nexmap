@@ -195,7 +195,10 @@ pub fn menus(scope: Scope, alone: bool) -> Vec<Menu> {
     if racks {
         let mut items = vec![
             item("Add a Rack\u{2026}", Box::new(rack::AddRack)),
-            item("New Area\u{2026}", Box::new(rack::NewArea)),
+            item("New Room\u{2026}", Box::new(rack::NewArea)),
+            item("All Rooms\u{2026}", Box::new(rack::ShowRooms)),
+            item("Move to Room\u{2026}", Box::new(rack::MoveToRoom)),
+            item("Rename\u{2026}", Box::new(rack::Rename)),
             item("Clone This Rack", Box::new(rack::CloneRack)),
             item("Paste a Parts List\u{2026}", Box::new(rack::PasteParts)),
             rule(),
@@ -216,8 +219,8 @@ pub fn menus(scope: Scope, alone: bool) -> Vec<Menu> {
             item("Power Cords", Box::new(rack::ShowCords)),
             item("Power Strips", Box::new(rack::ShowStrips)),
             item("Materials", Box::new(rack::ShowMaterials)),
-            item("Areas", Box::new(rack::ShowAreas)),
-            item("Cables Between Areas", Box::new(rack::ShowBetween)),
+            item("Rooms and What They Hold", Box::new(rack::ShowAreas)),
+            item("Cables Between Rooms", Box::new(rack::ShowBetween)),
         ]);
         if !alone {
             items.extend([

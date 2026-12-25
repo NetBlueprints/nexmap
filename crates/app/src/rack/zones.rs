@@ -2,8 +2,10 @@
 //! Names are the same size at any zoom, so an area's head is measured in pixels.
 
 use gpui_kit::{
-    BorderStyle, Bounds, FontWeight, Hsla, PathBuilder, Pixels, TextAlign, fill, outline, point, px, size,
+    BorderStyle, Bounds, FontWeight, Hsla, PathBuilder, Pixels, SharedString, TextAlign,
+    TransformationMatrix, fill, outline, point, px, size,
 };
+use nexmap_art::Icon;
 use nexmap_model::{Point, Rect};
 use nexmap_rack::{
     areas,
@@ -25,12 +27,88 @@ const NAME_PX: f64 = 46.;
 const LINE_PX: f64 = 14.;
 /// Below the floor, for the names of the racks.
 pub const FOOT_PX: f64 = 70.;
+/// More below that, for the names of the rows, when racks are in any.
+const ROWS_PX: f64 = 24.;
+/// One of the buttons in the head of a room.
+const TOOL_PX: f64 = 24.;
 /// More lines about cables than this would push the racks off the stage.
 const MOST_LINES: usize = 4;
 /// Where the cables overhead and the head of the area meet.
 const TRAYS_MM: f64 = 162.;
 /// How far a wall reaches past the racks on it.
 const WALL_MM: f64 = 58.;
+
+/// A button in the head of a room.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tool {
+    Add,
+    Alone,
+    More,
+}
+
+impl Tool {
+    pub const ALL: [Self; 3] = [Self::Add, Self::Alone, Self::More];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Add => "Add a rack to this room",
+            Self::Alone => "Look at it alone, or at all",
+            Self::More => "More for this room",
+        }
+    }
+
+    fn icon(self) -> Icon {
+        match self {
+            Self::Add => Icon::Plus,
+            Self::Alone => Icon::Focus,
+            Self::More => Icon::More,
+        }
+    }
+}
+
+/// How far the areas reach below the floor, in pixels.
+pub fn foot(floor: &Floor) -> f64 {
+    let rows = floor.row.areas.iter().any(|a| !a.closed && !a.rows.is_empty());
+    FOOT_PX + if rows { ROWS_PX } else { 0. }
+}
+
+/// The name of a room and its buttons, where they show: they stay on the stage while any of
+/// the room does. In pixels, on a stage this wide.
+pub fn head_box(frame: Rect, stage: f64) -> Rect {
+    let x = frame.x.max(0.).min(frame.x + frame.width);
+    let right = (frame.x + frame.width).min(stage.max(x));
+    let y = frame.y.max(4.).min(frame.y + frame.height - NAME_PX);
+    Rect { x, y, width: (right - x).max(0.), height: NAME_PX }
+}
+
+/// The buttons there is room for, from right to left.
+pub fn tools(head: Rect) -> impl Iterator<Item = (Tool, Rect)> {
+    // The menu has them all, so it stays the longest.
+    let count = match head.width {
+        w if w >= 190. => 3,
+        w if w >= 130. => 2,
+        w if w >= 74. => 1,
+        _ => 0,
+    };
+    let shown: &[Tool] = match count {
+        3 => &[Tool::More, Tool::Alone, Tool::Add],
+        2 => &[Tool::More, Tool::Add],
+        1 => &[Tool::More],
+        _ => &[],
+    };
+    let right = head.x + head.width - 4.;
+    shown.iter().enumerate().map(move |(i, tool)| {
+        let x = right - (i + 1) as f64 * TOOL_PX;
+        (*tool, Rect { x, y: head.y + 7., width: TOOL_PX, height: TOOL_PX })
+    })
+}
+
+/// The button in the middle of a room that waits for a rack.
+pub fn add_box(frame: Rect) -> Rect {
+    let width = (frame.width - 24.).clamp(20., 132.);
+    let middle = frame.center();
+    Rect { x: middle.x - width / 2., y: middle.y - 12., width, height: 58. }
+}
 
 /// The room over the racks, in millimetres, before an area's head.
 pub fn above(work: Option<&Work>, cables: bool) -> f64 {
@@ -47,32 +125,39 @@ pub fn head(work: Option<&Work>, cables: bool) -> f64 {
 /// An area's box, in pixels of the stage.
 pub fn frame(floor: &Floor, work: Option<&Work>, view: Viewport, cables: bool, zone: &Zone) -> Rect {
     let top = view.to_screen(Point { x: zone.rect.x, y: -above(work, cables) });
-    let foot = view.to_screen(Point { x: 0., y: floor.row.height }).y + FOOT_PX;
+    let foot = view.to_screen(Point { x: 0., y: floor.row.height }).y + foot(floor);
     let y = top.y - head(work, cables);
     Rect { x: top.x, y, width: zone.rect.width * view.scale, height: foot - y }
 }
 
-/// What of an area a point of the stage is on: its name, or all of it when it is closed.
-pub fn at(floor: &Floor, work: Option<&Work>, view: Viewport, cables: bool, p: Point) -> Option<usize> {
-    floor.row.areas.iter().position(|zone| {
-        let frame = frame(floor, work, view, cables, zone);
-        // A little over the edge too, where the name is the whole target.
-        let reach = if zone.closed || zone.racks.is_empty() { frame.height } else { NAME_PX };
-        Rect { height: reach, ..frame }.contains(p)
-    })
-}
-
-/// Whether a point of the stage is on the mark that opens and closes an area.
-pub fn on_mark(
+/// What of an area a point of the stage is on: its name, one of its buttons, or all of it
+/// when it is closed or empty.
+pub fn at(
     floor: &Floor,
     work: Option<&Work>,
     view: Viewport,
     cables: bool,
-    zone: &Zone,
+    stage: f64,
     p: Point,
-) -> bool {
-    let frame = frame(floor, work, view, cables, zone);
-    !zone.racks.is_empty() && Rect { x: frame.x, y: frame.y, width: 26., height: NAME_PX }.contains(p)
+) -> Option<(usize, Option<Tool>)> {
+    floor.row.areas.iter().enumerate().find_map(|(i, zone)| {
+        let frame = frame(floor, work, view, cables, zone);
+        let head = head_box(frame, stage);
+        if let Some((tool, _)) = tools(head).find(|(_, at)| at.contains(p)) {
+            return Some((i, Some(tool)));
+        }
+        if zone.racks.is_empty() && add_box(frame).contains(p) {
+            return Some((i, Some(Tool::Add)));
+        }
+        // All of it, where the name is the whole target.
+        let whole = zone.closed || zone.racks.is_empty();
+        (head.contains(p) || whole && frame.contains(p)).then_some((i, None))
+    })
+}
+
+/// Whether a point of the stage is on the mark that opens and closes an area.
+pub fn on_mark(frame: Rect, zone: &Zone, stage: f64, p: Point) -> bool {
+    !zone.racks.is_empty() && Rect { width: 26., ..head_box(frame, stage) }.contains(p)
 }
 
 fn colour(floor: &Floor, zone: &Zone, c: &Palette) -> Option<Hsla> {
@@ -84,7 +169,7 @@ fn colour(floor: &Floor, zone: &Zone, c: &Palette) -> Option<Hsla> {
 fn holds(floor: &Floor, work: Option<&Work>, zone: &Zone, most: f32) -> String {
     let count = zone.racks.len();
     let mut words = vec![match count {
-        0 => "No racks yet. Drag one here.".to_owned(),
+        0 => "No racks yet".to_owned(),
         1 => "1 rack".to_owned(),
         n => format!("{n} racks"),
     }];
@@ -125,7 +210,7 @@ pub(super) fn paint_areas(pen: &mut Pen, floor: &Floor, work: Option<&Work>, loo
         let tint = colour(floor, zone, c);
         let chosen = look.area == Some(index);
         let hovered = look.hover == Some(Hit::Area(index));
-        let target = look.drop.is_some_and(|(area, _)| area == Some(index));
+        let target = look.drop.is_some_and(|(area, _)| area == Some(index)) || look.aimed == Some(index);
         let ground = tint.map_or(c.page, |t| c.page.blend(t.opacity(if c.dark { 0.07 } else { 0.045 })));
         let edge = match (target || chosen, tint) {
             (true, _) => c.spark,
@@ -148,8 +233,9 @@ pub(super) fn paint_areas(pen: &mut Pen, floor: &Floor, work: Option<&Work>, loo
             pen.quad(line, c.edge);
         }
         // The head stays in view while the racks under it are.
-        let top = box_.top().max(pen.bounds.top() + px(4.)).min(box_.bottom() - px(NAME_PX as f32));
-        let left = box_.left().max(pen.bounds.left()) + px(12.);
+        let head = head_box(frame, pen.bounds.size.width.into());
+        let corner = pen.bounds.origin + point(px(head.x as f32).round(), px(head.y as f32).round());
+        let (top, left) = (corner.y, corner.x + px(12.));
         let mut start = left;
         if !zone.racks.is_empty() {
             mark(
@@ -160,12 +246,16 @@ pub(super) fn paint_areas(pen: &mut Pen, floor: &Floor, work: Option<&Work>, loo
             );
             start += px(14.);
         }
-        let most = f32::from(box_.right() - start) - 10.;
+        let end = corner.x + px(head.width as f32);
+        let most = f32::from(end - start) - 10.;
+        let buttons = tools(head).count() as f32 * TOOL_PX as f32;
+        let beside = most - buttons;
         let name = areas::name(&floor.document, zone.place.as_ref());
         let ink = if zone.place.is_some() { c.ink } else { c.muted };
         // A long name is set a little smaller before it is cut short.
-        let fits = name.chars().count() as f32 * 7.4 <= most;
-        let words = Style { weight: FontWeight::SEMIBOLD, most, ..style(if fits { 13. } else { 11.5 }, ink) };
+        let fits = name.chars().count() as f32 * 8.2 <= beside;
+        let size = if fits { 13. } else { 11.5 };
+        let words = Style { weight: FontWeight::SEMIBOLD, most: beside, ..style(size, ink) };
         pen.text(&name, point(start, top + px(19.)), words);
         let about = holds(floor, work, zone, most);
         let small = Style { mono: true, most, ..style(10., c.muted) };
@@ -174,9 +264,88 @@ pub(super) fn paint_areas(pen: &mut Pen, floor: &Floor, work: Option<&Work>, loo
             let runs = work.and_then(|w| w.runs.get(index)).map_or(&[][..], Vec::as_slice);
             lines(pen, box_, runs, zone.closed, c);
         }
+        for (tool, at) in tools(head) {
+            let hovered = look.hover == Some(Hit::Tool(index, tool));
+            let on = tool == Tool::Alone && look.zone == Some(index);
+            glyph(pen, tool.icon(), area_of(pen, at), hovered, on, c);
+        }
         if zone.closed {
             silhouettes(pen, floor, zone, box_, c);
+        } else if zone.racks.is_empty() {
+            waits(pen, look, index, frame, c);
         }
+        if !zone.closed {
+            rows(pen, floor, zone, floor_y, c);
+        }
+    }
+}
+
+/// One of the buttons in the head of a room.
+fn glyph(pen: &mut Pen, icon: Icon, at: Bounds<Pixels>, hovered: bool, on: bool, c: &Palette) {
+    if hovered || on {
+        let ground = c.ink.opacity(if hovered { 0.1 } else { 0.06 });
+        pen.window.paint_quad(fill(at, ground).corner_radii(px(4.)));
+    }
+    let ink = if hovered || on { c.ink } else { c.muted };
+    let square = Bounds::centered_at(at.center(), size(px(14.), px(14.)));
+    let path: SharedString = format!("signal/{}.svg", icon.slug()).into();
+    // A picture that cannot be drawn is not worth failing a frame over.
+    let _ = pen.window.paint_svg(square, path, None, TransformationMatrix::unit(), ink, pen.cx);
+}
+
+/// What a room without a rack says: how to fill it.
+fn waits(pen: &mut Pen, look: &Look, index: usize, frame: Rect, c: &Palette) {
+    let box_ = area_of(pen, add_box(frame));
+    if box_.size.width < px(24.) {
+        return;
+    }
+    let hovered = look.hover == Some(Hit::Tool(index, Tool::Add));
+    let edge = if hovered { c.spark } else { c.muted.opacity(0.55) };
+    let mut ground = fill(box_, c.page.opacity(0.6)).corner_radii(px(5.));
+    ground = ground.border_widths(px(1.)).border_color(edge);
+    ground.border_style = BorderStyle::Dashed;
+    pen.window.paint_quad(ground);
+    let ink = if hovered { c.ink } else { c.muted };
+    let middle = box_.center();
+    let mark = Bounds::centered_at(point(middle.x, middle.y - px(9.)), size(px(16.), px(16.)));
+    let path = SharedString::new_static("signal/plus.svg");
+    let _ = pen.window.paint_svg(mark, path, None, TransformationMatrix::unit(), ink, pen.cx);
+    let most = f32::from(box_.size.width) - 8.;
+    let words = Style { align: TextAlign::Center, weight: FontWeight::MEDIUM, most, ..style(12., ink) };
+    pen.text("Add a rack", point(middle.x, middle.y + px(14.)), words);
+    let below = point(middle.x, box_.bottom() + px(14.));
+    let most = (frame.width - 16.) as f32;
+    let words = Style { align: TextAlign::Center, most, ..style(10.5, c.muted) };
+    pen.text("or drag one here", below, words);
+}
+
+/// The rows of a room under the racks: a line as long as each, with its name.
+fn rows(pen: &mut Pen, floor: &Floor, zone: &Zone, floor_y: Pixels, c: &Palette) {
+    for row in &zone.rows {
+        let Some(place) = &row.place else { continue };
+        let racks = row.racks.clone().filter_map(|i| floor.cabinet(i));
+        let Some(all) = racks.reduce(|a, b| a.union(&b)) else { continue };
+        let (left, right) =
+            (pen.at(Point { x: all.x, y: 0. }).x, pen.at(Point { x: all.x + all.width, y: 0. }).x);
+        let y = floor_y + px(FOOT_PX as f32 + 10.);
+        let line = Bounds { origin: point(left, y), size: size(right - left, px(1.)) };
+        pen.quad(line, c.muted.opacity(0.6));
+        for x in [left, right - px(1.)] {
+            pen.quad(
+                Bounds { origin: point(x, y - px(4.)), size: size(px(1.), px(4.)) },
+                c.muted.opacity(0.6),
+            );
+        }
+        // In the middle of the part that shows.
+        let (left, right) = (left.max(pen.bounds.left()), right.min(pen.bounds.right()));
+        if right - left < px(24.) {
+            continue;
+        }
+        let most = f32::from(right - left) - 12.;
+        let ground = Some(c.page);
+        let words = Style { align: TextAlign::Center, most, ground, ..style(10.5, c.muted) };
+        let name = areas::name(&floor.document, Some(place));
+        pen.text(&name, point((left + right) / 2., y), words);
     }
 }
 
@@ -200,6 +369,24 @@ fn mark(pen: &mut Pen, at: gpui_kit::Point<Pixels>, closed: bool, colour: Hsla) 
 
 /// Where the cables that leave go, just over the trays they leave in.
 fn lines(pen: &mut Pen, box_: Bounds<Pixels>, runs: &[RunOut], closed: bool, c: &Palette) {
+    // Of a room wider than the stage, the part that shows has the words.
+    let left = box_.left().max(pen.bounds.left());
+    let right = box_.right().min(pen.bounds.right()).max(left);
+    let box_ = Bounds { origin: point(left, box_.top()), size: size(right - left, box_.size.height) };
+    // Many racks of few rooms are told by the room.
+    let mut rooms: Vec<RunOut> = Vec::new();
+    if runs.len() > MOST_LINES {
+        for run in runs {
+            match rooms.iter_mut().find(|r| r.area == run.area) {
+                Some(room) => {
+                    room.count += run.count;
+                    room.unmeasured += run.unmeasured;
+                }
+                None => rooms.push(RunOut { rack: run.area.clone(), ..run.clone() }),
+            }
+        }
+    }
+    let runs = if rooms.is_empty() { runs } else { &rooms };
     let top = box_.top() + px(NAME_PX as f32 + 5.);
     let most = f32::from(box_.size.width) - 24.;
     let (named, rest) = match runs.len() > MOST_LINES {
@@ -373,10 +560,11 @@ pub(super) fn paint_drop(pen: &mut Pen, floor: &Floor, look: &Look, c: &Palette)
         let line = Bounds { origin: point(top.x - px(1.5), top.y), size: size(px(3.), foot.y - top.y) };
         pen.window.paint_quad(fill(line, c.spark).corner_radii(px(1.5)));
     }
-    if let Some((place, name)) = &look.held {
+    for (place, name) in look.held.iter().rev() {
         let area = pen.crisp(*place);
         let ground = fill(area, c.spark.opacity(0.14)).corner_radii(px(3.));
         pen.window.paint_quad(ground.border_widths(px(1.5)).border_color(c.spark));
+        let Some(name) = name else { continue };
         let words = Style {
             weight: FontWeight::SEMIBOLD,
             align: TextAlign::Center,

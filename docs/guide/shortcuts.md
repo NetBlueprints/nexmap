@@ -160,9 +160,13 @@ These work in the rack designer, in 3D too.
 | Redo | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> or <kbd>Ctrl</kbd>+<kbd>Y</kbd> | <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> or <kbd>Cmd</kbd>+<kbd>Y</kbd> |
 | Find in the racks | <kbd>Ctrl</kbd>+<kbd>F</kbd> or <kbd>/</kbd> | <kbd>Cmd</kbd>+<kbd>F</kbd> or <kbd>/</kbd> |
 | Add a rack | <kbd>Shift</kbd>+<kbd>A</kbd> | <kbd>Shift</kbd>+<kbd>A</kbd> |
-| New area | <kbd>Shift</kbd>+<kbd>G</kbd> | <kbd>Shift</kbd>+<kbd>G</kbd> |
-| Look at one area, or all | <kbd>G</kbd> | <kbd>G</kbd> |
-| Close or open an area | <kbd>T</kbd> | <kbd>T</kbd> |
+| New room | <kbd>Shift</kbd>+<kbd>G</kbd> | <kbd>Shift</kbd>+<kbd>G</kbd> |
+| Look at one room, or all | <kbd>G</kbd> | <kbd>G</kbd> |
+| Close or open a room | <kbd>T</kbd> | <kbd>T</kbd> |
+| All rooms | <kbd>R</kbd> | <kbd>R</kbd> |
+| Move to room | <kbd>M</kbd> | <kbd>M</kbd> |
+| Rename the room or rack | <kbd>F2</kbd> | <kbd>F2</kbd> |
+| Open the menu of what is chosen | <kbd>Shift</kbd>+<kbd>F10</kbd> or <kbd>Menu</kbd> | <kbd>Shift</kbd>+<kbd>F10</kbd> or <kbd>Menu</kbd> |
 | Overview of all racks | <kbd>O</kbd> | <kbd>O</kbd> |
 | See the other side | <kbd>F</kbd> | <kbd>F</kbd> |
 | One rack or the whole row | <kbd>V</kbd> | <kbd>V</kbd> |
@@ -199,14 +203,14 @@ These work in the rack designer, in 3D too.
 | Show the power cords | - | - |
 | Show the power strips | - | - |
 | Show the materials | - | - |
-| Show the areas | - | - |
-| Show the cables between areas | - | - |
+| Show the rooms | - | - |
+| Show the cables between rooms | - | - |
 | Show what is drawn against what is patched | - | - |
 | Add a note to the rack | <kbd>Shift</kbd>+<kbd>N</kbd> | <kbd>Shift</kbd>+<kbd>N</kbd> |
 | Add a title block to the rack | - | - |
 | Add a legend to the rack | - | - |
-| Move a note left | <kbd>Alt</kbd>+<kbd>Left</kbd> | <kbd>Option</kbd>+<kbd>Left</kbd> |
-| Move a note right | <kbd>Alt</kbd>+<kbd>Right</kbd> | <kbd>Option</kbd>+<kbd>Right</kbd> |
+| Move a note, rack or room left | <kbd>Alt</kbd>+<kbd>Left</kbd> | <kbd>Option</kbd>+<kbd>Left</kbd> |
+| Move a note, rack or room right | <kbd>Alt</kbd>+<kbd>Right</kbd> | <kbd>Option</kbd>+<kbd>Right</kbd> |
 | Select the gear above | <kbd>Up</kbd> | <kbd>Up</kbd> |
 | Select the gear below | <kbd>Down</kbd> | <kbd>Down</kbd> |
 | Add the gear above | <kbd>Shift</kbd>+<kbd>Up</kbd> | <kbd>Shift</kbd>+<kbd>Up</kbd> |
@@ -272,7 +276,9 @@ On a Mac, <kbd>Cmd</kbd>+<kbd>Ctrl</kbd>+<kbd>F</kbd> is full screen, <kbd>Cmd</
 | Scroll, or drag with two fingers | Move the view |
 | Space and drag, or drag with the right button | Move the view |
 | Ctrl or Command and scroll, or pinch | Zoom |
-| Double-click it | Change a name |
+| Double-click it | Change a name, also of a room or a rack |
+| Click with the right button | Open the menu of what is there |
+| Shift and drag from an empty place, in the racks | Choose racks in a box |
 | Double-click an empty place | Add a device |
 | Alt while dragging | Place freely, off the grid |
 | Drag it by the middle | Bend a link |

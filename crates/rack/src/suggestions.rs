@@ -486,7 +486,7 @@ fn cabling(list: &mut List, fleet: &Fleet, findings: &[Finding], comparison: &Co
     let missing = fleet.document.rack_cables.iter().filter(|c| c.length_ft.is_none());
     let (apart, missing): (Vec<_>, Vec<_>) = missing.partition(|c| is_between(fleet, c));
     if !apart.is_empty() {
-        let title = format!("{} between areas without a length", plural(apart.len(), "cable"));
+        let title = format!("{} between rooms without a length", plural(apart.len(), "cable"));
         let detail = "The drawing cannot tell how far apart the rooms are. Measure the way each cable takes, and type its length.";
         list.add(Info, Cabling, "between-lengths".into(), title, detail.into()).objects =
             apart.iter().map(|c| c.id.clone()).collect();

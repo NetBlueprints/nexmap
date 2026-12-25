@@ -1,6 +1,6 @@
 # Racks, gear and ready-made racks
 
-This page lists what the rack designer offers: 120 kinds of gear, 13 kinds of rack and 12 complete racks to start from. [Put a rack together](rack-designer.md) shows how to use them.
+This page lists what the rack designer offers: 120 kinds of gear, 13 kinds of rack and 14 complete racks to start from. [Put a rack together](rack-designer.md) shows how to use them.
 
 Sizes, power, weight and depth are typical of each kind, not of any one maker's product. Change them in the inspector when you know the real figures, or use **Fill in from a known model**.
 
@@ -36,10 +36,12 @@ The height can be anything from 1 to 1000 units. NexMap counts units from 1 at t
 | Enterprise compute (42U) | Top-of-rack switches, a blade chassis, hosts and paired storage |
 | Enterprise edge (42U open) | Open rack with border routers, firewalls, fibre and VPN |
 | Small company, two rooms | A floor rack in the server room and a small one on the wall at reception |
+| Server room with three racks | Three racks side by side, and a wall cabinet at the front desk |
 | Office on two floors | One wall cabinet to a floor, joined by two cables up the riser |
 | Shop with a back office | The main cabinet on the back office wall, and a small one under the tills |
 | Warehouse and its office | An open frame on the office wall, and two cabinets out among the shelves |
-| School with four areas | A comms room, and wall cabinets in the library, the science block and the sports hall |
+| School with four rooms | A comms room, and wall cabinets in the library, the science block and the sports hall |
+| Two computer rooms | Three racks in each of two rooms, joined by fibre |
 
 ## Gear
 

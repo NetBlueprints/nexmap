@@ -28,6 +28,10 @@ pub const AREA_GAP_MM: f64 = 320.;
 pub const AREA_PAD_MM: f64 = 110.;
 /// Narrower than this an area could not show its name.
 pub const AREA_LEAST_MM: f64 = 820.;
+/// Added between two rows of one area.
+pub const ROW_GAP_MM: f64 = 170.;
+/// The height of a room when there is no rack to measure it by.
+const EMPTY_MM: f64 = 2000.;
 /// Keeps stacked faceplates from touching.
 const FACE_GAP_MM: f64 = 0.8;
 
@@ -102,9 +106,18 @@ pub struct Zone {
     pub rect: Rect,
     /// Shown as its name only.
     pub closed: bool,
+    /// The rows of the area, when its racks are in any.
+    pub rows: Vec<Line>,
 }
 
-/// Which areas to close, and which to show though they have no rack.
+/// Neighbours in one row of an area, or those of its racks that are in none.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Line {
+    pub place: Option<Id>,
+    pub racks: Range<usize>,
+}
+
+/// Which areas to close, and which to go on showing though they have lost their last rack.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Shown {
     pub closed: Vec<Option<Id>>,
@@ -115,7 +128,7 @@ pub struct Shown {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Row {
     pub cabinets: Vec<Cabinet>,
-    /// Empty when no rack has a place.
+    /// Empty when no rack has a place and no room waits for one.
     pub areas: Vec<Zone>,
     pub width: f64,
     /// From the top of the highest rack to the floor.
@@ -131,9 +144,10 @@ impl Row {
     pub fn arranged(fleet: &Fleet, shown: &Shown) -> Self {
         let racks = fleet.racks();
         let height = racks.iter().map(|r| lift(r) + cabinet_size(r).1).fold(0., f64::max);
+        let height = if racks.is_empty() && !fleet.areas().is_empty() { EMPTY_MM } else { height };
         let mut row = Self { height, ..Self::default() };
         if fleet.areas().is_empty() && shown.empty.is_empty() {
-            row.stand(racks, 0., false);
+            row.stand(racks, &[], 0., false);
             row.width = row.right();
             return row;
         }
@@ -153,19 +167,25 @@ impl Row {
         for (place, range) in areas {
             let closed = !range.is_empty() && shown.closed.contains(&place);
             let own = racks.get(range.clone()).unwrap_or_default();
-            let wide: f64 = own.iter().map(|r| cabinet_size(r).0 + AISLE_MM).sum::<f64>() - AISLE_MM;
+            let rows = lines(fleet, own, range.start);
+            let apart = rows.len().saturating_sub(1) as f64 * ROW_GAP_MM;
+            let wide: f64 = own.iter().map(|r| cabinet_size(r).0 + AISLE_MM).sum::<f64>() - AISLE_MM + apart;
             let width = if closed { AREA_LEAST_MM } else { (wide + 2. * AREA_PAD_MM).max(AREA_LEAST_MM) };
             let rect = Rect { x, y: 0., width, height };
-            row.stand(own, if closed { x + width / 2. } else { x + (width - wide) / 2. }, closed);
-            row.areas.push(Zone { place, racks: range, rect, closed });
+            row.stand(own, &rows, if closed { x + width / 2. } else { x + (width - wide) / 2. }, closed);
+            row.areas.push(Zone { place, racks: range, rect, closed, rows });
             x += width + AREA_GAP_MM;
         }
         row.width = x - AREA_GAP_MM;
         row
     }
 
-    fn stand(&mut self, racks: &[&Rack], mut x: f64, hidden: bool) {
+    fn stand(&mut self, racks: &[&Rack], rows: &[Line], mut x: f64, hidden: bool) {
         for rack in racks {
+            let at = self.cabinets.len();
+            if !hidden && rows.iter().skip(1).any(|row| row.racks.start == at) {
+                x += ROW_GAP_MM;
+            }
             let (width, own) = cabinet_size(rack);
             let y = self.height - lift(rack) - own;
             let rect = match hidden {
@@ -198,6 +218,20 @@ impl Row {
         let next = self.cabinets.partition_point(|c| c.rect.x <= point.x);
         self.cabinets.get(next.checked_sub(1)?).filter(|c| !c.hidden && c.rect.contains(point))
     }
+}
+
+/// The rows some racks of one area are in, from the first at `from`. None when no rack is
+/// in any.
+fn lines(fleet: &Fleet, racks: &[&Rack], from: usize) -> Vec<Line> {
+    let mut rows: Vec<Line> = Vec::new();
+    for (i, rack) in racks.iter().enumerate() {
+        let (at, place) = (from + i, crate::areas::row_of(fleet.document, rack).map(|l| &l.id));
+        match rows.last_mut().filter(|row| row.place.as_ref() == place) {
+            Some(row) => row.racks.end = at + 1,
+            None => rows.push(Line { place: place.cloned(), racks: at..at + 1 }),
+        }
+    }
+    if rows.iter().all(|row| row.place.is_none()) { Vec::new() } else { rows }
 }
 
 #[cfg(test)]
@@ -265,7 +299,7 @@ mod tests {
         }
         let fleet = Fleet::new(&doc);
         let row = Row::new(&fleet);
-        assert_eq!(row.areas.len(), 3);
+        assert_eq!(row.areas.len(), 4, "a room without racks waits for one");
         for pair in row.areas.windows(2) {
             assert_eq!(pair[1].rect.x - pair[0].rect.x - pair[0].rect.width, AREA_GAP_MM);
         }

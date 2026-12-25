@@ -26,7 +26,7 @@ This guide is for version 0.3.1 of the desktop app. The [web app](https://nexmap
 | Know what is wrong with a design | [Checks](checking-your-design.md), [Every finding explained](findings.md) |
 | Hold a design to a standard | [Rules in plain words](rules.md) |
 | See what a failure would do | [Failures and paths](health-and-tests.md) |
-| Plan a rack | [Put a rack together](rack-designer.md), [Racks on a wall and in several rooms](rack-areas.md), [Cable a rack](rack-cabling.md), [Power](rack-power.md) |
+| Plan a rack | [Put a rack together](rack-designer.md), [Rooms, and racks on a wall](rack-areas.md), [Cable a rack](rack-cabling.md), [Power](rack-power.md) |
 | Keep many projects in order | [The project library](library.md), [Tasks](tasks.md) |
 | Go back to how it was | [Versions](versions.md), [Saving and recovery](saving.md) |
 | Bring something in | [Import](import.md) |

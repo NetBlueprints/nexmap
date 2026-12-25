@@ -156,6 +156,82 @@ pub fn shots() -> Vec<Shot> {
             this.gesture = super::view::Gesture::Rack { rack, grab, to };
         }
     });
+    for (size, width, height) in [("", 1440., 900.), ("-mid", 1000., 700.), ("-small", 880., 600.)] {
+        add(&format!("rooms-waiting{size}"), width, height, with_spare, |this, _, cx| {
+            let place = area_named(this, "Store room");
+            this.choose_area(place, cx);
+        });
+        add(&format!("rooms-several{size}"), width, height, server_room, |_, _, _| {});
+        add(&format!("rooms-add{size}"), width, height, server_room, |this, window, cx| {
+            let place = area_named(this, "Server room");
+            this.open_add(place, None, window, cx);
+            this.ask_for_racks(3, "", window, cx);
+        });
+        add(&format!("rooms-delete{size}"), width, height, server_room, |this, window, cx| {
+            if let Some(place) = area_named(this, "Server room") {
+                this.delete_room(&place, window, cx);
+            }
+        });
+        add(&format!("rooms-list{size}"), width, height, many_areas, |this, window, cx| {
+            this.open_rooms(window, cx);
+        });
+        add(&format!("rooms-menu{size}"), width, height, server_room, |this, window, cx| {
+            let place = area_named(this, "Server room");
+            this.choose_area(place, cx);
+            this.open_menu(window, cx);
+        });
+        add(&format!("rooms-picked{size}"), width, height, server_room, |this, _, cx| {
+            let racks = ["Servers", "Storage"].map(|name| rack_named(this, name));
+            this.pick_racks(racks.to_vec(), cx);
+        });
+        add(&format!("rooms-rows{size}"), width, height, rows, |_, _, _| {});
+        add(&format!("rooms-choose{size}"), width, height, many_areas, |this, window, cx| {
+            let rack = rack_named(this, "Library");
+            this.pick_racks(vec![rack], cx);
+            this.open_move(window, cx);
+        });
+        add(&format!("rooms-home{size}"), width, height, with_spare, |this, window, cx| {
+            if let Some(place) = area_named(this, "Store room") {
+                this.open_home(&place, window, cx);
+            }
+        });
+    }
+    add("rooms-bare", 1440., 900., only_a_room, |this, _, cx| {
+        let place = area_named(this, "Server room");
+        this.choose_area(place, cx);
+    });
+    add("rooms-naming", 1440., 900., with_spare, |this, window, cx| {
+        let place = area_named(this, "Server room");
+        this.choose_area(place, cx);
+        this.rename(window, cx);
+    });
+    add("rooms-name-rack", 1440., 900., server_room, |this, window, cx| {
+        let rack = rack_named(this, "Servers");
+        this.pick_racks(vec![rack], cx);
+        this.rename(window, cx);
+    });
+    add("rooms-drag", 1440., 900., server_room, |this, _, cx| {
+        let racks = ["Servers", "Storage"].map(|name| rack_named(this, name));
+        this.pick_racks(racks.to_vec(), cx);
+        let to = this.area_point(area_named(this, "Front desk").as_ref().map(|p| p.as_str()));
+        let rack = this.floor.place_of(&rack_named(this, "Servers"));
+        if let (Some(to), Some(rack)) = (to, rack) {
+            let to = nexmap_model::Point { x: to.x + 500., y: to.y + 900. };
+            let grab = nexmap_model::Point { x: 300., y: 12. };
+            this.gesture = super::view::Gesture::Rack { rack, grab, to };
+        }
+    });
+    // Four halls of thirty racks, to look at and to time.
+    add("halls-120", 1440., 900., halls, |_, _, _| {});
+    add("halls-120-alone", 1440., 900., halls, |this, _, cx| {
+        let place = area_named(this, "Hall 2");
+        this.look_at_area(Some(place), cx);
+    });
+    add("halls-120-all", 1440., 900., halls, |this, _, cx| this.zoom(0.2, None, cx));
+    add("halls-120-list", 1440., 900., halls, |this, window, cx| this.open_rooms(window, cx));
+    add("halls-120-overview", 1440., 900., halls, |this, _, cx| this.toggle_overview(cx));
+    add("floors-12", 1440., 900., floors, |_, _, _| {});
+    add("floors-12-list", 1440., 900., floors, |this, window, cx| this.open_rooms(window, cx));
     add("area-plain", 1440., 900., floor_and_wall, |_, _, _| {});
     add("templates", 1440., 900., site, |this, window, cx| this.open_templates(window, cx));
     add("parts", 1440., 900., site, |this, window, cx| {
@@ -274,7 +350,9 @@ pub fn shots() -> Vec<Shot> {
     whole("offer", 1440., 900., partly_drawn, false);
     whole("offer-small", 880., 600., partly_drawn, false);
     shots.extend(super::space::shots::shots());
-    shots.retain(|s| !s.name.starts_with("rack-full") || s.mode == ThemeMode::Dark);
+    shots.retain(|s| {
+        !["rack-full", "rack-halls"].iter().any(|n| s.name.starts_with(n)) || s.mode == ThemeMode::Dark
+    });
     shots
 }
 
@@ -316,6 +394,108 @@ pub(super) fn coloured() -> Document {
     let tie = document.rack_cables.iter().find(|c| c.label.as_deref() == Some("T-05")).map(|c| c.id.clone());
     if let Some(tie) = tie {
         document.rack_cables.update(tie.as_str(), |c| c.length_ft = None);
+    }
+    document
+}
+
+fn server_room() -> Document {
+    let mut document = from_template("site-server-room");
+    let ids: Vec<(Id, String)> = document.locations.iter().map(|l| (l.id.clone(), l.name.clone())).collect();
+    for (name, colour) in [("Server room", "#2563eb"), ("Front desk", "#ea580c")] {
+        for (id, _) in ids.iter().filter(|(_, n)| n == name) {
+            document.locations.update(id.as_str(), |l| l.color = Some(colour.to_owned()));
+        }
+    }
+    document
+}
+
+/// Two rooms with a rack each, and one that waits for its first.
+pub(super) fn with_spare() -> Document {
+    let mut document = company();
+    let up = document.locations.iter().find(|l| l.name == "Weir Lane office").map(|l| l.id.clone());
+    nexmap_rack::areas::make(&mut document, "Store room", up, Some("#ea580c".into()));
+    document
+}
+
+pub(super) fn only_a_room() -> Document {
+    let mut document = Document::new("Weir Lane office");
+    nexmap_rack::areas::make(&mut document, "Server room", None, None);
+    document
+}
+
+/// A hall whose racks stand in two rows.
+fn rows() -> Document {
+    let mut document = Document::new("Osprey Yard");
+    let hall = nexmap_rack::areas::make(&mut document, "Hall 1", None, Some("#2563eb".into()));
+    for (row, racks) in [("Row A", 3), ("Row B", 2)] {
+        let like = nexmap_model::Location::new(row, nexmap_model::LocationKind::Row);
+        let place = nexmap_rack::areas::row_in(&mut document, &hall, &like);
+        for i in 1..=racks {
+            let Some(id) = template("office-server-room-24u").and_then(|t| t.add_to(&mut document)) else {
+                continue;
+            };
+            let name = format!("{}{i}", row.replace("Row ", ""));
+            document.racks.update(id.as_str(), |r| r.name = name);
+            nexmap_rack::areas::stand(&mut document, &[id], Some(&place), None);
+        }
+    }
+    nexmap_rack::areas::make(&mut document, "Hall 2", None, None);
+    document
+}
+
+/// Four halls of thirty racks, with 800 cables.
+pub(super) fn halls() -> Document {
+    let mut document = Document::new("Osprey Yard");
+    let Some(kind) = rack_kind("std-42u") else { return document };
+    let mut switches = Vec::new();
+    for hall in 1..=4 {
+        let place = nexmap_rack::areas::make(&mut document, &format!("Hall {hall}"), None, None);
+        let names = (1..=30).map(|i| format!("{hall}-{i:02}")).collect();
+        for rack in nexmap_rack::areas::add_racks(&mut document, kind, names, Some(&place), None) {
+            for (ru, key) in
+                [(42, "patch-48"), (41, "sw-48"), (38, "server-2u"), (35, "server-2u"), (30, "storage")]
+            {
+                let made =
+                    gear(key).map(|g| mount_new(&mut document, g, rack.as_str(), &Slot::new(ru, g.span)));
+                if let (Some(Ok(id)), "sw-48") = (made, key) {
+                    switches.push(id);
+                }
+            }
+        }
+    }
+    for i in 0..800usize {
+        let (from, port) = (i % switches.len(), i / switches.len());
+        let to = (from + if port % 3 == 2 { 31 } else { 1 }) % switches.len();
+        let end = |device: &Id, port: usize| {
+            let own = document.devices.get(device.as_str())?.interfaces.get(port)?;
+            Some(PortRef { device_id: device.clone(), iface_id: own.id.clone() })
+        };
+        if let (Some(a), Some(b)) = (end(&switches[from], port), end(&switches[to], 24 + port)) {
+            document.rack_cables.insert(RackCable::new(a, b, ["#2563eb", "#eab308", "#059669"][port % 3]));
+        }
+    }
+    document
+}
+
+/// Twelve floors with two wall cabinets each.
+fn floors() -> Document {
+    let mut document = Document::new("Quarry House");
+    let house = nexmap_model::Location::new("Quarry House", nexmap_model::LocationKind::Building);
+    let up = house.id.clone();
+    document.locations.insert(house);
+    for floor in 1..=12 {
+        let place = nexmap_model::Location {
+            parent_id: Some(up.clone()),
+            ..nexmap_model::Location::new(format!("Floor {floor}"), nexmap_model::LocationKind::Floor)
+        };
+        let id = place.id.clone();
+        document.locations.insert(place);
+        let room = nexmap_rack::areas::make(&mut document, &format!("Riser {floor}"), Some(id), None);
+        for _ in 0..2 {
+            if let Some(rack) = template("home-media-12u").and_then(|t| t.add_to(&mut document)) {
+                nexmap_rack::areas::put(&mut document, &[rack], Some(&room), None);
+            }
+        }
     }
     document
 }

@@ -434,7 +434,7 @@ impl<'a> Artist<'a> {
             return;
         }
         for (index, area) in scene.room.areas.iter().enumerate() {
-            let zone = scene.floor.area_at_rack(area.racks.start);
+            let zone = scene.floor.area_with(area.place.as_ref());
             if scene.look.zone.is_some_and(|only| zone != Some(only)) {
                 continue;
             }

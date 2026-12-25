@@ -1,6 +1,7 @@
 //! The rack designer: the racks of an open project, what is in them, how they
 //! are powered and cabled, and what to put right.
 
+mod adding;
 mod areas;
 mod bits;
 mod changes;
@@ -18,6 +19,8 @@ mod onto;
 mod paint;
 mod palette;
 mod picture;
+mod room_list;
+mod rooms;
 mod schedules;
 mod screen;
 #[cfg(feature = "frames")]
