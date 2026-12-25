@@ -457,6 +457,22 @@ fn an_empty_room_stays_until_it_is_deleted(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn what_was_said_of_a_change_goes_when_it_is_undone(cx: &mut TestAppContext) {
+    let (session, view, _, cx) = open(with_spare(), cx);
+    let name = head(&view, Some("server"), cx);
+    click(cx, name, 1);
+    keys(cx, "delete enter");
+    let after_one = document(&session, cx);
+    let name = head(&view, Some("spare"), cx);
+    click(cx, name, 1);
+    keys(cx, "delete");
+    assert!(cx.debug_bounds("rack-notice-undo").is_some());
+    keys(cx, "secondary-z");
+    assert!(cx.debug_bounds("rack-notice-undo").is_none(), "it would undo the step before");
+    assert!(document(&session, cx) == after_one);
+}
+
+#[gpui_kit::test]
 fn a_room_is_deleted_and_its_racks_stay_move_or_go(cx: &mut TestAppContext) {
     let (session, view, _, cx) = open(office(), cx);
     let before = document(&session, cx);

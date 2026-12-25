@@ -223,7 +223,7 @@ impl Render for Changes {
                     .into_any_element()
             }
         };
-        let tall = (f32::from(window.viewport_size().height) - 60.).min(680.);
+        let tall = (f32::from(overlay::space(window).height) - 32.).min(680.);
         let card = overlay::card("rack-changes", "What has changed", cx)
             .w(px(980.))
             .h(px(tall))

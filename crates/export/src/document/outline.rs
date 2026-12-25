@@ -212,7 +212,7 @@ fn rack_summary(document: &Document) -> Section {
         document.racks.iter().map(|r| rack_budget(r, fleet.gear_in(r.id.as_str()))).collect();
     let used: i64 = budgets.iter().map(|b| i64::from(b.used)).sum();
     let height: i64 = budgets.iter().map(|b| i64::from(b.height)).sum();
-    let watts: f64 = budgets.iter().map(|b| b.watts).sum();
+    let watts = budgets.iter().map(|b| b.watts).sum::<f64>() + 0.;
     let mut section = Section::new("Summary");
     section.figures = vec![
         (document.racks.len().to_string(), "Racks".into()),

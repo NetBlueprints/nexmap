@@ -623,7 +623,7 @@ pub fn plan_balance(rack: &Rack, gear: &[&Device]) -> BalancePlan {
     // What each feed carries once the other fails.
     let mut failover = Feed::BOTH.map(|feed| {
         let on_feed = gear.iter().filter(|d| needs_power_cord(d) && feeds_of(d).contains(&feed));
-        on_feed.map(|d| figure(d.watts)).sum::<f64>()
+        on_feed.map(|d| figure(d.watts)).sum::<f64>() + 0.
     });
     let mut units: Vec<(&Device, f64, Feed)> = gear
         .iter()

@@ -6,7 +6,7 @@ use std::time::Duration;
 use gpui_kit::{
     base::FocusTrapElement as _,
     component::{
-        ActiveTheme as _, Sizable as _,
+        ActiveTheme as _, Sizable as _, TITLE_BAR_HEIGHT,
         input::{Input, InputState},
         scroll::ScrollableElement as _,
     },
@@ -30,6 +30,15 @@ pub fn init(cx: &mut App) {
     for context in ["Overlay", "Overlay > Input"] {
         keys::bind(cx, context, [("escape", Box::new(Close))]);
     }
+}
+
+/// The space under the title bar, for what opens over the rest of the window. A window that
+/// draws its own frame counts the shadow round it as its own size.
+pub fn space(window: &Window) -> Size<Pixels> {
+    let all = window.viewport_size();
+    let whole = window.is_maximized() || window.is_fullscreen();
+    let edge = if whole { px(0.) } else { window.client_inset().unwrap_or_default() };
+    size(all.width - edge * 2., all.height - edge * 2. - TITLE_BAR_HEIGHT)
 }
 
 /// Close this and go back to what was underneath.

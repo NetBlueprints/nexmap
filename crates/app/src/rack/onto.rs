@@ -456,7 +456,7 @@ impl Render for AddToDiagram {
             }
             _ => "Add".into(),
         };
-        let tall = (f32::from(window.viewport_size().height) - 60.).min(620.);
+        let tall = (f32::from(overlay::space(window).height) - 32.).min(620.);
         let card = overlay::card("onto-diagram", "Add rack gear to the diagram", cx)
             .w(px(900.))
             .h(px(tall))

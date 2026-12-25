@@ -36,6 +36,7 @@ use super::{
 };
 use crate::{
     audio::{self, Sound},
+    overlay,
     theme::{MONO, Signal},
     ui::{Tone, eyebrow},
 };
@@ -478,6 +479,7 @@ impl RackDesigner {
         };
         // This one stays open for the next cable, so there is nothing to cancel.
         let leave = if matches!(self.dialog, Some(Dialog::Ports(_))) { "Done" } else { "Cancel" };
+        let space = overlay::space(window);
         let theme = cx.theme();
         let card = div()
             .id("rack-dialog")
@@ -485,8 +487,8 @@ impl RackDesigner {
             .aria_label(title)
             .flex()
             .flex_col()
-            .w(px(width).min(size.width - px(32.)))
-            .max_h(size.height - px(48.))
+            .w(px(width).min(space.width - px(32.)))
+            .max_h(space.height - px(32.))
             .rounded(px(6.))
             .border_1()
             .border_color(theme.border)

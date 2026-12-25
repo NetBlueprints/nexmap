@@ -18,6 +18,7 @@ use nexmap_art::{Icon, Scene, Theme as Ink, scene_svg};
 
 use crate::{
     assets::icon,
+    overlay,
     theme::{MONO, Signal},
     ui::{Tone, eyebrow},
 };
@@ -55,8 +56,8 @@ impl Frame {
         close: impl Fn(&mut Window, &mut App) + 'static,
     ) -> Div {
         let theme = cx.theme();
-        let room = window.viewport_size();
-        let edge = if room.width < px(1000.) { 32. } else { 64. };
+        let room = overlay::space(window);
+        let edge = if room.width < px(1000.) { 24. } else { 40. };
         let card = div()
             .id(self.id)
             .debug_selector(|| self.id.into())

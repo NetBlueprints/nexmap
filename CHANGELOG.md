@@ -33,6 +33,10 @@ Rooms that you can manage. Areas are called **rooms** now, everywhere.
 - The buttons and the triangle of a room now follow its name when you scroll sideways.
 - A rack pasted while another room is in view lands there, and not in the room it came from.
 - Gear that was said to be in the room of its rack moves along with the rack.
+- The message about a change goes when you undo that change. Its **Undo** button undid the
+  step before it then.
+- Tall windows such as **Add a rack** no longer reach under the title bar.
+- An empty rack uses 0 kW and weighs 0 kg, and no longer minus zero.
 - After you add a rack, the keyboard works on the racks at once, undo too.
 - Gear in a ready-made rack that is added twice gets names of its own.
 - The spreadsheets of racks say `room`, `from_room`, `to_room` and `cables_to_other_rooms`, and

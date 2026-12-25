@@ -1426,8 +1426,8 @@ impl RackDesigner {
 
     fn render_several(&mut self, ids: &[Id], cx: &mut Context<Self>) -> Div {
         let devices: Vec<Device> = ids.iter().filter_map(|id| self.floor.device(id)).cloned().collect();
-        let watts: f64 = devices.iter().filter_map(|d| d.watts).filter(|w| w.is_finite()).sum();
-        let weight: f64 = devices.iter().filter_map(|d| d.weight_kg).filter(|w| w.is_finite()).sum();
+        let watts = devices.iter().filter_map(|d| d.watts).filter(|w| w.is_finite()).sum::<f64>() + 0.;
+        let weight = devices.iter().filter_map(|d| d.weight_kg).filter(|w| w.is_finite()).sum::<f64>() + 0.;
         let units: i64 = devices
             .iter()
             .map(Slot::of)

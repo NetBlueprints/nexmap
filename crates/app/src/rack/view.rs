@@ -194,7 +194,9 @@ pub(super) struct Camera {
 pub(super) struct Notice {
     pub text: SharedString,
     pub tone: Tone,
-    pub undo: bool,
+    /// The state of the design it can take back. After another change its button would undo
+    /// something else.
+    pub undo: Option<u64>,
 }
 
 /// One run, end to end, in words.
@@ -467,6 +469,8 @@ impl RackDesigner {
     }
 
     pub(super) fn edited(&mut self, cx: &mut Context<Self>) {
+        let now = self.session.read(cx).editor().revision();
+        self.notice.take_if(|notice| notice.undo.is_some_and(|said| said != now));
         let before = self.floor.racks.clone();
         let areas: Vec<_> = self.floor.row.areas.iter().map(|a| a.place.clone()).collect();
         self.shown = self.keep_shown(&areas, self.session.read(cx).document());
@@ -583,7 +587,7 @@ impl RackDesigner {
     // ---- saying things ---------------------------------------------------
 
     pub(super) fn say(&mut self, text: impl Into<SharedString>, tone: Tone, cx: &mut Context<Self>) {
-        self.notice = Some(Notice { text: text.into(), tone, undo: false });
+        self.notice = Some(Notice { text: text.into(), tone, undo: None });
         self.notice_over = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_secs(6)).await;
             let _ = this.update(cx, |this, cx| {
@@ -596,8 +600,9 @@ impl RackDesigner {
 
     pub(super) fn say_done(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.say(text, Tone::Good, cx);
+        let now = self.session.read(cx).editor().revision();
         if let Some(notice) = &mut self.notice {
-            notice.undo = true;
+            notice.undo = Some(now);
         }
     }
 

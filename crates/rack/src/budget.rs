@@ -73,8 +73,9 @@ pub fn rack_budget(rack: &Rack, gear: &[&Device]) -> RackBudget {
     RackBudget {
         height: height_of(rack),
         used: occupied(rack, gear, None).into_iter().filter(|t| *t).count() as i32,
-        watts: gear.iter().map(|d| figure(d.watts)).sum(),
-        weight_kg: gear.iter().map(|d| figure(d.weight_kg)).sum(),
+        // Nothing adds up to minus zero, and would be written so.
+        watts: gear.iter().map(|d| figure(d.watts)).sum::<f64>() + 0.,
+        weight_kg: gear.iter().map(|d| figure(d.weight_kg)).sum::<f64>() + 0.,
         max_watts: rack.max_watts.filter(|w| w.is_finite()),
         max_weight_kg: rack.max_weight_kg.filter(|w| w.is_finite()),
         depth_mm,
@@ -166,6 +167,12 @@ mod tests {
         let gear = [&racked("a", PatchPanel, 4, 2), &rear, &rail];
         let units = |side| occupied(&rack("r1", 10), &gear, side).iter().filter(|t| **t).count();
         assert_eq!((units(Some(Side::Front)), units(Some(Side::Rear)), units(None)), (2, 1, 2));
+    }
+
+    #[test]
+    fn an_empty_rack_does_not_use_minus_zero() {
+        let b = budget(&rack("r1", 42), &[]);
+        assert_eq!((format!("{:.2}", b.watts), format!("{:.0}", b.weight_kg)), ("0.00".into(), "0".into()));
     }
 
     #[test]

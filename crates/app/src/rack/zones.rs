@@ -180,7 +180,7 @@ fn holds(floor: &Floor, work: Option<&Work>, zone: &Zone, most: f32) -> String {
             let (used, height) =
                 reports.iter().fold((0, 0), |(u, h), r| (u + r.budget.used, h + r.budget.height));
             words.push(format!("{used}/{height}U"));
-            let watts: f64 = reports.iter().map(|r| r.budget.watts).sum();
+            let watts = reports.iter().map(|r| r.budget.watts).sum::<f64>() + 0.;
             if watts > 0. {
                 words.push(kilowatts(watts));
             }

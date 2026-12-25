@@ -1222,13 +1222,18 @@ impl RackDesigner {
                 .occlude()
                 .child(div().size(px(7.)).flex_none().rounded_full().bg(notice.tone.colour(cx)))
                 .child(component::live_region::LiveRegion::new("rack-notice", notice.text.clone()).min_w_0())
-                .when(notice.undo, |el| {
-                    el.child(Button::new("rack-notice-undo").outline().xsmall().label("Undo").on_click(
-                        cx.listener(|this, _, _, cx| {
-                            this.notice = None;
-                            this.undo(cx);
-                        }),
-                    ))
+                .when(notice.undo.is_some(), |el| {
+                    el.child(
+                        Button::new("rack-notice-undo")
+                            .debug_selector(|| "rack-notice-undo".into())
+                            .outline()
+                            .xsmall()
+                            .label("Undo")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.notice = None;
+                                this.undo(cx);
+                            })),
+                    )
                 })
                 .child(tool("rack-notice-close", Icon::Close, "Dismiss", false).xsmall().on_click(
                     cx.listener(|this, _, _, cx| {
