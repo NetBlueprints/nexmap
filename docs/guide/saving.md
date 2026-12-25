@@ -51,6 +51,10 @@ To bring back a design, put its `.nexmap` file in the library folder. NexMap fin
 
 If the project list is damaged, NexMap makes a new one from the files in your library folder, and keeps the damaged one. Designs are safe, as they do not depend on it.
 
+## Several windows
+
+Open NexMap again on Windows or Linux, and you get a second window, a little to the right and below the first. Both show the same library. A project can be open in one of them at a time.
+
 ## Where everything is kept
 
 | | Projects | The app's own folder |
