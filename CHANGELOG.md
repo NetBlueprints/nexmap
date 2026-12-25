@@ -28,6 +28,8 @@ files.
 - NexMap can look for new versions, once a day or only when you ask. It asks you first.
   You see what is new, download it and install it without leaving the app, and your
   work is kept before anything happens. Every new version is signed and checked.
+- If a new version cannot open its window, the AppImage and the Mac app go back to the
+  one before by themselves. Other installs open a page with the version before.
 - **What's new** and **Report a problem** are in the Help menu. You see and can change
   everything in a report before your browser opens.
 
