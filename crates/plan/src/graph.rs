@@ -104,7 +104,8 @@ pub(crate) fn disjoint_paths(graph: &Graph, from: usize, to: usize, usable: impl
 /// How clearly a type marks the edge of the network. 0 means it does not.
 fn egress_rank(device_type: &DeviceType) -> u8 {
     match device_type {
-        DeviceType::Isp => 6,
+        DeviceType::Isp => 7,
+        DeviceType::Cloud => 6,
         // The modem is the hand-off to the provider: the edge when none is drawn.
         DeviceType::Modem | DeviceType::Ont | DeviceType::SatelliteTerminal | DeviceType::InternetGateway => {
             5
@@ -118,52 +119,32 @@ fn egress_rank(device_type: &DeviceType) -> u8 {
     }
 }
 
-/// The devices reachability is measured from: every linked device with an edge
-/// role, best first. Without one, every device tied for the most neighbours, so
-/// that losing one of a redundant pair does not read as a total outage.
-pub(crate) fn egress(devices: &[&Device], neighbours: &[Vec<Edge>]) -> Vec<usize> {
-    let linked = |i: &usize| !neighbours[*i].is_empty();
-    let mut ranked: Vec<usize> =
-        (0..devices.len()).filter(linked).filter(|&i| egress_rank(&devices[i].device_type) > 0).collect();
-    if !ranked.is_empty() {
-        ranked.sort_by(|&a, &b| {
-            egress_rank(&devices[b].device_type)
-                .cmp(&egress_rank(&devices[a].device_type))
-                .then_with(|| devices[a].id.cmp(&devices[b].id))
-        });
-        return ranked;
+/// Where the design meets the outside world, best first, and whether it draws that: the
+/// exits that single points of failure go by. A design that draws none is measured from the
+/// best-connected devices of each part.
+pub(crate) fn exits(devices: &[&Device], neighbours: &[Vec<Edge>]) -> (Vec<usize>, bool) {
+    let mut exits = nexmap_engine::health::exits(devices, neighbours);
+    let drawn = !exits.is_empty();
+    if !drawn {
+        let mut seen = vec![false; devices.len()];
+        for start in (0..devices.len()).filter(|&i| !neighbours[i].is_empty()) {
+            let (mut part, mut stack) = (Vec::new(), vec![start]);
+            while let Some(at) = stack.pop() {
+                if !std::mem::replace(&mut seen[at], true) {
+                    part.push(at);
+                    stack.extend(neighbours[at].iter().map(|e| e.to).filter(|&to| !seen[to]));
+                }
+            }
+            let most = part.iter().map(|&i| neighbours[i].len()).max().unwrap_or(0);
+            exits.extend(part.into_iter().filter(|&i| neighbours[i].len() == most));
+        }
     }
-    let most = neighbours.iter().map(Vec::len).max().unwrap_or(0);
-    let mut hubs: Vec<usize> =
-        (0..devices.len()).filter(linked).filter(|&i| neighbours[i].len() == most).collect();
-    hubs.sort_by(|&a, &b| devices[a].id.cmp(&devices[b].id));
-    hubs
-}
-
-/// Where the design meets the outside world. In a part that draws its way to the
-/// internet only that counts: a firewall behind a dead provider gets nobody out.
-/// Parts with no internet drawn keep their edge devices.
-pub(crate) fn exits(devices: &[&Device], neighbours: &[Vec<Edge>]) -> Vec<usize> {
-    let egress = egress(devices, neighbours);
-    let is_isp = |i: usize| devices[i].device_type == DeviceType::Isp;
-    let outside: Vec<usize> = egress
-        .iter()
-        .copied()
-        .filter(|&i| match devices[i].device_type {
-            DeviceType::Isp => true,
-            // Handing off to a drawn provider makes it part of the way out, not an exit.
-            DeviceType::Modem
-            | DeviceType::Ont
-            | DeviceType::SatelliteTerminal
-            | DeviceType::InternetGateway => !neighbours[i].iter().any(|e| is_isp(e.to)),
-            _ => false,
-        })
-        .collect();
-    if outside.is_empty() {
-        return egress;
-    }
-    let online = walk(neighbours.len(), |i| &neighbours[i], outside.iter().copied(), |_| true);
-    egress.into_iter().filter(|&i| online.hops[i].is_none_or(|hops| hops == 0)).collect()
+    exits.sort_by(|&a, &b| {
+        egress_rank(&devices[b].device_type)
+            .cmp(&egress_rank(&devices[a].device_type))
+            .then_with(|| devices[a].id.cmp(&devices[b].id))
+    });
+    (exits, drawn)
 }
 
 /// Whether traffic can pass through a device. A patch panel is passive but does

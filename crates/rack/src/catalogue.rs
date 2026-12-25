@@ -111,7 +111,12 @@ impl Gear {
 
     /// A new unit, not yet in a rack or on the network diagram.
     pub fn device(&self, name: impl Into<String>, layer: Id) -> Device {
-        let outlet = (*self.device_type == DeviceType::Ups).then(|| "C13".to_owned());
+        // Where it is certain, so that a cable that cannot go in is never offered.
+        let connector = match self.device_type {
+            DeviceType::Ups => Some("C13".to_owned()),
+            DeviceType::PatchPanel if self.first_port.0.is_empty() => Some("RJ45".to_owned()),
+            _ => None,
+        };
         let some = |value: f64| (value > 0.).then_some(value);
         Device {
             name: name.into(),
@@ -124,7 +129,7 @@ impl Gear {
             rated_watts: self.output_watts,
             rack_accessory: self.cable_manager.then_some(RackAccessory::CableManager),
             interfaces: (0..self.ports)
-                .map(|i| Interface { kind: outlet.clone(), ..Interface::new(self.port_name(i)) })
+                .map(|i| Interface { kind: connector.clone(), ..Interface::new(self.port_name(i)) })
                 .collect(),
             ..Device::new(self.device_type.clone(), PARKED, PARKED, layer)
         }
@@ -1057,6 +1062,105 @@ mod tests {
         assert!(is_rack_ups(&gear("ups").unwrap().device("u", "l".into())));
         assert!(!is_rack_ups(&gear("psu").unwrap().device("PSU shelf", "l".into())));
         assert!(is_cable_manager(&gear("vcm").unwrap().device("anything", "l".into())));
+    }
+
+    /// What each kind's ports take, by the kinds of device and the first and last port.
+    #[test]
+    fn every_port_of_every_kind_of_gear_says_what_it_takes() {
+        use nexmap_engine::fit::{Connector::*, connector};
+        for gear in GEAR {
+            let device = gear.device("x", "l".into());
+            for port in &device.interfaces {
+                let found = connector(&device, port);
+                let name = port.name.as_str();
+                let want = match gear.device_type {
+                    DeviceType::Ups => found.is_power(),
+                    DeviceType::PatchPanel if name.starts_with("BNC") => found == Coax,
+                    DeviceType::PatchPanel if name.starts_with(|c: char| c.is_ascii_digit()) => found == Rj45,
+                    DeviceType::PatchPanel => found == Fibre,
+                    _ if name.starts_with("tty") => found == Console,
+                    _ if name.starts_with("Hu") => found == WideCage,
+                    // Channels and KVM ports are of many shapes.
+                    _ => matches!(found, Network { .. } | Fibre | Cage | Unknown),
+                };
+                assert!(want, "{} {name}: {found:?}", gear.key);
+                assert!(
+                    found != Unknown || matches!(gear.key, "kvm-switch" | "converter"),
+                    "{} {name}",
+                    gear.key
+                );
+            }
+        }
+    }
+
+    /// Every way there is to make a cable, between every two kinds of gear.
+    #[test]
+    fn no_route_makes_a_cable_that_cannot_be() {
+        use crate::cabling::{
+            Plug, check_connect, connect, connect_all, first_free, following, move_end, used_ports,
+        };
+        use nexmap_engine::{LengthUnit::Metres, fit};
+        use nexmap_model::{Document, PortRef};
+        let connector = |d: &Document, at: &PortRef| {
+            let device = d.devices.get(at.device_id.as_str()).unwrap();
+            fit::connector(device, device.interface(at.iface_id.as_str()).unwrap())
+        };
+        // One of each that differs: many kinds have the same ports as others.
+        let mut seen = HashSet::new();
+        let mut kinds: Vec<&Gear> = GEAR.iter().filter(|g| g.ports > 0).collect();
+        kinds.retain(|gear| {
+            let device = gear.device("x", "l".into());
+            seen.insert([0, gear.ports - 1].map(|i| fit::connector(&device, &device.interfaces[i])))
+        });
+        assert!(kinds.len() > 8);
+        let mut refused = 0;
+        for &one in &kinds {
+            for &other in &kinds {
+                let mut d = Document::new("Pairs");
+                let mut ports = Vec::new();
+                for (id, gear) in [("a", one), ("b", other)] {
+                    let mut device = gear.device(id, "l".into());
+                    device.id = id.into();
+                    // The first, the last and one in a power supply.
+                    let last = device.interfaces.len() - 1;
+                    device.interfaces.push(Interface { id: Id::new(), ..Interface::new("PSU-A") });
+                    for i in [0, last, last + 1] {
+                        ports.push(PortRef {
+                            device_id: id.into(),
+                            iface_id: device.interfaces[i].id.clone(),
+                        });
+                    }
+                    d.devices.insert(device);
+                }
+                let (near, far) = ports.split_at(3);
+                for a in near {
+                    for b in far {
+                        let good = fit::fits(connector(&d, a), connector(&d, b));
+                        assert_eq!(check_connect(&d, a, b).is_ok(), good);
+                        refused += usize::from(!good);
+                        let mut after = d.clone();
+                        assert_eq!(connect(&mut after, a.clone(), b.clone(), "#000", Metres).is_ok(), good);
+                        let pair = [(b.clone(), a.clone())];
+                        assert!(connect_all(&mut after, &pair, "#000", Metres).is_err());
+                        let pairs = following(&d, a, b);
+                        assert!(pairs.iter().all(|(a, b)| fit::check_ports(&d, a, b).is_ok()));
+                        // Moving an end there is no way round it.
+                        for start in far.iter().filter(|start| *start != b) {
+                            let mut after = d.clone();
+                            if let Ok(id) = connect(&mut after, a.clone(), start.clone(), "#000", Metres) {
+                                let moved = move_end(&mut after, id.as_str(), Plug::B, b.clone(), Metres);
+                                assert_eq!(moved.is_ok(), good);
+                            }
+                        }
+                    }
+                    let target = d.devices.get("b").unwrap();
+                    if let Some(b) = first_free(target, &used_ports(&d), Some(connector(&d, a))) {
+                        assert!(fit::check_ports(&d, a, &b).is_ok());
+                    }
+                }
+            }
+        }
+        assert!(refused > 100, "{refused}");
     }
 
     #[test]

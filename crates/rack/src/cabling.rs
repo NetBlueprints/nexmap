@@ -3,7 +3,11 @@
 
 use std::collections::{HashMap, HashSet};
 
-use nexmap_model::{Device, Document, Id, Point, PortRef, Rack, RackCable};
+use nexmap_engine::{
+    LengthUnit,
+    fit::{self, Connector, Misfit, connector, fits},
+};
+use nexmap_model::{Device, Document, Id, Interface, Point, PortRef, Rack, RackCable};
 
 use crate::{
     Fleet,
@@ -172,30 +176,48 @@ impl Lanes {
     }
 }
 
-/// Lengths patch cables are sold in, in feet.
-pub const STOCK_LENGTHS_FT: [f64; 10] = [1., 2., 3., 5., 7., 10., 15., 25., 35., 50.];
+/// Lengths patch cables are sold in, in feet or in metres.
+pub fn stock_lengths(unit: LengthUnit) -> [f64; 10] {
+    match unit {
+        LengthUnit::Feet => [1., 2., 3., 5., 7., 10., 15., 25., 35., 50.],
+        LengthUnit::Metres => [0.5, 1., 1.5, 2., 3., 5., 7.5, 10., 15., 20.],
+    }
+}
 
-/// The shortest cable on sale that is at least this long, or the longest one.
-pub fn stock_length(feet: f64) -> f64 {
-    STOCK_LENGTHS_FT.into_iter().find(|s| feet <= *s).unwrap_or(50.)
+/// The shortest cable on sale that is at least this many feet, or the longest one. In
+/// feet, as files have it, and a round number in `unit`.
+pub fn stock_length(feet: f64, unit: LengthUnit) -> f64 {
+    let stock = stock_lengths(unit).map(|length| unit.to_feet(length));
+    stock.into_iter().find(|s| feet <= *s).unwrap_or(stock[9])
 }
 
 /// Estimates cable lengths from where gear sits.
 pub struct Lengths<'a> {
     fleet: &'a Fleet<'a>,
+    unit: LengthUnit,
     place: HashMap<&'a str, usize>,
 }
 
 impl<'a> Lengths<'a> {
-    pub fn new(fleet: &'a Fleet<'a>) -> Self {
+    pub fn new(fleet: &'a Fleet<'a>, unit: LengthUnit) -> Self {
         let place = fleet.racks().iter().enumerate().map(|(i, r)| (r.id.as_str(), i)).collect();
-        Self { fleet, place }
+        Self { fleet, unit, place }
     }
 
     /// Feet of cable between two devices, rounded up to a length on sale. `None`
     /// unless both are racked. It allows for the height between them, 2.5 ft for
     /// each cabinet crossed, and slack at the ends.
     pub fn between(&self, a: &Id, b: &Id) -> Option<f64> {
+        Some(stock_length(self.needed(a, b)?, self.unit))
+    }
+
+    /// Whether a length is what would be estimated, in one unit or the other.
+    fn is_estimate(&self, feet: f64, a: &Id, b: &Id) -> bool {
+        let needed = self.needed(a, b);
+        needed.is_some_and(|n| LengthUnit::ALL.iter().any(|unit| stock_length(n, *unit) == feet))
+    }
+
+    fn needed(&self, a: &Id, b: &Id) -> Option<f64> {
         let place = |id: &Id| {
             let device = self.fleet.device(id)?;
             Some((*self.place.get(device.rack_id.as_ref()?.as_str())?, device.ru?))
@@ -204,15 +226,15 @@ impl<'a> Lengths<'a> {
         let height = (i64::from(ru_a) - i64::from(ru_b)).unsigned_abs() as f64 * 1.75 / 12.;
         let across = rack_a.abs_diff(rack_b) as f64 * 2.5;
         let slack = if rack_a == rack_b { 3. } else { 6. };
-        Some(stock_length(height + across + slack))
+        Some(height + across + slack)
     }
 }
 
 /// Fills in the length of every cable that has none and can be estimated.
 /// Lengths already recorded are kept. Returns how many were filled.
-pub fn fill_lengths(document: &mut Document) -> usize {
+pub fn fill_lengths(document: &mut Document, unit: LengthUnit) -> usize {
     let fleet = Fleet::new(document);
-    let lengths = Lengths::new(&fleet);
+    let lengths = Lengths::new(&fleet, unit);
     let missing = document.rack_cables.iter().filter(|c| c.length_ft.is_none());
     let found: Vec<(Id, f64)> = missing
         .filter_map(|c| Some((c.id.clone(), lengths.between(&c.a_end.device_id, &c.b_end.device_id)?)))
@@ -232,6 +254,9 @@ pub enum ConnectError {
     NoPort,
     #[error("{device} port {port} already has a cable. Remove it first, or pick another port.")]
     Taken { cable: Id, device: String, port: String },
+    /// The plugs do not go in both. It says what would.
+    #[error(transparent)]
+    Misfit(#[from] Misfit),
 }
 
 /// Checks that a cable can join two ports.
@@ -249,6 +274,7 @@ fn check_ends(
     if a == b {
         return Err(ConnectError::SamePort);
     }
+    fit::check_ports(document, a, b)?;
     for end in [a, b] {
         let device = document.devices.get(end.device_id.as_str()).ok_or(ConnectError::NoPort)?;
         let port = device.interface(end.iface_id.as_str()).ok_or(ConnectError::NoPort)?;
@@ -295,14 +321,20 @@ fn port_exists(document: &Document, at: &PortRef) -> bool {
 
 /// Moves one end of a cable to another port. A length that was estimated is
 /// estimated again; one that somebody measured is kept, and `false` says so.
-pub fn move_end(document: &mut Document, cable: &str, plug: Plug, to: PortRef) -> Result<bool, ConnectError> {
+pub fn move_end(
+    document: &mut Document,
+    cable: &str,
+    plug: Plug,
+    to: PortRef,
+    unit: LengthUnit,
+) -> Result<bool, ConnectError> {
     check_move(document, cable, plug, &to)?;
     let fleet = Fleet::new(document);
-    let lengths = Lengths::new(&fleet);
+    let lengths = Lengths::new(&fleet, unit);
     let old = document.rack_cables.get(cable).ok_or(ConnectError::NoPort)?;
     let (from, far) = plug.of(old);
     let estimated =
-        old.length_ft.is_none() || old.length_ft == lengths.between(&from.device_id, &far.device_id);
+        old.length_ft.is_none_or(|feet| lengths.is_estimate(feet, &from.device_id, &far.device_id));
     let length = lengths.between(&to.device_id, &far.device_id);
     document.rack_cables.update(cable, |c| {
         match plug {
@@ -321,10 +353,15 @@ pub fn used_ports(document: &Document) -> HashSet<PortRef> {
     document.rack_cables.iter().flat_map(|c| [c.a_end.clone(), c.b_end.clone()]).collect()
 }
 
-/// The first port of a device without a cable, of the kind that `like` is: a
-/// power lead never lands in a network port.
-pub fn first_free(device: &Device, used: &HashSet<PortRef>, power: bool) -> Option<PortRef> {
-    let ports = device.interfaces.iter().filter(|p| is_power_port(device, p) == power);
+/// The first port of a device without a cable that a cord from `from` fits, or that a new
+/// network cable does: a power lead never lands in a network port. Those known to fit come
+/// before those that say nothing about themselves.
+pub fn first_free(device: &Device, used: &HashSet<PortRef>, from: Option<Connector>) -> Option<PortRef> {
+    let from = from.unwrap_or(Connector::Unknown);
+    let clear = |p: &&Interface| connector(device, p) != Connector::Unknown;
+    let takes = |c: Connector| fits(c, from) && (from.is_power() || !c.is_power());
+    let ports = device.interfaces.iter().filter(|p| takes(connector(device, p)));
+    let ports = ports.clone().filter(clear).chain(ports.filter(|p| !clear(p)));
     ports
         .map(|p| PortRef { device_id: device.id.clone(), iface_id: p.id.clone() })
         .find(|p| !used.contains(p))
@@ -352,7 +389,8 @@ pub fn following(document: &Document, a: &PortRef, b: &PortRef) -> Vec<(PortRef,
     };
     let used = used_ports(document);
     let pairs = rest(a).into_iter().zip(rest(b));
-    pairs.filter(|(a, b)| !used.contains(a) && !used.contains(b)).collect()
+    let fits = |a: &PortRef, b: &PortRef| fit::check_ports(document, a, b).is_ok();
+    pairs.filter(|(a, b)| !used.contains(a) && !used.contains(b) && fits(a, b)).collect()
 }
 
 /// Joins several pairs of ports in one colour. All of them, or none. Returns the
@@ -361,20 +399,27 @@ pub fn connect_all(
     document: &mut Document,
     pairs: &[(PortRef, PortRef)],
     colour: &str,
+    unit: LengthUnit,
 ) -> Result<Vec<Id>, ConnectError> {
     let mut next = document.clone();
     let ids = pairs
         .iter()
-        .map(|(a, b)| connect(&mut next, a.clone(), b.clone(), colour))
+        .map(|(a, b)| connect(&mut next, a.clone(), b.clone(), colour, unit))
         .collect::<Result<Vec<_>, _>>()?;
     *document = next;
     Ok(ids)
 }
 
 /// Joins two ports with a cable, with its length estimated. Returns its id.
-pub fn connect(document: &mut Document, a: PortRef, b: PortRef, colour: &str) -> Result<Id, ConnectError> {
+pub fn connect(
+    document: &mut Document,
+    a: PortRef,
+    b: PortRef,
+    colour: &str,
+    unit: LengthUnit,
+) -> Result<Id, ConnectError> {
     check_connect(document, &a, &b)?;
-    let length = Lengths::new(&Fleet::new(document)).between(&a.device_id, &b.device_id);
+    let length = Lengths::new(&Fleet::new(document), unit).between(&a.device_id, &b.device_id);
     let cable = RackCable { length_ft: length, ..RackCable::new(a, b, colour) };
     let id = cable.id.clone();
     document.rack_cables.insert(cable);
@@ -539,6 +584,8 @@ pub fn overhead_height() -> f64 {
 mod tests {
     use nexmap_model::{DeviceType::*, Mount, RackAccessory};
 
+    use nexmap_engine::LengthUnit::Feet;
+
     use super::*;
     use crate::testing::*;
 
@@ -620,7 +667,7 @@ mod tests {
 
     #[test]
     fn a_length_covers_the_run_and_rounds_up_to_one_on_sale() {
-        assert_eq!([0.5, 4., 10., 999.].map(stock_length), [1., 5., 10., 50.]);
+        assert_eq!([0.5, 4., 10., 999.].map(|feet| stock_length(feet, Feet)), [1., 5., 10., 50.]);
         let far = Device { rack_id: Some("r2".into()), ..gear("c", 12) };
         let doc = document(
             [rack("r1", 42), rack("r2", 42)],
@@ -635,8 +682,11 @@ mod tests {
             [],
         );
         let fleet = Fleet::new(&doc);
-        let feet = |a: &str, b: &str| Lengths::new(&fleet).between(&a.into(), &b.into());
+        let feet = |a: &str, b: &str| Lengths::new(&fleet, Feet).between(&a.into(), &b.into());
         assert_eq!((feet("a", "b"), feet("a", "c"), feet("a", "off")), (Some(5.), Some(10.), None));
+        // In metres it is a length sold in metres, still kept in feet.
+        let metres = Lengths::new(&fleet, LengthUnit::Metres).between(&"a".into(), &"b".into());
+        assert_eq!(metres.map(|feet| LengthUnit::Metres.text(feet)), Some("1.5 m".into()));
         assert_eq!(feet("x", "y"), Some(50.));
     }
 
@@ -646,19 +696,22 @@ mod tests {
         cables[0].length_ft = Some(99.);
         cables[1].length_ft = None;
         let mut doc = document([rack("r1", 42)], [gear("a", 40), gear("b", 30)], cables);
-        assert_eq!(fill_lengths(&mut doc), 1);
+        assert_eq!(fill_lengths(&mut doc, Feet), 1);
         assert_eq!(doc.rack_cables.at(0).unwrap().length_ft, Some(99.));
         assert_eq!(doc.rack_cables.at(1).unwrap().length_ft, Some(5.));
-        assert_eq!(fill_lengths(&mut doc), 0);
+        assert_eq!(fill_lengths(&mut doc, Feet), 0);
     }
 
     #[test]
     fn a_port_takes_one_cable() {
         let mut doc = document([rack("r1", 42)], [gear("a", 1), gear("b", 2)], []);
-        connect(&mut doc, at("a", "a-0"), at("b", "b-0"), DEFAULT_COLOUR).unwrap();
-        assert_eq!(connect(&mut doc, at("a", "a-1"), at("a", "a-1"), "#000"), Err(ConnectError::SamePort));
-        assert_eq!(connect(&mut doc, at("a", "zz"), at("b", "b-1"), "#000"), Err(ConnectError::NoPort));
-        let taken = connect(&mut doc, at("b", "b-1"), at("a", "a-0"), "#000").unwrap_err();
+        connect(&mut doc, at("a", "a-0"), at("b", "b-0"), DEFAULT_COLOUR, Feet).unwrap();
+        assert_eq!(
+            connect(&mut doc, at("a", "a-1"), at("a", "a-1"), "#000", Feet),
+            Err(ConnectError::SamePort)
+        );
+        assert_eq!(connect(&mut doc, at("a", "zz"), at("b", "b-1"), "#000", Feet), Err(ConnectError::NoPort));
+        let taken = connect(&mut doc, at("b", "b-1"), at("a", "a-0"), "#000", Feet).unwrap_err();
         assert_eq!(
             taken.to_string(),
             "a port a-0 already has a cable. Remove it first, or pick another port."
@@ -715,9 +768,9 @@ mod tests {
     #[test]
     fn an_end_moves_to_a_free_port_and_the_other_stays() {
         let mut doc = two();
-        let old = Lengths::new(&Fleet::new(&doc)).between(&"a".into(), &"b".into());
+        let old = Lengths::new(&Fleet::new(&doc), Feet).between(&"a".into(), &"b".into());
         doc.rack_cables.update("1", |c| c.length_ft = old);
-        assert_eq!(move_end(&mut doc, "1", Plug::B, at("c", "c-4")), Ok(true));
+        assert_eq!(move_end(&mut doc, "1", Plug::B, at("c", "c-4"), Feet), Ok(true));
         let moved = doc.rack_cables.get("1").unwrap().clone();
         assert_eq!((&moved.a_end, &moved.b_end), (&at("a", "a-0"), &at("c", "c-4")));
         assert!(moved.length_ft > old, "an estimate is made again");
@@ -730,15 +783,15 @@ mod tests {
         let mut doc = two();
         doc.rack_cables.insert(cable("2", ("c", "c-0"), ("b", "b-1")));
         doc.rack_cables.update("1", |c| c.length_ft = Some(17.));
-        let taken = move_end(&mut doc, "1", Plug::A, at("c", "c-0"));
+        let taken = move_end(&mut doc, "1", Plug::A, at("c", "c-0"), Feet);
         assert!(matches!(taken, Err(ConnectError::Taken { .. })));
-        assert_eq!(move_end(&mut doc, "1", Plug::A, at("b", "b-0")), Err(ConnectError::SamePort));
-        assert_eq!(move_end(&mut doc, "1", Plug::A, at("c", "nope")), Err(ConnectError::NoPort));
-        assert_eq!(move_end(&mut doc, "1", Plug::A, at("c", "c-1")), Ok(false));
+        assert_eq!(move_end(&mut doc, "1", Plug::A, at("b", "b-0"), Feet), Err(ConnectError::SamePort));
+        assert_eq!(move_end(&mut doc, "1", Plug::A, at("c", "nope"), Feet), Err(ConnectError::NoPort));
+        assert_eq!(move_end(&mut doc, "1", Plug::A, at("c", "c-1"), Feet), Ok(false));
         assert_eq!(doc.rack_cables.get("1").unwrap().length_ft, Some(17.));
         // A cable whose far device has gone can still be moved.
         doc.rack_cables.insert(cable("3", ("a", "a-9"), ("ghost", "x")));
-        assert!(move_end(&mut doc, "3", Plug::A, at("c", "c-9")).is_ok());
+        assert!(move_end(&mut doc, "3", Plug::A, at("c", "c-9"), Feet).is_ok());
     }
 
     #[test]
@@ -750,18 +803,25 @@ mod tests {
         assert_eq!(next.len(), 46);
         assert!(following(&doc, &at("a", "a-47"), &at("b", "b-0")).is_empty());
         assert!(following(&doc, &at("a", "a-0"), &at("a", "a-1")).is_empty());
-        assert_eq!(connect_all(&mut doc, &next, "#dc2626").map(|ids| ids.len()), Ok(46));
+        assert_eq!(connect_all(&mut doc, &next, "#dc2626", Feet).map(|ids| ids.len()), Ok(46));
         let again = doc.clone();
-        assert!(connect_all(&mut doc, &next[..1], "#dc2626").is_err());
+        assert!(connect_all(&mut doc, &next[..1], "#dc2626", Feet).is_err());
         assert!(doc == again, "all of them, or none");
     }
 
     #[test]
     fn plugging_into_a_device_takes_its_first_free_port_of_the_same_kind() {
-        let doc = two();
+        let mut doc = two();
+        doc.devices.update("a", |d| {
+            (0..).zip(&mut d.interfaces).for_each(|(i, p)| p.name = format!("Gi1/0/{i}"));
+        });
         let used = used_ports(&doc);
-        let free = |id: &str, power| first_free(doc.devices.get(id).unwrap(), &used, power);
-        assert_eq!(free("a", false), Some(at("a", "a-1")));
-        assert_eq!(free("a", true), None);
+        let free = |doc: &Document, from| first_free(doc.devices.get("a").unwrap(), &used, from);
+        let outlet = Some(connector(&device("ups", nexmap_model::DeviceType::Ups), &port("C13-1")));
+        assert_eq!(free(&doc, None), Some(at("a", "a-1")));
+        assert_eq!(free(&doc, outlet), None);
+        doc.devices.update("a", |d| d.interfaces[7].name = "PSU-A".into());
+        assert_eq!(free(&doc, outlet), Some(at("a", "a-7")));
+        assert_eq!(free(&doc, None), Some(at("a", "a-1")));
     }
 }

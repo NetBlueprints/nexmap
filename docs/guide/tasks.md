@@ -19,6 +19,12 @@ Write down what is left to do, with each project. NexMap gathers the tasks of al
 | Say that you are on it | **Started** in its menu |
 | Remove it | **Remove the task** in its menu |
 
+## Add a task about a device
+
+In a drawing, right-click a device and choose **Add a task**. By name, it is **Add a task about this device** in the list of commands (<kbd>Ctrl</kbd>+<kbd>K</kbd>, or <kbd>Cmd</kbd>+<kbd>K</kbd> on a Mac). The design has to be saved as a project first.
+
+The task goes with the project's others, and shows the device's name. **Show it in the design** beside it opens the project with the device selected. If you delete the device, the task stays, and NexMap says that the device is no longer in the design.
+
 ## See every task
 
 Choose **Tasks** on the left of the library, or press <kbd>Ctrl</kbd>+<kbd>3</kbd> (<kbd>Cmd</kbd>+<kbd>3</kbd> on a Mac).

@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 
 use gpui_kit::{AnyView, App, AppContext as _, Context, Entity, Window, component::ThemeMode, point, px};
+use nexmap_engine::LengthUnit;
 use nexmap_model::{Device, Document, Id, Lifecycle, Link, PortRef, PowerFeed, RackCable};
 use nexmap_rack::{
     Feed, Side,
@@ -147,6 +148,18 @@ pub fn shots() -> Vec<Shot> {
         this.show_single(true, cx);
         this.use_cable_tool(true, cx);
     });
+    // Ports that a copper cable in the hand does not fit.
+    add("cable-fit", 1440., 900., mixed, |this, _, cx| {
+        this.show_single(true, cx);
+        this.zoom(3.2, Some(nexmap_model::Point { x: 300., y: 130. }), cx);
+        if let Some(from) = port(this.document(), "patch-01", 20) {
+            this.pick_port(from, cx);
+        }
+        if let Some(to) = port(this.document(), "patch-02", 13) {
+            this.pointer = this.port_point(&to).map(|p| this.window_point(p)).unwrap_or_default();
+            this.hover = Some(super::floor::Hit::Port(to));
+        }
+    });
     add("cable-move", 1440., 900., site, |this, _, cx| {
         this.show_single(true, cx);
         let ends = (port(this.document(), "core-01", 1), port(this.document(), "dist-03", 30));
@@ -235,7 +248,7 @@ fn join(document: &mut Document, a: (&str, usize), b: (&str, usize), colour: &st
     let ends = (port(document, a.0, a.1), port(document, b.0, b.1));
     if let (Some(a), Some(b)) = ends {
         let number = document.rack_cables.len() + 1;
-        if let Ok(id) = connect(document, a, b, colour) {
+        if let Ok(id) = connect(document, a, b, colour, LengthUnit::Metres) {
             document.rack_cables.update(id.as_str(), |c| c.label = Some(format!("P-{number:03}")));
         }
     }
@@ -445,6 +458,21 @@ pub(super) fn full() -> Document {
         let b = b[b.len() / 2 + (at * 11) % (b.len() / 2)].clone();
         document.rack_cables.insert(RackCable::new(a, b, colours[i % 6]));
     }
-    fill_lengths(&mut document);
+    fill_lengths(&mut document, LengthUnit::Metres);
+    document
+}
+
+/// The sample racks, with fibre in every other port of a panel.
+fn mixed() -> Document {
+    let mut document = site();
+    for (name, step) in [("patch-01", 0), ("patch-02", 2)] {
+        let id = named(&document, name);
+        document.devices.update(id.as_str(), |d| {
+            for (i, port) in d.interfaces.iter_mut().enumerate() {
+                let fibre = step > 0 && i % step == 1;
+                port.kind = Some(if fibre { "LC" } else { "RJ45" }.into());
+            }
+        });
+    }
     document
 }

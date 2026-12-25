@@ -8,6 +8,8 @@ mod import;
 mod options;
 mod password;
 mod review;
+#[cfg(test)]
+mod round_trip;
 pub(crate) mod save;
 #[cfg(feature = "frames")]
 mod shots;

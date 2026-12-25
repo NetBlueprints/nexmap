@@ -33,7 +33,7 @@ The words NexMap and this guide use, in plain English. The same list is in the a
 | **Router** | A device that connects different networks together, and sends traffic between them, for example between your home network and the internet. |
 | **Rule** | Something your design has to keep, said in plain words, such as "every camera lives in CCTV". NexMap checks it as you work. |
 | **Safe copy** | A copy of a design without its names, addresses and other private details, to show to outsiders. |
-| **Single point of failure** | One device or link whose failure would cut part of the network off. NexMap finds these for you in the Health tab and with the stress test. |
+| **Single point of failure** | One device whose failure cuts others off from the network. NexMap finds these for you in the Health tab and with the stress test. |
 | **Soundness** | A score from 0 to 100 for how well a design copes with a failure. The Health panel shows what lowers it. |
 | **Starter configuration** | The settings a design implies for a switch, router or server, as text to finish by hand. |
 | **Subnet** | A range of IP addresses that belong together, written like 192.168.1.0/24. The number after the slash says how big the range is: /24 means 256 addresses. Devices in the same subnet can talk directly; to reach another subnet they go through the gateway. |

@@ -167,7 +167,7 @@ impl RackDesigner {
     }
 
     pub fn open_patch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let plan = plan_patches(self.document());
+        let plan = plan_patches(self.document(), self.unit);
         self.open_dialog(Dialog::Patch(plan), window, cx);
     }
 
@@ -513,6 +513,7 @@ impl RackDesigner {
     }
 
     fn render_plan(&self, plan: &PatchPlan, cx: &App) -> Div {
+        let unit = self.unit;
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let line = || {
@@ -526,6 +527,7 @@ impl RackDesigner {
                 .text_sm()
         };
         let mut notes: Vec<String> = plan.conflicts.iter().take(50).map(ToString::to_string).collect();
+        notes.extend(plan.misfits.iter().take(50).map(|(_, why)| why.to_string()));
         notes.extend(plan.out_of_ports.iter().take(50).filter_map(|(id, count)| {
             let name = &self.floor.device(id)?.name;
             Some(format!("{name} has no free port for {count} more."))
@@ -561,7 +563,7 @@ impl RackDesigner {
                                     .font_family(MONO)
                                     .text_xs()
                                     .text_color(muted)
-                                    .child(patch.length_ft.map_or("–".into(), |l| format!("{l} ft"))),
+                                    .child(patch.length_ft.map_or("–".into(), |feet| unit.text(feet))),
                             )
                     }),
                 ))

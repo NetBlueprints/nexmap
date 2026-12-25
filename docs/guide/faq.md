@@ -56,9 +56,9 @@ It tells you about the design you drew: links, addresses, gateways and VLANs. It
 
 Yes, for anything. They are yours.
 
-## Why are cable lengths in feet?
+## Can cable lengths be in metres, or in feet?
 
-The estimates go by the lengths that patch cables are sold in, in feet. There is no choice yet. A length you type is a length in feet too.
+Yes. NexMap goes by your computer's region. To choose for yourself, open the [settings](settings.md#canvas) and look for **Cable lengths**. Lengths you have already are converted.
 
 ## Which languages does it speak?
 

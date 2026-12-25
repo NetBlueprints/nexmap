@@ -134,6 +134,7 @@ impl ExportWindow {
             projection: start.projection,
             colour_by: start.colour_by,
             author: settings::with(cx, |s| s.name.trim().to_owned()),
+            unit: settings::length_unit(cx),
             ..Choices::default()
         };
         if let Some(rack) = start.rack {

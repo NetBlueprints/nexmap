@@ -128,6 +128,7 @@ impl Canvas {
                         menu = menu
                             .menu_with_icon("Rename", icon(Icon::Edit), Box::new(Rename))
                             .menu_with_icon("Add a backup beside it", icon(Icon::Copy), Box::new(AddTwin))
+                            .menu_with_icon("Add a task", icon(Icon::Tasks), Box::new(AddTask))
                             .separator();
                     }
                     if count > 1 {

@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
+use nexmap_engine::LengthUnit;
 use nexmap_export::{
     Export, colour, config, csv,
     diagram::{self, DiagramOptions, Scope},
@@ -115,7 +116,7 @@ fn check_all(d: &Document) {
         csv::inventory(d, &whole),
         csv::links(d, &whole),
         csv::rules(d),
-        csv::cable_schedule(d, all),
+        csv::cable_schedule(d, all, LengthUnit::Metres),
         csv::power_cords(d, all),
         csv::power_sources(d, all),
         csv::bill_of_materials(d, all),
@@ -311,7 +312,7 @@ fn a_picture_that_links_to_a_file_or_a_site_is_never_followed() {
 fn files_say_nothing_about_the_computer_they_were_made_on() {
     let d = testing::office();
     let files = package::handoff(&d, &PackageOptions { scale: 0.25, ..Default::default() }).unwrap().bytes;
-    let packet = racks::install_packet(&d, RackScope::All, Paper::A4, "2026-03-14").bytes;
+    let packet = racks::install_packet(&d, RackScope::All, Paper::A4, "2026-03-14", LengthUnit::Metres).bytes;
     let mut private = vec![env!("CARGO_MANIFEST_DIR").to_owned()];
     private.extend(
         ["HOME", "USER", "HOSTNAME"].iter().filter_map(|v| std::env::var(v).ok()).filter(|v| v.len() > 3),

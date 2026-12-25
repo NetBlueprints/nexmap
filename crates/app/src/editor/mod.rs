@@ -42,6 +42,8 @@ pub(crate) use hardware::HARDWARE;
 #[cfg(test)]
 pub(crate) use library::GROUPS as DEVICE_GROUPS;
 pub use library::{Kind, described, device_icon, device_looks, device_types};
+#[cfg(test)]
+pub(crate) use panels::SCORE_EXPLAINED;
 pub use panels::Tab;
 pub(crate) use pictures::decode_own as embedded_picture;
 pub use scene::Plane;

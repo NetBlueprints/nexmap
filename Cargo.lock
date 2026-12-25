@@ -4746,6 +4746,7 @@ dependencies = [
  "ring",
  "rusqlite",
  "serde_json",
+ "sys-locale",
  "tempfile",
  "time",
  "ttf-parser",
@@ -4871,6 +4872,7 @@ dependencies = [
 name = "nexmap-rack"
 version = "0.3.0"
 dependencies = [
+ "nexmap-engine",
  "nexmap-model",
  "regex",
  "thiserror 2.0.24",

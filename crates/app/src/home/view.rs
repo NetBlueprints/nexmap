@@ -215,6 +215,7 @@ impl Home {
                 this.read_preferences(&store, window, cx);
                 this.reload(cx);
                 this.look_for_files(cx);
+                store.update(cx, |store, cx| store.count_issues(cx));
             }
             None => {
                 this.load = Load::Failed(

@@ -6,12 +6,16 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use nexmap_model::{Device, Document, Id, Link, PortRef, RackCable};
+use nexmap_engine::{
+    LengthUnit,
+    fit::{self, Connector, Misfit, connector, fits},
+};
+use nexmap_model::{Device, Document, Id, Interface, Link, PortRef, RackCable};
 
 use crate::{
     Fleet,
     cabling::{DEFAULT_COLOUR, Lengths},
-    gear::plural,
+    gear::{is_power_port, plural},
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -55,6 +59,8 @@ pub struct PatchPlan {
     /// Devices that ran out of ports, with the links they could not take.
     pub out_of_ports: Vec<(Id, usize)>,
     pub conflicts: Vec<PortConflict>,
+    /// Links that name two ports no cable joins, and why.
+    pub misfits: Vec<(Id, Misfit)>,
 }
 
 /// A link between racked devices and the ports it insists on.
@@ -83,9 +89,9 @@ impl Want<'_> {
 }
 
 /// Works out a cable for every link between racked devices that has none.
-pub fn plan_patches(document: &Document) -> PatchPlan {
+pub fn plan_patches(document: &Document, unit: LengthUnit) -> PatchPlan {
     let fleet = Fleet::new(document);
-    let lengths = Lengths::new(&fleet);
+    let lengths = Lengths::new(&fleet, unit);
     let mut plan = PatchPlan::default();
 
     // Who holds each port: a cable that is there, or an earlier one in the plan.
@@ -159,23 +165,45 @@ pub fn plan_patches(document: &Document) -> PatchPlan {
             }
             continue;
         }
-        let mut pick = |i: usize| -> Option<PortRef> {
+        if let [Some(a), Some(b)] = &want.ports
+            && let Err(misfit) = fit::check_ports(document, a, b)
+        {
+            plan.misfits.push((want.link.id.clone(), misfit));
+            continue;
+        }
+        let takes = |at: &PortRef| {
+            let device = want.devices.iter().find(|d| d.id == at.device_id);
+            device.and_then(|d| Some(connector(d, d.interface(at.iface_id.as_str())?)))
+        };
+        // The first free port that a cable from `far` goes in.
+        let mut pick = |i: usize, far: Option<Connector>| -> Option<PortRef> {
             if let Some(port) = &want.ports[i] {
                 return Some(port.clone());
             }
             let device = want.devices[i];
             let from = next.entry(&device.id).or_default();
-            while let Some(port) = device.interfaces.get(*from) {
-                let at = PortRef { device_id: device.id.clone(), iface_id: port.id.clone() };
-                let is_data = !crate::gear::is_power_port(device, port);
-                if is_data && !held.contains_key(&at) && !reserved.contains(&at) {
-                    return Some(at);
-                }
+            let at = |port: &Interface| PortRef { device_id: device.id.clone(), iface_id: port.id.clone() };
+            let is_free = |port: &Interface| {
+                let at = at(port);
+                !is_power_port(device, port) && !held.contains_key(&at) && !reserved.contains(&at)
+            };
+            while device.interfaces.get(*from).is_some_and(|port| !is_free(port)) {
                 *from += 1;
             }
-            None
+            let fitting =
+                |port: &&Interface| far.is_none_or(|far| fits(connector(device, port), far)) && is_free(port);
+            device.interfaces.get(*from..)?.iter().find(fitting).map(at)
         };
-        let (a, b) = match [pick(0), pick(1)] {
+        let far = want.ports[1].as_ref().and_then(takes);
+        let mut found = [pick(0, far), None];
+        found[1] = pick(1, found[0].as_ref().and_then(takes));
+        if let ([Some(_), None], None) = (&found, &want.ports[0]) {
+            // The first free port here suits none there. Another may.
+            if let Some(back) = pick(1, None) {
+                found = [pick(0, takes(&back)), Some(back)];
+            }
+        }
+        let (a, b) = match found {
             [Some(a), Some(b)] => (a, b),
             found => {
                 for (device, port) in want.devices.iter().zip(&found) {
@@ -224,6 +252,10 @@ impl PatchPlan {
             let name = if conflicts.len() == 1 { "names" } else { "name" };
             out += &format!(" {} {name} a port that is in use.", plural(conflicts.len(), "link"));
         }
+        if !self.misfits.is_empty() {
+            let name = if self.misfits.len() == 1 { "names" } else { "name" };
+            out += &format!(" {} {name} ports that do not fit.", plural(self.misfits.len(), "link"));
+        }
         if !self.out_of_ports.is_empty() {
             out += &format!(" {} ran out of ports.", plural(self.out_of_ports.len(), "device"));
         }
@@ -238,6 +270,8 @@ impl PatchPlan {
 #[cfg(test)]
 mod tests {
     use nexmap_model::DeviceType::*;
+
+    use nexmap_engine::LengthUnit::Feet;
 
     use super::*;
     use crate::testing::*;
@@ -257,19 +291,60 @@ mod tests {
         doc
     }
     fn pair(links: Vec<Link>, cables: Vec<RackCable>) -> PatchPlan {
-        plan_patches(&setup(vec![unit("a", 1, 4), unit("b", 2, 4)], links, cables))
+        plan_patches(&setup(vec![unit("a", 1, 4), unit("b", 2, 4)], links, cables), Feet)
     }
     fn ports(plan: &PatchPlan) -> Vec<String> {
         plan.patches.iter().map(|p| format!("{} {} {}", p.a.iface_id, p.b.iface_id, p.label)).collect()
     }
 
     #[test]
-    fn each_link_gets_free_ports_a_number_and_a_length() {
-        let plan = plan_patches(&setup(
-            vec![unit("core", 20, 4), unit("acc", 10, 4)],
-            vec![link("1", "core", "acc"), link("2", "core", "acc")],
+    fn a_cable_is_planned_only_between_ports_it_fits() {
+        let mut srv = unit("srv", 5, 3);
+        srv.interfaces[0].name = "PSU-A".into();
+        srv.interfaces[1].kind = Some("RJ45".into());
+        srv.interfaces[2].kind = Some("SFP+".into());
+        let mut far = unit("far", 7, 3);
+        for (port, kind) in far.interfaces.iter_mut().zip(["RJ45", "LC", "LC"]) {
+            port.kind = Some(kind.into());
+        }
+        let named = |id: &str, a: Option<&str>, b: Option<&str>| Link {
+            source_iface_id: a.map(Into::into),
+            target_iface_id: b.map(Into::into),
+            ..link(id, "srv", "far")
+        };
+        let doc = setup(
+            vec![srv, far],
+            vec![
+                named("bad", Some("srv-0"), Some("far-2")),
+                named("fibre", None, Some("far-1")),
+                named("any", None, None),
+            ],
             vec![],
-        ));
+        );
+        let plan = plan_patches(&doc, Feet);
+        let ends = |link: &str| {
+            let patch = plan.patches.iter().find(|p| p.link == link.into()).unwrap();
+            (patch.a.iface_id.to_string(), patch.b.iface_id.to_string())
+        };
+        assert_eq!(ends("any"), ("srv-1".into(), "far-0".into()));
+        assert_eq!(ends("fibre"), ("srv-2".into(), "far-1".into()));
+        assert_eq!(plan.misfits.iter().map(|(link, _)| link.as_str()).collect::<Vec<_>>(), ["bad"]);
+        assert!(plan.summary().contains("1 link names ports that do not fit."), "{}", plan.summary());
+        let mut patched = doc.clone();
+        plan.apply(&mut patched);
+        assert!(crate::checks::cabling_findings(&patched).iter().all(|f| f.code != crate::checks::MISFIT));
+    }
+
+    #[test]
+    fn each_link_gets_free_ports_a_number_and_a_length() {
+        let plan = plan_patches(
+            &setup(
+                vec![unit("core", 20, 4), unit("acc", 10, 4)],
+                vec![link("1", "core", "acc"), link("2", "core", "acc")],
+                vec![],
+            ),
+            Feet,
+        );
         assert_eq!(ports(&plan), ["core-0 acc-0 P-001", "core-1 acc-1 P-002"]);
         assert_eq!(plan.patches[0].length_ft, Some(5.));
     }
@@ -323,7 +398,7 @@ mod tests {
         let devices = vec![unit("a", 1, 4), unit("b", 2, 4), unit("c", 3, 4)];
         let elsewhere = labelled(cable("x", ("a", "a-1"), ("c", "c-0")), "P-004");
         let l = named(link("1", "a", "b"), Some("a-1"), Some("b-1"));
-        let plan = plan_patches(&setup(devices, vec![l], vec![elsewhere]));
+        let plan = plan_patches(&setup(devices, vec![l], vec![elsewhere]), Feet);
         assert!(plan.patches.is_empty());
         assert_eq!(plan.conflicts[0].to_string(), "a port a-1 is already used by cable P-004.");
 
@@ -348,8 +423,8 @@ mod tests {
             ],
             vec![],
         );
-        assert_eq!(plan_patches(&doc).apply(&mut doc), 4);
-        let again = plan_patches(&doc);
+        assert_eq!(plan_patches(&doc, Feet).apply(&mut doc), 4);
+        let again = plan_patches(&doc, Feet);
         assert_eq!((again.patches.len(), again.already_patched, again.conflicts.len()), (0, 4, 0));
     }
 
@@ -363,7 +438,7 @@ mod tests {
             link("4", "a", "a"),
             link("5", "a", "ghost"),
         ];
-        let plan = plan_patches(&setup(devices, links, vec![]));
+        let plan = plan_patches(&setup(devices, links, vec![]), Feet);
         assert_eq!((plan.patches.len(), plan.not_racked), (1, 2));
         assert_eq!(plan.out_of_ports, [("a".into(), 1)]);
     }

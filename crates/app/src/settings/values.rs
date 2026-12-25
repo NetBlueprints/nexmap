@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use nexmap_engine::LengthUnit;
 use serde_json::{Map, Value, json};
 
 use crate::intro::Look;
@@ -173,6 +174,42 @@ choices! {
 }
 
 choices! {
+    /// What the lengths of cables are shown and typed in.
+    CableLengths {
+        #[default]
+        System = "system" "Follow my system",
+        Metres = "metres" "Metres",
+        Feet = "feet" "Feet",
+    }
+}
+
+impl CableLengths {
+    pub fn unit(self) -> LengthUnit {
+        match self {
+            Self::System => system_unit(),
+            Self::Metres => LengthUnit::Metres,
+            Self::Feet => LengthUnit::Feet,
+        }
+    }
+}
+
+/// The unit of the region the computer is set to, looked up once.
+fn system_unit() -> LengthUnit {
+    static UNIT: std::sync::LazyLock<LengthUnit> = std::sync::LazyLock::new(|| {
+        // Linux keeps measurements apart from the language, and people do set one alone.
+        let set = |name| std::env::var(name).ok().filter(|value| !value.is_empty());
+        let measured = if cfg!(target_os = "linux") {
+            set("LC_ALL").or_else(|| set("LC_MEASUREMENT")).or_else(|| set("LANG"))
+        } else {
+            None
+        };
+        let locale = measured.or_else(sys_locale::get_locale).unwrap_or_default();
+        LengthUnit::of_region(&locale)
+    });
+    *UNIT
+}
+
+choices! {
     /// When to look for new versions of the app.
     Updates {
         /// Not at all, until the person has been asked.
@@ -200,6 +237,7 @@ pub struct Settings {
     pub link_shape: LinkShape,
     pub link_arrow: LinkArrow,
     pub minimap: bool,
+    pub cable_lengths: CableLengths,
 
     pub wheel: Wheel,
     /// 1 is the usual speed.
@@ -238,6 +276,7 @@ impl Default for Settings {
             link_shape: LinkShape::default(),
             link_arrow: LinkArrow::default(),
             minimap: true,
+            cable_lengths: CableLengths::default(),
             wheel: Wheel::default(),
             zoom_speed: 1.,
             zoom_reversed: false,
@@ -254,11 +293,15 @@ impl Default for Settings {
 
 /// The form in which settings are stored and put in a file. docs/FORMAT.md says when to
 /// raise it. A newer form can carry `minReader`, as a project can.
-pub const FORM: u32 = 2;
+pub const FORM: u32 = 3;
+
+/// The oldest form whose readers may use these settings and write them back: they keep the
+/// ones they do not know.
+const MIN_READER: u32 = 2;
 
 /// The step at index `n` takes settings from form `n + 1` to `n + 2`. Never change one
 /// that has shipped: add another. The length says so if one is forgotten.
-const STEPS: [fn(&mut Map<String, Value>); FORM as usize - 1] = [motion];
+const STEPS: [fn(&mut Map<String, Value>); FORM as usize - 1] = [motion, cable_lengths];
 
 /// Form 2 asks whether to follow the system. Before it only "on" had been asked for:
 /// "off" was what it came with. 0.2.0 wrote the new choice and still no form, so what is
@@ -269,6 +312,9 @@ fn motion(stored: &mut Map<String, Value>) {
         stored.insert("motion".into(), Motion::Less.word().into());
     }
 }
+
+/// Form 3 adds the unit of cable lengths. Without it the system is followed.
+fn cable_lengths(_: &mut Map<String, Value>) {}
 
 /// Settings from a newer version, which this one must leave alone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -367,6 +413,7 @@ impl Settings {
             link_shape: LinkShape::read(&stored["linkShape"]),
             link_arrow: LinkArrow::read(&stored["linkArrow"]),
             minimap: on("minimap", usual.minimap),
+            cable_lengths: CableLengths::read(&stored["cableLengths"]),
             wheel: Wheel::read(&stored["wheel"]),
             zoom_speed: number("zoomSpeed", usual.zoom_speed, ZOOM_SPEEDS),
             zoom_reversed: on("zoomReversed", usual.zoom_reversed),
@@ -396,6 +443,7 @@ impl Settings {
     pub fn write(&self) -> Value {
         json!({
             "form": FORM,
+            "minReader": MIN_READER,
             "spark": self.spark.word(),
             "density": self.density.word(),
             "text": self.text.word(),
@@ -408,6 +456,7 @@ impl Settings {
             "linkShape": self.link_shape.word(),
             "linkArrow": self.link_arrow.word(),
             "minimap": self.minimap,
+            "cableLengths": self.cable_lengths.word(),
             "wheel": self.wheel.word(),
             "zoomSpeed": self.zoom_speed,
             "zoomReversed": self.zoom_reversed,
@@ -456,7 +505,7 @@ impl Settings {
         if let Some(settings) = settings.as_object_mut() {
             settings.remove("updates");
         }
-        let file = json!({ "nexmapSettings": FORM, "look": self.look.word(), "settings": settings });
+        let file = json!({ "nexmapSettings": FORM, "minReader": MIN_READER, "look": self.look.word(), "settings": settings });
         format!("{file:#}\n")
     }
 
@@ -489,6 +538,7 @@ impl Settings {
                 self.show_ports = usual.show_ports;
                 (self.link_shape, self.link_arrow) = (usual.link_shape, usual.link_arrow);
                 self.minimap = usual.minimap;
+                self.cable_lengths = usual.cable_lengths;
                 self.looks.clear();
             }
             Section::Pointer => {
@@ -542,6 +592,7 @@ mod tests {
             link_shape: LinkShape::Curved,
             link_arrow: LinkArrow::Both,
             minimap: false,
+            cable_lengths: CableLengths::Feet,
             wheel: Wheel::Zooms,
             zoom_speed: 2.,
             zoom_reversed: true,
@@ -586,10 +637,10 @@ being read, so do these in order. docs/FORMAT.md says more about each.
   4. Run `cargo run -p nexmap-app --example corpus -- write` for sample files.
 ";
 
-    /// What is stored in form 2.
-    const SHAPE: &str = "form number, spark text, density text, text text, grid text, snap yes or no, \
+    /// What is stored in form 3.
+    const SHAPE: &str = "form number, minReader number, spark text, density text, text text, grid text, snap yes or no, \
         nameSize text, showAddresses yes or no, showLinkNames yes or no, showPorts yes or no, \
-        linkShape text, linkArrow text, minimap yes or no, wheel text, zoomSpeed number, \
+        linkShape text, linkArrow text, minimap yes or no, cableLengths text, wheel text, zoomSpeed number, \
         zoomReversed yes or no, sound yes or no, volume number, motion text, updates text, keys list, \
         deviceLooks list";
 
@@ -603,7 +654,7 @@ being read, so do these in order. docs/FORMAT.md says more about each.
             _ => "list",
         };
         let now: Vec<String> = stored.iter().map(|(name, v)| format!("{name} {}", kind(v))).collect();
-        assert_eq!((FORM, now.join(", ").as_str()), (2, SHAPE), "{WHAT_TO_DO}");
+        assert_eq!((FORM, now.join(", ").as_str()), (3, SHAPE), "{WHAT_TO_DO}");
     }
 
     #[test]
@@ -623,6 +674,7 @@ being read, so do these in order. docs/FORMAT.md says more about each.
     fn settings_of_a_later_version_are_left_alone_unless_they_let_us_in() {
         let mut later = unusual().write();
         later["form"] = (FORM + 1).into();
+        later["minReader"] = (FORM + 1).into();
         later["spark"] = "ultraviolet".into();
         later["hologram"] = json!({ "on": true });
         assert_eq!(Settings::check(Some(&later)), Err(Newer));
@@ -649,6 +701,17 @@ being read, so do these in order. docs/FORMAT.md says more about each.
         assert!(written.get("reduceMotion").is_none());
         assert_eq!(Settings::read(Some(&written), None), read);
         assert_eq!(read.write_over(None), Ok(read.write()));
+    }
+
+    #[test]
+    fn settings_without_a_unit_follow_the_system() {
+        let old = json!({ "form": 2, "volume": 0.5 });
+        let read = Settings::read(Some(&old), None);
+        assert_eq!((read.cable_lengths, read.volume), (CableLengths::System, 0.5));
+        let written = Settings { cable_lengths: CableLengths::Feet, ..read }.write_over(Some(&old)).unwrap();
+        // 0.3.0 may still use them: it keeps what it does not know.
+        assert_eq!((&written["form"], &written["minReader"]), (&json!(3), &json!(2)));
+        assert_eq!(Settings::read(Some(&written), None).cable_lengths.unit(), LengthUnit::Feet);
     }
 
     #[test]

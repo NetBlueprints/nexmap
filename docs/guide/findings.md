@@ -90,6 +90,12 @@ This page lists what [Checks](checking-your-design.md) and Health can say, what 
 
 *A link uses a port that was removed from SW-1.* Warning. Choose another port for the link, or **Unassign port**.
 
+### Two ports do not fit
+
+*The link from SW-1 to SRV-1 joins ports that do not fit. PSU-A is a power inlet. It takes a power cord, not a network cable.* Warning. The message says what would work. For a link, **Unassign ports** keeps the link and lets go of its ports, so that you can choose others. For a cable in a rack, **Remove the cable** takes it out. [What fits what](rack-cabling.md#what-fits-what) has the whole list.
+
+NexMap does not let you make such a cable. One can come from an older file or an import, and stays until you decide.
+
 ### Several links use one port
 
 *2 links use the port SW-1 Gi1/0/1.* Warning. A port takes one cable. Choose another port for one of them. For a radio, or a port that stands for many, leave the warning.
@@ -144,7 +150,7 @@ These are in **Health**. [The soundness score](health-and-tests.md#the-soundness
 
 ### A single point of failure
 
-*SW-1 is a single point of failure. Losing it splits the network.* Warning. Add a second path, or choose **Add a backup**. For a small network it may be a risk you accept.
+*SW-1 is a single point of failure. Losing it cuts off 5 devices.* Warning. Those devices have no other way out. Add a second path, or choose **Add a backup**. For a small network it may be a risk you accept.
 
 ### The network is in pieces
 

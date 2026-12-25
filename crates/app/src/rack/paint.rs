@@ -11,6 +11,7 @@ use gpui_kit::{
     App, BorderStyle, Bounds, ContentMask, Font, FontWeight, Hsla, PathBuilder, Pixels, SharedString,
     TextAlign, TextRun, Window, fill, font, outline, point, px, size,
 };
+use nexmap_engine::fit::{Connector, connector, fits};
 use nexmap_model::{Id, PortRef, Rect};
 use nexmap_rack::{
     Feed, Side,
@@ -83,6 +84,8 @@ pub struct Look {
     pub tints: Rc<HashMap<Id, Hsla>>,
     /// A cable being drawn, and whether it may end where it is.
     pub wire: Option<(Point, Point, bool)>,
+    /// What the cable in the hand comes from. Ports it does not fit look unavailable.
+    pub holding: Option<Connector>,
     pub wire_colour: Hsla,
     pub marquee: Option<Rect>,
     pub found: HashSet<Id>,
@@ -696,6 +699,16 @@ fn face(
         };
         pen.window.paint_quad(fill(area, colour).corner_radii(px(side / 2.)));
     }
+    if let Some((holding, device)) = look.holding.zip(floor.device(id)) {
+        for port in &plan.ports {
+            let takes = device.interface(port.id.as_str()).map(|p| connector(device, p));
+            if takes.is_some_and(|takes| !fits(takes, holding)) {
+                let at = origin + point(px(port.rect.x as f32 * s), px(port.rect.y as f32 * s));
+                let size = size(px(port.rect.width as f32 * s), px(port.rect.height as f32 * s));
+                pen.quad(Bounds { origin: at, size }, c.page.opacity(0.78));
+            }
+        }
+    }
     if look.detail == Detail::Full && s > 0.5 {
         // A lit ring shows which ports are in use without following a cable.
         for port in &plan.ports {
@@ -1301,6 +1314,7 @@ impl Look {
             failure: None,
             tints: Rc::default(),
             wire: None,
+            holding: None,
             wire_colour: gpui_kit::black(),
             marquee: None,
             found: HashSet::new(),

@@ -12,8 +12,8 @@ fn the_middle_of_a_chain_is_a_single_point_and_its_links_are_critical() {
     let report = analyze_health(&design.0);
     assert_eq!(names(&report.single_points), ["b"]);
     assert_eq!(names(&report.critical_links), ["a-b", "b-c"]);
-    assert_eq!((report.score, report.segments), (92, 1));
-    assert_eq!(report.issues[0].message, "b is a single point of failure. Losing it splits the network.");
+    assert_eq!((report.score, report.segments), (75, 1));
+    assert_eq!(report.issues[0].message, "b is a single point of failure. Losing it cuts off 2 devices.");
 }
 
 #[test]
@@ -51,6 +51,78 @@ fn a_very_long_chain_does_not_overflow_the_stack() {
     let design = ids.windows(2).fold(Design::switches(&ids), |design, pair| design.link(pair[0], pair[1]));
     let report = analyze_health(&design.0);
     assert_eq!((report.single_points.len(), report.score), (99_998, 0));
+}
+
+/// Ten desks on one switch each way: what one loss does decides, not how many boxes there are.
+#[test]
+fn many_small_risks_do_not_outweigh_one_large_one() {
+    use DeviceType::*;
+    let mut office = Design::new();
+    for (kind, id) in [(Isp, "isp-1"), (Isp, "isp-2"), (Firewall, "fw-1"), (Firewall, "fw-2")] {
+        office = office.device(kind, id, |_| {});
+    }
+    let mut links = vec![("isp-1", "fw-1"), ("isp-2", "fw-2"), ("fw-1", "fw-2")];
+    let names: Vec<(String, String)> = (0..40).map(|i| (format!("sw-{i}"), format!("pc-{i}"))).collect();
+    for (switch, desk) in &names {
+        office = office.device(Switch, switch, |_| {}).device(EndUser, desk, |_| {});
+        links.extend([("fw-1", switch.as_str()), ("fw-2", switch), (switch, desk)]);
+    }
+    let sound = analyze_health(&office.links(&links).0);
+    assert_eq!((sound.single_points.len(), sound.score), (40, 87));
+
+    let home = Design::new()
+        .device(Isp, "isp", |_| {})
+        .device(Router, "router", |_| {})
+        .device(EndUser, "pc", |_| {})
+        .links(&[("isp", "router"), ("router", "pc")]);
+    let home = analyze_health(&home.0);
+    assert_eq!(names_of(&home), ["router"]);
+    assert!(home.score < 80, "{}", home.score);
+}
+
+fn names_of(report: &HealthReport) -> Vec<String> {
+    names(&report.single_points).into_iter().map(|n| n.to_string()).collect()
+}
+
+/// Two providers, each behind its own firewall: losing a firewall leaves only its own
+/// provider alone, and nobody needs that one any more.
+#[test]
+fn the_score_goes_by_who_loses_the_way_out() {
+    use DeviceType::*;
+    let design = Design::new()
+        .device(Isp, "isp-1", |_| {})
+        .device(Isp, "isp-2", |_| {})
+        .device(Firewall, "fw-1", |_| {})
+        .device(Firewall, "fw-2", |_| {})
+        .device(Server, "server", |_| {})
+        .links(&[("isp-1", "fw-1"), ("isp-2", "fw-2"), ("fw-1", "server"), ("fw-2", "server")]);
+    let report = analyze_health(&design.0);
+    assert_eq!((report.single_points.len(), report.score), (0, 100));
+    // With the internet drawn, a router before the firewall is needed as well.
+    let chain = Design::new()
+        .device(Isp, "isp", |_| {})
+        .device(Router, "router", |_| {})
+        .device(Firewall, "fw", |_| {})
+        .device(Server, "server", |_| {})
+        .links(&[("isp", "router"), ("router", "fw"), ("fw", "server")]);
+    assert_eq!(names_of(&analyze_health(&chain.0)), ["router", "fw"]);
+    // A provider is outside the design, and a carrier's cloud is the way out when no internet is drawn.
+    let sites = Design::new()
+        .device(Cloud, "carrier", |_| {})
+        .device(Router, "north", |_| {})
+        .device(Router, "south", |_| {})
+        .device(Router, "core", |_| {})
+        .links(&[("core", "carrier"), ("north", "core"), ("south", "core")]);
+    assert_eq!(names_of(&analyze_health(&sites.0)), ["core"]);
+}
+
+#[test]
+fn without_a_way_out_the_larger_part_is_what_is_left() {
+    let design =
+        Design::switches(&["a", "b", "c", "d", "e"]).links(&[("a", "b"), ("b", "c"), ("c", "d"), ("d", "e")]);
+    let points: Vec<_> =
+        single_points(&design.0).into_iter().map(|p| (p.device.to_string(), p.isolates)).collect();
+    assert_eq!(points, [("c".to_owned(), 2), ("b".to_owned(), 1), ("d".to_owned(), 1)]);
 }
 
 #[test]
@@ -139,7 +211,8 @@ fn only_links_that_separate_the_two_are_critical() {
     assert_eq!(redundancy(&doubled, "a", "q"), (1, vec!["b-c".into()]));
 }
 
-/// The definition, the slow way: remove each device and see who loses the exits.
+/// The definition, the slow way: remove each device and see who loses the exits, or
+/// in a design without any, who is outside the largest piece left.
 #[test]
 fn single_points_match_failing_each_device_in_turn() {
     use DeviceType::*;
@@ -162,7 +235,8 @@ fn single_points_match_failing_each_device_in_turn() {
         }
 
         let graph = Graph::new(&design.0);
-        let exits = exits(&graph, graph.all_edges());
+        let exits = exits(graph.devices(), graph.all_edges());
+        let parts = graph.components();
         let reached = |failed: Option<usize>| {
             let mut seen = vec![false; count];
             let mut stack: Vec<usize> = exits.iter().copied().filter(|e| Some(*e) != failed).collect();
@@ -174,13 +248,40 @@ fn single_points_match_failing_each_device_in_turn() {
             seen
         };
         let before = reached(None);
+        let outside_largest = |failed: usize| {
+            let mut seen = vec![false; count];
+            seen[failed] = true;
+            let mut pieces = Vec::new();
+            for start in (0..count).filter(|&i| parts[i] == parts[failed]) {
+                let (mut stack, mut size) = (vec![start], 0);
+                while let Some(device) = stack.pop() {
+                    if !std::mem::replace(&mut seen[device], true) {
+                        size += 1;
+                        stack.extend(graph.neighbours(device));
+                    }
+                }
+                pieces.push(size);
+            }
+            pieces.retain(|size| *size > 0);
+            match pieces.iter().max().copied().unwrap_or(0) {
+                1 if pieces.len() > 1 => pieces.len(),
+                most => pieces.iter().sum::<usize>() - most,
+            }
+        };
         let mut want: Vec<_> = (0..count)
             .map(|failed| {
                 let after = reached(Some(failed));
-                let isolates = (0..count).filter(|&i| i != failed && before[i] && !after[i]).count();
+                let isolates = if !exits.is_empty() {
+                    (0..count).filter(|&i| i != failed && before[i] && !after[i]).count()
+                } else {
+                    outside_largest(failed)
+                };
                 SinglePoint { device: ids[failed].as_str().into(), isolates }
             })
-            .filter(|point| point.isolates > 0)
+            .filter(|point| {
+                let kind = &design.0.devices.get(point.device.as_str()).unwrap().device_type;
+                point.isolates > 0 && !is_outside(kind)
+            })
             .collect();
         want.sort_by(|a, b| b.isolates.cmp(&a.isolates).then_with(|| a.device.cmp(&b.device)));
         assert_eq!(single_points(&design.0), want, "round {round}");

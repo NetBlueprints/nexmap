@@ -326,6 +326,8 @@ fn sample_settings() -> Settings {
         // Kept out of the samples: each person is asked for themselves.
         updates: Updates::default(),
         looks: Default::default(),
+        // Came after the first samples, which follow the system.
+        cable_lengths: CableLengths::default(),
         name: "Robin".into(),
         keys: [("canvas::Fit".to_owned(), "ctrl-9".to_owned())].into(),
     }

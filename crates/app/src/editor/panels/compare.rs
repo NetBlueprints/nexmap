@@ -9,7 +9,7 @@ use gpui_kit::{
 };
 use nexmap_art::Scene;
 use nexmap_model::{Document, Id};
-use nexmap_plan::diff::{Change, DesignDiff, compare};
+use nexmap_plan::diff::{Change, DesignDiff, compare_in};
 
 use super::{Panel, PanelEvent, Tab, bar, nothing};
 use crate::{
@@ -71,7 +71,8 @@ impl Panel {
         }
         self.compare.revision = Some(revision);
         let (before, after) = (self.compare.before.clone(), editor.document().clone());
-        let work = cx.background_spawn(async move { compare(&before, &after) });
+        let unit = crate::settings::length_unit(cx);
+        let work = cx.background_spawn(async move { compare_in(&before, &after, unit) });
         self.compare.working = Some(cx.spawn(async move |this, cx| {
             let diff = work.await;
             let _ = this.update(cx, |this, cx| {

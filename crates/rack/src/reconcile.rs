@@ -3,6 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use nexmap_engine::{LengthUnit, fit};
 use nexmap_model::{Document, Id, Link, PortRef};
 
 use crate::{
@@ -84,10 +85,10 @@ impl Settle {
     }
 
     /// Makes the change. An error says why it could not be made.
-    pub fn apply(&self, document: &mut Document, colour: &str) -> Result<(), SettleError> {
+    pub fn apply(&self, document: &mut Document, colour: &str, unit: LengthUnit) -> Result<(), SettleError> {
         match self {
             Self::Patch { a, b, label } => {
-                let id = connect(document, a.clone(), b.clone(), colour)?;
+                let id = connect(document, a.clone(), b.clone(), colour, unit)?;
                 document.rack_cables.update(id.as_str(), |c| c.label = Some(label.clone()));
                 Ok(())
             }
@@ -99,10 +100,13 @@ impl Settle {
                 let layer = home_layer(document);
                 let known = document.layers.contains(link.layer_id.as_str());
                 let layer_id = if known { link.layer_id.clone() } else { layer };
-                document.links.insert(Link { id: Id::new(), layer_id, ..(**link).clone() });
+                let mut link = Link { id: Id::new(), layer_id, ..(**link).clone() };
+                fit::loosen(document, &mut link);
+                document.links.insert(link);
                 Ok(())
             }
             Self::UsePorts { link, source, target } => {
+                fit::check_ports(document, source, target).map_err(ConnectError::from)?;
                 let name = |at: &PortRef| {
                     let device = document.devices.get(at.device_id.as_str())?;
                     Some(device.interface(at.iface_id.as_str())?.name.clone())
@@ -152,9 +156,11 @@ pub struct Line {
 pub fn lines(document: &Document, scope: Scope) -> Vec<Line> {
     let fleet = Fleet::new(document);
     let found = compare_with_diagram(document);
-    let plan = plan_patches(document);
+    let plan = plan_patches(document, LengthUnit::default());
     let patches: HashMap<&Id, &crate::patching::Patch> = plan.patches.iter().map(|p| (&p.link, p)).collect();
     let conflicts: HashMap<&Id, String> = plan.conflicts.iter().map(|c| (&c.link, c.to_string())).collect();
+    let misfits: HashMap<&Id, String> =
+        plan.misfits.iter().map(|(link, why)| (link, why.to_string())).collect();
     let short: HashSet<&Id> = plan.out_of_ports.iter().map(|(id, _)| id).collect();
     let in_scope = |ids: &[&Id]| match scope {
         Scope::All => true,
@@ -235,7 +241,7 @@ pub fn lines(document: &Document, scope: Scope) -> Vec<Line> {
             let (a, b, label) = (patch.a.clone(), patch.b.clone(), patch.label.clone());
             line.ways.push(Settle::Patch { a, b, label });
         } else {
-            line.detail = conflicts.get(id).cloned().unwrap_or_else(|| {
+            line.detail = conflicts.get(id).or(misfits.get(id)).cloned().unwrap_or_else(|| {
                 let full = [&link.source_id, &link.target_id].into_iter().find(|d| short.contains(*d));
                 full.map_or("No cable joins these two.".into(), |d| format!("{} has no free port.", name(d)))
             });
@@ -382,7 +388,7 @@ mod tests {
     fn settle_all(doc: &mut Document) -> usize {
         let mut count = 0;
         while let Some(line) = lines(doc, Scope::All).into_iter().find(|l| l.state.is_open()) {
-            line.ways[0].apply(doc, "#dc2626").unwrap();
+            line.ways[0].apply(doc, "#dc2626", LengthUnit::Feet).unwrap();
             count += 1;
             assert!(count < 50, "each one settles something");
         }
@@ -446,6 +452,9 @@ mod tests {
         let line = &lines(&doc, Scope::All)[0];
         assert_eq!(line.detail, "a port a-0 is already used by another cable.");
         assert_eq!(line.ways, [Settle::RemoveLink("l".into())]);
-        assert_eq!(Settle::RemoveLink("gone".into()).apply(&mut doc, ""), Err(SettleError::Gone));
+        assert_eq!(
+            Settle::RemoveLink("gone".into()).apply(&mut doc, "", LengthUnit::Feet),
+            Err(SettleError::Gone)
+        );
     }
 }

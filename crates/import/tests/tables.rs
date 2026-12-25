@@ -221,3 +221,18 @@ fn a_look_comes_from_its_own_column_or_with_the_type() {
     assert_eq!((look("cam1").as_deref(), look("cam2").as_deref()), (Some("dome"), Some("dome")));
     assert_eq!((look("sw1").as_deref(), look("sw2")), (Some("rack-48"), None));
 }
+
+#[test]
+fn links_between_ports_that_do_not_fit_come_in_and_are_reported() {
+    let mut design = nexmap_model::Document::new("Import");
+    let read = |text: &str, design: &nexmap_model::Document| nexmap_import::read_text(text, design).unwrap();
+    read("Name,Type\nups-1,UPS\nsw-1,Switch\n", &design).apply(&mut design);
+    let table =
+        "From device,From port,To device,To port\nups-1,C13-1,sw-1,Gi1/0/1\nups-1,Mgmt,sw-1,Gi1/0/2\n";
+    let preview = read(table, &design);
+    let said = preview.notes.iter().find(|n| n.contains("do not fit")).expect("a note");
+    assert!(said.starts_with("1 link joins ports that do not fit. It is brought in as it is"), "{said}");
+    assert!(said.contains("C13-1 is a C13 outlet."), "{said}");
+    preview.apply(&mut design);
+    assert_eq!(design.links.len(), 2);
+}

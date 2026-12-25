@@ -2,7 +2,7 @@
 
 use std::io::{Cursor, Write};
 
-use nexmap_engine::{Severity, validate};
+use nexmap_engine::{LengthUnit, Severity, validate};
 use nexmap_model::Document;
 use nexmap_rack::schedules::Scope as RackScope;
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
@@ -27,6 +27,8 @@ pub struct PackageOptions {
     pub paper: Paper,
     /// Add a starter configuration for each device that takes one.
     pub configs: bool,
+    /// What the lengths of cables are in.
+    pub unit: LengthUnit,
     /// Put this in as the editable project instead of a plain copy, so that a
     /// protected project stays protected.
     pub project: Option<Vec<u8>>,
@@ -34,7 +36,14 @@ pub struct PackageOptions {
 
 impl Default for PackageOptions {
     fn default() -> Self {
-        Self { diagram: DiagramOptions::default(), scale: 2., paper: Paper::A4, configs: true, project: None }
+        Self {
+            diagram: DiagramOptions::default(),
+            scale: 2.,
+            paper: Paper::A4,
+            configs: true,
+            unit: LengthUnit::default(),
+            project: None,
+        }
     }
 }
 
@@ -129,9 +138,12 @@ pub fn handoff(document: &Document, options: &PackageOptions) -> Result<Export, 
     parts.next();
     if !document.racks.is_empty() {
         let all = RackScope::All;
-        add("racks/install-packet.pdf", racks::install_packet(document, all, options.paper, diagram.stamp()));
+        add(
+            "racks/install-packet.pdf",
+            racks::install_packet(document, all, options.paper, diagram.stamp(), options.unit),
+        );
         add("racks/elevation.svg", racks::elevation_svg(document, all, &racks::ElevationOptions::default()));
-        add("racks/cables.csv", csv::cable_schedule(document, all));
+        add("racks/cables.csv", csv::cable_schedule(document, all, options.unit));
         add("racks/power-cords.csv", csv::power_cords(document, all));
         add("racks/power-strips.csv", csv::power_sources(document, all));
         add("racks/bill-of-materials.csv", csv::bill_of_materials(document, all));

@@ -3,10 +3,12 @@
 
 use std::collections::{HashMap, HashSet};
 
+use nexmap_engine::fit::{self, connector, fits};
 use nexmap_model::{Device, Document, Face, Id, Interface, PortRef, RackCable};
 
 use crate::{
     Fleet,
+    cabling::ConnectError,
     gear::{Side, is_power_port, passes_through},
 };
 
@@ -350,18 +352,26 @@ pub fn wire_panel(panel: &mut Device) -> usize {
         let ports = ports.filter(|(_, p)| Side::of(p.side.as_ref()) == side && !wired.contains(&p.id));
         ports.map(|(i, _)| i).collect::<Vec<usize>>()
     };
-    let (fronts, mut rears) = (free(Side::Front), free(Side::Rear).into_iter());
+    let (fronts, mut rears) = (free(Side::Front), free(Side::Rear));
     for &front in &fronts {
         let front_id = panel.interfaces[front].id.clone();
-        let rear_id = match rears.next() {
+        // One panel can hold copper and fibre, and neither turns into the other.
+        let takes = |port: usize| connector(panel, &panel.interfaces[port]);
+        let rear = rears.iter().position(|rear| fits(takes(front), takes(*rear)));
+        let rear_id = match rear.map(|at| rears.remove(at)) {
             Some(rear) => {
                 panel.interfaces[rear].through_to = Some(front_id);
                 panel.interfaces[rear].id.clone()
             }
             None => {
                 let name = format!("{}r", panel.interfaces[front].name);
-                let rear =
-                    Interface { side: Some(Face::Rear), through_to: Some(front_id), ..Interface::new(name) };
+                let kind = panel.interfaces[front].kind.clone();
+                let rear = Interface {
+                    side: Some(Face::Rear),
+                    through_to: Some(front_id),
+                    kind,
+                    ..Interface::new(name)
+                };
                 let id = rear.id.clone();
                 panel.interfaces.push(rear);
                 id
@@ -379,11 +389,15 @@ pub fn is_fully_wired(panel: &Device) -> bool {
 }
 
 /// Wires one port of a panel to another, or to nothing. Whatever either was wired
-/// to before is let go. Returns whether both ports were there.
-pub fn wire_pair(panel: &mut Device, port: &Id, to: Option<&Id>) -> bool {
-    let there = |id: &Id| panel.interfaces.iter().any(|p| p.id == *id);
-    if to == Some(port) || !there(port) || to.is_some_and(|to| !there(to)) {
-        return false;
+/// to before is let go. Refuses ports that are not there or do not fit.
+pub fn wire_pair(panel: &mut Device, port: &Id, to: Option<&Id>) -> Result<(), ConnectError> {
+    let there = |id: &Id| panel.interface(id.as_str()).ok_or(ConnectError::NoPort);
+    let from = there(port)?;
+    if to == Some(port) {
+        return Err(ConnectError::SamePort);
+    }
+    if let Some(to) = to {
+        fit::check((panel, from), (panel, there(to)?))?;
     }
     for p in &mut panel.interfaces {
         let points_at = |id: Option<&Id>| id.is_some() && p.through_to.as_ref() == id;
@@ -395,7 +409,7 @@ pub fn wire_pair(panel: &mut Device, port: &Id, to: Option<&Id>) -> bool {
             p.through_to = None;
         }
     }
-    true
+    Ok(())
 }
 
 #[cfg(test)]
@@ -645,15 +659,19 @@ mod tests {
     fn wiring_one_pair_lets_go_of_the_old_ones() {
         let mut p = panel("x", 3);
         assert!(is_fully_wired(&p));
-        assert!(wire_pair(&mut p, &"xf1".into(), Some(&"xr2".into())));
+        wire_pair(&mut p, &"xf1".into(), Some(&"xr2".into())).unwrap();
         let partner = |p: &Device, id: &str| wired_through(p, p.interface(id).unwrap()).map(|q| q.id.clone());
         assert_eq!(partner(&p, "xf1"), Some("xr2".into()));
         assert_eq!((partner(&p, "xf2"), partner(&p, "xr1")), (None, None));
         assert_eq!(partner(&p, "xf3"), Some("xr3".into()));
         assert!(!is_fully_wired(&p));
-        assert!(wire_pair(&mut p, &"xf1".into(), None));
+        wire_pair(&mut p, &"xf1".into(), None).unwrap();
         assert_eq!(partner(&p, "xr2"), None);
-        assert!(!wire_pair(&mut p, &"xf1".into(), Some(&"xf1".into())));
-        assert!(!wire_pair(&mut p, &"gone".into(), None));
+        assert!(wire_pair(&mut p, &"xf1".into(), Some(&"xf1".into())).is_err());
+        assert!(wire_pair(&mut p, &"gone".into(), None).is_err());
+        p.interfaces[0].kind = Some("RJ45".into());
+        p.interfaces[1].kind = Some("LC".into());
+        let (front, rear) = (p.interfaces[0].id.clone(), p.interfaces[1].id.clone());
+        assert!(matches!(wire_pair(&mut p, &front, Some(&rear)), Err(ConnectError::Misfit(_))));
     }
 }

@@ -1,5 +1,6 @@
 //! Lists for a spreadsheet.
 
+use nexmap_engine::LengthUnit;
 use nexmap_model::{Document, Id};
 use nexmap_rack::schedules::{self, Scope as RackScope};
 
@@ -161,7 +162,8 @@ fn suffix(document: &Document, scope: RackScope, what: &str) -> String {
 }
 
 /// Every patch cable: rack, unit and port at both ends, colour, label and length.
-pub fn cable_schedule(document: &Document, scope: RackScope) -> Export {
+pub fn cable_schedule(document: &Document, scope: RackScope, unit: LengthUnit) -> Export {
+    let length = format!("length_{}", unit.short());
     let titles = [
         "color",
         "label",
@@ -173,12 +175,12 @@ pub fn cable_schedule(document: &Document, scope: RackScope) -> Export {
         "to_u",
         "cross_rack",
         "vlan",
-        "length_ft",
+        &length,
         "route",
         "from_path",
         "to_path",
     ];
-    let rows = schedules::cable_rows(document, scope);
+    let rows = schedules::cable_rows(document, scope, unit);
     let rows = rows.iter().map(|r| {
         vec![
             r.colour.as_str(),
@@ -191,7 +193,7 @@ pub fn cable_schedule(document: &Document, scope: RackScope) -> Export {
             &r.to_units,
             &r.cross_rack,
             &r.vlan,
-            &r.length_ft,
+            &r.length,
             &r.route,
             &r.from_path,
             &r.to_path,
@@ -297,10 +299,25 @@ mod tests {
     #[test]
     fn rack_lists_name_the_rack_they_cover() {
         let d = office();
-        let one = cable_schedule(&d, RackScope::Rack("ra"));
+        let one = cable_schedule(&d, RackScope::Rack("ra"), LengthUnit::Metres);
         assert_eq!(one.file_name, "Harbour Street CR1-A cables.csv");
         assert!(text(one).contains("CR1-B"));
-        assert_eq!(text(cable_schedule(&d, RackScope::All)).lines().count(), 1 + d.rack_cables.len());
+        let mut one = d.clone();
+        one.rack_cables.retain(|c| c.length_ft == Some(3.));
+        let length = |unit| {
+            let text = text(cable_schedule(&one, RackScope::All, unit));
+            let mut rows = text.trim_start_matches('\u{feff}').lines();
+            let at = rows.next()?.split(',').position(|h| h == format!("length_{}", unit.short()))?;
+            Some(rows.next()?.split(',').nth(at)?.to_owned())
+        };
+        assert_eq!(
+            (length(LengthUnit::Feet), length(LengthUnit::Metres)),
+            (Some("3".into()), Some("0.91".into()))
+        );
+        assert_eq!(
+            text(cable_schedule(&d, RackScope::All, LengthUnit::Metres)).lines().count(),
+            1 + d.rack_cables.len()
+        );
         assert!(text(power_cords(&d, RackScope::All)).contains("pdu-a-a"));
         assert!(text(power_sources(&d, RackScope::All)).contains("16 A × 230 V"));
         let bom = text(bill_of_materials(&d, RackScope::All));

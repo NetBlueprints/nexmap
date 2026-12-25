@@ -8,8 +8,7 @@ The library is the first screen. It holds every project, with folders, tags, tas
 
 **Next up** lists what is waiting for you: work that was not saved, files that are missing, and tasks that are due. Each has a button to deal with it. Below are figures about all your projects, the ones you opened last, and what has happened lately.
 
-> [!NOTE]
-> **Open issues** counts problems in your designs. In version 0.3.0 the library does not get these numbers yet, so it can say **None** although a design has some. Open the project and look at [Checks](checking-your-design.md).
+**Open issues** counts what [Checks](checking-your-design.md) finds in your designs, as they were last saved. It leaves out notes, which are often fine as they are. NexMap counts in the background, so just after an update it can say **Not known yet** for a moment. A [protected](passwords.md) project stays **Not known**: nothing about its design is kept outside its file.
 
 ## All projects
 

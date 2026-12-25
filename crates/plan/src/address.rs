@@ -83,6 +83,7 @@ pub fn assign(doc: &mut Document, assignments: &[Assignment]) {
 }
 
 /// Every address written in the design, with where it is.
+#[derive(Clone, Copy)]
 struct Slot<'a> {
     device: &'a Device,
     port: Option<&'a Id>,
@@ -391,26 +392,106 @@ pub struct GatewayAssignment {
 /// Finds gateways for subnets without one: the address of the only router,
 /// firewall or layer 3 switch inside. With several to choose from, or none, the
 /// subnet is left for the user.
+///
+/// On a line to a provider the gateway is the far end, and never your own equipment.
 pub fn plan_gateways(doc: &Document) -> Vec<GatewayAssignment> {
-    let held: Vec<IpAddr> =
-        slots(doc).filter(|s| is_gateway(s.device)).filter_map(|s| parse_host(s.text)).collect();
+    find_gateways(doc).0
+}
+
+/// Subnets on a line to a provider where nothing in the design tells the far end's
+/// address. Only the provider knows it, so none is suggested.
+pub fn unclear_gateways(doc: &Document) -> HashSet<Id> {
+    find_gateways(doc).1
+}
+
+fn find_gateways(doc: &Document) -> (Vec<GatewayAssignment>, HashSet<Id>) {
     let ranges = ranges(doc);
     let index: CidrIndex<&Id> = ranges.iter().map(|r| (r.cidr, &r.subnet.id)).collect();
-    let mut inside: HashMap<&Id, HashSet<IpAddr>> = HashMap::new();
-    for ip in held {
+    let mut inside: HashMap<&Id, Vec<(IpAddr, Slot)>> = HashMap::new();
+    for slot in slots(doc) {
+        let Some(ip) = parse_host(slot.text) else { continue };
         for (_, subnet) in index.matches(ip) {
-            inside.entry(*subnet).or_default().insert(ip);
+            inside.entry(*subnet).or_default().push((ip, slot));
         }
     }
-    doc.subnets
-        .iter()
-        .filter(|s| s.gateway.as_deref().is_none_or(|g| g.trim().is_empty()))
-        .filter_map(|s| {
-            let mut found = inside.get(&s.id)?.iter();
-            let gateway = *found.next()?;
-            found.next().is_none().then(|| GatewayAssignment { subnet: s.id.clone(), gateway })
+    let lines = Lines::new(doc);
+    let (mut found, mut unclear) = (Vec::new(), HashSet::new());
+    let without = |r: &&Range| r.subnet.gateway.as_deref().is_none_or(|g| g.trim().is_empty());
+    for range in ranges.iter().filter(without) {
+        let id = &range.subnet.id;
+        let Some(held) = inside.get(id) else { continue };
+        let ours: HashSet<IpAddr> =
+            held.iter().filter(|(_, s)| is_gateway(s.device)).map(|(ip, _)| *ip).collect();
+        let all: HashSet<IpAddr> = held.iter().map(|(ip, _)| *ip).collect();
+        let hosts = range.cidr.hosts();
+        // Only the two ends fit in, and one is yours, so the other is the way on.
+        let pair = hosts.count == 2;
+        let alone = all.len() == 1 && ours.len() == 1;
+        let public = |ip: &IpAddr| matches!(ip, IpAddr::V4(ip) if !ip.is_private());
+        let line = held.iter().any(|(ip, slot)| is_gateway(slot.device) && lines.lead_out(slot, public(ip)));
+        let gateway = if line || (alone && (pair || all.iter().all(public))) {
+            let far: HashSet<IpAddr> =
+                held.iter().filter(|(_, s)| is_beyond(&s.device.device_type)).map(|(ip, _)| *ip).collect();
+            let other = [hosts.first, hosts.last].into_iter().find(|ip| !all.contains(ip));
+            let only = far.iter().next().copied().filter(|_| far.len() == 1);
+            let gateway = only.or(other.filter(|_| pair && alone));
+            if gateway.is_none() {
+                unclear.insert(id.clone());
+            }
+            gateway
+        } else {
+            ours.iter().next().copied().filter(|_| ours.len() == 1)
+        };
+        found.extend(gateway.map(|gateway| GatewayAssignment { subnet: id.clone(), gateway }));
+    }
+    (found, unclear)
+}
+
+/// What stands at a provider's end of a line.
+fn is_beyond(kind: &DeviceType) -> bool {
+    use DeviceType::*;
+    matches!(kind, Isp | Cloud | Modem | Ont | SatelliteTerminal | InternetGateway)
+}
+
+/// The port a line is in, by its id and by its name.
+type LineEnd<'a> = (Option<&'a Id>, Option<&'a str>);
+
+/// Where the lines to providers come in.
+struct Lines<'a> {
+    /// By device.
+    ends: HashMap<&'a Id, Vec<LineEnd<'a>>>,
+}
+
+impl<'a> Lines<'a> {
+    fn new(doc: &'a Document) -> Self {
+        let mut ends: HashMap<_, Vec<_>> = HashMap::new();
+        let beyond = |id: &Id| doc.devices.get(id.as_str()).is_some_and(|d| is_beyond(&d.device_type));
+        for link in doc.links.iter() {
+            if beyond(&link.target_id) {
+                let port = (link.source_iface_id.as_ref(), link.source_interface.as_deref());
+                ends.entry(&link.source_id).or_default().push(port);
+            }
+            if beyond(&link.source_id) {
+                let port = (link.target_iface_id.as_ref(), link.target_interface.as_deref());
+                ends.entry(&link.target_id).or_default().push(port);
+            }
+        }
+        Self { ends }
+    }
+
+    /// Whether an address is on a line to a provider. Where the drawing does not say which
+    /// port the line is in, an address of the public internet is taken to be the one.
+    fn lead_out(&self, slot: &Slot, public: bool) -> bool {
+        let Some(ends) = self.ends.get(&slot.device.id) else { return false };
+        let name = slot.port.and_then(|id| slot.device.interface(id.as_str())).map(|p| p.name.trim());
+        ends.iter().any(|(id, typed)| match (id, typed) {
+            (Some(id), _) => slot.port == Some(id),
+            (None, Some(typed)) if !typed.trim().is_empty() => {
+                name.is_some_and(|name| name.eq_ignore_ascii_case(typed.trim()))
+            }
+            _ => public,
         })
-        .collect()
+    }
 }
 
 pub fn set_gateways(doc: &mut Document, gateways: &[GatewayAssignment]) {
@@ -663,6 +744,50 @@ mod tests {
         set_gateways(&mut doc, &plan);
         let gateways: Vec<_> = doc.subnets.iter().map(|s| s.gateway.as_deref()).collect();
         assert_eq!(gateways, [Some("10.0.0.1"), None, Some("10.0.2.254"), Some("10.0.3.1")]);
+    }
+
+    #[test]
+    fn a_line_to_a_provider_has_its_gateway_at_the_far_end() {
+        let line = |cidr: &str, ours: &str, theirs: &str, port: bool| {
+            let mut doc = with_subnets(
+                design("isp:ISP firewall:FW", "ISP-FW"),
+                &[(cidr, ""), ("10.0.0.0/24", ""), ("192.0.2.0/29", "")],
+            );
+            set_ports(&mut doc, "FW", &[ours, "10.0.0.1/24"]);
+            if !theirs.is_empty() {
+                set(&mut doc, "ISP", theirs);
+            }
+            if port {
+                let id = doc.devices.get("FW").unwrap().interfaces[0].id.clone();
+                let link = doc.links.at(0).unwrap().id.clone();
+                doc.links.update(link.as_str(), |l| {
+                    let end = if l.source_id == "FW".into() {
+                        &mut l.source_iface_id
+                    } else {
+                        &mut l.target_iface_id
+                    };
+                    *end = Some(id);
+                });
+            }
+            let found =
+                plan_gateways(&doc).into_iter().map(|g| (g.subnet.to_string(), g.gateway.to_string()));
+            let mut found: Vec<_> = found.collect();
+            found.sort();
+            // The network behind it still has the firewall for its gateway.
+            assert_eq!(found.remove(0), ("10.0.0.0/24".to_owned(), "10.0.0.1".to_owned()));
+            (found.pop().map(|(_, gateway)| gateway), unclear_gateways(&doc).contains(cidr))
+        };
+        for port in [true, false] {
+            let far = |ip: &str| (Some(ip.to_owned()), false);
+            assert_eq!(line("203.0.113.0/30", "203.0.113.2/30", "", port), far("203.0.113.1"));
+            assert_eq!(line("203.0.113.0/30", "203.0.113.1/30", "", port), far("203.0.113.2"));
+            assert_eq!(line("203.0.113.0/31", "203.0.113.1/31", "", port), far("203.0.113.0"));
+            assert_eq!(line("203.0.113.0/29", "203.0.113.2/29", "203.0.113.6", port), far("203.0.113.6"));
+            // One of several, and only the provider knows which.
+            assert_eq!(line("203.0.113.0/29", "203.0.113.2/29", "", port), (None, true));
+        }
+        // A private line to a carrier, by the port it is in.
+        assert_eq!(line("172.16.0.0/29", "172.16.0.2/29", "", true), (None, true));
     }
 
     #[test]

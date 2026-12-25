@@ -1,5 +1,7 @@
 //! Tasks and milestones.
 
+use std::collections::HashMap;
+
 use nexmap_model::Id;
 use rusqlite::{Row, params};
 use time::Date;
@@ -53,6 +55,19 @@ impl Library {
         let mut all = self.conn.prepare_cached(&sql)?;
         let rows = all.query_map([project.as_str()], |r| read_task(r, &sealer))?;
         Ok(rows.filter_map(Result::transpose).collect::<Result<_, _>>()?)
+    }
+
+    /// The names of what a project's tasks are about, by the id in [`Task::object`], from
+    /// the file as it was last read. Nothing for a protected project, nor for what is not
+    /// in the design, or not yet.
+    pub fn task_objects(&self, project: &Id) -> Result<HashMap<Id, String>> {
+        let mut all = self.conn.prepare_cached(
+            "SELECT object_id, name FROM search_items
+             WHERE project_id = ?1 AND kind IN ('device', 'rack', 'subnet')
+                 AND object_id IN (SELECT object_id FROM tasks WHERE project_id = ?1)",
+        )?;
+        let rows = all.query_map([project.as_str()], |r| Ok((id(r, 0)?, r.get(1)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     /// Unfinished tasks due on or before a day, in every project, soonest first.

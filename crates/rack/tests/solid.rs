@@ -2,6 +2,7 @@
 
 #![allow(clippy::unwrap_used)]
 
+use nexmap_engine::LengthUnit;
 use nexmap_model::{Bay, Document, Face as Facing, Id, Interface, Mount, PortRef, PostType, Rack};
 use nexmap_rack::{
     Side,
@@ -81,11 +82,11 @@ fn hall() -> Document {
     add(&mut d, "c-sw", "sw-24", "c", 10);
     add(&mut d, "c-panel", "patch-24", "c", 8);
     for i in 0..8 {
-        connect(&mut d, port("a-sw", i), port("a-panel", i), "#2563eb").unwrap();
-        connect(&mut d, port("b-sw", i), port("b-srv", i.min(1)), "#059669").ok();
-        connect(&mut d, port("a-sw", 10 + i), port("b-sw", 20 + i), "#ea580c").unwrap();
-        connect(&mut d, port("a-sw", 30 + i), port("a-back", i), "#9333ea").unwrap();
-        connect(&mut d, port("b-back", i), port("c-sw", i), "#dc2626").unwrap();
+        connect(&mut d, port("a-sw", i), port("a-panel", i), "#2563eb", LengthUnit::Feet).unwrap();
+        connect(&mut d, port("b-sw", i), port("b-srv", i.min(1)), "#059669", LengthUnit::Feet).ok();
+        connect(&mut d, port("a-sw", 10 + i), port("b-sw", 20 + i), "#ea580c", LengthUnit::Feet).unwrap();
+        connect(&mut d, port("a-sw", 30 + i), port("a-back", i), "#9333ea", LengthUnit::Feet).unwrap();
+        connect(&mut d, port("b-back", i), port("c-sw", i), "#dc2626", LengthUnit::Feet).unwrap();
     }
     d
 }
@@ -308,7 +309,7 @@ fn odd_racks_are_built_without_trouble() {
             x.side = (i % 3 == 0).then_some(Facing::Rear);
         });
     }
-    connect(&mut d, port("x0", 0), port("x1", 0), "nonsense").unwrap();
+    connect(&mut d, port("x0", 0), port("x1", 0), "nonsense", LengthUnit::Feet).unwrap();
     let room = Room::new(&d, None);
     let bounds = room.bounds().unwrap();
     assert!(bounds.corners().iter().all(|c| c.length().is_finite()));

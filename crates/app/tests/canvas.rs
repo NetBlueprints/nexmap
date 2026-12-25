@@ -786,3 +786,46 @@ fn a_look_changes_for_all_that_are_selected_and_loses_nothing(cx: &mut TestAppCo
     let undone = session.read_with(cx, |s, _| s.document().devices.get("a").unwrap().look.clone());
     assert_eq!(undone.as_deref(), Some("from-the-future"), "a look nobody here knows is kept");
 }
+
+#[gpui_kit::test]
+fn a_loose_picture_moves_and_a_locked_one_is_drawn_over(cx: &mut TestAppContext) {
+    let mut document = design();
+    let layer = document.layers.at(0).unwrap().id.clone();
+    let area = nexmap_model::Rect { x: -100., y: -100., width: 500., height: 300. };
+    let href = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    let mut plan = nexmap_model::CanvasObject::image(area, href.into(), layer).unwrap();
+    plan.id = "plan".into();
+    plan.locked = Some(true);
+    document.objects.insert(plan);
+    let (bench, cx) = bench(document, cx);
+    let session = session_of(&bench, cx);
+    let place = |cx: &mut VisualTestContext| {
+        session.read_with(cx, |s, _| s.document().objects.get("plan").map(|o| (o.x, o.y)).unwrap())
+    };
+    let (a, b) = (position(&bench, "a", cx), position(&bench, "b", cx));
+    let across = b.x - a.x;
+    // Above and left of both devices, on the picture alone.
+    let from = point(a.x - across * 0.35, a.y - across * 0.35);
+    let to = point(b.x + across * 0.4, b.y + across * 0.4);
+
+    drag(cx, from, to);
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+    settle(cx);
+    assert_eq!(place(cx), (-100., -100.));
+    assert_eq!(selected(&session, cx), HashSet::from(["a".into(), "b".into()]));
+
+    session.update(cx, |s, cx| {
+        s.edit("Unlock", cx, |d| {
+            let _ = d.objects.update("plan", |o| o.locked = None);
+        });
+    });
+    settle(cx);
+    let near = point(from.x + across * 0.3, from.y);
+    drag(cx, from, near);
+    cx.simulate_mouse_up(near, MouseButton::Left, Modifiers::default());
+    settle(cx);
+    assert!(place(cx).0 > -90., "{:?}", place(cx));
+    assert_eq!(selected(&session, cx), HashSet::from(["plan".into()]));
+    // What stands on it does not come along.
+    assert_eq!(x(&session, "a", cx), 0.);
+}

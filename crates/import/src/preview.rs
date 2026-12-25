@@ -2,11 +2,20 @@
 
 use std::collections::{HashMap, HashSet};
 
+use nexmap_engine::fit::check_link_among;
 use nexmap_model::{
     CanvasObject, Device, DeviceType, Document, Id, Interface, Layer, Link, LinkMode, MAX_COORD, Subnet, Vlan,
 };
 
-use crate::{Format, csv::Table, graph::Graph, kinds::fit_look, merge::Output, text::Notes, visio::Drawing};
+use crate::{
+    Format,
+    csv::Table,
+    graph::Graph,
+    kinds::fit_look,
+    merge::Output,
+    text::{Notes, thousands},
+    visio::Drawing,
+};
 
 /// What a change does to something the person may have typed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -258,6 +267,7 @@ impl Preview {
                 change.on = on;
             }
         }
+        report_misfits(&mut plan, document);
         self.changes = plan.changes;
         self.notes = plan.notes.into_lines();
         self.skipped = plan.skipped;
@@ -330,6 +340,62 @@ impl Preview {
     }
 }
 
+impl LinkValues {
+    fn set(&self, link: &mut Link) {
+        if let Some((port, name)) = self.source.clone() {
+            link.source_iface_id = Some(port);
+            link.source_interface = Some(name);
+        }
+        if let Some((port, name)) = self.target.clone() {
+            link.target_iface_id = Some(port);
+            link.target_interface = Some(name);
+        }
+        if self.trunk {
+            link.mode = Some(LinkMode::Trunk);
+        }
+        if self.confirmed {
+            link.inferred = None;
+        }
+    }
+}
+
+/// Says which links join ports no cable fits. They come in as they are: what was read says
+/// so, and the checks show them afterwards.
+fn report_misfits(plan: &mut Plan, document: &Document) {
+    let edits = || plan.changes.iter().flat_map(|change| &change.edits);
+    let new: HashMap<&str, &Device> = edits()
+        .filter_map(|edit| match edit {
+            Edit::AddDevice(device) => Some((device.id.as_str(), &**device)),
+            _ => None,
+        })
+        .collect();
+    let find = |id: &Id| new.get(id.as_str()).copied().or_else(|| document.devices.get(id.as_str()));
+    let (mut first, mut count) = (None, 0);
+    for edit in edits() {
+        let link = match edit {
+            Edit::AddLink(link) => (**link).clone(),
+            Edit::SetLink { id, values } => {
+                let Some(mut link) = document.links.get(id.as_str()).cloned() else { continue };
+                values.set(&mut link);
+                link
+            }
+            _ => continue,
+        };
+        if let Err(misfit) = check_link_among(find, &link) {
+            count += 1;
+            first.get_or_insert(misfit);
+        }
+    }
+    if let Some(misfit) = first {
+        let links = if count == 1 {
+            "1 link joins ports that do not fit. It is brought in as it is".to_owned()
+        } else {
+            format!("{} links join ports that do not fit. They are brought in as they are", thousands(count))
+        };
+        plan.notes.add(format!("{links}, and Checks shows how to put it right. {misfit}"));
+    }
+}
+
 fn apply_edit(document: &mut Document, edit: &Edit, layer: &Id, applied: &mut Applied) -> bool {
     match edit {
         Edit::AddDevice(device) => {
@@ -382,25 +448,7 @@ fn apply_edit(document: &mut Document, edit: &Edit, layer: &Id, applied: &mut Ap
             document.links.insert(Link { layer_id: layer.clone(), ..(**link).clone() });
             true
         }
-        Edit::SetLink { id, values } => document
-            .links
-            .update(id.as_str(), |link| {
-                if let Some((port, name)) = values.source.clone() {
-                    link.source_iface_id = Some(port);
-                    link.source_interface = Some(name);
-                }
-                if let Some((port, name)) = values.target.clone() {
-                    link.target_iface_id = Some(port);
-                    link.target_interface = Some(name);
-                }
-                if values.trunk {
-                    link.mode = Some(LinkMode::Trunk);
-                }
-                if values.confirmed {
-                    link.inferred = None;
-                }
-            })
-            .is_some(),
+        Edit::SetLink { id, values } => document.links.update(id.as_str(), |link| values.set(link)).is_some(),
         Edit::AddVlan(vlan) => {
             applied.vlans += 1;
             document.vlans.insert(vlan.clone()).is_none()

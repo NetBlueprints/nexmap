@@ -10,6 +10,7 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
+nexmap-engine.workspace = true
 nexmap-model.workspace = true
 regex = { version = "1.13.2", default-features = false, features = ["std", "perf", "unicode-case", "unicode-perl"] }
 thiserror = "2"

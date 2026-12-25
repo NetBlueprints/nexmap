@@ -3,7 +3,7 @@
 
 #![allow(clippy::unwrap_used)]
 
-use std::{cell::RefCell, rc::Rc, time::Duration};
+use std::{cell::RefCell, collections::HashSet, rc::Rc, time::Duration};
 
 use gpui_kit::{
     AppContext as _, Bounds, Entity, Modifiers, Pixels, TestAppContext, VisualTestContext,
@@ -648,4 +648,51 @@ fn both_designers_have_the_same_ways_in_and_out() {
             assert!(names.iter().any(|n| n.starts_with(want)), "{want} in {scope:?}");
         }
     }
+}
+
+#[gpui_kit::test]
+fn a_task_about_a_device_leads_back_to_it_and_outlives_it(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, |_| {});
+    let session = bench.draw(office(), cx);
+    let device = session
+        .read_with(cx, |s, _| s.document().devices.iter().find(|d| d.name == "FW-1").unwrap().id.clone());
+    let choose = |session: &Entity<Session>, cx: &mut VisualTestContext| {
+        session.update(cx, |s, cx| s.select([device.clone()].into(), false, cx));
+        settle(cx);
+    };
+    choose(&session, cx);
+    cx.dispatch_action(editor::AddTask);
+    settle(cx);
+    type_in(cx, "Renew the licence");
+    button(cx, "task-add");
+    let project = bench.shell.read_with(cx, |shell, cx| shell.project().unwrap().read(cx).id().clone());
+    let tasks = |cx: &mut VisualTestContext| {
+        settle(cx);
+        bench.store.read_with(cx, |store, _| store.now(|l| l.tasks(&project))).unwrap()
+    };
+    let task = tasks(cx).remove(0);
+    assert_eq!((task.title.as_str(), task.object.as_ref()), ("Renew the licence", Some(&device)));
+
+    let lead_back = |cx: &mut VisualTestContext| -> HashSet<Id> {
+        cx.dispatch_action(keys::GoHome);
+        settle(cx);
+        cx.dispatch_action(home::ShowTasks);
+        settle(cx);
+        button(cx, Box::leak(format!("at-{}", task.id).into_boxed_str()));
+        settle(cx);
+        let project =
+            bench.shell.read_with(cx, |shell, _| shell.project().cloned()).expect("an open project");
+        project.read_with(cx, |project, cx| project.session.read(cx).selection().clone())
+    };
+    assert_eq!(lead_back(cx), HashSet::from([device.clone()]));
+
+    // The device goes. The task stays, and so does everything else.
+    let project = bench.shell.read_with(cx, |shell, _| shell.project().cloned()).unwrap();
+    let session = project.read_with(cx, |project, _| project.session.clone());
+    // While something holds on to it, it cannot be opened again.
+    drop(project);
+    session.update(cx, |s, cx| s.edit("Delete", cx, |d| d.devices.retain(|d| d.name != "FW-1")));
+    press(cx, "secondary-s");
+    assert_eq!(lead_back(cx), HashSet::new());
+    assert_eq!(tasks(cx).len(), 1);
 }

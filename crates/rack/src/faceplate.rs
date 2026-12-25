@@ -4,10 +4,11 @@
 //! to suit the theme. Space is cut up from the outside in and every part is
 //! drawn inside its own piece, so nothing can land on a port.
 
+use nexmap_engine::fit::{Connector, PowerSize, connector};
 use nexmap_model::{Device, DeviceType, Id, Interface, Point, Rect};
 
 use crate::{
-    gear::{Side, has_word, is_cable_manager, is_power_port, is_power_shelf},
+    gear::{Side, has_word, is_cable_manager, is_power_shelf},
     layout::{UNIT_MM, face_size},
     placement::{Fixing, Slot},
 };
@@ -126,68 +127,25 @@ impl Socket {
         }
     }
 
-    /// What a port is, from its connector, then its name, then its speed.
+    /// How to draw what [`connector`] says a port takes. Something has to be drawn, so what
+    /// it cannot tell looks like the usual port of such a device.
     pub fn of(device: &Device, port: &Interface) -> Self {
-        if is_power_port(device, port) {
-            let named = |text: &str| text.to_ascii_lowercase().contains("c19");
-            return if named(&port.name) || port.kind.as_deref().is_some_and(named) {
-                Self::C19
-            } else {
-                Self::C13
-            };
-        }
-        let kind = port.kind.as_deref().unwrap_or_default().to_ascii_lowercase();
-        let any = |words: &[&str]| words.iter().any(|w| kind.contains(w));
-        let copper = any(&["rj45", "rj-45", "copper", "cat", "base-t", "twisted", "keystone"]);
-        let glass = any(&["sfp", "xfp", "optic", "fib", "dac", "aoc", "base-s", "base-l"])
-            || ["lc", "sc", "mpo", "mtp"].iter().any(|w| has_word(&kind, w));
-        let name = port.name.trim().to_ascii_lowercase();
-        let letters = name.trim_start_matches(|c: char| c.is_ascii_alphabetic());
-        let prefix = &name[..name.len() - letters.len()];
-        let numbered = letters.starts_with(|c: char| c.is_ascii_digit());
-
-        if device.device_type == DeviceType::PatchPanel {
-            let named_glass = matches!(prefix, "lc" | "sc" | "mpo" | "mtp") && !copper;
-            if matches!(prefix, "bnc" | "coax") || ["bnc", "coax"].iter().any(|w| has_word(&kind, w)) {
-                return Self::Coax;
-            }
-            return if glass || named_glass { Self::Fibre } else { Self::Keystone };
-        }
-        if copper {
-            return Self::Copper;
-        }
-        let speed = gigabits(&kind).max(gigabits(port.speed.as_deref().unwrap_or_default()));
-        let starts = |words: &[&str]| words.iter().any(|w| prefix.starts_with(w));
-        let wide = numbered
-            && (matches!(prefix, "fo" | "hu") || starts(&["forty", "hundred", "fourhundred"]))
-            || name.starts_with("et-")
-            || any(&["qsfp", "osfp"]);
-        let narrow = numbered
-            && (matches!(prefix, "te" | "twe" | "fif") || starts(&["tengig", "twentyfive", "fifty", "sfp"]))
-            || name.starts_with("xe-");
-        if wide || speed >= 40. {
-            Self::WideCage
-        } else if narrow || glass || speed >= 10. {
-            Self::Cage
-        } else {
-            Self::Copper
+        let is_panel = device.device_type == DeviceType::PatchPanel;
+        match connector(device, port) {
+            Connector::Power(power) if power.size == Some(PowerSize::C19) => Self::C19,
+            Connector::Power(_) => Self::C13,
+            Connector::Coax => Self::Coax,
+            Connector::Fibre | Connector::Cage | Connector::WideCage if is_panel => Self::Fibre,
+            _ if is_panel => Self::Keystone,
+            Connector::WideCage => Self::WideCage,
+            Connector::Cage | Connector::Fibre | Connector::Network { fast: true } => Self::Cage,
+            _ => Self::Copper,
         }
     }
 
     fn is_pluggable(self) -> bool {
         matches!(self, Self::Cage | Self::WideCage)
     }
-}
-
-/// The largest "10G", "25 Gb" or similar in a text.
-fn gigabits(text: &str) -> f64 {
-    let mut best = 0f64;
-    for (i, _) in text.match_indices(['g', 'G']) {
-        let before = text[..i].trim_end();
-        let start = before.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.').len();
-        best = best.max(before[start..].parse().unwrap_or(0.));
-    }
-    best
 }
 
 /// A port on a face. This is both where it is drawn and where it can be pressed.

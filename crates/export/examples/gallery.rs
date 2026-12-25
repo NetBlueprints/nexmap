@@ -4,6 +4,7 @@
 
 use std::{collections::HashMap, error::Error, fs, path::PathBuf, time::Instant};
 
+use nexmap_engine::LengthUnit;
 use nexmap_export::{
     Export, config, csv,
     diagram::{self, DiagramOptions},
@@ -77,7 +78,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     save("inventory.csv", csv::inventory(&design, &whole))?;
     save("links.csv", csv::links(&design, &whole))?;
     save("rules.csv", csv::rules(&design))?;
-    save("cables.csv", csv::cable_schedule(&design, all))?;
+    save("cables.csv", csv::cable_schedule(&design, all, LengthUnit::Metres))?;
     save("power-cords.csv", csv::power_cords(&design, all))?;
     save("power-strips.csv", csv::power_sources(&design, all))?;
     save("bill-of-materials.csv", csv::bill_of_materials(&design, all))?;
@@ -95,7 +96,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     save("rack.png", racks::elevation_png(&design, all, &front, 0.8)?)?;
     save("rack.svg", racks::elevation_svg(&design, all, &front))?;
     save("rack.pdf", racks::elevation_pdf(&design, all, &front, Paper::A4))?;
-    save("install-packet.pdf", racks::install_packet(&design, all, Paper::A4, "2026-03-14"))?;
+    save(
+        "install-packet.pdf",
+        racks::install_packet(&design, all, Paper::A4, "2026-03-14", LengthUnit::Metres),
+    )?;
 
     let fields = Fields { qr: true, ..Fields::default() };
     let every = LabelScope::All;

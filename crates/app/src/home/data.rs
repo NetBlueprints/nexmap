@@ -27,6 +27,8 @@ pub struct Snapshot {
     pub folders: Vec<Folder>,
     pub tags: Vec<Tag>,
     pub tasks: Vec<Task>,
+    /// The names of the devices that tasks are about, by project and device.
+    pub about: HashMap<(Id, Id), String>,
     pub drafts: Vec<DraftInfo>,
     pub copies: Vec<CopyFile>,
     pub activity: Vec<Activity>,
@@ -38,12 +40,19 @@ impl Snapshot {
         let projects: Vec<_> =
             library.projects(&ProjectFilter::default())?.into_iter().map(Arc::new).collect();
         let trashed = library.projects(&ProjectFilter { trashed: true, ..Default::default() })?;
-        let mut tasks = Vec::new();
+        let (mut tasks, mut about) = (Vec::new(), HashMap::new());
         for project in projects.iter().filter(|p| p.tasks > 0 && !p.locked) {
             match library.tasks(&project.id) {
                 // Locked or deleted since the list was read. The next read will agree.
                 Err(Error::Locked | Error::NotFound(_)) => {}
-                found => tasks.extend(found?),
+                found => {
+                    let found = found?;
+                    if found.iter().any(|task| task.object.is_some()) {
+                        let names = library.task_objects(&project.id)?.into_iter();
+                        about.extend(names.map(|(id, name)| ((project.id.clone(), id), name)));
+                    }
+                    tasks.extend(found);
+                }
             }
         }
         let mut this = Self {
@@ -52,6 +61,7 @@ impl Snapshot {
             folders: library.folders()?,
             tags: library.tags()?,
             tasks,
+            about,
             drafts: library.drafts()?,
             copies: library.copies()?,
             activity: library.activity(None, 8)?,

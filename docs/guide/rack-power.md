@@ -23,6 +23,8 @@ Choose a device. Under **Power** in its details:
 
 With several devices chosen, you set their feeds together. Gear from the library comes with a usual power draw. Change it if you know better.
 
+You can also draw a cable from an outlet to a power inlet, such as a port you named `PSU-A`, to record it. The plugs have to [fit](rack-cabling.md#what-fits-what). NexMap still works out its own list of cords, and gear from the library does not show its power inlets as ports.
+
 ## Power strips
 
 Add strips from **Power and cable** in the library. A new strip takes the feed the rack has fewer of. Then fill in its **Rating, A** and **Volts** from the label on the strip, and choose **Single-phase** or **Three-phase**. For three phases, the volts are between two lines.

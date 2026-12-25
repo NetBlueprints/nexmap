@@ -2,6 +2,36 @@
 
 Notable changes, newest first. Versions follow [Semantic Versioning](https://semver.org).
 
+## 0.3.1
+
+Things that did not work as they should, and cable lengths in metres.
+
+- **Help opens the user guide**, a page for everything NexMap does.
+- **Only ports that fit can be joined.** A power inlet or outlet does not take a network
+  cable, an RJ45 jack does not take fibre, and a C13 outlet does not take a C20 inlet.
+  Ports that do not fit the cable in your hand are faded, and NexMap says what would work.
+  If it cannot tell what a port is, it lets you. Cables and links like that in older files
+  stay as they are, and the checks and the rack suggestions help to put them right.
+- **Cable lengths are in metres or feet**, wherever they are shown, typed, listed and
+  exported. NexMap goes by your computer's region, and a setting changes it. Files hold the
+  same lengths as before. The column in the exported cable list is called `length_m` or
+  `length_ft`.
+- **Open issues** in the library now counts what the checks find in each project. It counts
+  in the background, and says when it cannot know, as with protected projects.
+- **Tasks about a device.** Right-click a device and choose **Add a task**. The task shows the
+  device's name and leads back to it.
+- **Single points of failure** mean the same everywhere: devices whose loss cuts others off
+  from the way out. The soundness score now goes by how much each one cuts off, so your
+  only firewall counts for more than a switch with two desks. Scores will change. A router
+  between your firewall and your provider now counts, and your provider does not.
+- A picture that is not locked can be dragged. A locked one shows a padlock, and you can
+  draw over it.
+- **Set gateway** no longer takes your own firewall for the gateway of a line to your
+  provider. It takes the far end, or leaves it to you.
+- Imports understand every name the app shows for types and looks, and the headings
+  **Range**, **From device** and **To device**. Status, serial number, asset tag, owner and
+  warranty are read back from an exported device list.
+
 ## 0.3.0
 
 Many more things to draw, new versions from inside the app, and a promise about your

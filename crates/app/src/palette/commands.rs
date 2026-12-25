@@ -161,6 +161,7 @@ commands! {
         "Arrange in rows" Topology Nothing "auto layout automatic hierarchy" => e::ArrangeInRows;
         "Add a device" Plus Nothing "new insert" => e::AddDevice;
         "Add a backup beside it" Duplicate Device "redundant twin spare resilience" => e::AddTwin;
+        "Add a task about this device" Tasks Device "to do reminder work job" => e::AddTask;
         "Assign addresses" Address Nothing "auto ip automatic every device" => e::AssignAddresses;
         "Segment into a subnet" Address Selection "new network range group" => e::SegmentSelection;
         "Address the ports" Port Nothing "interfaces ip automatic fill in" => e::AddressPorts;
@@ -275,7 +276,7 @@ commands! {
         "Wire a patch panel front to back" PatchPanel Selection "pass through faces couple" => rack::WirePanel;
         "Patch from the diagram" Cable Nothing "links cables make add" => rack::PatchFromDiagram;
         "Paste a parts list" Paste Nothing "mount add gear bill of materials" => rack::PasteParts;
-        "Estimate cable lengths" Measure Nothing "feet missing" => rack::EstimateLengths;
+        "Estimate cable lengths" Measure Nothing "feet metres meters missing" => rack::EstimateLengths;
         "Show the cable schedule" Table Nothing "list patch cables" => rack::ShowCables;
         "Show the power cords" Power Nothing "schedule list outlets" => rack::ShowCords;
         "Show the power strips" Ups Nothing "schedule list pdu load" => rack::ShowStrips;

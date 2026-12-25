@@ -56,6 +56,7 @@ actions!(
         ToggleDevice,
         OpenMenu,
         AddTwin,
+        AddTask,
         AssignAddresses,
         SegmentSelection,
         AddressPorts,

@@ -609,6 +609,8 @@ fn fill(root: &Path) -> Result<(), Error> {
         tags.insert(name, library.create_tag(name, &series_word(i))?);
     }
 
+    // So that the numbers below stay as they are.
+    library.begin_counting(env!("CARGO_PKG_VERSION"))?;
     for sample in &SAMPLES {
         let password = (sample.name == "Vault room").then_some("an invented password");
         let folder = folders.get(sample.folder);

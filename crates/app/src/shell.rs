@@ -19,8 +19,9 @@ use gpui_kit::{
     *,
 };
 use nexmap_art::Icon;
+use nexmap_engine::topology::display_name;
 use nexmap_library::{
-    Error, Library, NewProject, OnConflict, Opened, VersionReason, read_file, read_own_file,
+    Error, Library, NewProject, NewTask, OnConflict, Opened, VersionReason, read_file, read_own_file,
 };
 use nexmap_model::{Document, Id};
 use nexmap_plan::templates;
@@ -611,7 +612,14 @@ impl Shell {
                     Ok((opened, earlier)) => {
                         let session = this.welcome(opened, store, window, cx);
                         session.update(cx, |session, cx| match (then, earlier) {
-                            (Then::Select(object), _) => session.select(HashSet::from([object]), false, cx),
+                            (Then::Select(object), _) => {
+                                if holds(session.document(), &object) {
+                                    session.select(HashSet::from([object]), false, cx);
+                                } else {
+                                    let text = "What this is about is no longer in the design.";
+                                    window.push_notification(Notification::info(text), cx);
+                                }
+                            }
                             (_, Some(earlier)) => {
                                 session.edit("Restore version", cx, |document| *document = earlier);
                             }
@@ -828,6 +836,81 @@ impl Shell {
         self.enter(Some(project), session, window, cx);
     }
 
+    /// Asks for a task about a device, and puts it with the project's others.
+    fn add_task(&mut self, device: &Id, window: &mut Window, cx: &mut Context<Self>) {
+        let Stage::Design(design) = &self.stage else { return };
+        let (Some(project), Some(store)) = (&design.project, Store::global(cx)) else {
+            // The library keeps tasks by project, and this is in none.
+            return warn("Save this design as a project first. Tasks are kept with the project.", window, cx);
+        };
+        let project = project.read(cx).id().clone();
+        let session = design.session.read(cx);
+        let Some(name) = session.document().devices.get(device.as_str()).map(|d| display_name(d).to_owned())
+        else {
+            return;
+        };
+        let (device, shell) = (device.clone(), cx.weak_entity());
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder("What is there to do?"));
+        input.update(cx, |input, cx| input.focus(window, cx));
+        window.open_dialog(cx, move |dialog, _, _| {
+            let add = {
+                let (input, store) = (input.clone(), store.clone());
+                let (project, device, shell) = (project.clone(), device.clone(), shell.clone());
+                move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                    let title = input.read(cx).value().trim().to_owned();
+                    if title.is_empty() {
+                        return false;
+                    }
+                    let new = NewTask { title, object: Some(device.clone()), ..Default::default() };
+                    let project = project.clone();
+                    let made = store.update(cx, |store, cx| {
+                        store.write(cx, move |l| l.add_task(&project, &new).map(drop))
+                    });
+                    let _ = shell.update(cx, |_, cx| {
+                        cx.spawn_in(window, async move |this, cx| {
+                            let made = made.await;
+                            let _ = this.update_in(cx, |_, window, cx| match made {
+                                Ok(()) => {
+                                    let text = "Task added. You find it under Tasks in the project library.";
+                                    window.push_notification(Notification::success(text), cx);
+                                }
+                                Err(error) => {
+                                    warn(format!("The task was not added. {error}"), window, cx);
+                                }
+                            });
+                        })
+                        .detach();
+                    });
+                    true
+                }
+            };
+            dialog
+                .title(format!("Add a task about {name}"))
+                .w(px(440.))
+                .child(div().pt_2().child(Input::new(&input).aria_label("What is there to do?")))
+                .footer(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .gap_2()
+                        .child(
+                            Button::new("task-cancel")
+                                .label("Cancel")
+                                .on_click(|_, window, cx| window.close_dialog(cx)),
+                        )
+                        .child(Button::new("task-add").primary().label("Add the task").on_click({
+                            let add = add.clone();
+                            move |event, window, cx| {
+                                if add(event, window, cx) {
+                                    window.close_dialog(cx);
+                                }
+                            }
+                        })),
+                )
+                .on_ok(add)
+        });
+    }
+
     fn enter(
         &mut self,
         project: Option<Entity<Project>>,
@@ -854,6 +937,7 @@ impl Shell {
                 }
                 WorkbenchEvent::Configs => this.export_as(transfer::Kind::Configs, window, cx),
                 WorkbenchEvent::Labels => this.export_as(transfer::Kind::Labels, window, cx),
+                WorkbenchEvent::AddTask(device) => this.add_task(device, window, cx),
                 WorkbenchEvent::Import => {
                     this.transfer.update(cx, |transfer, cx| transfer.import(None, window, cx));
                 }
@@ -1195,6 +1279,16 @@ impl Shell {
             }
         }
     }
+}
+
+/// Whether a design has something with this id that a person can go to.
+fn holds(document: &Document, id: &Id) -> bool {
+    let id = id.as_str();
+    document.devices.contains(id)
+        || document.racks.contains(id)
+        || document.subnets.contains(id)
+        || document.objects.contains(id)
+        || document.links.contains(id)
 }
 
 /// What to do once a project is open.

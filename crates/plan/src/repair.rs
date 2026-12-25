@@ -200,17 +200,12 @@ impl<'a> Work<'a> {
         for _ in 0..ROUNDS {
             let mut plan = plan_hardening(&self.doc);
             if let Some(only) = only {
-                plan.twins.retain(|t| t.device == *only);
-                plan.external.retain(|id| id == only);
+                plan.retain(|t| t.device == *only);
             }
-            for id in &plan.external {
-                let name = self.name(id);
-                self.leave(format!("{name} is outside your design. A second provider is yours to choose."));
-            }
-            if plan.twins.is_empty() {
+            if plan.is_empty() {
                 break;
             }
-            self.copy(&plan.twins);
+            self.copy(&plan);
         }
     }
 

@@ -248,7 +248,10 @@ fn a_web_project_that_an_early_version_had_in_its_library_goes_on_opening() {
 fn every_released_version_has_its_files() {
     let changelog = include_str!("../../../CHANGELOG.md");
     let released = changelog.lines().filter_map(|line| line.strip_prefix("## ")).filter(|version| {
-        version.starts_with(|c: char| c.is_ascii_digit()) && *version != env!("CARGO_PKG_VERSION")
+        // Notes for the next one may be written before it is made.
+        let numbers = |v: &str| v.split('.').map(|n| n.parse().unwrap_or(0)).collect::<Vec<u32>>();
+        version.starts_with(|c: char| c.is_ascii_digit())
+            && numbers(version) < numbers(env!("CARGO_PKG_VERSION"))
     });
     for version in released {
         assert!(

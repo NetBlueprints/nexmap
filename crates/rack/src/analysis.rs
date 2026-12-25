@@ -116,6 +116,7 @@ impl<'a> CableCounts<'a> {
 
 #[cfg(test)]
 mod tests {
+    use nexmap_engine::LengthUnit;
     use nexmap_model::{DeviceType::*, Rack, *};
 
     use super::*;
@@ -216,7 +217,7 @@ mod tests {
             assert!(path.points.iter().all(|p| p.x.is_finite() && p.y.is_finite()));
         }
         for scope in [Scope::All, Scope::Rack("r0")] {
-            cable_rows(doc, scope);
+            cable_rows(doc, scope, LengthUnit::Feet);
             power_cord_rows(doc, scope);
             power_source_rows(doc, scope);
             bill_of_materials(doc, scope);
@@ -229,11 +230,11 @@ mod tests {
         if let Some(space) = placement::Space::in_document(doc, "r2") {
             parts_list::plan(&space, &parts_list::parse("2x server\nPDU\nvertical cable manager").unwrap());
         }
-        patching::plan_patches(doc).apply(doc);
+        patching::plan_patches(doc, LengthUnit::Metres).apply(doc);
         onto_diagram::plan(doc).apply(doc);
         for suggestion in analysis.suggestions {
             if let Some(fix) = suggestion.fix {
-                fix.apply(doc);
+                fix.apply(doc, LengthUnit::Metres);
             }
         }
         analyse(doc, focus);
@@ -274,7 +275,9 @@ mod tests {
         }
         time(
             "cable schedule",
-            Box::new(|| drop(crate::schedules::cable_rows(&doc, crate::schedules::Scope::All))),
+            Box::new(|| {
+                drop(crate::schedules::cable_rows(&doc, crate::schedules::Scope::All, LengthUnit::Feet))
+            }),
         );
     }
 

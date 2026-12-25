@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
-use nexmap_model::{DeviceType, Document, Id, LinkMode};
+use nexmap_model::{Device, DeviceType, Document, Id, LinkMode};
 
 use crate::{
     graph::{Edge, Graph},
@@ -18,7 +18,7 @@ pub struct HealthReport {
     pub issues: Vec<Issue>,
     /// Topology soundness, 0 to 100.
     pub score: u8,
-    /// Devices whose loss would split the network.
+    /// Devices whose loss cuts others off, worst first: those of [`single_points`].
     pub single_points: Vec<Id>,
     /// Links whose loss alone would split the network.
     pub critical_links: Vec<Id>,
@@ -30,19 +30,31 @@ pub struct HealthReport {
     pub scan_derived: bool,
 }
 
+/// What a single point of failure takes off the score when it cuts everything else off.
+/// One that cuts off less takes that much less, so an access switch with two desks on it
+/// does not weigh as much as the only firewall.
+pub const SINGLE_POINT_COST: usize = 25;
+/// What each port channel whose links disagree takes off.
+pub const CONFLICT_COST: usize = 5;
+/// What being in separate pieces takes off.
+pub const FRAGMENTED_COST: usize = 10;
+
 /// Scores the design and lists the risks that lower the score.
 pub fn analyze_health(document: &Document) -> HealthReport {
     let graph = Graph::new(document);
     let devices = graph.devices();
-    let cuts = find_cuts(graph.all_edges(), 0..devices.len());
+    let bridges = find_cuts(graph.all_edges(), 0..devices.len()).bridges;
 
     let mut issues = Vec::new();
-    let mut single_points = Vec::new();
-    for (device, _) in devices.iter().zip(&cuts.splits).filter(|(_, splits)| **splits) {
-        single_points.push(device.id.clone());
-        let message =
-            format!("{} is a single point of failure. Losing it splits the network.", display_name(device));
-        issues.push(Issue::new(Code::SinglePointOfFailure, message, [&device.id]));
+    let points = single_points_in(&graph);
+    for point in &points {
+        let name = graph.position(point.device.as_str()).map_or("A device", |i| display_name(devices[i]));
+        let others = match point.isolates {
+            1 => "1 device".to_owned(),
+            n => format!("{n} devices"),
+        };
+        let message = format!("{name} is a single point of failure. Losing it cuts off {others}.");
+        issues.push(Issue::new(Code::SinglePointOfFailure, message, [&point.device]));
     }
 
     let components = graph.components();
@@ -56,11 +68,15 @@ pub fn analyze_health(document: &Document) -> HealthReport {
         issues.push(Issue::new(Code::Fragmented, message, []));
     }
 
+    let yours = |&i: &usize| !graph.edges(i).is_empty() && !is_outside(&devices[i].device_type);
+    let others = (0..devices.len()).filter(yours).count().saturating_sub(1).max(1);
+    let cut_off = points.iter().fold(0usize, |sum, p| sum.saturating_add(p.isolates.min(others)));
+    let lost = cut_off.saturating_mul(SINGLE_POINT_COST).div_ceil(others);
     let conflicts = conflicting_bundles(document);
     let score = 100usize
-        .saturating_sub(single_points.len().saturating_mul(8))
-        .saturating_sub(conflicts.len().saturating_mul(5))
-        .saturating_sub(if segments > 1 { 10 } else { 0 });
+        .saturating_sub(lost)
+        .saturating_sub(conflicts.len().saturating_mul(CONFLICT_COST))
+        .saturating_sub(if segments > 1 { FRAGMENTED_COST } else { 0 });
     let conflicting_links = conflicts.iter().flat_map(|issue| issue.objects.clone()).collect();
     issues.extend(conflicts);
 
@@ -74,8 +90,8 @@ pub fn analyze_health(document: &Document) -> HealthReport {
     HealthReport {
         issues,
         score: score as u8,
-        single_points,
-        critical_links: cuts.bridges.iter().map(|&link| graph.links()[link].id.clone()).collect(),
+        single_points: points.into_iter().map(|p| p.device).collect(),
+        critical_links: bridges.iter().map(|&link| graph.links()[link].id.clone()).collect(),
         conflicting_links,
         segments,
         scan_derived,
@@ -125,9 +141,12 @@ pub struct SinglePoint {
     pub isolates: usize,
 }
 
-/// Devices whose failure cuts others off from every way out of the network,
-/// worst first. This is stricter about direction than [`analyze_health`]: a
-/// device beyond the edge is not cut off by losing the edge.
+/// Devices whose failure cuts others off, worst first. The one meaning of a single point
+/// of failure: the score, the rule, the stress test and planned backups all go by it.
+///
+/// Cut off is losing every way out, so a provider beyond the edge is not cut off by losing
+/// the edge. In a design that draws no way out, it is losing the larger part of the network.
+/// Providers and clouds are not listed: see [`is_outside`].
 pub fn single_points(document: &Document) -> Vec<SinglePoint> {
     single_points_in(&Graph::new(document))
 }
@@ -138,11 +157,19 @@ pub(crate) fn single_points_in(graph: &Graph) -> Vec<SinglePoint> {
         .devices()
         .iter()
         .zip(isolates)
-        .filter(|(_, isolates)| *isolates > 0)
+        .filter(|(device, isolates)| *isolates > 0 && !is_outside(&device.device_type))
         .map(|(device, isolates)| SinglePoint { device: device.id.clone(), isolates })
         .collect();
     points.sort_by(|a, b| b.isolates.cmp(&a.isolates).then_with(|| a.device.cmp(&b.device)));
     points
+}
+
+/// Whether a device stands for something outside the design, such as a provider. A second
+/// one is a decision and not a drawing fix, so it is never a single point of failure here.
+/// The stress test can still fail it.
+pub fn is_outside(kind: &DeviceType) -> bool {
+    use DeviceType::*;
+    matches!(kind, Isp | Cloud | Vpc | CloudSubnet | Cdn)
 }
 
 /// How many single points of failure there would be with one device gone.
@@ -153,16 +180,14 @@ pub(crate) fn weak_points_without(graph: &Graph, gone: usize) -> usize {
             edges[edge.to].retain(|e| e.to != gone);
         }
     }
-    cut_off_by_each(graph, edges).into_iter().filter(|n| *n > 0).count()
+    let outside = |i: usize| is_outside(&graph.devices()[i].device_type);
+    cut_off_by_each(graph, edges).into_iter().enumerate().filter(|&(i, n)| n > 0 && !outside(i)).count()
 }
 
-/// How many devices each device cuts off from every exit when it fails.
+/// How many devices each device cuts off when it fails.
 fn cut_off_by_each(graph: &Graph, mut edges: Vec<Vec<Edge>>) -> Vec<usize> {
-    let exits = exits(graph, &edges);
-    let root = graph.devices().len();
-    if exits.is_empty() {
-        return vec![0; root];
-    }
+    let exits = exits(graph.devices(), &edges);
+    let (root, drawn) = (graph.devices().len(), !exits.is_empty());
     // Joining every exit to one extra root turns "cut off from all exits" into
     // the ordinary cut-vertex question.
     edges.push(Vec::with_capacity(exits.len()));
@@ -171,49 +196,73 @@ fn cut_off_by_each(graph: &Graph, mut edges: Vec<Vec<Edge>>) -> Vec<usize> {
         edges[root].push(Edge { to: exit, link });
         edges[exit].push(Edge { to: root, link });
     }
-    let mut isolates = find_cuts(&edges, [root]).isolates;
-    isolates.truncate(root);
-    isolates
+    let cuts = find_cuts(&edges, std::iter::once(root).chain(0..root));
+    let of = |i: usize| match drawn {
+        true if cuts.start[i] == root => cuts.isolates[i],
+        // This part had no way out to begin with.
+        true => 0,
+        false => cuts.breaks_off[i],
+    };
+    (0..root).map(of).collect()
 }
 
-/// Where the network ends: devices that lead outside, or without any, the
-/// best-connected ones.
-fn exits(graph: &Graph, edges: &[Vec<Edge>]) -> Vec<usize> {
-    let linked: Vec<usize> = (0..graph.devices().len()).filter(|&i| !edges[i].is_empty()).collect();
-    let leads_out: Vec<usize> =
-        linked.iter().copied().filter(|&i| is_exit(&graph.devices()[i].device_type)).collect();
-    if !leads_out.is_empty() {
-        return leads_out;
-    }
-    let degree = |i: &usize| edges[*i].iter().map(|e| e.to).collect::<HashSet<_>>().len();
-    let degrees: Vec<usize> = linked.iter().map(degree).collect();
-    let most = degrees.iter().copied().max().unwrap_or(0);
-    linked.into_iter().zip(degrees).filter(|(_, degree)| *degree == most).map(|(i, _)| i).collect()
-}
-
-fn is_exit(kind: &DeviceType) -> bool {
+/// Where a design meets the outside world: the devices a way out leads to.
+///
+/// In a part that draws its way to the internet only that counts: a firewall behind a dead
+/// provider gets nobody out. Failing that it is a carrier's cloud, and failing that every
+/// device at the edge, such as a router or firewall. A part with none of these has no exit.
+pub fn exits(devices: &[&Device], edges: &[Vec<Edge>]) -> Vec<usize> {
     use DeviceType::*;
-    matches!(
-        kind,
-        Isp | Modem
-            | Ont
-            | SatelliteTerminal
-            | InternetGateway
-            | NatGateway
-            | VpnGateway
-            | Router
-            | SdwanEdge
-            | CellularRouter
-            | Firewall
-            | LoadBalancer
-    )
+    let kind = |i: usize| &devices[i].device_type;
+    let linked: Vec<usize> = (0..devices.len()).filter(|&i| !edges[i].is_empty()).collect();
+    let of =
+        |wanted: &dyn Fn(usize) -> bool| linked.iter().copied().filter(|&i| wanted(i)).collect::<Vec<_>>();
+    let internet = of(&|i| match kind(i) {
+        Isp => true,
+        // Handing off to a drawn provider makes it part of the way out, not an exit.
+        Modem | Ont | SatelliteTerminal | InternetGateway => !edges[i].iter().any(|e| *kind(e.to) == Isp),
+        _ => false,
+    });
+    let clouds = of(&|i| *kind(i) == Cloud);
+    let edge = of(&|i| {
+        matches!(
+            kind(i),
+            Modem
+                | Ont
+                | SatelliteTerminal
+                | InternetGateway
+                | NatGateway
+                | VpnGateway
+                | Router
+                | SdwanEdge
+                | CellularRouter
+                | Firewall
+                // The way in to an application drawn on its own.
+                | LoadBalancer
+        )
+    });
+    let mut settled = vec![false; devices.len()];
+    let mut exits = Vec::new();
+    for found in [internet, clouds, edge] {
+        let found: Vec<usize> = found.into_iter().filter(|&i| !settled[i]).collect();
+        let mut stack = found.clone();
+        exits.extend(found);
+        while let Some(at) = stack.pop() {
+            if !std::mem::replace(&mut settled[at], true) {
+                stack.extend(edges[at].iter().map(|e| e.to).filter(|&to| !settled[to]));
+            }
+        }
+    }
+    exits
 }
 
 struct Cuts {
-    /// Whether losing the device splits its piece of the network.
-    splits: Vec<bool>,
-    /// Devices cut off from the search's starting point by losing this one.
+    /// The starting point each device was found from.
+    start: Vec<usize>,
+    /// Devices cut off from the starting point by losing this one.
     isolates: Vec<usize>,
+    /// Devices outside the largest part that is left by losing this one.
+    breaks_off: Vec<usize>,
     /// Links whose loss alone splits the network, in document order.
     bridges: Vec<usize>,
 }
@@ -227,14 +276,20 @@ fn find_cuts(edges: &[Vec<Edge>], starts: impl IntoIterator<Item = usize>) -> Cu
         via: usize,
         next: usize,
         size: usize,
-        children: usize,
     }
     const UNSEEN: usize = usize::MAX;
 
     let mut found = vec![UNSEEN; edges.len()];
     let mut low = vec![UNSEEN; edges.len()];
-    let mut cuts =
-        Cuts { splits: vec![false; edges.len()], isolates: vec![0; edges.len()], bridges: Vec::new() };
+    let mut cuts = Cuts {
+        start: vec![UNSEEN; edges.len()],
+        isolates: vec![0; edges.len()],
+        breaks_off: vec![0; edges.len()],
+        bridges: Vec::new(),
+    };
+    // Of the parts below each device that only it holds on to.
+    let mut largest = vec![0; edges.len()];
+    let mut piece = Vec::new();
     let mut time = 0;
     let mut stack: Vec<Visit> = Vec::new();
     for start in starts {
@@ -245,9 +300,10 @@ fn find_cuts(edges: &[Vec<Edge>], starts: impl IntoIterator<Item = usize>) -> Cu
             found[device] = time;
             low[device] = time;
             time += 1;
-            stack.push(Visit { device, via, next: 0, size: 1, children: 0 });
+            stack.push(Visit { device, via, next: 0, size: 1 });
         };
         enter(&mut stack, &mut found, &mut low, start, usize::MAX);
+        piece.clear();
         while let Some(visit) = stack.last_mut() {
             let device = visit.device;
             if let Some(edge) = edges[device].get(visit.next) {
@@ -256,7 +312,6 @@ fn find_cuts(edges: &[Vec<Edge>], starts: impl IntoIterator<Item = usize>) -> Cu
                     continue;
                 }
                 if found[edge.to] == UNSEEN {
-                    visit.children += 1;
                     enter(&mut stack, &mut found, &mut low, edge.to, edge.link);
                 } else {
                     low[device] = low[device].min(found[edge.to]);
@@ -264,20 +319,27 @@ fn find_cuts(edges: &[Vec<Edge>], starts: impl IntoIterator<Item = usize>) -> Cu
                 continue;
             }
             let Some(done) = stack.pop() else { break };
-            let Some(parent) = stack.last_mut() else {
-                cuts.splits[device] = done.children > 1;
-                break;
-            };
+            cuts.start[device] = start;
+            piece.push(device);
+            let Some(parent) = stack.last_mut() else { break };
             parent.size += done.size;
             low[parent.device] = low[parent.device].min(low[device]);
             if low[device] > found[parent.device] {
                 cuts.bridges.push(done.via);
             }
-            if parent.via != usize::MAX && low[device] >= found[parent.device] {
-                cuts.splits[parent.device] = true;
+            if low[device] >= found[parent.device] {
                 cuts.isolates[parent.device] += done.size;
+                largest[parent.device] = largest[parent.device].max(done.size);
             }
         }
+        for &device in &piece {
+            let others = piece.len() - 1;
+            let left = largest[device].max(others - cuts.isolates[device]);
+            // One device on its own is no network, so then all have lost it.
+            cuts.breaks_off[device] = if left == 1 && others > 1 { others } else { others - left };
+        }
+        // Nothing is cut off from the starting point by itself.
+        cuts.isolates[start] = 0;
     }
     cuts.bridges.sort_unstable();
     cuts

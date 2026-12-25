@@ -357,7 +357,7 @@ fn harbour() -> Document {
             _ => (find(&d, "patch-02", "rack-a", i), find(&d, "access-02", "rack-a", i)),
         };
         if let (Some(a), Some(b)) = ends
-            && let Ok(id) = connect(&mut d, a, b, colours[i % 4])
+            && let Ok(id) = connect(&mut d, a, b, colours[i % 4], nexmap_engine::LengthUnit::Metres)
         {
             d.rack_cables.update(id.as_str(), |c: &mut RackCable| {
                 c.label = Some(format!("HH-{:03}", i + 1));

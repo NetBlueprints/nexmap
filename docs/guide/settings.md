@@ -28,6 +28,7 @@ Open them with <kbd>Ctrl</kbd>+<kbd>,</kbd> (<kbd>Cmd</kbd>+<kbd>,</kbd> on a Ma
 | **New links run** | Straight, Right-angled, Curved | Links you already have stay as they are. |
 | **Arrows on new links** | None, One end, Both ends | |
 | **Map of the design** | On, off | In the corner, when part of the drawing is out of sight. |
+| **Cable lengths** | Follow my system, Metres, Feet | What the racks, lists, labels and exports show, and what you type. The first goes by your computer's region. |
 
 Resetting this section also forgets which [looks](devices.md#choose-a-look) you chose last.
 

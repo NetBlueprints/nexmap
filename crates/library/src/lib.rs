@@ -28,7 +28,7 @@ mod versions;
 
 pub use error::{Error, Result};
 pub use files::MAX_FILE_BYTES;
-pub use library::{Library, Places};
+pub use library::{Library, Places, Uncounted};
 pub use origin::check_replaceable;
 pub use retention::{MAX_AUTOMATIC, MAX_NAMED};
 pub use session::{OpenProject, read_file, read_own_file};

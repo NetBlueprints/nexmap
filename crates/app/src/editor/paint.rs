@@ -13,7 +13,7 @@ use gpui_kit::{
     fill, font, outline, point, px, rgb, size,
 };
 use nexmap_art::{Icon, VIEW, model};
-use nexmap_model::{Document, Id, ObjectContent, Point, Rect};
+use nexmap_model::{CanvasObject, Document, Id, ObjectContent, Point, Rect};
 use nexmap_plan::{
     align::{Axis, Guide},
     blast::Blast,
@@ -368,6 +368,13 @@ pub fn paint(
         }
         if look.selection.contains(&card.id) {
             pen.window.paint_quad(outline(area, paper.spark, BorderStyle::Solid));
+        }
+        // Always there, because a locked picture is drawn over and a loose one moves.
+        let on_locked = |o: &CanvasObject| {
+            o.locked == Some(true) || look.document.layers.get(o.layer_id.as_str()).is_some_and(|l| l.locked)
+        };
+        if object.is_some_and(on_locked) {
+            padlock(&mut pen, area.inset(px(6.)), px(16.), paper.muted, cx);
         }
     }
     for zone in scene.zones.iter().filter(|z| widen(z.area, 4.).intersects(&visible)) {
@@ -782,6 +789,13 @@ fn words(
     }
 }
 
+/// The sign for something locked in place, at its top right corner.
+fn padlock(pen: &mut Pen, area: Bounds<Pixels>, side: Pixels, colour: Hsla, cx: &mut App) {
+    let at = Bounds { origin: point(area.right() - side, area.top()), size: size(side, side) };
+    let path = format!("signal/{}.svg", Icon::Lock.slug());
+    let _ = pen.window.paint_svg(at, path.into(), None, TransformationMatrix::unit(), colour, cx);
+}
+
 /// Small signs on a device: its lock, its place on a path, and whether it is down.
 fn marks(
     pen: &mut Pen,
@@ -795,9 +809,7 @@ fn marks(
     let zoom = pen.view.scale;
     if node.locked && (chosen || zoom > 0.6) {
         let side = px((13. * zoom).clamp(10., 18.) as f32);
-        let at = Bounds { origin: point(area.right() - side, area.top()), size: size(side, side) };
-        let path = format!("signal/{}.svg", Icon::Lock.slug());
-        let _ = pen.window.paint_svg(at, path.into(), None, TransformationMatrix::unit(), paper.muted, cx);
+        padlock(pen, area, side, paper.muted, cx);
     }
     if let Some(stress) = &look.overlay.stress {
         let failed = stress.blast.failed.contains(&node.id);

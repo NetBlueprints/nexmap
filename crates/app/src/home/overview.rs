@@ -306,6 +306,15 @@ impl Home {
         let (projects, today) = (&self.data.projects, self.clock.today);
         let issues: u32 = projects.iter().filter_map(|p| p.open_issues).sum();
         let with_issues = projects.iter().filter(|p| Need::Issues.of(p, today)).count();
+        // A protected project's design stays between the person and its file.
+        let unknown = projects.iter().filter(|p| p.open_issues.is_none()).count();
+        let sealed = projects.iter().filter(|p| p.open_issues.is_none() && p.protected).count();
+        let nothing_known = unknown > 0 && unknown == projects.len();
+        let not_known = if sealed == unknown {
+            format!("Not known for {}.", count(unknown, "protected project"))
+        } else {
+            format!("Not known yet for {}.", count(unknown, "project"))
+        };
         let late_projects: Vec<&Arc<Project>> = projects.iter().filter(|p| overdue(p, today)).collect();
         let unsaved = self.data.drafts.len();
         let missing = projects.iter().filter(|p| p.missing).count();
@@ -315,13 +324,22 @@ impl Home {
                 "attention-issues",
                 Icon::Validate,
                 "Open issues",
-                if issues == 0 { "None".to_owned() } else { count(issues as usize, "issue") },
-                if issues == 0 {
-                    "Nothing to fix.".to_owned()
-                } else {
-                    format!("In {}.", count(with_issues, "project"))
+                match issues {
+                    0 if nothing_known => "Not known".to_owned(),
+                    0 => "None".to_owned(),
+                    _ => count(issues as usize, "issue"),
                 },
-                if issues == 0 { Tone::Good } else { Tone::Bad },
+                match (issues, unknown) {
+                    (0, 0) => "Nothing to fix.".to_owned(),
+                    (0, _) => not_known,
+                    (_, 0) => format!("In {}.", count(with_issues, "project")),
+                    _ => format!("In {}. {not_known}", count(with_issues, "project")),
+                },
+                match issues {
+                    0 if nothing_known => Tone::Neutral,
+                    0 => Tone::Good,
+                    _ => Tone::Bad,
+                },
                 Need::Issues,
             ),
             (
@@ -363,9 +381,9 @@ impl Home {
                 Need::Missing,
             ),
         ];
-        let wanting = cards.iter().filter(|c| c.5 != Tone::Good).count();
+        let wanting = cards.iter().filter(|c| !matches!(c.5, Tone::Good | Tone::Neutral)).count();
         let cards = cards.map(|(id, glyph, label, value, detail, tone, need)| {
-            let bad = tone != Tone::Good;
+            let bad = !matches!(tone, Tone::Good | Tone::Neutral);
             panel(cx)
                 .id(id)
                 .debug_selector(move || id.into())

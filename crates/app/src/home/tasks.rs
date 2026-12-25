@@ -97,7 +97,7 @@ impl Home {
             (
                 Scene::NoMatches,
                 "No tasks yet",
-                "Add them in a project's details. They gather here, sorted by when they are due.",
+                "Add them in a project's details, or right-click a device in a drawing. They gather here, sorted by when they are due.",
             )
         };
         div().size_full().p_6().flex().items_center().justify_center().child(
@@ -155,6 +155,8 @@ impl Home {
         let (project, group) = (task.project.clone(), key("task-row", &task.id));
         let words = task.due.map(|d| due_words(d, self.clock.today));
         let object = task.object.clone();
+        let about = object.as_ref().and_then(|o| self.data.about.get(&(task.project.clone(), o.clone())));
+        let about = about.filter(|_| !narrow).cloned();
         let ticked = task.clone();
         div()
             .id(key("task", &task.id))
@@ -191,6 +193,7 @@ impl Home {
             .when(task.priority >= Priority::High && !done, |el| {
                 el.child(badge(priority_tone(task.priority), task.priority.label(), cx))
             })
+            .when_some(about, |el, about| el.child(quiet(about, cx).max_w(px(170.)).flex_none().truncate()))
             .when_some(object, |el, object| {
                 let project = task.project.clone();
                 el.child(icon_button(key("at", &task.id), Icon::Focus, "Show it in the design").on_click(

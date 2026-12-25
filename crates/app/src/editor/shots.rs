@@ -35,6 +35,7 @@ pub fn shots() -> Vec<Shot> {
     shots.extend(bench("frame", FULL, || template("small-office"), |_, _, _| {}));
     shots.extend(bench("frame-small", SMALL, || template("small-office"), |_, _, _| {}));
     shots.extend(bench("empty", FULL, || Document::new("Untitled"), |_, _, _| {}));
+    shots.extend(bench("picture-locked", FULL, over_a_picture, |_, _, _| {}));
     shots.extend(bench("device", FULL, || template("small-office"), |b, _, cx| select(b, 1, cx)));
     shots.extend(bench("looks", FULL, looks, |b, _, cx| {
         b.session().update(cx, |s, cx| s.select([Id::from("camera/dome")].into(), false, cx));
@@ -294,6 +295,20 @@ fn tabbed(
         });
         bench.into()
     })
+}
+
+/// A design over a picture that is locked in place.
+fn over_a_picture() -> Document {
+    let mut document = template("small-office");
+    let Some(layer) = document.layers.at(0).map(|l| l.id.clone()) else { return document };
+    let area = nexmap_model::Rect { x: 0., y: 0., width: 1100., height: 900. };
+    // Plain grey is enough of a floor plan here.
+    let grey = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGNs6JjGwMDAxAAGABN8AaKG90/rAAAAAElFTkSuQmCC";
+    if let Some(mut plan) = nexmap_model::CanvasObject::image(area, grey.into(), layer) {
+        plan.locked = Some(true);
+        document.objects.insert(plan);
+    }
+    document
 }
 
 /// Every way to draw a link.

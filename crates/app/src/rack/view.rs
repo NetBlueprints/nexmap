@@ -12,6 +12,7 @@ use gpui_kit::{
     component::input::{InputEvent, InputState},
     *,
 };
+use nexmap_engine::LengthUnit;
 use nexmap_model::{Device, Document, Id, Point, PortRef, RackCable, Rect};
 use nexmap_rack::{
     Feed, Side, Width,
@@ -241,6 +242,8 @@ pub struct RackDesigner {
     pub(super) found_at: usize,
     finding: Task<()>,
     pub(super) fields: Fields,
+    /// What the lengths of cables are shown and typed in.
+    pub(super) unit: LengthUnit,
 
     pub(super) focus: FocusHandle,
     /// Where the whole screen is in the window, as of the last frame.
@@ -338,10 +341,20 @@ impl RackDesigner {
             found_at: 0,
             finding: Task::ready(()),
             fields: Fields::default(),
+            unit: crate::settings::length_unit(cx),
             focus: cx.focus_handle(),
             root: Rc::default(),
             _events: events,
         };
+        crate::settings::observe(cx, |this, cx| {
+            let unit = crate::settings::length_unit(cx);
+            if this.unit != unit {
+                // What was typed was typed in the old one.
+                this.keep_fields(cx);
+                this.unit = unit;
+                this.think(cx);
+            }
+        });
         this.think(cx);
         this
     }
@@ -432,11 +445,11 @@ impl RackDesigner {
     pub(super) fn think(&mut self, cx: &mut Context<Self>) {
         let document = self.document().clone();
         let rack = self.rack.clone();
-        let schedule = self.schedule;
+        let (schedule, unit) = (self.schedule, self.unit);
         let scope = self.scope();
         let work = cx.background_spawn(async move {
             let work = Work::new(&document, rack.as_ref().map(Id::as_str), None);
-            let table = schedule.map(|s| Table::new(&document, s, scope.as_ref().map(Id::as_str)));
+            let table = schedule.map(|s| Table::new(&document, s, scope.as_ref().map(Id::as_str), unit));
             (work, table)
         });
         self.thinking = cx.spawn(async move |this, cx| {
@@ -1097,8 +1110,8 @@ impl RackDesigner {
         self.cable_from = None;
         self.moving = None;
         let colour = self.cable_colour.clone();
-        let ends = (a.clone(), b.clone());
-        let cable = self.attempt("Connect ports", cx, |d| connect(d, a, b, &colour))?;
+        let (ends, unit) = ((a.clone(), b.clone()), self.unit);
+        let cable = self.attempt("Connect ports", cx, |d| connect(d, a, b, &colour, unit))?;
         audio::play(Sound::Connect, cx);
         self.edited(cx);
         self.start_run(ends.0, ends.1, colour);

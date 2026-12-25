@@ -3,11 +3,11 @@
 
 use std::collections::{HashMap, HashSet};
 
+use nexmap_engine::fit;
 use nexmap_model::{Airflow, Device, Id};
 
 use crate::{
     Fleet,
-    gear::is_power_port,
     trace::{Circuit, Wiring},
 };
 
@@ -18,6 +18,9 @@ pub struct Finding {
     pub message: String,
     pub objects: Vec<Id>,
 }
+
+/// The code of a cable between ports that no cable joins.
+pub(crate) const MISFIT: &str = "rack-cable-misfit";
 
 /// Checks the cabling. `circuits` are the complete runs, as
 /// [`Wiring::circuits`] gives them.
@@ -96,18 +99,8 @@ pub(crate) fn check_cabling(fleet: &Fleet, wiring: &Wiring, circuits: &[Circuit]
                 own.clone(),
             );
         }
-        if is_power_port(a.0, a.1) != is_power_port(b.0, b.1) {
-            let (power, data) = if is_power_port(a.0, a.1) { (&from, &to) } else { (&to, &from) };
-            found(
-                "rack-power-data-mismatch",
-                format!("{power} is a power outlet and {data} is a data port. No cable joins the two."),
-                own.clone(),
-            );
-        } else if let Some((x, y)) = differs(&a.1.kind, &b.1.kind) {
-            // Two power connectors always differ: a C14 goes into a C13.
-            if !is_power_port(a.0, a.1) {
-                found("rack-media-mismatch", format!("{from} is {x} and {to} is {y}."), own.clone());
-            }
+        if let Err(misfit) = fit::check(a, b) {
+            found(MISFIT, format!("The cable from {from} to {to} cannot be real. {misfit}"), own.clone());
         }
         if let (Some(x), Some(y)) = (a.1.vlan, b.1.vlan)
             && x != y
@@ -357,12 +350,9 @@ mod tests {
         };
         assert_eq!(check(Interface { kind: Some("RJ45".into()), ..base.clone() }), Vec::<&str>::new());
         assert_eq!(check(Interface { speed: Some("10G".into()), ..base.clone() }), ["rack-speed-mismatch"]);
-        assert_eq!(check(Interface { kind: Some("sfp+".into()), ..base.clone() }), ["rack-media-mismatch"]);
+        assert_eq!(check(Interface { kind: Some("sfp+".into()), ..base.clone() }), Vec::<&str>::new());
         assert_eq!(check(Interface { vlan: Some(20), ..base.clone() }), ["rack-vlan-mismatch"]);
-        assert_eq!(
-            check(Interface { kind: Some("C13".into()), ..base.clone() }),
-            ["rack-power-data-mismatch"]
-        );
+        assert_eq!(check(Interface { kind: Some("C13".into()), ..base.clone() }), [MISFIT]);
     }
 
     #[test]

@@ -7,6 +7,7 @@ use gpui_kit::{
     App, Bounds, ContentMask, Font, FontWeight, Hsla, Pixels, SharedString, TextRun, Window, fill, font,
     point, px, size,
 };
+use nexmap_engine::fit::{connector, fits};
 use nexmap_model::PortRef;
 use nexmap_rack::{
     Feed, Side,
@@ -766,6 +767,22 @@ impl<'a> Artist<'a> {
             [face.at(from, 0.), face.at(to, 0.), face.at(to, h), face.at(from, h)]
         };
         let id = |face: &Face| scene.room.units.get(face.unit as usize).map(|u| &u.id);
+        if let Some(holding) = scene.look.holding {
+            for (face, _) in near.iter().filter(|(_, scale)| *scale > 0.3) {
+                let Some(device) = id(face).and_then(|id| scene.floor.device(id)) else { continue };
+                for port in &face.drawing.ports {
+                    let takes = device.interface(port.id.as_str()).map(|p| connector(device, p));
+                    if takes.is_none_or(|takes| fits(takes, holding)) {
+                        continue;
+                    }
+                    let r = port.rect;
+                    let (x, y, w, h) = (r.x as f32, r.y as f32, r.width as f32, r.height as f32);
+                    let corners =
+                        [face.at(x, y), face.at(x + w, y), face.at(x + w, y + h), face.at(x, y + h)];
+                    self.shape(self.c.page.opacity(0.78), &corners);
+                }
+            }
+        }
         if !scene.look.tints.is_empty() {
             for (face, scale) in near {
                 let Some(tint) = id(face).and_then(|id| scene.look.tints.get(id)) else { continue };

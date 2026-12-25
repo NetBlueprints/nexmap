@@ -6,6 +6,25 @@ use nexmap_model::{Device, DeviceType, Look};
 
 use crate::text::pattern;
 
+/// What the app shows for a type where that is not the type's label. A test in the app
+/// fails when one is missing.
+const SHOWN: &[(&str, DeviceType)] = &[
+    ("desktop", DeviceType::EndUser),
+    ("internetprovider", DeviceType::Isp),
+    ("virtualmachine", DeviceType::Vm),
+    ("iotdevice", DeviceType::Iot),
+    ("device", DeviceType::Generic),
+    ("manageddatabase", DeviceType::ManagedDb),
+    ("opticalmultiplexer", DeviceType::OpticalMux),
+    ("intrusiondetection", DeviceType::IntrusionDetection),
+    ("networkaccesscontrol", DeviceType::AccessControl),
+    ("webappfirewall", DeviceType::WebFirewall),
+    ("pointofsale", DeviceType::PointOfSale),
+    ("homeappliance", DeviceType::Appliance),
+    ("serverlessfunction", DeviceType::Serverless),
+    ("identityprovider", DeviceType::Identity),
+];
+
 /// Shorthands and vendor-neutral synonyms. Every type's own id and label are
 /// understood without being listed here.
 const SHORTHANDS: &[(&str, DeviceType)] = &[
@@ -50,7 +69,7 @@ const SHORTHANDS: &[(&str, DeviceType)] = &[
 /// Every spelling of a type, without case or punctuation.
 static TYPES: LazyLock<HashMap<String, DeviceType>> = LazyLock::new(|| {
     let mut types: HashMap<_, _> =
-        SHORTHANDS.iter().map(|(word, kind)| ((*word).to_owned(), kind.clone())).collect();
+        SHORTHANDS.iter().chain(SHOWN).map(|(word, kind)| ((*word).to_owned(), kind.clone())).collect();
     // Last, so that a shorthand can never hide a real name. Built from the model's
     // own list, so a type added there reads back from its exported label.
     for kind in DeviceType::ALL {
@@ -75,7 +94,8 @@ static LOOKS: LazyLock<HashMap<String, (DeviceType, &'static Look)>> = LazyLock:
     for kind in DeviceType::ALL {
         for look in kind.looks() {
             for word in [look.key, look.label] {
-                for whole in [kind.as_str(), kind.label()] {
+                let shown = SHOWN.iter().filter(|(_, shown)| shown == kind).map(|(name, _)| *name);
+                for whole in [kind.as_str(), kind.label()].into_iter().chain(shown) {
                     looks.entry(type_key(&format!("{word}{whole}"))).or_insert((kind.clone(), look));
                     looks.entry(type_key(&format!("{whole}{word}"))).or_insert((kind.clone(), look));
                 }

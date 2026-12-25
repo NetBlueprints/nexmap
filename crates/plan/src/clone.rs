@@ -138,6 +138,7 @@ impl Clipboard {
                 bend.x += offset.x;
                 bend.y += offset.y;
             }
+            nexmap_engine::fit::loosen(doc, &mut copy);
             doc.links.insert(copy);
         }
         pasted
@@ -201,6 +202,19 @@ mod tests {
         assert_eq!((&link.source_id, &link.target_id), (&pasted.ids[0], &pasted.ids[1]));
         assert_eq!(link.source_iface_id.as_ref(), Some(&switch.interfaces[0].id));
         assert_eq!(link.waypoints, Some(vec![Point { x: 41., y: 32. }]));
+    }
+
+    #[test]
+    fn a_copy_does_not_repeat_a_link_between_ports_that_do_not_fit() {
+        let mut doc = branch();
+        doc.devices.update("SW-1", |d| d.interfaces[0].name = "Gi1/0/1".into());
+        doc.devices.update("PC", |d| d.interfaces = vec![port("psu", |p| p.name = "PSU-A".into())]);
+        let link = doc.links.at(0).unwrap().id.clone();
+        doc.links.update(link.as_str(), |l| l.target_iface_id = Some("psu".into()));
+        let before = doc.links.at(0).unwrap().clone();
+        duplicate(&mut doc, &ids("SW-1 PC"), OFFSET);
+        assert!(nexmap_engine::fit::check_link(&doc, doc.links.at(2).unwrap()).is_ok());
+        assert_eq!(doc.links.at(0), Some(&before), "the one that is there stays as it was");
     }
 
     #[test]

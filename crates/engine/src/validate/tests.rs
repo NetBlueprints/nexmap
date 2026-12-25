@@ -239,6 +239,44 @@ fn links_are_checked_for_ends_vlans_and_ports() {
 }
 
 #[test]
+fn ports_that_cannot_be_joined_are_reported_for_links_and_cables() {
+    let named = |name: &str| crate::testing::port(name, None);
+    let design = Design::switches(&["sw"])
+        .device(DeviceType::Ups, "ups", |d| d.interfaces = vec![named("C13-1"), named("Mgmt")])
+        .device(DeviceType::Server, "srv", |d| d.interfaces = vec![named("PSU-A"), named("eth0")]);
+    let mut design = Design({
+        let mut document = design.0;
+        document.devices.update("sw", |d| d.interfaces = vec![named("Gi1/0/1"), named("Gi1/0/2")]);
+        document
+    });
+    let misfits = |design: &Design| {
+        let found = validate(&design.0).into_iter().filter(|i| i.code == Code::PortMisfit);
+        found.map(|i| (i.message, i.objects[0].to_string())).collect::<Vec<_>>()
+    };
+    // A UPS has a management port, and that may be on the diagram.
+    design = design
+        .link_with("ups", "sw", |l| {
+            (l.source_iface_id, l.target_iface_id) = (Some("Mgmt".into()), Some("Gi1/0/1".into()));
+        })
+        .cable(("ups", "C13-1"), ("srv", "PSU-A"))
+        .cable(("srv", "eth0"), ("sw", "Gi1/0/2"));
+    assert_eq!(misfits(&design), []);
+    let design = design
+        .link_with("srv", "sw", |l| {
+            (l.source_interface, l.target_interface) = (Some("PSU-A".into()), Some("Gi1/0/1".into()));
+        })
+        .cable(("ups", "C13-1"), ("sw", "Gi1/0/2"));
+    let found = misfits(&design);
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert_eq!(
+        found[0].0,
+        "The link from srv to sw joins ports that do not fit. PSU-A is a power inlet. It takes a power cord, \
+         not a network cable. Join it to a power outlet."
+    );
+    assert!(found[1].0.starts_with("The rack cable from ups to sw joins ports that do not fit. C13-1"));
+}
+
+#[test]
 fn ports_of_very_large_devices_are_found_too() {
     let many: Vec<_> = (0..500).map(|i| port(&format!("p{i}"), None)).collect();
     let design = Design::switches(&["a"])

@@ -76,6 +76,7 @@ These work in the network diagram.
 | Arrange in rows | - | - |
 | Add a device | <kbd>A</kbd> | <kbd>A</kbd> |
 | Add a backup beside it | - | - |
+| Add a task about this device | - | - |
 | Assign addresses | - | - |
 | Segment into a subnet | - | - |
 | Address the ports | - | - |

@@ -9,6 +9,7 @@ use std::{
 use gpui_kit::{Image, ImageFormat, SharedString};
 use jiff::{Timestamp, tz::TimeZone};
 use nexmap_art::Icon;
+use nexmap_engine::LengthUnit;
 use nexmap_engine::topology::{display_name, is_parked};
 use nexmap_export::{
     Export, Stamp,
@@ -297,6 +298,8 @@ pub struct Choices {
     pub date: String,
     /// The person's name, for the drawings and documents that have a place for it.
     pub author: String,
+    /// What the lengths of cables are in.
+    pub unit: LengthUnit,
 }
 
 impl Default for Choices {
@@ -339,6 +342,7 @@ impl Default for Choices {
             sealed: Sealed::Plain,
             date: Timestamp::now().to_zoned_datetime(TimeZone::system()).strftime("%Y-%m-%d").to_string(),
             author: String::new(),
+            unit: LengthUnit::default(),
         }
     }
 }
@@ -420,7 +424,8 @@ impl Choices {
 
     pub fn job(&self, design: &Document) -> Job {
         let chosen = &self.label;
-        let what = labels::labels(design, chosen.kind, &self.label_scope(), chosen.fields, false);
+        let fields = Fields { unit: self.unit, ..chosen.fields };
+        let what = labels::labels(design, chosen.kind, &self.label_scope(), fields, false);
         let mut options = JobOptions::new(chosen.stock());
         options.style = chosen.style;
         options.cable = chosen.cable;
@@ -510,13 +515,16 @@ pub fn make(design: &Document, choices: &Choices) -> Result<Export, String> {
         Kind::Documentation => document::html(design, &diagram),
         Kind::InstallPacket if choices.packet_png => {
             let dots = scale * PACKET_DOTS;
-            racks::install_packet_png(design, scope, choices.paper, choices.stamp(), dots).map_err(words)?
+            racks::install_packet_png(design, scope, choices.paper, choices.stamp(), choices.unit, dots)
+                .map_err(words)?
         }
-        Kind::InstallPacket => racks::install_packet(design, scope, choices.paper, choices.stamp()),
+        Kind::InstallPacket => {
+            racks::install_packet(design, scope, choices.paper, choices.stamp(), choices.unit)
+        }
         Kind::Inventory => csv::inventory(design, &choices.scope(design)),
         Kind::Links => csv::links(design, &choices.scope(design)),
         Kind::Rules => csv::rules(design),
-        Kind::Cables => csv::cable_schedule(design, scope),
+        Kind::Cables => csv::cable_schedule(design, scope, choices.unit),
         Kind::PowerCords => csv::power_cords(design, scope),
         Kind::PowerStrips => csv::power_sources(design, scope),
         Kind::PartsList => csv::bill_of_materials(design, scope),
@@ -529,8 +537,14 @@ pub fn make(design: &Document, choices: &Choices) -> Result<Export, String> {
                 Sealed::Protected(bytes) => Some(bytes.to_vec()),
                 Sealed::Unread(why) => return Err(why.clone()),
             };
-            let options =
-                PackageOptions { diagram, scale, paper: choices.paper, configs: choices.configs, project };
+            let options = PackageOptions {
+                diagram,
+                scale,
+                paper: choices.paper,
+                configs: choices.configs,
+                unit: choices.unit,
+                project,
+            };
             package::handoff(design, &options).map_err(words)?
         }
         Kind::SafeCopy => {

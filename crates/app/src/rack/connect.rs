@@ -13,10 +13,12 @@ use gpui_kit::{
     *,
 };
 use nexmap_art::Icon;
-use nexmap_model::{Document, Id, PortRef};
+use nexmap_engine::fit::{Connector, connector, fits};
+use nexmap_model::{Device, Document, Id, PortRef};
 use nexmap_rack::{
-    cabling::{COLOURS, Plug, check_move, connect_all, first_free, following, move_end, used_ports},
-    gear::is_power_port,
+    cabling::{
+        COLOURS, ConnectError, Plug, check_move, connect_all, first_free, following, move_end, used_ports,
+    },
     placement::Slot,
 };
 
@@ -75,16 +77,17 @@ impl RackDesigner {
         match hit {
             Hit::Port(port) => Some(port.clone()),
             Hit::Device(id) if self.cable_tool && other.is_none_or(|o| o.device_id != *id) => {
-                let power = other.is_some_and(|at| self.is_power(at));
-                first_free(self.floor.device(id)?, &self.floor.cabled, power)
+                let from = other.and_then(|at| self.takes(at));
+                first_free(self.floor.device(id)?, &self.floor.cabled, from)
             }
             _ => None,
         }
     }
 
-    fn is_power(&self, at: &PortRef) -> bool {
-        let device = self.floor.device(&at.device_id);
-        device.and_then(|d| Some(is_power_port(d, d.interface(at.iface_id.as_str())?))).unwrap_or(false)
+    /// What a port takes, while it is there.
+    pub(super) fn takes(&self, at: &PortRef) -> Option<Connector> {
+        let device = self.floor.device(&at.device_id)?;
+        Some(connector(device, device.interface(at.iface_id.as_str())?))
     }
 
     /// The end of the cable in a port, and the port at its other end.
@@ -119,8 +122,9 @@ impl RackDesigner {
             return true;
         }
         let (device, port) = self.port_name(&to);
+        let unit = self.unit;
         let done =
-            self.attempt("Move cable end", cx, |d| move_end(d, moving.cable.as_str(), moving.plug, to));
+            self.attempt("Move cable end", cx, |d| move_end(d, moving.cable.as_str(), moving.plug, to, unit));
         let Some(estimated) = done else { return false };
         audio::play(Sound::Connect, cx);
         self.edited(cx);
@@ -156,7 +160,8 @@ impl RackDesigner {
             return self.refuse("There are no more free ports side by side to connect.", cx);
         };
         let colour = run.colour.clone();
-        let made = self.attempt("Continue the run", cx, |d| connect_all(d, &pairs, &colour));
+        let unit = self.unit;
+        let made = self.attempt("Continue the run", cx, |d| connect_all(d, &pairs, &colour, unit));
         if let Some(ids) = made {
             audio::play(Sound::Connect, cx);
             self.edited(cx);
@@ -310,12 +315,12 @@ impl RackDesigner {
         let search = cx.background_spawn(async move {
             let words: Vec<&str> = text.split_whitespace().collect();
             let other = other.and_then(|port| all.iter().find(|l| l.port == port));
-            let fits = |line: &PortLine| {
+            let suits = |line: &PortLine| {
                 !line.used
-                    && other.is_none_or(|o| o.port != line.port && o.power == line.power)
+                    && other.is_none_or(|o| o.port != line.port && fits(o.takes, line.takes))
                     && words.iter().all(|w| line.text.contains(w))
             };
-            all.iter().enumerate().filter(|(_, l)| fits(l)).map(|(i, _)| i).collect::<Vec<_>>()
+            all.iter().enumerate().filter(|(_, l)| suits(l)).map(|(i, _)| i).collect::<Vec<_>>()
         });
         let searching = cx.spawn(async move |this, cx| {
             let found = search.await;
@@ -369,9 +374,9 @@ impl RackDesigner {
         let label = input.read(cx).value().trim().to_owned();
         let mut pairs = vec![(a.clone(), b.clone())];
         pairs.extend(following(self.document(), &a, &b).into_iter().take(more));
-        let colour = self.cable_colour.clone();
+        let (colour, unit) = (self.cable_colour.clone(), self.unit);
         let made = self.attempt("Connect ports", cx, |d| {
-            let ids = connect_all(d, &pairs, &colour)?;
+            let ids = connect_all(d, &pairs, &colour, unit)?;
             if !label.is_empty() {
                 for (i, id) in ids.iter().enumerate() {
                     d.rack_cables.update(id.as_str(), |c| c.label = Some(count_up(&label, i)));
@@ -518,7 +523,7 @@ impl RackDesigner {
                     let words = if dialog.all.is_empty() {
                         "Reading the ports…"
                     } else {
-                        "No free port matches. Try a device's name."
+                        "No free port matches and fits. Try a device's name."
                     };
                     el.child(div().p_3().text_sm().text_color(muted).child(words))
                 } else {
@@ -610,12 +615,13 @@ impl RackDesigner {
 
     /// Wires one port of a panel to another, or to nothing.
     pub(super) fn wire_port(&mut self, at: &PortRef, to: Option<Id>, cx: &mut Context<Self>) {
-        self.edit("Wire panel port", cx, |d| {
-            d.devices.update(at.device_id.as_str(), |p| {
-                nexmap_rack::trace::wire_pair(p, &at.iface_id, to.as_ref());
-            });
+        let wired = self.attempt("Wire panel port", cx, |d| {
+            let wire = |panel: &mut Device| nexmap_rack::trace::wire_pair(panel, &at.iface_id, to.as_ref());
+            d.devices.update(at.device_id.as_str(), wire).unwrap_or(Err(ConnectError::NoPort))
         });
-        audio::play(Sound::Connect, cx);
+        if wired.is_some() {
+            audio::play(Sound::Connect, cx);
+        }
     }
 }
 
@@ -627,7 +633,7 @@ pub(super) struct PortLine {
     place: SharedString,
     /// Everything it can be found by, in lower case.
     text: String,
-    power: bool,
+    takes: Connector,
     used: bool,
 }
 
@@ -666,7 +672,7 @@ fn list_ports(document: &Document) -> Vec<PortLine> {
                     device: name.clone(),
                     name: port.name.clone().into(),
                     place: place.clone(),
-                    power: is_power_port(device, port),
+                    takes: connector(device, port),
                     used: used.contains(&at),
                     port: at,
                 });

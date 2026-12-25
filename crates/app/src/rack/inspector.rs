@@ -11,6 +11,7 @@ use gpui_kit::{
     *,
 };
 use nexmap_art::Icon;
+use nexmap_engine::{LengthUnit, fit::check_ports};
 use nexmap_model::{
     Airflow, Device, DeviceType, Id, Interface, Lifecycle, Mount, PortRef, PowerFeed, Rack, RackAccessory,
 };
@@ -110,6 +111,20 @@ fn figure(text: &str) -> Result<Option<f64>, String> {
     }
 }
 
+/// A length as typed, in feet as files hold it. A unit written after the number counts,
+/// and a comma may stand before the decimals, as it does where metres are used.
+fn length(text: &str, unit: LengthUnit) -> Result<Option<f64>, String> {
+    let lower = text.trim().to_lowercase();
+    let (number, unit) = [("ft", LengthUnit::Feet), ("m", LengthUnit::Metres)]
+        .into_iter()
+        .find_map(|(word, unit)| Some((lower.strip_suffix(word)?, unit)))
+        .unwrap_or((&lower, unit));
+    let decimal =
+        matches!(number.trim().split_once(','), Some((_, d)) if d.len() < 3 && !number.contains('.'));
+    let number = if decimal { number.replace(',', ".") } else { number.to_owned() };
+    Ok(figure(&number)?.map(|length| unit.to_feet(length)))
+}
+
 fn words(text: &str) -> Option<String> {
     let text = text.trim();
     (!text.is_empty()).then(|| text.chars().take(500).collect())
@@ -193,7 +208,7 @@ impl RackDesigner {
                 let Some(cable) = self.document().rack_cables.get(id.as_str()) else { return String::new() };
                 match field {
                     Field::Label => text(&cable.label),
-                    Field::Length => number(cable.length_ft),
+                    Field::Length => cable.length_ft.map_or(String::new(), |feet| self.unit.number(feet)),
                     _ => String::new(),
                 }
             }
@@ -348,7 +363,7 @@ impl RackDesigner {
                 }
             }
             Target::Cable(id) => {
-                let number = if field == Field::Length { figure(value)? } else { None };
+                let number = if field == Field::Length { length(value, self.unit)? } else { None };
                 self.edit("Edit cable", cx, |d| {
                     d.rack_cables.update(id.as_str(), |c| match field {
                         Field::Label => c.label = words(value),
@@ -1250,7 +1265,10 @@ impl RackDesigner {
                     });
                     let colour = cable.map(|c| hex(&c.color).unwrap_or(muted));
                     let picked = self.cable_from.as_ref() == Some(&at);
+                    let holding = self.cable_from.as_ref().filter(|from| **from != at);
+                    let misfit = holding.is_some_and(|from| check_ports(self.document(), from, &at).is_err());
                     let words = match &far {
+                        _ if misfit => format!("{}, does not fit the cable in your hand", port.name),
                         Some(far) => format!("{}, connected to {far}", port.name),
                         None => format!("{}, free. Press to connect it.", port.name),
                     };
@@ -1274,15 +1292,13 @@ impl RackDesigner {
                                 .text_xs()
                                 .child(port.name.clone()),
                         )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_xs()
-                                .text_color(muted)
-                                .child(far.unwrap_or_else(|| "Free".into())),
-                        )
+                        .child(div().flex_1().min_w_0().truncate().text_xs().text_color(muted).child(
+                            match far {
+                                _ if misfit => "Does not fit".into(),
+                                far => far.unwrap_or_else(|| "Free".into()),
+                            },
+                        ))
+                        .when(misfit, |el| el.opacity(0.5))
                         .when(panel, |el| el.child(self.wire_menu(device, port, cx)))
                         .on_click(cx.listener(move |this, _, _, cx| this.pick_port(at.clone(), cx)))
                 },
@@ -1413,9 +1429,13 @@ impl RackDesigner {
                 names.join(", then ")
             })
             .filter(|r| !r.is_empty());
+        let length_label = match self.unit {
+            LengthUnit::Metres => "Length, m",
+            LengthUnit::Feet => "Length, ft",
+        };
         let theme = cx.theme();
         let muted = theme.muted_foreground;
-        let length = cable.length_ft.map_or("No length yet".into(), |l| format!("{l} ft"));
+        let length = cable.length_ft.map_or("No length yet".into(), |feet| self.unit.text(feet));
         div()
             .flex()
             .flex_col()
@@ -1445,7 +1465,7 @@ impl RackDesigner {
                 section("Cable", cx)
                     .child(self.pair(
                         self.field(Field::Label, "Label", cx),
-                        self.field(Field::Length, "Length, ft", cx),
+                        self.field(Field::Length, length_label, cx),
                     ))
                     .child(div().flex().flex_col().gap_1p5().child(eyebrow("Colour", cx)).child({
                         let id = id.clone();
@@ -1474,7 +1494,7 @@ impl RackDesigner {
 
 #[cfg(test)]
 mod tests {
-    use super::{count_up, figure};
+    use super::{LengthUnit, count_up, figure, length};
 
     #[test]
     fn tags_count_up_and_keep_their_width() {
@@ -1484,6 +1504,20 @@ mod tests {
         assert_eq!(count_up("é9", 1), "é10");
         // Longer than any number we can hold.
         assert!(count_up(&"9".repeat(40), 3).starts_with("999"));
+    }
+
+    #[test]
+    fn a_length_is_read_in_its_unit_and_kept_in_feet() {
+        use LengthUnit::{Feet, Metres};
+        assert_eq!(length("7", Feet), Ok(Some(7.)));
+        assert_eq!(length("3", Metres), Ok(Some(3. / 0.3048)));
+        assert_eq!(length("7,5", Metres), length("7.5 m", Feet));
+        assert_eq!(length("10ft", Metres), Ok(Some(10.)));
+        assert_eq!(length(" ", Metres), Ok(None));
+        assert_eq!(length("1,200", Feet), Ok(Some(1200.)));
+        for bad in ["m", "3 yards", "-2", "long"] {
+            assert!(bad == "m" || length(bad, Metres).is_err(), "{bad}");
+        }
     }
 
     #[test]

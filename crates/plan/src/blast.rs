@@ -79,13 +79,22 @@ pub struct StressTest {
     wires: Vec<Wire>,
     neighbours: Vec<Vec<Edge>>,
     exits: Vec<usize>,
+    /// For a design that draws no way out: which part each device is in, and how many are
+    /// in it. What is left of a part goes on as long as it is the larger piece.
+    parts: Option<(Vec<usize>, Vec<usize>)>,
 }
 
 impl StressTest {
     pub fn new(doc: &Document) -> Self {
         let graph = Graph::new(doc);
         let neighbours = graph::neighbours(&graph);
-        let exits = graph::exits(graph.devices(), &neighbours);
+        let (exits, drawn) = graph::exits(graph.devices(), &neighbours);
+        let parts = (!drawn).then(|| {
+            let parts = graph.components();
+            let mut sizes = vec![0; parts.len()];
+            parts.iter().for_each(|&part| sizes[part] += 1);
+            (parts, sizes)
+        });
         let ids: Vec<Id> = doc.devices.ids().cloned().collect();
         Self {
             positions: ids.iter().cloned().enumerate().map(|(i, id)| (id, i)).collect(),
@@ -101,6 +110,7 @@ impl StressTest {
                 .collect(),
             neighbours,
             exits,
+            parts,
         }
     }
 
@@ -125,7 +135,11 @@ impl StressTest {
         }
 
         let before = self.walk(destinations.iter().copied(), |_| true);
-        let after = self.walk_without(&destinations, &down);
+        let left = match &self.parts {
+            Some((parts, sizes)) if chosen.is_none() => self.larger_pieces(parts, sizes, &down),
+            _ => destinations.clone(),
+        };
+        let after = self.walk_without(&left, &down);
         let isolated = |i: usize| !down[i] && before.hops[i].is_some() && after.hops[i].is_none();
         let dead = |i: usize| down[i] || isolated(i);
 
@@ -162,6 +176,44 @@ impl StressTest {
 
     fn walk(&self, from: impl IntoIterator<Item = usize>, passes: impl Fn(usize) -> bool) -> Tree {
         graph::walk(self.ids.len(), |i| &self.neighbours[i], from, passes)
+    }
+
+    /// Where to measure from when there is no way out to measure to: the largest piece left
+    /// of each part. One device on its own is no network. Single points of failure are
+    /// defined the same way, in `nexmap_engine::health`.
+    fn larger_pieces(&self, parts: &[usize], sizes: &[usize], down: &[bool]) -> Vec<usize> {
+        let mut largest: Vec<Vec<usize>> = vec![Vec::new(); sizes.len()];
+        let mut seen = down.to_vec();
+        for start in 0..self.ids.len() {
+            let mut piece = Vec::new();
+            let mut stack = vec![start];
+            while let Some(at) = stack.pop() {
+                if !std::mem::replace(&mut seen[at], true) {
+                    piece.push(at);
+                    stack.extend(self.neighbours[at].iter().map(|e| e.to).filter(|&to| !seen[to]));
+                }
+            }
+            let best = &mut largest[parts[start]];
+            if piece.len() > best.len() {
+                *best = piece;
+            }
+        }
+        let mut hub = vec![false; self.ids.len()];
+        self.exits.iter().for_each(|&i| hub[i] = true);
+        let mut from = Vec::new();
+        for (piece, &size) in largest.iter().zip(sizes) {
+            if size < 2 || (piece.len() == 1 && size > 2) {
+                continue;
+            }
+            let hubs = piece.iter().copied().filter(|&i| hub[i]);
+            let before = from.len();
+            from.extend(hubs);
+            if from.len() == before {
+                let most = piece.iter().map(|&i| self.neighbours[i].len()).max();
+                from.extend(piece.iter().copied().filter(|&i| Some(self.neighbours[i].len()) == most));
+            }
+        }
+        from
     }
 
     fn walk_without(&self, destinations: &[usize], down: &[bool]) -> Tree {

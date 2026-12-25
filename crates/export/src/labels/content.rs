@@ -5,7 +5,7 @@
 use std::collections::{HashMap, HashSet};
 
 use nexmap_art::Rgb;
-use nexmap_engine::topology::display_name;
+use nexmap_engine::{LengthUnit, topology::display_name};
 use nexmap_model::{Device, DeviceType, Document, Id, Mount, PortRef, RackCable};
 use nexmap_rack::{Side, racks_in_order, schedules::device_path, trace::wired_through};
 
@@ -29,6 +29,8 @@ pub struct Fields {
     pub far: bool,
     pub colour: bool,
     pub length: bool,
+    /// What lengths are in.
+    pub unit: LengthUnit,
     pub model: bool,
     pub asset_tag: bool,
     pub panel: bool,
@@ -48,6 +50,7 @@ impl Default for Fields {
             far: true,
             colour: true,
             length: true,
+            unit: LengthUnit::default(),
             model: true,
             asset_tag: true,
             panel: true,
@@ -226,7 +229,7 @@ fn cables(index: &Index, scope: &LabelScope, f: Fields, near_only: bool) -> Vec<
             facts.push(name[..1].to_uppercase() + &name[1..]);
         }
         if let Some(feet) = c.length_ft.filter(|l| f.length && l.is_finite()) {
-            facts.push(format!("{} ft", (feet * 10.).round() / 10.));
+            facts.push(f.unit.text(feet));
         }
         let mut end = |from: &PortRef, to: &PortRef| {
             let (Some(d), Some(e)) = (index.device(from), index.device(to)) else { return };
@@ -402,11 +405,11 @@ mod tests {
         let own: Vec<Vec<String>> = all.iter().map(text).filter(|t| t[0] == "X-1").collect();
         assert_eq!(
             own[0],
-            ["X-1", "B-SW  Gi0/1", "To SW01  Gi1/0/2", "Blue  10 ft", "Rack B  U5", "To Rack A  U10-U11"]
+            ["X-1", "B-SW  Gi0/1", "To SW01  Gi1/0/2", "Blue  3.05 m", "Rack B  U5", "To Rack A  U10-U11"]
         );
         assert_eq!(
             own[1],
-            ["X-1", "SW01  Gi1/0/2", "To B-SW  Gi0/1", "Blue  10 ft", "Rack A  U10-U11", "To Rack B  U5"]
+            ["X-1", "SW01  Gi1/0/2", "To B-SW  Gi0/1", "Blue  3.05 m", "Rack A  U10-U11", "To Rack B  U5"]
         );
     }
 

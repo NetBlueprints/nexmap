@@ -15,7 +15,7 @@ Nothing in the design changes. The bar says what the failure does, such as *8 de
 
 **Reach to** decides what counts as connected:
 
-- **Any exit** is any way out of the network. That is the internet if you drew it, or else your router or firewall.
+- **Any exit** is any way out of the network. That is the internet if you drew it, or else a carrier's cloud, or else your routers and firewalls. If you drew none of these, what counts is staying joined to the larger part of the network.
 - A device: whatever can still reach that one, such as a server.
 
 **Restore all** brings everything back.
@@ -26,13 +26,11 @@ Open **Health** below the drawing. **Topology soundness** is a number from 0 to 
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/health-dark.webp"><img src="images/health-light.webp" alt="The Health panel: the soundness score, what lowers it, and a question about two devices"></picture>
 
-It starts at 100. NexMap takes off:
+The score starts at 100. A device that cuts off all others when it fails takes 25, and one that cuts off half of them takes half that. A port channel that disagrees takes 5, and separate pieces take 10.
 
-| For | Points |
-| --- | --- |
-| Each single point of failure: a device whose loss splits the network | 8 |
-| Each port channel whose links disagree | 5 |
-| A network that is in separate pieces | 10 |
+So your only firewall costs far more than a switch with two desks on it.
+
+A **single point of failure** is a device whose loss cuts others off from every way out, as the stress test measures it. The rule **No single point of failure**, the marks on an export and **Add a backup** go by the same list. Your provider and other clouds are not on it, because they are outside your design: a second provider is a decision, not a drawing. The stress test shows what happens without one.
 
 | Score | Word |
 | --- | --- |
@@ -41,12 +39,11 @@ It starts at 100. NexMap takes off:
 | 40 to 59 | Fragile |
 | Below 40 | Weak |
 
-**What lowers it** lists the reasons. **Add a backup** puts a second device beside a weak one, joined to the same neighbours. **Add all backups** does so for every weak point at once. NexMap leaves out what is outside your design, such as your provider: a second provider is a decision, not a drawing.
+**What lowers it** lists the reasons, the worst first. **Add a backup** puts a second device beside a weak one, joined to the same neighbours. **Add all backups** does so for every weak point at once.
 
 **Links with no backup** counts the links whose loss alone would split the network. They do not lower the score, because most desks have one cable on purpose.
 
-> [!NOTE]
-> The score counts every device whose loss leaves anything on its own, also a provider beyond your firewall. The rule **No single point of failure** and **Add all backups** go by who loses the way out. So with two providers, each behind its own firewall, Health names both firewalls, although the rule is kept.
+Some of the [ready-made designs](examples.md) show the range: **Three-tier application** has two of everything and scores 100, **Redundant office** 90, **Three-tier campus** with one firewall 67, and **Small office** with no backups 47.
 
 > [!TIP]
 > A low score is not always bad. A home network with one router will have single points of failure, and that is fine. The score helps to compare two designs, and to see whether a change made things better.

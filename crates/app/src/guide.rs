@@ -25,7 +25,7 @@ use nexmap_rack::{
 use serde_json::Value;
 
 use crate::{
-    editor::{DEVICE_GROUPS, HARDWARE, Tab, device_types},
+    editor::{DEVICE_GROUPS, HARDWARE, SCORE_EXPLAINED, Tab, device_types},
     help::{BY_HAND, GLOSSARY, HelpPage},
     home::data::Need,
     palette::commands::{Command, Needs, Scope},
@@ -427,6 +427,7 @@ fn heading(code: Code) -> &'static str {
         Code::PassiveAssets => "Items that need no links",
         Code::MissingPort => "A link uses a port that is gone",
         Code::OverloadedPort => "Several links use one port",
+        Code::PortMisfit => "Two ports do not fit",
         Code::RackCollision => "Gear overlaps in a rack",
         Code::RackOverflow => "Gear is outside its rack",
         Code::RackTooDeep | Code::RackDepthClash => "Gear is too deep",
@@ -663,6 +664,36 @@ fn every_example_in_the_guide_works() {
         }
     }
     assert!(!texts.is_empty() && !rules.is_empty() && imports.len() >= 6, "the guide has lost its examples");
+    missing.tell();
+}
+
+#[test]
+fn the_guide_explains_the_score_as_the_app_does() {
+    let pages = pages();
+    let mut missing = Missing::default();
+    let page = "health-and-tests.md";
+    missing.need(&pages, page, "how the score is made,", SCORE_EXPLAINED);
+    use nexmap_engine::health::{CONFLICT_COST, FRAGMENTED_COST, SINGLE_POINT_COST};
+    for (what, cost) in [
+        ("when it fails takes", SINGLE_POINT_COST),
+        ("that disagrees takes", CONFLICT_COST),
+        ("separate pieces take", FRAGMENTED_COST),
+    ] {
+        assert!(
+            SCORE_EXPLAINED.contains(&format!("{what} {cost}")),
+            "The score is explained wrongly: {what}"
+        );
+    }
+    for (key, words) in [
+        ("three-tier-app", "scores"),
+        ("redundant-office", "**Redundant office**"),
+        ("campus", "with one firewall"),
+        ("small-office", "with no backups"),
+    ] {
+        let design = nexmap_plan::templates::build(key).unwrap();
+        let score = nexmap_engine::analyze_health(&design).score;
+        missing.need(&pages, page, "the score of a ready-made design,", &format!("{words} {score}"));
+    }
     missing.tell();
 }
 

@@ -1,5 +1,6 @@
 //! What to do next with the racks, and fixes for what can be fixed at a press.
 
+use nexmap_engine::LengthUnit;
 use nexmap_model::{Document, Id, PowerFeed};
 
 use crate::{
@@ -7,7 +8,7 @@ use crate::{
     analysis::RackReport,
     cabling::{Lanes, MANAGER_REACH, fill_lengths},
     catalogue::gear,
-    checks::{Finding, against_the_airflow},
+    checks::{Finding, MISFIT, against_the_airflow},
     gear::{Feed, Side, is_full_depth, plural, positive},
     models::{fill_depths, known_depth},
     placement::{Fixing, Slot, Space, mount_new, place},
@@ -51,6 +52,8 @@ pub enum Fix {
         device: Id,
         ru: i32,
     },
+    /// Take out cables between ports that no cable joins.
+    RemoveCables(Vec<Id>),
 }
 
 impl Fix {
@@ -61,6 +64,8 @@ impl Fix {
             Self::BalanceFeeds => "Balance feeds".into(),
             Self::AddStrip { feed, .. } => format!("Add PDU on feed {feed}"),
             Self::Move { ru, .. } => format!("Move to U{ru}"),
+            Self::RemoveCables(cables) if cables.len() == 1 => "Remove the cable".into(),
+            Self::RemoveCables(cables) => format!("Remove {} cables", cables.len()),
         }
     }
 
@@ -71,12 +76,15 @@ impl Fix {
     }
 
     /// Makes the change. Returns how many objects it changed or added.
-    pub fn apply(&self, document: &mut Document) -> usize {
+    pub fn apply(&self, document: &mut Document, unit: LengthUnit) -> usize {
         match self {
-            Self::FillLengths => fill_lengths(document),
+            Self::FillLengths => fill_lengths(document, unit),
             Self::FillDepths => fill_depths(document),
             Self::BalanceFeeds => balance_feeds(document),
             Self::AddStrip { rack, feed } => usize::from(add_strip(document, rack, *feed).is_some()),
+            Self::RemoveCables(cables) => {
+                cables.iter().filter(|id| document.rack_cables.remove(id.as_str()).is_some()).count()
+            }
             Self::Move { device, ru } => {
                 let Some(d) = document.devices.get(device.as_str()) else { return 0 };
                 let (Some(rack), slot) = (d.rack_id.clone(), Slot { ru: *ru, ..Slot::of(d) }) else {
@@ -104,8 +112,13 @@ pub fn add_strip(document: &mut Document, rack: &Id, feed: Feed) -> Option<Id> {
 
 /// Applies every safe fix among the suggestions. Returns how many objects
 /// changed.
-pub fn apply_safe_fixes(document: &mut Document, suggestions: &[Suggestion]) -> usize {
-    suggestions.iter().filter_map(|s| s.fix.as_ref()).filter(|f| f.is_safe()).map(|f| f.apply(document)).sum()
+pub fn apply_safe_fixes(document: &mut Document, suggestions: &[Suggestion], unit: LengthUnit) -> usize {
+    suggestions
+        .iter()
+        .filter_map(|s| s.fix.as_ref())
+        .filter(|f| f.is_safe())
+        .map(|f| f.apply(document, unit))
+        .sum()
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -435,7 +448,7 @@ fn cabling(list: &mut List, fleet: &Fleet, findings: &[Finding], comparison: &Co
         (s.rack, s.objects) = (rack_of(device), lanes.unmanaged.iter().map(|(id, _)| id.clone()).collect());
     }
 
-    let lengths = crate::cabling::Lengths::new(fleet);
+    let lengths = crate::cabling::Lengths::new(fleet, LengthUnit::default());
     let missing: Vec<_> = fleet.document.rack_cables.iter().filter(|c| c.length_ft.is_none()).collect();
     if !missing.is_empty() {
         let can = missing.iter().any(|c| lengths.between(&c.a_end.device_id, &c.b_end.device_id).is_some());
@@ -448,6 +461,17 @@ fn cabling(list: &mut List, fleet: &Fleet, findings: &[Finding], comparison: &Co
         let s = list.add(Info, Cabling, "missing-lengths".into(), title, detail.into());
         (s.fix, s.objects) =
             (can.then_some(Fix::FillLengths), missing.iter().map(|c| c.id.clone()).collect());
+    }
+
+    let (misfits, findings): (Vec<&Finding>, Vec<&Finding>) = findings.iter().partition(|f| f.code == MISFIT);
+    if let Some(first) = misfits.first() {
+        let cables: Vec<Id> = misfits.iter().flat_map(|f| f.objects.clone()).collect();
+        let title = format!(
+            "{} ports that do not fit",
+            if cables.len() == 1 { "1 cable joins".into() } else { format!("{} cables join", cables.len()) }
+        );
+        let s = list.add(Error, Cabling, "cable-misfits".into(), title, first.message.clone());
+        (s.fix, s.objects) = (Some(Fix::RemoveCables(cables.clone())), cables);
     }
 
     if let Some(first) = findings.first() {
@@ -591,7 +615,10 @@ mod tests {
         let s = find(&d, "pdu-missing-r1-B").unwrap();
         assert_eq!(s.detail, "r1: 1 unit needs a cord on feed B, but none of its PDUs is on it.");
         let fix = s.fix.unwrap();
-        assert_eq!((fix.label().as_str(), fix.is_safe(), fix.apply(&mut d)), ("Add PDU on feed B", false, 1));
+        assert_eq!(
+            (fix.label().as_str(), fix.is_safe(), fix.apply(&mut d, LengthUnit::Feet)),
+            ("Add PDU on feed B", false, 1)
+        );
         assert!(find(&d, "pdu-missing-r1-B").is_none());
 
         let gear = (0..3).map(|i| server(&format!("s{i}"), 9 + i, 0., PowerFeed::A));
@@ -643,7 +670,7 @@ mod tests {
         let mut d = doc([gear(), vec![small]].concat());
         let s = find(&d, "power-imbalance").unwrap();
         assert_eq!(s.detail, "Feeds A and B in r1 are 90% apart.");
-        assert_eq!(s.fix.unwrap().apply(&mut d), 1);
+        assert_eq!(s.fix.unwrap().apply(&mut d, LengthUnit::Feet), 1);
         assert!(find(&d, "power-imbalance").is_none());
         // One strip, on A: the only other feed is one with nowhere to plug in.
         let d = doc([gear(), vec![strip("pa", PowerFeed::A, 8, 24)]].concat());
@@ -662,7 +689,7 @@ mod tests {
         assert_eq!(s.detail, "r1: 1 unit is a model with a known depth.");
         assert!(s.fix.as_ref().unwrap().is_safe());
         let all = suggestions(&d);
-        assert_eq!(apply_safe_fixes(&mut d, &all), 1);
+        assert_eq!(apply_safe_fixes(&mut d, &all, LengthUnit::Feet), 1);
         let s = find(&d, "depth-unchecked-r1").unwrap();
         assert_eq!((s.detail.as_str(), s.fix), ("r1: add a depth to check them against its 1000 mm.", None));
         assert!(
@@ -680,7 +707,7 @@ mod tests {
         let gear = [with_ports(racked("a", Switch, 1, 1), 4), with_ports(racked("b", Switch, 9, 1), 4)];
         let mut d = document([rack("r1", 24)], gear, cables);
         let all = suggestions(&d);
-        assert_eq!(apply_safe_fixes(&mut d, &all), 3);
+        assert_eq!(apply_safe_fixes(&mut d, &all, LengthUnit::Feet), 3);
         assert!(suggestions(&d).iter().filter_map(|s| s.fix.as_ref()).all(|f| !f.is_safe()));
         assert_eq!(d.devices.get("a").unwrap().power_feed, None, "nothing else is touched");
     }
@@ -722,7 +749,7 @@ mod tests {
         let focus = Focus { rack: None, device: Some("b") };
         let s = analyse(&d, focus).suggestions.into_iter().find(|s| s.id == "fit-b").unwrap();
         assert_eq!(s.detail, "a is in U5–U6 on the front.");
-        assert_eq!(s.fix.unwrap().apply(&mut d), 1);
+        assert_eq!(s.fix.unwrap().apply(&mut d, LengthUnit::Feet), 1);
         assert_eq!(d.devices.get("b").unwrap().ru, Some(7));
         assert!(analyse(&d, focus).suggestions.iter().all(|s| s.id != "fit-b"));
     }

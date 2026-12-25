@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use nexmap_engine::LengthUnit;
 use nexmap_model::{Device, DeviceType, Document, Id, PortRef, Rack, RackCable};
 
 use crate::{
@@ -54,7 +55,8 @@ pub struct CableRow {
     pub cross_rack: String,
     /// One number when both ends agree, "10/20" when they do not.
     pub vlan: String,
-    pub length_ft: String,
+    /// The number alone, in the unit asked for.
+    pub length: String,
     /// The managers it runs through.
     pub route: String,
     /// "HQ/28/MDF/sw-01/Gi1/0/1", when the design has locations.
@@ -63,7 +65,7 @@ pub struct CableRow {
 }
 
 /// Every cable, in file order. In one rack's list that rack's end comes first.
-pub fn cable_rows(document: &Document, scope: Scope) -> Vec<CableRow> {
+pub fn cable_rows(document: &Document, scope: Scope, unit: LengthUnit) -> Vec<CableRow> {
     let fleet = Fleet::new(document);
     let lanes = Lanes::new(&fleet);
     let wiring = Wiring::new(document);
@@ -125,7 +127,7 @@ pub fn cable_rows(document: &Document, scope: Scope) -> Vec<CableRow> {
             to_units: units(far),
             cross_rack,
             vlan,
-            length_ft: cable.length_ft.map_or(String::new(), |l| l.to_string()),
+            length: cable.length_ft.map_or(String::new(), |feet| unit.number(feet)),
             route: lanes.describe(&fleet, &cable.id),
         });
     }
@@ -383,7 +385,7 @@ mod tests {
             [unit("a", "r1", 1), tall, unit("c", "r1", 2), unit("d", "r2", 9)],
             cables,
         );
-        let rows = cable_rows(&doc, Scope::Rack("r2"));
+        let rows = cable_rows(&doc, Scope::Rack("r2"), LengthUnit::Feet);
         assert_eq!(rows.len(), 2);
         let cross = &rows[0];
         assert_eq!(
@@ -391,10 +393,10 @@ mod tests {
             ("b:b-1", "U5–U6", "a:a-1")
         );
         assert_eq!((cross.cross_rack.as_str(), cross.to_rack.as_str()), ("to r1", "r1"));
-        let all = cable_rows(&doc, Scope::All);
+        let all = cable_rows(&doc, Scope::All, LengthUnit::Feet);
         assert_eq!(all.len(), 3);
         assert_eq!((all[0].cross_rack.as_str(), all[1].cross_rack.as_str()), ("", "r1 → r2"));
-        assert_eq!((all[0].length_ft.as_str(), all[0].from_path.as_str()), ("5", ""));
+        assert_eq!((all[0].length.as_str(), all[0].from_path.as_str()), ("5", ""));
     }
 
     #[test]
@@ -410,7 +412,7 @@ mod tests {
                 [with("a", a), with("b", b)],
                 [cable("c", ("a", "a-0"), ("b", "b-0"))],
             );
-            cable_rows(&doc, Scope::All)[0].vlan.clone()
+            cable_rows(&doc, Scope::All, LengthUnit::Feet)[0].vlan.clone()
         };
         assert_eq!(vlan(Some(10), Some(10)), "10");
         assert_eq!(vlan(Some(10), Some(20)), "10/20");

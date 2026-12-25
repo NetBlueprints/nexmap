@@ -16,7 +16,7 @@ use gpui_kit::{
 use nexmap_art::{Icon, Scene};
 use nexmap_library::{Error, Version, VersionReason};
 use nexmap_model::{Document, Id};
-use nexmap_plan::diff::{Change, DesignDiff, compare};
+use nexmap_plan::diff::{Change, DesignDiff, compare_in};
 
 use crate::{
     assets::icon,
@@ -190,12 +190,13 @@ impl History {
         let Some(version) = version else { return };
         let project = self.project.read(cx);
         let (read, now) = (project.version(version, cx), project.session.read(cx).document().clone());
+        let unit = crate::settings::length_unit(cx);
         self.reading = cx.spawn(async move |this, cx| {
             let looked = match read.await {
                 Err(error) => Err(error.to_string().into()),
                 Ok(design) => {
                     let work = move || {
-                        let (diff, same) = (compare(&design, &now), design == now);
+                        let (diff, same) = (compare_in(&design, &now, unit), design == now);
                         // One that cannot be drawn can still be brought back.
                         let shown = transfer::preview(&design).ok().flatten();
                         Ok((design, shown, diff, same))

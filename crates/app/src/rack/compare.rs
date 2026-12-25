@@ -40,8 +40,8 @@ pub fn list(document: &Document, scope: Scope) -> (Vec<Line>, String) {
 impl RackDesigner {
     /// Settles one line, as one step.
     pub fn settle(&mut self, way: &Settle, cx: &mut Context<Self>) {
-        let colour = self.cable_colour.clone();
-        if self.attempt(way.label(), cx, |d| way.apply(d, &colour)).is_some() {
+        let (colour, unit) = (self.cable_colour.clone(), self.unit);
+        if self.attempt(way.label(), cx, |d| way.apply(d, &colour, unit)).is_some() {
             let (sound, words) = match way {
                 Settle::Patch { .. } => (Sound::Connect, "Added the cable."),
                 Settle::Draw(_) => (Sound::Connect, "Drawn on the diagram."),
@@ -59,11 +59,11 @@ impl RackDesigner {
 
     /// Settles every line that can be in the way that adds what is missing.
     pub(super) fn settle_all(&mut self, ways: &[Settle], cx: &mut Context<Self>) {
-        let colour = self.cable_colour.clone();
+        let (colour, unit) = (self.cable_colour.clone(), self.unit);
         let mut count = 0;
         self.edit("Settle the differences", cx, |d| {
             // Two lines may want one port. The second is left for a person.
-            count = ways.iter().filter(|w| w.apply(d, &colour).is_ok()).count();
+            count = ways.iter().filter(|w| w.apply(d, &colour, unit).is_ok()).count();
         });
         if count > 0 {
             audio::play(Sound::Success, cx);

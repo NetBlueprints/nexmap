@@ -163,8 +163,8 @@ impl RackDesigner {
                 Button::new(("rack-fix", i)).mt_1().xsmall().outline().label(words.clone()).on_click(
                     cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
-                        let mut count = 0;
-                        let changed = this.edit(&words, cx, |d| count = fix.apply(d));
+                        let (mut count, unit) = (0, this.unit);
+                        let changed = this.edit(&words, cx, |d| count = fix.apply(d, unit));
                         if changed {
                             audio::play(Sound::Success, cx);
                             this.say_done(format!("Done: {}.", words.to_lowercase()), cx);
@@ -179,10 +179,10 @@ impl RackDesigner {
     /// Applies every fix that only fills in blanks.
     pub fn fix_safe(&mut self, cx: &mut Context<Self>) {
         let Some(work) = self.work.clone() else { return };
-        let mut count = 0;
+        let (mut count, unit) = (0, self.unit);
         let fixed = self.session.update(cx, |session, cx| {
             session.edit_large(VersionReason::BeforeFixes, "Fix all safe", cx, |d| {
-                count = apply_safe_fixes(d, &work.analysis.suggestions);
+                count = apply_safe_fixes(d, &work.analysis.suggestions, unit);
             })
         });
         if fixed {

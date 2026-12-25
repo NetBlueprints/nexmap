@@ -60,6 +60,11 @@ pub fn with<T>(cx: &App, read: impl FnOnce(&Settings) -> T) -> T {
     }
 }
 
+/// What the lengths of cables are shown and typed in.
+pub fn length_unit(cx: &App) -> nexmap_engine::LengthUnit {
+    with(cx, |s| s.cable_lengths).unit()
+}
+
 /// Runs `then` whenever a setting changes, for as long as the view lives.
 pub fn observe<T: 'static>(
     cx: &mut gpui_kit::Context<T>,

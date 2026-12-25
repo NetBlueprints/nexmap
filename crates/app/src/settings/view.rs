@@ -16,8 +16,8 @@ use gpui_kit::{
 use nexmap_art::Icon;
 
 use super::{
-    Density, Grid, LinkArrow, LinkShape, Motion, NameSize, Section, Settings, Spark, TextSize, Updates,
-    Wheel, ZOOM_SPEEDS, keymap,
+    CableLengths, Density, Grid, LinkArrow, LinkShape, Motion, NameSize, Section, Settings, Spark, TextSize,
+    Updates, Wheel, ZOOM_SPEEDS, keymap,
 };
 use crate::{
     assets::icon,
@@ -78,6 +78,7 @@ enum What {
     LinkShape,
     LinkArrow,
     Minimap,
+    CableLengths,
     Wheel,
     ZoomSpeed,
     ZoomWay,
@@ -113,7 +114,7 @@ const fn line(
 }
 
 #[rustfmt::skip]
-static LINES: [Line; 26] = {
+static LINES: [Line; 27] = {
     use Section::*;
     [
         line(Appearance, What::Theme, "Theme", "System follows your computer.", "light dark mode look colour"),
@@ -129,6 +130,7 @@ static LINES: [Line; 26] = {
         line(Canvas, What::LinkShape, "New links run", "Links you already have stay as they are.", "routing style straight curved orthogonal"),
         line(Canvas, What::LinkArrow, "Arrows on new links", "", "direction head style"),
         line(Canvas, What::Minimap, "Map of the design", "In the corner, when part of the drawing is out of sight.", "minimap overview"),
+        line(Canvas, What::CableLengths, "Cable lengths", "What the racks, lists, labels and exports show, and what you type.", "metres meters feet unit region measurement imperial metric rack"),
         line(Pointer, What::Wheel, "Scrolling", "Hold Ctrl, or Command on a Mac, for the other one.", "wheel pan zoom mouse touchpad"),
         line(Pointer, What::ZoomSpeed, "Zoom speed", "How far one turn of the wheel goes.", "faster slower wheel"),
         line(Pointer, What::ZoomWay, "Reverse zoom", "Scrolling up zooms out.", "direction invert natural"),
@@ -731,6 +733,10 @@ impl SettingsView {
                 self.toggle("zoom-way", label, now.zoom_reversed, |s, on| s.zoom_reversed = on, cx)
             }
             What::Sound => self.toggle("sound", label, now.sound, |s, on| s.sound = on, cx),
+            What::CableLengths => {
+                let all = CableLengths::ALL.iter().map(|u| (*u, u.word(), u.label()));
+                self.choices("cable-lengths", label, all, now.cable_lengths, |s, v| s.cable_lengths = v, cx)
+            }
             What::Motion => {
                 let all = Motion::ALL.iter().map(|m| (*m, m.word(), m.label()));
                 self.choices("motion", label, all, now.motion, |s, v| s.motion = v, cx)
@@ -824,6 +830,7 @@ impl SettingsView {
                 | What::LinkShape
                 | What::Wheel
                 | What::Motion
+                | What::CableLengths
                 | What::Updates
         );
         let below = narrow && wide;

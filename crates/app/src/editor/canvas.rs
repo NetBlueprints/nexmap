@@ -498,6 +498,14 @@ impl Canvas {
             .cloned()
     }
 
+    /// The picture at a point, if it is what is seen there and it can be moved. One that is
+    /// locked in place is a ground to draw over: a press on it selects what lies above.
+    fn loose_picture_at(&self, at: Point, cx: &App) -> Option<Id> {
+        let id = self.object_at(at, true)?;
+        let is_picture = self.scene.cards.iter().any(|c| c.picture && c.id == id);
+        (is_picture && self.session.read(cx).can_move(&id)).then_some(id)
+    }
+
     /// What a right click lands on.
     pub(super) fn object_under(&self, at: Point) -> Option<Id> {
         self.object_at(at, false).or_else(|| self.object_at(at, true))
@@ -611,6 +619,7 @@ impl Canvas {
         let add = event.modifiers.shift || event.modifiers.secondary(cx);
         let plane_point = self.viewport.to_scene(at);
         let flat = self.flat(at);
+        let hit = hit.or_else(|| self.loose_picture_at(at, cx));
         self.gesture = match (tool, hit) {
             (Tool::Connect, _) => match self.device_at(at) {
                 Some(from) => Gesture::Connect { from, to: plane_point },
@@ -654,7 +663,7 @@ impl Canvas {
         let flat = self.plane.unproject(point);
         match &mut self.gesture {
             Gesture::None => {
-                let hovered = self.object_at(at, false);
+                let hovered = self.object_at(at, false).or_else(|| self.loose_picture_at(at, cx));
                 if hovered != self.hovered {
                     self.hovered = hovered;
                     cx.notify();

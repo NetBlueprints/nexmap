@@ -2,12 +2,15 @@
 
 use std::{
     cell::RefCell,
+    collections::HashSet,
     sync::{Arc, Mutex, PoisonError},
 };
 
 use futures::channel::oneshot;
 use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, Global, SharedString, Task};
-use nexmap_library::{CatalogueState, Error, Library, Places};
+use nexmap_engine::{Severity, validate};
+use nexmap_library::{CatalogueState, Error, Library, Places, Uncounted};
+use nexmap_model::Document;
 
 /// Something in the library changed, so lists should be read again.
 pub struct Changed;
@@ -21,6 +24,30 @@ pub struct Store {
     pub rebuilt: bool,
     /// Resolves when the newest piece of work is over.
     last: RefCell<Option<oneshot::Receiver<()>>>,
+    counting: Counting,
+}
+
+/// Finding out how many open issues each project has.
+#[derive(Default)]
+struct Counting {
+    /// Somebody wants the numbers, so they are kept up from now on.
+    wanted: bool,
+    /// Something changed while it was under way.
+    again: bool,
+    /// Runs until every number is known that can be.
+    working: Option<Task<()>>,
+    /// Files that could not be read, so that they are not tried over and over.
+    given_up: HashSet<Uncounted>,
+}
+
+/// Lists hear of new numbers after so many of them, and when all are there.
+const TELL_EVERY: usize = 25;
+
+/// What the library calls open issues: everything the checks list but the notes, which are
+/// often fine as they are.
+pub fn open_issues(document: &Document) -> u32 {
+    let serious = validate(document).iter().filter(|issue| issue.severity() > Severity::Info).count();
+    u32::try_from(serious).unwrap_or(u32::MAX)
 }
 
 impl EventEmitter<Changed> for Store {}
@@ -39,7 +66,16 @@ impl Store {
             library: Arc::new(Mutex::new(library)),
             rebuilt: !matches!(state, CatalogueState::Ready | CatalogueState::New),
             last: RefCell::default(),
+            counting: Counting::default(),
         });
+        cx.subscribe(&store, |store, _: &Changed, cx| {
+            store.update(cx, |store, cx| {
+                if store.counting.wanted {
+                    store.count_issues(cx);
+                }
+            });
+        })
+        .detach();
         // Work asked for in the last moment, such as a draft of a project that has
         // just closed, still has to reach the disk.
         cx.on_app_quit({
@@ -105,6 +141,81 @@ impl Store {
         cx.background_spawn(async move { result.await.unwrap_or_else(|_| Err(stopped())) })
     }
 
+    /// Finds out how many open issues each project has, where that is not known, now and
+    /// after every change. Files are read one at a time, away from the library, so nothing
+    /// waits for it.
+    pub fn count_issues(&mut self, cx: &mut Context<Self>) {
+        self.counting.wanted = true;
+        if self.counting.working.is_some() {
+            self.counting.again = true;
+            return;
+        }
+        self.counting.working = Some(cx.spawn(async move |this, cx| {
+            loop {
+                // What is still unknown is asked for again, because more may have come.
+                let Ok(list) = this.update(cx, |this, cx| {
+                    this.read(cx, |library| {
+                        library.begin_counting(env!("CARGO_PKG_VERSION"))?;
+                        library.uncounted()
+                    })
+                }) else {
+                    return;
+                };
+                let list = list.await.unwrap_or_default();
+                let Ok(list) = this.update(cx, |this, _| {
+                    let given_up = &this.counting.given_up;
+                    list.into_iter().filter(|project| !given_up.contains(project)).collect::<Vec<_>>()
+                }) else {
+                    return;
+                };
+                if list.is_empty() {
+                    let done = this.update(cx, |this, _| {
+                        let again = std::mem::take(&mut this.counting.again);
+                        if !again {
+                            this.counting.working = None;
+                        }
+                        !again
+                    });
+                    if done.unwrap_or(true) {
+                        return;
+                    }
+                    continue;
+                }
+                let last = list.len() - 1;
+                let mut untold = false;
+                for (i, project) in list.into_iter().enumerate() {
+                    let found = cx.background_spawn(async move {
+                        let issues = project.read().map(|document| open_issues(&document));
+                        (project, issues)
+                    });
+                    let (project, issues) = found.await;
+                    let noted = this.update(cx, |this, cx| match issues {
+                        Ok(issues) => {
+                            let of = project.clone();
+                            this.read(cx, move |library| library.count_issues(&of, issues))
+                        }
+                        Err(_) => Task::ready(Ok(false)),
+                    });
+                    let Ok(noted) = noted else { return };
+                    let noted = noted.await.unwrap_or(false);
+                    untold |= noted;
+                    let told = this.update(cx, |this, cx| {
+                        if !noted {
+                            this.counting.given_up.insert(project);
+                        }
+                        if untold && (i == last || (i + 1) % TELL_EVERY == 0) {
+                            untold = false;
+                            cx.emit(Changed);
+                        }
+                    });
+                    if told.is_err() {
+                        return;
+                    }
+                }
+            }
+        }));
+    }
+
     /// Changes the library, then tells every list to read again.
     pub fn write<T: Send + 'static>(
         &mut self,
@@ -157,6 +268,79 @@ mod tests {
         }
         let last = store.read_with(cx, |store, cx| store.read(cx, |l| l.setting("n"))).await;
         assert_eq!(last.expect("a setting"), Some(19.into()));
+    }
+
+    type Work = Box<dyn FnOnce(&mut Library) -> Result<(), Error> + Send>;
+
+    /// Two devices with one address, and one that was never plugged in.
+    fn faulty(name: &str) -> Document {
+        let mut document = Document::new(name);
+        for x in [0., 200.] {
+            let mut device = nexmap_model::Device::new(nexmap_model::DeviceType::Switch, x, 0., "l".into());
+            device.name = format!("SW-{x}");
+            device.management_ip = Some("192.0.2.1".into());
+            document.devices.insert(device);
+        }
+        document
+    }
+
+    #[gpui_kit::test]
+    fn open_issues_are_counted_where_they_can_be_known(cx: &mut TestAppContext) {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let store = store(folder.path(), cx);
+        let want = open_issues(&faulty(""));
+        assert!(want > 0);
+        let library = |work: Work, cx: &mut TestAppContext| {
+            drop(store.update(cx, |store, cx| store.write(cx, work)));
+            cx.run_until_parked();
+        };
+        let known = |cx: &mut TestAppContext| -> Vec<(String, Option<u32>)> {
+            let list =
+                store.read_with(cx, |store, _| store.now(|l| l.projects(&Default::default()))).unwrap();
+            let mut list: Vec<_> = list.into_iter().map(|p| (p.name, p.open_issues)).collect();
+            list.sort();
+            list
+        };
+        let make = |l: &mut Library, document, password| {
+            l.create_project(document, &NewProject { password, ..NewProject::default() }).map(drop)
+        };
+        library(
+            Box::new(move |l| {
+                make(l, faulty("Faulty"), None)?;
+                make(l, Document::new("Fine"), None)?;
+                make(l, faulty("Secret"), Some("invented words"))
+            }),
+            cx,
+        );
+        // A library from an earlier version knows none of them.
+        assert_eq!(known(cx).iter().filter(|(_, n)| n.is_some()).count(), 0);
+        store.update(cx, |store, cx| store.count_issues(cx));
+        cx.run_until_parked();
+        let all = [("Faulty".into(), Some(want)), ("Fine".into(), Some(0)), ("Secret".into(), None)];
+        assert_eq!(known(cx), all);
+
+        // Saving counts again, and so does a file that was changed by something else.
+        library(
+            Box::new(|l| {
+                let id =
+                    l.projects(&Default::default())?.iter().find(|p| p.name == "Faulty").unwrap().id.clone();
+                let mut opened = l.open_project(&id, None, nexmap_library::Mode::Edit)?;
+                opened.document.devices.retain(|_| false);
+                l.save(&mut opened.project, &opened.document, nexmap_library::OnConflict::Stop).map(drop)
+            }),
+            cx,
+        );
+        assert_eq!(known(cx)[0], ("Faulty".into(), Some(0)));
+        let path = store.read_with(cx, |store, _| {
+            store
+                .now(|l| Ok(l.projects(&Default::default())?.into_iter().find(|p| p.name == "Fine").unwrap()))
+        });
+        let mut worse = faulty("Fine");
+        let path = path.unwrap();
+        worse.project.id = path.id;
+        std::fs::write(&path.path, nexmap_model::to_json(&worse).unwrap()).unwrap();
+        library(Box::new(|l| l.rescan().map(drop)), cx);
+        assert_eq!(known(cx)[1], ("Fine".into(), Some(want)));
     }
 
     #[gpui_kit::test]

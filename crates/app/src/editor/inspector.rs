@@ -11,7 +11,7 @@ use gpui_kit::{
     *,
 };
 use nexmap_art::Icon;
-use nexmap_engine::{Issue, Severity, topology::display_name};
+use nexmap_engine::{Issue, Severity, fit, topology::display_name};
 use nexmap_model::{
     Anchor, Arrow, CanvasObject, Dash, Device, DeviceType, Document, Id, Leader, Lifecycle, LineStyle, Link,
     LinkMode, ObjectContent, Routing,
@@ -1125,7 +1125,21 @@ impl Inspector {
         let device = document.devices.get(device.as_str());
         let ports = device.map(|d| d.interfaces.as_slice()).unwrap_or_default();
         let mut picks = vec![Pick::new("", "Any port")];
-        picks.extend(ports.iter().map(|p| Pick::new(p.id.to_string(), p.name.clone())));
+        let with = |id: &Id, name: &str| {
+            let mut link = link.clone();
+            let end = if source {
+                (&mut link.source_iface_id, &mut link.source_interface)
+            } else {
+                (&mut link.target_iface_id, &mut link.target_interface)
+            };
+            (*end.0, *end.1) = (Some(id.clone()), Some(name.to_owned()));
+            link
+        };
+        picks.extend(ports.iter().map(|p| {
+            let fits = fit::check_link(document, &with(&p.id, &p.name)).is_ok();
+            let label = if fits { p.name.clone() } else { format!("{} (does not fit)", p.name) };
+            Pick::new(p.id.to_string(), label)
+        }));
         let written = if source { &link.source_interface } else { &link.target_interface };
         // A port named only in words, from an import, shows as it was written.
         let now: SharedString = match (now, written) {
@@ -1156,8 +1170,11 @@ impl Inspector {
                 move |key, _, cx| {
                     let port = names.iter().find(|(id, _)| id == key.as_ref()).cloned();
                     session.update(cx, |session, cx| {
+                        let mut misfit = None;
                         session.edit("Port", cx, |document| {
-                            document.links.update(id.as_str(), |l| {
+                            let Some(mut changed) = document.links.get(id.as_str()).cloned() else { return };
+                            {
+                                let l = &mut changed;
                                 let (id, name) = match port {
                                     Some((id, name)) => (Some(Id::from(id)), Some(name)),
                                     None => (None, None),
@@ -1167,8 +1184,15 @@ impl Inspector {
                                 } else {
                                     (l.target_iface_id, l.target_interface) = (id, name);
                                 }
-                            });
-                        })
+                            }
+                            match fit::check_link(document, &changed) {
+                                Ok(()) => drop(document.links.insert(changed)),
+                                Err(why) => misfit = Some(why),
+                            }
+                        });
+                        if let Some(why) = misfit {
+                            session.notice(why.to_string(), cx);
+                        }
                     });
                 },
             ))

@@ -834,11 +834,36 @@ mod tests {
         ] {
             let doc = build(key).unwrap();
             let shared = ids(shared);
-            for twin in plan_hardening(&doc).twins {
+            for twin in plan_hardening(&doc) {
                 let name = &doc.devices.get(twin.device.as_str()).unwrap().name;
                 assert!(!shared.contains(name.as_str()), "{key}: {name}");
             }
         }
+    }
+
+    /// What a network engineer would say of each: no backup anywhere is not sound, one way
+    /// out of a doubled network is fair, and all doubled but the desks is sound.
+    #[test]
+    fn every_template_has_the_score_it_deserves() {
+        let scores: Vec<(&str, u8)> = TEMPLATES
+            .iter()
+            .map(|t| (t.key, nexmap_engine::analyze_health(&build(t.key).unwrap()).score))
+            .collect();
+        let deserved = [
+            ("home", 66),
+            ("home-lab", 40),
+            ("small-office", 47),
+            ("redundant-office", 90),
+            ("campus", 67),
+            ("hub-and-spoke", 70),
+            ("hotel-wifi", 43),
+            ("cctv", 52),
+            ("dmz", 33),
+            ("leaf-spine", 75),
+            ("three-tier-app", 100),
+            ("hybrid-cloud", 62),
+        ];
+        assert_eq!(scores, deserved);
     }
 
     #[test]

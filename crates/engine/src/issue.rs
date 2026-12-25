@@ -60,6 +60,7 @@ codes! {
     PassiveAssets = "passive-assets", Info;
     MissingPort = "dangling-interface", Warning;
     OverloadedPort = "oversubscribed-interface", Warning;
+    PortMisfit = "port-misfit", Warning;
 
     RackCollision = "rack-ru-collision", Error;
     RackOverflow = "rack-ru-overflow", Warning;

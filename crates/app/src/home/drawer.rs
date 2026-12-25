@@ -1,6 +1,6 @@
 //! One project's details, beside the list it came from.
 
-use std::{sync::Arc, time::Duration};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use gpui_kit::{
     base::FocusTrapElement as _,
@@ -58,6 +58,8 @@ pub enum Tab {
 #[derive(Clone, Default)]
 struct Details {
     tasks: Vec<Task>,
+    /// The names of the devices that tasks are about.
+    about: HashMap<Id, String>,
     milestones: Vec<Milestone>,
     versions: Vec<Version>,
     activity: Vec<Activity>,
@@ -208,6 +210,7 @@ impl Drawer {
             move |l| {
                 Ok(Details {
                     tasks: l.tasks(&id)?,
+                    about: l.task_objects(&id)?,
                     milestones: l.milestones(&id)?,
                     versions: l.versions(&id)?,
                     activity: l.activity(Some(&id), RECENT)?,
@@ -730,12 +733,13 @@ impl Drawer {
                 .dropdown_menu(move |menu, _, cx| menu::tags(menu, &ids, &home, cx))
         };
         let figure = |label: &'static str, value: Option<u32>, bad: bool| {
+            let unknown = if label == "Open issues" { "Not known" } else { "\u{2013}" };
             div().flex_1().child(eyebrow(label, cx)).child(
                 div()
                     .mt_0p5()
                     .font_family(crate::theme::MONO)
                     .when(bad, |el| el.text_color(Signal::of(cx).bad))
-                    .child(value.map_or("\u{2013}".into(), |n| grouped(n as usize))),
+                    .child(value.map_or(unknown.into(), |n| grouped(n as usize))),
             )
         };
         let counts = project.counts;
@@ -1053,6 +1057,18 @@ impl Drawer {
                         cx.listener(move |this, _, window, cx| this.rename_task(named.clone(), window, cx)),
                     )
                     .into_any_element(),
+            })
+            .when_some(task.object.clone(), |el, object| {
+                let name = self.details().and_then(|d| d.about.get(&object).cloned());
+                let (project, home) = (task.project.clone(), self.home.clone());
+                el.children(name.map(|name| quiet(name, cx).max_w(px(110.)).flex_none().truncate())).child(
+                    icon_button(key("at", &id), Icon::Focus, "Show it in the design").on_click(
+                        move |_, _, cx| {
+                            let open = HomeEvent::OpenAt { project: project.clone(), object: object.clone() };
+                            let _ = home.update(cx, |_, cx| cx.emit(open));
+                        },
+                    ),
+                )
             })
             .when(task.state == TaskState::Doing, |el| el.child(badge(Tone::Info, "Started", cx)))
             .when(task.priority >= Priority::High && !done, |el| {

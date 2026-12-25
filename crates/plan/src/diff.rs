@@ -13,7 +13,10 @@ use std::{
     fmt::{Display, Write as _},
 };
 
-use nexmap_engine::rules::{BuiltIn, rule_label};
+use nexmap_engine::{
+    LengthUnit,
+    rules::{BuiltIn, rule_label},
+};
 use nexmap_model::*;
 
 use crate::{
@@ -144,8 +147,13 @@ const MAX_NOTES: usize = 120;
 
 /// Compares an older design with a newer one.
 pub fn compare(before: &Document, after: &Document) -> DesignDiff {
-    let mut old = Side::new(before);
-    let new = Side::new(after);
+    compare_in(before, after, LengthUnit::default())
+}
+
+/// [`compare`], with the lengths of cables in this unit.
+pub fn compare_in(before: &Document, after: &Document, unit: LengthUnit) -> DesignDiff {
+    let mut old = Side { unit, ..Side::new(before) };
+    let new = Side { unit, ..Side::new(after) };
     let mut diff = DesignDiff::default();
 
     // Places and racks first, so that devices in them compare by which one it is
@@ -298,6 +306,8 @@ struct Side<'a> {
     devices: Option<HashMap<Id, Id>>,
     racks: Option<HashMap<Id, Id>>,
     places: Option<HashMap<Id, Id>>,
+    /// What the lengths of cables are shown in.
+    unit: LengthUnit,
 }
 
 /// An id that went away gets a mark no real id has, so it equals nothing.
@@ -310,7 +320,7 @@ fn mapped(map: &Option<HashMap<Id, Id>>, id: &Id) -> String {
 
 impl<'a> Side<'a> {
     fn new(doc: &'a Document) -> Self {
-        Self { doc, devices: None, racks: None, places: None }
+        Self { doc, devices: None, racks: None, places: None, unit: LengthUnit::default() }
     }
 
     fn device_name(&self, id: &Id) -> String {
@@ -601,7 +611,8 @@ fn compare_cables(f: &mut Fields, b: &RackCable, a: &RackCable, (old, new): Side
     let ends = |side: &Side, c: &RackCable| (side.cable_key(c), side.cable_title(c));
     f.shown("endpoints", "Endpoints", ends(old, b), ends(new, a));
     f.opt("label", "Label", &b.label, &a.label);
-    f.value("lengthFt", "Length (ft)", b.length_ft, a.length_ft);
+    let length = |feet: Option<f64>| feet.map(|feet| new.unit.text(feet));
+    f.opt("lengthFt", "Length", &length(b.length_ft), &length(a.length_ft));
     f.text("color", "Colour", &b.color.to_lowercase(), &a.color.to_lowercase());
 }
 
@@ -1093,7 +1104,7 @@ mod tests {
                 "Note Changed Hello there",
             ]
         );
-        assert_eq!(labels(&d.entries[2]), ["Length (ft)"]);
+        assert_eq!(labels(&d.entries[2]), ["Length"]);
     }
 
     #[test]

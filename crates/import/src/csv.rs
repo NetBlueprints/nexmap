@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use nexmap_engine::ip::Cidr;
-use nexmap_model::{Device, DeviceType, Document, Id, Link, LinkMode, Subnet, Vlan};
+use nexmap_model::{Device, DeviceType, Document, Id, Lifecycle, Link, LinkMode, Subnet, Vlan};
 
 use crate::{
     ImportError,
@@ -35,6 +35,11 @@ pub enum Field {
     ManagementIp,
     Notes,
     Look,
+    Status,
+    Serial,
+    AssetTag,
+    Owner,
+    Warranty,
     Source,
     SourcePort,
     Target,
@@ -64,6 +69,11 @@ impl Field {
             Self::ManagementIp => "Management IP",
             Self::Notes => "Notes",
             Self::Look => "Look",
+            Self::Status => "Status",
+            Self::Serial => "Serial number",
+            Self::AssetTag => "Asset tag",
+            Self::Owner => "Owner",
+            Self::Warranty => "Warranty ends",
             Self::Source => "From device",
             Self::SourcePort => "From port",
             Self::Target => "To device",
@@ -99,10 +109,15 @@ const DEVICES: Headings = &[
     ),
     (Field::Notes, &["notes", "description", "comment", "comments"]),
     (Field::Look, &["look", "form", "form_factor", "variant"]),
+    (Field::Status, &["status", "state", "lifecycle"]),
+    (Field::Serial, &["serial", "serial_number", "serial_no"]),
+    (Field::AssetTag, &["asset_tag", "asset", "asset_number"]),
+    (Field::Owner, &["owner", "owned_by"]),
+    (Field::Warranty, &["warranty_expiry", "warranty_ends", "warranty"]),
 ];
 const LINKS: Headings = &[
     (Field::Name, &["name", "link", "link_name"]),
-    (Field::Source, &["source", "from", "a", "src", "device_a"]),
+    (Field::Source, &["source", "from", "a", "src", "device_a", "from_device", "source_device"]),
     (
         Field::SourcePort,
         &[
@@ -117,9 +132,12 @@ const LINKS: Headings = &[
             "from_port",
             "local_port",
             "local_interface",
+            "from_interface",
+            // A table from a document has "Port" beside each end.
+            "port",
         ],
     ),
-    (Field::Target, &["target", "to", "b", "dst", "destination", "device_b"]),
+    (Field::Target, &["target", "to", "b", "dst", "destination", "device_b", "to_device", "target_device"]),
     (
         Field::TargetPort,
         &[
@@ -135,6 +153,8 @@ const LINKS: Headings = &[
             "destination_port",
             "remote_port",
             "remote_interface",
+            "to_interface",
+            "port",
         ],
     ),
     (Field::LinkType, &["type", "link_type", "media", "cable"]),
@@ -142,11 +162,11 @@ const LINKS: Headings = &[
     (Field::Vlan, &["vlan", "vlans", "vlan_id", "vlan_ids", "allowed_vlans", "tagged_vlans"]),
     (Field::NativeVlan, &["native_vlan", "native", "untagged_vlan"]),
     (Field::Mode, &["mode", "port_mode", "switchport_mode"]),
-    (Field::Lacp, &["lacp", "lag", "port_channel", "channel_group"]),
+    (Field::Lacp, &["lacp", "lag", "port_channel", "channel_group", "bundle"]),
     (Field::CircuitId, &["circuit_id", "circuit"]),
 ];
 const SUBNETS: Headings = &[
-    (Field::Cidr, &["cidr", "subnet", "prefix", "network"]),
+    (Field::Cidr, &["cidr", "subnet", "prefix", "network", "range", "ip_range"]),
     (Field::Name, &["name", "description"]),
     (Field::Gateway, &["gateway", "gw"]),
     (Field::Vlan, &["vlan_id", "vlan", "vlanid"]),
@@ -191,7 +211,7 @@ impl TableKind {
         let keys: Vec<String> = headings.iter().map(|h| heading_key(h)).collect();
         let has = |names: &[&str]| keys.iter().any(|k| names.contains(&k.as_str()));
         let links = guess_columns(Self::Links, headings);
-        if has(&["cidr", "subnet", "prefix"]) {
+        if has(&["cidr", "subnet", "prefix", "range", "ip_range"]) {
             Self::Subnets
         } else if links.contains_key(&Field::Source) && links.contains_key(&Field::Target) {
             Self::Links
@@ -304,6 +324,11 @@ impl Table {
     /// The raw cell, trimmed; `None` when it is blank or not matched to a column.
     fn cell<'a>(&self, row: &'a [String], field: Field) -> Option<&'a str> {
         let cell = row.get(self.column(field)?)?.trim();
+        // Exports put a quote mark before what a spreadsheet would take for a formula.
+        let cell = match cell.strip_prefix('\'') {
+            Some(rest) if rest.starts_with(['=', '+', '-', '@', '＝', '＋', '－', '＠']) => rest,
+            _ => cell,
+        };
         (!cell.is_empty()).then_some(cell)
     }
 
@@ -378,7 +403,27 @@ impl Table {
                 },
                 None => look.map(|look| look.key.to_owned()),
             };
+            let status = self.cell(row, Field::Status).and_then(|text| {
+                let status = match text.to_lowercase().as_str() {
+                    "under maintenance" => Some(&Lifecycle::Maintenance),
+                    "taken out of use" | "retired" => Some(&Lifecycle::Decommissioned),
+                    _ => Lifecycle::ALL.iter().find(|s| same_text(s.as_str(), text)),
+                };
+                if status.is_none() {
+                    plan.notes.add(format!(
+                        "Row {n}: \"{}\" is not a status NexMap knows, so {name} counts as active.",
+                        tidy(text, 60)
+                    ));
+                }
+                // Active goes without saying.
+                status.filter(|s| **s != Lifecycle::Active).cloned()
+            });
             let mut device = Device {
+                status,
+                serial: self.short(row, Field::Serial),
+                asset_tag: self.short(row, Field::AssetTag),
+                owner: self.short(row, Field::Owner),
+                warranty_expiry: self.short(row, Field::Warranty),
                 vendor: self.short(row, Field::Vendor),
                 model: self.short(row, Field::Model),
                 role: self.short(row, Field::Role),

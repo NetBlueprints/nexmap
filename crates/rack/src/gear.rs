@@ -1,5 +1,6 @@
 //! What a device is, physically: the rules every other module agrees on.
 
+use nexmap_engine::fit::connector;
 use nexmap_model::{
     Bay, Device, DeviceType, Document, Face, Id, Interface, Layer, Mount, PowerFeed, RackAccessory,
     TopologyRole,
@@ -252,17 +253,9 @@ pub fn feed_of_source(device: &Device) -> Feed {
     if device.power_feed == Some(PowerFeed::B) { Feed::B } else { Feed::A }
 }
 
-/// Whether a port is a power outlet or inlet. The recorded connector decides;
-/// without one, every port of a UPS or strip is an outlet.
+/// Whether a port is a power outlet or inlet: see [`nexmap_engine::fit`].
 pub fn is_power_port(device: &Device, port: &Interface) -> bool {
-    const POWER: [&str; 9] = ["c13", "c14", "c19", "c20", "iec", "nema", "schuko", "outlet", "mains"];
-    match port.kind.as_deref().filter(|k| !k.is_empty()) {
-        Some(kind) => {
-            let kind = kind.to_ascii_lowercase();
-            POWER.iter().any(|p| kind.contains(p))
-        }
-        None => device.device_type == DeviceType::Ups,
-    }
+    connector(device, port).is_power()
 }
 
 /// Whether a cable run carries on through the device. Only patch panels do that.

@@ -61,6 +61,8 @@ The gateway is the address that devices send traffic to when it leaves the subne
 
 If a subnet has no gateway, [Checks](checking-your-design.md) offers **Set gateway**. It takes the address of the only router, firewall or layer 3 switch in the range. If there is not exactly one, it takes the first free address.
 
+On a line to your provider the gateway is the provider's end, not your own firewall. **Set gateway** takes the address you gave the provider's device. In a range with room for two, such as a `/30`, it takes the one that is not yours. Otherwise only your provider can say, so there is no button: type the address in the IP plan.
+
 > [!TIP]
 > A switch counts as a router only if its **Role** says so, such as `core L3 switch`. NexMap does not guess.
 

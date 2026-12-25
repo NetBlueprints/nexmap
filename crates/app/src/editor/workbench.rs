@@ -64,6 +64,8 @@ pub enum WorkbenchEvent {
     ChooseVersion,
     /// What is on the clipboard may be rows or command output to import.
     Paste,
+    /// Write down a task about this device.
+    AddTask(Id),
 }
 
 /// Which edge is being dragged, with the pointer and size it started from.
@@ -281,6 +283,17 @@ impl Workbench {
     }
 
     /// Shows the starter configuration of what is selected, or says why there is none.
+    fn add_task(&mut self, cx: &mut Context<Self>) {
+        let chosen: Vec<Id> = self.session.read(cx).selected_devices().map(|d| d.id.clone()).collect();
+        match chosen.as_slice() {
+            [device] => cx.emit(WorkbenchEvent::AddTask(device.clone())),
+            _ => {
+                let text = "Select one device to add a task about it.";
+                self.say(Notice { text: text.into(), refused: true }, cx);
+            }
+        }
+    }
+
     fn show_config(&mut self, cx: &mut Context<Self>) {
         let takes: Vec<bool> = self.session.read(cx).selected_devices().map(is_configurable).collect();
         if !takes.is_empty() && !takes.contains(&true) {
@@ -1124,6 +1137,7 @@ impl Render for Workbench {
             .on_action(cx.listener(|this, _: &ShowPlaces, _, cx| this.open_tab(Tab::Places, cx)))
             .on_action(cx.listener(|this, _: &ShowConfig, _, cx| this.show_config(cx)))
             .on_action(cx.listener(|_, _: &MakeLabels, _, cx| cx.emit(WorkbenchEvent::Labels)))
+            .on_action(cx.listener(|this, _: &AddTask, _, cx| this.add_task(cx)))
             .on_action(cx.listener(|this, _: &ShowHealth, _, cx| this.open_tab(Tab::Health, cx)))
             .on_action(cx.listener(|this, _: &ShowRules, _, cx| this.open_tab(Tab::Rules, cx)))
             .on_action(cx.listener(|this, _: &FixSafe, window, cx| this.propose(Ask::Safe, window, cx)))

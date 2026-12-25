@@ -6,7 +6,7 @@ use std::{
 };
 
 use nexmap_engine::{
-    Code, Issue,
+    Code, Issue, fit,
     ip::{Cidr, parse_host},
     topology::display_name,
     validate,
@@ -38,6 +38,8 @@ pub fn labels(document: &Document, issues: &[Issue]) -> Vec<Option<&'static str>
     } else {
         HashSet::new()
     };
+    let unclear =
+        if shared(Code::SubnetNoGateway) { address::unclear_gateways(document) } else { HashSet::new() };
     let any = |issue: &Issue, ids: &HashSet<Id>| issue.objects.iter().any(|id| ids.contains(id));
     issues
         .iter()
@@ -47,10 +49,12 @@ pub fn labels(document: &Document, issues: &[Issue]) -> Vec<Option<&'static str>
                 Code::IpOutsideSubnet if held(document, issue).any(|ip| coverable.contains(&ip)) => {
                     "Add subnet"
                 }
-                Code::SubnetNoGateway => "Set gateway",
+                Code::SubnetNoGateway if !any(issue, &unclear) => "Set gateway",
                 Code::UnnamedDevice => "Name it",
                 Code::DuplicateName => "Rename copies",
                 Code::MissingPort => "Unassign port",
+                Code::PortMisfit if on_a_link(document, issue) => "Unassign ports",
+                Code::PortMisfit => "Remove the cable",
                 Code::MissingEndpoint => "Remove link",
                 Code::AccessWithSeveralVlans => "Make it a trunk",
                 Code::DuplicateVlan if any(issue, &renumbered) => "Renumber copies",
@@ -63,6 +67,10 @@ pub fn labels(document: &Document, issues: &[Issue]) -> Vec<Option<&'static str>
 #[cfg(test)]
 fn label(document: &Document, issue: &Issue) -> Option<&'static str> {
     labels(document, std::slice::from_ref(issue))[0]
+}
+
+fn on_a_link(document: &Document, issue: &Issue) -> bool {
+    issue.objects.first().is_some_and(|id| document.links.contains(id.as_str()))
 }
 
 /// The addresses of the devices a finding is about.
@@ -118,7 +126,8 @@ pub fn apply(document: &mut Document, issue: &Issue) {
                     })
                     .filter_map(|ip| parse_host(ip))
                     .collect();
-                for id in &issue.objects {
+                let unclear = address::unclear_gateways(document);
+                for id in issue.objects.iter().filter(|id| !unclear.contains(*id)) {
                     let free = document
                         .subnets
                         .get(id.as_str())
@@ -170,6 +179,20 @@ pub fn apply(document: &mut Document, issue: &Issue) {
                         (l.target_iface_id, l.target_interface) = (None, None);
                     }
                 });
+            }
+        }
+        Code::PortMisfit => {
+            for id in &issue.objects {
+                if let Some(mut link) = document.links.get(id.as_str()).cloned() {
+                    // The link itself may be right, and only its ports are not.
+                    if fit::loosen(document, &mut link) {
+                        document.links.insert(link);
+                    }
+                }
+                let cable = document.rack_cables.get(id.as_str());
+                if cable.is_some_and(|c| fit::check_ports(document, &c.a_end, &c.b_end).is_err()) {
+                    document.rack_cables.remove(id.as_str());
+                }
             }
         }
         Code::MissingEndpoint => document.links.retain(|l| !about.contains(&l.id)),
@@ -311,6 +334,41 @@ mod tests {
         add("SW-2", "192.0.2.9");
         document.subnets.insert(Subnet::new("10.0.0.0/24"));
         document
+    }
+
+    #[test]
+    fn ports_that_do_not_fit_are_put_right_and_the_link_stays() {
+        let mut document = Document::new("Misfits");
+        for (id, kind, port) in [("srv", DeviceType::Server, "PSU-A"), ("sw", DeviceType::Switch, "Gi1/0/1")]
+        {
+            let mut device = Device::new(kind, 0., 0., "l".into());
+            let port = nexmap_model::Interface { id: port.into(), ..nexmap_model::Interface::new(port) };
+            (device.id, device.name, device.interfaces) = (id.into(), id.into(), vec![port]);
+            document.devices.insert(device);
+        }
+        let mut link = Link::new("srv".into(), "sw".into(), "l".into());
+        (link.source_iface_id, link.target_iface_id) = (Some("PSU-A".into()), Some("Gi1/0/1".into()));
+        document.links.insert(link);
+        let end = |device: &str, port: &str| nexmap_model::PortRef {
+            device_id: device.into(),
+            iface_id: port.into(),
+        };
+        let cable = nexmap_model::RackCable::new(end("srv", "PSU-A"), end("sw", "Gi1/0/1"), "#000");
+        document.rack_cables.insert(cable);
+        // What is in the file stays until somebody asks.
+        let read =
+            nexmap_model::load_any(nexmap_model::to_json(&document).unwrap().as_bytes()).unwrap().document;
+        assert_eq!((read.links.len(), read.rack_cables.len()), (1, 1));
+        assert!(read.links.at(0).unwrap().source_iface_id.is_some());
+        let misfits = |document: &Document| -> Vec<Issue> {
+            validate(document).into_iter().filter(|i| i.code == Code::PortMisfit).collect()
+        };
+        let found = misfits(&document);
+        let words: Vec<_> = found.iter().map(|i| label(&document, i)).collect();
+        assert_eq!(words, [Some("Unassign ports"), Some("Remove the cable")]);
+        found.iter().for_each(|issue| apply(&mut document, issue));
+        assert_eq!(misfits(&document), []);
+        assert_eq!((document.links.len(), document.rack_cables.len()), (1, 0));
     }
 
     #[test]

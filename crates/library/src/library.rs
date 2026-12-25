@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-use nexmap_model::{Id, Origin};
+use nexmap_model::{Document, Id, Origin};
 use rusqlite::{
     Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params, types::Value as Sql,
 };
@@ -477,6 +477,41 @@ impl Library {
         Ok(tx.commit()?)
     }
 
+    /// Forgets every number of problems that another version of the checks found.
+    pub fn begin_counting(&mut self, version: &str) -> Result<()> {
+        const KEY: &str = "issues-counted-by";
+        if self.setting(KEY)?.as_ref().and_then(Value::as_str) != Some(version) {
+            self.conn.execute("UPDATE projects SET issues = NULL", [])?;
+            self.set_setting(KEY, &version.into())?;
+        }
+        Ok(())
+    }
+
+    /// Projects whose number of problems is not known, though it could be: their file is
+    /// there and has no password. Those opened last come first.
+    pub fn uncounted(&self) -> Result<Vec<Uncounted>> {
+        let mut all = self.conn.prepare_cached(
+            "SELECT id, path, file_hash FROM projects
+             WHERE issues IS NULL AND NOT protected AND NOT missing AND trashed_at IS NULL
+                 AND file_hash IS NOT NULL
+             ORDER BY coalesce(opened_at, added_at) DESC",
+        )?;
+        let rows = all.query_map([], |r| {
+            Ok(Uncounted { project: id(r, 0)?, path: r.get::<_, String>(1)?.into(), hash: r.get(2)? })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Notes how many problems were found in a file [`Self::uncounted`] named. False if the
+    /// project has moved on since, as it does when it is saved or gets a password.
+    pub fn count_issues(&mut self, of: &Uncounted, issues: u32) -> Result<bool> {
+        let changed = self.conn.execute(
+            "UPDATE projects SET issues = ?3 WHERE id = ?1 AND file_hash = ?2 AND NOT protected",
+            params![of.project.as_str(), of.hash, issues],
+        )?;
+        Ok(changed > 0)
+    }
+
     /// The number of problems the checks found, for the list to show.
     pub fn set_open_issues(&mut self, project: &Id, issues: Option<u32>) -> Result<()> {
         let n = self
@@ -647,6 +682,26 @@ impl Library {
     pub(crate) fn hold_keys(&mut self, project: &Id, ring: &Arc<Keyring>) {
         self.keys.retain(|_, k| k.strong_count() > 0);
         self.keys.insert(project.clone(), Arc::downgrade(ring));
+    }
+}
+
+/// A project whose problems have not been counted, and its file as the library knows it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Uncounted {
+    pub project: Id,
+    path: PathBuf,
+    hash: Vec<u8>,
+}
+
+impl Uncounted {
+    /// The design in the file. Needs no library, so others can use it meanwhile. An error if
+    /// the file has changed: the next scan sees to it.
+    pub fn read(&self) -> Result<Document> {
+        let (bytes, stamp) = files::read(&self.path)?;
+        if stamp.hash[..] != self.hash[..] {
+            return Err(Error::BadProject("It has changed since it was looked at.".into()));
+        }
+        Ok(crate::design::parse(&bytes)?.document)
     }
 }
 
@@ -830,6 +885,7 @@ pub(crate) fn record(
              salt, file_hash, file_len, file_mtime)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
          ON CONFLICT DO UPDATE SET path = ?2, name = ?3, devices = ?4, links = ?5, racks = ?6,
+             issues = iif(file_hash IS ?11, issues, NULL),
              modified_at = ?8, protected = ?9, salt = ?10, file_hash = ?11, file_len = ?12,
              file_mtime = ?13, missing = 0",
     )?

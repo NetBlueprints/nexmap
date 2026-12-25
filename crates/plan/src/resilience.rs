@@ -7,7 +7,7 @@ use std::collections::HashSet;
 
 pub use nexmap_engine::health::{SinglePoint, single_points};
 use nexmap_engine::topology::display_name;
-use nexmap_model::{Device, DeviceType, Document, Id, Link, Rect};
+use nexmap_model::{Device, Document, Id, Link, Rect};
 
 use crate::{naming::name_for, text::names_in_use};
 
@@ -33,30 +33,9 @@ pub fn plan_twin(doc: &Document, device: &Id) -> Option<TwinPlan> {
     (!neighbours.is_empty()).then(|| TwinPlan { device: device.clone(), neighbours })
 }
 
-/// Twins for every weak point the design can fix by itself.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct HardenPlan {
-    /// Worst first.
-    pub twins: Vec<TwinPlan>,
-    /// Weak points left alone because they are outside the design. A second
-    /// provider or cloud is a decision, not a drawing fix.
-    pub external: Vec<Id>,
-}
-
-pub fn plan_hardening(doc: &Document) -> HardenPlan {
-    let mut plan = HardenPlan::default();
-    for weak in single_points(doc) {
-        let Some(device) = doc.devices.get(weak.device.as_str()) else { continue };
-        if matches!(
-            device.device_type,
-            DeviceType::Isp | DeviceType::Cloud | DeviceType::Vpc | DeviceType::CloudSubnet | DeviceType::Cdn
-        ) {
-            plan.external.push(weak.device);
-        } else {
-            plan.twins.extend(plan_twin(doc, &weak.device));
-        }
-    }
-    plan
+/// Twins for every weak point, worst first.
+pub fn plan_hardening(doc: &Document) -> Vec<TwinPlan> {
+    single_points(doc).iter().filter_map(|weak| plan_twin(doc, &weak.device)).collect()
 }
 
 /// Adds the planned twins and returns their ids.
@@ -147,12 +126,14 @@ mod tests {
     #[test]
     fn the_list_agrees_with_failing_each_device_in_turn() {
         let mut random = Random(7);
-        let types = ["switch", "switch", "server", "router", "firewall", "camera"];
+        let types = ["switch", "switch", "server", "router", "firewall", "camera", "isp", "cloud"];
         for case in 0..200 {
             let mut doc = Document::new("Random");
             let n = 2 + random.below(14);
             for i in 0..n {
-                add(&mut doc, (*random.pick(&types)).into(), &format!("d{i:02}"));
+                // Some designs draw no way out.
+                let kind = if case % 3 == 0 { "switch" } else { *random.pick(&types) };
+                add(&mut doc, kind.into(), &format!("d{i:02}"));
             }
             for l in 0..random.below(n * 2) {
                 let (a, b) = (random.below(n), random.below(n));
@@ -162,7 +143,9 @@ mod tests {
             }
             let mut slow: Vec<_> = doc
                 .devices
-                .ids()
+                .iter()
+                .filter(|d| !nexmap_engine::health::is_outside(&d.device_type))
+                .map(|d| &d.id)
                 .map(|id| (id.to_string(), stress_test(&doc, [id], &Target::AnyExit).isolated.len()))
                 .filter(|(_, n)| *n > 0)
                 .collect();
@@ -184,8 +167,8 @@ mod tests {
         });
         doc.devices.update("CORE-1", |d| d.management_ip = Some("10.0.0.2".into()));
         let plan = plan_hardening(&doc);
-        assert_eq!(plan.twins.iter().map(|t| t.device.as_str()).collect::<Vec<_>>(), ["FW", "CORE-1"]);
-        let added = add_twins(&mut doc, &plan.twins);
+        assert_eq!(plan.iter().map(|t| t.device.as_str()).collect::<Vec<_>>(), ["FW", "CORE-1"]);
+        let added = add_twins(&mut doc, &plan);
         assert!(weak(&doc).is_empty(), "{:?}", weak(&doc));
 
         let twin = doc.devices.get(added[1].as_str()).unwrap();
@@ -199,11 +182,10 @@ mod tests {
     }
 
     #[test]
-    fn the_provider_is_reported_and_not_twinned() {
+    fn the_provider_is_neither_weak_nor_twinned() {
         let doc = design("isp:ISP switch:SW server:S", "ISP-SW SW-S");
         let plan = plan_hardening(&doc);
-        assert_eq!(plan.external, [Id::from("ISP")]);
-        assert_eq!(plan.twins.len(), 1);
+        assert_eq!(plan.iter().map(|t| t.device.as_str()).collect::<Vec<_>>(), ["SW"]);
         assert_eq!(plan_twin(&design("switch:A", "A-A"), &"A".into()), None);
     }
 }

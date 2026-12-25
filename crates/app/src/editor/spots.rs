@@ -26,7 +26,7 @@ pub fn spot(document: &Document, issue: &Issue, id: &Id) -> Option<Spot> {
     if document.links.contains(id.as_str()) {
         return match issue.code {
             Code::TrunkWithoutVlans | Code::AccessWithSeveralVlans => field(Field::Vlans),
-            Code::MissingEndpoint | Code::MissingPort => Some(Spot::Ends),
+            Code::MissingEndpoint | Code::MissingPort | Code::PortMisfit => Some(Spot::Ends),
             _ => None,
         };
     }

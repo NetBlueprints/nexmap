@@ -196,6 +196,10 @@ impl Copied {
         }
         for cable in &self.cables {
             let (Some(a), Some(b)) = (ports.get(&cable.a_end), ports.get(&cable.b_end)) else { continue };
+            // One that an older file holds is not made a second time.
+            if nexmap_engine::fit::check_ports(document, a, b).is_err() {
+                continue;
+            }
             // A label names one cable, so the copy waits for its own.
             document.rack_cables.insert(RackCable {
                 id: Id::new(),
@@ -267,6 +271,17 @@ mod tests {
             (0..slots.len()).filter(|&i| slots[..i].iter().any(|s| s.collides(&slots[i], None))).count()
         };
         fleet.racks().iter().map(|r| among(fleet.gear_in(r.id.as_str()))).sum()
+    }
+
+    #[test]
+    fn a_copy_leaves_out_a_cable_that_cannot_be() {
+        let mut doc = site();
+        doc.devices.update("sw-01", |d| d.interfaces[1].name = "Gi1/0/1".into());
+        doc.devices.update("srv", |d| d.interfaces[0].name = "PSU-A".into());
+        let copied = Copied::gear(&doc, &some(&["sw-01", "srv"]));
+        let before = doc.rack_cables.len();
+        copied.paste_gear(&mut doc, "r2").unwrap();
+        assert_eq!(doc.rack_cables.len(), before);
     }
 
     #[test]

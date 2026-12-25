@@ -32,6 +32,9 @@ pub struct State {
 
 const ROW: f32 = 34.;
 
+/// How the score is made, in the words of docs/guide/health-and-tests.md.
+pub(crate) const SCORE_EXPLAINED: &str = "The score starts at 100. A device that cuts off all others when it fails takes 25, and one that cuts off half of them takes half that. A port channel that disagrees takes 5, and separate pieces take 10.";
+
 impl Panel {
     /// Goes to some things: a row in a table, or on the drawing.
     pub(super) fn go_to(&mut self, objects: &[Id], cx: &mut Context<Self>) {
@@ -423,14 +426,14 @@ impl Panel {
                     .h(px(38.))
                     .px_4()
                     .child(eyebrow("What lowers it", cx))
-                    .when(plan.twins.len() > 1, |el| {
+                    .when(plan.len() > 1, |el| {
                         el.child(
                             Button::new("harden")
                                 .outline()
                                 .xsmall()
-                                .label(format!("Add all {} backups", plan.twins.len()))
+                                .label(format!("Add all {} backups", plan.len()))
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    let twins = plan.twins.clone();
+                                    let twins = plan.clone();
                                     this.edit("Add backups", cx, |document| {
                                         resilience::add_twins(document, &twins);
                                     });
@@ -438,6 +441,7 @@ impl Panel {
                         )
                     }),
             )
+            .child(div().flex_none().px_4().pb_2().text_xs().text_color(muted).child(SCORE_EXPLAINED))
             .child(
                 div()
                     .id("risks")

@@ -9,9 +9,12 @@ use std::{
     net::IpAddr,
 };
 
-use nexmap_model::{Device, DeviceType, Document, Id, Link, LinkMode, LocationKind, Mount, Rack, Subnet};
+use nexmap_model::{
+    Device, DeviceType, Document, Id, Link, LinkMode, LocationKind, Mount, PortRef, Rack, Subnet,
+};
 
 use crate::{
+    fit,
     ip::{Cidr, CidrIndex, is_valid_address, parse_host, parse_ip, strip_prefix},
     issue::{Code, Issue},
     slot::Slot,
@@ -474,6 +477,11 @@ fn check_links(document: &Document, devices: &Devices, issues: &mut Vec<Issue>) 
             issues.push(Issue::new(Code::AccessWithSeveralVlans, message, [&link.id]));
         }
 
+        if let Err(misfit) = fit::check_link(document, link) {
+            let message = format!("{} joins ports that do not fit. {misfit}", describe(link, devices));
+            issues.push(Issue::new(Code::PortMisfit, message, [&link.id]));
+        }
+
         for (device, port_id) in ends {
             // A missing device is already reported, so its port is not news.
             let (Some(device), Some(port_id)) = (device, port_id) else { continue };
@@ -491,6 +499,19 @@ fn check_links(document: &Document, devices: &Devices, issues: &mut Vec<Issue>) 
                     issues.push(Issue::new(Code::MissingPort, message, [&link.id, &device.id]));
                 }
             }
+        }
+    }
+    for cable in document.rack_cables.iter() {
+        let port = |end: &'_ PortRef| {
+            let device = devices.by_id.get(end.device_id.as_str()).copied()?;
+            Some((device, devices.port(device, end.iface_id.as_str())?))
+        };
+        if let (Some(a), Some(b)) = (port(&cable.a_end), port(&cable.b_end))
+            && let Err(misfit) = fit::check(a, b)
+        {
+            let (from, to) = (display_name(a.0), display_name(b.0));
+            let message = format!("The rack cable from {from} to {to} joins ports that do not fit. {misfit}");
+            issues.push(Issue::new(Code::PortMisfit, message, [&cable.id, &a.0.id, &b.0.id]));
         }
     }
     let mut overloaded: Vec<_> = port_use.into_iter().filter(|(_, (_, count, _))| *count > 1).collect();

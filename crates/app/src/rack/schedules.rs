@@ -11,6 +11,7 @@ use gpui_kit::{
     *,
 };
 use nexmap_art::Icon;
+use nexmap_engine::LengthUnit;
 use nexmap_model::{Document, Id};
 use nexmap_rack::{
     power::kilowatts,
@@ -68,7 +69,7 @@ const fn code(name: &'static str, share: f32) -> Column {
 }
 
 impl Table {
-    pub fn new(document: &Document, kind: Schedule, rack: Option<&str>) -> Self {
+    pub fn new(document: &Document, kind: Schedule, rack: Option<&str>, unit: LengthUnit) -> Self {
         let scope = rack.map_or(Scope::All, Scope::Rack);
         let plain = |cells: Vec<String>| Line {
             cells: cells.into_iter().map(SharedString::from).collect(),
@@ -91,15 +92,14 @@ impl Table {
                     code("Length", 0.8),
                     words("Runs through", 2.4),
                 ],
-                cable_rows(document, scope)
+                cable_rows(document, scope, unit)
                     .into_iter()
                     .map(|r| {
                         let to =
                             if r.cross_rack.is_empty() { r.to } else { format!("{} · {}", r.to, r.to_rack) };
-                        let length = if r.length_ft.is_empty() {
-                            "–".to_owned()
-                        } else {
-                            format!("{} ft", r.length_ft)
+                        let length = match r.length.as_str() {
+                            "" => "–".to_owned(),
+                            number => format!("{number} {}", unit.short()),
                         };
                         Line {
                             colour: Some(r.colour.into()),
@@ -247,8 +247,9 @@ impl RackDesigner {
 
     /// Fills in the length of every cable that has none.
     pub fn estimate_lengths(&mut self, cx: &mut Context<Self>) {
-        let mut count = 0;
-        if !self.edit("Estimate lengths", cx, |d| count = nexmap_rack::cabling::fill_lengths(d)) && count > 0
+        let (mut count, unit) = (0, self.unit);
+        if !self.edit("Estimate lengths", cx, |d| count = nexmap_rack::cabling::fill_lengths(d, unit))
+            && count > 0
         {
             return;
         }

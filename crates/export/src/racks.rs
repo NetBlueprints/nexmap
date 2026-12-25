@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use nexmap_art::Rgb;
-use nexmap_engine::topology::display_name;
+use nexmap_engine::{LengthUnit, topology::display_name};
 use nexmap_model::{Block, CanvasObject, Device, Document, Id, ObjectContent, Point, Rack, Rect};
 use nexmap_rack::{
     Fleet, Side,
@@ -599,8 +599,14 @@ fn note_text(blocks: &[Block]) -> Vec<String> {
 /// Everything an installer needs, for one rack or all: the drawing of each rack,
 /// then every cable, power cord and power source, and the parts to bring. Each
 /// cable and cord has a box to tick.
-pub fn install_packet(document: &Document, scope: Scope, paper: Paper, stamp: impl Into<Stamp>) -> Export {
-    let pages = packet_pages(document, scope, paper, &stamp.into());
+pub fn install_packet(
+    document: &Document,
+    scope: Scope,
+    paper: Paper,
+    stamp: impl Into<Stamp>,
+    unit: LengthUnit,
+) -> Export {
+    let pages = packet_pages(document, scope, paper, &stamp.into(), unit);
     let title = format!("{} install packet", document.project.name);
     Export {
         file_name: names::file_name(&stem(document, scope, "install packet"), "pdf"),
@@ -617,9 +623,10 @@ pub fn install_packet_png(
     scope: Scope,
     paper: Paper,
     stamp: impl Into<Stamp>,
+    unit: LengthUnit,
     dots: f64,
 ) -> Result<Export, ExportError> {
-    let pages = packet_pages(document, scope, paper, &stamp.into());
+    let pages = packet_pages(document, scope, paper, &stamp.into(), unit);
     let stem = stem(document, scope, "install packet");
     let mut parts = progress::stage(pages.len());
     let mut pictures = Vec::with_capacity(pages.len());
@@ -644,7 +651,13 @@ pub fn install_packet_png(
     })
 }
 
-fn packet_pages(document: &Document, scope: Scope, paper: Paper, stamp: &Stamp) -> Vec<Drawing> {
+fn packet_pages(
+    document: &Document,
+    scope: Scope,
+    paper: Paper,
+    stamp: &Stamp,
+    unit: LengthUnit,
+) -> Vec<Drawing> {
     let fleet = Fleet::new(document);
     let racks = scope_racks(&fleet, scope);
     let mut pages = Vec::new();
@@ -673,7 +686,7 @@ fn packet_pages(document: &Document, scope: Scope, paper: Paper, stamp: &Stamp) 
     }
 
     let tick = || Cell { text: String::new(), swatch: Some(WHITE) };
-    let cables = schedules::cable_rows(document, scope);
+    let cables = schedules::cable_rows(document, scope, unit);
     let title = match (scope, racks.first()) {
         (Scope::Rack(_), Some(rack)) => format!("{} cabling and power", rack.name),
         _ => "Cabling and power".to_owned(),
@@ -695,7 +708,10 @@ fn packet_pages(document: &Document, scope: Scope, paper: Paper, stamp: &Stamp) 
             .into_iter()
             .map(|r| {
                 let hue = colour::or(Some(&r.colour), [0x6b, 0x72, 0x80]);
-                let feet = if r.length_ft.is_empty() { String::new() } else { format!("{} ft", r.length_ft) };
+                let length = match r.length.as_str() {
+                    "" => String::new(),
+                    number => format!("{number} {}", unit.short()),
+                };
                 vec![
                     tick(),
                     Cell { text: colour::name(hue).to_owned(), swatch: Some(hue) },
@@ -707,7 +723,7 @@ fn packet_pages(document: &Document, scope: Scope, paper: Paper, stamp: &Stamp) 
                     r.to_rack.into(),
                     r.to_units.into(),
                     r.vlan.into(),
-                    feet.into(),
+                    length.into(),
                     r.route.into(),
                 ]
             })
@@ -839,7 +855,7 @@ mod tests {
             d.devices.update(id, |x| (x.ru, x.ru_span) = (Some(ru), Some(span)));
         }
         assert!(!elevation_svg(&d, Scope::All, &ElevationOptions::default()).bytes.is_empty());
-        assert!(!install_packet(&d, Scope::Rack("gone"), Paper::A4, "").bytes.is_empty());
+        assert!(!install_packet(&d, Scope::Rack("gone"), Paper::A4, "", LengthUnit::Feet).bytes.is_empty());
         assert!(
             !elevation_pdf(&Document::new("x"), Scope::All, &ElevationOptions::default(), Paper::A4)
                 .bytes

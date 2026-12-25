@@ -627,7 +627,9 @@ fn tasks_keep_their_order_state_and_link() {
     library.order_tasks(&project, &[c.clone(), a.clone()]).unwrap();
     let tasks = library.tasks(&project).unwrap();
     assert_eq!(tasks.iter().map(|t| &t.id).collect::<Vec<_>>(), [&c, &a, &b]);
-    assert_eq!(tasks[0].object, Some(device));
+    assert_eq!(tasks[0].object, Some(device.clone()));
+    let name = opened.document.devices.at(0).unwrap().name.clone();
+    assert_eq!(library.task_objects(&project).unwrap(), std::collections::HashMap::from([(device, name)]));
     let due = library.due_tasks(date!(2027 - 01 - 15)).unwrap();
     assert_eq!(due.iter().map(|t| &t.id).collect::<Vec<_>>(), [&c]);
 

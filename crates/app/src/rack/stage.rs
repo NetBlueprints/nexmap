@@ -11,6 +11,7 @@ use gpui_kit::{
     *,
 };
 use nexmap_art::Icon;
+use nexmap_engine::fit;
 use nexmap_model::{Id, Point, PortRef, Rect};
 use nexmap_rack::{
     Width,
@@ -216,7 +217,7 @@ impl RackDesigner {
                 (Some(port), _) => self.pick_port(port, cx),
                 (None, Some(Hit::Device(id))) if self.cable_tool && *id != from.device_id => {
                     let name = self.floor.device(id).map(|d| d.name.clone()).unwrap_or_default();
-                    self.refuse(format!("{name} has no free port for this."), cx);
+                    self.refuse(format!("{name} has no free port that this cable fits."), cx);
                 }
                 _ => {}
             }
@@ -526,6 +527,7 @@ impl RackDesigner {
             (_, Some(from)) => Some((from.clone(), self.on_floor(self.pointer), self.moving.clone())),
             _ => None,
         };
+        let holding = wire.as_ref().and_then(|(from, ..)| self.takes(from));
         let lifted = wire.as_ref().and_then(|(.., moving)| moving.as_ref()).map(|m| m.cable.clone());
         let cabled = lifted.as_ref().and_then(|c| self.document().rack_cables.get(c.as_str()));
         let colour = cabled.map_or(self.cable_colour.as_ref(), |c| c.color.as_str());
@@ -564,6 +566,7 @@ impl RackDesigner {
             failure: self.failure.map(|(feed, at)| (feed, ease_out(since(at, FADE)))),
             tints: Rc::new(self.tints(cx).0),
             wire,
+            holding,
             wire_colour,
             marquee: match self.gesture {
                 Gesture::Marquee { from, to, .. } => Some(between(from, to)),
@@ -1030,7 +1033,8 @@ impl RackDesigner {
         }
         let cables =
             if readout.cables == 1 { "1 cable".into() } else { format!("{} cables", readout.cables) };
-        let length = if readout.feet > 0. { format!(" · {} ft", readout.feet) } else { String::new() };
+        let length =
+            if readout.feet > 0. { format!(" · {}", self.unit.text(readout.feet)) } else { String::new() };
         let tone = if readout.complete { Tone::Good } else { Tone::Warning };
         Some(
             div()
@@ -1113,7 +1117,9 @@ impl RackDesigner {
                     (true, false) => "In use. Drag to move this end.",
                     (false, false) => "Free. Drag to connect it.",
                 };
-                facts.push(state.to_owned());
+                let misfit = self.cable_from.as_ref().filter(|from| *from != port);
+                let misfit = misfit.and_then(|from| fit::check_ports(self.document(), from, port).err());
+                facts.push(misfit.map_or_else(|| state.to_owned(), |misfit| misfit.to_string()));
                 (format!("{device} {name}"), facts)
             }
             Hit::Device(id) => {

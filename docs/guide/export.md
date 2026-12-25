@@ -69,7 +69,7 @@ These are CSV files. They open in any spreadsheet.
 | **Devices** | Every device with all its details |
 | **Links** | Every connection |
 | **Rules** | Every rule, whether it holds, and what breaks it |
-| **Cables** | Every patch cable with both ends, colour, label and length |
+| **Cables** | Every patch cable with both ends, colour, label and length. The heading says `length_m` or `length_ft`, by your [settings](settings.md#canvas). |
 | **Power cords** | Which device plugs into which outlet |
 | **Power strips** | The load on every strip and UPS |
 | **Parts list** | What to order, one row for each make and model |

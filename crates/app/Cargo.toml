@@ -53,6 +53,7 @@ nexmap-rack.workspace = true
 nexmap-update.workspace = true
 nexmap-model.workspace = true
 dunce = "1.0.5"
+sys-locale = "0.3.2"
 ttf-parser = "0.25"
 
 [dev-dependencies]

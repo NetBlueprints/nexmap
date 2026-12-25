@@ -113,7 +113,7 @@ pub static GLOSSARY: [Word; 43] = [
     ),
     word(
         "Single point of failure",
-        "One device or link whose failure would cut part of the network off. NexMap finds these for you in the Health tab and with the stress test.",
+        "One device whose failure cuts others off from the network. NexMap finds these for you in the Health tab and with the stress test.",
     ),
     word(
         "Soundness",
