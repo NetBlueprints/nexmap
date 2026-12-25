@@ -97,6 +97,8 @@ pub struct ExportWindow {
     drawn: Option<(Shown, Arc<RenderImage>)>,
     /// Counts changes, so an answer to an old one is known.
     round: u64,
+    /// Another page is wanted than the one a view is being made of.
+    turned: bool,
     /// A view is being made. Changes meanwhile wait for it, so at most one runs.
     busy: bool,
     made: Made,
@@ -170,6 +172,7 @@ impl ExportWindow {
             view: None,
             drawn: None,
             round: 0,
+            turned: false,
             busy: false,
             made: Made::Nothing,
             protected: None,
@@ -253,11 +256,28 @@ impl ExportWindow {
     pub fn set(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Choices)) {
         let before = self.choices.clone();
         change(&mut self.choices);
+        // Other pages, other places in them.
+        if before.page == self.choices.page {
+            self.choices.page = 0;
+        }
         if self.choices.picture == Picture::Jpg && self.choices.ground == formats::Ground::Clear {
             self.choices.ground = formats::Ground::White;
         }
         if before != self.choices {
             self.refresh(cx);
+        }
+    }
+
+    /// Shows another page of a PDF. The file stays as it is.
+    pub fn turn_to(&mut self, page: usize, cx: &mut Context<Self>) {
+        if self.choices.page != page {
+            self.choices.page = page;
+            if self.busy {
+                self.turned = true;
+            } else {
+                self.look(cx);
+            }
+            cx.notify();
         }
     }
 
@@ -286,7 +306,7 @@ impl ExportWindow {
         cx.spawn(async move |this, cx| {
             let view = view.await;
             let _ = this.update(cx, |this, cx| {
-                if round != this.round {
+                if round != this.round || std::mem::take(&mut this.turned) {
                     return this.look(cx);
                 }
                 this.busy = false;

@@ -1,7 +1,7 @@
 //! Taking a design out of NexMap and bringing things in: the export and import
 //! windows, the project's password, and the jobs that outlive them.
 
-mod bits;
+pub(crate) mod bits;
 mod export;
 mod formats;
 mod import;

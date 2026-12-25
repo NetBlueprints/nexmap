@@ -11,7 +11,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     *,
 };
-use nexmap_model::{CanvasObject, Id, ObjectContent, Point, Projection, Rect, ShapeKind, View};
+use nexmap_model::{CanvasObject, Device, Id, ObjectContent, Point, Projection, Rect, ShapeKind, View};
 use nexmap_plan::{
     align::{Guide, SnapIndex},
     colour::{ColourBy, ColourView, Matches},
@@ -112,8 +112,8 @@ struct Move {
 /// Something open over the canvas.
 pub(super) enum Popup {
     Menu(Entity<PopupMenu>),
-    /// Choosing what to add at a place on the flat drawing.
-    Add(Entity<Picker>, Point),
+    /// Choosing what to add at a place on the flat drawing, or wherever there is room.
+    Add(Entity<Picker>, Option<Point>),
 }
 
 /// What the workbench needs to hear about.
@@ -138,6 +138,14 @@ pub struct Canvas {
     pub(super) scene: Rc<Scene>,
     /// The revision and plane the scene was made for.
     made_for: Option<(u64, Plane)>,
+    veil: Rc<HashSet<Id>>,
+    /// The view of the whole design, to go back to from one of its sites. No viewport for
+    /// one that was fitted, as the room can change meanwhile.
+    whole: Option<Option<Viewport>>,
+    /// Something else fills its room, so there is nothing to draw. It keeps its place.
+    pub(super) covered: bool,
+    /// One site is shown by itself, and a bar over it says so.
+    session_focused: bool,
     gesture: Gesture,
     hovered: Option<Id>,
     /// The device the keyboard is on.
@@ -189,6 +197,7 @@ impl Canvas {
             match event {
                 Event::Reveal(ids) => this.reveal(ids, cx),
                 Event::Edited => this.after_edit(cx),
+                Event::Veiled => this.veiled(cx),
                 _ => {}
             }
             cx.notify();
@@ -200,6 +209,10 @@ impl Canvas {
         let scene = Rc::new(Scene::new(session.read(cx).document(), Plane::Flat));
         Self {
             made_for: None,
+            veil: Rc::default(),
+            whole: None,
+            covered: false,
+            session_focused: false,
             fitted_to: scene.bounds,
             scene,
             session,
@@ -247,18 +260,38 @@ impl Canvas {
         }
     }
 
+    /// Fits a site that is shown by itself, and goes back to where the view was after it.
+    fn veiled(&mut self, cx: &mut Context<Self>) {
+        self.after_edit(cx);
+        self.hovered = None;
+        let alone = self.session.read(cx).focus().is_some();
+        self.session_focused = alone;
+        match (alone, self.whole.take()) {
+            (true, before) => {
+                let now = self.glide.map_or(self.viewport, |(_, to, _)| to);
+                self.whole = before.or(Some(self.fitted_to.is_none().then_some(now)));
+                self.fit(cx);
+            }
+            (false, Some(Some(before))) => self.glide_to(before, cx),
+            (false, Some(None)) => self.fit(cx),
+            (false, None) => {}
+        }
+    }
+
     pub(super) fn renew_scene(&mut self, cx: &App) {
         let session = self.session.read(cx);
         let wanted = (session.editor().revision(), self.plane);
-        if self.made_for == Some(wanted) {
+        let veil = session.veil().clone();
+        if self.made_for == Some(wanted) && Rc::ptr_eq(&self.veil, &veil) {
             return;
         }
         let same_plane = self.made_for.is_some_and(|(_, plane)| plane == self.plane);
-        let followed =
-            same_plane && Rc::get_mut(&mut self.scene).is_some_and(|scene| scene.follow(session.document()));
+        let followed = same_plane
+            && Rc::get_mut(&mut self.scene).is_some_and(|scene| scene.follow(session.document(), &veil));
         if !followed {
-            self.scene = Rc::new(Scene::new(session.document(), self.plane));
+            self.scene = Rc::new(Scene::veiled(session.document(), self.plane, veil.clone()));
         }
+        self.veil = veil;
         self.made_for = Some(wanted);
     }
 
@@ -316,12 +349,13 @@ impl Canvas {
     }
 
     /// Room that the floating controls take: left, top and bottom.
-    fn insets(&self) -> (f64, f64, f64) {
+    pub(super) fn insets(&self) -> (f64, f64, f64) {
         if !self.chrome {
             return (0., 0., 0.);
         }
         let legend = if self.colour.is_some() && self.window_size().0 > 700. { 236. } else { 0. };
-        (legend, 44., if self.stress.is_some() { 72. } else { 0. })
+        let top = if self.session_focused { 84. } else { 44. };
+        (legend, top, if self.stress.is_some() { 72. } else { 0. })
     }
 
     /// The view that shows an area clear of the floating controls.
@@ -337,6 +371,12 @@ impl Canvas {
 
     fn fitted(&self, area: Rect) -> Viewport {
         self.view_of(area, self.window_size())
+    }
+
+    /// How far out the view goes: as far as ever, and further for a design that does not
+    /// fit otherwise.
+    fn least(&self) -> f64 {
+        self.scene.bounds.map_or(MIN_SCALE, |area| self.fitted(area).scale.min(MIN_SCALE))
     }
 
     /// Fits again after the room for the drawing changed, if it was fitted before.
@@ -365,7 +405,7 @@ impl Canvas {
     }
 
     /// Brings things into view, moving no more than needed.
-    fn reveal(&mut self, ids: &[Id], cx: &mut Context<Self>) {
+    pub(super) fn reveal(&mut self, ids: &[Id], cx: &mut Context<Self>) {
         self.renew_scene(cx);
         if let [id] = ids
             && self.scene.node(id).is_some()
@@ -395,7 +435,7 @@ impl Canvas {
 
     pub fn zoom(&mut self, factor: f64, cx: &mut Context<Self>) {
         let mut to = self.glide.map_or(self.viewport, |(_, to, _)| to);
-        to.zoom(factor, self.centre());
+        to.zoom(factor, self.centre(), self.least());
         self.glide_to(to, cx);
     }
 
@@ -429,7 +469,7 @@ impl Canvas {
         if ![camera.scale, camera.tx, camera.ty].iter().all(|n| n.is_finite()) {
             return;
         }
-        let scale = camera.scale.clamp(MIN_SCALE, MAX_SCALE);
+        let scale = camera.scale.clamp(self.least(), MAX_SCALE);
         let to = Viewport { offset: Point { x: camera.tx, y: camera.ty }, scale };
         match seen.filter(|(width, height)| *width > 0. && *height > 0.) {
             Some((width, height)) => {
@@ -950,54 +990,54 @@ impl Canvas {
         }
     }
 
-    /// Adds a device at a place on the flat drawing, or in the middle of the view.
+    /// Adds a device at a place on the flat drawing, or where there is room nearest to the
+    /// middle of the view.
     pub fn add_device(
         &mut self,
         kind: impl Into<Kind>,
         at: Option<Point>,
         cx: &mut Context<Self>,
     ) -> Option<Id> {
+        self.add_built(kind, at, |_| {}, cx)
+    }
+
+    /// The same, for a device that is a certain make. One step to undo.
+    pub fn add_built(
+        &mut self,
+        kind: impl Into<Kind>,
+        at: Option<Point>,
+        build: impl FnOnce(&mut Device),
+        cx: &mut Context<Self>,
+    ) -> Option<Id> {
         let kind = kind.into().as_last_time(cx);
-        let at = at.unwrap_or_else(|| self.free_middle());
-        let id = self.session.update(cx, |session, cx| session.add_device(kind, at, cx));
+        let session = self.session.read(cx);
+        let want = at.unwrap_or_else(|| self.middle());
+        let mut device = session.draft(kind, want)?;
+        build(&mut device);
+        if at.is_none() {
+            let spot = self.free_spot(&device, want, want, session.document());
+            (device.x, device.y) = (device.x + spot.x - want.x, device.y + spot.y - want.y);
+        }
+        let id = self.session.update(cx, |session, cx| session.add_drafted(device, None, cx))?;
         audio::play(Sound::Place, cx);
-        id
+        self.follow_to(&HashSet::from([id.clone()]), cx);
+        Some(id)
     }
 
     /// Adds a device below another and joins the two, as one step.
     pub fn add_joined(&mut self, kind: impl Into<Kind>, to: &Id, cx: &mut Context<Self>) -> Option<Id> {
         let kind = kind.into().as_last_time(cx);
+        self.renew_scene(cx);
         let from = self.scene.node(to).map(|n| self.plane.unproject(n.tile.center()))?;
-        let at = self.free_near(Point { x: from.x, y: from.y + 150. });
-        let id = self.session.update(cx, |session, cx| session.add_joined(kind, at, to, cx))?;
+        let session = self.session.read(cx);
+        let want = Point { x: from.x, y: from.y + 150. };
+        let mut device = session.draft(kind, want)?;
+        let spot = self.free_spot(&device, want, from, session.document());
+        (device.x, device.y) = (device.x + spot.x - want.x, device.y + spot.y - want.y);
+        let id = self.session.update(cx, |session, cx| session.add_drafted(device, Some(to), cx))?;
         audio::play(Sound::Connect, cx);
         self.reveal(std::slice::from_ref(&id), cx);
         Some(id)
-    }
-
-    /// The middle of the view, moved along if a device already stands there.
-    fn free_middle(&self) -> Point {
-        self.free_near(self.middle())
-    }
-
-    fn free_near(&self, middle: Point) -> Point {
-        let taken = |p: Point| {
-            let here = self.plane.project(p);
-            self.scene.nodes.iter().any(|n| {
-                let c = n.tile.center();
-                (c.x - here.x).abs() < 60. && (c.y - here.y).abs() < 60.
-            })
-        };
-        (0..60)
-            .map(|i| {
-                // Outwards in rings of eight.
-                let (ring, step) = (i / 8 + 1, i % 8);
-                let angle = f64::from(step) * std::f64::consts::FRAC_PI_4;
-                let far = if i == 0 { 0. } else { f64::from(ring) * 110. };
-                Point { x: middle.x + angle.cos() * far, y: middle.y + angle.sin() * far }
-            })
-            .find(|p| !taken(*p))
-            .unwrap_or(middle)
     }
 
     /// Where the middle of a device, link or note is in the window.
@@ -1064,7 +1104,8 @@ impl Canvas {
         let (dx, dy) = (f64::from(delta.x), f64::from(delta.y));
         let held = event.modifiers.secondary(cx) || event.modifiers.control;
         if settings::with(cx, |s| s.wheel_zooms(held)) {
-            self.viewport.zoom(settings::with(cx, |s| s.zoom_factor(dy)), self.local(event.position));
+            let (factor, at) = (settings::with(cx, |s| s.zoom_factor(dy)), self.local(event.position));
+            self.viewport.zoom(factor, at, self.least());
         } else if event.modifiers.shift && dx == 0. {
             self.viewport.pan(dy, 0.);
         } else {
@@ -1105,7 +1146,9 @@ impl Canvas {
                 } else {
                     self.cursor = None;
                     self.session.update(cx, |session, cx| {
-                        if session.tool != Tool::Select {
+                        if session.tool == Tool::Select && session.selection().is_empty() {
+                            session.leave_focus(cx);
+                        } else if session.tool != Tool::Select {
                             session.tool = Tool::Select;
                             cx.notify();
                         } else {
@@ -1217,12 +1260,25 @@ impl Canvas {
             p.x >= 0. && p.y >= 0. && p.x <= width && p.y <= height
         });
         let at = at.map(|p| self.flat(p));
-        let done = self.session.update(cx, |session, cx| session.paste(at, cx));
+        let view = self.in_sight();
+        let done = self.session.update(cx, |session, cx| session.paste(at, view, cx));
         if done {
             audio::play(Sound::Place, cx);
+            self.follow_selection(cx);
             return;
         }
         self.paste_picture(at.unwrap_or_else(|| self.middle()), cx);
+    }
+
+    fn duplicate(&mut self, cx: &mut Context<Self>) {
+        let view = self.in_sight();
+        self.change(Sound::Place, cx, |session, cx| session.duplicate(view, cx));
+        self.follow_selection(cx);
+    }
+
+    fn follow_selection(&mut self, cx: &mut Context<Self>) {
+        let ids = self.session.read(cx).selection().clone();
+        self.follow_to(&ids, cx);
     }
 
     /// Puts a copied picture, such as a floor plan, under the drawing.
@@ -1390,6 +1446,7 @@ impl Render for Canvas {
         let known = self.bounds.clone();
         let (sprites, pictures) = (self.sprites.clone(), self.pictures.clone());
         let this = cx.weak_entity();
+        let covered = self.covered;
 
         let surface = div()
             .id("canvas")
@@ -1420,7 +1477,8 @@ impl Render for Canvas {
             .on_scroll(cx.listener(|this, event, _, cx| this.scroll(event, cx)))
             .on_pinch(cx.listener(|this, event: &PinchEvent, _, cx| {
                 (this.glide, this.fitted_to) = (None, None);
-                this.viewport.zoom(1. + f64::from(event.delta), this.local(event.position));
+                let (factor, at) = (1. + f64::from(event.delta), this.local(event.position));
+                this.viewport.zoom(factor, at, this.least());
                 cx.notify();
             }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
@@ -1452,7 +1510,7 @@ impl Render for Canvas {
                     Undo => edit(Session::undo, Sound::Undo);
                     Redo => edit(Session::redo, Sound::Redo);
                     Delete => Self::delete;
-                    Duplicate => edit(Session::duplicate, Sound::Place);
+                    Duplicate => Self::duplicate;
                     Group => edit(Session::group, Sound::Toggle);
                     Ungroup => edit(Session::ungroup, Sound::Toggle);
                     ToggleLock => edit(Session::toggle_lock, Sound::Toggle);
@@ -1537,6 +1595,12 @@ impl Render for Canvas {
                         let plane = if this.plane == Plane::Iso { Plane::Flat } else { Plane::Iso };
                         this.set_plane(plane, cx);
                     };
+                    ToggleRackGear => |this: &mut Self, cx: &mut Context<Self>| this.toggle_rack_gear(cx);
+                    LeaveSite => |this: &mut Self, cx: &mut Context<Self>| {
+                        if !this.session.update(cx, |s, cx| s.leave_focus(cx)) {
+                            this.session.update(cx, |s, cx| s.notice("The whole design is shown already.", cx));
+                        }
+                    };
                     ToggleBlueprint => |this: &mut Self, cx: &mut Context<Self>| {
                         this.set_blueprint(!this.blueprint, cx);
                     };
@@ -1568,7 +1632,7 @@ impl Render for Canvas {
                 this.open_menu(at, window, cx);
             }))
             .on_action(cx.listener(|this, _: &AddDevice, window, cx| {
-                this.open_add(this.centre(), window, cx);
+                this.open_add_beside(window, cx);
             }))
             .child(
                 canvas(
@@ -1595,6 +1659,9 @@ impl Render for Canvas {
                         look
                     },
                     move |bounds, look, window, cx| {
+                        if covered {
+                            return;
+                        }
                         window.with_content_mask(Some(ContentMask { bounds }), |window| {
                             paint(
                                 &look,
@@ -1618,8 +1685,10 @@ impl Render for Canvas {
             .overflow_hidden()
             .child(surface)
             .children(self.grips(cx))
-            .when(self.chrome && self.scene.is_empty() && self.at_rest(), |el| el.child(self.welcome(cx)))
-            .when(self.chrome, |el| el.children(self.floating(window, cx)))
+            .when(self.chrome && !covered && self.scene.is_empty() && self.at_rest(), |el| {
+                el.child(self.welcome(cx))
+            })
+            .when(self.chrome && !covered, |el| el.children(self.floating(window, cx)))
             .children(self.editor_field(cx))
             .children(self.open_popup(cx))
             .when(focused, |el| {

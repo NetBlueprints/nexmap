@@ -132,7 +132,7 @@ impl Session {
     }
 
     pub fn tidy(&mut self, cx: &mut Context<Self>) -> bool {
-        let selection = self.selection().clone();
+        let selection = self.to_tidy();
         self.edit_or_say("Tidy up", "It is tidy already.", cx, |document| {
             layout::tidy_up(document, &selection, covers);
         })
@@ -140,7 +140,7 @@ impl Session {
 
     /// Lays the design out afresh: the way in on top and a row for each hop.
     pub fn lay_out(&mut self, cx: &mut Context<Self>) -> bool {
-        let chosen: HashSet<Id> = self.selected_devices().map(|d| d.id.clone()).collect();
+        let chosen = self.to_tidy();
         self.edit_or_say("Arrange in rows", "It is in rows already.", cx, |document| {
             layout::auto_layout(document, (chosen.len() > 1).then_some(&chosen));
         })
@@ -256,9 +256,10 @@ impl Session {
         true
     }
 
-    /// Pastes with its middle at `at`, or a little beside the original. Returns
-    /// false when the clipboard holds nothing from a design.
-    pub fn paste(&mut self, at: Option<Point>, cx: &mut Context<Self>) -> bool {
+    /// Pastes with its middle at `at`, or a little beside the original, or as near to that
+    /// as it covers nothing. `view` is what is in sight, which it stays in if it can.
+    /// Returns false when the clipboard holds nothing from a design.
+    pub fn paste(&mut self, at: Option<Point>, view: Option<Rect>, cx: &mut Context<Self>) -> bool {
         let text = cx.read_from_clipboard().and_then(|item| item.text());
         let held = COPIED.lock().unwrap_or_else(PoisonError::into_inner).clone();
         let Some((_, copied)) = held.filter(|(ours, _)| text.as_ref() == Some(ours)) else { return false };
@@ -269,17 +270,28 @@ impl Session {
             }
             _ => Point { x: 40., y: 40. },
         };
+        let offset = self.room_for(&copied, offset, view);
         self.add_copies("Paste", copied, offset, cx)
     }
 
-    pub fn duplicate(&mut self, cx: &mut Context<Self>) -> bool {
+    pub fn duplicate(&mut self, view: Option<Rect>, cx: &mut Context<Self>) -> bool {
         let copied = Clipboard::copy(self.document(), self.selection());
-        self.add_copies("Duplicate", copied, Point { x: 40., y: 40. }, cx)
+        let offset = self.room_for(&copied, Point { x: 40., y: 40. }, view);
+        self.add_copies("Duplicate", copied, offset, cx)
     }
 
     fn add_copies(&mut self, label: &str, copied: Clipboard, offset: Point, cx: &mut Context<Self>) -> bool {
         let mut added = Vec::new();
-        let done = self.edit(label, cx, |document| added = copied.paste(document, offset).ids);
+        // What is put into the one place that is shown is in that place.
+        let home = self.home();
+        let done = self.edit(label, cx, |document| {
+            added = copied.paste(document, offset).ids;
+            if let Some(home) = &home {
+                for id in &added {
+                    document.devices.update(id.as_str(), |d| d.location_id = Some(home.clone()));
+                }
+            }
+        });
         if done {
             self.set_selection(added.into_iter().collect(), cx);
         }

@@ -1,5 +1,7 @@
 //! Details of whatever is chosen: a rack, a device, several devices or a cable.
 
+use std::collections::HashSet;
+
 use gpui_kit::{
     component::{
         ActiveTheme as _, Sizable as _,
@@ -11,7 +13,7 @@ use gpui_kit::{
     *,
 };
 use nexmap_art::Icon;
-use nexmap_engine::{LengthUnit, fit::check_ports};
+use nexmap_engine::{LengthUnit, fit::check_ports, topology::Belongs};
 use nexmap_model::{
     Airflow, Device, DeviceType, Id, Interface, Lifecycle, Mount, PortRef, PowerFeed, Rack, RackAccessory,
 };
@@ -854,6 +856,7 @@ impl RackDesigner {
         page = page.child(
             section("Asset", cx)
                 .child(self.status_menu(vec![id.clone()], device.status.clone(), cx))
+                .child(self.belongs_menu(std::slice::from_ref(&device), cx))
                 .child(self.pair(
                     self.field(Field::Owner, "Owner", cx),
                     self.field(Field::AssetTag, "Asset tag", cx),
@@ -890,6 +893,19 @@ impl RackDesigner {
                                 cx.emit(RackEvent::ShowOnDiagram(target.clone()));
                             }),
                         ),
+                    )
+                })
+                .when(!on_diagram && !self.alone, |el| {
+                    let id = id.clone();
+                    el.child(
+                        Button::new("rack-put-diagram")
+                            .debug_selector(|| "rack-put-diagram".into())
+                            .outline()
+                            .small()
+                            .label("Put on the diagram")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.put_on_diagram(std::slice::from_ref(&id), cx);
+                            })),
                     )
                 })
                 .when(mounted, |el| {
@@ -1257,6 +1273,68 @@ impl RackDesigner {
         out
     }
 
+    /// Whether gear belongs on the network diagram, only in the rack, or in both.
+    fn belongs_menu(&self, devices: &[Device], cx: &mut Context<Self>) -> Div {
+        let ids: Vec<Id> = devices.iter().map(|d| d.id.clone()).collect();
+        let same = |of: fn(&Device) -> Option<Belongs>| {
+            let first = devices.first().map(of)?;
+            devices.iter().all(|d| of(d) == first).then_some(first)
+        };
+        let now = same(Belongs::chosen);
+        let auto = match same(|d| Some(Belongs::usual(d))).flatten() {
+            Some(b) => format!("Automatic ({})", crate::editor::worked_out(b)),
+            None => "Automatic".to_owned(),
+        };
+        let label = match now {
+            Some(Some(b)) => b.label().to_owned(),
+            Some(None) => auto.clone(),
+            None => "They differ".to_owned(),
+        };
+        let this = cx.entity().downgrade();
+        div().flex().flex_col().gap_1().child(eyebrow("Belongs", cx)).child(
+            Button::new("rack-belongs")
+                .debug_selector(|| "rack-belongs".into())
+                .outline()
+                .small()
+                .w_full()
+                .accessibility_label(format!("Belongs: {label}"))
+                .label(label)
+                .dropdown_caret(true)
+                .dropdown_menu(move |menu, _, _| {
+                    let picks = [None].into_iter().chain(Belongs::ALL.map(Some));
+                    picks.fold(menu, |menu, pick| {
+                        let (this, ids) = (this.clone(), ids.clone());
+                        let name = pick.map_or(auto.clone(), |b| b.label().to_owned());
+                        menu.item(PopupMenuItem::new(name).checked(now == Some(pick)).on_click(
+                            move |_, _, cx| {
+                                let _ = this.update(cx, |this, cx| {
+                                    this.edit("Belongs", cx, |d| {
+                                        for id in &ids {
+                                            d.devices.update(id.as_str(), |d| {
+                                                d.topology_role = pick.map(Belongs::role);
+                                            });
+                                        }
+                                    });
+                                });
+                            },
+                        ))
+                    })
+                }),
+        )
+    }
+
+    /// Puts gear on the network diagram, as the device it is.
+    fn put_on_diagram(&mut self, ids: &[Id], cx: &mut Context<Self>) {
+        let chosen: HashSet<Id> = ids.iter().cloned().collect();
+        let plan = nexmap_rack::onto_diagram::plan_these(self.document(), &chosen);
+        let done = self.edit("Put on the diagram", cx, |d| {
+            plan.apply(d);
+        });
+        if done {
+            self.say(plan.summary(), Tone::Info, cx);
+        }
+    }
+
     fn status_menu(&self, ids: Vec<Id>, status: Option<Lifecycle>, cx: &mut Context<Self>) -> Div {
         const NAMES: [(Lifecycle, &str); 4] = [
             (Lifecycle::Planned, "Planned"),
@@ -1453,6 +1531,7 @@ impl RackDesigner {
             .child(
                 section("Asset", cx)
                     .child(self.status_menu(ids.to_vec(), None, cx))
+                    .child(self.belongs_menu(&devices, cx))
                     .children(self.field(Field::Owner, "Owner", cx))
                     .children(self.field(Field::FirstTag, "Asset tags, counting from", cx)),
             )

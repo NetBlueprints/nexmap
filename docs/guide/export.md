@@ -42,7 +42,21 @@ For printing or sending. Choose the **Paper** (A4, A3 or Letter), **Landscape** 
 - **Whatever reads best**: one page while the names can be read, and more if not.
 - **One page**.
 - **Sheets with an index**: overlapping sheets, and a page that shows which is where.
-- **A page for each zone or site**. Links that leave a page say which page they go to.
+- **A page for each zone**. If you have no zones, a page for each site.
+- **Overview and a page for each site**. If you have buildings, floors or rooms, you can choose those too.
+- **Overview and a page for each saved view**. A device that is in several [views](views-and-colours.md#keep-a-view) goes on the page of the closest one. A view does not say how large its window was, so NexMap goes by a usual one.
+
+The preview shows each page. Turn them with the arrows below it, or with <kbd>Left</kbd> and <kbd>Right</kbd> once an arrow has the keyboard. Under the title it says how large names will be on paper. Under 6 points they are too small to read. NexMap then says so, and **Show it** goes to such a page. Larger paper helps, and so does splitting more finely.
+
+If the diagram has gear that belongs only in a rack, **Rack-only gear** says whether it is drawn. It is, unless you turn that off here. Hiding it in the drawing makes no difference to a file.
+
+#### A page for each site
+
+The first page is the overview: a card for each site with its page number, and the links between them. Then each site has a page with its name, its own drawing and what the marks mean. Every device on the diagram is on exactly one of these pages. Devices in no site share the last, **Without a place**.
+
+A blue number beside a device marks links that lead to another page. The list on the page, or on the next, says for each number where the link goes and on which page.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/pages-dark.webp"><img src="images/pages-light.webp" alt="The export window with the page of one site: its drawing, blue numbers beside devices, and the text that names print at 6 points"></picture>
 
 If your design has [rules](rules.md), they follow with whether each is kept.
 

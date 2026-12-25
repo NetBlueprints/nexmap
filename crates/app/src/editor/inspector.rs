@@ -11,7 +11,10 @@ use gpui_kit::{
     *,
 };
 use nexmap_art::Icon;
-use nexmap_engine::{Issue, Severity, fit, topology::display_name};
+use nexmap_engine::{
+    Issue, Severity, fit,
+    topology::{Belongs, display_name},
+};
 use nexmap_model::{
     Anchor, Arrow, CanvasObject, Dash, Device, DeviceType, Document, Id, Leader, Lifecycle, LineStyle, Link,
     LinkMode, ObjectContent, Routing,
@@ -91,6 +94,15 @@ fn take_offers(device: &mut Device) {
         device.interfaces = (1..=ports).map(|n| nexmap_model::Interface::new(format!("Port {n}"))).collect();
     }
     device.ru_span = units.or(device.ru_span);
+}
+
+/// How it came out where a device belongs, in few words.
+pub(crate) fn worked_out(belongs: Belongs) -> &'static str {
+    match belongs {
+        Belongs::Network => "network",
+        Belongs::Rack => "rack only",
+        Belongs::Both => "both",
+    }
 }
 
 fn set(text: &str) -> Option<String> {
@@ -458,7 +470,9 @@ impl Inspector {
         ];
         out.push(self.section("Asset", None, |_| asset, cx));
 
-        let mut place = vec![self.place_choice(ids, window, cx), self.field(Field::Place, ids, window, cx)];
+        let mut place = vec![self.belongs_choice(ids, cx).into_any_element()];
+        place.extend(self.belongs_hint(device, &document, cx));
+        place.extend([self.place_choice(ids, window, cx), self.field(Field::Place, ids, window, cx)]);
         let rack = device.rack_id.as_ref().and_then(|r| document.racks.get(r.as_str()));
         if let (None, Some(at)) = (&device.location_id, rack.and_then(|r| r.location_id.as_ref())) {
             let text = format!("Its rack is in {}, so it is too.", places::path(&document, at));
@@ -700,6 +714,45 @@ impl Inspector {
             |d, key| d.status = Some(key.into()),
             cx,
         )
+    }
+
+    /// On the network, in the rack, or both. What nobody has said is worked out, and says
+    /// how it came out.
+    fn belongs_choice(&self, ids: &[Id], cx: &App) -> Div {
+        let document = self.session.read(cx).document();
+        let mut usual = ids.iter().filter_map(|id| document.devices.get(id.as_str())).map(Belongs::usual);
+        let first = usual.next().filter(|first| usual.all(|u| u == *first));
+        let auto = match first {
+            Some(b) => format!("Automatic ({})", worked_out(b)),
+            None => "Automatic".into(),
+        };
+        let picks = [Pick::new("", auto)].into_iter();
+        let picks = picks.chain(Belongs::ALL.map(|b| Pick::new(b.role().to_string(), b.label()))).collect();
+        self.device_choice(
+            "belongs",
+            "Belongs",
+            ids,
+            picks,
+            |d| Belongs::chosen(d).map_or(SharedString::default(), |b| b.role().to_string().into()),
+            |d, key| d.topology_role = (!key.is_empty()).then(|| key.into()),
+            cx,
+        )
+    }
+
+    /// Why a device without links is no finding, or is one.
+    fn belongs_hint(&self, device: &Device, document: &Document, cx: &App) -> Option<AnyElement> {
+        let linked = document.links.iter().any(|l| l.touches(&device.id));
+        let cabled = document
+            .rack_cables
+            .iter()
+            .any(|c| c.a_end.device_id == device.id || c.b_end.device_id == device.id);
+        let text = match (Belongs::of(device), linked, cabled) {
+            (Belongs::Rack, false, _) => "It needs no links on the diagram, so having none is no finding.",
+            (Belongs::Rack, true, _) => "It has links on the diagram all the same. They stay.",
+            (_, false, true) => "It is cabled in the rack, but has no link on the diagram yet.",
+            _ => return None,
+        };
+        Some(self.hint(text, cx))
     }
 
     fn size_choice(&self, ids: &[Id], cx: &App) -> Div {
@@ -1562,6 +1615,7 @@ impl Inspector {
                         .into_any_element(),
                     self.field(Field::Role, &devices, window, cx),
                     self.status_choice(&devices, cx).into_any_element(),
+                    self.belongs_choice(&devices, cx).into_any_element(),
                     self.place_choice(&devices, window, cx),
                     row()
                         .child(self.field(Field::Place, &devices, window, cx))

@@ -20,7 +20,11 @@ use nexmap_engine::{
 use nexmap_export::config::is_configurable;
 use nexmap_library::VersionReason;
 use nexmap_model::{Camera, CustomRule, DeviceType, Document, Id, Point, View};
-use nexmap_plan::{colour::ColourBy, templates};
+use nexmap_plan::{
+    colour::ColourBy,
+    sites::{self, Level},
+    templates,
+};
 
 use super::{
     actions::*,
@@ -29,16 +33,20 @@ use super::{
     fields::{self, Field, icon_button},
     floating::afloat,
     inspector::{Inspector, InspectorEvent},
+    lesson::Lesson,
     library::{Carried, Kind, Library, LibraryEvent, art, described},
     panels::{Panel, PanelEvent, Tab},
     picker::{Choice, Picker, PickerEvent},
     review::{Ask, Review},
     session::{Event, Notice, Session},
+    sites::{BySite, Chosen, Overview, OverviewEvent, key_of},
+    spots::Spot,
 };
 use crate::{
     assets::icon,
     audio::{self, Sound},
     keys,
+    overlay::Dismissed,
     rack::Offer,
     theme::{MONO, Signal},
     ui::{Tone, eyebrow},
@@ -115,6 +123,14 @@ pub struct Workbench {
     pub(super) review: Option<Review>,
     /// Rack gear that is not on the diagram.
     offer: Entity<Offer>,
+    /// An example that is gone through, step by step.
+    pub(super) lesson: Option<Lesson>,
+    /// The sites as cards, over the drawing.
+    pub(super) overview: Option<(Entity<Overview>, Subscription)>,
+    /// How finely the design was split last.
+    level: Level,
+    /// The question of how to tidy by site.
+    pub(super) by_site: Option<(Entity<BySite>, [Subscription; 2])>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -174,10 +190,7 @@ impl Workbench {
                 PanelEvent::Close => this.show(Side::Bottom, false, cx),
                 PanelEvent::ChooseVersion => cx.emit(WorkbenchEvent::ChooseVersion),
                 PanelEvent::FocusCanvas => this.canvas.focus_handle(cx).focus(window, cx),
-                PanelEvent::PointOut(spot) => {
-                    this.show(Side::Right, true, cx);
-                    this.inspector.update(cx, |inspector, cx| inspector.point_out(spot.clone(), cx));
-                }
+                PanelEvent::PointOut(spot) => this.point_out(spot.clone(), cx),
                 PanelEvent::OpenRack(id) => cx.emit(WorkbenchEvent::OpenRack(id.clone())),
             }),
             cx.subscribe(&inspector, |this, _, event, cx| match event {
@@ -190,6 +203,10 @@ impl Workbench {
         Self {
             session,
             offer,
+            lesson: None,
+            overview: None,
+            level: Level::default(),
+            by_site: None,
             canvas,
             library,
             inspector,
@@ -225,6 +242,16 @@ impl Workbench {
 
     pub fn canvas(&self) -> &Entity<Canvas> {
         &self.canvas
+    }
+
+    pub(super) fn analysis(&self) -> &Entity<Analysis> {
+        &self.analysis
+    }
+
+    /// Opens the inspector at one of its fields.
+    pub(super) fn point_out(&mut self, spot: Spot, cx: &mut Context<Self>) {
+        self.show(Side::Right, true, cx);
+        self.inspector.update(cx, |inspector, cx| inspector.point_out(spot, cx));
     }
 
     #[cfg(feature = "frames")]
@@ -339,14 +366,15 @@ impl Workbench {
         if carried.hardware.is_none() {
             carried.kind.remember(cx);
         }
-        let id = self.canvas.update(cx, |canvas, cx| canvas.add_device(carried.kind.clone(), at, cx));
-        if let (Some(id), Some(hardware)) = (id, carried.hardware) {
-            self.session.update(cx, |session, cx| {
-                session.edit("Add hardware", cx, |document| {
-                    document.devices.update(id.as_str(), |d| hardware.apply(d));
-                })
-            });
-        }
+        let hardware = carried.hardware;
+        self.canvas.update(cx, |canvas, cx| {
+            let build = |d: &mut nexmap_model::Device| {
+                if let Some(hardware) = hardware {
+                    hardware.apply(d);
+                }
+            };
+            canvas.add_built(carried.kind.clone(), at, build, cx)
+        });
     }
 
     /// Runs something the canvas knows how to do, whichever panel has the keyboard.
@@ -400,6 +428,107 @@ impl Workbench {
             cx.notify();
         });
         self.finding = Some((picker, picked));
+        cx.notify();
+    }
+
+    /// Shows the sites as cards, or goes back to the drawing, which stays as it is.
+    pub(super) fn toggle_overview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.overview.is_some() {
+            return self.close_overview(window, cx);
+        }
+        let (session, analysis) = (self.session.clone(), self.analysis.clone());
+        let overview = cx.new(|cx| Overview::new(session, analysis, window, cx));
+        let current = self.session.read(cx);
+        // Where one is now is where it begins.
+        let (level, at) = match current.focus() {
+            Some(focus) => (focus.level, Some(focus.key.clone())),
+            None => {
+                let device = current.selected_devices().next().map(|d| d.id.clone());
+                (self.level, device.and_then(|id| key_of(current.document(), self.level, &id)))
+            }
+        };
+        overview.update(cx, |overview, cx| {
+            overview.level = level;
+            overview.choose(at, cx);
+        });
+        let events = cx.subscribe_in(&overview, window, |this, _, event, window, cx| match event {
+            OverviewEvent::Open(level, key) => {
+                this.level = *level;
+                this.close_overview(window, cx);
+                audio::play(Sound::Open, cx);
+                this.session.update(cx, |session, cx| {
+                    let split = sites::split(session.document(), *level);
+                    session.focus_on(&split, *level, key, cx)
+                });
+            }
+            OverviewEvent::Close => this.close_overview(window, cx),
+            OverviewEvent::Places => {
+                this.close_overview(window, cx);
+                this.open_tab(Tab::Places, cx);
+            }
+            OverviewEvent::Tidy => {
+                this.close_overview(window, cx);
+                this.ask_how_to_tidy(window, cx);
+            }
+        });
+        overview.focus_handle(cx).focus(window, cx);
+        audio::play(Sound::Open, cx);
+        self.overview = Some((overview, events));
+        self.canvas.update(cx, |canvas, cx| {
+            canvas.covered = true;
+            cx.notify();
+        });
+        cx.notify();
+    }
+
+    /// The overview of the sites, while it is open.
+    pub fn overview(&self) -> Option<&Entity<Overview>> {
+        self.overview.as_ref().map(|(overview, _)| overview)
+    }
+
+    fn close_overview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((overview, _)) = self.overview.take() {
+            self.level = overview.read(cx).level;
+            self.canvas.update(cx, |canvas, cx| {
+                canvas.covered = false;
+                cx.notify();
+            });
+            self.canvas.focus_handle(cx).focus(window, cx);
+            cx.notify();
+        }
+    }
+
+    /// Asks what to keep together, and then tidies.
+    pub(super) fn ask_how_to_tidy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let document = self.session.read(cx).document().clone();
+        if sites::split(&document, Level::Site).places() == 0 {
+            let text =
+                "No device says where it is yet. Add your sites under Places, then put devices in them.";
+            self.open_tab(Tab::Places, cx);
+            return self.say(Notice { text: text.into(), refused: true }, cx);
+        }
+        // All of it moves, so all of it is shown.
+        self.session.update(cx, |session, cx| session.leave_focus(cx));
+        if self.canvas.read(cx).is_stress_testing() {
+            self.canvas.update(cx, |canvas, cx| canvas.end_stress_test(cx));
+        }
+        let level = self.level;
+        let asked = cx.new(|cx| BySite::new(document, level, cx));
+        let events = [
+            cx.subscribe_in(&asked, window, |this, _, _: &Dismissed, window, cx| {
+                this.by_site = None;
+                this.canvas.focus_handle(cx).focus(window, cx);
+                cx.notify();
+            }),
+            cx.subscribe_in(&asked, window, |this, _, Chosen(plan), window, cx| {
+                this.by_site = None;
+                this.level = plan.level;
+                this.canvas.focus_handle(cx).focus(window, cx);
+                this.propose(Ask::Sites(*plan), window, cx);
+            }),
+        ];
+        asked.focus_handle(cx).focus(window, cx);
+        self.by_site = Some((asked, events));
         cx.notify();
     }
 
@@ -645,6 +774,7 @@ impl Workbench {
                 let this = cx.entity();
                 let focus = self.canvas.focus_handle(cx);
                 let snap = self.canvas.read(cx).grid_snap;
+                let hides = self.session.read(cx).hides_rack_gear();
                 move |menu, _, _| {
                     let open = |tab: Tab| {
                         let this = this.clone();
@@ -667,6 +797,13 @@ impl Workbench {
                         .separator()
                         .menu_with_icon("Assign addresses", icon(Icon::Address), Box::new(AssignAddresses))
                         .menu_with_icon("Arrange in rows", icon(Icon::Topology), Box::new(ArrangeInRows))
+                        .menu_with_icon("Tidy by site", icon(Icon::Tidy), Box::new(TidyBySite))
+                        .menu_with_icon("Overview of sites", icon(Icon::Location), Box::new(ShowSites))
+                        .item(
+                            PopupMenuItem::new("Show rack-only gear")
+                                .checked(!hides)
+                                .action(Box::new(ToggleRackGear)),
+                        )
                         .item(
                             PopupMenuItem::new("Snap to grid").checked(snap).action(Box::new(ToggleGridSnap)),
                         )
@@ -1008,7 +1145,9 @@ impl Render for Workbench {
         let theme = cx.theme();
         let (page, ink, border) = (theme.background, theme.foreground, theme.border);
         let top_bar = self.top_bar(window, cx);
-        let (left, right, bottom) = (self.left.open, self.right.open, self.bottom.open);
+        // The overview has a list of its own, and nothing for the inspector to show.
+        let drawing = self.overview.is_none();
+        let (left, right, bottom) = (self.left.open && drawing, self.right.open && drawing, self.bottom.open);
 
         let centre = div()
             .flex()
@@ -1022,6 +1161,8 @@ impl Render for Workbench {
                     .flex_1()
                     .min_h_0()
                     .child(self.canvas.clone())
+                    .children(self.lesson_card(cx).filter(|_| drawing))
+                    .children(self.overview.as_ref().map(|(overview, _)| overview.clone()))
                     .on_drop(cx.listener(|this, carried: &Carried, window, cx| {
                         let at = this.canvas.read(cx).place_at(window.mouse_position());
                         this.add(carried, at, cx);
@@ -1037,7 +1178,7 @@ impl Render for Workbench {
                             .flex()
                             .justify_center()
                             // An empty drawing offers the same in its middle.
-                            .when(self.session.read(cx).document().is_drawn(), |el| {
+                            .when(drawing && self.session.read(cx).document().is_drawn(), |el| {
                                 el.child(self.offer.clone())
                             }),
                     )
@@ -1125,6 +1266,10 @@ impl Render for Workbench {
             .on_action(cx.listener(|this, _: &ShowVlans, _, cx| this.open_tab(Tab::Vlans, cx)))
             .on_action(cx.listener(|this, _: &ShowRackTable, _, cx| this.open_tab(Tab::Racks, cx)))
             .on_action(cx.listener(|this, _: &ShowPlaces, _, cx| this.open_tab(Tab::Places, cx)))
+            .on_action(cx.listener(|this, _: &ShowSites, window, cx| this.toggle_overview(window, cx)))
+            .on_action(cx.listener(|this, _: &TidyBySite, window, cx| this.ask_how_to_tidy(window, cx)))
+            .on_action(cx.listener(|this, a: &ToggleRackGear, window, cx| this.on_canvas(a, window, cx)))
+            .on_action(cx.listener(|this, a: &LeaveSite, window, cx| this.on_canvas(a, window, cx)))
             .on_action(cx.listener(|this, _: &ShowConfig, _, cx| this.show_config(cx)))
             .on_action(cx.listener(|_, _: &MakeLabels, _, cx| cx.emit(WorkbenchEvent::Labels)))
             .on_action(cx.listener(|this, _: &AddTask, _, cx| this.add_task(cx)))
@@ -1211,5 +1356,6 @@ impl Render for Workbench {
             )
             .child(self.status_bar(cx))
             .children(self.render_review(window, cx))
+            .children(self.by_site.as_ref().map(|(asked, _)| asked.clone()))
     }
 }

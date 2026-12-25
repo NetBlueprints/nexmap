@@ -69,6 +69,8 @@ actions!(
         ToggleStressTest,
         ToggleMinimap,
         ToggleGridSnap,
+        ToggleRackGear,
+        LeaveSite,
         AddDevice
     ]
 );
@@ -94,6 +96,8 @@ actions!(
         ShowVlans,
         ShowRackTable,
         ShowPlaces,
+        ShowSites,
+        TidyBySite,
         ShowConfig,
         MakeLabels,
         ShowHealth,
@@ -146,6 +150,7 @@ pub fn init(cx: &mut App) {
             ("t", Box::new(NoteTool)),
             ("r", Box::new(ZoneTool)),
             ("a", Box::new(AddDevice)),
+            ("o", Box::new(ShowSites)),
             ("left", Box::new(NudgeLeft)),
             ("right", Box::new(NudgeRight)),
             ("up", Box::new(NudgeUp)),

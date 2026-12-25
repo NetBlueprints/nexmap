@@ -9,7 +9,7 @@ use nexmap_art::Icon;
 use nexmap_engine::LengthUnit;
 use nexmap_library::Side;
 use nexmap_model::Document;
-use nexmap_plan::templates;
+use nexmap_plan::{practice, templates};
 use nexmap_rack::{
     catalogue::RackKind,
     rooms::{self, Ready},
@@ -22,7 +22,7 @@ use crate::{
     home::pieces::{icon_button, quiet},
     overlay::{self, Dismissed},
     settings,
-    ui::eyebrow,
+    ui::{Tone, eyebrow},
 };
 
 /// What to make a project of.
@@ -36,6 +36,8 @@ pub struct Chosen {
 enum Choice {
     Make(Making),
     Blank,
+    /// The example with a mistake to find.
+    Guided,
     Template(&'static templates::Template),
     Ready(Ready),
     Empty(&'static RackKind),
@@ -47,6 +49,7 @@ impl Choice {
         match self {
             Self::Make(making) => making.name(),
             Self::Blank => "Blank",
+            Self::Guided => practice::NAME,
             Self::Template(template) => template.name,
             Self::Ready(ready) => ready.label(),
             Self::Empty(kind) => rooms::plain_name(kind),
@@ -59,6 +62,9 @@ impl Choice {
             Self::Make(making) => making.about().into(),
             Self::Blank if making == Some(Making::Both) => "An empty drawing, and no racks yet.".into(),
             Self::Blank => "An empty drawing.".into(),
+            Self::Guided => {
+                "A small office with one real mistake. Find it and put it right, in two minutes.".into()
+            }
             Self::Template(template) => template.description.into(),
             Self::Ready(ready) => ready.hint().into(),
             Self::Empty(kind) => format!("{}U. {}", kind.height, kind.hint).into(),
@@ -71,6 +77,7 @@ impl Choice {
         match self {
             Self::Make(making) => format!("make-{}", making.word()),
             Self::Blank => "start-blank".into(),
+            Self::Guided => "start-guided".into(),
             Self::Template(template) => format!("start-{}", template.key),
             Self::Ready(ready) => format!("start-{}", ready.key()),
             Self::Empty(kind) => format!("start-{}", kind.key),
@@ -87,10 +94,12 @@ struct Group {
 fn groups(step: Option<Making>) -> Vec<Group> {
     let group = |title, choices| Group { title, choices };
     match step {
-        None => vec![group(None, Making::ALL.map(Choice::Make).to_vec())],
+        None => {
+            vec![group(None, Making::ALL.map(Choice::Make).into_iter().chain([Choice::Guided]).collect())]
+        }
         Some(Making::Network) => {
             let ready = templates::TEMPLATES.iter().map(Choice::Template);
-            vec![group(None, [Choice::Blank].into_iter().chain(ready).collect())]
+            vec![group(None, [Choice::Blank].into_iter().chain(ready).chain([Choice::Guided]).collect())]
         }
         Some(Making::Racks) => {
             let empty = rooms::empty_kinds().into_iter().map(Choice::Empty).chain([Choice::EmptyRoom]);
@@ -198,12 +207,14 @@ impl Starts {
                 return self.turn(Some(making), window, cx);
             }
             Choice::Blank => Document::new("Untitled"),
+            Choice::Guided => practice::design(),
             Choice::Template(t) => templates::build(t.key).unwrap_or_else(|| Document::new("Untitled")),
             Choice::Ready(ready) if both => ready.on_both_sides(unit).unwrap_or_else(|| ready.document(unit)),
             Choice::Ready(ready) => ready.document(unit),
             Choice::Empty(kind) => rooms::empty_rack(kind),
             Choice::EmptyRoom => rooms::empty_room(),
         };
+        let making = if matches!(choice, Choice::Guided) { Making::Network } else { making };
         cx.emit(Chosen { document, making });
     }
 
@@ -281,10 +292,10 @@ impl Starts {
     }
 
     fn render_question(&mut self, window: &Window, cx: &mut Context<Self>) -> Div {
-        self.rows = vec![vec![0, 1], vec![2]];
+        self.rows = vec![vec![0, 1], vec![2], vec![3]];
         let size = window.viewport_size();
         let small = size.width < px(960.) || size.height < px(700.);
-        let tall = (f32::from(size.height) - 430.).clamp(120., 270.);
+        let tall = (f32::from(size.height) - 482.).clamp(110., 270.);
         let muted = cx.theme().muted_foreground;
         let large = |this: &Self,
                      index: usize,
@@ -354,6 +365,25 @@ impl Starts {
             .child(div().flex_none().font_weight(FontWeight::MEDIUM).child(Making::Both.name()))
             .child(quiet(Making::Both.about(), cx).flex_1().min_w_0())
             .child(icon(Icon::ArrowRight).size(px(14.)).text_color(muted));
+        let guided = self
+            .card(3, Choice::Guided, window, cx)
+            .flex()
+            .items_center()
+            .gap_3()
+            .px_5()
+            .py_3()
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .justify_center()
+                    .w(px(57.))
+                    .text_color(muted)
+                    .child(icon(Icon::Validate).size(px(17.))),
+            )
+            .child(div().flex_none().font_weight(FontWeight::MEDIUM).child("New to NexMap?"))
+            .child(quiet(Choice::Guided.about(None), cx).flex_1().min_w_0())
+            .child(icon(Icon::ArrowRight).size(px(14.)).text_color(muted));
         div()
             .p_5()
             .flex()
@@ -361,6 +391,7 @@ impl Starts {
             .gap_4()
             .child(div().flex().gap_4().child(network).child(racks))
             .child(both)
+            .child(guided)
     }
 
     fn render_points(&mut self, making: Making, window: &Window, cx: &mut Context<Self>) -> Div {
@@ -471,6 +502,18 @@ impl Starts {
             Choice::EmptyRoom => {
                 div().size_full().px_2().pt_2().child(art::empty_room(unit(48.))).into_any_element()
             }
+            Choice::Guided => div()
+                .relative()
+                .size_full()
+                .child(art::template("small-office"))
+                .child(
+                    div()
+                        .absolute()
+                        .top_2()
+                        .right_2()
+                        .child(icon(Icon::Validate).size(px(18.)).text_color(Tone::Bad.colour(cx))),
+                )
+                .into_any_element(),
             Choice::Blank | Choice::Make(_) => div()
                 .size_full()
                 .flex()

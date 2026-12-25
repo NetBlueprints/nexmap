@@ -57,7 +57,6 @@ codes! {
     DuplicateName = "duplicate-name", Warning;
     DisconnectedDevice = "orphaned-device", Info;
     CabledNotDrawn = "cabled-no-logical-link", Info;
-    PassiveAssets = "passive-assets", Info;
     MissingPort = "dangling-interface", Warning;
     OverloadedPort = "oversubscribed-interface", Warning;
     PortMisfit = "port-misfit", Warning;

@@ -12,6 +12,7 @@ use std::collections::{HashMap, HashSet};
 use nexmap_engine::topology::is_parked;
 use nexmap_model::{Device, Document, Id, Layer, ObjectContent, Point, Rect};
 
+pub(crate) use fresh::layout_in_blocks;
 pub use fresh::{LayoutNode, layout_positions};
 pub use tidy::{MAX_PUSH, TidyItem, tidy_positions};
 
@@ -22,15 +23,15 @@ fn round(v: f64) -> f64 {
 }
 
 /// Whether a device is on the diagram and in view.
-fn is_shown(doc: &Document, device: &Device) -> bool {
+pub(crate) fn is_shown(doc: &Document, device: &Device) -> bool {
     !is_parked(device) && doc.layers.get(device.layer_id.as_str()).is_none_or(|l| l.visible)
 }
 
-fn is_fixed(doc: &Document, device: &Device) -> bool {
+pub(crate) fn is_fixed(doc: &Document, device: &Device) -> bool {
     device.is_locked() || layer_locked(doc.layers.get(device.layer_id.as_str()))
 }
 
-fn layer_locked(layer: Option<&Layer>) -> bool {
+pub(crate) fn layer_locked(layer: Option<&Layer>) -> bool {
     layer.is_some_and(|l| l.locked)
 }
 

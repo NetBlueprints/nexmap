@@ -54,6 +54,11 @@ format 8, and goes on opening there. `is_plain` in [`load.rs`](../crates/model/s
 decides, and `PLAIN_VERSION` in [`factory.rs`](../crates/model/src/factory.rs) is that
 older format. A file of format 8 is not upgraded, so no original is kept beside it.
 
+Where a device belongs is a word in `topologyRole`: `logical`, `physical-only` or, since 0.4.0,
+`both`. Absent means that it is worked out, and nothing writes what was worked out. Versions before
+0.4.0 keep `both`, and work it out. The zone that **Tidy by site** draws round a site is an
+ordinary zone whose `id` is `site-zone:` and the key of the site, so that it is found again.
+
 How a rack is built is a word in `postType`: `two-post`, `four-post`, `open-frame`, `wall`,
 `wall-swing`, `wall-open`, or, for a vertical bracket, `wall-bracket-up`, `wall-bracket-down`,
 `wall-bracket-left` or `wall-bracket-right`, by the way its ports face. Its `depthMm` is how far

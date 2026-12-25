@@ -576,6 +576,13 @@ impl Shell {
             .on_action(cx.listener(|this, _: &NewDiagram, window, cx| {
                 this.begin(Some(Making::Network), window, cx);
             }))
+            .on_action(cx.listener(|this, _: &StartExample, window, cx| {
+                if this.is_busy(window, cx) || this.presentation().is_some() {
+                    return;
+                }
+                this.keep(cx);
+                this.create_as(nexmap_plan::practice::design(), Some(Making::Network), window, cx);
+            }))
             .on_action(cx.listener(|this, _: &NewRackDesign, window, cx| {
                 this.begin(Some(Making::Racks), window, cx);
             }))

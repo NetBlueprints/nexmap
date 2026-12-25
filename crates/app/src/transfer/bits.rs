@@ -207,11 +207,12 @@ pub fn segments<T: Copy + PartialEq + 'static>(
 /// Something on or off, its name on the left.
 pub fn toggle(
     id: &'static str,
-    name: &'static str,
+    name: impl Into<SharedString>,
     on: bool,
     cx: &App,
     change: impl Fn(bool, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    let name = name.into();
     div()
         .debug_selector(|| id.into())
         .flex()
@@ -221,7 +222,7 @@ pub fn toggle(
         .min_h(px(24.))
         .text_sm()
         .text_color(cx.theme().foreground)
-        .child(div().min_w_0().child(name))
+        .child(div().min_w_0().child(name.clone()))
         .child(
             Switch::new(id)
                 .small()

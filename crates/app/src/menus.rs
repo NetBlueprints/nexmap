@@ -176,6 +176,7 @@ pub fn menus(scope: Scope, alone: bool) -> Vec<Menu> {
             item("Add a Device\u{2026}", Box::new(e::AddDevice)),
             item("Tidy Up", Box::new(e::TidyUp)),
             item("Arrange in Rows", Box::new(e::ArrangeInRows)),
+            item("Tidy by Site\u{2026}", Box::new(e::TidyBySite)),
             item("Route Links Round Devices", Box::new(e::RouteAround)),
             item("Assign Addresses", Box::new(e::AssignAddresses)),
             item("Address the Ports", Box::new(e::AddressPorts)),

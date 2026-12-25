@@ -5,7 +5,12 @@ use nexmap_model::{
     LineStyle, Link, Location, LocationKind, Mark, ObjectContent, Point, PortRef, Rack, RackCable, Rect,
     Routing, RuleKind, ShapeKind, Span, Subnet, Vlan,
 };
-use nexmap_plan::{colour::ColourBy, templates};
+use nexmap_plan::{
+    colour::ColourBy,
+    practice,
+    sites::{self, Level},
+    templates,
+};
 
 use super::{Canvas, Event, Plane, Session, Tab, Workbench, review::Ask, spots::Spot};
 use crate::frames::Shot;
@@ -30,8 +35,132 @@ fn bench(
 const FULL: (f32, f32) = (1440., 900.);
 const SMALL: (f32, f32) = (880., 600.);
 
+/// The sizes that what is new at sites has to look right at.
+const SIZES: [(&str, (f32, f32)); 3] = [("", FULL), ("-middle", (1000., 700.)), ("-small", SMALL)];
+
+/// Ten sites, each by itself.
+fn sites_tidy() -> Document {
+    let mixed = sites::example::enterprise();
+    let plan = sites::Plan { level: Level::Site, zones: true };
+    let tidy = sites::arrange(&mixed, plan, super::scene::covers, || true).map(|a| a.document);
+    let mut document = tidy.unwrap_or(mixed);
+    // Something to find in two of them.
+    document.devices.update("rs-app2", |d| d.management_ip = Some("10.2.0.4".into()));
+    document.devices.update("b4-cam", |d| d.management_ip = Some("10.60.0.8".into()));
+    document
+}
+
+fn many_sites() -> Document {
+    sites::example::many(50, 100)
+}
+
+fn many_tidy() -> Document {
+    let mixed = many_sites();
+    let plan = sites::Plan { level: Level::Site, zones: true };
+    sites::arrange(&mixed, plan, super::scene::covers, || true).map_or(mixed, |a| a.document)
+}
+
+fn focus_on(bench: &mut Workbench, name: &'static str, cx: &mut Context<Workbench>) {
+    // The canvas listens from the next turn on.
+    let session = bench.session().clone();
+    cx.defer(move |cx| {
+        session.update(cx, |session, cx| {
+            let split = sites::split(session.document(), Level::Site);
+            if let Some(group) = split.groups.iter().find(|g| g.name == name) {
+                session.focus_on(&split, Level::Site, &group.key, cx);
+            }
+        });
+    });
+}
+
+/// A design by site, gear that belongs in the rack, and the example with a mistake.
+fn site_shots(shots: &mut Vec<Shot>) {
+    for (small, size) in SIZES {
+        let name = |name: &str| format!("{name}{small}");
+        shots.extend(bench(&name("sites-mixed"), size, sites::example::enterprise, |_, _, _| {}));
+        shots.extend(bench(&name("sites-tidy"), size, sites_tidy, |_, _, _| {}));
+        shots.extend(bench(&name("sites-overview"), size, sites_tidy, |b, window, cx| {
+            b.toggle_overview(window, cx);
+        }));
+        shots.extend(bench(&name("sites-one"), size, sites_tidy, |b, _, cx| focus_on(b, "Dunmoor", cx)));
+        shots.extend(bench(&name("sites-ask"), size, sites::example::enterprise, |b, window, cx| {
+            b.ask_how_to_tidy(window, cx);
+        }));
+        shots.extend(bench(&name("belongs"), size, racked, |b, _, cx| {
+            b.session().update(cx, |s, cx| {
+                s.select([Id::from("rack-0-UPS")].into(), false, cx);
+                s.hide_rack_gear(true, cx);
+            });
+        }));
+        shots.extend(bench(&name("lesson"), size, practice::design, |b, window, cx| {
+            b.start_lesson(window, cx)
+        }));
+        shots.extend(tabbed(&name("lesson-found"), size, practice::design, Tab::Checks, |b, window, cx| {
+            b.start_lesson(window, cx);
+        }));
+        shots.extend(tabbed(&name("lesson-fix"), size, practice::design, Tab::Checks, |b, window, cx| {
+            b.start_lesson(window, cx);
+            b.next_in_lesson(window, cx);
+        }));
+        shots.extend(bench(&name("lesson-done"), size, practice::design, |b, window, cx| {
+            b.start_lesson(window, cx);
+            b.session().update(cx, |s, cx| {
+                let id = practice::device(s.document());
+                s.edit("Address", cx, |d| {
+                    if let Some(id) = id {
+                        d.devices.update(id.as_str(), |d| d.management_ip = Some(practice::RIGHT.into()));
+                    }
+                });
+            });
+        }));
+    }
+    // Added one after another without a place of their own, as with clicks in the library.
+    shots.extend(bench(
+        "adding",
+        FULL,
+        || template("home"),
+        |b, _, cx| {
+            let canvas = b.canvas().clone();
+            cx.spawn(async move |_, cx| {
+                // The room on the canvas is known once it has been drawn.
+                cx.background_executor().timer(std::time::Duration::from_millis(100)).await;
+                canvas.update(cx, |canvas, cx| {
+                    for _ in 0..5 {
+                        canvas.add_device(DeviceType::Server, None, cx);
+                    }
+                });
+            })
+            .detach();
+        },
+    ));
+    shots.extend(bench("sites-many", FULL, many_sites, |b, window, cx| b.toggle_overview(window, cx)));
+    shots.extend(bench("sites-many-drawn", FULL, many_tidy, |_, _, _| {}));
+    shots.extend(bench("sites-many-one", FULL, many_tidy, |b, _, cx| focus_on(b, "Site 7", cx)));
+    shots.extend(bench(
+        "sites-none",
+        FULL,
+        || template("small-office"),
+        |b, window, cx| {
+            b.toggle_overview(window, cx);
+        },
+    ));
+}
+
+/// The ten sites with the gear of one rack on the diagram.
+fn racked() -> Document {
+    let mut document = sites_tidy();
+    let ids: Vec<Id> = document.devices.iter().filter(|d| d.is_parked()).map(|d| d.id.clone()).collect();
+    for (i, id) in ids.iter().take(15).enumerate() {
+        document.devices.update(id.as_str(), |d| {
+            (d.x, d.y) = (-900. + (i % 3) as f64 * 160., (i / 3) as f64 * 160.);
+        });
+    }
+    document
+}
+
 pub fn shots() -> Vec<Shot> {
     let mut shots: Vec<Shot> = Vec::new();
+    site_shots(&mut shots);
     shots.extend(bench("frame", FULL, || template("small-office"), |_, _, _| {}));
     shots.extend(bench("frame-small", SMALL, || template("small-office"), |_, _, _| {}));
     shots.extend(bench("empty", FULL, || Document::new("Untitled"), |_, _, _| {}));

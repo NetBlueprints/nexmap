@@ -311,8 +311,10 @@ fn unlinked_devices_are_told_apart() {
         told,
         [
             (Code::DisconnectedDevice, "lonely has no links."),
-            (Code::CabledNotDrawn, "tor is cabled in the rack but has no link in the diagram."),
-            (Code::PassiveAssets, "2 power, cable and panel items are not expected to have network links."),
+            (
+                Code::CabledNotDrawn,
+                "tor is cabled in the rack but has no link on the diagram. Draw the link, or say that it is only in the rack."
+            ),
         ]
     );
     assert_eq!(codes(&Design::switches(&["only"])), []);
@@ -331,7 +333,7 @@ fn rack(depth_mm: Option<f64>, devices: &[Racked]) -> Vec<(Code, Vec<String>)> {
             d.topology_role = Some(TopologyRole::PhysicalOnly);
         });
     }
-    let issues = validate(&design.0).into_iter().filter(|i| i.code != Code::PassiveAssets);
+    let issues = validate(&design.0).into_iter();
     issues.map(|i| (i.code, i.objects.iter().map(Id::to_string).collect())).collect()
 }
 
@@ -403,11 +405,7 @@ fn pass_through_ports_must_name_each_other() {
             |d| d.interfaces = vec![port("other", None)],
         )
     };
-    let found = |pairs: &[(&str, &str)]| {
-        let mut codes = codes(&panel(pairs));
-        codes.retain(|c| *c != Code::PassiveAssets);
-        codes
-    };
+    let found = |pairs: &[(&str, &str)]| codes(&panel(pairs));
     assert_eq!(found(&[("f", "r"), ("r", "f")]), []);
     assert_eq!(found(&[("f", "f")]), [Code::CouplingSelf]);
     assert_eq!(found(&[("f", "ghost")]), [Code::CouplingMissing]);

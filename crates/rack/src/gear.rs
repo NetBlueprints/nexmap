@@ -1,9 +1,8 @@
 //! What a device is, physically: the rules every other module agrees on.
 
-use nexmap_engine::fit::connector;
+use nexmap_engine::{fit::connector, topology::expects_logical_links};
 use nexmap_model::{
     Bay, Device, DeviceType, Document, Face, Id, Interface, Layer, Mount, PowerFeed, RackAccessory,
-    TopologyRole,
 };
 
 /// Where rack gear waits, far off the network diagram, until it is drawn there.
@@ -265,16 +264,7 @@ pub fn passes_through(device_type: &DeviceType) -> bool {
 
 /// Whether the device belongs in the network diagram, not only in a rack.
 pub fn belongs_on_diagram(device: &Device) -> bool {
-    match device.topology_role {
-        Some(TopologyRole::Logical) => return true,
-        Some(TopologyRole::PhysicalOnly) => return false,
-        _ => {}
-    }
-    let passive =
-        device.device_type == DeviceType::Generic && device.rack_id.is_some() && device.interfaces.is_empty();
-    !matches!(device.device_type, DeviceType::Ups | DeviceType::PatchPanel | DeviceType::Rack)
-        && !is_cable_manager(device)
-        && !passive
+    expects_logical_links(device)
 }
 
 /// Whether the device has no place on the network diagram yet.
@@ -398,6 +388,9 @@ mod tests {
         assert!(!belongs_on_diagram(&device("p", DeviceType::PatchPanel)));
         let shelf = racked("x", DeviceType::Generic, 1, 1);
         assert!(!belongs_on_diagram(&shelf));
-        assert!(belongs_on_diagram(&Device { topology_role: Some(TopologyRole::Logical), ..shelf }));
+        assert!(belongs_on_diagram(&Device {
+            topology_role: Some(nexmap_model::TopologyRole::Logical),
+            ..shelf
+        }));
     }
 }

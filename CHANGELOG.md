@@ -2,6 +2,57 @@
 
 Notable changes, newest first. Versions follow [Semantic Versioning](https://semver.org).
 
+## 0.4.0
+
+Large networks by site, handoffs people can read, and a first example to learn from.
+
+### By site
+
+- **Overview of sites** (the key O) shows each site as a card, with the number of its devices, the
+  worst thing found there and its links to the others. Buildings, floors and rooms work too. It has a
+  list to search. Opening a site shows its own drawing by itself, as it was. Nothing in the design
+  changes.
+- **Tidy by site** keeps each site together, with the links between sites in the room between them,
+  and a zone round each if you like. A site that stands by itself already keeps its arrangement, and
+  what is locked stays. One undo takes all of it back, and in a large design it can be called off.
+
+### PDFs to hand over
+
+- **An overview and a page for each** site, building, floor, room or saved view. Every device is on
+  exactly one of these pages. Links that lead to another page have a number, and a list says where
+  each goes on.
+- **The preview shows every page** and says how large names will be on paper. It warns when they are
+  too small to read.
+- When a design does not fit on one page, **Whatever reads best** now splits it by site if most
+  devices have a place.
+
+### Network, rack or both
+
+- **Belongs** says whether a device is on the network, only in the rack, or both, for one device or
+  many. Unless you say, NexMap works it out.
+- Gear that is only in the rack needs no links and is no finding, so the note that counted it is gone.
+  A UPS or power strip with an address now counts as part of the network.
+- **Show or hide rack-only gear** on the diagram. Exports have all of it, whatever the view shows,
+  unless you leave it out there.
+- **Put on the diagram** in the rack designer puts any one device there. It stays the same device.
+
+### Learn by doing
+
+- **Find the mistake** is a small office with one real mistake. A card takes you through finding it
+  and putting it right, with the mouse or the keyboard.
+
+### Put right
+
+- **A new device no longer lands on top of another.** Added with a click in the library, the key A or
+  the command search, it goes to the nearest free place, and so do copies. A device you drag still
+  goes exactly where you let go.
+- Hardware from the library is one step to undo, not two.
+- **Fit to window** shows all of a design, however large it is. It used to stop at 5%.
+- Very large designs are drawn faster when you see all of them.
+
+Designs from before open and look as they did. 0.3.3 and earlier open what 0.4.0 saves, with nothing
+lost.
+
 ## 0.3.3
 
 Vertical wall brackets, and updates on Linux that cope with what can go wrong.

@@ -176,7 +176,11 @@ vocabulary! { Face { Front = "front", Rear = "rear" } }
 vocabulary! { Mount { Rack = "rack", Rail = "rail" } }
 vocabulary! { Bay { Full = "full", Left = "left", Right = "right" } }
 vocabulary! { RackAccessory { CableManager = "cable-manager", None = "none" } }
-vocabulary! { TopologyRole { Logical = "logical", PhysicalOnly = "physical-only" } }
+vocabulary! {
+    /// Where a person says a device belongs. Absent means that it is worked out. Versions
+    /// before 0.4.0 keep `both`, and work it out instead.
+    TopologyRole { Logical = "logical", PhysicalOnly = "physical-only", Both = "both" }
+}
 vocabulary! { Airflow { FrontToRear = "front-to-rear", RearToFront = "rear-to-front", Side = "side" } }
 vocabulary! { PowerFeed { A = "A", B = "B", Both = "AB" } }
 vocabulary! {

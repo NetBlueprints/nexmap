@@ -13,6 +13,7 @@ mod floating;
 mod hardware;
 mod ink;
 mod inspector;
+mod lesson;
 mod library;
 mod menus;
 pub(crate) mod notes;
@@ -23,11 +24,13 @@ mod pictures;
 mod ports;
 mod review;
 mod rich;
+mod room;
 mod rule_notes;
 mod scene;
 mod session;
 #[cfg(feature = "frames")]
 mod shots;
+mod sites;
 mod spots;
 mod sprites;
 mod stress;
@@ -39,6 +42,8 @@ pub use actions::*;
 pub use canvas::{Canvas, CanvasEvent};
 #[cfg(test)]
 pub(crate) use hardware::HARDWARE;
+pub(crate) use inspector::worked_out;
+pub use lesson::Step as LessonStep;
 #[cfg(test)]
 pub(crate) use library::GROUPS as DEVICE_GROUPS;
 pub use library::{Kind, described, device_icon, device_looks, device_types};
@@ -50,7 +55,7 @@ pub use scene::Plane;
 pub use session::{Event, Notice, Session, Tool, is_blank};
 #[cfg(feature = "frames")]
 pub use shots::shots;
-pub use viewport::Viewport;
+pub use viewport::{MIN_SCALE, Viewport};
 pub use workbench::{Workbench, WorkbenchEvent};
 pub use writer::{Bold, InlineCode, Italic, ProseField, Source, Underline};
 

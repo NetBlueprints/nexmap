@@ -207,7 +207,7 @@ impl Panel {
     }
 
     /// Whether a tab is the one being looked at.
-    fn is_open(&self, tab: Tab) -> bool {
+    pub(crate) fn is_open(&self, tab: Tab) -> bool {
         self.shown && self.tab == tab
     }
 

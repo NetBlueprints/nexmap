@@ -18,18 +18,72 @@ pub fn display_name(device: &Device) -> &str {
     }
 }
 
-/// Whether the device is expected to have links in the network diagram. Power
-/// gear, panels, cable managers and blank rack units are not, unless the device
-/// says otherwise.
-pub fn expects_logical_links(device: &Device) -> bool {
-    match (&device.topology_role, &device.device_type) {
-        (Some(TopologyRole::Logical), _) => true,
-        (Some(TopologyRole::PhysicalOnly), _) => false,
-        (_, DeviceType::Ups | DeviceType::PatchPanel | DeviceType::Rack) => false,
-        _ if is_cable_manager(device) => false,
-        (_, DeviceType::Generic) => device.rack_id.is_none() || !device.interfaces.is_empty(),
-        _ => true,
+/// Where a device belongs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Belongs {
+    /// On the network diagram.
+    Network,
+    /// Only in its rack.
+    Rack,
+    Both,
+}
+
+impl Belongs {
+    pub const ALL: [Self; 3] = [Self::Network, Self::Rack, Self::Both];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Network => "On the network",
+            Self::Rack => "Only in the rack",
+            Self::Both => "Both: network and rack",
+        }
     }
+
+    /// How a file says it.
+    pub fn role(self) -> TopologyRole {
+        match self {
+            Self::Network => TopologyRole::Logical,
+            Self::Rack => TopologyRole::PhysicalOnly,
+            Self::Both => TopologyRole::Both,
+        }
+    }
+
+    /// What a person said. `None` when it is worked out, as for a word we do not know.
+    pub fn chosen(device: &Device) -> Option<Self> {
+        Self::ALL.into_iter().find(|b| device.topology_role.as_ref() == Some(&b.role()))
+    }
+
+    /// Where a device belongs when nobody has said. Power gear without an address, panels,
+    /// cable managers, blank units and shelves are only in the rack. Everything else is
+    /// on the network, and in both when it is in a rack.
+    pub fn usual(device: &Device) -> Self {
+        let addressed = || {
+            let ports = device.interfaces.iter().filter_map(|p| p.ip.as_deref());
+            device.management_ip.as_deref().into_iter().chain(ports).any(|ip| !ip.trim().is_empty())
+        };
+        let passive = match device.device_type {
+            DeviceType::PatchPanel | DeviceType::Rack => true,
+            DeviceType::Ups => !addressed(),
+            DeviceType::Generic => {
+                is_cable_manager(device) || (device.rack_id.is_some() && device.interfaces.is_empty())
+            }
+            _ => is_cable_manager(device),
+        };
+        match (passive, device.rack_id.is_some()) {
+            (true, _) => Self::Rack,
+            (false, true) => Self::Both,
+            (false, false) => Self::Network,
+        }
+    }
+
+    pub fn of(device: &Device) -> Self {
+        Self::chosen(device).unwrap_or_else(|| Self::usual(device))
+    }
+}
+
+/// Whether the device is expected to have links in the network diagram.
+pub fn expects_logical_links(device: &Device) -> bool {
+    Belongs::of(device) != Belongs::Rack
 }
 
 /// Whether the device is a cable manager. Older files did not mark them, so
@@ -120,6 +174,23 @@ mod tests {
         assert!(expects_logical_links(&with(DeviceType::Ups, "logical")));
         assert!(!expects_logical_links(&with(DeviceType::Switch, "physical-only")));
         assert!(expects_logical_links(&with(DeviceType::Switch, "both")));
-        assert!(!expects_logical_links(&with(DeviceType::Ups, "both")));
+        assert!(expects_logical_links(&with(DeviceType::Ups, "both")));
+        assert!(!expects_logical_links(&with(DeviceType::Ups, "someday")));
+        assert_eq!(Belongs::chosen(&with(DeviceType::Ups, "someday")), None);
+    }
+
+    #[test]
+    fn where_a_device_belongs_is_worked_out_until_someone_says() {
+        let racked = |kind| Device { rack_id: Some("r".into()), ..device(kind) };
+        assert_eq!(Belongs::of(&device(DeviceType::Switch)), Belongs::Network);
+        assert_eq!(Belongs::of(&racked(DeviceType::Switch)), Belongs::Both);
+        assert_eq!(Belongs::of(&racked(DeviceType::Ups)), Belongs::Rack);
+        let managed = Device { management_ip: Some("192.0.2.9".into()), ..racked(DeviceType::Ups) };
+        assert_eq!(Belongs::of(&managed), Belongs::Both);
+        let mut said = racked(DeviceType::Switch);
+        for one in Belongs::ALL {
+            said.topology_role = Some(one.role());
+            assert_eq!(Belongs::of(&said), one);
+        }
     }
 }

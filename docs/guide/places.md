@@ -37,7 +37,9 @@ The rack designer shows your [rooms](rack-areas.md) with their racks. You can ma
 ## What places are good for
 
 - **Colour by site** and **Colour by location** show who is where: see [Views, colours and styles](views-and-colours.md).
-- A PDF can have [a page for each site](export.md#pdf).
+- [The overview](views-and-colours.md#see-the-sites-as-cards) shows each site as a card, and opens one by itself.
+- [Tidy by site](arranging.md#tidy-a-large-network-by-site) puts each site together on the drawing.
+- A PDF can have [a page for each site](export.md#a-page-for-each-site).
 - [Labels](rack-labels.md) print the full path, also as a QR code.
 - The cable schedule gives both ends in full.
 - Racks stand in their [rooms](rack-areas.md), on screen and on every rack drawing.
@@ -45,4 +47,4 @@ The rack designer shows your [rooms](rack-areas.md) with their racks. You can ma
 
 ## Places and zones
 
-A **place** is a fact about a device. A [zone](notes-and-zones.md#draw-a-zone) is only a shape on the drawing. Putting a device inside a zone does not give it a place, and a place draws no zone. Use whichever you need, or both.
+A **place** is a fact about a device. A [zone](notes-and-zones.md#draw-a-zone) is only a shape on the drawing. Putting a device inside a zone does not give it a place. A place draws no zone, unless you ask for one with [Tidy by site](arranging.md#tidy-a-large-network-by-site). Use whichever you need, or both.

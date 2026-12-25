@@ -12,6 +12,7 @@ actions!(
         NewProject,
         NewDiagram,
         NewRackDesign,
+        StartExample,
         OpenFile,
         OpenDiagram,
         OpenRacks,

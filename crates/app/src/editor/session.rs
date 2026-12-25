@@ -1,12 +1,18 @@
-use std::collections::HashSet;
+use std::{collections::HashSet, rc::Rc};
 
 use gpui_kit::{Context, EventEmitter, SharedString};
-use nexmap_engine::{rules, topology::is_parked};
+use nexmap_engine::{
+    rules,
+    topology::{Belongs, is_parked},
+};
 use nexmap_library::VersionReason;
 use nexmap_model::{
     CanvasObject, Device, Document, Editor, Id, Link, MAX_COORD, MergeKey, Point, Rect, View,
 };
-use nexmap_plan::naming::new_name;
+use nexmap_plan::{
+    naming::new_name,
+    sites::{self, Level, Split},
+};
 
 use super::{library::Kind, review::Ask};
 use crate::settings::{self, LinkArrow, LinkShape};
@@ -35,6 +41,23 @@ pub enum Event {
     Notice(Notice),
     /// Work out a change and show it before it is made.
     Propose(Ask),
+    /// Other parts of the design are shown now. The design is the same.
+    Veiled,
+}
+
+/// One site, building, floor or room that is shown by itself.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Focus {
+    pub level: Level,
+    /// Of its [`sites::Group`].
+    pub key: String,
+    pub name: SharedString,
+    /// The places its links lead to: which group, its name, and how many links.
+    pub near: Vec<(String, SharedString, usize)>,
+    /// Where devices added meanwhile are.
+    home: Option<Id>,
+    /// What was there and belongs elsewhere. Things added later always show.
+    hidden: HashSet<Id>,
 }
 
 /// Something worth telling the person, with no answer needed.
@@ -82,6 +105,11 @@ pub struct Session {
     refused: Option<Refused>,
     /// The design as it was before each large change, until the project keeps it.
     earlier: Vec<(VersionReason, Document)>,
+    /// The place that is shown by itself. How one looks at a design is not part of it.
+    focus: Option<Focus>,
+    hides_rack_gear: bool,
+    /// Everything that is not shown now, for either reason.
+    veil: Rc<HashSet<Id>>,
 }
 
 /// Large changes made before a design has a file, as many as are worth keeping.
@@ -99,7 +127,102 @@ impl Session {
             typing: None,
             refused: None,
             earlier: Vec::new(),
+            focus: None,
+            hides_rack_gear: false,
+            veil: Rc::default(),
         }
+    }
+
+    /// Devices, notes and zones that are left out of the drawing for now. They are in the
+    /// design all the same, and in what is exported.
+    pub fn veil(&self) -> &Rc<HashSet<Id>> {
+        &self.veil
+    }
+
+    pub fn focus(&self) -> Option<&Focus> {
+        self.focus.as_ref()
+    }
+
+    pub fn hides_rack_gear(&self) -> bool {
+        self.hides_rack_gear
+    }
+
+    /// Shows one place by itself, just as it is drawn. False when it is gone.
+    pub fn focus_on(&mut self, split: &Split, level: Level, key: &str, cx: &mut Context<Self>) -> bool {
+        let Some(at) = split.position(key) else { return false };
+        let group = &split.groups[at];
+        let document = self.document();
+        let own: HashSet<Id> = group.devices.iter().cloned().collect();
+        let mut shown = sites::belongings(document, &own);
+        shown.extend(own);
+        let all = document.devices.ids().chain(document.objects.ids());
+        let hidden = all.filter(|id| !shown.contains(*id)).cloned().collect();
+        let near = split.neighbours(at).into_iter().map(|(i, links)| {
+            let far = &split.groups[i];
+            (far.key.clone(), far.name.clone().into(), links)
+        });
+        self.focus = Some(Focus {
+            level,
+            key: key.to_owned(),
+            name: group.name.clone().into(),
+            near: near.collect(),
+            home: key.strip_prefix("place:").map(Id::from),
+            hidden,
+        });
+        self.set_selection(HashSet::new(), cx);
+        self.renew_veil(cx);
+        cx.emit(Event::Veiled);
+        true
+    }
+
+    /// Shows the whole design again.
+    pub fn leave_focus(&mut self, cx: &mut Context<Self>) -> bool {
+        let left = self.focus.take().is_some();
+        if left {
+            self.renew_veil(cx);
+            cx.emit(Event::Veiled);
+        }
+        left
+    }
+
+    /// Shows or hides devices that belong only in a rack. Nothing in the design changes.
+    pub fn hide_rack_gear(&mut self, hide: bool, cx: &mut Context<Self>) {
+        if self.hides_rack_gear != hide {
+            self.hides_rack_gear = hide;
+            self.renew_veil(cx);
+            cx.emit(Event::Veiled);
+        }
+    }
+
+    /// Devices on the diagram that belong only in a rack.
+    pub fn rack_gear(&self) -> impl Iterator<Item = &Id> {
+        let devices = self.document().devices.iter().filter(|d| !is_parked(d));
+        devices.filter(|d| Belongs::of(d) == Belongs::Rack).map(|d| &d.id)
+    }
+
+    fn renew_veil(&mut self, cx: &mut Context<Self>) {
+        let mut veil = self.focus.as_ref().map(|f| f.hidden.clone()).unwrap_or_default();
+        if self.hides_rack_gear {
+            veil.extend(self.rack_gear().cloned());
+        }
+        if *self.veil != veil {
+            self.veil = Rc::new(veil);
+            cx.notify();
+        }
+    }
+
+    /// Whether a device, note or zone is on a shown layer and not left out for now.
+    fn is_shown(&self, id: &Id, layer: &Id) -> bool {
+        self.is_visible(layer) && !self.veil.contains(id)
+    }
+
+    /// What to tidy: what is selected, or else all that is shown, when that is not the
+    /// whole design. What is not shown must not move unseen.
+    pub(super) fn to_tidy(&self) -> HashSet<Id> {
+        if self.selected_devices().count() > 1 || self.veil.is_empty() {
+            return self.selection.clone();
+        }
+        self.document().devices.iter().filter(|d| self.is_drawn(d)).map(|d| d.id.clone()).collect()
     }
 
     pub fn document(&self) -> &Document {
@@ -135,14 +258,15 @@ impl Session {
 
     /// Whether a device is on the diagram: on a shown layer and already placed.
     pub fn is_drawn(&self, device: &Device) -> bool {
-        self.is_visible(&device.layer_id) && !is_parked(device)
+        self.is_shown(&device.id, &device.layer_id) && !is_parked(device)
     }
 
     /// The box around every visible device and object, or `None` for an empty design.
     pub fn bounds(&self) -> Option<Rect> {
         let document = self.document();
         let devices = document.devices.iter().filter(|d| self.is_drawn(d)).map(Device::bounds);
-        let objects = document.objects.iter().filter(|o| self.is_visible(&o.layer_id) && o.is_on_diagram());
+        let objects =
+            document.objects.iter().filter(|o| self.is_shown(&o.id, &o.layer_id) && o.is_on_diagram());
         let objects = objects.map(CanvasObject::bounds);
         devices.chain(objects).reduce(|a, b| a.union(&b))
     }
@@ -194,7 +318,7 @@ impl Session {
                 self.document()
                     .objects
                     .iter()
-                    .filter(|o| self.is_visible(&o.layer_id) && o.is_on_diagram())
+                    .filter(|o| self.is_shown(&o.id, &o.layer_id) && o.is_on_diagram())
                     .map(|o| o.id.clone()),
             )
             .collect();
@@ -203,6 +327,13 @@ impl Session {
 
     /// Selects things and brings them into view.
     pub fn reveal(&mut self, ids: Vec<Id>, cx: &mut Context<Self>) {
+        // Nobody can look at what is not shown.
+        if self.focus.as_ref().is_some_and(|f| ids.iter().any(|id| f.hidden.contains(id))) {
+            self.leave_focus(cx);
+        }
+        if self.hides_rack_gear && ids.iter().any(|id| self.veil.contains(id)) {
+            self.hide_rack_gear(false, cx);
+        }
         self.set_selection(ids.iter().cloned().collect(), cx);
         cx.emit(Event::Reveal(ids));
     }
@@ -400,6 +531,9 @@ impl Session {
     fn after_change(&mut self, changed: bool, cx: &mut Context<Self>) -> bool {
         if changed {
             self.refused = None;
+            if self.hides_rack_gear {
+                self.renew_veil(cx);
+            }
             let document = self.editor.document();
             let kept: HashSet<Id> = self
                 .selection
@@ -565,33 +699,25 @@ impl Session {
 
     /// Adds a device centred on a point and selects it.
     pub fn add_device(&mut self, kind: impl Into<Kind>, at: Point, cx: &mut Context<Self>) -> Option<Id> {
-        let layer = self.open_layer()?;
-        let device = self.new_device(kind.into(), at, layer);
-        let id = device.id.clone();
-        let added = self.edit("Add device", cx, |document| {
-            document.devices.insert(device);
-        });
-        if added {
-            self.set_selection(HashSet::from([id.clone()]), cx);
-        }
-        added.then_some(id)
+        let device = self.draft(kind.into(), at)?;
+        self.add_drafted(device, None, cx)
     }
 
-    /// Adds a device joined to another, as one step, and selects it.
-    pub fn add_joined(
-        &mut self,
-        kind: impl Into<Kind>,
-        at: Point,
-        to: &Id,
-        cx: &mut Context<Self>,
-    ) -> Option<Id> {
-        let layer = self.open_layer()?;
-        let device = self.new_device(kind.into(), at, layer);
+    /// A device as it would be added at a point. The design does not have it yet.
+    pub fn draft(&self, kind: Kind, at: Point) -> Option<Device> {
+        Some(self.new_device(kind, at, self.open_layer()?))
+    }
+
+    /// Adds a device, joined to another if one is named, as one step, and selects it.
+    pub fn add_drafted(&mut self, device: Device, to: Option<&Id>, cx: &mut Context<Self>) -> Option<Id> {
         let id = device.id.clone();
-        let link = self.new_link(to, &id, cx)?;
+        let link = match to {
+            Some(to) => Some(self.new_link(to, &id, cx)?),
+            None => None,
+        };
         let added = self.edit("Add device", cx, |document| {
             document.devices.insert(device);
-            document.links.insert(link);
+            document.links.extend(link);
         });
         if added {
             self.set_selection(HashSet::from([id.clone()]), cx);
@@ -607,7 +733,14 @@ impl Session {
         device.x -= device.width / 2.;
         device.y -= device.height / 2.;
         device.name = name;
+        device.location_id = self.home();
         device
+    }
+
+    /// The place that is shown by itself, when it is one that is still there.
+    pub(super) fn home(&self) -> Option<Id> {
+        let home = self.focus.as_ref()?.home.clone()?;
+        self.document().locations.contains(home.as_str()).then_some(home)
     }
 
     /// How new links look, for a plan that adds some. Its ends mean nothing.
