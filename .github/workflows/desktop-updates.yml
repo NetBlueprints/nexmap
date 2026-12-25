@@ -1,74 +1,86 @@
 name: Updating on Windows and Mac
-
 on:
   push: { branches: [test/desktop-updates] }
-
 permissions:
   contents: read
-
 env:
   FROM: "0.3.2"
   TO: "0.3.3"
-
 jobs:
-  windows:
-    name: Windows ${{ matrix.part }}
-    runs-on: ${{ matrix.os }}
-    if: ${{ !contains(github.event.head_commit.message, '(Mac)') }}
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { part: window, os: windows-2025 }
-          - { part: cases, os: windows-2025 }
-    defaults:
-      run: { shell: pwsh }
+  build:
+    name: Build this source as 0.3.2
+    runs-on: windows-2022
+    timeout-minutes: 60
+    defaults: { run: { shell: pwsh } }
     steps:
       - uses: actions/checkout@v4
-      - name: Gather
-        run: |
-          mkdir dist, out | Out-Null
-          $base = 'https://github.com/NetBlueprints/nexmap/releases/download'
-          curl.exe -fsSL --retry 3 -o "dist\nexmap-$env:FROM-windows-x86_64-setup.exe" "$base/v$env:FROM/nexmap-$env:FROM-windows-x86_64-setup.exe"
-          Copy-Item -Recurse "crates\library\tests\corpus\v$env:FROM" dist\written
-      - name: Build the stand-in for the window, and a version from the future
-        if: matrix.part == 'cases'
-        run: |
+      - run: |
           rustup toolchain install 1.100 --profile minimal
-          cargo +1.100 build --locked -p nexmap-update --example update
+          (Get-Content Cargo.toml -Raw).Replace('version = "0.3.3"', 'version = "0.3.2"') | Set-Content Cargo.toml -NoNewline
+          mkdir dist | Out-Null
+          cargo +1.100 build --release -p nexmap-app
+          cargo +1.100 build -p nexmap-update --example update
           Copy-Item target\debug\examples\update.exe dist\driver.exe
           'fn main() { println!("NexMap 9.9.9") }' | Set-Content future.rs
           rustc +1.100 -o dist\future.exe future.rs
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp /DVersion=9.9.9 "/DBinary=$PWD\dist\future.exe" "/DOut=$PWD\dist" packaging\windows\nexmap.iss
-      - name: Use it
-        run: |
+          foreach ($one in @('0.3.2', "$PWD\target\release\nexmap.exe"), @('9.9.9', "$PWD\dist\future.exe")) {
+            & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp "/DVersion=$($one[0])" "/DBinary=$($one[1])" "/DOut=$PWD\dist" packaging\windows\nexmap.iss
+          }
+          Copy-Item -Recurse crates\library\tests\corpus\v0.3.2 dist\written
+      - uses: actions/upload-artifact@v4
+        with: { name: built, path: dist, retention-days: 1 }
+  windows:
+    name: Own ${{ matrix.part }} ${{ matrix.os }}
+    needs: build
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix: { part: [window, cases], os: [windows-2022, windows-2025] }
+    defaults: { run: { shell: pwsh } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: built, path: dist }
+      - run: |
+          mkdir out | Out-Null
           $env:DIST = "$PWD\dist"; $env:OUT = "$PWD\out"; $env:ODD = '1'
           packaging\windows\update-test\${{ matrix.part }}.ps1
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "windows-${{ matrix.part }}", path: out, retention-days: 7 }
-  mac:
-    name: Mac
-    runs-on: macos-15
-    if: ${{ contains(github.event.head_commit.message, '(Mac)') }}
-    timeout-minutes: 45
+        with: { name: "own-${{ matrix.part }}-${{ matrix.os }}", path: out, retention-days: 7 }
+  fonts:
+    name: Linux without fonts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - name: Gather
-        run: |
-          mkdir dist out
-          curl -fsSL --retry 3 -o "dist/nexmap-$FROM-macos-arm64.dmg" \
-            "https://github.com/NetBlueprints/nexmap/releases/download/v$FROM/nexmap-$FROM-macos-arm64.dmg"
-          cp -r "crates/library/tests/corpus/v$FROM" dist/written
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang cmake libfontconfig-dev libwayland-dev \
+            libxkbcommon-x11-dev libx11-xcb-dev libssl-dev libzstd-dev libasound2-dev >/dev/null
           rustup toolchain install 1.100 --profile minimal
-          cargo +1.100 build --locked -p nexmap-update --example update
-          cp target/debug/examples/update dist/driver
-      - name: Use its window
-        run: DIST="$PWD/dist" OUT="$PWD/out" bash packaging/macos/update-test/window.sh
-      - name: Try what can go wrong
-        if: success() || failure()
-        run: DIST="$PWD/dist" OUT="$PWD/out" bash packaging/macos/update-test/cases.sh
+          cargo +1.100 build --profile ci --locked -p nexmap-app
+          mkdir -m 777 out dist
+          cp target/ci/nexmap dist/new
+          curl -fsSL -o dist/old.deb https://github.com/NetBlueprints/nexmap/releases/download/v0.3.3/nexmap-0.3.3-linux-x86_64.deb
+          cat >dist/try.sh <<'T'
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends /dist/old.deb xvfb xdotool imagemagick mesa-vulkan-drivers openbox >/dev/null 2>&1
+          rm -rf /usr/share/fonts /usr/local/share/fonts
+          export DISPLAY=:9 XDG_RUNTIME_DIR=/tmp
+          Xvfb :9 -screen 0 1400x900x24 >/dev/null 2>&1 &
+          sleep 3; openbox >/dev/null 2>&1 &
+          for one in /usr/bin/nexmap /dist/new; do
+            echo "== $one"
+            HOME=$(mktemp -d) $one >/tmp/log 2>&1 &
+            sleep 12
+            xdotool search --onlyvisible --class nexmap && echo "a window" || echo "no window"
+            import -window root "/out/$(basename $one).png"
+            tail -5 /tmp/log; kill %3 %4 2>/dev/null; pkill -x nexmap; pkill -x new; sleep 2
+          done
+          T
+          docker run --rm -v "$PWD/dist:/dist:ro" -v "$PWD/out:/out" ubuntu:24.04 bash /dist/try.sh
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: mac, path: out, retention-days: 7 }
+        with: { name: fonts, path: out, retention-days: 7 }
