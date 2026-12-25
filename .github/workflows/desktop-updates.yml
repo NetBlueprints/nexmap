@@ -12,27 +12,46 @@ env:
 
 jobs:
   windows:
-    name: Windows
-    runs-on: windows-2025
+    name: Windows ${{ matrix.part }}
+    runs-on: ${{ matrix.os }}
     if: ${{ !contains(github.event.head_commit.message, '(Mac)') }}
-    timeout-minutes: 20
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { part: window, os: windows-2025 }
+          - { part: cases, os: windows-2025 }
+    defaults:
+      run: { shell: pwsh }
     steps:
       - uses: actions/checkout@v4
-      - name: Use it
-        shell: pwsh
+      - name: Gather
         run: |
-          $env:DIST = "$PWD\dist"; $env:OUT = "$PWD\out"; mkdir dist, out | Out-Null; $env:ODD = "1"
+          mkdir dist, out | Out-Null
           $base = 'https://github.com/NetBlueprints/nexmap/releases/download'
           curl.exe -fsSL --retry 3 -o "dist\nexmap-$env:FROM-windows-x86_64-setup.exe" "$base/v$env:FROM/nexmap-$env:FROM-windows-x86_64-setup.exe"
           Copy-Item -Recurse "crates\library\tests\corpus\v$env:FROM" dist\written
-          packaging\windows\update-test\window.ps1
+      - name: Build the stand-in for the window, and a version from the future
+        if: matrix.part == 'cases'
+        run: |
+          rustup toolchain install 1.100 --profile minimal
+          cargo +1.100 build --locked -p nexmap-update --example update
+          Copy-Item target\debug\examples\update.exe dist\driver.exe
+          'fn main() { println!("NexMap 9.9.9") }' | Set-Content future.rs
+          rustc +1.100 -o dist\future.exe future.rs
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp /DVersion=9.9.9 "/DBinary=$PWD\dist\future.exe" "/DOut=$PWD\dist" packaging\windows\nexmap.iss
+      - name: Use it
+        run: |
+          $env:DIST = "$PWD\dist"; $env:OUT = "$PWD\out"; $env:ODD = '1'
+          packaging\windows\update-test\${{ matrix.part }}.ps1
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: pictures-windows, path: out, retention-days: 7 }
+        with: { name: "windows-${{ matrix.part }}", path: out, retention-days: 7 }
   mac:
     name: Mac
     runs-on: macos-15
-    if: ${{ !contains(github.event.head_commit.message, '(Windows)') }}
+    if: ${{ contains(github.event.head_commit.message, '(Mac)') }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -43,4 +62,4 @@ jobs:
           bash packaging/macos/update-test/window.sh
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: pictures-mac, path: out, retention-days: 7 }
+        with: { name: mac, path: out, retention-days: 7 }

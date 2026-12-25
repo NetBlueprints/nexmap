@@ -56,6 +56,13 @@ impl Places {
     }
 }
 
+/// Where to offer to put a file first: this person's documents, or failing that home. The
+/// system knows where: on Windows it is often in OneDrive, and on Linux it may go by
+/// another name.
+pub fn documents() -> Option<PathBuf> {
+    dirs::document_dir().filter(|folder| folder.is_dir()).or_else(dirs::home_dir)
+}
+
 /// Every project, and everything about them. Calls block: use a background thread.
 pub struct Library {
     pub(crate) conn: Connection,

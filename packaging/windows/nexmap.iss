@@ -35,10 +35,14 @@ Name: "{autoprograms}\NexMap"; Filename: "{app}\nexmap.exe"
 Name: "{autodesktop}\NexMap"; Filename: "{app}\nexmap.exe"; Tasks: desktopicon
 
 [Registry]
-Root: HKA; Subkey: "Software\Classes\.nexmap"; ValueType: string; ValueData: "NexMap.Project"; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.nexmap"; ValueType: string; ValueData: "NexMap.Project"; Flags: uninsdeletevalue uninsdeletekeyifempty
 Root: HKA; Subkey: "Software\Classes\NexMap.Project"; ValueType: string; ValueData: "NexMap project"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\NexMap.Project\DefaultIcon"; ValueType: string; ValueData: "{app}\nexmap.exe,0"
 Root: HKA; Subkey: "Software\Classes\NexMap.Project\shell\open\command"; ValueType: string; ValueData: """{app}\nexmap.exe"" ""%1"""
+
+[UninstallDelete]
+; Downloads of new versions. Projects, settings and everything else of the person's stay.
+Type: filesandordirs; Name: "{userappdata}\nexmap\updates"
 
 [Run]
 Filename: "{app}\nexmap.exe"; Description: "Open NexMap"; Flags: nowait postinstall skipifsilent

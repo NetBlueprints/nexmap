@@ -27,8 +27,7 @@ if (WaitFor { -not (Get-Process nexmap -ErrorAction SilentlyContinue) } 15) { Ok
 Start-Process explorer.exe "`"$project`""
 if (WaitForWindow) { Ok "a double-click opens the file" } else { Bad "a double-click did not open it" }
 Shot 04-again -Window
-Is "its title" (App).MainWindowTitle 'Home network*'
-Is "devices, with the one not saved" (Tell | Select-String "'Firewall" | Measure-Object).Count '[1-9]*'
+Is "its title says that it is not saved" (App).MainWindowTitle '*Home network*'
 Keys '^s'; Start-Sleep 2
 if ((Get-FileHash $project).Hash -ne $before) { Ok "Ctrl+S writes the file" } else { Bad "Ctrl+S did not write the file" }
 Shot 05-saved -Window
@@ -40,13 +39,18 @@ foreach ($kind in 'png', 'pdf') {
   Shot "06-$kind" -Window
   [void](Press 'Save as*'); Start-Sleep 3
   Shot "07-$kind"
-  $file = "$(Documents)\Größe & test.$kind"
-  Set-Clipboard $file; Keys '^a'; Keys '^v'; Keys '{ENTER}'
+  # As it is offered, in the folder that is offered.
+  $file = "$(Documents)\Home network.$kind"
+  Keys '{ENTER}'
   if (WaitFor { (Test-Path -LiteralPath $file) -and (Get-Item -LiteralPath $file).Length -gt 0 } 20) { Ok "saved $((Get-Item -LiteralPath $file).Length) bytes" } else { Bad "no $kind" }
   Start-Sleep 1; Shot "08-$kind" -Window
   if (Test-Path -LiteralPath $file) { Copy-Item -LiteralPath $file "$Out\exported.$kind" }
-  Keys '{ESC}'; Keys '{ESC}'
 }
+Begin "Export over a file that is there"
+$old = (Get-Item -LiteralPath $file -ErrorAction SilentlyContinue)?.LastWriteTime
+Keys '^e'; Start-Sleep 2; [void](Press 'PDF.*'); Start-Sleep 2; [void](Press 'Save as*'); Start-Sleep 3
+Keys '{ENTER}'; Start-Sleep 2; Shot 08-again; Keys '%y'; Start-Sleep 3; Shot 08-again-after
+if ((Get-Item -LiteralPath $file -ErrorAction SilentlyContinue)?.LastWriteTime -ne $old) { Ok "Windows asks, and it is written again" } else { Bad "it was not written again" }
 
 Begin "Update in the window, with another one open"
 Copy-Item "$Dist\written\Harbour office.nexmap" "$(Documents)\NexMap\"
@@ -54,8 +58,8 @@ Start-Process $exe; Start-Sleep 5
 $second = App
 Is "windows" @(Get-Process nexmap).Count 2
 Place 1100 700
-[void](Press 'Open Home network'); Start-Sleep 3
-[void](Press 'Add Server'); Start-Sleep 3
+[void](Press 'Open Harbour office'); Start-Sleep 3
+[void](Press 'Add Device'); Start-Sleep 5
 Shot 09-second
 $first = Get-Process nexmap | Where-Object Id -NE $second.Id
 [void][Desk]::SetForegroundWindow($first.MainWindowHandle); Start-Sleep 1

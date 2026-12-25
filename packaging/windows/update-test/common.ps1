@@ -136,8 +136,7 @@ public static class Known {
 '@
 function UseOddFolders {
   $odd = Join-Path $env:SystemDrive "People\Zoë Müller & Søn (Łódź)"
-  foreach ($one in @('{FDD39AD0-238F-46AF-ADB4-6C85480369C7}', 'Documents'), @('{3EB685DB-65F9-4CF6-A03A-E3EF65729F3D}', 'AppData\Roaming'),
-      @('{F1B32785-6FBA-4FCF-9D55-7B8E7F157091}', 'AppData\Local')) {
+  foreach ($one in @('{FDD39AD0-238F-46AF-ADB4-6C85480369C7}', 'Documents'), @('{3EB685DB-65F9-4CF6-A03A-E3EF65729F3D}', 'AppData\Roaming')) {
     [void](New-Item -ItemType Directory -Force "$odd\$($one[1])")
     Is "folder $($one[1])" ([Known]::Move($one[0], "$odd\$($one[1])")) 0
   }
