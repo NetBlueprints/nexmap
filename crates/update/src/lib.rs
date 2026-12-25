@@ -13,6 +13,7 @@ mod key;
 mod manifest;
 pub mod notes;
 pub mod publish;
+pub mod starts;
 
 pub use error::Error;
 pub use fetch::{Client, Found};

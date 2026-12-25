@@ -12,7 +12,7 @@ use gpui_kit::{
     *,
 };
 use nexmap_art::Icon;
-use nexmap_update::{DOWNLOADS, Install};
+use nexmap_update::{DOWNLOADS, Install, install::Who};
 
 use super::{Newer, State, Updates, draw_news, of};
 use crate::{
@@ -177,7 +177,7 @@ impl UpdatesView {
         let state = updates.state.clone();
         let by_hand = updates.install_kind().and_then(Install::by_hand);
         let asks_password = matches!(updates.install_kind(), Some(Install::Package(_)))
-            || matches!(updates.install_kind(), Some(Install::Setup { everyone: true, .. }));
+            || matches!(updates.install_kind(), Some(Install::Setup { who: Who::Everyone, .. }));
         let row = || div().flex().items_center().gap_3();
         let words =
             |text: SharedString, cx: &App| quiet(text, cx).flex_1().min_w_0().line_height(relative(1.5));

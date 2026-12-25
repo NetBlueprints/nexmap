@@ -178,6 +178,25 @@ impl Shell {
                     }
                 }))],
             ),
+            Notice::WentBack(wanted) => {
+                let note = format!("Version {wanted} did not show its window twice, so {version} was put back.");
+                (
+                    Icon::Undo,
+                    Some(Tone::Warning),
+                    format!("Version {wanted} did not open").into(),
+                    format!(
+                        "NexMap tried twice, then went back to {version}, which you have now. Your projects are as you left them."
+                    )
+                    .into(),
+                    vec![button("notice-report", "Report it").primary().on_click(cx.listener({
+                        let updates = updates.clone();
+                        move |this, _, window, cx| {
+                            updates.update(cx, |updates, cx| updates.dismiss(cx));
+                            this.open_report(Some(note.clone()), window, cx);
+                        }
+                    }))],
+                )
+            }
             Notice::News => (
                 Icon::Star,
                 None,

@@ -9,6 +9,11 @@ on:
 permissions:
   contents: read
 
+# When a tag is pushed again, what it pointed to before is no longer wanted.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   # Files people have already saved must open in what is about to be released, and this
   # version's own must be there for the ones after it. See docs/FORMAT.md.
@@ -36,22 +41,27 @@ jobs:
           cargo test --locked --profile ci -p nexmap-app --lib --test origin
 
   # First, because without it the rest of a release would be for nothing.
+  #
+  # The key is only in the `release` environment, and only this job and `sign` ask for
+  # that. Neither may ever run cargo, or anything another job has built: whatever runs
+  # beside the key could take it.
   key:
     name: Signing key
+    if: startsWith(github.ref, 'refs/tags/')
+    environment: release
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
       - name: Check that the app will trust it
-        if: startsWith(github.ref, 'refs/tags/')
         env: { UPDATE_SIGNING_KEY: "${{ secrets.UPDATE_SIGNING_KEY }}" }
-        run: |
-          rustup toolchain install 1.100 --profile minimal
-          cargo +1.100 run --locked -q -p nexmap-update --example signing -- check-key
+        run: packaging/release/sign.sh check crates/update/src/lib.rs
 
   package:
     name: ${{ matrix.name }}
     needs: key
+    # Also when the key is not asked for, because no version is being released.
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     strategy:
@@ -132,6 +142,7 @@ jobs:
   flatpak:
     name: Flatpak ${{ matrix.arch }}
     needs: package
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -172,6 +183,7 @@ jobs:
   install:
     name: Install ${{ matrix.kind }} on ${{ matrix.image }}
     needs: package
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
@@ -197,35 +209,73 @@ jobs:
           KIND: ${{ matrix.kind }}
         run: docker run --rm -v "$PWD/dist:/dist:ro" -v "$PWD/packaging/linux:/test:ro" "$IMAGE" sh /test/try.sh "$KIND"
 
-  draft:
-    name: Draft release
+  # The app reads this list to find out about the new version. See docs/RELEASING.md.
+  describe:
+    name: List the files
     if: startsWith(github.ref, 'refs/tags/')
     needs: [files, package, flatpak, install]
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: dist, pattern: "nexmap-*", merge-multiple: true }
+      - name: Write the list
+        run: |
+          rustup toolchain install 1.100 --profile minimal
+          cargo +1.100 run --locked -q -p nexmap-update --example signing -- \
+            describe dist "${GITHUB_REF_NAME#v}" "$(date -u +%F)" CHANGELOG.md
+      - uses: actions/upload-artifact@v4
+        with: { name: update-list, path: dist/update.json, if-no-files-found: error }
+
+  # Has the key, so it stays this small. See `key`.
+  sign:
+    name: Sign the list
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: describe
+    environment: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: update-list, path: list }
+      - name: Sign it
+        env: { UPDATE_SIGNING_KEY: "${{ secrets.UPDATE_SIGNING_KEY }}" }
+        run: packaging/release/sign.sh sign crates/update/src/lib.rs list/update.json
+      - uses: actions/upload-artifact@v4
+        with: { name: update-signature, path: list/update.json.sig, if-no-files-found: error }
+
+  verify:
+    name: Check the signature as the app does
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: sign
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: list, pattern: "update-*", merge-multiple: true }
+      - name: Verify
+        run: |
+          rustup toolchain install 1.100 --profile minimal
+          cargo +1.100 run --locked -q -p nexmap-update --example signing -- verify list/update.json
+
+  # May change releases, so it runs nothing that was built either.
+  draft:
+    name: Draft release
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { path: dist, pattern: "nexmap-*", merge-multiple: true }
-      # The app reads this list to find out about the new version. See docs/RELEASING.md.
-      - name: Describe and sign the files
-        env: { UPDATE_SIGNING_KEY: "${{ secrets.UPDATE_SIGNING_KEY }}" }
-        run: |
-          rustup toolchain install 1.100 --profile minimal
-          signing() { cargo +1.100 run --locked -q -p nexmap-update --example signing -- "$@"; }
-          signing describe dist "${GITHUB_REF_NAME#v}" "$(date -u +%F)" CHANGELOG.md
-          signing sign dist/update.json
-          signing verify dist/update.json
+      - uses: actions/download-artifact@v4
+        with: { path: dist, pattern: "update-*", merge-multiple: true }
       - name: Create the draft
         env: { GH_TOKEN: "${{ github.token }}" }
-        run: |
-          cd dist
-          sha256sum -- * >SHA256SUMS
-          # Publishing a draft made by hand creates the tag, which starts this too.
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            echo "There is already a release for $GITHUB_REF_NAME"
-            exit 0
-          fi
-          gh release create "$GITHUB_REF_NAME" --draft --title "NexMap ${GITHUB_REF_NAME#v}" \
-            --notes "See CHANGELOG.md." -- *
+        run: packaging/release/draft.sh "$GITHUB_REF_NAME" dist

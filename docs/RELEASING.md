@@ -7,7 +7,8 @@
 3. Run `cargo run -p nexmap-app --example corpus -- write`. It keeps sample files of this
    version, so that every later one is tested with them. See [FORMAT.md](FORMAT.md).
 4. Push a tag such as `v1.2.3`. The release workflow builds everything and leaves a
-   draft release.
+   draft release. If you push the tag again, the draft gets the new files. A release that
+   is published already is left alone.
 5. Read the draft and publish it. From then on the app offers it to people.
 
 ## How the app finds a new version
@@ -33,9 +34,12 @@ and the command that stores the private key as the secret `UPDATE_SIGNING_KEY`. 
 copy of the private key offline and never commit it. Anyone who has it can sign an
 update. If it is lost, everyone has to get the next version by hand.
 
-The workflow stops before it builds anything if the secret is missing or does not
-belong to a key in the source. Until there is a key, the app says that it cannot look
-for new versions.
+The secret belongs to the GitHub environment `release`, which only tags such as `v1.2.3`
+may use, and nowhere else. Two small jobs see it: one checks before anything is built
+that it belongs to a key in the source, and one signs. Both use only
+`packaging/release/sign.sh` and openssl. Neither may run cargo or anything that was
+built, because whatever runs beside the key could take it. Another job then checks the
+signature the way the app does.
 
 To change keys, add the new public key beside the old one and release that, still
 signed with the old key. After that, change the secret. Remove the old key once most

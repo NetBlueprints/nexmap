@@ -19,10 +19,11 @@ use std::{
     time::Duration,
 };
 
-use gpui_kit::{App, AppContext as _, Context, Entity, Global, SharedString, Task};
+use gpui_kit::{App, AppContext as _, Context, Entity, Global, SharedString, Task, Window};
 use nexmap_update::{
     Asset, Client, Error, Found, Install, Manifest, Version,
     install::{Outcome, Restart},
+    starts,
 };
 use serde_json::{Value, json};
 #[cfg(feature = "frames")]
@@ -88,6 +89,8 @@ pub enum Notice {
     /// What was written down when the app last stopped by itself.
     Crash(String),
     NotInstalled(SharedString),
+    /// This version did not open, so the one before it is back.
+    WentBack(SharedString),
     /// This version is new here.
     News,
     /// Whether to look for new versions.
@@ -105,6 +108,10 @@ pub struct Updates {
     pub newer: Option<Newer>,
     /// The newest version heard of, which may be from another day.
     known: Option<Version>,
+    /// The version that did not open here. It is not pointed out again.
+    bad: Option<Version>,
+    /// A window of this version has been drawn, so it works.
+    drawn: bool,
     /// When GitHub was last asked.
     pub looked: Option<i64>,
     notices: Vec<Notice>,
@@ -156,6 +163,8 @@ fn make(
             state: State::Idle,
             newer: None,
             known: None,
+            bad: None,
+            drawn: false,
             looked: None,
             notices: Vec::new(),
             restart: None,
@@ -168,7 +177,12 @@ fn make(
     updates
 }
 
-fn this_version() -> Version {
+/// Where downloads are kept, within the app's own folder.
+pub fn folder(data: &Path) -> PathBuf {
+    data.join("updates")
+}
+
+pub fn this_version() -> Version {
     // The workspace's version is checked by Cargo, so this never falls back.
     Version::parse(env!("CARGO_PKG_VERSION")).unwrap_or(Version::new(0, 0, 0))
 }
@@ -204,8 +218,6 @@ pub fn opened(returning: bool, cx: &mut App) {
                 this.install = Some(install);
                 this.begin(&kept, note, returning, cx);
             });
-            cx.background_executor().timer(SETTLED).await;
-            let _ = this.update(cx, Updates::settle);
         })
         .detach();
         updates._daily = cx.spawn(async move |this, cx| {
@@ -219,11 +231,22 @@ pub fn opened(returning: bool, cx: &mut App) {
     });
 }
 
+/// Watches for the first window to have been drawn. Until then an update can be undone.
+pub fn watch(window: &Window, cx: &App) {
+    let Some(updates) = existing(cx) else { return };
+    // The first of these comes just before a frame is drawn, and the second after it.
+    window.on_next_frame(move |window, _| {
+        window.on_next_frame(move |_, cx| updates.update(cx, Updates::works));
+    });
+}
+
 /// Call last thing before the window goes. Has the new version open once this one has
 /// closed, if one was just installed.
 pub fn leave(cx: &mut App) -> Result<(), String> {
     let Some(updates) = existing(cx) else { return Ok(()) };
     updates.update(cx, |updates, cx| {
+        // Someone closed the window, so they had one.
+        updates.works(cx);
         let Some(restart) = updates.restart.take() else { return Ok(()) };
         restart.start().map_err(|error| {
             let words = format!("The new version could not be opened. {error}");
@@ -263,6 +286,9 @@ impl Updates {
             State::Installing => Some("Installing".into()),
             _ => {
                 let known = self.known.as_ref().filter(|known| **known > self.version)?;
+                if self.bad.as_ref() == Some(known) {
+                    return None;
+                };
                 Some(format!("Version {known} is out").into())
             }
         }
@@ -286,12 +312,35 @@ impl Updates {
         }
     }
 
+    /// Where an update under way is noted.
+    pub fn folder(&self) -> Option<PathBuf> {
+        self.data.as_deref().map(folder)
+    }
+
+    fn works(&mut self, cx: &mut Context<Self>) {
+        if !std::mem::replace(&mut self.drawn, true)
+            && let Some(folder) = self.folder()
+        {
+            starts::drawn(&folder, &self.version);
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(SETTLED).await;
+                let _ = this.update(cx, Self::settle);
+            })
+            .detach();
+        }
+    }
+
     fn begin(&mut self, kept: &Value, note: Option<String>, returning: bool, cx: &mut Context<Self>) {
         let version = |key: &str| kept[key].as_str().and_then(|text| Version::parse(text).ok());
         self.looked = kept["looked"].as_i64();
         self.known = version("known");
+        self.bad = version("bad");
         if let Some(note) = note {
             self.notices.push(Notice::Crash(note));
+        }
+        if let Some(back) = self.folder().and_then(|folder| starts::went_back(&folder)) {
+            self.notices.push(Notice::WentBack(back.to_string().into()));
+            self.bad = Some(back);
         }
         // Versions before this one could be updated kept no word of having run.
         if returning && version("ran").is_none_or(|ran| ran < self.version) {
@@ -308,7 +357,9 @@ impl Updates {
     fn keep(&self, cx: &mut Context<Self>) {
         let Some(store) = Store::global(cx) else { return };
         let known = self.known.as_ref().map(Version::to_string);
-        let value = json!({ "ran": self.version.to_string(), "looked": self.looked, "known": known });
+        let bad = self.bad.as_ref().map(Version::to_string);
+        let ran = self.version.to_string();
+        let value = json!({ "ran": ran, "looked": self.looked, "known": known, "bad": bad });
         store.read(cx).read(cx, move |library| library.set_setting(KEPT, &value)).detach();
     }
 
@@ -331,10 +382,6 @@ impl Updates {
             }
         })
         .detach();
-    }
-
-    fn folder(&self) -> Option<PathBuf> {
-        self.data.as_ref().map(|data| data.join("updates"))
     }
 
     /// Answers whether to look for new versions once a day.
@@ -479,11 +526,11 @@ impl Updates {
         let Some(Newer { manifest, file: Ok(asset), .. }) = self.newer.clone() else {
             return Task::ready(false);
         };
-        let (path, install) = (path.clone(), self.install.clone());
+        let (path, install, from) = (path.clone(), self.install.clone(), self.version.clone());
         self.state = State::Installing;
         cx.notify();
         let done = cx.background_spawn(async move {
-            install.unwrap_or_else(Install::here).install(&path, &asset, &manifest.version)
+            install.unwrap_or_else(Install::here).install(&path, &asset, &manifest.version, &from)
         });
         cx.spawn(async move |this, cx| {
             let done = done.await;

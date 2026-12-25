@@ -12,7 +12,7 @@ case "$1" in
     if command -v dnf >/dev/null; then
       again dnf install -y -q --setopt=install_weak_deps=False "$file"
     else
-      again zypper -q --non-interactive --no-gpg-checks install --no-recommends "$file"
+      again zypper -q --non-interactive install --allow-unsigned-rpm --no-recommends "$file"
     fi ;;
   pkg.tar.zst) again pacman -Sy --noconfirm >/dev/null; pacman -U --noconfirm "$file" ;;
   AppImage)
