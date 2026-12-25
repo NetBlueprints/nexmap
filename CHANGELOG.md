@@ -35,7 +35,7 @@ files.
 
 - Whatever an earlier version saved opens in this one and in every later one, with
   nothing lost. A file, project list or settings in an older form are kept as they were
-  before they are first changed.
+  before they are first changed. So is a damaged file that NexMap repaired to open.
 - Projects say which app made them. The web app and NexMap for the desktop have projects
   of their own, which do not work with each other, so a web project is now refused with
   a reason instead of opened. Nothing already in your library is affected. If a file you

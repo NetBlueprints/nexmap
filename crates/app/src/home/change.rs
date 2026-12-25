@@ -68,6 +68,8 @@ struct Asks {
 /// What came of a change.
 #[derive(Default)]
 pub struct Outcome {
+    /// More to say about what was done.
+    note: Option<String>,
     /// Things that could not be done, each with its reason.
     failed: Vec<String>,
     /// Absent when there is nothing to put back.
@@ -81,6 +83,11 @@ pub struct Outcome {
 }
 
 impl Outcome {
+    /// Says where the file as it was has been kept, if it was.
+    fn keeping(self, original: Option<PathBuf>) -> Self {
+        Self { note: original.map(|path| origin::kept(&path)), ..self }
+    }
+
     fn undone_by(back: impl FnOnce(&mut Library) -> Result<(), Error> + Send + 'static) -> Self {
         Self { back: Some(Back::Work(Box::new(back))), ..Self::default() }
     }
@@ -207,7 +214,13 @@ impl Home {
         match outcome.failed.as_slice() {
             [] if said.quiet => {}
             [] => {
-                let mut toast = Toast::new(Tone::Good, said.title, said.detail);
+                let stays = outcome.note.is_some();
+                let detail = match outcome.note {
+                    Some(note) => format!("{}. {note}", said.detail).into(),
+                    None => said.detail,
+                };
+                let mut toast = Toast::new(Tone::Good, said.title, detail);
+                toast.stays = stays;
                 toast.undo = undoable;
                 self.say(toast, cx);
             }
@@ -512,15 +525,22 @@ impl Home {
                 Said::new("Renamed", format!("{before} is now {name}")),
                 |_| {},
                 move |l| {
-                    l.rename_project(&id, &text, password.as_ref().map(|p| p.as_str()))?;
+                    let original = l.rename_project(&id, &text, password.as_ref().map(|p| p.as_str()))?;
                     let (id, before) = (id.clone(), before.clone());
                     if password.is_none() {
-                        return Ok(Outcome::undone_by(move |l| l.rename_project(&id, &before, None)));
+                        let back = move |l: &mut Library| l.rename_project(&id, &before, None).map(drop);
+                        return Ok(Outcome::undone_by(back).keeping(original));
                     }
-                    let work =
-                        move |l: &mut Library, password: &str| l.rename_project(&id, &before, Some(password));
+                    let work = move |l: &mut Library, password: &str| {
+                        l.rename_project(&id, &before, Some(password)).map(drop)
+                    };
                     let step = Asks { project: text.clone(), work: Box::new(work) };
-                    Ok(Outcome { back: Some(Back::Asks(Arc::new(step))), secret: true, ..Outcome::default() })
+                    let made = Outcome {
+                        back: Some(Back::Asks(Arc::new(step))),
+                        secret: true,
+                        ..Outcome::default()
+                    };
+                    Ok(made.keeping(original))
                 },
                 cx,
             );
@@ -821,7 +841,8 @@ impl Home {
                     Said::new("Now a project of its own", name.clone()).with(Sound::Success),
                     |_| {},
                     move |l| {
-                        l.adopt_copy(&path, password.as_ref().map(|p| p.as_str())).map(|_| Outcome::default())
+                        let (_, original) = l.adopt_copy(&path, password.as_ref().map(|p| p.as_str()))?;
+                        Ok(Outcome::default().keeping(original))
                     },
                     cx,
                 );

@@ -52,15 +52,16 @@ password and outside.
 | `madeWith` | `appVersion` | What happens |
 | --- | --- | --- |
 | `nexmap-desktop` | any | Opens |
-| `nexmap-web` | any | Refused, with no way round |
-| anything else | any | Refused |
+| `nexmap-web` | any | Refused, with no way round, unless the library knows the project |
+| anything else | any | Refused, unless the library knows the project |
 | absent | `0.1.0` or `0.2.0` | Opens. These versions wrote no mark. |
 | absent | anything else | Most likely from the web app. The person is asked, and may say "It is a desktop project". |
 
 Versions 0.1.0 and 0.2.0 opened web projects and kept the web app's number when they saved
 one. So nobody is asked about a project that is **in the library already**, and it is
-marked at its next save. The same goes for a file those versions recorded with the web
-app's mark, for as long as nothing else has saved it. When a damaged project list is made
+marked at its next save. Those versions also kept the web app's mark when they saved, and
+may still do so on another computer that shares the folder, or have done in a backup. So a
+project the library knows by its id is never refused, whatever its mark. When a damaged project list is made
 again, unmarked files in the library folder are taken for the person's own.
 
 A file that is refused is never changed, moved or replaced. The code is in
@@ -115,8 +116,10 @@ the old.
 
 They are upgraded in memory when they open. Nothing on disk changes until the first save.
 
-- Before the first save in a newer format, the file is kept byte for byte beside the
-  project, as `Office (format 7).nexmap-original`, and the person is told. If it cannot be
+- Before the first save in a newer format, and before the first save of a file that had to
+  be repaired to open, the file is kept byte for byte beside the
+  project, as `Office (format 7).nexmap-original` or
+  `Office (before repair).nexmap-original`, and the person is told. If it cannot be
   kept, nothing is saved. If the project gets its first password in that same save, the
   kept file gets it too, and opens to the original.
 - Before the catalogue is upgraded, a copy is kept beside it as

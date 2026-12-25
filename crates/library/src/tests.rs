@@ -414,7 +414,7 @@ fn two_files_with_one_id_are_reported_and_can_be_parted() {
     assert_eq!(library.projects(&ProjectFilter::default()).unwrap().len(), 1);
     assert!(matches!(library.add_file(&copy), Err(Error::Copy { .. })));
 
-    let parted = library.adopt_copy(&copy, None).unwrap();
+    let (parted, _) = library.adopt_copy(&copy, None).unwrap();
     assert_ne!(parted, id);
     assert_eq!(read_design(&copy).project.id, parted);
     assert!(library.copies().unwrap().is_empty());
@@ -918,7 +918,7 @@ fn protected_files_are_matched_without_opening_them() {
     fs::copy(&moved, &copy).unwrap();
     assert_eq!(library.rescan().unwrap().copies[0].project, id);
     assert!(matches!(library.adopt_copy(&copy, None), Err(Error::PasswordNeeded)));
-    let parted = library.adopt_copy(&copy, Some(PASSWORD)).unwrap();
+    let (parted, _) = library.adopt_copy(&copy, Some(PASSWORD)).unwrap();
     assert!(library.rescan().unwrap().copies.is_empty());
     library.open_project(&parted, Some(PASSWORD), Mode::Edit).unwrap();
 }

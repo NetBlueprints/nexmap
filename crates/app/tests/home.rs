@@ -376,6 +376,35 @@ fn a_wrong_password_keeps_the_question_open(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn renaming_a_repaired_project_says_where_its_file_is_kept(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, |l| {
+        add(l, "Harbour");
+        // A picture on another computer is taken out as the file opens.
+        let path = l.library_folder().join("Harbour.nexmap");
+        let text = std::fs::read_to_string(&path).unwrap();
+        let picture = r#""objects": [{"id": "i", "kind": "image", "href": "https://example.net/a.png"}]"#;
+        let damaged = text.replace(r#""objects": []"#, picture);
+        assert_ne!(damaged, text);
+        std::fs::write(&path, damaged).unwrap();
+        l.rescan().unwrap();
+    });
+    bench.lay_out(Layout::Grid, cx);
+    press(cx, "right f2");
+    press(cx, "secondary-a");
+    cx.simulate_input("Quay");
+    press(cx, "enter");
+    let said = |cx: &mut VisualTestContext| bench.home.read_with(cx, |home, _| home.said());
+    assert!(
+        said(cx).is_some_and(|s| s.contains("Harbour (before repair).nexmap-original")),
+        "{:?}",
+        said(cx)
+    );
+    cx.executor().advance_clock(Duration::from_secs(60));
+    settle(cx);
+    assert!(said(cx).is_some(), "it waits until it has been read");
+}
+
+#[gpui_kit::test]
 fn a_project_whose_file_is_lost_can_be_pointed_at_it_again(cx: &mut TestAppContext) {
     let (bench, cx) = open(cx, |l| {
         add(l, "Harbour");

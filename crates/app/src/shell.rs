@@ -463,11 +463,7 @@ impl Shell {
         let warned =
             cx.subscribe_in(&project, window, |_, _, _: &OldCopies, window, cx| old_copies(window, cx));
         let kept = cx.subscribe_in(&project, window, |_, _, OriginalKept(path), window, cx| {
-            let words = format!(
-                "This project now has the file format of this version. The file as it was before is kept beside it, as {}.",
-                path.file_name().unwrap_or_default().to_string_lossy()
-            );
-            window.push_notification(Notification::info(words).autohide(false), cx);
+            window.push_notification(Notification::info(origin::kept(path)).autohide(false), cx);
         });
         let Stage::Design(design) = &mut self.stage else { return };
         design._events.extend([followed, warned, kept]);

@@ -45,7 +45,7 @@ pub struct StateChanged;
 /// some of it unprotected.
 pub struct OldCopies;
 
-/// The file has moved to a newer format. As it was, it is kept here.
+/// The file was in an older format, or was repaired to open. As it was, it is kept here.
 pub struct OriginalKept(pub PathBuf);
 
 /// Opens a project so that nothing in it can be lost by what happens next.

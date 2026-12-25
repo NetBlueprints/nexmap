@@ -398,8 +398,8 @@ pub struct Saved {
     /// may still hold this project's notes, tasks and versions for anyone to read. Say
     /// so, and offer `Library::delete_set_aside`.
     pub old_catalogues: Vec<SetAside>,
-    /// Set when the file was in an older format until now: where a copy of it is, exactly
-    /// as it was. Say so.
+    /// Set when the file was in an older format until now, or had been repaired to open:
+    /// where a copy of it is, exactly as it was. Say so.
     pub original: Option<PathBuf>,
 }
 

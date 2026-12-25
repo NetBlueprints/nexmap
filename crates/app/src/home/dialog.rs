@@ -105,13 +105,15 @@ pub struct Toast {
     pub undo: bool,
     /// What was just undone can be done again from here.
     pub redo: bool,
+    /// Too important to go by itself. It stays until it is closed.
+    pub stays: bool,
 }
 
 impl Toast {
     pub fn new(tone: Tone, title: impl Into<SharedString>, detail: impl Into<SharedString>) -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        Self { id, tone, title: title.into(), detail: detail.into(), undo: false, redo: false }
+        Self { id, tone, title: title.into(), detail: detail.into(), undo: false, redo: false, stays: false }
     }
 }
 
@@ -122,9 +124,9 @@ impl Home {
     }
 
     pub(super) fn say(&mut self, toast: Toast, cx: &mut Context<Self>) {
-        let id = toast.id;
+        let (id, goes) = (toast.id, !toast.stays);
         self.toast = Some(toast);
-        if !self.still {
+        if goes && !self.still {
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(STAY).await;
                 let _ = this.update(cx, |this, cx| {
@@ -512,7 +514,7 @@ impl Home {
             _ => Icon::Success,
         };
         let words = format!("{}. {}", toast.title, toast.detail);
-        let still = self.still || cx.reduce_motion();
+        let still = self.still || cx.reduce_motion() || toast.stays;
         let fuse = div().absolute().left_0().bottom_0().h(px(2.)).bg(colour);
         let fuse = if still {
             fuse.w(relative(0.62)).into_any_element()
@@ -551,7 +553,7 @@ impl Home {
                                 .mt_0p5()
                                 .text_xs()
                                 .text_color(cx.theme().muted_foreground)
-                                .line_clamp(3)
+                                .line_clamp(if toast.stays { 8 } else { 3 })
                                 .child(toast.detail.clone()),
                         )
                     }),
@@ -578,7 +580,7 @@ impl Home {
                     cx.notify();
                 },
             )))
-            .child(fuse)
+            .children((!toast.stays).then_some(fuse))
             .with_animation(
                 ("toast", toast.id),
                 Animation::new(Wait::from_millis(320)).with_easing(arrive),

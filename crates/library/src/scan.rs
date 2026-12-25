@@ -38,13 +38,14 @@ fn identify(path: &Path, vouched: &Vouched) -> Result<(Identity, Stamp)> {
     let (bytes, stamp) = files::read(path)?;
     if is_protected(&bytes) {
         let origin = origin::outside(&bytes);
-        vouched.check_mark(origin, path, &stamp.hash)?;
-        let salt = Envelope::read(&bytes)?.mark();
+        let envelope = Envelope::read(&bytes).map(|envelope| envelope.mark());
+        vouched.check_outside(origin, path, &stamp.hash, envelope.as_deref().ok())?;
+        let salt = envelope?;
         return Ok((Identity::Protected { salt, marked: origin == Origin::Desktop }, stamp));
     }
     let read = origin::parse(&bytes, vouched, path, &stamp.hash)?;
     let project = read.document.project.id.clone();
-    vouched.check(read.origin, &project, path, &stamp.hash)?;
+    vouched.check(read.origin, &project, path)?;
     Ok((Identity::Open(project, Facts::of(&read.document)), stamp))
 }
 

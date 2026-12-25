@@ -8,7 +8,7 @@ use std::{
 };
 
 use nexmap_library::*;
-use nexmap_model::Document;
+use nexmap_model::{Document, Id};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -281,7 +281,7 @@ fn saving_never_replaces_a_project_from_the_web_app() {
 }
 
 #[test]
-fn a_project_the_web_app_has_saved_over_is_refused_and_left_alone() {
+fn a_known_project_opens_whatever_has_saved_it_and_no_other_does() {
     let computer = Computer::new();
     let mut library = computer.open();
     let Opened { mut project, document, .. } =
@@ -291,18 +291,102 @@ fn a_project_the_web_app_has_saved_over_is_refused_and_left_alone() {
     theirs["project"]["id"] = id.as_str().into();
     let theirs = theirs.to_string();
     fs::write(&path, &theirs).unwrap();
-    for choice in [OnConflict::Stop, OnConflict::Replace] {
-        let saved = library.save(&mut project, &document, choice);
-        assert!(matches!(saved, Err(Error::Conflict { .. })), "{saved:?}");
-    }
+    let stopped = library.save(&mut project, &document, OnConflict::Stop);
+    assert!(matches!(stopped, Err(Error::Conflict { .. })), "{stopped:?}");
     drop(project);
     let report = library.rescan().unwrap();
-    assert!(report.left_out.len() == 1 && report.missing.is_empty());
+    assert!(report.left_out.is_empty() && report.missing.is_empty(), "{report:?}");
+    assert_eq!(fs::read_to_string(&path).unwrap(), theirs, "looking is not saving");
+    // Known by its id, so also where it was not before.
+    let moved = computer.0.path().join("moved.nexmap");
+    fs::rename(&path, &moved).unwrap();
+    assert_eq!(library.add_file(&moved).unwrap(), id);
+    let Opened { mut project, document, .. } = library.open_project(&id, None, Mode::Edit).unwrap();
+    let _ = library.save(&mut project, &document, OnConflict::Stop).unwrap();
+    assert_eq!(mark_of(&moved), "nexmap-desktop");
+
+    // Another project in the place of a known one is not that one.
+    drop(project);
+    let other = web("Other").to_string();
+    fs::write(&moved, &other).unwrap();
     assert!(matches!(library.open_project(&id, None, Mode::Edit), Err(Error::FromWeb { .. })));
-    assert!(matches!(library.rename_project(&id, "New", None), Err(Error::FromWeb { .. })));
-    library.trash_project(&id).unwrap();
-    assert!(matches!(library.delete_forever(&id), Ok(FileFate::Kept(_))));
-    assert_eq!(fs::read_to_string(&path).unwrap(), theirs);
+    assert_eq!(library.rescan().unwrap().left_out.len(), 1);
+    assert_eq!(fs::read_to_string(&moved).unwrap(), other);
+}
+
+/// 0.2.0 kept the web app's mark when it saved, on another computer that shares the folder
+/// or before a backup was made.
+#[test]
+fn a_known_project_saved_by_an_early_version_elsewhere_still_opens() {
+    let computer = Computer::new();
+    let path = computer.put("files/mine.nexmap", &file("p", Some("nexmap-desktop"), "0.3.0"));
+    let mut library = computer.open();
+    let mut edited = file("p", Some("nexmap-web"), "0.7.0");
+    edited["project"]["name"] = "Edited elsewhere".into();
+    fs::write(&path, edited.to_string()).unwrap();
+    // Opened at once, or after a look through the folder.
+    for look in [false, true] {
+        if look {
+            assert!(library.rescan().unwrap().left_out.is_empty());
+        }
+        let opened = library.open_project(&Id::from("p"), None, Mode::Edit).unwrap();
+        assert_eq!(opened.document.project.name, "Edited elsewhere");
+        assert_eq!(library.read_file(&path, None).unwrap().project.name, "Edited elsewhere");
+    }
+}
+
+#[test]
+fn a_known_protected_project_opens_whatever_its_outside_says() {
+    let computer = Computer::new();
+    let sealed = sealed(&computer, &file("p", Some("nexmap-desktop"), "0.3.0"), Some("nexmap-desktop"));
+    let path = computer.files().join("mine.nexmap");
+    fs::rename(sealed, &path).unwrap();
+    let mut library = computer.open();
+    let id = library.projects(&ProjectFilter::default()).unwrap()[0].id.clone();
+    let id = library.open_project(&id, Some(PASSWORD), Mode::Edit).unwrap().project.id().clone();
+    let mut envelope: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    envelope["madeWith"] = "nexmap-web".into();
+    fs::write(&path, envelope.to_string()).unwrap();
+    assert!(library.rescan().unwrap().left_out.is_empty());
+    library.open_project(&id, Some(PASSWORD), Mode::Edit).unwrap();
+}
+
+/// A picture on another computer, which is taken out as the file opens.
+fn damaged(name: &str) -> Value {
+    let mut file = file(name, None, "0.2.0");
+    file["objects"] = json!([{ "id": "i", "kind": "image", "x": 0, "y": 0, "width": 9, "height": 9,
+        "href": "https://example.net/a.png" }]);
+    file
+}
+
+#[test]
+fn a_repaired_file_is_kept_as_it_was() {
+    let computer = Computer::new();
+    let path = computer.put("files/a.nexmap", &damaged("p"));
+    let before = fs::read(&path).unwrap();
+    let mut library = computer.open();
+    let id = Id::from("p");
+    let Opened { mut project, mut document, repairs, .. } =
+        library.open_project(&id, None, Mode::Edit).unwrap();
+    assert!(repairs.is_some() && originals(&computer.files()).is_empty());
+    let kept = library.save(&mut project, &document, OnConflict::Stop).unwrap().original.unwrap();
+    assert_eq!(kept.file_name().unwrap(), "a (before repair).nexmap-original");
+    assert_eq!(fs::read(&kept).unwrap(), before);
+    let said = library.activity(Some(&id), 10).unwrap();
+    assert!(said.iter().any(|a| a.kind == ActivityKind::OriginalKept));
+    document.project.name = "Changed".into();
+    assert_eq!(library.save(&mut project, &document, OnConflict::Stop).unwrap().original, None);
+    drop(project);
+
+    // The very same file put back is not kept twice. Another damaged one is kept too.
+    fs::write(&path, &before).unwrap();
+    assert_eq!(library.rename_project(&id, "New", None).unwrap().as_ref(), Some(&kept));
+    assert_eq!(originals(&computer.files()).len(), 1);
+    let mut worse = damaged("p");
+    worse["project"]["name"] = "Worse".into();
+    fs::write(&path, worse.to_string()).unwrap();
+    library.rename_project(&id, "New", None).unwrap();
+    assert_eq!(originals(&computer.files()).len(), 2);
 }
 
 /// 0.2.0 knew no marks: it opened a marked web project, and wrote the mark back.

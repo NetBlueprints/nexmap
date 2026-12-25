@@ -23,47 +23,57 @@ const UNSURE: &str = "unsureProjects";
 /// What speaks for a file, apart from the file itself.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Vouched<'a> {
-    /// It is in the library already, or the person says that it is a desktop project.
-    /// Lets in a file without a mark, but never one with another app's.
+    /// The person says that it is a desktop project, or there is no doubt of it. Lets in a file without a mark, but never one with another app's.
     pub ours: bool,
-    /// Lets in a file without a mark if this library holds its project.
-    ///
-    /// Also one with another app's mark, if it is byte for byte what the library last
-    /// recorded. Versions before the mark did not look for one, and kept it when they
-    /// saved, so a project of theirs can carry it. It opens until something else saves it.
+    /// Lets in a file if this library holds its project, whatever it is marked as.
+    /// Versions before the mark did not look for one, and kept another app's when they
+    /// saved. They may still do so on another computer that shares the folder, and a
+    /// backup may hold what they saved, so a known project can carry it at any time.
     pub library: Option<&'a Connection>,
 }
 
 impl Vouched<'_> {
     pub const OURS: Self = Self { ours: true, library: None };
 
-    /// Before the project's id is known, as in front of a password.
-    pub fn check_mark(&self, origin: Origin, path: &Path, hash: &Hash) -> Result<()> {
-        let path = || path.to_owned();
-        match origin {
-            Origin::Desktop | Origin::Unclear => Ok(()),
-            _ if self.is_recorded(hash)? => Ok(()),
-            Origin::Web => Err(Error::FromWeb { path: path() }),
-            Origin::Elsewhere => Err(Error::FromElsewhere { path: path() }),
+    /// Before the project's id can be read, as in front of a password. The file of a known
+    /// project gets past here, and [`Self::check`] then sees whether it is that project.
+    pub fn check_outside(&self, origin: Origin, path: &Path, hash: &Hash, salt: Option<&[u8]>) -> Result<()> {
+        if !origin.is_foreign() {
+            return Ok(());
         }
-    }
-
-    fn is_recorded(&self, hash: &Hash) -> Result<bool> {
-        let Some(conn) = self.library else { return Ok(false) };
-        let sql = "SELECT EXISTS (SELECT 1 FROM projects WHERE file_hash = ?1 AND known)";
-        Ok(conn.query_row(sql, [hash], |r| r.get(0))?)
-    }
-
-    pub fn check(&self, origin: Origin, project: &Id, path: &Path, hash: &Hash) -> Result<()> {
-        self.check_mark(origin, path, hash)?;
-        let is_known = || match self.library.map(|conn| entry(conn, project)) {
-            None | Some(Err(Error::NotFound(_))) => Ok(false),
-            Some(found) => found.map(|_| true),
+        let is_known = match self.library {
+            None => false,
+            Some(conn) => conn.query_row(
+                "SELECT EXISTS (SELECT 1 FROM projects WHERE known AND (file_hash = ?1 OR salt = ?2 OR path = ?3))",
+                params![hash, salt, path.to_str()],
+                |r| r.get(0),
+            )?,
         };
-        if origin == Origin::Unclear && !self.ours && !is_known()? {
-            return Err(Error::UnclearOrigin { path: path.to_owned() });
+        if is_known { Ok(()) } else { Err(refusal(origin, path)) }
+    }
+
+    pub fn check(&self, origin: Origin, project: &Id, path: &Path) -> Result<()> {
+        if origin == Origin::Desktop || (origin == Origin::Unclear && self.ours) {
+            return Ok(());
         }
-        Ok(())
+        let row = match self.library.map(|conn| entry(conn, project)) {
+            None | Some(Err(Error::NotFound(_))) => None,
+            Some(found) => Some(found?),
+        };
+        match row {
+            Some(row) if row.known || origin == Origin::Unclear => Ok(()),
+            _ => Err(refusal(origin, path)),
+        }
+    }
+}
+
+/// Why a file that is not known to be ours stays out.
+fn refusal(origin: Origin, path: &Path) -> Error {
+    let path = path.to_owned();
+    match origin {
+        Origin::Web => Error::FromWeb { path },
+        Origin::Elsewhere => Error::FromElsewhere { path },
+        Origin::Desktop | Origin::Unclear => Error::UnclearOrigin { path },
     }
 }
 
@@ -72,7 +82,7 @@ impl Vouched<'_> {
 pub(crate) fn parse(bytes: &[u8], vouched: &Vouched, path: &Path, hash: &Hash) -> Result<Loaded> {
     design::parse(bytes).map_err(|error| {
         let origin = Origin::glance(bytes).unwrap_or(Origin::Desktop);
-        vouched.check_mark(origin, path, hash).err().unwrap_or(error)
+        vouched.check_outside(origin, path, hash, None).err().unwrap_or(error)
     })
 }
 

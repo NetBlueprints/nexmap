@@ -95,6 +95,11 @@ pub fn left_out(files: &[LeftOut]) -> Option<(&'static str, String)> {
     Some((title, format!("{about} {why}{way}")))
 }
 
+/// Says where a file is kept as it was before NexMap brought it up to date or repaired it.
+pub fn kept(original: &Path) -> String {
+    format!("The file as it was before is kept beside it, as {}.", name(original))
+}
+
 /// The files a scan has left out that the person has not been told of yet.
 pub fn not_told(library: &mut Library, report: &ScanReport) -> Result<Vec<LeftOut>, Error> {
     let text = |path: &PathBuf| path.to_string_lossy().into_owned();
