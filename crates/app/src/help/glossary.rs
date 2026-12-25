@@ -9,7 +9,7 @@ const fn word(word: &'static str, meaning: &'static str) -> Word {
     Word { word, meaning }
 }
 
-pub static GLOSSARY: [Word; 31] = [
+pub static GLOSSARY: [Word; 43] = [
     word(
         "Access point",
         "A box that provides Wi-Fi. It connects wireless devices (phones, laptops) to the wired network. Often shortened to AP.",
@@ -23,6 +23,10 @@ pub static GLOSSARY: [Word; 31] = [
         "Everything that goes down with a device or link when it fails. The stress test shows it on the diagram.",
     ),
     word("CIDR", "The short way to write a range of addresses: 192.0.2.0/24. See subnet."),
+    word(
+        "Enforced rule",
+        "A rule NexMap holds you to: an edit that would break it is taken back, and you are told which rule it was.",
+    ),
     word(
         "Firewall",
         "A device that decides what traffic may pass between networks, such as between the internet and your office, to keep unwanted traffic out.",
@@ -51,9 +55,17 @@ pub static GLOSSARY: [Word; 31] = [
         "Link",
         "A connection between two devices: a cable, fibre or wireless connection. In NexMap, a line between two devices.",
     ),
+    word(
+        "Look",
+        "One of the forms a type of device comes in, such as a dome among cameras. It changes how the device is drawn and nothing else.",
+    ),
     word("Management address", "The IP address you use to set a device up and look after it."),
     word("Modem", "The box that connects your home or office to your ISP's line (cable, fibre or DSL)."),
     word("NAS", "Network-attached storage: a box full of disks that shares files over the network."),
+    word(
+        "Native VLAN",
+        "The one VLAN a trunk carries without a number on its traffic. Both ends have to agree on it.",
+    ),
     word("NexText", "A design written as lines of text: one device or link a line."),
     word(
         "Patch panel",
@@ -62,6 +74,14 @@ pub static GLOSSARY: [Word; 31] = [
     word(
         "PDU",
         "Power distribution unit: a power strip built for racks, often with a rating (how much it can supply) and sometimes monitoring.",
+    ),
+    word(
+        "Place",
+        "A site, building, floor, room or row in the tree of places. Devices and racks can stand in one.",
+    ),
+    word(
+        "Port channel",
+        "Several links between the same two devices that work as one, for more speed and a backup. Also called LACP, a LAG or a bond.",
     ),
     word(
         "Power feed",
@@ -84,8 +104,24 @@ pub static GLOSSARY: [Word; 31] = [
         "A device that connects different networks together, and sends traffic between them, for example between your home network and the internet.",
     ),
     word(
+        "Rule",
+        "Something your design has to keep, said in plain words, such as \"every camera lives in CCTV\". NexMap checks it as you work.",
+    ),
+    word(
+        "Safe copy",
+        "A copy of a design without its names, addresses and other private details, to show to outsiders.",
+    ),
+    word(
         "Single point of failure",
         "One device or link whose failure would cut part of the network off. NexMap finds these for you in the Health tab and with the stress test.",
+    ),
+    word(
+        "Soundness",
+        "A score from 0 to 100 for how well a design copes with a failure. The Health panel shows what lowers it.",
+    ),
+    word(
+        "Starter configuration",
+        "The settings a design implies for a switch, router or server, as text to finish by hand.",
     ),
     word(
         "Subnet",
@@ -104,8 +140,20 @@ pub static GLOSSARY: [Word; 31] = [
         "The standard height of rack equipment: 1U is 1.75 inches (4.45 cm). A 42U rack holds 42 of them.",
     ),
     word(
+        "Unsaved work",
+        "What you have changed since the last save. NexMap keeps it safe, and puts it back when you open the project again.",
+    ),
+    word(
+        "Uplink",
+        "A link from a device towards the rest of the network, such as from an access switch to a core switch.",
+    ),
+    word(
         "UPS",
         "Uninterruptible power supply: a battery that keeps equipment running through a power cut, at least long enough to shut down safely.",
+    ),
+    word(
+        "Version",
+        "The design as it was at an earlier moment, kept by NexMap or by you, to look at or bring back.",
     ),
     word(
         "View",

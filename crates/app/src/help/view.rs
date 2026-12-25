@@ -13,7 +13,7 @@ use gpui_kit::{
 };
 use nexmap_art::{Icon, Scene};
 
-use super::{GLOSSARY, Package, packages};
+use super::{GLOSSARY, GUIDE, Package, packages};
 use crate::{
     assets::icon,
     home::pieces::{mark_tile, mono, nothing, quiet, scrolls},
@@ -35,7 +35,7 @@ pub enum HelpPage {
 }
 
 impl HelpPage {
-    const ALL: [(Self, Icon, &'static str); 5] = [
+    pub(crate) const ALL: [(Self, Icon, &'static str); 5] = [
         (Self::Shortcuts, Icon::Keyboard, "Keyboard shortcuts"),
         (Self::Glossary, Icon::Docs, "Glossary"),
         (Self::News, Icon::Star, "What's new"),
@@ -68,7 +68,7 @@ impl Focusable for Help {
 }
 
 /// What the pointer does, which no shortcut list would say.
-const BY_HAND: [(&str, &str); 7] = [
+pub(crate) const BY_HAND: [(&str, &str); 7] = [
     ("Scroll, or drag with two fingers", "Move the view"),
     ("Space and drag, or drag with the right button", "Move the view"),
     ("Ctrl or Command and scroll, or pinch", "Zoom"),
@@ -445,6 +445,22 @@ impl Render for Help {
                 .on_click(cx.listener(move |this, _, _, cx| this.show(to, cx)))
                 .into_any_element()
         });
+        // Last and apart, because it leaves the app.
+        let guide = div()
+            .mt_auto()
+            .child(
+                div().flex().child(
+                    Button::new("help-guide")
+                        .ghost()
+                        .small()
+                        .icon(icon(Icon::External))
+                        .label("Read the guide")
+                        .accessibility_label("Read the guide. It opens in your browser")
+                        .on_click(|_, _, cx| cx.open_url(GUIDE)),
+                ),
+            )
+            .child(quiet("Opens in your browser.", cx).px_2().pt_1())
+            .into_any_element();
         let (title, actions, body): (SharedString, _, _) = match (page, self.open) {
             (HelpPage::Licences, Some(package)) => {
                 let back = Button::new("licence-back")
@@ -513,7 +529,7 @@ impl Render for Help {
             label: "Help",
             title,
             search: Some(self.search.clone()),
-            nav: nav.into(),
+            nav: nav.into_iter().chain([guide]).collect(),
             actions,
             body,
             focus: self.focus.clone(),

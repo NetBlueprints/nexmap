@@ -33,6 +33,17 @@ cargo test --workspace
 - If you changed how something looks, attach pictures in light and dark. This
   draws them without opening a window:
   `cargo run -p nexmap-app --features frames --example frames -- <folder>`
+- **Whatever people can meet in the app is in the guide**, in [docs/guide](docs/guide). If
+  you add or change something, change its page in the same pull request. Tests read the
+  app's own lists of commands, settings, devices, findings, imports and exports, and say
+  which page lacks what. They also try the examples and follow the links.
+  - Write for someone who has never seen the app: task first, short sentences, the words
+    that are on the screen.
+  - `shortcuts.md`, `device-types.md`, `rack-gear.md` and `glossary.md` are made from the
+    code. Do not edit them. Run `NEXMAP_RECORD=1 cargo test -p nexmap-app --lib guide`,
+    then the same without `NEXMAP_RECORD=1`.
+  - A new page goes in `nav.json`. Pictures are WebP, in light and dark, at most 1600
+    pixels wide and about 150 KB.
 - Use only invented names and documentation or private addresses in examples.
 
 By contributing you agree that your work is released under the MIT licence.

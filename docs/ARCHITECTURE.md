@@ -48,8 +48,13 @@ in under 50 ms in a release build. Avoid anything quadratic in devices or links.
 **One way out.** Only `nexmap-update` uses the network. It asks GitHub and nobody
 else, over HTTPS, sends nothing that tells one person from another, and believes
 only what is signed with a key compiled into the app. Nothing calls it before the
-person has asked or agreed. A problem report opens the person's own browser; the
-app does not send it.
+person has asked or agreed. Problem reports, the
+guide and the download page open in the person's own browser; the app does not fetch or
+send them.
+
+**What is live is documented.** Everything people meet in the app is in the user guide,
+[docs/guide](guide). Tests in `crates/app/src/guide.rs` read the app's own lists and fail
+when something is missing.
 
 **Privacy.** Examples use documentation addresses (`192.0.2.0/24`,
 `198.51.100.0/24`, `203.0.113.0/24`, `2001:db8::/32`), private ranges and

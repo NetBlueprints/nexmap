@@ -1,0 +1,57 @@
+# See racks in 3D
+
+Choose **3D** at the top of the rack designer, or press <kbd>3</kbd> for **See the racks in 3D**. It is the same rack, with the same gear and cables, and you can work in it. On a Mac, press <kbd>Cmd</kbd> where this page says <kbd>Ctrl</kbd>.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/room-dark.webp"><img src="images/room-light.webp" alt="Three racks in 3D, seen from the front right, with their cables running along the managers and up to a tray above"></picture>
+
+## Look around
+
+| To | With a mouse | With a touchpad | With keys |
+| --- | --- | --- | --- |
+| Turn and tilt | Drag with the right button | Two fingers | <kbd>Ctrl</kbd> and the arrow keys |
+| Slide | Hold <kbd>Space</kbd> and drag | <kbd>Shift</kbd> and two fingers | <kbd>Ctrl</kbd>+<kbd>Shift</kbd> and the arrow keys |
+| Zoom | Wheel | Pinch | <kbd>Ctrl</kbd>+<kbd>=</kbd> and <kbd>Ctrl</kbd>+<kbd>-</kbd> |
+| Show everything | The button at the bottom right | The same | <kbd>Ctrl</kbd>+<kbd>0</kbd> |
+
+The compass at the top right shows where you stand. Click a mark on it to go there, or use these:
+
+| Command | Key |
+| --- | --- |
+| **3D from the corner** | <kbd>5</kbd> |
+| **3D from the front** | <kbd>6</kbd> |
+| **3D from the rear** | <kbd>7</kbd> |
+| **3D from the left** | <kbd>8</kbd> |
+| **3D from the right** | <kbd>9</kbd> |
+
+## Open a cabinet
+
+**Sides** and **Doors** under the compass put the panels on or take them off. The commands are **Side panels on or off** (<kbd>S</kbd>) and **Doors on or off** (<kbd>D</kbd>). They are off at first, so that you can see in.
+
+**Row** shows all the racks, and **One** only the one you are working on.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/near-dark.webp"><img src="images/near-light.webp" alt="A rack from close by in 3D: coloured cables go from the patch panels through the managers to the switches"></picture>
+
+## Work in it
+
+Everything works as in the flat view:
+
+- Click gear to see its details. Drag it to another slot.
+- Choose gear in the library, and the slots where it fits light up.
+- Drag from port to port to cable. Click a port to follow its run.
+- Colours, names, cables and a failed feed show here too.
+
+You work on the side you are looking at. Turn round to work on the rear.
+
+Notes do not show in 3D. Choose **Single** to see them.
+
+## If it is slow
+
+NexMap draws less detail while you move, and fills it in when you stop. If turning is still not smooth:
+
+- Choose **One** instead of **Row**.
+- Turn cables off with <kbd>C</kbd>.
+- Make the window smaller.
+
+See also [NexMap is slow](troubleshooting.md#nexmap-is-slow). If your computer asks apps to reduce motion, the view jumps to its new place instead of moving there.
+
+The 3D view is for the screen. For paper, export the [rack drawing](export.md#rack-drawing).

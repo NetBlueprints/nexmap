@@ -29,7 +29,7 @@ use crate::{
     ui::eyebrow,
 };
 
-const GROUPS: [(&str, &[DeviceType]); 12] = {
+pub(crate) const GROUPS: [(&str, &[DeviceType]); 12] = {
     use DeviceType::*;
     [
         ("Common", &[Router, Switch, Firewall, AccessPoint, Server, Cloud, EndUser, Generic]),

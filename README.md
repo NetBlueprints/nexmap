@@ -32,6 +32,12 @@ single points of failure and shows what would break, while you work.
 The Windows and macOS versions are not signed yet, so the system warns you the first
 time. The release notes say how to open them.
 
+## Read the guide
+
+**[The user guide](docs/guide/index.md)** covers everything in the app, from the first
+drawing to racks, checks, imports and what to do when something goes wrong. It is on
+the [website](https://nexmap.xyz/docs/desktop/) too, and the app's Help opens it there.
+
 ## Help test it
 
 I can't test every version of the app on every system. If something doesn't work for

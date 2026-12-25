@@ -215,6 +215,17 @@ const TYPES: &[(DeviceType, &str)] = &[
     (DeviceType::Generic, "node generic device"),
 ];
 
+/// The words for a type of device, the usual one first.
+pub fn type_words(device_type: &DeviceType) -> &'static str {
+    TYPES.iter().find(|(t, _)| t == device_type).map_or("node", |(_, words)| words)
+}
+
+/// The details that can follow each kind of line, for telling people about them. Each
+/// holds every spelling of one detail, the usual one first.
+pub fn details() -> [(&'static str, &'static [&'static str]); 4] {
+    [("device", DEVICE_KEYS), ("link", LINK_KEYS), ("subnet", SUBNET_KEYS), ("vlan", VLAN_KEYS)]
+}
+
 fn type_from_word(word: &str) -> Option<DeviceType> {
     let word = word.to_lowercase();
     TYPES.iter().find(|(_, words)| words.split(' ').any(|w| w == word)).map(|(t, _)| t.clone())

@@ -1,0 +1,91 @@
+# Import
+
+Bring in what you have already: spreadsheets, drawings, scans, what your switches print, and pictures to draw over. On a Mac, press <kbd>Cmd</kbd> where this page says <kbd>Ctrl</kbd>.
+
+## How it works
+
+1. Open the project to import into. For a new one, start with **Blank**.
+2. Choose **Import** (<kbd>Ctrl</kbd>+<kbd>I</kbd>).
+3. Drop files in the window, choose **Choose a file**, or copy some text and choose **Paste what you copied**.
+4. Look at what would be added and changed. Untick what you do not want.
+5. Choose **Import**.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/import-dark.webp"><img src="images/import-light.webp" alt="The import window: a place to drop files, a list of what it reads, and commands to ask a switch"></picture>
+
+Nothing in your design changes until the last step. The whole import is one step to undo, and a [version](versions.md) from before is kept. You can also drop files straight on the drawing. Several files are taken one after another.
+
+NexMap looks at what is in a file, not at its name. It reads only what is on your computer, and fetches nothing.
+
+## What the list tells you
+
+| Word | Meaning |
+| --- | --- |
+| **New** | Not in your design yet. |
+| **Changed** | Fills in something your design leaves open. |
+| **Conflict** | Your design says something else. These are never ticked for you. Tick one to replace what is there. |
+
+**Left out** says what NexMap could not use, and why. Read it before you import.
+
+## What it reads
+
+| Kind | Files | What comes in |
+| --- | --- | --- |
+| Spreadsheet | `.csv`, `.tsv`, or rows copied from a spreadsheet | Devices, links, subnets or VLANs: see [Import a spreadsheet](import-spreadsheets.md) |
+| Command output | `.txt`, `.log`, or pasted | Neighbours, ports, VLANs, addresses, models: see [Import from switches and routers](import-from-devices.md) |
+| Visio | `.vsdx` | Shapes, connectors, frames and text |
+| draw.io | `.drawio`, `.xml` | Shapes and connectors |
+| GraphML | `.graphml` | Nodes and edges |
+| Nmap | `.xml`, from `nmap -oX` | Hosts that were up |
+| NetBox | `.json`, the list of devices from its API | Name, role, model, maker, site and address |
+| Topology JSON | `.json` | Devices and links |
+| Picture | PNG, JPG, WebP, GIF, SVG | [A picture under the drawing](notes-and-zones.md#put-a-picture-under-the-drawing) |
+
+A `.nexmap` project is opened, not imported. An Excel workbook has to be saved as CSV first.
+
+### Visio
+
+NexMap reads each page, and works out what the shapes are from the names of their stencils.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/visio-dark.webp"><img src="images/visio-light.webp" alt="A Visio drawing being imported: its pages to tick, and a list of what each kind of shape is taken for"></picture>
+
+- Tick the **Pages** you want.
+- Under **What the shapes are**, correct a guess, or choose **Leave out**.
+- **Frames and loose text** brings in frames as zones, and text as notes.
+
+Not read: colours, shapes' own looks, macros and embedded objects. Older `.vsd` files and files with a password have to be saved as an ordinary `.vsdx` in Visio first.
+
+### draw.io
+
+Every page's shapes become devices, and all pages are joined in one drawing. Connectors that are not attached at both ends are left out. If NexMap finds no shapes, the file is probably compressed. In draw.io, turn off **File**, **Properties**, **Compressed**, and save it again.
+
+### Nmap
+
+A scan gives a device for each host, with its name and address. It does not say how they are joined, so you draw the links yourself.
+
+### Topology JSON
+
+A simple form for your own scripts:
+
+```json
+{
+  "devices": [
+    { "name": "core-1", "type": "switch", "ip": "10.20.0.2", "vendor": "Example" },
+    { "name": "door-cam", "type": "camera", "notes": "Above the entrance" }
+  ],
+  "links": [{ "source": "core-1", "target": "door-cam" }]
+}
+```
+
+`type` takes the same words as a [spreadsheet](import-spreadsheets.md#words-for-types). Links go by name.
+
+## When nothing comes in
+
+| Message | What to do |
+| --- | --- |
+| NexMap does not recognise this file | Check that it is one of the kinds above. |
+| The table has no headings | Put a line with the names of the columns on top. |
+| This is 34 MB. Imports can be up to 20 MB | Split the file. |
+| This is a NexMap project | Choose **Open the project**. |
+| Nothing new in it | Your design has all of it already. |
+
+More limits are in [Limits](limits.md#importing).

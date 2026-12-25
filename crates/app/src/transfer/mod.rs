@@ -13,6 +13,9 @@ pub(crate) mod save;
 mod shots;
 mod view;
 
+#[cfg(test)]
+pub(crate) use formats::{GROUPS as EXPORTS, Kind as ExportKind};
+
 use std::{
     collections::VecDeque,
     path::{Path, PathBuf},

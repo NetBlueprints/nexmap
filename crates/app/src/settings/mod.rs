@@ -19,6 +19,8 @@ use serde_json::{Value, json};
 #[cfg(feature = "frames")]
 pub use shots::shots;
 pub use values::*;
+#[cfg(test)]
+pub(crate) use view::every_setting;
 pub use view::{SettingsEvent, SettingsView};
 
 use crate::{audio, intro::Look, store::Store};

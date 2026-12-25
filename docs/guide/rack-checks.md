@@ -1,0 +1,61 @@
+# What to do next with a rack
+
+NexMap gives each rack a score and suggests what to improve. It is all advice. Nothing stops you.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/racksuggest-dark.webp"><img src="images/racksuggest-light.webp" alt="The suggestions for a rack: its score of 63, the four parts it is made of, and a list of things worth fixing"></picture>
+
+## The health score
+
+Choose a rack and look at **Health**. It is a number from 0 to 100, made of four parts that count the same.
+
+| Part | It is lower when |
+| --- | --- |
+| **Capacity** | The rack is over its power or weight cap, gear is deeper than the rack, or it is more than 90% full |
+| **Redundancy** | Devices have one power cord, the two feeds carry very different loads, or a strip or UPS could not carry on alone |
+| **Cabling** | There are findings about cables, or cables without a length |
+| **Inventory** | Devices have no asset tag, or neither maker nor model |
+
+80 and more is good, and below 50 is poor. The line under the number names the largest risk.
+
+Every finding about cables takes 25 points off **Cabling**, so four bring it to nothing. A busy rack can have a low score because of a few small things.
+
+## Suggestions
+
+Choose **Suggestions** at the top right, or the number beside it. They come in groups:
+
+- **Fix first**: something is wrong, such as a rack over its power cap.
+- **Worth fixing**: a risk, such as devices with one cord.
+- **Good to know**: nothing is wrong.
+
+Click a suggestion to go to what it is about. Some have a button, such as **Estimate lengths**, **Fill in depths**, **Balance feeds**, **Add PDU on feed B** or **Move to U12**.
+
+**Fix all safe** presses the buttons that only fill in blanks: missing lengths, and the depths of known models. It moves nothing.
+
+## What is checked about cabling
+
+- Cables that close a loop. Without spanning tree, a loop floods the network.
+- A device, or a single cable, that the cabled network depends on.
+- Ports with more than one cable, and cables to a port that is gone.
+- Ends that do not fit: different speeds, connectors or VLANs, or a power outlet and a network port.
+- Cables on gear that is in no rack, and cables between racks without a length.
+- Runs that go nowhere. Often a panel port is not wired through to its rear.
+- Cable managers that are too full, and busy gear with none near.
+- Gear that blows air the other way from its neighbours.
+
+## Compare the diagram with the cabling
+
+The diagram says what should be joined. The cables say what is. Choose **Drawn against patched** in the menu with three dots, or **Against the diagram** in the lists.
+
+| State | Meaning | What you can do |
+| --- | --- | --- |
+| **Agrees** | Drawn and patched alike | Nothing |
+| **Not patched** | Drawn, with no cable | **Patch**, or **Remove link** |
+| **Other ports** | The cable is in other ports than the link says | **Use these ports** |
+| **Not drawn** | Patched, and missing from the diagram | **Draw**, or **Remove cable** |
+| **Goes nowhere** | The cable does not reach a device at both ends | **Remove cable**, or finish the run |
+| **Not in a rack** | One end is not in a rack, so there is no cabling to compare | Nothing |
+| **Power** | A power cord, which a diagram does not show | Nothing |
+
+**Settle all** adds what is missing on either side, or corrects the ports. It never removes anything. If two lines want one port, it leaves the second for you.
+
+Gear that is not on the diagram at all has to go there first: see [Put rack gear on the diagram](rack-designer.md#put-rack-gear-on-the-diagram).

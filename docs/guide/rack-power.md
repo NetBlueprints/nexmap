@@ -1,0 +1,60 @@
+# Power
+
+A rack usually has two power feeds, A and B. Gear with two power supplies takes one from each, so that either feed can fail. NexMap works out which outlet each cord goes to, how loaded everything is, and what goes dark if a feed fails.
+
+## See what a feed failure does
+
+Choose **A** or **B** beside **If a feed fails** at the top. The commands are **Fail power feed A** (<kbd>A</kbd>) and **Fail power feed B** (<kbd>B</kbd>).
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/power-dark.webp"><img src="images/power-light.webp" alt="Feed A has failed. Ten devices with one power cord are marked as dark in three racks, and the others stay up"></picture>
+
+What goes dark is marked, and the line at the top counts it, with the reasons. **Restore** brings the feed back. Nothing in the design changes.
+
+## Say which feed gear is on
+
+Choose a device. Under **Power** in its details:
+
+| Field | Meaning |
+| --- | --- |
+| **Feed A**, **Feed B**, **A and B** | Which feeds its cords are on |
+| **Draw, W** | How much power it takes |
+| **Cord on A**, **Cord on B** | The strip and outlet each cord gets. NexMap chooses the free outlet nearest in height. |
+| **If feed A fails** | What happens to it then |
+
+With several devices chosen, you set their feeds together. Gear from the library comes with a usual power draw. Change it if you know better.
+
+## Power strips
+
+Add strips from **Power and cable** in the library. A new strip takes the feed the rack has fewer of. Then fill in its **Rating, A** and **Volts** from the label on the strip, and choose **Single-phase** or **Three-phase**. For three phases, the volts are between two lines.
+
+NexMap then shows **Load now**, **If the other feed fails** and how many **Outlets** are used.
+
+> [!NOTE]
+> A strip without a rating is not checked. NexMap cannot tell that it is overloaded, so give every strip its amps and volts.
+
+## UPS units
+
+A UPS has an **Output, W**: how much it can supply. That is a number in watts, and not the VA on the front. Several UPS units on one feed share its load. If they cannot carry it, everything on that feed goes dark.
+
+## What the words mean
+
+| Word | Meaning |
+| --- | --- |
+| no rating | Amps and volts are missing, so there is nothing to compare with |
+| past 80% | More than 80% of the rating. Many electrical codes allow no more for a load that never stops |
+| past 80% if feed B fails | Fine now, but not after a failure |
+| trips if feed B fails | The strip cannot carry both halves |
+| over its rating | Too much already |
+
+A device with two cords puts half its draw on each. When one feed fails, all of it lands on the other. That is why two strips at 60% are not safe.
+
+## Lists
+
+**Show the power cords** and **Show the power strips** open [lists](rack-handoff.md#lists) of every cord with its outlet, and of every strip with its load. You can export both.
+
+## What NexMap suggests
+
+Among the [suggestions](rack-checks.md) are strips that are over their rating, feeds with no strip or too few outlets, devices with one cord, and feeds that carry very different loads. **Balance feeds** moves devices with one cord between the feeds. **Add PDU on feed B** adds the strip that is missing. PDU, power distribution unit, is another word for a power strip in a rack.
+
+> [!WARNING]
+> These figures help you to plan. They do not replace an electrician, or the rules that hold where you are.

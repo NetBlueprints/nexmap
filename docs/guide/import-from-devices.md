@@ -1,0 +1,70 @@
+# Import from switches and routers
+
+Paste what a switch prints, and NexMap works out neighbours, links, ports, VLANs, addresses, models and serial numbers. It does not log in to anything. You run the commands, and copy what they print.
+
+## Do it
+
+1. Log in to a switch and run one or more of the commands below.
+2. Copy everything, with the line you typed. The prompt, such as `core-1#`, tells NexMap which device is speaking.
+3. In NexMap, choose **Import**, then **Paste what you copied**. You can also paste straight on the drawing.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/importoutput-dark.webp"><img src="images/importoutput-light.webp" alt="Output of a switch being imported: which device is which on the left, and every new or conflicting value on the right"></picture>
+
+You can paste several commands, and several devices, in one go. A saved session in a `.txt` or `.log` file works as well.
+
+## Which commands
+
+| For | Command |
+| --- | --- |
+| Neighbours and links, with models and addresses | `show cdp neighbors detail` |
+| The same, from other makers | `show lldp neighbors detail` |
+| Only names and ports | `show cdp neighbors`, `show lldp neighbors` |
+| Ports, VLANs and speeds | `show interfaces status` |
+| VLAN names | `show vlan brief` |
+| Addresses of ports | `show ip interface brief` |
+| Models and serial numbers | `show inventory`, `show version` |
+| Which VLAN a port learned addresses in | `show mac address-table` |
+| Hosts and their addresses | `show ip arp`, or `arp -a` on a computer |
+| All of it | `show running-config` |
+
+The layouts it knows best are those of Cisco IOS, IOS-XE and NX-OS, and Arista EOS. From a configuration it takes the host name, VLANs, and the description, address, speed, mode and VLAN of each port.
+
+> [!TIP]
+> Turn off paging first, such as with `terminal length 0`. Otherwise the output has gaps. Left-over `--More--` marks do no harm.
+
+A short example that you can try:
+
+```text
+core-1#show vlan brief
+
+VLAN Name                             Status    Ports
+---- -------------------------------- --------- -------------------------------
+10   Staff                            active    Gi1/0/1, Gi1/0/2
+30   Cameras                          active    Gi1/0/20
+```
+
+## Which device is which
+
+On the left, NexMap lists every device it found, and the one in your design it takes it for. It goes by name, then serial number, then address, and says which. If it is not sure, it asks. You can choose:
+
+- a device in your design, also with **Find another device...**
+- **A new device**
+- **Leave out**, with its links.
+
+If the output has no name in it, NexMap takes the device you had selected.
+
+## Conflicts
+
+If your design says something else, that is a **Conflict**. It is not ticked. Tick it to believe the switch. If two commands disagree with each other, NexMap uses the one closer to the live state, and says so.
+
+## Passwords and keys
+
+NexMap reads a configuration line by line and takes only what is listed above. Passwords, keys and all the rest are dropped as they are read. They never reach your design or the disk.
+
+## What to expect
+
+- CDP and LLDP only know neighbours that speak them. A computer or a camera often does not.
+- ARP tables are noisy, so NexMap takes at most 1,000 hosts from them.
+- Links from neighbours are what the switches said at that moment. Check them against the cabling.
+
+[Limits](limits.md#importing) has the numbers for large networks.

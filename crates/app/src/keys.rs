@@ -22,6 +22,7 @@ actions!(
         ShowOutline,
         ShowHistory,
         CompareFile,
+        ReadGuide,
         ShowShortcuts,
         ShowGlossary,
         ShowAbout,

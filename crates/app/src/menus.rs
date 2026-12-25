@@ -216,6 +216,8 @@ pub fn menus(scope: Scope) -> Vec<Menu> {
         Menu::new("Window").items([item("Minimise", Box::new(k::Minimise)), item("Zoom", Box::new(k::Zoom))]),
     );
     all.push(Menu::new("Help").items([
+        item("Read the Guide", Box::new(k::ReadGuide)),
+        rule(),
         item("Keyboard Shortcuts", Box::new(k::ShowShortcuts)),
         item("Glossary", Box::new(k::ShowGlossary)),
         rule(),

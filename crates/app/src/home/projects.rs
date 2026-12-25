@@ -148,17 +148,14 @@ impl Home {
                         })
                         .checked(now.is_none()),
                     );
-                    [Need::Issues, Need::Overdue, Need::Unsaved, Need::Missing].into_iter().fold(
-                        menu,
-                        |menu, need| {
-                            menu.item(
-                                menu::item(need.label(), &home, move |home, window, cx| {
-                                    home.narrow(|f| f.need = Some(need), window, cx);
-                                })
-                                .checked(now == Some(need)),
-                            )
-                        },
-                    )
+                    Need::ALL.into_iter().fold(menu, |menu, need| {
+                        menu.item(
+                            menu::item(need.label(), &home, move |home, window, cx| {
+                                home.narrow(|f| f.need = Some(need), window, cx);
+                            })
+                            .checked(now == Some(need)),
+                        )
+                    })
                 })
         };
         let by_order = Button::new("sort")

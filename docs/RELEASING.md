@@ -4,12 +4,17 @@
    it to people before and after they update, so write it for them. Headings, lists,
    bold, `code` and links to this repository are understood.
 2. Change `version` in `Cargo.toml`, and run `cargo check` to update `Cargo.lock`.
-3. Run `cargo run -p nexmap-app --example corpus -- write`. It keeps sample files of this
+3. Bring the guide in [docs/guide](guide) up to date. Everything new in `CHANGELOG.md` has
+   to be told there, and what is gone has to go. Give `version` in `nav.json` and the
+   version in `index.md` and `install.md` the new number. Draw pictures again
+   where a screen has changed. `cargo test -p nexmap-app --lib guide` says what is missing.
+   The website shows this folder.
+4. Run `cargo run -p nexmap-app --example corpus -- write`. It keeps sample files of this
    version, so that every later one is tested with them. See [FORMAT.md](FORMAT.md).
-4. Push a tag such as `v1.2.3`. The release workflow builds everything and leaves a
+5. Push a tag such as `v1.2.3`. The release workflow builds everything and leaves a
    draft release. If you push the tag again, the draft gets the new files. A release that
    is published already is left alone.
-5. Read the draft and publish it. From then on the app offers it to people.
+6. Read the draft and publish it. From then on the app offers it to people.
 
 ## How the app finds a new version
 

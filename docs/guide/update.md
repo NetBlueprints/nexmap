@@ -1,0 +1,58 @@
+# Update or remove NexMap
+
+NexMap can look for new versions and install them for you. It asks first, and never looks before you have said yes.
+
+## Choose when NexMap looks
+
+The first time you are in the library, NexMap asks **Look for new versions?** Choose **Once a day** or **Only when I ask**. Closing the question counts as the second. You can change it in **Settings**, under **New versions**.
+
+To look now, run **Check for updates**. It is in **Settings**, in **Help** under **What's new**, and in the menu on a Mac. You can also press <kbd>Ctrl</kbd>+<kbd>K</kbd> (<kbd>Cmd</kbd>+<kbd>K</kbd> on a Mac) and type its name.
+
+NexMap asks GitHub, where the app is published. GitHub sees the request as any website does. Nothing about you or your designs is sent. [Privacy](privacy.md) says more.
+
+## Install a new version
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/updates-dark.webp"><img src="images/updates-light.webp" alt="The window about a new version, with what it brings and the buttons Later and Download"></picture>
+
+When there is a new version, a few words appear in the title bar. Click them.
+
+1. Read what is new.
+2. Choose **Download**. You can go on working. **Stop** keeps what there is, for next time.
+3. Choose **Install and reopen**. NexMap keeps all your work first. Then it closes, and opens again as the new version.
+
+NexMap checks every download against a signature before it uses it. If something is wrong with the file, nothing is installed.
+
+| How you installed it | What happens |
+| --- | --- |
+| Windows, AppImage, Mac | NexMap replaces itself. |
+| `.deb`, `.rpm`, Arch package | Your system asks for your password, because it installs the package. If it cannot ask, NexMap shows a command to copy into a terminal. |
+| Flatpak, or a Linux whose own files cannot change | Get the new version from the download page. |
+| Archive, or your own build | Get the new version from the download page. |
+
+## If a new version does not open
+
+Until a new version has shown its window once, NexMap counts its starts. If two in a row end without a window, the AppImage and the Mac app put the version before it back by themselves, and tell you so. Other kinds of install open a page with a link to the version before.
+
+You can always go back by hand. Every version is on the [releases page](https://github.com/NetBlueprints/nexmap/releases). A file that a newer version saved may be refused by an older one: see [Files from other versions](files.md#files-from-other-versions).
+
+## See what each version brought
+
+Open **Help** and choose **What's new**. The newest version is at the top, and yours is marked.
+
+## Remove NexMap
+
+| System | How |
+| --- | --- |
+| Windows | **Settings**, **Apps**, **NexMap**, **Uninstall** |
+| Mac | Drag NexMap from Applications to the Bin |
+| Debian, Ubuntu | `sudo apt remove nexmap` |
+| Fedora | `sudo dnf remove nexmap` |
+| openSUSE | `sudo zypper remove nexmap` |
+| Arch | `sudo pacman -R nexmap` |
+| Flatpak | `flatpak uninstall xyz.nexmap.NexMap` |
+| AppImage, archive | Delete the file |
+
+Removing the app does not touch your projects or your settings. To remove those too, delete the library folder and the app's own folder. [Where everything is kept](saving.md#where-everything-is-kept) says where they are.
+
+> [!WARNING]
+> The library folder holds your designs. Deleting it cannot be undone from within NexMap.

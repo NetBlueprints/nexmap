@@ -1,0 +1,95 @@
+# Put a rack together
+
+Plan a rack before you lift anything: what goes where, whether it fits, how it is powered and how it is cabled. On a Mac, press <kbd>Cmd</kbd> where this page says <kbd>Ctrl</kbd>, and <kbd>Option</kbd> for <kbd>Alt</kbd>.
+
+## The rack designer
+
+Open a project and choose **Racks** at the top. **Diagram** takes you back. The two share one design: gear you put in a rack can go on the diagram, and devices you drew can go in a rack. The commands are **Go to the racks** and **Go to the diagram**.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/racks-dark.webp"><img src="images/racks-light.webp" alt="Three racks side by side: gear library on the left, the racks with their cables in the middle, and details of one rack on the right"></picture>
+
+| Part | What it is for |
+| --- | --- |
+| **Row**, **Single**, **3D** | All racks, one rack, or [the room in 3D](rack-3d.md). **One rack or the whole row** is <kbd>V</kbd>. |
+| **Front**, **Rear** | **See the other side** is <kbd>F</kbd>. |
+| **No colours** | Colour the gear by status, by owner or by power feed. |
+| Two small buttons | **Show or hide names** (<kbd>N</kbd>) and **Show or hide cables** (<kbd>C</kbd>) |
+| **If a feed fails** | See [Power](rack-power.md). |
+| **Find in the racks** | <kbd>/</kbd> |
+| Tabs | One for each rack, and a plus to add one. Space, power and weight are at the right. |
+| Library | Gear to put in, and gear that has no place yet. |
+| **Details**, **Suggestions** | What is chosen, and [what to do next](rack-checks.md). |
+
+## Add a rack
+
+1. Choose the plus beside the tabs. The command is **Add a rack** (<kbd>Shift</kbd>+<kbd>A</kbd>).
+2. Pick a complete rack that is close to yours, or an empty one under **Or an empty one**.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/racktemplates-dark.webp"><img src="images/racktemplates-light.webp" alt="Seven ready-made racks to choose from, drawn at their true heights, and empty ones below"></picture>
+
+[Racks, gear and ready-made racks](rack-gear.md) lists them all.
+
+With nothing selected, the details show the rack itself. You can change its name, kind, height, depth and notes, and give it a **Power cap** and a **Weight cap**. A rack never gets lower than the gear in it. The arrows move it along the row.
+
+## Put gear in
+
+1. Click a kind of gear in the library, or drag it.
+2. The slots where it fits light up. Click one.
+
+NexMap says where it will go. If something is in the way, it says what, and offers the nearest free slot. <kbd>H</kbd> puts something in at half width while you are placing it. <kbd>Enter</kbd> puts it down and <kbd>Esc</kbd> calls it off.
+
+Power strips and vertical cable managers hang on the side rails and take no units. Strips go on the rear, so NexMap turns the rack round for you.
+
+### Paste a parts list
+
+Have a quote or an order? Copy it and choose **Paste a parts list**. Write one item on each line:
+
+```
+2x 48-port switch
+PowerEdge R750
+UPS 3000VA
+2 x PDU 32A 230V
+```
+
+NexMap shows what it understands before anything goes in. Heavy gear goes at the bottom and patching at the top. Lines it does not know are listed, not guessed at. It takes up to 100 of one item, and 2,000 lines.
+
+## Move, copy and remove
+
+| To | Do this |
+| --- | --- |
+| Choose gear | Click it, or use the arrow keys. <kbd>Shift</kbd> adds more. |
+| **Select everything** | <kbd>Ctrl</kbd>+<kbd>A</kbd> |
+| Move it | Drag it, also to another rack, or press <kbd>Alt</kbd>+<kbd>Up</kbd> or <kbd>Alt</kbd>+<kbd>Down</kbd> |
+| **Copy gear or the rack** | <kbd>Ctrl</kbd>+<kbd>C</kbd>, with its cables |
+| **Paste into the rack** | <kbd>Ctrl</kbd>+<kbd>V</kbd>, also into another project |
+| **Duplicate gear or the rack** | <kbd>Ctrl</kbd>+<kbd>D</kbd> |
+| **Clone this rack** | Another rack like it, with its gear, cables and notes |
+| **Take out of the rack** | <kbd>U</kbd>. It waits under **Unplaced gear** |
+| Delete it | <kbd>Delete</kbd> |
+
+A copy gets new names. Addresses, serial numbers and asset tags stay with the original. With nothing selected, copying and duplicating take the whole rack.
+
+Deleting a rack does not delete its gear. That waits under **Unplaced gear**, as do devices you drew that could go in a rack.
+
+## Describe gear
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/rackdevice-dark.webp"><img src="images/rackdevice-light.webp" alt="One switch is chosen in a rack. The details show its make, model, placement, power feeds and what happens if a feed fails"></picture>
+
+- **Fill in from a known model** gives height, power, weight and depth for 34 common models.
+- **Placement** sets the lowest unit, the height, the front or rear, and full or half width.
+- **Hardware** has the weight, depth and airflow. NexMap uses the depth to see whether front and rear gear fit in one unit.
+- **Asset** has the owner, asset tag, serial number, warranty and status. With several devices chosen, **Asset tags, counting from** numbers them all: `A-0100`, `A-0101` and so on.
+
+Units are counted from 1 at the bottom. A device's place reads like U20, or U20-U21 for something 2U high.
+
+## Put rack gear on the diagram
+
+When the racks hold gear that the diagram lacks, a line at the bottom says so. Choose **Preview**, or **Add rack gear to the diagram**. NexMap adds the gear beside what you have drawn, joined the way it is cabled. Nothing already drawn moves. Power strips, patch panels and cable managers stay in the rack.
+
+The other way round, set **Rack** in the diagram's inspector. Or place the device from **Unplaced gear**.
+
+## Next
+
+- [Cable a rack](rack-cabling.md)
+- [Power](rack-power.md)
+- [Notes, lists and drawings](rack-handoff.md)

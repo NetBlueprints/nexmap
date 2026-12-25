@@ -10,7 +10,7 @@ use nexmap_model::Id;
 
 use crate::{
     editor,
-    help::{Help, HelpPage, OutlineEvent, OutlineView},
+    help::{GUIDE, Help, HelpPage, OutlineEvent, OutlineView},
     home::Home,
     intro::{Finished, Intro, Look},
     keys::{self, *},
@@ -506,6 +506,7 @@ impl Shell {
                 cx.listener(|this, _: &SaveSettings, window, cx| this.settings_file(false, window, cx)),
             )
             .on_action(cx.listener(|this, _: &ReadSettings, window, cx| this.settings_file(true, window, cx)))
+            .on_action(cx.listener(|_, _: &ReadGuide, _, cx| cx.open_url(GUIDE)))
             .on_action(cx.listener(|this, _: &ShowShortcuts, window, cx| {
                 this.open_help(HelpPage::Shortcuts, window, cx);
             }))

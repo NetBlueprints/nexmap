@@ -7,7 +7,7 @@ use std::{
 
 use nexmap_model::{Arrow, Device, DeviceType, Document, Id, Link, LinkMode};
 
-use super::{TYPES, is_keyword, is_operator};
+use super::{is_keyword, is_operator, type_words};
 
 /// One word that reads back as exactly `text`: bare when that is clear, else quoted.
 pub fn quote(text: &str) -> String {
@@ -67,8 +67,7 @@ fn attribute(line: &mut String, key: &str, value: Option<&str>) {
 }
 
 fn type_word(device_type: &DeviceType) -> &'static str {
-    let words = TYPES.iter().find(|(t, _)| t == device_type).map_or("node", |(_, words)| words);
-    words.split(' ').next().unwrap_or("node")
+    type_words(device_type).split(' ').next().unwrap_or("node")
 }
 
 /// The fields of a device that the text carries, under their key.

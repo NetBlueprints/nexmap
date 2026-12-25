@@ -1,0 +1,296 @@
+{
+  "title": "NexMap for the desktop",
+  "version": "0.3.0",
+  "sections": [
+    {
+      "title": "Start",
+      "pages": [
+        {
+          "file": "index.md",
+          "title": "NexMap for the desktop",
+          "summary": "What NexMap is, and where to find what you need."
+        },
+        {
+          "file": "install.md",
+          "title": "Install NexMap",
+          "summary": "Get NexMap on Windows, a Mac or Linux, and open it the first time."
+        },
+        {
+          "file": "getting-started.md",
+          "title": "Make your first project",
+          "summary": "Draw a small network, check it and save a picture, in ten minutes."
+        },
+        {
+          "file": "network-designer.md",
+          "title": "The screen, part by part",
+          "summary": "What every part of the window is for."
+        },
+        {
+          "file": "update.md",
+          "title": "Update or remove NexMap",
+          "summary": "Get new versions, go back to an older one, or remove NexMap."
+        }
+      ]
+    },
+    {
+      "title": "Draw a network",
+      "pages": [
+        {
+          "file": "devices.md",
+          "title": "Add and describe devices",
+          "summary": "Add devices, choose how they look and say what they are."
+        },
+        {
+          "file": "connections.md",
+          "title": "Connect devices",
+          "summary": "Join devices, and change how a link is drawn."
+        },
+        {
+          "file": "notes-and-zones.md",
+          "title": "Notes, zones and pictures",
+          "summary": "Write notes, mark areas and draw over a floor plan."
+        },
+        {
+          "file": "arranging.md",
+          "title": "Select, align and tidy",
+          "summary": "Select, move, line up, group, lock and use layers."
+        },
+        {
+          "file": "views-and-colours.md",
+          "title": "Views, colours and styles",
+          "summary": "See a design flat, in 3D or as a blueprint, and colour it by what matters."
+        },
+        {
+          "file": "tables.md",
+          "title": "Read a design as tables",
+          "summary": "See and edit a design as lists, or as an outline."
+        },
+        {
+          "file": "examples.md",
+          "title": "Start from a ready-made design",
+          "summary": "Begin with one of twelve small designs."
+        },
+        {
+          "file": "nextext.md",
+          "title": "NexText: a network as lines of text",
+          "summary": "Write a network as lines of text."
+        },
+        {
+          "file": "device-types.md",
+          "title": "Every type of device",
+          "summary": "All the types and looks, with their words in NexText."
+        }
+      ]
+    },
+    {
+      "title": "Plan addresses",
+      "pages": [
+        {
+          "file": "addressing.md",
+          "title": "Addresses and subnets",
+          "summary": "Subnets, free addresses, gateways and the subnet calculator."
+        },
+        {
+          "file": "vlans.md",
+          "title": "VLANs",
+          "summary": "Name VLANs and say which links and ports carry them."
+        },
+        {
+          "file": "places.md",
+          "title": "Places: sites, buildings, floors and rooms",
+          "summary": "Say where devices and racks stand."
+        }
+      ]
+    },
+    {
+      "title": "Check a design",
+      "pages": [
+        {
+          "file": "checking-your-design.md",
+          "title": "Checks",
+          "summary": "What NexMap looks for, and how to put it right."
+        },
+        {
+          "file": "findings.md",
+          "title": "Every finding explained",
+          "summary": "What each message means and what to do about it."
+        },
+        {
+          "file": "rules.md",
+          "title": "Rules in plain words",
+          "summary": "Say what a design has to keep, and hold it to that."
+        },
+        {
+          "file": "health-and-tests.md",
+          "title": "Failures and paths",
+          "summary": "Fail devices, score a design and check whether one device can reach another."
+        }
+      ]
+    },
+    {
+      "title": "Racks",
+      "pages": [
+        {
+          "file": "rack-designer.md",
+          "title": "Put a rack together",
+          "summary": "Fill a rack, move gear and link it to the diagram."
+        },
+        {
+          "file": "rack-cabling.md",
+          "title": "Cable a rack",
+          "summary": "Cable port to port, follow a run and estimate lengths."
+        },
+        {
+          "file": "rack-power.md",
+          "title": "Power",
+          "summary": "Feeds, strips and UPS units, and what a failure does."
+        },
+        {
+          "file": "rack-3d.md",
+          "title": "See racks in 3D",
+          "summary": "Walk round your racks and work in them."
+        },
+        {
+          "file": "rack-handoff.md",
+          "title": "Notes, lists and drawings of racks",
+          "summary": "Notes beside a rack, cable and power lists, and drawings."
+        },
+        {
+          "file": "rack-checks.md",
+          "title": "What to do next with a rack",
+          "summary": "A rack's score, suggestions, and the diagram against the cabling."
+        },
+        {
+          "file": "rack-gear.md",
+          "title": "Racks, gear and ready-made racks",
+          "summary": "All the gear, kinds of rack and complete racks on offer."
+        }
+      ]
+    },
+    {
+      "title": "Your projects",
+      "pages": [
+        {
+          "file": "library.md",
+          "title": "The project library",
+          "summary": "Find, sort and look after all your projects."
+        },
+        {
+          "file": "tasks.md",
+          "title": "Tasks and milestones",
+          "summary": "Write down what is left to do and when."
+        },
+        {
+          "file": "saving.md",
+          "title": "Saving and recovery",
+          "summary": "How work is kept safe, where it is, and how to back it up."
+        },
+        {
+          "file": "versions.md",
+          "title": "Versions",
+          "summary": "Look at earlier versions, compare them and bring them back."
+        },
+        {
+          "file": "passwords.md",
+          "title": "Passwords and safe copies",
+          "summary": "Lock a project, or share it without its identity."
+        },
+        {
+          "file": "files.md",
+          "title": "Files and compatibility",
+          "summary": "What is in a file, and which versions and apps can open it."
+        }
+      ]
+    },
+    {
+      "title": "In and out",
+      "pages": [
+        {
+          "file": "import.md",
+          "title": "Import",
+          "summary": "Everything NexMap reads, and how."
+        },
+        {
+          "file": "import-spreadsheets.md",
+          "title": "Import a spreadsheet",
+          "summary": "Which columns NexMap knows, with samples."
+        },
+        {
+          "file": "import-from-devices.md",
+          "title": "Import from switches and routers",
+          "summary": "Paste what a switch prints."
+        },
+        {
+          "file": "export.md",
+          "title": "Export",
+          "summary": "Every kind of file NexMap makes, with its choices."
+        },
+        {
+          "file": "rack-labels.md",
+          "title": "Print labels",
+          "summary": "Labels for cables, devices and panels, on sheets or tape."
+        },
+        {
+          "file": "device-configs.md",
+          "title": "Starter configurations",
+          "summary": "The beginning of a configuration for your devices."
+        },
+        {
+          "file": "present.md",
+          "title": "Present a design",
+          "summary": "Show a design on the whole screen."
+        }
+      ]
+    },
+    {
+      "title": "Reference and help",
+      "pages": [
+        {
+          "file": "settings.md",
+          "title": "Settings",
+          "summary": "Every setting and what it does."
+        },
+        {
+          "file": "shortcuts.md",
+          "title": "Every command and its keys",
+          "summary": "Every command, with its keys on each system."
+        },
+        {
+          "file": "accessibility.md",
+          "title": "Accessibility",
+          "summary": "Use NexMap with the keyboard, a screen reader or larger text."
+        },
+        {
+          "file": "privacy.md",
+          "title": "Privacy and the network",
+          "summary": "When NexMap uses the network, and what stays with you."
+        },
+        {
+          "file": "limits.md",
+          "title": "Limits",
+          "summary": "Sizes and counts, and what NexMap does not do."
+        },
+        {
+          "file": "troubleshooting.md",
+          "title": "Troubleshooting",
+          "summary": "Find a problem by what you see."
+        },
+        {
+          "file": "faq.md",
+          "title": "Common questions",
+          "summary": "Short answers to what people ask."
+        },
+        {
+          "file": "glossary.md",
+          "title": "Glossary",
+          "summary": "The words in the app and in this guide."
+        },
+        {
+          "file": "help.md",
+          "title": "Get help and report a problem",
+          "summary": "Help in the app, and how to report a problem."
+        }
+      ]
+    }
+  ]
+}

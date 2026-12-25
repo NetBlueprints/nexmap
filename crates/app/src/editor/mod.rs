@@ -37,6 +37,10 @@ mod writer;
 
 pub use actions::*;
 pub use canvas::{Canvas, CanvasEvent};
+#[cfg(test)]
+pub(crate) use hardware::HARDWARE;
+#[cfg(test)]
+pub(crate) use library::GROUPS as DEVICE_GROUPS;
 pub use library::{Kind, described, device_icon, device_looks, device_types};
 pub use panels::Tab;
 pub(crate) use pictures::decode_own as embedded_picture;

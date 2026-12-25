@@ -125,6 +125,7 @@ commands! {
         "Change between light and dark" ThemeDark Nothing "theme mode appearance" => k::ToggleTheme;
         "Turn sound on or off" Sound Nothing "mute volume audio" => k::ToggleSound;
         "Full screen" Maximise Nothing "window" => k::ToggleFullScreen;
+        "Read the guide" External Nothing "manual documentation help how to browser website" => k::ReadGuide;
         "Keyboard shortcuts" Keyboard Nothing "keys help cheat sheet hotkeys" => k::ShowShortcuts;
         "Glossary" Docs Nothing "help words meaning terms dictionary" => k::ShowGlossary;
         "About NexMap" Info Nothing "version licences help credits" => k::ShowAbout;

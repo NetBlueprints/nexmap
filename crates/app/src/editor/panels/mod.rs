@@ -54,7 +54,7 @@ pub enum Tab {
 }
 
 impl Tab {
-    const ALL: [Self; 12] = [
+    pub(crate) const ALL: [Self; 12] = [
         Self::Inventory,
         Self::Links,
         Self::IpPlan,
@@ -69,7 +69,7 @@ impl Tab {
         Self::Compare,
     ];
 
-    fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Inventory => "Inventory",
             Self::Links => "Links",

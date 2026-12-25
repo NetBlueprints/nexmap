@@ -6,6 +6,8 @@ pub mod audio;
 pub mod editor;
 #[cfg(feature = "frames")]
 pub mod frames;
+#[cfg(test)]
+mod guide;
 pub mod help;
 pub mod history;
 pub mod home;

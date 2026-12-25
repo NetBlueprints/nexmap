@@ -1,0 +1,52 @@
+# Notes, lists and drawings of racks
+
+For whoever does the work: notes beside the rack, lists of cables and power, and drawings to print.
+
+## Notes on the drawing
+
+Show one rack with **Single**. Notes stand beside it, on the screen and in every rack drawing you export.
+
+- **Add a note to the rack** (<kbd>Shift</kbd>+<kbd>N</kbd>) adds one. If a device is chosen, the note points at it. Write it in the details, with [the same formatting](notes-and-zones.md#format-the-text) as on the diagram.
+- **Add a title block to the rack** writes the project, the rack, where it stands, the date, its height and how many devices it holds.
+- **Add a legend to the rack** says how many cables there are of each colour.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/racknotes-dark.webp"><img src="images/racknotes-light.webp" alt="A rack with three notes beside it: one about a swap on Friday, a title block and a legend of cable colours"></picture>
+
+Drag a note to move it, or its right edge to change its width. <kbd>Alt</kbd> and the arrow keys (<kbd>Option</kbd> on a Mac) move it too. **Points at** in its details says which device it is about.
+
+A title block and a legend are written from the design. When the design changes, NexMap says so in the note's details, and **Bring up to date** writes them again.
+
+## Lists
+
+Choose **Schedules** at the bottom right, or one of these commands:
+
+| List | Command | What it holds |
+| --- | --- | --- |
+| **Cables** | Show the cable schedule | Every cable: label, both ends, units, length and the managers it runs through |
+| **Power cords** | Show the power cords | Which outlet each device plugs into |
+| **Power strips** | Show the power strips | The rating and load of each strip and UPS, now and if the other feed fails |
+| **Materials** | Show the materials | What to order, one line for each make and model |
+| **Against the diagram** | Show what is drawn against what is patched | [Where the two differ](rack-checks.md#compare-the-diagram-with-the-cabling) |
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/schedule-dark.webp"><img src="images/schedule-light.webp" alt="The cable schedule under three racks, with the label, ends, units, length and route of each cable"></picture>
+
+**This rack** and **All racks** decide how much is listed. Click a line to go to what it is about. The arrow at the right exports the list you see.
+
+A project from elsewhere may have prices for its gear. **Materials** adds them up, and says how many items have one. The app has no field to type a price.
+
+## Drawings to print
+
+**Export** in the rack designer starts with the rack you are looking at.
+
+- **Rack drawing** has every rack from the front and the back, as PDF, PNG or SVG.
+- **Install packet** has that, and then every cable, power cord and part, with a box to tick for each.
+- [Labels](rack-labels.md) go on the cables, devices and panels.
+
+[Export](export.md) explains the choices each has.
+
+## Before you go to the site
+
+1. Look through the [suggestions](rack-checks.md) and put right what is under **Fix first**.
+2. Choose **Estimate cable lengths**, so that you bring the right cables.
+3. Print the **Install packet**, and labels for the cables.
+4. Save a [version](versions.md) with a name, such as *As planned for Friday*. Afterwards you can compare it with what was really done.

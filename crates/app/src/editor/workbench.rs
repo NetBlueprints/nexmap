@@ -678,6 +678,7 @@ impl Workbench {
                         .separator()
                         .menu_with_icon("Commands", icon(Icon::Search), Box::new(keys::OpenPalette))
                         .menu_with_icon("Settings", icon(Icon::Settings), Box::new(keys::OpenSettings))
+                        .menu_with_icon("Read the guide", icon(Icon::External), Box::new(keys::ReadGuide))
                         .menu_with_icon(
                             "Keyboard shortcuts",
                             icon(Icon::Keyboard),

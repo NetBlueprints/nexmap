@@ -145,6 +145,12 @@ static LINES: [Line; 26] = {
     ]
 };
 
+/// The section and the name of every setting.
+#[cfg(test)]
+pub(crate) fn every_setting() -> impl Iterator<Item = (&'static str, &'static str)> {
+    LINES.iter().map(|line| (line.section.label(), line.label))
+}
+
 pub enum SettingsEvent {
     /// Show the first launch again.
     ReplayOpening,

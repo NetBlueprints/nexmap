@@ -455,6 +455,8 @@ fn the_old_version_stays_until_a_window_has_been_drawn(cx: &mut TestAppContext) 
 fn everything_can_be_reached_from_anywhere(cx: &mut TestAppContext) {
     let folder = tempfile::tempdir().unwrap();
     let (_bench, cx) = open(cx, folder.path(), false, None, archive());
+    cx.dispatch_action(keys::ReadGuide);
+    assert_eq!(cx.opened_url().as_deref(), Some(nexmap_app::help::GUIDE), "the browser gets it");
     cx.dispatch_action(keys::ShowNews);
     settle(cx);
     assert!(bounds(cx, "help").is_some());

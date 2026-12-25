@@ -180,6 +180,8 @@ pub enum Need {
 }
 
 impl Need {
+    pub const ALL: [Self; 4] = [Self::Issues, Self::Overdue, Self::Unsaved, Self::Missing];
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Issues => "Open issues",
