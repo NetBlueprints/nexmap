@@ -6,10 +6,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
 env:
   FROM: "0.3.2"
   TO: "0.3.3"
@@ -18,6 +14,7 @@ jobs:
   windows:
     name: Windows
     runs-on: windows-2025
+    if: ${{ !contains(github.event.head_commit.message, '(Mac)') }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -27,6 +24,7 @@ jobs:
           $env:DIST = "$PWD\dist"; $env:OUT = "$PWD\out"; mkdir dist, out | Out-Null
           $base = 'https://github.com/NetBlueprints/nexmap/releases/download'
           curl.exe -fsSL --retry 3 -o "dist\nexmap-$env:FROM-windows-x86_64-setup.exe" "$base/v$env:FROM/nexmap-$env:FROM-windows-x86_64-setup.exe"
+          Copy-Item -Recurse "crates\library\tests\corpus\v$env:FROM" dist\written
           packaging\windows\update-test\window.ps1
       - uses: actions/upload-artifact@v4
         if: always()
@@ -34,6 +32,7 @@ jobs:
   mac:
     name: Mac
     runs-on: macos-15
+    if: ${{ !contains(github.event.head_commit.message, '(Windows)') }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4

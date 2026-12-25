@@ -25,11 +25,7 @@ fn fonts() -> Vec<Cow<'static, [u8]>> {
         include_bytes!("../assets/fonts/GeistMono-Medium.ttf"),
         include_bytes!("../assets/fonts/GeistMono-SemiBold.ttf"),
     ];
-    let mut fonts = ours.map(Cow::Borrowed).to_vec();
-    if cfg!(target_os = "linux") {
-        fonts.extend(renamed(ours[0], LAST_RESORT).map(Cow::Owned));
-    }
-    fonts
+    ours.map(Cow::Borrowed).to_vec()
 }
 
 /// Adds the fonts that come with the app. Call before anything else of the interface: on a
@@ -39,15 +35,21 @@ pub fn add_fonts(cx: &mut App) {
         return;
     }
     cx.set_global(FontsAdded);
+    let mut fonts = fonts();
+    if cfg!(target_os = "linux") && !cx.text_system().all_font_names().iter().any(|name| name == LAST_RESORT)
+    {
+        let stand_in = fonts.first().and_then(|font| renamed(font, LAST_RESORT));
+        fonts.extend(stand_in.map(Cow::Owned));
+    }
     // Without its fonts the app is still usable in the system's.
-    if let Err(error) = cx.text_system().add_fonts(fonts()) {
+    if let Err(error) = cx.text_system().add_fonts(fonts) {
         eprintln!("nexmap: could not load the interface fonts: {error}");
     }
 }
 
-/// The first name gpui tries for a font it does not have. It stops the app when there is
-/// none by any of the names it knows, all of them fonts of the system.
-const LAST_RESORT: &str = ".ZedSans";
+/// The last name gpui tries in place of a font there is not. All the names it tries are of
+/// fonts that systems have, and with none of them there it stops the app.
+const LAST_RESORT: &str = "Arial";
 
 /// The same font under another family name, or nothing if it is not a font.
 fn renamed(font: &[u8], family: &str) -> Option<Vec<u8>> {
@@ -126,7 +128,8 @@ impl Signal {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    // Not everything, as gpui has a `test` of its own.
+    use super::renamed;
 
     #[test]
     fn a_font_goes_by_another_name() {
@@ -145,9 +148,12 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn a_system_without_fonts_makes_do_with_ours() {
+        use gpui_kit::{TestAppContext, TestDispatcher, component::ThemeMode, font};
+
+        use super::{LAST_RESORT, MONO, SANS, add_fonts, init};
         let none = gpui_renderer_wgpu::CosmicTextSystem::new_without_system_fonts("IBM Plex Sans");
         let system = std::sync::Arc::new(none);
-        let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, system);
+        let cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, system);
         cx.update(|cx| {
             add_fonts(cx);
             gpui_kit::init(cx);
