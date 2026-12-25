@@ -2,6 +2,32 @@
 
 Notable changes, newest first. Versions follow [Semantic Versioning](https://semver.org).
 
+## 0.4.0
+
+### Windows and Mac
+
+Installing, using, updating and removing NexMap is now tested on real Windows and Mac
+computers. This came out of it:
+
+- **Removing NexMap on Windows** while it is open left the program behind, and Windows no
+  longer listed it. It now asks you to close NexMap first. Removing it also clears downloads of
+  new versions. Your projects and settings stay.
+- **Saving a file** begins in the folder where your documents are, also when Windows keeps them
+  in OneDrive.
+- If the Windows installer could not finish, NexMap says so at once, says what the reason may
+  be, and has a button for the download page.
+- An older version never takes the place of a newer one that you installed yourself while
+  NexMap was open.
+- On a smaller screen than last time, the whole window shows. Its right edge, with the buttons,
+  could be off the screen.
+- A full disk is called that on a Mac too, and so is a connection that is lost during a
+  download.
+
+### Linux
+
+- NexMap opens on a system without any fonts, with the ones it brings along. It used to stop
+  at once.
+
 ## 0.3.3
 
 Vertical wall brackets, and updates on Linux that cope with what can go wrong.

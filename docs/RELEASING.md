@@ -20,7 +20,9 @@
    package to the new one on Ubuntu, Debian, Fedora, openSUSE and Arch, once by the app's own
    window and once for each thing that can go wrong. It uses only what anyone can download
    and has no access to the key. Its pictures are kept with the run. Start it by hand to
-   begin from another version.
+   begin from another version. **Updating on Windows and Mac** starts with it, and does the same
+   for the installer and the disk image. Its pictures are worth a look: they show the
+   app as people on those systems see it.
 
 ## How the app finds a new version
 

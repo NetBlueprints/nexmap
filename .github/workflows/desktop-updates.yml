@@ -1,86 +1,93 @@
 name: Updating on Windows and Mac
+
+# Installs an older released version on Windows and on a Mac, uses it by its own window,
+# updates it to the newest release and removes it, and tries what can go wrong on the way. It
+# uses only what anyone can download, and knows no secrets.
 on:
   push: { branches: [test/desktop-updates] }
+  workflow_dispatch:
+    inputs:
+      from: { description: "The released version to begin with", default: "0.3.2" }
+
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
-  FROM: "0.3.2"
-  TO: "0.3.3"
+  FROM: ${{ inputs.from || '0.3.2' }}
+  RELEASES: https://github.com/NetBlueprints/nexmap/releases
+
 jobs:
-  build:
-    name: Build this source as 0.3.2
-    runs-on: windows-2022
-    timeout-minutes: 60
-    defaults: { run: { shell: pwsh } }
-    steps:
-      - uses: actions/checkout@v4
-      - run: |
-          rustup toolchain install 1.100 --profile minimal
-          (Get-Content Cargo.toml -Raw).Replace('version = "0.3.3"', 'version = "0.3.2"') | Set-Content Cargo.toml -NoNewline
-          mkdir dist | Out-Null
-          cargo +1.100 build --release -p nexmap-app
-          cargo +1.100 build -p nexmap-update --example update
-          Copy-Item target\debug\examples\update.exe dist\driver.exe
-          'fn main() { println!("NexMap 9.9.9") }' | Set-Content future.rs
-          rustc +1.100 -o dist\future.exe future.rs
-          foreach ($one in @('0.3.2', "$PWD\target\release\nexmap.exe"), @('9.9.9', "$PWD\dist\future.exe")) {
-            & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp "/DVersion=$($one[0])" "/DBinary=$($one[1])" "/DOut=$PWD\dist" packaging\windows\nexmap.iss
-          }
-          Copy-Item -Recurse crates\library\tests\corpus\v0.3.2 dist\written
-      - uses: actions/upload-artifact@v4
-        with: { name: built, path: dist, retention-days: 1 }
   windows:
-    name: Own ${{ matrix.part }} ${{ matrix.os }}
-    needs: build
+    name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
-      matrix: { part: [window, cases], os: [windows-2022, windows-2025] }
-    defaults: { run: { shell: pwsh } }
+      matrix:
+        include:
+          - { name: Windows, os: windows-2025, part: window }
+          # As if the person's name had spaces and letters that English lacks.
+          - { name: Windows with unusual folders, os: windows-2022, part: window, odd: "1" }
+          - { name: Windows when things go wrong, os: windows-2025, part: cases }
+    defaults:
+      run: { shell: pwsh }
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with: { name: built, path: dist }
-      - run: |
-          mkdir out | Out-Null
-          $env:DIST = "$PWD\dist"; $env:OUT = "$PWD\out"; $env:ODD = '1'
+      - name: Get the older version
+        run: |
+          mkdir dist, out | Out-Null
+          $name = "nexmap-$env:FROM-windows-x86_64-setup.exe"
+          curl.exe -fsSL --retry 3 -o "dist\$name" "$env:RELEASES/download/v$env:FROM/$name"
+          if ($LASTEXITCODE) { exit 1 }
+          Copy-Item -Recurse "crates\library\tests\corpus\v$env:FROM" dist\written
+          $to = (curl.exe -fsSL --retry 3 "$env:RELEASES/latest/download/update.json" | ConvertFrom-Json).version
+          "TO=$to" >> $env:GITHUB_ENV
+      - name: Make the stand-in for the window, and a version from the future
+        if: matrix.part == 'cases'
+        run: |
+          rustup toolchain install 1.100 --profile minimal
+          cargo +1.100 build --locked -p nexmap-update --example update
+          Copy-Item target\debug\examples\update.exe dist\driver.exe
+          'fn main() { println!("NexMap 9.9.9") }' | Set-Content future.rs
+          rustc +1.100 -o dist\future.exe future.rs
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp /DVersion=9.9.9 "/DBinary=$PWD\dist\future.exe" "/DOut=$PWD\dist" packaging\windows\nexmap.iss
+      - name: Use it
+        env: { ODD: "${{ matrix.odd }}" }
+        run: |
+          $env:DIST = "$PWD\dist"; $env:OUT = "$PWD\out"
           packaging\windows\update-test\${{ matrix.part }}.ps1
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "own-${{ matrix.part }}-${{ matrix.os }}", path: out, retention-days: 7 }
-  fonts:
-    name: Linux without fonts
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
+        with: { name: "pictures-${{ matrix.part }}-${{ matrix.os }}", path: out, retention-days: 7, if-no-files-found: ignore }
+
+  # One for everything, as there are few of them.
+  mac:
+    name: Mac
+    runs-on: macos-15
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq clang cmake libfontconfig-dev libwayland-dev \
-            libxkbcommon-x11-dev libx11-xcb-dev libssl-dev libzstd-dev libasound2-dev >/dev/null
+      - name: Get the older version
+        run: |
+          mkdir dist out
+          name="nexmap-$FROM-macos-arm64.dmg"
+          curl -fsSL --retry 3 -o "dist/$name" "$RELEASES/download/v$FROM/$name"
+          cp -r "crates/library/tests/corpus/v$FROM" dist/written
+          echo "TO=$(curl -fsSL --retry 3 "$RELEASES/latest/download/update.json" | jq -r .version)" >>"$GITHUB_ENV"
+      - name: Make the stand-in for the window
+        run: |
           rustup toolchain install 1.100 --profile minimal
-          cargo +1.100 build --profile ci --locked -p nexmap-app
-          mkdir -m 777 out dist
-          cp target/ci/nexmap dist/new
-          curl -fsSL -o dist/old.deb https://github.com/NetBlueprints/nexmap/releases/download/v0.3.3/nexmap-0.3.3-linux-x86_64.deb
-          cat >dist/try.sh <<'T'
-          apt-get update -qq
-          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends /dist/old.deb xvfb xdotool imagemagick mesa-vulkan-drivers openbox >/dev/null 2>&1
-          rm -rf /usr/share/fonts /usr/local/share/fonts
-          export DISPLAY=:9 XDG_RUNTIME_DIR=/tmp
-          Xvfb :9 -screen 0 1400x900x24 >/dev/null 2>&1 &
-          sleep 3; openbox >/dev/null 2>&1 &
-          for one in /usr/bin/nexmap /dist/new; do
-            echo "== $one"
-            HOME=$(mktemp -d) $one >/tmp/log 2>&1 &
-            sleep 12
-            xdotool search --onlyvisible --class nexmap && echo "a window" || echo "no window"
-            import -window root "/out/$(basename $one).png"
-            tail -5 /tmp/log; kill %3 %4 2>/dev/null; pkill -x nexmap; pkill -x new; sleep 2
-          done
-          T
-          docker run --rm -v "$PWD/dist:/dist:ro" -v "$PWD/out:/out" ubuntu:24.04 bash /dist/try.sh
+          cargo +1.100 build --locked -p nexmap-update --example update
+          cp target/debug/examples/update dist/driver
+      - name: Use its window
+        run: DIST="$PWD/dist" OUT="$PWD/out" bash packaging/macos/update-test/window.sh
+      - name: Try what can go wrong
+        if: success() || failure()
+        run: DIST="$PWD/dist" OUT="$PWD/out" bash packaging/macos/update-test/cases.sh
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: fonts, path: out, retention-days: 7 }
+        with: { name: pictures-mac, path: out, retention-days: 7, if-no-files-found: ignore }

@@ -23,15 +23,16 @@ NexMap draws with the graphics card. On Linux that takes a Vulkan driver, which 
 ## Windows
 
 1. Open the `.exe` file.
-2. Windows says that it protected your PC, because the installer is not signed yet. Choose **More info**, then **Run anyway**.
-3. Say whether to install it for yourself or for everyone. Only the second needs an administrator.
+2. Windows says **Windows protected your PC**, because the installer is not signed yet. Choose **More info**, then **Run anyway**.
+3. Choose **Install for me only**, or **Install for all users**. Only the second needs an administrator.
 4. Follow the steps. NexMap is then in the Start menu, and `.nexmap` files open with it.
 
 ## Mac
 
 1. Open the `.dmg` file and drag NexMap onto **Applications**.
-2. Open NexMap from Applications. macOS says it cannot check the app, because it is not signed by Apple yet. Close the message.
-3. Open **System Settings**, then **Privacy & Security**. Scroll down to the line about NexMap and choose **Open Anyway**.
+2. Open NexMap from Applications. macOS says **"NexMap" Not Opened**, because the app is not signed by Apple yet. Choose **Done**, and not **Move to Trash**.
+3. Open **System Settings**, then **Privacy & Security**. Scroll down to **Security**. Beside "NexMap" was blocked, choose **Open Anyway**.
+4. macOS asks once more. Choose **Open Anyway** again, and give the password of your Mac.
 
 You do this once. Always open NexMap from Applications and not from the disk image. Otherwise it cannot replace itself with a new version later.
 

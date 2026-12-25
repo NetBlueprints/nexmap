@@ -77,7 +77,7 @@ sed 's/^/        # /' "$work/away"
 sudo pfctl -q -e -f "$work/away" 2>/dev/null
 finish 90
 sudo pfctl -q -d 2>/dev/null; sudo pfctl -q -F all -f /etc/pf.conf 2>/dev/null
-is "it ends with" "$(last)" 'error *'
+is "it ends with" "$(last)" 'error The connection was lost.*'
 is "part of the download is kept" "$(find "$downloads" -name '*.part' -size +0 | wc -l | tr -d ' ')" 1
 is_as_before
 go; until_said '^ready'
@@ -151,7 +151,7 @@ shot 32-went-back
 is "the app is" "$(recorded) $(says)" "$FROM NexMap $FROM"
 is "left beside it" "$(find /Applications -maxdepth 1 -iname '.nexmap*' | tr '\n' ' ')" ''
 codesign --verify --strict --deep "$app" && ok "it is whole"
-is "it says so" "$(tell | grep -c "$TO did not open")" '[1-9]*'
+if wait_for 10 eval 'tell | grep -q "$TO did not open"'; then ok "it says so"; else bad "it does not say so"; fi
 close_all
 
 begin "Projects"

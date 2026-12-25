@@ -170,7 +170,7 @@ impl Shell {
                 Icon::Warning,
                 Some(Tone::Warning),
                 format!("Version {wanted} was not installed").into(),
-                format!("The installer did not finish, so you still have {version}. Nothing is lost. It may lack room on the disk, or the right to change the folder NexMap is in.").into(),
+                format!("The installer did not finish, so you still have {version}. Nothing is lost. The disk may be full, or NexMap may not change the folder it is in.").into(),
                 vec![button("notice-again", "Try again").primary().on_click(cx.listener({
                     let updates = updates.clone();
                     move |this, _, window, cx| {

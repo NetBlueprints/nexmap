@@ -39,8 +39,9 @@ foreach ($kind in 'png', 'pdf') {
   Shot "06-$kind" -Window
   [void](Press 'Save as*'); Start-Sleep 3
   Shot "07-$kind"
-  # As it is offered, in the folder that is offered.
-  $file = "$(Documents)\Home network.$kind"
+  # As it is offered. Before 0.4.0 the folder was not always the person's own.
+  $offered = if ([version]$From -lt [version]'0.4.0' -and -not $env:OWN) { "$env:USERPROFILE\Documents" } else { Documents }
+  $file = "$offered\Home network.$kind"
   Keys '{ENTER}'
   if (WaitFor { (Test-Path -LiteralPath $file) -and (Get-Item -LiteralPath $file).Length -gt 0 } 20) { Ok "saved $((Get-Item -LiteralPath $file).Length) bytes" } else { Bad "no $kind" }
   Start-Sleep 1; Shot "08-$kind" -Window
@@ -90,7 +91,10 @@ if ($changed) { Bad "projects or settings were changed"; $changed | Out-String -
 Begin "Remove it"
 CloseAll
 Start-Process "$(Folder)unins000.exe" '/SILENT' -Wait; Start-Sleep 5
-Is "left behind" "$(Traces)" ''
+$left = @(Traces)
+# Versions before 0.4.0 leave this, empty, when they are removed.
+if ([version]$To -lt [version]'0.4.0') { $left = @($left | Where-Object { $_ -ne 'HKCU:\Software\Classes\.nexmap' }) }
+Is "left behind" "$left" ''
 Get-ChildItem (DataFolder) -Recurse | ForEach-Object { "        $($_.FullName)" }
 if (Test-Path $project) { Ok "projects stay" } else { Bad "a project is gone" }
 

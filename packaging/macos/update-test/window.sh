@@ -25,7 +25,8 @@ shot 03-settings
 is "Privacy & Security has" "$(drive tell "$settings" | grep -c 'Open Anyway')" '[1-9]*'
 drive press "$settings" 'Open Anyway'; sleep 4
 shot 04-open-anyway
-key escape; pkill -x 'System Settings'; pkill -x SecurityAgent; pkill -x CoreServicesUIAgent
+is "macOS asks once more" "$(drive tell "$(pgrep -x CoreServicesUIAgent)" | grep -c "'Open Anyway'")" 1
+drive press "$(pgrep -x CoreServicesUIAgent)" Done; sleep 1; pkill -x 'System Settings'
 hdiutil detach -quiet /Volumes/NexMap -force
 # The last step asks for the password of this computer's owner, which nobody here knows.
 xattr -dr com.apple.quarantine "$app"; close_all
@@ -47,7 +48,8 @@ key f cmd ctrl; sleep 3; shot 08-full; key f cmd ctrl; sleep 3
 begin "Save, close and open again"
 project="$projects/Home network.nexmap"
 before=$(shasum "$project")
-press 'Add Firewall'; sleep 2
+# The window is too narrow here to show what can be added by itself.
+press Library; press 'Add Firewall'; sleep 2
 shot 09-edited
 key q cmd; sleep 2
 is "after Cmd+Q" "$(process)" ''
@@ -57,7 +59,7 @@ shot 10-again
 is "a double-click opens it, with what was not saved" "$(tell | grep -c 'Home network')" '[1-9]*'
 key s cmd; sleep 2
 if [[ "$(shasum "$project")" != "$before" ]]; then ok "Cmd+S writes the file"; else bad "Cmd+S did not write the file"; fi
-first=$(process)
+first=$(process); first=${first:-none}
 open "$app"; sleep 2
 is "a second start keeps to the first" "$(pgrep -x nexmap | tr '\n' ' ')" "$first "
 mkdir -p "$work/files"
@@ -83,7 +85,7 @@ done
 begin "Update in the window"
 key h cmd shift; sleep 2
 kept >"$OUT/before.txt"
-key k cmd; sleep 1; drive type 'check for updates'; sleep 1; key return
+drive press "$(process)" NexMap menu; sleep 1; drive press "$(process)" 'Check for Updates…' menu
 if wait_for 30 eval 'tell | grep -q "Download"'; then ok "it found the new version"; else bad "it found nothing"; fi
 shot 15-found
 press Download

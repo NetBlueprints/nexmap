@@ -104,7 +104,7 @@ StartOver; Go 'NEXMAP_TEST_SLOW=1'
 $rule = New-NetFirewallRule -DisplayName away -Direction Outbound -Program $Program -Action Block
 Finish 90
 Remove-NetFirewallRule -DisplayName away
-Is "it ends with" (Last) 'error *'
+Is "it ends with" (Last) 'error The connection was lost.*'
 Is "part of the download is kept" @(Get-ChildItem $downloads -Filter *.part | Where-Object Length -gt 0).Count 1
 IsAsBefore
 Go; [void](UntilSaid '^ready')
@@ -175,6 +175,7 @@ PressInstall; Finish; UntilInstalled
 IsAsBefore
 CloseAll; Copy-Item "$work\released.exe" $Program -Force
 Start-Process $Program; [void](WaitForWindow); Start-Sleep 6; Shot c04-may-not
+if ($env:OWN) { Is "it says so" (Tell | Select-String "$To was not installed" | Measure-Object).Count '[1-9]*' }
 
 Begin "A newer version than that is there"
 StartOver; Go; [void](UntilSaid '^ready')
