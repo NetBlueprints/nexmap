@@ -49,18 +49,26 @@ jobs:
         if: always()
         with: { name: "windows-${{ matrix.part }}", path: out, retention-days: 7 }
   mac:
-    name: Mac ${{ matrix.os }}
-    strategy: { fail-fast: false, matrix: { os: [macos-15, macos-26] } }
-    runs-on: ${{ matrix.os }}
+    name: Mac
+    runs-on: macos-15
     if: ${{ contains(github.event.head_commit.message, '(Mac)') }}
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - name: Use it
+      - name: Gather
         run: |
-          export DIST="$PWD/dist" OUT="$PWD/out"; mkdir dist out
-          curl -fsSL --retry 3 -o "dist/nexmap-$FROM-macos-arm64.dmg" "https://github.com/NetBlueprints/nexmap/releases/download/v$FROM/nexmap-$FROM-macos-arm64.dmg"
-          bash packaging/macos/update-test/window.sh
+          mkdir dist out
+          curl -fsSL --retry 3 -o "dist/nexmap-$FROM-macos-arm64.dmg" \
+            "https://github.com/NetBlueprints/nexmap/releases/download/v$FROM/nexmap-$FROM-macos-arm64.dmg"
+          cp -r "crates/library/tests/corpus/v$FROM" dist/written
+          rustup toolchain install 1.100 --profile minimal
+          cargo +1.100 build --locked -p nexmap-update --example update
+          cp target/debug/examples/update dist/driver
+      - name: Use its window
+        run: DIST="$PWD/dist" OUT="$PWD/out" bash packaging/macos/update-test/window.sh
+      - name: Try what can go wrong
+        if: success() || failure()
+        run: DIST="$PWD/dist" OUT="$PWD/out" bash packaging/macos/update-test/cases.sh
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "${{ matrix.os }}", path: out, retention-days: 7 }
+        with: { name: mac, path: out, retention-days: 7 }

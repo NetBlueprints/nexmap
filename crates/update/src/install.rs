@@ -837,7 +837,11 @@ fn run(program: &str, args: &[OsString]) -> Result<(), Error> {
     if done.status.success() {
         return Ok(());
     }
-    Err(Error::InstallFailed(last_words(&[String::from_utf8_lossy(&done.stderr).into_owned()])))
+    let said = String::from_utf8_lossy(&done.stderr).into_owned();
+    if said.to_lowercase().contains("no space left on device") {
+        return Err(Error::DiskFull);
+    }
+    Err(Error::InstallFailed(last_words(&[said])))
 }
 
 /// Runs a new version just far enough to say its name. That needs every library the app
@@ -1296,6 +1300,14 @@ mod tests {
             ));
             says_its_version(&image, &Version::new(1, 0, 0)).unwrap();
             assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 2, "nothing is left behind");
+        }
+
+        #[test]
+        fn a_tool_that_runs_out_of_room_is_understood() {
+            let sh =
+                |words: &str| run("/bin/sh", &["-c".into(), format!("echo '{words}' >&2; exit 1").into()]);
+            assert!(matches!(sh("ditto: /x/nexmap: No space left on device"), Err(Error::DiskFull)));
+            assert!(matches!(sh("ditto: no such thing"), Err(Error::InstallFailed(_))));
         }
 
         #[test]

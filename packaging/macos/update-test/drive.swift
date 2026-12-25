@@ -1,7 +1,9 @@
 // Uses an app the way a person does, and looks at it: drive <what> ...
 //
 //   tell <process>                  everything a screen reader is told is in its windows
-//   press <process> <name>          clicks the thing of that name
+//   press <process> <name> [menu]   clicks the thing of that name, or the menu
+//   scroll <x> <y> <lines>
+//   may                             what this program is allowed to do
 //   click <x> <y> [double|right]    on the screen
 //   key <key> [cmd] [shift] [alt] [ctrl]
 //   type <words>
@@ -80,12 +82,17 @@ case "press":
   for _ in 0..<40 where found == nil {
     each(app()) { part, _ in
       let role = value(part, kAXRoleAttribute) as? String
-      if role != kAXMenuItemRole, name(part) == words[1], let at = frame(part), at.width > 0 { found = at }
+      let menu = [kAXMenuItemRole, kAXMenuBarItemRole].contains(role ?? "")
+      if menu == (words.count > 2), name(part) == words[1], let at = frame(part), at.width > 0 { found = at }
     }
     if found == nil { usleep(500_000) }
   }
   guard let found else { fail("nothing is called '\(words[1])'") }
   click(CGPoint(x: found.midX, y: found.midY), nil)
+case "scroll":
+  let point = CGPoint(x: Double(words[0])!, y: Double(words[1])!)
+  post(CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left))
+  post(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: Int32(words[2])!, wheel2: 0, wheel3: 0))
 case "click":
   click(CGPoint(x: Double(words[0])!, y: Double(words[1])!), words.count > 2 ? words[2] : nil)
 case "key":
