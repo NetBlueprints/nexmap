@@ -1,6 +1,7 @@
 //! Colours that come from a design rather than from the theme.
 
 use gpui_kit::{Hsla, Rgba, rgba};
+use nexmap_export::colour;
 use nexmap_model::Document;
 use nexmap_plan::colour::{DARK_COLOURS, LIGHT_COLOURS};
 
@@ -13,10 +14,14 @@ pub enum Ink {
 }
 
 impl Ink {
-    /// Reads a hex colour. Other ways to write one are rare in designs and fall
-    /// back to the default, which is always readable.
+    /// Reads a colour however it is written, so that the screen shows what an export does.
     pub fn parse(text: &str) -> Option<Self> {
-        let hex = text.trim().strip_prefix('#')?;
+        let Some(hex) = text.trim().strip_prefix('#') else {
+            // Other programs also write `rgba(37, 99, 235, 0.08)`, and names.
+            let [r, g, b] = colour::parse(text)?;
+            let solid = (colour::solidity(text) * 255.).round() as u8;
+            return Some(Self::Chosen(u32::from_be_bytes([r, g, b, solid])));
+        };
         let value = u32::from_str_radix(hex, 16).ok()?;
         let wide = |v: u32| (0..4).rev().fold(0, |out, i| (out << 8) | (((v >> (4 * i)) & 0xf) * 0x11));
         Some(Self::Chosen(match hex.len() {
@@ -74,11 +79,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_way_to_write_a_hex_colour_is_read() {
+    fn every_way_to_write_a_colour_is_read() {
         assert_eq!(Ink::parse("#fa0"), Some(Ink::Chosen(0xffaa00ff)));
         assert_eq!(Ink::parse(" #112233 "), Some(Ink::Chosen(0x112233ff)));
         assert_eq!(Ink::parse("#11223380"), Some(Ink::Chosen(0x11223380)));
-        for bad in ["", "#", "red", "#12", "#zzzzzz", "rgb(1,2,3)"] {
+        assert_eq!(Ink::parse("rgba(37, 99, 235, 0.08)"), Some(Ink::Chosen(0x2563eb14)));
+        assert_eq!(Ink::parse("rgb(1,2,3)"), Some(Ink::Chosen(0x010203ff)));
+        for bad in ["", "#", "nothing", "#12", "#zzzzzz", "rgb(1,2)"] {
             assert_eq!(Ink::parse(bad), None, "{bad}");
         }
     }

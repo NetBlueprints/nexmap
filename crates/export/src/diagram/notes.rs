@@ -10,7 +10,7 @@ use nexmap_model::{
 
 use super::{DiagramOptions, Floor, Look, Placed, floor_shape, in_scope, on_view};
 use crate::{
-    colour::{self, lightness, mix},
+    colour::{self, WHITE, lightness, mix},
     draw::{Affine, Anchor, Item, Paint, Text},
     fonts::{self, Font},
     names,
@@ -276,21 +276,25 @@ pub(super) fn draw(
                 };
                 items.push(floor_shape(shape, r, floor, paint));
                 if let Some(label) = names::filled(label.as_deref()) {
-                    // Readable on whatever the zone is filled with.
-                    let ink = match own.filter(|_| !look.blueprint) {
-                        Some(fill) if lightness(fill) < 0.5 => [0xe6; 3],
-                        Some(_) => [0x5c; 3],
-                        None => look.muted,
+                    // What the letters really stand on. In 3D the name is above the zone, on
+                    // the paper, and elsewhere a pale fill lets the paper through.
+                    let paper = look.paper.unwrap_or(WHITE);
+                    let ground = match own.filter(|_| !look.blueprint && floor == Floor::Flat) {
+                        Some(own) => mix(paper, own, fill.as_deref().map_or(1., colour::solidity)),
+                        None => paper,
                     };
+                    let hue = colour::or(stroke.as_deref(), own.unwrap_or(look.muted));
+                    let ink = if look.blueprint { look.muted } else { colour::readable(hue, ground) };
                     let at = floor.at(Point { x: r.x, y: r.y });
                     let (x, y) =
                         if floor == Floor::Flat { (at.x + 12., at.y + 19.) } else { (at.x, at.y - 8.) };
                     let mut text = Text { colour: ink, ..Text::eyebrow(x, y, 10., &names::short(label, 60)) };
                     if floor == Floor::Iso {
-                        text = text.anchor(Anchor::Middle).colour(look.muted);
+                        text = text.anchor(Anchor::Middle);
                     }
-                    if let Some(ground) = own.filter(|_| !look.blueprint).or(look.paper) {
-                        text = text.halo(ground, 4.);
+                    // Without paper nobody knows what is behind, so a pale zone alone gets none.
+                    if look.paper.is_some() || ground != paper {
+                        text = text.halo(ground, 3.5);
                     }
                     titles.push(Item::Text(text));
                 }

@@ -1,7 +1,8 @@
-use nexmap_model::{Arrow, CanvasObject, DeviceType, Lifecycle, LinkMode};
+use nexmap_model::{Arrow, CanvasObject, DeviceType, Lifecycle, LinkMode, ObjectContent};
 
 use super::*;
 use crate::{
+    colour::WHITE,
     svg::write,
     testing::{device, link, office},
 };
@@ -185,6 +186,58 @@ fn everything_is_inside_the_picture_wherever_it_is_placed() {
         for b in drawing.items.iter().filter_map(Item::bounds) {
             assert!(b.x >= v.x - 2. && b.y >= v.y - 2.);
             assert!(b.x + b.width <= v.x + v.width + 2. && b.y + b.height <= v.y + v.height + 2.);
+        }
+    }
+}
+
+/// Like a compute rack over a storage rack: strong colours at a low strength.
+fn zoned() -> Document {
+    let mut d = pair();
+    let colours = [
+        ("blue", "rgba(37, 99, 235, 0.08)", "#2563eb"),
+        ("pink", "rgba(236, 72, 153, 0.1)", "#db2777"),
+        ("yellow", "rgba(250, 204, 21, 0.2)", "#facc15"),
+        ("navy", "#1e3a8a", "#1e3a8a"),
+        ("cream", "#fef9c3", "#fde68a"),
+    ];
+    for (i, (id, fill, stroke)) in colours.into_iter().enumerate() {
+        let area = Rect { x: 0., y: 120. + 130. * i as f64, width: 420., height: 110. };
+        let zone = CanvasObject::shape(area, ShapeKind::Rect, d.layers.at(0).unwrap().id.clone());
+        let content = ObjectContent::Shape {
+            shape: ShapeKind::Rect,
+            label: Some(format!("{id} rack")),
+            fill: Some(fill.into()),
+            stroke: Some(stroke.into()),
+        };
+        d.objects.insert(CanvasObject { id: id.into(), content, ..zone });
+    }
+    d
+}
+
+#[test]
+fn the_name_of_a_zone_can_be_read_on_what_is_behind_it() {
+    let d = zoned();
+    for projection in [Projection::Flat, Projection::Iso, Projection::Blueprint] {
+        for ground in [Some(WHITE), Some([10; 3]), None] {
+            let drawing = draw(&d, &DiagramOptions { projection: projection.clone(), ground, ..plain() });
+            let mut names = Vec::new();
+            drawing.each_text(&mut |t| {
+                if t.text.ends_with("RACK") {
+                    names.push(t.clone());
+                }
+            });
+            assert_eq!(names.len(), 5);
+            for name in names {
+                let what = format!("{} in {projection:?} on {ground:?}", name.text);
+                let Some((halo, _)) = name.halo else { continue };
+                assert!(colour::contrast(name.colour, halo) >= 4.5, "{what}: {:?} on {halo:?}", name.colour);
+                // In 3D the name stands on the paper, whatever the zone is filled with.
+                if projection == Projection::Iso
+                    && let Some(paper) = ground
+                {
+                    assert_eq!(halo, paper, "{what}");
+                }
+            }
         }
     }
 }

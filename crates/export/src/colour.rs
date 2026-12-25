@@ -83,6 +83,27 @@ pub(crate) fn lightness([r, g, b]: Rgb) -> f64 {
     (0.299 * f64::from(r) + 0.587 * f64::from(g) + 0.114 * f64::from(b)) / 255.
 }
 
+/// How far apart two colours are to the eye, from 1 to 21, as WCAG counts it.
+pub(crate) fn contrast(a: Rgb, b: Rgb) -> f64 {
+    let light = |colour: Rgb| {
+        let [r, g, b] = colour.map(|c| {
+            let c = f64::from(c) / 255.;
+            if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+        });
+        0.2126 * r + 0.7152 * g + 0.0722 * b
+    };
+    let (a, b) = (light(a), light(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// A colour for small words on a ground: the same hue, darker or lighter as far as it
+/// takes to read it.
+pub(crate) fn readable(colour: Rgb, ground: Rgb) -> Rgb {
+    let away = if contrast([0; 3], ground) > contrast([0xff; 3], ground) { [0; 3] } else { [0xff; 3] };
+    let shades = (0..=20).map(|step| mix(colour, away, f64::from(step) / 20.));
+    shades.into_iter().find(|shade| contrast(*shade, ground) >= 5.).unwrap_or(away)
+}
+
 /// A plain name for a cable's colour, for labels printed in black.
 pub fn name([r, g, b]: Rgb) -> &'static str {
     match [r, g, b] {
@@ -130,10 +151,21 @@ pub fn name([r, g, b]: Rgb) -> &'static str {
     }
 }
 
-/// How solid a `#rgba` or `#rrggbbaa` colour is, from 0 to 1. Any other is solid.
+/// How solid a colour is, from 0 to 1: the last part of `#rgba`, `#rrggbbaa` and
+/// `rgba(r, g, b, a)`. Any other is solid.
 pub fn solidity(text: &str) -> f64 {
-    let Some(hex) = text.trim().strip_prefix('#').filter(|h| h.is_ascii()) else { return 1. };
+    let text = text.trim();
+    let Some(hex) = text.strip_prefix('#') else {
+        let inner = text.split_once('(').and_then(|(_, inner)| inner.strip_suffix(')'));
+        let last = inner.and_then(|inner| inner.split([',', ' ', '/']).filter(|p| !p.is_empty()).nth(3));
+        let share = last.and_then(|p| match p.strip_suffix('%') {
+            Some(n) => n.parse::<f64>().ok().map(|n| n / 100.),
+            None => p.parse().ok(),
+        });
+        return share.filter(|n| n.is_finite()).map_or(1., |n| n.clamp(0., 1.));
+    };
     let part = match hex.len() {
+        _ if !hex.is_ascii() => None,
         4 => hex.get(3..).map(|digit| digit.repeat(2)),
         8 => hex.get(6..).map(str::to_owned),
         _ => None,
@@ -152,6 +184,24 @@ mod tests {
         }
         assert_eq!(parse("#fff"), Some(WHITE));
         assert_eq!(parse("White"), Some(WHITE));
+    }
+
+    #[test]
+    fn a_wash_of_colour_is_read_however_it_is_written() {
+        for (text, share) in [
+            ("rgba(37, 99, 235, 0.08)", 0.08),
+            ("rgba(37 99 235 / 50%)", 0.5),
+            ("rgb(37, 99, 235)", 1.),
+            ("rgba(1, 2, 3, 7)", 1.),
+            ("rgba(1, 2, 3, x)", 1.),
+            ("#2563eb80", 128. / 255.),
+            ("#0008", 136. / 255.),
+            ("#\u{e9}\u{e9}", 1.),
+            ("blue", 1.),
+            ("", 1.),
+        ] {
+            assert!((solidity(text) - share).abs() < 1e-9, "{text}: {}", solidity(text));
+        }
     }
 
     #[test]

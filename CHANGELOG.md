@@ -24,6 +24,8 @@ Things that did not work as they should, and cable lengths in metres.
   from the way out. The soundness score now goes by how much each one cuts off, so your
   only firewall counts for more than a switch with two desks. Scores will change. A router
   between your firewall and your provider now counts, and your provider does not.
+- **Names of zones can be read in every export.** They had a thick outline in the zone's
+  full colour. Zones with a faint colour from other programs stay faint, on screen too.
 - A picture that is not locked can be dragged. A locked one shows a padlock, and you can
   draw over it.
 - **Set gateway** no longer takes your own firewall for the gateway of a line to your
