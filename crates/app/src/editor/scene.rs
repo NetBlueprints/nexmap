@@ -4,6 +4,7 @@
 use std::{
     cell::OnceCell,
     collections::{BTreeSet, HashMap, HashSet},
+    rc::Rc,
 };
 
 use gpui_kit::SharedString;
@@ -130,6 +131,8 @@ pub struct Card {
 pub struct Scene {
     /// What it was made from, to see what an edit changed.
     document: Document,
+    /// What is left out for now.
+    veil: Rc<HashSet<Id>>,
     pub plane: Plane,
     /// Back to front.
     pub nodes: Vec<Node>,
@@ -147,13 +150,18 @@ fn above(a: (f64, f64), b: (f64, f64)) -> std::cmp::Ordering {
 
 impl Scene {
     pub fn new(document: &Document, plane: Plane) -> Self {
+        Self::veiled(document, plane, Rc::default())
+    }
+
+    /// A drawing without the devices, notes and zones in `veil`, or links to them.
+    pub fn veiled(document: &Document, plane: Plane, veil: Rc<HashSet<Id>>) -> Self {
         let hidden: Vec<&Id> = document.layers.iter().filter(|l| !l.visible).map(|l| &l.id).collect();
         let shown = |layer: &Id| !hidden.contains(&layer);
 
         let mut nodes: Vec<Node> = document
             .devices
             .iter()
-            .filter(|d| shown(&d.layer_id) && !is_parked(d))
+            .filter(|d| shown(&d.layer_id) && !is_parked(d) && !veil.contains(&d.id))
             .map(|d| node(document, d, plane))
             .collect();
         match plane {
@@ -207,6 +215,7 @@ impl Scene {
 
         let mut scene = Self {
             document: document.clone(),
+            veil,
             plane,
             nodes,
             wires,
@@ -224,12 +233,13 @@ impl Scene {
     /// cheaper than starting again, which is what keeps dragging and typing smooth in
     /// a large design. Returns false when the change goes further than that, and the
     /// scene must then be made afresh.
-    pub fn follow(&mut self, document: &Document) -> bool {
+    pub fn follow(&mut self, document: &Document, veil: &Rc<HashSet<Id>>) -> bool {
         /// Past this many, starting again is no slower.
         const MOST: usize = 400;
         let before = std::mem::replace(&mut self.document, document.clone());
         // On the floor, moving also changes what stands in front of what.
         if self.plane != Plane::Flat
+            || !(Rc::ptr_eq(&self.veil, veil) || self.veil == *veil)
             || before.devices.len() != document.devices.len()
             || before.links.len() != document.links.len()
             || !before.layers.same(&document.layers)
@@ -298,7 +308,10 @@ impl Scene {
         let (plane, nodes, index) = (self.plane, &self.nodes, &self.index);
         let mut zones = Vec::new();
         let mut cards = Vec::new();
-        for o in document.objects.iter().filter(|o| !hidden.contains(&&o.layer_id) && o.is_on_diagram()) {
+        let shown = |o: &&nexmap_model::CanvasObject| {
+            !hidden.contains(&&o.layer_id) && o.is_on_diagram() && !self.veil.contains(&o.id)
+        };
+        for o in document.objects.iter().filter(shown) {
             let flat = o.bounds();
             match &o.content {
                 ObjectContent::Shape { shape, label, fill, stroke } => {
@@ -501,7 +514,7 @@ impl Zone {
 
 /// Finds overlaps between boxes without comparing every pair.
 #[derive(Default)]
-struct Blocks(HashMap<(i32, i32), Vec<Rect>>);
+pub(super) struct Blocks(HashMap<(i32, i32), Vec<Rect>>);
 
 impl Blocks {
     fn cells(r: &Rect) -> impl Iterator<Item = (i32, i32)> + use<> {
@@ -512,13 +525,13 @@ impl Blocks {
         (left..=right).flat_map(move |x| (top..=bottom).map(move |y| (x, y)))
     }
 
-    fn add(&mut self, r: Rect) {
+    pub(super) fn add(&mut self, r: Rect) {
         for cell in Self::cells(&r) {
             self.0.entry(cell).or_default().push(r);
         }
     }
 
-    fn touches(&self, r: &Rect) -> bool {
+    pub(super) fn touches(&self, r: &Rect) -> bool {
         Self::cells(r)
             .any(|cell| self.0.get(&cell).is_some_and(|there| there.iter().any(|b| b.intersects(r))))
     }
@@ -899,7 +912,7 @@ mod tests {
         let mut scene = Scene::new(&document, Plane::Flat);
         document.devices.update("b", |d| (d.x, d.y) = (-140., 420.));
         document.links.update(scene.wires[0].id.as_str(), |l| l.name = Some("Renamed".into()));
-        assert!(scene.follow(&document));
+        assert!(scene.follow(&document, &Rc::default()));
         let fresh = Scene::new(&document, Plane::Flat);
         assert_eq!(scene.bounds, fresh.bounds);
         for (a, b) in scene.wires.iter().zip(&fresh.wires) {
@@ -908,7 +921,23 @@ mod tests {
         assert!(scene.nodes.iter().zip(&fresh.nodes).all(|(a, b)| a.tile == b.tile && a.id == b.id));
         // Adding or removing goes further than it can follow.
         document.links.remove(scene.wires[0].id.as_str());
-        assert!(!scene.follow(&document));
+        assert!(!scene.follow(&document, &Rc::default()));
+    }
+
+    #[test]
+    fn what_is_left_out_takes_its_links_and_zones_along() {
+        let mut document = pair(1);
+        let layer = document.layers.at(0).unwrap().id.clone();
+        let zone = Rect { x: -20., y: -20., width: 90., height: 90. };
+        document.objects.insert(nexmap_model::CanvasObject::shape(zone, ShapeKind::Rect, layer));
+        let zone = document.objects.at(0).unwrap().id.clone();
+        let veil = Rc::new(HashSet::from(["a".into(), zone]));
+        let mut scene = Scene::veiled(&document, Plane::Flat, veil.clone());
+        assert_eq!((scene.nodes.len(), scene.wires.len(), scene.zones.len()), (1, 0, 0));
+        document.devices.update("b", |d| d.x = 50.);
+        assert!(scene.follow(&document, &veil));
+        assert_eq!((scene.nodes.len(), scene.zones.len()), (1, 0));
+        assert!(!scene.follow(&document, &Rc::default()), "showing it all starts again");
     }
 
     #[test]

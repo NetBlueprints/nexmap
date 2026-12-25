@@ -108,6 +108,7 @@ commands! {
         "New project" NewFile Nothing "create blank template start" => k::NewProject;
         "New network diagram" Topology Nothing "create project blank template start draw" => k::NewDiagram;
         "New rack design" Rack Nothing "create project cabinet template start server room" => k::NewRackDesign;
+        "Find the mistake: a guided example" Star Nothing "learn tutorial help first steps start practice lesson" => k::StartExample;
         "Open a file" FolderOpen Nothing "load import nexmap" => k::OpenFile;
         "Go to the project library" ArrowLeft Project "home all projects close back" => k::GoHome;
         "Go to the diagram" Topology Project "network designer switch" => k::OpenDiagram;
@@ -161,6 +162,8 @@ commands! {
         "Space out down" DistributeVertical Several "distribute evenly vertical" => e::DistributeDown;
         "Tidy up" Tidy Nothing "straighten clean align layout" => e::TidyUp;
         "Arrange in rows" Topology Nothing "auto layout automatic hierarchy" => e::ArrangeInRows;
+        "Show or hide rack-only gear" Rack Nothing "physical power panel passive filter layer hidden" => e::ToggleRackGear;
+        "Show the whole design again" Fit Nothing "leave site building floor room back all focus" => e::LeaveSite;
         "Add a device" Plus Nothing "new insert" => e::AddDevice;
         "Add a backup beside it" Duplicate Device "redundant twin spare resilience" => e::AddTwin;
         "Add a task about this device" Tasks Device "to do reminder work job" => e::AddTask;
@@ -213,6 +216,8 @@ commands! {
         "Show the VLANs" Vlan Nothing "" => e::ShowVlans;
         "Show the racks as a table" Rack Nothing "space power weight units list" => e::ShowRackTable;
         "Show the places" Location Nothing "sites buildings floors rooms rows locations tree" => e::ShowPlaces;
+        "Overview of sites" Location Nothing "buildings floors rooms map wan cards go to jump find branch" => e::ShowSites;
+        "Tidy by site" Tidy Nothing "building floor room group layout arrange separate containers" => e::TidyBySite;
         "Starter configuration" Terminal Nothing "config cli commands ios junos device" => e::ShowConfig;
         "Ports and parts of the device" Port Selection "edit compose power supply card module template layout" => e::EditPorts;
         "Make labels" QrLabel Nothing "print cable port device sticker tape" => e::MakeLabels;

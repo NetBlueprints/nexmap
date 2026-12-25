@@ -12,7 +12,7 @@ use gpui_kit::{
     Pixels, SharedString, TextAlign, TextRun, TransformationMatrix, Window, component::ActiveTheme as _,
     fill, font, outline, point, px, rgb, size,
 };
-use nexmap_art::{Icon, VIEW, model};
+use nexmap_art::{Icon, Look as Art, VIEW, model};
 use nexmap_model::{CanvasObject, Document, Id, ObjectContent, Point, Rect};
 use nexmap_plan::{
     align::{Axis, Guide},
@@ -193,6 +193,10 @@ impl Pen<'_> {
             // Boxes that cross must add up, not cut holes in each other.
             PathBuilder::fill().with_style(PathStyle::Fill(FillOptions { fill_rule: FillRule::NonZero }))
         };
+        // All of one colour, so it makes no difference what is over what. Said once for all
+        // of them, that is much quicker than finding it out for each.
+        let mut quads: Vec<Bounds<Pixels>> = Vec::new();
+        let mut shapes: Vec<PathBuilder> = Vec::new();
         let (mut path, mut count) = (start(), 0);
         let (mut boxes, mut boxed) = (solid(), 0);
         for line in lines {
@@ -211,7 +215,7 @@ impl Pen<'_> {
                     } else {
                         Bounds { origin: point(corner.x, corner.y - half), size: size(px(long), px(width)) }
                     };
-                    self.window.paint_quad(fill(area, colour));
+                    quads.push(area);
                     continue;
                 }
             }
@@ -230,7 +234,31 @@ impl Pen<'_> {
                 if boxed > MOST {
                     let full = std::mem::replace(&mut boxes, solid());
                     boxed = 0;
-                    self.shape(full, colour);
+                    shapes.push(full);
+                }
+                continue;
+            }
+            // From afar, each part of a line that turns square corners is such a box too,
+            // a little longer so that the corners are whole.
+            let square = |p: &[Point]| p[0].x == p[1].x || p[0].y == p[1].y;
+            if width <= 1. && matches!(dash, Dash::Solid) && line.windows(2).all(square) {
+                for part in line.windows(2) {
+                    let (a, b) = (self.point(part[0]), self.point(part[1]));
+                    let (dx, dy) = (f32::from(b.x - a.x), f32::from(b.y - a.y));
+                    let half = width / 2. / dx.hypot(dy).max(0.01);
+                    let (side, on) =
+                        (point(px(-dy * half), px(dx * half)), point(px(dx * half), px(dy * half)));
+                    boxes.move_to(a - on + side);
+                    boxes.line_to(b + on + side);
+                    boxes.line_to(b + on - side);
+                    boxes.line_to(a - on - side);
+                    boxes.close();
+                    boxed += 4;
+                }
+                if boxed > MOST {
+                    let full = std::mem::replace(&mut boxes, solid());
+                    boxed = 0;
+                    shapes.push(full);
                 }
                 continue;
             }
@@ -242,15 +270,23 @@ impl Pen<'_> {
             if count > MOST {
                 let full = std::mem::replace(&mut path, start());
                 count = 0;
-                self.shape(full, colour);
+                shapes.push(full);
             }
         }
         if boxed > 0 {
-            self.shape(boxes, colour);
+            shapes.push(boxes);
         }
         if count > 0 {
-            self.shape(path, colour);
+            shapes.push(path);
         }
+        self.window.paint_layer(|window| {
+            for area in quads {
+                window.paint_quad(fill(area, colour));
+            }
+            for path in shapes.into_iter().filter_map(|p| p.build().ok()) {
+                window.paint_path(path, colour);
+            }
+        });
     }
 
     fn shape(&mut self, path: PathBuilder, colour: Hsla) {
@@ -409,7 +445,39 @@ pub fn paint(
 
     let named = zoom >= NAME_SCALE;
     let on_screen = |n: &&Node| if named { n.covers() } else { n.tile }.intersects(&visible);
-    for node in scene.nodes.iter().filter(on_screen) {
+    // From afar, with nothing to say about most devices, their models are drawn in one go.
+    let plain = look.overlay.colour.is_none()
+        && look.overlay.picked.is_none()
+        && look.overlay.stress.is_none()
+        && look.overlay.route.is_none();
+    let marked = |n: &Node| {
+        look.selection.contains(&n.id)
+            || look.hovered.as_ref() == Some(&n.id)
+            || look.cursor.as_ref() == Some(&n.id)
+            || look.overlay.changed.as_ref().is_some_and(|c| c.contains_key(&n.id))
+    };
+    let together = plain && zoom < FAR;
+    if together {
+        let places: Vec<(Art, Bounds<Pixels>)> = scene
+            .nodes
+            .iter()
+            .filter(on_screen)
+            .filter(|n| !marked(n))
+            .map(|n| (n.art, pen.rect(n.tile)))
+            .collect();
+        let window = &mut *pen.window;
+        window.paint_layer(|window| {
+            for (art, area) in places {
+                match sprites.get(art, area.size.width.into(), window, cx) {
+                    Some(image) => {
+                        let _ = window.paint_image(area, area, Corners::default(), image, 0, false);
+                    }
+                    None => window.paint_quad(fill(area.inset(area.size.width * 0.2), paper.muted)),
+                }
+            }
+        });
+    }
+    for node in scene.nodes.iter().filter(on_screen).filter(|n| !together || marked(n)) {
         let area = pen.rect(node.tile);
         let chosen = look.selection.contains(&node.id);
         let tag = look.overlay.colour.as_ref().and_then(|c| c.devices.get(&node.id));
@@ -650,6 +718,9 @@ fn paint_wires(pen: &mut Pen, look: &Look, visible: &Rect, paper: Paper, cx: &mu
         }
     }
 }
+
+/// Below this, a device is a few pixels large.
+const FAR: f64 = 0.12;
 
 /// The wide wash under a selected bundle of VLAN lines.
 const BAND: u8 = 9;
@@ -944,8 +1015,18 @@ fn paint_zone(pen: &mut Pen, zone: &Zone, look: &Look, paper: Paper, cx: &mut Ap
         vec![c[0], c[1], c[2], c[3], c[0]]
     };
     pen.polygon(&points, fill_colour.opacity(fill_colour.a.min(0.35)));
-    pen.line(&points, if chosen { 1.75 } else { 1.25 }, Dash::Dashed, line);
-    if pen.view.scale >= 0.3 && look.editing.as_ref() != Some(&zone.id) {
+    let site = nexmap_plan::sites::is_site_zone(&zone.id);
+    if site && pen.view.scale < 0.12 && !chosen {
+        // From so far dashes are only noise, and dozens of sites have thousands of them.
+        pen.line(&points, 1., Dash::Solid, line);
+    } else {
+        pen.line(&points, if chosen { 1.75 } else { 1.25 }, Dash::Dashed, line);
+    }
+    // The name of a site is worth reading from afar, when there is room for it.
+    let scale = pen.view.scale;
+    let far = nexmap_plan::sites::is_site_zone(&zone.id)
+        && zone.area.width * scale > zone.label.chars().count() as f64 * 6. + 12.;
+    if (scale >= 0.3 || far) && look.editing.as_ref() != Some(&zone.id) {
         let size = px((11.5 * pen.view.scale).clamp(9., 20.) as f32);
         let style = Type {
             size,
@@ -955,7 +1036,11 @@ fn paint_zone(pen: &mut Pen, zone: &Zone, look: &Look, paper: Paper, cx: &mut Ap
             align: TextAlign::Left,
             ground: None,
         };
-        let at = pen.rect(zone.label_area()).origin;
+        let mut at = pen.rect(zone.label_area()).origin;
+        if scale < 0.3 {
+            // Inside there would only be room for it on top of the devices.
+            at = pen.rect(zone.area).origin - point(px(0.), px(13.));
+        }
         pen.text(zone.label.clone(), at, style, cx);
     }
 }

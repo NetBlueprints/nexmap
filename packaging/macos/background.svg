@@ -1,0 +1,21 @@
+<!-- Behind the icons of the disk image. background.png is this at twice the size:
+     rsvg-convert -w 1280 background.svg -o background.png
+     The places of the icons are in dmg.py. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 400">
+  <defs>
+    <pattern id="dots" width="20" height="20" patternUnits="userSpaceOnUse">
+      <circle cx="10" cy="10" r="0.8" fill="#c9cdd3"/>
+    </pattern>
+    <linearGradient id="line" x1="0" x2="1"><stop offset="0" stop-color="#4d8dff" stop-opacity="0"/><stop offset="0.5" stop-color="#4d8dff"/><stop offset="1" stop-color="#4d8dff" stop-opacity="0"/></linearGradient>
+    <radialGradient id="clear"><stop offset="0.55" stop-color="#f4f5f7"/><stop offset="1" stop-color="#f4f5f7" stop-opacity="0"/></radialGradient>
+  </defs>
+  <rect width="640" height="400" fill="#f4f5f7"/>
+  <rect width="640" height="400" fill="url(#dots)"/>
+  <ellipse cx="170" cy="200" rx="130" ry="125" fill="url(#clear)"/>
+  <ellipse cx="470" cy="200" rx="130" ry="125" fill="url(#clear)"/>
+  <rect width="640" height="2" fill="url(#line)"/>
+  <g fill="none" stroke="#0a0a0a" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M280 185H358"/><path d="M347 174L358 185L347 196"/>
+  </g>
+  <circle cx="280" cy="185" r="5" fill="#4d8dff"/>
+</svg>

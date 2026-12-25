@@ -1,0 +1,93 @@
+name: Updating on Windows and Mac
+
+# Installs an older released version on Windows and on a Mac, uses it by its own window,
+# updates it to the newest release and removes it, and tries what can go wrong on the way. It
+# uses only what anyone can download, and knows no secrets.
+on:
+  release: { types: [published] }
+  workflow_dispatch:
+    inputs:
+      from: { description: "The released version to begin with", default: "0.3.2" }
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FROM: ${{ inputs.from || '0.3.2' }}
+  RELEASES: https://github.com/NetBlueprints/nexmap/releases
+
+jobs:
+  windows:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Windows, os: windows-2025, part: window }
+          # As if the person's name had spaces and letters that English lacks.
+          - { name: Windows with unusual folders, os: windows-2022, part: window, odd: "1" }
+          - { name: Windows when things go wrong, os: windows-2025, part: cases }
+    defaults:
+      run: { shell: pwsh }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get the older version
+        run: |
+          mkdir dist, out | Out-Null
+          $name = "nexmap-$env:FROM-windows-x86_64-setup.exe"
+          curl.exe -fsSL --retry 3 -o "dist\$name" "$env:RELEASES/download/v$env:FROM/$name"
+          if ($LASTEXITCODE) { exit 1 }
+          Copy-Item -Recurse "crates\library\tests\corpus\v$env:FROM" dist\written
+          $to = (curl.exe -fsSL --retry 3 "$env:RELEASES/latest/download/update.json" | ConvertFrom-Json).version
+          "TO=$to" >> $env:GITHUB_ENV
+      - name: Make the stand-in for the window, and a version from the future
+        if: matrix.part == 'cases'
+        run: |
+          rustup toolchain install 1.100 --profile minimal
+          cargo +1.100 build --locked -p nexmap-update --example update
+          Copy-Item target\debug\examples\update.exe dist\driver.exe
+          'fn main() { println!("NexMap 9.9.9") }' | Set-Content future.rs
+          rustc +1.100 -o dist\future.exe future.rs
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp /DVersion=9.9.9 "/DBinary=$PWD\dist\future.exe" "/DOut=$PWD\dist" packaging\windows\nexmap.iss
+      - name: Use it
+        env: { ODD: "${{ matrix.odd }}" }
+        run: |
+          $env:DIST = "$PWD\dist"; $env:OUT = "$PWD\out"
+          packaging\windows\update-test\${{ matrix.part }}.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "pictures-${{ matrix.part }}-${{ matrix.os }}", path: out, retention-days: 7, if-no-files-found: ignore }
+
+  # One for everything, as there are few of them.
+  mac:
+    name: Mac
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get the older version
+        run: |
+          mkdir dist out
+          name="nexmap-$FROM-macos-arm64.dmg"
+          curl -fsSL --retry 3 -o "dist/$name" "$RELEASES/download/v$FROM/$name"
+          cp -r "crates/library/tests/corpus/v$FROM" dist/written
+          echo "TO=$(curl -fsSL --retry 3 "$RELEASES/latest/download/update.json" | jq -r .version)" >>"$GITHUB_ENV"
+      - name: Make the stand-in for the window
+        run: |
+          rustup toolchain install 1.100 --profile minimal
+          cargo +1.100 build --locked -p nexmap-update --example update
+          cp target/debug/examples/update dist/driver
+      - name: Use its window
+        run: DIST="$PWD/dist" OUT="$PWD/out" bash packaging/macos/update-test/window.sh
+      - name: Try what can go wrong
+        if: success() || failure()
+        run: DIST="$PWD/dist" OUT="$PWD/out" bash packaging/macos/update-test/cases.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: pictures-mac, path: out, retention-days: 7, if-no-files-found: ignore }

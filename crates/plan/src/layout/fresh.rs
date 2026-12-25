@@ -39,6 +39,12 @@ impl<'a> From<&'a Device> for LayoutNode<'a> {
 /// Top-left corners for `nodes`, in order. `links` join nodes by position; links to
 /// nowhere and to the same node are ignored. The same input gives the same result.
 pub fn layout_positions(nodes: &[LayoutNode], links: &[(usize, usize)]) -> Vec<Point> {
+    layout_in_blocks(nodes, links, usize::MAX)
+}
+
+/// The same, with rows of more than `most` broken into several, so that what hangs from
+/// one switch is a block and not a line that goes on for ever.
+pub(crate) fn layout_in_blocks(nodes: &[LayoutNode], links: &[(usize, usize)], most: usize) -> Vec<Point> {
     let mut neighbours: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()];
     for &(a, b) in links {
         if a != b && a < nodes.len() && b < nodes.len() {
@@ -50,7 +56,7 @@ pub fn layout_positions(nodes: &[LayoutNode], links: &[(usize, usize)]) -> Vec<P
         list.sort_unstable();
         list.dedup();
     }
-    let layout = Layout { nodes, neighbours };
+    let layout = Layout { nodes, neighbours, most: most.max(1) };
 
     let mut places = vec![Point::default(); nodes.len()];
     let (mut left, mut top, mut shelf_height) = (0., 0., 0_f64);
@@ -76,6 +82,8 @@ struct Layout<'a> {
     nodes: &'a [LayoutNode<'a>],
     /// Sorted, each neighbour once.
     neighbours: Vec<Vec<usize>>,
+    /// The longest a row may be.
+    most: usize,
 }
 
 type Rows = Vec<Vec<usize>>;
@@ -112,6 +120,7 @@ impl Layout<'_> {
     /// Places one part with its corner at the origin and returns its size.
     fn place_part(&self, part: &[usize], places: &mut [Point]) -> (f64, f64) {
         let rows = self.order_rows(self.rows(part));
+        let rows: Rows = rows.iter().flat_map(|row| row.chunks(self.most)).map(<[usize]>::to_vec).collect();
         // Neighbours cabled to each other stand further apart, for the label between.
         let gap = |a: usize, b: usize| if self.linked(a, b) { COLUMN_GAP * 2. } else { COLUMN_GAP };
         let widths: Vec<f64> = rows

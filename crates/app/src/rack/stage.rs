@@ -35,7 +35,7 @@ use super::{
 use crate::{
     assets::icon,
     audio::{self, Sound},
-    editor::Viewport,
+    editor::{MIN_SCALE, Viewport},
     theme::{MONO, Signal},
     ui::{Tone, badge, eyebrow},
 };
@@ -621,7 +621,7 @@ impl RackDesigner {
         let mut camera = self.camera.borrow_mut();
         let size = camera.bounds.size;
         let at = at.unwrap_or(Point { x: f64::from(size.width) / 2., y: f64::from(size.height) / 2. });
-        camera.view.zoom(factor, at);
+        camera.view.zoom(factor, at, MIN_SCALE);
         camera.auto = false;
         camera.glide = None;
         drop(camera);

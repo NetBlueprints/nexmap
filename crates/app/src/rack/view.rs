@@ -342,7 +342,7 @@ impl RackDesigner {
                 Event::Notice(notice) if notice.refused => this.refuse(notice.text.clone(), cx),
                 Event::Notice(notice) => this.say(notice.text.clone(), Tone::Info, cx),
                 // These are for the diagram.
-                Event::Reveal(_) | Event::Propose(_) | Event::Outgrown => {}
+                Event::Reveal(_) | Event::Propose(_) | Event::Outgrown | Event::Veiled => {}
             }),
             cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {

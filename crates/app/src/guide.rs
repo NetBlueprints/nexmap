@@ -190,7 +190,7 @@ you would expect. Click the drawing, or press <kbd>Esc</kbd>, to give it the key
         out.push('\n');
     }
     out += "On a Mac, <kbd>Cmd</kbd>+<kbd>Ctrl</kbd>+<kbd>F</kbd> is full screen, <kbd>Cmd</kbd>+<kbd>H</kbd> \
-hides NexMap and <kbd>Cmd</kbd>+<kbd>M</kbd> puts the window in the Dock.\n\n## Mouse and touchpad\n\n\
+hides NexMap, <kbd>Cmd</kbd>+<kbd>M</kbd> puts the window in the Dock and <kbd>Cmd</kbd>+<kbd>W</kbd> closes it.\n\n## Mouse and touchpad\n\n\
 | Do this | To |\n| --- | --- |\n";
     for (how, what) in BY_HAND {
         let _ = writeln!(out, "| {how} | {what} |");
@@ -429,7 +429,6 @@ fn heading(code: Code) -> &'static str {
         Code::DuplicateName => "Devices share a name",
         Code::DisconnectedDevice => "A device has no links",
         Code::CabledNotDrawn => "Cabled in the rack, not drawn",
-        Code::PassiveAssets => "Items that need no links",
         Code::MissingPort => "A link uses a port that is gone",
         Code::OverloadedPort => "Several links use one port",
         Code::PortMisfit => "Two ports do not fit",

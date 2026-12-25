@@ -14,7 +14,7 @@ use nexmap_model::{
 };
 
 use crate::{
-    fit,
+    fit::{self, Connector},
     ip::{Cidr, CidrIndex, is_valid_address, parse_host, parse_ip, strip_prefix},
     issue::{Code, Issue},
     slot::Slot,
@@ -578,29 +578,38 @@ fn check_connections(document: &Document, issues: &mut Vec<Issue>) {
         return;
     }
     let linked: HashSet<&Id> = document.links.iter().flat_map(|l| [&l.source_id, &l.target_id]).collect();
-    let cabled: HashSet<&Id> =
-        document.rack_cables.iter().flat_map(|c| [&c.a_end.device_id, &c.b_end.device_id]).collect();
-    let mut passive = 0;
+    // A power cord or a console cable is no link that is missing from the diagram.
+    let network = |at: &PortRef| {
+        let port = document
+            .devices
+            .get(at.device_id.as_str())
+            .and_then(|d| Some((d, d.interface(at.iface_id.as_str())?)));
+        port.is_none_or(|(d, p)| {
+            !matches!(fit::bare_connector(d, p), Connector::Power(_) | Connector::Console(_) | Connector::Usb)
+        })
+    };
+    let cabled: HashSet<&Id> = document
+        .rack_cables
+        .iter()
+        .flat_map(|c| [&c.a_end, &c.b_end])
+        .filter(|end| !linked.contains(&end.device_id) && network(end))
+        .map(|end| &end.device_id)
+        .collect();
     // Parked devices are not on the diagram yet, and the diagram offers to add them.
     for device in document.devices.iter().filter(|d| !linked.contains(&d.id) && !is_parked(d)) {
         let name = display_name(device);
+        // What is only in the rack needs none.
         if !expects_logical_links(device) {
-            passive += 1;
-        } else if cabled.contains(&device.id) {
-            let message = format!("{name} is cabled in the rack but has no link in the diagram.");
+            continue;
+        }
+        if cabled.contains(&device.id) {
+            let message = format!(
+                "{name} is cabled in the rack but has no link on the diagram. Draw the link, or say that it is only in the rack."
+            );
             issues.push(Issue::new(Code::CabledNotDrawn, message, [&device.id]));
         } else {
             issues.push(Issue::new(Code::DisconnectedDevice, format!("{name} has no links."), [&device.id]));
         }
-    }
-    if passive > 0 {
-        let what = if passive == 1 {
-            "1 power, cable or panel item is"
-        } else {
-            &format!("{passive} power, cable and panel items are")
-        };
-        let message = format!("{what} not expected to have network links.");
-        issues.push(Issue::new(Code::PassiveAssets, message, []));
     }
 }
 

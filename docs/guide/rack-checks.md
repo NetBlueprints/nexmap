@@ -78,6 +78,7 @@ The diagram says what should be joined. The cables say what is. Choose **Drawn a
 | **Goes nowhere** | The cable does not reach a device at both ends | **Remove cable**, or finish the run |
 | **Not in a rack** | One end is not in a rack, so there is no cabling to compare | Nothing |
 | **Power** | A power cord, which a diagram does not show | Nothing |
+| **Console or USB** | A cable for setting up or for a keyboard, which it does not show either | Nothing |
 
 If a cable takes [something in between](rack-cabling.md#something-in-between), **Patch** asks what. **Settle all** adds what is missing on either side, or corrects the ports. It never removes anything. If two lines want one port, it leaves the second for you.
 

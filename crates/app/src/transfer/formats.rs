@@ -9,7 +9,10 @@ use std::{
 use gpui_kit::{Image, ImageFormat, SharedString};
 use jiff::{Timestamp, tz::TimeZone};
 use nexmap_art::Icon;
-use nexmap_engine::{LengthUnit, topology::display_name};
+use nexmap_engine::{
+    LengthUnit,
+    topology::{Belongs, display_name},
+};
 use nexmap_export::{
     Export, Stamp,
     config::{self, Configs, Fit, Syntax},
@@ -19,7 +22,7 @@ use nexmap_export::{
     file_name,
     labels::{self, CustomSheet, Fields, Job, JobOptions, LabelScope, Sheet, Stock, Style},
     package::{self, PackageOptions},
-    pages::{self, Pages, PdfOptions},
+    pages::{self, PageInfo, Pages, PdfOptions},
     racks::{self, ElevationOptions},
     sheet::{Page, Paper},
     viewer,
@@ -296,6 +299,11 @@ pub struct Choices {
     pub paper: Paper,
     pub landscape: bool,
     pub pages: Pages,
+    /// Which page of a PDF the preview shows, from 0.
+    pub page: usize,
+    /// Devices on the diagram that belong only in a rack. They are left out only when a
+    /// person says so here, whatever the view shows.
+    pub rack_gear: bool,
     pub rear: bool,
     pub cables: bool,
     pub names: bool,
@@ -333,6 +341,8 @@ impl Default for Choices {
             paper: Paper::A4,
             landscape: true,
             pages: Pages::Auto,
+            page: 0,
+            rack_gear: true,
             rear: true,
             cables: true,
             names: true,
@@ -358,6 +368,12 @@ impl Default for Choices {
             by_kind: None,
         }
     }
+}
+
+/// Devices that are on the diagram and belong only in a rack.
+pub fn rack_only(design: &Document) -> impl Iterator<Item = &Id> {
+    let devices = design.devices.iter().filter(|d| !d.is_parked());
+    devices.filter(|d| Belongs::of(d) == Belongs::Rack).map(|d| &d.id)
 }
 
 const DARK: [u8; 3] = [0x0f, 0x0f, 0x0f];
@@ -391,9 +407,27 @@ impl Choices {
         }
     }
 
+    /// The scope, without rack-only gear where that is not wanted.
+    fn drawn_scope(&self, design: &Document) -> Scope {
+        let scope = self.scope(design);
+        if self.rack_gear {
+            return scope;
+        }
+        let gone: HashSet<&Id> = rack_only(design).collect();
+        if gone.is_empty() {
+            return scope;
+        }
+        let devices = design.devices.ids().filter(|id| !gone.contains(id));
+        let all = devices.chain(design.objects.ids());
+        Scope::Only(match scope {
+            Scope::Whole => all.cloned().collect(),
+            Scope::Only(ids) => all.filter(|id| ids.contains(*id)).cloned().collect(),
+        })
+    }
+
     fn diagram(&self, design: &Document) -> DiagramOptions {
         DiagramOptions {
-            scope: self.scope(design),
+            scope: self.drawn_scope(design),
             labels: self.labels,
             colour_by: self.colour_by,
             risks: self.risks,
@@ -623,6 +657,13 @@ pub enum View {
         paper: Option<f32>,
         caption: Option<&'static str>,
     },
+    /// One page of a PDF, and what is on the others.
+    Pages {
+        shown: Shown,
+        paper: Option<f32>,
+        pages: Arc<Vec<PageInfo>>,
+        at: usize,
+    },
     Document {
         outline: Arc<Outline>,
         picture: Option<Shown>,
@@ -711,11 +752,20 @@ pub fn view(design: &Document, choices: &Choices) -> Result<View, String> {
                 "In the page, the drawing pans and zooms, and a click on a device shows its details.",
             ),
         },
-        Kind::Pdf => View::Picture {
-            shown: sketch(design, choices)?,
-            paper: shape(choices.landscape),
-            caption: Some("The whole diagram. In the file it is spread over as many pages as it needs."),
-        },
+        Kind::Pdf => {
+            let page = Page { paper: choices.paper, landscape: choices.landscape };
+            let print = PdfOptions { page, pages: choices.pages };
+            let (width, height) = page.size();
+            let scale = PREVIEW / width.max(height);
+            let made = pages::preview(design, &choices.diagram(design), &print, choices.page, scale)
+                .map_err(|e| e.to_string())?;
+            View::Pages {
+                shown: Shown::png(made.png).ok_or("The preview could not be drawn.")?,
+                paper: shape(choices.landscape),
+                pages: Arc::new(made.pages),
+                at: made.at,
+            }
+        }
         Kind::RackDrawing => {
             let paged = choices.rack_picture == RackPicture::Pdf;
             View::Picture {

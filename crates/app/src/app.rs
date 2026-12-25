@@ -61,6 +61,7 @@ pub fn init(cx: &mut App) {
                 ("cmd-h", Box::new(HideApp)),
                 ("cmd-alt-h", Box::new(HideOthers)),
                 ("cmd-m", Box::new(Minimise)),
+                ("cmd-w", Box::new(CloseWindow)),
                 ("cmd-ctrl-f", Box::new(ToggleFullScreen)),
             ],
         );
@@ -549,6 +550,7 @@ impl Shell {
     pub(crate) fn listen(&self, el: Div, cx: &mut Context<Self>) -> Div {
         // Quitting closes the window, which waits for the last edits to be stored.
         el.on_action(cx.listener(|this, _: &Quit, window, cx| this.close(window, cx)))
+            .on_action(cx.listener(|this, _: &CloseWindow, window, cx| this.close(window, cx)))
             .on_action(cx.listener(|this, _: &OpenPalette, window, cx| this.open_palette(window, cx)))
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings(window, cx)))
             .on_action(
@@ -575,6 +577,13 @@ impl Shell {
             .on_action(cx.listener(|this, _: &NewProject, window, cx| this.begin(None, window, cx)))
             .on_action(cx.listener(|this, _: &NewDiagram, window, cx| {
                 this.begin(Some(Making::Network), window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &StartExample, window, cx| {
+                if this.is_busy(window, cx) || this.presentation().is_some() {
+                    return;
+                }
+                this.keep(cx);
+                this.create_as(nexmap_plan::practice::design(), Some(Making::Network), window, cx);
             }))
             .on_action(cx.listener(|this, _: &NewRackDesign, window, cx| {
                 this.begin(Some(Making::Racks), window, cx);

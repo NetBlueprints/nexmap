@@ -76,11 +76,7 @@ This page lists what [Checks](checking-your-design.md) and Health can say, what 
 
 ### A device has no links
 
-*Printer has no links.* Note. Join it, unless you are still drawing.
-
-### Items that need no links
-
-*3 power, cable and panel items are not expected to have network links.* Note. It says only that UPS units, patch panels, racks and cable managers were left out of the count.
+*Printer has no links.* Note. Join it, unless you are still drawing. Panels, power strips and other gear that is only in the rack needs none, and is not reported. If this device is only in the rack, say so under [Belongs](devices.md#network-rack-or-both).
 
 ### A link has a loose end
 
@@ -128,7 +124,7 @@ NexMap does not let you make such a cable. One can come from an older file or an
 
 ### Cabled in the rack, not drawn
 
-*SW-1 is cabled in the rack but has no link in the diagram.* Note. See [Compare the diagram with the cabling](rack-checks.md#compare-the-diagram-with-the-cabling).
+*SW-1 is cabled in the rack but has no link on the diagram. Draw the link, or say that it is only in the rack.* Note. You say that under [Belongs](devices.md#network-rack-or-both). For all of them at once, see [Compare the diagram with the cabling](rack-checks.md#compare-the-diagram-with-the-cabling).
 
 ## Places
 

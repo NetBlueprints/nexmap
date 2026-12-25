@@ -2,7 +2,7 @@
   "schemaVersion": 10,
   "minReader": 8,
   "madeWith": "nexmap-desktop",
-  "appVersion": "0.3.3",
+  "appVersion": "0.4.0",
   "project": {
     "id": "project-old-depot",
     "name": "Old depot",
@@ -900,7 +900,7 @@
       "weightKg": 4.5,
       "depthMm": 320,
       "rackAccessory": "cable-manager",
-      "topologyRole": "logical",
+      "topologyRole": "both",
       "priceUsd": 1299.99,
       "airflow": "side",
       "powerFeed": "AB",

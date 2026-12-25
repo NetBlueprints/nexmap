@@ -291,6 +291,8 @@ impl Shell {
         self.enter(None, session, making.map(Making::side), window, cx);
         if let Stage::Design(design) = &mut self.stage {
             design.joined = making == Some(Making::Both);
+            // Only the example that has something to find goes on from here.
+            design.diagram.update(cx, |diagram, cx| diagram.start_lesson(window, cx));
         }
         self.tell_sides(cx);
         match Store::global(cx) {

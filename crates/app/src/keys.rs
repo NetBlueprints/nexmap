@@ -12,6 +12,7 @@ actions!(
         NewProject,
         NewDiagram,
         NewRackDesign,
+        StartExample,
         OpenFile,
         OpenDiagram,
         OpenRacks,
@@ -39,6 +40,7 @@ actions!(
         HideApp,
         HideOthers,
         ShowAll,
+        CloseWindow,
         Quit,
     ]
 );

@@ -6,6 +6,10 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
+use nexmap_engine::{
+    fit::is_stack_link,
+    topology::{Belongs, stacks_as_one},
+};
 use nexmap_model::{Device, DeviceType, Document, Id, Link, Point, PortRef};
 
 use crate::{
@@ -47,7 +51,22 @@ pub fn plan_with(
     document: &Document,
     layout: impl FnOnce(&[&Device], &[(usize, usize)]) -> Vec<Point>,
 ) -> DiagramPlan {
-    let waiting: Vec<&Device> = waiting(document).collect();
+    plan_from(document, waiting(document).collect(), layout)
+}
+
+/// Plans to put these devices on the diagram, whatever they are. Each stays one device:
+/// one that would be only in its rack belongs to both from then on.
+pub fn plan_these(document: &Document, ids: &HashSet<Id>) -> DiagramPlan {
+    let chosen = document.devices.iter().filter(|d| is_parked(d) && ids.contains(&d.id)).collect();
+    let plan = plan_from(document, chosen, arrange);
+    DiagramPlan { between: Vec::new(), ..plan }
+}
+
+fn plan_from(
+    document: &Document,
+    waiting: Vec<&Device>,
+    layout: impl FnOnce(&[&Device], &[(usize, usize)]) -> Vec<Point>,
+) -> DiagramPlan {
     let index: HashMap<&Id, usize> = waiting.iter().enumerate().map(|(i, d)| (&d.id, i)).collect();
     let on_diagram =
         |id: &Id| document.devices.get(id.as_str()).filter(|d| index.contains_key(&d.id) || !is_parked(d));
@@ -77,9 +96,13 @@ pub fn plan_with(
     if waiting.is_empty() {
         return DiagramPlan { between, ..DiagramPlan::default() };
     }
-    let ends = document.links.iter().chain(&links).map(|l| (&l.source_id, &l.target_id));
-    let joined: Vec<(usize, usize)> =
-        ends.filter_map(|(a, b)| Some((*index.get(a)?, *index.get(b)?))).filter(|(a, b)| a != b).collect();
+    let ends = document.links.iter().chain(&links).map(|l| (l, &l.source_id, &l.target_id));
+    let joined: Vec<(usize, usize, bool)> = ends
+        .filter_map(|(link, a, b)| Some((*index.get(a)?, *index.get(b)?, is_stack_link(document, link))))
+        .filter(|(a, b, _)| a != b)
+        .collect();
+    // The switches of a stack stand side by side.
+    let joined = stacks_as_one(waiting.len(), &joined);
     let mut points = layout(&waiting, &joined);
     points.resize(waiting.len(), Point::default());
 
@@ -110,7 +133,12 @@ impl DiagramPlan {
         let layer = home_layer(document);
         let mut count = 0;
         for (id, place) in &self.places {
-            let found = document.devices.update(id.as_str(), |d| (d.x, d.y) = (place.x, place.y));
+            let found = document.devices.update(id.as_str(), |d| {
+                (d.x, d.y) = (place.x, place.y);
+                if !belongs_on_diagram(d) {
+                    d.topology_role = Some(Belongs::Both.role());
+                }
+            });
             count += usize::from(found.is_some());
         }
         let links = self.links.iter().chain(&self.between);
@@ -276,6 +304,22 @@ mod tests {
     fn place(doc: &Document, id: &str) -> (f64, f64) {
         let d = doc.devices.get(id).unwrap();
         (d.x, d.y)
+    }
+
+    #[test]
+    fn one_device_is_put_on_the_diagram_and_stays_one_device() {
+        let mut doc = doc(vec![cable("1", ("fw", "fw-0"), ("sw", "sw-1"))]);
+        let count = doc.devices.len();
+        let plan = plan_these(&doc, &HashSet::from(["ups".into(), "fw".into()]));
+        assert_eq!((plan.places.len(), plan.links.len()), (2, 0), "the switch is not on it yet");
+        plan.apply(&mut doc);
+        assert_eq!(doc.devices.len(), count);
+        assert_ne!(place(&doc, "ups").0, PARKED);
+        assert_eq!(Belongs::of(doc.devices.get("ups").unwrap()), Belongs::Both);
+        assert_eq!(doc.devices.get("fw").unwrap().topology_role, None, "nothing that needs no saying");
+        assert_eq!(doc.devices.get("ups").unwrap().rack_id, Some("r1".into()));
+        let then = plan_these(&doc, &HashSet::from(["sw".into()]));
+        assert_eq!((then.places.len(), then.links.len()), (1, 1), "joined as it is cabled");
     }
 
     #[test]

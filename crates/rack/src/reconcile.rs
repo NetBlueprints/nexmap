@@ -12,7 +12,7 @@ use crate::{
     gear::{belongs_on_diagram, home_layer, is_parked},
     patching::plan_patches,
     schedules::Scope,
-    trace::{Circuit, Comparison, Missing, compare_with_diagram},
+    trace::{Carries, Circuit, Comparison, Missing, compare_with_diagram},
 };
 
 /// How the drawing and the cabling stand to each other on one line.
@@ -31,6 +31,8 @@ pub enum State {
     NotRacked,
     /// A power run. A network diagram never shows those.
     Power,
+    /// A console or USB cable, which it never shows either.
+    Console,
 }
 
 impl State {
@@ -43,6 +45,7 @@ impl State {
             Self::Agrees => "Agrees",
             Self::NotRacked => "Not in a rack",
             Self::Power => "Power",
+            Self::Console => "Console or USB",
         }
     }
 
@@ -347,10 +350,14 @@ pub fn lines(document: &Document, scope: Scope) -> Vec<Line> {
     }
     for run in power.iter().filter(|r| in_scope(&[&r.a.device_id, &r.b.device_id])) {
         out.push(Line {
-            state: State::Power,
+            state: if run.carries == Carries::Power { State::Power } else { State::Console },
             from: port(&run.a),
             to: port(&run.b),
-            detail: "A network diagram does not show power.".into(),
+            detail: match run.carries {
+                Carries::Power => "A network diagram does not show power.",
+                _ => "A network diagram does not show these.",
+            }
+            .into(),
             link: None,
             cables: run.cables.clone(),
             ways: Vec::new(),

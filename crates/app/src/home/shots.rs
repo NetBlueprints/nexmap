@@ -33,9 +33,17 @@ type Set = fn(&mut Home, &mut Window, &mut Context<Home>);
 pub fn shots() -> Vec<Shot> {
     let wide = (1440., 900.);
     let small = (880., 600.);
-    let list: [(&str, (f32, f32), Set); 34] = [
+    let list: [(&str, (f32, f32), Set); 35] = [
         ("home-overview", wide, |_, _, _| {}),
         ("home-overview-tall", (1440., 1240.), |_, _, _| {}),
+        ("home-overview-protected", (1180., 800.), |home, _, _| {
+            edit(home, |data| {
+                for p in data.projects.iter_mut().take(2) {
+                    let p = Arc::make_mut(p);
+                    (p.protected, p.open_issues) = (true, None);
+                }
+            });
+        }),
         ("home-overview-clear", wide, |home, _, _| {
             edit(home, |data| {
                 data.tasks.clear();

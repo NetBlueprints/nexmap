@@ -585,7 +585,8 @@ impl ImportWindow {
                     Some(_) => Vec::new(),
                 };
                 if cases.is_empty() {
-                    settle_new_links(&design, &mut changed, answers.as_deref().unwrap_or_default());
+                    let answers = answers.as_deref().unwrap_or_default();
+                    editor::with_room(&mut changed, |d| settle_new_links(&design, d, answers));
                 }
                 Ok((preview, changed, applied, cases, answers.unwrap_or_default()))
             })
@@ -614,7 +615,7 @@ impl ImportWindow {
                                     // The design moved on, so the changes are made to it as it is now.
                                     let before = design.clone();
                                     preview.apply(design);
-                                    settle_new_links(&before, design, &answers);
+                                    editor::with_room(design, |d| settle_new_links(&before, d, &answers));
                                 }
                             })
                         });

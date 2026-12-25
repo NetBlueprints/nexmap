@@ -90,6 +90,10 @@ impl Canvas {
                     .into_any_element(),
             );
         }
+        // What the drawing asks for comes first.
+        if self.asking.is_none() {
+            out.extend(self.site_bar(width, cx));
+        }
         if self.stress.is_some() {
             out.push(self.stress_bar(cx));
         } else {
@@ -150,6 +154,9 @@ impl Canvas {
                     .toggled(self.blueprint),
             )
             .child(self.act("tidy", Icon::Tidy, "Tidy up", Box::new(TidyUp)).disabled(testing))
+            .when(!self.session.read(cx).document().locations.is_empty(), |el| {
+                el.child(self.act("sites", Icon::Location, "Overview of sites", Box::new(ShowSites)))
+            })
             .child(
                 icon_button("colour-by", Icon::ColourBy, "Colour by")
                     .selected(by.is_some())
@@ -192,7 +199,11 @@ impl Canvas {
             left || top || right || shown.y + shown.height < b.y + b.height - 1.
         });
         let show_map = self.minimap && out_of_sight && height > 340. && width > 520.;
-        let percent = format!("{}%", (self.scale() * 100.).round());
+        let percent = match self.scale() * 100. {
+            tiny if tiny < 0.1 => "<0.1%".to_owned(),
+            small if small < 1. => format!("{small:.1}%"),
+            scale => format!("{}%", scale.round()),
+        };
         let zoom = afloat(cx)
             .id("zoom")
             .role(Role::Toolbar)
@@ -229,6 +240,7 @@ impl Canvas {
             .items_end()
             .gap_2()
             .when(show_map, |el| el.child(self.map(cx)))
+            .children(self.left_out(cx))
             .child(zoom)
             .into_any_element()
     }
@@ -763,12 +775,17 @@ fn draw_map(
         window.paint_quad(fill(place(zone.area), line));
     }
     // On a big design many devices fall on the same dot, which is drawn once.
-    let mut drawn: HashSet<(i32, i32)> = HashSet::new();
+    // Thousands of dots need no finer grid than their own size.
+    let step = if scene.nodes.len() > 1500 { 3. } else { 2. };
+    let across = (MAP.0 / step) as usize + 2;
+    let mut drawn = vec![false; across * ((MAP.1 / step) as usize + 2)];
     let side = ((34. * view.scale) as f32).clamp(1.5, 7.);
     for node in &scene.nodes {
         let c = view.to_screen(node.tile.center());
         let chosen = !selection.is_empty() && selection.contains(&node.id);
-        if !drawn.insert(((c.x / 2.) as i32, (c.y / 2.) as i32)) && !chosen {
+        let cell = (c.y / step).max(0.) as usize * across + ((c.x / step).max(0.) as usize).min(across - 1);
+        let first = drawn.get_mut(cell).is_none_or(|d| !std::mem::replace(d, true));
+        if !first && !chosen {
             continue;
         }
         let at = bounds.origin + point(px(c.x as f32), px(c.y as f32));

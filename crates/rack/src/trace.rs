@@ -3,7 +3,10 @@
 
 use std::collections::{HashMap, HashSet};
 
-use nexmap_engine::fit::{self, connector, fits_directly};
+use nexmap_engine::{
+    fit::{self, Connector, bare_connector, connector, fits_directly},
+    topology::Belongs,
+};
 use nexmap_model::{Device, Document, Face, Id, Interface, PortRef, RackCable};
 
 use crate::{
@@ -200,9 +203,19 @@ impl<'a> Wiring<'a> {
             let Some(far) = trace.far_end().cloned() else { continue };
             found.insert(start.clone());
             found.insert(far.clone());
-            let power = [start, &far].iter().any(|p| self.port(p).is_some_and(|(d, i)| is_power_port(d, i)));
+            let ends = [self.port(start), self.port(&far)];
+            let power = ends.iter().flatten().any(|(d, i)| is_power_port(d, i));
+            let plug = |(d, i): &(&Device, &Interface)| match bare_connector(d, i) {
+                Connector::Stack(_) => Some(Carries::Stack),
+                Connector::Console(_) | Connector::Usb => Some(Carries::Console),
+                _ => None,
+            };
+            let carries = match power {
+                true => Carries::Power,
+                false => ends.iter().flatten().find_map(plug).unwrap_or(Carries::Frames),
+            };
             let cables = trace.cables().cloned().collect();
-            out.push(Circuit { a: start.clone(), b: far, cables, hops: trace.hops.len(), power });
+            out.push(Circuit { a: start.clone(), b: far, cables, hops: trace.hops.len(), carries });
         }
         out
     }
@@ -222,8 +235,25 @@ pub struct Circuit {
     pub cables: Vec<Id>,
     /// Ports passed, both ends included. 2 is a direct cable.
     pub hops: usize,
-    /// Has a power outlet at either end.
-    pub power: bool,
+    pub carries: Carries,
+}
+
+/// What runs over a cable, as far as the network goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Carries {
+    Frames,
+    /// It makes one switch of two.
+    Stack,
+    Power,
+    /// A console or USB: for a person or a keyboard, and no network.
+    Console,
+}
+
+impl Carries {
+    /// Whether a network diagram shows it.
+    pub fn is_network(self) -> bool {
+        matches!(self, Self::Frames | Self::Stack)
+    }
 }
 
 /// Why a link in the diagram has no cabling behind it.
@@ -270,7 +300,13 @@ pub(crate) fn compare(fleet: &Fleet, circuits: Vec<Circuit>) -> Comparison {
     for (i, circuit) in circuits.iter().enumerate() {
         by_port.insert(&circuit.a, i);
         by_port.insert(&circuit.b, i);
-        by_pair.entry(pair(&circuit.a.device_id, &circuit.b.device_id)).or_default().push_back(i);
+        // A power cord is no answer to a link of the network, such as that of a UPS with an
+        // address. For gear that is only in the rack, a link can mean nothing else.
+        let only_in_rack =
+            |at: &PortRef| fleet.device(&at.device_id).is_some_and(|d| Belongs::of(d) == Belongs::Rack);
+        if circuit.carries.is_network() || only_in_rack(&circuit.a) || only_in_rack(&circuit.b) {
+            by_pair.entry(pair(&circuit.a.device_id, &circuit.b.device_id)).or_default().push_back(i);
+        }
     }
     let touched: HashSet<&Id> =
         document.rack_cables.iter().flat_map(|c| [&c.a_end.device_id, &c.b_end.device_id]).collect();
@@ -322,7 +358,7 @@ pub(crate) fn compare(fleet: &Fleet, circuits: Vec<Circuit>) -> Comparison {
     out.loose_cables = document.rack_cables.iter().filter(|c| !in_a_run.contains(&c.id)).count();
     for (circuit, used) in circuits.into_iter().zip(used) {
         if !used {
-            (if circuit.power { &mut out.power } else { &mut out.not_drawn }).push(circuit);
+            (if circuit.carries.is_network() { &mut out.not_drawn } else { &mut out.power }).push(circuit);
         }
     }
     out

@@ -1,7 +1,7 @@
 //! Taking a design out of NexMap and bringing things in: the export and import
 //! windows, the project's password, and the jobs that outlive them.
 
-mod bits;
+pub(crate) mod bits;
 mod export;
 mod formats;
 mod import;
@@ -739,8 +739,7 @@ impl Transfer {
 
 /// Where the first file goes: documents, or failing that home.
 pub(crate) fn first_folder() -> PathBuf {
-    let home = std::env::home_dir().unwrap_or_default();
-    Some(home.join("Documents")).filter(|p| p.is_dir()).unwrap_or(home)
+    nexmap_library::documents().unwrap_or_default()
 }
 
 impl Render for Transfer {

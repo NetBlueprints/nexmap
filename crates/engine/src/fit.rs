@@ -980,6 +980,12 @@ pub fn link_between(document: &Document, link: &Link) -> Option<Between> {
         .filter(|b| link.as_is != Some(true) || !b.is_settled(Some(&CableKind::Breakout)))
 }
 
+/// Whether a link is a stacking cable, which makes one switch of two.
+pub fn is_stack_link(document: &Document, link: &Link) -> bool {
+    link_ends(|id| document.devices.get(id.as_str()), link)
+        .is_some_and(|(a, b)| [a, b].iter().any(|(d, p)| matches!(bare_connector(d, p), Connector::Stack(_))))
+}
+
 /// The kind of cable a link is: what somebody said of the patch cable between the same two
 /// ports, else what the type of the link says, else what the ports take.
 pub fn link_kind(document: &Document, link: &Link, cable: Option<&RackCable>) -> Option<CableKind> {

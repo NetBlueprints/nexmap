@@ -18,6 +18,7 @@ These work on every screen. Those about a project need one to be open.
 | New project | <kbd>Ctrl</kbd>+<kbd>N</kbd> | <kbd>Cmd</kbd>+<kbd>N</kbd> |
 | New network diagram | - | - |
 | New rack design | - | - |
+| Find the mistake: a guided example | - | - |
 | Open a file | <kbd>Ctrl</kbd>+<kbd>O</kbd> | <kbd>Cmd</kbd>+<kbd>O</kbd> |
 | Go to the project library | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>H</kbd> | <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>H</kbd> |
 | Go to the diagram | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd> | <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd> |
@@ -76,6 +77,8 @@ These work in the network diagram.
 | Space out down | - | - |
 | Tidy up | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>L</kbd> | <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>L</kbd> |
 | Arrange in rows | - | - |
+| Show or hide rack-only gear | - | - |
+| Show the whole design again | - | - |
 | Add a device | <kbd>A</kbd> | <kbd>A</kbd> |
 | Add a backup beside it | - | - |
 | Add a task about this device | - | - |
@@ -126,6 +129,8 @@ These work in the network diagram.
 | Show the VLANs | - | - |
 | Show the racks as a table | - | - |
 | Show the places | - | - |
+| Overview of sites | <kbd>O</kbd> | <kbd>O</kbd> |
+| Tidy by site | - | - |
 | Starter configuration | - | - |
 | Ports and parts of the device | - | - |
 | Make labels | - | - |
@@ -271,7 +276,7 @@ These format the text of a note or a description.
 | Underline | <kbd>Ctrl</kbd>+<kbd>U</kbd> | <kbd>Cmd</kbd>+<kbd>U</kbd> |
 | Code in the line | <kbd>Ctrl</kbd>+<kbd>E</kbd> | <kbd>Cmd</kbd>+<kbd>E</kbd> |
 
-On a Mac, <kbd>Cmd</kbd>+<kbd>Ctrl</kbd>+<kbd>F</kbd> is full screen, <kbd>Cmd</kbd>+<kbd>H</kbd> hides NexMap and <kbd>Cmd</kbd>+<kbd>M</kbd> puts the window in the Dock.
+On a Mac, <kbd>Cmd</kbd>+<kbd>Ctrl</kbd>+<kbd>F</kbd> is full screen, <kbd>Cmd</kbd>+<kbd>H</kbd> hides NexMap, <kbd>Cmd</kbd>+<kbd>M</kbd> puts the window in the Dock and <kbd>Cmd</kbd>+<kbd>W</kbd> closes it.
 
 ## Mouse and touchpad
 

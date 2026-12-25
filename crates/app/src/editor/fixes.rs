@@ -206,7 +206,7 @@ pub fn apply(document: &mut Document, issue: &Issue) {
                         _ => None,
                     };
                     if let Some(way) = first {
-                        settle_link(document, id, Some(&way));
+                        super::with_room(document, |d| settle_link(d, id, Some(&way)));
                     }
                 }
                 if document.rack_cables.contains(id.as_str()) {

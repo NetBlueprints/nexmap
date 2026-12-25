@@ -12,7 +12,7 @@ use gpui_kit::{
     *,
 };
 use nexmap_art::{Icon, Scene};
-use nexmap_export::{document::Section, labels::Sheet};
+use nexmap_export::{document::Section, labels::Sheet, pages::PageInfo};
 use nexmap_plan::redact::Dropped;
 
 use super::{
@@ -39,6 +39,8 @@ struct Easel {
     paper: Option<f32>,
     /// See-through, so a pattern shows behind it.
     clear: bool,
+    /// The picture is the whole page, margins and all.
+    whole: bool,
     edge: Hsla,
     check: Hsla,
 }
@@ -49,7 +51,7 @@ impl Easel {
         if let Some(share) = self.paper {
             room = fitted(bounds, share * 1000., 1000.);
             window.paint_quad(quad(room, px(2.), rgb(0xffffff), px(1.), self.edge, BorderStyle::Solid));
-            let margin = room.size.width.min(room.size.height) * 0.05;
+            let margin = room.size.width.min(room.size.height) * if self.whole { 0. } else { 0.05 };
             room = Bounds::new(
                 room.origin + point(margin, margin),
                 size(room.size.width - margin * 2., room.size.height - margin * 2.),
@@ -119,6 +121,10 @@ impl ExportWindow {
                     )
                     .into_any_element()
             }
+            View::Pages { shown, paper, pages, at } => {
+                let picture = self.render_picture(&shown, paper, window, cx);
+                self.render_pages(picture, &pages, at, cx).into_any_element()
+            }
             View::Document { outline, picture } => {
                 let picture = picture.and_then(|shown| self.painted(&shown, window, cx));
                 render_document(&outline, picture, cx).into_any_element()
@@ -152,6 +158,122 @@ impl ExportWindow {
         }
     }
 
+    /// A page of a PDF, with the way to the others and how large its names are on paper.
+    fn render_pages(
+        &self,
+        picture: AnyElement,
+        pages: &[PageInfo],
+        at: usize,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let count = pages.len();
+        let page = pages.get(at);
+        let title = page.map_or(String::new(), |p| p.title.clone());
+        let size = |points: f64| {
+            // Down, so that it never promises more than there is.
+            if points < 1. { "less than 1 pt".to_owned() } else { format!("{} pt", points.floor()) }
+        };
+        let (tone, words) = match page.and_then(|p| Some((p.points?, p.is_too_small()))) {
+            Some((points, true)) => {
+                (Tone::Warning, format!("Names print at {}, too small to read", size(points)))
+            }
+            Some((points, false)) => (Tone::Good, format!("Names print at {}", size(points))),
+            None => (Tone::Neutral, "Text prints at 8 pt".into()),
+        };
+        let small = pages.iter().filter(|p| p.is_too_small()).count();
+        let others = (small > 0 && count > 1).then(|| {
+            let what = if small == 1 { "One page is".to_owned() } else { format!("{small} pages are") };
+            format!("{what} too small to read. Try larger paper, or split more finely.")
+        });
+        let next_small =
+            pages.iter().enumerate().filter(|(_, p)| p.is_too_small()).map(|(i, _)| i).collect::<Vec<_>>();
+        let next_small = next_small.iter().find(|i| **i > at).or(next_small.first()).copied();
+        let turn = |id: &'static str, glyph, name: &'static str, to: Option<usize>| {
+            use gpui_kit::component::Disableable as _;
+            icon_button(id, glyph, name).disabled(to.is_none()).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    if let Some(to) = to {
+                        this.turn_to(to, cx);
+                    }
+                },
+            ))
+        };
+        let (before, after) = (
+            turn("pdf-before", Icon::ChevronLeft, "Page before", at.checked_sub(1)),
+            turn("pdf-after", Icon::ChevronRight, "Next page", Some(at + 1).filter(|n| *n < count)),
+        );
+        let muted = cx.theme().muted_foreground;
+        div()
+            .id("pdf-pages")
+            .size_full()
+            .flex()
+            .flex_col()
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                let to = match event.keystroke.key.as_str() {
+                    "left" | "pageup" => at.saturating_sub(1),
+                    "right" | "pagedown" => (at + 1).min(count.saturating_sub(1)),
+                    "home" => 0,
+                    "end" => count.saturating_sub(1),
+                    _ => return,
+                };
+                this.turn_to(to, cx);
+                cx.stop_propagation();
+            }))
+            .child(div().flex_1().min_h_0().px_5().pt_5().pb_3().child(picture))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap_3()
+                    .px_4()
+                    .pb_2()
+                    .child(
+                        div().flex_1().min_w_0().child(div().text_sm().truncate().child(title)).child(
+                            div()
+                                .id("pdf-size")
+                                .role(Role::Status)
+                                .aria_label(words.clone())
+                                .flex()
+                                .items_center()
+                                .gap_1p5()
+                                .child(div().flex_none().size(px(6.)).rounded_full().bg(tone.colour(cx)))
+                                .child(quiet(words, cx)),
+                        ),
+                    )
+                    .when(count > 1, |el| {
+                        el.child(
+                            div()
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .gap_1()
+                                .child(before)
+                                .child(mono(format!("{} / {count}", at + 1)).text_color(muted))
+                                .child(after),
+                        )
+                    }),
+            )
+            .children(others.map(|text| {
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap_2()
+                    .px_4()
+                    .pb_2()
+                    .child(icon(Icon::Warning).size(px(14.)).text_color(Tone::Warning.colour(cx)))
+                    .child(quiet(text, cx).flex_1().min_w_0())
+                    .children(next_small.filter(|to| *to != at).map(|to| {
+                        Button::new("pdf-small")
+                            .ghost()
+                            .xsmall()
+                            .label("Show it")
+                            .on_click(cx.listener(move |this, _, _, cx| this.turn_to(to, cx)))
+                    }))
+            }))
+    }
+
     fn render_picture(
         &mut self,
         shown: &Shown,
@@ -166,7 +288,11 @@ impl ExportWindow {
             shown,
             image,
             paper,
-            clear: self.choices.ground == Ground::Clear && self.choices.projection != Drawn::Blueprint,
+            // A page is on paper whatever is behind the drawing.
+            clear: self.choices.kind != Kind::Pdf
+                && self.choices.ground == Ground::Clear
+                && self.choices.projection != Drawn::Blueprint,
+            whole: self.choices.kind == Kind::Pdf,
             edge: cx.theme().border,
             check: cx.theme().muted,
         };
@@ -462,7 +588,15 @@ impl ExportWindow {
         let sheet = self.choices.label.sheet();
         let first = page == 0;
         let (theme, spark) = (cx.theme(), Signal::of(cx).spark);
-        let easel = Easel { shown, image, paper: None, clear: false, edge: theme.border, check: theme.muted };
+        let easel = Easel {
+            shown,
+            image,
+            paper: None,
+            clear: false,
+            whole: false,
+            edge: theme.border,
+            check: theme.muted,
+        };
         let (start, over, place) = (self.choices.label.start, self.over, self.sheet.clone());
         let ring = self.sheet_focus.is_focused(window) && window.last_input_was_keyboard();
         let focus_ring = theme.ring;

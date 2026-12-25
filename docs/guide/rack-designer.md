@@ -122,6 +122,8 @@ A design that is only racks has **Add a network diagram** at the very top. The e
 
 In a project with both sides, a line at the bottom says when the racks hold gear that the diagram lacks. Choose **Preview**, or **Add rack gear to the diagram**. NexMap adds the gear beside what you have drawn, joined the way it is cabled. Nothing already drawn moves. Power strips, patch panels and cable managers stay in the rack.
 
+For one device, whatever it is, select it in the rack and choose **Put on the diagram** in the inspector. It is still the same device, now in both places. **Belongs**, also in the inspector, says [where a device belongs](devices.md#network-rack-or-both).
+
 The other way round, set **Rack** in the diagram's inspector. Or place the device from **Unplaced gear**.
 
 ## Next

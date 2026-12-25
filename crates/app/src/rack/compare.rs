@@ -20,7 +20,7 @@ pub fn tone(state: State) -> Tone {
     match state {
         State::NotPatched | State::OtherPorts | State::NotDrawn | State::Loose => Tone::Warning,
         State::Agrees => Tone::Good,
-        State::NotRacked | State::Power => Tone::Neutral,
+        State::NotRacked | State::Power | State::Console => Tone::Neutral,
     }
 }
 

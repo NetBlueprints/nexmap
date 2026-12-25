@@ -9,9 +9,10 @@ In about ten minutes you draw a small network, give it addresses, see what NexMa
    - **Network diagram**: what is connected to what. Choose this one now.
    - **Rack design**: gear in racks. See [Put a rack together](rack-designer.md).
    - **Both together**: one project with a diagram and racks that share the same gear.
+   - **New to NexMap?**: a small office with [one mistake to find](examples.md#new-to-nexmap-find-the-mistake), if you would rather try before you draw.
 3. Choose **Blank**. The others are [ready-made designs](examples.md) to change.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="images/start-dark.webp"><img src="images/start-light.webp" alt="The question What would you like to make, with two large choices, Network diagram and Rack design, and Both together below them"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/start-dark.webp"><img src="images/start-light.webp" alt="The question What would you like to make, with two large choices, Network diagram and Rack design, and Both together and an example for beginners below them"></picture>
 
 An empty drawing opens. It is a file already, called Untitled, in your library folder.
 

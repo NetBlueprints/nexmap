@@ -1,12 +1,12 @@
-//! Stands in for the app when updating packages is tested: `packaging/linux/update-test`
-//! puts it in the place of `/usr/bin/nexmap`, where it goes through the same steps the
+//! Stands in for the app when updating is tested. The scripts in `packaging/*/update-test`
+//! put it in the place of the installed program, where it goes through the same steps the
 //! window does, one word at a time, without needing a screen.
 //!
 //!     nexmap kind             how this copy came to be here
 //!     nexmap go <folder>      look, download, wait for a line, install, open
 //!
 //! `NEXMAP_TEST_FROM` is the version it says it is. `NEXMAP_TEST_SLOW` makes the download
-//! slow enough to be interrupted.
+//! slow enough to be interrupted. `NEXMAP_TEST_STAY` leaves the new version closed.
 
 use std::{
     env, io,
@@ -72,6 +72,9 @@ fn go(from: Version, folder: PathBuf) -> Result<(), Error> {
     match install.install(&file, asset, &manifest.version, &from)? {
         Outcome::Restart(restart) => {
             println!("installed");
+            if env::var_os("NEXMAP_TEST_STAY").is_some() {
+                return Ok(());
+            }
             if let Err(error) = restart.start() {
                 println!("not opened: {error}");
             }

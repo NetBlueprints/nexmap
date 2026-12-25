@@ -316,6 +316,11 @@ fn add_converter(
         let rack = device.rack_id.clone().filter(|r| document.racks.contains(r.as_str()))?;
         Some((rack, device.ru?, crate::faceplate::port_side(device, port)))
     });
+    // Outside the racks it is where the first of the two is.
+    if let Some((own, _)) = port_at(document, a) {
+        device.location_id = own.location_id.clone();
+        device.location = own.location.clone();
+    }
     let mut homeless = true;
     if let Some((rack, ru, side)) = near
         && let Some(space) = Space::in_document(document, rack.as_str())
@@ -656,7 +661,8 @@ pub fn settle_link(document: &mut Document, link: &Id, way: Option<&Way>) -> Opt
             };
             let (converter, sockets, homeless) = add_converter(document, &a, &b, ports).ok()?;
             document.devices.update(converter.as_str(), |d| {
-                d.topology_role = Some(TopologyRole::Logical);
+                // In a rack or not, it is on the diagram, and that goes without saying.
+                d.topology_role = None;
                 d.layer_id = old.layer_id.clone();
                 (d.x, d.y) = (middle.x - d.width / 2., middle.y - d.height / 2.);
             });

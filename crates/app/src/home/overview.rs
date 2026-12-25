@@ -424,7 +424,10 @@ impl Home {
                                         .when(bad, |el| el.text_color(tone.colour(cx)))
                                         .child(value),
                                 )
-                                .child(quiet(detail, cx).line_clamp(2)),
+                                .child(quiet(detail, cx).when(matches!(need, Need::Overdue), |el| {
+                                    // Only this has a name in it, which can be of any length.
+                                    el.line_clamp(3)
+                                })),
                         )
                         .child(
                             icon(Icon::ArrowRight)

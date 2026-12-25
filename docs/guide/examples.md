@@ -4,6 +4,17 @@ NexMap comes with twelve small designs. Each is an ordinary drawing that you can
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/startnetwork-dark.webp"><img src="images/startnetwork-light.webp" alt="The window New network diagram, with Blank and a small drawing of each ready-made design"></picture>
 
+## New to NexMap? Find the mistake
+
+**Find the mistake** is a small office with one real mistake in it. A card over the drawing takes you through it in four steps: see that something was found, go to it, put it right, and watch the verdict turn to **All clear**. It takes about two minutes, with the mouse or only the keyboard.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/mistake-dark.webp"><img src="images/mistake-light.webp" alt="A small office with a card over it that says what is wrong with PC-2, and the field to put right in the inspector"></picture>
+
+1. Choose **New project**, then **New to NexMap?**. It is also the last card among the ready-made designs, and the command **Find the mistake: a guided example**.
+2. Do what the card says. Its button takes you to the next step, and so does <kbd>Enter</kbd>.
+
+Close the card whenever you like. What you have is an ordinary project, to keep, change or delete.
+
 ## Begin a new project with one
 
 1. Choose **New project**, or press <kbd>Ctrl</kbd>+<kbd>N</kbd> (<kbd>Cmd</kbd>+<kbd>N</kbd> on a Mac).

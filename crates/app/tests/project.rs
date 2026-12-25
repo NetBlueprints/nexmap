@@ -779,6 +779,28 @@ async fn a_design_without_a_file_is_never_left_without_asking(cx: &mut TestAppCo
     assert!(shell.read_with(cx, |shell, _| shell.is_home()));
 }
 
+/// What Cmd+W and Close Window on a Mac do.
+#[gpui_kit::test]
+async fn closing_the_window_by_name_asks_as_its_button_does(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let store = home.store(cx);
+    let (window, shell) = unfiled(&home, &store, cx).await;
+    let session = shell.read_with(cx, |s, _| s.diagram()).unwrap().read_with(cx, |d, _| d.session().clone());
+    session.update(cx, |s, cx| s.edit("e", cx, |d| d.project.name = "EDITED".into()));
+    drop((shell, session));
+    cx.run_until_parked();
+    cx.dispatch_action(window.into(), nexmap_app::keys::CloseWindow);
+    settle(&store, cx).await;
+    cx.update_window(window.into(), |_, window, cx| {
+        assert!(window.has_active_dialog(cx));
+        window.click("unfiled-lose", cx);
+    })
+    .unwrap();
+    settle(&store, cx).await;
+    settle(&store, cx).await;
+    assert!(window.update(cx, |_, _, _| ()).is_err(), "the window has closed");
+}
+
 #[gpui_kit::test]
 async fn closing_waits_for_edits_made_while_the_file_was_being_made(cx: &mut TestAppContext) {
     let home = Home::new();

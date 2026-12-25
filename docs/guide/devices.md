@@ -7,9 +7,11 @@ A device is anything on your network: a router, a camera, a cloud service. NexMa
 There are four ways:
 
 - Drag it from the library onto the drawing.
-- Click it in the library. It goes in the middle of the view.
-- Double-click an empty place, or press <kbd>A</kbd> for **Add a device**, and type its name.
+- Click it in the library. It goes to the free place nearest to the middle of the view.
+- Double-click an empty place and type its name. It goes right there. Or press <kbd>A</kbd> for **Add a device**, and it goes where there is room.
 - Press <kbd>Ctrl</kbd>+<kbd>K</kbd> and type, such as `add switch`. If one device is selected, the new one is joined to it.
+
+A device you drag stays exactly where you let go. In every other way it covers no device, name or note, so several added one after another stand side by side. If there is no room left in sight, it goes beside, and the view follows.
 
 New devices are named by type and number, or by your own [naming rule](rules.md#name-devices-by-a-pattern).
 
@@ -67,11 +69,28 @@ A patch panel's ports pass straight through from front to rear. **Wire every por
 
 For power supplies, cards and ports as they sit on the front and the back, choose **Ports and parts**: see [Ports and parts of a device](rack-ports.md). It works for any device, in a rack or not.
 
+## Network, rack or both
+
+A design with racks holds a lot that is no part of the network: blank panels, shelves, power strips. **Belongs**, under **Place** in the inspector, says where a device belongs.
+
+| Choice | What it means |
+| --- | --- |
+| **Automatic** | NexMap works it out, and says how it came out |
+| **On the network** | It belongs on the diagram |
+| **Only in the rack** | It needs no links, so having none is no finding |
+| **Both: network and rack** | It belongs on the diagram and in a rack, as one device |
+
+Worked out, these are only in the rack: patch panels, cable managers, blank panels, shelves, and UPS units and power strips without an address. Everything else belongs on the network, and in both when it is in a rack.
+
+Select several devices to change them together. The rack designer has the same choice under **Asset**. It only says what a device is for: nothing is moved or deleted. [Hide rack-only gear](views-and-colours.md#hide-gear-that-is-only-in-the-rack) if it is in the way.
+
 ## Change several devices at once
 
 Select them, and the inspector shows the fields they share. A field says **They differ** when their values are not the same. What you type goes to all of them.
 
 ## Copy, rename and delete
+
+Copies go beside the original, or near the pointer when you paste, where they cover nothing.
 
 | To | Do this |
 | --- | --- |

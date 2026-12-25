@@ -9,9 +9,13 @@ mod tidy;
 
 use std::collections::{HashMap, HashSet};
 
-use nexmap_engine::topology::is_parked;
+use nexmap_engine::{
+    fit::is_stack_link,
+    topology::{is_parked, stacks_as_one},
+};
 use nexmap_model::{Device, Document, Id, Layer, ObjectContent, Point, Rect};
 
+pub(crate) use fresh::layout_in_blocks;
 pub use fresh::{LayoutNode, layout_positions};
 pub use tidy::{MAX_PUSH, TidyItem, tidy_positions};
 
@@ -22,15 +26,15 @@ fn round(v: f64) -> f64 {
 }
 
 /// Whether a device is on the diagram and in view.
-fn is_shown(doc: &Document, device: &Device) -> bool {
+pub(crate) fn is_shown(doc: &Document, device: &Device) -> bool {
     !is_parked(device) && doc.layers.get(device.layer_id.as_str()).is_none_or(|l| l.visible)
 }
 
-fn is_fixed(doc: &Document, device: &Device) -> bool {
+pub(crate) fn is_fixed(doc: &Document, device: &Device) -> bool {
     device.is_locked() || layer_locked(doc.layers.get(device.layer_id.as_str()))
 }
 
-fn layer_locked(layer: Option<&Layer>) -> bool {
+pub(crate) fn layer_locked(layer: Option<&Layer>) -> bool {
     layer.is_some_and(|l| l.locked)
 }
 
@@ -46,11 +50,12 @@ pub fn auto_layout(doc: &mut Document, only: Option<&HashSet<Id>>) -> usize {
         .filter(|d| is_shown(doc, d) && !is_fixed(doc, d))
         .collect();
     let index: HashMap<&Id, usize> = chosen.iter().enumerate().map(|(i, d)| (&d.id, i)).collect();
-    let links: Vec<(usize, usize)> = doc
+    let links: Vec<(usize, usize, bool)> = doc
         .links
         .iter()
-        .filter_map(|l| Some((*index.get(&l.source_id)?, *index.get(&l.target_id)?)))
+        .filter_map(|l| Some((*index.get(&l.source_id)?, *index.get(&l.target_id)?, is_stack_link(doc, l))))
         .collect();
+    let links = stacks_as_one(chosen.len(), &links);
     let nodes: Vec<LayoutNode> = chosen.iter().map(|d| LayoutNode::from(*d)).collect();
     let mut places = layout_positions(&nodes, &links);
     if only.is_some()

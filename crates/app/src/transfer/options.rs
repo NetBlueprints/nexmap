@@ -14,14 +14,15 @@ use nexmap_export::{
     pages::Pages,
     sheet::Paper,
 };
-use nexmap_plan::colour::ColourBy;
+use nexmap_model::LocationKind;
+use nexmap_plan::{colour::ColourBy, sites::Level};
 
 use super::{
     bits::{field, menu, mono, quiet, remark, segments, stepper, toggle},
     export::{ExportEvent, ExportWindow},
     formats::{
         Choices, ConfigRow, Cut, Drawn, Ground, Kind, LabelChoices, Picture, RackPicture, Reach, Sealed,
-        StockPick,
+        StockPick, rack_only,
     },
 };
 use crate::ui::{Tone, eyebrow};
@@ -89,6 +90,7 @@ impl ExportWindow {
         };
         if drawn {
             self.diagram_options(&mut out, cx);
+            out.extend(self.rack_gear(cx));
         }
         if kind == Kind::RackDrawing {
             out.push(
@@ -121,12 +123,21 @@ impl ExportWindow {
             let ways = [(true, "Landscape"), (false, "Portrait")];
             let choose = Self::pick(cx, |c, v| c.landscape = v);
             out.push(segments("way", "Orientation", &ways, c.landscape, cx, choose).into_any_element());
-            let spreads: Vec<(Pages, SharedString)> = vec![
+            let mut spreads: Vec<(Pages, SharedString)> = vec![
                 (Pages::Auto, "Whatever reads best".into()),
                 (Pages::One, "One page".into()),
                 (Pages::Sheets, "Sheets with an index".into()),
-                (Pages::Areas, "A page for each zone or site".into()),
+                (Pages::Areas, "A page for each zone".into()),
             ];
+            // A level that no place is of would split nothing.
+            let has = |level: Level| {
+                let kind = LocationKind::from(level.one());
+                level == Level::Site || self.design.locations.iter().any(|l| l.kind == kind)
+            };
+            spreads.extend(Level::ALL.into_iter().filter(|l| has(*l)).map(|level| {
+                (Pages::Sites(level), format!("Overview and a page for each {}", level.one()).into())
+            }));
+            spreads.push((Pages::Views, "Overview and a page for each saved view".into()));
             let choose = Self::pick(cx, |c, v| c.pages = v);
             out.push(
                 field("Pages", menu("spread", "Pages", &c.pages, spreads, choose), cx).into_any_element(),
@@ -186,6 +197,16 @@ impl ExportWindow {
             _ => {}
         }
         out
+    }
+
+    /// Whether gear that is only in a rack is drawn, where the diagram has some.
+    fn rack_gear(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let count = rack_only(&self.design).count();
+        (count > 0).then(|| {
+            let name = format!("Rack-only gear ({count})");
+            let choose = Self::pick(cx, |c, v| c.rack_gear = v);
+            toggle("rack-gear", name, self.choices.rack_gear, cx, choose).into_any_element()
+        })
     }
 
     fn render_reach(&self, cx: &Context<Self>) -> AnyElement {
@@ -420,7 +441,7 @@ impl ExportWindow {
                 .children(fields.iter().chain([&qr]).map(|(id, name, of)| {
                     let of = *of;
                     let change = Self::pick(cx, move |c: &mut Choices, v| *of(&mut c.label.fields) = v);
-                    toggle(id, name, *of(&mut now), cx, change)
+                    toggle(id, *name, *of(&mut now), cx, change)
                 }))
                 .when(l.fields.qr, |el| {
                     el.child(quiet("The code holds the full path as plain text. It is not a web link.", cx))

@@ -3,10 +3,13 @@
 use std::path::PathBuf;
 
 use gpui_kit::*;
-use nexmap_export::{Export, labels, labels::Style};
+use nexmap_export::{Export, labels, labels::Style, pages::Pages};
 use nexmap_library::{Library, NewProject, Places};
-use nexmap_model::{Device, DeviceType, Document, Id, PortRef, RackCable};
-use nexmap_plan::templates;
+use nexmap_model::{Device, DeviceType, Document, Id, PortRef, RackCable, Rect};
+use nexmap_plan::{
+    sites::{self, Level},
+    templates,
+};
 use nexmap_rack::{cabling::connect, templates::template};
 
 use super::{
@@ -110,6 +113,19 @@ fn open(kind: Kind, transfer: &mut Transfer, window: &mut Window, cx: &mut Conte
     transfer.export(super::Start { kind: Some(kind), ..Default::default() }, window, cx);
 }
 
+/// Ten sites, each by itself.
+fn sites_tidy() -> Document {
+    let mixed = sites::example::enterprise();
+    let plan = sites::Plan { level: Level::Site, zones: true };
+    let covers = |d: &Device| Rect { x: d.x - 40., y: d.y - 14., width: d.width + 80., height: 102. };
+    sites::arrange(&mixed, plan, covers, || true).map_or(mixed, |a| a.document)
+}
+
+fn by_site(t: &mut Transfer, page: usize, window: &mut Window, cx: &mut Context<Transfer>) {
+    open(Kind::Pdf, t, window, cx);
+    choose(t, cx, |c| (c.pages, c.page) = (Pages::Sites(Level::Site), page));
+}
+
 pub fn shots() -> Vec<Shot> {
     let mut shots = Vec::new();
     let mut add = |name: &str, size: (f32, f32), design: fn() -> Document, kept: Kept, set: Set| {
@@ -143,6 +159,14 @@ pub fn shots() -> Vec<Shot> {
         choose(t, cx, |c| c.rack_picture = super::formats::RackPicture::Png);
     });
     add("pdf", WIDE, harbour, Plain, |t, w, cx| open(Kind::Pdf, t, w, cx));
+    add("pages", WIDE, sites_tidy, Plain, |t, w, cx| by_site(t, 0, w, cx));
+    add("pages-site", WIDE, sites_tidy, Plain, |t, w, cx| by_site(t, 1, w, cx));
+    add("pages-middle", (1000., 700.), sites_tidy, Plain, |t, w, cx| by_site(t, 3, w, cx));
+    add("pages-small", SMALL, sites_tidy, Plain, |t, w, cx| by_site(t, 0, w, cx));
+    add("pages-one", WIDE, sites_tidy, Plain, |t, w, cx| {
+        open(Kind::Pdf, t, w, cx);
+        choose(t, cx, |c| c.pages = Pages::One);
+    });
     add("documentation", WIDE, harbour, Plain, |t, w, cx| open(Kind::Documentation, t, w, cx));
     add("devices", WIDE, harbour, Plain, |t, w, cx| open(Kind::Inventory, t, w, cx));
     add("cables-small", SMALL, harbour, Plain, |t, w, cx| open(Kind::Cables, t, w, cx));

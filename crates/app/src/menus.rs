@@ -86,6 +86,7 @@ pub fn menus(scope: Scope, alone: bool) -> Vec<Menu> {
         ]);
         file.extend([rule(), item("Project Library", Box::new(k::GoHome))]);
     }
+    file.extend([rule(), item("Close Window", Box::new(k::CloseWindow))]);
     let mut edit = match scope {
         Scope::Diagram => vec![
             known("Undo", Box::new(e::Undo), OsAction::Undo),
@@ -164,7 +165,8 @@ pub fn menus(scope: Scope, alone: bool) -> Vec<Menu> {
             item("Topology Outline", Box::new(k::ShowOutline)),
         ]);
     }
-    view.extend([rule(), item("Enter Full Screen", Box::new(k::ToggleFullScreen))]);
+    // macOS adds full screen to this menu by itself, and calls it what fits at the time.
+    // One of ours stood there as a second.
     let mut all = vec![
         Menu::new("NexMap").items(app),
         Menu::new("File").items(file),
@@ -176,6 +178,7 @@ pub fn menus(scope: Scope, alone: bool) -> Vec<Menu> {
             item("Add a Device\u{2026}", Box::new(e::AddDevice)),
             item("Tidy Up", Box::new(e::TidyUp)),
             item("Arrange in Rows", Box::new(e::ArrangeInRows)),
+            item("Tidy by Site\u{2026}", Box::new(e::TidyBySite)),
             item("Route Links Round Devices", Box::new(e::RouteAround)),
             item("Assign Addresses", Box::new(e::AssignAddresses)),
             item("Address the Ports", Box::new(e::AddressPorts)),

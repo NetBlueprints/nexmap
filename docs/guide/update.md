@@ -37,6 +37,18 @@ The question for your password names `/bin/sh` and begins with **Install the new
 - **You updated NexMap in another way while it was open.** Choose **Install and reopen**, and it opens the version that is there now. An older version never takes the place of a newer one.
 - **You typed the command yourself.** Close NexMap and open it again to have the new version.
 
+### On Windows
+
+NexMap closes, and a small window shows how far the installer is. Other NexMap windows close too. Their unsaved work is kept, and is back when you open the project again.
+
+If NexMap was installed for everyone, Windows asks for an administrator first.
+
+If the installer cannot finish, the version you had opens again and says so. The disk may be full, or NexMap may not change the folder it is in.
+
+### On a Mac
+
+If NexMap may not change the folder it is in, or you opened it from the disk image, it opens the new version in Finder. Drag NexMap onto **Applications** and replace the one there. macOS asks nothing about a version that NexMap has installed itself.
+
 ## If a new version does not open
 
 Until a new version has shown its window once, NexMap counts its starts. If two in a row end without a window, the AppImage and the Mac app put the version before it back by themselves, and tell you so. Other kinds of install open a page with a link to the version before.
@@ -51,7 +63,7 @@ Open **Help** and choose **What's new**. The newest version is at the top, and y
 
 | System | How |
 | --- | --- |
-| Windows | **Settings**, **Apps**, **NexMap**, **Uninstall** |
+| Windows | Close NexMap. Then **Settings**, **Apps**, **Installed apps**, the three dots beside NexMap, **Uninstall** |
 | Mac | Drag NexMap from Applications to the Bin |
 | Debian, Ubuntu | `sudo apt remove nexmap` |
 | Fedora | `sudo dnf remove nexmap` |
@@ -60,7 +72,7 @@ Open **Help** and choose **What's new**. The newest version is at the top, and y
 | Flatpak | `flatpak uninstall xyz.nexmap.NexMap` |
 | AppImage, archive | Delete the file |
 
-Removing the app does not touch your projects or your settings. To remove those too, delete the library folder and the app's own folder. [Where everything is kept](saving.md#where-everything-is-kept) says where they are.
+Removing the app does not touch your projects or your settings. To remove those too, delete the library folder and the app's own folder. [Where everything is kept](saving.md#where-everything-is-kept) says where they are. A Mac also keeps a small file of its own about the app, `~/Library/Preferences/xyz.nexmap.NexMap.plist`.
 
 > [!WARNING]
 > The library folder holds your designs. Deleting it cannot be undone from within NexMap.

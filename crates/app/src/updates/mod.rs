@@ -376,7 +376,10 @@ impl Updates {
         cx.spawn(async move |this, cx| {
             if let Some(version) = failed.await {
                 let _ = this.update(cx, |this: &mut Self, cx| {
-                    this.notices.push(Notice::NotInstalled(version.to_string().into()));
+                    // It was asked for a moment ago, so it goes ahead of what can wait.
+                    let can_wait = |notice: &Notice| matches!(notice, Notice::News | Notice::Ask);
+                    let at = this.notices.iter().position(can_wait).unwrap_or(this.notices.len());
+                    this.notices.insert(at, Notice::NotInstalled(version.to_string().into()));
                     cx.notify();
                 });
             }

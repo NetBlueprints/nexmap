@@ -62,5 +62,8 @@ ring = "0.17.14"
 zip = { version = "9.10", default-features = false, features = ["deflate-flate2"] }
 gpui-kit = { version = "1.1.0", features = ["test-support"] }
 
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+gpui_renderer_wgpu = "=0.3.0"
+
 [target."cfg(windows)".build-dependencies]
 winresource = "0.1"

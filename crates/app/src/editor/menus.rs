@@ -279,7 +279,8 @@ impl Canvas {
                         .separator()
                         .menu_with_icon("Fit to window", icon(Icon::Fit), Box::new(Fit))
                         .menu_with_icon("Tidy up", icon(Icon::Tidy), Box::new(TidyUp))
-                        .menu_with_icon("Arrange in rows", icon(Icon::Topology), Box::new(ArrangeInRows));
+                        .menu_with_icon("Arrange in rows", icon(Icon::Topology), Box::new(ArrangeInRows))
+                        .menu_with_icon("Tidy by site", icon(Icon::Tidy), Box::new(TidyBySite));
                     if any_links {
                         menu = routes(menu, "Every link", Vec::new(), &entity, window, cx).menu_with_icon(
                             "Route links round devices",
@@ -294,6 +295,16 @@ impl Canvas {
     }
 
     /// Opens the list of device types, to add one at a point in the canvas.
+    /// Asks what to add in the middle of the view, where there is room.
+    pub(super) fn open_add_beside(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (width, height) = self.window_size();
+        self.open_add(Point { x: width / 2., y: height / 2. }, window, cx);
+        if let Some((_, Popup::Add(_, place), _)) = &mut self.popup {
+            *place = None;
+        }
+    }
+
+    /// Asks what to add right here.
     pub(super) fn open_add(&mut self, at: Point, window: &mut Window, cx: &mut Context<Self>) {
         self.finish_editing(true, cx);
         let place = self.plane.unproject(self.viewport.to_scene(at));
@@ -308,13 +319,13 @@ impl Canvas {
                 let place = *place;
                 let kind = library::Kind::from_key(key);
                 kind.remember(cx);
-                this.add_device(kind, Some(place), cx);
+                this.add_device(kind, place, cx);
             }
             this.popup = None;
             this.focus.focus(window, cx);
             cx.notify();
         });
-        self.popup = Some((self.in_window(at), Popup::Add(picker, place), picked));
+        self.popup = Some((self.in_window(at), Popup::Add(picker, Some(place)), picked));
         cx.notify();
     }
 

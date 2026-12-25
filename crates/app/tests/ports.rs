@@ -559,3 +559,134 @@ fn the_settings_decide_the_colour_of_each_kind(cx: &mut TestAppContext) {
     assert_eq!(copper(cx), "#2563eb");
     assert!(cx.update(|_, cx| settings::with(cx, |s| s.cable_kinds.is_empty())));
 }
+
+/// A stack of two switches, a server and a UPS, built from ready-made layouts and cabled in
+/// a rack, before any of it is on the diagram.
+fn site_with_a_stack() -> Document {
+    use nexmap_rack::{joining::join, layouts::READY, parts::give};
+    let mut document = Document::new("Stack");
+    document.racks.insert(Rack { id: "r1".into(), ..Rack::new("r1", 20) });
+    let gear = [
+        ("s1", DeviceType::Switch, 18, 1, "stack-48"),
+        ("s2", DeviceType::Switch, 17, 1, "stack-48"),
+        ("app", DeviceType::Server, 10, 1, "server-1u-2"),
+        ("ups", DeviceType::Ups, 1, 2, "ups"),
+    ];
+    for (id, kind, ru, span, key) in gear {
+        unit(&mut document, id, kind, ru, &[]);
+        document.devices.update(id, |d| d.ru_span = Some(span));
+        let ready = READY.iter().find(|r| r.key == key).unwrap();
+        give(&mut document, &[id.into()], ready.layout());
+    }
+    let named = |document: &Document, device: &str, name: &str| {
+        let own = document.devices.get(device).unwrap();
+        let port = own.interfaces.iter().find(|p| p.name == name).unwrap_or_else(|| {
+            panic!("{name} is not among {:?}", own.interfaces.iter().map(|p| &p.name).collect::<Vec<_>>())
+        });
+        PortRef { device_id: device.into(), iface_id: port.id.clone() }
+    };
+    let outlet = |document: &Document| {
+        let ups = document.devices.get("ups").unwrap();
+        ups.interfaces.iter().find(|p| p.kind.as_deref() == Some("C13 outlet")).unwrap().name.clone()
+    };
+    let outlet = outlet(&document);
+    for (a, b) in [
+        (("s1", "Stack 1"), ("s2", "Stack 2")),
+        (("s1", "Stack 2"), ("s2", "Stack 1")),
+        (("s1", "Console"), ("s2", "Console")),
+        (("s1", "Gi1/0/1"), ("app", "nic1")),
+        (("ups", outlet.as_str()), ("app", "PSU 1")),
+        (("ups", "Network"), ("s2", "Gi1/0/2")),
+    ] {
+        let (a, b) = (named(&document, a.0, a.1), named(&document, b.0, b.1));
+        join(&mut document, &a, &b, None, "#2563eb", nexmap_engine::LengthUnit::Metres).unwrap();
+    }
+    document
+}
+
+#[test]
+fn what_is_made_of_parts_belongs_where_it_did_and_goes_on_the_diagram_as_it_is_cabled() {
+    use nexmap_engine::topology::Belongs;
+    use nexmap_rack::{onto_diagram, trace::compare_with_diagram};
+    let mut document = site_with_a_stack();
+    let belongs = |d: &Document, id: &str| Belongs::of(d.devices.get(id).unwrap());
+    // A management port alone does not put a UPS on the network. An address on it does.
+    assert_eq!((belongs(&document, "ups"), belongs(&document, "s1")), (Belongs::Rack, Belongs::Both));
+    document.devices.update("ups", |d| {
+        d.interfaces.iter_mut().find(|p| p.name == "Network").unwrap().ip = Some("192.0.2.9/24".into());
+    });
+    assert_eq!(belongs(&document, "ups"), Belongs::Both);
+
+    let plan = onto_diagram::plan(&document);
+    assert_eq!(plan.apply(&mut document), 4);
+    // The stack, the server and the management port. No power cord, and no console cable.
+    let ends: Vec<(&str, &str)> =
+        document.links.iter().map(|l| (l.source_id.as_str(), l.target_id.as_str())).collect();
+    assert_eq!(ends.iter().filter(|e| **e == ("s1", "s2")).count(), 2, "{ends:?}");
+    assert_eq!(document.links.len(), 4, "{ends:?}");
+    assert!(compare_with_diagram(&document).matches());
+    // Without the links, only what is cabled for the network is said to be missing.
+    document.links.retain(|_| false);
+    let missing = |d: &Document| {
+        let issues = nexmap_engine::validate(d);
+        issues.iter().filter(|i| i.code == nexmap_engine::Code::CabledNotDrawn).count()
+    };
+    assert_eq!(missing(&document), 4);
+    document
+        .rack_cables
+        .retain(|c| c.a_end.device_id.as_str() == "ups" && c.b_end.device_id.as_str() == "app");
+    assert_eq!(missing(&document), 0, "a power cord is no missing link");
+}
+
+#[test]
+fn tidying_by_site_keeps_a_stack_and_a_converter_with_their_site() {
+    use nexmap_plan::sites::{Level, Plan, arrange, split};
+    let mut document = site_with_a_stack();
+    nexmap_rack::onto_diagram::plan(&document).apply(&mut document);
+    let place = |name: &str| nexmap_model::Location {
+        id: name.into(),
+        ..nexmap_model::Location::new(name, nexmap_model::LocationKind::Site)
+    };
+    document.locations.extend([place("north"), place("south")]);
+    document.racks.update("r1", |r| r.location_id = Some("north".into()));
+    // A device elsewhere, joined through a converter that has to stand somewhere.
+    unit(&mut document, "far", DeviceType::Switch, 1, &["RJ45"]);
+    document.devices.update("far", |d| {
+        (d.rack_id, d.ru, d.x, d.y) = (None, None, 900., 100.);
+        d.location_id = Some("south".into());
+    });
+    let uplink = document.devices.get("s1").unwrap().interfaces.iter().find(|p| p.name == "Te1/1/1").unwrap();
+    let layer = document.layers.at(0).unwrap().id.clone();
+    let link = nexmap_model::Link {
+        id: "across".into(),
+        source_iface_id: Some("far-0".into()),
+        target_iface_id: Some(uplink.id.clone()),
+        ..nexmap_model::Link::new("far".into(), "s1".into(), layer)
+    };
+    document.links.insert(link.clone());
+    let nexmap_engine::fit::Answer::Between(between) =
+        nexmap_rack::joining::ask_link(&document, &link).unwrap()
+    else {
+        panic!("nothing in between")
+    };
+    let way = between.way("converter").unwrap().clone();
+    let made = nexmap_app::editor::with_room(&mut document, |d| {
+        nexmap_rack::joining::settle_link(d, &"across".into(), Some(&way)).unwrap()
+    });
+    let converter = made.converter.unwrap();
+    let own = document.devices.get(converter.as_str()).unwrap().bounds();
+    let mut others = document.devices.iter().filter(|d| d.id != converter && !d.is_parked());
+    assert!(others.all(|d| !d.bounds().intersects(&own)), "it covers nothing");
+
+    let sites = split(&document, Level::Site);
+    assert_eq!(sites.groups.len(), 2, "{:?}", sites.groups);
+    assert_eq!(sites.of(&"s1".into()), sites.of(&"s2".into()));
+    let plan = Plan { level: Level::Site, zones: false };
+    let tidy = arrange(&document, plan, Device::bounds, || true).unwrap().document;
+    let all: Vec<_> = tidy.devices.iter().filter(|d| !d.is_parked()).map(Device::bounds).collect();
+    for (i, a) in all.iter().enumerate() {
+        assert!(all[i + 1..].iter().all(|b| !a.intersects(b)));
+    }
+    let y = |id: &str| tidy.devices.get(id).unwrap().y;
+    assert_eq!(y("s1"), y("s2"), "the two of a stack stand side by side");
+}

@@ -1,6 +1,10 @@
 //! What part a device plays in the network diagram.
 
-use nexmap_model::{Device, DeviceType, RackAccessory, TopologyRole};
+use std::collections::{HashMap, HashSet};
+
+use nexmap_model::{Device, DeviceType, Interface, RackAccessory, TopologyRole};
+
+use crate::fit::{Connector, bare_connector};
 
 /// Where gear made in the rack view waits until it is put on the diagram.
 pub const PARKED: f64 = -9999.;
@@ -18,18 +22,76 @@ pub fn display_name(device: &Device) -> &str {
     }
 }
 
-/// Whether the device is expected to have links in the network diagram. Power
-/// gear, panels, cable managers and blank rack units are not, unless the device
-/// says otherwise.
-pub fn expects_logical_links(device: &Device) -> bool {
-    match (&device.topology_role, &device.device_type) {
-        (Some(TopologyRole::Logical), _) => true,
-        (Some(TopologyRole::PhysicalOnly), _) => false,
-        (_, DeviceType::Ups | DeviceType::PatchPanel | DeviceType::Rack) => false,
-        _ if is_cable_manager(device) => false,
-        (_, DeviceType::Generic) => device.rack_id.is_none() || !device.interfaces.is_empty(),
-        _ => true,
+/// Where a device belongs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Belongs {
+    /// On the network diagram.
+    Network,
+    /// Only in its rack.
+    Rack,
+    Both,
+}
+
+impl Belongs {
+    pub const ALL: [Self; 3] = [Self::Network, Self::Rack, Self::Both];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Network => "On the network",
+            Self::Rack => "Only in the rack",
+            Self::Both => "Both: network and rack",
+        }
     }
+
+    /// How a file says it.
+    pub fn role(self) -> TopologyRole {
+        match self {
+            Self::Network => TopologyRole::Logical,
+            Self::Rack => TopologyRole::PhysicalOnly,
+            Self::Both => TopologyRole::Both,
+        }
+    }
+
+    /// What a person said. `None` when it is worked out, as for a word we do not know.
+    pub fn chosen(device: &Device) -> Option<Self> {
+        Self::ALL.into_iter().find(|b| device.topology_role.as_ref() == Some(&b.role()))
+    }
+
+    /// Where a device belongs when nobody has said. Power gear without an address, panels,
+    /// cable managers, blank units and shelves are only in the rack. Everything else is
+    /// on the network, and in both when it is in a rack.
+    pub fn usual(device: &Device) -> Self {
+        let addressed = || {
+            let ports = device.interfaces.iter().filter_map(|p| p.ip.as_deref());
+            device.management_ip.as_deref().into_iter().chain(ports).any(|ip| !ip.trim().is_empty())
+        };
+        let passive = match device.device_type {
+            DeviceType::PatchPanel | DeviceType::Rack => true,
+            DeviceType::Ups => !addressed(),
+            DeviceType::Generic => {
+                // Fans and shelves with a power supply are no more of the network than those
+                // without.
+                let powered = |p: &Interface| matches!(bare_connector(device, p), Connector::Power(_));
+                is_cable_manager(device)
+                    || (device.rack_id.is_some() && device.interfaces.iter().all(powered))
+            }
+            _ => is_cable_manager(device),
+        };
+        match (passive, device.rack_id.is_some()) {
+            (true, _) => Self::Rack,
+            (false, true) => Self::Both,
+            (false, false) => Self::Network,
+        }
+    }
+
+    pub fn of(device: &Device) -> Self {
+        Self::chosen(device).unwrap_or_else(|| Self::usual(device))
+    }
+}
+
+/// Whether the device is expected to have links in the network diagram.
+pub fn expects_logical_links(device: &Device) -> bool {
+    Belongs::of(device) != Belongs::Rack
 }
 
 /// Whether the device is a cable manager. Older files did not mark them, so
@@ -67,6 +129,51 @@ pub fn is_addressable(kind: &DeviceType) -> bool {
             | Cdn
             | Serverless
     )
+}
+
+/// Links as the rows of a layout see them. The switches of a stack work as one, so each is
+/// as near to everything as any of them, and they come to stand side by side. A link is
+/// marked if it is of a stack.
+pub fn stacks_as_one(count: usize, links: &[(usize, usize, bool)]) -> Vec<(usize, usize)> {
+    let mut group: Vec<usize> = (0..count).collect();
+    fn first(group: &mut [usize], mut at: usize) -> usize {
+        while group[at] != at {
+            group[at] = group[group[at]];
+            at = group[at];
+        }
+        at
+    }
+    for &(a, b, _) in links.iter().filter(|(a, b, stack)| *stack && a != b) {
+        let (a, b) = (first(&mut group, a), first(&mut group, b));
+        group[a.max(b)] = a.min(b);
+    }
+    let group: Vec<usize> = (0..count).map(|i| first(&mut group, i)).collect();
+    let mut members: HashMap<usize, Vec<usize>> = HashMap::new();
+    for (i, own) in group.iter().enumerate() {
+        members.entry(*own).or_default().push(i);
+    }
+    let of = |i: usize| members.get(&group[i]).map_or(&[][..], Vec::as_slice);
+    // A stack that is joined to nothing else has only its own cables to go by.
+    let leads_out: HashSet<usize> = links
+        .iter()
+        .map(|(a, b, _)| (group[*a], group[*b]))
+        .filter(|(a, b)| a != b)
+        .flat_map(|(a, b)| [a, b])
+        .collect();
+    let mut out = Vec::with_capacity(links.len());
+    for &(a, b, _) in links {
+        if group[a] == group[b] {
+            if !leads_out.contains(&group[a]) {
+                out.push((a, b));
+            }
+        } else if of(a).len() * of(b).len() > 64 {
+            // More than any stack has: a damaged file must not make thousands of links of one.
+            out.push((a, b));
+        } else {
+            out.extend(of(a).iter().flat_map(|x| of(b).iter().map(move |y| (*x, *y))));
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -120,6 +227,36 @@ mod tests {
         assert!(expects_logical_links(&with(DeviceType::Ups, "logical")));
         assert!(!expects_logical_links(&with(DeviceType::Switch, "physical-only")));
         assert!(expects_logical_links(&with(DeviceType::Switch, "both")));
-        assert!(!expects_logical_links(&with(DeviceType::Ups, "both")));
+        assert!(expects_logical_links(&with(DeviceType::Ups, "both")));
+        assert!(!expects_logical_links(&with(DeviceType::Ups, "someday")));
+        assert_eq!(Belongs::chosen(&with(DeviceType::Ups, "someday")), None);
+    }
+
+    #[test]
+    fn where_a_device_belongs_is_worked_out_until_someone_says() {
+        let racked = |kind| Device { rack_id: Some("r".into()), ..device(kind) };
+        assert_eq!(Belongs::of(&device(DeviceType::Switch)), Belongs::Network);
+        assert_eq!(Belongs::of(&racked(DeviceType::Switch)), Belongs::Both);
+        assert_eq!(Belongs::of(&racked(DeviceType::Ups)), Belongs::Rack);
+        let managed = Device { management_ip: Some("192.0.2.9".into()), ..racked(DeviceType::Ups) };
+        assert_eq!(Belongs::of(&managed), Belongs::Both);
+        let mut said = racked(DeviceType::Switch);
+        for one in Belongs::ALL {
+            said.topology_role = Some(one.role());
+            assert_eq!(Belongs::of(&said), one);
+        }
+    }
+
+    #[test]
+    fn the_switches_of_a_stack_are_as_near_to_everything_as_one() {
+        // 0 and 1 are a stack, and only 0 has a way up.
+        let mut near = stacks_as_one(4, &[(0, 1, true), (2, 0, false), (1, 3, false)]);
+        near.sort_unstable();
+        assert_eq!(near, [(0, 3), (1, 3), (2, 0), (2, 1)]);
+        assert_eq!(stacks_as_one(2, &[(0, 1, true)]), [(0, 1)], "nothing else to go by");
+        assert_eq!(stacks_as_one(3, &[(0, 1, false), (1, 2, false)]), [(0, 1), (1, 2)]);
+        // A damaged file can say that a thousand are one stack.
+        let many: Vec<_> = (1..2000).map(|i| (i - 1, i, true)).chain([(0, 2000, false)]).collect();
+        assert_eq!(stacks_as_one(2001, &many), [(0, 2000)]);
     }
 }

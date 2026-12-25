@@ -4,7 +4,15 @@
 //! Each is worked out on another thread from a copy of the design. If the design has
 //! changed by the time it is accepted, it is worked out again and shown again.
 
-use std::{collections::HashSet, path::Path, time::Duration};
+use std::{
+    collections::HashSet,
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 
 use gpui_kit::{
     base::FocusTrapElement as _,
@@ -26,6 +34,7 @@ use nexmap_plan::{
     detour::{Drawn, Obstacle, plan_detours},
     repair::{Change, Repair, repair_all, repair_device, repair_rule},
     rules_file::{self, RulesFile},
+    sites,
 };
 
 use super::{
@@ -33,12 +42,13 @@ use super::{
     fixes,
     scene::{Plane, Scene, covers},
     session::{Notice, Outcome, delete, stop_enforcing},
+    sites as by_site,
     workbench::Workbench,
 };
 use crate::{
     audio::{self, Sound},
     overlay,
-    transfer::save,
+    transfer::{first_folder, save},
     ui::{Tone, badge, eyebrow},
 };
 
@@ -59,12 +69,16 @@ pub enum Ask {
     Delete,
     /// Add the rules in a file, by its name.
     Load(String, RulesFile),
+    /// Tidy by site.
+    Sites(sites::Plan),
     /// Take these links round the devices they run through. None means all of them.
     Route(Vec<Id>),
 }
 
 /// What came of it.
 enum Answer {
+    /// It was called off, and nobody waits for it.
+    None,
     /// Changes to look at. Several are a choice.
     Offer(Vec<Repair>),
     Delete(Vec<DeleteStake>),
@@ -87,6 +101,7 @@ pub(super) struct Review {
     /// Where the keyboard was.
     back_to: Option<FocusHandle>,
     _work: [Task<()>; 2],
+    _stop: Stop,
 }
 
 /// Longer lists show this many, and as many again each time the rest is asked for.
@@ -94,8 +109,31 @@ const LISTED: usize = 100;
 /// Work that takes less than this shows nothing until it is done.
 const SOON: Duration = Duration::from_millis(250);
 
-fn work_out(ask: &Ask, document: &Document, gone: &HashSet<Id>, pattern: &Link) -> Answer {
+/// Tells the work to stop once nobody waits for it any more.
+struct Stop(Arc<AtomicBool>);
+
+impl Drop for Stop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+fn work_out(
+    ask: &Ask,
+    document: &Document,
+    gone: &HashSet<Id>,
+    pattern: &Link,
+    go_on: impl Fn() -> bool,
+) -> Answer {
     match ask {
+        Ask::Sites(plan) => match by_site::tidy(document, *plan, go_on) {
+            Some((after, said)) => {
+                let title = format!("Tidy by {}", plan.level.one());
+                let repair = Repair { title, changes: Vec::new(), left: Vec::new(), document: after };
+                Answer::Make(Box::new(repair), said)
+            }
+            None => Answer::None,
+        },
         Ask::Rule(rule) => Answer::Offer(vec![repair_rule(document, rule, pattern)]),
         Ask::Device { rule, device } => Answer::Offer(repair_device(document, rule, device, pattern)),
         Ask::AllRules => Answer::Offer(vec![repair_all(document, pattern)]),
@@ -176,9 +214,12 @@ impl Workbench {
         let Some(pattern) = session.link_pattern(cx) else { return };
         let document = session.document().clone();
         let gone = if ask == Ask::Delete { session.deletable() } else { HashSet::new() };
+        let stop = Stop(Arc::default());
         let work = cx.background_spawn({
             let (ask, document, gone) = (ask.clone(), document.clone(), gone.clone());
-            async move { work_out(&ask, &document, &gone, &pattern) }
+            let stopped = stop.0.clone();
+            let go_on = move || !stopped.load(Ordering::Relaxed);
+            async move { work_out(&ask, &document, &gone, &pattern, go_on) }
         });
         let work = cx.spawn_in(window, async move |this, cx| {
             let answer = work.await;
@@ -204,6 +245,7 @@ impl Workbench {
             focus,
             back_to,
             _work,
+            _stop: stop,
         });
         cx.notify();
     }
@@ -223,7 +265,9 @@ impl Workbench {
             let ask = review.ask.clone();
             return self.propose(ask, window, cx);
         }
+        let whole = matches!(review.ask, Ask::Sites(_));
         match answer {
+            Answer::None => self.close_review(window, cx),
             Answer::Delete(stakes) if stakes.is_empty() => {
                 self.close_review(window, cx);
                 if self.session.update(cx, |session, cx| session.delete_selection(cx)) {
@@ -236,6 +280,10 @@ impl Workbench {
                 let outcome = self
                     .session
                     .update(cx, |session, cx| session.attempt(&title, cx, |current| *current = document));
+                if outcome == Outcome::Changed && whole {
+                    // Everything stands elsewhere now.
+                    self.canvas().update(cx, |canvas, cx| canvas.fit(cx));
+                }
                 if outcome != Outcome::Refused {
                     self.say(Notice { text: said.into(), refused: false }, cx);
                 }
@@ -335,7 +383,10 @@ impl Workbench {
             match &review.answer {
                 None => (
                     "Working it out".into(),
-                    "Every change is tried against the rules first.".into(),
+                    match review.ask {
+                        Ask::Sites(_) => "Finding a place for everything, and a way for every link.".into(),
+                        _ => "Every change is tried against the rules first.".into(),
+                    },
                     quiet("This takes a few seconds in a large design. Nothing has changed yet.")
                         .into_any_element(),
                     vec![cancel("Cancel", cx)],
@@ -430,7 +481,7 @@ impl Workbench {
                         buttons,
                     )
                 }
-                Some(Answer::Make(..)) => return None,
+                Some(Answer::Make(..) | Answer::None) => return None,
             };
         let theme = cx.theme();
         let (radius, ground, veil) = (theme.radius_lg, theme.popover, theme.overlay);
@@ -560,9 +611,7 @@ impl Workbench {
             return self.fail("There are no rules to save yet.", cx);
         }
         let name = rules_file::file_name(&document.project.name);
-        let folder = std::env::home_dir().unwrap_or_default();
-        let folder = Some(folder.join("Documents")).filter(|d| d.is_dir()).unwrap_or(folder);
-        let asked = cx.prompt_for_new_path(&folder, Some(&name));
+        let asked = cx.prompt_for_new_path(&first_folder(), Some(&name));
         cx.spawn_in(window, async move |this, cx| {
             let path = match asked.await {
                 Ok(Ok(Some(path))) => path,
@@ -677,4 +726,42 @@ fn stake_row(stake: &DeleteStake, cx: &App) -> Div {
                 .child(div().text_xs().text_color(muted).child(format!("{detail}."))),
         )
         .when(stake.stake.enforced, |el| el.child(badge(Tone::Bad, "Enforced", cx)))
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::{AppContext as _, Entity, TestAppContext};
+    use nexmap_plan::sites::{Level, Plan, example};
+
+    use super::{Ask, Ordering, Workbench};
+    use crate::editor::Session;
+
+    #[gpui_kit::test]
+    fn tidying_a_large_design_is_called_off_and_leaves_no_trace(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::editor::init(cx);
+        });
+        let before = example::many(50, 100);
+        let session = cx.new(|_| Session::new(before.clone()));
+        let (bench, cx) = cx.add_window_view(|window, cx| Workbench::new(session.clone(), window, cx));
+        let ask = || Ask::Sites(Plan { level: Level::Site, zones: true });
+        let now = |session: &Entity<Session>, cx: &mut gpui_kit::VisualTestContext| {
+            session.read_with(cx, |s, _| s.document().clone())
+        };
+        let stopped = bench.update_in(cx, |bench, window, cx| {
+            bench.propose(ask(), window, cx);
+            let stopped = bench.review.as_ref().unwrap()._stop.0.clone();
+            assert!(!stopped.load(Ordering::Relaxed));
+            bench.close_review(window, cx);
+            stopped
+        });
+        assert!(stopped.load(Ordering::Relaxed), "the work is told to stop");
+        cx.run_until_parked();
+        assert!(now(&session, cx) == before);
+        // Left alone, it does go through.
+        bench.update_in(cx, |bench, window, cx| bench.propose(ask(), window, cx));
+        cx.run_until_parked();
+        assert!(now(&session, cx) != before);
+    }
 }

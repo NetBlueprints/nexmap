@@ -3,13 +3,13 @@
 
 use std::collections::{HashMap, HashSet};
 
-use nexmap_engine::fit::{self, Connector, cable::Family, connector};
-use nexmap_model::{Airflow, Device, DeviceType, Id, PortRef};
+use nexmap_engine::fit::{self, cable::Family, connector};
+use nexmap_model::{Airflow, Device, DeviceType, Id};
 
 use crate::{
     Fleet,
     joining::{facts, legs_of, unsettled},
-    trace::{Circuit, Wiring},
+    trace::{Carries, Circuit, Wiring},
 };
 
 /// Something to look at, with the objects it is about.
@@ -38,23 +38,7 @@ pub(crate) const NOTES: [&str; 4] = [BETWEEN, AS_IS, TOO_LONG, CAUTION];
 pub(crate) fn check_cabling(fleet: &Fleet, wiring: &Wiring, circuits: &[Circuit]) -> Vec<Finding> {
     let mut out = Vec::new();
     let mut found = |code, message: String, objects: Vec<Id>| out.push(Finding { code, message, objects });
-    // What a cable carries is told by its first port that says so.
-    let carries = |circuit: &Circuit| {
-        let plug = |at: &PortRef| {
-            let device = fleet.device(&at.device_id)?;
-            Some(fit::bare_connector(device, device.interface(at.iface_id.as_str())?))
-        };
-        match [&circuit.a, &circuit.b].into_iter().find_map(|at| match plug(at)? {
-            Connector::Stack(_) => Some(Carries::Stack),
-            Connector::Console(_) | Connector::Usb | Connector::Phone => Some(Carries::NoFrames),
-            _ => None,
-        }) {
-            Some(other) => other,
-            None if circuit.power => Carries::NoFrames,
-            None => Carries::Frames,
-        }
-    };
-    let graph = Graph::new(circuits, carries, |id| fleet.device(id).is_some_and(passes_frames));
+    let graph = Graph::new(circuits, |id| fleet.device(id).is_some_and(passes_frames));
 
     for &i in &graph.loops {
         let Circuit { a, b, cables, .. } = &circuits[i];
@@ -210,16 +194,6 @@ pub fn cabling_findings(document: &nexmap_model::Document) -> Vec<Finding> {
     check_cabling(&Fleet::new(document), &wiring, &wiring.circuits())
 }
 
-/// What runs over a cable, as far as the network goes.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Carries {
-    Frames,
-    /// It makes one switch of two.
-    Stack,
-    /// Power, a console, a keyboard: nothing that can go round in a ring.
-    NoFrames,
-}
-
 /// Devices joined by data runs. Runs between the same two devices are one edge,
 /// since a bundle is not a loop. Panels are not devices here: a run through one
 /// joins the gear at its ends.
@@ -232,19 +206,14 @@ struct Graph<'a> {
 }
 
 impl<'a> Graph<'a> {
-    fn new(
-        circuits: &'a [Circuit],
-        carries: impl Fn(&Circuit) -> Carries,
-        passes: impl Fn(&Id) -> bool,
-    ) -> Self {
+    fn new(circuits: &'a [Circuit], passes: impl Fn(&Id) -> bool) -> Self {
         let mut index: HashMap<&Id, usize> = HashMap::new();
         let mut ids: Vec<&Id> = Vec::new();
         let mut edges: HashMap<(usize, usize), usize> = HashMap::new();
         let mut order = Vec::new();
         let mut stacks = Vec::new();
         for (i, circuit) in circuits.iter().enumerate() {
-            let what = carries(circuit);
-            if what == Carries::NoFrames {
+            if !circuit.carries.is_network() {
                 continue;
             }
             let [a, b] = [&circuit.a.device_id, &circuit.b.device_id].map(|id| {
@@ -257,7 +226,7 @@ impl<'a> Graph<'a> {
                 continue;
             }
             let edge = (a.min(b), a.max(b));
-            if what == Carries::Stack {
+            if circuit.carries == Carries::Stack {
                 stacks.push(edge);
             }
             let count = edges.entry(edge).or_default();
