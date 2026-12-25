@@ -53,6 +53,7 @@ fn main() {
     });
 
     app.run(|cx| {
+        theme::add_fonts(cx);
         init(cx);
         theme::init(ThemeMode::Dark, cx);
         audio::init(cx);

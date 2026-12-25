@@ -1,0 +1,47 @@
+name: Updating on Windows and Mac
+
+on:
+  push: { branches: [test/desktop-updates] }
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FROM: "0.3.2"
+  TO: "0.3.3"
+
+jobs:
+  windows:
+    name: Windows
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Use it
+        shell: pwsh
+        run: |
+          $env:DIST = "$PWD\dist"; $env:OUT = "$PWD\out"; mkdir dist, out | Out-Null
+          $base = 'https://github.com/NetBlueprints/nexmap/releases/download'
+          curl.exe -fsSL --retry 3 -o "dist\nexmap-$env:FROM-windows-x86_64-setup.exe" "$base/v$env:FROM/nexmap-$env:FROM-windows-x86_64-setup.exe"
+          packaging\windows\update-test\window.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: pictures-windows, path: out, retention-days: 7 }
+  mac:
+    name: Mac
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Use it
+        run: |
+          export DIST="$PWD/dist" OUT="$PWD/out"; mkdir dist out
+          curl -fsSL --retry 3 -o "dist/nexmap-$FROM-macos-arm64.dmg" "https://github.com/NetBlueprints/nexmap/releases/download/v$FROM/nexmap-$FROM-macos-arm64.dmg"
+          bash packaging/macos/update-test/window.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: pictures-mac, path: out, retention-days: 7 }
