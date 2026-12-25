@@ -40,6 +40,7 @@ actions!(
         HideApp,
         HideOthers,
         ShowAll,
+        CloseWindow,
         Quit,
     ]
 );

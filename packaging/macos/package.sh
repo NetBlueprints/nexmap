@@ -24,5 +24,19 @@ iconutil -c icns "$stage/NexMap.iconset" -o "$app/Resources/NexMap.icns"
 codesign --force --deep --sign - "$stage/image/NexMap.app"
 codesign --verify --strict "$stage/image/NexMap.app"
 ln -s /Applications "$stage/image/Applications"
-hdiutil create -volname NexMap -srcfolder "$stage/image" -ov -format UDZO \
-  "$out/nexmap-$version-macos-$(uname -m).dmg"
+
+# A picture behind the icons, sharp on every screen.
+mkdir "$stage/image/.background"
+cp "$here/background.png" "$stage/2x.png"
+sips -s dpiWidth 144 -s dpiHeight 144 "$stage/2x.png" >/dev/null
+sips -Z 640 -s dpiWidth 72 -s dpiHeight 72 "$stage/2x.png" --out "$stage/1x.png" >/dev/null
+tiffutil -cathidpicheck "$stage/1x.png" "$stage/2x.png" -out "$stage/image/.background/background.tiff"
+
+# Laid out while it can be written to, under the name it will have. See dmg.py.
+hdiutil create -volname NexMap -srcfolder "$stage/image" -fs HFS+ -format UDRW -ov "$stage/open.dmg"
+mount="$(hdiutil attach -readwrite -noverify -noautoopen -nobrowse "$stage/open.dmg" | sed -n 's/.*\(\/Volumes\/.*\)/\1/p')"
+[[ "$mount" == /Volumes/NexMap ]] || { echo "It was opened as '$mount'" >&2; exit 1; }
+python3 "$here/dmg.py" "$mount"
+sync
+hdiutil detach "$mount" || { sleep 5; hdiutil detach "$mount" -force; }
+hdiutil convert "$stage/open.dmg" -format UDZO -ov -o "$out/nexmap-$version-macos-$(uname -m).dmg"

@@ -140,6 +140,7 @@ pub fn shots() -> Vec<Shot> {
     for (name, (width, height), notice) in [
         ("notice-ask", full, Notice::Ask),
         ("notice-news", full, Notice::News),
+        ("notice-not-installed", full, Notice::NotInstalled("1.4.0".into())),
         ("notice-went-back", full, Notice::WentBack("1.4.0".into())),
         ("notice-crash", full, Notice::Crash("In: here".into())),
         ("notice-ask-small", small, Notice::Ask),

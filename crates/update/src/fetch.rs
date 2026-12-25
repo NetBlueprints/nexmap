@@ -230,10 +230,7 @@ impl Client {
                     Ok(n) => n,
                     Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
                     Err(e) => {
-                        return Err(match trouble(ureq::Error::from(e)) {
-                            Error::Offline => Error::CutOff,
-                            other => other,
-                        });
+                        return Err(lost(trouble(ureq::Error::from(e))));
                     }
                 };
                 // Asked again, because the read may have waited a long time.
@@ -356,6 +353,15 @@ fn trouble(error: ureq::Error) -> Error {
     }
 }
 
+/// The same once a download is under way. Silence is then a lost connection too, and what
+/// there is of the file is kept.
+fn lost(error: Error) -> Error {
+    match error {
+        Error::Offline | Error::TooSlow => Error::CutOff,
+        other => other,
+    }
+}
+
 fn matches(hash: Context, sha256: &str) -> bool {
     let hex: String = hash.finish().as_ref().iter().map(|b| format!("{b:02x}")).collect();
     hex.eq_ignore_ascii_case(sha256)
@@ -439,6 +445,14 @@ mod tests {
         ] {
             assert!(!allows(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_download_that_falls_silent_has_lost_its_connection() {
+        let silent = || trouble(ureq::Error::Timeout(ureq::Timeout::RecvBody));
+        assert!(matches!(silent(), Error::TooSlow));
+        assert!(matches!(lost(silent()), Error::CutOff));
+        assert!(matches!(lost(Error::NotSecure), Error::NotSecure));
     }
 
     #[test]

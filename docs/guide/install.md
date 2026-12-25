@@ -4,7 +4,7 @@ Get the newest version from the [download page](https://github.com/NetBlueprints
 
 ## Pick the right file
 
-The names of the files hold the version, such as `nexmap-0.3.3-windows-x86_64-setup.exe`.
+The names of the files hold the version, such as `nexmap-0.4.0-windows-x86_64-setup.exe`.
 
 | Your computer | File | Needs |
 | --- | --- | --- |
@@ -23,15 +23,16 @@ NexMap draws with the graphics card. On Linux that takes a Vulkan driver, which 
 ## Windows
 
 1. Open the `.exe` file.
-2. Windows says that it protected your PC, because the installer is not signed yet. Choose **More info**, then **Run anyway**.
-3. Say whether to install it for yourself or for everyone. Only the second needs an administrator.
+2. Windows says **Windows protected your PC**, because the installer is not signed yet. Choose **More info**, then **Run anyway**.
+3. Choose **Install for me only**, or **Install for all users**. Only the second needs an administrator.
 4. Follow the steps. NexMap is then in the Start menu, and `.nexmap` files open with it.
 
 ## Mac
 
 1. Open the `.dmg` file and drag NexMap onto **Applications**.
-2. Open NexMap from Applications. macOS says it cannot check the app, because it is not signed by Apple yet. Close the message.
-3. Open **System Settings**, then **Privacy & Security**. Scroll down to the line about NexMap and choose **Open Anyway**.
+2. Open NexMap from Applications. macOS says **"NexMap" Not Opened**, because the app is not signed by Apple yet. Choose **Done**, and not **Move to Trash**.
+3. Open **System Settings**, then **Privacy & Security**. Scroll down to **Security**. Beside "NexMap" was blocked, choose **Open Anyway**.
+4. macOS asks once more. Choose **Open Anyway** again, and give the password of your Mac.
 
 You do this once. Always open NexMap from Applications and not from the disk image. Otherwise it cannot replace itself with a new version later.
 
@@ -40,10 +41,10 @@ You do this once. Always open NexMap from Applications and not from the disk ima
 Install the file you downloaded with your package tool. Change the name to that of your file.
 
 ```sh
-sudo apt install ./nexmap-0.3.3-linux-x86_64.deb
-sudo dnf install ./nexmap-0.3.3-linux-x86_64.rpm
-sudo zypper install ./nexmap-0.3.3-linux-x86_64.rpm
-sudo pacman -U nexmap-0.3.3-linux-x86_64.pkg.tar.zst
+sudo apt install ./nexmap-0.4.0-linux-x86_64.deb
+sudo dnf install ./nexmap-0.4.0-linux-x86_64.rpm
+sudo zypper install ./nexmap-0.4.0-linux-x86_64.rpm
+sudo pacman -U nexmap-0.4.0-linux-x86_64.pkg.tar.zst
 ```
 
 The app is then in your menu, `.nexmap` files open with it, and `nexmap` works in a terminal.
@@ -53,14 +54,14 @@ The app is then in your menu, `.nexmap` files open with it, and `nexmap` works i
 An AppImage is one file that needs no installing. Keep it in a folder you may change, so that NexMap can replace it with a newer one.
 
 ```sh
-chmod +x nexmap-0.3.3-linux-x86_64.AppImage
-./nexmap-0.3.3-linux-x86_64.AppImage
+chmod +x nexmap-0.4.0-linux-x86_64.AppImage
+./nexmap-0.4.0-linux-x86_64.AppImage
 ```
 
 ## Flatpak
 
 ```sh
-flatpak install ./nexmap-0.3.3-linux-x86_64.flatpak
+flatpak install ./nexmap-0.4.0-linux-x86_64.flatpak
 flatpak run xyz.nexmap.NexMap
 ```
 

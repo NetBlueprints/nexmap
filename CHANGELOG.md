@@ -50,6 +50,35 @@ Large networks by site, handoffs people can read, and a first example to learn f
 - **Fit to window** shows all of a design, however large it is. It used to stop at 5%.
 - Very large designs are drawn faster when you see all of them.
 
+### Windows and Mac
+
+Installing, using, updating and removing NexMap is now tested on real Windows and Mac
+computers. This came out of it:
+
+- **Removing NexMap on Windows** while it is open left the program behind, and Windows no
+  longer listed it. It now asks you to close NexMap first. Removing it also clears downloads of
+  new versions. Your projects and settings stay.
+- **Saving a file** begins in the folder where your documents are, also when Windows keeps them
+  in OneDrive.
+- If the Windows installer could not finish, NexMap says so at once, says what the reason may
+  be, and has a button for the download page.
+- An older version never takes the place of a newer one that you installed yourself while
+  NexMap was open.
+- On a smaller screen than last time, the whole window shows. Its right edge, with the buttons,
+  could be off the screen.
+- A full disk is called that on a Mac too, and so is a connection that is lost during a
+  download.
+- **Cmd+W** and **Close Window** in the **File** menu close the window on a
+  Mac, and ask about unsaved work as the red button does.
+- The Mac disk image shows what to do: NexMap on the left, Applications on the right.
+- A second window opens a little to the right and below the first, and not on top of it.
+- **Enter Full Screen** is in the **View** menu of a Mac once, and not twice.
+
+### Linux
+
+- NexMap opens on a system without any fonts, with the ones it brings along. It used to stop
+  at once.
+
 Designs from before open and look as they did. 0.3.3 and earlier open what 0.4.0 saves, with nothing
 lost.
 

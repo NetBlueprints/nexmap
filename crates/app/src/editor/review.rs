@@ -48,7 +48,7 @@ use super::{
 use crate::{
     audio::{self, Sound},
     overlay,
-    transfer::save,
+    transfer::{first_folder, save},
     ui::{Tone, badge, eyebrow},
 };
 
@@ -611,9 +611,7 @@ impl Workbench {
             return self.fail("There are no rules to save yet.", cx);
         }
         let name = rules_file::file_name(&document.project.name);
-        let folder = std::env::home_dir().unwrap_or_default();
-        let folder = Some(folder.join("Documents")).filter(|d| d.is_dir()).unwrap_or(folder);
-        let asked = cx.prompt_for_new_path(&folder, Some(&name));
+        let asked = cx.prompt_for_new_path(&first_folder(), Some(&name));
         cx.spawn_in(window, async move |this, cx| {
             let path = match asked.await {
                 Ok(Ok(Some(path))) => path,

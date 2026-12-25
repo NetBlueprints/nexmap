@@ -53,6 +53,7 @@ fn main() {
     });
 
     app.run(|cx| {
+        theme::add_fonts(cx);
         init(cx);
         theme::init(ThemeMode::Dark, cx);
         audio::init(cx);
@@ -63,7 +64,9 @@ fn main() {
         shell::init(cx);
         // Without a library the app still opens, and says that it cannot save.
         let mut before = None;
+        let mut data = None;
         let places = Places::system().inspect(|places| {
+            data = Some(places.data.clone());
             crash::watch(places.data.clone());
             updates::init(&places.data, cx);
         });
@@ -92,6 +95,12 @@ fn main() {
         .detach();
         let (screens, ids): (Vec<_>, Vec<_>) = place::screens(cx).into_iter().unzip();
         let (bounds, screen) = place::Place::restore(before.as_ref(), &screens);
+        // Taken once the library has made its folder.
+        let turn = data.as_deref().map(place::Turn::take);
+        let bounds = turn.as_ref().map_or(bounds, |t| t.beside(bounds, screen.and_then(|i| screens.get(i))));
+        if let Some(turn) = turn {
+            cx.set_global(turn);
+        }
         let options = WindowOptions {
             window_bounds: Some(bounds),
             display_id: screen.and_then(|i| ids.get(i).copied()),
