@@ -1,6 +1,6 @@
 //! Isometric device models as flat polygons with named materials.
 
-use crate::Device;
+use crate::Look;
 use crate::path::Pt;
 use crate::solid::Builder;
 use std::sync::OnceLock;
@@ -145,14 +145,15 @@ pub struct Model {
     pub foot: [Pt; 4],
 }
 
-/// The model for a device. Built once, then shared.
-pub fn model(device: Device, detail: Detail) -> &'static Model {
-    const COUNT: usize = Device::ALL.len();
-    static CACHE: [[OnceLock<Model>; 3]; COUNT] = [const { [const { OnceLock::new() }; 3] }; COUNT];
-    CACHE[device as usize][detail as usize].get_or_init(|| {
+/// The model for a look, or for a device as it usually looks. Built once, then shared.
+pub fn model(look: impl Into<Look>, detail: Detail) -> &'static Model {
+    static CACHE: [[OnceLock<Model>; 3]; Look::COUNT] =
+        [const { [const { OnceLock::new() }; 3] }; Look::COUNT];
+    let look = look.into();
+    CACHE[look.index()][detail as usize].get_or_init(|| {
         let build = |detail| {
             let mut b = Builder::new(detail);
-            crate::devices3d::build(device, &mut b);
+            look.draw(&mut b);
             b.finish()
         };
         let fit = build(Detail::High).fit();

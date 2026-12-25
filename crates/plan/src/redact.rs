@@ -266,6 +266,8 @@ pub fn redact(doc: &Document, options: RedactOptions) -> Redacted {
         out.devices.insert(Device {
             id: ids.add(&d.id),
             name,
+            // One of our own words, so it says nothing about anybody.
+            look: d.look.as_deref().and_then(|look| device_type.look(look)).map(|look| look.key.to_owned()),
             width: d.width,
             height: d.height,
             vendor: hardware(&d.vendor),

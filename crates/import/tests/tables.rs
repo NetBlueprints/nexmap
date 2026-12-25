@@ -211,3 +211,13 @@ fn a_table_of_many_rows_is_cut_and_says_so() {
     assert_eq!(preview.changes.len(), limits::MAX_ROWS);
     assert!(said(&preview, "Only the first 50,000 rows were read"));
 }
+
+#[test]
+fn a_look_comes_from_its_own_column_or_with_the_type() {
+    let csv = "name,type,look\ncam1,camera,Dome\ncam2,Dome camera,\nsw1,switch,48-port\nsw2,switch,wobbly\n";
+    let (doc, preview) = import_file(csv.as_bytes(), "x.csv", &empty());
+    assert!(said(&preview, "\"wobbly\" is not a look NexMap knows for sw2"));
+    let look = |name: &str| named(&doc, name).look.clone();
+    assert_eq!((look("cam1").as_deref(), look("cam2").as_deref()), (Some("dome"), Some("dome")));
+    assert_eq!((look("sw1").as_deref(), look("sw2")), (Some("rack-48"), None));
+}

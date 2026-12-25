@@ -34,8 +34,8 @@ impl Sheet {
         );
     }
 
-    fn model(&mut self, device: Device, detail: Detail, x: f32, y: f32, px: f32) {
-        let inner = model_svg_parts(model(device, detail), self.theme, VIEW / px);
+    fn model(&mut self, look: Look, detail: Detail, x: f32, y: f32, px: f32) {
+        let inner = model_svg_parts(model(look, detail), self.theme, VIEW / px);
         let _ = write!(
             self.body,
             r#"<svg x="{x}" y="{y}" width="{px}" height="{px}" viewBox="0 0 {VIEW} {VIEW}">{inner}</svg>"#
@@ -69,28 +69,38 @@ fn main() -> io::Result<()> {
     for (theme, name) in [(Theme::Light, "light"), (Theme::Dark, "dark")] {
         icons(&dir, theme, name)?;
         for (detail, level, px, columns) in [
-            (Detail::Low, "low", 96., 9),
+            (Detail::Low, "low", 96., 12),
             (Detail::Medium, "medium", 180., 7),
             (Detail::High, "high", 380., 4),
         ] {
             let cell = [px + 24., px + 30.];
-            let mut sheet = Sheet::new(cell[0] * columns as f32, theme);
-            for (i, &device) in Device::ALL.iter().enumerate() {
-                let (x, y) = ((i % columns) as f32 * cell[0], (i / columns) as f32 * cell[1]);
-                sheet.model(device, detail, x + 12., y + 6., px);
-                let m = model(device, detail);
-                sheet.label(x + cell[0] / 2., y + px + 20., &format!("{} {}", device.slug(), m.polys.len()));
+            // Pages of a size that can still be looked at whole.
+            let looks: Vec<Look> = Look::all().collect();
+            for (page, looks) in looks.chunks(columns * 9).enumerate() {
+                let mut sheet = Sheet::new(cell[0] * columns as f32, theme);
+                for (i, &look) in looks.iter().enumerate() {
+                    let (x, y) = ((i % columns) as f32 * cell[0], (i / columns) as f32 * cell[1]);
+                    sheet.model(look, detail, x + 12., y + 6., px);
+                    let count = model(look, detail).polys.len();
+                    let name = format!("{} {} {count}", look.device().slug(), look.slug());
+                    sheet.label(x + cell[0] / 2., y + px + 20., &name);
+                }
+                let rows = looks.len().div_ceil(columns);
+                sheet.write(
+                    &dir,
+                    &format!("models-{level}-{name}-{}.svg", page + 1),
+                    cell[1] * rows as f32,
+                )?;
             }
-            let rows = Device::ALL.len().div_ceil(columns);
-            sheet.write(&dir, &format!("models-{level}-{name}.svg"), cell[1] * rows as f32)?;
         }
         // Sizes a canvas really uses, without labels.
-        let mut sheet = Sheet::new(12. * 76., theme);
-        for (i, &device) in Device::ALL.iter().enumerate() {
-            let (x, y) = ((i % 12) as f32 * 76. + 14., (i / 12) as f32 * 76. + 14.);
-            sheet.model(device, Detail::for_size(48.), x, y, 48.);
+        let mut sheet = Sheet::new(16. * 76., theme);
+        for (i, look) in Look::all().enumerate() {
+            let (x, y) = ((i % 16) as f32 * 76. + 14., (i / 16) as f32 * 76. + 14.);
+            sheet.model(look, Detail::for_size(48.), x, y, 48.);
         }
-        sheet.write(&dir, &format!("models-48px-{name}.svg"), 76. * 3.)?;
+        let rows = Look::all().count().div_ceil(16);
+        sheet.write(&dir, &format!("models-48px-{name}.svg"), 76. * rows as f32)?;
 
         let mut sheet = Sheet::new(3. * 260., theme);
         for (i, scene) in Scene::ALL.into_iter().enumerate() {
@@ -111,7 +121,7 @@ fn main() -> io::Result<()> {
         fs::write(dir.join(format!("app-icon-{name}.svg")), app_icon_svg(theme))?;
     }
     for detail in Detail::ALL {
-        let counts: Vec<usize> = Device::ALL.iter().map(|d| model(*d, detail).polys.len()).collect();
+        let counts: Vec<usize> = Look::all().map(|look| model(look, detail).polys.len()).collect();
         let total: usize = counts.iter().sum();
         println!(
             "{detail:?}: {} to {} polygons, {} on average",
@@ -120,7 +130,13 @@ fn main() -> io::Result<()> {
             total / counts.len().max(1)
         );
     }
-    println!("{} icons, {} devices, {} scenes", Icon::ALL.len(), Device::ALL.len(), Scene::ALL.len());
+    println!(
+        "{} icons, {} devices, {} looks, {} scenes",
+        Icon::ALL.len(),
+        Device::ALL.len(),
+        Look::all().count(),
+        Scene::ALL.len()
+    );
     Ok(())
 }
 

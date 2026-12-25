@@ -136,7 +136,56 @@ fn kind_of(text: &str) -> Option<&'static str> {
     let height = stated_height(text);
     let ports = PORTS.captures(text).and_then(|c| c[1].parse::<u32>().ok());
 
+    // Kinds that hold another kind's word come before it.
+    if has(&["transfer switch"]) || word(&["ats"]) {
+        return Some("transfer");
+    }
+    if has(&["finger duct", "wire duct"]) {
+        return Some(if height == Some(2) { "duct-2u" } else { "duct" });
+    }
+    if has(&["lacing bar", "lacer bar"]) {
+        return Some("lacing");
+    }
+    if has(&["battery pack", "battery module", "external battery"]) {
+        return Some(if height == Some(3) { "ups-battery-3u" } else { "ups-battery" });
+    }
+    if has(&["rectifier"]) {
+        return Some("dc-shelf");
+    }
+    if has(&["breaker panel", "fuse panel"]) {
+        return Some(if height == Some(2) { "dc-breakers-2u" } else { "dc-breakers" });
+    }
+    if has(&["fan tray"]) {
+        return Some("fans");
+    }
+    if has(&["packet broker"]) {
+        return Some("broker");
+    }
+    if has(&["media converter"]) {
+        return Some("converter");
+    }
+    if has(&["time server"]) {
+        return Some("time");
+    }
+    if word(&["nvr", "dvr"]) || has(&["video recorder"]) {
+        return Some(if height == Some(1) { "recorder-1u" } else { "recorder" });
+    }
+    if word(&["waf"]) || has(&["web application firewall"]) {
+        return Some("waf");
+    }
+    if word(&["sd-wan", "sdwan"]) || has(&["sd-wan"]) {
+        return Some("sdwan");
+    }
+    if word(&["dslam"]) {
+        return Some(if height == Some(2) { "dslam-2u" } else { "dslam" });
+    }
+    if word(&["olt"]) {
+        return Some(if height.is_some_and(|h| h > 1) { "olt" } else { "olt-1u" });
+    }
     if MANAGER.is_match(text) {
+        if height == Some(2) && !has(&["vertical"]) {
+            return Some("cable-mgr-2u");
+        }
         return Some(if has(&["vertical"]) || word(&["0u"]) || text.contains("0 u ") {
             "vcm"
         } else {
@@ -145,12 +194,18 @@ fn kind_of(text: &str) -> Option<&'static str> {
     }
     if has(&["patch"]) {
         let many = ports.is_some_and(|p| p > 24);
+        if has(&["angled"]) {
+            return Some(if many { "patch-48-angled" } else { "patch-24-angled" });
+        }
         return Some(match (FIBRE.is_match(text), many) {
             (true, false) => "fibre",
             (true, true) => "fibre-48",
             (false, false) => "patch-24",
             (false, true) => "patch-48",
         });
+    }
+    if has(&["vented panel", "vented blank"]) {
+        return Some(if height == Some(2) { "vented-2u" } else { "vented" });
     }
     if has(&["blank", "filler"]) {
         return Some("blank");
@@ -370,8 +425,12 @@ fn layer(gear: &Gear) -> u8 {
         DeviceType::Router
         | DeviceType::Firewall
         | DeviceType::LoadBalancer
-        | DeviceType::WirelessController => 4,
-        DeviceType::Switch => 5,
+        | DeviceType::WirelessController
+        | DeviceType::SdwanEdge
+        | DeviceType::WebFirewall
+        | DeviceType::IntrusionDetection
+        | DeviceType::AccessControl => 4,
+        DeviceType::Switch | DeviceType::Olt | DeviceType::Dslam | DeviceType::OpticalMux => 5,
         DeviceType::PatchPanel => 6,
         DeviceType::Generic => 7,
         _ => 8,
@@ -559,6 +618,11 @@ mod tests {
             ("1U UPS", "ups-1u"),
             ("metered PDU", "pdu"),
             ("full height PDU", "pdu-full"),
+            ("Automatic transfer switch 1U", "transfer"),
+            ("2U battery pack for UPS", "ups-battery"),
+            ("48 port angled patch panel", "patch-48-angled"),
+            ("NVR 2U", "recorder"),
+            ("1U fan tray", "fans"),
             ("edge router", "router"),
             ("console server", "console"),
             ("24-port patch panel for Cat6 cables", "patch-24"),

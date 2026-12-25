@@ -72,8 +72,9 @@ fn type_word(device_type: &DeviceType) -> &'static str {
 }
 
 /// The fields of a device that the text carries, under their key.
-pub(super) fn device_fields(d: &Device) -> [(&'static str, Option<&str>); 6] {
+pub(super) fn device_fields(d: &Device) -> [(&'static str, Option<&str>); 7] {
     [
+        ("look", d.look_word()),
         ("vendor", d.vendor.as_deref()),
         ("model", d.model.as_deref()),
         ("role", d.role.as_deref()),

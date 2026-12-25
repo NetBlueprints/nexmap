@@ -38,6 +38,7 @@ fn matches(device: &Device, wanted: &str) -> bool {
     ];
     has(&device.name)
         || has(device.device_type.as_str())
+        || device.known_look().is_some_and(|look| has(look.label))
         || device.status.as_ref().is_some_and(|s| has(s.as_str()))
         || fields.into_iter().flatten().any(|f| has(f))
         || device.interfaces.iter().any(|p| {

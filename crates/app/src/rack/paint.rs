@@ -1259,6 +1259,10 @@ pub fn miniature(
 
 /// One face on its own, filling the width of its box.
 pub fn portrait(plan: &Plan, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+    // Most of a long list is scrolled out of sight, and costs nothing there.
+    if !bounds.intersects(&window.content_mask().bounds) {
+        return;
+    }
     let colours = Palette::of(cx);
     let (width, height) = (f64::from(bounds.size.width), f64::from(bounds.size.height));
     let scale = (width / plan.width).min(height / plan.height);

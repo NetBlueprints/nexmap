@@ -89,7 +89,19 @@ pub fn plan_fabric(doc: &Document, ids: &HashSet<Id>) -> Result<Vec<(Id, Id)>, W
 
 fn can_be_hub(kind: &DeviceType) -> bool {
     use DeviceType::*;
-    matches!(kind, Switch | Router | Firewall | LoadBalancer | WirelessController)
+    matches!(
+        kind,
+        Switch
+            | Router
+            | Firewall
+            | LoadBalancer
+            | WirelessController
+            | SdwanEdge
+            | CellularRouter
+            | IotGateway
+            | Olt
+            | Dslam
+    )
 }
 
 /// A link from the one hub among the chosen devices to each of the others.
@@ -152,7 +164,12 @@ pub fn plan_uplink(doc: &Document, only: Option<&HashSet<Id>>) -> Result<Uplink,
     let outside: HashMap<&Id, usize> = doc
         .devices
         .iter()
-        .filter(|d| matches!(d.device_type, DeviceType::Isp | DeviceType::Modem))
+        .filter(|d| {
+            matches!(
+                d.device_type,
+                DeviceType::Isp | DeviceType::Modem | DeviceType::Ont | DeviceType::SatelliteTerminal
+            )
+        })
         .enumerate()
         .map(|(i, d)| (&d.id, i))
         .collect();

@@ -5,7 +5,7 @@ use gpui_kit::{
     *,
 };
 use nexmap_art::Icon;
-use nexmap_model::{Arrow, DeviceType, Id, Link, ObjectContent, Point, Routing};
+use nexmap_model::{Arrow, Id, Link, ObjectContent, Point, Routing};
 
 use super::{
     actions::*,
@@ -305,7 +305,9 @@ impl Canvas {
                 && let Some((_, Popup::Add(_, place), _)) = &this.popup
             {
                 let place = *place;
-                this.add_device(DeviceType::from(key.as_ref()), Some(place), cx);
+                let kind = library::Kind::from_key(key);
+                kind.remember(cx);
+                this.add_device(kind, Some(place), cx);
             }
             this.popup = None;
             this.focus.focus(window, cx);

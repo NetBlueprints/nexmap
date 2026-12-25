@@ -49,7 +49,7 @@ pub fn plan_hardening(doc: &Document) -> HardenPlan {
         let Some(device) = doc.devices.get(weak.device.as_str()) else { continue };
         if matches!(
             device.device_type,
-            DeviceType::Isp | DeviceType::Cloud | DeviceType::Vpc | DeviceType::CloudSubnet
+            DeviceType::Isp | DeviceType::Cloud | DeviceType::Vpc | DeviceType::CloudSubnet | DeviceType::Cdn
         ) {
             plan.external.push(weak.device);
         } else {
@@ -83,6 +83,7 @@ pub fn add_twins(doc: &mut Document, twins: &[TwinPlan]) -> Vec<Id> {
         );
         twin.vendor = original.vendor.clone();
         twin.model = original.model.clone();
+        twin.look = original.look.clone();
         twin.role = original.role.clone();
         twin.location = original.location.clone();
         twin.location_id = original.location_id.clone();

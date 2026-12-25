@@ -41,6 +41,7 @@ pub fn is_cable_manager(device: &Device) -> bool {
             let name = device.name.trim().to_lowercase();
             let is_number = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
             device.device_type == DeviceType::Generic
+                && device.look.is_none()
                 && (name == "cable manager"
                     || name.strip_prefix("cable manager ").is_some_and(is_number)
                     || name.strip_prefix("cm").is_some_and(|n| is_number(n.strip_prefix('-').unwrap_or(n))))
@@ -53,7 +54,18 @@ pub fn is_addressable(kind: &DeviceType) -> bool {
     use DeviceType::*;
     !matches!(
         kind,
-        Isp | Cloud | Vpc | CloudSubnet | RouteTable | SecurityGroup | DeviceType::Rack | PatchPanel | Ups
+        Isp | Cloud
+            | Vpc
+            | CloudSubnet
+            | RouteTable
+            | SecurityGroup
+            | DeviceType::Rack
+            | PatchPanel
+            | Ups
+            | MediaConverter
+            | PoeInjector
+            | Cdn
+            | Serverless
     )
 }
 

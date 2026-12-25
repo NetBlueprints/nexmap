@@ -45,7 +45,9 @@ fn picture(gear: &'static Gear) -> Rc<Plan> {
 }
 
 fn matches(gear: &Gear, wanted: &str) -> bool {
-    let text = format!("{} {} {}", gear.label, gear.group.label(), gear.device_type.label()).to_lowercase();
+    let look = gear.look.and_then(|key| gear.device_type.look(key)).map_or("", |look| look.label);
+    let text = format!("{} {} {} {look}", gear.label, gear.group.label(), gear.device_type.label());
+    let text = text.to_lowercase();
     wanted.split_whitespace().all(|word| text.contains(word))
 }
 
@@ -105,8 +107,46 @@ impl RackDesigner {
             if here.is_empty() {
                 continue;
             }
-            list = list.child(heading(group.label(), cx));
-            for gear in here {
+            // What was searched for is always shown.
+            let folded = wanted.is_empty() && self.folded.contains(&group);
+            let ring = cx.theme().ring;
+            list = list.child(
+                heading(group.label(), cx)
+                    .id(key("rack-group", group.label()))
+                    .tab_index(0)
+                    .role(Role::Button)
+                    .aria_label(group.label())
+                    .aria_expanded(!folded)
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .border_1()
+                    .border_color(transparent_black())
+                    .rounded(cx.theme().radius)
+                    .cursor_pointer()
+                    .focus_visible(move |el| el.border_color(ring))
+                    .child(
+                        div()
+                            .ml_auto()
+                            .pr_1()
+                            .text_size(px(10.5))
+                            .text_color(muted)
+                            .when(folded, |el| el.child(here.len().to_string())),
+                    )
+                    .child(
+                        icon(if folded { Icon::ChevronRight } else { Icon::ChevronDown })
+                            .xsmall()
+                            .text_color(muted),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        match this.folded.iter().position(|g| *g == group) {
+                            Some(i) => drop(this.folded.remove(i)),
+                            None => this.folded.push(group),
+                        }
+                        cx.notify();
+                    })),
+            );
+            for gear in here.into_iter().filter(|_| !folded) {
                 let on = self.placing.as_ref().is_some_and(|p| p.what == What::Gear(gear));
                 let plan = picture(gear);
                 let tall = if gear.rail { 34. } else { (15. * gear.span as f32).min(46.) };

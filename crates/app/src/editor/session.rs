@@ -4,12 +4,11 @@ use gpui_kit::{Context, EventEmitter, SharedString};
 use nexmap_engine::{rules, topology::is_parked};
 use nexmap_library::VersionReason;
 use nexmap_model::{
-    CanvasObject, Device, DeviceType, Document, Editor, Id, Link, MAX_COORD, MergeKey, ObjectContent, Point,
-    Rect, View,
+    CanvasObject, Device, Document, Editor, Id, Link, MAX_COORD, MergeKey, ObjectContent, Point, Rect, View,
 };
 use nexmap_plan::naming::new_name;
 
-use super::review::Ask;
+use super::{library::Kind, review::Ask};
 use crate::settings::{self, LinkArrow, LinkShape};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -565,9 +564,9 @@ impl Session {
     }
 
     /// Adds a device centred on a point and selects it.
-    pub fn add_device(&mut self, device_type: DeviceType, at: Point, cx: &mut Context<Self>) -> Option<Id> {
+    pub fn add_device(&mut self, kind: impl Into<Kind>, at: Point, cx: &mut Context<Self>) -> Option<Id> {
         let layer = self.open_layer()?;
-        let device = self.new_device(device_type, at, layer);
+        let device = self.new_device(kind.into(), at, layer);
         let id = device.id.clone();
         let added = self.edit("Add device", cx, |document| {
             document.devices.insert(device);
@@ -579,9 +578,15 @@ impl Session {
     }
 
     /// Adds a device joined to another, as one step, and selects it.
-    pub fn add_joined(&mut self, kind: DeviceType, at: Point, to: &Id, cx: &mut Context<Self>) -> Option<Id> {
+    pub fn add_joined(
+        &mut self,
+        kind: impl Into<Kind>,
+        at: Point,
+        to: &Id,
+        cx: &mut Context<Self>,
+    ) -> Option<Id> {
         let layer = self.open_layer()?;
-        let device = self.new_device(kind, at, layer);
+        let device = self.new_device(kind.into(), at, layer);
         let id = device.id.clone();
         let link = self.new_link(to, &id, cx)?;
         let added = self.edit("Add device", cx, |document| {
@@ -595,9 +600,10 @@ impl Session {
     }
 
     /// A device centred on a point, named by the design's naming rules.
-    fn new_device(&self, kind: DeviceType, at: Point, layer: Id) -> Device {
-        let name = new_name(self.document(), &kind, None);
-        let mut device = Device::new(kind, at.x, at.y, layer);
+    fn new_device(&self, Kind { device_type, look }: Kind, at: Point, layer: Id) -> Device {
+        let name = new_name(self.document(), &device_type, None);
+        let mut device = Device::new(device_type, at.x, at.y, layer);
+        device.set_look(look.unwrap_or_default());
         device.x -= device.width / 2.;
         device.y -= device.height / 2.;
         device.name = name;

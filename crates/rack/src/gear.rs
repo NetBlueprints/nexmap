@@ -173,6 +173,22 @@ pub fn is_full_depth(device_type: &DeviceType) -> bool {
             | Container
             | Firewall
             | Ups
+            | SdwanEdge
+            | CellularRouter
+            | MediaConverter
+            | PoeInjector
+            | NetworkTap
+            | KvmSwitch
+            | TimeServer
+            | PhoneSystem
+            | Dslam
+            | Olt
+            | OpticalMux
+            | IntrusionDetection
+            | AccessControl
+            | WebFirewall
+            | VideoRecorder
+            | MediaPlayer
     )
 }
 
@@ -181,7 +197,7 @@ pub fn is_cable_manager(device: &Device) -> bool {
     if let Some(accessory) = &device.rack_accessory {
         return *accessory == RackAccessory::CableManager;
     }
-    if device.device_type != DeviceType::Generic {
+    if device.device_type != DeviceType::Generic || device.look.is_some() {
         return false;
     }
     let name = device.name.trim().to_ascii_lowercase();
@@ -192,21 +208,25 @@ pub fn is_cable_manager(device: &Device) -> bool {
     }
 }
 
-/// A power strip on the side rail. Files store it as a rail-mounted UPS.
+/// A power strip: on the side rail, which files store as a rail-mounted UPS, or
+/// lying across the rack, which its look says.
 pub fn is_pdu(device: &Device) -> bool {
-    device.device_type == DeviceType::Ups && is_mounted_on_rail(device)
+    device.device_type == DeviceType::Ups
+        && (is_mounted_on_rail(device) || matches!(device.look.as_deref(), Some("strip" | "transfer")))
 }
 
-/// A shelf that powers its own chassis. Files store it as a UPS too, so it is
-/// known by name.
+/// A shelf that powers its own chassis, or the batteries and breakers beside one.
+/// Files store it as a UPS too, so it is known by its look or its name.
 pub(crate) fn is_power_shelf(device: &Device) -> bool {
     device.device_type == DeviceType::Ups
-        && (has_word(&device.name, "psu") || device.name.to_ascii_lowercase().contains("power shelf"))
+        && (matches!(device.look.as_deref(), Some("rectifier" | "breakers" | "battery"))
+            || has_word(&device.name, "psu")
+            || device.name.to_ascii_lowercase().contains("power shelf"))
 }
 
 /// A UPS in the rack, which backs a feed instead of plugging into it.
 pub fn is_rack_ups(device: &Device) -> bool {
-    device.device_type == DeviceType::Ups && !is_mounted_on_rail(device) && !is_power_shelf(device)
+    device.device_type == DeviceType::Ups && !is_pdu(device) && !is_power_shelf(device)
 }
 
 /// Whether the unit has a cord to plug into a strip. Passive gear with a power

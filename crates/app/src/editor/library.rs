@@ -11,8 +11,8 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     *,
 };
-use nexmap_art::{Device as Art, Icon};
-use nexmap_model::{DeviceType, Id, Layer};
+use nexmap_art::{Device as Art, Icon, Look};
+use nexmap_model::{Device, DeviceType, Id, Layer};
 
 use super::{
     fields::{self, Field, icon_button},
@@ -24,18 +24,56 @@ use super::{
 use crate::{
     assets::icon,
     audio::{self, Sound},
+    settings,
     theme::MONO,
     ui::eyebrow,
 };
 
-const GROUPS: [(&str, &[DeviceType]); 6] = {
+const GROUPS: [(&str, &[DeviceType]); 12] = {
     use DeviceType::*;
     [
         ("Common", &[Router, Switch, Firewall, AccessPoint, Server, Cloud, EndUser, Generic]),
-        ("Network", &[WirelessController, LoadBalancer, Modem, Isp]),
+        (
+            "Network",
+            &[
+                WirelessController,
+                LoadBalancer,
+                Modem,
+                Isp,
+                SdwanEdge,
+                CellularRouter,
+                MediaConverter,
+                PoeInjector,
+                NetworkTap,
+                KvmSwitch,
+                TimeServer,
+                PhoneSystem,
+            ],
+        ),
+        ("Security", &[IntrusionDetection, AccessControl, WebFirewall, Proxy]),
         ("Compute and storage", &[Vm, Container, Storage, Nas]),
         ("Endpoints", &[Laptop, Mobile, IpPhone, Printer, Iot, Camera]),
         ("Physical", &[Rack, PatchPanel, Ups]),
+        ("Carrier and radio", &[Ont, Olt, Dslam, OpticalMux, SatelliteTerminal, MicrowaveLink, BaseStation]),
+        (
+            "Shop, sound and screen",
+            &[
+                PointOfSale,
+                DigitalSign,
+                Tv,
+                ConferenceUnit,
+                Projector,
+                SetTopBox,
+                MediaPlayer,
+                Speaker,
+                VideoRecorder,
+            ],
+        ),
+        (
+            "Building and industry",
+            &[Plc, Machine, IotGateway, Sensor, Meter, EvCharger, DoorController, Intercom],
+        ),
+        ("Home", &[SmartSpeaker, Thermostat, Doorbell, Light, GameConsole, Wearable, Appliance]),
         (
             "Cloud",
             &[
@@ -51,8 +89,30 @@ const GROUPS: [(&str, &[DeviceType]); 6] = {
                 ObjectStorage,
             ],
         ),
+        (
+            "Software and services",
+            &[
+                WebApp,
+                ApiGateway,
+                Serverless,
+                Queue,
+                MessageBroker,
+                Cache,
+                Cdn,
+                Dns,
+                Identity,
+                SecretStore,
+                Monitoring,
+                MailServer,
+                Repository,
+            ],
+        ),
     ]
 };
+
+/// Groups that start closed, so that what most drawings need is not far down.
+const CLOSED: [&str; 5] =
+    ["Carrier and radio", "Shop, sound and screen", "Building and industry", "Home", "Software and services"];
 
 /// Other words people look for a device by.
 fn also(kind: &DeviceType) -> &'static str {
@@ -76,6 +136,62 @@ fn also(kind: &DeviceType) -> &'static str {
         Generic => "other box",
         Ups => "battery power",
         Firewall => "security",
+        SdwanEdge => "sdwan branch wan",
+        CellularRouter => "4g 5g lte mobile",
+        MediaConverter => "fibre fiber copper transceiver",
+        PoeInjector => "power over ethernet midspan",
+        NetworkTap => "span mirror packet broker",
+        KvmSwitch => "keyboard screen mouse console",
+        TimeServer => "ntp ptp clock",
+        PhoneSystem => "pbx voip call manager",
+        SatelliteTerminal => "vsat dish",
+        MicrowaveLink => "radio bridge point-to-point wireless",
+        BaseStation => "cell tower mast 4g 5g lte antenna",
+        Dslam => "dsl access exchange",
+        Olt => "fibre fiber gpon pon optical line terminal",
+        Ont => "fibre fiber onu gpon optical network terminal",
+        OpticalMux => "dwdm cwdm wdm roadm transport",
+        IntrusionDetection => "ids ips prevention security",
+        AccessControl => "nac 802.1x posture security",
+        WebFirewall => "waf application security",
+        Proxy => "forward reverse gateway",
+        PointOfSale => "pos till cash register shop",
+        DigitalSign => "signage display screen",
+        Tv => "television screen",
+        ConferenceUnit => "video meeting room",
+        Projector => "beamer meeting room",
+        SetTopBox => "stb streaming tv",
+        MediaPlayer => "signage streaming audio amplifier",
+        Speaker => "pa paging audio",
+        VideoRecorder => "nvr dvr cctv",
+        Plc => "controller automation scada rtu",
+        Machine => "robot cnc factory",
+        IotGateway => "lorawan zigbee edge",
+        Sensor => "detector iot",
+        Meter => "electricity power",
+        EvCharger => "electric car charging",
+        DoorController => "access badge lock",
+        Intercom => "door entry",
+        SmartSpeaker => "voice assistant",
+        Thermostat => "heating hvac",
+        Doorbell => "door video",
+        Light => "lamp lighting",
+        GameConsole => "gaming",
+        Wearable => "smartwatch fitness",
+        Appliance => "kitchen white goods",
+        WebApp => "website site frontend",
+        ApiGateway => "rest endpoint",
+        Serverless => "function lambda",
+        Queue => "messages jobs",
+        MessageBroker => "event bus stream pub sub",
+        Cache => "memory key value",
+        Cdn => "content delivery edge",
+        Dns => "names resolver",
+        Identity => "sso directory login ldap",
+        SecretStore => "vault keys passwords",
+        Monitoring => "metrics alerts logs siem",
+        MailServer => "email smtp",
+        Repository => "git code registry",
         _ => "",
     }
 }
@@ -84,7 +200,84 @@ pub fn art(kind: &DeviceType) -> Art {
     Art::from_slug(kind.as_str()).unwrap_or(Art::Generic)
 }
 
-/// Every device type, for picking one by typing.
+/// How a device is drawn: its type, in the look it has. One from a newer version is
+/// drawn as usual.
+pub fn look(device: &Device) -> Look {
+    Look::named(art(&device.device_type), device.look.as_deref())
+}
+
+/// What a device is in a few words: `Camera`, or `Camera, dome` when it does not look
+/// as usual.
+pub fn described(device: &Device) -> String {
+    let kind = match Art::from_slug(device.device_type.as_str()) {
+        Some(art) => art.label(),
+        None => device.device_type.as_str(),
+    };
+    device.known_look().map_or_else(|| kind.to_owned(), |look| titled(kind, look))
+}
+
+/// `Camera, dome`. Names that are all capitals or figures keep them.
+fn titled(kind: &str, look: &nexmap_model::Look) -> String {
+    let word = look.label.split(' ').next().unwrap_or_default();
+    let plain = word.len() > 1 && word.chars().skip(1).all(|c| !c.is_uppercase() && !c.is_ascii_digit());
+    let mut label = look.label.to_owned();
+    if plain && let Some(first) = label.get_mut(..1) {
+        first.make_ascii_lowercase();
+    }
+    format!("{kind}, {label}")
+}
+
+/// What to add: a type of device, and which of its looks.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Kind {
+    pub device_type: DeviceType,
+    /// Nothing means the one chosen last time.
+    pub look: Option<&'static str>,
+}
+
+impl From<DeviceType> for Kind {
+    fn from(device_type: DeviceType) -> Self {
+        Self { device_type, look: None }
+    }
+}
+
+impl Kind {
+    /// Reads the key of a [`Choice`], such as `camera` or `camera/dome`.
+    pub fn from_key(key: &str) -> Self {
+        let (kind, look) = key.split_once('/').unwrap_or((key, ""));
+        let device_type = DeviceType::from(kind);
+        let look = device_type.look(look).map(|look| look.key);
+        Self { device_type, look }
+    }
+
+    /// Settles on the look last chosen for this type, unless it has one already.
+    pub fn as_last_time(self, cx: &App) -> Self {
+        let last =
+            |kind: &DeviceType| settings::with(cx, |s| Some(kind.look(s.looks.get(kind.as_str())?)?.key));
+        Self { look: self.look.or_else(|| last(&self.device_type)), ..self }
+    }
+
+    /// Makes its look the one to start from next time.
+    pub fn remember(&self, cx: &mut App) {
+        let Some(look) = self.look else { return };
+        let kind = self.device_type.as_str().to_owned();
+        if settings::with(cx, |s| s.looks.get(&kind).map(String::as_str) != Some(look)) {
+            settings::change(cx, |s| drop(s.looks.insert(kind, look.to_owned())));
+        }
+    }
+
+    fn drawn(&self) -> Look {
+        Look::named(art(&self.device_type), self.look)
+    }
+
+    fn label(&self) -> String {
+        let kind = art(&self.device_type).label();
+        let look = self.look.and_then(|key| self.device_type.look(key));
+        look.map_or_else(|| kind.to_owned(), |look| titled(kind, look))
+    }
+}
+
+/// Every device type and then every look, for picking one by typing.
 pub fn choices() -> Vec<Choice> {
     let choice = |group: &'static str, kind: &DeviceType| Choice {
         key: kind.as_str().to_owned().into(),
@@ -92,14 +285,36 @@ pub fn choices() -> Vec<Choice> {
         title: art(kind).label().into(),
         detail: group.into(),
         also: also(kind).into(),
+        deep: false,
     };
-    GROUPS.iter().flat_map(|(group, kinds)| kinds.iter().map(|k| choice(group, k))).collect()
+    let kinds = GROUPS.iter().flat_map(|(group, kinds)| kinds.iter().map(|k| choice(group, k)));
+    let looks = device_looks().map(|(kind, icon, title, also)| Choice {
+        key: format!("{}/{}", kind.device_type.as_str(), kind.look.unwrap_or_default()).into(),
+        icon,
+        title: title.into(),
+        detail: "".into(),
+        also,
+        deep: true,
+    });
+    kinds.chain(looks).collect()
 }
 
 /// Every device type, with its icon, its name and other words for it.
 pub fn device_types() -> impl Iterator<Item = (DeviceType, Icon, &'static str, &'static str)> {
     let kinds = GROUPS.iter().flat_map(|(_, kinds)| kinds.iter());
     kinds.map(|k| (k.clone(), art(k).icon(), art(k).label(), also(k)))
+}
+
+/// Every look of every type that has a choice of them, in the same way.
+pub fn device_looks() -> impl Iterator<Item = (Kind, Icon, String, String)> {
+    GROUPS.iter().flat_map(|(_, kinds)| kinds.iter()).flat_map(|kind| {
+        kind.looks().iter().map(move |look| {
+            let name = art(kind).label();
+            let words = format!("{} {} {name} {}", look.label, look.also, also(kind)).to_lowercase();
+            let this = Kind { device_type: kind.clone(), look: Some(look.key) };
+            (this, art(kind).icon(), titled(name, look), words)
+        })
+    })
 }
 
 pub fn device_icon(kind: &DeviceType) -> Icon {
@@ -109,15 +324,22 @@ pub fn device_icon(kind: &DeviceType) -> Icon {
 /// A device being dragged out of the palette.
 #[derive(Clone)]
 pub struct Carried {
-    pub kind: DeviceType,
+    pub kind: Kind,
     pub hardware: Option<&'static Hardware>,
+}
+
+impl Carried {
+    fn hardware(hardware: &'static Hardware) -> Self {
+        let kind = Kind { device_type: hardware.device_type(), look: Some(hardware.look) };
+        Self { kind, hardware: Some(hardware) }
+    }
 }
 
 struct Ghost(Carried, Rc<RefCell<Sprites>>);
 
 impl Render for Ghost {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let image = self.1.borrow_mut().get(art(&self.0.kind), 72., window, cx);
+        let image = self.1.borrow_mut().get(self.0.kind.drawn(), 72., window, cx);
         div().size(px(72.)).opacity(0.85).children(image.map(|i| img(i).size_full()))
     }
 }
@@ -131,6 +353,11 @@ pub struct Library {
     search: Entity<InputState>,
     sprites: Rc<RefCell<Sprites>>,
     folded: Vec<&'static str>,
+    /// The type whose looks are shown.
+    open: Option<DeviceType>,
+    /// The first of those looks, and the button that opened them.
+    first_look: FocusHandle,
+    opener: FocusHandle,
     layers_open: bool,
     scroll: ScrollHandle,
     pub(super) focus: FocusHandle,
@@ -160,7 +387,10 @@ impl Library {
             session,
             search,
             sprites: Rc::default(),
-            folded: Vec::new(),
+            folded: CLOSED.into(),
+            open: None,
+            first_look: cx.focus_handle().tab_stop(true),
+            opener: cx.focus_handle().tab_stop(true),
             layers_open: true,
             scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
@@ -172,45 +402,80 @@ impl Library {
         words.iter().all(|w| text.contains(w))
     }
 
-    /// What the search finds: device types, then hardware by name.
+    /// What the search finds: device types, then looks, then hardware by name.
     fn found(&self, cx: &App) -> Vec<Carried> {
         let typed = self.search.read(cx).value().to_lowercase();
         let words: Vec<&str> = typed.split_whitespace().collect();
-        let kinds = GROUPS.iter().flat_map(|(_, kinds)| kinds.iter()).filter(|k| {
+        let says = |k: &DeviceType| {
             let text = format!("{} {} {}", art(k).label(), k.as_str(), also(k)).to_lowercase();
             Self::matches(&text, &words)
-        });
+        };
+        let kinds: Vec<&DeviceType> =
+            GROUPS.iter().flat_map(|(_, kinds)| kinds.iter()).filter(|k| says(k)).collect();
+        // A type that is found stands for all its looks, unless it is the only one.
+        let alone = kinds.len() == 1;
+        let looks: Vec<Kind> = device_looks()
+            .filter(|(kind, _, _, text)| match kinds.contains(&&kind.device_type) {
+                true => alone,
+                false => Self::matches(text, &words),
+            })
+            .map(|(kind, ..)| kind)
+            .collect();
         let hardware = HARDWARE
             .iter()
             .filter(|h| Self::matches(&format!("{} {}", h.vendor, h.model).to_lowercase(), &words));
         kinds
-            .map(|k| Carried { kind: k.clone(), hardware: None })
-            .chain(hardware.map(|h| Carried { kind: h.device_type(), hardware: Some(h) }))
+            .into_iter()
+            .map(|k| Carried { kind: k.clone().into(), hardware: None })
+            .chain(looks.into_iter().map(|kind| Carried { kind, hardware: None }))
+            .chain(hardware.map(Carried::hardware))
             .collect()
     }
 
-    fn picture(&self, kind: &DeviceType, side: f32, window: &mut Window, cx: &App) -> Div {
-        let image = self.sprites.borrow_mut().get(art(kind), side, window, cx);
+    fn picture(&self, look: Look, side: f32, window: &mut Window, cx: &App) -> Div {
+        let image = self.sprites.borrow_mut().get(look, side, window, cx);
         div().size(px(side)).flex_none().children(image.map(|i| img(i).size_full()))
     }
 
-    /// A square for one type of device: its model, over its name.
-    fn tile(
+    /// Shows the looks of a type, or puts them away.
+    pub fn open_looks(&mut self, kind: Option<DeviceType>, window: &mut Window, cx: &mut Context<Self>) {
+        let open = kind.filter(|k| self.open.as_ref() != Some(k));
+        audio::play(if open.is_some() { Sound::Open } else { Sound::Close }, cx);
+        // The keyboard goes in with what opens, and comes back when it closes.
+        let to = if open.is_some() { &self.first_look } else { &self.opener };
+        window.focus(to, cx);
+        self.open = open;
+        cx.notify();
+    }
+
+    pub fn search_for(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.search.update(cx, |input, cx| input.set_value(text.to_owned(), window, cx));
+        cx.notify();
+    }
+
+    /// A square for one thing to add: its model, over its name.
+    #[allow(clippy::too_many_arguments)]
+    fn square(
         &self,
-        kind: &DeviceType,
+        id: SharedString,
+        kind: Kind,
+        label: SharedString,
+        (side, text): (f32, f32),
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
+    ) -> Stateful<Div> {
         let theme = cx.theme();
         let (hover, border, ring) = (theme.accent, theme.border, theme.ring);
-        let label = art(kind).label();
-        let carried = Carried { kind: kind.clone(), hardware: None };
+        let spoken = kind.label();
+        let picture = self.picture(kind.drawn(), side, window, cx);
+        let carried = Carried { kind, hardware: None };
         let (added, sprites) = (carried.clone(), self.sprites.clone());
         div()
-            .id(SharedString::from(kind.as_str().to_owned()))
+            .id(id.clone())
+            .debug_selector(move || format!("library-{id}"))
             .tab_index(0)
             .role(Role::Button)
-            .aria_label(format!("Add {label}"))
+            .aria_label(format!("Add {spoken}"))
             .flex()
             .flex_col()
             .items_center()
@@ -224,12 +489,12 @@ impl Library {
             .cursor_grab()
             .hover(move |el| el.bg(hover).border_color(border))
             .focus_visible(move |el| el.border_color(ring))
-            .child(self.picture(kind, 38., window, cx))
+            .child(picture)
             .child(
                 div()
                     .w_full()
-                    .text_size(px(11.))
-                    .line_height(px(13.))
+                    .text_size(px(text))
+                    .line_height(px(text + 2.))
                     .text_center()
                     .text_color(theme.foreground.opacity(0.85))
                     .child(label),
@@ -241,6 +506,111 @@ impl Library {
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(LibraryEvent::Add(added.clone()))))
     }
 
+    /// A type of device, in the look it was last given, with a way to the others.
+    fn tile(&self, kind: &DeviceType, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let name = art(kind).label();
+        let shown = Kind::from(kind.clone()).as_last_time(cx);
+        let square =
+            self.square(kind.as_str().to_owned().into(), shown, name.into(), (38., 11.), window, cx).w_full();
+        let tile = div().relative().child(square);
+        let looks = kind.looks().len();
+        if looks < 2 {
+            return tile;
+        }
+        let open = self.open.as_ref() == Some(kind);
+        let theme = cx.theme();
+        let (ring, hover, muted) = (theme.ring, theme.border, theme.muted_foreground);
+        let (opened, id) = (kind.clone(), SharedString::from(format!("looks-{}", kind.as_str())));
+        tile.child(
+            div()
+                .id(id.clone())
+                .debug_selector(move || id.to_string())
+                .tab_index(0)
+                .when(open, |el| el.track_focus(&self.opener))
+                .role(Role::Button)
+                .aria_label(format!("{looks} looks of {name}"))
+                .aria_expanded(open)
+                .tooltip(move |window, cx| {
+                    component::tooltip::Tooltip::new(format!("{looks} looks")).build(window, cx)
+                })
+                .absolute()
+                .top(px(2.))
+                .right(px(2.))
+                .size(px(18.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(3.))
+                .border_1()
+                .border_color(transparent_black())
+                .cursor_pointer()
+                .hover(move |el| el.bg(hover))
+                .focus_visible(move |el| el.border_color(ring))
+                .child(
+                    icon(if open { Icon::ChevronUp } else { Icon::ChevronDown })
+                        .size(px(11.))
+                        .text_color(if open { muted } else { muted.opacity(0.7) }),
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.open_looks(Some(opened.clone()), window, cx);
+                })),
+        )
+    }
+
+    /// The looks of one type, set into the palette under the row it is in.
+    fn looks(&self, kind: &DeviceType, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let last = Kind::from(kind.clone()).as_last_time(cx).drawn();
+        let squares: Vec<AnyElement> = kind
+            .looks()
+            .iter()
+            .enumerate()
+            .map(|(i, look)| {
+                let this = Kind { device_type: kind.clone(), look: Some(look.key) };
+                let chosen = this.drawn() == last;
+                let id = format!("{}-{}", kind.as_str(), look.key);
+                let line = cx.theme().border;
+                self.square(id.into(), this, look.label.into(), (36., 10.5), window, cx)
+                    .when(i == 0, |el| el.track_focus(&self.first_look))
+                    .when(chosen, |el| el.border_color(line))
+                    .into_any_element()
+            })
+            .collect();
+        let theme = cx.theme();
+        div()
+            .id("looks")
+            .col_span_full()
+            .role(Role::Group)
+            .aria_label(format!("Looks of {}", art(kind).label()))
+            .my_1()
+            .p_0p5()
+            .rounded(theme.radius)
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.background)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape" {
+                    cx.stop_propagation();
+                    this.open_looks(None, window, cx);
+                }
+            }))
+            .child(grid().children(squares))
+            .into_any_element()
+    }
+
+    /// Tiles in rows of three, with the looks of the open one under its row.
+    fn tiles(&self, kinds: &[DeviceType], window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let mut out = Vec::new();
+        for row in kinds.chunks(COLUMNS) {
+            out.extend(row.iter().map(|k| self.tile(k, window, cx).into_any_element()));
+            if let Some(open) = row.iter().find(|k| self.open.as_ref() == Some(*k)) {
+                // The row is filled up, so that the looks start on a new one.
+                out.extend((row.len()..COLUMNS).map(|_| div().into_any_element()));
+                out.push(self.looks(open, window, cx));
+            }
+        }
+        grid().children(out)
+    }
+
     /// A row for a model of hardware, found by searching.
     fn hardware_row(
         &self,
@@ -250,8 +620,8 @@ impl Library {
     ) -> impl IntoElement + use<> {
         let theme = cx.theme();
         let (hover, ring, muted) = (theme.accent, theme.ring, theme.muted_foreground);
-        let kind = hardware.device_type();
-        let carried = Carried { kind: kind.clone(), hardware: Some(hardware) };
+        let carried = Carried::hardware(hardware);
+        let drawn = carried.kind.drawn();
         let (added, sprites) = (carried.clone(), self.sprites.clone());
         div()
             .id(hardware.model)
@@ -269,7 +639,7 @@ impl Library {
             .cursor_grab()
             .hover(move |el| el.bg(hover))
             .focus_visible(move |el| el.border_color(ring))
-            .child(self.picture(&kind, 28., window, cx))
+            .child(self.picture(drawn, 28., window, cx))
             .child(div().min_w_0().child(div().text_xs().truncate().child(hardware.model)).child(
                 div().text_size(px(10.5)).truncate().text_color(muted).child(format!(
                     "{}, {}",
@@ -381,13 +751,29 @@ impl Render for Library {
         if searching {
             let found = self.found(cx);
             let nothing = found.is_empty();
-            let kinds: Vec<DeviceType> =
-                found.iter().filter(|c| c.hardware.is_none()).map(|c| c.kind.clone()).collect();
             let hardware: Vec<&'static Hardware> = found.iter().filter_map(|c| c.hardware).collect();
-            if !kinds.is_empty() {
-                let tiles: Vec<_> =
-                    kinds.iter().map(|k| self.tile(k, window, cx).into_any_element()).collect();
-                palette = palette.child(grid().children(tiles));
+            let (types, looks): (Vec<Kind>, Vec<Kind>) = found
+                .into_iter()
+                .filter(|c| c.hardware.is_none())
+                .map(|c| c.kind)
+                .partition(|k| k.look.is_none());
+            if !types.is_empty() {
+                let types: Vec<DeviceType> = types.into_iter().map(|k| k.device_type).collect();
+                palette = palette.child(self.tiles(&types, window, cx));
+            }
+            if !looks.is_empty() {
+                palette = palette.child(div().px_1().pt_2().child(eyebrow("Looks", cx)));
+                let squares: Vec<AnyElement> = looks
+                    .into_iter()
+                    .take(MOST_LOOKS)
+                    .map(|kind| {
+                        let id =
+                            format!("found-{}-{}", kind.device_type.as_str(), kind.look.unwrap_or_default());
+                        let label = kind.label();
+                        self.square(id.into(), kind, label.into(), (38., 10.5), window, cx).into_any_element()
+                    })
+                    .collect();
+                palette = palette.child(grid().children(squares));
             }
             if !hardware.is_empty() {
                 palette = palette.child(div().px_1().pt_2().child(eyebrow("Hardware", cx)));
@@ -407,22 +793,15 @@ impl Render for Library {
                         .text_center()
                         .child(icon(Icon::Search).large().text_color(muted))
                         .child(div().pt_1().text_sm().child("No device is called that"))
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(muted)
-                                .child("Try a type, such as switch, or a model, such as R650."),
-                        ),
+                        .child(div().text_xs().text_color(muted).child(
+                            "Try a type, such as switch, a look, such as dome, or a model, such as R650.",
+                        )),
                 );
             }
         } else {
             for (group, kinds) in GROUPS {
                 let folded = self.folded.contains(&group);
-                let tiles: Vec<_> = if folded {
-                    Vec::new()
-                } else {
-                    kinds.iter().map(|k| self.tile(k, window, cx).into_any_element()).collect()
-                };
+                let tiles = (!folded).then(|| self.tiles(kinds, window, cx));
                 palette = palette
                     .child(
                         div()
@@ -442,6 +821,14 @@ impl Render for Library {
                             .focus_visible(|el| el.border_1().border_color(cx.theme().ring))
                             .child(eyebrow(group, cx))
                             .child(
+                                div()
+                                    .ml_auto()
+                                    .pr_1()
+                                    .text_size(px(10.5))
+                                    .text_color(muted)
+                                    .when(folded, |el| el.child(kinds.len().to_string())),
+                            )
+                            .child(
                                 icon(if folded { Icon::ChevronRight } else { Icon::ChevronDown })
                                     .xsmall()
                                     .text_color(muted),
@@ -454,7 +841,7 @@ impl Render for Library {
                                 cx.notify();
                             })),
                     )
-                    .when(!folded, |el| el.child(grid().children(tiles)));
+                    .children(tiles);
             }
         }
 
@@ -546,15 +933,21 @@ impl Render for Library {
     }
 }
 
+/// Tiles to a row.
+const COLUMNS: usize = 3;
+/// Looks shown for one search. Another word finds the rest.
+const MOST_LOOKS: usize = 30;
+
 fn grid() -> Div {
-    div().grid().grid_cols(3).gap_0p5()
+    div().grid().grid_cols(COLUMNS as u16).gap_0p5()
 }
 
 #[cfg(test)]
 mod tests {
+    use nexmap_art::Look;
     use nexmap_model::DeviceType;
 
-    use super::{GROUPS, choices};
+    use super::{GROUPS, Kind, art, choices};
 
     #[test]
     fn every_device_type_is_in_the_palette_once() {
@@ -563,6 +956,39 @@ mod tests {
         listed.sort_unstable();
         all.sort_unstable();
         assert_eq!(listed, all);
-        assert_eq!(choices().len(), 35);
+        assert_eq!(choices().iter().filter(|c| !c.deep).count(), all.len());
+    }
+
+    #[test]
+    fn every_look_has_a_name_and_a_drawing_of_its_own() {
+        for kind in DeviceType::ALL {
+            let drawn: Vec<&str> = Look::of(art(kind)).map(Look::slug).collect();
+            let known: Vec<&str> = kind.looks().iter().map(|l| l.key).collect();
+            if known.is_empty() {
+                assert_eq!(drawn.len(), 1, "{kind}");
+            } else {
+                assert_eq!(drawn, known, "{kind}: what is drawn and what is offered differ");
+            }
+        }
+    }
+
+    #[test]
+    fn a_choice_reads_back_as_the_look_it_stands_for() {
+        for choice in choices() {
+            let kind = Kind::from_key(&choice.key);
+            assert_eq!(kind.look.is_some(), choice.deep, "{}", choice.key);
+            assert_eq!(kind.label(), choice.title.as_ref());
+        }
+        assert_eq!(Kind::from_key("camera/holographic"), DeviceType::Camera.into());
+    }
+
+    #[test]
+    fn looks_are_named_after_their_type() {
+        let name =
+            |kind: DeviceType, look: &'static str| Kind { device_type: kind, look: Some(look) }.label();
+        assert_eq!(name(DeviceType::Camera, "dome"), "Camera, dome");
+        assert_eq!(name(DeviceType::Server, "gpu"), "Server, GPU, 4U");
+        assert_eq!(name(DeviceType::Router, "wifi"), "Router, Wi-Fi router");
+        assert_eq!(name(DeviceType::Switch, "rack-48"), "Switch, 48-port");
     }
 }

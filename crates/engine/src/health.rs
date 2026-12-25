@@ -193,7 +193,20 @@ fn exits(graph: &Graph, edges: &[Vec<Edge>]) -> Vec<usize> {
 
 fn is_exit(kind: &DeviceType) -> bool {
     use DeviceType::*;
-    matches!(kind, Isp | Modem | InternetGateway | NatGateway | VpnGateway | Router | Firewall | LoadBalancer)
+    matches!(
+        kind,
+        Isp | Modem
+            | Ont
+            | SatelliteTerminal
+            | InternetGateway
+            | NatGateway
+            | VpnGateway
+            | Router
+            | SdwanEdge
+            | CellularRouter
+            | Firewall
+            | LoadBalancer
+    )
 }
 
 struct Cuts {

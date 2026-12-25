@@ -6,7 +6,7 @@ use nexmap_model::{
     CanvasObject, Device, DeviceType, Document, Id, Interface, Layer, Link, LinkMode, MAX_COORD, Subnet, Vlan,
 };
 
-use crate::{Format, csv::Table, graph::Graph, merge::Output, text::Notes, visio::Drawing};
+use crate::{Format, csv::Table, graph::Graph, kinds::fit_look, merge::Output, text::Notes, visio::Drawing};
 
 /// What a change does to something the person may have typed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -110,7 +110,8 @@ impl Change {
         }
     }
 
-    pub(crate) fn device(id: String, device: Device) -> Self {
+    pub(crate) fn device(id: String, mut device: Device) -> Self {
+        fit_look(&mut device, "");
         let label = device.name.clone();
         let to = describe_device(&device);
         Self::new(id, Group::New, "Devices", label, to, Edit::AddDevice(Box::new(device)))
@@ -343,7 +344,10 @@ fn apply_edit(document: &mut Document, edit: &Edit, layer: &Id, applied: &mut Ap
             .devices
             .update(id.as_str(), |device| match value.clone() {
                 DeviceValue::Name(name) => device.name = name,
-                DeviceValue::Type(kind) => device.device_type = kind,
+                DeviceValue::Type(kind) => {
+                    device.set_type(kind);
+                    fit_look(device, "");
+                }
                 DeviceValue::Vendor(vendor) => device.vendor = Some(vendor),
                 DeviceValue::Model(model) => device.model = Some(model),
                 DeviceValue::Serial(serial) => device.serial = Some(serial),

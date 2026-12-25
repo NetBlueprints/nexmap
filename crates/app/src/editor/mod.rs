@@ -37,7 +37,7 @@ mod writer;
 
 pub use actions::*;
 pub use canvas::{Canvas, CanvasEvent};
-pub use library::{device_icon, device_types};
+pub use library::{Kind, described, device_icon, device_looks, device_types};
 pub use panels::Tab;
 pub(crate) use pictures::decode_own as embedded_picture;
 pub use scene::Plane;

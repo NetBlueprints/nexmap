@@ -99,6 +99,8 @@ pub struct Reach {
 pub fn routes_between_networks(device: &Device) -> bool {
     match device.device_type {
         DeviceType::Router
+        | DeviceType::SdwanEdge
+        | DeviceType::CellularRouter
         | DeviceType::Firewall
         | DeviceType::VpnGateway
         | DeviceType::NatGateway

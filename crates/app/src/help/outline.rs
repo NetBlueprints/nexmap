@@ -21,7 +21,7 @@ use nexmap_model::{Device, Document, Id, Link};
 
 use crate::{
     assets::icon,
-    editor::device_icon,
+    editor::{described, device_icon},
     home::pieces::{icon_button, nothing, quiet, scrolls},
     overlay::{self, Dismissed},
     theme::MONO,
@@ -123,8 +123,7 @@ fn about(document: &Document, d: &Device) -> String {
     let place = d.location_id.as_ref().and_then(|id| document.locations.get(id.as_str()));
     let place = place.map(|l| l.name.clone()).or_else(|| d.location.clone());
     let gear = [d.vendor.as_deref(), d.model.as_deref()].into_iter().flatten().collect::<Vec<_>>().join(" ");
-    let kind = nexmap_art::Device::from_slug(d.device_type.as_str())
-        .map_or_else(|| d.device_type.as_str().to_owned(), |a| a.label().to_owned());
+    let kind = described(d);
     [Some(kind), d.role.clone(), d.management_ip.clone(), Some(gear), place.map(|p| format!("in {p}"))]
         .into_iter()
         .flatten()

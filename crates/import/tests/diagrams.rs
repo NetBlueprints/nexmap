@@ -388,3 +388,15 @@ fn a_name_that_is_already_in_the_design_is_pointed_out() {
     let preview = read(&vsdx::office(), Some("x.vsdx"), &doc).unwrap();
     assert!(said(&preview, "1 of these names is already in your design"));
 }
+
+#[test]
+fn a_stencil_or_a_scan_says_what_an_unnamed_thing_is() {
+    let xml = r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" value="Lobby" vertex="1"
+      style="html=1;shape=mxgraph.cisco.misc.ip_camera;fillColor=none"/></root></mxGraphModel>"#;
+    let (doc, _) = import(xml, &empty());
+    assert_eq!(named(&doc, "Lobby").device_type, DeviceType::Camera);
+    let xml = r#"<nmaprun><host><status state="up"/><address addr="192.0.2.9" addrtype="ipv4"/>
+      <os><osmatch name="Embedded thing"><osclass type="VoIP phone"/></osmatch></os></host></nmaprun>"#;
+    let (doc, _) = import(xml, &empty());
+    assert_eq!(doc.devices.at(0).unwrap().device_type, DeviceType::IpPhone);
+}

@@ -8,6 +8,7 @@ mod factory;
 mod history;
 mod id;
 mod load;
+mod looks;
 mod types;
 
 pub use day::local_day;
@@ -16,4 +17,5 @@ pub use factory::*;
 pub use history::{Editor, MergeKey};
 pub use id::Id;
 pub use load::{LoadError, Loaded, is_safe_colour, load, to_json};
+pub use looks::Look;
 pub use types::*;

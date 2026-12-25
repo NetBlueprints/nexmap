@@ -67,6 +67,7 @@ pub fn inventory(document: &Document, scope: &Scope) -> Export {
         "owner",
         "warranty_expiry",
         "notes",
+        "look",
     ];
     let rows = document.devices.iter().filter(|d| covers(scope, &d.id)).map(|d| {
         vec![
@@ -83,6 +84,8 @@ pub fn inventory(document: &Document, scope: &Scope) -> Export {
             own(&d.owner),
             own(&d.warranty_expiry),
             own(&d.notes),
+            // The usual look goes without saying. One from a newer version is kept as it is.
+            d.known_look().map_or(d.look_word().unwrap_or_default(), |look| look.label),
         ]
     });
     file(document, "inventory", table(&titles, rows))
@@ -279,6 +282,9 @@ mod tests {
         let all = text(inventory(&d, &Scope::Whole));
         assert_eq!(all.lines().count(), 1 + d.devices.len());
         assert!(all.contains("fw-01,Firewall,Juniper,SRX345,firewall,Harbour Street,10.20.99.2/24,active"));
+        d.devices.update("core-01", |x| x.look = Some("chassis".into()));
+        let looks = text(inventory(&d, &Scope::Whole));
+        assert!(looks.lines().any(|l| l.starts_with("core-01,") && l.ends_with(",Chassis")), "{looks}");
         let some = Scope::Only(["fw-01".into(), "core-01".into()].into());
         assert_eq!(text(inventory(&d, &some)).lines().count(), 3);
         let links = text(links(&d, &some));

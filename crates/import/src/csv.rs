@@ -7,7 +7,7 @@ use nexmap_model::{Device, DeviceType, Document, Id, Link, LinkMode, Subnet, Vla
 
 use crate::{
     ImportError,
-    kinds::named_type,
+    kinds::named_look,
     limits,
     names::{NameIndex, NameMatch, describe_ambiguous},
     preview::{Change, Edit, Group, Plan, grid, new_device},
@@ -34,6 +34,7 @@ pub enum Field {
     Location,
     ManagementIp,
     Notes,
+    Look,
     Source,
     SourcePort,
     Target,
@@ -62,6 +63,7 @@ impl Field {
             Self::Location => "Location",
             Self::ManagementIp => "Management IP",
             Self::Notes => "Notes",
+            Self::Look => "Look",
             Self::Source => "From device",
             Self::SourcePort => "From port",
             Self::Target => "To device",
@@ -96,6 +98,7 @@ const DEVICES: Headings = &[
         &["management_ip", "mgmt_ip", "ip", "ip_address", "address", "primary_ip", "primary_ip4"],
     ),
     (Field::Notes, &["notes", "description", "comment", "comments"]),
+    (Field::Look, &["look", "form", "form_factor", "variant"]),
 ];
 const LINKS: Headings = &[
     (Field::Name, &["name", "link", "link_name"]),
@@ -352,7 +355,7 @@ impl Table {
                 break;
             }
             let kind = self.cell(row, Field::Type).and_then(|text| {
-                let kind = named_type(text);
+                let kind = named_look(text);
                 if kind.is_none() {
                     plan.notes.add(format!(
                         "Row {n}: \"{}\" is not a type NexMap knows, so {name} becomes a generic device.",
@@ -361,6 +364,20 @@ impl Table {
                 }
                 kind
             });
+            let (kind, look) = kind.unwrap_or((DeviceType::Generic, None));
+            let look = match self.cell(row, Field::Look) {
+                Some(text) => match kind.look_named(text) {
+                    Some(look) => Some(look.key.to_owned()),
+                    None => {
+                        plan.notes.add(format!(
+                            "Row {n}: \"{}\" is not a look NexMap knows for {name}, so it is drawn as usual.",
+                            tidy(text, 60)
+                        ));
+                        None
+                    }
+                },
+                None => look.map(|look| look.key.to_owned()),
+            };
             let mut device = Device {
                 vendor: self.short(row, Field::Vendor),
                 model: self.short(row, Field::Model),
@@ -368,8 +385,9 @@ impl Table {
                 location: self.short(row, Field::Location),
                 management_ip: self.short(row, Field::ManagementIp),
                 notes: self.cell(row, Field::Notes).and_then(long),
-                ..new_device(kind.unwrap_or(DeviceType::Generic), name)
+                ..new_device(kind, name)
             };
+            device.set_look(look.as_deref().unwrap_or_default());
             (device.x, device.y) = grid(plan.changes.len());
             plan.changes.push(Change::device(format!("row|{n}"), device));
         }

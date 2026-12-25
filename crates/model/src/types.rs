@@ -110,6 +110,62 @@ vocabulary! {
         Kubernetes = "k8s",
         ManagedDb = "managed-db",
         ObjectStorage = "object-storage",
+        SdwanEdge = "sdwan-edge",
+        CellularRouter = "cellular-router",
+        MediaConverter = "media-converter",
+        PoeInjector = "poe-injector",
+        NetworkTap = "network-tap",
+        KvmSwitch = "kvm-switch",
+        TimeServer = "time-server",
+        PhoneSystem = "phone-system",
+        SatelliteTerminal = "satellite-terminal",
+        MicrowaveLink = "microwave-link",
+        BaseStation = "base-station",
+        Dslam = "dslam",
+        Olt = "olt",
+        Ont = "ont",
+        OpticalMux = "optical-mux",
+        IntrusionDetection = "ids",
+        AccessControl = "nac",
+        WebFirewall = "waf",
+        Proxy = "proxy",
+        PointOfSale = "pos",
+        DigitalSign = "digital-sign",
+        Tv = "tv",
+        ConferenceUnit = "conference-unit",
+        Projector = "projector",
+        SetTopBox = "set-top-box",
+        MediaPlayer = "media-player",
+        Speaker = "speaker",
+        VideoRecorder = "video-recorder",
+        Plc = "plc",
+        Machine = "machine",
+        IotGateway = "iot-gateway",
+        Sensor = "sensor",
+        Meter = "meter",
+        EvCharger = "ev-charger",
+        DoorController = "door-controller",
+        Intercom = "intercom",
+        SmartSpeaker = "smart-speaker",
+        Thermostat = "thermostat",
+        Doorbell = "doorbell",
+        Light = "light",
+        GameConsole = "game-console",
+        Wearable = "wearable",
+        Appliance = "appliance",
+        WebApp = "web-app",
+        ApiGateway = "api-gateway",
+        Serverless = "serverless",
+        Queue = "queue",
+        MessageBroker = "message-broker",
+        Cache = "cache",
+        Cdn = "cdn",
+        Dns = "dns",
+        Identity = "identity",
+        SecretStore = "secret-store",
+        Monitoring = "monitoring",
+        MailServer = "mail-server",
+        Repository = "repository",
         Generic = "generic",
     }
 }
@@ -242,6 +298,10 @@ pub struct Device {
     pub kind: DeviceKind,
     #[serde(rename = "type")]
     pub device_type: DeviceType,
+    /// Which of its type's looks it has. Absent means the usual one, and so does a
+    /// word this version does not know, which is kept.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "word")]
+    pub look: Option<String>,
     pub name: String,
     pub x: f64,
     pub y: f64,
@@ -347,6 +407,13 @@ impl Device {
     pub fn interface(&self, id: &str) -> Option<&Interface> {
         self.interfaces.iter().find(|i| i.id.as_str() == id)
     }
+}
+
+/// Reads text, and anything else as nothing: how a device is drawn is no reason to
+/// refuse it.
+fn word<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<String>, D::Error> {
+    let value = Value::deserialize(from)?;
+    Ok(value.as_str().filter(|text| !text.is_empty() && text.len() <= 64).map(str::to_owned))
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

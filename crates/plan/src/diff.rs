@@ -460,6 +460,18 @@ type Sides<'s, 'a> = (&'s Side<'a>, &'s Side<'a>);
 fn compare_devices(f: &mut Fields, b: &Device, a: &Device, (old, new): Sides) {
     f.text("name", "Name", &b.name, &a.name);
     f.value("type", "Type", Some(&b.device_type), Some(&a.device_type));
+    // The usual look is stored as nothing, so it is compared and shown by its name.
+    let look = |d: &Device| {
+        let shown = |label: &str| (d.look_word().unwrap_or_default().to_owned(), label.to_owned());
+        match d.shown_look() {
+            _ if d.look_word().is_some() && d.known_look().is_none() => shown("One from a newer version"),
+            Some(look) => shown(look.label),
+            None => shown(""),
+        }
+    };
+    if b.device_type == a.device_type {
+        f.shown("look", "Look", look(b), look(a));
+    }
     f.opt("vendor", "Vendor", &b.vendor, &a.vendor);
     f.opt("model", "Model", &b.model, &a.model);
     f.opt("role", "Role", &b.role, &a.role);

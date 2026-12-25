@@ -423,6 +423,32 @@ impl Builder {
         self.push(Poly { fill: false, ..poly(ring(p, big, n), m, s, Line::Hair) });
     }
 
+    /// The upper half of a ball, standing on a flat base.
+    pub fn cap(&mut self, c: V3, r: f32, skin: Skin) {
+        self.part([c[0] - r, c[1] - r, c[2]], [c[0] + r, c[1] + r, c[2] + r]);
+        let (p, big) = (project(c), r * ROUND);
+        let n = self.pick(9, 14, 24);
+        let (m, s) = match skin {
+            Skin::Of(m) => (m, 0.1),
+            Skin::Body => (Material::BodyTop, -0.04),
+        };
+        // Over the top, then back along the near edge of the base.
+        let half = |from: f32| -> Vec<Pt> {
+            let foot = arc([0., 0.], big, 0., (1. - from) * PI, n);
+            let foot = foot.iter().map(|q| [p[0] + q[0], p[1] + q[1] / 3.0_f32.sqrt()]);
+            let mut points = arc(p, big, -(1. - from) * PI, 0., n);
+            points.extend(foot);
+            points
+        };
+        self.push(poly(half(0.), m, s, Line::None));
+        for (k, from) in
+            self.pick(vec![0.55], vec![0.45, 0.66], vec![0.4, 0.55, 0.68, 0.8]).into_iter().enumerate()
+        {
+            self.push(poly(half(from), m, s - 0.13 * (k + 1) as f32, Line::None));
+        }
+        self.push(Poly { fill: false, ..poly(half(0.), m, s, Line::Hair) });
+    }
+
     /// A round bar or cable through the points, `r` thick each side.
     pub fn tube(&mut self, points: &[V3], r: f32, m: Material) {
         let (lo, hi) = points.iter().fold(([f32::MAX; 3], [f32::MIN; 3]), |(lo, hi): (V3, V3), p| {

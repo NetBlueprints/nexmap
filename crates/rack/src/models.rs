@@ -110,7 +110,8 @@ pub fn models_for(device: &Device) -> impl Iterator<Item = &'static Model> {
 }
 
 /// Gives a device a model's number and figures. Its name, maker and ports stay,
-/// except that a device without ports gets the model's. In a rack, the model has
+/// except that a device without ports gets the model's, and one without a look of
+/// its own gets one that fits. In a rack, the model has
 /// to fit where the device is.
 pub fn apply_model(document: &mut Document, id: &str, model: &Model) -> Result<(), PlaceError> {
     let device = document.devices.get(id).ok_or(PlaceError::NoDevice)?;
@@ -121,6 +122,12 @@ pub fn apply_model(document: &mut Document, id: &str, model: &Model) -> Result<(
     next.depth_mm = model.depth_mm.or(next.depth_mm);
     next.rated_watts = model.output_watts.or(next.rated_watts);
     next.ru_span = Some(model.span);
+    // A look somebody chose is theirs to change.
+    if next.look.is_none()
+        && let Some(look) = gear(model.gear).and_then(|gear| gear.look)
+    {
+        next.set_look(look);
+    }
     if next.interfaces.is_empty()
         && let Some(gear) = gear(model.gear)
     {
@@ -229,6 +236,10 @@ mod tests {
         assert_eq!((srv.model.as_deref(), srv.watts, srv.interfaces.len()), (Some("R650"), Some(700.), 1));
         apply_model(&mut doc, "sw", pick("9300-48P")).unwrap();
         assert_eq!(doc.devices.get("sw").unwrap().interfaces.len(), 48);
+        assert_eq!(doc.devices.get("sw").unwrap().look.as_deref(), Some("rack-48"));
+        doc.devices.update("sw", |d| d.look = Some("stack".into()));
+        apply_model(&mut doc, "sw", pick("GS724T")).unwrap();
+        assert_eq!(doc.devices.get("sw").unwrap().look.as_deref(), Some("stack"), "a chosen look stays");
         let kinds: Vec<&str> = models_for(doc.devices.get("sw").unwrap()).map(|m| m.name).collect();
         assert!(kinds.contains(&"9336C-FX2") && !kinds.contains(&"R650"));
     }

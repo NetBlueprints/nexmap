@@ -107,11 +107,17 @@ fn category(kind: &DeviceType) -> usize {
     use DeviceType::*;
     match kind {
         Router | Switch | Firewall | AccessPoint | WirelessController | LoadBalancer | Modem | Isp
-        | InternetGateway | NatGateway | VpnGateway => 0,
-        Server | Vm | Container | Kubernetes => 1,
-        Storage | Nas | ManagedDb | ObjectStorage => 2,
-        EndUser | Laptop | IpPhone | Mobile | Printer | Camera | Iot => 3,
-        Cloud | Vpc | CloudSubnet | RouteTable | SecurityGroup => 4,
+        | InternetGateway | NatGateway | VpnGateway | SdwanEdge | CellularRouter | MediaConverter
+        | PoeInjector | NetworkTap | TimeServer | SatelliteTerminal | MicrowaveLink | BaseStation | Dslam
+        | Olt | Ont | OpticalMux | IntrusionDetection | AccessControl | WebFirewall | Proxy | IotGateway => 0,
+        Server | Vm | Container | Kubernetes | PhoneSystem | WebApp | ApiGateway | Serverless | Queue
+        | MessageBroker | Cache | Dns | Identity | SecretStore | Monitoring | MailServer => 1,
+        Storage | Nas | ManagedDb | ObjectStorage | VideoRecorder | Repository => 2,
+        EndUser | Laptop | IpPhone | Mobile | Printer | Camera | Iot | KvmSwitch | PointOfSale
+        | DigitalSign | Tv | ConferenceUnit | Projector | SetTopBox | MediaPlayer | Speaker | Plc
+        | Machine | Sensor | Meter | EvCharger | DoorController | Intercom | SmartSpeaker | Thermostat
+        | Doorbell | Light | GameConsole | Wearable | Appliance => 3,
+        Cloud | Vpc | CloudSubnet | RouteTable | SecurityGroup | Cdn => 4,
         DeviceType::Rack | PatchPanel | Ups => 5,
         Generic | Other(_) => 6,
     }

@@ -736,6 +736,7 @@ impl RackDesigner {
                     self.pair(self.field(Field::Vendor, "Make", cx), self.field(Field::Model, "Model", cx)),
                 )
                 .children(self.model_menu(&device, cx))
+                .children(self.look_menu(&device, cx))
                 .children(self.field(Field::Role, "Role", cx)),
         );
         page = page.child(self.render_placement(id, &slot, mounted, cx));
@@ -851,6 +852,45 @@ impl RackDesigner {
                 })
                 .into_any_element(),
         )
+    }
+
+    /// Which form of its kind it is, among those made for a rack.
+    fn look_menu(&self, device: &Device, cx: &mut Context<Self>) -> Option<Div> {
+        let kind = &device.device_type;
+        let made = kind.looks().iter().filter(|look| look.units > 0).chain(kind.rack_looks());
+        let looks: Vec<&'static nexmap_model::Look> = made.collect();
+        if looks.len() < 2 {
+            return None;
+        }
+        let now = device.look_word().map(|_| device.known_look());
+        let shown: SharedString = match now {
+            None => "Usual".into(),
+            Some(Some(look)) => look.label.into(),
+            Some(None) => "Set by a newer version".into(),
+        };
+        let now = now.flatten();
+        let (this, id) = (cx.entity().downgrade(), device.id.clone());
+        let button = Button::new("rack-look")
+            .outline()
+            .small()
+            .w_full()
+            .justify_between()
+            .label(shown.clone())
+            .accessibility_label(format!("Look: {shown}"))
+            .dropdown_caret(true)
+            .dropdown_menu(move |menu, _, _| {
+                looks.iter().fold(menu.scrollable(true).max_h(px(320.)), |menu, &look| {
+                    let (this, id) = (this.clone(), id.clone());
+                    menu.item(PopupMenuItem::new(look.label).checked(now == Some(look)).on_click(
+                        move |_, _, cx| {
+                            let _ = this.update(cx, |this, cx| {
+                                this.choose_for("Set look", &id, |d| d.set_look(look.key), cx);
+                            });
+                        },
+                    ))
+                })
+            });
+        Some(div().flex().flex_col().gap_1().child(eyebrow("Look", cx)).child(button))
     }
 
     fn fill_model(&mut self, id: &Id, model: &'static Model, cx: &mut Context<Self>) {

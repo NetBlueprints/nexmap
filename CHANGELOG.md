@@ -2,6 +2,24 @@
 
 Notable changes, newest first. Versions follow [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+### More to draw
+
+- **Looks.** A type of device now comes in the forms it has in life: a camera is a
+  bullet, a dome, a turret or a fisheye, and a switch is a small box, a rack unit,
+  a stack or a chassis. Open a type in the library to see them, search for one by
+  name, or change it later in the inspector, for one device or many. Nothing else
+  about the device changes.
+- 56 new types of device, for carriers, security, shops and meeting rooms,
+  factories and buildings, homes, and software.
+- The gear library for racks holds 120 kinds instead of 37, among them chassis with
+  cards, angled and coax panels, fibre cassettes, level power strips, batteries,
+  DC power, ducts, drawers and screens.
+- Looks are carried by NexText (`look=dome`), spreadsheets, comparison and every
+  export. Older versions open these files, draw what they do not know plainly, and
+  keep it.
+
 ## 0.2.0
 
 The features the web version had and this one did not, and many it never had.

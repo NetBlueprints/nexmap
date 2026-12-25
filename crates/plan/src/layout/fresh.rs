@@ -158,7 +158,9 @@ impl Layout<'_> {
 
     /// What a part hangs from: every internet node, or one edge device and its twins.
     fn top_row(&self, part: &[usize]) -> Vec<usize> {
-        use DeviceType::{Firewall, InternetGateway, Isp, Modem, Router};
+        use DeviceType::{
+            CellularRouter, Firewall, InternetGateway, Isp, Modem, Ont, Router, SatelliteTerminal, SdwanEdge,
+        };
         let of = |types: &[DeviceType]| -> Vec<usize> {
             part.iter().copied().filter(|&i| types.contains(self.nodes[i].device_type)).collect()
         };
@@ -166,7 +168,7 @@ impl Layout<'_> {
         if !internet.is_empty() {
             return internet;
         }
-        let modems = of(&[Modem]);
+        let modems = of(&[Modem, Ont, SatelliteTerminal]);
         if modems.is_empty() {
             // Routers that lead only to firewalls stand outside them: the undrawn way out.
             let is = |i: usize, t: &DeviceType| self.nodes[i].device_type == t;
@@ -180,7 +182,7 @@ impl Layout<'_> {
                 return outside;
             }
         }
-        let candidates = [modems, of(&[Firewall]), of(&[Router])];
+        let candidates = [modems, of(&[Firewall]), of(&[Router, SdwanEdge, CellularRouter])];
         let Some(found) = candidates.into_iter().find(|c| !c.is_empty()) else {
             return self.busiest(part).into_iter().collect();
         };

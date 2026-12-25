@@ -204,6 +204,8 @@ pub struct Settings {
     pub name: String,
     /// Shortcuts changed by hand: an action's name, and its keys or nothing.
     pub keys: BTreeMap<String, String>,
+    /// The look last chosen for each type of device, for the next one.
+    pub looks: BTreeMap<String, String>,
 }
 
 impl Default for Settings {
@@ -230,6 +232,7 @@ impl Default for Settings {
             motion: Motion::default(),
             name: String::new(),
             keys: BTreeMap::new(),
+            looks: BTreeMap::new(),
         }
     }
 }
@@ -297,6 +300,16 @@ impl Settings {
                 .filter_map(|(action, keys)| Some((action.clone(), keys.as_str()?.to_owned())))
                 .filter(|(_, keys)| keys.len() <= LONGEST_KEYS)
                 .collect(),
+            looks: stored["deviceLooks"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter_map(|(kind, look)| {
+                    // Only what this version can draw. The rest would never be offered.
+                    let look = nexmap_model::DeviceType::from(kind.as_str()).look(look.as_str()?)?;
+                    Some((kind.clone(), look.key.to_owned()))
+                })
+                .collect(),
         }
     }
 
@@ -322,6 +335,7 @@ impl Settings {
             "volume": self.volume,
             "motion": self.motion.word(),
             "keys": self.keys,
+            "deviceLooks": self.looks,
         })
     }
 
@@ -359,6 +373,7 @@ impl Settings {
                 self.show_ports = usual.show_ports;
                 (self.link_shape, self.link_arrow) = (usual.link_shape, usual.link_arrow);
                 self.minimap = usual.minimap;
+                self.looks.clear();
             }
             Section::Pointer => {
                 (self.wheel, self.zoom_speed) = (usual.wheel, usual.zoom_speed);
@@ -418,6 +433,7 @@ mod tests {
             volume: 0.5,
             motion: Motion::Less,
             name: "Robin".into(),
+            looks: [("camera".to_owned(), "dome".to_owned())].into(),
             keys: [("canvas::Fit".to_owned(), "ctrl-9".to_owned())].into(),
         }
     }

@@ -197,9 +197,9 @@ fn reach(start: usize, near: &[Vec<usize>], done: &mut [bool]) -> Vec<usize> {
 fn rows_of(devices: &[&Device], group: &[usize], near: &[Vec<usize>]) -> Vec<Vec<usize>> {
     let rank = |i: usize| match devices[i].device_type {
         DeviceType::Isp | DeviceType::InternetGateway => 0,
-        DeviceType::Modem => 1,
+        DeviceType::Modem | DeviceType::Ont | DeviceType::SatelliteTerminal => 1,
         DeviceType::Firewall => 2,
-        DeviceType::Router => 3,
+        DeviceType::Router | DeviceType::SdwanEdge | DeviceType::CellularRouter => 3,
         _ => 4,
     };
     let best = group.iter().map(|&i| rank(i)).min().unwrap_or(4);

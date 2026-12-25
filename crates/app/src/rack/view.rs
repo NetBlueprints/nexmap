@@ -234,6 +234,8 @@ pub struct RackDesigner {
     notice_over: Task<()>,
 
     pub(super) search: Entity<InputState>,
+    /// Parts of the gear library that are closed.
+    pub(super) folded: Vec<nexmap_rack::catalogue::Group>,
     pub(super) find: Entity<InputState>,
     pub(super) found: Vec<Id>,
     pub(super) found_at: usize,
@@ -329,6 +331,8 @@ impl RackDesigner {
             notice: None,
             notice_over: Task::ready(()),
             search,
+            // Few racks hold any, and it is one press away.
+            folded: vec![nexmap_rack::catalogue::Group::Telecom],
             find,
             found: Vec::new(),
             found_at: 0,

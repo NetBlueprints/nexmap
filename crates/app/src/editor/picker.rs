@@ -20,6 +20,8 @@ pub struct Choice {
     pub detail: SharedString,
     /// Words that find it besides the title and detail, in lower case.
     pub also: String,
+    /// Offered only once something is typed, so that it does not crowd the rest.
+    pub deep: bool,
 }
 
 pub enum PickerEvent {
@@ -95,7 +97,8 @@ impl Picker {
                 let detail = c.detail.to_lowercase();
                 let hit = |w: &&str| title.contains(*w) || detail.contains(*w) || c.also.contains(*w);
                 // What starts with the text typed comes first.
-                words.iter().all(hit).then(|| (u8::from(!title.starts_with(typed.trim())), i))
+                let offered = !(c.deep && words.is_empty());
+                (offered && words.iter().all(hit)).then(|| (u8::from(!title.starts_with(typed.trim())), i))
             })
             .collect();
         found.sort();

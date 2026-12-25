@@ -11,7 +11,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     *,
 };
-use nexmap_model::{CanvasObject, DeviceType, Id, ObjectContent, Point, Projection, Rect, ShapeKind, View};
+use nexmap_model::{CanvasObject, Id, ObjectContent, Point, Projection, Rect, ShapeKind, View};
 use nexmap_plan::{
     align::{Guide, SnapIndex},
     colour::{ColourBy, ColourView, Matches},
@@ -23,6 +23,7 @@ use super::{
     analysis::RuleMarks,
     arrange::{Direction, Edge},
     editing::Editing,
+    library::{Kind, described},
     paint::{Look, Overlay, paint},
     picker::Picker,
     pictures::Pictures,
@@ -941,7 +942,13 @@ impl Canvas {
     }
 
     /// Adds a device at a place on the flat drawing, or in the middle of the view.
-    pub fn add_device(&mut self, kind: DeviceType, at: Option<Point>, cx: &mut Context<Self>) -> Option<Id> {
+    pub fn add_device(
+        &mut self,
+        kind: impl Into<Kind>,
+        at: Option<Point>,
+        cx: &mut Context<Self>,
+    ) -> Option<Id> {
+        let kind = kind.into().as_last_time(cx);
         let at = at.unwrap_or_else(|| self.free_middle());
         let id = self.session.update(cx, |session, cx| session.add_device(kind, at, cx));
         audio::play(Sound::Place, cx);
@@ -949,7 +956,8 @@ impl Canvas {
     }
 
     /// Adds a device below another and joins the two, as one step.
-    pub fn add_joined(&mut self, kind: DeviceType, to: &Id, cx: &mut Context<Self>) -> Option<Id> {
+    pub fn add_joined(&mut self, kind: impl Into<Kind>, to: &Id, cx: &mut Context<Self>) -> Option<Id> {
+        let kind = kind.into().as_last_time(cx);
         let from = self.scene.node(to).map(|n| self.plane.unproject(n.tile.center()))?;
         let at = self.free_near(Point { x: from.x, y: from.y + 150. });
         let id = self.session.update(cx, |session, cx| session.add_joined(kind, at, to, cx))?;
@@ -1307,7 +1315,7 @@ impl Canvas {
             return format!(
                 "{}, {}, {links} {}{broken}{holds}{chosen}",
                 nexmap_engine::topology::display_name(d),
-                d.device_type.label(),
+                described(d),
                 if links == 1 { "link" } else { "links" }
             )
             .into();

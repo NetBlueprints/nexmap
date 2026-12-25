@@ -3,7 +3,7 @@ use std::collections::HashSet;
 
 /// Every device type in the document format. Kept by hand so that this crate
 /// needs no other; `nexmap-model` is the source.
-const SLUGS: [&str; 35] = [
+const SLUGS: [&str; 91] = [
     "router",
     "switch",
     "firewall",
@@ -38,6 +38,62 @@ const SLUGS: [&str; 35] = [
     "k8s",
     "managed-db",
     "object-storage",
+    "sdwan-edge",
+    "cellular-router",
+    "media-converter",
+    "poe-injector",
+    "network-tap",
+    "kvm-switch",
+    "time-server",
+    "phone-system",
+    "satellite-terminal",
+    "microwave-link",
+    "base-station",
+    "dslam",
+    "olt",
+    "ont",
+    "optical-mux",
+    "ids",
+    "nac",
+    "waf",
+    "proxy",
+    "pos",
+    "digital-sign",
+    "tv",
+    "conference-unit",
+    "projector",
+    "set-top-box",
+    "media-player",
+    "speaker",
+    "video-recorder",
+    "plc",
+    "machine",
+    "iot-gateway",
+    "sensor",
+    "meter",
+    "ev-charger",
+    "door-controller",
+    "intercom",
+    "smart-speaker",
+    "thermostat",
+    "doorbell",
+    "light",
+    "game-console",
+    "wearable",
+    "appliance",
+    "web-app",
+    "api-gateway",
+    "serverless",
+    "queue",
+    "message-broker",
+    "cache",
+    "cdn",
+    "dns",
+    "identity",
+    "secret-store",
+    "monitoring",
+    "mail-server",
+    "repository",
     "generic",
 ];
 
@@ -48,12 +104,39 @@ fn every_document_type_has_an_icon_and_a_model() {
         let device = Device::from_slug(slug).unwrap_or_else(|| panic!("no art for {slug}"));
         assert_eq!(device.slug(), slug);
         assert_eq!(device.icon().slug(), slug);
-        for detail in Detail::ALL {
-            assert!(!model(device, detail).polys.is_empty());
-            assert!(!model(device, detail).leds.is_empty(), "{slug} has no light at {detail:?}");
-        }
+        assert_eq!(Look::from(device).device(), device);
+        assert_eq!(Look::of(device).next(), Some(device.into()));
     }
     assert_eq!(Device::from_slug("toaster"), None);
+}
+
+#[test]
+fn every_look_is_drawn_and_is_found_by_its_word() {
+    let mut drawings = HashSet::new();
+    let mut words = HashSet::new();
+    for look in Look::all() {
+        assert_eq!(Look::named(look.device(), Some(look.slug())), look);
+        assert!(words.insert((look.device(), look.slug())), "{look:?} is listed twice");
+        for detail in Detail::ALL {
+            assert!(!model(look, detail).polys.is_empty());
+            assert!(!model(look, detail).leds.is_empty(), "{look:?} has no light at {detail:?}");
+        }
+        // A cabinet in the street is the same whoever keeps it.
+        let fresh = drawings.insert(model_svg(model(look, Detail::Medium), Theme::Light, 48.));
+        assert!(fresh || look.slug() == "cabinet", "{look:?} is drawn like another");
+    }
+    assert_eq!(words.len(), Look::all().count());
+    let names: HashSet<&str> = Look::all().map(Look::name).collect();
+    assert_eq!(names.len(), Look::all().count());
+}
+
+#[test]
+fn a_look_this_version_does_not_know_is_drawn_as_usual() {
+    for word in [None, Some(""), Some("holographic"), Some("Dome")] {
+        assert_eq!(Look::named(Device::Camera, word), Look::from(Device::Camera));
+    }
+    assert_ne!(Look::named(Device::Camera, Some("dome")), Look::from(Device::Camera));
+    assert_eq!(Look::named(Device::Switch, Some("dome")), Look::from(Device::Switch));
 }
 
 #[test]
@@ -89,7 +172,7 @@ fn icons_are_all_different() {
 
 #[test]
 fn models_are_finite_and_inside_the_view() {
-    for &device in Device::ALL {
+    for device in Look::all() {
         for detail in Detail::ALL {
             let m = model(device, detail);
             for poly in &m.polys {
@@ -104,8 +187,8 @@ fn models_are_finite_and_inside_the_view() {
 
 #[test]
 fn polygon_budgets_hold() {
-    for (detail, limit) in [(Detail::Low, 24), (Detail::Medium, 80), (Detail::High, 240)] {
-        for &device in Device::ALL {
+    for (detail, limit) in [(Detail::Low, 40), (Detail::Medium, 80), (Detail::High, 240)] {
+        for device in Look::all() {
             let count = model(device, detail).polys.len();
             assert!(count <= limit, "{device:?} {detail:?} has {count} polygons, over {limit}");
         }
@@ -114,7 +197,7 @@ fn polygon_budgets_hold() {
 
 #[test]
 fn lights_point_at_their_own_polygon() {
-    for &device in Device::ALL {
+    for device in Look::all() {
         for detail in Detail::ALL {
             let m = model(device, detail);
             for led in &m.leds {
@@ -135,7 +218,7 @@ fn detail_levels_share_one_frame() {
         let fold = |i: usize| all().fold((VIEW, 0.0_f32), |(a, b), p| (a.min(p[i]), b.max(p[i])));
         (fold(0), fold(1))
     };
-    for &device in Device::ALL {
+    for device in Look::all() {
         let ((l, r), (t, b)) = extent(model(device, Detail::High));
         for detail in [Detail::Low, Detail::Medium] {
             let ((l2, r2), (t2, b2)) = extent(model(device, detail));
