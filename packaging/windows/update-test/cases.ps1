@@ -22,7 +22,8 @@ public class Talk {
   public static bool Catch(string mark, int seconds) {
     DateTime end = DateTime.Now.AddSeconds(seconds);
     while (DateTime.Now < end) {
-      if (System.IO.File.Exists(mark)) {
+      System.IO.FileInfo noted = new System.IO.FileInfo(mark);
+      if (noted.Exists && noted.Length > 0) {
         foreach (Process one in Process.GetProcessesByName("nexmap")) { one.Kill(); one.WaitForExit(); }
         return System.IO.File.Exists(mark);
       }
@@ -33,6 +34,10 @@ public class Talk {
   public string Said { get { lock (said) return said.ToString(); } }
 }
 '@
+# So that a page is seen, and not the browser's welcome.
+[void](New-Item -Force HKLM:\Software\Policies\Microsoft\Edge)
+Set-ItemProperty HKLM:\Software\Policies\Microsoft\Edge HideFirstRunExperience 1 -Type DWord
+[void][Desk]::Screen(1920, 1080)
 $work = "$env:SystemDrive\Work"; [void](New-Item -ItemType Directory -Force $work)
 $downloads = "$(DataFolder)\updates"
 $talk = $null
@@ -155,23 +160,21 @@ StartOver '/CURRENTUSER', '/DIR=V:\NexMap'
 Go; [void](UntilSaid '^ready')
 $room = (Get-PSDrive V).Free - 5MB
 [void](fsutil file createnew V:\full $room)
-Copy-Item "$work\released.exe" $Program -Force -ErrorAction SilentlyContinue
 PressInstall; Finish; UntilInstalled
 "        room left: $((Get-PSDrive V).Free)"; Get-ChildItem V:\NexMap | Out-String | Write-Host
-Shot c03-no-room
 IsAsBefore
 CloseAll; Remove-Item V:\full
 Start-Process 'V:\NexMap\unins000.exe' '/SILENT' -Wait; Start-Sleep 3; NoDisk
 
 Begin "The folder may not be written to"
 StartOver; Go; [void](UntilSaid '^ready')
-Copy-Item "$work\released.exe" "$work\keep.exe" -Force
 $folder = (Folder).TrimEnd('\')
 [void](icacls $folder /deny "${env:USERNAME}:(OI)(CI)(WD,AD,DC,DE)")
 PressInstall; Finish; UntilInstalled
-Shot c04-may-not
 [void](icacls $folder /remove:d $env:USERNAME)
 IsAsBefore
+CloseAll; Copy-Item "$work\released.exe" $Program -Force
+Start-Process $Program; [void](WaitForWindow); Start-Sleep 6; Shot c04-may-not
 
 Begin "A newer version than that is there"
 StartOver; Go; [void](UntilSaid '^ready')
@@ -187,11 +190,11 @@ StartOver; Go; [void](UntilSaid '^ready'); PressInstall; Finish
 foreach ($n in 1, 2) {
   $mark = "$downloads\nexmap-start-$n"
   if ([Talk]::Catch($mark, 60)) { Ok "start $n was ended before its window" } else { Bad "start $n was not seen" }
-  Start-Sleep 1
   Start-Process $Program
 }
-Start-Sleep 12; Shot c05-did-not-open
-Is "a page says so" @(Get-ChildItem $downloads -Filter nexmap-did-not-open.html).Count 1
+# It goes away once the third start has shown its window after all.
+if (WaitFor { Test-Path "$downloads\nexmap-did-not-open.html" } 15) { Ok "a page says so" } else { Bad "no page says so" }
+Start-Sleep 8; Shot c05-did-not-open
 CloseAll
 
 Begin "Projects"
