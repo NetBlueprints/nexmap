@@ -8,6 +8,7 @@
 //! A design may come from anyone. Names, notes and colours are escaped for each
 //! format, and colours are parsed into numbers rather than copied.
 
+mod cables;
 pub mod colour;
 pub mod config;
 pub mod csv;

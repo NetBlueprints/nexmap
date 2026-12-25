@@ -11,13 +11,15 @@ use gpui_kit::{
     App, BorderStyle, Bounds, ContentMask, Font, FontWeight, Hsla, PathBuilder, Pixels, SharedString,
     TextAlign, TextRun, Window, fill, font, outline, point, px, size,
 };
-use nexmap_engine::fit::{Connector, connector, fits};
+use nexmap_engine::fit::{Connector, cable::Family, connector, fits, fits_directly};
 use nexmap_model::{Id, PortRef, Rect};
 use nexmap_rack::{
     Feed, Side,
+    cable_look::{Stripe, beside, form},
     cabling::CablePath,
     faceplate::{Detail, Light, Material},
     health::Band,
+    joining::Mark,
     layout::{CABINET_END_MM, CHANNEL_MM, UNIT_MM, frame_height, unit_top},
     mounting::{bracket, on_wall},
     notes as kept,
@@ -28,6 +30,7 @@ use nexmap_rack::{
 use super::{
     brackets,
     floor::{Faces, Floor, Hit, Plan, Work},
+    kinds::{self, Kinds, Marks, Shown, UNKNOWN},
     notes,
     palette::{Palette, hex},
     zones,
@@ -84,6 +87,8 @@ pub struct Look {
     pub detail: Detail,
     pub names: bool,
     pub cables: bool,
+    /// Which kinds of cable show, and in what colours.
+    pub kinds: Rc<Kinds>,
     pub selection: HashSet<Id>,
     pub cable: Option<Id>,
     /// A cable with one end in the hand. The lead in the hand stands for it.
@@ -249,7 +254,7 @@ pub fn paint(
             && look.only.is_none()
             && let Some(work) = work
         {
-            crossings(pen, floor, look, &work.paths, &colours);
+            crossings(pen, floor, look, work, &colours);
         }
     });
     layer(&mut pen, |pen| {
@@ -267,7 +272,7 @@ pub fn paint(
     if look.cables
         && let Some(work) = work
     {
-        layer(&mut pen, |pen| cables(pen, floor, look, &work.paths, &colours, &visible));
+        layer(&mut pen, |pen| cables(pen, floor, look, work, &colours, &visible));
     }
     layer(&mut pen, |pen| {
         for &index in &shown {
@@ -425,18 +430,24 @@ fn layer(pen: &mut Pen, draw: impl FnOnce(&mut Pen)) {
 
 /// The cables from one area to the next, between the two. They pass behind any area that
 /// lies in the way.
-fn crossings(pen: &mut Pen, floor: &Floor, look: &Look, paths: &[CablePath], c: &Palette) {
+fn crossings(pen: &mut Pen, floor: &Floor, look: &Look, work: &Work, c: &Palette) {
     if look.zone.is_some() {
         return;
     }
     let width = px(((3. * pen.view.scale) as f32).clamp(1.2, 7.));
     let busy = look.trace.is_some() || look.cable.is_some() || look.lit.is_some();
-    for path in paths {
+    for path in &work.paths {
         let Some([a, b]) = path.gap.and_then(|at| path.points.get(at..at + 2)) else { continue };
         let Some(cable) = floor.document.rack_cables.get(path.cable.as_str()) else { continue };
         let live = look.trace.as_ref().is_some_and(|t| t.cables.contains(&path.cable))
             || look.cable.as_ref() == Some(&path.cable);
-        let colour = readable(hex(&cable.color).unwrap_or(c.muted), c);
+        let mark = work.marks.get(&path.cable).unwrap_or(&UNKNOWN);
+        let shown = look.kinds.of(mark.family);
+        if shown == Shown::Hidden && !live {
+            continue;
+        }
+        let colour = look.kinds.colour(cable, mark, c);
+        let width = width * nexmap_rack::cable_look::form(mark.family).width as f32;
         let (from, to) = (pen.at(*a), pen.at(*b));
         let (left, right) = (from.x.min(to.x), from.x.max(to.x));
         if right < pen.bounds.left() || left > pen.bounds.right() {
@@ -452,7 +463,10 @@ fn crossings(pen: &mut Pen, floor: &Floor, look: &Look, paths: &[CablePath], c: 
                 if live {
                     pen.quad(at.dilate(px(2.)), c.spark.opacity(0.38));
                 }
-                pen.quad(at, colour.opacity(if busy && !live { 0.16 } else { 0.92 }));
+                pen.quad(
+                    at,
+                    colour.opacity(if (busy || shown != Shown::Full) && !live { 0.16 } else { 0.92 }),
+                );
             }
             x += dash + gap;
         }
@@ -714,6 +728,9 @@ fn gear(
             pen.quad(line(body.top()), c.lit);
             pen.quad(line(body.bottom() - px(1.)), c.shade);
         }
+        if look.detail == Detail::Full {
+            tags(pen, &plan, place, c);
+        }
         if look.names
             && writes_on_label(pen.view.scale)
             && let Some(label) = plan.label
@@ -740,6 +757,29 @@ fn gear(
                 pen.ring(body, c.warning.opacity(*t), 1.5);
             }
         }
+    }
+}
+
+/// What each part of a unit is called, where there is room to read it.
+fn tags(pen: &mut Pen, plan: &Plan, place: Rect, c: &Palette) {
+    let s = pen.view.scale;
+    let size = (4. * s) as f32;
+    if size < 6. {
+        return;
+    }
+    for tag in &plan.tags {
+        let at = pen.at(Point { x: place.x + tag.rect.x, y: place.y + tag.rect.y + tag.rect.height / 2. });
+        let area = Bounds { origin: at, size: gpui_kit::size(px((tag.rect.width * s) as f32), px(size)) };
+        if !area.intersects(&pen.bounds) {
+            continue;
+        }
+        let ink = if tag.dark { c.material(Material::Contact) } else { c.ink };
+        let style = Style {
+            weight: FontWeight::MEDIUM,
+            most: (tag.rect.width * s) as f32,
+            ..style(size.min(13.), ink)
+        };
+        pen.text(&tag.text, at, style);
     }
 }
 
@@ -795,7 +835,14 @@ fn face(
     if let Some((holding, device)) = look.holding.zip(floor.device(id)) {
         for port in &plan.ports {
             let takes = device.interface(port.id.as_str()).map(|p| connector(device, p));
-            if takes.is_some_and(|takes| !fits(takes, holding)) {
+            let no = takes.is_some_and(|takes| !fits(takes, holding));
+            // One that takes something in between is marked, and can be chosen.
+            if !no && takes.is_some_and(|takes| !fits_directly(takes, holding)) {
+                let at = origin + point(px(port.rect.x as f32 * s), px(port.rect.y as f32 * s));
+                let size = size(px(port.rect.width as f32 * s), px(port.rect.height as f32 * s));
+                pen.ring(Bounds { origin: at, size }.dilate(px(1.)), c.warning, 1.5);
+            }
+            if no {
                 let at = origin + point(px(port.rect.x as f32 * s), px(port.rect.y as f32 * s));
                 let size = size(px(port.rect.width as f32 * s), px(port.rect.height as f32 * s));
                 pen.quad(Bounds { origin: at, size }, c.page.opacity(0.78));
@@ -827,11 +874,22 @@ fn face(
 /// With more cables than this in the window, corners are drawn square.
 const ROUND_LIMIT: usize = 260;
 
-fn cables(pen: &mut Pen, floor: &Floor, look: &Look, paths: &[CablePath], c: &Palette, visible: &Rect) {
+/// A cable that is in the window, with what it is and the colour it is drawn in.
+struct Near<'a> {
+    path: &'a CablePath,
+    mark: Mark,
+    colour: Hsla,
+    shown: Shown,
+}
+
+fn cables(pen: &mut Pen, floor: &Floor, look: &Look, work: &Work, c: &Palette, visible: &Rect) {
     let s = pen.view.scale;
     let only = look.only.and_then(|i| floor.cabinet(i));
     let zone = look.zone.and_then(|i| floor.area(i)).map(|z| z.rect);
-    let near: Vec<(&CablePath, &str)> = paths
+    let marks: &Marks = &work.marks;
+    let mut inks: HashMap<(&str, &str), Hsla> = HashMap::new();
+    let near: Vec<Near> = work
+        .paths
         .iter()
         .filter(|p| p.sides.contains(&look.side) && look.lifted.as_ref() != Some(&p.cable))
         .filter(|p| {
@@ -847,7 +905,19 @@ fn cables(pen: &mut Pen, floor: &Floor, look: &Look, paths: &[CablePath], c: &Pa
             })
         })
         .filter(|p| surrounding(&p.points).is_some_and(|r| r.intersects(visible)))
-        .filter_map(|p| Some((p, floor.document.rack_cables.get(p.cable.as_str())?.color.as_str())))
+        .filter_map(|path| {
+            let cable = floor.document.rack_cables.get(path.cable.as_str())?;
+            let mark = marks.get(&path.cable).copied().unwrap_or(UNKNOWN);
+            let shown = look.kinds.of(mark.family);
+            if shown == Shown::Hidden && look.cable.as_ref() != Some(&path.cable) {
+                return None;
+            }
+            // Many cables have few colours, and working one out takes a moment.
+            let colour = *inks
+                .entry((cable.color.as_str(), mark.colour))
+                .or_insert_with(|| look.kinds.colour(cable, &mark, c));
+            Some(Near { path, mark, colour, shown })
+        })
         .collect();
     let width = ((3. * s) as f32).clamp(1.2, 7.);
     let busy = look.trace.is_some() || look.cable.is_some() || look.lit.is_some();
@@ -876,20 +946,34 @@ fn cables(pen: &mut Pen, floor: &Floor, look: &Look, paths: &[CablePath], c: &Pa
     pen.window.with_content_mask(Some(ContentMask { bounds: clip.unwrap_or(bounds) }), |window| {
         draw_cables(&mut Pen { bounds, view, window, cx }, look, &near, width, busy, round, c);
     });
+    // Boxes in the layer of the lines would lie under them.
+    let mask = Some(ContentMask { bounds: clip.unwrap_or(bounds) });
+    let cx = &mut *pen.cx;
+    pen.window.paint_layer(|window| {
+        window.with_content_mask(mask, |window| {
+            let pen = &mut Pen { bounds, view, window, cx };
+            for one in &near {
+                let live = is_live(look, one);
+                if live || width > 2. && !busy && one.shown == Shown::Full {
+                    plugs(pen, look, one, width.max(if live { 2. } else { 0. }), c);
+                }
+            }
+            signs(pen, look, &near, width, busy, c);
+        });
+    });
+}
+
+/// Whether a cable is the chosen one, or on the run that is followed.
+fn is_live(look: &Look, one: &Near) -> bool {
+    look.cable.as_ref() == Some(&one.path.cable)
+        || look.trace.as_ref().is_some_and(|t| t.cables.contains(&one.path.cable))
 }
 
 /// Says where the cables that leave a lone rack go.
-fn leaving(
-    pen: &mut Pen,
-    floor: &Floor,
-    look: &Look,
-    near: &[(&CablePath, &str)],
-    cabinet: Rect,
-    c: &Palette,
-) {
+fn leaving(pen: &mut Pen, floor: &Floor, look: &Look, near: &[Near], cabinet: Rect, c: &Palette) {
     let home = look.only.and_then(|i| floor.racks.get(i));
     let mut sides: [(Vec<String>, f64); 2] = [(Vec::new(), f64::INFINITY), (Vec::new(), f64::INFINITY)];
-    for (path, _) in near.iter().filter(|(p, _)| p.overhead) {
+    for path in near.iter().map(|n| n.path).filter(|p| p.overhead) {
         let Some(cable) = floor.document.rack_cables.get(path.cable.as_str()) else { continue };
         for (end, at) in [(&cable.a_end, path.points.first()), (&cable.b_end, path.points.last())] {
             let rack = floor.device(&end.device_id).and_then(|d| d.rack_id.as_ref());
@@ -920,73 +1004,183 @@ fn leaving(
     }
 }
 
-fn draw_cables(
-    pen: &mut Pen,
-    look: &Look,
-    near: &[(&CablePath, &str)],
-    width: f32,
-    busy: bool,
-    round: bool,
-    c: &Palette,
-) {
-    let mut colours: BTreeMap<&str, Vec<&CablePath>> = BTreeMap::new();
-    let mut live: Vec<(&CablePath, &str)> = Vec::new();
-    for (path, colour) in near {
-        let traced = look.trace.as_ref().is_some_and(|t| t.cables.contains(&path.cable));
-        if traced || look.cable.as_ref() == Some(&path.cable) {
-            live.push((path, colour));
+fn draw_cables(pen: &mut Pen, look: &Look, near: &[Near], width: f32, busy: bool, round: bool, c: &Palette) {
+    // Cables of one look go together, thin ones over thick ones.
+    let mut groups: BTreeMap<(i32, Family, bool, [u32; 3]), Vec<&Near>> = BTreeMap::new();
+    let mut live: Vec<&Near> = Vec::new();
+    for one in near {
+        if is_live(look, one) {
+            live.push(one);
         } else {
-            colours.entry(colour).or_default().push(path);
+            let thick = -(form(one.mark.family).width * 100.) as i32;
+            let ink = [one.colour.h, one.colour.s, one.colour.l].map(f32::to_bits);
+            groups.entry((thick, one.mark.family, one.shown == Shown::Full, ink)).or_default().push(one);
         }
     }
-    let faded = if busy { 0.16 } else { 0.92 };
-    for (colour, paths) in &colours {
-        let colour = readable(hex(colour).unwrap_or(c.muted), c).opacity(faded);
+    for ((_, family, full, _), group) in &groups {
+        let Some(first) = group.first() else { continue };
+        let faded = busy || !full;
+        let look_of = form(*family);
+        let own = width * look_of.width as f32;
+        let colour = first.colour.opacity(if faded { 0.16 } else { 0.92 });
+        let paths: Vec<&CablePath> = group.iter().map(|n| n.path).collect();
         if round {
-            if width > 1.4 && !busy {
+            if width > 1.4 && !faded {
                 // Each with its own dark edge, so a bundle still reads as cables.
-                for path in paths {
-                    stroke(pen, &[path], width + 1.2, c.deep.opacity(0.8), 1.);
-                    stroke(pen, &[path], width, colour, 1.);
+                for path in &paths {
+                    stroke(pen, &[path], own + 1.2, c.deep.opacity(0.8), 1.);
+                    stroke(pen, &[path], own, colour, 1.);
                 }
             } else {
-                stroke(pen, paths, width, colour, 1.);
+                stroke(pen, &paths, own, colour, 1.);
             }
         } else {
-            for path in paths {
-                for (i, pair) in path.points.windows(2).enumerate() {
-                    if path.gap == Some(i) {
-                        continue;
-                    }
-                    let (a, b) = (pen.at(pair[0]), pen.at(pair[1]));
-                    let half = px(width / 2.);
-                    let area = Bounds::from_corners(
-                        point(a.x.min(b.x) - half, a.y.min(b.y) - half),
-                        point(a.x.max(b.x) + half, a.y.max(b.y) + half),
-                    );
-                    pen.quad(area, colour);
-                }
+            for path in &paths {
+                boxes(pen, path, &path.points, own, colour);
             }
         }
-        if width > 2. && !busy {
-            plugs(pen, look, paths, width, colour);
+        if faded {
+            continue;
         }
+        stripes(pen, &paths, look_of.stripes, own, first.colour, round);
     }
     let reach = look.traced;
     // The light runs along the cables one after another.
-    let lengths: Vec<f64> = live.iter().map(|(p, _)| length(p)).collect();
+    let lengths: Vec<f64> = live.iter().map(|n| length(n.path)).collect();
     let mut left = lengths.iter().sum::<f64>() * f64::from(reach);
     let order = |path: &CablePath| {
         look.trace.as_ref().and_then(|t| t.cables.iter().position(|c| *c == path.cable)).unwrap_or(0)
     };
-    live.sort_by_key(|(p, _)| order(p));
-    for (path, colour) in live {
-        let own = length(path);
+    live.sort_by_key(|n| order(n.path));
+    for one in live {
+        let own = length(one.path);
         let share = if own > 0. { (left / own).clamp(0., 1.) } else { 1. };
         left -= own;
-        stroke(pen, &[path], width + 6., c.spark.opacity(0.38), share);
-        stroke(pen, &[path], width.max(2.), readable(hex(colour).unwrap_or(c.muted), c), 1.);
-        plugs(pen, look, &[path], width.max(2.), c.spark);
+        let look_of = form(one.mark.family);
+        let thick = (width * look_of.width as f32).max(2.);
+        stroke(pen, &[one.path], thick + 6., c.spark.opacity(0.38), share);
+        stroke(pen, &[one.path], thick, one.colour, 1.);
+        stripes(pen, &[one.path], look_of.stripes, thick, one.colour, true);
+    }
+}
+
+/// Draws the straight stretches of a cable as boxes, which costs far less than a line.
+fn boxes(pen: &mut Pen, path: &CablePath, points: &[Point], width: f32, colour: Hsla) {
+    let half = px(width / 2.);
+    for (i, pair) in points.windows(2).enumerate() {
+        if path.gap == Some(i) {
+            continue;
+        }
+        let (a, b) = (pen.at(pair[0]), pen.at(pair[1]));
+        let area = Bounds::from_corners(
+            point(a.x.min(b.x) - half, a.y.min(b.y) - half),
+            point(a.x.max(b.x) + half, a.y.max(b.y) + half),
+        );
+        pen.quad(area, colour);
+    }
+}
+
+/// The lines along a cable that say what it is. Too thin to be seen, they are left out.
+fn stripes(
+    pen: &mut Pen,
+    paths: &[&CablePath],
+    all: &'static [Stripe],
+    width: f32,
+    colour: Hsla,
+    round: bool,
+) {
+    for stripe in all {
+        let wide = width * stripe.share as f32;
+        if wide < 0.65 {
+            continue;
+        }
+        let ink = kinds::stripe_colour(stripe, colour);
+        let aside = stripe.aside * f64::from(width) / 2. / pen.view.scale;
+        let moved: Vec<CablePath> = match aside == 0. {
+            true => Vec::new(),
+            false => {
+                paths.iter().map(|p| CablePath { points: beside(&p.points, aside), ..(*p).clone() }).collect()
+            }
+        };
+        let own: Vec<&CablePath> = if moved.is_empty() { paths.to_vec() } else { moved.iter().collect() };
+        match stripe.dash {
+            Some((long, gap)) => {
+                let dash = [long, gap].map(|d| px((d as f32 * width).max(1.5)));
+                dashed(pen, &own, wide, ink, &dash);
+            }
+            None if round => stroke(pen, &own, wide, ink, 1.),
+            None => own.iter().for_each(|p| boxes(pen, p, &p.points, wide, ink)),
+        }
+    }
+}
+
+/// Dashes along the straight stretches of cables, as boxes.
+fn dashed(pen: &mut Pen, paths: &[&CablePath], width: f32, colour: Hsla, dash: &[Pixels; 2]) {
+    let half = px(width / 2.);
+    let window = pen.bounds;
+    for path in paths {
+        for (i, pair) in path.points.windows(2).enumerate() {
+            if path.gap == Some(i) {
+                continue;
+            }
+            let (a, b) = (pen.at(pair[0]), pen.at(pair[1]));
+            let level = (b.x - a.x).abs() > (b.y - a.y).abs();
+            let (from, to) = if level { (a.x.min(b.x), a.x.max(b.x)) } else { (a.y.min(b.y), a.y.max(b.y)) };
+            let (low, high) =
+                if level { (window.left(), window.right()) } else { (window.top(), window.bottom()) };
+            let step = dash[0] + dash[1];
+            // Only what is in the window, and in step wherever the window is.
+            let skip = ((low - from) / step).floor().max(0.);
+            let mut at = from + step * skip;
+            while at < to.min(high) {
+                let end = (at + dash[0]).min(to);
+                let area = match level {
+                    true => Bounds::from_corners(point(at, a.y - half), point(end, a.y + half)),
+                    false => Bounds::from_corners(point(a.x - half, at), point(a.x + half, end)),
+                };
+                pen.quad(area, colour);
+                at += step;
+            }
+        }
+    }
+}
+
+/// The most cables that carry the letter of their kind.
+const SIGN_LIMIT: usize = 90;
+
+/// Close up, each cable has the letter of its kind on its longest stretch. It needs no
+/// colour to be read.
+fn signs(pen: &mut Pen, look: &Look, near: &[Near], width: f32, busy: bool, c: &Palette) {
+    if busy || width < 3.2 || near.len() > SIGN_LIMIT {
+        return;
+    }
+    let size = (width * 2.1).clamp(7., 11.);
+    for one in near.iter().filter(|n| n.shown == Shown::Full && n.mark.family != Family::Unknown) {
+        let pairs = one.path.points.windows(2).enumerate().filter(|(i, _)| one.path.gap != Some(*i));
+        let long = |p: &[Point]| (p[1].x - p[0].x).abs() + (p[1].y - p[0].y).abs();
+        let Some((_, pair)) = pairs.max_by(|a, b| long(a.1).total_cmp(&long(b.1))) else { continue };
+        if long(pair) * pen.view.scale < f64::from(size) * 5. {
+            continue;
+        }
+        // Not in the middle, where those of a bundle would lie on each other.
+        let place =
+            one.path.cable.as_str().bytes().fold(0u32, |n, b| n.wrapping_mul(31).wrapping_add(b.into()));
+        let share = 0.2 + f64::from(place % 13) / 13. * 0.6;
+        let at = Point {
+            x: pair[0].x + (pair[1].x - pair[0].x) * share,
+            y: pair[0].y + (pair[1].y - pair[0].y) * share,
+        };
+        let middle = pen.at(at);
+        let ground = Bounds::centered_at(middle, self::size(px(size * 1.35), px(size * 1.35)));
+        if !ground.intersects(&pen.bounds) || look.cable.is_some() {
+            continue;
+        }
+        pen.window.paint_quad(
+            fill(ground, c.page).corner_radii(px(size * 0.68)).border_widths(px(1.)).border_color(one.colour),
+        );
+        let text =
+            Style { mono: true, weight: FontWeight::BOLD, align: TextAlign::Center, ..style(size, c.ink) };
+        pen.text(one.mark.family.sign(), middle, text);
     }
 }
 
@@ -1000,15 +1194,14 @@ fn length(path: &CablePath) -> f64 {
     path.points.windows(2).map(|p| (p[1].x - p[0].x).abs() + (p[1].y - p[0].y).abs()).sum()
 }
 
-fn plugs(pen: &mut Pen, look: &Look, paths: &[&CablePath], width: f32, colour: Hsla) {
-    let side = px(width + 2.);
-    for path in paths {
-        let ends = [path.points.first(), path.points.last()];
-        for (end, seen) in ends.into_iter().zip(path.sides) {
-            if let Some(end) = end.filter(|_| seen == look.side) {
-                let area = Bounds::centered_at(pen.at(*end), size(side, side));
-                pen.window.paint_quad(fill(area, colour).corner_radii(px(1.5)));
-            }
+fn plugs(pen: &mut Pen, look: &Look, one: &Near, width: f32, c: &Palette) {
+    let points = &one.path.points;
+    let ends = [(points.first(), points.get(1)), (points.last(), points.iter().rev().nth(1))];
+    for ((at, next), seen) in ends.into_iter().zip(one.path.sides) {
+        if let (Some(at), Some(next)) = (at, next.or(at))
+            && seen == look.side
+        {
+            kinds::plug(pen, *at, *next, &one.mark, width, one.colour, c);
         }
     }
 }
@@ -1496,7 +1689,7 @@ pub fn row(
         }
     });
     if let Some(work) = work {
-        layer(&mut pen, |pen| cables(pen, floor, &look, &work.paths, &colours, &visible));
+        layer(&mut pen, |pen| cables(pen, floor, &look, work, &colours, &visible));
     }
 }
 
@@ -1518,6 +1711,59 @@ pub fn portrait(plan: &Plan, bounds: Bounds<Pixels>, window: &mut Window, cx: &m
         face(pen, &floor, &look, &Id::from(""), plan, place, &colours, false);
         let edge = pen.crisp(place);
         pen.ring(edge, colours.frame_line, 1.);
+    });
+}
+
+/// What is marked on a face in the editor of ports and parts.
+pub struct Bench<'a> {
+    /// Where parts can stand.
+    pub ground: Rect,
+    pub part: Option<Rect>,
+    pub port: Option<Rect>,
+    /// What is in the hand has no room here.
+    pub refused: bool,
+    /// Ports with a cable.
+    pub cabled: &'a HashSet<Id>,
+}
+
+/// One face close up, with what is chosen on it.
+pub fn bench(
+    plan: &Plan,
+    view: Viewport,
+    marks: &Bench,
+    bounds: Bounds<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let colours = Palette::of(cx);
+    let mut floor = Floor::new(&nexmap_model::Document::new(""));
+    let own = Id::from("");
+    floor.cabled =
+        marks.cabled.iter().map(|p| PortRef { device_id: own.clone(), iface_id: p.clone() }).collect();
+    let look = Look { view, detail: Detail::Full, ..Look::plain() };
+    let place = Rect { x: 0., y: 0., width: plan.width, height: plan.height };
+    let mut pen = Pen { bounds, view, window, cx };
+    layer(&mut pen, |pen| face(pen, &floor, &look, &own, plan, place, &colours, false));
+    layer(&mut pen, |pen| {
+        tags(pen, plan, place, &colours);
+        let edge = pen.crisp(place);
+        pen.ring(edge, colours.frame_line, 1.);
+        let mark = if marks.refused { colours.bad } else { colours.spark };
+        if let Some(part) = marks.part {
+            let area = pen.crisp(part).dilate(px(1.));
+            pen.window.paint_quad(
+                outline(area, mark, BorderStyle::Solid).border_widths(px(2.)).corner_radii(px(3.)),
+            );
+        }
+        if let Some(port) = marks.port {
+            let area = pen.crisp(port).dilate(px(2.));
+            pen.quad(area, mark.opacity(0.25));
+            pen.ring(area, mark, 2.);
+        }
+        if marks.refused {
+            let area = pen.crisp(marks.ground);
+            pen.window.paint_quad(outline(area, colours.bad, BorderStyle::Dashed).border_widths(px(1.)));
+        }
     });
 }
 
@@ -1544,6 +1790,7 @@ impl Look {
             detail: Detail::Low,
             names: false,
             cables: false,
+            kinds: Rc::default(),
             selection: HashSet::new(),
             cable: None,
             lifted: None,

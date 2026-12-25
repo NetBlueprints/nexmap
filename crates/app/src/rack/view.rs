@@ -19,7 +19,7 @@ use nexmap_engine::LengthUnit;
 use nexmap_model::{Device, Document, Id, Point, PortRef, RackCable, Rect};
 use nexmap_rack::{
     Feed, Side, Width,
-    cabling::{DEFAULT_COLOUR, check_connect, connect},
+    cabling::{DEFAULT_COLOUR, check_connect},
     catalogue::Gear,
     faceplate::Detail,
     gear::{is_cable_manager, is_pdu},
@@ -54,6 +54,8 @@ pub enum RackEvent {
     Save,
     /// Show one device in the network diagram.
     ShowOnDiagram(Id),
+    /// Open the ports and parts of one device.
+    EditPorts(Id),
     /// Hand off one rack, or all of them: the drawing, or the list that is open.
     Export {
         rack: Option<Id>,
@@ -268,11 +270,23 @@ pub struct RackDesigner {
     pub(super) writing: Option<Writing>,
     pub(super) offer: Entity<Offer>,
     pub(super) cable_colour: SharedString,
+    /// The one kind of cable the lists are about, if one is picked.
+    pub(super) listed: Option<nexmap_engine::fit::cable::Family>,
+    /// That colour was chosen for the next cables, whatever their kind.
+    pub(super) own_colour: bool,
+    /// How many cables were made last, for the label of the next.
+    pub(super) made: usize,
+    /// The question what goes in between two ports.
+    pub(super) asking: Option<super::between::Asking>,
     pub(super) trace: Option<(Rc<Traced>, Readout, Instant)>,
     pub(super) failure: Option<(Feed, Instant)>,
     pub(super) lens: Lens,
     pub(super) names: bool,
     pub(super) cables: bool,
+    /// Which kinds of cable show, and in what colours.
+    pub(super) kinds: Rc<super::kinds::Kinds>,
+    /// The key of the kinds is open.
+    pub(super) kinds_open: bool,
     /// The racks in the round.
     pub(super) space: super::space::Space,
 
@@ -388,11 +402,17 @@ impl RackDesigner {
             writing: None,
             offer,
             cable_colour: DEFAULT_COLOUR.into(),
+            listed: None,
+            own_colour: false,
+            made: 0,
+            asking: None,
             trace: None,
             failure: None,
             lens: Lens::Material,
             names: true,
             cables: true,
+            kinds: Rc::default(),
+            kinds_open: false,
             space: Default::default(),
             library_open: None,
             inspector_open: None,
@@ -419,7 +439,9 @@ impl RackDesigner {
             root: Rc::default(),
             _events: events,
         };
+        this.sync_kinds(cx);
         crate::settings::observe(cx, |this, cx| {
+            this.sync_kinds(cx);
             let unit = crate::settings::length_unit(cx);
             if this.unit != unit {
                 // What was typed was typed in the old one.
@@ -504,6 +526,8 @@ impl RackDesigner {
             self.disarm(cx);
         }
         self.check_run();
+        // Whatever it asked about has just changed.
+        self.asking = None;
         if matches!(self.dialog, Some(Dialog::Ports(_))) {
             self.read_ports(cx);
         }
@@ -556,11 +580,11 @@ impl RackDesigner {
     pub(super) fn think(&mut self, cx: &mut Context<Self>) {
         let document = self.document().clone();
         let rack = self.rack.clone();
-        let (schedule, unit) = (self.schedule, self.unit);
+        let (schedule, unit, only) = (self.schedule, self.unit, self.listed);
         let (scope, shown) = (self.scope(), self.closed_now());
         let work = cx.background_spawn(async move {
             let work = Work::arranged(&document, &shown, rack.as_ref().map(Id::as_str), None);
-            let table = schedule.map(|s| Table::new(&document, s, scope.scope(), unit));
+            let table = schedule.map(|s| Table::new(&document, s, scope.scope(), unit, only));
             (work, table)
         });
         self.thinking = cx.spawn(async move |this, cx| {
@@ -1246,12 +1270,12 @@ impl RackDesigner {
     pub fn connect(&mut self, a: PortRef, b: PortRef, cx: &mut Context<Self>) -> Option<Id> {
         self.cable_from = None;
         self.moving = None;
-        let colour = self.cable_colour.clone();
-        let (ends, unit) = ((a.clone(), b.clone()), self.unit);
-        let cable = self.attempt("Connect ports", cx, |d| connect(d, a, b, &colour, unit))?;
-        audio::play(Sound::Connect, cx);
-        self.edited(cx);
-        self.start_run(ends.0, ends.1, colour);
+        if let Err(why) = check_connect(self.document(), &a, &b) {
+            self.refuse(why.to_string(), cx);
+            return None;
+        }
+        let made = self.join_pairs(vec![(a, b)], String::new(), None, cx)?;
+        let cable = made.first()?.clone();
         self.choose_cable(cable.clone(), cx);
         Some(cable)
     }
@@ -1296,7 +1320,7 @@ impl RackDesigner {
                 }
             }
             Some(from) => {
-                if self.connect(from.clone(), port, cx).is_none() {
+                if self.connect(from.clone(), port, cx).is_none() && self.asking.is_none() {
                     self.cable_from = Some(from);
                 }
             }

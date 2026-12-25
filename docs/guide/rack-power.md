@@ -23,7 +23,16 @@ Choose a device. Under **Power** in its details:
 
 With several devices chosen, you set their feeds together. Gear from the library comes with a usual power draw. Change it if you know better.
 
-You can also draw a cable from an outlet to a power inlet, such as a port you named `PSU-A`, to record it. The plugs have to [fit](rack-cabling.md#what-fits-what). NexMap still works out its own list of cords, and gear from the library does not show its power inlets as ports.
+You can also draw a cable from an outlet to a power inlet, such as a port you named `PSU-A`, to record it. The plugs have to [fit](rack-cabling.md#what-fits-what). Gear from the library has no inlets as ports until you give it [supplies](rack-ports.md#power-supplies).
+
+## Gear with its own supplies
+
+A device can have [power supplies as parts](rack-ports.md#power-supplies), each with watts, an inlet and a feed. Then:
+
+- Each supply has a cord and an outlet of its own. **Power cords** lists them one by one.
+- The device's draw is shared by the supplies that have power.
+- If a feed fails, the device stays up as long as enough supplies are left: one less with **N+1**, half with **N+N**. If the ones that are left cannot carry its draw, it goes dark, and NexMap says so.
+- A cable you draw from an outlet to an inlet decides which strip and feed that supply is on. The others follow the plan.
 
 ## Power strips
 

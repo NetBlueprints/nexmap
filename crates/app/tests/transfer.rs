@@ -949,3 +949,93 @@ fn a_job_called_off_from_its_card_stops(cx: &mut TestAppContext) {
     });
     settle(cx);
 }
+
+#[gpui_kit::test]
+fn an_import_asks_once_what_goes_in_between_for_all_its_links(cx: &mut TestAppContext) {
+    use nexmap_model::{Device, DeviceType, Interface};
+    let mut design = Document::new("Two switches");
+    let layer = design.layers.at(0).unwrap().id.clone();
+    for (i, (name, kind)) in [("A", "SFP+"), ("B", "RJ45")].into_iter().enumerate() {
+        let port = |n: usize| Interface { kind: Some(kind.into()), ..Interface::new(format!("p{n}")) };
+        design.devices.insert(Device {
+            name: name.into(),
+            interfaces: (1..=4).map(port).collect(),
+            ..Device::new(DeviceType::Switch, 300. * i as f64, 0., layer.clone())
+        });
+    }
+    let (bench, cx) = open(cx, design);
+    let table = "from,from port,to,to port\nA,p1,B,p1\nA,p2,B,p2\nA,p3,B,p3\n";
+    let modules = |design: &Document| {
+        design.devices.iter().flat_map(|d| &d.interfaces).filter(|p| p.module.is_some()).count()
+    };
+
+    let view = bench.import(cx, Input::Text(table.into()));
+    button(cx, "import-apply");
+    assert_eq!(view.read_with(cx, |v, _| v.asks_for()), Some(3), "one question for all three");
+    assert_eq!(bench.design(cx).links.len(), 0, "nothing is added before the answer");
+    // Back to the list, and again.
+    press(cx, "escape");
+    assert_eq!(view.read_with(cx, |v, _| v.asks_for()), None);
+    button(cx, "import-apply");
+    press(cx, "down");
+    press(cx, "up");
+    press(cx, "enter");
+    let done = bench.design(cx);
+    assert_eq!((done.links.len(), modules(&done)), (3, 3));
+    press(cx, "secondary-z");
+    assert_eq!((bench.design(cx).links.len(), modules(&bench.design(cx))), (0, 0), "one step to undo");
+
+    // Left as they are, they are marked.
+    bench.import(cx, Input::Text(table.into()));
+    button(cx, "import-apply");
+    click(cx, "import-way-as-is");
+    button(cx, "import-question-go");
+    let done = bench.design(cx);
+    assert_eq!((done.links.iter().filter(|l| l.as_is == Some(true)).count(), modules(&done)), (3, 0));
+}
+
+#[gpui_kit::test]
+fn the_diagram_puts_a_module_in_and_opens_the_ports_of_a_device(cx: &mut TestAppContext) {
+    use nexmap_model::{Device, DeviceType, Interface, Link};
+    let mut design = Document::new("Two switches");
+    let layer = design.layers.at(0).unwrap().id.clone();
+    for (i, (name, kind)) in [("a", "SFP+"), ("b", "RJ45")].into_iter().enumerate() {
+        design.devices.insert(Device {
+            id: name.into(),
+            name: name.into(),
+            interfaces: vec![Interface { id: "p".into(), kind: Some(kind.into()), ..Interface::new("p1") }],
+            ..Device::new(DeviceType::Switch, 300. * i as f64, 0., layer.clone())
+        });
+    }
+    design.links.insert(Link {
+        id: "ab".into(),
+        source_iface_id: Some("p".into()),
+        target_iface_id: Some("p".into()),
+        ..Link::new("a".into(), "b".into(), layer)
+    });
+    let (bench, cx) = open(cx, design);
+    let session = {
+        let project = bench.shell.read_with(cx, |s, _| s.project().cloned()).unwrap();
+        project.read_with(cx, |p, _| p.session.clone())
+    };
+    let module = |design: &Document| design.devices.get("a").unwrap().interfaces[0].module.clone();
+    // The checks name it, and the panel beside the link puts it right.
+    let finding = |design: &Document| {
+        nexmap_engine::validate(design).iter().filter(|i| i.code == nexmap_engine::Code::PortBetween).count()
+    };
+    assert_eq!(finding(&bench.design(cx)), 1);
+    session.update(cx, |s, cx| s.select(["ab".into()].into(), false, cx));
+    settle(cx);
+    click(cx, "link-way-copper-10g");
+    let done = bench.design(cx);
+    assert_eq!((module(&done).as_deref(), finding(&done)), (Some("10gbase-t"), 0));
+    press(cx, "secondary-z");
+    assert_eq!(module(&bench.design(cx)), None);
+
+    session.update(cx, |s, cx| s.select(["a".into()].into(), false, cx));
+    settle(cx);
+    click(cx, "edit-ports");
+    assert!(cx.debug_bounds("parts-done").is_some());
+    press(cx, "escape");
+    assert!(cx.debug_bounds("parts-done").is_none(), "escape closes it");
+}

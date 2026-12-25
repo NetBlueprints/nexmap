@@ -4,12 +4,13 @@
 //! to suit the theme. Space is cut up from the outside in and every part is
 //! drawn inside its own piece, so nothing can land on a port.
 
-use nexmap_engine::fit::{Connector, PowerSize, connector};
-use nexmap_model::{Device, DeviceType, Id, Interface, Point, Rect};
+use nexmap_engine::fit::{Connector, Flow, Mode, PowerSize, Serial, bare_connector, connector};
+use nexmap_model::{Device, DeviceType, Id, Interface, PartKind, Point, Rect};
 
 use crate::{
     gear::{Side, has_word, is_cable_manager, is_power_shelf},
     layout::{UNIT_MM, face_size},
+    parts::{self, Placed, arrange},
     placement::{Fixing, Slot},
 };
 
@@ -110,6 +111,17 @@ pub enum Socket {
     C13,
     /// A 16 A outlet.
     C19,
+    /// A 10 A inlet, with its three blades.
+    C14,
+    /// A 16 A inlet.
+    C20,
+    /// Two screws for direct current.
+    Terminals,
+    /// Nine pins between two screws.
+    Serial,
+    Usb,
+    /// A wide, flat port that only stacks.
+    Stack,
 }
 
 impl Socket {
@@ -124,6 +136,12 @@ impl Socket {
             Self::Coax => (14.5, 14.5, 5.),
             Self::C13 => (27., 20., 3.),
             Self::C19 => (27., 23., 3.),
+            Self::C14 => (27., 19.8, 3.),
+            Self::C20 => (30., 23., 3.),
+            Self::Terminals => (24., 13., 3.),
+            Self::Serial => (30.8, 12.5, 3.),
+            Self::Usb => (13.1, 5.8, 3.),
+            Self::Stack => (27., 9., 4.),
         }
     }
 
@@ -131,19 +149,29 @@ impl Socket {
     /// it cannot tell looks like the usual port of such a device.
     pub fn of(device: &Device, port: &Interface) -> Self {
         let is_panel = device.device_type == DeviceType::PatchPanel;
-        match connector(device, port) {
+        match bare_connector(device, port) {
+            Connector::Power(power) if power.flow == Some(Flow::Inlet) => match power.size {
+                Some(PowerSize::C19) => Self::C20,
+                Some(PowerSize::Dc) => Self::Terminals,
+                _ => Self::C14,
+            },
             Connector::Power(power) if power.size == Some(PowerSize::C19) => Self::C19,
             Connector::Power(_) => Self::C13,
-            Connector::Coax => Self::Coax,
-            Connector::Fibre | Connector::Cage | Connector::WideCage if is_panel => Self::Fibre,
+            Connector::Coax(_) => Self::Coax,
+            Connector::Fibre(_) | Connector::Cage(_) | Connector::WideCage(_) if is_panel => Self::Fibre,
             _ if is_panel => Self::Keystone,
-            Connector::WideCage => Self::WideCage,
-            Connector::Cage | Connector::Fibre | Connector::Network { fast: true } => Self::Cage,
+            Connector::WideCage(_) => Self::WideCage,
+            // A port that names its connector has it. PON ports and the like take a module.
+            Connector::Fibre(fibre) if fibre.plug.is_some() => Self::Fibre,
+            Connector::Cage(_) | Connector::Fibre(_) | Connector::Network { fast: true } => Self::Cage,
+            Connector::Console(Some(Serial::Db9)) => Self::Serial,
+            Connector::Console(Some(Serial::Usb)) | Connector::Usb => Self::Usb,
+            Connector::Stack(_) => Self::Stack,
             _ => Self::Copper,
         }
     }
 
-    fn is_pluggable(self) -> bool {
+    pub(crate) fn is_pluggable(self) -> bool {
         matches!(self, Self::Cage | Self::WideCage)
     }
 }
@@ -154,6 +182,30 @@ pub struct Port {
     pub id: Id,
     pub rect: Rect,
     pub socket: Socket,
+    /// What a module in it shows.
+    pub module: Option<InPort>,
+}
+
+/// The face of a module in a cage.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum InPort {
+    /// A copper jack.
+    Copper,
+    /// Two holes for a duplex plug. Single-mode ones have a blue latch, and others a black.
+    Light(Mode),
+    /// Anything else, such as an adapter.
+    Other,
+}
+
+impl InPort {
+    fn of(device: &Device, port: &Interface, socket: Socket) -> Option<Self> {
+        port.module.as_ref().filter(|m| !m.trim().is_empty() && socket.is_pluggable())?;
+        Some(match connector(device, port) {
+            Connector::Rj45 => Self::Copper,
+            Connector::Fibre(fibre) => Self::Light(fibre.mode.unwrap_or(Mode::Multi)),
+            _ => Self::Other,
+        })
+    }
 }
 
 impl Port {
@@ -175,6 +227,31 @@ impl Port {
             radius: 0.,
         };
         let body = |material, radius: f64| Part { rect: r, material, radius: radius.min(r.height / 4.) };
+        match self.module {
+            Some(InPort::Copper) => {
+                return [
+                    body(Material::Cage, 0.5),
+                    inner(0.14, 0.12, 0.72, 0.8, Material::Recess),
+                    inner(0.26, 0.12, 0.48, 0.16, Material::Contact),
+                ];
+            }
+            Some(InPort::Light(mode)) => {
+                let latch = if mode == Mode::Single { Material::Accent } else { Material::Cage };
+                return [
+                    body(latch, 0.5),
+                    inner(0.12, 0.28, 0.32, 0.5, Material::Recess),
+                    inner(0.56, 0.28, 0.32, 0.5, Material::Recess),
+                ];
+            }
+            Some(InPort::Other) => {
+                return [
+                    body(Material::Cage, 0.5),
+                    inner(0.2, 0.2, 0.6, 0.6, Material::Module),
+                    inner(0.28, 0.32, 0.44, 0.36, Material::Recess),
+                ];
+            }
+            None => {}
+        }
         match self.socket {
             Socket::Copper | Socket::Keystone => [
                 body(Material::Jack, 1.),
@@ -203,6 +280,34 @@ impl Port {
                 body(Material::Outlet, 2.),
                 inner(0.12, 0.14, 0.76, 0.72, Material::Recess),
                 inner(0.28, 0.42, 0.44, 0.16, Material::Contact),
+            ],
+            // The well of an inlet, with the earth blade over the other two.
+            Socket::C14 | Socket::C20 => [
+                body(Material::Recess, 2.),
+                inner(0.46, 0.2, 0.08, 0.26, Material::Contact),
+                inner(0.27, 0.56, 0.46, 0.2, Material::Contact),
+            ],
+            Socket::Terminals => {
+                let screw = |x: f64| {
+                    let part = inner(x, 0.22, 0.3, 0.56, Material::Screw);
+                    Part { radius: part.rect.width.min(part.rect.height) / 2., ..part }
+                };
+                [body(Material::Recess, 1.), screw(0.14), screw(0.56)]
+            }
+            Socket::Serial => [
+                body(Material::Cage, 3.),
+                Part { radius: r.height / 5., ..inner(0.2, 0.18, 0.6, 0.64, Material::Recess) },
+                inner(0.28, 0.42, 0.44, 0.16, Material::Contact),
+            ],
+            Socket::Usb => [
+                body(Material::Cage, 0.4),
+                inner(0.07, 0.16, 0.86, 0.68, Material::Recess),
+                inner(0.18, 0.5, 0.64, 0.24, Material::Contact),
+            ],
+            Socket::Stack => [
+                body(Material::Cage, 0.8),
+                inner(0.06, 0.2, 0.88, 0.6, Material::Recess),
+                inner(0.14, 0.44, 0.72, 0.12, Material::Contact),
             ],
         }
     }
@@ -233,6 +338,18 @@ pub struct Faceplate {
     pub leds: Vec<Led>,
     /// Where the unit's name goes. Strips have no room for one.
     pub label: Option<Rect>,
+    /// What each part is called, over its ports.
+    pub tags: Vec<Tag>,
+}
+
+/// The name of a part, small, where it is printed on the metal.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tag {
+    pub part: Id,
+    pub rect: Rect,
+    pub text: String,
+    /// Printed on something dark, so written light.
+    pub dark: bool,
 }
 
 impl Faceplate {
@@ -517,6 +634,7 @@ impl Grid {
 struct Painter<'a> {
     full: bool,
     face: Faceplate,
+    device: &'a Device,
     ports: Vec<(&'a Interface, Socket)>,
 }
 
@@ -707,10 +825,7 @@ impl<'a> Painter<'a> {
             std::mem::take(&mut self.ports).into_iter().partition(|(_, s)| pick(*s));
         self.ports = rest;
         // Cells are as large as the largest socket in the block.
-        let Some(largest) = mine.iter().map(|(_, s)| *s).max_by(|a, b| a.size().0.total_cmp(&b.size().0))
-        else {
-            return;
-        };
+        let Some(largest) = largest(&mine.iter().map(|(_, s)| *s).collect::<Vec<_>>()) else { return };
         let grid = grid.fitted(mine.len(), largest, area);
         let cells = grid.cells(mine.len(), largest, area);
         if !self.full {
@@ -719,8 +834,18 @@ impl<'a> Painter<'a> {
             }
             return;
         }
+        let cell_size = largest.size();
         for ((port, socket), cell) in mine.into_iter().zip(cells) {
-            self.face.ports.push(Port { id: port.id.clone(), rect: cell, socket });
+            // A small socket among larger ones is no larger than it is.
+            let (width, height, _) = socket.size();
+            let scale = cell.width / cell_size.0;
+            let (width, height) = (cell.width.min(width * scale), cell.height.min(height * scale));
+            let centre = cell.center();
+            let cell = Rect { x: centre.x - width / 2., y: centre.y - height / 2., width, height };
+            self.face.ports.push({
+                let module = InPort::of(self.device, port, socket);
+                Port { id: port.id.clone(), rect: cell, socket, module }
+            });
         }
     }
 
@@ -744,16 +869,23 @@ pub fn face(device: &Device, side: Side, detail: Detail) -> Faceplate {
     let (width, height) = face_size(&slot);
     let style = Style::of(device);
     let whole = Rect { x: 0., y: 0., width, height };
-    let ports = device
-        .interfaces
-        .iter()
-        .filter(|p| Side::of(p.side.as_ref()) == side)
-        .take(MAX_PORTS)
-        .map(|p| (p, Socket::of(device, p)))
-        .collect();
-    let empty =
-        Faceplate { width, height, parts: Vec::new(), ports: Vec::new(), leds: Vec::new(), label: None };
-    let mut p = Painter { full: detail == Detail::Full, face: empty, ports };
+    let arranged = (!device.parts.is_empty()).then(|| arrange(device, side));
+    let own = |p: &&Interface| Side::of(p.side.as_ref()) == side;
+    let ports: Vec<&Interface> = match &arranged {
+        Some(arranged) => arranged.loose.clone(),
+        None => device.interfaces.iter().filter(own).take(MAX_PORTS).collect(),
+    };
+    let ports = ports.into_iter().map(|p| (p, Socket::of(device, p))).collect();
+    let empty = Faceplate {
+        width,
+        height,
+        parts: Vec::new(),
+        ports: Vec::new(),
+        leds: Vec::new(),
+        label: None,
+        tags: Vec::new(),
+    };
+    let mut p = Painter { full: detail == Detail::Full, face: empty, device, ports };
 
     let plate = match (style, side) {
         (Style::Patch | Style::Angled | Style::Cassettes | Style::Shelf | Style::Slack, _) => Material::Steel,
@@ -762,6 +894,10 @@ pub fn face(device: &Device, side: Side, detail: Detail) -> Faceplate {
     };
     p.round(whole, plate, 1.);
     let mut area = Area(inset(whole, 2.));
+    if let Some(arranged) = arranged.filter(|a| !a.parts.is_empty()) {
+        composed(&mut p, area, style, side, slot, arranged.parts);
+        return p.face;
+    }
     match (style, side) {
         (Style::Strip, _) => strip(&mut p, area),
         // One with ports is no manager, whatever it is called: show them.
@@ -774,6 +910,185 @@ pub fn face(device: &Device, side: Side, detail: Detail) -> Faceplate {
         (_, Side::Rear) => rear(&mut p, area, style),
     }
     p.face
+}
+
+/// Room the ports of a part need, side by side at their real size.
+pub(crate) fn natural_size(sockets: &[Socket], rows: usize) -> (f64, f64) {
+    let Some(largest) = largest(sockets) else { return (0., 0.) };
+    Grid { rows, bank: part_bank(sockets), along: false }.natural(sockets.len(), largest)
+}
+
+/// The socket whose size the cells of a block have.
+fn largest(sockets: &[Socket]) -> Option<Socket> {
+    // The widest, and of those the highest.
+    let by = |s: &Socket| (s.size().0, s.size().1);
+    sockets.iter().copied().max_by(|a, b| by(a).partial_cmp(&by(b)).unwrap_or(std::cmp::Ordering::Equal))
+}
+
+fn part_bank(sockets: &[Socket]) -> usize {
+    match sockets.len() {
+        0..=12 => 0,
+        _ if sockets.iter().any(|s| s.is_pluggable()) => 4,
+        _ => 6,
+    }
+}
+
+/// A side whose parts say where they stand. What such a unit usually shows, such as drives
+/// or fans, fills the widest stretch that is left.
+fn composed<'a>(
+    p: &mut Painter<'a>,
+    area: Area,
+    style: Style,
+    side: Side,
+    slot: Slot,
+    parts: Vec<Placed<'a>>,
+) {
+    let ground = parts::ground(p.device, side);
+    if side == Side::Front && slot.fixing == Fixing::Rack {
+        let mut edges = area;
+        ears(p, &mut edges, slot.width);
+    }
+    // The stretches from left to right that no part reaches into.
+    let mut spans: Vec<(f64, f64)> = parts.iter().map(|p| (p.rect.x, p.rect.x + p.rect.width)).collect();
+    spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut gaps = Vec::new();
+    let mut from = ground.x;
+    for (start, end) in spans.into_iter().chain([(ground.x + ground.width, f64::INFINITY)]) {
+        if start - from > 6. {
+            gaps.push(Rect { x: from, width: start - from, ..ground });
+        }
+        from = from.max(end);
+    }
+    let widest = (0..gaps.len()).max_by(|a, b| gaps[*a].width.total_cmp(&gaps[*b].width));
+    if !p.full {
+        for part in parts.iter().take(5) {
+            let material = if part.ports.is_empty() { Material::Module } else { Material::PortBlock };
+            p.part(inset(part.rect, 1.5), material);
+        }
+        return;
+    }
+    let all_loose = p.ports.clone();
+    let loose = !all_loose.is_empty();
+    for (i, gap) in gaps.into_iter().enumerate() {
+        let inner = Area(Rect { x: gap.x + 1.5, width: gap.width - 3., ..gap });
+        if Some(i) != widest {
+            if gap.width > 14. {
+                p.vent(inset(inner.0, 5.));
+            }
+        } else if side == Side::Front {
+            // A name needs some room. Narrower, only what is in the way of no port is left.
+            if gap.width > 90. || loose {
+                front(p, inner, style, slot.span.clamp(1, 1000));
+            } else {
+                p.marking(&mut Area(inner.0), inner.0.width * 5.);
+            }
+        } else if gap.width > 40. || loose {
+            rear_middle(p, inner);
+        } else {
+            p.vent(inset(inner.0, 5.));
+        }
+    }
+    let drawn: std::collections::HashSet<&Id> = p.face.ports.iter().map(|port| &port.id).collect();
+    p.ports = all_loose.into_iter().filter(|(port, _)| !drawn.contains(&port.id)).collect();
+    if !p.ports.is_empty() {
+        // Nothing is left between the parts. Better drawn small than not at all.
+        let foot = Rect { y: ground.y + ground.height, height: 1.8, ..ground };
+        p.all_ports(foot, ONE_ROW);
+    }
+    for part in parts {
+        draw_part(p, part);
+    }
+    link_lights(p);
+}
+
+/// One part: what it is set in, its name, its ports, and what it has besides.
+fn draw_part<'a>(p: &mut Painter<'a>, placed: Placed<'a>) {
+    let Placed { part, rect, ports } = placed;
+    let mut area = Area(inset(rect, 0.4));
+    if part.is_empty() {
+        // A blank, with the screws that hold it.
+        p.round(area.0, Material::Module, 1.);
+        let c = area.0.center();
+        for x in [area.0.x + 4., area.0.x + area.0.width - 4.] {
+            p.round(Rect { x: x - 1.6, y: c.y - 1.6, width: 3.2, height: 3.2 }, Material::Screw, 1.6);
+        }
+        return;
+    }
+    let sockets: Vec<Socket> = ports.iter().map(|port| Socket::of(p.device, port)).collect();
+    let rows = parts::rows_of(part, &sockets);
+    let hot = part.hot_swap == Some(true);
+    match part.kind {
+        PartKind::Supply => {
+            p.round(area.0, if hot { Material::Module } else { Material::Recess }, 1.);
+        }
+        PartKind::NetworkCard | PartKind::StorageAdapter => {
+            p.round(area.0, Material::Steel, 0.6);
+            let tab = area.right(5., 1.);
+            p.round(
+                Rect { x: tab.x + 1., y: tab.center().y - 1.5, width: 3., height: 3. },
+                Material::Screw,
+                1.5,
+            );
+        }
+        PartKind::LineCard | PartKind::Uplinks => {
+            p.round(area.0, Material::Module, 1.);
+            let grip = if part.kind == PartKind::LineCard { 5. } else { 3.4 };
+            for handle in [area.left(grip, 1.), area.right(grip, 1.)] {
+                p.round(inset(handle, 0.6), Material::Handle, 1.2);
+            }
+        }
+        PartKind::Fans => {
+            p.round(area.0, Material::Module, 1.);
+            let count = (area.0.width / area.0.height.max(1.)).round().clamp(1., 8.);
+            p.fans(inset(area.0, 1.), count as usize, 1);
+        }
+        PartKind::Management | PartKind::Stacking => {
+            // A line round it sets it apart from the ports beside it.
+            p.round(area.0, Material::Ear, 1.);
+            let inner = inset(area.0, 0.7);
+            p.round(inner, Material::Recess, 0.6);
+        }
+        _ => {}
+    }
+    let mut inner = Area(inset(area.0, parts::PAD_MM - 0.4));
+    let tag = inner.top(parts::TAG_MM - 0.6, 0.6);
+    let called = parts::title(part);
+    // A plain block of ports has a name only if somebody gave it one.
+    if part.kind != PartKind::Ports || part.name.as_deref().is_some_and(|n| !n.trim().is_empty()) {
+        let dark = matches!(part.kind, PartKind::Management | PartKind::Stacking)
+            || part.kind == PartKind::Supply && !hot;
+        p.face.tags.push(Tag { part: part.id.clone(), rect: tag, text: called.to_owned(), dark });
+    }
+    if part.kind == PartKind::Supply && hot {
+        // The handle it comes out by, its light, and the grille of its fan.
+        let handle = inner.right(4., 2.);
+        p.round(handle, Material::Handle, 1.5);
+        let (width, height) = natural_size(&sockets, rows);
+        let block = if ports.is_empty() { Rect { width: 0., ..inner.0 } } else { inner.left(width, 4.) };
+        let height = height.min(block.height);
+        let block = Rect { height, ..block };
+        let mut fan = Area(inner.0);
+        let light = fan.top(4., 0.);
+        p.led(light.x + 1., light.y + 1., Light::Power);
+        p.vent(fan.0);
+        inner = Area(block);
+    }
+    let bank = part_bank(&sockets);
+    let kept = std::mem::take(&mut p.ports);
+    p.ports = ports.into_iter().zip(sockets).collect();
+    p.all_ports(inner.0, Grid { rows, bank, along: false });
+    p.ports = kept;
+}
+
+/// Fans in the middle of a back, with any ports that have no part beside them.
+fn rear_middle(p: &mut Painter, mut area: Area) {
+    let grid = Grid { rows: if p.ports.len() > 8 { 2 } else { 1 }, bank: 0, along: false };
+    let room = p.port_room(grid, area.0, 0.7);
+    let block = area.left(room, if room > 0. { 6. } else { 0. });
+    p.all_ports(block, grid);
+    let rows = (area.0.height / 90.).ceil().clamp(1., 40.);
+    let columns = (area.0.width / (area.0.height / rows).max(1.)).clamp(1., 8.);
+    p.fans(area.0, columns as usize, rows as usize);
 }
 
 /// What a viewer standing at `view` sees of a mounted device: its front, its
@@ -790,7 +1105,7 @@ pub fn face_seen(device: &Device, view: Side, detail: Detail) -> Option<Faceplat
 /// The side of the rack a port faces.
 pub fn port_side(device: &Device, port: &Interface) -> Side {
     let mounted = Side::of(device.side.as_ref());
-    if Side::of(port.side.as_ref()) == Side::Rear { mounted.opposite() } else { mounted }
+    if parts::own_side(device, port) == Side::Rear { mounted.opposite() } else { mounted }
 }
 
 fn ears(p: &mut Painter, area: &mut Area, width: crate::gear::Width) {
@@ -1455,7 +1770,8 @@ fn strip(p: &mut Painter, mut area: Area) {
             width,
             height,
         };
-        p.face.ports.push(Port { id: port.id.clone(), rect, socket });
+        let module = InPort::of(p.device, port, socket);
+        p.face.ports.push(Port { id: port.id.clone(), rect, socket, module });
     }
 }
 

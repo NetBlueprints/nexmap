@@ -42,6 +42,7 @@ A project opens on the side you used last. If only one side has something on it,
 | **No colours** | Colour the gear by status, by owner or by power feed. |
 | Two small buttons | **Show or hide names** (<kbd>N</kbd>) and **Show or hide cables** (<kbd>C</kbd>) |
 | **If a feed fails** | See [Power](rack-power.md). |
+| Buttons at the bottom right | Lists, the cable tool, the ports from lists, [the key of the cables](rack-cabling.md#the-key), notes, and the zoom |
 | **Find in the racks** | <kbd>/</kbd> |
 | Tabs | One for each rack, after its [room](rack-areas.md), and a plus to add one. The pin makes a new room, and the table shows all rooms. Space, power and weight are at the right. |
 | Library | Gear to put in, and gear that has no place yet. |

@@ -17,6 +17,7 @@ use nexmap_model::{
     LinkMode, ObjectContent, Routing,
 };
 use nexmap_plan::{address::suggest_address, colour::parse_vlan_list, places};
+use nexmap_rack::joining::{ask_link, settle_link};
 
 use super::{
     analysis::Analysis,
@@ -37,6 +38,7 @@ use crate::{
     audio::{self, Sound},
     theme::{MONO, Signal},
     ui::{Tone, eyebrow},
+    ways,
 };
 
 /// What the rest of the window has to do for the inspector.
@@ -48,6 +50,8 @@ pub enum InspectorEvent {
     Config,
     /// Make labels for what is selected.
     Labels,
+    /// Open the ports and parts of the selected device.
+    EditPorts,
 }
 
 impl EventEmitter<InspectorEvent> for Inspector {}
@@ -1139,8 +1143,14 @@ impl Inspector {
             link
         };
         picks.extend(ports.iter().map(|p| {
-            let fits = fit::check_link(document, &with(&p.id, &p.name)).is_ok();
-            let label = if fits { p.name.clone() } else { format!("{} (does not fit)", p.name) };
+            let with = with(&p.id, &p.name);
+            let label = match fit::check_link(document, &with) {
+                Err(_) => format!("{} (does not fit)", p.name),
+                Ok(()) if fit::link_between(document, &with).is_some() => {
+                    format!("{} (with something in between)", p.name)
+                }
+                Ok(()) => p.name.clone(),
+            };
             Pick::new(p.id.to_string(), label)
         }));
         let written = if source { &link.source_interface } else { &link.target_interface };
@@ -1202,6 +1212,37 @@ impl Inspector {
             .children(path.map(|p| div().font_family(MONO).text_size(px(10.5)).text_color(muted).child(p)))
     }
 
+    /// What goes in between the two ports of a link, where that takes something.
+    fn between(&self, link: &Link, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let document = self.session.read(cx).document();
+        fit::link_between(document, link)?;
+        let fit::Answer::Between(between) = ask_link(document, link)? else { return None };
+        let answers = ways::answers(&between);
+        let as_is = link.as_is == Some(true);
+        let chosen = if as_is { answers.len() - 1 } else { usize::MAX };
+        let (session, id) = (self.session.clone(), link.id.clone());
+        let keys: Vec<&'static str> = answers.iter().map(|a| a.key).collect();
+        let own = between.clone();
+        let choose = move |at: usize, _: &mut Window, cx: &mut App| {
+            let Some(key) = keys.get(at) else { return };
+            let way = own.way(key).cloned();
+            session.update(cx, |session, cx| {
+                let mut made = None;
+                session.edit("Put in what is missing", cx, |d| made = settle_link(d, &id, way.as_ref()));
+                if let Some(converter) = made.and_then(|m| m.converter) {
+                    session.reveal(vec![converter], cx);
+                }
+            });
+            audio::play(Sound::Connect, cx);
+        };
+        let body = vec![
+            div().text_xs().child(between.why()).into_any_element(),
+            ways::list("link-way", &answers, chosen, choose, cx).into_any_element(),
+        ];
+        let name = if as_is { "Connected as it is" } else { "Needs something in between" };
+        Some(self.section(name, None, |_| body, cx))
+    }
+
     fn link(&self, link: &Link, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let ids = std::slice::from_ref(&link.id);
         let document = self.session.read(cx).document();
@@ -1236,6 +1277,7 @@ impl Inspector {
             .into_any_element();
         let ends = vec![self.pointed_out(&Spot::Ends, &self.focus, ends, window, cx)];
         out.push(self.section("Ends", None, |_| ends, cx));
+        out.extend(self.between(link, cx));
         let mut look = self.link_look(ids, cx);
         let places = [
             ("", "Wherever it is clear"),

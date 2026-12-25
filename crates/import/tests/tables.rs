@@ -236,3 +236,65 @@ fn links_between_ports_that_do_not_fit_come_in_and_are_reported() {
     preview.apply(&mut design);
     assert_eq!(design.links.len(), 2);
 }
+
+#[test]
+fn ports_come_with_their_connector_and_module() {
+    let doc = design(vec![switch("SW1", &["Gi1/0/1"])], vec![], vec![]);
+    // As NetBox lists interfaces.
+    let csv = "Device,Name,Type,Speed (Kbps),Description\n\
+        SW1,GigabitEthernet1/0/1,1000BASE-T (1GE),1000000,Printer\n\
+        SW1,Te1/1/1,SFP+ (10GE),10000000,\n\
+        SW1,Te1/1/2,10gbase-x-sfpp,,\n\
+        SW1,Vlan10,Virtual,,\n\
+        SW9,Gi1/0/1,1000BASE-T (1GE),,\n\
+        SW1,Te1/1/2,10gbase-x-sfpp,,\n";
+    let (after, preview) = import_file(csv.as_bytes(), "ports.csv", &doc);
+    let sw = named(&after, "SW1");
+    let seen: Vec<_> = sw
+        .interfaces
+        .iter()
+        .map(|p| (p.name.as_str(), p.kind.as_deref(), p.speed.as_deref(), p.notes.as_deref()))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            ("Gi1/0/1", Some("RJ45"), Some("1G"), Some("Printer")),
+            ("Te1/1/1", Some("SFP+"), Some("10G"), None),
+            ("Te1/1/2", Some("SFP+"), None, None),
+        ]
+    );
+    let notes = preview.notes.join("\n");
+    for want in ["1 virtual port was left out", "no device called SW9", "is in the table twice"] {
+        assert!(notes.contains(want), "{notes}");
+    }
+
+    // Our own list, with the module by its name.
+    let csv = "device,port,connector,module,speed,vlan,side\n\
+        SW1,Te1/1/1,SFP+,\"SFP+ module, 10G short range (10GBASE-SR)\",10G,20,front\n\
+        SW1,Te1/1/9,,SFP-10G-LR,,,rear\n";
+    let (after, _) = import_file(csv.as_bytes(), "ports.csv", &after);
+    let port = |name: &str| named(&after, "SW1").interfaces.iter().find(|p| p.name == name).unwrap().clone();
+    let one = port("Te1/1/1");
+    assert_eq!(
+        (one.module.as_deref(), one.vlan, one.speed.as_deref()),
+        (Some("10gbase-sr"), Some(20), Some("10G"))
+    );
+    let two = port("Te1/1/9");
+    assert_eq!((two.kind.as_deref(), two.module.as_deref()), (Some("SFP+"), Some("10gbase-lr")));
+    assert_eq!(two.side, Some(nexmap_model::Face::Rear));
+
+    // A port that says something else waits for a decision.
+    let (kept, preview) = import_file(b"device,port,connector\nSW1,Te1/1/1,RJ45\n", "ports.csv", &after);
+    assert_eq!(preview.changes[0].group, Group::Conflict);
+    assert!(kept == after);
+}
+
+#[test]
+fn links_find_the_ports_they_name() {
+    let doc = design(["A", "B"].map(|name| switch(name, &["Gi1/0/1"])).into(), vec![], vec![]);
+    let (after, _) =
+        import_file(b"from,from port,to,to port\nA,GigabitEthernet1/0/1,B,Gi9/9\n", "links.csv", &doc);
+    let link = after.links.iter().next().unwrap();
+    assert_eq!(link.source_iface_id.as_ref(), Some(&named(&doc, "A").interfaces[0].id));
+    assert_eq!((link.target_iface_id.as_ref(), link.target_interface.as_deref()), (None, Some("Gi9/9")));
+}

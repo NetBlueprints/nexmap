@@ -165,6 +165,12 @@ pub fn shots() -> Vec<Shot> {
             b.colour_by(Some(ColourBy::Vlan), cx);
         },
     ));
+    shots.extend(bench("colour-cable", FULL, crate::rack::diagram_of_kinds, |b, _, cx| {
+        b.colour_by(Some(ColourBy::Cable), cx);
+    }));
+    shots.extend(bench("link-between", FULL, crate::rack::diagram_of_kinds, |b, _, cx| {
+        b.session().update(cx, |s, cx| s.select([Id::from("asks")].into(), false, cx));
+    }));
     shots.extend(bench(
         "stress",
         FULL,

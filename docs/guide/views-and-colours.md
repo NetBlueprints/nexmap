@@ -27,9 +27,10 @@ Choose **Colour by** over the drawing.
 | **Location** | Colour by location | The exact [place](places.md), such as a room |
 | **Status** | Colour by status | Planned, active, maintenance or decommissioned |
 | **Vendor** | Colour by vendor | Who makes it |
+| **Cable** | Colour by cable | The [kind of cable](rack-cabling.md#kinds-of-cable) each link is, by its ports, its patch cable or its type |
 | **Nothing** | Colour by nothing | Turns colours off |
 
-The legend says what each colour means and how many devices have it. Point at a line to pick those devices out. Click lines to keep them picked out, and **Show all** to stop. Lines also differ in pattern, so that you need not tell colours apart.
+The legend says what each colour means and how many devices have it. Point at a line to pick those devices out. Click lines to keep them picked out, and **Show all** to stop. Lines also differ in pattern, so that you need not tell colours apart. By cable, the legend counts links, and each link says its kind in words.
 
 If the legend is empty, it says what is missing. Colouring by VLAN needs VLANs, for example.
 

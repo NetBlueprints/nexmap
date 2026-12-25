@@ -119,7 +119,7 @@ fn check_all(d: &Document) {
         csv::cable_schedule(d, all, LengthUnit::Metres),
         csv::power_cords(d, all),
         csv::power_sources(d, all),
-        csv::bill_of_materials(d, all),
+        csv::bill_of_materials(d, all, nexmap_engine::LengthUnit::Metres),
     ] {
         let name = list.file_name.clone();
         assert!(!name.contains(['/', '\\', ':', '<', '>', '"', '\n']), "{name}");

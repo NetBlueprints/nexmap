@@ -3,13 +3,16 @@
 
 use std::collections::HashMap;
 
+use nexmap_engine::fit::cable::Family;
 use nexmap_model::{Id, PortRef, RackCable};
 
 use super::{Box3, Piece, PortPlace, RackSolid, V3, build::Unit, v3};
 use crate::{
     Fleet,
+    cable_look::{Plug, form},
     cabling::Managers,
     gear::{Side, Width},
+    joining::facts,
     placement::{Fixing, Slot},
 };
 
@@ -48,6 +51,7 @@ pub struct Line {
 pub struct Cord {
     pub id: Id,
     pub colour: String,
+    pub family: Family,
     pub points: Vec<V3>,
     pub length: f32,
 }
@@ -287,18 +291,29 @@ pub(super) fn routes(
         let points = rounded(&points);
         let length = points.windows(2).map(|p| (p[1] - p[0]).length()).sum();
         let cord = out.len() as u32;
+        let family = facts(fleet.document, cable).map_or(Family::Unknown, |f| f.family());
+        let form = form(family);
+        let radius = CABLE_MM * form.width as f32;
+        // Metal ends and blocks stand out farther, and are thicker than the cable.
+        let (plug_long, plug_wide) = match form.plug {
+            Plug::Plain | Plug::Latch | Plug::Round => (PLUG_LENGTH, PLUG_MM),
+            Plug::Twin => (PLUG_LENGTH * 1.1, PLUG_MM * 0.9),
+            Plug::Metal => (PLUG_LENGTH * 1.9, PLUG_MM),
+            Plug::Flat => (PLUG_LENGTH * 1.6, PLUG_MM * 1.7),
+            Plug::Block => (PLUG_LENGTH * 1.4, PLUG_MM * 1.6),
+        };
         let ends = [(&a, 0.), (&b, length)].map(|(end, from)| Line {
             cord,
-            points: [0., PLUG_LENGTH]
+            points: [0., plug_long]
                 .map(|far| out_of(end, end.place.at + v3(0., 0., end.place.out * far)))
                 .to_vec(),
-            radius: PLUG_MM.min(end.place.reach),
+            radius: plug_wide.max(radius * 1.05).min(end.place.reach.max(PLUG_MM.min(plug_wide))),
             plug: true,
             from,
         });
-        let line = Line { cord, points: points.clone(), radius: CABLE_MM, plug: false, from: 0. };
+        let line = Line { cord, points: points.clone(), radius, plug: false, from: 0. };
         let lines = std::iter::once(line).chain(ends).collect();
-        out.push((Cord { id: cable.id.clone(), colour: cable.color.clone(), points, length }, lines));
+        out.push((Cord { id: cable.id.clone(), colour: cable.color.clone(), family, points, length }, lines));
     }
     out
 }

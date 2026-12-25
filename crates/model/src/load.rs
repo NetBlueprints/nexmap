@@ -193,16 +193,37 @@ pub fn to_json(document: &Document) -> serde_json::Result<String> {
     to_json_within(document, MAX_BYTES)
 }
 
-/// Whether a design has anything that came with the newest format.
-fn is_plain(document: &Document) -> bool {
-    document.racks.iter().all(|r| r.floor_mm.is_none())
-        && document.locations.iter().all(|l| l.color.is_none())
+/// The oldest format that has everything a design holds. It is written in that, so that
+/// older versions go on opening what they can show, and a design without anything new stays
+/// as it is.
+fn format_of(document: &Document) -> u32 {
+    let has_parts = |d: &Device| {
+        !d.parts.is_empty()
+            || d.redundancy.is_some()
+            || d.interfaces.iter().any(|p| p.module.is_some() || p.part_id.is_some())
+    };
+    if !document.port_layouts.is_empty()
+        || !document.join_choices.is_empty()
+        || document.links.iter().any(|l| l.as_is.is_some())
+        || document.rack_cables.iter().any(|c| c.kind.is_some() || c.as_is.is_some())
+        || document.devices.iter().any(has_parts)
+    {
+        10
+    } else if document.racks.iter().any(|r| r.floor_mm.is_some())
+        || document.locations.iter().any(|l| l.color.is_some())
+    {
+        9
+    } else {
+        PLAIN_VERSION
+    }
 }
 
 fn to_json_within(document: &Document, limit: usize) -> serde_json::Result<String> {
     let mut plain = None;
-    if document.schema_version == SCHEMA_VERSION && is_plain(document) {
-        plain = Some(Document { schema_version: PLAIN_VERSION, min_reader: None, ..document.clone() });
+    let format = if document.schema_version == SCHEMA_VERSION { format_of(document) } else { SCHEMA_VERSION };
+    if format < SCHEMA_VERSION {
+        let min_reader = Some(MIN_READER).filter(|least| *least < format);
+        plain = Some(Document { schema_version: format, min_reader, ..document.clone() });
     }
     let document = plain.as_ref().unwrap_or(document);
     let bytes = match write(document, PrettyFormatter::new(), limit) {
@@ -549,6 +570,28 @@ const DEVICE: &[(&str, Rule)] = &[
     ("locked", Flag),
     ("z", ANY),
     ("groupId", Reference),
+    ("redundancy", Text),
+];
+
+const PART: &[(&str, Rule)] = &[
+    ("kind", TextOr("ports")),
+    ("name", Text),
+    ("side", Text),
+    ("x", Number(0., 10_000.)),
+    ("y", Number(0., 100_000.)),
+    ("rows", Integer(1, 64)),
+    ("pattern", Text),
+    ("watts", ANY),
+    ("feed", Text),
+    ("empty", Flag),
+    ("hotSwap", Flag),
+];
+
+const PORT_LAYOUT: &[(&str, Rule)] = &[
+    ("name", TextOr("")),
+    ("type", TextOr("generic")),
+    ("ruSpan", Integer(-MAX_RU, MAX_RU)),
+    ("redundancy", Text),
 ];
 
 const INTERFACE: &[(&str, Rule)] = &[
@@ -560,6 +603,8 @@ const INTERFACE: &[(&str, Rule)] = &[
     ("throughTo", Reference),
     ("ip", Text),
     ("notes", Text),
+    ("module", Text),
+    ("partId", Reference),
 ];
 
 const LINK: &[(&str, Rule)] = &[
@@ -586,6 +631,7 @@ const LINK: &[(&str, Rule)] = &[
     ("nativeVlan", Text),
     ("lacp", Text),
     ("circuitId", Text),
+    ("asIs", Flag),
 ];
 
 const OBJECT: &[(&str, Rule)] = &[
@@ -633,7 +679,8 @@ const RACK: &[(&str, Rule)] = &[
     ("hideFaceplateText", Flag),
 ];
 
-const CABLE: &[(&str, Rule)] = &[("color", ColourOr("#64748b")), ("label", Text), ("lengthFt", ANY)];
+const CABLE: &[(&str, Rule)] =
+    &[("color", ColourOr("#64748b")), ("label", Text), ("lengthFt", ANY), ("kind", Text), ("asIs", Flag)];
 const PORT: &[(&str, Rule)] = &[("deviceId", TextOr("")), ("ifaceId", TextOr(""))];
 const LOCATION: &[(&str, Rule)] = &[
     ("name", TextOr("")),
@@ -975,12 +1022,46 @@ fn read_document(root: &mut Fields, version: u32, tally: &mut Tally) -> Document
             sound
         }),
         enforced_rules: root.contains_key("enforcedRules").then(|| take_words(root, "enforcedRules", tally)),
+        port_layouts: read_list(
+            root,
+            "portLayouts",
+            ("port layout", "port layouts"),
+            PORT_LAYOUT,
+            tally,
+            |layout, tally| {
+                fix_ports(layout, tally);
+                true
+            },
+        ),
+        join_choices: take_choices(root, tally),
         // Reserved by the format, so passed through whatever they hold.
         interfaces: take_reserved(root, "interfaces"),
         assets: take_reserved(root, "assets"),
         custom_fields: take_reserved(root, "customFields"),
         other: std::mem::take(root),
     }
+}
+
+/// Words by words. What is something else is left out.
+fn take_choices(root: &mut Fields, tally: &mut Tally) -> std::collections::BTreeMap<String, String> {
+    let fields = match root.shift_remove("joinChoices") {
+        None | Some(Value::Null) => return Default::default(),
+        Some(Value::Object(fields)) => fields,
+        Some(_) => {
+            tally.values += 1;
+            return Default::default();
+        }
+    };
+    let mut out = std::collections::BTreeMap::new();
+    for (case, way) in fields {
+        match way {
+            Value::String(way) => {
+                out.insert(case, way);
+            }
+            _ => tally.values += 1,
+        }
+    }
+    out
 }
 
 fn take_reserved(root: &mut Fields, name: &str) -> Vec<Value> {
@@ -1022,6 +1103,25 @@ fn fix_device(device: &mut Fields, tally: &mut Tally) {
         tally.values += 1;
     }
 
+    fix_ports(device, tally);
+}
+
+/// The ports and the parts of a device, or of a layout.
+fn fix_ports(device: &mut Fields, tally: &mut Tally) {
+    let parts = take_list(device, "parts", tally);
+    let (mut sound, mut seen) = (Vec::with_capacity(parts.len()), HashSet::new());
+    for part in parts {
+        let Value::Object(mut part) = part else {
+            tally.drop(("part", "parts"));
+            continue;
+        };
+        apply(&mut part, PART, tally);
+        fix_id(&mut part, &mut seen, tally);
+        sound.push(Value::Object(part));
+    }
+    if !sound.is_empty() {
+        device.insert("parts".into(), sound.into());
+    }
     let ports = take_list(device, "interfaces", tally);
     let mut kept = Vec::with_capacity(ports.len());
     for port in ports {

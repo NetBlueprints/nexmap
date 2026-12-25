@@ -13,10 +13,12 @@ use gpui_kit::{
     *,
 };
 use nexmap_art::Icon;
+use nexmap_engine::fit::{Between, Case, What};
 use nexmap_model::Document;
 use nexmap_rack::{
     Side,
     catalogue::RACK_KINDS,
+    joining::{AS_IS, colour_by_kind, questions, remembered, settle_all, unsettled},
     parts_list::{self, Line, MountPlan, where_it_goes},
     patching::{PatchPlan, plan_patches},
     placement::Space,
@@ -45,7 +47,7 @@ pub enum Dialog {
     /// Choosing racks to add.
     Templates(AddForm),
     PartsList(PartsList),
-    Patch(PatchPlan),
+    Patch(PatchForm),
     Ports(PortDialog),
     Area(AreaForm),
     /// What becomes of the racks of a room that is deleted.
@@ -57,6 +59,14 @@ pub enum Dialog {
     Home(HomeForm),
     /// All rooms.
     Rooms(RoomList),
+}
+
+/// The cables that a plan would add, and what goes in between where that takes something.
+pub struct PatchForm {
+    pub plan: PatchPlan,
+    pub cases: Vec<(Between, usize)>,
+    /// An answer for each case, by its key.
+    pub chosen: Vec<&'static str>,
 }
 
 pub struct PartsList {
@@ -98,6 +108,10 @@ impl RackDesigner {
 
     pub(super) fn close_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let list = matches!(self.dialog, Some(Dialog::Rooms(_)));
+        if self.asking.is_some() {
+            return self.drop_question(window, cx);
+        }
+        self.own_colour = false;
         if self.dialog.take().is_some() {
             audio::play(Sound::Close, cx);
             if self.listing && !list {
@@ -185,16 +199,47 @@ impl RackDesigner {
 
     pub fn open_patch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let plan = plan_patches(self.document(), self.unit);
-        self.open_dialog(Dialog::Patch(plan), window, cx);
+        let pairs: Vec<_> = plan.patches.iter().map(|p| (p.a.clone(), p.b.clone())).collect();
+        let mut cases = questions(self.document(), &pairs, self.unit);
+        // Another port would have to be found for each of them, so it is no answer for all.
+        for (between, _) in &mut cases {
+            between.ways.retain(|w| !matches!(w.what, What::Port { .. }));
+        }
+        let chosen = cases.iter().map(|(b, _)| b.ways.first().map_or(AS_IS, |w| w.key)).collect();
+        self.open_dialog(Dialog::Patch(PatchForm { plan, cases, chosen }), window, cx);
     }
 
     /// Adds the cables the open plan lists.
     pub fn apply_patch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Dialog::Patch(plan)) = self.dialog.take() else { return };
+        let Some(Dialog::Patch(form)) = self.dialog.take() else { return };
         self.focus.focus(window, cx);
-        if self.edit("Patch from the diagram", cx, |d| {
+        let plan = form.plan;
+        let answers: Vec<(Case, &'static str)> =
+            form.cases.iter().map(|(b, _)| b.case).zip(form.chosen).collect();
+        let (unit, colours) = (self.unit, self.new_colours(cx));
+        let made = self.attempt("Patch from the diagram", cx, |d| {
+            let before: std::collections::HashSet<_> = d.rack_cables.ids().cloned().collect();
             plan.apply(d);
-        }) {
+            let new: Vec<_> = d.rack_cables.ids().filter(|id| !before.contains(*id)).cloned().collect();
+            for id in &new {
+                let Some(between) = d.rack_cables.get(id.as_str()).and_then(|c| unsettled(d, c)) else {
+                    continue;
+                };
+                let kept = remembered(d, between.case).map(str::to_owned);
+                let key =
+                    answers.iter().find(|(case, _)| *case == between.case).map(|(_, k)| (*k).to_owned());
+                if let Some(key) = kept.or(key) {
+                    settle_all(d, std::slice::from_ref(id), &key, unit)?;
+                }
+            }
+            if let Some(colours) = &colours {
+                // A converter brings a second cable, which is new too.
+                let new: Vec<_> = d.rack_cables.ids().filter(|id| !before.contains(*id)).cloned().collect();
+                colour_by_kind(d, &new, colours);
+            }
+            Ok::<_, nexmap_rack::cabling::ConnectError>(())
+        });
+        if made.is_some() {
             audio::play(Sound::Connect, cx);
             self.say_done(plan.summary(), cx);
         }
@@ -407,8 +452,9 @@ impl RackDesigner {
                     Some(action.into_any_element()),
                 )
             }
-            Dialog::Patch(plan) => {
-                let count = plan.patches.len();
+            Dialog::Patch(form) => {
+                let count = form.plan.patches.len();
+                let cases = self.render_cases(&form.cases, &form.chosen, cx);
                 let action = Button::new("rack-apply-patch")
                     .primary()
                     .label(match count {
@@ -422,7 +468,13 @@ impl RackDesigner {
                     "Patch from the diagram",
                     "A cable for every link between racked devices, on the ports the link names.".to_owned(),
                     680.,
-                    self.render_plan(plan, cx).into_any_element(),
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_5()
+                        .children(cases)
+                        .child(self.render_plan(&form.plan, cx))
+                        .into_any_element(),
                     Some(action.into_any_element()),
                 )
             }
@@ -477,6 +529,18 @@ impl RackDesigner {
                 )
             }
         };
+        // A question takes the place of what the window shows. There is never a second one.
+        let asked = self.question_in_dialog(cx);
+        let (title, about, body, action, asking) = match asked {
+            Some((question, buttons)) => (
+                "What goes in between?",
+                "Then you are back at your ports.".to_owned(),
+                question,
+                Some(buttons),
+                true,
+            ),
+            None => (title, about, body, action, false),
+        };
         // This one stays open for the next cable, so there is nothing to cancel.
         let leave = if matches!(self.dialog, Some(Dialog::Ports(_))) { "Done" } else { "Cancel" };
         let space = overlay::space(window);
@@ -528,12 +592,14 @@ impl RackDesigner {
                     .py_3()
                     .border_t_1()
                     .border_color(theme.border)
-                    .child(
-                        Button::new("rack-dialog-cancel")
-                            .outline()
-                            .label(leave)
-                            .on_click(cx.listener(|this, _, window, cx| this.close_dialog(window, cx))),
-                    )
+                    .when(!asking, |el| {
+                        el.child(
+                            Button::new("rack-dialog-cancel")
+                                .outline()
+                                .label(leave)
+                                .on_click(cx.listener(|this, _, window, cx| this.close_dialog(window, cx))),
+                        )
+                    })
                     .child(action)
             }));
         Some(

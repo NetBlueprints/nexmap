@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use nexmap_engine::{
     LengthUnit,
-    fit::{self, Connector, Misfit, connector, fits},
+    fit::{self, Connector, Misfit, connector, fits, fits_directly},
 };
 use nexmap_model::{Device, Document, Id, Interface, Link, PortRef, RackCable};
 
@@ -190,9 +190,15 @@ pub fn plan_patches(document: &Document, unit: LengthUnit) -> PatchPlan {
             while device.interfaces.get(*from).is_some_and(|port| !is_free(port)) {
                 *from += 1;
             }
-            let fitting =
-                |port: &&Interface| far.is_none_or(|far| fits(connector(device, port), far)) && is_free(port);
-            device.interfaces.get(*from..)?.iter().find(fitting).map(at)
+            let left = device.interfaces.get(*from..)?;
+            let find = |fits: fn(Connector, Connector) -> bool| {
+                let fitting = |port: &&Interface| {
+                    far.is_none_or(|far| fits(connector(device, port), far)) && is_free(port)
+                };
+                left.iter().find(fitting).map(at)
+            };
+            // One that needs nothing in between, if there is one.
+            find(fits_directly).or_else(|| find(fits))
         };
         let far = want.ports[1].as_ref().and_then(takes);
         let mut found = [pick(0, far), None];

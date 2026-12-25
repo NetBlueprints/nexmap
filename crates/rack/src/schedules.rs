@@ -3,7 +3,13 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use nexmap_engine::LengthUnit;
+use nexmap_engine::{
+    LengthUnit,
+    fit::{
+        Module,
+        cable::{Facts, Family},
+    },
+};
 use nexmap_model::{Device, DeviceType, Document, Id, PortRef, Rack, RackCable};
 
 use crate::{
@@ -11,8 +17,9 @@ use crate::{
     areas::area_of,
     cabling::Lanes,
     gear::{figure, positive},
+    joining::{CableStock, facts, feed_of, small_parts},
     placement::Slot,
-    power::{Load, LoadState, RackPower, kilowatts},
+    power::{Load, LoadState, RackPower, kilowatts, leads},
     trace::Wiring,
 };
 
@@ -67,6 +74,15 @@ pub struct CableRow {
     pub vlan: String,
     /// The number alone, in the unit asked for.
     pub length: String,
+    /// "Power cord, C14 to C13"
+    pub kind: String,
+    pub family: Family,
+    /// Whether the kind is what somebody said, and not worked out.
+    pub kind_said: bool,
+    /// The modules at its ends: "SFP+ copper module, 10G (10GBASE-T) in sw-01:Te1/1".
+    pub modules: String,
+    /// The feed a power cord is on.
+    pub feed: String,
     /// The managers it runs through.
     pub route: String,
     /// "HQ/28/MDF/sw-01/Gi1/0/1", when the design has locations.
@@ -137,6 +153,7 @@ pub fn cable_rows(document: &Document, scope: Scope, unit: LengthUnit) -> Vec<Ca
             }
             _ => String::new(),
         };
+        let known = facts(document, cable);
         rows.push(CableRow {
             cable: cable.id.clone(),
             colour: cable.color.clone(),
@@ -155,6 +172,22 @@ pub fn cable_rows(document: &Document, scope: Scope, unit: LengthUnit) -> Vec<Ca
             to_area: called(to_area),
             vlan,
             length: cable.length_ft.map_or(String::new(), |feet| unit.number(feet)),
+            kind: known.as_ref().filter(|f| f.kind.is_some()).map_or(String::new(), Facts::words),
+            family: known.as_ref().map_or(Family::Unknown, Facts::family),
+            kind_said: cable.kind.is_some(),
+            modules: [near, far]
+                .into_iter()
+                .filter_map(|end| {
+                    let module = port(end)?.module.as_deref()?.trim();
+                    let module = Module::find(module).map_or(module, |m| m.name);
+                    (!module.is_empty()).then(|| format!("{module} in {}", name(end)))
+                })
+                .collect::<Vec<_>>()
+                .join("; "),
+            feed: match known.as_ref().map(Facts::family) {
+                Some(Family::Power) => feed_of(document, cable).map_or(String::new(), |f| f.to_string()),
+                _ => String::new(),
+            },
             route: lanes.describe(&fleet, &cable.id),
         });
     }
@@ -231,9 +264,10 @@ pub struct PowerCordRow {
 /// any, power has not been planned yet.
 pub fn power_cord_rows(document: &Document, scope: Scope) -> Vec<PowerCordRow> {
     let fleet = Fleet::new(document);
+    let leads = leads(document);
     let mut rows = Vec::new();
     for rack in scope.racks(&fleet) {
-        let power = RackPower::new(rack, fleet.gear_in(rack.id.as_str()));
+        let power = RackPower::with_leads(rack, fleet.gear_in(rack.id.as_str()), &leads);
         if power.strips.is_empty() {
             continue;
         }
@@ -287,9 +321,10 @@ fn status(load: &Load, verb: &str) -> String {
 /// load now and if the other feed fails.
 pub fn power_source_rows(document: &Document, scope: Scope) -> Vec<PowerSourceRow> {
     let fleet = Fleet::new(document);
+    let leads = leads(document);
     let mut rows = Vec::new();
     for rack in scope.racks(&fleet) {
-        let power = RackPower::new(rack, fleet.gear_in(rack.id.as_str()));
+        let power = RackPower::with_leads(rack, fleet.gear_in(rack.id.as_str()), &leads);
         let mut add = |source: String, load: &Load, rating: String, verb| {
             rows.push(PowerSourceRow {
                 rack: rack.name.clone(),
@@ -348,6 +383,10 @@ pub struct Materials {
     pub price_usd: f64,
     /// Units that have a price. Fewer than `quantity` means the sum is not whole.
     pub priced: usize,
+    /// The modules in the ports, by name.
+    pub modules: Vec<(String, usize)>,
+    /// The cables, by what they are and how long.
+    pub cables: Vec<CableStock>,
 }
 
 /// What to buy: the gear in a rack, or every device in the project, since gear
@@ -384,6 +423,8 @@ pub fn bill_of_materials(document: &Document, scope: Scope) -> Materials {
         out.priced += usize::from(price.is_some());
     }
     out.rows = lines.into_values().collect();
+    let small = small_parts(document, |device| covered(&device));
+    (out.modules, out.cables) = (small.modules.into_iter().collect(), small.cables);
     out
 }
 

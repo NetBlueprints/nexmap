@@ -12,6 +12,7 @@ There is no set limit to the number of devices or links. NexMap is built to stay
 | Undo | 500 steps, until you close the project |
 | Zoom | Up to 800% |
 | Rack height | 1 to 1,000 units |
+| Power supplies of a device | 8 |
 | VLAN numbers | 1 to 4094 |
 | A picture in a design | 100 million pixels to open. It is kept at up to 4,096 pixels on the longest side. |
 | Rules in a rules file | 500 |

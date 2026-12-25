@@ -96,6 +96,7 @@ actions!(
         ShowPlaces,
         ShowConfig,
         MakeLabels,
+        EditPorts,
         ShowHealth,
         ShowRules,
         FixSafe,
@@ -111,7 +112,8 @@ actions!(
         ColourBySite,
         ColourByLocation,
         ColourByStatus,
-        ColourByVendor
+        ColourByVendor,
+        ColourByCable
     ]
 );
 

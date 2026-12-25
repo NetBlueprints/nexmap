@@ -2,7 +2,10 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use nexmap_engine::iface;
+use nexmap_engine::{
+    fit::{Module, said},
+    iface,
+};
 use nexmap_model::{Device, DeviceType, Document, Face, Id, Interface, Vlan};
 
 use super::{PastedDevice, host_of};
@@ -65,6 +68,7 @@ fn pasted_ports(facts: Option<&DeviceFacts>, management_ip: Option<&str>) -> Vec
             port.speed.as_ref().map(|f| f.source),
             port.ip.as_ref().map(|f| f.source),
             port.description.as_ref().map(|f| f.source),
+            port.media.as_ref().map(|f| f.source),
         ];
         for command in commands.into_iter().flatten() {
             if !sources.contains(&command.typed()) {
@@ -79,6 +83,9 @@ fn pasted_ports(facts: Option<&DeviceFacts>, management_ip: Option<&str>) -> Vec
                 speed: port.speed.as_ref().map(|f| f.value.clone()),
                 ip: ip.map(|f| f.value.clone()),
                 notes: port.description.as_ref().map(|f| f.value.clone()),
+                kind: port.media.as_ref().and_then(|f| f.value.kind.clone()),
+                module: port.media.as_ref().and_then(|f| f.value.module).map(str::to_owned),
+                side: None,
             },
             source: (!sources.is_empty()).then(|| sources.join(", ")),
         });
@@ -119,11 +126,19 @@ fn sources(facts: &DeviceFacts) -> String {
     facts.commands.iter().map(|c| c.typed()).collect::<Vec<_>>().join(", ")
 }
 
-fn describe_values(values: &PortValues) -> String {
+/// The name of a module that is recorded by its key.
+fn module_name(text: &str) -> &str {
+    Module::find(text).map_or(text, |m| m.name)
+}
+
+pub(crate) fn describe_values(values: &PortValues) -> String {
     let parts = [
         values.vlan.map(|v| format!("VLAN {v}")),
         values.speed.clone(),
         values.ip.clone(),
+        values.kind.clone(),
+        values.module.as_deref().map(|m| module_name(m).to_owned()),
+        values.side.as_ref().map(|s| if *s == Face::Rear { "rear" } else { "front" }.to_owned()),
         values.notes.as_ref().map(|n| format!("“{n}”")),
     ];
     parts.into_iter().flatten().collect::<Vec<_>>().join(" · ")
@@ -348,8 +363,23 @@ pub(super) fn plan_existing(pasted: &PastedDevice, device: &Device, changes: &mu
     Landing { id: device.id.clone(), name: name.clone(), needs: None, ports, known, trunks: trunks(pasted) }
 }
 
-/// Blanks are filled in one change; each value that differs is a change of its own.
 fn plan_port(out: &mut Differences<'_>, key: &str, old: &Interface, new: PastedPort) {
+    for (group, change) in port_changes(&out.device.id, key, old, &new.values, new.source.as_ref()) {
+        out.add(Some(group), change);
+    }
+}
+
+/// What new values change about a port. Blanks are filled in one change; each value that
+/// differs is a change of its own.
+pub(crate) fn port_changes(
+    device: &Id,
+    key: &str,
+    old: &Interface,
+    values: &PortValues,
+    source: Option<&String>,
+) -> Vec<(Group, Change)> {
+    let mut out = Vec::new();
+    let source = source.cloned();
     let blank = PortValues::default;
     let mut fill = blank();
     let mut weigh = |group: Option<Group>, field: &str, from: Option<&str>, to: &str, values: PortValues| {
@@ -357,37 +387,60 @@ fn plan_port(out: &mut Differences<'_>, key: &str, old: &Interface, new: PastedP
             fill = std::mem::take(&mut fill).or(values);
             return;
         }
-        let edit = Edit::SetPort { device: out.device.id.clone(), port: old.id.clone(), values };
+        let Some(group) = group else { return };
+        let edit = Edit::SetPort { device: device.clone(), port: old.id.clone(), values };
         let label = format!("{} {field}", old.name);
-        out.add(group, difference(&format!("{key}|{field}"), &label, from, to, new.source.clone(), edit));
+        out.push((group, difference(&format!("{key}|{field}"), &label, from, to, source.clone(), edit)));
     };
-    if let Some(vlan) = new.values.vlan {
+    if let Some(vlan) = values.vlan {
         let (have, vlan_text) = (old.vlan.map(|v| v.to_string()), vlan.to_string());
         let group = compare_text(have.as_deref(), &vlan_text, |_| false);
         weigh(group, "VLAN", have.as_deref(), &vlan_text, PortValues { vlan: Some(vlan), ..blank() });
     }
-    if let Some(speed) = &new.values.speed {
+    if let Some(speed) = &values.speed {
         let have = old.speed.as_deref();
         let plain = have.map(|s| iface::normalize_speed(s).unwrap_or_else(|| s.to_owned()));
         let group = compare_text(plain.as_deref(), speed, |_| false);
         weigh(group, "speed", have, speed, PortValues { speed: Some(speed.clone()), ..blank() });
     }
-    if let Some(ip) = &new.values.ip {
+    if let Some(ip) = &values.ip {
         let have = old.ip.as_deref();
         weigh(compare_ip(have, ip), "IP", have, ip, PortValues { ip: Some(ip.clone()), ..blank() });
     }
-    if let Some(notes) = &new.values.notes {
+    if let Some(notes) = &values.notes {
         let have = old.notes.as_deref();
         // A description that was cut short says less than the one already there.
         let says_less = have.is_some_and(|have| starts_like(have.trim(), notes));
         let group = compare_text(have, notes, |have| starts_like(notes, have)).filter(|_| !says_less);
         weigh(group, "notes", have, notes, PortValues { notes: Some(notes.clone()), ..blank() });
     }
+    if let Some(kind) = &values.kind {
+        let have = old.kind.as_deref();
+        // "SFP" is said of every size, and one connector has several names.
+        let same = have.is_some_and(|have| said(have).is_some_and(|s| s.kind.as_ref() == Some(kind)));
+        let vague = |have: &str| have.eq_ignore_ascii_case("SFP") && kind.starts_with("SFP");
+        let group = compare_text(have, kind, vague).filter(|_| !same);
+        weigh(group, "connector", have, kind, PortValues { kind: Some(kind.clone()), ..blank() });
+    }
+    if let Some(module) = &values.module {
+        let have = old.module.as_deref().map(module_name);
+        let name = module_name(module);
+        let group = compare_text(have, name, |_| false);
+        weigh(group, "module", have, name, PortValues { module: Some(module.clone()), ..blank() });
+    }
+    if let Some(side) = &values.side {
+        let word = |side: &Face| if *side == Face::Rear { "rear" } else { "front" };
+        // A port without a side is on the front.
+        let have = old.side.as_ref().map_or("front", word);
+        let group = compare_text(Some(have), word(side), |_| old.side.is_none());
+        weigh(group, "side", Some(have), word(side), PortValues { side: Some(side.clone()), ..blank() });
+    }
     if fill != blank() {
         let to = describe_values(&fill);
-        let edit = Edit::SetPort { device: out.device.id.clone(), port: old.id.clone(), values: fill };
-        out.add(Some(Group::New), difference(key, &old.name, None, &to, new.source, edit));
+        let edit = Edit::SetPort { device: device.clone(), port: old.id.clone(), values: fill };
+        out.push((Group::New, difference(key, &old.name, None, &to, source, edit)));
     }
+    out
 }
 
 /// Closes the gaps left by devices that are already in the design, keeping the

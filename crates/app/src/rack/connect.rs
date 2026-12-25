@@ -5,7 +5,7 @@ use std::{rc::Rc, sync::Arc};
 
 use gpui_kit::{
     component::{
-        ActiveTheme as _, Disableable as _, Sizable as _,
+        ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _,
         button::{Button, ButtonVariants as _},
         input::{Input, InputEvent, InputState},
     },
@@ -16,9 +16,7 @@ use nexmap_art::Icon;
 use nexmap_engine::fit::{Connector, connector, fits};
 use nexmap_model::{Device, Document, Id, PortRef};
 use nexmap_rack::{
-    cabling::{
-        COLOURS, ConnectError, Plug, check_move, connect_all, first_free, following, move_end, used_ports,
-    },
+    cabling::{COLOURS, ConnectError, Plug, check_move, first_free, following, move_end, used_ports},
     placement::Slot,
 };
 
@@ -49,7 +47,8 @@ pub(super) struct Moving {
 /// The cable just made, and the pairs of ports that would carry it on.
 pub(super) struct Run {
     pub last: (PortRef, PortRef),
-    pub colour: SharedString,
+    /// The answer that is given for each pair, when something goes in between.
+    pub key: Option<&'static str>,
     pub next: Vec<(PortRef, PortRef)>,
 }
 
@@ -121,10 +120,17 @@ impl RackDesigner {
         if moving.origin == to {
             return true;
         }
+        if self.ask_to_move(moving, &to, cx) {
+            return true;
+        }
         let (device, port) = self.port_name(&to);
         let unit = self.unit;
-        let done =
-            self.attempt("Move cable end", cx, |d| move_end(d, moving.cable.as_str(), moving.plug, to, unit));
+        let done = self.attempt("Move cable end", cx, |d| {
+            let estimated = move_end(d, moving.cable.as_str(), moving.plug, to, unit)?;
+            // What the design does without asking it does here too.
+            super::between::settle_remembered(d, &moving.cable, unit)?;
+            Ok::<_, ConnectError>(estimated)
+        });
         let Some(estimated) = done else { return false };
         audio::play(Sound::Connect, cx);
         self.edited(cx);
@@ -135,9 +141,9 @@ impl RackDesigner {
     }
 
     /// Remembers a new cable, so the run can be carried on.
-    pub(super) fn start_run(&mut self, a: PortRef, b: PortRef, colour: SharedString) {
+    pub(super) fn start_run(&mut self, a: PortRef, b: PortRef, key: Option<&'static str>) {
         let next = following(self.document(), &a, &b);
-        self.run = Some(Run { last: (a, b), colour, next });
+        self.run = Some(Run { last: (a, b), key, next });
     }
 
     /// Keeps the run in step with the design. It goes with the cable it began with.
@@ -156,16 +162,11 @@ impl RackDesigner {
             return self.refuse("Connect two ports first. Then the ones after them can follow.", cx);
         };
         let pairs: Vec<_> = run.next.iter().take(most).cloned().collect();
-        let Some(last) = pairs.last().cloned() else {
+        if pairs.is_empty() {
             return self.refuse("There are no more free ports side by side to connect.", cx);
-        };
-        let colour = run.colour.clone();
-        let unit = self.unit;
-        let made = self.attempt("Continue the run", cx, |d| connect_all(d, &pairs, &colour, unit));
-        if let Some(ids) = made {
-            audio::play(Sound::Connect, cx);
-            self.edited(cx);
-            self.start_run(last.0, last.1, colour);
+        }
+        let key = run.key;
+        if let Some(ids) = self.join_pairs(pairs, String::new(), key, cx) {
             let words = if ids.len() == 1 { "1 cable".into() } else { format!("{} cables", ids.len()) };
             if let [only] = ids.as_slice() {
                 self.choose_cable(only.clone(), cx);
@@ -374,23 +375,23 @@ impl RackDesigner {
         let label = input.read(cx).value().trim().to_owned();
         let mut pairs = vec![(a.clone(), b.clone())];
         pairs.extend(following(self.document(), &a, &b).into_iter().take(more));
-        let (colour, unit) = (self.cable_colour.clone(), self.unit);
-        let made = self.attempt("Connect ports", cx, |d| {
-            let ids = connect_all(d, &pairs, &colour, unit)?;
-            if !label.is_empty() {
-                for (i, id) in ids.iter().enumerate() {
-                    d.rack_cables.update(id.as_str(), |c| c.label = Some(count_up(&label, i)));
-                }
-            }
-            Ok::<_, nexmap_rack::cabling::ConnectError>(ids)
-        });
-        let Some(ids) = made else { return };
-        audio::play(Sound::Connect, cx);
-        self.edited(cx);
-        let (a, b) = pairs.last().cloned().unwrap_or((a, b));
-        self.start_run(a, b, colour);
+        if self.join_pairs(pairs, label, None, cx).is_some() {
+            self.next_pair(window, cx);
+        }
+    }
+
+    /// Makes the window with the lists ready for the next cable, after some were made.
+    pub(super) fn next_pair(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Dialog::Ports(dialog)) = &self.dialog else { return };
+        let input = dialog.label.clone();
+        let label = input.read(cx).value().trim().to_owned();
+        let made = self.made;
+        self.made = 0;
+        if made == 0 {
+            return;
+        }
         if !label.is_empty() {
-            let next = count_up(&label, ids.len());
+            let next = count_up(&label, made);
             input.update(cx, |input, cx| input.set_value(next, window, cx));
         }
         let next = self.run.as_ref().and_then(|r| r.next.first().cloned());
@@ -398,7 +399,7 @@ impl RackDesigner {
             let (a, b) = next.unzip();
             (dialog.ends[0].chosen, dialog.ends[1].chosen) = (a, b);
         }
-        let words = if ids.len() == 1 { "1 cable".into() } else { format!("{} cables", ids.len()) };
+        let words = if made == 1 { "1 cable".into() } else { format!("{made} cables") };
         self.say_done(format!("Added {words}."), cx);
     }
 
@@ -432,14 +433,40 @@ impl RackDesigner {
                             .child(eyebrow("Label", cx))
                             .child(Input::new(&dialog.label).small().aria_label("Label")),
                     )
-                    .child(div().flex().flex_col().gap_1().child(eyebrow("Colour", cx)).child(self.colours(
-                        &self.cable_colour,
-                        |this, value, cx| {
-                            this.cable_colour = value.into();
-                            cx.notify();
-                        },
-                        cx,
-                    ))),
+                    .child({
+                        let by_kind = self.new_colours(cx).is_some();
+                        let can = crate::settings::with(cx, |s| s.kind_colours);
+                        let now = if by_kind { SharedString::default() } else { self.cable_colour.clone() };
+                        let choices = self.colours(
+                            &now,
+                            |this, value, cx| {
+                                (this.cable_colour, this.own_colour) = (value.into(), true);
+                                cx.notify();
+                            },
+                            cx,
+                        );
+                        div().flex().flex_col().gap_1().child(eyebrow("Colour", cx)).child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .when(can, |el| {
+                                    el.child(
+                                        Button::new("rack-colour-by-kind")
+                                            .outline()
+                                            .xsmall()
+                                            .selected(by_kind)
+                                            .label("By kind")
+                                            .tooltip("Each cable gets the colour of its kind, as the settings have it")
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.own_colour = false;
+                                                cx.notify();
+                                            })),
+                                    )
+                                })
+                                .child(choices),
+                        )
+                    }),
             )
     }
 

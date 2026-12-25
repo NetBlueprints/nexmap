@@ -129,6 +129,11 @@ pub fn apply_model(document: &mut Document, id: &str, model: &Model) -> Result<(
         next.set_look(look);
     }
     if next.interfaces.is_empty()
+        && next.parts.is_empty()
+        && let Some(ready) = crate::layouts::of_model(model.name)
+    {
+        crate::parts::dress(&mut next, ready.layout(), &Default::default());
+    } else if next.interfaces.is_empty()
         && let Some(gear) = gear(model.gear)
     {
         next.interfaces = gear.device("", next.layer_id.clone()).interfaces;
@@ -235,7 +240,10 @@ mod tests {
         let srv = doc.devices.get("srv").unwrap();
         assert_eq!((srv.model.as_deref(), srv.watts, srv.interfaces.len()), (Some("R650"), Some(700.), 1));
         apply_model(&mut doc, "sw", pick("9300-48P")).unwrap();
-        assert_eq!(doc.devices.get("sw").unwrap().interfaces.len(), 48);
+        // A layout we have for the model comes whole, with uplinks, management and supplies.
+        let ready = crate::layouts::of_model(pick("9300-48P").name).unwrap().layout();
+        let sw = doc.devices.get("sw").unwrap();
+        assert_eq!((sw.interfaces.len(), sw.parts.len()), (ready.interfaces.len(), ready.parts.len()));
         assert_eq!(doc.devices.get("sw").unwrap().look.as_deref(), Some("rack-48"));
         doc.devices.update("sw", |d| d.look = Some("stack".into()));
         apply_model(&mut doc, "sw", pick("GS724T")).unwrap();

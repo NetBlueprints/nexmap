@@ -13,11 +13,14 @@ use gpui_kit::{
     *,
 };
 use nexmap_art::{Icon, Scene};
+use nexmap_engine::fit::{Between, Case};
 use nexmap_import::{
     Field, Group, Picture, Preview, Source, StencilChoice, TableKind, Target, Totals, limits::MAX_INPUT_BYTES,
 };
 use nexmap_library::VersionReason;
 use nexmap_model::{CanvasObject, DeviceType, Document, Id, ObjectContent, Point, Rect};
+
+use nexmap_rack::joining::{link_questions, settle_new_links};
 
 use super::{
     Close, Go, PasteHere,
@@ -31,6 +34,7 @@ use crate::{
     editor::{self, Event, Notice, Session},
     theme::Signal,
     ui::{Tone, eyebrow},
+    ways,
 };
 
 const ROW: f32 = 34.;
@@ -60,6 +64,21 @@ enum Step {
     Failed(Trouble),
     Review,
     Picture(Placing),
+}
+
+/// What goes in between the ports of new links: each case is asked once, before anything is
+/// added.
+struct Asking {
+    /// With how many links each has.
+    cases: Vec<(Between, usize)>,
+    chosen: usize,
+    answers: Vec<(Case, String)>,
+}
+
+impl Asking {
+    fn now(&self) -> Option<&(Between, usize)> {
+        self.cases.get(self.answers.len())
+    }
 }
 
 /// A picture about to be added, and how.
@@ -109,6 +128,10 @@ pub struct ImportWindow {
     /// Changes made while the preview was away.
     waiting: Vec<Adjust>,
     applying: bool,
+    asking: Option<Asking>,
+    ask_focus: FocusHandle,
+    /// The keyboard goes to the question at the next drawing.
+    attend: bool,
     problem: Option<SharedString>,
     show: Show,
     lines: Arc<Vec<Line>>,
@@ -163,6 +186,9 @@ impl ImportWindow {
             maps: Arc::default(),
             waiting: Vec::new(),
             applying: false,
+            asking: None,
+            ask_focus: cx.focus_handle().tab_stop(true),
+            attend: false,
             problem: None,
             show: Show::All,
             lines: Arc::default(),
@@ -220,6 +246,7 @@ impl ImportWindow {
         };
         self.round += 1;
         (self.preview, self.review, self.problem, self.matching) = (None, None, None, None);
+        self.asking = None;
         self.waiting.clear();
         self.step = Step::Reading;
         self.focus.focus(window, cx);
@@ -311,6 +338,7 @@ impl ImportWindow {
         self.round += 1;
         self.step = Step::Start;
         (self.preview, self.review, self.problem, self.matching) = (None, None, None, None);
+        self.asking = None;
         self.first.focus(window, cx);
         cx.notify();
     }
@@ -488,6 +516,55 @@ impl ImportWindow {
 
     /// Makes the ticked changes, as one step to undo.
     pub fn apply(&mut self, cx: &mut Context<Self>) {
+        self.apply_with(None, cx);
+    }
+
+    /// Whether it asks what goes in between, and of how many links. Used by tests.
+    pub fn asks_for(&self) -> Option<usize> {
+        self.asking.as_ref()?.now().map(|(_, count)| *count)
+    }
+
+    pub fn choose_way(&mut self, at: usize, cx: &mut Context<Self>) {
+        if let Some(asking) = &mut self.asking {
+            asking.chosen = at;
+            audio::play(Sound::Select, cx);
+            cx.notify();
+        }
+    }
+
+    /// Takes the answer for this case, and goes on to the next or to the import itself.
+    pub fn answer(&mut self, cx: &mut Context<Self>) {
+        let Some(mut asking) = self.asking.take() else { return };
+        let Some((between, _)) = asking.now() else { return };
+        let answers = ways::answers(between);
+        let Some(answer) = answers.get(asking.chosen) else { return };
+        let given = (between.case, answer.key.to_owned());
+        asking.answers.push(given);
+        asking.chosen = 0;
+        if asking.now().is_some() {
+            self.asking = Some(asking);
+            audio::play(Sound::Select, cx);
+            cx.notify();
+        } else {
+            self.apply_with(Some(asking.answers), cx);
+        }
+    }
+
+    fn ask_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((between, _)) = self.asking.as_ref().and_then(Asking::now) else { return };
+        let last = ways::answers(between).len() - 1;
+        let chosen = self.asking.as_ref().map_or(0, |a| a.chosen);
+        match event.keystroke.key.as_str() {
+            "down" | "right" => self.choose_way(if chosen == last { 0 } else { chosen + 1 }, cx),
+            "up" | "left" => self.choose_way(chosen.checked_sub(1).unwrap_or(last), cx),
+            "enter" if self.ask_focus.is_focused(window) => self.answer(cx),
+            _ => return,
+        }
+        cx.stop_propagation();
+    }
+
+    /// `answers` is what goes in between, once somebody has said.
+    fn apply_with(&mut self, answers: Option<Vec<(Case, String)>>, cx: &mut Context<Self>) {
         if matches!(self.step, Step::Picture(_)) {
             return self.add_picture(cx);
         }
@@ -501,9 +578,16 @@ impl ImportWindow {
         let words = summary(&preview.totals());
         let applied = cx.background_spawn(async move {
             guard(|| {
-                let mut changed = design;
+                let mut changed = design.clone();
                 let applied = preview.apply(&mut changed);
-                Ok((preview, changed, applied))
+                let cases = match &answers {
+                    None => link_questions(&design, &changed),
+                    Some(_) => Vec::new(),
+                };
+                if cases.is_empty() {
+                    settle_new_links(&design, &mut changed, answers.as_deref().unwrap_or_default());
+                }
+                Ok((preview, changed, applied, cases, answers.unwrap_or_default()))
             })
         });
         cx.spawn(async move |this, cx| {
@@ -514,7 +598,13 @@ impl ImportWindow {
                     return;
                 }
                 match applied {
-                    Ok((preview, changed, applied)) => {
+                    Ok((preview, _, _, cases, _)) if !cases.is_empty() => {
+                        this.preview = Some(preview);
+                        this.asking = Some(Asking { cases, chosen: 0, answers: Vec::new() });
+                        audio::play(Sound::Open, cx);
+                        this.attend = true;
+                    }
+                    Ok((preview, changed, applied, _, answers)) => {
                         let same = this.session.read(cx).editor().revision() == this.revision;
                         let done = this.session.update(cx, |session, cx| {
                             session.edit_large(VersionReason::BeforeImport, "Import", cx, |design| {
@@ -522,7 +612,9 @@ impl ImportWindow {
                                     *design = changed;
                                 } else {
                                     // The design moved on, so the changes are made to it as it is now.
+                                    let before = design.clone();
                                     preview.apply(design);
+                                    settle_new_links(&before, design, &answers);
                                 }
                             })
                         });
@@ -639,6 +731,11 @@ impl ImportWindow {
 
     /// Whether Escape was for something inside this window.
     fn step_back(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.asking.take().is_some() {
+            self.list_focus.focus(window, cx);
+            cx.notify();
+            return true;
+        }
         if self.matching.take().is_some() {
             self.list_focus.focus(window, cx);
             cx.notify();
@@ -660,7 +757,7 @@ impl ImportWindow {
             ("All of it", "show running-config"),
         ];
         let reads: [(&str, &str); 6] = [
-            ("Spreadsheet", "CSV or TSV: devices, links, subnets or VLANs"),
+            ("Spreadsheet", "CSV or TSV: devices, links, ports, subnets or VLANs"),
             ("Drawing", "Visio .vsdx, draw.io, GraphML"),
             ("Scan or export", "Nmap XML, NetBox JSON, topology JSON"),
             ("Picture", "PNG, JPG, WebP, GIF or SVG, to draw over"),
@@ -827,6 +924,7 @@ impl ImportWindow {
                 let kinds = [
                     (TableKind::Devices, "Devices"),
                     (TableKind::Links, "Links"),
+                    (TableKind::Ports, "Ports"),
                     (TableKind::Subnets, "Subnets"),
                     (TableKind::Vlans, "VLANs"),
                 ];
@@ -1444,8 +1542,69 @@ impl ImportWindow {
             )
     }
 
+    /// The question: why, how many links it is about, and the answers.
+    fn render_asking(&self, asking: &Asking, cx: &mut Context<Self>) -> Option<Div> {
+        let (between, count) = asking.now()?;
+        let this = cx.entity().downgrade();
+        let choose = move |at: usize, _: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| this.choose_way(at, cx));
+        };
+        let about = match count {
+            1 => "One new link takes something in between.".to_owned(),
+            n => format!("{n} new links take something in between. The answer is for all of them."),
+        };
+        let step = (asking.cases.len() > 1)
+            .then(|| format!("Question {} of {}", asking.answers.len() + 1, asking.cases.len()));
+        let card = div()
+            .id("import-question")
+            .track_focus(&self.ask_focus)
+            .on_key_down(cx.listener(Self::ask_key))
+            .w_full()
+            .max_w(px(520.))
+            .flex()
+            .flex_col()
+            .gap_3()
+            .children(step.map(|step| eyebrow(step, cx)))
+            .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(about))
+            .child(div().text_sm().child(between.why()))
+            .child(ways::list("import-way", &ways::answers(between), asking.chosen, choose, cx))
+            .child(quiet(
+                "You can change it for each link later. The checks list what is left as it is.",
+                cx,
+            ));
+        Some(
+            div().size_full().child(
+                div()
+                    .size_full()
+                    .overflow_y_scrollbar()
+                    .child(div().w_full().p_6().flex().justify_center().child(card)),
+            ),
+        )
+    }
+
     fn render_footer(&self, cx: &mut Context<Self>) -> Div {
         let row = div().w_full().flex().items_center().gap_2();
+        if let Some(asking) = &self.asking {
+            let last = asking.answers.len() + 1 >= asking.cases.len();
+            return row
+                .child(div().flex_1())
+                .child(
+                    Button::new("import-question-back")
+                        .debug_selector(|| "import-question-back".into())
+                        .outline()
+                        .label("Back")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.step_back(window, cx);
+                        })),
+                )
+                .child(
+                    Button::new("import-question-go")
+                        .debug_selector(|| "import-question-go".into())
+                        .primary()
+                        .label(if last { "Import" } else { "Next" })
+                        .on_click(cx.listener(|this, _, _, cx| this.answer(cx))),
+                );
+        }
         let placing = matches!(self.step, Step::Picture(_));
         let reviewing = placing || matches!(self.step, Step::Review);
         let words = match (&self.problem, &self.review) {
@@ -1687,6 +1846,9 @@ fn paint_map(map: &Map, on: bool, ink: Hsla, edge: Hsla, bounds: Bounds<Pixels>,
 impl Render for ImportWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let away = matches!(self.step, Step::Review) && self.preview.is_none();
+        if std::mem::take(&mut self.attend) {
+            self.ask_focus.focus(window, cx);
+        }
         let body = match &self.step {
             Step::Start => self.render_start(None, window, cx),
             Step::Failed(trouble) => {
@@ -1708,6 +1870,10 @@ impl Render for ImportWindow {
                     .child(quiet("You can cancel at any time. Nothing has been changed.", cx)),
             ),
             Step::Picture(placing) => self.render_picture(placing, window, cx),
+            Step::Review if self.asking.is_some() => {
+                let asking = self.asking.as_ref();
+                asking.and_then(|a| self.render_asking(a, cx)).unwrap_or_else(div)
+            }
             Step::Review => {
                 let wide = window.viewport_size().width >= px(1000.);
                 div()

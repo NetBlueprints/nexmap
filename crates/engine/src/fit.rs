@@ -3,10 +3,21 @@
 //!
 //! What is recorded about a port decides first, then its name, then its device. A port that
 //! says nothing clear may be joined to anything: a guess never becomes a refusal.
+//!
+//! There are three answers: it fits, it fits with something in between, and it does not.
+//! What goes in between is in [`between`], and what each cable is and how far it reaches is
+//! in [`cable`], both with the sources of their facts.
 
-use nexmap_model::{Device, DeviceType, Document, Id, Interface, Link, PortRef};
+use nexmap_model::{CableKind, Device, DeviceType, Document, Id, Interface, Link, PortRef, RackCable};
 
 use crate::topology::display_name;
+
+pub mod between;
+pub mod cable;
+mod said;
+
+pub use between::{Answer, Between, Case, Caution, Module, Way, What};
+pub use said::{Said, said};
 
 /// What a port takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -14,22 +25,212 @@ pub enum Connector {
     Power(Power),
     /// An RJ45 jack.
     Rj45,
-    /// A cage for a module up to 25G. The module may be fibre or copper.
-    Cage,
+    /// A cage for a module of the SFP family. The module may be fibre or copper.
+    Cage(Cage),
     /// A cage for QSFP and larger modules.
-    WideCage,
+    WideCage(Option<WideSize>),
     /// A fixed fibre connector, such as LC, SC or MPO.
-    Fibre,
-    Coax,
-    /// A serial or other console port, whatever its shape.
-    Console,
+    Fibre(Fibre),
+    Coax(Option<CoaxPlug>),
+    /// A serial or other console port, by its shape if that is known.
+    Console(Option<Serial>),
     Usb,
+    /// A port that only stacks switches.
+    Stack(Option<StackFamily>),
+    /// A telephone socket, RJ11 or RJ12.
+    Phone,
     /// A network port that does not say whether it is a jack or a cage. `fast` ones most
     /// likely take a module.
     Network {
         fast: bool,
     },
     Unknown,
+}
+
+/// A cage of the SFP family, as far as it is known.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Cage {
+    pub size: Option<CageSize>,
+    /// Fibre Channel, for storage, and not Ethernet.
+    pub fc: bool,
+    /// There is a copper jack too: a combined port, or a copper module that is named.
+    pub jack: bool,
+}
+
+/// Cages of the SFP family by what they are made for. They are the same size, and each
+/// takes the slower ones too if the device lets it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum CageSize {
+    Sfp,
+    SfpPlus,
+    Sfp28,
+    Sfp56,
+}
+
+impl CageSize {
+    pub const ALL: [Self; 4] = [Self::Sfp, Self::SfpPlus, Self::Sfp28, Self::Sfp56];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Sfp => "SFP",
+            Self::SfpPlus => "SFP+",
+            Self::Sfp28 => "SFP28",
+            Self::Sfp56 => "SFP56",
+        }
+    }
+
+    pub fn gbps(self) -> f64 {
+        match self {
+            Self::Sfp => 1.,
+            Self::SfpPlus => 10.,
+            Self::Sfp28 => 25.,
+            Self::Sfp56 => 50.,
+        }
+    }
+}
+
+/// Cages for modules with four lanes and more.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum WideSize {
+    QsfpPlus,
+    Qsfp28,
+    Qsfp56,
+    QsfpDd,
+    /// Larger than the QSFP family, and takes none of its modules.
+    Osfp,
+}
+
+impl WideSize {
+    pub const ALL: [Self; 5] = [Self::QsfpPlus, Self::Qsfp28, Self::Qsfp56, Self::QsfpDd, Self::Osfp];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::QsfpPlus => "QSFP+",
+            Self::Qsfp28 => "QSFP28",
+            Self::Qsfp56 => "QSFP56",
+            Self::QsfpDd => "QSFP-DD",
+            Self::Osfp => "OSFP",
+        }
+    }
+
+    pub fn gbps(self) -> f64 {
+        match self {
+            Self::QsfpPlus => 40.,
+            Self::Qsfp28 => 100.,
+            Self::Qsfp56 => 200.,
+            Self::QsfpDd | Self::Osfp => 400.,
+        }
+    }
+}
+
+/// A fixed fibre port: its connector, and the kind of glass behind it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Fibre {
+    pub plug: Option<FibrePlug>,
+    pub mode: Option<Mode>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FibrePlug {
+    Lc,
+    Sc,
+    St,
+    Fc,
+    /// Twelve fibres and more in one connector. MTP is a make of it.
+    Mpo,
+}
+
+impl FibrePlug {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Lc => "LC",
+            Self::Sc => "SC",
+            Self::St => "ST",
+            Self::Fc => "FC",
+            Self::Mpo => "MPO",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Mode {
+    Single,
+    Multi,
+}
+
+impl Mode {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Single => "single-mode",
+            Self::Multi => "multimode",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CoaxPlug {
+    /// Television, satellite and cable modems (DOCSIS). 75 ohm.
+    F,
+    /// Video and older networks. Most are 75 ohm.
+    Bnc,
+    /// Aerials. 50 ohm.
+    Sma,
+    /// Aerials. 50 ohm.
+    N,
+}
+
+impl CoaxPlug {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::F => "F",
+            Self::Bnc => "BNC",
+            Self::Sma => "SMA",
+            Self::N => "N",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Serial {
+    Rj45,
+    Usb,
+    Db9,
+}
+
+/// Stacking ports that only take the cables of their own family.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum StackFamily {
+    StackWise,
+    StackWise480,
+    StackWise320,
+    StackWise160,
+    StackPower,
+    FlexStack,
+    SummitStack,
+}
+
+impl StackFamily {
+    const NAMED: [(&'static str, Self); 7] = [
+        ("stackwise480", Self::StackWise480),
+        ("stackwise320", Self::StackWise320),
+        ("stackwise160", Self::StackWise160),
+        ("stackwise", Self::StackWise),
+        ("stackpower", Self::StackPower),
+        ("flexstack", Self::FlexStack),
+        ("summitstack", Self::SummitStack),
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::StackWise => "StackWise",
+            Self::StackWise480 => "StackWise-480",
+            Self::StackWise320 => "StackWise-320",
+            Self::StackWise160 => "StackWise-160",
+            Self::StackPower => "StackPower",
+            Self::FlexStack => "FlexStack",
+            Self::SummitStack => "SummitStack",
+        }
+    }
 }
 
 /// A power connection: which way the power goes, and its size, as far as they are known.
@@ -84,14 +285,35 @@ impl PowerSize {
         }
     }
 
-    /// Whether an outlet of this size can feed an inlet of that one.
+    /// Whether an outlet of this size can feed an inlet of that one, with a cord that is
+    /// sold for it and is not asked to carry more than it can. The ratings are those of
+    /// IEC 60320-1: C5 and C7 2.5 A, C13 and C15 10 A, C19 16 A. A cord from a larger outlet
+    /// to a smaller inlet is safe, as the inlet draws no more than its own rating. The other
+    /// way round, a C20 inlet may draw 16 A from an outlet made for 10 A.
     fn feeds(self, inlet: Self) -> bool {
         match (self, inlet) {
             (Self::Dc, _) | (_, Self::Dc) => self == inlet,
             (Self::Wall, _) => true,
-            (Self::C15, Self::C13) => true,
+            (Self::C13 | Self::C15, Self::C13 | Self::C15 | Self::C5 | Self::C7) => true,
+            (Self::C19, Self::C13 | Self::C15) => true,
             _ => self == inlet,
         }
+    }
+
+    /// The most a cord with this connector carries, in amps. `None` where it depends.
+    pub fn amps(self) -> Option<f64> {
+        match self {
+            Self::C5 | Self::C7 => Some(2.5),
+            Self::C13 | Self::C15 => Some(10.),
+            Self::C19 => Some(16.),
+            Self::Wall | Self::Dc => None,
+        }
+    }
+
+    /// What the cord's own end is called at a connection of this size: the plug that goes
+    /// in an outlet is the shape of the inlet, and the other way round.
+    pub fn cord_end(self, at: Flow) -> &'static str {
+        self.name(if at == Flow::Outlet { Flow::Inlet } else { Flow::Outlet })
     }
 }
 
@@ -214,41 +436,197 @@ fn gigabits(text: &str) -> f64 {
     best
 }
 
+/// The connectors to choose from, by the words that are recorded with a port, in the groups
+/// a list shows them in. Any other words may be typed.
+pub const CONNECTORS: [(&str, &[&str]); 8] = [
+    ("Network", &["RJ45", "SFP", "SFP+", "SFP28", "SFP56", "QSFP+", "QSFP28", "QSFP56", "QSFP-DD", "OSFP"]),
+    (
+        "Fibre",
+        &[
+            "LC",
+            "LC multimode",
+            "LC single-mode",
+            "SC multimode",
+            "SC single-mode",
+            "ST multimode",
+            "MPO multimode",
+            "MPO single-mode",
+        ],
+    ),
+    ("Storage network", &["16GFC SFP+", "32GFC SFP28"]),
+    ("Console", &["Console RJ45", "Console USB", "Console DB9"]),
+    (
+        "Stacking",
+        &[
+            "Stacking",
+            "StackWise-480",
+            "StackWise-320",
+            "StackWise-160",
+            "StackPower",
+            "FlexStack",
+            "SummitStack",
+        ],
+    ),
+    (
+        "Power",
+        &[
+            "C14 inlet",
+            "C20 inlet",
+            "C16 inlet",
+            "C6 inlet",
+            "C8 inlet",
+            "DC inlet",
+            "C13 outlet",
+            "C19 outlet",
+            "Schuko outlet",
+            "NEMA outlet",
+        ],
+    ),
+    ("Coax", &["F-type", "BNC", "SMA", "N-type"]),
+    ("Other", &["USB", "RJ11"]),
+];
+
+/// `16GFC`, `32G FC` or the words in full. A lone `FC` is a fibre connector of that name.
+fn is_fibre_channel(lower: &str, words: &[String]) -> bool {
+    ["fibre channel", "fiber channel", "fibrechannel", "fiberchannel", "fibre-channel"]
+        .iter()
+        .any(|w| lower.contains(w))
+        || words.iter().any(|w| w.strip_suffix("gfc").is_some_and(|n| n.parse::<u16>().is_ok()))
+        || (words.iter().any(|w| w == "fc") && (lower.contains("sfp") || gigabits(lower) >= 4.))
+}
+
+fn cage_size(lower: &str) -> Option<CageSize> {
+    if lower.contains("sfp56") {
+        Some(CageSize::Sfp56)
+    } else if lower.contains("sfp28") {
+        Some(CageSize::Sfp28)
+    } else if ["sfp+", "sfpp", "sfp-plus", "sfp plus", "sfpplus"].iter().any(|w| lower.contains(w)) {
+        Some(CageSize::SfpPlus)
+    } else {
+        // "SFP" alone is said of every size.
+        let bare =
+            lower.contains("sfp") && (lower.contains("1000base") || (0.1..=2.5).contains(&gigabits(lower)));
+        bare.then_some(CageSize::Sfp)
+    }
+}
+
+fn wide_size(lower: &str) -> Option<WideSize> {
+    let has = |all: &[&str]| all.iter().any(|w| lower.contains(w));
+    if has(&["osfp"]) {
+        Some(WideSize::Osfp)
+    } else if has(&["qsfp-dd", "qsfpdd", "qsfp dd", "qsfp56-dd"]) {
+        Some(WideSize::QsfpDd)
+    } else if has(&["qsfp56"]) {
+        Some(WideSize::Qsfp56)
+    } else if has(&["qsfp28"]) {
+        Some(WideSize::Qsfp28)
+    } else if has(&["qsfp+", "qsfpp", "qsfp-plus", "qsfp plus"]) {
+        Some(WideSize::QsfpPlus)
+    } else {
+        None
+    }
+}
+
+fn wide_of(gbps: f64) -> Option<WideSize> {
+    match gbps {
+        40. => Some(WideSize::QsfpPlus),
+        100. => Some(WideSize::Qsfp28),
+        200. => Some(WideSize::Qsfp56),
+        _ => None,
+    }
+}
+
+fn coax_plug(lower: &str, words: &[String]) -> Option<CoaxPlug> {
+    let is = |w: &str| words.iter().any(|x| x == w);
+    match () {
+        _ if is("bnc") => Some(CoaxPlug::Bnc),
+        _ if is("sma") => Some(CoaxPlug::Sma),
+        _ if is("f") || is("docsis") => Some(CoaxPlug::F),
+        _ if is("n") && !lower.contains("n/a") => Some(CoaxPlug::N),
+        _ => None,
+    }
+}
+
+fn fibre_plug(words: &[String]) -> Option<FibrePlug> {
+    words.iter().find_map(|w| match stem(w) {
+        "lc" => Some(FibrePlug::Lc),
+        "sc" => Some(FibrePlug::Sc),
+        "st" => Some(FibrePlug::St),
+        "fc" => Some(FibrePlug::Fc),
+        "mpo" | "mtp" => Some(FibrePlug::Mpo),
+        _ => None,
+    })
+}
+
+/// The kind of glass a text speaks of. Nothing if it speaks of both.
+fn mode_in(lower: &str) -> Option<Mode> {
+    let words = words(lower);
+    let has = |all: &[&str]| words.iter().any(|w| all.contains(&w.as_str()));
+    let any = |all: &[&str]| all.iter().any(|w| lower.contains(w));
+    let single = has(&["sm", "smf", "os1", "os2", "singlemode", "gpon", "pon"])
+        || any(&["single mode", "single-mode", "base-l", "base-er", "base-zr", "base-dr", "base-fr"]);
+    let multi = has(&["mm", "mmf", "om1", "om2", "om3", "om4", "om5", "multimode"])
+        || any(&["multi mode", "multi-mode", "base-s"]);
+    match (single, multi) {
+        (true, false) => Some(Mode::Single),
+        (false, true) => Some(Mode::Multi),
+        _ => None,
+    }
+}
+
 /// What a recorded kind of connector is, such as `RJ45`, `SFP+` or `IEC C14`.
 fn by_kind(kind: &str, is_source: bool) -> Option<Connector> {
     let lower = kind.to_lowercase();
     let words = words(&lower);
     let any = |parts: &[&str]| parts.iter().any(|p| lower.contains(p));
     let word = |wanted: &[&str]| words.iter().any(|w| wanted.contains(&stem(w)));
+    if any(&["stack"]) || lower.contains("vcp") {
+        let plain: String = lower.chars().filter(char::is_ascii_alphanumeric).collect();
+        let family = StackFamily::NAMED.iter().find(|(name, _)| plain.contains(name));
+        return Some(Connector::Stack(family.map(|(_, family)| *family)));
+    }
     if any(&["qsfp", "osfp", "cfp"]) {
-        return Some(Connector::WideCage);
+        return Some(Connector::WideCage(wide_size(&lower)));
     }
-    if any(&["sfp", "xfp", "gbic"]) {
-        return Some(Connector::Cage);
+    let copper = || any(&["rj45", "rj-45", "copper", "base-t", "baset"]);
+    if any(&["sfp", "xfp", "gbic"]) || is_fibre_channel(&lower, &words) {
+        let cage = Cage { size: cage_size(&lower), fc: is_fibre_channel(&lower, &words), jack: copper() };
+        return Some(Connector::Cage(cage));
     }
-    if any(&[
-        "rj45", "rj-45", "8p8c", "copper", "base-t", "baset", "twisted", "keystone", "cat5", "cat6", "cat7",
-        "cat8",
-    ]) || word(&["cat"])
-    {
+    let serial =
+        || word(&["console", "serial", "rs", "db"]) || any(&["rs232", "rs-232", "rs485", "db-9", "db9"]);
+    if serial() {
+        let shape = match () {
+            _ if any(&["rj45", "rj-45"]) => Some(Serial::Rj45),
+            _ if word(&["usb"]) => Some(Serial::Usb),
+            _ if any(&["db9", "db-9", "de9", "de-9"]) => Some(Serial::Db9),
+            _ => None,
+        };
+        return Some(Connector::Console(shape));
+    }
+    if copper() || any(&["8p8c", "twisted", "keystone", "cat5", "cat6", "cat7", "cat8"]) || word(&["cat"]) {
         return Some(Connector::Rj45);
     }
-    if word(&["bnc", "coax", "coaxial", "sma"]) || lower.trim() == "f" || any(&["f-type", "n-type"]) {
-        return Some(Connector::Coax);
+    if any(&["rj11", "rj-11", "rj12", "rj-12", "6p2c", "6p4c"]) {
+        return Some(Connector::Phone);
+    }
+    if word(&["bnc", "coax", "coaxial", "sma", "docsis"])
+        || matches!(lower.trim(), "f" | "n")
+        || any(&["f-type", "n-type", "f type", "n type", "f-connector"])
+    {
+        return Some(Connector::Coax(coax_plug(&lower, &words)));
     }
     if word(&["usb"]) {
         return Some(Connector::Usb);
     }
-    if word(&["console", "serial", "rs", "db"]) || any(&["rs232", "rs-232", "rs485", "db9", "db-9"]) {
-        return Some(Connector::Console);
-    }
     if word(&["dac", "aoc"]) {
-        return Some(Connector::Cage);
+        return Some(Connector::Cage(Cage::default()));
     }
     if any(&["fibre", "fiber", "optic", "simplex", "base-s", "base-l"])
         || word(&["lc", "sc", "st", "fc", "mpo", "mtp", "pon", "gpon"])
+        || mode_in(&lower).is_some() && word(&["sm", "mm", "om", "os", "mode", "singlemode", "multimode"])
     {
-        return Some(Connector::Fibre);
+        return Some(Connector::Fibre(Fibre { plug: fibre_plug(&words), mode: mode_in(&lower) }));
     }
     let bare = words.iter().find_map(|w| iec(w));
     power(kind, is_source).or(bare).map(Connector::Power)
@@ -266,8 +644,45 @@ fn is_plain(name: &str) -> bool {
         && number.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'/' | b'.' | b':'))
 }
 
-/// What a port takes.
+/// What a cable has to fit at a port: the module that is in it, or the port itself.
 pub fn connector(device: &Device, port: &Interface) -> Connector {
+    let bare = bare_connector(device, port);
+    match port.module.as_deref().filter(|m| !m.trim().is_empty()) {
+        // A module that is in a port that takes none is a slip, and the port decides.
+        Some(module)
+            if matches!(
+                bare,
+                Connector::Cage(_) | Connector::WideCage(_) | Connector::Network { .. } | Connector::Unknown
+            ) =>
+        {
+            between::in_port(module).unwrap_or(bare)
+        }
+        _ => bare,
+    }
+}
+
+/// The speed a port says it has, in Gb/s, or the one its connector is made for.
+pub fn gbps(device: &Device, port: &Interface) -> Option<f64> {
+    let megabits = |text: &str| {
+        let lower = text.to_lowercase();
+        let at = lower.find('m')?;
+        let digits = lower[..at].trim_end();
+        let start = digits.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.').len();
+        digits[start..].parse::<f64>().ok().map(|m| m / 1000.)
+    };
+    let said = port.speed.as_deref().unwrap_or_default();
+    let said = Some(gigabits(said)).filter(|g| *g > 0.).or_else(|| megabits(said)).filter(|g| *g > 0.);
+    said.or_else(|| Some(gigabits(port.kind.as_deref()?)).filter(|g| *g > 0.)).or_else(
+        || match bare_connector(device, port) {
+            Connector::Cage(cage) => cage.size.map(CageSize::gbps),
+            Connector::WideCage(size) => size.map(WideSize::gbps),
+            _ => None,
+        },
+    )
+}
+
+/// What a port is in itself, whatever is plugged into it.
+pub fn bare_connector(device: &Device, port: &Interface) -> Connector {
     let unsaid = |text: &Option<String>| text.as_deref().is_none_or(str::is_empty);
     if unsaid(&port.kind)
         && unsaid(&port.speed)
@@ -293,7 +708,15 @@ pub fn connector(device: &Device, port: &Interface) -> Connector {
         }
         return Connector::Power(found);
     }
-    if let Some(found) = recorded {
+    if let Some(mut found) = recorded {
+        let said = port.speed.as_deref().map_or(0., gigabits).max(gigabits(kind));
+        match &mut found {
+            Connector::WideCage(size) if size.is_none() => *size = wide_of(said),
+            Connector::Cage(cage) if cage.size.is_none() && kind.to_lowercase().contains("sfp") => {
+                cage.size = CageSize::ALL.into_iter().find(|s| s.gbps() == said);
+            }
+            _ => {}
+        }
         return found;
     }
 
@@ -327,38 +750,48 @@ pub fn connector(device: &Device, port: &Interface) -> Connector {
         return Connector::Power(found);
     }
     if word(&["bnc", "coax"]) {
-        return Connector::Coax;
+        return Connector::Coax(coax_plug(&name, &tokens));
     }
     if word(&["usb"]) {
         return Connector::Usb;
     }
     if word(&["console", "con", "tty", "serial"]) || starts(&["console"]) {
-        return Connector::Console;
+        return Connector::Console(None);
+    }
+    if word(&["stack", "stacking", "stackwise"]) || name.starts_with("vcp") {
+        return Connector::Stack(None);
+    }
+    if word(&["phone", "tel", "fxs", "fxo"]) || starts(&["rj11"]) {
+        return Connector::Phone;
     }
     if is_panel {
         let copper =
             device.look.as_deref().is_some_and(|look| look.starts_with("copper-") || look == "punch-down");
         return match () {
             _ if matches!(prefix, "lc" | "sc" | "st" | "mpo" | "mtp") || word(&["fibre", "fiber"]) => {
-                Connector::Fibre
+                Connector::Fibre(Fibre { plug: fibre_plug(&tokens), mode: mode_in(&name) })
             }
             _ if starts(&["rj"]) || copper => Connector::Rj45,
-            _ if device.look.as_deref() == Some("fibre") => Connector::Fibre,
+            _ if device.look.as_deref() == Some("fibre") => Connector::Fibre(Fibre::default()),
             _ => Connector::Network { fast: false },
         };
     }
     let channel = device.device_type == DeviceType::OpticalMux && matches!(prefix, "ch" | "line" | "client");
     if numbered && (channel || matches!(prefix, "pon" | "gpon" | "och" | "lc" | "sc" | "mpo")) {
-        return Connector::Fibre;
+        let mode = matches!(prefix, "pon" | "gpon" | "och").then_some(Mode::Single);
+        return Connector::Fibre(Fibre { plug: fibre_plug(&tokens), mode });
     }
     let wide = numbered
         && (matches!(prefix, "fo" | "hu") || starts(&["forty", "hundred", "fourhundred", "qsfp"]))
         || name.starts_with("et-");
     if wide || speed >= 40. {
-        return Connector::WideCage;
+        let size = wide_size(&name).or_else(|| wide_of(speed));
+        return Connector::WideCage(size);
     }
     if numbered && matches!(prefix, "sfp") || word(&["sfp", "xfp"]) || (numbered && prefix == "fc") {
-        return Connector::Cage;
+        let fc = numbered && prefix == "fc";
+        let size = cage_size(&name).or_else(|| CageSize::ALL.into_iter().find(|s| s.gbps() == speed));
+        return Connector::Cage(Cage { size: size.filter(|_| !fc), fc, jack: false });
     }
     let fast = numbered
         && (matches!(prefix, "te" | "twe" | "fif") || starts(&["tengig", "twentyfive", "fifty"]))
@@ -434,26 +867,18 @@ pub fn connector(device: &Device, port: &Interface) -> Connector {
     Connector::Unknown
 }
 
-/// Whether one cable can join the two.
+/// Whether two ports can be joined, with something in between where that takes it. In
+/// short, whether nothing says that they cannot.
 pub fn fits(a: Connector, b: Connector) -> bool {
-    use Connector::*;
-    match (a, b) {
-        (Unknown, _) | (_, Unknown) => true,
-        (Power(a), Power(b)) => match (a.flow, b.flow) {
-            (Some(Flow::Outlet), Some(Flow::Outlet)) | (Some(Flow::Inlet), Some(Flow::Inlet)) => false,
-            (Some(Flow::Inlet), _) | (_, Some(Flow::Outlet)) => size_fits(b.size, a.size),
-            _ => size_fits(a.size, b.size),
-        },
-        (Power(_), _) | (_, Power(_)) => false,
-        // Not known to be a jack, so not known not to be a coax one.
-        (Network { .. }, _) | (_, Network { .. }) => true,
-        (Coax, _) | (_, Coax) => a == b,
-        (Console | Usb, _) | (_, Console | Usb) => {
-            let serial = |c| matches!(c, Console | Usb | Rj45);
-            serial(a) && serial(b)
-        }
-        (Rj45, Fibre | WideCage) | (Fibre | WideCage, Rj45) => false,
-        (Rj45 | Cage | WideCage | Fibre, _) => true,
+    !matches!(between::rule(a, b), between::Rule::Never)
+}
+
+/// Whether one plain cable joins the two.
+pub fn fits_directly(a: Connector, b: Connector) -> bool {
+    match between::rule(a, b) {
+        between::Rule::Fits => true,
+        between::Rule::Between(case) => !case.is_needed(),
+        between::Rule::Never => false,
     }
 }
 
@@ -467,19 +892,65 @@ pub struct Misfit {
     ends: [(String, Connector); 2],
 }
 
-/// Whether a cable can join these two ports, and if not, why.
+/// How a port is called in a sentence.
+pub(crate) fn port_words(device: &Device, port: &Interface) -> String {
+    match port.name.trim() {
+        "" => format!("A port of {}", display_name(device)),
+        // A bare number says little without its device.
+        name if name.bytes().all(|b| b.is_ascii_digit()) => format!("{} port {name}", display_name(device)),
+        name => name.to_owned(),
+    }
+}
+
+/// Whether these two ports can be joined, and if not, why. Something may have to go in
+/// between: [`answer`] says what.
 pub fn check(a: (&Device, &Interface), b: (&Device, &Interface)) -> Result<(), Misfit> {
     let kinds = [a, b].map(|(device, port)| connector(device, port));
     if fits(kinds[0], kinds[1]) {
         return Ok(());
     }
-    let name = |(device, port): (&Device, &Interface)| match port.name.trim() {
-        "" => format!("A port of {}", display_name(device)),
-        // A bare number says little without its device.
-        name if name.bytes().all(|b| b.is_ascii_digit()) => format!("{} port {name}", display_name(device)),
-        name => name.to_owned(),
+    Err(Misfit { ends: [(port_words(a.0, a.1), kinds[0]), (port_words(b.0, b.1), kinds[1])] })
+}
+
+/// The whole answer for two ports.
+pub fn answer(a: (&Device, &Interface), b: (&Device, &Interface)) -> Answer {
+    match check(a, b) {
+        Err(misfit) => Answer::No(misfit),
+        Ok(()) => between::answer(a, b),
+    }
+}
+
+/// What two joined ports lack in between, if they lack something. `kind` is what somebody
+/// said the cable is.
+pub fn needs_between(
+    a: (&Device, &Interface),
+    b: (&Device, &Interface),
+    kind: Option<&CableKind>,
+) -> Option<Between> {
+    // Most pairs are told by their connectors alone.
+    let case = match between::rule(connector(a.0, a.1), connector(b.0, b.1)) {
+        between::Rule::Between(case) => case,
+        _ => return None,
     };
-    Err(Misfit { ends: [(name(a), kinds[0]), (name(b), kinds[1])] })
+    if !case.is_needed() {
+        return None;
+    }
+    match between::answer(a, b) {
+        Answer::Between(between) if !between.is_settled(kind) => Some(between),
+        _ => None,
+    }
+}
+
+/// [`answer`] for two ports of a design. One that is gone fits anything here.
+pub fn answer_ports(document: &Document, a: &PortRef, b: &PortRef) -> Answer {
+    let port = |at: &PortRef| {
+        let device = document.devices.get(at.device_id.as_str())?;
+        Some((device, device.interface(at.iface_id.as_str())?))
+    };
+    match (port(a), port(b)) {
+        (Some(a), Some(b)) => answer(a, b),
+        _ => Answer::Fits(None),
+    }
 }
 
 /// [`check`] for two ports of a design. One that is gone fits anything here.
@@ -500,8 +971,40 @@ pub fn check_link(document: &Document, link: &Link) -> Result<(), Misfit> {
     check_link_among(|id| document.devices.get(id.as_str()), link)
 }
 
+/// [`needs_between`] for the two ports a link names.
+pub fn link_between(document: &Document, link: &Link) -> Option<Between> {
+    let find = |id: &Id| document.devices.get(id.as_str());
+    let (a, b) = link_ends(find, link)?;
+    // A link has no kind of cable to say, so leaving it settles a question about the cable.
+    needs_between((a.0, &a.1), (b.0, &b.1), None)
+        .filter(|b| link.as_is != Some(true) || !b.is_settled(Some(&CableKind::Breakout)))
+}
+
+/// The kind of cable a link is: what somebody said of the patch cable between the same two
+/// ports, else what the type of the link says, else what the ports take.
+pub fn link_kind(document: &Document, link: &Link, cable: Option<&RackCable>) -> Option<CableKind> {
+    let said = cable.and_then(|c| c.kind.clone());
+    let length = cable.and_then(|c| c.length_ft).map(|feet| feet * cable::FOOT);
+    let between = || {
+        let (a, b) = link_ends(|id| document.devices.get(id.as_str()), link)?;
+        cable::kind_between((a.0, &a.1), (b.0, &b.1), length)
+    };
+    said.or_else(|| link.link_type.as_deref().and_then(cable::parse)).or_else(between)
+}
+
 /// [`check_link`] for devices that are not all in a design yet.
 pub fn check_link_among<'a>(find: impl Fn(&Id) -> Option<&'a Device>, link: &Link) -> Result<(), Misfit> {
+    link_ends(find, link).map_or(Ok(()), |(a, b)| check((a.0, &a.1), (b.0, &b.1)))
+}
+
+/// A device with one of its ports, or with one that is only named.
+type LinkEnd<'a> = (&'a Device, Interface);
+
+/// The two ports a link names, where it names both.
+fn link_ends<'a>(
+    find: impl Fn(&Id) -> Option<&'a Device>,
+    link: &Link,
+) -> Option<(LinkEnd<'a>, LinkEnd<'a>)> {
     let names = |id: &Option<Id>, typed: &Option<String>| {
         id.is_some() || typed.as_deref().is_some_and(|t| !t.trim().is_empty())
     };
@@ -509,7 +1012,7 @@ pub fn check_link_among<'a>(find: impl Fn(&Id) -> Option<&'a Device>, link: &Lin
     if !names(&link.source_iface_id, &link.source_interface)
         || !names(&link.target_iface_id, &link.target_interface)
     {
-        return Ok(());
+        return None;
     }
     let end = |device: &Id, port: &Option<Id>, typed: &Option<String>| {
         let device = find(device)?;
@@ -523,10 +1026,7 @@ pub fn check_link_among<'a>(find: impl Fn(&Id) -> Option<&'a Device>, link: &Lin
     };
     let a = end(&link.source_id, &link.source_iface_id, &link.source_interface);
     let b = end(&link.target_id, &link.target_iface_id, &link.target_interface);
-    match (a, b) {
-        (Some((a, p)), Some((b, q))) => check((a, &p), (b, &q)),
-        _ => Ok(()),
-    }
+    a.zip(b)
 }
 
 /// Lets go of the ports a link names if no cable joins them, for links that are made and
@@ -546,7 +1046,7 @@ impl Connector {
     }
 
     /// "a power inlet", "an RJ45 port".
-    fn described(self) -> String {
+    pub fn described(self) -> String {
         let text = match self {
             Self::Power(Power { flow: Some(flow), size }) => {
                 let noun = if flow == Flow::Outlet { "outlet" } else { "inlet" };
@@ -557,12 +1057,28 @@ impl Connector {
             }
             Self::Power(_) => "a power connection",
             Self::Rj45 => "an RJ45 port",
-            Self::Cage => "a port for an SFP module",
-            Self::WideCage => "a port for a QSFP module",
-            Self::Fibre => "a fibre port",
-            Self::Coax => "a coax port",
-            Self::Console => "a console port",
+            Self::Cage(cage) => return format!("{} port", cage.words()),
+            Self::WideCage(Some(size)) => {
+                let article = if size == WideSize::Osfp { "an" } else { "a" };
+                return format!("{article} {} port", size.name());
+            }
+            Self::WideCage(None) => "a port for a QSFP module",
+            Self::Fibre(Fibre { plug, mode }) => {
+                let mode = mode.map(|m| format!("{} ", m.name())).unwrap_or_default();
+                let plug = plug.map(|p| format!("{} ", p.name())).unwrap_or_default();
+                let article = if mode.is_empty() && !plug.is_empty() { "an" } else { "a" };
+                return format!("{article} {mode}{plug}fibre port");
+            }
+            Self::Coax(Some(plug)) => {
+                let article = if plug == CoaxPlug::Bnc { "a" } else { "an" };
+                return format!("{article} {} coax port", plug.name());
+            }
+            Self::Coax(None) => "a coax port",
+            Self::Console(_) => "a console port",
             Self::Usb => "a USB port",
+            Self::Stack(Some(family)) => return format!("a {} stacking port", family.name()),
+            Self::Stack(None) => "a stacking port",
+            Self::Phone => "a telephone port",
             Self::Network { .. } => "a network port",
             Self::Unknown => "a port",
         };
@@ -584,15 +1100,26 @@ impl Connector {
             }
             Self::Power(_) => "another power connection",
             Self::Rj45 => "an RJ45 port, or one that takes an SFP module",
-            Self::Cage => "another port for a module, or a fibre or RJ45 port",
-            Self::WideCage => "a fibre port, or one that takes a module",
-            Self::Fibre => "a fibre port, or one that takes a module",
-            Self::Coax => "another coax port",
-            Self::Console => "a serial, USB or RJ45 port",
+            Self::Cage(_) => "another port for a module, or a fibre or RJ45 port",
+            Self::WideCage(_) => "a fibre port, or one that takes a module",
+            Self::Fibre(_) => "a fibre port, or one that takes a module",
+            Self::Coax(_) => "another coax port of the same kind",
+            Self::Console(_) => "a serial, USB or RJ45 port",
             Self::Usb => "a USB or console port",
+            Self::Stack(Some(family)) => return format!("another {} port", family.name()),
+            Self::Stack(None) => "a stacking port of the same kind",
+            Self::Phone => "a telephone port, or a patch panel",
             Self::Network { .. } | Self::Unknown => "a network port",
         };
         text.to_owned()
+    }
+}
+
+impl Cage {
+    /// "an SFP+", "a port for an SFP module" without the noun.
+    fn words(self) -> String {
+        let name = self.size.map_or("SFP", CageSize::name);
+        if self.fc { format!("a Fibre Channel {name}") } else { format!("an {name}") }
     }
 }
 
@@ -607,6 +1134,24 @@ impl std::fmt::Display for Misfit {
                     let need = if one == Flow::Outlet { "inlet" } else { "outlet" };
                     write!(f, "{a} and {b} are both power {noun}. Join one of them to a power {need}.")
                 }
+                // The one mistake that starts fires.
+                _ if [(p, q), (q, p)].iter().any(|(out, into)| {
+                    into.size == Some(PowerSize::C19)
+                        && into.flow == Some(Flow::Inlet)
+                        && out.size.and_then(PowerSize::amps).is_some_and(|amps| amps < 16.)
+                }) =>
+                {
+                    let ((inlet, _), (outlet, power)) =
+                        if p.flow == Some(Flow::Inlet) { ((a, p), (b, q)) } else { ((b, q), (a, p)) };
+                    let size = power.size.unwrap_or(PowerSize::C13);
+                    write!(
+                        f,
+                        "{inlet} is a C20 inlet and may draw 16 A. {outlet} is a {} outlet, made for {} A. \
+                         Join {inlet} to a C19 outlet.",
+                        size.name(Flow::Outlet),
+                        size.amps().unwrap_or(10.)
+                    )
+                }
                 _ => write!(
                     f,
                     "{a} is {is} and {b} is {}, so the plugs do not match. {a} takes {wants}.",
@@ -619,6 +1164,19 @@ impl std::fmt::Display for Misfit {
             (_, Connector::Power(_)) => {
                 let (is, wants) = (y.described(), y.wants());
                 write!(f, "{b} is {is}. It takes a power cord, not a network cable. Join it to {wants}.")
+            }
+            (Connector::Stack(_), Connector::Stack(_)) => write!(
+                f,
+                "{a} is {is} and {b} is {}. Stacking cables only fit their own family. {a} takes {wants}.",
+                y.described()
+            ),
+            (Connector::Fibre(p), Connector::Fibre(_)) => {
+                let mode = p.mode.map_or("the same", Mode::name);
+                write!(
+                    f,
+                    "{a} is {is} and {b} is {}. Light does not pass between the two kinds of glass. Join {a} to a {mode} port.",
+                    y.described()
+                )
             }
             _ => write!(
                 f,

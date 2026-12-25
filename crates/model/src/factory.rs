@@ -7,7 +7,7 @@ use crate::*;
 
 /// The newest `.nexmap` format this build reads, and the one it writes for a design that
 /// has something of it. docs/FORMAT.md says when to raise it, and what else that takes.
-pub const SCHEMA_VERSION: u32 = 9;
+pub const SCHEMA_VERSION: u32 = 10;
 /// The format of every other design, so that older versions can go on opening it.
 pub const PLAIN_VERSION: u32 = 8;
 /// The oldest format whose readers may open and save what this build writes, without
@@ -192,7 +192,47 @@ impl Device {
             locked: None,
             z: None,
             group_id: None,
+            parts: Vec::new(),
+            redundancy: None,
             interfaces: Vec::new(),
+            other: Map::new(),
+        }
+    }
+}
+
+impl DevicePart {
+    pub fn new(kind: PartKind) -> Self {
+        Self {
+            id: Id::new(),
+            kind,
+            name: None,
+            side: None,
+            x: None,
+            y: None,
+            rows: None,
+            pattern: None,
+            watts: None,
+            feed: None,
+            empty: None,
+            hot_swap: None,
+            other: Map::new(),
+        }
+    }
+}
+
+impl PortLayout {
+    /// The ports and parts of a device, without what belongs to that one: addresses, notes
+    /// and VLANs.
+    pub fn of(device: &Device, name: impl Into<String>) -> Self {
+        let bare = |port: &Interface| Interface { ip: None, notes: None, vlan: None, ..port.clone() };
+        Self {
+            id: Id::new(),
+            name: name.into(),
+            device_type: device.device_type.clone(),
+            ru_span: device.ru_span,
+            redundancy: device.redundancy.clone(),
+            parts: device.parts.clone(),
+            interfaces: device.interfaces.iter().map(bare).collect(),
             other: Map::new(),
         }
     }
@@ -227,6 +267,7 @@ impl Link {
             native_vlan: None,
             lacp: None,
             circuit_id: None,
+            as_is: None,
             other: Map::new(),
         }
     }
@@ -383,6 +424,8 @@ impl RackCable {
             color: color.into(),
             label: None,
             length_ft: None,
+            kind: None,
+            as_is: None,
             other: Map::new(),
         }
     }
@@ -439,6 +482,8 @@ impl Document {
             invariants: Vec::new(),
             custom_rules: Entities::new(),
             enforced_rules: None,
+            port_layouts: Entities::new(),
+            join_choices: Default::default(),
             interfaces: Vec::new(),
             assets: Vec::new(),
             custom_fields: Vec::new(),

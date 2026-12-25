@@ -7,11 +7,12 @@ use std::{
     sync::Arc,
 };
 
+use super::kinds::Marks;
 use nexmap_model::{Device, Document, Id, Point, PortRef, Rack, Rect};
 use nexmap_rack::{
     Analysis, Fleet, Focus, Side, Width, analyse,
     cabling::{CablePath, cable_paths},
-    faceplate::{Detail, Faceplate, Led, Part, Port, face_seen},
+    faceplate::{Detail, Faceplate, Led, Part, Port, Tag, face_seen},
     layout::{Row, Shown, Zone, cabinet_size, slot_rect},
     placement::{Fixing, Slot},
 };
@@ -125,6 +126,8 @@ pub struct Work {
     pub paths: Vec<CablePath>,
     /// What leaves each area for others, in the order of the areas.
     pub runs: Vec<Vec<RunOut>>,
+    /// What each cable is.
+    pub marks: Marks,
 }
 
 /// Cables from one area to one rack of another.
@@ -237,7 +240,8 @@ impl Work {
             }
         }
         let runs = runs_out(document, &fleet, &row);
-        Self { analysis: analyse(document, Focus { rack, device }), paths, runs }
+        let marks = nexmap_rack::joining::marks(document);
+        Self { analysis: analyse(document, Focus { rack, device }), paths, runs, marks }
     }
 }
 
@@ -247,6 +251,7 @@ pub struct Plan {
     pub ports: Vec<Port>,
     pub leds: Vec<Led>,
     pub label: Option<Rect>,
+    pub tags: Vec<Tag>,
     pub width: f64,
     pub height: f64,
 }
@@ -260,6 +265,7 @@ impl From<Faceplate> for Plan {
             ports: face.ports,
             leds: face.leds,
             label: face.label,
+            tags: face.tags,
             width: face.width,
             height: face.height,
         }

@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use nexmap_engine::LengthUnit;
+use nexmap_rack::joining::{Colours, USUAL_COLOURS, usual_colours};
 use serde_json::{Map, Value, json};
 
 use crate::intro::Look;
@@ -238,6 +239,13 @@ pub struct Settings {
     pub link_arrow: LinkArrow,
     pub minimap: bool,
     pub cable_lengths: CableLengths,
+    /// A new cable gets the colour of its kind, and not the colour last used.
+    pub kind_colours: bool,
+    /// The drawing shows every cable in the colour of its kind.
+    pub cables_by_kind: bool,
+    /// The colours of kinds that were changed from the usual ones, by
+    /// [`nexmap_rack::joining::colour_key`].
+    pub cable_kinds: BTreeMap<String, String>,
 
     pub wheel: Wheel,
     /// 1 is the usual speed.
@@ -277,6 +285,9 @@ impl Default for Settings {
             link_arrow: LinkArrow::default(),
             minimap: true,
             cable_lengths: CableLengths::default(),
+            kind_colours: true,
+            cables_by_kind: false,
+            cable_kinds: BTreeMap::new(),
             wheel: Wheel::default(),
             zoom_speed: 1.,
             zoom_reversed: false,
@@ -293,7 +304,7 @@ impl Default for Settings {
 
 /// The form in which settings are stored and put in a file. docs/FORMAT.md says when to
 /// raise it. A newer form can carry `minReader`, as a project can.
-pub const FORM: u32 = 3;
+pub const FORM: u32 = 4;
 
 /// The oldest form whose readers may use these settings and write them back: they keep the
 /// ones they do not know.
@@ -301,7 +312,7 @@ const MIN_READER: u32 = 2;
 
 /// The step at index `n` takes settings from form `n + 1` to `n + 2`. Never change one
 /// that has shipped: add another. The length says so if one is forgotten.
-const STEPS: [fn(&mut Map<String, Value>); FORM as usize - 1] = [motion, cable_lengths];
+const STEPS: [fn(&mut Map<String, Value>); FORM as usize - 1] = [motion, cable_lengths, cable_kinds];
 
 /// Form 2 asks whether to follow the system. Before it only "on" had been asked for:
 /// "off" was what it came with. 0.2.0 wrote the new choice and still no form, so what is
@@ -315,6 +326,13 @@ fn motion(stored: &mut Map<String, Value>) {
 
 /// Form 3 adds the unit of cable lengths. Without it the system is followed.
 fn cable_lengths(_: &mut Map<String, Value>) {}
+
+/// Form 4 adds the colours of the kinds of cable. Without them the usual ones are used.
+fn cable_kinds(_: &mut Map<String, Value>) {}
+
+fn is_hex(colour: &str) -> bool {
+    colour.starts_with('#') && nexmap_model::is_safe_colour(colour)
+}
 
 /// Settings from a newer version, which this one must leave alone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -414,6 +432,18 @@ impl Settings {
             link_arrow: LinkArrow::read(&stored["linkArrow"]),
             minimap: on("minimap", usual.minimap),
             cable_lengths: CableLengths::read(&stored["cableLengths"]),
+            kind_colours: on("kindColours", usual.kind_colours),
+            cables_by_kind: on("cablesByKind", usual.cables_by_kind),
+            cable_kinds: stored["cableKinds"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter_map(|(kind, colour)| {
+                    let colour = colour.as_str()?;
+                    let known = USUAL_COLOURS.iter().any(|(key, ..)| key == kind);
+                    (known && is_hex(colour)).then(|| (kind.clone(), colour.to_owned()))
+                })
+                .collect(),
             wheel: Wheel::read(&stored["wheel"]),
             zoom_speed: number("zoomSpeed", usual.zoom_speed, ZOOM_SPEEDS),
             zoom_reversed: on("zoomReversed", usual.zoom_reversed),
@@ -457,6 +487,9 @@ impl Settings {
             "linkArrow": self.link_arrow.word(),
             "minimap": self.minimap,
             "cableLengths": self.cable_lengths.word(),
+            "kindColours": self.kind_colours,
+            "cablesByKind": self.cables_by_kind,
+            "cableKinds": self.cable_kinds,
             "wheel": self.wheel.word(),
             "zoomSpeed": self.zoom_speed,
             "zoomReversed": self.zoom_reversed,
@@ -539,6 +572,8 @@ impl Settings {
                 (self.link_shape, self.link_arrow) = (usual.link_shape, usual.link_arrow);
                 self.minimap = usual.minimap;
                 self.cable_lengths = usual.cable_lengths;
+                (self.kind_colours, self.cables_by_kind) = (usual.kind_colours, usual.cables_by_kind);
+                self.cable_kinds.clear();
                 self.looks.clear();
             }
             Section::Pointer => {
@@ -559,6 +594,17 @@ impl Settings {
         let mut reset = self.clone();
         reset.reset(section);
         reset == *self
+    }
+
+    /// The colour of every kind of cable: the usual one, or the one chosen for it.
+    pub fn cable_colours(&self) -> Colours {
+        let mut colours = usual_colours();
+        for (kind, colour) in &self.cable_kinds {
+            if let Some(own) = colours.get_mut(kind.as_str()) {
+                own.clone_from(colour);
+            }
+        }
+        colours
     }
 
     /// How far one turn of the wheel zooms, from how far it turned.
@@ -593,6 +639,9 @@ mod tests {
             link_arrow: LinkArrow::Both,
             minimap: false,
             cable_lengths: CableLengths::Feet,
+            kind_colours: false,
+            cables_by_kind: true,
+            cable_kinds: [("dac".to_owned(), "#dc2626".to_owned())].into(),
             wheel: Wheel::Zooms,
             zoom_speed: 2.,
             zoom_reversed: true,
@@ -637,10 +686,11 @@ being read, so do these in order. docs/FORMAT.md says more about each.
   4. Run `cargo run -p nexmap-app --example corpus -- write` for sample files.
 ";
 
-    /// What is stored in form 3.
+    /// What is stored in form 4.
     const SHAPE: &str = "form number, minReader number, spark text, density text, text text, grid text, snap yes or no, \
         nameSize text, showAddresses yes or no, showLinkNames yes or no, showPorts yes or no, \
-        linkShape text, linkArrow text, minimap yes or no, cableLengths text, wheel text, zoomSpeed number, \
+        linkShape text, linkArrow text, minimap yes or no, cableLengths text, kindColours yes or no, \
+        cablesByKind yes or no, cableKinds list, wheel text, zoomSpeed number, \
         zoomReversed yes or no, sound yes or no, volume number, motion text, updates text, keys list, \
         deviceLooks list";
 
@@ -654,7 +704,7 @@ being read, so do these in order. docs/FORMAT.md says more about each.
             _ => "list",
         };
         let now: Vec<String> = stored.iter().map(|(name, v)| format!("{name} {}", kind(v))).collect();
-        assert_eq!((FORM, now.join(", ").as_str()), (3, SHAPE), "{WHAT_TO_DO}");
+        assert_eq!((FORM, now.join(", ").as_str()), (4, SHAPE), "{WHAT_TO_DO}");
     }
 
     #[test]
@@ -710,8 +760,20 @@ being read, so do these in order. docs/FORMAT.md says more about each.
         assert_eq!((read.cable_lengths, read.volume), (CableLengths::System, 0.5));
         let written = Settings { cable_lengths: CableLengths::Feet, ..read }.write_over(Some(&old)).unwrap();
         // 0.3.0 may still use them: it keeps what it does not know.
-        assert_eq!((&written["form"], &written["minReader"]), (&json!(3), &json!(2)));
+        assert_eq!((&written["form"], &written["minReader"]), (&json!(FORM), &json!(2)));
         assert_eq!(Settings::read(Some(&written), None).cable_lengths.unit(), LengthUnit::Feet);
+    }
+
+    #[test]
+    fn settings_without_colours_of_cables_have_the_usual_ones() {
+        let old = json!({ "form": 3, "volume": 0.5 });
+        let read = Settings::read(Some(&old), None);
+        assert!(read.kind_colours && !read.cables_by_kind);
+        assert_eq!(read.cable_colours(), usual_colours());
+        let odd = json!({ "cableKinds": { "dac": "url(x)", "os2": "#fff", "glue": "#fff", "usb": 3 } });
+        let read = Settings::read(Some(&odd), None);
+        assert_eq!(read.cable_kinds, [("os2".to_owned(), "#fff".to_owned())].into());
+        assert_eq!(read.cable_colours()["os2"], "#fff");
     }
 
     #[test]

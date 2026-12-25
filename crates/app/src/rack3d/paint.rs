@@ -7,11 +7,13 @@ use gpui_kit::{
     App, Bounds, ContentMask, Font, FontWeight, Hsla, Pixels, SharedString, TextRun, Window, fill, font,
     point, px, size,
 };
-use nexmap_engine::fit::{connector, fits};
+use nexmap_engine::fit::{cable::Family, connector, fits, fits_directly};
 use nexmap_model::PortRef;
 use nexmap_rack::{
     Feed, Side,
+    cable_look::{Plug, form},
     faceplate::{Light, Material},
+    joining::Mark,
     layout::UNIT_MM,
     placement::Fixing,
     power::{FeedFailure, kilowatts},
@@ -24,6 +26,7 @@ use nexmap_rack::{
 use super::{
     super::{
         floor::{Floor, Hit, Work},
+        kinds::{Shown, stripe_colour},
         paint::Look,
         palette::{Palette, hex},
     },
@@ -71,6 +74,8 @@ struct Artist<'a> {
     c: Palette,
     ink: Ink,
     failure: Option<(&'a FeedFailure, f32)>,
+    /// How each kind of cable shows, by its place among the cables.
+    kinds: Rc<[(Family, Shown)]>,
     /// The colour of each cable, and how far along it the light has come if it
     /// is part of the lit run.
     cords: Rc<[(Hsla, Option<f32>)]>,
@@ -120,8 +125,16 @@ pub fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mu
     let failure = look
         .failure
         .and_then(|(feed, t)| Some((&scene.work?.analysis.failures[usize::from(feed == Feed::B)], t)));
-    let mut cords: Vec<(Hsla, Option<f32>)> =
-        scene.room.cords.iter().map(|c0| (readable(hex(&c0.colour).unwrap_or(c.muted), &c), None)).collect();
+    let mark = |cord: &nexmap_rack::solid::Cord| {
+        let known = scene.work.and_then(|w| w.marks.get(&cord.id).copied());
+        known.unwrap_or(Mark { family: cord.family, colour: cord.family.key(), feed: None })
+    };
+    let own = |cord: &nexmap_rack::solid::Cord| {
+        let by_kind = look.kinds.by_kind.as_ref().and_then(|all| all.get(mark(cord).colour));
+        readable(hex(by_kind.unwrap_or(&cord.colour)).unwrap_or(c.muted), &c)
+    };
+    let mut cords: Vec<(Hsla, Option<f32>)> = scene.room.cords.iter().map(|c0| (own(c0), None)).collect();
+    let kinds = scene.room.cords.iter().map(|c0| (c0.family, look.kinds.of(c0.family))).collect();
     if let Some(trace) = &look.trace {
         let run: Vec<usize> = trace
             .cables
@@ -146,6 +159,7 @@ pub fn paint(scene: &Scene, bounds: Bounds<Pixels>, window: &mut Window, cx: &mu
     let mut artist = Artist::new(scene, bounds, c);
     artist.failure = failure;
     artist.cords = cords.into();
+    artist.kinds = kinds;
     artist.busy = look.trace.is_some() || look.cable.is_some() || look.lit.is_some();
     artist.room();
     artist.finish(bounds, window, cx);
@@ -215,6 +229,7 @@ impl<'a> Artist<'a> {
             c,
             failure: None,
             cords: Rc::default(),
+            kinds: Rc::default(),
             waiting: Vec::new(),
             tags: Vec::new(),
             looked: Vec::new(),
@@ -895,13 +910,20 @@ impl<'a> Artist<'a> {
                 let Some(device) = id(face).and_then(|id| scene.floor.device(id)) else { continue };
                 for port in &face.drawing.ports {
                     let takes = device.interface(port.id.as_str()).map(|p| connector(device, p));
-                    if takes.is_none_or(|takes| fits(takes, holding)) {
+                    let Some(takes) = takes else { continue };
+                    let fitting = fits(takes, holding);
+                    if fitting && fits_directly(takes, holding) {
                         continue;
                     }
                     let r = port.rect;
                     let (x, y, w, h) = (r.x as f32, r.y as f32, r.width as f32, r.height as f32);
                     let corners =
                         [face.at(x, y), face.at(x + w, y), face.at(x + w, y + h), face.at(x, y + h)];
+                    if fitting {
+                        // It takes something in between, and can be chosen.
+                        self.outline(self.c.warning, &corners, 1.5);
+                        continue;
+                    }
                     self.shape(self.c.page.opacity(0.78), &corners);
                 }
             }
@@ -1231,6 +1253,9 @@ impl<'a> Artist<'a> {
             let points = spots.get(run.from..run.to).unwrap_or_default();
             points.len() > 1 && points.iter().any(|s| s.0 > -40. && s.1 > -40. && s.0 < w && s.1 < h)
         });
+        let kinds = self.kinds.clone();
+        let kind =
+            |run: &Run| kinds.get(run.cord as usize).copied().unwrap_or((Family::Unknown, Shown::Full));
         let cords = self.cords.clone();
         let tone = |run: &Run| cords.get(run.cord as usize).copied();
         let key = |run: &Run| {
@@ -1240,16 +1265,18 @@ impl<'a> Artist<'a> {
         };
         let (mut live, mut rest): (Vec<_>, Vec<_>) =
             drawn.into_iter().partition(|r| tone(r).is_some_and(|(_, lit)| lit.is_some()));
+        rest.retain(|r| kind(r).1 != Shown::Hidden);
         // One colour at a time, plugs over cables.
-        rest.sort_by_key(|r| (key(r), r.plug));
+        rest.sort_by_key(|r| (kind(r).1 as u8, key(r), kind(r).0, r.plug));
         let mut group = rest.as_slice();
         while let Some(first) = group.first() {
             let own = key(first);
-            let count = group.iter().take_while(|r| key(r) == own).count();
+            let what = kind(first);
+            let count = group.iter().take_while(|r| key(r) == own && kind(r) == what).count();
             let (these, others) = group.split_at(count);
             group = others;
             let Some((colour, _)) = tone(first) else { continue };
-            if self.busy {
+            if self.busy || what.1 == Shown::Faint {
                 let faint = mix(self.c.deep, colour, 0.3).opacity(0.45);
                 for run in these {
                     self.tube(faint, spots.get(run.from..run.to).unwrap_or_default(), 0., 1., f32::INFINITY);
@@ -1272,8 +1299,26 @@ impl<'a> Artist<'a> {
                 } else {
                     1.
                 };
-                let colour = if run.plug { shift(colour, -0.07) } else { colour };
+                // The metal ends of some kinds are bare.
+                let bare = run.plug && matches!(form(what.0).plug, Plug::Metal | Plug::Flat | Plug::Round);
+                let colour = match run.plug {
+                    true if bare => self.c.material(Material::Cage),
+                    true => shift(colour, -0.07),
+                    false => colour,
+                };
                 self.tube(colour, spots.get(run.from..run.to).unwrap_or_default(), 0., share, f32::INFINITY);
+            }
+            // The lines along each that say what it is.
+            if thick && !self.scene.moving {
+                for stripe in form(what.0).stripes {
+                    let ink = stripe_colour(stripe, colour);
+                    for run in these.iter().filter(|r| !r.plug) {
+                        let run = spots.get(run.from..run.to).unwrap_or_default();
+                        if run.first().is_some_and(|s| s.2 * 2. * stripe.share as f32 > 0.7) {
+                            self.tube(ink, run, stripe.aside as f32, stripe.share as f32, f32::INFINITY);
+                        }
+                    }
+                }
             }
             // A thin line of light along the upper side of each.
             if thick && !self.scene.moving {

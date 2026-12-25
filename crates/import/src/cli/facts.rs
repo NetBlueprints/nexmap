@@ -7,7 +7,11 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use nexmap_engine::{iface, ip::parse_ip_with_prefix};
+use nexmap_engine::{
+    fit::{Said, said},
+    iface,
+    ip::parse_ip_with_prefix,
+};
 
 use super::{
     Command, NAMELESS, address, clean, holds_secret, is_host_mac, lines, mac, mentions_secret, prompt,
@@ -44,6 +48,8 @@ pub(crate) struct PortFacts {
     pub speed: Option<Fact<String>>,
     pub ip: Option<Fact<String>>,
     pub description: Option<Fact<String>>,
+    /// The connector and the module in it.
+    pub media: Option<Fact<Said>>,
     /// Carries several VLANs, so it has no access VLAN.
     pub trunk: bool,
     /// Belongs to a port-channel.
@@ -452,6 +458,7 @@ impl Reader {
             speed: None,
             ip: None,
             description: None,
+            media: None,
             trunk: false,
             member: false,
             mac: None,
@@ -537,6 +544,15 @@ impl Reader {
         let settled = self.settle(old, speed, source, trust, &what, |a, b| a == b);
         if let Some(port) = self.port_mut(place) {
             port.speed = settled;
+        }
+    }
+
+    /// What is said later fills in what is missing, and never argues.
+    fn set_media(&mut self, place: usize, text: &str, source: Command) {
+        let Some(said) = said(text) else { return };
+        let Some(port) = self.port_mut(place).filter(|p| !iface::is_virtual(&p.name)) else { return };
+        if port.media.as_ref().is_none_or(|old| old.value.module.is_none() && said.module.is_some()) {
+            port.media = Some(Fact { value: said, source, trust: Trust::Stated });
         }
     }
 
@@ -728,6 +744,8 @@ impl Reader {
         if let Some(speed) = words.get(duplex + 1) {
             self.set_speed(place, speed, Command::InterfaceStatus, Trust::Best);
         }
+        let media = words.get(duplex + 2..).unwrap_or_default().join(" ");
+        self.set_media(place, &media, Command::InterfaceStatus);
     }
 
     /// `10   Front desk   active   Gi1/0/1, Gi1/0/4,` and the port lists that wrap
@@ -1062,6 +1080,20 @@ impl Reader {
 
     /// Picks the chassis out of the inventory, not its power supply.
     fn settle_units(&mut self, index: usize, notes: &mut Notes) {
+        // Modules are listed by the port they are in.
+        let modules: Vec<(String, String)> = self
+            .sessions
+            .get(index)
+            .into_iter()
+            .flat_map(|s| &s.units)
+            .filter(|u| iface::is_known_name(&u.name) && !iface::is_virtual(&u.name))
+            .map(|u| (u.name.clone(), u.product.clone()))
+            .collect();
+        for (name, product) in modules {
+            if let Some(place) = self.port(&name) {
+                self.set_media(place, &product, Command::Inventory);
+            }
+        }
         let Some(session) = self.sessions.get(index) else { return };
         let units = &session.units;
         let main = units

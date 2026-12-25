@@ -11,11 +11,14 @@ use std::{
 };
 
 use nexmap_engine::{
+    fit::{cable::Family, link_kind},
     graph::Graph,
     ip::{Cidr, CidrIndex, parse_host, to_int},
     port_vlan::PortVlans,
 };
-use nexmap_model::{Device, Document, Id, Lifecycle, Link, LinkMode, Location, Rack, Subnet};
+use nexmap_model::{
+    Device, Document, Id, Lifecycle, Link, LinkMode, Location, PortRef, Rack, RackCable, Subnet,
+};
 
 use crate::text::{clip, natural_cmp};
 
@@ -27,11 +30,13 @@ pub enum ColourBy {
     Location,
     Status,
     Vendor,
+    /// Links only: what kind of cable each is.
+    Cable,
 }
 
 impl ColourBy {
-    pub const ALL: [Self; 6] =
-        [Self::Vlan, Self::Subnet, Self::Site, Self::Location, Self::Status, Self::Vendor];
+    pub const ALL: [Self; 7] =
+        [Self::Vlan, Self::Subnet, Self::Site, Self::Location, Self::Status, Self::Vendor, Self::Cable];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -41,6 +46,7 @@ impl ColourBy {
             Self::Location => "Location",
             Self::Status => "Status",
             Self::Vendor => "Vendor",
+            Self::Cable => "Cable",
         }
     }
 
@@ -53,6 +59,7 @@ impl ColourBy {
             Self::Location => "No location",
             Self::Status => "No status",
             Self::Vendor => "No vendor",
+            Self::Cable => "No cable",
         }
     }
 
@@ -64,6 +71,7 @@ impl ColourBy {
             Self::Site | Self::Location => "Place devices or their racks in Locations to see them here.",
             Self::Status => "Add a device to see its status here.",
             Self::Vendor => "Fill in Vendor on your devices to see them here.",
+            Self::Cable => "Give links the ports they join, or a type such as fibre, to see them here.",
         }
     }
 }
@@ -177,6 +185,7 @@ pub fn colour_view(doc: &Document, by: ColourBy, previous: Option<&ColourView>) 
         ColourBy::Subnet => by_subnet(doc),
         ColourBy::Site | ColourBy::Location => by_place(doc, by == ColourBy::Site),
         ColourBy::Status => by_device(doc, |d| status_group(d.status.as_ref()).into_iter().collect()),
+        ColourBy::Cable => by_cable(doc),
         ColourBy::Vendor => by_device(doc, |d| {
             let vendor = d.vendor.as_deref().unwrap_or_default().trim();
             (!vendor.is_empty())
@@ -239,7 +248,8 @@ pub fn colour_view(doc: &Document, by: ColourBy, previous: Option<&ColourView>) 
     ColourView {
         by,
         groups,
-        ungrouped_devices: doc.devices.len() - devices.len(),
+        // A cable is no matter of a device, so none is missing one.
+        ungrouped_devices: if by == ColourBy::Cable { 0 } else { doc.devices.len() - devices.len() },
         multi_devices: members.devices.iter().filter(|g| g.len() > 1).count(),
         devices,
         links,
@@ -335,6 +345,39 @@ fn by_device(doc: &Document, groups_of: impl Fn(&Device) -> Vec<Found>) -> Membe
     };
     let links = doc.links.iter().map(shared).collect();
     Members { groups, devices, links }
+}
+
+/// Links by the kind of cable they are. Where nothing tells, a link is in no group.
+fn by_cable(doc: &Document) -> Members {
+    let key = |a: &PortRef, b: &PortRef| {
+        let end = |p: &PortRef| (p.device_id.clone(), p.iface_id.clone());
+        let (a, b) = (end(a), end(b));
+        if a < b { (a, b) } else { (b, a) }
+    };
+    let cables: HashMap<_, &RackCable> =
+        doc.rack_cables.iter().map(|c| (key(&c.a_end, &c.b_end), c)).collect();
+    let mut groups = Groups::default();
+    let links = doc.links.iter().map(|link| {
+        let cable = link.source_iface_id.as_ref().zip(link.target_iface_id.as_ref()).and_then(|(a, b)| {
+            let end = |device: &Id, port: &Id| PortRef { device_id: device.clone(), iface_id: port.clone() };
+            cables.get(&key(&end(&link.source_id, a), &end(&link.target_id, b))).copied()
+        });
+        let family = Family::of(link_kind(doc, link, cable).as_ref());
+        if family == Family::Unknown {
+            return Vec::new();
+        }
+        let place = Family::ALL.iter().position(|f| *f == family).unwrap_or_default();
+        vec![groups.add(Found {
+            key: format!("cable:{}", family.key()),
+            label: family.label().into(),
+            order: place as u128,
+            // The common kinds always look the same: copper blue, fibre amber, and so on.
+            hue: (place < LIGHT_COLOURS.len()).then_some(place),
+            ..Found::default()
+        })]
+    });
+    let links = links.collect();
+    Members { groups, devices: vec![Vec::new(); doc.devices.len()], links }
 }
 
 fn status_group(status: Option<&Lifecycle>) -> Option<Found> {
@@ -659,6 +702,38 @@ mod tests {
         assert_eq!(read("all, 0, 4095, 30-20, x9, 10-, +5", &[]), [0; 0]);
         assert_eq!(read("1-4094", &[]), [0; 0]);
         assert_eq!(read("1-4094", &[10, 200]), [10, 200]);
+    }
+
+    #[test]
+    fn links_are_told_apart_by_their_cable() {
+        let mut doc = design("switch:a switch:b server:c", "");
+        for (id, kinds) in [("a", ["SFP+", "RJ45"]), ("b", ["SFP+", "RJ45"])] {
+            doc.devices.update(id, |d| {
+                d.interfaces =
+                    (0..2).map(|i| port(&format!("{id}{i}"), |p| p.kind = Some(kinds[i].into()))).collect();
+            });
+        }
+        for i in 0..2 {
+            join_with(&mut doc, "a", "b", |l| {
+                l.id = format!("l{i}").as_str().into();
+                l.source_iface_id = Some(format!("a{i}").as_str().into());
+                l.target_iface_id = Some(format!("b{i}").as_str().into());
+            });
+        }
+        join_with(&mut doc, "a", "c", |l| l.link_type = Some("Single-mode fibre".into()));
+        join_with(&mut doc, "b", "c", |_| {});
+        let view = colour_view(&doc, ColourBy::Cable, None);
+        let seen: Vec<_> = view.groups.iter().map(|g| (g.label.as_str(), g.links, g.devices)).collect();
+        assert_eq!(seen, [("Copper", 1, 0), ("Fibre", 1, 0), ("DAC", 1, 0)]);
+        assert_eq!((view.links.len(), view.ungrouped_devices), (3, 0));
+        // What is said of the patch cable between the two ports comes first.
+        let end = |d: &str, p: &str| PortRef { device_id: d.into(), iface_id: p.into() };
+        doc.rack_cables.insert(RackCable {
+            kind: Some(nexmap_model::CableKind::Aoc),
+            ..RackCable::new(end("b", "b0"), end("a", "a0"), "#000000")
+        });
+        let view = colour_view(&doc, ColourBy::Cable, None);
+        assert!(view.groups.iter().any(|g| g.key == "cable:aoc"), "{:?}", view.groups);
     }
 
     #[test]

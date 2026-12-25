@@ -2,7 +2,7 @@
 //! blueprint's sheet and title block.
 
 use nexmap_model::{Document, Link, Point, Rect};
-use nexmap_plan::colour::LinePattern;
+use nexmap_plan::colour::{ColourBy, LinePattern, Tag};
 
 use super::{DiagramOptions, Health, Look, Placed, View, dash};
 use crate::{
@@ -76,7 +76,12 @@ pub(super) fn panels(
     let mut out = Vec::new();
     if let Some(view) = view {
         // Counted from what is drawn, which may be only a part of the design.
+        let cables = view.by == ColourBy::Cable;
         let count = |key: &str| {
+            let has = |t: &Tag| t.marks.iter().any(|m| m.key == key);
+            if cables {
+                return links.iter().filter(|(l, ..)| view.links.get(&l.id).is_some_and(|t| has(t))).count();
+            }
             placed
                 .iter()
                 .filter(|p| p.tag.as_ref().is_some_and(|t| t.marks.iter().any(|m| m.key == key)))
@@ -97,13 +102,13 @@ pub(super) fn panels(
             })
             .filter(|r| r.count > 0)
             .collect();
-        let none = placed.iter().filter(|p| p.tag.is_none()).count();
+        let none = if cables { 0 } else { placed.iter().filter(|p| p.tag.is_none()).count() };
         if none > 0 {
             let swatch = Paint::tint(look.muted, 0.06).edge(look.edge, 1.);
             rows.push(Row { name: view.by.none_label().into(), detail: String::new(), count: none, swatch });
         }
         if !rows.is_empty() {
-            out.push(panel(view.by.label(), "Devices", rows, look, tall));
+            out.push(panel(view.by.label(), if cables { "Links" } else { "Devices" }, rows, look, tall));
         }
     }
     if let Some(health) = health {

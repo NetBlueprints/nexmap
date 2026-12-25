@@ -43,7 +43,7 @@ Under **Print on it**, switch each part on or off.
 
 | Label | Parts |
 | --- | --- |
-| Cable | Cable label, This end, Far end, Colour, Length, Rack and unit |
+| Cable | Cable label, This end, Far end, Colour, Length, Kind and module, Rack and unit |
 | Device | Make and model, Asset tag, Rack and unit |
 | Port | Panel, Where it goes, Unused ports, Rack and unit |
 

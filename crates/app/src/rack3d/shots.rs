@@ -10,8 +10,8 @@ use nexmap_rack::{
 use super::super::{
     floor::Hit,
     shots::{
-        Set, bracket_hall, brackets, build, coloured, company, every_gear, full, named, only_a_room, select,
-        shop, site, warehouse, with_spare,
+        Set, bracket_hall, brackets, build, coloured, company, every_gear, full, full_of_parts, named,
+        only_a_room, select, shop, site, warehouse, with_spare,
     },
     view::{Lens, RackDesigner},
 };
@@ -191,7 +191,11 @@ fn in_areas(design: &mut Document) {
 pub fn hall(view: &str, window: &mut Window, cx: &mut App) -> Entity<RackDesigner> {
     cx.set_reduce_motion(true);
     let brackets = view.ends_with("brackets");
-    let mut design = if brackets { bracket_hall() } else { full() };
+    let mut design = match view {
+        _ if brackets => bracket_hall(),
+        _ if view.ends_with("parts") => full_of_parts(),
+        _ => full(),
+    };
     let flat = view.starts_with("flat");
     if flat && !brackets {
         in_areas(&mut design);
@@ -201,16 +205,18 @@ pub fn hall(view: &str, window: &mut Window, cx: &mut App) -> Entity<RackDesigne
     let view = view.to_owned();
     designer.update(cx, |this, cx| {
         if flat {
-            if view == "flat-all" {
-                this.zoom(0.45, None, cx);
+            match view.as_str() {
+                "flat-all" | "flat-all-parts" => this.zoom(0.45, None, cx),
+                "flat-near-parts" => this.zoom(1.25, None, cx),
+                _ => {}
             }
             return;
         }
         row(this, cx);
         match view.as_str() {
-            "all" | "brackets" => this.refit(cx),
+            "all" | "all-parts" | "brackets" => this.refit(cx),
             "rear" => this.go_to_stop(2.5, 0.3, cx),
-            "near" => aim(this, (1000., 1200., 0.), 0.5, 0.2, 2600.),
+            "near" | "near-parts" => aim(this, (1000., 1200., 0.), 0.5, 0.2, 2600.),
             _ => {}
         }
     });

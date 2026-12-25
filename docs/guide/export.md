@@ -31,7 +31,7 @@ Hidden layers are left out. A picture is at most 16,384 pixels on a side. If you
 
 ### Rack drawing
 
-Every rack from the front and the back, as PDF, PNG or SVG. **The back**, **Patch cables** and **Names** can be left out. Notes, title blocks and legends come along. Cables between racks are left out of the drawing. They are in the cable list. Racks on a wall hang at their height, and racks in rooms come [room by room](rack-areas.md#print-it). **Include** takes one room or one rack only.
+Every rack from the front and the back, as PDF, PNG or SVG. **The back**, **Patch cables** and **Names** can be left out. A key names the [kinds of cable](rack-cabling.md#kinds-of-cable) that are drawn. Notes, title blocks and legends come along. Cables between racks are left out of the drawing. They are in the cable list. Racks on a wall hang at their height, and racks in rooms come [room by room](rack-areas.md#print-it). **Include** takes one room or one rack only.
 
 ## Document
 
@@ -68,11 +68,12 @@ These are CSV files. They open in any spreadsheet.
 | --- | --- |
 | **Devices** | Every device with all its details |
 | **Links** | Every connection |
+| **Ports** | Every port with its device, connector, module, speed, VLAN, address, side and part. It can be [imported](import-spreadsheets.md#ports) again. |
 | **Rules** | Every rule, whether it holds, and what breaks it |
-| **Cables** | Every patch cable with both ends, their racks and rooms, colour, label and length. The heading says `length_m` or `length_ft`, by your [settings](settings.md#canvas). |
+| **Cables** | Every patch cable with both ends, their racks and rooms, colour, label, length, kind, modules and feed. The heading says `length_m` or `length_ft`, by your [settings](settings.md#canvas). |
 | **Power cords** | Which device plugs into which outlet |
 | **Power strips** | The load on every strip and UPS |
-| **Parts list** | What to order, one row for each make and model |
+| **Parts list** | What to order: one row for each make and model, each kind of module, and each kind and length of cable |
 
 A cell that a spreadsheet would run as a formula gets a quote mark in front, so that opening a list is safe.
 

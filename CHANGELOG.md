@@ -2,6 +2,57 @@
 
 Notable changes, newest first. Versions follow [Semantic Versioning](https://semver.org).
 
+## 0.5.0
+
+Ports and parts as they are in life, and cables that say what they are.
+
+### Ports and parts
+
+- **Compose a device**: **Ports and parts** (the key E in the racks, a button on the diagram)
+  draws the front and the back of any device. Add power supplies, network cards, storage
+  adapters, management, console, USB and stacking ports, uplink modules, line cards and fans.
+  Drag them, duplicate them, name their ports by a pattern, or take one out and leave a blank.
+- **Ready-made layouts** for servers, switches, firewalls and more, and for some known models. Save
+  your own as a template, and give it to many devices at once. A port with a cable is never
+  taken away.
+- **Power follows the supplies.** Up to eight, each with its watts and feed, a cord and an
+  outlet, and N+1 or N+N to say how many are spare. A device stays up as long as enough of them
+  do.
+
+### Something in between
+
+- **When two ports do not go together by themselves**, such as SFP+ and RJ45, NexMap asks once
+  what goes in between and offers what works: a module, a converter, another kind of cable or
+  another port. **Connect as it is** is there too. For many cables, or a whole import, there is
+  one question.
+- What you choose is real: it is in the port or beside the gear, and in the materials with its
+  number. The checks find the same in designs you have, as notes, with a button that puts it
+  right. Opening an older design changes nothing.
+
+### Kinds of cable
+
+- **Each kind looks like itself**: copper, fibre, DAC, AOC, breakout, stacking, power, console,
+  coax, USB and telephone, on the screen, in 3D, and on paper without colour. The key of the
+  cables (K) names those in view, and shows, dims or hides each.
+- New cables get the colour of their kind. The colours are yours to change in the settings.
+- The diagram can be coloured **by cable**.
+- A cable that is longer than its kind reaches is a note.
+- The cable list has the kind and the modules, and can be cut down to one kind. The materials
+  count modules, and cables by kind and length.
+
+### Import and export
+
+- **Ports** can be imported from a spreadsheet or from the interface list of NetBox, and
+  exported, with their connectors and modules. Output of a switch fills them in too.
+- Imported links use the ports they name.
+
+### Put right
+
+- A stack is one switch, so its cables are no longer called a loop. Nor are console and USB
+  cables.
+
+NexMap 0.3.0 to 0.4.0 open a design with parts and keep all of it, without showing the parts.
+
 ## 0.3.3
 
 Vertical wall brackets, and updates on Linux that cope with what can go wrong.

@@ -1,23 +1,24 @@
 //! Lists for the person doing the work, as tables.
 
-use std::rc::Rc;
+use std::{collections::BTreeMap, rc::Rc};
 
 use gpui_kit::{
     component::{
         ActiveTheme as _, Sizable as _,
         button::{Button, ButtonVariants as _},
+        menu::{DropdownMenu as _, PopupMenuItem},
     },
     prelude::FluentBuilder as _,
     *,
 };
 use nexmap_art::Icon;
-use nexmap_engine::LengthUnit;
+use nexmap_engine::{LengthUnit, fit::cable::Family};
 use nexmap_model::{Document, Id};
 use nexmap_rack::{
     areas,
     power::kilowatts,
     reconcile::Settle,
-    schedules::{Scope, bill_of_materials, cable_rows, power_cord_rows, power_source_rows},
+    schedules::{CableRow, Scope, bill_of_materials, cable_rows, power_cord_rows, power_source_rows},
 };
 
 use super::{
@@ -63,6 +64,8 @@ pub struct Table {
     pub total: Option<String>,
     /// Every line that can be settled by adding something.
     additions: Vec<Settle>,
+    /// The kinds of cable there are before one is picked out, with how many of each.
+    pub families: Vec<(Family, usize)>,
 }
 
 const fn words(name: &'static str, share: f32) -> Column {
@@ -73,7 +76,13 @@ const fn code(name: &'static str, share: f32) -> Column {
 }
 
 impl Table {
-    pub fn new(document: &Document, kind: Schedule, scope: Scope, unit: LengthUnit) -> Self {
+    pub fn new(
+        document: &Document,
+        kind: Schedule,
+        scope: Scope,
+        unit: LengthUnit,
+        only: Option<Family>,
+    ) -> Self {
         let alone = matches!(scope, Scope::Rack(_));
         let plain = |cells: Vec<String>| Line {
             cells: cells.into_iter().map(SharedString::from).collect(),
@@ -86,19 +95,28 @@ impl Table {
         };
         let mut total = None;
         let mut additions = Vec::new();
+        let mut families = BTreeMap::new();
+        // Counts every kind, and keeps the one that is asked for.
+        let mut picked = |row: &CableRow| {
+            *families.entry(row.family).or_default() += 1;
+            only.is_none_or(|only| only == row.family)
+        };
         let (columns, rows) = match kind {
             Schedule::Cables => (
                 vec![
                     words("Label", 1.),
-                    code("From", 2.2),
-                    code("Units", 0.8),
-                    code("To", 2.2),
-                    code("Units", 0.8),
-                    code("Length", 0.8),
-                    words("Runs through", 2.4),
+                    words("Kind", 1.6),
+                    code("From", 2.),
+                    code("Units", 0.7),
+                    code("To", 2.),
+                    code("Units", 0.7),
+                    code("Length", 0.9),
+                    words("Modules", 1.6),
+                    words("Runs through", 1.6),
                 ],
                 cable_rows(document, scope, unit)
                     .into_iter()
+                    .filter(&mut picked)
                     .map(|r| {
                         let between = r.is_between();
                         let to =
@@ -111,7 +129,17 @@ impl Table {
                         Line {
                             colour: Some(r.colour.into()),
                             cable: Some(r.cable),
-                            ..plain(vec![r.label, r.from, r.from_units, to, r.to_units, length, r.route])
+                            ..plain(vec![
+                                r.label,
+                                r.kind,
+                                r.from,
+                                r.from_units,
+                                to,
+                                r.to_units,
+                                length,
+                                r.modules,
+                                r.route,
+                            ])
                         }
                     })
                     .collect::<Vec<_>>(),
@@ -178,7 +206,8 @@ impl Table {
                 (columns, rows.collect())
             }
             Schedule::Between => {
-                let list = areas::cables_between(document, scope, unit);
+                let mut list = areas::cables_between(document, scope, unit);
+                list.retain(&mut picked);
                 let unknown = list.iter().filter(|r| r.length.is_empty()).count();
                 if unknown > 0 {
                     let need = if unknown == 1 { "needs a length" } else { "need a length" };
@@ -186,6 +215,7 @@ impl Table {
                 }
                 let columns = vec![
                     self::words("Label", 0.9),
+                    self::words("Kind", 1.4),
                     self::words("Room", 1.3),
                     code("From", 2.),
                     self::words("Room", 1.3),
@@ -200,6 +230,7 @@ impl Table {
                     cable: Some(r.cable),
                     ..plain(vec![
                         r.label,
+                        r.kind,
                         r.from_area,
                         place(r.from, r.from_rack),
                         r.to_area,
@@ -249,6 +280,23 @@ impl Table {
                     kilowatts(list.watts),
                     list.weight_kg
                 ));
+                let small = list.modules.iter().map(|(name, count)| (name.clone(), "Module", *count));
+                let cables = list.cables.iter().map(|c| {
+                    let name = match c.length_ft {
+                        Some(feet) => {
+                            format!("{}, {}", c.name, format_args!("{} {}", unit.number(feet), unit.short()))
+                        }
+                        None => format!("{}, length not known", c.name),
+                    };
+                    (name, "Cable", c.count)
+                });
+                let small: Vec<Line> = small
+                    .chain(cables)
+                    .map(|(name, kind, count)| {
+                        let none = || "–".to_owned();
+                        plain(vec![count.to_string(), name, kind.to_owned(), none(), none(), none()])
+                    })
+                    .collect();
                 (
                     vec![
                         code("Quantity", 0.7),
@@ -274,24 +322,49 @@ impl Table {
                                 r.price_usd.map_or("–".into(), |p| format!("${p:.0}")),
                             ])
                         })
+                        .chain(small)
                         .collect(),
                 )
             }
         };
-        let mut table = Self { kind, columns, rows, total, additions };
+        let families: Vec<(Family, usize)> = families.into_iter().collect();
+        if only.is_some() && !families.is_empty() {
+            let all: usize = families.iter().map(|(_, n)| n).sum();
+            total = Some(format!("{} of {all}", rows.len()));
+        }
+        let mut table = Self { kind, columns, rows, total, additions, families };
         // One rack's own name on every line says nothing.
         if alone && table.columns.first().is_some_and(|c| c.name == "Rack") {
-            table.columns.remove(0);
-            for row in &mut table.rows {
-                if !row.cells.is_empty() {
-                    row.cells.remove(0);
-                }
+            table.leave_out(0);
+        }
+        // Most racks have no modules, and many no managers. The room goes to the rest.
+        for name in ["Modules", "Runs through"] {
+            let at = table.columns.iter().position(|c| c.name == name);
+            let blank = |i: usize| table.rows.iter().all(|r| r.cells.get(i).is_none_or(|c| c.is_empty()));
+            if let Some(at) = at.filter(|i| !table.rows.is_empty() && blank(*i)) {
+                table.leave_out(at);
             }
         }
         table
     }
 
+    fn leave_out(&mut self, column: usize) {
+        self.columns.remove(column);
+        for row in &mut self.rows {
+            if column < row.cells.len() {
+                row.cells.remove(column);
+            }
+        }
+    }
+
+    fn is_cables(&self) -> bool {
+        matches!(self.kind, Schedule::Cables | Schedule::Between)
+    }
+
     fn nothing(&self) -> &'static str {
+        if !self.families.is_empty() {
+            return "No cable of this kind here. Pick another kind, or all of them.";
+        }
         match self.kind {
             Schedule::Cables => "No cables yet. Drag from one port to another to add one.",
             Schedule::Cords => "No power cords to list. Add a power strip, and each cord finds its outlet.",
@@ -326,6 +399,37 @@ impl RackDesigner {
         cx.notify();
     }
 
+    /// Lists one kind of cable, or all of them.
+    pub fn list_only(&mut self, family: Option<Family>, cx: &mut Context<Self>) {
+        self.listed = family;
+        self.think(cx);
+        cx.notify();
+    }
+
+    fn kind_button(&self, families: &[(Family, usize)], cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let this = cx.entity().downgrade();
+        let listed = self.listed;
+        let mut kinds = vec![(None, "Every kind".to_owned())];
+        kinds.extend(families.iter().map(|(f, n)| (Some(*f), format!("{}  {n}", f.label()))));
+        Button::new("rack-list-kind")
+            .debug_selector(|| "rack-list-kind".into())
+            .outline()
+            .small()
+            .label(listed.map_or("Every kind", Family::label))
+            .dropdown_caret(true)
+            .tooltip("List one kind of cable")
+            .dropdown_menu(move |menu, _, _| {
+                kinds.iter().fold(menu, |menu, (family, name)| {
+                    let (this, family) = (this.clone(), *family);
+                    menu.item(PopupMenuItem::new(name.clone()).checked(family == listed).on_click(
+                        move |_, _, cx| {
+                            let _ = this.update(cx, |this, cx| this.list_only(family, cx));
+                        },
+                    ))
+                })
+            })
+    }
+
     /// Fills in the length of every cable that has none.
     pub fn estimate_lengths(&mut self, cx: &mut Context<Self>) {
         let (mut count, unit) = (0, self.unit);
@@ -353,7 +457,7 @@ impl RackDesigner {
             Some(table) if table.rows.is_empty() => {
                 div().p_4().text_sm().text_color(muted).child(table.nothing()).into_any_element()
             }
-            Some(table) => self.table(table.clone(), cx).into_any_element(),
+            Some(table) => self.table(table.clone(), wide, cx).into_any_element(),
         };
         let grouped = self.has_areas();
         let reach: &[(u8, &str)] = match (grouped, wide) {
@@ -363,10 +467,12 @@ impl RackDesigner {
         };
         // Short names where there is little room, or the lists about areas take some.
         let long = wide && !grouped;
+        // The list about the diagram, and patching from it, take the room of the long names.
+        let named = long && self.alone;
         let mut kinds = vec![
             (Schedule::Cables, "Cables"),
-            (Schedule::Cords, if long { "Power cords" } else { "Cords" }),
-            (Schedule::Sources, if long { "Power strips" } else { "Strips" }),
+            (Schedule::Cords, if named { "Power cords" } else { "Cords" }),
+            (Schedule::Sources, if named { "Power strips" } else { "Strips" }),
             (Schedule::Materials, "Materials"),
         ];
         if grouped {
@@ -374,7 +480,7 @@ impl RackDesigner {
         }
         // The last one is about the diagram, if there is one.
         if !self.alone {
-            kinds.push((Schedule::Compare, if long { "Against the diagram" } else { "Diagram" }));
+            kinds.push((Schedule::Compare, "Diagram"));
         }
         let additions = table.as_ref().map(|t| t.additions.clone()).filter(|a| a.len() > 1);
         let count = table.as_ref().map_or(String::new(), |t| t.rows.len().to_string());
@@ -434,6 +540,12 @@ impl RackDesigner {
                                 .truncate()
                                 .child(table.as_ref().and_then(|t| t.total.clone()).unwrap_or(count)),
                         )
+                        .children(
+                            table
+                                .as_ref()
+                                .filter(|t| t.families.len() > 1 || self.listed.is_some() && t.is_cables())
+                                .map(|t| self.kind_button(&t.families, cx)),
+                        )
                         .child(div().flex_1())
                         .when(long && schedule == Schedule::Cables, |el| {
                             el.child(
@@ -459,6 +571,7 @@ impl RackDesigner {
                         .when_some(additions, |el, ways| {
                             el.child(
                                 Button::new("rack-settle-all")
+                                    .debug_selector(|| "rack-settle-all".into())
                                     .outline()
                                     .small()
                                     .label(format!("Settle all {}", ways.len()))
@@ -490,7 +603,10 @@ impl RackDesigner {
         )
     }
 
-    fn table(&self, table: Rc<Table>, cx: &mut Context<Self>) -> Div {
+    fn table(&self, table: Rc<Table>, wide: bool, cx: &mut Context<Self>) -> Div {
+        let table_kind = table.kind;
+        // The drawing says where a port is. In a narrow list the port itself has to fit.
+        let fits = move |c: &Column| wide || c.name != "Units" || !matches!(table_kind, Schedule::Cables);
         let border = cx.theme().border;
         let head = div()
             .flex()
@@ -500,12 +616,16 @@ impl RackDesigner {
             .px_3()
             .border_b_1()
             .border_color(border)
-            .children(table.columns.iter().enumerate().map(|(i, column)| {
+            .children(table.columns.iter().enumerate().filter(move |(_, c)| fits(c)).map(|(i, column)| {
                 cell(column.share)
-                    .when(i == 0 && matches!(table.kind, Schedule::Cables | Schedule::Between), |el| {
-                        el.pl_5()
-                    })
-                    .child(eyebrow(column.name, cx))
+                    // Over the words, and not over the colour before them.
+                    .child(
+                        div()
+                            .whitespace_nowrap()
+                            .truncate()
+                            .when(i == 0 && table.is_cables(), |el| el.pl_4())
+                            .child(eyebrow(column.name, cx)),
+                    )
             }))
             .when(table.kind == Schedule::Compare, |el| el.child(div().w(px(WAYS)).flex_none()));
         let chosen = self.cable.clone();
@@ -567,33 +687,38 @@ impl RackDesigner {
                                 });
                             })
                         })
-                        .children(table.columns.iter().zip(&row.cells).enumerate().map(
-                            |(i, (column, text))| {
-                                cell(column.share)
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .text_xs()
-                                    .when(column.mono, |el| el.font_family(MONO))
-                                    .children(
-                                        (i == 0)
-                                            .then_some(colour)
-                                            .flatten()
-                                            .map(|c| div().size(px(9.)).flex_none().rounded(px(2.)).bg(c)),
-                                    )
-                                    .children(
-                                        (i == 0)
-                                            .then_some(stands)
-                                            .flatten()
-                                            .map(|c| div().size(px(6.)).flex_none().rounded_full().bg(c)),
-                                    )
-                                    .child(div().min_w_0().truncate().child(if text.is_empty() {
-                                        "–".into()
-                                    } else {
-                                        text.clone()
-                                    }))
-                            },
-                        ))
+                        .children(
+                            table
+                                .columns
+                                .iter()
+                                .zip(&row.cells)
+                                .enumerate()
+                                .filter(|(_, (c, _))| fits(c))
+                                .map(|(i, (column, text))| {
+                                    cell(column.share)
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .text_xs()
+                                        .when(column.mono, |el| el.font_family(MONO))
+                                        .children(
+                                            (i == 0).then_some(colour).flatten().map(|c| {
+                                                div().size(px(9.)).flex_none().rounded(px(2.)).bg(c)
+                                            }),
+                                        )
+                                        .children(
+                                            (i == 0)
+                                                .then_some(stands)
+                                                .flatten()
+                                                .map(|c| div().size(px(6.)).flex_none().rounded_full().bg(c)),
+                                        )
+                                        .child(div().min_w_0().truncate().child(if text.is_empty() {
+                                            "–".into()
+                                        } else {
+                                            text.clone()
+                                        }))
+                                }),
+                        )
                         .when(table.kind == Schedule::Compare, |el| {
                             el.child(
                                 div().w(px(WAYS)).flex_none().flex().justify_end().gap_1().children(buttons),

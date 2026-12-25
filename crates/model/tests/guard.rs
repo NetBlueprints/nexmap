@@ -18,7 +18,8 @@ mod maximal;
 
 /// The fingerprint of each format's shape, as recorded in `tests/shape`. Add a line for
 /// a new format. Never change the line of a format that has been released.
-const FORMATS: &[(u32, u64)] = &[(8, 0xac86_c7b2_c1ba_3ed9), (9, 0xd5fd_789a_6464_20d7)];
+const FORMATS: &[(u32, u64)] =
+    &[(8, 0xac86_c7b2_c1ba_3ed9), (9, 0xd5fd_789a_6464_20d7), (10, 0x4ce0_fbce_6ae3_03a7)];
 
 const WHAT_TO_DO: &str = "
 The shape of a saved project has changed. Files of every released version must go on
@@ -120,6 +121,8 @@ fn the_sample_design_has_every_field() {
         invariants,
         custom_rules,
         enforced_rules,
+        port_layouts,
+        join_choices,
         interfaces,
         assets,
         custom_fields,
@@ -141,6 +144,8 @@ fn the_sample_design_has_every_field() {
         invariants.len(),
         custom_rules.len(),
         enforced_rules.iter().flatten().count(),
+        port_layouts.len(),
+        join_choices.len(),
         interfaces.len(),
         assets.len(),
         custom_fields.len(),
@@ -208,7 +213,9 @@ fn every_format_since_the_first_release_has_a_sample_file() {
 #[test]
 fn no_word_of_a_released_version_is_forgotten() {
     fn words(value: &Value, path: &str, out: &mut BTreeSet<(String, String)>) {
-        const HELD: [&str; 20] = [
+        const HELD: [&str; 22] = [
+            "feed",
+            "redundancy",
             "type",
             "kind",
             "shape",

@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use nexmap_art::Rgb;
 use nexmap_engine::health::HealthReport;
 use nexmap_model::{Arrow, Document, Id, LineStyle, Link, LinkMode, Point, Rect, Routing};
-use nexmap_plan::colour::{ColourView, parse_vlan_list};
+use nexmap_plan::colour::{ColourBy, ColourView, parse_vlan_list};
 
 use super::{Floor, Look, Placed};
 use crate::{
@@ -320,6 +320,11 @@ fn describe(input: &Input, link: &Link, names: &HashMap<i64, &str>) -> Option<La
     }
     if let Some(kind) = filled(link.link_type.as_deref()) {
         first.push(text(short(kind, 20), Font::Sans, look.muted));
+    }
+    // The kind of cable in words, for a print without colour.
+    let cable = input.view.filter(|v| v.by == ColourBy::Cable).and_then(|v| v.links.get(&link.id));
+    if let Some(mark) = cable.and_then(|tag| tag.marks.first()) {
+        first.push(text(mark.text.clone(), Font::SansSemi, look.hue(mark.style)));
     }
     let mut second = Vec::new();
     if let Some(list) = filled(link.vlan.as_deref()) {

@@ -96,6 +96,10 @@ This page lists what [Checks](checking-your-design.md) and Health can say, what 
 
 NexMap does not let you make such a cable. One can come from an older file or an import, and stays until you decide.
 
+### Something belongs in between
+
+*The link from SW-1 to SRV-1 needs something in between. Te1/1/1 is an SFP+ port and eth0 is an RJ45 port.* Note. Choose the link, and under **Needs something in between** pick a module, a converter or another port. The button on the finding puts in the best one. If you know that it is right, choose **Connect as it is**. See [Something in between](rack-cabling.md#something-in-between).
+
 ### Several links use one port
 
 *2 links use the port SW-1 Gi1/0/1.* Warning. A port takes one cable. Choose another port for one of them. For a radio, or a port that stands for many, leave the warning.

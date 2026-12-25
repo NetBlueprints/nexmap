@@ -480,6 +480,11 @@ fn check_links(document: &Document, devices: &Devices, issues: &mut Vec<Issue>) 
         if let Err(misfit) = fit::check_link(document, link) {
             let message = format!("{} joins ports that do not fit. {misfit}", describe(link, devices));
             issues.push(Issue::new(Code::PortMisfit, message, [&link.id]));
+        } else if let Some(between) = fit::link_between(document, link) {
+            let how =
+                if link.as_is == Some(true) { "is connected as it is" } else { "needs something in between" };
+            let message = format!("{} {how}. {}", describe(link, devices), between.why());
+            issues.push(Issue::new(Code::PortBetween, message, [&link.id]));
         }
 
         for (device, port_id) in ends {
@@ -512,6 +517,17 @@ fn check_links(document: &Document, devices: &Devices, issues: &mut Vec<Issue>) 
             let (from, to) = (display_name(a.0), display_name(b.0));
             let message = format!("The rack cable from {from} to {to} joins ports that do not fit. {misfit}");
             issues.push(Issue::new(Code::PortMisfit, message, [&cable.id, &a.0.id, &b.0.id]));
+        } else if let (Some(a), Some(b)) = (port(&cable.a_end), port(&cable.b_end))
+            && let Some(between) = fit::needs_between(a, b, cable.kind.as_ref())
+        {
+            let how = if cable.as_is == Some(true) {
+                "is connected as it is"
+            } else {
+                "needs something in between"
+            };
+            let (from, to) = (display_name(a.0), display_name(b.0));
+            let message = format!("The rack cable from {from} to {to} {how}. {}", between.why());
+            issues.push(Issue::new(Code::PortBetween, message, [&cable.id, &a.0.id, &b.0.id]));
         }
     }
     let mut overloaded: Vec<_> = port_use.into_iter().filter(|(_, (_, count, _))| *count > 1).collect();

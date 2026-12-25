@@ -14,7 +14,10 @@ use std::{
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
 };
 
-use nexmap_engine::ip::{Cidr, parse_ip, parse_ip_with_prefix};
+use nexmap_engine::{
+    fit::{CONNECTORS, Module},
+    ip::{Cidr, parse_ip, parse_ip_with_prefix},
+};
 use nexmap_model::*;
 
 use crate::text::type_label;
@@ -244,6 +247,9 @@ pub fn redact(doc: &Document, options: RedactOptions) -> Redacted {
         let device_type = known(&d.device_type, DeviceType::ALL).unwrap_or(DeviceType::Generic);
         let name = names.next(type_label(&device_type));
         new_names.insert(d.id.clone(), name.clone());
+        // Parts are named within their device only.
+        let parts: HashMap<&Id, Id> = d.parts.iter().map(|p| (&p.id, Id::new())).collect();
+        let part = |id: &Option<Id>| id.as_ref().and_then(|id| parts.get(id).cloned());
         let interfaces = d
             .interfaces
             .iter()
@@ -258,6 +264,9 @@ pub fn redact(doc: &Document, options: RedactOptions) -> Redacted {
                 through_to: ids.opt(&p.through_to),
                 ip: address(&p.ip),
                 notes: None,
+                // Only one of our own, and never somebody's words.
+                module: p.module.as_deref().and_then(Module::find).map(|m| m.key.to_owned()),
+                part_id: part(&p.part_id),
                 other: Other::new(),
             })
             .collect();
@@ -298,6 +307,25 @@ pub fn redact(doc: &Document, options: RedactOptions) -> Redacted {
             status: d.status.as_ref().and_then(|v| known(v, Lifecycle::ALL)),
             z: d.z,
             group_id: d.group_id.as_ref().map(|g| groups.add(g)),
+            parts: d
+                .parts
+                .iter()
+                .filter_map(|p| {
+                    Some(DevicePart {
+                        id: parts.get(&p.id)?.clone(),
+                        side: p.side.as_ref().and_then(|v| known(v, Face::ALL)),
+                        x: p.x,
+                        y: p.y,
+                        rows: p.rows,
+                        watts: p.watts,
+                        feed: p.feed.as_ref().and_then(|v| known(v, PowerFeed::ALL)),
+                        empty: p.empty,
+                        hot_swap: p.hot_swap,
+                        ..DevicePart::new(known(&p.kind, PartKind::ALL)?)
+                    })
+                })
+                .collect(),
+            redundancy: d.redundancy.as_ref().and_then(|v| known(v, Redundancy::ALL)),
             interfaces,
             ..Device::new(device_type, d.x, d.y, layer(&ids, &d.layer_id))
         });
@@ -329,6 +357,7 @@ pub fn redact(doc: &Document, options: RedactOptions) -> Redacted {
             vlan: keep(&l.vlan, is_vlan_list),
             native_vlan: keep(&l.native_vlan, is_vlan_list),
             lacp: keep(&l.lacp, is_channel),
+            as_is: l.as_is,
             ..Link::new(source, target, layer(&ids, &l.layer_id))
         });
     }
@@ -349,7 +378,12 @@ pub fn redact(doc: &Document, options: RedactOptions) -> Redacted {
         };
         if let (Some(a), Some(b)) = (end(&c.a_end), end(&c.b_end)) {
             let colour = Some(c.color.trim()).filter(|c| is_colour(c)).unwrap_or("#64748b");
-            out.rack_cables.insert(RackCable { length_ft: c.length_ft, ..RackCable::new(a, b, colour) });
+            out.rack_cables.insert(RackCable {
+                length_ft: c.length_ft,
+                kind: c.kind.as_ref().and_then(|v| known(v, CableKind::ALL)),
+                as_is: c.as_is,
+                ..RackCable::new(a, b, colour)
+            });
         }
     }
     for (i, v) in doc.views.iter().enumerate() {
@@ -424,6 +458,9 @@ fn is_medium(text: &str) -> bool {
     const MEDIA: &str = " ethernet copper fiber fibre wifi wi-fi wireless dac aoc rj45 rj-45 cat5 cat5e cat6 \
         cat6a cat7 cat8 sfp sfp+ sfp28 qsfp qsfp+ qsfp28 qsfp-dd lc sc om1 om2 om3 om4 om5 os1 os2 smf mmf \
         serial vpn tunnel power console usb coax dsl lte 5g satellite ";
+    if CONNECTORS.iter().any(|(_, words)| words.contains(&text)) {
+        return true;
+    }
     let text = text.to_lowercase();
     !text.contains(char::is_whitespace) && MEDIA.contains(&format!(" {text} ")) && !text.is_empty()
 }

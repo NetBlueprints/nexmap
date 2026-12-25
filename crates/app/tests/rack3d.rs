@@ -390,3 +390,27 @@ fn a_new_note_is_written_on_the_flat_drawing(cx: &mut TestAppContext) {
         assert!(format!("{:?}", s.document().objects.iter().next().unwrap()).contains("Swap on Friday"));
     });
 }
+
+#[gpui_kit::test]
+fn ports_that_take_something_in_between_ask_in_3d_too(cx: &mut TestAppContext) {
+    let mut document = design();
+    document.devices.update("sw", |d| {
+        d.interfaces.iter_mut().for_each(|p| p.kind = Some("SFP+".into()));
+    });
+    document.devices.update("srv", |d| d.interfaces[0].kind = Some("RJ45".into()));
+    let (session, view, cx) = open(document, cx);
+    let (from, to) = (at_port(&view, "sw", 3, cx), at_port(&view, "srv", 0, cx));
+    drag(cx, from, to);
+    drop_at(cx, to);
+    let made = session.read_with(cx, |s, _| s.document().rack_cables.len());
+    assert!(view.read_with(cx, |v, _| v.is_asking()), "{made} cables");
+    cx.simulate_keystrokes("enter");
+    settle(cx);
+    session.read_with(cx, |s, _| {
+        assert_eq!(s.document().rack_cables.len(), 1);
+        assert!(s.document().devices.get("sw").unwrap().interfaces[3].module.is_some());
+    });
+    cx.simulate_keystrokes("secondary-z");
+    settle(cx);
+    session.read_with(cx, |s, _| assert_eq!(s.document().rack_cables.len(), 0));
+}

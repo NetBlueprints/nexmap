@@ -29,6 +29,8 @@ pub struct Fields {
     pub far: bool,
     pub colour: bool,
     pub length: bool,
+    /// What kind of cable it is, and the module it plugs into.
+    pub kind: bool,
     /// What lengths are in.
     pub unit: LengthUnit,
     pub model: bool,
@@ -50,6 +52,7 @@ impl Default for Fields {
             far: true,
             colour: true,
             length: true,
+            kind: true,
             unit: LengthUnit::default(),
             model: true,
             asset_tag: true,
@@ -232,6 +235,8 @@ fn cables(index: &Index, scope: &LabelScope, f: Fields, near_only: bool) -> Vec<
             let name = colour::name(hue);
             facts.push(name[..1].to_uppercase() + &name[1..]);
         }
+        let known = nexmap_rack::joining::facts(index.document, c).filter(|_| f.kind);
+        facts.extend(known.filter(|k| k.kind.is_some()).map(|k| k.words()));
         if let Some(feet) = c.length_ft.filter(|l| f.length && l.is_finite()) {
             facts.push(f.unit.text(feet));
         }
@@ -251,6 +256,11 @@ fn cables(index: &Index, scope: &LabelScope, f: Fields, near_only: bool) -> Vec<
             }
             if !facts.is_empty() {
                 lines.push(LabelLine::new(facts.join("  ")));
+            }
+            let module = d.interface(from.iface_id.as_str()).and_then(|p| p.module.as_deref());
+            if let Some(module) = module.filter(|m| f.kind && !m.trim().is_empty()) {
+                let name = nexmap_engine::fit::Module::find(module).map_or(module, |m| m.name);
+                lines.push(LabelLine::new(clean(name)));
             }
             if f.rack_unit && f.near {
                 lines.extend(index.rack_unit(d));
@@ -304,7 +314,7 @@ fn ports(index: &Index, scope: &LabelScope, f: Fields) -> Vec<Label> {
     let mut out = Vec::new();
     for d in index.scoped(scope).into_iter().filter(|d| d.device_type == DeviceType::PatchPanel) {
         // Its rear side is the same circuit, so only the jack gets a label.
-        for p in d.interfaces.iter().filter(|p| Side::of(p.side.as_ref()) == Side::Front) {
+        for p in d.interfaces.iter().filter(|p| nexmap_rack::parts::own_side(d, p) == Side::Front) {
             // A panel port is named for where its fixed run goes: the cable at the
             // rear. One drawn without a rear only has the cable in the jack.
             let rear = wired_through(d, p).and_then(|r| far_of.get(&(&d.id, &r.id)));
@@ -409,11 +419,25 @@ mod tests {
         let own: Vec<Vec<String>> = all.iter().map(text).filter(|t| t[0] == "X-1").collect();
         assert_eq!(
             own[0],
-            ["X-1", "B-SW  Gi0/1", "To SW01  Gi1/0/2", "Blue  3.05 m", "Rack B  U5", "To Rack A  U10-U11"]
+            [
+                "X-1",
+                "B-SW  Gi0/1",
+                "To SW01  Gi1/0/2",
+                "Blue  Cat 6  3.05 m",
+                "Rack B  U5",
+                "To Rack A  U10-U11"
+            ]
         );
         assert_eq!(
             own[1],
-            ["X-1", "SW01  Gi1/0/2", "To B-SW  Gi0/1", "Blue  3.05 m", "Rack A  U10-U11", "To Rack B  U5"]
+            [
+                "X-1",
+                "SW01  Gi1/0/2",
+                "To B-SW  Gi0/1",
+                "Blue  Cat 6  3.05 m",
+                "Rack A  U10-U11",
+                "To Rack B  U5"
+            ]
         );
     }
 

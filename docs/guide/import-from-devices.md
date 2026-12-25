@@ -19,10 +19,10 @@ You can paste several commands, and several devices, in one go. A saved session 
 | Neighbours and links, with models and addresses | `show cdp neighbors detail` |
 | The same, from other makers | `show lldp neighbors detail` |
 | Only names and ports | `show cdp neighbors`, `show lldp neighbors` |
-| Ports, VLANs and speeds | `show interfaces status` |
+| Ports, VLANs, speeds, connectors and modules | `show interfaces status` |
 | VLAN names | `show vlan brief` |
 | Addresses of ports | `show ip interface brief` |
-| Models and serial numbers | `show inventory`, `show version` |
+| Models, serial numbers and the modules in ports | `show inventory`, `show version` |
 | Which VLAN a port learned addresses in | `show mac address-table` |
 | Hosts and their addresses | `show ip arp`, or `arp -a` on a computer |
 | All of it | `show running-config` |
@@ -42,6 +42,8 @@ VLAN Name                             Status    Ports
 10   Staff                            active    Gi1/0/1, Gi1/0/2
 30   Cameras                          active    Gi1/0/20
 ```
+
+If a pair of ports takes [something in between](rack-cabling.md#something-in-between) and the output does not say what is there, NexMap asks before it imports.
 
 ## Which device is which
 

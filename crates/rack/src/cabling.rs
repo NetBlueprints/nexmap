@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use nexmap_engine::{
     LengthUnit,
-    fit::{self, Connector, Misfit, connector, fits},
+    fit::{self, Answer, Case, Connector, Misfit, cable::Family, connector, fits, fits_directly},
 };
 use nexmap_model::{Device, Document, Id, Interface, Point, PortRef, Rack, RackCable};
 
@@ -13,7 +13,9 @@ use crate::{
     Fleet,
     faceplate::{Detail, Port, face, port_side},
     gear::{Side, Width, is_cable_manager, is_power_port},
+    joining::{facts, legs_of},
     layout::{CHANNEL_MM, Row, UNIT_MM, slot_rect},
+    parts::own_side,
     placement::{Fixing, Slot},
     trace::Wiring,
 };
@@ -256,6 +258,8 @@ pub enum ConnectError {
     NoPort,
     #[error("{device} port {port} already has a cable. Remove it first, or pick another port.")]
     Taken { cable: Id, device: String, port: String },
+    #[error("The two ports are of different kinds, and a panel only passes a cable straight through.")]
+    Panel,
     /// The plugs do not go in both. It says what would.
     #[error(transparent)]
     Misfit(#[from] Misfit),
@@ -280,8 +284,21 @@ fn check_ends(
     for end in [a, b] {
         let device = document.devices.get(end.device_id.as_str()).ok_or(ConnectError::NoPort)?;
         let port = device.interface(end.iface_id.as_str()).ok_or(ConnectError::NoPort)?;
-        let mut others = document.rack_cables.iter().filter(|c| Some(&c.id) != moving);
-        if let Some(cable) = others.find(|c| c.a_end == *end || c.b_end == *end) {
+        let others = document.rack_cables.iter().filter(|c| Some(&c.id) != moving);
+        let here: Vec<&RackCable> = others.filter(|c| c.a_end == *end || c.b_end == *end).collect();
+        if let Some(cable) = here.first() {
+            // The legs of a breakout cable share the port of its large plug.
+            let legs = legs_of(connector(device, port));
+            let far = if end == a { b } else { a };
+            let breaks_out = legs > 1
+                && matches!(
+                    fit::answer_ports(document, end, far),
+                    Answer::Between(b) if matches!(b.case, Case::WideCage | Case::FanOut)
+                );
+            let is_leg = |c: &RackCable| facts(document, c).is_some_and(|f| f.family() == Family::Breakout);
+            if breaks_out && here.len() < legs && here.iter().all(|c| is_leg(c)) {
+                continue;
+            }
             let (device, port) = (device.name.clone(), port.name.clone());
             return Err(ConnectError::Taken { cable: cable.id.clone(), device, port });
         }
@@ -362,9 +379,14 @@ pub fn first_free(device: &Device, used: &HashSet<PortRef>, from: Option<Connect
     let from = from.unwrap_or(Connector::Unknown);
     let clear = |p: &&Interface| connector(device, p) != Connector::Unknown;
     let takes = |c: Connector| fits(c, from) && (from.is_power() || !c.is_power());
+    // One that a plain cable goes in comes before one that takes a module or a converter.
+    let direct = |p: &&Interface| fits_directly(connector(device, p), from);
     let ports = device.interfaces.iter().filter(|p| takes(connector(device, p)));
-    let ports = ports.clone().filter(clear).chain(ports.filter(|p| !clear(p)));
-    ports
+    let known = ports.clone().filter(clear);
+    let (first, later) = (known.clone().filter(direct), known.filter(|p| !direct(p)));
+    first
+        .chain(ports.filter(|p| !clear(p)))
+        .chain(later)
         .map(|p| PortRef { device_id: device.id.clone(), iface_id: p.id.clone() })
         .find(|p| !used.contains(p))
 }
@@ -391,7 +413,18 @@ pub fn following(document: &Document, a: &PortRef, b: &PortRef) -> Vec<(PortRef,
     };
     let used = used_ports(document);
     let pairs = rest(a).into_iter().zip(rest(b));
-    let fits = |a: &PortRef, b: &PortRef| fit::check_ports(document, a, b).is_ok();
+    // Like the first pair: what goes in between those goes in between them all.
+    let sort = |a: &PortRef, b: &PortRef| match fit::answer_ports(document, a, b) {
+        Answer::Fits(_) => Some(None),
+        Answer::Between(between) => Some(Some(between.case)),
+        Answer::No(_) => None,
+    };
+    let first = sort(a, b);
+    // After a module or a converter has gone in, the pair that began fits as it is.
+    let fits = |a: &PortRef, b: &PortRef| {
+        let own = sort(a, b);
+        own.is_some() && (own == first || first == Some(None) || own == Some(None))
+    };
     pairs.filter(|(a, b)| !used.contains(a) && !used.contains(b) && fits(a, b)).collect()
 }
 
@@ -496,7 +529,7 @@ pub fn cable_paths(fleet: &Fleet, row: &Row) -> Vec<CablePath> {
             let slot = Slot::of(device);
             let rect = slot_rect(fleet.racks()[rack], &slot);
             let (left, top) = (cabinet.rect.x + rect.x, cabinet.rect.y + rect.y);
-            let own_side = Side::of(port.side.as_ref());
+            let own_side = own_side(device, port);
             let ports = faces.entry((&device.id, own_side)).or_insert_with(|| {
                 let ports = face(device, own_side, Detail::Full).ports;
                 ports.into_iter().map(|p: Port| (p.id.clone(), p.centre())).collect()

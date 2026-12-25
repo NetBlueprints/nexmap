@@ -3,11 +3,12 @@
 
 use std::collections::{HashMap, HashSet};
 
-use nexmap_engine::fit;
-use nexmap_model::{Airflow, Device, DeviceType, Id};
+use nexmap_engine::fit::{self, Connector, cable::Family, connector};
+use nexmap_model::{Airflow, Device, DeviceType, Id, PortRef};
 
 use crate::{
     Fleet,
+    joining::{facts, legs_of, unsettled},
     trace::{Circuit, Wiring},
 };
 
@@ -21,13 +22,39 @@ pub struct Finding {
 
 /// The code of a cable between ports that no cable joins.
 pub(crate) const MISFIT: &str = "rack-cable-misfit";
+/// A cable between ports that take something in between, which is not there.
+pub(crate) const BETWEEN: &str = "rack-cable-between";
+/// The same, where somebody has said to leave it.
+pub(crate) const AS_IS: &str = "rack-cable-as-is";
+/// A cable that is longer than its kind reaches at its speed.
+pub(crate) const TOO_LONG: &str = "rack-cable-reach";
+/// A cable whose plugs fit two ports that do not speak to each other.
+pub(crate) const CAUTION: &str = "rack-cable-caution";
+/// Notes: worth knowing, and no fault of the rack.
+pub(crate) const NOTES: [&str; 4] = [BETWEEN, AS_IS, TOO_LONG, CAUTION];
 
 /// Checks the cabling. `circuits` are the complete runs, as
 /// [`Wiring::circuits`] gives them.
 pub(crate) fn check_cabling(fleet: &Fleet, wiring: &Wiring, circuits: &[Circuit]) -> Vec<Finding> {
     let mut out = Vec::new();
     let mut found = |code, message: String, objects: Vec<Id>| out.push(Finding { code, message, objects });
-    let graph = Graph::new(circuits, |id| fleet.device(id).is_some_and(passes_frames));
+    // What a cable carries is told by its first port that says so.
+    let carries = |circuit: &Circuit| {
+        let plug = |at: &PortRef| {
+            let device = fleet.device(&at.device_id)?;
+            Some(fit::bare_connector(device, device.interface(at.iface_id.as_str())?))
+        };
+        match [&circuit.a, &circuit.b].into_iter().find_map(|at| match plug(at)? {
+            Connector::Stack(_) => Some(Carries::Stack),
+            Connector::Console(_) | Connector::Usb | Connector::Phone => Some(Carries::NoFrames),
+            _ => None,
+        }) {
+            Some(other) => other,
+            None if circuit.power => Carries::NoFrames,
+            None => Carries::Frames,
+        }
+    };
+    let graph = Graph::new(circuits, carries, |id| fleet.device(id).is_some_and(passes_frames));
 
     for &i in &graph.loops {
         let Circuit { a, b, cables, .. } = &circuits[i];
@@ -66,7 +93,15 @@ pub(crate) fn check_cabling(fleet: &Fleet, wiring: &Wiring, circuits: &[Circuit]
         let ends = [&cable.a_end, &cable.b_end];
         for end in ends {
             let on_port = wiring.cables_on(end);
-            if on_port.len() > 1 && shared.insert(end) {
+            // The legs of a breakout cable share the port of its large plug.
+            let legs = wiring.port(end).map_or(1, |(d, p)| legs_of(connector(d, p)));
+            let breaks_out = || {
+                on_port.len() <= legs
+                    && on_port
+                        .iter()
+                        .all(|c| facts(fleet.document, c).is_some_and(|f| f.family() == Family::Breakout))
+            };
+            if on_port.len() > 1 && !breaks_out() && shared.insert(end) {
                 let port = wiring.port(end).map_or("a missing port", |(_, p)| p.name.as_str());
                 let device = fleet.name(&end.device_id);
                 let objects = on_port.iter().take(20).map(|c| c.id.clone()).collect();
@@ -101,6 +136,36 @@ pub(crate) fn check_cabling(fleet: &Fleet, wiring: &Wiring, circuits: &[Circuit]
         }
         if let Err(misfit) = fit::check(a, b) {
             found(MISFIT, format!("The cable from {from} to {to} cannot be real. {misfit}"), own.clone());
+        } else {
+            // The usual case costs no more than the look at the two connectors.
+            if fit::between::rule(connector(a.0, a.1), connector(b.0, b.1)) != fit::between::Rule::Fits
+                && let Some(between) = unsettled(fleet.document, cable)
+            {
+                let why = between.why();
+                if cable.as_is == Some(true) {
+                    let words = format!("The cable from {from} to {to} is connected as it is. {why}");
+                    found(AS_IS, words, own.clone());
+                } else {
+                    let ways =
+                        between.ways.first().map_or(String::new(), |w| format!(" {}: {}", w.title, w.says));
+                    found(
+                        BETWEEN,
+                        format!("The cable from {from} to {to} needs something in between. {why}{ways}"),
+                        own.clone(),
+                    );
+                }
+            }
+            if let Some(caution) = fit::between::caution_of(a, b) {
+                found(CAUTION, format!("The cable from {from} to {to}: {caution}"), own.clone());
+            }
+            if let Some(long) = facts(fleet.document, cable).and_then(|facts| facts.too_long(cable.length_ft))
+            {
+                found(
+                    TOO_LONG,
+                    format!("The cable from {from} to {to} is too long for its kind. {long}"),
+                    own.clone(),
+                );
+            }
         }
         if let (Some(x), Some(y)) = (a.1.vlan, b.1.vlan)
             && x != y
@@ -145,6 +210,16 @@ pub fn cabling_findings(document: &nexmap_model::Document) -> Vec<Finding> {
     check_cabling(&Fleet::new(document), &wiring, &wiring.circuits())
 }
 
+/// What runs over a cable, as far as the network goes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Carries {
+    Frames,
+    /// It makes one switch of two.
+    Stack,
+    /// Power, a console, a keyboard: nothing that can go round in a ring.
+    NoFrames,
+}
+
 /// Devices joined by data runs. Runs between the same two devices are one edge,
 /// since a bundle is not a loop. Panels are not devices here: a run through one
 /// joins the gear at its ends.
@@ -157,12 +232,21 @@ struct Graph<'a> {
 }
 
 impl<'a> Graph<'a> {
-    fn new(circuits: &'a [Circuit], passes: impl Fn(&Id) -> bool) -> Self {
+    fn new(
+        circuits: &'a [Circuit],
+        carries: impl Fn(&Circuit) -> Carries,
+        passes: impl Fn(&Id) -> bool,
+    ) -> Self {
         let mut index: HashMap<&Id, usize> = HashMap::new();
         let mut ids: Vec<&Id> = Vec::new();
         let mut edges: HashMap<(usize, usize), usize> = HashMap::new();
         let mut order = Vec::new();
-        for (i, circuit) in circuits.iter().enumerate().filter(|(_, c)| !c.power) {
+        let mut stacks = Vec::new();
+        for (i, circuit) in circuits.iter().enumerate() {
+            let what = carries(circuit);
+            if what == Carries::NoFrames {
+                continue;
+            }
             let [a, b] = [&circuit.a.device_id, &circuit.b.device_id].map(|id| {
                 *index.entry(id).or_insert_with(|| {
                     ids.push(id);
@@ -173,6 +257,9 @@ impl<'a> Graph<'a> {
                 continue;
             }
             let edge = (a.min(b), a.max(b));
+            if what == Carries::Stack {
+                stacks.push(edge);
+            }
             let count = edges.entry(edge).or_default();
             if *count == 0 {
                 order.push((edge, i));
@@ -188,6 +275,14 @@ impl<'a> Graph<'a> {
             }
             at
         }
+        // A stack is one switch, so its cables close no ring, and two cables from it to one
+        // other switch are a bundle.
+        for (a, b) in stacks {
+            let (a, b) = (root(&mut parent, a), root(&mut parent, b));
+            parent[a] = b;
+        }
+        let switch: Vec<usize> = (0..ids.len()).map(|i| root(&mut parent, i)).collect();
+        let mut joined = HashSet::new();
         let mut loops = Vec::new();
         for ((a, b), i) in order {
             let runs = edges[&(a, b)];
@@ -195,6 +290,10 @@ impl<'a> Graph<'a> {
             near[b].push((a, runs));
             // A ring needs gear all the way round that hands on whatever it hears.
             if !passes(ids[a]) || !passes(ids[b]) {
+                continue;
+            }
+            let pair = (switch[a].min(switch[b]), switch[a].max(switch[b]));
+            if pair.0 == pair.1 || !joined.insert(pair) {
                 continue;
             }
             let (ra, rb) = (root(&mut parent, a), root(&mut parent, b));
@@ -319,6 +418,25 @@ mod tests {
     }
 
     #[test]
+    fn a_stack_is_one_switch_and_a_console_is_no_network() {
+        // Three units in a ring, of which the first two are joined by these ports.
+        let ring = |kind: &str| {
+            let mut units: Vec<Device> = ["a", "b", "c"].map(switch).into();
+            for unit in &mut units[..2] {
+                unit.interfaces[0].kind = Some(kind.into());
+            }
+            let port = |unit: &str, n: usize| (unit.to_owned(), format!("{unit}-{n}"));
+            let cables = [("a", 0, "b", 0), ("b", 1, "c", 0), ("c", 1, "a", 1)];
+            let cables = cables.iter().enumerate().map(|(i, (a, n, b, m))| {
+                let (a, b) = (port(a, *n), port(b, *m));
+                cable(&i.to_string(), (&a.0, &a.1), (&b.0, &b.1))
+            });
+            count(&codes(units, cables.collect()), "rack-loop")
+        };
+        assert_eq!((ring("RJ45"), ring("StackWise-480"), ring("Console RJ45")), (1, 0, 0));
+    }
+
+    #[test]
     fn a_server_joined_to_two_switches_is_not_a_loop() {
         let server = with_ports(racked("s", Server, 5, 1), 2);
         let cables = vec![
@@ -371,7 +489,7 @@ mod tests {
         };
         assert_eq!(check(Interface { kind: Some("RJ45".into()), ..base.clone() }), Vec::<&str>::new());
         assert_eq!(check(Interface { speed: Some("10G".into()), ..base.clone() }), ["rack-speed-mismatch"]);
-        assert_eq!(check(Interface { kind: Some("sfp+".into()), ..base.clone() }), Vec::<&str>::new());
+        assert_eq!(check(Interface { kind: Some("sfp+".into()), ..base.clone() }), [BETWEEN]);
         assert_eq!(check(Interface { vlan: Some(20), ..base.clone() }), ["rack-vlan-mismatch"]);
         assert_eq!(check(Interface { kind: Some("C13".into()), ..base.clone() }), [MISFIT]);
     }

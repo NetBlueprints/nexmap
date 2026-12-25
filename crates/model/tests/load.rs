@@ -270,7 +270,7 @@ fn files_that_cannot_be_opened_say_why() {
     assert_eq!(error(&with(blank(8), json!({"schemaVersion": "8"})).to_string()), LoadError::NotNexMap);
     assert_eq!(error(&with(blank(8), json!({"schemaVersion": 1.5})).to_string()), LoadError::NotNexMap);
     assert_eq!(error(&with(blank(8), json!({"devices": {}})).to_string()), LoadError::NotNexMap);
-    assert_eq!(error(&blank(SCHEMA_VERSION + 1).to_string()), LoadError::TooNew { schema: 10 });
+    assert_eq!(error(&blank(SCHEMA_VERSION + 1).to_string()), LoadError::TooNew { schema: 11 });
     assert_eq!(error(r#"{"format": "nexmap-protected", "version": 1, "data": ""}"#), LoadError::Protected);
     assert_eq!(error(&"[".repeat(200_000)), LoadError::TooDeep);
     assert_eq!(error(&format!("[{}]", "0,".repeat(10_000_001))), LoadError::TooManyValues);

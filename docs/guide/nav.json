@@ -146,6 +146,11 @@
           "summary": "Cable port to port, follow a run and estimate lengths."
         },
         {
+          "file": "rack-ports.md",
+          "title": "Ports and parts of a device",
+          "summary": "Put supplies, cards and ports on a device, or use a ready-made layout."
+        },
+        {
           "file": "rack-power.md",
           "title": "Power",
           "summary": "Feeds, strips and UPS units, and what a failure does."

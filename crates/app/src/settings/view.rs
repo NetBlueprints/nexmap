@@ -14,6 +14,7 @@ use gpui_kit::{
     *,
 };
 use nexmap_art::Icon;
+use nexmap_rack::{cabling::COLOURS, joining::USUAL_COLOURS};
 
 use super::{
     CableLengths, Density, Grid, LinkArrow, LinkShape, Motion, NameSize, Section, Settings, Spark, TextSize,
@@ -79,6 +80,8 @@ enum What {
     LinkArrow,
     Minimap,
     CableLengths,
+    KindColours,
+    CablesByKind,
     Wheel,
     ZoomSpeed,
     ZoomWay,
@@ -114,7 +117,7 @@ const fn line(
 }
 
 #[rustfmt::skip]
-static LINES: [Line; 27] = {
+static LINES: [Line; 29] = {
     use Section::*;
     [
         line(Appearance, What::Theme, "Theme", "System follows your computer.", "light dark mode look colour"),
@@ -131,6 +134,8 @@ static LINES: [Line; 27] = {
         line(Canvas, What::LinkArrow, "Arrows on new links", "", "direction head style"),
         line(Canvas, What::Minimap, "Map of the design", "In the corner, when part of the drawing is out of sight.", "minimap overview"),
         line(Canvas, What::CableLengths, "Cable lengths", "What the racks, lists, labels and exports show, and what you type.", "metres meters feet unit region measurement imperial metric rack"),
+        line(Canvas, What::KindColours, "Colour new cables by kind", "Press a colour to change it. Cables you already have keep theirs.", "cable colour color fibre copper power dac stacking default rack"),
+        line(Canvas, What::CablesByKind, "Show cables by kind", "Draws every cable in the colour of its kind. The design does not change.", "cable colour color rack fibre copper"),
         line(Pointer, What::Wheel, "Scrolling", "Hold Ctrl, or Command on a Mac, for the other one.", "wheel pan zoom mouse touchpad"),
         line(Pointer, What::ZoomSpeed, "Zoom speed", "How far one turn of the wheel goes.", "faster slower wheel"),
         line(Pointer, What::ZoomWay, "Reverse zoom", "Scrolling up zooms out.", "direction invert natural"),
@@ -180,6 +185,8 @@ pub struct SettingsView {
     /// The settings from before a file was read.
     before: Option<Settings>,
     recording: Option<Recording>,
+    /// The kind of cable whose colour is being chosen.
+    colouring: Option<&'static str>,
     focus: FocusHandle,
     scroll: ScrollHandle,
     _events: Vec<Subscription>,
@@ -246,6 +253,7 @@ impl SettingsView {
             file: None,
             before: None,
             recording: None,
+            colouring: None,
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
             _events: events,
@@ -737,6 +745,12 @@ impl SettingsView {
                 let all = CableLengths::ALL.iter().map(|u| (*u, u.word(), u.label()));
                 self.choices("cable-lengths", label, all, now.cable_lengths, |s, v| s.cable_lengths = v, cx)
             }
+            What::CablesByKind => {
+                self.toggle("cables-by-kind", label, now.cables_by_kind, |s, on| s.cables_by_kind = on, cx)
+            }
+            What::KindColours => {
+                self.toggle("kind-colours", label, now.kind_colours, |s, on| s.kind_colours = on, cx)
+            }
             What::Motion => {
                 let all = Motion::ALL.iter().map(|m| (*m, m.word(), m.label()));
                 self.choices("motion", label, all, now.motion, |s, v| s.motion = v, cx)
@@ -812,6 +826,83 @@ impl SettingsView {
         }
     }
 
+    /// Every kind of cable with its colour, and the colours to choose from for one of them.
+    fn render_cable_colours(&self, cx: &mut Context<Self>) -> Div {
+        let colours = super::with(cx, |s| s.cable_colours());
+        let theme = cx.theme();
+        let (edge, ink, ring, muted) = (theme.border, theme.foreground, theme.ring, theme.muted_foreground);
+        let paint = |hex: &str| crate::rack::hex(hex).unwrap_or(muted);
+        let kinds = USUAL_COLOURS.iter().map(|&(kind, name, _)| {
+            let open = self.colouring == Some(kind);
+            let colour = colours.get(kind).cloned().unwrap_or_default();
+            div()
+                .id(SharedString::from(format!("cable-kind-{kind}")))
+                .debug_selector(move || format!("cable-kind-{kind}"))
+                .role(gpui_kit::Role::Button)
+                .aria_label(format!("Colour of {name}"))
+                .aria_expanded(open)
+                .tab_index(0)
+                .cursor_pointer()
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .px_1p5()
+                .py_0p5()
+                .rounded(px(4.))
+                .border_1()
+                .border_color(if open { ink } else { edge })
+                .focus_visible(|el| el.border_color(ring))
+                .text_xs()
+                .child(div().size(px(12.)).rounded(px(2.)).border_1().border_color(edge).bg(paint(&colour)))
+                .child(name)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.colouring = (this.colouring != Some(kind)).then_some(kind);
+                    cx.notify();
+                }))
+        });
+        let choices = self.colouring.map(|kind| {
+            let usual = USUAL_COLOURS.iter().find(|(key, ..)| *key == kind).map_or("", |(.., c)| *c);
+            let now = colours.get(kind).cloned().unwrap_or_default();
+            let offered = std::iter::once((usual, "The usual one"))
+                .chain(COLOURS.iter().copied().filter(|(c, _)| *c != usual));
+            div().flex().flex_wrap().items_center().gap_1().pt_1().children(offered.map(|(value, name)| {
+                let on = now.eq_ignore_ascii_case(value);
+                div()
+                    .id(SharedString::from(format!("cable-colour-{value}")))
+                    .debug_selector(move || format!("cable-colour-{value}"))
+                    .role(gpui_kit::Role::RadioButton)
+                    .aria_label(name)
+                    .aria_selected(on)
+                    .tab_index(0)
+                    .cursor_pointer()
+                    .p(px(3.))
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_color(if on { ink } else { transparent_black() })
+                    .focus_visible(|el| el.border_color(ring))
+                    .child(div().size(px(18.)).rounded(px(3.)).border_1().border_color(edge).bg(paint(value)))
+                    .tooltip(crate::home::pieces::tip(name))
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        super::change(cx, |s| {
+                            if value == usual {
+                                s.cable_kinds.remove(kind);
+                            } else {
+                                s.cable_kinds.insert(kind.to_owned(), value.to_owned());
+                            }
+                        });
+                        audio::play(Sound::Toggle, cx);
+                    }))
+            }))
+        });
+        div()
+            .pt_2()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(div().flex().flex_wrap().gap_1().children(kinds))
+            .children(choices)
+    }
+
     fn render_line(&self, line: &'static Line, narrow: bool, cx: &mut Context<Self>) -> Div {
         let control = self.control(line, cx);
         let folder = self.folder.as_ref().filter(|_| line.what == What::Folder);
@@ -863,6 +954,7 @@ impl SettingsView {
                                 .text_color(tone.colour(cx)),
                         )
                     })
+                    .when(line.what == What::KindColours, |el| el.child(self.render_cable_colours(cx)))
                     .when_some(trouble, |el, trouble| {
                         el.child(quiet(trouble, cx).mt_1().text_color(Tone::Bad.colour(cx)))
                     }),

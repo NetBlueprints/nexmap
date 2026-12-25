@@ -6,7 +6,7 @@ use std::{
 };
 
 use nexmap_engine::{
-    Code, Issue, fit,
+    Code, Issue, LengthUnit, fit,
     ip::{Cidr, parse_host},
     topology::display_name,
     validate,
@@ -18,6 +18,7 @@ use nexmap_plan::{
     naming::new_name,
     repair::{Change, Repair, plan_vlan_numbers, renumber_vlans},
 };
+use nexmap_rack::joining::{ask_link, pick, settle_all, settle_link};
 
 /// What the button for each finding says, or `None` when a person has to decide.
 pub fn labels(document: &Document, issues: &[Issue]) -> Vec<Option<&'static str>> {
@@ -55,6 +56,7 @@ pub fn labels(document: &Document, issues: &[Issue]) -> Vec<Option<&'static str>
                 Code::MissingPort => "Unassign port",
                 Code::PortMisfit if on_a_link(document, issue) => "Unassign ports",
                 Code::PortMisfit => "Remove the cable",
+                Code::PortBetween => "Put it in",
                 Code::MissingEndpoint => "Remove link",
                 Code::AccessWithSeveralVlans => "Make it a trunk",
                 Code::DuplicateVlan if any(issue, &renumbered) => "Renumber copies",
@@ -192,6 +194,24 @@ pub fn apply(document: &mut Document, issue: &Issue) {
                 let cable = document.rack_cables.get(id.as_str());
                 if cable.is_some_and(|c| fit::check_ports(document, &c.a_end, &c.b_end).is_err()) {
                     document.rack_cables.remove(id.as_str());
+                }
+            }
+        }
+        // What is usual for the pair: a module, a converter or the right cable.
+        Code::PortBetween => {
+            for id in &issue.objects {
+                if let Some(link) = document.links.get(id.as_str()).cloned() {
+                    let first = match ask_link(document, &link) {
+                        Some(fit::Answer::Between(between)) => pick(&between, "").cloned(),
+                        _ => None,
+                    };
+                    if let Some(way) = first {
+                        settle_link(document, id, Some(&way));
+                    }
+                }
+                if document.rack_cables.contains(id.as_str()) {
+                    // One that cannot be put right this way stays as it is, and is named again.
+                    let _ = settle_all(document, std::slice::from_ref(id), "", LengthUnit::default());
                 }
             }
         }

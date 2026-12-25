@@ -5,6 +5,8 @@
 //! changing a field, read docs/FORMAT.md: files of every released version must go on
 //! opening.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -23,7 +25,7 @@ macro_rules! entity {
         }
     )*};
 }
-entity!(Layer, Device, Link, Vlan, Subnet, View, Location, Rack, RackCable, CustomRule);
+entity!(Layer, Device, Link, Vlan, Subnet, View, Location, Rack, RackCable, CustomRule, PortLayout);
 
 /// Declares a closed set of words that tolerates words it does not know, so
 /// opening and saving a newer file keeps them.
@@ -187,6 +189,49 @@ vocabulary! {
         Decommissioned = "decommissioned",
     }
 }
+vocabulary! {
+    /// What a cable is.
+    CableKind {
+        Cat5e = "cat5e",
+        Cat6 = "cat6",
+        Cat6a = "cat6a",
+        Cat8 = "cat8",
+        Om3 = "om3",
+        Om4 = "om4",
+        Om5 = "om5",
+        Os2 = "os2",
+        Dac = "dac",
+        Aoc = "aoc",
+        Breakout = "breakout",
+        Stacking = "stacking",
+        Power = "power",
+        Console = "console",
+        Coax = "coax",
+        Usb = "usb",
+        Phone = "phone",
+    }
+}
+vocabulary! {
+    /// What a part of a device is. Each brings ports of its own, or none.
+    PartKind {
+        /// Ports that are built in.
+        Ports = "ports",
+        Supply = "supply",
+        NetworkCard = "network-card",
+        StorageAdapter = "storage-adapter",
+        Management = "management",
+        Console = "console",
+        Usb = "usb",
+        Stacking = "stacking",
+        Uplinks = "uplinks",
+        LineCard = "line-card",
+        Fans = "fans",
+    }
+}
+vocabulary! {
+    /// How many of its supplies a device can lose and go on.
+    Redundancy { None = "none", OneSpare = "n+1", Double = "n+n" }
+}
 vocabulary! { LinkMode { Access = "access", Trunk = "trunk" } }
 vocabulary! { Arrow { None = "none", End = "end", Both = "both" } }
 vocabulary! { LineStyle { Solid = "solid", Dashed = "dashed" } }
@@ -309,6 +354,81 @@ pub struct Interface {
     pub ip: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notes: Option<String>,
+    /// The module in it, by its key or in somebody's words. Since format 10.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub module: Option<String>,
+    /// The part of the device it belongs to. Since format 10.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part_id: Option<Id>,
+    #[serde(flatten)]
+    pub other: Other,
+}
+
+/// A part of a device, such as a power supply, a card or a block of ports: it has a place
+/// on one side, and goes in and out as one thing with the ports that name it. Since
+/// format 10.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DevicePart {
+    pub id: Id,
+    pub kind: PartKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Absent means front.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub side: Option<Face>,
+    /// Its left and top edge, in millimetres from the top left corner of that side as one
+    /// looks at it. Absent means wherever there is room.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub y: Option<f64>,
+    /// Rows its ports stand in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rows: Option<u8>,
+    /// How its ports are named, such as `Gi1/0/{n}`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pattern: Option<String>,
+    /// What a supply can give.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watts: Option<f64>,
+    /// The feed a supply's cord goes to. Absent means that it is worked out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feed: Option<PowerFeed>,
+    /// The part is out, and a blank covers its place.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub empty: Option<bool>,
+    /// Whether it can be changed while the device runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hot_swap: Option<bool>,
+    #[serde(flatten)]
+    pub other: Other,
+}
+
+impl DevicePart {
+    pub fn is_empty(&self) -> bool {
+        self.empty == Some(true)
+    }
+}
+
+/// The ports and parts of a device, kept under a name to give to others. Since format 10.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PortLayout {
+    pub id: Id,
+    pub name: String,
+    /// The type of device it was made for.
+    #[serde(rename = "type")]
+    pub device_type: DeviceType,
+    /// The height it was made for, in rack units.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ru_span: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub redundancy: Option<Redundancy>,
+    #[serde(default)]
+    pub parts: Vec<DevicePart>,
+    #[serde(default)]
+    pub interfaces: Vec<Interface>,
     #[serde(flatten)]
     pub other: Other,
 }
@@ -412,6 +532,13 @@ pub struct Device {
     pub z: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group_id: Option<Id>,
+    /// What it is built of. Empty for a device whose ports are drawn where such devices
+    /// usually have them. Since format 10.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<DevicePart>,
+    /// How many supplies it can lose. Since format 10.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub redundancy: Option<Redundancy>,
     #[serde(default)]
     pub interfaces: Vec<Interface>,
     #[serde(flatten)]
@@ -419,6 +546,15 @@ pub struct Device {
 }
 
 impl Device {
+    pub fn part(&self, id: &str) -> Option<&DevicePart> {
+        self.parts.iter().find(|p| p.id.as_str() == id)
+    }
+
+    /// The ports of one part, in their order.
+    pub fn ports_of<'a>(&'a self, part: &'a Id) -> impl Iterator<Item = &'a Interface> {
+        self.interfaces.iter().filter(move |p| p.part_id.as_ref() == Some(part))
+    }
+
     pub fn bounds(&self) -> Rect {
         Rect { x: self.x, y: self.y, width: self.width, height: self.height }
     }
@@ -507,6 +643,10 @@ pub struct Link {
     pub lacp: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub circuit_id: Option<String>,
+    /// Somebody chose to join two ports that take something in between without it. Since
+    /// format 10.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub as_is: Option<bool>,
     #[serde(flatten)]
     pub other: Other,
 }
@@ -904,6 +1044,13 @@ pub struct RackCable {
     pub label: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub length_ft: Option<f64>,
+    /// What it is, when somebody has said so. Otherwise its ends tell. Since format 10.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<CableKind>,
+    /// Somebody chose to join two ports that take something in between without it. Since
+    /// format 10.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub as_is: Option<bool>,
     #[serde(flatten)]
     pub other: Other,
 }
@@ -975,6 +1122,13 @@ pub struct Document {
     /// Declared rules whose breaking edits are taken back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enforced_rules: Option<Vec<String>>,
+    /// Ports and parts kept to give to other devices. Since format 10.
+    #[serde(default, skip_serializing_if = "Entities::is_empty")]
+    pub port_layouts: Entities<PortLayout>,
+    /// What to put between two kinds of port without asking again: the way, by the case.
+    /// Since format 10.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub join_choices: BTreeMap<String, String>,
     #[serde(default)]
     pub interfaces: Vec<Value>,
     #[serde(default)]

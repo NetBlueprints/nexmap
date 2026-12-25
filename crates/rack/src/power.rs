@@ -3,7 +3,8 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use nexmap_model::{Device, Document, Id, PowerFeed, Rack};
+use nexmap_engine::fit::{Connector, Flow, connector};
+use nexmap_model::{Device, Document, Id, Interface, PowerFeed, Rack};
 
 use crate::{
     Fleet,
@@ -11,6 +12,7 @@ use crate::{
         Feed, feed_of_source, feeds_of, figure, is_pdu, is_rack_ups, needs_power_cord, plural, positive,
         span_of,
     },
+    parts::{supplies_needed, supplies_of},
 };
 
 /// Many electrical codes cap a continuous load at this share of the rating.
@@ -45,6 +47,8 @@ pub fn rating_label(strip: &Device) -> String {
 #[derive(Clone, Debug, PartialEq)]
 pub struct PowerCord {
     pub device: Id,
+    /// The supply it goes in, for a unit that says what it is built of.
+    pub supply: Option<Id>,
     pub feed: Feed,
     /// `None` when the feed has no free outlet.
     pub plug: Option<Plug>,
@@ -63,6 +67,14 @@ struct Outlet<'a> {
     rank: usize,
     strip: &'a Device,
     port: usize,
+}
+
+/// Whether a port of a strip or a UPS gives power. One that says nothing does.
+pub fn is_outlet(source: &Device, port: &Interface) -> bool {
+    match connector(source, port) {
+        Connector::Power(power) => power.flow != Some(Flow::Inlet),
+        other => other == Connector::Unknown,
+    }
 }
 
 /// The free outlets of one feed, found by height without scanning them all.
@@ -96,10 +108,13 @@ impl<'a> Outlets<'a> {
         for &strip in strips.iter().filter(|s| feed_of_source(s) == feed) {
             let span = f64::from(span_of(strip));
             let top = f64::from(strip.ru.unwrap_or(1)) + span - 0.5;
-            let count = strip.interfaces.len() as f64;
-            for port in 0..strip.interfaces.len() {
+            // An inlet or a network port on it is no place for a cord.
+            let outlets: Vec<usize> =
+                (0..strip.interfaces.len()).filter(|i| is_outlet(strip, &strip.interfaces[*i])).collect();
+            let count = outlets.len() as f64;
+            for (place, port) in outlets.into_iter().enumerate() {
                 // Rounded, so outlets level with each other on two strips count as level.
-                let height = ((top - (port as f64 + 0.5) * span / count) * 1e6).round() / 1e6;
+                let height = ((top - (place as f64 + 0.5) * span / count) * 1e6).round() / 1e6;
                 all.push(Outlet { height, rank: all.len(), strip, port });
             }
         }
@@ -136,26 +151,90 @@ impl<'a> Outlets<'a> {
             };
         self.up[best] = best + 1;
         self.down[best + 1] = best;
-        let Outlet { strip, port, .. } = self.all[best];
+        self.plug(best)
+    }
+
+    fn plug(&self, at: usize) -> Option<Plug> {
+        let Outlet { strip, port, .. } = self.all[at];
         let port = strip.interfaces.get(port)?;
         Some(Plug { strip: strip.id.clone(), port: port.id.clone(), outlet: port.name.clone() })
     }
+
+    /// Takes the outlet that a cord is recorded in.
+    fn take(&mut self, strip: &Id, port: &Id) {
+        let is_it = |o: &Outlet| {
+            o.strip.id == *strip && o.strip.interfaces.get(o.port).is_some_and(|p| p.id == *port)
+        };
+        if let Some(at) = self.all.iter().position(is_it) {
+            if self.up[at] == at {
+                self.up[at] = at + 1;
+            }
+            if self.down[at + 1] == at + 1 {
+                self.down[at + 1] = at;
+            }
+        }
+    }
+}
+
+/// Where the cords go that somebody has cabled: by the port of a supply, the strip or UPS
+/// and the outlet.
+pub type Leads<'a> = HashMap<(&'a Id, &'a Id), (&'a Device, &'a Id)>;
+
+/// The recorded cords of units that say what they are built of.
+pub fn leads(document: &Document) -> Leads<'_> {
+    let mut out = Leads::new();
+    if document.devices.iter().all(|d| d.parts.is_empty()) {
+        return out;
+    }
+    for cable in document.rack_cables.iter() {
+        for (from, to) in [(&cable.a_end, &cable.b_end), (&cable.b_end, &cable.a_end)] {
+            let source = document.devices.get(to.device_id.as_str());
+            if let Some(source) = source.filter(|d| d.device_type == nexmap_model::DeviceType::Ups) {
+                out.insert((&from.device_id, &from.iface_id), (source, &to.iface_id));
+            }
+        }
+    }
+    out
 }
 
 /// Plugs every cord into the free outlet nearest its own height, from the top of
-/// the rack down, so cords run short and level. Never doubles up an outlet.
-fn plan_cords(gear: &[&Device]) -> Vec<PowerCord> {
+/// the rack down, so cords run short and level. Never doubles up an outlet. A cord that is
+/// recorded goes where it is recorded.
+fn plan_cords(gear: &[&Device], leads: &Leads) -> Vec<PowerCord> {
     let mut strips: Vec<&Device> = gear.iter().copied().filter(|d| is_pdu(d)).collect();
     strips.sort_by(|a, b| a.ru.cmp(&b.ru).then_with(|| a.id.cmp(&b.id)));
     let centre = |d: &Device| f64::from(d.ru.unwrap_or(1)) + f64::from(span_of(d) - 1) / 2.;
     let mut units: Vec<&Device> = gear.iter().copied().filter(|d| needs_power_cord(d)).collect();
     units.sort_by(|a, b| centre(b).total_cmp(&centre(a)).then_with(|| a.id.cmp(&b.id)));
 
+    // The cords of each unit: one for each supply, or one for each feed it is on.
+    let mut wanted: Vec<(&Device, Option<Id>, Feed, Option<Plug>)> = Vec::new();
+    for unit in units {
+        let supplies = supplies_of(unit);
+        if supplies.is_empty() {
+            wanted.extend(feeds_of(unit).iter().map(|feed| (unit, None, *feed, None)));
+            continue;
+        }
+        for supply in supplies {
+            let lead = unit.ports_of(&supply.part.id).find_map(|p| leads.get(&(&unit.id, &p.id)));
+            let plug = lead.map(|(source, port)| Plug {
+                strip: source.id.clone(),
+                port: (*port).clone(),
+                outlet: source.interface(port.as_str()).map_or(String::new(), |p| p.name.clone()),
+            });
+            let feed = lead.map_or(supply.feed, |(source, _)| feed_of_source(source));
+            wanted.push((unit, Some(supply.part.id.clone()), feed, plug));
+        }
+    }
     let mut cords = Vec::new();
     for feed in Feed::BOTH {
         let mut outlets = Outlets::new(feed, &strips);
-        for unit in units.iter().filter(|u| feeds_of(u).contains(&feed)) {
-            cords.push(PowerCord { device: unit.id.clone(), feed, plug: outlets.take_nearest(centre(unit)) });
+        for plug in wanted.iter().filter_map(|(.., plug)| plug.as_ref()) {
+            outlets.take(&plug.strip, &plug.port);
+        }
+        for (unit, supply, _, plug) in wanted.iter().filter(|(_, _, on, _)| *on == feed) {
+            let plug = plug.clone().or_else(|| outlets.take_nearest(centre(unit)));
+            cords.push(PowerCord { device: unit.id.clone(), supply: supply.clone(), feed, plug });
         }
     }
     cords
@@ -192,9 +271,9 @@ impl Load {
         Self { feed, normal: 0., failover: 0., rated }
     }
 
-    fn add(&mut self, watts: f64, share: f64) {
+    fn add(&mut self, watts: f64, share: f64, on_failure: f64) {
         self.normal += watts * share;
-        self.failover += watts;
+        self.failover += watts * on_failure;
     }
 
     /// Whether it gives out when the other feed fails.
@@ -258,17 +337,30 @@ pub struct RackPower {
     pub cords: Vec<PowerCord>,
     pub strips: Vec<StripLoad>,
     pub ups: Vec<UpsLoad>,
-    by_device: HashMap<Id, [Option<usize>; 2]>,
+    by_device: HashMap<Id, Vec<usize>>,
+    /// How many of its supplies each unit that has several needs.
+    needs: HashMap<Id, usize>,
 }
 
 impl RackPower {
     /// `gear` is what is mounted in `rack`, as [`Fleet::gear_in`] gives it.
     pub fn new(rack: &Rack, gear: &[&Device]) -> Self {
-        let cords = plan_cords(gear);
-        let mut by_device: HashMap<Id, [Option<usize>; 2]> = HashMap::new();
+        Self::with_leads(rack, gear, &Leads::new())
+    }
+
+    /// The same, with the cords that are recorded: see [`leads`].
+    pub fn with_leads(rack: &Rack, gear: &[&Device], leads: &Leads) -> Self {
+        let cords = plan_cords(gear, leads);
+        let mut by_device: HashMap<Id, Vec<usize>> = HashMap::new();
         for (i, cord) in cords.iter().enumerate() {
-            by_device.entry(cord.device.clone()).or_default()[cord.feed as usize] = Some(i);
+            by_device.entry(cord.device.clone()).or_default().push(i);
         }
+        let needs = gear
+            .iter()
+            .filter(|d| !d.parts.is_empty())
+            .map(|d| (d.id.clone(), supplies_needed(d).max(1)))
+            .filter(|(_, needed)| *needed > 1)
+            .collect();
 
         let mut strips: Vec<StripLoad> = Vec::new();
         let mut strip_at: HashMap<Id, usize> = HashMap::new();
@@ -281,7 +373,7 @@ impl RackPower {
                     name: device.name.clone(),
                     load: Load::new(feed_of_source(device), strip_rating(device)),
                     rating: rating_label(device),
-                    outlets: device.interfaces.len(),
+                    outlets: device.interfaces.iter().filter(|p| is_outlet(device, p)).count(),
                     outlets_used: 0,
                 });
             } else if is_rack_ups(device)
@@ -304,23 +396,41 @@ impl RackPower {
         for device in gear {
             let Some(mine) = by_device.get(&device.id) else { continue };
             let live: Vec<&PowerCord> =
-                mine.iter().flatten().map(|&i| &cords[i]).filter(|c| !modelled || c.plug.is_some()).collect();
+                mine.iter().map(|&i| &cords[i]).filter(|c| !modelled || c.plug.is_some()).collect();
             let (watts, share) = (figure(device.watts), 1. / live.len().max(1) as f64);
-            for cord in live {
+            for cord in &live {
+                // When the other feed fails, the cords on this one share the whole draw.
+                let left = live.iter().filter(|c| c.feed == cord.feed).count().max(1) as f64;
                 if let Some(strip) = cord.plug.as_ref().and_then(|p| strip_at.get(&p.strip)) {
-                    strips[*strip].load.add(watts, share);
+                    strips[*strip].load.add(watts, share, 1. / left);
                     strips[*strip].outlets_used += 1;
                 }
                 if let Some(backing) = ups.get_mut(&cord.feed) {
-                    backing.load.add(watts, share);
+                    backing.load.add(watts, share, 1. / left);
                 }
             }
         }
-        Self { rack: rack.id.clone(), cords, strips, ups: ups.into_values().collect(), by_device }
+        Self { rack: rack.id.clone(), cords, strips, ups: ups.into_values().collect(), by_device, needs }
     }
 
     pub fn cords_of(&self, device: &Id) -> impl Iterator<Item = &PowerCord> {
-        self.by_device.get(device).into_iter().flatten().flatten().map(|&i| &self.cords[i])
+        self.by_device.get(device).into_iter().flatten().map(|&i| &self.cords[i])
+    }
+
+    /// What one supply gives in normal use, and when any one of the others is out. `None`
+    /// for a unit whose draw is not known, and for a supply without power.
+    pub fn supply_load(&self, device: &Device, supply: &Id) -> Option<(f64, f64)> {
+        let watts = positive(device.watts)?;
+        let live: Vec<&PowerCord> = self.cords_of(&device.id).filter(|c| self.is_live(c)).collect();
+        live.iter().find(|c| c.supply.as_ref() == Some(supply))?;
+        let count = live.len() as f64;
+        Some((watts / count, watts / (count - 1.).max(1.)))
+    }
+
+    /// Whether a unit goes on when one of its supplies fails or its cord is pulled.
+    pub fn survives_without(&self, device: &Id, supply: &Id) -> bool {
+        let left = self.cords_of(device).filter(|c| self.is_live(c) && c.supply.as_ref() != Some(supply));
+        left.count() >= self.needs.get(device).copied().unwrap_or(1)
     }
 
     fn is_live(&self, cord: &PowerCord) -> bool {
@@ -392,14 +502,21 @@ impl RackPower {
         }
 
         self.cords_of(device).next()?;
-        let surviving = self.cords_of(device).find(|c| c.feed == other).and_then(|c| c.plug.as_ref());
+        let surviving = self.cords_of(device).filter(|c| c.feed == other).find_map(|c| c.plug.as_ref());
         let strip = surviving.and_then(|p| self.strips.iter().find(|s| s.strip == p.strip));
         let Some(reason) = failure.dark.get(device) else {
             return hold(strip.map_or("stays up".into(), |s| format!("stays up on {}", s.name)));
         };
         fail(match reason {
             DarkReason::Unpowered => "no power even now: none of its cords reaches an outlet".into(),
+            DarkReason::SingleCorded if self.cords_of(device).count() > 1 => {
+                format!("loses power: all its cords are on feed {failed}")
+            }
             DarkReason::SingleCorded => format!("loses power: its only cord is on feed {failed}"),
+            DarkReason::TooFewSupplies => {
+                let needed = self.needs.get(device).copied().unwrap_or(1);
+                format!("loses power: it needs {needed} supplies, and fewer are left on feed {other}")
+            }
             DarkReason::NoStrip => format!("loses power: no PDU on feed {other}"),
             DarkReason::NoOutlet => format!("loses power: no free outlet on feed {other}"),
             DarkReason::UpsOverload => format!("loses power: {}", overloads(&overloaded)),
@@ -427,6 +544,8 @@ pub struct FeedCoverage {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum DarkReason {
     SingleCorded,
+    /// Some of its supplies are left, and it needs more.
+    TooFewSupplies,
     NoStrip,
     NoOutlet,
     UpsOverload,
@@ -497,19 +616,25 @@ impl FeedFailure {
         }
         let other_has_strip = power.strips.iter().any(|s| s.load.feed != failed);
         for (device, cords) in &power.by_device {
-            let cord = |feed: Feed| cords[feed as usize].map(|i| &power.cords[i]);
-            let live = |c: &&PowerCord| power.is_live(c);
-            let survivor = cord(failed.other());
-            let reason = if !cords.iter().flatten().any(|&i| power.is_live(&power.cords[i])) {
+            let cords = || cords.iter().map(|i| &power.cords[*i]);
+            let survivors = || cords().filter(|c| c.feed != failed);
+            let needed = power.needs.get(device).copied().unwrap_or(1);
+            let trips = |c: &&PowerCord| c.plug.as_ref().is_some_and(|p| self.tripped.contains_key(&p.strip));
+            let live = survivors().filter(|c| power.is_live(c));
+            let holding = live.clone().filter(|c| !trips(c)).count();
+            let reason = if cords().filter(|c| power.is_live(c)).count() < needed {
                 Some(DarkReason::Unpowered)
-            } else if survivor.is_none() {
+            } else if survivors().next().is_none() {
                 Some(DarkReason::SingleCorded)
-            } else if let Some(cord) = survivor.filter(live) {
-                let tripped = cord.plug.as_ref().is_some_and(|p| self.tripped.contains_key(&p.strip));
+            } else if live.clone().next().is_some() {
                 if ups_down {
                     Some(DarkReason::UpsOverload)
+                } else if holding >= needed {
+                    None
+                } else if live.clone().any(|c| trips(&c)) {
+                    Some(DarkReason::StripTrips)
                 } else {
-                    tripped.then_some(DarkReason::StripTrips)
+                    Some(DarkReason::TooFewSupplies)
                 }
             } else if other_has_strip {
                 Some(DarkReason::NoOutlet)
@@ -545,6 +670,7 @@ impl FeedFailure {
                 .iter()
                 .map(|(reason, n)| match reason {
                     DarkReason::SingleCorded => format!("{n} single-corded"),
+                    DarkReason::TooFewSupplies => format!("{n} left with too few supplies"),
                     DarkReason::NoStrip => format!("{n} no PDU on feed {}", self.failed.other()),
                     DarkReason::NoOutlet => format!("{n} no free outlet"),
                     DarkReason::UpsOverload => format!("{n} on an overloaded UPS"),
@@ -590,7 +716,11 @@ impl FeedBalance {
         for device in gear {
             let Some(watts) = positive(device.watts).filter(|_| needs_power_cord(device)) else { continue };
             let feeds = feeds_of(device);
-            for feed in feeds {
+            let supplies = supplies_of(device);
+            for supply in &supplies {
+                out.normal[supply.feed as usize] += watts / supplies.len() as f64;
+            }
+            for feed in feeds.iter().filter(|_| supplies.is_empty()) {
                 out.normal[*feed as usize] += watts / feeds.len() as f64;
             }
             *(if feeds.len() == 2 { &mut out.dual_corded } else { &mut out.single_corded }) += 1;
@@ -628,6 +758,8 @@ pub fn plan_balance(rack: &Rack, gear: &[&Device]) -> BalancePlan {
     let mut units: Vec<(&Device, f64, Feed)> = gear
         .iter()
         .filter(|d| needs_power_cord(d) && feeds_of(d).len() == 1)
+        // A supply that names its feed is meant to be there.
+        .filter(|d| supplies_of(d).iter().all(|s| s.part.feed.is_none()))
         .filter_map(|d| Some((*d, positive(d.watts)?, feeds_of(d)[0])))
         .collect();
     let modelled = !power.strips.is_empty();
@@ -744,6 +876,83 @@ mod tests {
         assert_eq!(
             plugs(&[strip("pa", A), strip("pb", B), dual]),
             [("s".into(), Feed::A, "pa:C13-6".into()), ("s".into(), Feed::B, "pb:C13-6".into())]
+        );
+    }
+
+    /// A server with a supply on each named feed, of so many watts each.
+    fn supplied(id: &str, ru: i32, draws: f64, supplies: &[(PowerFeed, f64)]) -> Device {
+        let mut device = Device { watts: Some(draws), ..racked(id, Server, ru, 1) };
+        for (i, (feed, watts)) in supplies.iter().enumerate() {
+            let part = nexmap_model::DevicePart {
+                id: format!("{id}-s{i}").into(),
+                feed: Some(feed.clone()),
+                watts: Some(*watts),
+                side: Some(nexmap_model::Face::Rear),
+                ..nexmap_model::DevicePart::new(nexmap_model::PartKind::Supply)
+            };
+            device.interfaces.push(nexmap_model::Interface {
+                kind: Some("C14 inlet".into()),
+                part_id: Some(part.id.clone()),
+                ..testing::port(&format!("{id}-p{i}"))
+            });
+            device.parts.push(part);
+        }
+        device
+    }
+
+    #[test]
+    fn each_supply_has_a_cord_and_a_share_of_the_load() {
+        let four = supplied("s", 6, 800., &[(A, 500.), (B, 500.), (A, 500.), (B, 500.)]);
+        let all = power(&[strip("pa", A), strip("pb", B), four.clone()]);
+        assert_eq!(all.cords.len(), 4);
+        assert!(all.cords.iter().all(|c| c.plug.is_some() && c.supply.is_some()));
+        let load = |feed| all.strips.iter().find(|s| s.load.feed == feed).unwrap().load.clone();
+        assert_eq!((load(Feed::A).normal, load(Feed::A).failover), (400., 800.));
+        assert_eq!(all.supply_load(&four, &"s-s0".into()), Some((200., 800. / 3.)));
+        // 800 W takes two of these, so it goes on without one, and without a feed.
+        assert!(all.survives_without(&"s".into(), &"s-s0".into()));
+        assert!(fails(&[strip("pa", A), strip("pb", B), four.clone()], Feed::A).dark.is_empty());
+        // At 1200 W it takes three, and one feed leaves two.
+        let hungry = Device { watts: Some(1200.), ..four };
+        let gear = [strip("pa", A), strip("pb", B), hungry];
+        assert_eq!(dark(&fails(&gear, Feed::A)), [("s", DarkReason::TooFewSupplies)]);
+        assert_eq!(
+            fate(&gear, "s", Feed::A).as_deref(),
+            Some("loses power: it needs 3 supplies, and fewer are left on feed B")
+        );
+        assert!(power(&gear).survives_without(&"s".into(), &"s-s1".into()));
+    }
+
+    #[test]
+    fn two_supplies_on_one_feed_are_no_help_when_it_fails() {
+        let gear = [strip("pa", A), strip("pb", B), supplied("s", 6, 100., &[(A, 500.), (A, 500.)])];
+        assert_eq!(dark(&fails(&gear, Feed::A)), [("s", DarkReason::SingleCorded)]);
+        assert_eq!(fate(&gear, "s", Feed::A).as_deref(), Some("loses power: all its cords are on feed A"));
+        assert!(fails(&gear, Feed::B).dark.is_empty());
+        let none = nexmap_model::Redundancy::None;
+        let mut strict = supplied("s", 6, 100., &[(A, 500.), (B, 500.)]);
+        strict.redundancy = Some(none);
+        let gear = [strip("pa", A), strip("pb", B), strict];
+        assert_eq!(dark(&fails(&gear, Feed::B)), [("s", DarkReason::TooFewSupplies)]);
+        assert!(!power(&gear).survives_without(&"s".into(), &"s-s0".into()));
+    }
+
+    #[test]
+    fn a_cord_that_is_cabled_goes_where_it_is_cabled() {
+        let server = supplied("s", 12, 100., &[(A, 500.), (B, 500.)]);
+        let lead = testing::cable("c", ("s", "s-p0"), ("pb", "pb-o12"));
+        let doc = testing::document([rack("r1", 12)], [strip("pa", A), strip("pb", B), server], [lead]);
+        let fleet = Fleet::new(&doc);
+        let power = RackPower::with_leads(fleet.racks()[0], fleet.gear_in("r1"), &leads(&doc));
+        let where_to: Vec<_> = power
+            .cords
+            .iter()
+            .map(|c| (c.supply.clone().unwrap().to_string(), c.feed, c.plug.clone().unwrap().outlet))
+            .collect();
+        assert_eq!(
+            where_to,
+            [("s-s0".into(), Feed::B, "C13-12".into()), ("s-s1".into(), Feed::B, "C13-1".into())],
+            "both are on B now, whatever the supply says"
         );
     }
 

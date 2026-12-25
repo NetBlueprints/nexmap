@@ -1190,7 +1190,11 @@ impl RackDesigner {
             let _ = this.update(cx, |this, cx| {
                 this.edit("Set power feed", cx, |d| {
                     for id in &ids {
-                        d.devices.update(id.as_str(), |d| d.power_feed = Some(feed.clone()));
+                        d.devices.update(id.as_str(), |d| {
+                            d.power_feed = Some(feed.clone());
+                            // Its supplies follow the device again.
+                            d.parts.iter_mut().for_each(|p| p.feed = None);
+                        });
                     }
                 });
                 audio::play(Sound::Toggle, cx);
@@ -1203,7 +1207,13 @@ impl RackDesigner {
         let powered = needs_power_cord(device) || source;
         let mut out = section("Power", cx);
         if powered {
-            let feed = device.power_feed.clone().unwrap_or(PowerFeed::A);
+            let feed = match nexmap_rack::gear::feeds_of(device) {
+                _ if nexmap_rack::parts::supplies_of(device).is_empty() => {
+                    device.power_feed.clone().unwrap_or(PowerFeed::A)
+                }
+                [one] => PowerFeed::from(*one),
+                _ => PowerFeed::Both,
+            };
             out = out.child(self.feed_choice(vec![device.id.clone()], Some(feed), !source, cx));
         }
         if is_pdu(device) {
@@ -1222,7 +1232,9 @@ impl RackDesigner {
         let Some(report) = device.rack_id.as_ref().and_then(|r| work.analysis.rack(r.as_str())) else {
             return out;
         };
-        for cord in report.power.cords_of(&device.id) {
+        out = out.children(super::parts::supply_facts(device, Some(&report.power), cx));
+        let named = !nexmap_rack::parts::supplies_of(device).is_empty();
+        for cord in report.power.cords_of(&device.id).filter(|_| !named) {
             let plug = match &cord.plug {
                 Some(plug) => {
                     let strip = self.floor.device(&plug.strip).map_or("", |d| d.name.as_str());
@@ -1310,6 +1322,22 @@ impl RackDesigner {
         let wired = panel && is_fully_wired(device);
         let device_id = device.id.clone();
         section(title, cx)
+            .child(
+                Button::new("rack-edit-ports")
+                    .debug_selector(|| "rack-edit-ports".into())
+                    .outline()
+                    .small()
+                    .icon(icon(Icon::Port))
+                    .label("Ports and parts")
+                    .tooltip("Its front and back, with supplies, cards and ports to add, move and change")
+                    .on_click(cx.listener({
+                        let id = device.id.clone();
+                        move |this, _, _, cx| {
+                            this.keep_fields(cx);
+                            cx.emit(RackEvent::EditPorts(id.clone()));
+                        }
+                    })),
+            )
             .when(device.interfaces.is_empty(), |el| {
                 el.child(div().text_sm().text_color(muted).child("None"))
             })
@@ -1549,6 +1577,7 @@ impl RackDesigner {
                         .on_click(cx.listener(move |this, _, _, cx| this.reveal(&device, cx)))
                 }),
             )))
+            .children(self.render_cable_kind(id, cx))
             .child(
                 section("Cable", cx)
                     .child(self.pair(

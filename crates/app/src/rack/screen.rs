@@ -482,6 +482,7 @@ fn more(menu: PopupMenu, empty: bool, alone: bool) -> PopupMenu {
 impl Render for RackDesigner {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_fields(window, cx);
+        self.attend_question(window, cx);
         let measured = f32::from(self.root.get().size.width);
         let width = if measured > 0. { measured } else { f32::from(window.viewport_size().width) };
         let (library, inspector) = self.panels(width);
@@ -585,6 +586,7 @@ impl Render for RackDesigner {
         let screen = screen
             .children(self.render_in_hand(cx))
             .children(self.render_dialog(window, cx))
+            .children(self.render_question_card(window, cx))
             .children(self.render_popup());
         self.listen(screen, cx)
     }

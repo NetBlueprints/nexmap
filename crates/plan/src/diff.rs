@@ -15,6 +15,7 @@ use std::{
 
 use nexmap_engine::{
     LengthUnit,
+    fit::{Module, cable},
     rules::{BuiltIn, rule_label},
 };
 use nexmap_model::*;
@@ -509,7 +510,38 @@ fn compare_devices(f: &mut Fields, b: &Device, a: &Device, (old, new): Sides) {
     f.value("ratedVolts", "Rated volts", b.rated_volts, a.rated_volts);
     f.value("ratedPhases", "Rated phases", b.rated_phases, a.rated_phases);
     f.value("ratedWatts", "Rated watts", b.rated_watts, a.rated_watts);
+    f.value("redundancy", "Spare supplies", b.redundancy.as_ref(), a.redundancy.as_ref());
+    compare_parts(f, &b.parts, &a.parts);
     compare_ports(f, &b.interfaces, &a.interfaces);
+}
+
+/// Parts by their ids. Where one stands is how the drawing looks, and not told.
+fn compare_parts(f: &mut Fields, before: &[DevicePart], after: &[DevicePart]) {
+    // The same drawing stands in both, and a design has many of them.
+    if before == after {
+        return;
+    }
+    let named = |p: &DevicePart| match p.name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
+        Some(name) => name.to_owned(),
+        None => p.kind.as_str().replace('-', " "),
+    };
+    let what = |p: &DevicePart| {
+        let mut words = vec![p.kind.as_str().replace('-', " ")];
+        words.extend(p.is_empty().then(|| "empty".to_owned()));
+        words.extend(p.watts.map(|w| format!("{w} W")));
+        words.extend(p.feed.as_ref().map(|feed| format!("feed {feed}")));
+        words.join(", ")
+    };
+    let old: HashMap<&Id, &DevicePart> = before.iter().map(|p| (&p.id, p)).collect();
+    let new: HashSet<&Id> = after.iter().map(|p| &p.id).collect();
+    for part in after {
+        let label = format!("Part {}", named(part));
+        let was = old.get(&part.id).map(|p| what(p)).unwrap_or_default();
+        f.text(&format!("part:{}", part.id), &label, &was, &what(part));
+    }
+    for part in before.iter().filter(|p| !new.contains(&p.id)) {
+        f.text(&format!("part:{}", part.id), &format!("Part {}", named(part)), &what(part), "");
+    }
 }
 
 fn compare_ports(f: &mut Fields, before: &[Interface], after: &[Interface]) {
@@ -550,6 +582,7 @@ fn compare_ports(f: &mut Fields, before: &[Interface], after: &[Interface]) {
         }
         f.opt("kind", "Type", &b.kind, &a.kind);
         f.opt("speed", "Speed", &b.speed, &a.speed);
+        f.opt("module", "Module", &module(b), &module(a));
         f.value("vlan", "VLAN", b.vlan, a.vlan);
         f.opt("ip", "IP", &b.ip, &a.ip);
         f.notes(&b.notes, &a.notes);
@@ -557,6 +590,12 @@ fn compare_ports(f: &mut Fields, before: &[Interface], after: &[Interface]) {
     }
     rows.sort_by(|a, b| natural_cmp(&a.0, &b.0).then_with(|| a.1.field.cmp(&b.1.field)));
     f.0.extend(rows.into_iter().map(|(_, change)| change));
+}
+
+/// A module by its name, or in the words it was typed in.
+fn module(port: &Interface) -> Option<String> {
+    let text = port.module.as_deref()?.trim();
+    Some(Module::find(text).map_or(text, |m| m.name).to_owned())
 }
 
 fn compare_links(f: &mut Fields, b: &Link, a: &Link, (old, new): Sides) {
@@ -615,6 +654,9 @@ fn compare_cables(f: &mut Fields, b: &RackCable, a: &RackCable, (old, new): Side
     let length = |feet: Option<f64>| feet.map(|feet| new.unit.text(feet));
     f.opt("lengthFt", "Length", &length(b.length_ft), &length(a.length_ft));
     f.text("color", "Colour", &b.color.to_lowercase(), &a.color.to_lowercase());
+    let kind = |c: &RackCable| c.kind.as_ref().map(|k| cable::name(k).to_owned());
+    f.opt("kind", "Kind", &kind(b), &kind(a));
+    f.value("asIs", "Left as it is", b.as_is, a.as_is);
 }
 
 fn compare_locations(f: &mut Fields, b: &Location, a: &Location, (old, new): Sides) {

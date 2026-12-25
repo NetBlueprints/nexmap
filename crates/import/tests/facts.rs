@@ -255,3 +255,19 @@ fn neighbour_output_between_other_commands_is_still_read() {
     // The neighbour's software version is not the speaker's.
     assert_eq!(named(&doc, "sw1").model, None);
 }
+
+#[test]
+fn ports_know_their_connector_and_the_module_in_them() {
+    let status = include_str!("fixtures/ios_status.txt");
+    let inventory = "sw1#show inventory\nNAME: \"Te1/1/2\", DESCR: \"SFP-10GBase-LR\"\n\
+        PID: SFP-10G-LR , VID: V02 , SN: ABC1234ABCD\n";
+    let (doc, _) = import(&format!("{status}{inventory}"), &empty());
+    let ports = &named(&doc, "sw1").interfaces;
+    let said = |name: &str| {
+        let port = ports.iter().find(|p| p.name == name).unwrap();
+        (port.kind.as_deref(), port.module.as_deref())
+    };
+    assert_eq!(said("Gi1/0/1"), (Some("RJ45"), None));
+    assert_eq!(said("Te1/1/1"), (Some("SFP+"), Some("10gbase-sr")));
+    assert_eq!(said("Te1/1/2"), (Some("SFP+"), Some("10gbase-lr")));
+}

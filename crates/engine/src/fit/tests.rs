@@ -14,6 +14,16 @@ fn power(flow: Option<Flow>, size: Option<PowerSize>) -> Connector {
     Power(super::Power { flow, size })
 }
 
+const CAGE: Connector = Cage(super::Cage { size: None, fc: false, jack: false });
+const FIBRE: Connector = Fibre(super::Fibre { plug: None, mode: None });
+
+fn sized(size: CageSize) -> Connector {
+    Cage(super::Cage { size: Some(size), fc: false, jack: false })
+}
+fn plug(plug: FibrePlug) -> Connector {
+    Fibre(super::Fibre { plug: Some(plug), mode: None })
+}
+
 const IN: Option<Flow> = Some(Flow::Inlet);
 const OUT: Option<Flow> = Some(Flow::Outlet);
 
@@ -67,20 +77,20 @@ fn network_ports_are_told_apart_as_far_as_they_say() {
         (Server, "Port 1", "", net),
         (Switch, "Te1/1", "", Network { fast: true }),
         (Switch, "xe-0/0/1", "", Network { fast: true }),
-        (Switch, "Hu1/0/1", "", WideCage),
-        (Switch, "x", "QSFP28", WideCage),
-        (Switch, "x", "SFP+", Cage),
-        // An SFP with an RJ45 in it goes in a cage all the same.
-        (Switch, "x", "SFP RJ45", Cage),
+        (Switch, "Hu1/0/1", "", WideCage(None)),
+        (Switch, "x", "QSFP28", WideCage(Some(WideSize::Qsfp28))),
+        (Switch, "x", "SFP+", sized(CageSize::SfpPlus)),
+        // One port that takes either.
+        (Switch, "x", "SFP RJ45", Cage(super::Cage { size: None, fc: false, jack: true })),
         (Switch, "x", "1000BASE-T", Rj45),
-        (Switch, "x", "LC/UPC", Fibre),
-        (PatchPanel, "LC1", "", Fibre),
-        (PatchPanel, "BNC1", "", Coax),
+        (Switch, "x", "LC/UPC", plug(FibrePlug::Lc)),
+        (PatchPanel, "LC1", "", plug(FibrePlug::Lc)),
+        (PatchPanel, "BNC1", "", Coax(None)),
         (PatchPanel, "1", "", net),
-        (Switch, "tty1", "", Console),
-        (Router, "Con 0", "", Console),
+        (Switch, "tty1", "", Console(None)),
+        (Router, "Con 0", "", Console(None)),
         (Server, "x", "USB-C", Usb),
-        (Olt, "PON1", "", Fibre),
+        (Olt, "PON1", "", Fibre(super::Fibre { plug: None, mode: Some(Mode::Single) })),
         (Server, "x", "", Unknown),
         (Generic, "Blue one", "", Unknown),
         (Server, "", "", Unknown),
@@ -93,6 +103,32 @@ fn network_ports_are_told_apart_as_far_as_they_say() {
     assert_eq!(connector(&panel, &port("1", "")), Rj45);
 }
 
+/// Everything on the list is known for what it is, on any device.
+#[test]
+fn every_connector_on_the_list_is_understood() {
+    for (group, words) in CONNECTORS {
+        for word in words {
+            for kind in [Switch, Server, Ups, Generic] {
+                let found = of(kind.clone(), "x", word);
+                let right = match group {
+                    "Network" => matches!(found, Rj45 | Cage(_) | WideCage(Some(_))),
+                    "Fibre" => matches!(found, Fibre(super::Fibre { plug: Some(_), .. })),
+                    "Storage network" => matches!(found, Cage(super::Cage { fc: true, size: Some(_), .. })),
+                    "Console" => matches!(found, Console(Some(_))),
+                    "Stacking" => matches!(found, Stack(_)) && (*word == "Stacking" || found != Stack(None)),
+                    "Power" => {
+                        let flow = if word.contains("inlet") { IN } else { OUT };
+                        matches!(found, Power(p) if p.flow == flow && p.size.is_some())
+                    }
+                    "Coax" => matches!(found, Coax(Some(_))),
+                    _ => matches!(found, Usb | Phone),
+                };
+                assert!(right, "{word} on {kind}: {found:?}");
+            }
+        }
+    }
+}
+
 #[test]
 fn only_what_fits_can_be_joined() {
     let (c13, c14) = (power(OUT, Some(PowerSize::C13)), power(IN, Some(PowerSize::C13)));
@@ -101,9 +137,12 @@ fn only_what_fits_can_be_joined() {
     let wall = power(OUT, Some(PowerSize::Wall));
     let dc = power(IN, Some(PowerSize::Dc));
     let net = Network { fast: false };
+    let (coax, console, wide) = (Coax(None), Console(None), WideCage(None));
     let good = [
         (c13, c14),
         (c19, c20),
+        // A larger outlet feeds a smaller inlet over a cord that is sold for it.
+        (c19, c14),
         (outlet, inlet),
         (c13, inlet),
         (outlet, c20),
@@ -112,44 +151,45 @@ fn only_what_fits_can_be_joined() {
         (wall, c14),
         (wall, c20),
         (Rj45, Rj45),
-        (Rj45, Cage),
-        (Cage, Cage),
-        (Cage, Fibre),
-        (WideCage, Fibre),
-        (WideCage, Cage),
-        (Fibre, Fibre),
+        (Rj45, CAGE),
+        (CAGE, CAGE),
+        (CAGE, FIBRE),
+        (wide, FIBRE),
+        (wide, CAGE),
+        (FIBRE, FIBRE),
         (net, Rj45),
-        (net, Fibre),
-        (net, WideCage),
-        (net, Coax),
-        (Coax, Coax),
-        (Console, Rj45),
-        (Console, Usb),
-        (Console, net),
+        (net, FIBRE),
+        // With a converter.
+        (Rj45, FIBRE),
+        (net, wide),
+        (net, coax),
+        (coax, coax),
+        (console, Rj45),
+        (console, Usb),
+        (console, net),
         (Usb, Usb),
     ];
     let bad = [
         (c13, c13),
         (c14, c14),
         (c13, c20),
-        (c19, c14),
+        (dc, c19),
         (outlet, outlet),
         (inlet, c14),
         (c13, dc),
         (c13, Rj45),
         (c14, net),
-        (some, Cage),
-        (inlet, Fibre),
-        (outlet, Coax),
-        (c13, Console),
+        (some, CAGE),
+        (inlet, FIBRE),
+        (outlet, coax),
+        (c13, console),
         (c14, Usb),
-        (Rj45, Fibre),
-        (Rj45, WideCage),
-        (Coax, Rj45),
-        (Coax, Fibre),
-        (Console, Fibre),
-        (Console, Cage),
-        (Usb, WideCage),
+        (Rj45, wide),
+        (coax, Rj45),
+        (coax, FIBRE),
+        (console, FIBRE),
+        (console, CAGE),
+        (Usb, wide),
     ];
     for (a, b) in good {
         assert!(fits(a, b) && fits(b, a), "{a:?} {b:?}");
@@ -157,7 +197,7 @@ fn only_what_fits_can_be_joined() {
     for (a, b) in bad {
         assert!(!fits(a, b) && !fits(b, a), "{a:?} {b:?}");
     }
-    for any in [c13, c14, c19, some, Rj45, Cage, WideCage, Fibre, Coax, Console, Usb, net, Unknown] {
+    for any in [c13, c14, c19, some, Rj45, CAGE, wide, FIBRE, coax, console, Usb, net, Unknown] {
         assert!(fits(any, Unknown) && fits(Unknown, any), "{any:?}");
     }
 }
@@ -187,13 +227,18 @@ fn a_refusal_says_what_would_work() {
         "C13-1 and C13-2 are both power outlets. Join one of them to a power inlet."
     );
     assert_eq!(
-        say((Ups, "C19-1", ""), (Server, "PSU", "C14")),
-        "C19-1 is a C19 outlet and PSU is a C14 inlet, so the plugs do not match. C19-1 takes a C20 inlet."
+        say((Server, "PSU", "C20"), (Ups, "C13-1", "")),
+        "PSU is a C20 inlet and may draw 16 A. C13-1 is a C13 outlet, made for 10 A. Join PSU to a C19 outlet."
     );
     assert_eq!(
-        say(rj45, (PatchPanel, "3", "LC")),
-        "Gi1/0/1 is an RJ45 port and Two port 3 is a fibre port, and no cable fits both. \
+        say(rj45, (PatchPanel, "3", "BNC")),
+        "Gi1/0/1 is an RJ45 port and Two port 3 is a BNC coax port, and no cable fits both. \
          Join Gi1/0/1 to an RJ45 port, or one that takes an SFP module."
+    );
+    assert_eq!(
+        say((Switch, "Stack 1", "StackWise-480"), (Switch, "Stack 2", "FlexStack")),
+        "Stack 1 is a StackWise-480 stacking port and Stack 2 is a FlexStack stacking port. \
+         Stacking cables only fit their own family. Stack 1 takes another StackWise-480 port."
     );
 }
 

@@ -52,10 +52,12 @@ NexMap says the last three only when you have typed how high the bracket hangs. 
 
 ## What is checked about cabling
 
-- Cables that close a loop between switches. Without spanning tree, a loop floods the network. A server joined to two switches is not a loop.
+- Cables that close a loop between switches. Without spanning tree, a loop floods the network. A server joined to two switches is not a loop, and nor is a stack: its switches count as one.
 - A device, or a single cable, that the cabled network depends on.
 - Ports with more than one cable, and cables to a port that is gone.
 - Cables between ports that do [not fit](rack-cabling.md#what-fits-what), such as a power outlet and a network port. **Remove the cable** takes them out.
+- Cables that take [something in between](rack-cabling.md#something-in-between), such as a module that is not there. A button puts it in, for one or for all of a kind.
+- Cables you connected as they are, and cables that are longer than [their kind reaches](rack-cabling.md#how-far-a-cable-reaches). These three are notes, and do not lower the score.
 - Ends that disagree on speed or VLAN.
 - Cables on gear that is in no rack, and cables between racks without a length.
 - Cables [between rooms](rack-areas.md#cables-between-rooms) whose length is not known.
@@ -65,7 +67,7 @@ NexMap says the last three only when you have typed how high the bracket hangs. 
 
 ## Compare the diagram with the cabling
 
-The diagram says what should be joined. The cables say what is. Choose **Drawn against patched** in the menu with three dots, or **Against the diagram** in the lists.
+The diagram says what should be joined. The cables say what is. Choose **Drawn against patched** in the menu with three dots, or **Diagram** in the lists.
 
 | State | Meaning | What you can do |
 | --- | --- | --- |
@@ -77,6 +79,6 @@ The diagram says what should be joined. The cables say what is. Choose **Drawn a
 | **Not in a rack** | One end is not in a rack, so there is no cabling to compare | Nothing |
 | **Power** | A power cord, which a diagram does not show | Nothing |
 
-**Settle all** adds what is missing on either side, or corrects the ports. It never removes anything. If two lines want one port, it leaves the second for you.
+If a cable takes [something in between](rack-cabling.md#something-in-between), **Patch** asks what. **Settle all** adds what is missing on either side, or corrects the ports. It never removes anything. If two lines want one port, it leaves the second for you.
 
 Gear that is not on the diagram at all has to go there first: see [Put rack gear on the diagram](rack-designer.md#put-rack-gear-on-the-diagram).

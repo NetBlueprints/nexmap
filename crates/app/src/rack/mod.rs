@@ -3,6 +3,7 @@
 
 mod adding;
 mod areas;
+mod between;
 mod bits;
 mod brackets;
 mod changes;
@@ -14,11 +15,15 @@ mod connect;
 mod dialogs;
 mod floor;
 mod inspector;
+#[cfg(feature = "frames")]
+mod kind_shots;
+pub(crate) mod kinds;
 mod library;
 mod notes;
 mod onto;
 mod paint;
 mod palette;
+mod parts;
 mod picture;
 mod room_list;
 mod rooms;
@@ -35,7 +40,12 @@ mod space;
 
 pub use changes::{Changes, ShowChange};
 pub use commands::*;
+#[cfg(feature = "frames")]
+pub use kind_shots::diagram as diagram_of_kinds;
+pub use kinds::Shown;
 pub use onto::{AddToDiagram, Added, Offer};
+pub(crate) use palette::hex;
+pub use parts::PartsEditor;
 pub use picture::{RackRow, Racks, cut_down};
 #[cfg(feature = "frames")]
 pub use shots::{shots, site as hall};

@@ -139,6 +139,9 @@ pub fn handoff(document: &Document, options: &PackageOptions) -> Result<Export, 
     add("documentation.html", document::html(document, &diagram));
     add("documentation.md", document::markdown(document, diagram.stamp()));
     add("inventory.csv", csv::inventory(document, &Scope::Whole));
+    if document.devices.iter().any(|d| !d.interfaces.is_empty()) {
+        add("ports.csv", csv::ports(document, &Scope::Whole));
+    }
     if has_diagram {
         add("links.csv", csv::links(document, &Scope::Whole));
     }
@@ -159,7 +162,7 @@ pub fn handoff(document: &Document, options: &PackageOptions) -> Result<Export, 
         }
         add("racks/power-cords.csv", csv::power_cords(document, all));
         add("racks/power-strips.csv", csv::power_sources(document, all));
-        add("racks/bill-of-materials.csv", csv::bill_of_materials(document, all));
+        add("racks/bill-of-materials.csv", csv::bill_of_materials(document, all, options.unit));
     }
     files.push(("validation-report.txt".into(), validation(document).into_bytes()));
     parts.next();

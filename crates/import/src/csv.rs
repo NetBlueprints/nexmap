@@ -1,16 +1,23 @@
 //! Tables: comma, semicolon or tab separated text, and what its columns mean.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use nexmap_engine::ip::Cidr;
-use nexmap_model::{Device, DeviceType, Document, Id, Lifecycle, Link, LinkMode, Subnet, Vlan};
+use nexmap_engine::{
+    fit::{self, said},
+    iface,
+    ip::Cidr,
+};
+use nexmap_model::{
+    Device, DeviceType, Document, Face, Id, Interface, Lifecycle, Link, LinkMode, Subnet, Vlan,
+};
 
 use crate::{
     ImportError,
     kinds::named_look,
     limits,
+    merge::devices::{describe_values, port_changes},
     names::{NameIndex, NameMatch, describe_ambiguous},
-    preview::{Change, Edit, Group, Plan, grid, new_device},
+    preview::{Change, Edit, Group, Plan, PortValues, grid, new_device},
     text::{count, long, same_text, short, thousands, tidy},
 };
 
@@ -19,6 +26,7 @@ use crate::{
 pub enum TableKind {
     Devices,
     Links,
+    Ports,
     Subnets,
     Vlans,
 }
@@ -54,6 +62,13 @@ pub enum Field {
     Cidr,
     Gateway,
     Zone,
+    Device,
+    Port,
+    Connector,
+    Module,
+    Speed,
+    Address,
+    Side,
 }
 
 impl Field {
@@ -88,6 +103,13 @@ impl Field {
             Self::Cidr => "Range",
             Self::Gateway => "Gateway",
             Self::Zone => "Zone",
+            Self::Device => "Device",
+            Self::Port => "Port",
+            Self::Connector => "Connector",
+            Self::Module => "Module",
+            Self::Speed => "Speed",
+            Self::Address => "Address",
+            Self::Side => "Side",
         }
     }
 }
@@ -165,6 +187,18 @@ const LINKS: Headings = &[
     (Field::Lacp, &["lacp", "lag", "port_channel", "channel_group", "bundle"]),
     (Field::CircuitId, &["circuit_id", "circuit"]),
 ];
+/// The ports of devices, as spreadsheets and the interface list of NetBox have them.
+const PORTS: Headings = &[
+    (Field::Device, &["device", "device_name", "host", "hostname", "switch"]),
+    (Field::Port, &["port", "interface", "port_name", "interface_name", "name"]),
+    (Field::Connector, &["connector", "type", "port_type", "interface_type", "plug", "form_factor"]),
+    (Field::Module, &["module", "transceiver", "optic", "sfp", "module_type"]),
+    (Field::Speed, &["speed", "bandwidth", "rate", "speed_kbps"]),
+    (Field::Vlan, &["vlan", "access_vlan", "untagged_vlan", "native_vlan", "vlan_id"]),
+    (Field::Address, &["address", "ip", "ip_address", "ip_addresses"]),
+    (Field::Side, &["side", "face"]),
+    (Field::Notes, &["notes", "description", "comment", "comments", "label"]),
+];
 const SUBNETS: Headings = &[
     (Field::Cidr, &["cidr", "subnet", "prefix", "network", "range", "ip_range"]),
     (Field::Name, &["name", "description"]),
@@ -181,12 +215,13 @@ const VLANS: Headings = &[
 ];
 
 impl TableKind {
-    pub const ALL: [Self; 4] = [Self::Devices, Self::Links, Self::Subnets, Self::Vlans];
+    pub const ALL: [Self; 5] = [Self::Devices, Self::Links, Self::Ports, Self::Subnets, Self::Vlans];
 
     fn headings(self) -> Headings {
         match self {
             Self::Devices => DEVICES,
             Self::Links => LINKS,
+            Self::Ports => PORTS,
             Self::Subnets => SUBNETS,
             Self::Vlans => VLANS,
         }
@@ -202,6 +237,7 @@ impl TableKind {
         match self {
             Self::Devices => &[Field::Name],
             Self::Links => &[Field::Source, Field::Target],
+            Self::Ports => &[Field::Device, Field::Port],
             Self::Subnets => &[Field::Cidr],
             Self::Vlans => &[Field::Vlan],
         }
@@ -215,6 +251,10 @@ impl TableKind {
             Self::Subnets
         } else if links.contains_key(&Field::Source) && links.contains_key(&Field::Target) {
             Self::Links
+        } else if has(&["device", "device_name", "host", "hostname", "switch"])
+            && has(&["port", "interface", "port_name", "interface_name", "name"])
+        {
+            Self::Ports
         } else if has(&["vlan_id", "vlan"]) && !has(&["management_ip", "ip"]) {
             Self::Vlans
         } else {
@@ -355,6 +395,7 @@ impl Table {
         match self.kind {
             TableKind::Devices => self.plan_devices(&mut plan),
             TableKind::Links => self.plan_links(document, &mut plan),
+            TableKind::Ports => self.plan_ports(document, &mut plan),
             TableKind::Subnets => self.plan_subnets(document, &mut plan),
             TableKind::Vlans => self.plan_vlans(document, &mut plan),
         }
@@ -463,7 +504,15 @@ impl Table {
                 }
                 mode
             });
+            // A port the device has is the port itself, and not only its name.
+            let port = |device: &Device, field| {
+                let key = iface::key(self.cell(row, field)?);
+                let mut found = device.interfaces.iter().filter(|p| iface::key(&p.name) == key);
+                found.next().filter(|_| !key.is_empty()).map(|p| p.id.clone())
+            };
             let link = Link {
+                source_iface_id: port(from, Field::SourcePort),
+                target_iface_id: port(to, Field::TargetPort),
                 name: self.short(row, Field::Name),
                 source_interface: self.short(row, Field::SourcePort),
                 target_interface: self.short(row, Field::TargetPort),
@@ -477,6 +526,125 @@ impl Table {
                 ..Link::new(from.id.clone(), to.id.clone(), Id::from(""))
             };
             plan.changes.push(Change::link(format!("row|{n}"), link, &from.name, &to.name));
+        }
+    }
+
+    /// The ports of devices that are in the design: new ones, and what is said of others.
+    fn plan_ports(&self, document: &Document, plan: &mut Plan) {
+        let names = NameIndex::new(document.devices.iter());
+        let mut virtual_ports = 0;
+        let mut seen: HashSet<(Id, String)> = HashSet::new();
+        let mut added: HashMap<Id, usize> = HashMap::new();
+        for (i, row) in self.rows.iter().enumerate() {
+            let n = i + 1;
+            let (device, name) = (self.cell(row, Field::Device), self.short(row, Field::Port));
+            let (Some(device), Some(name)) = (device, name) else {
+                plan.skip(format!("Row {n} needs a device and a port, so it was skipped."));
+                continue;
+            };
+            let device = match names.find(device) {
+                NameMatch::Found(found) => found,
+                NameMatch::Missing => {
+                    let device = tidy(device, 100);
+                    plan.skip(format!(
+                        "Row {n}: there is no device called {device}, so the port was skipped."
+                    ));
+                    continue;
+                }
+                NameMatch::Ambiguous(matches) => {
+                    let which = describe_ambiguous(device, matches);
+                    plan.skip(format!(
+                        "Row {n}: {which}, so the port was skipped. Give them different names."
+                    ));
+                    continue;
+                }
+            };
+            let connector = self.short(row, Field::Connector);
+            let is_virtual = |c: &String| ["virtual", "bridge", "lag"].iter().any(|w| same_text(w, c));
+            if connector.as_ref().is_some_and(is_virtual) {
+                virtual_ports += 1;
+                plan.skipped += 1;
+                continue;
+            }
+            let key =
+                Some(iface::key(&name)).filter(|k| !k.is_empty()).unwrap_or_else(|| name.to_lowercase());
+            let side = self.cell(row, Field::Side).and_then(|text| {
+                let side = [("front", Face::Front), ("rear", Face::Rear), ("back", Face::Rear)];
+                let found = side.into_iter().find(|(word, _)| same_text(word, text)).map(|(_, side)| side);
+                if found.is_none() {
+                    let text = tidy(text, 60);
+                    plan.notes
+                        .add(format!("Row {n}: \"{text}\" is not front or rear, so it was left blank."));
+                }
+                found
+            });
+            let word = if side == Some(Face::Rear) { "rear" } else { "" };
+            if !seen.insert((device.id.clone(), format!("{key}|{word}"))) {
+                plan.skip(format!("Row {n}: {name} on {} is in the table twice.", device.name));
+                continue;
+            }
+            let said_here = connector.as_deref().and_then(said);
+            let module = self.short(row, Field::Module).map(|text| {
+                let found = fit::Module::find(&text).map(|m| m.key).or(said(&text).and_then(|s| s.module));
+                (found.map_or(text, str::to_owned), found)
+            });
+            // A module that we know says what the port is, if nothing else does.
+            let cage = || said(fit::Module::find(module.as_ref()?.1?)?.name)?.kind;
+            let kind = said_here.as_ref().and_then(|s| s.kind.clone()).or(connector).or_else(cage);
+            let values = PortValues {
+                vlan: self.vlan_number(row, n, plan, "it was left blank").and_then(|v| u16::try_from(v).ok()),
+                speed: self.short(row, Field::Speed).map(|s| speed_of(&s)),
+                ip: self.short(row, Field::Address),
+                notes: self.cell(row, Field::Notes).and_then(long),
+                kind,
+                module: module.map(|(text, _)| text).or(said_here.and_then(|s| s.module.map(str::to_owned))),
+                side,
+            };
+            let own = |p: &&Interface| {
+                iface::key(&p.name) == key || iface::key(&p.name).is_empty() && same_text(&p.name, &name)
+            };
+            let rear = |p: &&Interface| p.side == Some(Face::Rear);
+            // A panel has two ports of one name, and the side tells which.
+            let wants_rear = values.side == Some(Face::Rear);
+            let mut same = device.interfaces.iter().filter(own);
+            let old = same.clone().find(|p| rear(p) == wants_rear).or_else(|| same.next());
+            let id = format!("port|{}|{key}|{word}", device.id);
+            match old {
+                Some(old) => {
+                    for (group, change) in port_changes(&device.id, &id, old, &values, None) {
+                        plan.changes.push(Change {
+                            group,
+                            on: group != Group::Conflict,
+                            section: device.name.clone(),
+                            from: change.from.clone().filter(|_| group != Group::New),
+                            ..change
+                        });
+                    }
+                }
+                None => {
+                    let added = added.entry(device.id.clone()).or_default();
+                    if *added + device.interfaces.len() >= limits::MAX_PORTS {
+                        plan.skip(format!(
+                            "{} has as many ports as it can, so {name} was skipped.",
+                            device.name
+                        ));
+                        continue;
+                    }
+                    *added += 1;
+                    let about = describe_values(&values);
+                    let mut port = Interface::new(name.clone());
+                    values.replace(&mut port);
+                    let to = if about.is_empty() { "New port".to_owned() } else { about };
+                    let edit = Edit::AddPort { device: device.id.clone(), port: Box::new(port) };
+                    plan.changes.push(Change::new(id, Group::New, &device.name, name, to, edit));
+                }
+            }
+        }
+        if virtual_ports > 0 {
+            plan.notes.add(format!(
+                "{} left out, for no cable goes into one.",
+                count(virtual_ports, "virtual port was", "virtual ports were")
+            ));
         }
     }
 
@@ -604,6 +772,14 @@ fn unresolved(ends: &[(String, NameMatch<'_>); 2]) -> String {
         }
     }
     format!("{}, so the link was skipped.{advice}", problems.join(", and "))
+}
+
+/// A speed in the words of a port. NetBox has it in kilobits, as a plain number.
+fn speed_of(text: &str) -> String {
+    match text.parse::<u64>() {
+        Ok(kbps) if kbps >= 1_000_000 => format!("{}G", kbps as f64 / 1e6),
+        _ => iface::normalize_speed(text).unwrap_or_else(|| text.to_owned()),
+    }
 }
 
 /// Plain digits only: "1e1", "0x10" and "10.5" are not VLAN numbers.

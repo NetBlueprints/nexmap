@@ -8,7 +8,7 @@ Save your sheet as CSV, or copy the rows. The first line has to name the columns
 
 NexMap guesses what the rows are and which column holds what. Correct it on the left:
 
-- **Each row is one of your**: Devices, Links, Subnets or VLANs.
+- **Each row is one of your**: Devices, Links, Ports, Subnets or VLANs.
 - **Match the columns**: choose the column for each field, or **None**. A sample from the column stands under it.
 
 **Columns not used** lists the rest. They are not lost from your file. They are only not brought in.
@@ -66,6 +66,32 @@ core-1,Gi1/0/1,fw-1,Gi0/2,copper,1G,"10,20",trunk,Uplink
 | **Name** | name, link, link name |
 
 If a name matches no device, or more than one, the row is skipped and listed under **Left out**.
+
+If two ports a link names are in your design, the link uses them. If some of those pairs take [something in between](rack-cabling.md#something-in-between), NexMap asks once for each case before it imports, and says how many links it is about.
+
+## Ports
+
+Import the devices first. The interface list that NetBox exports as CSV works as it is.
+
+```csv
+Device,Port,Connector,Module,Speed,VLAN,Side,Notes
+core-1,Te1/1/1,SFP+,SFP-10G-SR,10G,,front,To the roof
+core-1,Gi1/0/1,RJ45,,1G,10,front,Printer
+```
+
+| Field | Columns it finds by itself |
+| --- | --- |
+| **Device** (needed) | device, device name, host, hostname, switch |
+| **Port** (needed) | port, interface, port name, interface name, name |
+| **Connector** | connector, type, port type, interface type, plug, form factor. Words such as `RJ45`, `SFP+`, `LC` and `C14 inlet`, and NetBox's, such as `10gbase-x-sfpp`. |
+| **Module** | module, transceiver, optic, sfp, module type. Standards such as `10GBASE-SR` and part names such as `SFP-10G-LR`. |
+| **Speed** | speed, bandwidth, rate |
+| **VLAN** | vlan, access vlan, untagged vlan, native vlan |
+| **Address** | address, ip, ip address |
+| **Side** | side, face. `front` or `rear`. |
+| **Notes** | notes, description, comment, label |
+
+A port the device has already gets what is blank filled in. If the table says something else than your design, that is a **Conflict**, and is not ticked. Virtual ports, bridges and bundles are left out, for no cable goes into one.
 
 ## Subnets and VLANs
 

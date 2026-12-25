@@ -86,9 +86,9 @@ end
             (Changed, "sw1", "Model", Some("C9300"), "C9300-48P"),
             (New, "sw1", "Serial", None, "FCW1111AAAA"),
             (Changed, "sw1", "Management IP", Some("10.0.0.9"), "10.0.0.9/24"),
-            (New, "sw1", "GigabitEthernet1/0/1", None, "“Reception”"),
+            (New, "sw1", "GigabitEthernet1/0/1", None, "RJ45 · “Reception”"),
             (Conflict, "sw1", "Gi1/0/2 VLAN", Some("30"), "20"),
-            (New, "sw1", "Gi1/0/2", None, "100M"),
+            (New, "sw1", "Gi1/0/2", None, "100M · RJ45"),
             (New, "sw1", "mgmt0", None, "New port"),
         ]
     );

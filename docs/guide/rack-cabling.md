@@ -10,7 +10,7 @@ Cable port to port, as it will be in life. NexMap draws each cable along the cab
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/cable-dark.webp"><img src="images/cable-light.webp" alt="A cable being drawn from a switch port, with a line at the top that says to choose the port at the other end"></picture>
 
-Ports in use have a lit ring. Point at a port to see what it is and whether it is free. While you hold a cable, ports it does not fit are faded. If you try one, NexMap says why, and what would work.
+Ports in use have a lit ring. Point at a port to see what it is and whether it is free, and at a cable to see its kind, length, ends and modules. While you hold a cable, ports it does not fit are faded. If you try one, NexMap says why, and what would work.
 
 **Cable tool** (<kbd>W</kbd>) saves you from hitting small ports. While it is on, drag from one device to another, and each takes its first free port that fits.
 
@@ -23,21 +23,89 @@ After you connect two ports, NexMap offers the pair that follows: port 2 to port
 
 **Connect ports** (<kbd>P</kbd>) does it from lists. Pick a port on each side, a label and a colour. Search by device, port or rack. Then choose **Connect**, or **Connect all** for the pairs that follow.
 
-**Patch from the diagram** makes a cable for every link you drew between devices in racks. It uses the ports that the links name, and otherwise free ones that fit each other. It shows you the list first, with the links it could not patch and why. New cables are labelled P-001 and up.
+**Patch from the diagram** makes a cable for every link you drew between devices in racks. It uses the ports that the links name, and otherwise free ones that fit each other. It shows you the list first, with the links it could not patch and why. New cables are labelled P-001 and up. If some take [something in between](#something-in-between), it asks once for all of them, and says how many there are.
 
 ## What fits what
 
 | Port | Takes a cable to |
 | --- | --- |
 | Power outlet | A power inlet of the same size: C13 to C14, C19 to C20. Never a network port or another outlet. |
-| RJ45 | RJ45, or a port that takes an SFP module. Not fibre, and not QSFP. |
-| SFP, SFP+, SFP28 | Fibre, RJ45, or another port for a module. |
-| QSFP and larger | Fibre, or another port for a module. |
-| Fibre, such as LC, SC or MPO | Any other fibre connector, or a port for a module. |
-| Coax | Coax |
-| Console, USB | Each other, and RJ45 |
+| RJ45 | RJ45. An SFP port or fibre with something in between. Not QSFP. |
+| SFP, SFP+, SFP28, SFP56 | Another of them, with a cable whose ends are modules. RJ45, fibre and QSFP with something in between. |
+| QSFP and larger | Another of them. SFP and fibre with something in between. |
+| Fibre, such as LC or SC | The same kind of glass, multimode or single-mode. For two connectors, a cord with both ends is taken. MPO and the other kind of glass take something in between. |
+| Stacking | Stacking of the same family |
+| Coax | The same connector. Two that differ take a lead with both plugs. |
+| Console, USB | Each other, and RJ45, with a warning if that is a network port |
 
 NexMap goes by the port's [**Media**](devices.md#ports), then by its name, then by the device. So `PSU-A`, `Pwr1`, `AC in` and `C14` are power inlets, `C13-1` on a power strip is an outlet, and `Power management` is a network port. So if it takes a port for something else, fill in **Media**. If NexMap cannot tell what a port is, it lets you join it to anything.
+
+## Something in between
+
+Some ports go together only with something between them. An SFP+ port is an empty cage: an RJ45 plug has nothing to go in until a copper module is there. When you join two such ports, NexMap asks **What goes in between?**, best answer first, with its limits:
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/between-dark.webp"><img src="images/between-light.webp" alt="A cable was let go on an RJ45 port. A small card says that the other end is an SFP28 port, and offers a copper module, a media converter, another port or to connect it as it is"></picture>
+
+| Ports | What can go in between |
+| --- | --- |
+| SFP and RJ45 | A copper module, 1G or 10G. A media converter. Another port that fits. |
+| SFP and SFP | A direct-attach cable (DAC) for short runs, an active optical cable (AOC), or fibre with a module at both ends |
+| SFP or QSFP and fibre | The module for that glass |
+| QSFP and SFP | A breakout cable, one plug to four, or a QSFP to SFP adapter |
+| Fibre and RJ45 | A media converter |
+| Multimode and single-mode fibre | A mode converter |
+| MPO and LC | A fan-out cord |
+| Two coax connectors that differ | A lead with both plugs |
+
+Choose with the arrow keys and <kbd>Enter</kbd>, or click and choose **Connect**. Escape calls it off. Everything you choose is real: a module is in the port, a converter is a small device beside the gear that needs power, and all of it is in the [materials](rack-handoff.md#lists). **Another port** joins the free one that fits, instead of the one you tried.
+
+- **Connect as it is** adds nothing. The cable is marked, and the [suggestions](rack-checks.md) go on naming it.
+- **Do this from now on in this design, and do not ask** does the same for ports like these. With nothing selected, the rack's details list such choices under **Done without asking**. **Ask again** takes one back.
+
+Between two SFP or QSFP ports nothing is missing yet, so the last answer is **Decide later**: NexMap takes it for the usual kind.
+
+If you join many at once, there is one question, and the answer is for all of them.
+
+A cable you have already says **Needs something in between** in its details, with the same answers. Opening an older design changes nothing in it. The suggestions only name such cables, and one press puts them right.
+
+### What does not go together
+
+Some pairs have no answer, and NexMap says why: a power outlet and a network port, RJ45 and a QSFP port, a 10 A outlet and the inlet of a 16 A device, stacking ports of two families.
+
+Others go together by their plugs and still do not work, and NexMap warns you: a console or telephone port and a network port, or a Fibre Channel port and a network one.
+
+## Kinds of cable
+
+Each kind has a form of its own, so that you can tell them apart on the screen, in 3D, on paper and without colour.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/kinds-dark.webp"><img src="images/kinds-light.webp" alt="The back of a rack with stacking cables, power cords, a console cable and others, each drawn differently, and the key that names them"></picture>
+
+| Kind | How it is drawn |
+| --- | --- |
+| **Copper**: Cat 5e, Cat 6, Cat 6A, Cat 8 | Plain, with a clear plug and its latch |
+| **Fibre**: OM3, OM4, OM5, OS2 | Thin, with two small plugs side by side |
+| **DAC** | Thick, with a light line, and long metal ends |
+| **AOC** | Thin like fibre, with metal ends |
+| **Breakout** | Two dark lines, and metal ends |
+| **Stacking** | Wide and flat |
+| **Power cord** | The thickest, with a block that says A or B for its [feed](rack-power.md) |
+| **Console** | Dashes along it |
+| **Coax** | A light middle and round ends |
+| **USB**, **Telephone** | Thin, with a metal end or a latch |
+
+NexMap works the kind out from the two ports. Choose another under **Kind** in the cable's details, or **Work it out from its ends** to go back.
+
+### The key
+
+**Key of the cables** (<kbd>K</kbd>) lists the kinds you see, with how many there are of each.
+
+- Click a kind to show only that one. Click it again to show all.
+- The eye beside it makes a kind faint, then hides it, then brings it back.
+- **Colour by kind** draws every cable in the colour of its kind. The design does not change. **Show their own colours** goes back.
+
+The lists under **Schedules** can be cut down to one kind too.
+
+## Old cables that do not fit
 
 Cables from older files that do not fit stay as they are. The [suggestions](rack-checks.md) list them, with a button to remove them.
 
@@ -50,7 +118,7 @@ A patch panel's front port is wired to a rear port, where the building's cable e
 
 ## Change a cable
 
-Click it. The details have its **Label**, **Length** and **Colour**, and say which cable managers it **Runs through**.
+Click it. The details have its **Label**, **Kind**, **Length** and **Colour**, and say which cable managers it **Runs through**.
 
 | To | Do this |
 | --- | --- |
@@ -79,8 +147,26 @@ Lengths are in metres, or in feet where people use feet. **Cable lengths** in th
 
 A cable [between rooms](rack-areas.md#cables-between-rooms) gets no estimate: NexMap cannot tell how far apart two rooms are. Measure the way it takes, and type it.
 
+### How far a cable reaches
+
+NexMap notes a cable that is longer than its kind allows at the speed of its ports:
+
+| Kind | Reaches |
+| --- | --- |
+| Cat 5e, Cat 6, Cat 6A | 100 m. Cat 6 only 55 m at 10G, and Cat 5e does no more than 5G. |
+| Cat 8 | 30 m at 25G and 40G |
+| DAC | 7 m at 10G and 40G, 5 m at 25G and 100G, 3 m at 400G |
+| AOC | 100 m |
+| OM3, OM4 | 300 m and 400 m at 10G, 70 m and 100 m at 100G |
+| OS2 | 10 km. A module may allow less. |
+| A 10G copper module | 30 m |
+
+A maker may sell longer ones that work. It is a note, and nothing is refused.
+
 A cable between racks that has no length is a finding, because it is the one most often ordered wrong.
 
 ## Colours
 
-There are nine: blue, sky, green, yellow, orange, red, purple, grey and white. Give each kind of link its own, and let NexMap [write the legend](rack-handoff.md#notes-on-the-drawing).
+A new cable gets the colour of its kind: blue for copper, aqua for multimode fibre, yellow for single-mode, and so on. Change these colours, or turn this off, under **Colour new cables by kind** in the [settings](settings.md#canvas). A colour you choose for a cable stays.
+
+There are nine to choose from: blue, sky, green, yellow, orange, red, purple, grey and white. Let NexMap [write the legend](rack-handoff.md#notes-on-the-drawing).

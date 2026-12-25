@@ -112,6 +112,7 @@ impl RackDesigner {
                         .on_click(cx.listener(|this, _, _, cx| this.fix_safe(cx))),
                 ),
         );
+        out = out.children(self.render_remembered(cx));
         if suggestions.is_empty() {
             return out.child(
                 div()

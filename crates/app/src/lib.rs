@@ -30,3 +30,4 @@ pub mod theme;
 pub mod transfer;
 pub mod ui;
 pub mod updates;
+mod ways;

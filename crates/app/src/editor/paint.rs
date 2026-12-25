@@ -17,7 +17,7 @@ use nexmap_model::{CanvasObject, Document, Id, ObjectContent, Point, Rect};
 use nexmap_plan::{
     align::{Axis, Guide},
     blast::Blast,
-    colour::{ColourView, LinePattern, Matches, Tag},
+    colour::{ColourBy, ColourView, LinePattern, Matches, Tag},
     reach::Reach,
 };
 
@@ -609,6 +609,16 @@ fn paint_wires(pen: &mut Pen, look: &Look, visible: &Rect, paper: Paper, cx: &mu
             let mut middle = pen.point(at);
             middle.y = pen.rect(area).origin.y;
             pen.text(label.clone(), middle, style, cx);
+        }
+        // The kind of cable in words, so that it is told without the colour.
+        let cable = overlay.colour.as_ref().filter(|c| c.by == ColourBy::Cable);
+        if let Some(mark) = cable.and_then(|c| c.links.get(&wire.id)?.marks.first()) {
+            // Off the middle where the link's own label is.
+            let t = if wire.label.is_some() && place.is_some() { 0.3 } else { 0.5 };
+            let mut at = pen.point(along(&wire.path, t));
+            at.y -= size * 0.7;
+            let ink = if strong { paper.ink } else { paper.tint(Ink::Hue(mark.style.hue)) };
+            pen.text(mark.text.clone().into(), at, Type { colour: ink, ..style }, cx);
         }
         if overlay.colour.is_none() {
             let half = wire.strands.len().div_ceil(2).max(1) as f64;

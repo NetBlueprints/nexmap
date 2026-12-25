@@ -214,6 +214,7 @@ commands! {
         "Show the racks as a table" Rack Nothing "space power weight units list" => e::ShowRackTable;
         "Show the places" Location Nothing "sites buildings floors rooms rows locations tree" => e::ShowPlaces;
         "Starter configuration" Terminal Nothing "config cli commands ios junos device" => e::ShowConfig;
+        "Ports and parts of the device" Port Selection "edit compose power supply card module template layout" => e::EditPorts;
         "Make labels" QrLabel Nothing "print cable port device sticker tape" => e::MakeLabels;
         "Show health" Health Nothing "score resilience redundancy single points of failure" => e::ShowHealth;
         "Show the rules" Rule Nothing "promises invariants" => e::ShowRules;
@@ -230,6 +231,7 @@ commands! {
         "Colour by location" ColourBy Nothing "color room building" => e::ColourByLocation;
         "Colour by status" ColourBy Nothing "color" => e::ColourByStatus;
         "Colour by vendor" ColourBy Nothing "color maker" => e::ColourByVendor;
+        "Colour by cable" ColourBy Nothing "color kind fibre copper dac" => e::ColourByCable;
         "Colour by nothing" ColourBy Nothing "color off plain" => e::NoColours;
         "Show or hide the library" SidebarLeft Nothing "panel devices sidebar" => e::ToggleLibrary;
         "Show or hide the inspector" SidebarRight Nothing "panel details sidebar" => e::ToggleInspector;
@@ -282,6 +284,8 @@ commands! {
         "Clone this rack" Rack Nothing "duplicate copy cabinet" => rack::CloneRack;
         "Cable tool" Connect Nothing "patch lead wire draw connect" => rack::UseCableTool;
         "Connect ports" Port Nothing "cable patch list choose join" => rack::ConnectPorts;
+        "Ports and parts of a device" Port Selection "edit compose power supply card module template layout" => rack::EditPorts;
+        "Key of the cables" ColourBy Nothing "legend kinds copper fibre power dac show hide" => rack::ShowKinds;
         "Continue the run of cables" Cable Nothing "next repeat more ports" => rack::ContinueRun;
         "Wire a patch panel front to back" PatchPanel Selection "pass through faces couple" => rack::WirePanel;
         "Patch from the diagram" Cable Nothing "links cables make add" => rack::PatchFromDiagram;

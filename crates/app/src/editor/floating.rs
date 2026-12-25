@@ -622,6 +622,9 @@ impl Canvas {
                 .bg(ink.opacity(if pattern == LinePattern::Dotted { 0.1 } else { 0.35 }))
         };
         let mut rows: Vec<AnyElement> = Vec::new();
+        let cables = view.by == ColourBy::Cable;
+        let members = if cables { "links" } else { "devices" };
+        let counted = |g: &nexmap_plan::colour::Group| if cables { g.links } else { g.devices };
         for g in &view.groups {
             let ink = Ink::Hue(g.style.hue).on(dark);
             let on = self.picks.contains(g.key.as_str());
@@ -631,10 +634,10 @@ impl Canvas {
             };
             rows.push(
                 line(g.key.clone().into(), on, cx)
-                    .aria_label(format!("{label}, {} devices", g.devices))
+                    .aria_label(format!("{label}, {} {members}", counted(g)))
                     .child(swatch(ink, g.style.line))
                     .child(div().truncate().child(label))
-                    .child(count(g.devices))
+                    .child(count(counted(g)))
                     .into_any_element(),
             );
         }

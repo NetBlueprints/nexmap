@@ -10,6 +10,7 @@ use nexmap_rack::{
     budget::rack_budget,
     cabling::{CablePath, cable_paths},
     faceplate::{Detail, Faceplate, Light, Material, face_seen},
+    joining::{Colours, Mark, marks},
     layout::{
         CABINET_END_MM, OFF_WALL_MM, Row, UNIT_MM, arms, cabinet_size, device_rect, frame_height, hanging,
         hung, unit_top,
@@ -22,7 +23,7 @@ use nexmap_rack::{
 };
 
 use crate::{
-    Export, ExportError,
+    Export, ExportError, cables,
     colour::{self, BODY, INK, MUTED, WHITE, mix},
     diagram::notes,
     draw::{Affine, Anchor, Drawing, Item, Paint, Text},
@@ -45,6 +46,8 @@ pub struct ElevationOptions {
     pub ground: Option<Rgb>,
     /// What the lengths of cables between areas are in.
     pub unit: LengthUnit,
+    /// The colour of each kind of cable, to draw them by kind and not in their own.
+    pub by_kind: Option<Colours>,
     /// Who drew it, for the foot of a page. Empty when nobody is to be named.
     pub author: String,
 }
@@ -57,6 +60,7 @@ impl Default for ElevationOptions {
             names: true,
             ground: Some(WHITE),
             unit: LengthUnit::default(),
+            by_kind: None,
             author: String::new(),
         }
     }
@@ -135,46 +139,53 @@ fn faceplate(face: &Faceplate, at: Rect, items: &mut Vec<Item>) {
             paint: Paint::fill(lit),
         });
     }
+    for tag in &face.tags {
+        let rect = shift(tag.rect);
+        let ink = if tag.dark { WHITE } else { BODY };
+        let text = Text::new(rect.x, rect.y + rect.height / 2. + 1.6, 4.6, &tag.text);
+        items.push(Item::Text(text.colour(ink).fit(rect.width)));
+    }
     items.push(Item::Rect { rect: at, radius: 1.5, paint: Paint::line([0x4a; 3], 1.3) });
 }
 
-/// Where every cable runs, worked out once for all racks.
+/// Where every cable runs and what it is, worked out once for all racks.
 #[derive(Default)]
 struct Cables {
     row: Row,
     paths: Vec<CablePath>,
+    marks: HashMap<Id, Mark>,
+    by_kind: Option<Colours>,
 }
 
 impl Cables {
-    fn new(fleet: &Fleet) -> Self {
+    fn new(fleet: &Fleet, by_kind: Option<&Colours>) -> Self {
         let row = Row::new(fleet);
         let paths = cable_paths(fleet, &row);
-        Self { row, paths }
+        Self { row, paths, marks: marks(fleet.document), by_kind: by_kind.cloned() }
     }
 
-    /// The cables that stay on one face of a rack. A run to another rack is in the
-    /// schedule instead: a line that leaves the picture helps nobody.
-    fn lines(&self, fleet: &Fleet, rack: &Rack, view: Side) -> Vec<Item> {
-        let mut items = Vec::new();
+    /// The cables that stay on one face of a rack, along their way in it. A run to another
+    /// rack is in the schedule instead: a line that leaves the picture helps nobody.
+    fn on(&self, fleet: &Fleet, rack: &Rack, view: Side) -> Vec<(Vec<Point>, Mark, Rgb)> {
         let Some(home) = self.row.cabinets.iter().find(|c| c.rack == rack.id).map(|c| c.rect) else {
-            return items;
+            return Vec::new();
         };
-        for path in &self.paths {
+        let one = |path: &CablePath| {
             let inside = path.points.first().is_some_and(|p| home.contains(*p));
             let cable = fleet.document.rack_cables.get(path.cable.as_str());
-            let Some(cable) = cable.filter(|_| inside && !path.overhead && path.sides == [view; 2]) else {
-                continue;
-            };
-            let points: Vec<Point> =
-                path.points.iter().map(|p| Point { x: p.x - home.x, y: p.y - home.y }).collect();
-            let hue = colour::or(Some(&cable.color), [0x6b, 0x72, 0x80]);
-            let shade = mix(hue, colour::BLACK, 0.45);
-            items.push(Item::line(&points, Paint::line(shade, 6.4)));
-            items.push(Item::line(&points, Paint::line(hue, 4.2)));
-            let ends = [points.first(), points.last()].into_iter().flatten();
-            items.extend(ends.map(|p| Item::dot(*p, 4.6, Paint::fill(hue).edge(shade, 1.2))));
-        }
-        items
+            let cable = cable.filter(|_| inside && !path.overhead && path.sides == [view; 2])?;
+            let mark = *self.marks.get(&path.cable)?;
+            let points = path.points.iter().map(|p| Point { x: p.x - home.x, y: p.y - home.y }).collect();
+            Some((points, mark, cables::hue(&cable.color, &mark, self.by_kind.as_ref())))
+        };
+        self.paths.iter().filter_map(one).collect()
+    }
+
+    fn lines(&self, fleet: &Fleet, rack: &Rack, view: Side) -> Vec<Item> {
+        self.on(fleet, rack, view)
+            .iter()
+            .flat_map(|(run, mark, hue)| cables::cable(run, mark, *hue))
+            .collect()
     }
 }
 
@@ -633,7 +644,8 @@ fn draw_racks(fleet: &Fleet, racks: &[&Rack], options: &ElevationOptions, frame:
         Frame::Room => 56.,
     };
     let full = racks.len() <= MOST_RACKS_IN_FULL;
-    let cables = if options.cables && full { Cables::new(fleet) } else { Cables::default() };
+    let cables =
+        if options.cables && full { Cables::new(fleet, options.by_kind.as_ref()) } else { Cables::default() };
     let tallest = racks.iter().map(|r| cabinet_size(r).1 + gap(r)).fold(0., f64::max);
     let mut notes: Vec<Vec<Note>> = racks.iter().map(|r| notes_on(fleet.document, r)).collect();
     let reaches: Vec<[f64; 4]> = racks.iter().zip(&notes).map(|(r, n)| reach(n, cabinet_size(r))).collect();
@@ -753,6 +765,15 @@ fn draw_racks(fleet: &Fleet, racks: &[&Rack], options: &ElevationOptions, frame:
     }
     rooms.append(&mut items);
     let mut items = rooms;
+    let faces: &[Side] = if options.rear { &[Side::Front, Side::Rear] } else { &[Side::Front] };
+    let seen = racks.iter().flat_map(|rack| faces.iter().flat_map(|side| cables.on(fleet, rack, *side)));
+    let kinds = cables::kinds(seen.map(|(_, mark, hue)| (mark, hue)));
+    let left = PADDING + if framed { 0. } else { RULER };
+    let (key, high) = cables::key(&kinds, x - APART - left);
+    if high > 0. {
+        items.push(Item::placed(Affine::shift(left, floor + foot + 30.), None, key));
+        foot += 30. + high;
+    }
     let mut view =
         Rect { x: 0., y: 0., width: (x - APART + PADDING).max(480.), height: floor + PADDING + foot };
     if racks.is_empty() {
@@ -1229,6 +1250,7 @@ fn packet_pages(
                     tick(),
                     Cell { text: colour::name(hue).to_owned(), swatch: Some(hue) },
                     r.label.into(),
+                    r.kind.into(),
                     r.from.into(),
                     if one_rack { String::new() } else { r.from_rack }.into(),
                     r.from_units.into(),
@@ -1237,6 +1259,7 @@ fn packet_pages(
                     r.to_units.into(),
                     r.vlan.into(),
                     length.into(),
+                    r.modules.into(),
                     r.route.into(),
                 ]
             })
@@ -1245,6 +1268,7 @@ fn packet_pages(
             Column::mono("Done"),
             Column::text("Colour"),
             Column::mono("Label"),
+            Column::text("Kind"),
             Column::mono("From"),
             Column::mono("Rack"),
             Column::mono("Unit"),
@@ -1253,6 +1277,7 @@ fn packet_pages(
             Column::mono("Unit"),
             Column::mono("VLAN"),
             Column::mono("Length"),
+            Column::text("Modules"),
             Column::text("Through"),
         ];
         flow.table(&columns, &rows);
@@ -1314,6 +1339,35 @@ fn packet_pages(
         ];
         flow.table(&columns, &rows);
     }
+    if !materials.modules.is_empty() {
+        flow.section("Modules", "What goes into the ports before the cables do.");
+        let rows: Vec<Vec<Cell>> = materials
+            .modules
+            .iter()
+            .map(|(name, count)| vec![count.to_string().into(), name.clone().into()])
+            .collect();
+        flow.table(&[Column::mono("Quantity"), Column::text("Module")], &rows);
+    }
+    if !materials.cables.is_empty() {
+        let all = materials.cables.iter().map(|c| c.count).sum();
+        flow.section(
+            "Cables to bring",
+            &format!("{} in all, by kind and length.", names::plural(all, "cable")),
+        );
+        let rows: Vec<Vec<Cell>> = materials
+            .cables
+            .iter()
+            .map(|c| {
+                let length = c.length_ft.map(|feet| format!("{} {}", unit.number(feet), unit.short()));
+                vec![
+                    c.count.to_string().into(),
+                    c.name.clone().into(),
+                    length.unwrap_or_else(|| "not known".into()).into(),
+                ]
+            })
+            .collect();
+        flow.table(&[Column::mono("Quantity"), Column::text("Cable"), Column::mono("Length")], &rows);
+    }
     pages.append(&mut flow.pages);
     sheet::number(&mut pages, stamp, 0);
     pages
@@ -1345,14 +1399,16 @@ mod tests {
     #[test]
     fn a_rack_shows_only_the_cables_that_stay_in_it() {
         let d = office();
-        let ends = |rack| {
-            let options = ElevationOptions { rear: false, names: false, ..Default::default() };
-            let drawing = elevation(&d, Scope::Rack(rack), &options);
-            let svg = svg::write(&drawing, Fonts::Named);
-            ["#06b6d4", "#f59e0b"].map(|colour| svg.matches(&format!("fill=\"{colour}\"")).count())
+        let fleet = Fleet::new(&d);
+        let cables = Cables::new(&fleet, None);
+        let seen = |rack: &str| {
+            let rack = d.racks.get(rack).unwrap();
+            let drawn = cables.on(&fleet, rack, Side::Front);
+            [[0x06, 0xb6, 0xd4], [0xf5, 0x9e, 0x0b]]
+                .map(|c| drawn.iter().filter(|(.., hue)| *hue == c).count())
         };
         // Two uplinks and no server cables in the first rack, the reverse in the second.
-        assert_eq!((ends("ra"), ends("rb")), ([4, 0], [0, 4]));
+        assert_eq!((seen("ra"), seen("rb")), ([2, 0], [0, 2]));
     }
 
     #[test]
@@ -1406,6 +1462,7 @@ mod tests {
             names: false,
             cables: false,
             ground: None,
+            by_kind: None,
             unit: LengthUnit::Metres,
             author: String::new(),
         };
@@ -1571,5 +1628,22 @@ mod tests {
         assert!(
             !elevation_pdf(&d, Scope::Area(None), &ElevationOptions::default(), Paper::A4).bytes.is_empty()
         );
+    }
+
+    #[test]
+    fn each_kind_of_cable_has_a_form_and_a_place_in_the_key() {
+        let mut d = office();
+        let one = |d: &Document, options: &ElevationOptions| elevation(d, Scope::All, options);
+        let plain = one(&d, &ElevationOptions::default());
+        assert!(words(&plain).contains(&"CABLES"));
+        let id = d.rack_cables.iter().find(|c| c.kind.is_none()).map(|c| c.id.clone()).unwrap();
+        d.rack_cables.update(id.as_str(), |c| c.kind = Some(nexmap_model::CableKind::Aoc));
+        // Told apart without colour: the same cable in the same colour is drawn another way.
+        assert_ne!(one(&d, &ElevationOptions::default()).items, plain.items);
+        let none = ElevationOptions { cables: false, ..ElevationOptions::default() };
+        assert!(!words(&one(&d, &none)).contains(&"CABLES"));
+        let by_kind = Some(nexmap_rack::joining::usual_colours());
+        let kinds = ElevationOptions { by_kind, ..ElevationOptions::default() };
+        assert_ne!(one(&d, &kinds).items, one(&d, &ElevationOptions::default()).items);
     }
 }

@@ -61,6 +61,8 @@ codes! {
     MissingPort = "dangling-interface", Warning;
     OverloadedPort = "oversubscribed-interface", Warning;
     PortMisfit = "port-misfit", Warning;
+    /// Two ports that are joined and take a module or a converter in between.
+    PortBetween = "port-between", Info;
 
     RackCollision = "rack-ru-collision", Error;
     RackOverflow = "rack-ru-overflow", Warning;

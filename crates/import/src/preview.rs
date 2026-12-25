@@ -4,7 +4,8 @@ use std::collections::{HashMap, HashSet};
 
 use nexmap_engine::fit::check_link_among;
 use nexmap_model::{
-    CanvasObject, Device, DeviceType, Document, Id, Interface, Layer, Link, LinkMode, MAX_COORD, Subnet, Vlan,
+    CanvasObject, Device, DeviceType, Document, Face, Id, Interface, Layer, Link, LinkMode, MAX_COORD,
+    Subnet, Vlan,
 };
 
 use crate::{
@@ -46,6 +47,11 @@ pub struct PortValues {
     pub speed: Option<String>,
     pub ip: Option<String>,
     pub notes: Option<String>,
+    /// The connector, in the words that are recorded with a port.
+    pub kind: Option<String>,
+    /// The module in it.
+    pub module: Option<String>,
+    pub side: Option<Face>,
 }
 
 /// New values for a link. Blank fields are left as they are.
@@ -469,7 +475,15 @@ fn apply_edit(document: &mut Document, edit: &Edit, layer: &Id, applied: &mut Ap
 
 impl PortValues {
     fn of(port: &Interface) -> Self {
-        Self { vlan: port.vlan, speed: port.speed.clone(), ip: port.ip.clone(), notes: port.notes.clone() }
+        Self {
+            vlan: port.vlan,
+            speed: port.speed.clone(),
+            ip: port.ip.clone(),
+            notes: port.notes.clone(),
+            kind: port.kind.clone(),
+            module: port.module.clone(),
+            side: port.side.clone(),
+        }
     }
 
     /// These values, with blanks filled from `other`.
@@ -479,6 +493,9 @@ impl PortValues {
             speed: self.speed.or(other.speed),
             ip: self.ip.or(other.ip),
             notes: self.notes.or(other.notes),
+            kind: self.kind.or(other.kind),
+            module: self.module.or(other.module),
+            side: self.side.or(other.side),
         }
     }
 
@@ -488,6 +505,9 @@ impl PortValues {
         port.speed = self.speed.or_else(|| port.speed.take());
         port.ip = self.ip.or_else(|| port.ip.take());
         port.notes = self.notes.or_else(|| port.notes.take());
+        port.kind = self.kind.or_else(|| port.kind.take());
+        port.module = self.module.or_else(|| port.module.take());
+        port.side = self.side.or_else(|| port.side.take());
     }
 }
 

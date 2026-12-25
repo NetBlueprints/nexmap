@@ -55,13 +55,14 @@ pub fn analyse(document: &Document, focus: Focus) -> Analysis {
     let comparison = compare(&fleet, circuits);
     let lanes = Lanes::new(&fleet);
     let counts = CableCounts::new(&fleet, &cabling);
+    let leads = crate::power::leads(document);
 
     let racks: Vec<RackReport> = fleet
         .racks()
         .iter()
         .map(|rack| {
             let gear = fleet.gear_in(rack.id.as_str());
-            let (budget, power) = (rack_budget(rack, gear), RackPower::new(rack, gear));
+            let (budget, power) = (rack_budget(rack, gear), RackPower::with_leads(rack, gear, &leads));
             let [findings, cables, unmeasured] = counts.of(&rack.id);
             let health = Health::new(gear, &budget, &power, findings, cables, unmeasured);
             RackReport { rack: rack.id.clone(), budget, power, health }
@@ -92,7 +93,8 @@ impl<'a> CableCounts<'a> {
                 counts[2] += usize::from(cable.length_ft.is_none());
             }
         }
-        for finding in findings {
+        // A note says what to order or to check, and is no fault of the rack.
+        for finding in findings.iter().filter(|f| !crate::checks::NOTES.contains(&f.code)) {
             let mut racks = HashSet::new();
             for object in &finding.objects {
                 match fleet.document.rack_cables.get(object.as_str()) {

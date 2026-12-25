@@ -22,6 +22,7 @@ use crate::{
         frame_height, hanging, slot_rect,
     },
     mounting,
+    parts::own_side,
     placement::{Fixing, Slot, height_of},
 };
 
@@ -943,7 +944,7 @@ impl Room {
         let device = document.devices.get(at.device_id.as_str())?;
         let port = device.interface(at.iface_id.as_str())?;
         let unit = self.units.iter().find(|u| u.id == at.device_id)?;
-        let number = unit.faces[usize::from(Side::of(port.side.as_ref()) == Side::Rear)];
+        let number = unit.faces[usize::from(own_side(device, port) == Side::Rear)];
         let face = self.faces.get(number as usize)?;
         let drawn = face.drawing.ports.iter().find(|p| p.id == at.iface_id)?;
         Some(PortPlace {

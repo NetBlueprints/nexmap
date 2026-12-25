@@ -394,6 +394,7 @@ impl ExportWindow {
                 ("label-far", "Far end", |f| &mut f.far),
                 ("label-colour", "Colour", |f| &mut f.colour),
                 ("label-length", "Length", |f| &mut f.length),
+                ("label-kind", "Kind and module", |f| &mut f.kind),
                 ("label-unit", "Rack and unit", |f| &mut f.rack_unit),
             ],
             labels::Kind::Devices => &[

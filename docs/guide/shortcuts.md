@@ -127,6 +127,7 @@ These work in the network diagram.
 | Show the racks as a table | - | - |
 | Show the places | - | - |
 | Starter configuration | - | - |
+| Ports and parts of the device | - | - |
 | Make labels | - | - |
 | Show health | - | - |
 | Show the rules | - | - |
@@ -143,6 +144,7 @@ These work in the network diagram.
 | Colour by location | - | - |
 | Colour by status | - | - |
 | Colour by vendor | - | - |
+| Colour by cable | - | - |
 | Colour by nothing | - | - |
 | Show or hide the library | <kbd>Ctrl</kbd>+<kbd>B</kbd> | <kbd>Cmd</kbd>+<kbd>B</kbd> |
 | Show or hide the inspector | <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>B</kbd> | <kbd>Cmd</kbd>+<kbd>Option</kbd>+<kbd>B</kbd> |
@@ -194,6 +196,8 @@ These work in the rack designer, in 3D too.
 | Clone this rack | - | - |
 | Cable tool | <kbd>W</kbd> | <kbd>W</kbd> |
 | Connect ports | <kbd>P</kbd> | <kbd>P</kbd> |
+| Ports and parts of a device | <kbd>E</kbd> | <kbd>E</kbd> |
+| Key of the cables | <kbd>K</kbd> | <kbd>K</kbd> |
 | Continue the run of cables | <kbd>.</kbd> | <kbd>.</kbd> |
 | Wire a patch panel front to back | - | - |
 | Patch from the diagram | - | - |

@@ -1135,13 +1135,13 @@ mod tests {
                 let name = port.name.as_str();
                 let want = match gear.device_type {
                     DeviceType::Ups => found.is_power(),
-                    DeviceType::PatchPanel if name.starts_with("BNC") => found == Coax,
+                    DeviceType::PatchPanel if name.starts_with("BNC") => matches!(found, Coax(_)),
                     DeviceType::PatchPanel if name.starts_with(|c: char| c.is_ascii_digit()) => found == Rj45,
-                    DeviceType::PatchPanel => found == Fibre,
-                    _ if name.starts_with("tty") => found == Console,
-                    _ if name.starts_with("Hu") => found == WideCage,
+                    DeviceType::PatchPanel => matches!(found, Fibre(_)),
+                    _ if name.starts_with("tty") => matches!(found, Console(_)),
+                    _ if name.starts_with("Hu") => matches!(found, WideCage(_)),
                     // Channels and KVM ports are of many shapes.
-                    _ => matches!(found, Network { .. } | Fibre | Cage | Unknown),
+                    _ => matches!(found, Network { .. } | Fibre(_) | Cage(_) | Unknown),
                 };
                 assert!(want, "{} {name}: {found:?}", gear.key);
                 assert!(

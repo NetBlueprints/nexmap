@@ -12,6 +12,7 @@ use std::{
 };
 
 use gpui_kit::{App, Keystroke, TestAppContext};
+use nexmap_engine::fit::cable::Family;
 use nexmap_engine::{Code, rules::BuiltIn};
 use nexmap_export::{config::Syntax, labels};
 use nexmap_import::{Command as Output, Format, TableKind};
@@ -432,6 +433,7 @@ fn heading(code: Code) -> &'static str {
         Code::MissingPort => "A link uses a port that is gone",
         Code::OverloadedPort => "Several links use one port",
         Code::PortMisfit => "Two ports do not fit",
+        Code::PortBetween => "Something belongs in between",
         Code::RackCollision => "Gear overlaps in a rack",
         Code::RackOverflow => "Gear is outside its rack",
         Code::RackTooDeep | Code::RackDepthClash => "Gear is too deep",
@@ -487,6 +489,15 @@ fn everything_else_the_app_offers_is_in_the_guide() {
     for template in TEMPLATES {
         missing.need(&pages, "examples.md", "the template", template.name);
         missing.need(&pages, "examples.md", "what is in a template", template.description);
+    }
+    for ready in &nexmap_rack::layouts::READY {
+        missing.need(&pages, "rack-ports.md", "the layout", ready.label);
+    }
+    for part in &nexmap_rack::layouts::PARTS {
+        missing.need(&pages, "rack-ports.md", "the part", part.label);
+    }
+    for family in Family::ALL.iter().filter(|f| **f != Family::Unknown) {
+        missing.need(&pages, "rack-cabling.md", "the kind of cable", family.label());
     }
     for (_, spellings) in nextext::details() {
         for spelling in spellings.iter().flat_map(|s| s.split(' ')) {

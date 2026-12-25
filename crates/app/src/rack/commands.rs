@@ -53,6 +53,7 @@ actions!(
         CloneRack,
         UseCableTool,
         ConnectPorts,
+        ShowKinds,
         ContinueRun,
         AddNote,
         AddTitleBlock,
@@ -62,6 +63,7 @@ actions!(
         PasteParts,
         PatchFromDiagram,
         WirePanel,
+        EditPorts,
         EstimateLengths,
         ShowCables,
         ShowCords,
@@ -132,6 +134,8 @@ pub fn init(cx: &mut App) {
             ("secondary-d", Box::new(Duplicate)),
             ("w", Box::new(UseCableTool)),
             ("p", Box::new(ConnectPorts)),
+            ("e", Box::new(EditPorts)),
+            ("k", Box::new(ShowKinds)),
             (".", Box::new(ContinueRun)),
             ("shift-n", Box::new(AddNote)),
             ("alt-left", Box::new(NoteLeft)),
@@ -158,6 +162,8 @@ impl RackDesigner {
     fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.renaming.is_some() {
             self.finish_naming(false, window, cx);
+        } else if self.asking.is_some() {
+            self.drop_question(window, cx);
         } else if self.dialog.is_some() {
             self.close_dialog(window, cx);
         } else if let super::view::Gesture::Note { id, was, .. } = self.gesture.clone() {
@@ -295,6 +301,8 @@ impl RackDesigner {
             .on_action(cx.listener(|this, _: &CloneRack, _, cx| this.clone_rack(cx)))
             .on_action(cx.listener(|this, _: &UseCableTool, _, cx| this.use_cable_tool(!this.cable_tool, cx)))
             .on_action(cx.listener(|this, _: &ConnectPorts, window, cx| this.open_ports(window, cx)))
+            .on_action(cx.listener(|this, _: &EditPorts, _, cx| this.edit_ports(cx)))
+            .on_action(cx.listener(|this, _: &ShowKinds, _, cx| this.open_kinds(!this.kinds_open, cx)))
             .on_action(cx.listener(|this, _: &ContinueRun, _, cx| this.continue_run(1, cx)))
             .on_action(cx.listener(|this, _: &AddNote, window, cx| this.add_note(window, cx)))
             .on_action(cx.listener(|this, _: &AddTitleBlock, _, cx| {
@@ -318,6 +326,18 @@ impl RackDesigner {
             return self.refuse("Add a rack first. Its lists are made from what is in it.", cx);
         }
         self.show_schedule(Some(list), cx);
+    }
+
+    /// Opens the ports and parts of the device that is selected.
+    fn edit_ports(&mut self, cx: &mut Context<Self>) {
+        match self.chosen(cx).as_slice() {
+            [one] => {
+                let id = one.id.clone();
+                self.keep_fields(cx);
+                cx.emit(super::view::RackEvent::EditPorts(id));
+            }
+            _ => self.refuse("Select one device first, then open its ports and parts.", cx),
+        }
     }
 
     /// Wires the faces of the patch panel that is selected.

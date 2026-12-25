@@ -58,12 +58,14 @@ If something you type cannot be right, such as `10.0.0.300`, the field says what
 Ports are optional. Add them to record speeds, VLANs and addresses, and to [cable a rack](rack-cabling.md).
 
 1. In **Ports**, choose the plus to add one. Type its name, speed, VLAN and address in the row.
-2. Click the arrow at its end for the rest: **Media**, such as RJ45 or LC, and which **Face** it is on.
+2. Click the arrow at its end for the rest: **Media**, such as RJ45, SFP+ or LC, and which **Face** it is on. NexMap goes by it for [what fits what](rack-cabling.md#what-fits-what).
 3. **Suggest an address** takes the next free address that suits the port.
 
 **Where it leads** shows everything along the cable: from this port, through patch panels, to the device at the end. The button beside it copies the port's full path, such as `HQ/28/RK001/SW01/Gi1/0/13`.
 
 A patch panel's ports pass straight through from front to rear. **Wire every port through to the rear** pairs them all up. **Remove this port** takes its cables too. Links stay, and keep its name in words.
+
+For power supplies, cards and ports as they sit on the front and the back, choose **Ports and parts**: see [Ports and parts of a device](rack-ports.md). It works for any device, in a rack or not.
 
 ## Change several devices at once
 

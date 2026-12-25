@@ -11,7 +11,7 @@ are stored in it, and nothing is ever fetched.
 
 | Field | Holds |
 | --- | --- |
-| `schemaVersion` | The format, a whole number: 9, or 8 for a design with nothing in it that came with 9. |
+| `schemaVersion` | The format, a whole number: 10, or 9 or 8 for a design with nothing in it that came later. |
 | `minReader` | Optional. The oldest format whose readers may open and save this file. |
 | `madeWith` | Which app made it: `"nexmap-desktop"`. |
 | `appVersion` | The version that saved it last. |
@@ -19,12 +19,13 @@ are stored in it, and nothing is ever fetched.
 | `layers`, `devices`, `links`, `objects` | The diagram. Ports are inside their device, as `interfaces`. |
 | `vlans`, `subnets`, `locations`, `views` | What the diagram refers to, and ways to look at it |
 | `racks`, `rackCables` | Racks and the cables in them. Which gear is where is on the device. |
+| `portLayouts`, `joinChoices` | Ports and parts kept as templates, and what the design does without asking when two ports take something in between |
 | `invariants`, `customRules`, `enforcedRules` | The rules the design has to keep |
 | `interfaces`, `assets`, `customFields` | Reserved. Kept as they are. |
 
 Every object has an `id` that is text and never changes. Things refer to each other by it,
 never by name. The whole list of fields is in
-[`crates/model/tests/shape/9.txt`](../crates/model/tests/shape/9.txt), and their meaning in
+[`crates/model/tests/shape/10.txt`](../crates/model/tests/shape/10.txt), and their meaning in
 [`types.rs`](../crates/model/src/types.rs).
 
 A project with a password is an envelope around that object, encrypted:
@@ -48,11 +49,14 @@ A project with a password is an envelope around that object, encrypted:
 | Format | What it added |
 | --- | --- |
 | 9 | `floorMm` on a rack: how far its lowest edge is above the floor, in millimetres, when it hangs on a wall. `color` on a place. Both may be absent, and format 8 opens a file with them and keeps them. |
+| 10 | On a device `parts`, each with an `id`, a `kind`, a place on one side in millimetres, and for a supply its `watts`, `feed` and `hotSwap`; and `redundancy`. On a port `partId`, which part it belongs to, and `module`, what is plugged into it. On a cable `kind` and `asIs`, and on a link `asIs`: somebody chose to join two ports without what belongs in between. On the design `portLayouts` and `joinChoices`. All may be absent. |
 
-0.1.0 and 0.2.0 refuse every format above 8. So a design that has neither is written as
-format 8, and goes on opening there. `is_plain` in [`load.rs`](../crates/model/src/load.rs)
+A design is written in the lowest format that holds it: 8, 9 or 10. 0.1.0 and 0.2.0 refuse
+every format above 8, and go on opening a design that has nothing newer. 0.3.0 to 0.4.0 open
+a file of format 10 and keep all of it, but show a device's ports without its parts, and
+count a cord for each feed and not for each supply. `format_of` in [`load.rs`](../crates/model/src/load.rs)
 decides, and `PLAIN_VERSION` in [`factory.rs`](../crates/model/src/factory.rs) is that
-older format. A file of format 8 is not upgraded, so no original is kept beside it.
+older format. A file that has nothing newer is not upgraded, so no original is kept beside it.
 
 How a rack is built is a word in `postType`: `two-post`, `four-post`, `open-frame`, `wall`,
 `wall-swing`, `wall-open`, or, for a vertical bracket, `wall-bracket-up`, `wall-bracket-down`,
@@ -110,7 +114,7 @@ something plain and write it back.
    does not compile without one. Never change a step that has been released.
 4. Add the new field to `crates/model/tests/support/maximal.rs`. That does not compile
    without it either.
-   If only some designs use the new field, let `is_plain` in `load.rs` write the others as
+   If only some designs use the new field, let `format_of` in `load.rs` write the others as
    before.
 5. Record the shape: `NEXMAP_RECORD=1 cargo test -p nexmap-model --test guard`. Add the
    line it prints to `FORMATS` in `crates/model/tests/guard.rs`. Never change the line or

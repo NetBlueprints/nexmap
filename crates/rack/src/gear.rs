@@ -239,8 +239,19 @@ pub fn needs_power_cord(device: &Device) -> bool {
         && (is_full_depth(&device.device_type) || positive(device.watts).is_some())
 }
 
-/// The feeds a unit's cords go to. Absent means A only.
+/// The feeds a unit's cords go to: those of its supplies, where it says what they are.
+/// Absent means A only.
 pub fn feeds_of(device: &Device) -> &'static [Feed] {
+    if !device.parts.is_empty() {
+        let supplies = crate::parts::supplies_of(device);
+        let on = |feed| supplies.iter().any(|s| s.feed == feed);
+        match (on(Feed::A), on(Feed::B)) {
+            (true, true) => return &Feed::BOTH,
+            (true, false) => return &[Feed::A],
+            (false, true) => return &[Feed::B],
+            (false, false) => {}
+        }
+    }
     match device.power_feed {
         Some(PowerFeed::Both) => &Feed::BOTH,
         Some(PowerFeed::B) => &[Feed::B],

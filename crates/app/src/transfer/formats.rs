@@ -29,7 +29,7 @@ use nexmap_plan::{
     colour::ColourBy,
     redact::{Dropped, RedactOptions, redact},
 };
-use nexmap_rack::{Fleet, schedules::Scope as RackScope};
+use nexmap_rack::{Fleet, joining::Colours, schedules::Scope as RackScope};
 
 use super::save::count;
 
@@ -44,6 +44,7 @@ pub enum Kind {
     InstallPacket,
     Inventory,
     Links,
+    Ports,
     Rules,
     Cables,
     PowerCords,
@@ -64,6 +65,7 @@ pub const GROUPS: [(&str, &[Kind]); 5] = [
         &[
             Kind::Inventory,
             Kind::Links,
+            Kind::Ports,
             Kind::Rules,
             Kind::Cables,
             Kind::PowerCords,
@@ -90,6 +92,7 @@ impl Kind {
             Self::InstallPacket => "Install packet",
             Self::Inventory => "Devices",
             Self::Links => "Links",
+            Self::Ports => "Ports",
             Self::Rules => "Rules",
             Self::Cables => "Cables",
             Self::PowerCords => "Power cords",
@@ -112,6 +115,7 @@ impl Kind {
             Self::InstallPacket => "The rack drawing with every cable, power cord and outlet.",
             Self::Inventory => "Every device, for a spreadsheet.",
             Self::Links => "Every connection, for a spreadsheet.",
+            Self::Ports => "Every port with its connector and module, for a spreadsheet.",
             Self::Rules => "Your declared rules, whether each holds, and what breaks it.",
             Self::Cables => "Every patch cable with both ends, colour, label and length.",
             Self::PowerCords => "Which device plugs into which outlet.",
@@ -134,6 +138,7 @@ impl Kind {
             Self::InstallPacket => Icon::Tasks,
             Self::Inventory => Icon::Inventory,
             Self::Links => Icon::Link,
+            Self::Ports => Icon::Port,
             Self::Rules => Icon::Rule,
             Self::Cables => Icon::Cable,
             Self::PowerCords => Icon::Power,
@@ -149,9 +154,13 @@ impl Kind {
     /// Which parts of a design it can be cut down to.
     pub fn reach(self) -> Cut {
         match self {
-            Self::Diagram | Self::Pdf | Self::Viewer | Self::Inventory | Self::Links | Self::Labels => {
-                Cut::Anything
-            }
+            Self::Diagram
+            | Self::Pdf
+            | Self::Viewer
+            | Self::Inventory
+            | Self::Links
+            | Self::Ports
+            | Self::Labels => Cut::Anything,
             Self::RackDrawing
             | Self::InstallPacket
             | Self::Cables
@@ -301,6 +310,8 @@ pub struct Choices {
     pub author: String,
     /// What the lengths of cables are in.
     pub unit: LengthUnit,
+    /// The colours of the kinds of cable, where racks show their cables by kind.
+    pub by_kind: Option<Colours>,
 }
 
 impl Default for Choices {
@@ -344,6 +355,7 @@ impl Default for Choices {
             date: Timestamp::now().to_zoned_datetime(TimeZone::system()).strftime("%Y-%m-%d").to_string(),
             author: String::new(),
             unit: LengthUnit::default(),
+            by_kind: None,
         }
     }
 }
@@ -411,6 +423,7 @@ impl Choices {
             names: self.names,
             ground: (self.ground != Ground::Clear).then_some([255; 3]),
             unit: self.unit,
+            by_kind: self.by_kind.clone(),
             author: self.author.clone(),
         }
     }
@@ -531,12 +544,13 @@ pub fn make(design: &Document, choices: &Choices) -> Result<Export, String> {
             racks::install_packet(design, scope, choices.paper, choices.stamp(), choices.unit)
         }
         Kind::Inventory => csv::inventory(design, &choices.scope(design)),
+        Kind::Ports => csv::ports(design, &choices.scope(design)),
         Kind::Links => csv::links(design, &choices.scope(design)),
         Kind::Rules => csv::rules(design),
         Kind::Cables => csv::cable_schedule(design, scope, choices.unit),
         Kind::PowerCords => csv::power_cords(design, scope),
         Kind::PowerStrips => csv::power_sources(design, scope),
-        Kind::PartsList => csv::bill_of_materials(design, scope),
+        Kind::PartsList => csv::bill_of_materials(design, scope, choices.unit),
         Kind::Configs => config::all_configs(design, &choices.syntaxes).map_err(words)?,
         Kind::Labels => labels::pdf(design, &choices.job(design))
             .ok_or("There is nothing to label here. Pick another kind of label or another rack.")?,
@@ -726,6 +740,7 @@ pub fn view(design: &Document, choices: &Choices) -> Result<View, String> {
         },
         Kind::Inventory
         | Kind::Links
+        | Kind::Ports
         | Kind::Rules
         | Kind::Cables
         | Kind::PowerCords

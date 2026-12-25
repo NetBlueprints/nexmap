@@ -1,7 +1,7 @@
 //! Lists for a spreadsheet.
 
-use nexmap_engine::LengthUnit;
-use nexmap_model::{Document, Id};
+use nexmap_engine::{LengthUnit, fit::Module};
+use nexmap_model::{Document, Face, Id};
 use nexmap_rack::schedules::{self, Scope as RackScope};
 
 use crate::{
@@ -132,6 +132,38 @@ pub fn links(document: &Document, scope: &Scope) -> Export {
     file(document, "links", table(&titles, borrow(&rows)))
 }
 
+/// Every port, by the name of its device, with its connector and the module in it.
+pub fn ports(document: &Document, scope: &Scope) -> Export {
+    let titles =
+        ["device", "port", "connector", "module", "speed", "vlan", "ip_address", "side", "part", "notes"];
+    let mut rows = Vec::new();
+    for device in document.devices.iter().filter(|d| covers(scope, &d.id)) {
+        let parts: std::collections::HashMap<&str, &str> =
+            device.parts.iter().map(|p| (p.id.as_str(), nexmap_rack::parts::title(p))).collect();
+        rows.extend(device.interfaces.iter().map(|port| {
+            let module = own(&port.module);
+            vec![
+                device.name.clone(),
+                port.name.clone(),
+                own(&port.kind).to_owned(),
+                Module::find(module).map_or(module, |m| m.name).to_owned(),
+                own(&port.speed).to_owned(),
+                port.vlan.map(|v| v.to_string()).unwrap_or_default(),
+                own(&port.ip).to_owned(),
+                if port.side == Some(Face::Rear) { "rear" } else { "front" }.to_owned(),
+                port.part_id
+                    .as_ref()
+                    .and_then(|id| parts.get(id.as_str()))
+                    .copied()
+                    .unwrap_or_default()
+                    .into(),
+                own(&port.notes).to_owned(),
+            ]
+        }));
+    }
+    file(document, "ports", table(&titles, borrow(&rows)))
+}
+
 fn borrow(rows: &[Vec<String>]) -> impl Iterator<Item = Vec<&str>> {
     rows.iter().map(|r| r.iter().map(String::as_str).collect())
 }
@@ -182,6 +214,9 @@ pub fn cable_schedule(document: &Document, scope: RackScope, unit: LengthUnit) -
         "to_path",
         "from_room",
         "to_room",
+        "kind",
+        "modules",
+        "feed",
     ];
     let rows = schedules::cable_rows(document, scope, unit);
     let rows = rows.iter().map(|r| {
@@ -202,6 +237,9 @@ pub fn cable_schedule(document: &Document, scope: RackScope, unit: LengthUnit) -
             &r.to_path,
             &r.from_area,
             &r.to_area,
+            &r.kind,
+            &r.modules,
+            &r.feed,
         ]
     });
     file(document, &suffix(document, scope, "cables"), table(&titles, rows))
@@ -264,8 +302,9 @@ pub fn power_sources(document: &Document, scope: RackScope) -> Export {
     file(document, &suffix(document, scope, "power strips"), text)
 }
 
-/// A parts list for ordering, one row for each make and model, with a total.
-pub fn bill_of_materials(document: &Document, scope: RackScope) -> Export {
+/// A parts list for ordering, one row for each make and model, with a total, and one for
+/// each kind of module and cable.
+pub fn bill_of_materials(document: &Document, scope: RackScope, unit: LengthUnit) -> Export {
     let materials = schedules::bill_of_materials(document, scope);
     let number = |n: f64| if n > 0. { format!("{}", (n * 100.).round() / 100.) } else { String::new() };
     let mut rows: Vec<Vec<String>> = materials
@@ -280,11 +319,23 @@ pub fn bill_of_materials(document: &Document, scope: RackScope) -> Export {
                 number(r.watts),
                 number(r.weight_kg),
                 r.price_usd.map(number).unwrap_or_default(),
+                String::new(),
             ]
         })
         .collect();
+    let small = |count: usize, name: &str, kind: &str, length: String| {
+        let none = String::new;
+        vec![count.to_string(), none(), name.to_owned(), kind.to_owned(), none(), none(), none(), length]
+    };
+    let gear = rows.len();
+    rows.extend(materials.modules.iter().map(|(name, n)| small(*n, name, "Module", String::new())));
+    rows.extend(materials.cables.iter().map(|c| {
+        let length = c.length_ft.map(|feet| unit.number(feet)).unwrap_or_default();
+        small(c.count, &c.name, "Cable", length)
+    }));
     let total = match (materials.priced, materials.quantity) {
-        (p, q) if p == q => "Total".to_owned(),
+        (p, q) if p == q && rows.len() == gear => "Total".to_owned(),
+        (p, q) if p == q => "Total without modules and cables".to_owned(),
         // A sum of some prices must not pass for the cost of everything.
         (p, q) => format!("Total ({p} of {q} units have a price)"),
     };
@@ -296,8 +347,10 @@ pub fn bill_of_materials(document: &Document, scope: RackScope) -> Export {
         number(materials.watts),
         number(materials.weight_kg),
         number(materials.price_usd),
+        String::new(),
     ]);
-    let titles = ["quantity", "vendor", "model", "type", "watts", "weight_kg", "price_usd"];
+    let length = format!("length_{}", unit.short());
+    let titles = ["quantity", "vendor", "model", "type", "watts", "weight_kg", "price_usd", &length];
     file(document, &suffix(document, scope, "bill of materials"), table(&titles, borrow(&rows)))
 }
 
@@ -363,7 +416,7 @@ mod tests {
         );
         assert!(text(power_cords(&d, RackScope::All)).contains("pdu-a-a"));
         assert!(text(power_sources(&d, RackScope::All)).contains("16 A × 230 V"));
-        let bom = text(bill_of_materials(&d, RackScope::All));
+        let bom = text(bill_of_materials(&d, RackScope::All, LengthUnit::Metres));
         assert!(bom.lines().last().unwrap().contains("units have a price"), "{bom}");
     }
 
@@ -372,5 +425,27 @@ mod tests {
         let rows = text(rules(&office()));
         assert!(rows.contains("No single point of failure,built-in,Broken,wh-sw,"), "{rows}");
         assert!(rows.contains("Every subnet has a gateway,built-in,Met,,"));
+    }
+
+    #[test]
+    fn modules_and_cables_are_counted_and_said() {
+        let mut d = office();
+        let end = d.rack_cables.iter().next().map(|c| c.a_end.clone()).unwrap();
+        let copper = "SFP+ copper module, 10G (10GBASE-T)";
+        assert!(nexmap_engine::fit::Module::find(copper).is_some());
+        d.devices.update(end.device_id.as_str(), |x| {
+            for port in x.interfaces.iter_mut().filter(|p| p.id == end.iface_id) {
+                port.module = Some(copper.into());
+            }
+        });
+        let bom = text(bill_of_materials(&d, RackScope::All, LengthUnit::Metres));
+        assert!(
+            bom.lines().any(|l| l.starts_with("1,,\"SFP+ copper module") && l.contains("Module")),
+            "{bom}"
+        );
+        assert!(bom.lines().any(|l| l.contains(",Cable,")), "{bom}");
+        let list = text(cable_schedule(&d, RackScope::All, LengthUnit::Metres));
+        assert!(list.lines().next().unwrap().ends_with("kind,modules,feed"));
+        assert!(list.contains("SFP+ copper module"), "{list}");
     }
 }

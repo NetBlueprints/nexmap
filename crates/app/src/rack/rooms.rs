@@ -1492,6 +1492,14 @@ impl RackDesigner {
             Entry::new("Add a note", Icon::Note, |this, window, cx| this.add_note(window, cx))
                 .keyed(act::AddNote),
         ];
+        if let Some(id) = one.clone() {
+            out.push(
+                Entry::new("Ports and parts", Icon::Port, move |_, _, cx| {
+                    cx.emit(RackEvent::EditPorts(id.clone()));
+                })
+                .keyed(act::EditPorts),
+            );
+        }
         if let Some(id) = one.filter(|_| drawn) {
             out.push(Entry::new("Show on diagram", Icon::Topology, move |_, _, cx| {
                 cx.emit(RackEvent::ShowOnDiagram(id.clone()));

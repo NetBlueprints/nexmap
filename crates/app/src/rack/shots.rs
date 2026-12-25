@@ -4,11 +4,12 @@ use std::collections::HashSet;
 
 use gpui_kit::{AnyView, App, AppContext as _, Context, Entity, Window, component::ThemeMode, point, px};
 use nexmap_engine::LengthUnit;
-use nexmap_model::{Device, Document, Id, Lifecycle, Link, PortRef, PowerFeed, RackCable};
+use nexmap_model::{Device, DeviceType, Document, Id, Lifecycle, Link, PortRef, PowerFeed, RackCable};
 use nexmap_rack::{
     Feed, Side,
     cabling::{connect, fill_lengths},
     catalogue::{GEAR, gear, rack_kind},
+    joining::{colour_by_kind, usual_colours},
     notes as kept,
     placement::{Slot, mount_new, unmount},
     racks_in_order,
@@ -47,7 +48,7 @@ pub(super) fn build(
 }
 
 pub fn shots() -> Vec<Shot> {
-    let mut shots = Vec::new();
+    let mut shots = super::kind_shots::shots();
     let mut add = |name: &str, width: f32, height: f32, document: fn() -> Document, set: Set| {
         shots.extend(Shot::both(&format!("rack-{name}"), width, height, build(document, set)));
     };
@@ -350,6 +351,7 @@ pub fn shots() -> Vec<Shot> {
     add("full-20", 1440., 900., full, |_, _, _| {});
     add("full-20-all", 1440., 900., full, |this, _, cx| this.zoom(0.28, None, cx));
     add("full-20-middle", 1440., 900., full, |this, _, cx| this.zoom(1.25, None, cx));
+    add("full-parts", 1440., 900., full_of_parts, |this, _, cx| this.zoom(1.25, None, cx));
     add("full-20-near", 1440., 900., full, |this, _, cx| this.zoom(2.2, None, cx));
     let mut whole = |name: &str, width, height, document: fn() -> Document, open: bool| {
         shots.extend(Shot::both(&format!("rack-{name}"), width, height, move |window, cx| {
@@ -796,6 +798,16 @@ pub(super) fn every_gear() -> Document {
 
 /// Twenty racks with something in every unit, and 800 cables.
 pub(super) fn full() -> Document {
+    hall_of(false)
+}
+
+/// The same where the switches and servers are made of parts, and every cable is what its
+/// two ports take.
+pub(super) fn full_of_parts() -> Document {
+    hall_of(true)
+}
+
+fn hall_of(parts: bool) -> Document {
     let mut document = Document::new("Hall 2");
     let (Some(kind), Some(switch), Some(patch), Some(server)) =
         (rack_kind("std-42u"), gear("sw-48"), gear("patch-48"), gear("server-1u"))
@@ -823,6 +835,14 @@ pub(super) fn full() -> Document {
             );
         }
     }
+    if parts {
+        for (kind, layout) in [(DeviceType::Switch, "stack-48"), (DeviceType::Server, "server-1u-2")] {
+            let Some(ready) = nexmap_rack::layouts::READY.iter().find(|r| r.key == layout) else { continue };
+            let ids = document.devices.iter().filter(|d| d.device_type == kind).map(|d| d.id.clone());
+            let ids: Vec<Id> = ids.collect();
+            nexmap_rack::parts::give(&mut document, &ids, ready.layout());
+        }
+    }
     let ports: Vec<Vec<PortRef>> = racks
         .iter()
         .map(|rack| {
@@ -844,6 +864,10 @@ pub(super) fn full() -> Document {
         let a = a[(at * 7) % (a.len() / 2)].clone();
         let b = b[b.len() / 2 + (at * 11) % (b.len() / 2)].clone();
         document.rack_cables.insert(RackCable::new(a, b, colours[i % 6]));
+    }
+    if parts {
+        let all: Vec<Id> = document.rack_cables.ids().cloned().collect();
+        colour_by_kind(&mut document, &all, &usual_colours());
     }
     fill_lengths(&mut document, LengthUnit::Metres);
     document

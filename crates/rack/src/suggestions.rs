@@ -1,6 +1,6 @@
 //! What to do next with the racks, and fixes for what can be fixed at a press.
 
-use nexmap_engine::LengthUnit;
+use nexmap_engine::{LengthUnit, fit::Case};
 use nexmap_model::{Airflow, Device, Document, Id, PowerFeed, Rack};
 
 use crate::{
@@ -9,8 +9,9 @@ use crate::{
     areas::is_between,
     cabling::{Lanes, MANAGER_REACH, fill_lengths},
     catalogue::gear,
-    checks::{Finding, MISFIT, against_the_airflow},
+    checks::{AS_IS, BETWEEN, CAUTION, Finding, MISFIT, NOTES, TOO_LONG, against_the_airflow},
     gear::{Feed, Side, is_full_depth, plural, positive},
+    joining::unsettled,
     layout::bracket_length,
     models::{fill_depths, known_depth},
     mounting::{Facing, bracket, is_shut_behind, lift, millimetres, on_wall},
@@ -57,6 +58,11 @@ pub enum Fix {
     },
     /// Take out cables between ports that no cable joins.
     RemoveCables(Vec<Id>),
+    /// Put what is usual between the ports of cables that need it.
+    PutBetween {
+        case: Case,
+        cables: Vec<Id>,
+    },
 }
 
 impl Fix {
@@ -69,6 +75,19 @@ impl Fix {
             Self::Move { ru, .. } => format!("Move to U{ru}"),
             Self::RemoveCables(cables) if cables.len() == 1 => "Remove the cable".into(),
             Self::RemoveCables(cables) => format!("Remove {} cables", cables.len()),
+            Self::PutBetween { case, cables } => {
+                let (one, many) = match case {
+                    Case::CageJack => ("Add the module", "modules"),
+                    Case::JackFibre | Case::FibreModes => ("Add the converter", "converters"),
+                    Case::WideCage => ("Make it a breakout cable", "breakout cables"),
+                    _ => ("Use the right cable", "right cables"),
+                };
+                match (cables.len(), case) {
+                    (1, _) => one.into(),
+                    (n, Case::CageJack | Case::JackFibre | Case::FibreModes) => format!("Add {n} {many}"),
+                    (n, _) => format!("Use {n} {many}"),
+                }
+            }
         }
     }
 
@@ -85,6 +104,14 @@ impl Fix {
             Self::FillDepths => fill_depths(document),
             Self::BalanceFeeds => balance_feeds(document),
             Self::AddStrip { rack, feed } => usize::from(add_strip(document, rack, *feed).is_some()),
+            Self::PutBetween { cables, .. } => {
+                let mut next = document.clone();
+                let done = crate::joining::settle_all(&mut next, cables, "", unit).unwrap_or(0);
+                if done > 0 {
+                    *document = next;
+                }
+                done
+            }
             Self::RemoveCables(cables) => {
                 cables.iter().filter(|id| document.rack_cables.remove(id.as_str()).is_some()).count()
             }
@@ -611,6 +638,9 @@ fn cabling(list: &mut List, fleet: &Fleet, findings: &[Finding], comparison: &Co
     }
 
     let (misfits, findings): (Vec<&Finding>, Vec<&Finding>) = findings.iter().partition(|f| f.code == MISFIT);
+    let (notes, findings): (Vec<&Finding>, Vec<&Finding>) =
+        findings.into_iter().partition(|f| NOTES.contains(&f.code));
+    noted(list, fleet, &notes);
     if let Some(first) = misfits.first() {
         let cables: Vec<Id> = misfits.iter().flat_map(|f| f.objects.clone()).collect();
         let title = format!(
@@ -663,6 +693,53 @@ fn cabling(list: &mut List, fleet: &Fleet, findings: &[Finding], comparison: &Co
         let detail =
             "They are part of no complete run. Often the panel port is not wired through to its rear.".into();
         list.add(Info, Cabling, "loose-cables".into(), title, detail);
+    }
+}
+
+/// Cables that need something in between, one suggestion for each kind of pair, then the ones
+/// left as they are, too long, or between ports that do not speak to each other.
+fn noted(list: &mut List, fleet: &Fleet, notes: &[&Finding]) {
+    let mut cases: Vec<(Case, Vec<Id>, &Finding)> = Vec::new();
+    for finding in notes.iter().filter(|f| f.code == BETWEEN) {
+        for id in &finding.objects {
+            let cable = fleet.document.rack_cables.get(id.as_str());
+            let Some(between) = cable.and_then(|c| unsettled(fleet.document, c)) else { continue };
+            match cases.iter_mut().find(|(case, ..)| *case == between.case) {
+                Some((_, cables, _)) => cables.push(id.clone()),
+                None => cases.push((between.case, vec![id.clone()], finding)),
+            }
+        }
+    }
+    for (case, cables, first) in cases {
+        let need = if cables.len() == 1 { "needs" } else { "need" };
+        let what = match case {
+            Case::CageJack => "a copper module",
+            Case::JackFibre => "a media converter",
+            Case::FibreModes => "a mode converter",
+            Case::WideCage => "a breakout cable",
+            Case::FanOut => "a fan-out cord",
+            _ => "other plugs",
+        };
+        let title = format!("{} {need} {what}", plural(cables.len(), "cable"));
+        let id = format!("cable-between-{}", case.key());
+        let s = list.add(Severity::Info, Topic::Cabling, id, title, first.message.clone());
+        (s.fix, s.objects) = (Some(Fix::PutBetween { case, cables: cables.clone() }), cables);
+    }
+    for (code, key, one, many) in [
+        (TOO_LONG, "cable-reach", "1 cable is too long for its kind", "cables are too long for their kind"),
+        (
+            CAUTION,
+            "cable-caution",
+            "1 cable joins ports that do not speak",
+            "cables join ports that do not speak",
+        ),
+        (AS_IS, "cable-as-is", "1 cable is connected as it is", "cables are connected as they are"),
+    ] {
+        let found: Vec<&&Finding> = notes.iter().filter(|f| f.code == code).collect();
+        let Some(first) = found.first() else { continue };
+        let title = if found.len() == 1 { one.to_owned() } else { format!("{} {many}", found.len()) };
+        list.add(Severity::Info, Topic::Cabling, key.into(), title, first.message.clone()).objects =
+            found.iter().flat_map(|f| f.objects.clone()).collect();
     }
 }
 

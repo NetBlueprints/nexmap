@@ -1,7 +1,7 @@
 //! Command output merged into the open design, instead of a second copy of
 //! every device.
 
-mod devices;
+pub(crate) mod devices;
 mod links;
 
 use std::collections::{HashMap, HashSet};

@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use nexmap_engine::fit::{self, connector, fits};
+use nexmap_engine::fit::{self, connector, fits_directly};
 use nexmap_model::{Device, Document, Face, Id, Interface, PortRef, RackCable};
 
 use crate::{
@@ -357,7 +357,7 @@ pub fn wire_panel(panel: &mut Device) -> usize {
         let front_id = panel.interfaces[front].id.clone();
         // One panel can hold copper and fibre, and neither turns into the other.
         let takes = |port: usize| connector(panel, &panel.interfaces[port]);
-        let rear = rears.iter().position(|rear| fits(takes(front), takes(*rear)));
+        let rear = rears.iter().position(|rear| fits_directly(takes(front), takes(*rear)));
         let rear_id = match rear.map(|at| rears.remove(at)) {
             Some(rear) => {
                 panel.interfaces[rear].through_to = Some(front_id);
@@ -397,7 +397,12 @@ pub fn wire_pair(panel: &mut Device, port: &Id, to: Option<&Id>) -> Result<(), C
         return Err(ConnectError::SamePort);
     }
     if let Some(to) = to {
-        fit::check((panel, from), (panel, there(to)?))?;
+        let to = there(to)?;
+        fit::check((panel, from), (panel, to))?;
+        // A panel only hands on. Nothing goes in between its two sides.
+        if !fits_directly(connector(panel, from), connector(panel, to)) {
+            return Err(ConnectError::Panel);
+        }
     }
     for p in &mut panel.interfaces {
         let points_at = |id: Option<&Id>| id.is_some() && p.through_to.as_ref() == id;
@@ -672,6 +677,6 @@ mod tests {
         p.interfaces[0].kind = Some("RJ45".into());
         p.interfaces[1].kind = Some("LC".into());
         let (front, rear) = (p.interfaces[0].id.clone(), p.interfaces[1].id.clone());
-        assert!(matches!(wire_pair(&mut p, &front, Some(&rear)), Err(ConnectError::Misfit(_))));
+        assert!(matches!(wire_pair(&mut p, &front, Some(&rear)), Err(ConnectError::Panel)));
     }
 }

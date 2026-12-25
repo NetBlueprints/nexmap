@@ -36,6 +36,10 @@ Click a link to select it. The inspector shows its details.
 | | **Port channel** | The same name on several links between two devices bundles them. |
 | | **Circuit** | The provider's number for the line. |
 
+## Ports that need something in between
+
+If the two ports of a link do not go together by themselves, such as an SFP+ port and an RJ45 port, the inspector says **Needs something in between** and offers what could go there: a module, a converter, another cable or another port. Choose one, and NexMap puts it in. A module goes into the port, and a converter stands between the two devices with a link to each. **Connect as it is** leaves the link, and the checks go on naming it. [Something in between](rack-cabling.md#something-in-between) has the whole list.
+
 ## Change how a link is drawn
 
 | Choice | Values |

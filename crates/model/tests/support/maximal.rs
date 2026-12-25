@@ -47,7 +47,27 @@ fn port(device: &str, n: usize) -> Interface {
         through_to: Some(id(format!("{device}-port-{}", 1 - n))),
         ip: Some(format!("192.0.2.{}/24", n + 1)),
         notes: text("Patched through"),
+        module: text("10gbase-sr"),
+        part_id: Some(id(format!("{device}-part-ports"))),
         other: unknown("port"),
+    }
+}
+
+fn part(device: &str, n: usize, kind: &PartKind) -> DevicePart {
+    DevicePart {
+        id: id(format!("{device}-part-{kind}")),
+        kind: kind.clone(),
+        name: text("PSU 1"),
+        side: turn(Face::ALL, n),
+        x: Some(12.5),
+        y: Some(2.5),
+        rows: Some(2),
+        pattern: text("Gi1/0/{n}"),
+        watts: Some(750.),
+        feed: turn(PowerFeed::ALL, n),
+        empty: Some(n == 1),
+        hot_swap: Some(true),
+        other: unknown("part"),
     }
 }
 
@@ -102,6 +122,8 @@ fn device(n: usize, device_type: DeviceType) -> Device {
         locked: Some(n.is_multiple_of(2)),
         z: Some(n as f64),
         group_id: Some(id("group-1")),
+        parts: PartKind::ALL.iter().enumerate().map(|(n, kind)| part(&name, n, kind)).collect(),
+        redundancy: turn(Redundancy::ALL, n),
         interfaces: vec![port(&name, 0), port(&name, 1)],
         other: unknown("device"),
     }
@@ -135,6 +157,7 @@ fn link(n: usize, from: &Device, to: &Device) -> Link {
         native_vlan: text("10"),
         lacp: text("active"),
         circuit_id: text("CIRCUIT-0042"),
+        as_is: Some(true),
         other: unknown("link"),
     }
 }
@@ -285,17 +308,31 @@ pub fn maximal(name: &str) -> Document {
         })
         .collect();
     let end = |device: &str, n| PortRef { device_id: id(device), iface_id: id(format!("{device}-port-{n}")) };
-    doc.rack_cables = [RackCable {
-        id: id("cable-1"),
+    let cable = |n: usize, kind: &CableKind| RackCable {
+        id: id(format!("cable-{n}")),
         a_end: end("device-router", 0),
         b_end: end("device-switch", 1),
         color: "#22d3ee".to_owned(),
         label: text("A-001"),
         length_ft: Some(6.5),
+        kind: Some(kind.clone()),
+        as_is: Some(true),
         other: unknown("cable"),
+    };
+    doc.rack_cables = CableKind::ALL.iter().enumerate().map(|(n, kind)| cable(n + 1, kind)).collect();
+    doc.port_layouts = [PortLayout {
+        id: id("layout-1"),
+        name: "Two supplies".to_owned(),
+        device_type: DeviceType::Server,
+        ru_span: Some(1),
+        redundancy: Some(Redundancy::OneSpare),
+        parts: vec![part("layout", 0, &PartKind::Supply)],
+        interfaces: vec![port("layout", 0)],
+        other: unknown("layout"),
     }]
     .into_iter()
     .collect();
+    doc.join_choices = [("cage-jack".to_owned(), "copper-10g".to_owned())].into();
 
     let mut above = None;
     let mut places = Vec::new();

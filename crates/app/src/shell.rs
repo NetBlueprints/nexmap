@@ -39,7 +39,7 @@ use crate::{
     keys::{CompareFile, GoHome, Save, ShowHistory},
     origin,
     project::{self, OldCopies, OriginalKept, Project, SaveState, StateChanged},
-    rack::{Changes, RackDesigner, RackEvent, ShowChange},
+    rack::{Changes, PartsEditor, RackDesigner, RackEvent, ShowChange},
     settings::{self, PROFILE},
     start::{self, Making},
     store::Store,
@@ -964,6 +964,7 @@ impl Shell {
                     }
                 }
                 WorkbenchEvent::Configs => this.export_as(transfer::Kind::Configs, window, cx),
+                WorkbenchEvent::EditPorts(device) => this.edit_ports(device.clone(), window, cx),
                 WorkbenchEvent::Labels => this.export_as(transfer::Kind::Labels, window, cx),
                 WorkbenchEvent::AddTask(device) => this.add_task(device, window, cx),
                 WorkbenchEvent::Import => {
@@ -1019,6 +1020,9 @@ impl Shell {
                                     if let Stage::Design(design) = &this.stage {
                                         design.session.update(cx, |s, cx| s.reveal(vec![id.clone()], cx));
                                     }
+                                }
+                                RackEvent::EditPorts(device) => {
+                                    this.edit_ports(device.clone(), window, cx);
                                 }
                                 RackEvent::Export { rack, list } => {
                                     let start = transfer::from_racks(rack.clone(), *list);
@@ -1195,6 +1199,15 @@ impl Shell {
         if let Stage::Design(design) = &self.stage {
             design.diagram.update(cx, |diagram, cx| diagram.compare_with(name, earlier, cx));
         }
+    }
+
+    /// Opens the ports and parts of a device, from the racks or from the diagram.
+    fn edit_ports(&mut self, device: nexmap_model::Id, window: &mut Window, cx: &mut Context<Self>) {
+        let Stage::Design(design) = &self.stage else { return };
+        let session = design.session.clone();
+        let view = cx.new(|cx| PartsEditor::new(session, device, window, cx));
+        let events = vec![self.dismisses(&view, window, cx)];
+        self.cover(view, events, window, cx);
     }
 
     /// Asks for a file to compare with, such as a colleague's.

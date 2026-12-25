@@ -106,6 +106,11 @@ impl Hardware {
         if device.look.is_none() && device.device_type == self.device_type() {
             device.set_look(self.look);
         }
+        let named = nexmap_rack::models::find_model(&format!("{} {}", self.vendor, self.model));
+        let ready = named.and_then(|m| nexmap_rack::layouts::of_model(m.name));
+        if let Some(ready) = ready.filter(|_| device.interfaces.is_empty() && device.parts.is_empty()) {
+            nexmap_rack::parts::dress(device, ready.layout(), &Default::default());
+        }
         if device.interfaces.is_empty() {
             device.interfaces = (1..=self.ports).map(|n| Interface::new(format!("Port {n}"))).collect();
         }

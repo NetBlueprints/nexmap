@@ -42,6 +42,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     let blueprint = DiagramOptions { projection: Projection::Blueprint, ..plain.clone() };
     save("diagram-blueprint.png", diagram::png(&design, &blueprint, 2.)?)?;
     let vlans = DiagramOptions { colour_by: Some(ColourBy::Vlan), ..plain.clone() };
+    let cables = DiagramOptions { colour_by: Some(ColourBy::Cable), ..plain.clone() };
+    save("diagram-cable.png", diagram::png(&design, &cables, 2.)?)?;
     save("diagram-vlan.png", diagram::png(&design, &vlans, 2.)?)?;
     let risks = DiagramOptions { risks: true, ground: None, ..plain.clone() };
     save("diagram-risks-clear.png", diagram::png(&design, &risks, 2.)?)?;
@@ -81,7 +83,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     save("cables.csv", csv::cable_schedule(&design, all, LengthUnit::Metres))?;
     save("power-cords.csv", csv::power_cords(&design, all))?;
     save("power-strips.csv", csv::power_sources(&design, all))?;
-    save("bill-of-materials.csv", csv::bill_of_materials(&design, all))?;
+    save("bill-of-materials.csv", csv::bill_of_materials(&design, all, LengthUnit::Metres))?;
 
     let front = ElevationOptions::default();
     let mut noted = design.clone();

@@ -16,6 +16,7 @@ use nexmap_model::{Id, Point, PortRef, Rect};
 use nexmap_rack::{
     Width,
     faceplate::Detail,
+    joining::facts,
     layout::{UNIT_MM, unit_at},
     placement::{Fixing, Slot},
     power::kilowatts,
@@ -24,6 +25,7 @@ use nexmap_rack::{
 use super::{
     bits::{segments, tool},
     floor::{Hit, distance},
+    kinds::Shown,
     notes,
     paint::{self, Look},
     palette::hex,
@@ -164,6 +166,7 @@ impl RackDesigner {
                 .iter()
                 .filter(|p| p.sides.contains(&self.side))
                 .filter(|p| self.document().rack_cables.contains(p.cable.as_str()))
+                .filter(|p| self.kinds.of(self.mark(&p.cable).family) != Shown::Hidden)
                 .map(|p| (distance(&p.points, at), p))
                 .filter(|(d, _)| *d <= reach)
                 .min_by(|a, b| a.0.total_cmp(&b.0));
@@ -683,6 +686,7 @@ impl RackDesigner {
             detail: camera.detail,
             names: self.names,
             cables: self.cables,
+            kinds: self.kinds(),
             selection: self.session.read(cx).selection().clone(),
             cable: self.cable.clone(),
             lifted,
@@ -951,6 +955,7 @@ impl RackDesigner {
                     // Clear of the tools at the other corner.
                     .max_w(px((stage - if narrow { 326. } else { 440. }).max(160.)))
                     .children(self.render_legend(cx))
+                    .children(self.render_kinds(cx))
                     .children(self.render_trace(cx))
                     .children(self.render_run(cx))
                     .when(quiet && !self.alone, |el| el.child(self.offer.clone()))
@@ -970,6 +975,9 @@ impl RackDesigner {
                 .on_click(cx.listener(move |this, _, _, cx| this.use_cable_tool(!on, cx))),
             tool("rack-ports", Icon::Port, "Connect ports from lists", false)
                 .on_click(cx.listener(|this, _, window, cx| this.open_ports(window, cx))),
+            tool("rack-kinds", Icon::ColourBy, "Key of the cables", self.kinds_open)
+                .debug_selector(|| "rack-kinds-open".into())
+                .on_click(cx.listener(|this, _, _, cx| this.open_kinds(!this.kinds_open, cx))),
             tool("rack-note", Icon::Note, "Add a note", false)
                 .on_click(cx.listener(|this, _, window, cx| this.add_note(window, cx))),
         ]
@@ -1321,7 +1329,30 @@ impl RackDesigner {
                 (nexmap_rack::areas::name(self.document(), place), facts)
             }
             Hit::Tool(_, tool) => (tool.label().to_owned(), Vec::new()),
-            Hit::Cable(_) | Hit::Cabinet(_) | Hit::Plate(_) => return None,
+            Hit::Cable(id) => {
+                let cable = self.document().rack_cables.get(id.as_str())?;
+                let known = facts(self.document(), cable)?;
+                let mut lines = Vec::new();
+                lines.extend(cable.label.clone().filter(|l| !l.trim().is_empty()));
+                for end in [&cable.a_end, &cable.b_end] {
+                    let (device, port) = self.port_name(end);
+                    let module = self.floor.device(&end.device_id);
+                    let module = module.and_then(|d| d.interface(end.iface_id.as_str())?.module.clone());
+                    let module =
+                        module.map(|m| fit::Module::find(&m).map_or(m.clone(), |m| m.name.to_owned()));
+                    lines.push(match module {
+                        Some(module) => format!("{device} {port}, with an {module}"),
+                        None => format!("{device} {port}"),
+                    });
+                }
+                lines.push(cable.length_ft.map_or("No length yet".into(), |feet| self.unit.text(feet)));
+                lines.extend(self.mark(id).feed.map(|feed| format!("On feed {feed}")));
+                if cable.as_is == Some(true) {
+                    lines.push("Connected as it is: something belongs in between.".into());
+                }
+                (known.words(), lines)
+            }
+            Hit::Cabinet(_) | Hit::Plate(_) => return None,
         };
         let camera = self.camera.borrow();
         let at = self.pointer - camera.bounds.origin;

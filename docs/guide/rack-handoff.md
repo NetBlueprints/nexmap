@@ -22,16 +22,16 @@ Choose **Schedules** at the bottom right, or one of these commands:
 
 | List | Command | What it holds |
 | --- | --- | --- |
-| **Cables** | Show the cable schedule | Every cable: label, both ends, units, length and the managers it runs through |
+| **Cables** | Show the cable schedule | Every cable: label, kind, both ends, units, length, the modules at its ends and the managers it runs through |
 | **Power cords** | Show the power cords | Which outlet each device plugs into |
 | **Power strips** | Show the power strips | The rating and load of each strip and UPS, now and if the other feed fails |
-| **Materials** | Show the materials | What to order, one line for each make and model |
+| **Materials** | Show the materials | What to order: one line for each make and model, then for each kind of [module](rack-cabling.md#something-in-between), and each kind and length of cable |
 | **Rooms**, **Between rooms** | Show the rooms, Show the cables between rooms | [What each room holds, and the cables from one to another](rack-areas.md#cables-between-rooms) |
-| **Against the diagram** | Show what is drawn against what is patched | [Where the two differ](rack-checks.md#compare-the-diagram-with-the-cabling) |
+| **Diagram** | Show what is drawn against what is patched | [Where the two differ](rack-checks.md#compare-the-diagram-with-the-cabling) |
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/schedule-dark.webp"><img src="images/schedule-light.webp" alt="The cable schedule under three racks, with the label, ends, units, length and route of each cable"></picture>
 
-**This rack**, **This room** and **All racks** decide how much is listed. Click a line to go to what it is about. The arrow at the right exports the list you see.
+**This rack**, **This room** and **All racks** decide how much is listed. In a project with a diagram, **Cords** and **Strips** stand for the two power lists. If there are cables of several kinds, **Every kind** picks one. Click a line to go to what it is about. The arrow at the right exports the list you see.
 
 A project from elsewhere may have prices for its gear. **Materials** adds them up, and says how many items have one. The app has no field to type a price.
 
@@ -39,7 +39,7 @@ A project from elsewhere may have prices for its gear. **Materials** adds them u
 
 **Export** in the rack designer starts with the rack you are looking at.
 
-- **Rack drawing** has every rack from the front and the back, as PDF, PNG or SVG.
+- **Rack drawing** has every rack from the front and the back, as PDF, PNG or SVG. Each [kind of cable](rack-cabling.md#kinds-of-cable) has its own form, and a key below the racks names those that are there, so a print in black and white says the same.
 - **Install packet** has that, and then every cable, power cord and part, with a box to tick for each. Racks in [rooms](rack-areas.md#print-it) come room by room, after a list of contents.
 - [Labels](rack-labels.md) go on the cables, devices and panels.
 

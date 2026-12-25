@@ -58,6 +58,8 @@ pub enum WorkbenchEvent {
     Configs,
     /// Make labels for what is selected, or for everything.
     Labels,
+    /// Open the ports and parts of a device.
+    EditPorts(Id),
     /// Ask for an earlier version, then give it to [`Workbench::compare_with`].
     ChooseVersion,
     /// What is on the clipboard may be rows or command output to import.
@@ -184,6 +186,7 @@ impl Workbench {
                 InspectorEvent::Places => this.open_tab(Tab::Places, cx),
                 InspectorEvent::Config => this.show_config(cx),
                 InspectorEvent::Labels => cx.emit(WorkbenchEvent::Labels),
+                InspectorEvent::EditPorts => this.edit_ports(cx),
             }),
         ];
         let offer = cx.new(|cx| Offer::new(session.clone(), false, cx));
@@ -287,6 +290,17 @@ impl Workbench {
             [device] => cx.emit(WorkbenchEvent::AddTask(device.clone())),
             _ => {
                 let text = "Select one device to add a task about it.";
+                self.say(Notice { text: text.into(), refused: true }, cx);
+            }
+        }
+    }
+
+    fn edit_ports(&mut self, cx: &mut Context<Self>) {
+        let chosen: Vec<Id> = self.session.read(cx).selected_devices().map(|d| d.id.clone()).collect();
+        match chosen.as_slice() {
+            [device] => cx.emit(WorkbenchEvent::EditPorts(device.clone())),
+            _ => {
+                let text = "Select one device to open its ports and parts.";
                 self.say(Notice { text: text.into(), refused: true }, cx);
             }
         }
@@ -1126,6 +1140,7 @@ impl Render for Workbench {
             .on_action(cx.listener(|this, _: &ShowRackTable, _, cx| this.open_tab(Tab::Racks, cx)))
             .on_action(cx.listener(|this, _: &ShowPlaces, _, cx| this.open_tab(Tab::Places, cx)))
             .on_action(cx.listener(|this, _: &ShowConfig, _, cx| this.show_config(cx)))
+            .on_action(cx.listener(|this, _: &EditPorts, _, cx| this.edit_ports(cx)))
             .on_action(cx.listener(|_, _: &MakeLabels, _, cx| cx.emit(WorkbenchEvent::Labels)))
             .on_action(cx.listener(|this, _: &AddTask, _, cx| this.add_task(cx)))
             .on_action(cx.listener(|this, _: &ShowHealth, _, cx| this.open_tab(Tab::Health, cx)))
@@ -1170,6 +1185,9 @@ impl Render for Workbench {
             }))
             .on_action(cx.listener(|this, _: &ColourByVendor, _, cx| {
                 this.colour_by(Some(ColourBy::Vendor), cx);
+            }))
+            .on_action(cx.listener(|this, _: &ColourByCable, _, cx| {
+                this.colour_by(Some(ColourBy::Cable), cx);
             }))
             .on_action(cx.listener(|this, _: &CheckPath, _, cx| {
                 this.open_tab(Tab::Path, cx);

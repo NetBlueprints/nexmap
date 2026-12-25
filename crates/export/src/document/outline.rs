@@ -8,6 +8,7 @@ use std::{
 
 use nexmap_engine::{
     LengthUnit, Severity, analyze_health,
+    fit::Module,
     health::single_points,
     ip::{Cidr, CidrIndex, parse_host, strip_prefix},
     topology::display_name,
@@ -617,23 +618,36 @@ fn port_maps(document: &Document) -> Option<Section> {
                     .collect::<Vec<_>>()
             };
             let mut used = 0;
+            // Only where somebody has said: most designs do not go this far.
+            let said = |text: &Option<String>| text.as_deref().is_some_and(|t| !t.trim().is_empty());
+            let connectors = d.interfaces.iter().any(|p| said(&p.kind) || said(&p.module));
             let rows = d
                 .interfaces
                 .iter()
                 .map(|p| {
                     let far = in_use(p);
                     used += usize::from(!far.is_empty());
-                    vec![
+                    let mut row = vec![
                         p.name.clone(),
                         own(&p.speed),
                         p.vlan.map_or(String::new(), |v| v.to_string()),
                         own(&p.ip),
                         far.join("; "),
-                    ]
+                    ];
+                    if connectors {
+                        let module = p.module.as_deref().unwrap_or_default();
+                        let module = Module::find(module).map_or(module, |m| m.name).to_owned();
+                        row.splice(1..1, [own(&p.kind), module]);
+                    }
+                    row
                 })
                 .collect();
+            let titles: &[&str] = match connectors {
+                true => &["Port", "Connector", "Module", "Speed", "VLAN", "Address", "Connected to"],
+                false => &["Port", "Speed", "VLAN", "Address", "Connected to"],
+            };
             Section {
-                table: Table::new(&["Port", "Speed", "VLAN", "Address", "Connected to"], rows),
+                table: Table::new(titles, rows),
                 intro: format!("{used} of {} connected.", plural(d.interfaces.len(), "port")),
                 ..Section::new(display_name(d))
             }

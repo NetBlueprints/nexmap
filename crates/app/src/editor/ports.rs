@@ -224,6 +224,18 @@ impl Inspector {
                 );
             }
         }
+        body.insert(
+            0,
+            Button::new("edit-ports")
+                .debug_selector(|| "edit-ports".into())
+                .outline()
+                .small()
+                .icon(icon(Icon::Port))
+                .label("Ports and parts")
+                .tooltip("Its front and back, with supplies, cards and ports to add, move and change")
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(super::inspector::InspectorEvent::EditPorts)))
+                .into_any_element(),
+        );
         self.section("Ports", Some(add.into_any_element()), |_| body, cx)
     }
 

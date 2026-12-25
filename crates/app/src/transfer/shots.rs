@@ -240,6 +240,14 @@ pub fn shots() -> Vec<Shot> {
             t.import(Some(Input::File(drawing())), w, cx);
         },
     );
+    for (name, size) in [("import-between", WIDE), ("import-between-small", SMALL)] {
+        add(name, size, crate::rack::diagram_of_kinds, Nowhere, |t, w, cx| {
+            let rows = (10..16).map(|n| format!("leaf-01,Twe1/0/{n},access-01,Gi1/0/{n}\n"));
+            let table = format!("from,from port,to,to port\n{}", rows.collect::<String>());
+            t.import(Some(Input::Text(table)), w, cx);
+            later(t, w, cx, |view, _, cx| view.apply(cx));
+        });
+    }
     add("import-nothing-new", WIDE, harbour, Nowhere, |t, w, cx| {
         t.import(Some(Input::Text("vlan_id,name\n".into())), w, cx);
     });
