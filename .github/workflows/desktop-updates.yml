@@ -49,8 +49,9 @@ jobs:
         if: always()
         with: { name: "windows-${{ matrix.part }}", path: out, retention-days: 7 }
   mac:
-    name: Mac
-    runs-on: macos-15
+    name: Mac ${{ matrix.os }}
+    strategy: { fail-fast: false, matrix: { os: [macos-15, macos-26] } }
+    runs-on: ${{ matrix.os }}
     if: ${{ contains(github.event.head_commit.message, '(Mac)') }}
     timeout-minutes: 20
     steps:
@@ -62,4 +63,4 @@ jobs:
           bash packaging/macos/update-test/window.sh
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: mac, path: out, retention-days: 7 }
+        with: { name: "${{ matrix.os }}", path: out, retention-days: 7 }

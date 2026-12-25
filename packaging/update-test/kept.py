@@ -13,6 +13,9 @@ db = sqlite3.connect(catalogue.absolute().as_uri() + "?mode=ro", uri=True)
 passing = ("updates", "place", "window", "issues-counted-by")
 for (table,) in db.execute("select name from sqlite_master where type = 'table' order by 1").fetchall():
     rows = [row for row in db.execute('select * from "%s"' % table) if row[0] not in passing]
+    if table == "drafts":
+        # Unsaved work is written once more when its window closes.
+        rows = [row[:1] + row[2:] for row in rows]
     print(table, len(rows), sorted(map(repr, rows)))
 for path in sorted(projects.rglob("*")):
     if path.is_file():
