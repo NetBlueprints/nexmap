@@ -1687,13 +1687,21 @@ fn found_copy(error: &Error, window: &mut Window, cx: &mut App) {
     window.push_notification(said, cx);
     let gone = window.spawn(cx, async move |cx| {
         cx.background_executor().timer(STAY).await;
-        let _ = cx.update(|window, cx| window.remove_notification::<FoundCopy>(cx));
+        let _ = cx.update(|window, cx| forget_copy(window, cx));
     });
     gone.detach();
 }
 
-/// Names the notice of a copy, so that it can be taken away.
-pub(crate) struct FoundCopy;
+/// Names the notice of a copy.
+struct FoundCopy;
+
+/// Takes the notice of a copy away.
+pub(crate) fn forget_copy(window: &mut Window, cx: &mut App) {
+    // A window that is only being made has said nothing yet.
+    if window.root::<component::Root>().flatten().is_some() {
+        window.remove_notification::<FoundCopy>(cx);
+    }
+}
 
 fn warn(text: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
     window.push_notification(Notification::warning(text).autohide(false), cx);

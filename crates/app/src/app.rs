@@ -22,7 +22,7 @@ use crate::{
     project::Project,
     rack::{AddToDiagram, Added, RackDesigner},
     settings::{self, Section, SettingsEvent, SettingsView},
-    shell::{Design, FoundCopy, Shell, Side, Stage, Then},
+    shell::{Design, Shell, Side, Stage, Then, forget_copy},
     start::{self, Chosen, Making, Starts},
 };
 
@@ -155,7 +155,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        window.remove_notification::<FoundCopy>(cx);
+        forget_copy(window, cx);
         // One thing in front of another gives the keyboard back to what is behind both.
         let before = match self.front.over.take() {
             Some(over) => over.before,

@@ -9,7 +9,7 @@ use std::{
 use gpui_kit::{
     base::FocusTrapElement as _,
     component::{
-        ActiveTheme as _, Disableable as _, WindowExt as _,
+        ActiveTheme as _, Disableable as _,
         button::{Button, ButtonVariants as _},
         calendar::{Calendar, CalendarEvent, CalendarState},
         input::{Input, InputState},
@@ -32,7 +32,7 @@ use super::{
 use crate::{
     assets::icon,
     audio::{self, Sound},
-    shell::FoundCopy,
+    shell::forget_copy,
     theme::Signal,
     ui::{Tone, eyebrow},
 };
@@ -164,7 +164,7 @@ impl Home {
     }
 
     fn open_dialog(&mut self, dialog: Dialog, window: &mut Window, cx: &mut Context<Self>) {
-        window.remove_notification::<FoundCopy>(cx);
+        forget_copy(window, cx);
         match &dialog.kind {
             Kind::Ask { label, input, password, .. } => {
                 let first = if label.is_empty() { password.as_ref().unwrap_or(input) } else { input };

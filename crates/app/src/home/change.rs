@@ -2,7 +2,7 @@
 
 use std::{collections::HashSet, path::PathBuf, sync::Arc};
 
-use gpui_kit::{component::WindowExt as _, *};
+use gpui_kit::*;
 use nexmap_library::{
     Error, FileFate, Library, NewTask, Priority, Project, ProjectDetails, Status, Task, TaskState, Version,
 };
@@ -20,7 +20,7 @@ use crate::{
     audio::{self, Sound},
     logo::{How, LogoChanged},
     origin,
-    shell::FoundCopy,
+    shell::forget_copy,
     ui::Tone,
 };
 
@@ -864,7 +864,7 @@ impl Home {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        window.remove_notification::<FoundCopy>(cx);
+        forget_copy(window, cx);
         let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let adopt = {
             let name = name.clone();

@@ -10,7 +10,7 @@ use std::{
 
 use gpui_kit::{
     component::{
-        ActiveTheme as _, WindowExt as _,
+        ActiveTheme as _,
         input::{InputEvent, InputState},
         spinner::Spinner,
     },
@@ -38,7 +38,7 @@ use crate::{
     palette::{Around, Choice, Palette, PaletteEvent, Recent, commands::Scope},
     rack::RackRow,
     settings,
-    shell::FoundCopy,
+    shell::forget_copy,
     start::Making,
     store::{Changed, Store},
     theme::SANS,
@@ -682,7 +682,7 @@ impl Home {
 
     pub fn show_details(&mut self, id: Id, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
         let Some(project) = self.data.project(&id).cloned() else { return };
-        window.remove_notification::<FoundCopy>(cx);
+        forget_copy(window, cx);
         self.palette = None;
         let home = cx.weak_entity();
         let before = self.drawer.take().map_or_else(|| window.focused(cx), |d| d.read(cx).before.clone());
@@ -709,7 +709,7 @@ impl Home {
         if self.dialog.is_some() {
             return;
         }
-        window.remove_notification::<FoundCopy>(cx);
+        forget_copy(window, cx);
         if self.palette.is_none() {
             let before = window.focused(cx);
             let around = Around {
