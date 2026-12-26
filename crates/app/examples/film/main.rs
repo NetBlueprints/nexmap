@@ -462,7 +462,7 @@ fn facts(film: &Film, made: &Made) -> Result<String, Error> {
         })
         .collect();
     // The step that the still picture is from.
-    let still = made.poster.and_then(|at| made.said.iter().position(|s| s.from <= at && at < s.to));
+    let still = made.poster.and_then(|at| made.said.iter().position(|s| s.from < at && at <= s.to));
     let facts = serde_json::json!({
         "still": still,
         "title": film.title,
