@@ -23,6 +23,7 @@ A rack that says "No risks" now means it, and files from strangers can do less h
 
 ### Fixed in the diagram
 
+- **Large diagrams are drawn many times faster.** With 2,000 devices, moving about was not smooth.
 - Devices that were pasted or imported landed far off the drawing when the project had gear that is only in
   a rack. They go under what is drawn.
 - **Tidy up** said "It is tidy already" while a link ran behind a device. It now takes such links round, as
