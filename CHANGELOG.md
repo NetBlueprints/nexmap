@@ -2,6 +2,16 @@
 
 Notable changes, newest first. Versions follow [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+### New
+
+- **NexMap is in the Microsoft Store**, for Windows. It opens without a warning, and the Store
+  brings new versions. It is the same app as the one with the installer.
+- **One library for both.** Open the one from the Store once, and your projects, tasks, tags,
+  versions, settings and unsaved work are there. Change back whenever you like, or keep both.
+  Removing one leaves everything to the other.
+
 ## 0.5.0
 
 Ports and parts as they are in life, and cables that say what they are.

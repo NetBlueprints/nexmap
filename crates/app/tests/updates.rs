@@ -285,7 +285,7 @@ fn one_from_the_store_leaves_new_versions_to_it(cx: &mut TestAppContext) {
     // A NexMap from the installer shares the library, and has heard of a new version.
     let places = Places { data: folder.path().join("data"), library: folder.path().join("designs") };
     let (mut library, _) = Library::open(places).unwrap();
-    library.set_setting("updates", &json!({ "ran": "0.9.0", "known": "1.1.0" })).unwrap();
+    library.set_setting("updates", &json!({ "known": "1.1.0" })).unwrap();
     drop(library);
     let downloads = folder.path().join("data/updates");
     std::fs::create_dir_all(&downloads).unwrap();

@@ -24,7 +24,8 @@ NexMap checks every download against a signature before it uses it. If something
 
 | How you installed it | What happens |
 | --- | --- |
-| Windows, AppImage, Mac | NexMap replaces itself. |
+| Microsoft Store | The Store brings new versions. NexMap never looks and never asks. |
+| Windows with the installer, AppImage, Mac | NexMap replaces itself. |
 | `.deb`, `.rpm`, Arch package | Your system asks for your password, because it installs the package. If it cannot ask, or the password is wrong, NexMap shows a command to copy into a terminal, and **Try again**. |
 | Flatpak, or a Linux whose own files cannot change | Get the new version from the download page. |
 | Archive, or your own build | Get the new version from the download page. |
@@ -39,7 +40,11 @@ What gets your permission can do one thing only: put a newer version in place th
 - **You updated NexMap in another way while it was open.** Choose **Install and reopen**, and it opens the version that is there now. An older version never takes the place of a newer one.
 - **You typed the command yourself.** Close NexMap and open it again to have the new version.
 
-### On Windows
+### From the Microsoft Store
+
+There is nothing to do. The Store installs new versions while NexMap is closed, unless you have turned that off in the Store's settings. To look at once, choose **Check for updates** in NexMap, then **Open the Microsoft Store**, and **Get updates** or **Check for updates** there.
+
+### On Windows, with the installer
 
 NexMap closes, and a small window shows how far the installer is. Other NexMap windows close too. Their unsaved work is kept, and is back when you open the project again.
 
@@ -63,6 +68,20 @@ The first time a new version opens, a window shows **What's new**, with a tab fo
 
 To read it again, open **Help** and choose **What's new**. The newest version is at the top, and yours is marked.
 
+## The Store and the installer
+
+On Windows there are two ways to get the same app. Both use the same projects in your Documents, and the same list of projects, tasks, tags, versions, settings and unsaved work.
+
+**To change from the installer to the Store**, get NexMap from the Store and open it once. It brings everything along. If the other NexMap is open, it says so: close that, then open this one again. After that you can remove the other one.
+
+**To change back**, install it from the download page and open it. Everything is there.
+
+You can have both, and even have both open. A project can be changed in one window at a time, whichever NexMap it belongs to. Three things to know:
+
+- Keep both up to date. When one of them has changed the form of the list, an older one cannot read it any more and asks you to update.
+- A NexMap from the installer that is older than the one in the Store may know only its own list. What you do there is added to the common list the next time you open the newer one. Nothing goes the other way until you update it.
+- If you deleted a task or a tag in one and it was still in the old list, it may come back once.
+
 ## Remove NexMap
 
 | System | How |
@@ -76,7 +95,9 @@ To read it again, open **Help** and choose **What's new**. The newest version is
 | Flatpak | `flatpak uninstall xyz.nexmap.NexMap` |
 | AppImage, archive | Delete the file |
 
-Removing the app does not touch your projects or your settings. To remove those too, delete the library folder and the app's own folder. [Where everything is kept](saving.md#where-everything-is-kept) says where they are. A Mac also keeps a small file of its own about the app, `~/Library/Preferences/xyz.nexmap.NexMap.plist`.
+Removing the app does not touch your projects, your unsaved work or your settings. That is so for NexMap from the Microsoft Store too, although Windows says there that its data will be removed: NexMap keeps nothing where Windows clears up. If you have two, removing one leaves the other as it was.
+
+To remove all of that too, delete the library folder and the app's own folder. [Where everything is kept](saving.md#where-everything-is-kept) says where they are. A Mac also keeps a small file of its own about the app, `~/Library/Preferences/xyz.nexmap.NexMap.plist`.
 
 > [!WARNING]
 > The library folder holds your designs. Deleting it cannot be undone from within NexMap.

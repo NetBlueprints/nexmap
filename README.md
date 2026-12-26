@@ -22,14 +22,14 @@ single points of failure and shows what would break, while you work.
 
 | System | File |
 | --- | --- |
-| Windows 11, or Windows 10 from version 1803 | `.exe` |
+| Windows 11, or Windows 10 from version 1803 | **NexMap** in the Microsoft Store, or `.exe` |
 | macOS 15 or newer, Apple silicon | `.dmg` |
 | Ubuntu, Debian, Mint, Pop!_OS | `.deb` |
 | Fedora, openSUSE | `.rpm` |
 | Arch, CachyOS, Manjaro | `.pkg.tar.zst` |
 | Any Linux | `.AppImage` or `.flatpak` |
 
-The Windows and macOS versions are not signed yet, so the system warns you the first
+The Windows installer and the macOS version are not signed yet, so the system warns you the first
 time. The release notes say how to open them.
 
 ## Read the guide
@@ -81,7 +81,7 @@ your network flat, in 3D or as a blueprint.
 
 No account, no cloud and no telemetry. NexMap connects to one place only: GitHub, to
 look for and fetch new versions. It does so when you ask, or once a day if you agree to
-that, and it sends nothing about you or your designs. The Flatpak cannot connect at all.
+that, and it sends nothing about you or your designs. The Flatpak and the version from the Microsoft Store do not connect at all.
 Your designs are ordinary `.nexmap` files on your own computer. A file you save today
 will open in every later version: [docs/FORMAT.md](docs/FORMAT.md) says how that is
 kept. The [web version](https://github.com/NetBlueprints/nexmap-web) has project files of

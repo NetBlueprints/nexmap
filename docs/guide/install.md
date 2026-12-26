@@ -1,6 +1,6 @@
 # Install NexMap
 
-Get the newest version from the [download page](https://github.com/NetBlueprints/nexmap/releases/latest). It is free, and there is no account to make.
+Get the newest version from the [download page](https://github.com/NetBlueprints/nexmap/releases/latest), or on Windows from the [Microsoft Store](#from-the-microsoft-store). It is free, and there is no account to make.
 
 ## Pick the right file
 
@@ -21,6 +21,17 @@ On Linux there are files for `x86_64` (Intel and AMD) and `aarch64` (ARM). The A
 NexMap draws with the graphics card, and can do without one, a little slower. On Linux it uses Vulkan, or OpenGL where there is no Vulkan driver. If the window stays empty or does not open, see [Troubleshooting](troubleshooting.md#nexmap-does-not-open).
 
 ## Windows
+
+### From the Microsoft Store
+
+1. Open **Microsoft Store** from the Start menu and search for **NexMap**, by NetBlueprints.
+2. Choose **Get**. There is no warning and no question for an administrator.
+
+NexMap is then in the Start menu, `.nexmap` files open with it, and the Store brings new versions by itself. The Store counts one higher in front: version 0.5.0 is 1.5.0 there. **Help**, **About** has NexMap's own number.
+
+It is the same app as the one below. You can change from one to the other, or have both: see [The Store and the installer](update.md#the-store-and-the-installer).
+
+### With the installer
 
 1. Edge may say that the file **isn't commonly downloaded**, because the installer is not signed yet. Point at the file in the list of downloads and choose the three dots, then **Keep**. Choose the arrow beside **Delete**, then **Keep anyway**.
 2. Open the `.exe` file. If you used another browser, Windows may say **Windows protected your PC**. Choose **More info**, then **Run anyway**.

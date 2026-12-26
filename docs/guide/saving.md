@@ -62,7 +62,10 @@ Open NexMap again on Windows or Linux, and you get a second window, a little to 
 | Linux | `Documents/NexMap` | `~/.local/share/nexmap` |
 | Flatpak | `Documents/NexMap` | `~/.var/app/xyz.nexmap.NexMap/data/nexmap` |
 | Mac | `Documents/NexMap` | `~/Library/Application Support/nexmap` |
-| Windows | `Documents\NexMap` | `%APPDATA%\nexmap` |
+| Windows, with the installer | `Documents\NexMap` | `%APPDATA%\nexmap` |
+| Windows, from the Microsoft Store | `Documents\NexMap` | `%USERPROFILE%\.nexmap` |
+
+On Windows, once you have opened a NexMap from the Microsoft Store, one from the installer uses `%USERPROFILE%\.nexmap` as well, so that both show the same. What was in `%APPDATA%\nexmap` stays there as it was. Copy both when you make a backup.
 
 Choose another folder for projects under [You and your library](settings.md#you-and-your-library).
 

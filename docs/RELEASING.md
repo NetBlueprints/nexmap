@@ -24,6 +24,44 @@
    for the installer and the disk image. Its pictures are worth a look: they show the
    app as people on those systems see it.
 
+8. Send the version to the Microsoft Store, as below.
+
+## The Microsoft Store
+
+The release workflow makes `nexmap-1.2.3-windows-x86_64-store.msix` from the same `nexmap.exe` as
+the installer, in the job **Microsoft Store**, and keeps it with the run as `store-Windows-X64`. It is
+not on the release page: it is not signed, because the Store signs it, so Windows would refuse it.
+
+Once, before the first version:
+
+1. Partner Center says under **Product identity** what the package has to be called. Put
+   `Package/Identity/Name`, `Package/Identity/Publisher` and
+   `Package/Properties/PublisherDisplayName` in
+   [`identity.json`](../packaging/windows/store/identity.json), letter for letter. Never change the name or
+   the publisher afterwards: Windows would take it for another app. While the placeholders are
+   there, the job fails for a tag and the rest of the release goes on.
+
+With every version:
+
+1. The job has to be green. It checks the manifest, that nothing is in the package that does not
+   belong there, and that it asks for `runFullTrust` and nothing else.
+2. Run Microsoft's own check over it on a Windows computer where the package opens, and keep the
+   report. It comes with the Windows SDK, and needs an administrator who is at the screen:
+   `appcert test -appxpackagepath <file> -reportoutputpath <report.xml>`.
+3. Publish the release on GitHub first. Whoever has both an installed NexMap and the one from the
+   Store then gets both at about the same time. That matters when the catalogue has changed, because
+   the older one cannot read it any more.
+4. In Partner Center choose **Update**, put the new package in the place of the old one, write what is new
+   from `CHANGELOG.md` in at most 1,500 characters, and submit it. The other pages stay as they are,
+   unless a new capability is asked for.
+
+The Store wants the first number to be more than 0 and the fourth to be 0, so its number is one
+higher in front: 0.5.0 is 1.5.0.0 and 1.0.0 will be 2.0.0.0. A lower number than the last cannot be
+sent. To take a bad version back, send a newer one.
+
+`packaging/windows/store/icons.sh` draws the tiles again when `icon.svg` or `document.svg` has changed.
+The package is refused if they are out of date.
+
 ## How the app finds a new version
 
 Each release holds `update.json`, which lists its files with their sizes and
