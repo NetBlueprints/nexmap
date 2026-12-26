@@ -152,6 +152,11 @@ impl TourCard {
             let x = x.clamp(EDGE, (wide - w - EDGE).max(EDGE));
             point(px(x), px(y.clamp(EDGE, (tall - h - EDGE).max(EDGE))))
         };
+        // Gear that waits for its place is dragged from its list, whatever the step is about.
+        let clear = |at: Point<Pixels>| {
+            let card = Bounds { origin: whole.origin + at, size: card };
+            marks::found("rack-unplaced", cx).is_none_or(|list| !list.intersects(&card))
+        };
         // Over the wider of the panels at the sides, level with the top of the drawing.
         let away = || match marks::found("tour-stage", cx) {
             Some(stage) => {
@@ -161,7 +166,7 @@ impl TourCard {
                 // But never over what it is about.
                 let hides = |at: Point<Pixels>| {
                     let card = Bounds { origin: whole.origin + at, size: card };
-                    self.target(cx).is_some_and(|(_, target)| target.intersects(&card))
+                    self.target(cx).is_some_and(|(_, target)| target.intersects(&card)) || !clear(at)
                 };
                 let [first, second] = sides.map(|x| within(x, y));
                 if hides(first) && !hides(second) { second } else { first }
@@ -194,7 +199,8 @@ impl TourCard {
             _ if flat => [2, 3, 0, 1],
             _ => [0, 1, 2, 3],
         };
-        let best = order.into_iter().filter_map(|i| room.get(i)).find(|r| fits(r.0, r.1));
+        let best =
+            order.into_iter().filter_map(|i| room.get(i)).find(|r| fits(r.0, r.1) && clear(within(r.2, r.3)));
         match best {
             Some(&(edge, _, x, y)) => (within(x, y), Some(edge)),
             None => (away(), None),

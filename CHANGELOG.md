@@ -35,6 +35,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   and emoji are in the PDF as well.
 - In the tour, **Break something, safely** counted gear that is only in a rack as cut off already, in a design
   one had just begun. The list of findings no longer closes before one can read it.
+- The tour of the racks came while one was still putting gear in, and covered the list it is taken from. It
+  waits until the hands are free, and leaves the list in sight.
 
 ## 0.5.0
 
