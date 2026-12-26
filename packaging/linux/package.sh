@@ -35,6 +35,8 @@ install -Dm644 "$here/$id.desktop" "$stage/usr/share/applications/$id.desktop"
 install -Dm644 "$here/$id.metainfo.xml" "$stage/usr/share/metainfo/$id.metainfo.xml"
 install -Dm644 "$here/$id.xml" "$stage/usr/share/mime/packages/$id.xml"
 install -Dm644 "$root/packaging/icon.svg" "$stage/usr/share/icons/hicolor/scalable/apps/$id.svg"
+# Of a .nexmap file. The name has to begin with the id, or Flatpak would leave it out.
+install -Dm644 "$root/packaging/document.svg" "$stage/usr/share/icons/hicolor/scalable/mimetypes/$id.document.svg"
 install -Dm644 "$root/LICENSE" "$stage/usr/share/licenses/nexmap/LICENSE"
 install -Dm644 "$root/crates/app/assets/fonts/OFL.txt" "$stage/usr/share/licenses/nexmap/Geist-OFL.txt"
 
@@ -58,7 +60,7 @@ Maintainer: NetBlueprints <noreply@github.com>
 Homepage: https://github.com/NetBlueprints/nexmap
 Section: graphics
 Priority: optional
-Depends: libc6 (>= 2.35), libgcc-s1, libasound2t64 | libasound2, libxcb1, libxkbcommon0, libxkbcommon-x11-0
+Depends: libc6 (>= 2.35), libgcc-s1, libasound2t64 | libasound2, libxcb1, libxkbcommon0, libxkbcommon-x11-0, desktop-file-utils, shared-mime-info
 Recommends: libvulkan1, mesa-vulkan-drivers, xdg-desktop-portal
 Description: Draw your network and see it think
  A private, offline designer for networks and server racks.
@@ -73,6 +75,9 @@ Release: 1
 Summary: Draw your network and see it think
 License: MIT AND OFL-1.1
 URL: https://github.com/NetBlueprints/nexmap
+# Without these, no file manager learns that .nexmap files open with it.
+Requires: desktop-file-utils
+Requires: shared-mime-info
 Recommends: vulkan-loader
 Recommends: mesa-vulkan-drivers
 Recommends: xdg-desktop-portal
@@ -100,7 +105,9 @@ cp -a "$stage/." "$system/." "%{buildroot}/"
 %dir /usr/share/icons/hicolor
 %dir /usr/share/icons/hicolor/scalable
 %dir /usr/share/icons/hicolor/scalable/apps
+%dir /usr/share/icons/hicolor/scalable/mimetypes
 /usr/share/icons/hicolor/scalable/apps/$id.svg
+/usr/share/icons/hicolor/scalable/mimetypes/$id.document.svg
 %license /usr/share/licenses/nexmap
 SPEC
 rpmbuild --quiet -bb --define "_topdir $work/rpm" "$work/nexmap.spec"

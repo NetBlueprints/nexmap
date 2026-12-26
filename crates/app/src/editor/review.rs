@@ -159,8 +159,9 @@ fn work_out(
     }
 }
 
-/// Takes links round the devices they run through, as they are drawn now.
-fn route(document: &Document, only: &[Id]) -> Answer {
+/// Bends links so that they go round the devices in their way. Returns how many were bent,
+/// and how many cannot get round. Nothing named means all of them.
+pub(crate) fn route_round(document: &mut Document, only: &[Id]) -> (usize, usize) {
     let scene = Scene::new(document, Plane::Flat);
     let locked = |link: &Link| document.layers.get(link.layer_id.as_str()).is_some_and(|l| l.locked);
     let drawn: Vec<Drawn> = scene
@@ -186,12 +187,18 @@ fn route(document: &Document, only: &[Id]) -> Answer {
         })
         .collect();
     let plan = plan_detours(&drawn, &obstacles);
-    let mut after = document.clone();
     for (id, bends) in &plan.bends {
-        after.links.update(id.as_str(), |l| l.waypoints = Some(bends.clone()));
+        document.links.update(id.as_str(), |l| l.waypoints = Some(bends.clone()));
     }
+    (plan.bends.len(), plan.stuck.len())
+}
+
+/// Takes links round the devices they run through, as they are drawn now.
+fn route(document: &Document, only: &[Id]) -> Answer {
+    let mut after = document.clone();
+    let (moved, stuck) = route_round(&mut after, only);
     let links = |n: usize| if n == 1 { "One link".to_owned() } else { format!("{n} links") };
-    let said = match (plan.bends.len(), plan.stuck.len()) {
+    let said = match (moved, stuck) {
         (0, 0) => "No link runs through a device.".to_owned(),
         (0, n) => format!("{} cannot get round. Move the devices apart.", links(n)),
         (n, 0) => format!("{} now {} round the devices in the way.", links(n), goes(n)),
@@ -285,7 +292,7 @@ impl Workbench {
                     self.canvas().update(cx, |canvas, cx| canvas.fit(cx));
                 }
                 if outcome != Outcome::Refused {
-                    self.say(Notice { text: said.into(), refused: false }, cx);
+                    self.say(Notice::done(said), cx);
                 }
             }
             answer => {
@@ -326,8 +333,8 @@ impl Workbench {
         let Some(review) = &self.review else { return };
         if *self.session.read(cx).document() != review.before {
             let ask = review.ask.clone();
-            let text = "The design changed, so this was worked out again.".into();
-            self.say(Notice { text, refused: false }, cx);
+            let text = "The design changed, so this was worked out again.";
+            self.say(Notice::remark(text), cx);
             return self.propose(ask, window, cx);
         }
         let Some(Answer::Offer(repairs)) = &review.answer else { return };
@@ -342,7 +349,7 @@ impl Workbench {
                 1 => "One change was made. Undo takes it back.".to_owned(),
                 n => format!("{n} changes were made. Undo takes them all back."),
             };
-            self.say(Notice { text: text.into(), refused: false }, cx);
+            self.say(Notice::done(text), cx);
         }
     }
 
@@ -588,7 +595,7 @@ impl Workbench {
                 Ok(Ok(None)) | Err(_) => None,
                 Ok(Err(error)) => {
                     let _ = this.update(cx, |this, cx| {
-                        this.fail(format!("The file chooser could not be opened. {error}"), cx);
+                        this.fail(save::no_dialog(&error), cx);
                     });
                     None
                 }
@@ -618,7 +625,7 @@ impl Workbench {
                 Ok(Ok(None)) | Err(_) => return,
                 Ok(Err(error)) => {
                     let _ = this.update(cx, |this, cx| {
-                        this.fail(format!("The save dialog could not be opened. {error}"), cx);
+                        this.fail(save::no_dialog(&error), cx);
                     });
                     return;
                 }
@@ -633,8 +640,8 @@ impl Workbench {
             let _ = this.update(cx, |this, cx| match written {
                 Ok(path) => {
                     let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-                    let text = format!("The rules are saved as {name}.").into();
-                    this.say(Notice { text, refused: false }, cx);
+                    let text = format!("The rules are saved as {name}.");
+                    this.say(Notice::done(text), cx);
                 }
                 Err(why) => this.fail(why, cx),
             });
@@ -643,7 +650,7 @@ impl Workbench {
     }
 
     fn fail(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
-        self.say(Notice { text: text.into(), refused: true }, cx);
+        self.say(Notice::refused(text), cx);
     }
 }
 

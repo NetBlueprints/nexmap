@@ -136,6 +136,8 @@ pub struct Shell {
 impl Shell {
     /// Shows the opening to a new person, and the library to anyone else.
     pub fn start(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        // Task bars show it from the very first moment.
+        window.set_window_title("NexMap");
         cx.on_focus_lost(window, Self::refocus).detach();
         if crate::ui::draws_without_a_card(window) {
             // A blinking caret has the processor draw the whole window twice a second.
@@ -176,6 +178,7 @@ impl Shell {
         cx.observe_window_activation(window, |_, window, cx| {
             if window.is_window_active() {
                 settings::system_revisited(cx);
+                settings::revisited(cx);
             }
         })
         .detach();
@@ -388,7 +391,7 @@ impl Shell {
                     this.save_at(path, window, cx);
                 }
                 Ok(Err(error)) => {
-                    warn(format!("The save dialog could not be opened. {error}"), window, cx);
+                    warn(transfer::no_dialog(&error), window, cx);
                 }
                 // Called off, or the design has gone from the screen.
                 Ok(Ok(_)) | Err(_) => {}
@@ -794,7 +797,7 @@ impl Shell {
                 Ok(Ok(None)) | Err(_) => None,
                 Ok(Err(error)) => {
                     let _ = this.update_in(cx, |_, window, cx| {
-                        warn(format!("The file chooser could not be opened. {error}"), window, cx);
+                        warn(transfer::no_dialog(&error), window, cx);
                     });
                     None
                 }
@@ -1320,7 +1323,7 @@ impl Shell {
                     }
                 }
                 Ok(Err(error)) => {
-                    warn(format!("The file chooser could not be opened. {error}"), window, cx);
+                    warn(transfer::no_dialog(&error), window, cx);
                 }
                 Ok(Ok(None)) | Err(_) => {}
             });

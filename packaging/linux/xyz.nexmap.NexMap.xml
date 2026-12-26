@@ -2,6 +2,7 @@
 <mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
   <mime-type type="application/x-nexmap">
     <comment>NexMap project</comment>
+    <icon name="xyz.nexmap.NexMap.document"/>
     <glob pattern="*.nexmap"/>
   </mime-type>
 </mime-info>

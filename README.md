@@ -94,7 +94,7 @@ NexMap is written in Rust and draws with the GPU through
 
 | System | Also needed |
 | --- | --- |
-| Linux | `clang`, and development packages for fontconfig, Wayland, xkbcommon-x11, x11-xcb, zstd and ALSA. See [the build workflow](.github/workflows/ci.yml) for the exact names on Ubuntu. A Vulkan driver to run it. |
+| Linux | `clang`, and development packages for fontconfig, Wayland, xkbcommon-x11, x11-xcb, zstd and ALSA. See [the build workflow](.github/workflows/ci.yml) for the exact names on Ubuntu. A Vulkan or OpenGL driver to run it. |
 | macOS 15 or newer | Xcode Command Line Tools |
 | Windows 10 or newer | Visual Studio 2022 Build Tools with "Desktop development with C++" |
 

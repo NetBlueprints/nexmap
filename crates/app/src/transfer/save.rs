@@ -85,6 +85,33 @@ pub fn write(path: &Path, bytes: &[u8], replace: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// The folder a file is in, as a person knows it. A Flatpak is handed files elsewhere under
+/// a made-up path, which would only puzzle.
+pub fn place_of(path: &Path) -> String {
+    let made_up = |folder: &&Path| {
+        let mut parts = folder.components().map(|part| part.as_os_str().to_str());
+        let root = [Some("/"), Some("run"), Some("user")];
+        root.into_iter().all(|part| parts.next() == Some(part)) && parts.nth(1) == Some(Some("doc"))
+    };
+    match path.parent() {
+        Some(folder) if !made_up(&folder) => folder.display().to_string(),
+        Some(_) => "In the folder you chose.".into(),
+        None => String::new(),
+    }
+}
+
+/// Why the system's own window for files did not open, and what to do about it.
+pub fn no_dialog(error: &impl std::fmt::Display) -> String {
+    let error = error.to_string();
+    // Without the service, or with one that serves no files, Linux has no such window.
+    let missing = cfg!(target_os = "linux")
+        && ["portal", "activatable", "ServiceUnknown"].iter().any(|word| error.contains(word));
+    match missing {
+        true => "This computer has no window for files that NexMap can ask for. Install xdg-desktop-portal and the part of it for your desktop, such as xdg-desktop-portal-gtk, and sign in again.".into(),
+        false => format!("The window for files could not be opened. {error}"),
+    }
+}
+
 /// Reads a file to import. Pipes and devices are refused, as reading one could
 /// wait for ever.
 pub fn read(path: &Path) -> Result<Vec<u8>, String> {
@@ -143,6 +170,22 @@ pub fn count(n: usize, one: &str, many: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_made_up_folder_is_not_named() {
+        let of = |path: &str| place_of(Path::new(path));
+        assert_eq!(of("/run/user/1000/doc/849a0419/office.png"), "In the folder you chose.");
+        assert_eq!(of("/files/Documents/office.png"), "/files/Documents");
+        assert_eq!(of("/run/user/1000/other/office.png"), "/run/user/1000/other");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_missing_window_for_files_comes_with_the_way_to_get_it() {
+        let why = "Portal request failed: org.freedesktop.zbus.Error: The name is not activatable";
+        assert!(no_dialog(&why).contains("Install xdg-desktop-portal"));
+        assert!(no_dialog(&"Out of memory").ends_with("Out of memory"));
+    }
 
     #[test]
     fn a_new_file_never_replaces_one_nobody_was_asked_about() {

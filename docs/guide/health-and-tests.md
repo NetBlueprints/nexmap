@@ -39,6 +39,13 @@ A **single point of failure** is a device whose loss cuts others off from every 
 | 40 to 59 | Fragile |
 | Below 40 | Weak |
 
+Two things matter more than the number, so NexMap says these words in place of those in the table:
+
+- **No backup**: up to 15 connected devices, and a score below 80. Most small networks hang on a box or two, and that is fine.
+- **Too early to say**: most of the devices are not connected to anything yet.
+
+A low score is not a fault, and never red. Faults are under **Checks**, and *Nothing needs attention* and *All clear* are about those. With nothing selected, the inspector lists under **Next** what would raise the score most, with a button that does it.
+
 **What lowers it** lists the reasons, the worst first. **Add a backup** puts a second device beside a weak one, joined to the same neighbours. **Add all backups** does so for every weak point at once.
 
 **Links with no backup** counts the links whose loss alone would split the network. They do not lower the score, because most desks have one cable on purpose.

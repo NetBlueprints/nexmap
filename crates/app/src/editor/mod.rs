@@ -52,6 +52,7 @@ pub use library::{Kind, described, device_icon, device_looks, device_types};
 pub(crate) use panels::SCORE_EXPLAINED;
 pub use panels::Tab;
 pub(crate) use pictures::decode_own as embedded_picture;
+pub(crate) use review::route_round;
 pub use room::with_room;
 pub use scene::Plane;
 pub use session::{Event, Notice, Session, Tool, is_blank};

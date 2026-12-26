@@ -190,7 +190,7 @@ impl Project {
                 if let Err(error) = kept.await {
                     let text =
                         format!("The design from before this change could not be kept as a version. {error}");
-                    let _ = session.update(cx, |session, cx| session.notice(text, cx));
+                    let _ = session.update(cx, |session, cx| session.remark(text, cx));
                 }
             })
             .detach();
@@ -308,6 +308,10 @@ impl Project {
                     Ok(saved) => {
                         if let Some(path) = saved.original {
                             cx.emit(OriginalKept(path));
+                        }
+                        if let Some(name) = saved.renamed.as_deref().and_then(|path| path.file_name()) {
+                            let text = format!("The file is called {} now.", name.to_string_lossy());
+                            this.session.update(cx, |session, cx| session.remark(text, cx));
                         }
                         if version {
                             this.last_version = cx.background_executor().now();

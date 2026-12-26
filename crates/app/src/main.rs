@@ -112,6 +112,7 @@ fn main() {
             display_id: screen.and_then(|i| ids.get(i).copied()),
             window_min_size: Some(place::least(&screens)),
             app_id: Some("xyz.nexmap.NexMap".into()),
+            icon: nexmap_app::assets::window_icon(),
             // The app draws its own title bar, so it matches the theme on every system.
             window_decorations: Some(WindowDecorations::Client),
             ..TitleBar::window_options()

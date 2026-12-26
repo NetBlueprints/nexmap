@@ -24,6 +24,57 @@ use super::{
     fixes,
     session::{Event, Session},
 };
+use crate::ui::Tone;
+
+/// Up to this many connected devices, a network without backups is as it usually is.
+const SMALL: usize = 15;
+
+/// What the soundness of a design says, in words and a colour. It tells what happens when
+/// something fails and is no fault, so it is never in the colour of one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Soundness {
+    pub tone: Tone,
+    pub word: &'static str,
+    /// What is worth knowing before the number is taken to heart.
+    pub says: Option<&'static str>,
+    /// Too little is connected for the number to mean anything.
+    pub early: bool,
+}
+
+impl Soundness {
+    pub fn of(document: &Document, health: &HealthReport) -> Self {
+        let ends: HashSet<&Id> =
+            document.links.iter().flat_map(|link| [&link.source_id, &link.target_id]).collect();
+        let drawn = document.devices.iter().filter(|d| !d.is_parked());
+        let (drawn, joined) =
+            drawn.fold((0, 0), |(all, joined), d| (all + 1, joined + usize::from(ends.contains(&d.id))));
+        let say = |tone, word| Self { tone, word, says: None, early: false };
+        if joined * 2 < drawn {
+            return Self {
+                says: Some("Most of the devices are not connected to anything yet."),
+                early: true,
+                ..say(Tone::Neutral, "Too early to say")
+            };
+        }
+        match health.score {
+            80.. => say(Tone::Good, "Sound"),
+            _ if joined <= SMALL => Self {
+                says: Some(
+                    "Most small networks hang on a box or two, and that is fine. A backup is for what must not stop.",
+                ),
+                ..say(Tone::Neutral, "No backup")
+            },
+            60.. => say(Tone::Fair, "Fair"),
+            40.. => say(Tone::Warning, "Fragile"),
+            _ => say(Tone::Warning, "Weak"),
+        }
+    }
+
+    /// Whether something would raise it worth the mention.
+    pub fn has_advice(&self) -> bool {
+        self.tone != Tone::Good && !self.early
+    }
+}
 
 /// The questions that depend on what the person asked.
 #[derive(Clone, Default)]
@@ -52,6 +103,7 @@ struct Answers {
     held: Held,
     issues: Vec<Issue>,
     health: HealthReport,
+    soundness: Soundness,
     violations: Vec<Violation>,
     suggestions: Vec<Suggestion>,
     colour: Option<ColourView>,
@@ -70,6 +122,7 @@ pub struct Analysis {
     pub marks: Rc<RuleMarks>,
     held: Option<Held>,
     pub health: Rc<HealthReport>,
+    pub soundness: Soundness,
     pub violations: Rc<Vec<Violation>>,
     pub suggestions: Rc<Vec<Suggestion>>,
     pub colour: Option<Arc<ColourView>>,
@@ -107,6 +160,7 @@ impl Analysis {
                 segments: 0,
                 scan_derived: false,
             }),
+            soundness: Soundness::default(),
             violations: Rc::default(),
             suggestions: Rc::default(),
             colour: None,
@@ -183,6 +237,7 @@ impl Analysis {
         }
         self.held = Some(answers.held);
         self.health = Rc::new(answers.health);
+        self.soundness = answers.soundness;
         self.violations = Rc::new(answers.violations);
         self.suggestions = Rc::new(answers.suggestions);
         // An answer to an earlier question is left out.
@@ -239,17 +294,75 @@ fn answer(document: &Document, ask: &Ask, before: Option<&ColourView>, held: Opt
         broken: violations.iter().flat_map(|v| v.objects.iter().cloned()).collect(),
         holds: held.1.as_ref().clone(),
     };
+    let health = analyze_health(document);
     Answers {
         fixes: fixes::labels(document, &issues),
         reasons,
         marks,
         held,
         issues,
-        health: analyze_health(document),
+        soundness: Soundness::of(document, &health),
+        health,
         violations,
         suggestions: rules::suggest_rules(document),
         colour: ask.colour.map(|by| colour_view(document, by, before)),
         path: ask.path.as_ref().map(|(from, to)| reach::trace(document, from, to)),
         redundancy: ask.redundancy.as_ref().map(|(a, b)| path_redundancy(document, a.as_str(), b.as_str())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use nexmap_model::{Device, DeviceType, Link};
+
+    use super::*;
+
+    /// A firewall, `switches` in a row behind it, and `desks` on the last of them.
+    fn office(switches: usize, desks: usize) -> Document {
+        let mut document = Document::new("Office");
+        let layer = document.layers.at(0).map(|l| l.id.clone()).unwrap_or_default();
+        let mut last = None;
+        let mut add = |kind: DeviceType, to: Option<&Id>| {
+            let device = Device::new(kind, 0., 0., layer.clone());
+            let id = device.id.clone();
+            document.devices.insert(device);
+            to.map(|to| document.links.insert(Link::new(to.clone(), id.clone(), layer.clone())));
+            id
+        };
+        for i in 0..=switches {
+            let kind = if i == 0 { DeviceType::Firewall } else { DeviceType::Switch };
+            last = Some(add(kind, last.as_ref()));
+        }
+        (0..desks).for_each(|_| drop(add(DeviceType::EndUser, last.as_ref())));
+        document
+    }
+
+    fn of(document: &Document) -> Soundness {
+        Soundness::of(document, &analyze_health(document))
+    }
+
+    #[test]
+    fn a_network_without_backups_is_never_in_the_colour_of_a_fault() {
+        let small = office(3, 6);
+        assert!(analyze_health(&small).score < 40);
+        let said = of(&small);
+        assert_eq!((said.tone, said.word), (Tone::Neutral, "No backup"));
+        assert!(said.says.is_some() && said.has_advice());
+        // A larger one is told in stronger words, and still has done nothing wrong.
+        let said = of(&office(4, 30));
+        assert_eq!((said.tone, said.word), (Tone::Warning, "Weak"));
+        assert!(said.has_advice());
+    }
+
+    #[test]
+    fn a_drawing_with_hardly_a_link_has_no_verdict_yet() {
+        let mut document = office(0, 1);
+        assert!(!of(&document).early);
+        let loose = document.devices.iter().next().cloned();
+        for _ in 0..6 {
+            document.devices.extend(loose.clone().map(|d| Device { id: Id::new(), ..d }));
+        }
+        let said = of(&document);
+        assert!(said.early && !said.has_advice(), "one link among eight devices");
     }
 }

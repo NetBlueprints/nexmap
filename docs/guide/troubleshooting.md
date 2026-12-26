@@ -24,7 +24,7 @@ If it still says so, [tell us](https://github.com/NetBlueprints/nexmap/issues/ne
 
 - *Permission denied*: make the AppImage runnable with `chmod +x`.
 - *GLIBC_2.35 not found*, or similar: your system is too old for this file. Try the Flatpak.
-- Something about Vulkan or a graphics adapter: install a Vulkan driver for your graphics card. On Debian and Ubuntu, `mesa-vulkan-drivers` serves most Intel and AMD cards. For NVIDIA, install its own driver.
+- Something about a graphics adapter: NexMap found neither Vulkan nor OpenGL. Install the driver for your graphics card. On Debian and Ubuntu, `mesa-vulkan-drivers` serves most Intel and AMD cards. For NVIDIA, install its own driver.
 
 **It opened before, and does not since an update.** See [If a new version does not open](update.md#if-a-new-version-does-not-open).
 
@@ -49,11 +49,13 @@ Working out some things takes a few seconds in a very large design. NexMap says 
 | That password does not open it | Check Caps Lock and the keyboard's language. If the file came from someone else, ask for it again. |
 | This looks like a web project, or it was made with the web app | See [Desktop and web projects](files.md#desktop-and-web-projects). |
 | A newer version saved it | [Update NexMap](update.md). |
-| This project is already open for editing | Another NexMap window has it. Close it there. |
+| This project is open in another NexMap window | Only one window at a time can change a project. Go on in that window, or close the project there. |
 | The file could not be found | It was moved or deleted. In the library, choose **Find it**. |
 | It opened with repairs | The file was damaged. Look over your design. The file as it was is kept beside it. |
 
 If a double-click opens another program, right-click the file and choose NexMap to open it with. In NexMap, **Open a file** always works.
+
+**On Linux, no window for files opens at all**, neither to open nor to save. NexMap asks the system for it, and some systems have no such service. Install `xdg-desktop-portal` and the part of it for your desktop, such as `xdg-desktop-portal-gnome`, `xdg-desktop-portal-kde` or `xdg-desktop-portal-gtk`. Then sign out and in again.
 
 ## A project is not in the library
 

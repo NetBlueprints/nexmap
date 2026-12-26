@@ -100,6 +100,8 @@ Copies go beside the original, or near the pointer when you paste, where they co
 | Delete | <kbd>Delete</kbd> |
 | See what else you can do | Right-click it |
 
+If the other project is open in a second NexMap window, devices and links are pasted, without their ports, and without notes and zones.
+
 Something locked is not deleted. If a [rule](rules.md) rests on what you delete, NexMap shows you first.
 
 **Add a backup beside it** puts a second device next to the one you chose, joined to the same neighbours. It gets no address or ports, because those belong to one device.

@@ -815,3 +815,45 @@ fn a_loose_picture_moves_and_a_locked_one_is_drawn_over(cx: &mut TestAppContext)
     // What stands on it does not come along.
     assert_eq!(x(&session, "a", cx), 0.);
 }
+
+#[gpui_kit::test]
+fn enter_in_the_search_adds_what_is_called_that(cx: &mut TestAppContext) {
+    let (bench, cx) = bench(design(), cx);
+    let session = session_of(&bench, cx);
+    for (typed, kind, look) in
+        [("tablet", DeviceType::Mobile, Some("tablet")), ("phone", DeviceType::IpPhone, None)]
+    {
+        bench.update_in(cx, |bench, window, cx| bench.search_library("", window, cx));
+        cx.simulate_keystrokes("escape");
+        let search = cx.debug_bounds("library-search").unwrap();
+        click(cx, search.center());
+        cx.simulate_input(typed);
+        cx.simulate_keystrokes("enter");
+        settle(cx);
+        session.read_with(cx, |s, _| {
+            let added = s.document().devices.iter().last().unwrap();
+            assert_eq!((&added.device_type, added.look.as_deref()), (&kind, look), "{typed}");
+        });
+    }
+}
+
+#[gpui_kit::test]
+fn a_design_that_hangs_on_one_box_says_what_would_help_and_does_it(cx: &mut TestAppContext) {
+    let mut document = design();
+    let layer = document.layers.at(0).unwrap().id.clone();
+    for id in ["c", "d", "e"] {
+        let device = Device::new(DeviceType::EndUser, 100., 200., layer.clone());
+        document.devices.insert(Device { id: id.into(), ..device });
+        document.links.insert(Link::new("a".into(), id.into(), layer.clone()));
+    }
+    document.links.insert(Link::new("b".into(), "a".into(), layer));
+    let (bench, cx) = bench(document, cx);
+    assert!(cx.debug_bounds("advice-0").is_some() && cx.debug_bounds("advice-1").is_none());
+    let backup = cx.debug_bounds("raise-0").unwrap();
+    click(cx, backup.center());
+    let session = session_of(&bench, cx);
+    session.read_with(cx, |s, _| {
+        assert_eq!(s.document().devices.len(), 6);
+        assert!(s.document().links.len() > 4, "the backup is joined to the same neighbours");
+    });
+}

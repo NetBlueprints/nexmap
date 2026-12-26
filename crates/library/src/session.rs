@@ -69,6 +69,9 @@ impl OpenProject {
     }
 }
 
+/// What a project is called until somebody names it.
+const UNNAMED: &str = "Untitled";
+
 /// Why saving a file as it was read does not give back the same design. The file is then
 /// kept as it is: see [`keep_original`].
 #[derive(Clone, Copy, Debug)]
@@ -421,10 +424,46 @@ impl Library {
         project.check(document)?;
         let bytes = contents(document, project.ring.file.as_ref())?;
         let original = self.replace_file(project, &bytes, on_conflict, None)?;
+        let renamed = self.name_file(project, document);
         let recorded = self
             .after_save(project, document)
             .and_then(|()| log_original(&self.conn, &project.id, original.as_deref()));
-        Ok(Saved { catalogue_error: recorded.err(), old_catalogues: Vec::new(), original })
+        Ok(Saved { catalogue_error: recorded.err(), old_catalogues: Vec::new(), original, renamed })
+    }
+
+    /// Gives a file that was made before its project had a name the first real one, and
+    /// returns where it is now. Only for a name chosen here: a file the person named, put
+    /// somewhere or protected stays, and so does one that cannot be moved.
+    fn name_file(&self, project: &mut OpenProject, document: &Document) -> Option<PathBuf> {
+        let stem = files::file_stem(&document.project.name);
+        let named = |name: &str| tidy_name(name).is_some_and(|name| name != UNNAMED);
+        if stem == UNNAMED || !named(&document.project.name) || project.is_protected() {
+            return None;
+        }
+        let from = project.path.clone();
+        let own = from.file_stem().and_then(|s| s.to_str()).is_some_and(|stem| {
+            let number = stem.strip_prefix(UNNAMED).map(|rest| rest.strip_prefix(' ').unwrap_or(rest));
+            number.is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()))
+        });
+        let home = self.library_folder();
+        if !own || from.parent() != plain_path(home).ok().as_deref() || files::is_link(&from) {
+            return None;
+        }
+        // A project that had a name before keeps the file it has had under that name.
+        let before: String = self
+            .conn
+            .query_row("SELECT name FROM projects WHERE id = ?1", [project.id.as_str()], |r| r.get(0))
+            .ok()?;
+        if named(&before) {
+            return None;
+        }
+        let to = (1..1000)
+            .map(|n| home.join(if n == 1 { format!("{stem}.nexmap") } else { format!("{stem} {n}.nexmap") }))
+            .find(|path| !path.exists())?;
+        let to = plain_path(&to).ok()?;
+        files::relocate(&from, &to).ok()?;
+        project.path.clone_from(&to);
+        Some(to)
     }
 
     /// Writes over the project's own file, minding changes made by anything else. `seal`
@@ -539,6 +578,7 @@ impl Library {
             catalogue_error: self.after_save(project, document).err(),
             old_catalogues: Vec::new(),
             original: None,
+            renamed: None,
         })
     }
 
@@ -803,7 +843,7 @@ impl Library {
         } else {
             Vec::new()
         };
-        Ok(Saved { catalogue_error, old_catalogues, original })
+        Ok(Saved { catalogue_error, old_catalogues, original, renamed: None })
     }
 
     fn after_password(

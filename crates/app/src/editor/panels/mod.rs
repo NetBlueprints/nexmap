@@ -427,7 +427,7 @@ impl Panel {
                 .items_center()
                 .gap_1p5()
                 .h_full()
-                .px_2p5()
+                .px_2()
                 .text_xs()
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(if on { ink } else { muted })

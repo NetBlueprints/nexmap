@@ -144,7 +144,7 @@ impl Panel {
         let document = self.session.read(cx).document();
         if !places::can_go_in(document, id, parent) {
             let text = "A place cannot go inside itself, or inside something that is in it.";
-            return self.session.update(cx, |session, cx| session.notice(text, cx));
+            return self.session.update(cx, |session, cx| session.remark(text, cx));
         }
         if self.edit("Move place", cx, |document| places::move_place(document, id, parent, after)) {
             audio::play(Sound::Place, cx);
@@ -164,7 +164,7 @@ impl Panel {
         let Some(here) = beside.iter().position(|b| **b == id) else { return };
         let up = places::parent(&document, &id);
         let say = |this: &mut Self, text: &'static str, cx: &mut Context<Self>| {
-            this.session.update(cx, |session, cx| session.notice(text, cx));
+            this.session.update(cx, |session, cx| session.remark(text, cx));
         };
         match key {
             "up" if here > 0 => {

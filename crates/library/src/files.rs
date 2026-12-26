@@ -182,7 +182,11 @@ pub(crate) fn relocate(from: &Path, to: &Path) -> Result<()> {
             }
         }
     }
-    fs::remove_file(from).map_err(|e| Error::io("move", from, e))?;
+    if let Err(e) = fs::remove_file(from) {
+        // It stays where it was, and not in both places.
+        let _ = fs::remove_file(to);
+        return Err(Error::io("move", from, e));
+    }
     sync_folder(to);
     Ok(())
 }

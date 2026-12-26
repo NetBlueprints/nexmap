@@ -1340,3 +1340,46 @@ fn paths_are_kept_in_the_form_people_know() {
         assert!(!path.to_string_lossy().starts_with(r"\\?\"), "{}", path.display());
     }
 }
+
+#[test]
+fn a_file_made_before_its_project_had_a_name_gets_the_first_one() {
+    let place = Place::new();
+    let mut library = place.open();
+    fs::create_dir_all(place.files()).unwrap();
+    fs::write(place.files().join("Maple office.nexmap"), "somebody else's").unwrap();
+    let Opened { mut project, mut document, .. } = create(&mut library, "Untitled");
+    assert!(project.path().ends_with("Untitled.nexmap"));
+
+    // Not before it has one…
+    assert_eq!(library.save(&mut project, &document, OnConflict::Stop).unwrap().renamed, None);
+    document.project.name = "Maple office".into();
+    let saved = library.save(&mut project, &document, OnConflict::Stop).unwrap();
+    // …and never in the place of another file.
+    let now = place.files().join("Maple office 2.nexmap");
+    assert_eq!((saved.renamed.as_deref(), project.path()), (Some(&*now), &*now));
+    assert!(saved.catalogue_error.is_none() && !place.files().join("Untitled.nexmap").exists());
+    assert_eq!(library.project(project.id()).unwrap().path, now);
+    assert_eq!(read_design(&now).project.name, "Maple office");
+
+    // Once is enough: a second name leaves the file where people know it.
+    document.project.name = "Oak office".into();
+    assert_eq!(library.save(&mut project, &document, OnConflict::Stop).unwrap().renamed, None);
+    assert_eq!(project.path(), now);
+}
+
+#[test]
+fn a_file_somebody_named_keeps_its_name() {
+    let place = Place::new();
+    let mut library = place.open();
+    let path = place.dir.path().join("Untitled.nexmap");
+    let elsewhere = NewProject { path: Some(&path), ..NewProject::default() };
+    let protected = NewProject { password: Some("correct horse"), ..NewProject::default() };
+    for at in [elsewhere, protected] {
+        let Opened { mut project, mut document, .. } =
+            library.create_project(design("Untitled"), &at).unwrap();
+        let before = project.path().to_owned();
+        document.project.name = "Maple office".into();
+        assert_eq!(library.save(&mut project, &document, OnConflict::Stop).unwrap().renamed, None);
+        assert!(project.path() == before && before.exists());
+    }
+}

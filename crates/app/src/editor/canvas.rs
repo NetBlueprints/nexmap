@@ -1305,10 +1305,10 @@ impl Canvas {
                     let Some(object) = CanvasObject::image(area, picture.href, Id::from("")) else { return };
                     session.add_object("Add picture", |layer_id| CanvasObject { layer_id, ..object }, cx);
                     if let Some(note) = picture.notes.into_iter().next() {
-                        session.notice(note, cx);
+                        session.remark(note, cx);
                     }
                 }
-                Err(error) => session.notice(error.to_string(), cx),
+                Err(error) => session.remark(error.to_string(), cx),
             });
         })
         .detach();
@@ -1572,7 +1572,7 @@ impl Render for Canvas {
                         let one = this.session.read(cx).selected_devices().next().map(|d| d.id.clone());
                         match one {
                             Some(id) => this.change(Sound::Place, cx, |s, cx| s.add_twin(&id, cx)),
-                            None => this.session.update(cx, |s, cx| s.notice("Select a device first.", cx)),
+                            None => this.session.update(cx, |s, cx| s.remark("Select a device first.", cx)),
                         }
                     };
                     AssignAddresses => |this: &mut Self, cx: &mut Context<Self>| {
@@ -1603,7 +1603,7 @@ impl Render for Canvas {
                     ToggleRackGear => |this: &mut Self, cx: &mut Context<Self>| this.toggle_rack_gear(cx);
                     LeaveSite => |this: &mut Self, cx: &mut Context<Self>| {
                         if !this.session.update(cx, |s, cx| s.leave_focus(cx)) {
-                            this.session.update(cx, |s, cx| s.notice("The whole design is shown already.", cx));
+                            this.session.update(cx, |s, cx| s.remark("The whole design is shown already.", cx));
                         }
                     };
                     ToggleBlueprint => |this: &mut Self, cx: &mut Context<Self>| {

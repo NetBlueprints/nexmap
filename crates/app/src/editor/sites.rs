@@ -939,7 +939,7 @@ impl Canvas {
             let count = session.rack_gear().count();
             if count == 0 && !session.hides_rack_gear() {
                 let text = "Nothing on the diagram belongs only in a rack. Say so of a device in the inspector, under Belongs.";
-                return session.notice(text, cx);
+                return session.remark(text, cx);
             }
             session.hide_rack_gear(!session.hides_rack_gear(), cx);
             audio::play(Sound::Toggle, cx);

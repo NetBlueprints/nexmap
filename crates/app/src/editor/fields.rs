@@ -118,7 +118,7 @@ impl Field {
     fn placeholder(&self) -> &'static str {
         match self {
             Self::Address | Self::PortAddress(_) => "10.0.0.5",
-            Self::Role => "core switch",
+            Self::Role => "What it is for",
             Self::Warranty => "2027-03-31",
             Self::Bandwidth | Self::PortSpeed(_) => "10G",
             Self::Vlans => "10, 20",

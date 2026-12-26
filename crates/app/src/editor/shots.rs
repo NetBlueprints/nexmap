@@ -163,6 +163,8 @@ pub fn shots() -> Vec<Shot> {
     site_shots(&mut shots);
     shots.extend(bench("frame", FULL, || template("small-office"), |_, _, _| {}));
     shots.extend(bench("frame-small", SMALL, || template("small-office"), |_, _, _| {}));
+    shots.extend(bench("first-both", (1240., 780.), first_of_both, |_, _, _| {}));
+    shots.extend(tabbed("first-health", (1240., 780.), first_of_both, Tab::Health, |_, _, _| {}));
     shots.extend(bench("empty", FULL, || Document::new("Untitled"), |_, _, _| {}));
     shots.extend(bench("picture-locked", FULL, over_a_picture, |_, _, _| {}));
     shots.extend(bench("device", FULL, || template("small-office"), |b, _, cx| select(b, 1, cx)));
@@ -798,4 +800,9 @@ fn large() -> Document {
         document.links.insert(Link::new(id(from), id(from + step), layer.clone()));
     }
     document
+}
+
+/// What someone gets who starts with an office, on the diagram and in the racks.
+fn first_of_both() -> Document {
+    crate::start::first(crate::start::Making::Both, crate::intro::Place::Office, Default::default()).0
 }

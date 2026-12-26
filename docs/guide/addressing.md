@@ -16,7 +16,7 @@ Write down the ranges your network uses. NexMap then hands out free addresses, s
 
 | Command | What it does |
 | --- | --- |
-| **Suggest**, in the inspector | Gives one device the next free address. |
+| **Suggest**, in the inspector | Gives one device the next free address. Without subnets, it goes by an address that has a prefix, such as `192.168.10.1/24` on your firewall. |
 | **Suggest an address**, on a port | The same for a port. |
 | **Assign addresses** | Gives one to every device that can have one and has none. With devices selected, only to those. |
 | **Address the ports** | Gives one to every port without one, from the subnet its device is in. |

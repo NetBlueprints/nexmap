@@ -193,6 +193,21 @@ impl Place {
     }
 }
 
+/// How much of a screen the system may keep for itself without saying so, as Wayland does.
+const KEPT: (f32, f32) = (80., 48.);
+
+/// The size for a window that no longer fills its screen, if the one it had before is too
+/// large for it: the screen may have another scale by now, or be another one. Its corner is
+/// the system's choice, so there is room left for the buttons on the other side.
+fn smaller(was: Size<Pixels>, screen: Size<Pixels>) -> Option<Size<Pixels>> {
+    let one = |was: Pixels, screen: Pixels, kept: f32, least: f32| {
+        if was > screen - px(kept) { (screen * 0.8).max(px(least).min(screen)).floor() } else { was }
+    };
+    let size =
+        size(one(was.width, screen.width, KEPT.0, LEAST.0), one(was.height, screen.height, KEPT.1, LEAST.1));
+    (size != was && screen.width > px(0.) && screen.height > px(0.)).then_some(size)
+}
+
 /// The least size of a window that suits every screen. At twice the scale a common screen
 /// is less high than the interface would like, and the window has to fit all the same.
 pub fn least(screens: &[Screen]) -> Size<Pixels> {
@@ -224,6 +239,19 @@ pub fn read(library: &Library) -> Option<Place> {
 
 /// Remembers where the window is from now on, whenever it comes to rest.
 pub fn watch<T: 'static>(window: &mut Window, cx: &mut Context<T>) {
+    if cfg!(target_os = "linux") {
+        let mut filled = window.is_maximized();
+        cx.observe_window_bounds(window, move |_, window, cx| {
+            let fills = window.is_maximized() || window.is_fullscreen();
+            if std::mem::replace(&mut filled, fills) && !fills {
+                let screen = window.display(cx).map(|d| d.bounds().size);
+                if let Some(size) = screen.and_then(|screen| smaller(window.bounds().size, screen)) {
+                    window.resize(size);
+                }
+            }
+        })
+        .detach();
+    }
     // The place is that of the first window. Others are beside it, and would move it along.
     if cx.try_global::<Turn>().is_some_and(|turn| turn.before > 0) {
         return;
@@ -296,6 +324,21 @@ mod tests {
         let was = place(area(200., 60., 1800., 600.), "laptop");
         let (now, _) = Place::restore(Some(&was), &screens);
         assert_eq!(now, WindowBounds::Windowed(area(0., 60., 1280., 600.)));
+    }
+
+    #[test]
+    fn a_window_that_stops_filling_a_screen_keeps_its_buttons_on_it() {
+        let of = |w, h| size(px(w), px(h));
+        // Full HD at 150%, and a window from when it was at 100%.
+        assert_eq!(smaller(of(1280., 820.), of(1280., 720.)), Some(of(1024., 600.)));
+        assert_eq!(smaller(of(1280., 820.), of(1920., 1080.)), None);
+        assert_eq!(smaller(of(1000., 700.), of(1280., 720.)), Some(of(1000., 600.)));
+        assert_eq!(
+            smaller(of(960., 492.), of(960., 492.)),
+            Some(of(880., 492.)),
+            "never below what it needs"
+        );
+        assert_eq!(smaller(of(1280., 820.), of(0., 0.)), None, "a screen that is not known");
     }
 
     #[test]

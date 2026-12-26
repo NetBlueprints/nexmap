@@ -227,6 +227,21 @@ fn titled(kind: &str, look: &nexmap_model::Look) -> String {
     format!("{kind}, {label}")
 }
 
+/// How well a name fits what was typed, the best at 0. The last word of a name says what
+/// a thing is: an IP phone is a phone, and a phone system is not.
+pub(super) fn fit(name: &str, also: &str, typed: &str) -> u8 {
+    let name = name.to_lowercase();
+    let last = name.rsplit([' ', ',']).next().unwrap_or_default();
+    match typed {
+        _ if name == typed => 0,
+        _ if last == typed => 1,
+        _ if name.starts_with(typed) => 2,
+        _ if name.contains(typed) => 3,
+        _ if also.split(' ').any(|word| word == typed) => 4,
+        _ => 5,
+    }
+}
+
 /// What to add: a type of device, and which of its looks.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Kind {
@@ -268,6 +283,12 @@ impl Kind {
 
     fn drawn(&self) -> Look {
         Look::named(art(&self.device_type), self.look)
+    }
+
+    /// Whether its look has just this name.
+    fn is_called(&self, name: &str) -> bool {
+        let look = self.look.and_then(|key| self.device_type.look(key));
+        look.is_some_and(|look| look.label.eq_ignore_ascii_case(name))
     }
 
     fn label(&self) -> String {
@@ -410,24 +431,33 @@ impl Library {
             let text = format!("{} {} {}", art(k).label(), k.as_str(), also(k)).to_lowercase();
             Self::matches(&text, &words)
         };
-        let kinds: Vec<&DeviceType> =
+        let mut kinds: Vec<&DeviceType> =
             GROUPS.iter().flat_map(|(_, kinds)| kinds.iter()).filter(|k| says(k)).collect();
+        kinds.sort_by_cached_key(|k| fit(art(k).label(), also(k), typed.trim()));
         // A type that is found stands for all its looks, unless it is the only one.
         let alone = kinds.len() == 1;
-        let looks: Vec<Kind> = device_looks()
+        // A look that is called just that is what is meant: a tablet, and not any phone.
+        let (called, looks): (Vec<Kind>, Vec<Kind>) = device_looks()
             .filter(|(kind, _, _, text)| match kinds.contains(&&kind.device_type) {
-                true => alone,
+                true => alone || kind.is_called(typed.trim()),
                 false => Self::matches(text, &words),
             })
             .map(|(kind, ..)| kind)
-            .collect();
+            .partition(|kind| kind.is_called(typed.trim()));
+        let called = if kinds.first().is_some_and(|k| fit(art(k).label(), "", typed.trim()) <= 1) {
+            // A type is called that too, and comes in any of its looks.
+            (Vec::new(), called)
+        } else {
+            (called, Vec::new())
+        };
         let hardware = HARDWARE
             .iter()
             .filter(|h| Self::matches(&format!("{} {}", h.vendor, h.model).to_lowercase(), &words));
-        kinds
-            .into_iter()
-            .map(|k| Carried { kind: k.clone().into(), hardware: None })
-            .chain(looks.into_iter().map(|kind| Carried { kind, hardware: None }))
+        let first = called.0.into_iter().map(|kind| Carried { kind, hardware: None });
+        let looks = called.1.into_iter().chain(looks);
+        first
+            .chain(kinds.into_iter().map(|k| Carried { kind: k.clone().into(), hardware: None }))
+            .chain(looks.map(|kind| Carried { kind, hardware: None }))
             .chain(hardware.map(Carried::hardware))
             .collect()
     }
@@ -867,7 +897,7 @@ impl Render for Library {
             .flex_col()
             .bg(cx.theme().sidebar)
             .child(
-                div().p_2().child(
+                div().debug_selector(|| "library-search".into()).p_2().child(
                     Input::new(&self.search)
                         .small()
                         .cleanable(true)
@@ -949,7 +979,7 @@ mod tests {
     use nexmap_art::Look;
     use nexmap_model::DeviceType;
 
-    use super::{GROUPS, Kind, art, choices};
+    use super::{GROUPS, Kind, also, art, choices, fit};
 
     #[test]
     fn every_device_type_is_in_the_palette_once() {
@@ -982,6 +1012,17 @@ mod tests {
             assert_eq!(kind.label(), choice.title.as_ref());
         }
         assert_eq!(Kind::from_key("camera/holographic"), DeviceType::Camera.into());
+    }
+
+    #[test]
+    fn the_last_word_of_a_name_says_what_it_is() {
+        let best = |typed: &str| {
+            let rank = |k: &DeviceType| fit(art(k).label(), also(k), typed);
+            GROUPS.iter().flat_map(|(_, kinds)| kinds.iter()).min_by_key(|k| rank(k)).cloned()
+        };
+        assert_eq!(best("phone"), Some(DeviceType::IpPhone));
+        assert_eq!(best("switch"), Some(DeviceType::Switch));
+        assert_eq!(best("ntp"), Some(DeviceType::TimeServer));
     }
 
     #[test]

@@ -75,6 +75,24 @@ NexMap 0.3.0 to 0.4.0 open a design with parts and keep all of it, without showi
 
 ### Fixed
 
+- A low soundness no longer stands in red beside "Nothing needs attention". It says in words what
+  it means, and **Next** says what would help most. A small network without backups is as most are.
+- A project that was saved before it had a name gives its file the first one, in place of
+  "Untitled".
+- A first design for the diagram and the racks is laid out so that no link runs through a device,
+  and its cables have no arrows. The devices are those that are drawn.
+- **Suggest** finds an address without a subnet, next to one such as 192.168.10.1/24. A notice that
+  nothing was done has no green tick.
+- "tablet" finds a tablet, and "phone" an IP phone before a phone system.
+- Devices copied in one window can be pasted in another. A change of the settings, such as to dark,
+  reaches the other windows when you go to them.
+- On a lean Linux, a double click on a `.nexmap` file did not find NexMap. The packages now bring
+  what that takes.
+- Messages such as "Saved" no longer cover the tools at the bottom.
+- On Linux, `.nexmap` files have an icon, the AppImage has its own in the dock on X11, and a window
+  that no longer fills a scaled screen keeps its buttons on it.
+- On Linux without a service for file windows, NexMap says what to install.
+- The Flatpak no longer names a made-up folder after an export.
 - The first questions kept a computer without a graphics card busy, and so did every blinking text
   cursor.
 - In the opening, Enter on **Back** went forward, and the answers could not be chosen from the

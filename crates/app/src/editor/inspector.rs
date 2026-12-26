@@ -12,7 +12,7 @@ use gpui_kit::{
 };
 use nexmap_art::Icon;
 use nexmap_engine::{
-    Issue, Severity, fit,
+    Code, HealthReport, Issue, Severity, fit,
     topology::{Belongs, display_name},
 };
 use nexmap_model::{
@@ -23,7 +23,7 @@ use nexmap_plan::{address::suggest_address, colour::parse_vlan_list, places};
 use nexmap_rack::joining::{ask_link, settle_link};
 
 use super::{
-    analysis::Analysis,
+    analysis::{Analysis, Soundness},
     arrange::{Direction, Edge},
     fields::{self, Field, Pick, choice, icon_button},
     hardware::{HARDWARE, Hardware},
@@ -409,10 +409,13 @@ impl Inspector {
                                     .update(id.as_str(), |d| d.management_ip = Some(ip.to_string()));
                             });
                         }
-                        None => session.notice(
-                            "There is no subnet to take an address from. Add one in the IP plan.",
-                            cx,
-                        ),
+                        None => {
+                            let text = match session.document().subnets.is_empty() {
+                                true => "There is nothing to go by yet. Add a subnet in the IP plan, or give one device an address such as 192.168.1.1/24.",
+                                false => "No subnet has a free address for this device. Look in the IP plan.",
+                            };
+                            session.remark(text, cx);
+                        }
                     });
                 })
         };
@@ -1257,7 +1260,7 @@ impl Inspector {
                             }
                         });
                         if let Some(why) = misfit {
-                            session.notice(why.to_string(), cx);
+                            session.remark(why.to_string(), cx);
                         }
                     });
                 },
@@ -1690,6 +1693,7 @@ impl Inspector {
         let document = self.session.read(cx).document().clone();
         let analysis = self.analysis.read(cx);
         let (issues, health, ready) = (analysis.issues.clone(), analysis.health.clone(), analysis.ready);
+        let said = analysis.soundness;
         let project = [Id::from("project")];
         let theme = cx.theme();
         let (muted, border, hover, ring) = (theme.muted_foreground, theme.border, theme.accent, theme.ring);
@@ -1697,7 +1701,7 @@ impl Inspector {
             self.field(Field::ProjectName, &project, window, cx),
             self.field(Field::ProjectDescription, &project, window, cx),
         ];
-        let figure = |name: &'static str, value: String, tone: Option<Tone>| {
+        let figure = |name: &'static str, value: String, said: Option<Soundness>| {
             div()
                 .flex_1()
                 .min_w(px(110.))
@@ -1709,29 +1713,41 @@ impl Inspector {
                 .child(eyebrow(name, cx))
                 .child(
                     div()
-                        .text_size(px(18.))
-                        .line_height(px(24.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .when_some(tone, |el, t| el.text_color(t.colour(cx)))
-                        .child(value),
+                        .flex()
+                        .items_baseline()
+                        .gap_1p5()
+                        .when_some(said, |el, said| el.text_color(said.tone.colour(cx)))
+                        .child(
+                            div()
+                                .text_size(px(18.))
+                                .line_height(px(24.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(value),
+                        )
+                        .when_some(said.filter(|said| !said.early), |el, said| {
+                            el.child(div().min_w_0().truncate().text_xs().child(said.word))
+                        }),
                 )
         };
-        let soundness = (ready && !document.links.is_empty()).then_some(health.score);
-        let tone = soundness.map(|s| match s {
-            80.. => Tone::Good,
-            60.. => Tone::Fair,
-            40.. => Tone::Warning,
-            _ => Tone::Bad,
-        });
+        let soundness = (ready && !document.links.is_empty()).then_some(said);
+        let score = match soundness {
+            None => "None".to_owned(),
+            Some(said) if said.early => "Not yet".to_owned(),
+            Some(_) => health.score.to_string(),
+        };
         let numbers = vec![
             div()
                 .flex()
                 .flex_wrap()
                 .gap_2()
-                .child(figure("Devices", document.devices.len().to_string(), None))
+                .child(figure(
+                    "Devices",
+                    document.devices.iter().filter(|d| !d.is_parked()).count().to_string(),
+                    None,
+                ))
                 .child(figure("Links", document.links.len().to_string(), None))
                 .child(figure("Subnets", document.subnets.len().to_string(), None))
-                .child(figure("Soundness", soundness.map_or("None".into(), |s| s.to_string()), tone))
+                .child(figure("Soundness", score, soundness))
                 .into_any_element(),
         ];
         let next: Vec<AnyElement> = issues
@@ -1781,11 +1797,65 @@ impl Inspector {
         } else {
             vec![div().flex().flex_col().gap_0p5().children(next).into_any_element()]
         };
+        let advice = soundness.filter(Soundness::has_advice).map(|said| self.advice(&health, said, cx));
+        let next = next.into_iter().chain(advice).collect();
         vec![
             self.section("Project", None, |_| about, cx),
             self.section("At a glance", None, |_| numbers, cx),
             self.section("Next", None, |_| next, cx),
         ]
+    }
+}
+
+impl Inspector {
+    /// What would raise the soundness most. It is advice and not a fault, and says so.
+    fn advice(&self, health: &HealthReport, said: Soundness, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        // A small network is told what matters most, and not lectured.
+        let most = if said.tone == Tone::Neutral { 1 } else { 3 };
+        let raises = health.issues.iter().filter(|issue| issue.code != Code::ScanDerived);
+        let rows: Vec<AnyElement> = raises
+            .take(most)
+            .enumerate()
+            .map(|(n, issue)| {
+                let weak = issue.objects.first().filter(|_| issue.code == Code::SinglePointOfFailure);
+                let session = self.session.clone();
+                let backup = weak.cloned().map(move |id| {
+                    Button::new(ElementId::Name(format!("raise-{n}").into()))
+                        .outline()
+                        .xsmall()
+                        .label("Add a backup")
+                        .on_click(move |_, _, cx| {
+                            session.update(cx, |session, cx| session.add_twin(&id, cx));
+                        })
+                });
+                div()
+                    .debug_selector(move || format!("advice-{n}"))
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap_1()
+                    .child(issue.message.clone())
+                    .children(
+                        backup.map(|backup| div().debug_selector(move || format!("raise-{n}")).child(backup)),
+                    )
+                    .into_any_element()
+            })
+            .collect();
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .pt_1()
+            .text_xs()
+            .child(
+                div()
+                    .text_color(muted)
+                    .child(said.says.unwrap_or("If something fails, these would help most:")),
+            )
+            .children(rows)
+            .into_any_element()
     }
 }
 

@@ -21,7 +21,7 @@ pub enum Error {
     /// The file is not what was last read or written. Nothing was overwritten.
     #[error("{} was changed by something else since you opened it. Nothing was overwritten.", path.display())]
     Conflict { path: PathBuf },
-    #[error("This project is already open for editing. Close it there, or open it here to view only.")]
+    #[error("This project is open in another NexMap window. Close it there first.")]
     InUse,
     #[error("This project is open to view only, so it cannot be changed here.")]
     ViewOnly,

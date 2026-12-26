@@ -360,7 +360,7 @@ impl History {
                     );
                 }
                 Ok(Err(error)) => {
-                    this.trouble = Some(format!("The save dialog could not be opened. {error}").into());
+                    this.trouble = Some(transfer::no_dialog(&error).into());
                     cx.notify();
                 }
                 Ok(Ok(None)) | Err(_) => {}

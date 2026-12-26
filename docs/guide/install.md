@@ -18,7 +18,7 @@ The names of the files hold the version, such as `nexmap-0.5.0-windows-x86_64-se
 
 On Linux there are files for `x86_64` (Intel and AMD) and `aarch64` (ARM). The Arch package is for `x86_64` only. The AppImage and the archive need the C library (glibc) 2.35 or newer, as in Ubuntu 22.04.
 
-NexMap draws with the graphics card. Windows can do without one, a little slower. On Linux that takes a Vulkan driver, which most systems have. If the window stays empty or does not open, see [Troubleshooting](troubleshooting.md#nexmap-does-not-open).
+NexMap draws with the graphics card, and can do without one, a little slower. On Linux it uses Vulkan, or OpenGL where there is no Vulkan driver. If the window stays empty or does not open, see [Troubleshooting](troubleshooting.md#nexmap-does-not-open).
 
 ## Windows
 
@@ -43,9 +43,11 @@ Install the file you downloaded with your package tool. Change the name to that 
 ```sh
 sudo apt install ./nexmap-0.5.0-linux-x86_64.deb
 sudo dnf install ./nexmap-0.5.0-linux-x86_64.rpm
-sudo zypper install ./nexmap-0.5.0-linux-x86_64.rpm
+sudo zypper install --allow-unsigned-rpm ./nexmap-0.5.0-linux-x86_64.rpm
 sudo pacman -U nexmap-0.5.0-linux-x86_64.pkg.tar.zst
 ```
+
+The packages are not signed yet. openSUSE refuses those unless you say `--allow-unsigned-rpm`. Without it, zypper says **Package header is not signed!** and asks **Abort, retry, ignore?**, and only `i` goes on. You can [check the download](#check-the-download) first.
 
 The app is then in your menu, `.nexmap` files open with it, and `nexmap` works in a terminal.
 
@@ -58,6 +60,8 @@ chmod +x nexmap-0.5.0-linux-x86_64.AppImage
 ./nexmap-0.5.0-linux-x86_64.AppImage
 ```
 
+Nothing is installed, so NexMap is not in your menu and `.nexmap` files do not open with it. On Wayland, the dock may show a plain icon for the same reason.
+
 ## Flatpak
 
 ```sh
@@ -65,7 +69,7 @@ flatpak install ./nexmap-0.5.0-linux-x86_64.flatpak
 flatpak run xyz.nexmap.NexMap
 ```
 
-The Flatpak is closed off more than the others. It has no network at all, so it cannot look for new versions: get them from the download page. It can see your Documents folder. Files elsewhere reach it only through the system's own file chooser.
+The Flatpak is closed off more than the others. It has no network at all, so it cannot look for new versions: get them from the download page. It can see your Documents folder. Files elsewhere reach it only through the system's own file chooser. NexMap cannot see which folder that was, so it says **In the folder you chose** after an export.
 
 ## Check the download
 

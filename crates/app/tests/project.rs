@@ -6,7 +6,7 @@
 use std::{fs, path::PathBuf, time::Duration};
 
 use gpui_kit::{
-    AppContext as _, Entity, TestAppContext,
+    AppContext as _, Entity, TestAppContext, VisualTestContext,
     component::{Root, WindowExt as _},
     test::TestWindowExt as _,
 };
@@ -147,6 +147,8 @@ async fn the_opening_is_shown_once_and_its_drawing_is_kept(cx: &mut TestAppConte
 
     let (window, shell) = start(cx);
     settle(&store, cx).await;
+    let title = VisualTestContext::from_window(window.into(), cx).window_title();
+    assert_eq!(title.as_deref(), Some("NexMap"), "a task bar shows it from the first moment");
     assert!(!shell.read_with(cx, |shell, _| shell.is_open()));
     for _ in 0..6 {
         cx.simulate_keystrokes(window.into(), "enter");
@@ -1100,4 +1102,28 @@ async fn a_large_change_made_anyway_keeps_the_design_before_it(cx: &mut TestAppC
         assert!(s.allow_refused(cx));
         assert_eq!(s.take_earlier().len(), 1, "no version of the design from before it");
     });
+}
+
+#[gpui_kit::test]
+async fn a_window_takes_over_the_settings_of_another_when_it_is_used_again(cx: &mut TestAppContext) {
+    use nexmap_app::settings::{self, Spark};
+    let home = Home::new();
+    let store = home.store(cx);
+    cx.update(gpui_kit::init);
+    cx.update(|cx| settings::change(cx, |s| s.snap = true));
+    settle(&store, cx).await;
+    // Another window: the same library, and other settings.
+    let theirs = store.read_with(cx, |store, cx| {
+        store.read(cx, |library| {
+            let mut stored = library.setting(settings::SETTINGS)?.unwrap();
+            stored["spark"] = "teal".into();
+            library.set_setting(settings::SETTINGS, &stored)?;
+            library.set_setting(settings::PROFILE, &serde_json::json!({}))
+        })
+    });
+    theirs.await.unwrap();
+    cx.update(settings::revisited);
+    settle(&store, cx).await;
+    let now = cx.update(|cx| settings::get(cx));
+    assert!(now.spark == Spark::Teal && now.snap);
 }

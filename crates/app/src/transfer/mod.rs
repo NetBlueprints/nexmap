@@ -40,6 +40,7 @@ pub(crate) use formats::{Shown, preview};
 pub use import::{ImportEvent, ImportWindow};
 pub use password::{PasswordEvent, PasswordWindow};
 pub use review::{Controls, Input, Review};
+pub(crate) use save::no_dialog;
 pub(crate) use save::{guard, read as read_bytes, with_ending, write as write_file};
 #[cfg(feature = "frames")]
 pub use shots::shots;
@@ -499,7 +500,7 @@ impl Transfer {
                 Ok(Ok(None)) | Err(_) => return,
                 Ok(Err(error)) => {
                     let _ = this.update(cx, |this, cx| {
-                        this.failed(format!("The save dialog could not be opened. {error}"), file, cx);
+                        this.failed(save::no_dialog(&error), file, cx);
                     });
                     return;
                 }
@@ -631,8 +632,7 @@ impl Transfer {
             }
             Card::Saved(path) => {
                 let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                let folder = path.parent().map(|p| p.display().to_string()).unwrap_or_default();
-                (Icon::Success, Tone::Good, format!("Saved {name}").into(), folder.into())
+                (Icon::Success, Tone::Good, format!("Saved {name}").into(), save::place_of(path).into())
             }
             Card::Failed { title, why, .. } => (Icon::Error, Tone::Bad, title.clone(), why.clone()),
             Card::Said { title, detail, undo, kept } => {
@@ -777,7 +777,8 @@ impl Render for Transfer {
                         .absolute()
                         .left_0()
                         .right_0()
-                        .bottom(px(28.))
+                        // Clear of the tools along the bottom of a drawing, and of a window's buttons.
+                        .bottom(px(104.))
                         .flex()
                         .flex_col()
                         .items_center()

@@ -49,6 +49,6 @@ Files saved with version 0.1.0 or 0.2.0 do not always say which app made them. I
 
 ## File names
 
-A new file is named after its project. Renaming the project in the library or in the app does not rename the file. Characters that a system cannot use in a name are left out.
+A new file is named after its project. One that was made as `Untitled` in the library folder takes the first real name the project gets, at the next save. After that, renaming the project does not rename the file. A file that you named, or that has a password, always keeps its name. Characters that a system cannot use in a name are left out.
 
 If NexMap is not the app that opens your `.nexmap` files, see [Troubleshooting](troubleshooting.md#a-file-does-not-open).
