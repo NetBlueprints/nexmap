@@ -37,6 +37,7 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   one had just begun. The list of findings no longer closes before one can read it.
 - The tour of the racks came while one was still putting gear in, and covered the list it is taken from. It
   waits until the hands are free, and leaves the list in sight.
+- In that tour, the score falls when one adds a switch as asked. The tour now says why.
 
 ## 0.5.0
 
