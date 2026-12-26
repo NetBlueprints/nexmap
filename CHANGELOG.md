@@ -17,6 +17,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - The keys in the **…** menu were hidden behind its scrollbar.
 - Devices that were pasted or imported landed far off the drawing when the project had gear that is only in
   a rack. They go under what is drawn.
+- Thousands of devices came in as a ribbon eight wide, and **Arrange in rows** put them in one endless row.
+  Both make a block about as wide as high.
 
 ## 0.5.0
 

@@ -289,6 +289,10 @@ impl Preview {
             Source::Drawing(drawing) => drawing.plan(document),
             Source::Output(output) => output.plan(document),
         };
+        // A drawing that is read has places of its own.
+        if !matches!(self.source, Source::Drawing(_)) {
+            widen(&mut plan.changes);
+        }
         place(&mut plan.changes, document);
         for change in &mut plan.changes {
             if let Some(&on) = self.choices.get(&change.id) {
@@ -597,6 +601,35 @@ pub(crate) fn next_grid_row(index: usize) -> usize {
 /// A device that is yet to be given a layer, which happens when it is applied.
 pub(crate) fn new_device(kind: DeviceType, name: String) -> Device {
     Device { name, ..Device::new(kind, ORIGIN, ORIGIN, Id::from("")) }
+}
+
+/// Lays out many new devices about as wide as high. The simple grid has a few in a row, and
+/// with thousands it would be a ribbon that nobody can read.
+fn widen(changes: &mut [Change]) {
+    let added = changes.iter_mut().flat_map(|c| &mut c.edits).filter_map(|edit| match edit {
+        Edit::AddDevice(device) => Some(&mut **device),
+        _ => None,
+    });
+    let slot = |d: &Device| {
+        let step = |v: f64| ((v - ORIGIN) / STEP).round().max(0.) as usize;
+        step(d.y) * COLUMNS + step(d.x)
+    };
+    let mut added: Vec<(usize, &mut Device)> = added.map(|d| (slot(d), d)).collect();
+    if added.len() <= COLUMNS * COLUMNS {
+        return;
+    }
+    let columns = added.len().isqrt() + 1;
+    added.sort_by_key(|(slot, _)| *slot);
+    let (mut before, mut place) = (None, 0);
+    for (slot, device) in added {
+        // A group that began on a row of its own still does.
+        if before.is_some_and(|before| slot > before + 1) {
+            place = usize::next_multiple_of(place, columns);
+        }
+        device.x = ORIGIN + (place % columns) as f64 * STEP;
+        device.y = ORIGIN + (place / columns) as f64 * STEP;
+        (before, place) = (Some(slot), place + 1);
+    }
 }
 
 /// Moves what is being added below what is already there. Gear that is only in a rack waits

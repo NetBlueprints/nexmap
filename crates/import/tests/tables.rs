@@ -391,3 +391,14 @@ fn what_comes_in_goes_under_the_drawing_and_not_under_gear_that_is_only_in_a_rac
     let at = ["D1", "D2"].map(|name| named(&doc, name)).map(|d| (d.x, d.y));
     assert!(at.iter().all(|(x, y)| (300. ..700.).contains(x) && (200. ..500.).contains(y)), "{at:?}");
 }
+
+#[test]
+fn thousands_of_devices_come_in_about_as_wide_as_high() {
+    let csv = format!("name\n{}", (0..2000).map(|i| format!("D{i}\n")).collect::<String>());
+    let (doc, _) = import_file(csv.as_bytes(), "x.csv", &empty());
+    let far = |of: fn(&Device) -> f64| doc.devices.iter().map(of).fold(0., f64::max);
+    let (wide, high) = (far(|d| d.x), far(|d| d.y));
+    assert!(wide < high * 1.5 && high < wide * 1.5, "{wide} by {high}");
+    let places: std::collections::HashSet<_> = doc.devices.iter().map(|d| (d.x as i64, d.y as i64)).collect();
+    assert_eq!(places.len(), 2000);
+}
