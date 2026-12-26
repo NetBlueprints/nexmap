@@ -22,8 +22,8 @@ NexMap draws with the graphics card. On Linux that takes a Vulkan driver, which 
 
 ## Windows
 
-1. Open the `.exe` file.
-2. Windows says **Windows protected your PC**, because the installer is not signed yet. Choose **More info**, then **Run anyway**.
+1. Edge may say that the file **isn't commonly downloaded**, because the installer is not signed yet. Point at the file in the list of downloads and choose the three dots, then **Keep**. Choose the arrow beside **Delete**, then **Keep anyway**.
+2. Open the `.exe` file. If you used another browser, Windows may say **Windows protected your PC**. Choose **More info**, then **Run anyway**.
 3. Choose **Install for me only**, or **Install for all users**. Only the second needs an administrator.
 4. Follow the steps. NexMap is then in the Start menu, and `.nexmap` files open with it.
 

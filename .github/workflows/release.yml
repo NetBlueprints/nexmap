@@ -129,6 +129,7 @@ jobs:
       - name: Package for Windows
         if: runner.os == 'Windows'
         run: |
+          python packaging/windows/needs.py target/release/nexmap.exe
           "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" //DVersion="${{ steps.version.outputs.version }}" \
             //DBinary="$(cygpath -w "$PWD/target/release/nexmap.exe")" \
             //DOut="$(cygpath -w "$PWD/dist")" packaging/windows/nexmap.iss

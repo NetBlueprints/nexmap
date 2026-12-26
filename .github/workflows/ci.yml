@@ -57,3 +57,8 @@ jobs:
         if: success() || failure()
         # Among them are those that open the files of every released version.
         run: cargo test --workspace --locked --profile ci --no-fail-fast
+      - name: Check that it starts on a new Windows
+        if: runner.os == 'Windows'
+        run: |
+          cargo build --locked --profile ci -p nexmap-app
+          python packaging/windows/needs.py target/ci/nexmap.exe
