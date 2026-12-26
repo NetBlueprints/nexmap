@@ -30,14 +30,14 @@ NexMap looks at what is in a file, not at its name. It reads only what is on you
 
 | Kind | Files | What comes in |
 | --- | --- | --- |
-| Spreadsheet | `.csv`, `.tsv`, or rows copied from a spreadsheet | Devices, links, subnets or VLANs: see [Import a spreadsheet](import-spreadsheets.md) |
+| Spreadsheet | `.csv`, `.tsv`, or rows copied from a spreadsheet | Devices, links, ports, rack cables, subnets or VLANs: see [Import a spreadsheet](import-spreadsheets.md) |
 | Command output | `.txt`, `.log`, or pasted | Neighbours, ports, VLANs, addresses, models: see [Import from switches and routers](import-from-devices.md) |
 | Visio | `.vsdx` | Shapes, connectors, frames and text |
 | draw.io | `.drawio`, `.xml` | Shapes and connectors |
 | GraphML | `.graphml` | Nodes and edges |
 | Nmap | `.xml`, from `nmap -oX` | Hosts that were up |
-| NetBox | `.json`, the list of devices from its API | Name, role, model, maker, site and address |
-| Topology JSON | `.json` | Devices and links |
+| NetBox | `.json`, a list of devices or of ports from its API | Devices with their name, role, model, maker, site and address, or [ports](#netbox) for devices you have |
+| Topology JSON | `.json` | Devices with their ports, and links |
 | Picture | PNG, JPG, WebP, GIF, SVG | [A picture under the drawing](notes-and-zones.md#put-a-picture-under-the-drawing) |
 
 A `.nexmap` project is opened, not imported. An Excel workbook has to be saved as CSV first.
@@ -62,6 +62,12 @@ Every page's shapes become devices, and all pages are joined in one drawing. Con
 
 A scan gives a device for each host, with its name and address. It does not say how they are joined, so you draw the links yourself.
 
+### NetBox
+
+Import the list of devices first (`/api/dcim/devices/`), and then the lists of ports: `interfaces`, `console-ports`, `power-ports`, `power-outlets`, `front-ports` and `rear-ports`. Each port goes to the device it names, with its connector, speed, VLAN and description. Virtual ports are left out. The API gives a page at a time, so add `?limit=1000` to the address.
+
+If a device in a file has a list `interfaces` or `ports` of its own, those come in with it.
+
 ### Topology JSON
 
 A simple form for your own scripts:
@@ -70,7 +76,7 @@ A simple form for your own scripts:
 {
   "devices": [
     { "name": "core-1", "type": "switch", "ip": "10.20.0.2", "vendor": "Example" },
-    { "name": "door-cam", "type": "camera", "notes": "Above the entrance" }
+    { "name": "door-cam", "type": "camera", "notes": "Above the entrance", "ports": [{ "name": "eth0", "type": "RJ45" }] }
   ],
   "links": [{ "source": "core-1", "target": "door-cam" }]
 }

@@ -2,10 +2,11 @@
 
 use std::collections::{HashMap, HashSet};
 
+use nexmap_engine::fit::Plugged;
 use nexmap_engine::fit::check_link_among;
 use nexmap_model::{
     CanvasObject, Device, DeviceType, Document, Face, Id, Interface, Layer, Link, LinkMode, MAX_COORD,
-    Subnet, Vlan,
+    PortRef, RackCable, Subnet, Vlan,
 };
 
 use crate::{
@@ -70,14 +71,32 @@ pub struct LinkValues {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Edit {
     AddDevice(Box<Device>),
-    SetDevice { id: Id, value: DeviceValue },
-    AddPort { device: Id, port: Box<Interface> },
-    SetPort { device: Id, port: Id, values: PortValues },
+    SetDevice {
+        id: Id,
+        value: DeviceValue,
+    },
+    AddPort {
+        device: Id,
+        port: Box<Interface>,
+    },
+    SetPort {
+        device: Id,
+        port: Id,
+        values: PortValues,
+    },
     AddLink(Box<Link>),
-    SetLink { id: Id, values: LinkValues },
+    SetLink {
+        id: Id,
+        values: LinkValues,
+    },
     AddVlan(Vlan),
-    RenameVlan { id: Id, name: String },
+    RenameVlan {
+        id: Id,
+        name: String,
+    },
     AddSubnet(Subnet),
+    /// A patch cable between two ports. One without a colour gets that of its kind later.
+    AddCable(Box<RackCable>),
     AddObject(Box<CanvasObject>),
 }
 
@@ -219,6 +238,8 @@ pub struct Applied {
     pub links: usize,
     pub vlans: usize,
     pub subnets: usize,
+    /// The new patch cables that have no colour yet.
+    pub plain_cables: Vec<Id>,
     pub objects: usize,
     /// Changes that were made, additions included.
     pub changes: usize,
@@ -231,6 +252,7 @@ pub struct Totals {
     pub links: usize,
     pub vlans: usize,
     pub subnets: usize,
+    pub cables: usize,
     pub objects: usize,
     /// Edits to things already in the design.
     pub updates: usize,
@@ -295,6 +317,7 @@ impl Preview {
                     Edit::AddLink(_) => &mut totals.links,
                     Edit::AddVlan(_) => &mut totals.vlans,
                     Edit::AddSubnet(_) => &mut totals.subnets,
+                    Edit::AddCable(_) => &mut totals.cables,
                     Edit::AddObject(_) => &mut totals.objects,
                     _ => continue,
                 };
@@ -317,11 +340,17 @@ impl Preview {
         }
         let layer = self.target_layer(document);
         let mut made = vec![false; chosen.len()];
+        let mut plugged = None;
         // Links last, once the devices at both ends are there.
         for links in [false, true] {
             for (change, made) in chosen.iter().zip(&mut made) {
                 for edit in &change.edits {
-                    if links == matches!(edit, Edit::AddLink(_) | Edit::SetLink { .. }) {
+                    if let Edit::AddCable(cable) = edit
+                        && links
+                    {
+                        let plugged = plugged.get_or_insert_with(|| Plugged::new(document));
+                        *made |= add_cable(document, cable, plugged, &mut applied);
+                    } else if links == matches!(edit, Edit::AddLink(_) | Edit::SetLink { .. }) {
                         *made |= apply_edit(document, edit, &layer, &mut applied);
                     }
                 }
@@ -402,6 +431,30 @@ fn report_misfits(plan: &mut Plan, document: &Document) {
     }
 }
 
+fn add_cable(
+    document: &mut Document,
+    cable: &RackCable,
+    plugged: &mut Plugged,
+    applied: &mut Applied,
+) -> bool {
+    let (a, b) = (&cable.a_end, &cable.b_end);
+    let there = |end: &PortRef| {
+        let device = document.devices.get(end.device_id.as_str());
+        device.is_some_and(|d| d.interface(end.iface_id.as_str()).is_some())
+    };
+    if !there(a) || !there(b) || !plugged.has_room(document, a, b) || !plugged.has_room(document, b, a) {
+        return false;
+    }
+    let mut cable = cable.clone();
+    if cable.color.is_empty() {
+        applied.plain_cables.push(cable.id.clone());
+        cable.color = USUAL_CABLE.to_owned();
+    }
+    plugged.add(document, &cable);
+    document.rack_cables.insert(cable);
+    true
+}
+
 fn apply_edit(document: &mut Document, edit: &Edit, layer: &Id, applied: &mut Applied) -> bool {
     match edit {
         Edit::AddDevice(device) => {
@@ -466,6 +519,8 @@ fn apply_edit(document: &mut Document, edit: &Edit, layer: &Id, applied: &mut Ap
             applied.subnets += 1;
             document.subnets.insert(subnet.clone()).is_none()
         }
+        // Those go in once every port is there.
+        Edit::AddCable(_) => false,
         Edit::AddObject(object) => {
             applied.objects += 1;
             document.objects.insert(CanvasObject { layer_id: layer.clone(), ..(**object).clone() }).is_none()
@@ -511,6 +566,8 @@ impl PortValues {
     }
 }
 
+/// What a patch cable looks like that says nothing of its colour.
+const USUAL_CABLE: &str = "#2563eb";
 const COLUMNS: usize = 8;
 const STEP: f64 = 130.;
 /// The corner plans are drawn from before they are moved clear of the design.

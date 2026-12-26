@@ -15,6 +15,8 @@ Ports and parts as they are in life, and cables that say what they are.
 - **Ready-made layouts** for servers, switches, firewalls and more, and for some known models. Save
   your own as a template, and give it to many devices at once. A port with a cable is never
   taken away.
+- **Gear from the library and the ready-made racks** come with a real back: supplies on both
+  feeds, cards and the management port. Designs you have stay as they are.
 - **Power follows the supplies.** Up to eight, each with its watts and feed, a cord and an
   outlet, and N+1 or N+N to say how many are spare. A device stays up as long as enough of them
   do.
@@ -36,7 +38,9 @@ Ports and parts as they are in life, and cables that say what they are.
   cables (K) names those in view, and shows, dims or hides each.
 - New cables get the colour of their kind. The colours are yours to change in the settings.
 - The diagram can be coloured **by cable**.
-- A cable that is longer than its kind reaches is a note.
+- A cable that is longer than its kind usually reaches is a note.
+- A port that gives passive PoE gets a warning when the port at the other end is not made for it.
+- The racks stand beside the key of the cables, where there is room.
 - The cable list has the kind and the modules, and can be cut down to one kind. The materials
   count modules, and cables by kind and length.
 
@@ -44,6 +48,9 @@ Ports and parts as they are in life, and cables that say what they are.
 
 - **Ports** can be imported from a spreadsheet or from the interface list of NetBox, and
   exported, with their connectors and modules. Output of a switch fills them in too.
+- **Rack cables** can be imported from a spreadsheet, with the device and port at both ends,
+  kind, length, label and colour. The list of cables that NexMap exports can be read again.
+- **Ports from NetBox** come in from its JSON too, also console, power, front and rear ports.
 - Imported links use the ports they name.
 
 ### Put right

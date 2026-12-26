@@ -444,6 +444,7 @@ pub fn summary(totals: &Totals) -> String {
     let parts: Vec<String> = [
         (totals.devices, "device", "devices"),
         (totals.links, "link", "links"),
+        (totals.cables, "patch cable", "patch cables"),
         (totals.vlans, "VLAN", "VLANs"),
         (totals.subnets, "subnet", "subnets"),
         (totals.objects, "note or zone", "notes and zones"),

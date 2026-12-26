@@ -2,7 +2,7 @@
 
 Compose a device as it is in life: its power supplies, cards and ports, where they sit on the front and the back, and how the ports are called. On a Mac, press <kbd>Option</kbd> where this page says <kbd>Alt</kbd>.
 
-You need none of this to draw or to plan a rack. It pays off when a design has to say which supply takes which feed, or which card a cable goes into.
+Gear from the library and in ready-made racks comes with a usual front and back. Change it when a design has to say which supply takes which feed, or which card a cable goes into.
 
 ## Open it
 

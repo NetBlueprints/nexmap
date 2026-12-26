@@ -136,6 +136,7 @@ impl RackDesigner {
         let pace = eye.clone();
         let (panels, doors) = (self.space.panels, self.space.doors);
         let still = cx.reduce_motion();
+        let key = self.key_shows();
         let subject = self.subject().map(|mut b| {
             // The trays are part of the row while there is something in them.
             if look.only.is_none() && look.cables && room.has_trays() {
@@ -153,7 +154,7 @@ impl RackDesigner {
                     && w > 0.
                     && let Some(subject) = &subject
                 {
-                    eye.to = eye.to.fit(subject, w, h, gaps(eye.size));
+                    eye.to = eye.to.fit(subject, w, h, gaps(eye.size, key));
                 }
                 eye.now = match eye.from {
                     Some((from, since)) => {

@@ -389,12 +389,13 @@ impl Template {
                 bay: Some(width.into()),
                 ..gear.device(names.free(item.name), layer.clone())
             };
-            device.power_feed = match item.feed {
+            let feed = match item.feed {
                 Some(feed) => Some(feed.into()),
                 None if is_pdu(&device) => Some(next_strip_feed(&added).into()),
                 None if self.dual_corded && needs_power_cord(&device) => Some(PowerFeed::Both),
                 None => None,
             };
+            crate::backs::on_feeds(&mut device, feed);
             if !self.cords.is_empty() && passes_through(&device.device_type) {
                 wire_panel(&mut device);
             }
@@ -558,8 +559,8 @@ mod tests {
             // Names are what cables and lists go by, so none is there twice.
             let names: std::collections::HashSet<_> = doc.devices.iter().map(|d| &d.name).collect();
             assert_eq!(names.len(), doc.devices.len(), "{}", site.key);
-            // Nothing in it needs the newest format, so older versions open it too.
-            assert!(nexmap_model::to_json(&doc).unwrap().contains("\"schemaVersion\": 8"));
+            // Versions since 0.3.0 open it and keep all of it.
+            assert!(nexmap_model::to_json(&doc).unwrap().contains("\"minReader\": 8"));
         }
     }
 

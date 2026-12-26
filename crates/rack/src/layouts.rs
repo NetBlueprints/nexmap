@@ -112,6 +112,11 @@ impl ReadyPart {
     pub fn kind(&self) -> PartKind {
         self.kind.kind()
     }
+
+    /// An empty place for a card.
+    pub(crate) fn is_slot(&self) -> bool {
+        self.kind == PartWord::Card && self.count == 0
+    }
 }
 
 /// The parts to choose from, in the order they are listed.
@@ -185,6 +190,12 @@ pub fn ready_part(key: &str) -> Option<&'static ReadyPart> {
     PARTS.iter().find(|p| p.key == key)
 }
 
+/// Puts a part on one side, in the first free place.
+pub(crate) fn place(device: &mut Device, part: &ReadyPart, side: Side) -> Result<Id, PartError> {
+    let spec = part.spec(device);
+    parts::add(device, &spec, side, None)
+}
+
 /// Puts a part from the list in a device.
 pub fn add_ready(
     device: &mut Device,
@@ -245,20 +256,20 @@ const fn from(first: usize, part: ReadyPart) -> ReadyPart {
 const fn named(name: &'static str, part: ReadyPart) -> ReadyPart {
     ReadyPart { name, ..part }
 }
-const fn psu(inlet: &'static str, watts: f64) -> ReadyPart {
+pub(crate) const fn psu(inlet: &'static str, watts: f64) -> ReadyPart {
     supply("", "", inlet, watts, true)
 }
-const fn built_in(inlet: &'static str) -> ReadyPart {
+pub(crate) const fn built_in(inlet: &'static str) -> ReadyPart {
     supply("", "", inlet, 0., false)
 }
-const fn mgmt(name: &'static str) -> ReadyPart {
+pub(crate) const fn mgmt(name: &'static str) -> ReadyPart {
     part("", "", PartWord::Management, name, (1, "RJ45", "1G"), name)
 }
-const CONSOLE: ReadyPart = part("", "", PartWord::Console, "Console", (1, "Console RJ45", ""), "Console");
-const CONSOLE_USB: ReadyPart =
-    part("", "", PartWord::Console, "Console", (1, "Console USB", ""), "Console USB");
-const SERIAL: ReadyPart = part("", "", PartWord::Console, "Serial", (1, "Console DB9", ""), "Serial");
-const fn usb(count: usize) -> ReadyPart {
+pub(crate) const CONSOLE: ReadyPart =
+    part("", "", PartWord::Console, "Console", (1, "Console RJ45", ""), "Console");
+pub(crate) const SERIAL: ReadyPart =
+    part("", "", PartWord::Console, "Serial", (1, "Console DB9", ""), "Serial");
+pub(crate) const fn usb(count: usize) -> ReadyPart {
     part("", "", PartWord::Usb, "USB", (count, "USB", ""), "USB {n}")
 }
 const fn card(
@@ -269,7 +280,10 @@ const fn card(
 ) -> ReadyPart {
     part("", "", PartWord::Card, "", (count, connector, speed), pattern)
 }
-const SLOT: ReadyPart = named("Card slot", card(0, "", "", ""));
+pub(crate) const SLOT: ReadyPart = named("Card slot", card(0, "", "", ""));
+/// What most UPS units have at the back.
+pub(crate) const UPS_OUTLETS: ReadyPart =
+    part("", "", PartWord::Ports, "Outlets", (8, "C13 outlet", ""), "C13-{n}");
 const FANS: ReadyPart = ReadyPart { hot: true, ..part("", "", PartWord::Fans, "Fans", (0, "", ""), "") };
 const fn stacking(connector: &'static str) -> ReadyPart {
     part("", "", PartWord::Stacking, "Stacking", (2, connector, ""), "Stack {n}")
@@ -634,8 +648,11 @@ pub static READY: [Ready; 28] = {
                 put(named("Power", built_in("DC inlet")), RearBy(260., 4.)),
             ],
         ),
-        // Cisco Catalyst 9300 Series Hardware Installation Guide: 24 or 48 ports, one bay for
-        // a network module, two StackWise-480 ports and two supply bays at the back.
+        // Cisco Catalyst 9300 Series data sheet nb-06-cat9300-ser-data-sheet: 24 or 48 ports, a
+        // network module that is an option, RJ45 management and console, and two bays for
+        // supplies, of which one comes filled, with 350 or 715 W. Two StackWise-480 ports:
+        // Meraki, "Catalyst 9300 Installation Guide". Its USB ports are left out: the sources do
+        // not say on which side each is.
         model(
             "9300-24T",
             &Switch,
@@ -643,7 +660,6 @@ pub static READY: [Ready; 28] = {
             &[
                 put(block((24, "RJ45", "1G"), "Gi1/0/{n}"), Front(91.)),
                 bay(uplinks(0, "", "", ""), FrontEnd),
-                put(CONSOLE_USB, Front(60.)),
                 put(mgmt("Gi0/0"), Rear),
                 put(CONSOLE, Rear),
                 put(stacking("StackWise-480"), Rear),
@@ -665,8 +681,8 @@ pub static READY: [Ready; 28] = {
                 bay(from(2, psu("", 0.)), Rear),
             ],
         ),
-        // Cisco Nexus 9336C-FX2 data sheet and installation guide: 36 QSFP28, one RJ45 and one
-        // SFP management port, RJ45 console, USB, two supplies.
+        // Cisco Nexus 9300-FX2 Series data sheet c78-742282: 36 QSFP28, two management ports, one
+        // RJ45 and one SFP+, a serial console, USB, and two supplies of 750 or 1100 W, N+1.
         model(
             "9336C-FX2",
             &Switch,
@@ -675,7 +691,7 @@ pub static READY: [Ready; 28] = {
                 put(block((36, "QSFP28", "100G"), "Eth1/{n}"), Front(74.)),
                 put(mgmt("mgmt0"), Rear),
                 put(
-                    named("Mgmt SFP", part("", "", PartWord::Management, "", (1, "SFP", "1G"), "mgmt0 SFP")),
+                    named("Mgmt SFP+", part("", "", PartWord::Management, "", (1, "SFP+", ""), "mgmt0 SFP+")),
                     Rear,
                 ),
                 put(CONSOLE, Rear),
@@ -685,25 +701,27 @@ pub static READY: [Ready; 28] = {
             ],
         )
         .spare(One),
-        // Juniper MX204 Hardware Guide: four rate-selectable QSFP28 and eight SFP+ ports, a
-        // management and a console port, two supplies.
+        // Juniper MX204 Hardware Guide (documentation/us/en/hardware/mx204/mx204.pdf): four
+        // rate-selectable QSFP28 and eight SFP+ ports, management, console and USB in front, two
+        // supplies of 650 W, 1+1. Its ports for clocks are left out.
         model(
             "MX204",
             &Router,
             1,
             &[
-                put(block((4, "QSFP28", "100G"), "et-0/0/{n}"), Front(200.)),
-                put(block((8, "SFP+", "10G"), "xe-0/1/{n}"), Front(290.)),
+                put(from(0, block((4, "QSFP28", "100G"), "et-0/0/{n}")), Front(200.)),
+                put(from(0, block((8, "SFP+", "10G"), "xe-0/1/{n}")), Front(290.)),
                 put(mgmt("fxp0"), Front(100.)),
                 put(CONSOLE, Front(130.)),
                 put(usb(1), Front(160.)),
-                put(psu("Power inlet", 0.), Rear),
-                put(from(2, psu("Power inlet", 0.)), Rear),
+                put(psu("Power inlet", 650.), Rear),
+                put(from(2, psu("Power inlet", 650.)), Rear),
             ],
         )
         .spare(One),
-        // Dell PowerEdge R650 Owner's Manual and Technical Guide: two 1 GbE RJ45 ports on the
-        // board, the iDRAC port, two USB ports, two supplies, one OCP card and riser slots.
+        // Dell PowerEdge R650 Spec Sheet and Technical Guide: two 1 GbE RJ45 ports on the board, a
+        // management port of its own, USB 2.0 and 3.0 at the back, one OCP 3.0 card, up to three
+        // slots, and up to two supplies, 1+1.
         model(
             "R650",
             &Server,
@@ -719,7 +737,7 @@ pub static READY: [Ready; 28] = {
             ],
         )
         .spare(One),
-        // Fortinet FortiGate 100F Series data sheet: 12 RJ45, two WAN, one DMZ, one MGMT and two
+        // Fortinet FortiGate 100F Series data sheet, page "Hardware": 12 RJ45, two WAN, one DMZ, one MGMT and two
         // HA ports, four pairs shared by RJ45 and SFP, four SFP, two SFP+, console, USB and two
         // built-in supplies.
         model(
@@ -742,8 +760,8 @@ pub static READY: [Ready; 28] = {
             ],
         )
         .spare(One),
-        // Ubiquiti USW-Pro-48 data sheet: 48 RJ45, four SFP+, one inlet and a connector for a
-        // redundant supply.
+        // Ubiquiti, techspecs.ui.com, USW-Pro-48: 48 RJ45, four SFP+, one inlet for the mains. The
+        // connector for a redundant supply is of its own kind and left out.
         model(
             "USW-Pro-48",
             &Switch,

@@ -249,7 +249,18 @@ pub fn sample(mark: Mark, colour: Hsla, cx: &App) -> impl IntoElement + use<> {
     .flex_none()
 }
 
+/// The width of the key.
+const KEY_WIDTH: f32 = 216.;
+/// How far from the left edge the racks start beside it: the key with air on both sides, and
+/// the numbers of the units.
+pub const KEY_BESIDE: f64 = KEY_WIDTH as f64 + 12. + 34.;
+
 impl RackDesigner {
+    /// Whether the key of the cables is on the drawing.
+    pub(in crate::rack) fn key_shows(&self) -> bool {
+        self.cables && self.kinds_open
+    }
+
     pub(super) fn kinds(&self) -> Rc<Kinds> {
         self.kinds.clone()
     }
@@ -268,6 +279,7 @@ impl RackDesigner {
     pub fn open_kinds(&mut self, open: bool, cx: &mut Context<Self>) {
         self.kinds_open = open;
         self.cables |= open;
+        self.make_way(cx);
         audio::play(Sound::Toggle, cx);
         cx.notify();
     }
@@ -351,7 +363,7 @@ impl RackDesigner {
 
     /// The key: every kind in view with a piece of it, and what a press does.
     pub(super) fn render_kinds(&self, cx: &mut Context<Self>) -> Option<Div> {
-        if !self.cables || !self.kinds_open {
+        if !self.key_shows() {
             return None;
         }
         let kinds = self.count_kinds();
@@ -378,8 +390,7 @@ impl RackDesigner {
             })
             .child(tool("rack-kinds-close", Icon::Close, "Close the key", false).xsmall().on_click(
                 cx.listener(|this, _, _, cx| {
-                    this.kinds_open = false;
-                    cx.notify();
+                    this.open_kinds(false, cx);
                 }),
             ));
         let rows = kinds.iter().map(|(&family, &(count, ref first))| {
@@ -467,7 +478,7 @@ impl RackDesigner {
         Some(
             div()
                 .debug_selector(|| "rack-kinds".into())
-                .w(px(216.))
+                .w(px(KEY_WIDTH))
                 .flex()
                 .flex_col()
                 .gap_1()

@@ -214,3 +214,17 @@ fn a_port_lists_the_modules_that_go_in_it() {
         assert_eq!(Module::find(module.name), Some(module));
     }
 }
+
+#[test]
+fn a_storage_port_takes_no_copper_and_passive_poe_is_warned_of() {
+    assert!(matches!(ask("16GFC SFP+", "RJ45"), Answer::No(_)));
+    let warned = |a: &str, b: &str| match ask(a, b) {
+        Answer::Fits(caution) => caution,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(warned("RJ45 passive PoE", "RJ45"), Some(Caution::PassivePoe));
+    assert_eq!(warned("RJ45", "RJ45 passive PoE 24 V"), Some(Caution::PassivePoe));
+    // One that says PoE of any kind is made for it, or will say what is wrong by itself.
+    assert_eq!(warned("RJ45 passive PoE", "RJ45 PoE"), None);
+    assert_eq!(warned("RJ45", "RJ45"), None);
+}

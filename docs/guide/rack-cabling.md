@@ -31,7 +31,7 @@ After you connect two ports, NexMap offers the pair that follows: port 2 to port
 | --- | --- |
 | Power outlet | A power inlet of the same size: C13 to C14, C19 to C20. Never a network port or another outlet. |
 | RJ45 | RJ45. An SFP port or fibre with something in between. Not QSFP. |
-| SFP, SFP+, SFP28, SFP56 | Another of them, with a cable whose ends are modules. RJ45, fibre and QSFP with something in between. |
+| SFP, SFP+, SFP28, SFP56 | Another of them, with a cable whose ends are modules. RJ45, fibre and QSFP with something in between. For Fibre Channel, no RJ45. |
 | QSFP and larger | Another of them. SFP and fibre with something in between. |
 | Fibre, such as LC or SC | The same kind of glass, multimode or single-mode. For two connectors, a cord with both ends is taken. MPO and the other kind of glass take something in between. |
 | Stacking | Stacking of the same family |
@@ -72,7 +72,7 @@ A cable you have already says **Needs something in between** in its details, wit
 
 Some pairs have no answer, and NexMap says why: a power outlet and a network port, RJ45 and a QSFP port, a 10 A outlet and the inlet of a 16 A device, stacking ports of two families.
 
-Others go together by their plugs and still do not work, and NexMap warns you: a console or telephone port and a network port, or a Fibre Channel port and a network one.
+Others go together by their plugs and still do not work, and NexMap warns you: a console or telephone port and a network port, a Fibre Channel port and a network one, or a port you named passive PoE and one that does not say PoE.
 
 ## Kinds of cable
 
@@ -153,15 +153,17 @@ NexMap notes a cable that is longer than its kind allows at the speed of its por
 
 | Kind | Reaches |
 | --- | --- |
-| Cat 5e, Cat 6, Cat 6A | 100 m. Cat 6 only 55 m at 10G, and Cat 5e does no more than 5G. |
+| Cat 5e, Cat 6, Cat 6A | 100 m. Cat 6 only 55 m at 10G, and Cat 5e is not made for 10G. |
 | Cat 8 | 30 m at 25G and 40G |
-| DAC | 7 m at 10G and 40G, 5 m at 25G and 100G, 3 m at 400G |
-| AOC | 100 m |
+| DAC | Usually 7 m at 10G and 40G, 5 m at 25G and 100G, 3 m at 50G, 200G and 400G |
+| Breakout | Usually 7 m for four of 10G, 5 m for four of 25G, 3 m for faster ones |
+| AOC | Usually 100 m |
 | OM3, OM4 | 300 m and 400 m at 10G, 70 m and 100 m at 100G |
 | OS2 | 10 km. A module may allow less. |
-| A 10G copper module | 30 m |
+| A 10G copper module | 30 m, over Cat 6A |
+| USB, console | Usually 5 m and 15 m |
 
-A maker may sell longer ones that work. It is a note, and nothing is refused.
+Where it says usually, no standard sets a limit for you: it is what makers sell, and yours may reach further. It is a note, and nothing is refused.
 
 A cable between racks that has no length is a finding, because it is the one most often ordered wrong.
 

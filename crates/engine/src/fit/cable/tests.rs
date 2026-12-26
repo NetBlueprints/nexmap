@@ -52,7 +52,9 @@ fn what_somebody_said_goes_before_what_the_ends_tell() {
 fn a_run_longer_than_its_kind_reaches_is_pointed_out() {
     let feet = |m: f64| Some(m / FOOT);
     let long = |kind: CableKind, gbps: Option<f64>, m: f64| {
-        Facts { kind: Some(kind), said: true, plugs: None, gbps }.too_long(feet(m)).map(|t| t.to_string())
+        Facts { kind: Some(kind), said: true, plugs: None, gbps, modules_m: None }
+            .too_long(feet(m))
+            .map(|t| t.to_string())
     };
     assert_eq!(
         long(CableKind::Cat6, Some(10.), 60.).as_deref(),
@@ -65,7 +67,7 @@ fn a_run_longer_than_its_kind_reaches_is_pointed_out() {
     assert!(long(CableKind::Om3, Some(10.), 350.).is_some());
     assert_eq!(long(CableKind::Om4, Some(10.), 350.), None);
     assert_eq!(long(CableKind::Power, None, 350.), None);
-    let odd = Facts { kind: Some(CableKind::Cat6), said: true, plugs: None, gbps: None };
+    let odd = Facts { kind: Some(CableKind::Cat6), said: true, plugs: None, gbps: None, modules_m: None };
     for length in [None, Some(f64::NAN), Some(-1.), Some(f64::INFINITY)] {
         assert_eq!(odd.too_long(length), None);
     }
@@ -92,4 +94,23 @@ fn kinds_are_read_from_the_words_of_other_programs() {
         assert_eq!(parse(name(kind)).as_ref(), Some(kind));
         assert_ne!(Family::of(Some(kind)), Family::Unknown);
     }
+}
+
+#[test]
+fn a_module_can_be_the_shorter_limit() {
+    let with = |kind: &str, module: &str| Interface { module: Some(module.into()), ..port("p", kind) };
+    let sw = gear(DeviceType::Switch);
+    let said = |a: Interface, b: Interface, metres: f64| {
+        let feet = Some(metres / FOOT);
+        Facts::new((&sw, &a), (&sw, &b), None, feet).too_long(feet).map(|t| t.to_string())
+    };
+    let copper = || with("SFP+", "10gbase-t");
+    assert_eq!(
+        said(copper(), port("q", "RJ45 10G"), 40.).as_deref(),
+        Some("Cat 6A with these modules reaches 30 m, and this run is 40.0 m.")
+    );
+    assert_eq!(said(copper(), port("q", "RJ45 10G"), 30.), None);
+    let long = || with("SFP", "1000base-lx");
+    assert!(said(long(), long(), 6000.).is_some_and(|t| t.contains("5 km")));
+    assert_eq!(said(long(), long(), 4000.), None);
 }

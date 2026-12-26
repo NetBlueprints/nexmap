@@ -8,6 +8,8 @@
 //! What goes in between is in [`between`], and what each cable is and how far it reaches is
 //! in [`cable`], both with the sources of their facts.
 
+use std::collections::HashMap;
+
 use nexmap_model::{CableKind, Device, DeviceType, Document, Id, Interface, Link, PortRef, RackCable};
 
 use crate::topology::display_name;
@@ -912,6 +914,59 @@ pub fn check(a: (&Device, &Interface), b: (&Device, &Interface)) -> Result<(), M
     Err(Misfit { ends: [(port_words(a.0, a.1), kinds[0]), (port_words(b.0, b.1), kinds[1])] })
 }
 
+/// How many cables one port takes: the legs of a breakout cable share the port of its
+/// large plug.
+pub fn legs_of(connector: Connector) -> usize {
+    match connector {
+        Connector::WideCage(_) => 4,
+        // Twelve fibres are six pairs.
+        Connector::Fibre(fibre) if fibre.plug == Some(FibrePlug::Mpo) => 6,
+        _ => 1,
+    }
+}
+
+/// Which ports have a cable in, for adding many at once without looking through them all
+/// for each.
+#[derive(Debug, Default)]
+pub struct Plugged(HashMap<PortRef, (usize, bool)>);
+
+impl Plugged {
+    pub fn new(document: &Document) -> Self {
+        let mut plugged = Self::default();
+        for cable in document.rack_cables.iter() {
+            plugged.add(document, cable);
+        }
+        plugged
+    }
+
+    pub fn add(&mut self, document: &Document, cable: &RackCable) {
+        let port = |at: &PortRef| {
+            let device = document.devices.get(at.device_id.as_str())?;
+            Some((device, device.interface(at.iface_id.as_str())?))
+        };
+        let leg = port(&cable.a_end).zip(port(&cable.b_end)).is_some_and(|(a, b)| {
+            cable::Facts::new(a, b, cable.kind.as_ref(), cable.length_ft).family() == cable::Family::Breakout
+        });
+        for end in [&cable.a_end, &cable.b_end] {
+            let (count, legs) = self.0.entry(end.clone()).or_insert((0, true));
+            *count += 1;
+            *legs &= leg;
+        }
+    }
+
+    /// Whether one more cable from `end` to `far` has room at `end`.
+    pub fn has_room(&self, document: &Document, end: &PortRef, far: &PortRef) -> bool {
+        let Some(&(count, legs)) = self.0.get(end) else { return true };
+        let device = document.devices.get(end.device_id.as_str());
+        let port = device.and_then(|d| Some((d, d.interface(end.iface_id.as_str())?)));
+        legs && port.is_some_and(|(device, port)| count < legs_of(connector(device, port)))
+            && matches!(
+                answer_ports(document, end, far),
+                Answer::Between(b) if matches!(b.case, Case::WideCage | Case::FanOut)
+            )
+    }
+}
+
 /// The whole answer for two ports.
 pub fn answer(a: (&Device, &Interface), b: (&Device, &Interface)) -> Answer {
     match check(a, b) {
@@ -1047,6 +1102,11 @@ pub fn loosen(document: &Document, link: &mut Link) -> bool {
 }
 
 impl Connector {
+    /// Consoles, USB and stacking: for running a device, and not for traffic.
+    pub fn is_service(self) -> bool {
+        matches!(self, Self::Console(_) | Self::Usb | Self::Stack(_))
+    }
+
     pub fn is_power(self) -> bool {
         matches!(self, Self::Power(_))
     }

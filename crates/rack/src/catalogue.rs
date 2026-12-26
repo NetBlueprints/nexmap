@@ -118,7 +118,7 @@ impl Gear {
             _ => None,
         };
         let some = |value: f64| (value > 0.).then_some(value);
-        Device {
+        let mut device = Device {
             name: name.into(),
             look: self.look.map(str::to_owned),
             ru_span: Some(self.span),
@@ -132,7 +132,9 @@ impl Gear {
                 .map(|i| Interface { kind: connector.clone(), ..Interface::new(self.port_name(i)) })
                 .collect(),
             ..Device::new(self.device_type.clone(), PARKED, PARKED, layer)
-        }
+        };
+        crate::backs::compose(self, &mut device);
+        device
     }
 
     /// "1U · 48 ports · 120 W · 5 kg · 380 mm deep"
@@ -1107,8 +1109,10 @@ mod tests {
     #[test]
     fn a_new_unit_carries_its_ports_and_figures() {
         let switch = gear("sw-48").unwrap().device("sw-1", "l".into());
-        assert_eq!(switch.interfaces.len(), 48);
         assert_eq!(switch.interfaces[47].name, "Gi1/0/48");
+        let behind = |p: &&Interface| p.side == Some(nexmap_model::Face::Rear);
+        assert_eq!(switch.interfaces.iter().filter(|p| !behind(p)).count(), 48);
+        assert_eq!(switch.interfaces.iter().filter(behind).count(), 4, "management, console, two inlets");
         assert_eq!((switch.watts, switch.depth_mm, switch.ru_span), (Some(120.), Some(380.), Some(1)));
         assert!(is_parked(&switch) && !has_slot(&switch));
         assert_eq!(gear("server-1u").unwrap().port_name(0), "nic0");
@@ -1130,7 +1134,7 @@ mod tests {
         use nexmap_engine::fit::{Connector::*, connector};
         for gear in GEAR {
             let device = gear.device("x", "l".into());
-            for port in &device.interfaces {
+            for port in device.interfaces.iter().take(gear.ports) {
                 let found = connector(&device, port);
                 let name = port.name.as_str();
                 let want = match gear.device_type {

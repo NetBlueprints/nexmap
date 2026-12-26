@@ -272,6 +272,17 @@ pub fn shots() -> Vec<Shot> {
             later(t, w, cx, |view, _, cx| view.apply(cx));
         });
     }
+    for (name, size) in [("import-cables", WIDE), ("import-cables-small", SMALL)] {
+        add(name, size, crate::rack::diagram_of_kinds, Nowhere, |t, w, cx| {
+            let table = "From device,From port,To device,To port,Kind,Length,Label\n\
+                leaf-01,Twe1/0/20,leaf-02,Twe1/0/20,DAC,2 m,C-0101\n\
+                leaf-01,Twe1/0/21,leaf-02,Twe1/0/21,DAC,2 m,C-0102\n\
+                leaf-01,Twe1/0/22,access-01,Gi1/0/22,,3 m,C-0103\n\
+                leaf-01,Twe1/0/23,access-01,Gi1/0/99,,3 m,C-0104\n\
+                access-01,Gi1/0/30,access-02,Gi1/0/30,Cat 6,1.5 m,C-0105\n";
+            t.import(Some(Input::Text(table.into())), w, cx);
+        });
+    }
     add("import-nothing-new", WIDE, harbour, Nowhere, |t, w, cx| {
         t.import(Some(Input::Text("vlan_id,name\n".into())), w, cx);
     });

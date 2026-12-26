@@ -14,7 +14,7 @@ use nexmap_model::{Device, Document, Id, Interface, Link, PortRef, RackCable};
 
 use crate::{
     Fleet,
-    cabling::{DEFAULT_COLOUR, Lengths},
+    cabling::{DEFAULT_COLOUR, Lengths, is_service},
     gear::{is_power_port, plural},
 };
 
@@ -183,9 +183,14 @@ pub fn plan_patches(document: &Document, unit: LengthUnit) -> PatchPlan {
             let device = want.devices[i];
             let from = next.entry(&device.id).or_default();
             let at = |port: &Interface| PortRef { device_id: device.id.clone(), iface_id: port.id.clone() };
+            // A management port is for whoever picks it, unless there is no other.
+            let is_data = |p: &Interface| !is_power_port(device, p) && !is_service(device, p);
+            let any = !device.interfaces.iter().any(is_data);
             let is_free = |port: &Interface| {
                 let at = at(port);
-                !is_power_port(device, port) && !held.contains_key(&at) && !reserved.contains(&at)
+                (is_data(port) || any && !is_power_port(device, port))
+                    && !held.contains_key(&at)
+                    && !reserved.contains(&at)
             };
             while device.interfaces.get(*from).is_some_and(|port| !is_free(port)) {
                 *from += 1;

@@ -4,6 +4,8 @@ This page lists what the rack designer offers: 120 kinds of gear, 19 kinds of ra
 
 Sizes, power, weight and depth are typical of each kind, not of any one maker's product. Change them in the inspector when you know the real figures, or use **Fill in from a known model**.
 
+Gear that has a back of its own comes with it: power supplies, network and other cards, and the management and console ports. Servers and storage have their network ports there too. Press <kbd>F</kbd> to see the back, and choose **Ports and parts** to [change it](rack-ports.md). Two supplies are one on each feed. The ports in the lists below are those for data. Gear in designs you made before stays as it is.
+
 ## Kinds of rack
 
 | Kind | For | Units | Depth |

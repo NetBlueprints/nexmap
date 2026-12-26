@@ -57,7 +57,7 @@ A project opens on the side you used last. If only one side has something on it,
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/racktemplates-dark.webp"><img src="images/racktemplates-light.webp" alt="The window Add a rack: the room, how many and the name at the top, then empty racks, eight ready-made ones and seven sites with racks in several rooms"></picture>
 
-[Racks, gear and ready-made racks](rack-gear.md) lists them all.
+[Racks, gear and ready-made racks](rack-gear.md) lists them all. Their gear has a real front and back, with power supplies, cards and a management port.
 
 With nothing selected, the details show the rack itself. You can change its name, kind, height, depth and notes, and give it a **Power cap** and a **Weight cap**. A rack never gets lower than the gear in it. The arrows move it along the row, as <kbd>Alt</kbd>+<kbd>Left</kbd> and <kbd>Alt</kbd>+<kbd>Right</kbd> do.
 

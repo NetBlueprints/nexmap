@@ -995,6 +995,63 @@ fn an_import_asks_once_what_goes_in_between_for_all_its_links(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
+fn rack_cables_from_a_spreadsheet_ask_once_and_come_back_from_our_own_list(cx: &mut TestAppContext) {
+    use nexmap_model::{Device, DeviceType, Interface, Rack};
+    let mut design = Document::new("One rack");
+    let layer = design.layers.at(0).unwrap().id.clone();
+    let rack = Rack::new("R1", 42);
+    for (i, (name, kind)) in [("A", "SFP+"), ("B", "RJ45")].into_iter().enumerate() {
+        let port = |n: usize| Interface { kind: Some(kind.into()), ..Interface::new(format!("p{n}")) };
+        design.devices.insert(Device {
+            name: name.into(),
+            interfaces: (1..=4).map(port).collect(),
+            rack_id: Some(rack.id.clone()),
+            ru: Some(3 + 2 * i as i32),
+            ..Device::new(DeviceType::Switch, 300. * i as f64, 0., layer.clone())
+        });
+    }
+    design.racks.insert(rack);
+    let (bench, cx) = open(cx, design.clone());
+    let table = "from device,from port,to device,to port,length,label,colour\n\
+        A,p1,B,p1,2 m,one,\nA,p2,B,p2,2 m,two,red\nA,p3,B,p3,2 m,three,\n";
+    let modules =
+        |d: &Document| d.devices.iter().flat_map(|d| &d.interfaces).filter(|p| p.module.is_some()).count();
+
+    let view = bench.import(cx, Input::Text(table.into()));
+    button(cx, "import-apply");
+    assert_eq!(view.read_with(cx, |v, _| v.asks_for()), Some(3), "one question for all three");
+    press(cx, "enter");
+    let done = bench.design(cx);
+    assert_eq!((done.rack_cables.len(), modules(&done)), (3, 3));
+    let cable = |label: &str| done.rack_cables.iter().find(|c| c.label.as_deref() == Some(label)).unwrap();
+    assert_eq!(cable("two").color, "#dc2626");
+    assert_eq!(cable("one").color, "#2563eb", "the colour of copper");
+    press(cx, "secondary-z");
+    let undone = bench.design(cx);
+    assert_eq!((undone.rack_cables.len(), modules(&undone)), (0, 0), "one step to undo");
+
+    // Our own list of cables brings the same ones back.
+    use nexmap_engine::LengthUnit;
+    let list =
+        nexmap_export::csv::cable_schedule(&done, nexmap_rack::schedules::Scope::All, LengthUnit::Metres);
+    let list = String::from_utf8(list.bytes).unwrap();
+    bench.import(cx, Input::Text(list));
+    button(cx, "import-apply");
+    press(cx, "enter");
+    let back = bench.design(cx);
+    let what = |d: &Document| {
+        let mut out: Vec<_> = d
+            .rack_cables
+            .iter()
+            .map(|c| (c.label.clone(), c.color.clone(), c.a_end.clone(), c.b_end.clone()))
+            .collect();
+        out.sort_by(|a, b| a.0.cmp(&b.0));
+        out
+    };
+    assert_eq!(what(&back), what(&done));
+}
+
+#[gpui_kit::test]
 fn the_diagram_puts_a_module_in_and_opens_the_ports_of_a_device(cx: &mut TestAppContext) {
     use nexmap_model::{Device, DeviceType, Interface, Link};
     let mut design = Document::new("Two switches");

@@ -4,6 +4,7 @@
 //! | Ports | Answer | What is offered, best first |
 //! | --- | --- | --- |
 //! | SFP cage and RJ45 | between | copper module; media converter |
+//! | Fibre Channel cage and RJ45 | no | it takes light, and speaks another language |
 //! | RJ45 and fixed fibre | between | media converter |
 //! | RJ45 and MPO, QSFP | no | nothing small does it |
 //! | cage and cage, QSFP and QSFP | fits, with a choice | direct-attach cable; active optical cable; two modules and fibre |
@@ -18,24 +19,25 @@
 //! | C13 outlet and C20 inlet | no | 16 A on a 10 A cord is not safe |
 //! | console and network RJ45 | fits, with a warning | it is no network port |
 //! | telephone and network RJ45 | fits, with a warning | the same |
+//! | passive PoE and a port that does not say so | fits, with a warning | its power is always on |
 //! | Fibre Channel and Ethernet cage | fits, with a warning | the two do not speak |
 //! | stacking ports of two families | no | each family has its own cable |
 //!
 //! A module that is recorded in a port decides what fits there from then on. What is not
 //! known fits: a guess never becomes a refusal, and never a question either.
 //!
-//! Sources:
-//! - Copper: IEEE 802.3ab (1000BASE-T, 100 m), 802.3an (10GBASE-T). Copper modules for
-//!   SFP+ reach 30 m over Cat 6A or 7 and draw up to 2.5 W, more than the 1.5 W of the SFP+
-//!   specification (SFF-8431 power level II): makers' data sheets for "SFP-10G-T" modules.
-//! - Fibre: IEEE 802.3z (1000BASE-SX, -LX), 802.3ae (10GBASE-SR, -LR), 802.3by and 802.3cc
-//!   (25GBASE-SR, -LR), 802.3ba (40GBASE-SR4, -LR4, 100GBASE-LR4), 802.3bm (100GBASE-SR4),
-//!   802.3cd (50GBASE-SR, 200GBASE-SR4), 802.3bs (400GBASE-DR4, 200GBASE-FR4), 802.3cm
-//!   (400GBASE-SR8), 802.3cu (400GBASE-FR4). Fibre Channel: FC-PI-5 (16G) and FC-PI-6 (32G).
-//! - Cages: SFF-8431 and SFF-8402 (SFP), SFF-8636 (QSFP), the QSFP-DD and OSFP agreements.
-//!   QSFP-DD ports take QSFP modules; OSFP ports do not.
-//! - Breakouts: SFF-8636 describes four lanes, each of which can be a port of its own.
-//! - Power: IEC 60320-1. Coax: IEC 61169-8 (BNC), -15 (SMA), -16 (N) and -24 (F).
+//! Sources, each opened in December 2026. The lengths of cables are in `cable.rs`.
+//! - Copper modules: Cisco data sheet c78-455693, SFP-10G-T-X: 10G over Cat 6A up to 30 m at
+//!   2.5 W, and 100M and 1G up to 100 m.
+//! - Single-mode modules: 1000BASE-LX 5 km: Extreme Networks, "Cable Distances and Types".
+//!   10GBASE-LR 10 km: Cisco c78-455693. 25G and 40G, and 16G and 32G Fibre Channel, 10 km:
+//!   "Fibre Channel Connectivity", Fibre Channel Industry Association, April 2016. 50G 10 km:
+//!   Cisco data sheet of 50GBASE SFP56 modules. 100GBASE-LR4 10 km: Cisco c78-736282.
+//!   200GBASE-FR4 2 km: Cisco data sheet of 200G QSFP56 modules. 400GBASE-DR4 500 m and
+//!   400GBASE-FR4 2 km: Cisco c78-743172.
+//! - Breakout: a QSFP port as four: Juniper, "MX204 Hardware Guide".
+//! - Power: a C13 is made for 10 A and a C19 for 16 A by IEC: the table in Wikipedia's "IEC
+//!   60320". The names of coax plugs are those in common use.
 
 use nexmap_model::{CableKind, Device, DeviceType, Interface, PortRef};
 
@@ -127,6 +129,7 @@ pub enum Caution {
     Console,
     Phone,
     FibreChannel,
+    PassivePoe,
 }
 
 impl std::fmt::Display for Caution {
@@ -137,6 +140,9 @@ impl std::fmt::Display for Caution {
             }
             Self::Phone => {
                 "The plug fits, but one of the two is a telephone port. No network goes through it, and a ringing line can harm a network port."
+            }
+            Self::PassivePoe => {
+                "The plug fits, but one of the two gives passive PoE: its power is always on, and can harm a port that is not made for it."
             }
             Self::FibreChannel => {
                 "The plug fits, but one of the two is a Fibre Channel port and the other is not said to be. Fibre Channel and Ethernet do not speak to each other."
@@ -515,6 +521,8 @@ pub fn rule(a: Connector, b: Connector) -> Rule {
         (Rj45, Cage(cage)) | (Cage(cage), Rj45) => {
             if cage.jack {
                 Rule::Fits
+            } else if cage.fc {
+                Rule::Never
             } else {
                 Rule::Between(Case::CageJack)
             }
@@ -585,7 +593,14 @@ fn caution(ends: [(&Device, &Interface); 2], kinds: [Connector; 2]) -> Option<Ca
         return Some(Caution::Phone);
     }
     let bare = ends.map(|(device, port)| bare_connector(device, port));
-    mixes_storage(bare).then_some(Caution::FibreChannel)
+    if mixes_storage(bare) {
+        return Some(Caution::FibreChannel);
+    }
+    // Said by whoever wrote the kind of the port, and never guessed.
+    let said = ends.map(|(_, port)| port.kind.as_deref().unwrap_or_default().to_lowercase());
+    let poe = [&said[0], &said[1]].map(|kind| kind.contains("poe"));
+    let passive = [0, 1].map(|i| poe[i] && said[i].contains("passive"));
+    (passive[0] && !poe[1] || passive[1] && !poe[0]).then_some(Caution::PassivePoe)
 }
 
 /// Whether one of two cages is Fibre Channel and the other does not say so.
@@ -721,7 +736,7 @@ fn ways(case: Case, kinds: [Connector; 2], speeds: [Option<f64>; 2]) -> Vec<Way>
                     key: "dac",
                     title: "Direct-attach cable (DAC)".into(),
                     says: format!(
-                        "One copper cable with both plugs on it. The cheapest and coolest, for up to {}.{uneven}",
+                        "One copper cable with both plugs on it. The cheapest and coolest, usually for up to {}.{uneven}",
                         metres(reach.unwrap_or(5.))
                     ),
                     what: What::Cable { modules: [None, None], kind: Some(CableKind::Dac) },
@@ -783,7 +798,7 @@ fn ways(case: Case, kinds: [Connector; 2], speeds: [Option<f64>; 2]) -> Vec<Way>
                 key: "breakout",
                 title: "Breakout cable, 1 to 4".into(),
                 says: format!(
-                    "One QSFP plug and four SFP plugs, so up to four ports share this one. The device has to be set to split the port. Up to {}.",
+                    "One QSFP plug and four SFP plugs, so up to four ports share this one. The device has to be set to split the port. Usually up to {}.",
                     metres(reach.unwrap_or(5.))
                 ),
                 what: What::Cable { modules: [None, None], kind: Some(CableKind::Breakout) },

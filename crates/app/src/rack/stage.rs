@@ -25,6 +25,7 @@ use nexmap_rack::{
 use super::{
     bits::{segments, tool},
     floor::{Hit, distance},
+    kinds::KEY_BESIDE,
     kinds::Shown,
     notes,
     paint::{self, Look},
@@ -709,6 +710,7 @@ impl RackDesigner {
                 _ => None,
             },
             found: self.found.iter().cloned().collect(),
+            beside: if self.key_shows() { KEY_BESIDE } else { 0. },
         }
     }
 
@@ -1223,9 +1225,12 @@ impl RackDesigner {
 
     pub(super) fn render_notice(&self, cx: &mut Context<Self>) -> Option<Div> {
         let notice = self.notice.as_ref()?;
+        let stage = f32::from(self.camera.borrow().bounds.size.width);
         let theme = cx.theme();
         Some(
             div()
+                // In pixels, so that text on two lines is measured as such.
+                .max_w(px((stage - if stage < 700. { 326. } else { 440. }).max(160.)))
                 .flex()
                 .items_center()
                 .gap_2p5()

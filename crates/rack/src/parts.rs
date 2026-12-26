@@ -863,6 +863,39 @@ pub fn supplies_of(device: &Device) -> Vec<Supply<'_>> {
         .collect()
 }
 
+/// Puts a device on one feed or on both. Its supplies follow it again. A device on both takes
+/// a cord from each, so one with a single supply gets a second like it, where there is room.
+pub fn set_feeds(device: &mut Device, feed: &PowerFeed) {
+    device.power_feed = Some(feed.clone());
+    device.parts.iter_mut().for_each(|p| p.feed = None);
+    let only = match supplies_of(device).as_slice() {
+        [one] if *feed == PowerFeed::Both => one.part.clone(),
+        _ => return,
+    };
+    let inlet = device.ports_of(&only.id).next().and_then(|p| p.kind.clone());
+    let pattern = "PSU {n}";
+    let first = next_number(device, pattern);
+    let spec = Spec {
+        kind: PartKind::Supply,
+        name: pattern.replace("{n}", &first.to_string()),
+        count: 1,
+        connector: inlet.unwrap_or_else(|| "C14 inlet".into()),
+        speed: String::new(),
+        pattern: pattern.into(),
+        first,
+        rows: None,
+        watts: only.watts,
+        hot_swap: only.hot_swap == Some(true),
+    };
+    let bay = device.parts.iter().find(|p| p.kind == PartKind::Supply && p.is_empty()).map(|p| p.id.clone());
+    let side = side_of(&only);
+    // With no room it has one cord, as it says itself.
+    let _ = match bay {
+        Some(bay) => fill_bay(device, &bay, &spec),
+        None => add(device, &spec, side, None),
+    };
+}
+
 /// How many of its supplies a device needs to run.
 pub fn supplies_needed(device: &Device) -> usize {
     let supplies = supplies_of(device);

@@ -3,12 +3,14 @@
 use std::collections::{HashMap, HashSet};
 
 use nexmap_engine::{
-    fit::{self, said},
+    LengthUnit,
+    fit::{self, cable, said},
     iface,
     ip::Cidr,
 };
 use nexmap_model::{
-    Device, DeviceType, Document, Face, Id, Interface, Lifecycle, Link, LinkMode, Subnet, Vlan,
+    Device, DeviceType, Document, Face, Id, Interface, Lifecycle, Link, LinkMode, PortRef, RackCable, Subnet,
+    Vlan,
 };
 
 use crate::{
@@ -27,6 +29,7 @@ pub enum TableKind {
     Devices,
     Links,
     Ports,
+    Cables,
     Subnets,
     Vlans,
 }
@@ -69,6 +72,11 @@ pub enum Field {
     Speed,
     Address,
     Side,
+    CableKind,
+    Colour,
+    Length,
+    LengthUnit,
+    Label,
 }
 
 impl Field {
@@ -110,6 +118,11 @@ impl Field {
             Self::Speed => "Speed",
             Self::Address => "Address",
             Self::Side => "Side",
+            Self::CableKind => "Kind",
+            Self::Colour => "Colour",
+            Self::Length => "Length",
+            Self::LengthUnit => "Unit of length",
+            Self::Label => "Label",
         }
     }
 }
@@ -199,6 +212,48 @@ const PORTS: Headings = &[
     (Field::Side, &["side", "face"]),
     (Field::Notes, &["notes", "description", "comment", "comments", "label"]),
 ];
+/// The patch cables of racks: both ends by device and port. NetBox calls an end a termination.
+const CABLES: Headings = &[
+    (
+        Field::Source,
+        &["from_device", "from", "device_a", "side_a_device", "a_device", "source", "source_device", "a"],
+    ),
+    (
+        Field::SourcePort,
+        &[
+            "from_port",
+            "termination_a",
+            "side_a_name",
+            "a_port",
+            "port_a",
+            "source_port",
+            "source_interface",
+            "port",
+        ],
+    ),
+    (
+        Field::Target,
+        &["to_device", "to", "device_b", "side_b_device", "b_device", "target", "target_device", "b"],
+    ),
+    (
+        Field::TargetPort,
+        &[
+            "to_port",
+            "termination_b",
+            "side_b_name",
+            "b_port",
+            "port_b",
+            "target_port",
+            "target_interface",
+            "port",
+        ],
+    ),
+    (Field::CableKind, &["kind", "cable_type", "type", "cable", "media"]),
+    (Field::Label, &["label", "cable_label", "name"]),
+    (Field::Length, &["length", "length_m", "length_ft", "cable_length", "metres", "meters", "feet"]),
+    (Field::LengthUnit, &["length_unit", "unit_of_length", "unit"]),
+    (Field::Colour, &["color", "colour", "cable_color", "cable_colour"]),
+];
 const SUBNETS: Headings = &[
     (Field::Cidr, &["cidr", "subnet", "prefix", "network", "range", "ip_range"]),
     (Field::Name, &["name", "description"]),
@@ -215,13 +270,15 @@ const VLANS: Headings = &[
 ];
 
 impl TableKind {
-    pub const ALL: [Self; 5] = [Self::Devices, Self::Links, Self::Ports, Self::Subnets, Self::Vlans];
+    pub const ALL: [Self; 6] =
+        [Self::Devices, Self::Links, Self::Ports, Self::Cables, Self::Subnets, Self::Vlans];
 
     fn headings(self) -> Headings {
         match self {
             Self::Devices => DEVICES,
             Self::Links => LINKS,
             Self::Ports => PORTS,
+            Self::Cables => CABLES,
             Self::Subnets => SUBNETS,
             Self::Vlans => VLANS,
         }
@@ -236,7 +293,7 @@ impl TableKind {
     fn required(self) -> &'static [Field] {
         match self {
             Self::Devices => &[Field::Name],
-            Self::Links => &[Field::Source, Field::Target],
+            Self::Links | Self::Cables => &[Field::Source, Field::Target],
             Self::Ports => &[Field::Device, Field::Port],
             Self::Subnets => &[Field::Cidr],
             Self::Vlans => &[Field::Vlan],
@@ -247,8 +304,26 @@ impl TableKind {
         let keys: Vec<String> = headings.iter().map(|h| heading_key(h)).collect();
         let has = |names: &[&str]| keys.iter().any(|k| names.contains(&k.as_str()));
         let links = guess_columns(Self::Links, headings);
+        let cables = guess_columns(Self::Cables, headings);
         if has(&["cidr", "subnet", "prefix", "range", "ip_range"]) {
             Self::Subnets
+        } else if [Field::Source, Field::Target].iter().all(|f| cables.contains_key(f))
+            && !has(&[
+                "mode",
+                "port_mode",
+                "bandwidth",
+                "native_vlan",
+                "circuit_id",
+                "circuit",
+                "lacp",
+                "lag",
+            ])
+            && (cables.contains_key(&Field::Length)
+                || cables.contains_key(&Field::Colour)
+                || has(&["cable_type", "termination_a", "side_a_name"]))
+        {
+            // Links have no length and no colour of their own.
+            Self::Cables
         } else if links.contains_key(&Field::Source) && links.contains_key(&Field::Target) {
             Self::Links
         } else if has(&["device", "device_name", "host", "hostname", "switch"])
@@ -310,6 +385,13 @@ impl Table {
         let kind = TableKind::detect(&headings);
         let columns = guess_columns(kind, &headings);
         Ok(Self { kind, delimiter, headings, rows: cells, columns, cut })
+    }
+
+    /// A table made from the ports in a file of another kind.
+    pub(crate) fn of_ports(rows: Vec<Vec<String>>, cut: bool) -> Self {
+        let headings = ["Device", "Port", "Connector", "Speed", "VLAN", "Side", "Notes"].map(str::to_owned);
+        let columns = guess_columns(TableKind::Ports, &headings);
+        Self { kind: TableKind::Ports, delimiter: ',', headings: headings.into(), rows, columns, cut }
     }
 
     pub fn kind(&self) -> TableKind {
@@ -396,6 +478,7 @@ impl Table {
             TableKind::Devices => self.plan_devices(&mut plan),
             TableKind::Links => self.plan_links(document, &mut plan),
             TableKind::Ports => self.plan_ports(document, &mut plan),
+            TableKind::Cables => self.plan_cables(document, &mut plan),
             TableKind::Subnets => self.plan_subnets(document, &mut plan),
             TableKind::Vlans => self.plan_vlans(document, &mut plan),
         }
@@ -560,7 +643,7 @@ impl Table {
                 }
             };
             let connector = self.short(row, Field::Connector);
-            let is_virtual = |c: &String| ["virtual", "bridge", "lag"].iter().any(|w| same_text(w, c));
+            let is_virtual = |c: &String| VIRTUAL.iter().any(|w| same_text(w, c));
             if connector.as_ref().is_some_and(is_virtual) {
                 virtual_ports += 1;
                 plan.skipped += 1;
@@ -646,6 +729,135 @@ impl Table {
                 count(virtual_ports, "virtual port was", "virtual ports were")
             ));
         }
+    }
+
+    /// Patch cables between ports that are in the design.
+    fn plan_cables(&self, document: &Document, plan: &mut Plan) {
+        let names = NameIndex::new(document.devices.iter());
+        let ends = |c: &RackCable| [c.a_end.clone(), c.b_end.clone()];
+        let mut plugged = fit::Plugged::new(document);
+        let mut there: HashSet<[PortRef; 2]> =
+            document.rack_cables.iter().flat_map(|c| [ends(c), [c.b_end.clone(), c.a_end.clone()]]).collect();
+        // The heading may say the unit, as our own list does.
+        let heading = self.column(Field::Length).and_then(|i| self.headings.get(i)).map(|h| heading_key(h));
+        let unit = heading.as_deref().and_then(|h| unit_of(h.rsplit('_').next().unwrap_or(h)));
+        for (i, row) in self.rows.iter().enumerate() {
+            let n = i + 1;
+            let found = [(Field::Source, Field::SourcePort), (Field::Target, Field::TargetPort)]
+                .map(|(device, port)| self.cable_end(&names, row, device, port));
+            let (a, b) = match found {
+                [Ok(a), Ok(b)] => (a, b),
+                [Err(why), _] | [_, Err(why)] => {
+                    plan.skip(format!("Row {n}: {why}, so the cable was skipped."));
+                    continue;
+                }
+            };
+            let at = |(device, port): &(&Device, &Interface)| PortRef {
+                device_id: device.id.clone(),
+                iface_id: port.id.clone(),
+            };
+            let words = |(device, port): &(&Device, &Interface)| format!("{} {}", device.name, port.name);
+            let pair = [at(&a), at(&b)];
+            let why = if there.contains(&pair) {
+                Some(format!("{} to {} is cabled already", words(&a), words(&b)))
+            } else if pair[0] == pair[1] {
+                Some(format!("both ends are {}", words(&a)))
+            } else if let Some(taken) = [(&a, &pair[1]), (&b, &pair[0])]
+                .into_iter()
+                .find(|(end, far)| !plugged.has_room(document, &at(end), far))
+                .map(|(end, _)| end)
+            {
+                Some(format!("{} has a cable already", words(taken)))
+            } else {
+                fit::check(a, b).err().map(|misfit| misfit.to_string().trim_end_matches('.').to_owned())
+            };
+            if let Some(why) = why {
+                plan.skip(format!("Row {n}: {why}, so the cable was skipped."));
+                continue;
+            }
+            there.extend([pair.clone(), [pair[1].clone(), pair[0].clone()]]);
+            let length = self.cell(row, Field::Length).and_then(|text| {
+                let own = self.cell(row, Field::LengthUnit).and_then(unit_of);
+                let feet = length_ft(text, own.or(unit).unwrap_or_default());
+                if feet.is_none() {
+                    let text = tidy(text, 60);
+                    plan.notes.add(format!("Row {n}: \"{text}\" is no length, so it was left blank."));
+                }
+                feet
+            });
+            let said = self.cell(row, Field::CableKind).and_then(|text| {
+                let kind = cable::parse(text);
+                if kind.is_none() {
+                    let text = tidy(text, 60);
+                    plan.notes.add(format!(
+                        "Row {n}: \"{text}\" is not a kind of cable NexMap knows, so it goes by the ports."
+                    ));
+                }
+                kind
+            });
+            let about = [
+                Some(format!("to {}", words(&b))),
+                said.as_ref().map(|k| cable::name(k).to_owned()),
+                length.map(|feet| unit.unwrap_or_default().text(feet)),
+                self.short(row, Field::Label),
+            ];
+            let about = about.into_iter().flatten().collect::<Vec<_>>().join(" · ");
+            // What the ports tell needs no saying, and follows them when they change.
+            let told = cable::kind_between(a, b, length.map(|f| f * cable::FOOT));
+            let kind = said.filter(|k| told.as_ref() != Some(k));
+            let [a_end, b_end] = pair;
+            let new = RackCable {
+                label: self.short(row, Field::Label),
+                length_ft: length,
+                kind,
+                ..RackCable::new(
+                    a_end,
+                    b_end,
+                    self.cell(row, Field::Colour).and_then(colour).unwrap_or_default(),
+                )
+            };
+            plugged.add(document, &new);
+            let edit = Edit::AddCable(Box::new(new));
+            plan.changes.push(Change::new(format!("row|{n}"), Group::New, "Cables", words(&a), about, edit));
+        }
+    }
+
+    /// One end of a cable: a device and a port in two columns, or both in one, as in
+    /// "sw-01:Gi1/0/1".
+    fn cable_end<'a>(
+        &self,
+        names: &'a NameIndex<'a>,
+        row: &[String],
+        device: Field,
+        port: Field,
+    ) -> Result<(&'a Device, &'a Interface), String> {
+        let text = self.cell(row, device).ok_or("an end has no device")?;
+        let port_of = |device: &'a Device, name: &str| {
+            let key = iface::key(name);
+            let same = |p: &&Interface| same_text(&p.name, name);
+            let own = device.interfaces.iter().find(same);
+            own.or_else(|| device.interfaces.iter().find(|p| !key.is_empty() && iface::key(&p.name) == key))
+        };
+        let found = |name: &str| match names.find(name) {
+            NameMatch::Found(device) => Ok(device),
+            NameMatch::Missing => Err(format!("there is no device called {}", tidy(name, 100))),
+            NameMatch::Ambiguous(many) => Err(describe_ambiguous(name, many)),
+        };
+        if let Some(port) = self.cell(row, port) {
+            let device = found(text)?;
+            return port_of(device, port)
+                .map(|p| (device, p))
+                .ok_or_else(|| format!("{} has no port {}", device.name, tidy(port, 60)));
+        }
+        // Either name may have a colon in it, so every one is tried.
+        for (at, _) in text.match_indices(':') {
+            if let Ok(device) = found(&text[..at])
+                && let Some(port) = port_of(device, &text[at + 1..])
+            {
+                return Ok((device, port));
+            }
+        }
+        found(text).map_or_else(Err, |device| Err(format!("no port of {} is named", device.name)))
     }
 
     fn vlan_number(&self, row: &[String], n: usize, plan: &mut Plan, otherwise: &str) -> Option<i64> {
@@ -773,6 +985,71 @@ fn unresolved(ends: &[(String, NameMatch<'_>); 2]) -> String {
     }
     format!("{}, so the link was skipped.{advice}", problems.join(", and "))
 }
+
+fn unit_of(text: &str) -> Option<LengthUnit> {
+    match text.trim().to_lowercase().as_str() {
+        "m" | "metre" | "metres" | "meter" | "meters" => Some(LengthUnit::Metres),
+        "ft" | "foot" | "feet" | "\'" => Some(LengthUnit::Feet),
+        _ => None,
+    }
+}
+
+/// "3", "3 m", "2,5 m", "10ft" or "50 cm" in feet.
+fn length_ft(text: &str, unit: LengthUnit) -> Option<f64> {
+    let text = text.trim().replace(',', ".");
+    let end = text.find(|c: char| !c.is_ascii_digit() && c != '.').unwrap_or(text.len());
+    let number: f64 = text[..end].parse().ok()?;
+    let (number, unit) = match text[end..].trim() {
+        "" => (number, unit),
+        "cm" => (number / 100., LengthUnit::Metres),
+        "in" | "\"" => (number / 12., LengthUnit::Feet),
+        other => (number, unit_of(other)?),
+    };
+    Some(unit.to_feet(number)).filter(|feet| *feet > 0. && *feet < 1e6)
+}
+
+/// "#2563eb", "2563eb" or a colour by its name.
+fn colour(text: &str) -> Option<String> {
+    let hex = text.trim().trim_start_matches('#').to_lowercase();
+    if hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Some(format!("#{hex}"));
+    }
+    let named = [
+        ("blue", "#2563eb"),
+        ("aqua", "#06b6d4"),
+        ("green", "#059669"),
+        ("yellow", "#eab308"),
+        ("orange", "#ea580c"),
+        ("red", "#dc2626"),
+        ("purple", "#9333ea"),
+        ("violet", "#9333ea"),
+        ("grey", "#737373"),
+        ("gray", "#737373"),
+        ("white", "#e5e5e5"),
+        ("black", "#262626"),
+    ];
+    named.iter().find(|(name, _)| *name == hex).map(|(_, value)| (*value).to_owned())
+}
+
+/// A port as another program lists it: name, connector, speed, VLAN, side and notes. `None`
+/// for one that no cable goes into.
+pub(crate) fn port_of_words([name, connector, speed, vlan, side, notes]: &[String; 6]) -> Option<Interface> {
+    if VIRTUAL.iter().any(|word| same_text(word, connector)) {
+        return None;
+    }
+    let found = said(connector);
+    let mut port = Interface::new(short(name)?);
+    port.kind = found.as_ref().and_then(|s| s.kind.clone()).or_else(|| short(connector));
+    port.module = found.and_then(|s| s.module.map(str::to_owned));
+    port.speed = short(speed).map(|s| speed_of(&s));
+    port.vlan = vlan_number(vlan).and_then(|v| u16::try_from(v).ok()).filter(|v| (1..=4094).contains(v));
+    port.side = (side == "rear").then_some(Face::Rear);
+    port.notes = long(notes);
+    Some(port)
+}
+
+/// Kinds of port that no cable goes into.
+const VIRTUAL: [&str; 3] = ["virtual", "bridge", "lag"];
 
 /// A speed in the words of a port. NetBox has it in kilobits, as a plain number.
 fn speed_of(text: &str) -> String {

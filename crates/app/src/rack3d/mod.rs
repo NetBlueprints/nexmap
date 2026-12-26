@@ -176,12 +176,20 @@ impl Default for Space {
 }
 
 /// Room for the tools that float over the picture.
-fn gaps(size: (f32, f32)) -> Gaps {
+fn gaps(size: (f32, f32), key: bool) -> Gaps {
     let small = size.1 < 520. || size.0 < 700.;
-    if small {
+    let gaps = if small {
         Gaps { left: 24., right: 24., top: 22., bottom: 56. }
     } else {
         Gaps { left: 56., right: 56., top: 46., bottom: 64. }
+    };
+    // Beside the key of the cables and clear of the compass, where that leaves enough.
+    let beside = super::kinds::KEY_BESIDE as f32;
+    match size.0 / beside {
+        _ if !key => gaps,
+        wide if wide >= 3. => Gaps { left: beside, right: 110., ..gaps },
+        wide if wide >= 2.2 => Gaps { left: beside, ..gaps },
+        _ => gaps,
     }
 }
 
@@ -292,6 +300,19 @@ impl RackDesigner {
         cx.notify();
     }
 
+    /// Moves the picture for something that takes a part of it, or gives it back. One that
+    /// somebody has moved stays where it is.
+    pub(super) fn make_way(&mut self, cx: &mut Context<Self>) {
+        if self.space.on {
+            let mut eye = self.space.eye.borrow_mut();
+            if eye.fits {
+                eye.from = (!cx.reduce_motion() && eye.size.0 > 0.).then(|| (eye.now, Instant::now()));
+            }
+        } else if self.camera.borrow().auto {
+            self.refit(cx);
+        }
+    }
+
     /// Changes the camera at once, as when it is dragged.
     fn steer(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Camera, (f32, f32))) {
         let hull = match self.only().and_then(|i| self.space.room.racks.get(i)) {
@@ -348,7 +369,7 @@ impl RackDesigner {
         // The side is known already, though the picture is only fitted later.
         if let Some(room) = self.subject() {
             let (w, h) = self.space.eye.borrow().size;
-            let to = to.fit(&room, w.max(400.), h.max(300.), gaps((w, h)));
+            let to = to.fit(&room, w.max(400.), h.max(300.), gaps((w, h), self.key_shows()));
             self.fly(to, true, cx);
         } else {
             self.fly(to, true, cx);

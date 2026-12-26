@@ -23,7 +23,7 @@ Choose a device. Under **Power** in its details:
 
 With several devices chosen, you set their feeds together. Gear from the library comes with a usual power draw. Change it if you know better.
 
-You can also draw a cable from an outlet to a power inlet, such as a port you named `PSU-A`, to record it. The plugs have to [fit](rack-cabling.md#what-fits-what). Gear from the library has no inlets as ports until you give it [supplies](rack-ports.md#power-supplies).
+You can also draw a cable from an outlet to a power inlet, such as a port you named `PSU-A`, to record it. The plugs have to [fit](rack-cabling.md#what-fits-what). Gear from the library has its [supplies](rack-ports.md#power-supplies) and their inlets on the back.
 
 ## Gear with its own supplies
 

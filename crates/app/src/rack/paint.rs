@@ -111,6 +111,9 @@ pub struct Look {
     pub wire_colour: Hsla,
     pub marquee: Option<Rect>,
     pub found: HashSet<Id>,
+    /// How much of the left the key of the cables takes, or 0. The racks stand beside it
+    /// where there is room.
+    pub beside: f64,
 }
 
 pub(super) struct Pen<'a, 'b> {
@@ -1606,7 +1609,21 @@ pub fn fit(floor: &Floor, work: Option<&Work>, look: &Look, bounds: Bounds<Pixel
         // The area may be anywhere along the row.
         centred.clamp(width - right - (area.x + area.width) * scale, left - area.x * scale)
     };
-    Viewport { scale, offset: Point { x, y: y - area.y * scale } }
+    let view = Viewport { scale, offset: Point { x, y: y - area.y * scale } };
+    if look.beside <= 0. || x + area.x * scale >= look.beside {
+        return view;
+    }
+    // Smaller, if they need not be much smaller for it.
+    // The names beside a lone rack have more room than most of them take.
+    let right = if names > 0. { right - 38. } else { right };
+    let free = (width - look.beside - right).max(1.);
+    let smaller = scale.min(free / area.width.max(1.));
+    if smaller < scale * 0.6 || only.is_none() && !look.whole && smaller < readable {
+        return view;
+    }
+    let y = top + above * smaller + ((height - top - bottom) - (area.height + above) * smaller).max(0.) / 2.;
+    let x = look.beside + (free - area.width * smaller).min(0.) - area.x * smaller;
+    Viewport { scale: smaller, offset: Point { x, y: y - area.y * smaller } }
 }
 
 /// A small picture of the racks on a floor, standing at the foot of its
@@ -1777,6 +1794,7 @@ impl Look {
     pub fn plain() -> Self {
         Self {
             view: Viewport::default(),
+            beside: 0.,
             side: Side::Front,
             only: Some(0),
             zone: None,

@@ -143,6 +143,60 @@ fn netbox_devices_keep_role_model_site_and_address() {
 }
 
 #[test]
+fn netbox_ports_go_to_the_devices_of_the_design() {
+    let device = r#""device": {"id": 1, "name": "sw-1"}"#;
+    let json = format!(
+        r#"{{"count": 6, "results": [
+        {{"url": "https://netbox.example/api/dcim/interfaces/1/", {device}, "name": "Gi1/0/1", "speed": 1000000,
+          "type": {{"value": "1000base-t", "label": "1000BASE-T (1GE)"}}, "untagged_vlan": {{"vid": 20, "name": "Staff"}},
+          "description": "Printer", "tagged_vlans": [{{"vid": 1}}]}},
+        {{"url": "https://netbox.example/api/dcim/interfaces/2/", {device}, "name": "Vlan20", "type": {{"value": "virtual"}}}},
+        {{"url": "https://netbox.example/api/dcim/console-ports/3/", {device}, "name": "con0", "type": {{"value": "rj-45"}}}},
+        {{"url": "https://netbox.example/api/dcim/power-ports/4/", {device}, "name": "PSU1", "type": {{"value": "iec-60320-c14"}}}},
+        {{"url": "https://netbox.example/api/dcim/rear-ports/5/", {device}, "name": "R1", "type": {{"value": "lc-upc"}}, "positions": 1}},
+        {{"url": "https://netbox.example/api/dcim/interfaces/6/", "device": {{"name": "ghost"}}, "name": "x"}}]}}"#
+    );
+    let (doc, _) = import(r#"{"results":[{"name":"sw-1","role":{"name":"switch"}}]}"#, &empty());
+    let (doc, preview) = import_file(json.as_bytes(), "ports.json", &doc);
+    assert_eq!(preview.format, Format::NetBox);
+    let ports = &named(&doc, "sw-1").interfaces;
+    let seen: Vec<_> = ports.iter().map(|p| (p.name.as_str(), p.kind.as_deref())).collect();
+    assert_eq!(
+        seen,
+        [
+            ("Gi1/0/1", Some("RJ45")),
+            ("con0", Some("Console RJ45")),
+            ("PSU1", Some("C14 inlet")),
+            ("R1", Some("LC"))
+        ]
+    );
+    let first = &ports[0];
+    assert_eq!(
+        (first.speed.as_deref(), first.vlan, first.notes.as_deref()),
+        (Some("1G"), Some(20), Some("Printer"))
+    );
+    assert_eq!(ports[3].side, Some(nexmap_model::Face::Rear));
+    assert!(said(&preview, "no device called ghost") && said(&preview, "1 virtual port"));
+}
+
+#[test]
+fn devices_bring_the_ports_listed_with_them() {
+    let json = r#"{"results": [{"name": "sw-1", "interfaces": [
+        {"name": "Te1", "type": {"value": "10gbase-x-sfpp"}, "speed": 10000000}, null, 7, {"name": "Te1"}, {"type": "x"}],
+        "power_ports": [{"name": "PSU1"}], "console_ports": "none"}]}"#;
+    let (doc, _) = import(json, &empty());
+    let ports: Vec<_> =
+        named(&doc, "sw-1").interfaces.iter().map(|p| (p.name.as_str(), p.kind.as_deref())).collect();
+    assert_eq!(ports, [("Te1", Some("SFP+")), ("PSU1", Some("C14 inlet"))]);
+
+    let many: Vec<String> = (0..3000).map(|n| format!(r#"{{"name":"p{n}"}}"#)).collect();
+    let json = format!(r#"{{"devices":[{{"name":"big","ports":[{}]}}]}}"#, many.join(","));
+    let (doc, preview) = import(&json, &empty());
+    assert_eq!(named(&doc, "big").interfaces.len(), nexmap_import::limits::MAX_PORTS);
+    assert!(said(&preview, "big has more ports than fit, so 952 were left out"));
+}
+
+#[test]
 fn topology_files_keep_good_rows_and_explain_the_rest() {
     let json = r#"{"devices": [{"name": "R1", "type": "router", "ip": "10.0.0.1"}, null, "SW1", [], {"name": "SW1"}, {"name": 7}],
         "links": [{"source": "R1", "target": "sw1"}, null, 42, {"source": "R1", "target": "ghost"},

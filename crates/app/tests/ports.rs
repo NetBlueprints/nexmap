@@ -267,6 +267,37 @@ fn the_key_of_the_kinds_shows_hides_and_colours(cx: &mut TestAppContext) {
     let _ = Id::from("");
 }
 
+#[gpui_kit::test]
+fn the_rack_stands_beside_the_key(cx: &mut TestAppContext) {
+    let (_, view, cx) = open(design(), cx);
+    for solid in [false, true] {
+        view.update(cx, |v, cx| v.show_in_3d(solid, cx));
+        for width in [1440., 1000., 880.] {
+            cx.simulate_resize(size(px(width), px(900.)));
+            settle(cx);
+            // The panel at the foot of the rack is what the key used to cover.
+            let foot = |cx: &mut VisualTestContext| {
+                view.read_with(cx, |v, _| match solid {
+                    true => v.port_in_room(&port("pp", 0)),
+                    false => v.port_point(&port("pp", 0)).map(|p| v.window_point(p)),
+                })
+            };
+            let before = foot(cx).expect("the port is on the drawing");
+            cx.simulate_keystrokes("k");
+            settle(cx);
+            let key = cx.debug_bounds("rack-kinds").expect("the key");
+            let beside = foot(cx).expect("the port is still there");
+            // Or a low rack may stand over it.
+            let clear = beside.x > key.right() || beside.y < key.top() - px(80.);
+            assert!(clear, "{width} wide, 3D {solid}: {beside:?} under {key:?}");
+            cx.simulate_keystrokes("k");
+            settle(cx);
+            let after = foot(cx).unwrap();
+            assert!((after.x - before.x).abs() < px(1.), "it goes back when the key closes");
+        }
+    }
+}
+
 // ---- ports and parts -------------------------------------------------------
 
 type Editor = Entity<PartsEditor>;

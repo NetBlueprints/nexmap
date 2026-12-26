@@ -1836,7 +1836,9 @@ mod tests {
                     );
                 }
                 let hidden = full.parts.iter().find(|p| {
+                    // What a port stands on as a whole is the plate of its part.
                     overlap(&p.rect, &port.rect)
+                        && !inside(&p.rect, &port.rect)
                         && !matches!(
                             p.material,
                             Material::Plate | Material::Steel | Material::BackPlate | Material::Recess
@@ -1866,9 +1868,12 @@ mod tests {
         for gear in &GEAR {
             let device = gear.device(gear.base_name(), "l".into());
             check(&device, gear.key);
+            // As older versions made it: a list of ports without parts, here at the back.
             let mut reversed = device.clone();
+            reversed.parts.clear();
+            reversed.interfaces.truncate(gear.ports);
             for port in &mut reversed.interfaces {
-                port.side = Some(nexmap_model::Face::Rear);
+                (port.side, port.part_id) = (Some(nexmap_model::Face::Rear), None);
             }
             check(&reversed, gear.key);
             if !gear.rail {

@@ -264,8 +264,13 @@ fn selected_devices_move_together_or_not_at_all(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn dragging_from_port_to_port_makes_a_cable(cx: &mut TestAppContext) {
     let (session, view, _, cx) = open(design(), cx);
-    let (from, to) = (at_port(&view, "sw", 3, cx), at_port(&view, "srv", 0, cx));
-    drag(cx, from, to);
+    // The server has its ports at the back. F turns the rack round with the cable in hand.
+    let from = at_port(&view, "sw", 3, cx);
+    drag(cx, from, point(from.x + px(40.), from.y + px(40.)));
+    cx.simulate_keystrokes("f");
+    settle(cx);
+    let to = at_port(&view, "srv", 0, cx);
+    cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
     drop_at(cx, to);
     session.read_with(cx, |s, _| {
         let cable = s.document().rack_cables.at(0).expect("a cable");
@@ -274,10 +279,12 @@ fn dragging_from_port_to_port_makes_a_cable(cx: &mut TestAppContext) {
     });
 
     // A port that is in use cannot take another.
-    let (from, to) = (at_port(&view, "sw", 5, cx), at_port(&view, "srv", 0, cx));
+    let (from, to) = (at_port(&view, "srv", 1, cx), at_port(&view, "srv", 0, cx));
     drag(cx, from, to);
     drop_at(cx, to);
     session.read_with(cx, |s, _| assert_eq!(s.document().rack_cables.len(), 1));
+    cx.simulate_keystrokes("f");
+    settle(cx);
 
     // The new cable is chosen, so Delete removes it and not the gear.
     let at = at_port(&view, "sw", 3, cx);
@@ -836,6 +843,9 @@ fn resting_on_a_port_lights_the_whole_run_through_a_panel(cx: &mut TestAppContex
     for (device, index, run) in
         [("sw", 0, ["one", "two"]), ("panel", 1, ["one", "two"]), ("srv", 0, ["two", "one"])]
     {
+        let side = if device == "srv" { nexmap_rack::Side::Rear } else { nexmap_rack::Side::Front };
+        view.update(cx, |v, cx| v.show_side(side, cx));
+        settle(cx);
         let at = at_port(&view, device, index, cx);
         cx.simulate_mouse_move(at, None, Modifiers::default());
         assert_eq!(lit(cx), run.map(Id::from), "from {device}");

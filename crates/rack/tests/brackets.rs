@@ -377,5 +377,5 @@ fn the_example_is_cabled_and_opens_in_older_versions() {
     assert_eq!((d.devices.len(), d.rack_cables.len()), (4, 13));
     assert!(d.rack_cables.iter().all(|c| c.length_ft.is_some()));
     let text = nexmap_model::to_json(&d).unwrap();
-    assert!(text.contains("\"schemaVersion\": 8") && text.contains("\"wall-bracket-up\""));
+    assert!(text.contains("\"minReader\": 8") && text.contains("\"wall-bracket-up\""));
 }

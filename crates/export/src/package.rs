@@ -250,7 +250,7 @@ mod tests {
         let page = document::html(&design, &DiagramOptions::default());
         let page = String::from_utf8_lossy(&page.bytes).into_owned();
         assert!(page.contains("Rack documentation") && page.contains("aria-label=\"Rack drawing\""));
-        assert!(!page.contains("Topology score") && !page.contains("Network"));
+        assert!(!page.contains("Topology score") && !page.contains("Network</h"));
         let both = nexmap_rack::rooms::Ready::Room(&nexmap_rack::rooms::ROOMS[0]);
         let both = both.on_both_sides(Default::default()).unwrap();
         assert!(!is_only_racks(&both));

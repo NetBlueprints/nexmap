@@ -235,7 +235,7 @@ fn stand(d: &mut Document, kind: &str, name: &str, feeds: usize, prefix: &str, u
         };
         d.devices.update(made.as_str(), |device| {
             device.name = format!("{prefix}{name}");
-            device.power_feed = feed;
+            crate::backs::on_feeds(device, feed);
         });
     }
     Some(())

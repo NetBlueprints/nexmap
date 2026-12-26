@@ -298,3 +298,79 @@ fn links_find_the_ports_they_name() {
     assert_eq!(link.source_iface_id.as_ref(), Some(&named(&doc, "A").interfaces[0].id));
     assert_eq!((link.target_iface_id.as_ref(), link.target_interface.as_deref()), (None, Some("Gi9/9")));
 }
+
+#[test]
+fn patch_cables_come_in_with_kind_length_and_label() {
+    let mut sw = switch("sw-1", &["Gi1/0/1", "Gi1/0/2", "Te1/1/1"]);
+    let mut other = switch("sw-2", &["Gi1/0/1", "Gi1/0/2", "Te1/1/1"]);
+    for device in [&mut sw, &mut other] {
+        for port in &mut device.interfaces {
+            port.kind = Some(if port.name.starts_with("Te") { "SFP+" } else { "RJ45" }.into());
+        }
+    }
+    let doc = design(vec![sw, other], vec![], vec![]);
+    let csv = "From device,From port,To device,To port,Kind,Length,Label,Colour\n\
+        sw-1,GigabitEthernet1/0/1,sw-2,Gi1/0/1,Cat 6,3 m,C-001,green\n\
+        SW-1,Te1/1/1,sw-2,Te1/1/1,DAC,50 cm,,\n\
+        sw-1,Gi1/0/1,sw-2,Gi1/0/2,,,,\n\
+        sw-1,Gi1/0/2,sw-9,Gi1/0/2,,,,\n\
+        sw-1,Gi1/0/2,sw-2,Gi7/0/2,,,,\n\
+        sw-1,Gi1/0/2,sw-2,,,,,\n\
+        sw-2,Gi1/0/1,sw-1,Gi1/0/1,,,,\n\
+        sw-1,Gi1/0/2,sw-2,Gi1/0/2,string,long,,\n";
+    let (after, preview) = import_file(csv.as_bytes(), "cables.csv", &doc);
+    let Source::Table(table) = &preview.source else { panic!("a table") };
+    assert_eq!(table.kind(), TableKind::Cables);
+    assert_eq!((preview.totals().cables, preview.skipped), (3, 5));
+    let cables: Vec<_> = after.rack_cables.iter().collect();
+    assert_eq!((cables[0].label.as_deref(), cables[0].color.as_str()), (Some("C-001"), "#059669"));
+    assert!((cables[0].length_ft.unwrap() * 0.3048 - 3.).abs() < 0.01);
+    assert!((cables[1].length_ft.unwrap() * 0.3048 - 0.5).abs() < 0.01);
+    assert_eq!(cables[1].kind, None, "its ends tell that it is a DAC");
+    assert_eq!((&cables[2].kind, cables[2].length_ft), (&None, None));
+    let notes = preview.notes.join("\n");
+    for want in [
+        "sw-1 Gi1/0/1 has a cable already",
+        "no device called sw-9",
+        "sw-2 has no port Gi7/0/2",
+        "no port of sw-2 is named",
+        "is cabled already",
+        "\"string\" is not a kind of cable NexMap knows",
+        "\"long\" is no length",
+    ] {
+        assert!(notes.contains(want), "{want}: {notes}");
+    }
+    // The same table again brings nothing.
+    let (again, _) = import_file(csv.as_bytes(), "cables.csv", &after);
+    assert_eq!(again.rack_cables.len(), 3);
+}
+
+#[test]
+fn both_ends_may_be_in_one_column_and_feet_in_the_heading() {
+    let doc = design(vec![switch("a:b", &["Eth1:1"]), switch("c", &["Eth2"])], vec![], vec![]);
+    let (after, preview) =
+        import_file(b"color,from,to,length_ft\n2563eb,a:b:Eth1:1,c:Eth2,10\n", "x.csv", &doc);
+    let cable = after.rack_cables.iter().next().unwrap_or_else(|| panic!("{:?}", preview.notes));
+    assert_eq!((cable.color.as_str(), cable.length_ft), ("#2563eb", Some(10.)));
+}
+
+#[test]
+fn four_legs_of_a_breakout_share_a_port_and_a_fifth_does_not() {
+    let mut doc = design(
+        vec![switch("spine", &["Q1"]), switch("leaf", &["T1", "T2", "T3", "T4", "T5"])],
+        vec![],
+        vec![],
+    );
+    let ids: Vec<_> = doc.devices.iter().map(|d| d.id.clone()).collect();
+    for id in ids {
+        doc.devices.update(id.as_str(), |d| {
+            for port in &mut d.interfaces {
+                port.kind = Some(if port.name == "Q1" { "QSFP28" } else { "SFP28" }.into());
+            }
+        });
+    }
+    let rows: String = (1..=5).map(|n| format!("spine,Q1,leaf,T{n},3 m\n")).collect();
+    let csv = format!("from,from port,to,to port,length\n{rows}");
+    let (after, preview) = import_file(csv.as_bytes(), "cables.csv", &doc);
+    assert_eq!((after.rack_cables.len(), preview.skipped), (4, 1));
+}

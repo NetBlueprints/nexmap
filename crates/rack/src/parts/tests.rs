@@ -103,7 +103,7 @@ fn a_full_side_takes_no_more_and_says_so() {
 
 #[test]
 fn the_ports_a_device_has_become_parts_where_they_are() {
-    let mut device = crate::catalogue::gear("sw-48-up").unwrap().device("sw", "l".into());
+    let mut device = plain(crate::catalogue::gear("sw-48-up").unwrap());
     let before = face(&device, Side::Front, Detail::Full);
     let ids: Vec<Id> = device.interfaces.iter().map(|p| p.id.clone()).collect();
     adopt(&mut device);
@@ -121,11 +121,22 @@ fn the_ports_a_device_has_become_parts_where_they_are() {
     assert_eq!(device, again, "once is enough");
 }
 
+/// A unit as versions before parts made it: a list of ports, and no back.
+fn plain(gear: &crate::catalogue::Gear) -> Device {
+    let mut device = gear.device("x", "l".into());
+    device.parts.clear();
+    device.interfaces.truncate(gear.ports);
+    for port in &mut device.interfaces {
+        (port.part_id, port.side) = (None, None);
+    }
+    device
+}
+
 /// Whatever is in the library can be opened, and nothing is lost.
 #[test]
 fn any_gear_can_be_taken_apart() {
     for gear in &crate::catalogue::GEAR {
-        let mut device = gear.device("x", "l".into());
+        let mut device = plain(gear);
         let count = device.interfaces.len();
         adopt(&mut device);
         assert!(device.interfaces.iter().all(|p| p.part_id.is_some()), "{}", gear.key);

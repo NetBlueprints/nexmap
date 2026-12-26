@@ -83,6 +83,24 @@ pub fn said(text: &str) -> Option<Said> {
     if let Some(module) = Module::find(text).filter(|_| !jack) {
         return Some(Said { kind: Some(cage_of(module).to_owned()), module: Some(module.key) });
     }
+    // Jacks, plugs and connectors of panels, as NetBox has them.
+    let netbox = match lower.as_str() {
+        "8p8c" | "rj-45" | "110-punch" => "RJ45",
+        "rj-11" | "rj-12" => "RJ11",
+        "lc" | "lc-pc" | "lc-upc" | "lc-apc" => "LC",
+        "sc" | "sc-pc" | "sc-upc" | "sc-apc" => "SC",
+        "st" => "ST",
+        "mpo" | "mtp" => "MPO",
+        "f" => "F-type",
+        "n" => "N-type",
+        "usb-a" | "usb-b" | "usb-c" | "usb-mini-a" | "usb-mini-b" | "usb-micro-a" | "usb-micro-b" => "USB",
+        "dc-terminal" => "DC inlet",
+        _ => "",
+    };
+    if !netbox.is_empty() {
+        // Whoever types "USB-C" in a spreadsheet keeps those words.
+        return Some(Said::bare(if netbox == "USB" { text } else { netbox }));
+    }
     // Power, as NetBox has it.
     if let Some(size) = lower.strip_prefix("iec-60320-c") {
         let end = match size {
@@ -201,6 +219,9 @@ mod tests {
         is("32gfc-sfp28", "32GFC SFP28", None);
         is("iec-60320-c14", "C14 inlet", None);
         is("iec-60320-c19", "C19 outlet", None);
+        is("8p8c", "RJ45", None);
+        is("lc-upc", "LC", None);
+        is("mpo", "MPO", None);
         // As people do.
         is("rj45", "RJ45", None);
         is("lc single-mode", "LC single-mode", None);

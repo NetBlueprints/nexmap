@@ -46,6 +46,16 @@ fn design() -> Document {
     document
 }
 
+/// The same with the ports of the server in front, as in designs from before units had a back.
+fn with_front_ports(mut document: Document) -> Document {
+    document.devices.update("srv", |d| {
+        d.parts.clear();
+        d.interfaces.truncate(2);
+        d.interfaces.iter_mut().for_each(|p| (p.side, p.part_id) = (None, None));
+    });
+    document
+}
+
 /// Opens the racks in 3D, looking from a corner.
 fn open(document: Document, cx: &mut TestAppContext) -> (Entity<Session>, View, &mut VisualTestContext) {
     cx.update(|cx| {
@@ -212,7 +222,7 @@ fn gear_from_the_library_goes_where_it_is_pointed(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn ports_are_joined_by_dragging_and_a_cable_is_chosen_by_a_click(cx: &mut TestAppContext) {
-    let (session, view, cx) = open(design(), cx);
+    let (session, view, cx) = open(with_front_ports(design()), cx);
     let (from, to) = (at_port(&view, "sw", 3, cx), at_port(&view, "srv", 0, cx));
     drag(cx, from, to);
     drop_at(cx, to);
@@ -393,7 +403,7 @@ fn a_new_note_is_written_on_the_flat_drawing(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn ports_that_take_something_in_between_ask_in_3d_too(cx: &mut TestAppContext) {
-    let mut document = design();
+    let mut document = with_front_ports(design());
     document.devices.update("sw", |d| {
         d.interfaces.iter_mut().for_each(|p| p.kind = Some("SFP+".into()));
     });

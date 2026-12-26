@@ -7,7 +7,7 @@ use nexmap_engine::{
     LengthUnit,
     fit::{self, Answer, Case, Connector, Misfit, cable::Family, connector, fits, fits_directly},
 };
-use nexmap_model::{Device, Document, Id, Interface, Point, PortRef, Rack, RackCable};
+use nexmap_model::{Device, Document, Id, Interface, PartKind, Point, PortRef, Rack, RackCable};
 
 use crate::{
     Fleet,
@@ -381,7 +381,10 @@ pub fn first_free(device: &Device, used: &HashSet<PortRef>, from: Option<Connect
     let takes = |c: Connector| fits(c, from) && (from.is_power() || !c.is_power());
     // One that a plain cable goes in comes before one that takes a module or a converter.
     let direct = |p: &&Interface| fits_directly(connector(device, p), from);
+    // A port for running the device is for whoever picks it, unless there is no other.
     let ports = device.interfaces.iter().filter(|p| takes(connector(device, p)));
+    let service = from.is_service() || ports.clone().all(|p| is_service(device, p));
+    let ports = ports.filter(move |p| service || !is_service(device, p));
     let known = ports.clone().filter(clear);
     let (first, later) = (known.clone().filter(direct), known.filter(|p| !direct(p)));
     first
@@ -389,6 +392,14 @@ pub fn first_free(device: &Device, used: &HashSet<PortRef>, from: Option<Connect
         .chain(later)
         .map(|p| PortRef { device_id: device.id.clone(), iface_id: p.id.clone() })
         .find(|p| !used.contains(p))
+}
+
+/// Whether a port is on a part for running the device and not for its traffic.
+pub(crate) fn is_service(device: &Device, port: &Interface) -> bool {
+    let part = port.part_id.as_ref().and_then(|id| device.part(id.as_str()));
+    part.is_some_and(|p| {
+        matches!(p.kind, PartKind::Management | PartKind::Console | PartKind::Usb | PartKind::Stacking)
+    })
 }
 
 /// The pairs that carry on from a cable: port 1 to port 1 is followed by 2 to 2,
@@ -405,9 +416,11 @@ pub fn following(document: &Document, a: &PortRef, b: &PortRef) -> Vec<(PortRef,
         };
         let power = is_power_port(device, &device.interfaces[from]);
         let side = port_side(device, &device.interfaces[from]);
+        let service = is_service(device, &device.interfaces[from]);
         device.interfaces[from + 1..]
             .iter()
-            .filter(|p| is_power_port(device, p) == power && port_side(device, p) == side)
+            .filter(|p| is_power_port(device, p) == power && is_service(device, p) == service)
+            .filter(|p| port_side(device, p) == side)
             .map(|p| PortRef { device_id: device.id.clone(), iface_id: p.id.clone() })
             .collect()
     };

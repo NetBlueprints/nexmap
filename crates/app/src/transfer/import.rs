@@ -20,7 +20,7 @@ use nexmap_import::{
 use nexmap_library::VersionReason;
 use nexmap_model::{CanvasObject, DeviceType, Document, Id, ObjectContent, Point, Rect};
 
-use nexmap_rack::joining::{link_questions, settle_new_links};
+use nexmap_rack::joining::{link_questions, settle_new_cables, settle_new_links};
 
 use super::{
     Close, Go, PasteHere,
@@ -32,6 +32,7 @@ use crate::{
     assets::icon,
     audio::{self, Sound},
     editor::{self, Event, Notice, Session},
+    settings,
     theme::Signal,
     ui::{Tone, eyebrow},
     ways,
@@ -576,6 +577,9 @@ impl ImportWindow {
         self.problem = None;
         let (design, round) = (self.design.clone(), self.round);
         let words = summary(&preview.totals());
+        let unit = settings::length_unit(cx);
+        let colours = settings::with(cx, |s| s.cable_colours());
+        let paint = colours.clone();
         let applied = cx.background_spawn(async move {
             guard(|| {
                 let mut changed = design.clone();
@@ -586,7 +590,10 @@ impl ImportWindow {
                 };
                 if cases.is_empty() {
                     let answers = answers.as_deref().unwrap_or_default();
-                    editor::with_room(&mut changed, |d| settle_new_links(&design, d, answers));
+                    editor::with_room(&mut changed, |d| {
+                        settle_new_links(&design, d, answers);
+                        settle_new_cables(&design, d, answers, &applied.plain_cables, &paint, unit);
+                    });
                 }
                 Ok((preview, changed, applied, cases, answers.unwrap_or_default()))
             })
@@ -614,8 +621,12 @@ impl ImportWindow {
                                 } else {
                                     // The design moved on, so the changes are made to it as it is now.
                                     let before = design.clone();
-                                    preview.apply(design);
-                                    editor::with_room(design, |d| settle_new_links(&before, d, &answers));
+                                    let applied = preview.apply(design);
+                                    editor::with_room(design, |d| {
+                                        settle_new_links(&before, d, &answers);
+                                        let plain = &applied.plain_cables;
+                                        settle_new_cables(&before, d, &answers, plain, &colours, unit);
+                                    });
                                 }
                             })
                         });
@@ -758,7 +769,7 @@ impl ImportWindow {
             ("All of it", "show running-config"),
         ];
         let reads: [(&str, &str); 6] = [
-            ("Spreadsheet", "CSV or TSV: devices, links, ports, subnets or VLANs"),
+            ("Spreadsheet", "CSV or TSV: devices, links, ports, cables, VLANs"),
             ("Drawing", "Visio .vsdx, draw.io, GraphML"),
             ("Scan or export", "Nmap XML, NetBox JSON, topology JSON"),
             ("Picture", "PNG, JPG, WebP, GIF or SVG, to draw over"),
@@ -926,6 +937,7 @@ impl ImportWindow {
                     (TableKind::Devices, "Devices"),
                     (TableKind::Links, "Links"),
                     (TableKind::Ports, "Ports"),
+                    (TableKind::Cables, "Cables"),
                     (TableKind::Subnets, "Subnets"),
                     (TableKind::Vlans, "VLANs"),
                 ];
@@ -934,12 +946,9 @@ impl ImportWindow {
                     let _ = this.update(cx, |this, cx| this.read_as(kind, cx));
                 };
                 out.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_1p5()
-                        .child(eyebrow("Each row is one of your", cx))
-                        .child(segments("import-kind", "What the rows are", &kinds, *kind, cx, choose)),
+                    div().flex().flex_col().gap_1p5().child(eyebrow("Each row is one of your", cx)).child(
+                        segments("import-kind", "What the rows are", &kinds, *kind, cx, choose).flex_wrap(),
+                    ),
                 )
                 .child(self.render_columns(headings, columns, cx))
                 .when(!unused.is_empty(), |el| {
@@ -1550,9 +1559,11 @@ impl ImportWindow {
         let choose = move |at: usize, _: &mut Window, cx: &mut App| {
             let _ = this.update(cx, |this, cx| this.choose_way(at, cx));
         };
+        let cables = self.review.as_ref().is_some_and(|r| r.totals.cables > 0);
+        let (one, many) = if cables { ("cable", "cables") } else { ("link", "links") };
         let about = match count {
-            1 => "One new link takes something in between.".to_owned(),
-            n => format!("{n} new links take something in between. The answer is for all of them."),
+            1 => format!("One new {one} takes something in between."),
+            n => format!("{n} new {many} take something in between. The answer is for all of them."),
         };
         let step = (asking.cases.len() > 1)
             .then(|| format!("Question {} of {}", asking.answers.len() + 1, asking.cases.len()));
@@ -1570,7 +1581,7 @@ impl ImportWindow {
             .child(div().text_sm().child(between.why()))
             .child(ways::list("import-way", &ways::answers(between), asking.chosen, choose, cx))
             .child(quiet(
-                "You can change it for each link later. The checks list what is left as it is.",
+                format!("You can change it for each {one} later. The checks list what is left as it is."),
                 cx,
             ));
         Some(

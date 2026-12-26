@@ -1207,9 +1207,7 @@ impl RackDesigner {
                 this.edit("Set power feed", cx, |d| {
                     for id in &ids {
                         d.devices.update(id.as_str(), |d| {
-                            d.power_feed = Some(feed.clone());
-                            // Its supplies follow the device again.
-                            d.parts.iter_mut().for_each(|p| p.feed = None);
+                            nexmap_rack::parts::set_feeds(d, &feed);
                         });
                     }
                 });

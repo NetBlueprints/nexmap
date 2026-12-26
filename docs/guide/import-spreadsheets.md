@@ -8,7 +8,7 @@ Save your sheet as CSV, or copy the rows. The first line has to name the columns
 
 NexMap guesses what the rows are and which column holds what. Correct it on the left:
 
-- **Each row is one of your**: Devices, Links, Ports, Subnets or VLANs.
+- **Each row is one of your**: Devices, Links, Ports, Cables, Subnets or VLANs.
 - **Match the columns**: choose the column for each field, or **None**. A sample from the column stands under it.
 
 **Columns not used** lists the rest. They are not lost from your file. They are only not brought in.
@@ -76,7 +76,9 @@ Import the devices first. The interface list that NetBox exports as CSV works as
 ```csv
 Device,Port,Connector,Module,Speed,VLAN,Side,Notes
 core-1,Te1/1/1,SFP+,SFP-10G-SR,10G,,front,To the roof
-core-1,Gi1/0/1,RJ45,,1G,10,front,Printer
+core-1,Gi1/0/1,RJ45,,1G,10,front,To the firewall
+fw-1,Gi0/2,RJ45,,1G,10,front,
+fw-1,Te0/1,SFP+,SFP-10G-SR,10G,,front,
 ```
 
 | Field | Columns it finds by itself |
@@ -92,6 +94,34 @@ core-1,Gi1/0/1,RJ45,,1G,10,front,Printer
 | **Notes** | notes, description, comment, label |
 
 A port the device has already gets what is blank filled in. If the table says something else than your design, that is a **Conflict**, and is not ticked. Virtual ports, bridges and bundles are left out, for no cable goes into one.
+
+## Rack cables
+
+Import the devices and their ports first. A cable goes by the device and the port at both ends.
+
+```csv
+From device,From port,To device,To port,Kind,Length,Label,Colour
+core-1,Gi1/0/1,fw-1,Gi0/2,Cat 6A,2 m,C-0001,blue
+core-1,Te1/1/1,fw-1,Te0/1,OM4,3 m,C-0002,
+```
+
+| Field | Columns it finds by itself |
+| --- | --- |
+| **From device** (needed) | from device, from, device a, side a device, source, a |
+| **From port** | from port, termination a, side a name, a port, port a, source port, port |
+| **To device** (needed) | to device, to, device b, side b device, target, b |
+| **To port** | to port, termination b, side b name, b port, port b, target port, or a second port |
+| **Kind** | kind, cable type, type, cable, media. Words such as `Cat 6A`, `OM4`, `DAC` and `power`. If blank, the ports tell. |
+| **Label** | label, cable label, name |
+| **Length** | length, cable length, length m, length ft. `3 m`, `50 cm` and `10 ft` are read. A plain number goes by the heading, or else is in metres. |
+| **Unit of length** | length unit, unit. `m` or `ft`. |
+| **Colour** | colour, color, cable colour. A name such as `blue`, or `#2563eb`. If blank, the cable gets the colour of its kind. |
+
+An end may also be in one column, such as `core-1:Gi1/0/1`. The **Cables** list that NexMap exports is written like that, and can be read again.
+
+The heading for a length, a colour or a cable type tells NexMap that the rows are cables. If it takes them for links, choose **Cables**.
+
+A row is skipped, and listed under **Left out**, if there is no such device or port, if the port has a cable already, or if the two plugs can never fit. For ports that take [something in between](rack-cabling.md#something-in-between), NexMap asks once for each case, as it does for links.
 
 ## Subnets and VLANs
 

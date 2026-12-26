@@ -1,21 +1,31 @@
 //! What a cable is, worked out from its ends unless somebody has said, and how far each
 //! kind reaches at each speed.
 //!
-//! Sources of the lengths:
-//! - Copper: TIA-568 and IEEE 802.3ab, 802.3bz and 802.3an, 100 m. Cat 6 at 10G: TIA TSB-155,
-//!   55 m, and 37 m in a tight bundle. Cat 8 at 25G and 40G: IEEE 802.3bq, 30 m.
-//! - Multimode fibre: IEEE 802.3z, 802.3ae, 802.3ba, 802.3bm, 802.3by, 802.3cd and 802.3cm.
-//!   Fibre Channel: FC-PI-5 (8G and 16G), FC-PI-6 (32G). OM5 reaches as far as OM4 at the
-//!   one wavelength these use (TIA-492AAAE).
-//! - Single-mode fibre: the "LR" kinds of IEEE 802.3, 10 km.
-//! - Direct-attach copper: SFF-8431, 7 m at 10G; IEEE 802.3by and 802.3bj, 5 m; 802.3ba,
-//!   7 m at 40G; 802.3cd, 3 m at 50G for each lane.
-//! - USB 2.0: 5 m. RS-232 at the usual speeds: 15 m. Optical cables with fixed plugs are
-//!   sold up to 100 m.
+//! Sources of the lengths, each opened in December 2026:
+//! - Copper: 100 m at 2.5G over Cat 5e and at 5G over Cat 6: Fluke Networks, "Will My Existing
+//!   Cable Plant Support 2.5/5GBASE-T?". 5G over Cat 5e works in most cases, so nothing is said
+//!   of it. Cat 6 at 10G: draft of TIA TSB-155 (ieee802.org/3/an, February 2005), 55 m. Cat 8
+//!   at 25G and 40G: objectives of IEEE P802.3bq and flukenetworks.com/cat8, 30 m.
+//! - Multimode fibre: 1G 550 m, 10G 300 and 400 m, 40G 100 and 150 m, 100G 70 and 100 m: Ideal
+//!   Networks, "Fiber Optic Standards Reference Guide". 25G 70 and 100 m: Datwyler data sheet
+//!   of multimode fibre, which has OM5 like OM4. 50G and 200G 70 and 100 m: Cisco data sheets
+//!   of 50GBASE SFP56 and 200G QSFP56 modules. 400G: D-Link DMT-400G-QSDD-SR8.
+//! - Fibre Channel: 8G 150 and 190 m, 16G 100 and 125 m, 32G 70 and 100 m: table 3 of "Fibre
+//!   Channel Connectivity", Fibre Channel Industry Association, April 2016.
+//! - Single-mode fibre: 10 km for the "LR" kinds, the same paper, and the objectives of IEEE
+//!   P802.3cd. What reaches less is said with the module.
+//! - Direct-attach copper: 25G 5 m, 40G 7 m, 100G 5 m: the same paper, table 1. 40G also IEEE
+//!   P802.3ba, motion of July 2009, and 100G P802.3bj. 50G for each lane, 3 m: objectives of
+//!   P802.3cd. 10G: Cisco c78-455693 has 5 m without power, and 7 and 10 m with it. 400G 3 m:
+//!   Cisco c78-743172, QDD-400-CU3M. Breakout cables: Cisco c78-736282 (4 of 25G, 5 m), and as
+//!   one lane for the rest. Makers sell others, so all of these are said with "usually".
+//! - Active optical cables: up to 100 m, Intel's page and FS's data sheet of 100G QSFP28 cables.
+//!   USB 2.0: 5 m, Oracle's guide to USB devices. RS-232: 50 feet at 19,200 baud, and more when
+//!   slower: Sea-Bird, question 64. These are said with "usually" too.
 
 use nexmap_model::{CableKind, Device, Interface};
 
-use super::{Connector, Flow, Mode, PowerSize, Serial, connector, gbps};
+use super::{Connector, Flow, Mode, Module, PowerSize, Serial, connector, gbps};
 
 /// Metres in a foot, as files keep lengths in feet.
 pub const FOOT: f64 = 0.3048;
@@ -334,6 +344,8 @@ pub struct Facts {
     pub plugs: Option<[&'static str; 2]>,
     /// The speed of the slower end, if both say, in Gb/s.
     pub gbps: Option<f64>,
+    /// What the modules at its ends reach over it, in metres, if there are any we know.
+    pub modules_m: Option<f64>,
 }
 
 impl Facts {
@@ -347,7 +359,9 @@ impl Facts {
         let length = length_ft.filter(|l| l.is_finite() && *l > 0.).map(|l| l * FOOT);
         let kind = said.cloned().or_else(|| kind_between(a, b, length));
         let gbps = gbps(a.0, a.1).zip(gbps(b.0, b.1)).map(|(a, b)| a.min(b));
-        Self { plugs: plugs(a, b), said: said.is_some(), kind, gbps }
+        let module = |port: &Interface| Module::find(port.module.as_deref()?)?.reach_m(kind.as_ref()?);
+        let modules_m = [module(a.1), module(b.1)].into_iter().flatten().reduce(f64::min);
+        Self { plugs: plugs(a, b), said: said.is_some(), kind, gbps, modules_m }
     }
 
     pub fn family(&self) -> Family {
@@ -378,7 +392,16 @@ impl Facts {
         // A speed that is not known is no reason to say anything of copper but that no
         // copper reaches beyond 100 m.
         let reach = reach_m(&kind, self.gbps)?;
-        (long > reach + 0.35).then_some(TooLong { kind, gbps: self.gbps, reach, long })
+        // A module can be the shorter limit: 30 m for 10G over copper, 5 km for 1000BASE-LX.
+        let by_modules = self.modules_m.filter(|m| *m > 0. && *m < reach);
+        let reach = by_modules.unwrap_or(reach);
+        (long > reach + 0.35).then_some(TooLong {
+            kind,
+            gbps: self.gbps,
+            reach,
+            long,
+            modules: by_modules.is_some(),
+        })
     }
 }
 
@@ -389,6 +412,15 @@ pub struct TooLong {
     /// Metres. 0 when the kind is not made for the speed.
     pub reach: f64,
     pub long: f64,
+    /// The modules are what limits it, and not the cable.
+    pub modules: bool,
+}
+
+/// Whether a reach is what is sold, or a rule of thumb, and no limit of a standard. It is
+/// said with "usually".
+pub fn is_usual(kind: &CableKind) -> bool {
+    use CableKind::*;
+    matches!(kind, Dac | Aoc | Breakout | Usb | Console)
 }
 
 impl std::fmt::Display for TooLong {
@@ -398,12 +430,12 @@ impl std::fmt::Display for TooLong {
         if self.reach <= 0. {
             return write!(f, "{name} is not made for{}.", speed.replace(" at", ""));
         }
-        write!(
-            f,
-            "{name}{speed} reaches {}, and this run is {:.1} m.",
-            super::between::metres(self.reach),
-            self.long
-        )?;
+        let far = super::between::metres(self.reach);
+        if self.modules {
+            return write!(f, "{name} with these modules reaches {far}, and this run is {:.1} m.", self.long);
+        }
+        let usually = if is_usual(&self.kind) { "usually " } else { "" };
+        write!(f, "{name}{speed} {usually}reaches {far}, and this run is {:.1} m.", self.long)?;
         match self.kind {
             CableKind::Cat5e | CableKind::Cat6 => f.write_str(" Use Cat 6A, or fibre for a longer run."),
             CableKind::Dac | CableKind::Breakout => {

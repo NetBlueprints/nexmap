@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
+pub use nexmap_engine::fit::legs_of;
 use nexmap_engine::{
     LengthUnit,
     fit::{
@@ -576,8 +577,8 @@ fn links_to_ask<'a>(before: &'a Document, after: &'a Document) -> impl Iterator<
     })
 }
 
-/// What has to be answered for the links that a change of the whole design brings, such as
-/// an import: each case once, with how many links it has.
+/// What has to be answered for the links and patch cables that a change of the whole design
+/// brings, such as an import: each case once, with how many it is about.
 pub fn link_questions(before: &Document, after: &Document) -> Vec<(Between, usize)> {
     let mut out: Vec<(Between, usize)> = Vec::new();
     for (link, found) in links_to_ask(before, after) {
@@ -588,6 +589,23 @@ pub fn link_questions(before: &Document, after: &Document) -> Vec<(Between, usiz
             Some((_, count)) => *count += 1,
             None => {
                 if let Some(Answer::Between(between)) = ask_link(after, link) {
+                    out.push((between, 1));
+                }
+            }
+        }
+    }
+    let new = after.rack_cables.iter().filter(|c| !before.rack_cables.contains(c.id.as_str()));
+    for cable in new.filter(|c| c.as_is != Some(true)) {
+        let Some(found) = unsettled(after, cable) else { continue };
+        if remembered(after, found.case).is_some() {
+            continue;
+        }
+        match out.iter_mut().find(|(b, _)| b.case == found.case) {
+            Some((_, count)) => *count += 1,
+            None => {
+                if let Answer::Between(between) =
+                    ask(after, &cable.a_end, &cable.b_end, LengthUnit::default())
+                {
                     out.push((between, 1));
                 }
             }
@@ -619,6 +637,52 @@ pub fn settle_new_links(before: &Document, document: &mut Document, answers: &[(
             done += usize::from(settle_link(document, &id, Some(way)).is_some());
         }
     }
+    done
+}
+
+/// [`settle_new_links`] for the patch cables. The cables in `plain` have no colour of their
+/// own, and get that of their kind once it is settled.
+pub fn settle_new_cables(
+    before: &Document,
+    document: &mut Document,
+    answers: &[(Case, String)],
+    plain: &[Id],
+    colours: &Colours,
+    unit: LengthUnit,
+) -> usize {
+    let new = document.rack_cables.iter().filter(|c| !before.rack_cables.contains(c.id.as_str()));
+    let asked: Vec<(Id, Case)> = new
+        .filter(|c| c.as_is != Some(true))
+        .filter_map(|c| Some((c.id.clone(), unsettled(document, c)?.case)))
+        .collect();
+    let mut plain: HashSet<Id> = plain.iter().cloned().collect();
+    let mut done = 0;
+    for (id, case) in asked {
+        let given = answers.iter().find(|(c, _)| *c == case).map(|(_, key)| key.clone());
+        let Some(key) = given.or_else(|| remembered(document, case).map(str::to_owned)) else { continue };
+        if key == AS_IS {
+            document.rack_cables.update(id.as_str(), |c| c.as_is = Some(true));
+            done += 1;
+            continue;
+        }
+        let Some(cable) = document.rack_cables.get(id.as_str()) else { continue };
+        // A module that went in for the cable before may have settled this one too.
+        if unsettled(document, cable).is_none() {
+            continue;
+        }
+        let (a, b) = (cable.a_end.clone(), cable.b_end.clone());
+        let Answer::Between(between) = ask(document, &a, &b, unit) else { continue };
+        // A port that has no room any more leaves the cable as it came, for the checks to name.
+        let made = pick(&between, &key).and_then(|way| settle(document, &id, way, unit).ok());
+        if let Some(made) = made {
+            if plain.contains(&id) {
+                plain.extend(made.cables);
+            }
+            done += 1;
+        }
+    }
+    let plain: Vec<Id> = plain.into_iter().collect();
+    colour_by_kind(document, &plain, colours);
     done
 }
 
@@ -755,17 +819,6 @@ pub fn trunk<'a>(document: &Document, cable: &'a RackCable) -> Option<&'a PortRe
     [&cable.a_end, &cable.b_end]
         .into_iter()
         .find(|end| port_at(document, end).is_some_and(|(device, port)| legs_of(connector(device, port)) > 1))
-}
-
-/// How many cables one port takes: the legs of a breakout cable share the port of its
-/// large plug.
-pub fn legs_of(connector: Connector) -> usize {
-    match connector {
-        Connector::WideCage(_) => 4,
-        // Twelve fibres are six pairs.
-        Connector::Fibre(fibre) if fibre.plug == Some(fit::FibrePlug::Mpo) => 6,
-        _ => 1,
-    }
 }
 
 /// The modules a person can choose for a port: key and name.

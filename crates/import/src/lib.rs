@@ -109,12 +109,12 @@ fn read_decoded(text: &str, extension: &str, document: &Document) -> Result<Prev
     } else if start.starts_with('<') {
         read_xml(start)?
     } else if start.starts_with('{') || (extension == "json" && !start.starts_with('<')) {
-        let (kind, graph) = json::read(start)?;
+        let (kind, source) = json::read(start)?;
         let format = match kind {
             json::JsonKind::Netbox => Format::NetBox,
             json::JsonKind::Topology => Format::Topology,
         };
-        (format, Source::Graph(graph))
+        (format, source)
     } else if matches!(extension, "csv" | "tsv") {
         (Format::Table, Source::Table(Table::read(start)?))
     } else {
