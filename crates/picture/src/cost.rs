@@ -20,7 +20,7 @@ struct Cost {
 }
 
 /// Whether a drawing can be drawn in reasonable time.
-pub(crate) fn is_fair(tree: &Tree) -> bool {
+pub fn is_fair(tree: &Tree) -> bool {
     of(tree) <= MOST
 }
 

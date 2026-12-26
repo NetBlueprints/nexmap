@@ -14,7 +14,7 @@ use crate::{
     fonts::Font,
     names::{self, filled},
     pdf, progress, rules,
-    sheet::{self, Flow, Page},
+    sheet::{self, Flow, Head, Page},
 };
 
 /// How a diagram is spread over pages.
@@ -48,6 +48,8 @@ const OVERLAP: f64 = 130.;
 const MOST_SHEETS: usize = 80;
 /// A few devices should not be blown up to fill the page.
 const LARGEST: f64 = 1.1;
+/// How tall a logo is at the foot of a page that has only the drawing.
+const FOOT: f64 = 26.;
 
 #[derive(Clone, Debug, PartialEq)]
 struct Sheet {
@@ -492,12 +494,12 @@ fn site_map(
 }
 
 /// Lists the declared rules, each with what breaks it.
-pub(crate) fn rules_pages(document: &Document, page: Page) -> Vec<Drawing> {
+fn rules_pages(document: &Document, page: Page, head: &Head) -> Vec<Drawing> {
     let report = rules::report(document);
     if report.is_empty() {
         return Vec::new();
     }
-    let mut flow = Flow::new(page, "Declared rules", &document.project.name);
+    let mut flow = Flow::new(page, "Declared rules", head);
     let verdict = format!("{}, checked against the whole design.", rules::verdict(&report));
     flow.paragraph(&verdict, 9.5, Font::Sans, MUTED, 0.);
     flow.space(8.);
@@ -579,7 +581,7 @@ pub(crate) fn build(document: &Document, options: &DiagramOptions, print: &PdfOp
     let document = shown.as_ref().unwrap_or(document);
     let whole = diagram::scene(document, options);
     let mut notes = whole.notes;
-    let project = &document.project.name;
+    let head = Head::of(document);
     let body = print.page.body();
     let view = whole.drawing.view;
     let devices: Vec<&Device> =
@@ -607,7 +609,13 @@ pub(crate) fn build(document: &Document, options: &DiagramOptions, print: &PdfOp
     };
     let (width, height) = print.page.size();
     let margin = 24.;
-    let full = Rect { x: margin, y: margin, width: width - 2. * margin, height: height - 2. * margin };
+    // A page with nothing but the drawing has the logo under it. A blueprint has a place
+    // for it in its own title block.
+    let blueprint = options.projection == nexmap_model::Projection::Blueprint;
+    let mark = head.mark.as_ref().filter(|_| !blueprint);
+    let strip = if mark.is_some() { FOOT + 8. } else { 0. };
+    let full =
+        Rect { x: margin, y: margin, width: width - 2. * margin, height: height - 2. * margin - strip };
     let printed = NAME_SIZE * (full.width / view.width).min(full.height / view.height).min(LARGEST);
     let way = match print.pages {
         Pages::Auto if printed >= LEAST => Pages::One,
@@ -634,7 +642,7 @@ pub(crate) fn build(document: &Document, options: &DiagramOptions, print: &PdfOp
     let mut infos: Vec<PageInfo> = Vec::new();
     let titled = |title: &str| {
         let mut page = sheet::blank(print.page);
-        sheet::heading(&mut page, title, project);
+        sheet::heading(&mut page, title, &head);
         page
     };
     let info = |title: &str, points: Option<f64>| PageInfo { title: title.to_owned(), points };
@@ -771,18 +779,29 @@ pub(crate) fn build(document: &Document, options: &DiagramOptions, print: &PdfOp
         }
         _ => {
             let mut page = sheet::blank(print.page);
-            let (ratio, _) = place(&mut page, &whole.drawing, view, full, LARGEST);
+            let ratio = if blueprint && head.mark.is_some() {
+                let sheet = diagram::draw(document, options);
+                place(&mut page, &sheet, sheet.view, full, LARGEST).0
+            } else {
+                place(&mut page, &whole.drawing, view, full, LARGEST).0
+            };
+            if let Some(mark) = mark {
+                let foot = full.y + full.height + 8.;
+                let room =
+                    Rect { x: full.x + full.width - 5. * FOOT, y: foot, width: 5. * FOOT, height: FOOT };
+                page.items.extend(mark.draw(room, crate::draw::Anchor::End));
+            }
             pages.push(page);
             infos.push(info("Diagram", Some(ratio * NAME_SIZE)));
         }
     }
     notes.extend(small_print(&infos));
-    let rules = rules_pages(document, print.page);
+    let rules = rules_pages(document, print.page, &head);
     infos.extend(rules.iter().map(|_| info("Declared rules", None)));
     pages.extend(rules);
     // A drawing with the page to itself carries no number.
-    sheet::number(&mut pages, &options.stamp(), usize::from(way == Pages::One));
-    pages.iter_mut().for_each(|p| p.title.clone_from(project));
+    sheet::number(&mut pages, &options.stamp(), &head, usize::from(way == Pages::One));
+    pages.iter_mut().for_each(|p| p.title.clone_from(&head.project));
     Built { pages, infos, notes }
 }
 

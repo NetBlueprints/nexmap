@@ -218,6 +218,12 @@ pub fn maximal(name: &str) -> Document {
         updated_at: WHEN.to_owned(),
         description: "Everything a design can hold".to_owned(),
         units: "px".to_owned(),
+        logo: Some(Logo {
+            light: Some(id("sha256-logo-light")),
+            dark: Some(id("sha256-logo-dark")),
+            organisation: text("Kestrel Harbour Works"),
+            other: unknown("logo"),
+        }),
         other: unknown("project"),
     };
     let layer = |name: &str, order| Layer {
@@ -380,7 +386,10 @@ pub fn maximal(name: &str) -> Document {
     doc.enforced_rules = Some(vec!["no-spof".to_owned(), "rule-count".to_owned()]);
     let kept = |of: &str| -> Vec<Value> { vec![Value::Object(unknown(of))] };
     doc.interfaces = kept("interfaces");
-    doc.assets = kept("assets");
+    let picture = |name: &str| json!({"id": name, "kind": "picture", "width": 1, "height": 1, "href": PIXEL});
+    let mut assets = kept("assets");
+    assets.extend([picture("sha256-logo-light"), picture("sha256-logo-dark")]);
+    doc.assets = assets.into();
     doc.custom_fields = kept("customFields");
     doc.other = unknown("document");
     doc

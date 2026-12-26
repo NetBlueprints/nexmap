@@ -15,6 +15,8 @@ There is no set limit to the number of devices or links. NexMap is built to stay
 | Power supplies of a device | 8 |
 | VLAN numbers | 1 to 4094 |
 | A picture in a design | 100 million pixels to open. It is kept at up to 4,096 pixels on the longest side. |
+| A logo | 10 MB, 50 million pixels and 16,384 on a side to open. It is kept at up to 2,048 pixels and 512 KB. |
+| All logos of a project together | 20 MB |
 | Rules in a rules file | 500 |
 | Number a rule may ask for | 500 |
 | Overlaps listed by the checks | 1,000 of a kind |

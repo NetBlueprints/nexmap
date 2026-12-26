@@ -29,9 +29,10 @@ use crate::{
     diagram::notes,
     draw::{Affine, Anchor, Drawing, Item, Paint, Text},
     fonts::Font,
+    logo,
     names::{self, filled, line, short},
     pdf, progress, raster,
-    sheet::{self, Cell, Column, Flow, Page, Paper, Stamp},
+    sheet::{self, Cell, Column, Flow, Head, Page, Paper, Stamp},
     svg::{self, Fonts},
 };
 
@@ -628,8 +629,15 @@ fn runs_from(document: &Document, place: Option<&Id>) -> Vec<String> {
 }
 
 /// Draws one rack or all of them, front and rear. A unit of the drawing is a
-/// millimetre of the rack.
+/// millimetre of the rack. The project's logo is under them.
 pub fn elevation(document: &Document, scope: Scope, options: &ElevationOptions) -> Drawing {
+    let mut drawing = plain_elevation(document, scope, options);
+    logo::sign(&mut drawing, document);
+    drawing
+}
+
+/// The same for a page that has the logo already.
+pub(crate) fn plain_elevation(document: &Document, scope: Scope, options: &ElevationOptions) -> Drawing {
     let fleet = Fleet::new(document);
     draw_racks(&fleet, &scope.racks(&fleet), options, Frame::Areas)
 }
@@ -854,13 +862,14 @@ pub fn elevation_png(
 /// area, each after a page about it, and a list of contents when there are several.
 pub fn elevation_pdf(document: &Document, scope: Scope, options: &ElevationOptions, paper: Paper) -> Export {
     let fleet = Fleet::new(document);
-    let mut pages =
-        by_area(&fleet, scope, options, paper, |rack| vec![elevation_page(&fleet, rack, options, paper)]);
+    let head = Head::of(document);
+    let one = |rack: &Rack| vec![elevation_page(&fleet, rack, options, paper, &head)];
+    let mut pages = by_area(&fleet, scope, options, paper, &head, one);
     if pages.is_empty() {
-        pages.push(nothing(document, paper));
+        pages.push(nothing(paper, &head));
     }
     let stamp = Stamp { date: names::today(), author: options.author.clone() };
-    sheet::number(&mut pages, &stamp, 0);
+    sheet::number(&mut pages, &stamp, &head, 0);
     Export {
         file_name: names::file_name(&stem(document, scope, "elevation"), "pdf"),
         media_type: "application/pdf",
@@ -881,14 +890,14 @@ pub fn elevation_preview(
     let fleet = Fleet::new(document);
     let racks = scope.racks(&fleet);
     let Some(rack) = racks.first() else { return Ok(None) };
-    let page = elevation_page(&fleet, rack, options, paper);
+    let page = elevation_page(&fleet, rack, options, paper, &Head::of(document));
     let (width, height) = (page.view.width, page.view.height);
     let (picture, _) = raster::png(&page, pixels / width.max(height).max(1.))?;
     Ok(Some((picture, width > height)))
 }
 
-fn nothing(document: &Document, paper: Paper) -> Drawing {
-    let mut flow = Flow::new(Page { paper, landscape: false }, "Racks", &document.project.name);
+fn nothing(paper: Paper, head: &Head) -> Drawing {
+    let mut flow = Flow::new(Page { paper, landscape: false }, "Racks", head);
     flow.paragraph("There are no racks in this design.", 10., Font::Sans, MUTED, 0.);
     flow.pages.remove(0)
 }
@@ -904,6 +913,7 @@ fn by_area(
     scope: Scope,
     options: &ElevationOptions,
     paper: Paper,
+    head: &Head,
     mut one: impl FnMut(&Rack) -> Vec<Drawing>,
 ) -> Vec<Drawing> {
     let racks = scope.racks(fleet);
@@ -922,7 +932,7 @@ fn by_area(
             continue;
         }
         progress::check();
-        let mut pages = area_pages(fleet, area.place.as_ref(), &row, &own, options, paper);
+        let mut pages = area_pages(fleet, area.place.as_ref(), &row, &own, options, (paper, head));
         pages.extend(own.into_iter().flat_map(&mut one));
         sections.push((row, pages));
     }
@@ -930,8 +940,8 @@ fn by_area(
         return sections.into_iter().flat_map(|(_, pages)| pages).collect();
     }
     // The list has to know how long it is itself, and says so once it does.
-    let mut first = contents(fleet, &sections, &waiting, options, paper, 1);
-    first = contents(fleet, &sections, &waiting, options, paper, first.len());
+    let mut first = contents(fleet, &sections, &waiting, options, (paper, head), 1);
+    first = contents(fleet, &sections, &waiting, options, (paper, head), first.len());
     first.extend(sections.into_iter().flat_map(|(_, pages)| pages));
     first
 }
@@ -942,10 +952,10 @@ fn contents(
     sections: &[(areas::AreaRow, Vec<Drawing>)],
     waiting: &[areas::AreaRow],
     options: &ElevationOptions,
-    paper: Paper,
+    (paper, head): (Paper, &Head),
     before: usize,
 ) -> Vec<Drawing> {
-    let mut flow = Flow::new(Page { paper, landscape: true }, "Rooms", &fleet.document.project.name);
+    let mut flow = Flow::new(Page { paper, landscape: true }, "Rooms", head);
     let count: usize = sections.iter().map(|(row, _)| row.racks.len()).sum();
     flow.section(
         "Where the racks are",
@@ -1068,14 +1078,14 @@ fn area_pages(
     row: &areas::AreaRow,
     racks: &[&Rack],
     options: &ElevationOptions,
-    paper: Paper,
+    (paper, head): (Paper, &Head),
 ) -> Vec<Drawing> {
     let title = match place {
         Some(_) => line(&row.name, 80),
         None => "Racks without a room".to_owned(),
     };
     let page = Page { paper, landscape: true };
-    let mut flow = Flow::new(page, &title, &fleet.document.project.name);
+    let mut flow = Flow::new(page, &title, head);
     if !row.within.is_empty() {
         flow.paragraph(&row.within, 10., Font::Sans, MUTED, 0.);
     }
@@ -1123,7 +1133,13 @@ fn area_pages(
     flow.pages
 }
 
-fn elevation_page(fleet: &Fleet, rack: &Rack, options: &ElevationOptions, paper: Paper) -> Drawing {
+fn elevation_page(
+    fleet: &Fleet,
+    rack: &Rack,
+    options: &ElevationOptions,
+    paper: Paper,
+    head: &Head,
+) -> Drawing {
     let drawing = draw_racks(
         fleet,
         &[rack],
@@ -1136,7 +1152,7 @@ fn elevation_page(fleet: &Fleet, rack: &Rack, options: &ElevationOptions, paper:
     let body = page.body();
     let k = ratio(body).min(0.75);
     let mut out = sheet::blank(page);
-    sheet::heading(&mut out, &format!("{} elevation", line(&rack.name, 80)), &fleet.document.project.name);
+    sheet::heading(&mut out, &format!("{} elevation", line(&rack.name, 80)), head);
     let at = Affine::place(body.x + (body.width - drawing.view.width * k) / 2., body.y, k);
     out.push(Item::placed(at, None, drawing.items));
     out
@@ -1227,7 +1243,7 @@ fn packet_pages(
     let racks = scope.racks(&fleet);
     let mut pages = Vec::new();
     let page = Page { paper, landscape: true };
-    let project = &document.project.name;
+    let head = Head::of(document);
     let mut by_rack: BTreeMap<&str, Vec<String>> = BTreeMap::new();
     for object in document.objects.iter() {
         if let ObjectContent::Text { blocks, rack_scope: Some(rack), .. } = &object.content {
@@ -1237,12 +1253,12 @@ fn packet_pages(
     let options = ElevationOptions { unit, ..ElevationOptions::default() };
     let mut one = |rack: &Rack| {
         progress::check();
-        let mut pages = vec![elevation_page(&fleet, rack, &options, paper)];
+        let mut pages = vec![elevation_page(&fleet, rack, &options, paper, &head)];
         let mut notes: Vec<String> =
             filled(rack.notes.as_deref()).into_iter().flat_map(str::lines).map(str::to_owned).collect();
         notes.extend(by_rack.remove(rack.id.as_str()).unwrap_or_default());
         if !notes.is_empty() {
-            let mut flow = Flow::new(page, &format!("{} notes", rack.name), project);
+            let mut flow = Flow::new(page, &format!("{} notes", rack.name), &head);
             for note in notes.iter().take(500) {
                 flow.paragraph(note, 10., Font::Sans, BODY, 0.);
                 flow.space(3.);
@@ -1251,7 +1267,7 @@ fn packet_pages(
         }
         pages
     };
-    pages.extend(by_area(&fleet, scope, &options, paper, &mut one));
+    pages.extend(by_area(&fleet, scope, &options, paper, &head, &mut one));
 
     let tick = || Cell { text: String::new(), swatch: Some(WHITE) };
     let cables = schedules::cable_rows(document, scope, unit);
@@ -1262,7 +1278,7 @@ fn packet_pages(
         }
         _ => "Cabling and power".to_owned(),
     };
-    let mut flow = Flow::new(page, &title, project);
+    let mut flow = Flow::new(page, &title, &head);
     let missing = |flow: &mut Flow, text: &str| flow.paragraph(text, 9., Font::Sans, MUTED, 0.);
     between(&mut flow, document, scope, unit, true);
     flow.section(
@@ -1407,7 +1423,7 @@ fn packet_pages(
         flow.table(&[Column::mono("Quantity"), Column::text("Cable"), Column::mono("Length")], &rows);
     }
     pages.append(&mut flow.pages);
-    sheet::number(&mut pages, stamp, 0);
+    sheet::number(&mut pages, stamp, &head, 0);
     pages
 }
 
@@ -1554,7 +1570,7 @@ mod tests {
         assert!(!words(&drawing).iter().any(|w| w.contains('#')));
         let page = |d: &Document| {
             let fleet = Fleet::new(d);
-            elevation_page(&fleet, d.racks.get("ra").unwrap(), &all, Paper::A4)
+            elevation_page(&fleet, d.racks.get("ra").unwrap(), &all, Paper::A4, &Head::default())
         };
         assert!(words(&page(&d)).contains(&"Core switch"));
         assert!(!words(&page(&office())).contains(&"Core switch"));
@@ -1582,8 +1598,8 @@ mod tests {
     fn all_pages(d: &Document, scope: Scope) -> Vec<Vec<String>> {
         let fleet = Fleet::new(d);
         let options = ElevationOptions { unit: LengthUnit::Metres, ..Default::default() };
-        let one = |rack: &Rack| vec![elevation_page(&fleet, rack, &options, Paper::A4)];
-        let pages = by_area(&fleet, scope, &options, Paper::A4, one);
+        let one = |rack: &Rack| vec![elevation_page(&fleet, rack, &options, Paper::A4, &Head::default())];
+        let pages = by_area(&fleet, scope, &options, Paper::A4, &Head::default(), one);
         pages.iter().map(|p| words(p).into_iter().map(str::to_owned).collect()).collect()
     }
 

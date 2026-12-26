@@ -24,6 +24,7 @@ use crate::{
     editor::{Canvas, Session},
     home::pieces::{KitScale, quiet},
     keys,
+    logo::Followed,
     rack::Racks,
     theme::{MONO, SANS, Signal},
     ui::eyebrow,
@@ -80,6 +81,7 @@ pub struct Presentation {
     canvas: Entity<Canvas>,
     racks: Racks,
     side: Side,
+    logo: Followed,
     focus: FocusHandle,
 }
 
@@ -140,6 +142,7 @@ impl Presentation {
             canvas,
             racks,
             side: Side::Front,
+            logo: Followed::default(),
             focus: cx.focus_handle(),
         };
         this.show(cx);
@@ -205,7 +208,9 @@ impl Presentation {
         }
     }
 
-    fn bar(&self, cx: &mut Context<Self>) -> Div {
+    fn bar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let document = self.session.read(cx).document().clone();
+        let logo = self.logo.badge("present-logo", &document, cx.theme().background, (130., 30.), window, cx);
         let (border, muted, page) = (cx.theme().border, cx.theme().muted_foreground, cx.theme().background);
         let spark = Signal::of(cx).spark;
         let (at, many) = (self.at, self.steps.len());
@@ -285,6 +290,7 @@ impl Presentation {
                     .justify_end()
                     .gap_4()
                     .child(quiet(self.title.clone(), cx).min_w_0().truncate())
+                    .children(logo)
                     .when(self.is_rack(), |el| {
                         el.child(
                             Button::new("present-flip")
@@ -308,7 +314,7 @@ impl Presentation {
 }
 
 impl Render for Presentation {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let words = format!(
             "{}, {} of {}",
             self.names.get(self.at).cloned().unwrap_or_default(),
@@ -366,7 +372,7 @@ impl Render for Presentation {
                                 }),
                         ),
                 )
-                .child(self.bar(cx))
+                .child(self.bar(window, cx))
                 .into_any_element(),
         )
     }

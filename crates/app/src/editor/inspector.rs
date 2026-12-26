@@ -39,6 +39,8 @@ use super::{
 use crate::{
     assets::icon,
     audio::{self, Sound},
+    keys::EditLogo,
+    logo::Followed,
     theme::{MONO, Signal},
     ui::{Tone, eyebrow},
     ways,
@@ -72,6 +74,7 @@ pub struct Inspector {
     pub(super) spot: Option<Spot>,
     /// The spot is new, so it still has to be given the keyboard.
     fresh: Cell<bool>,
+    logo: RefCell<Followed>,
     /// And scrolled to, once it is known where it is.
     unseen: Rc<Cell<bool>>,
     scroll: ScrollHandle,
@@ -140,6 +143,7 @@ impl Inspector {
             port: None,
             spot: None,
             fresh: Cell::new(false),
+            logo: RefCell::default(),
             unseen: Rc::default(),
             scroll,
             focus: cx.focus_handle(),
@@ -1701,6 +1705,29 @@ impl Inspector {
             self.field(Field::ProjectName, &project, window, cx),
             self.field(Field::ProjectDescription, &project, window, cx),
         ];
+        let on = cx.theme().background;
+        let shown = self.logo.borrow_mut().badge("inspector-logo", &document, on, (170., 34.), window, cx);
+        let organisation =
+            document.project.logo.as_ref().and_then(|logo| logo.organisation.clone()).unwrap_or_default();
+        let logo = vec![
+            div()
+                .flex()
+                .flex_col()
+                .items_start()
+                .gap_2()
+                .children(shown)
+                .when(!organisation.is_empty(), |el| {
+                    el.child(div().text_xs().text_color(muted).child(organisation))
+                })
+                .child(
+                    Button::new("edit-logo")
+                        .outline()
+                        .small()
+                        .label(if document.has_logo() { "Change the logo" } else { "Add a logo" })
+                        .on_click(|_, window, cx| window.dispatch_action(Box::new(EditLogo), cx)),
+                )
+                .into_any_element(),
+        ];
         let figure = |name: &'static str, value: String, said: Option<Soundness>| {
             div()
                 .flex_1()
@@ -1801,6 +1828,7 @@ impl Inspector {
         let next = next.into_iter().chain(advice).collect();
         vec![
             self.section("Project", None, |_| about, cx),
+            self.section("Logo", None, |_| logo, cx),
             self.section("At a glance", None, |_| numbers, cx),
             self.section("Next", None, |_| next, cx),
         ]

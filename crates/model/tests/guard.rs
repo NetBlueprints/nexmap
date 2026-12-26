@@ -18,8 +18,12 @@ mod maximal;
 
 /// The fingerprint of each format's shape, as recorded in `tests/shape`. Add a line for
 /// a new format. Never change the line of a format that has been released.
-const FORMATS: &[(u32, u64)] =
-    &[(8, 0xac86_c7b2_c1ba_3ed9), (9, 0xd5fd_789a_6464_20d7), (10, 0x4ce0_fbce_6ae3_03a7)];
+const FORMATS: &[(u32, u64)] = &[
+    (8, 0xac86_c7b2_c1ba_3ed9),
+    (9, 0xd5fd_789a_6464_20d7),
+    (10, 0x4ce0_fbce_6ae3_03a7),
+    (11, 0xe2cf_ac87_b969_33e8),
+];
 
 const WHAT_TO_DO: &str = "
 The shape of a saved project has changed. Files of every released version must go on
@@ -128,8 +132,19 @@ fn the_sample_design_has_every_field() {
         custom_fields,
         other,
     } = &document;
-    let ProjectMeta { id: _, name: _, created_at: _, updated_at: _, description: _, units: _, other: more } =
-        project;
+    let ProjectMeta {
+        id: _,
+        name: _,
+        created_at: _,
+        updated_at: _,
+        description: _,
+        units: _,
+        logo,
+        other: more,
+    } = project;
+    let logo = logo.as_ref().unwrap();
+    assert!(logo.light.is_some() && logo.dark.is_some() && logo.organisation.is_some());
+    assert!(document.logos().light.is_some() && document.logos().dark.is_some());
     let lengths = [
         layers.len(),
         devices.len(),

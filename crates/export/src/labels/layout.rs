@@ -4,14 +4,15 @@
 use std::f64::consts::PI;
 
 use nexmap_art::Rgb;
-use nexmap_model::Point;
+use nexmap_model::{Point, Rect};
 use qrcode::{Color, EcLevel, QrCode, Version};
 
 use super::{Label, LabelLine, Stock, millimetres};
 use crate::{
     colour::BLACK,
-    draw::{Affine, Drawing, Item, Paint, Seg, Text},
+    draw::{Affine, Anchor, Drawing, Item, Paint, Seg, Text},
     fonts::{self, Font},
+    logo::Mark,
 };
 
 /// 5 pt: the smallest type that can be read on a label.
@@ -63,6 +64,8 @@ pub struct JobOptions {
     pub tape_length: TapeLength,
     /// Moves everything on a sheet, for a printer that feeds off centre.
     pub nudge: (f64, f64),
+    /// The project's logo, small, on every label that has room for it.
+    pub logo: Option<Mark>,
 }
 
 impl JobOptions {
@@ -75,15 +78,39 @@ impl JobOptions {
             start: 1,
             tape_length: TapeLength::Auto,
             nudge: (0., 0.),
+            logo: None,
         }
     }
 }
 
 #[derive(Clone, Debug, PartialEq)]
 enum Shape {
-    Text { x: f64, y: f64, size: f64, bold: bool, text: String },
-    Swatch { x: f64, y: f64, h: f64, colour: Rgb },
-    Qr { x: f64, y: f64, size: f64, text: String },
+    Text {
+        x: f64,
+        y: f64,
+        size: f64,
+        bold: bool,
+        text: String,
+    },
+    Swatch {
+        x: f64,
+        y: f64,
+        h: f64,
+        colour: Rgb,
+    },
+    Qr {
+        x: f64,
+        y: f64,
+        size: f64,
+        text: String,
+    },
+    /// At the right of its room, and half way down.
+    Logo {
+        x: f64,
+        y: f64,
+        room: (f64, f64),
+        mark: Mark,
+    },
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -93,6 +120,8 @@ struct Face {
     cut: bool,
     /// A code was asked for but would be too fine to scan.
     no_code: bool,
+    /// The logo was asked for but would leave too little for the text.
+    no_logo: bool,
 }
 
 fn font(bold: bool) -> Font {
@@ -136,8 +165,31 @@ fn encode(text: &str) -> Option<QrCode> {
     })
 }
 
+/// The room a logo gets on a face this large, and how much of its width it takes. `None`
+/// where too little would be left for the text, or for the logo.
+fn logo_room(mark: &Mark, w: f64, h: f64) -> Option<((f64, f64), f64)> {
+    let room = ((w * 0.26).min(24.), (h * 0.62).min(11.));
+    let size = mark.fit(room.0, room.1);
+    // Smaller than this nobody can tell what it is.
+    (w - room.0 >= 22. && size.0 >= 4. && size.1 >= 2.2).then_some((room, size.0))
+}
+
+/// Sets a label beside the logo, where there is one and it has room.
+fn face(label: &Label, code: Option<usize>, (w, h): (f64, f64), edge: f64, logo: Option<&Mark>) -> Face {
+    let Some(mark) = logo else { return face_alone(label, code, w, h, edge) };
+    let Some((room, width)) = logo_room(mark, w, h) else {
+        return Face { no_logo: true, ..face_alone(label, code, w, h, edge) };
+    };
+    let pad = PAD.min(w * 0.08);
+    let taken = width + pad;
+    let mut out = face_alone(label, code, w - taken, h, edge);
+    let (x, y) = (w - pad - room.0, (h - room.1) / 2.);
+    out.shapes.push(Shape::Logo { x, y, room, mark: mark.clone() });
+    out
+}
+
 /// Sets a label on a face, its top left corner at 0, 0.
-fn face(label: &Label, code: Option<usize>, w: f64, h: f64, edge: f64) -> Face {
+fn face_alone(label: &Label, code: Option<usize>, w: f64, h: f64, edge: f64) -> Face {
     let mut out = face_at(label, code, w, h, edge, MODULES[0]);
     if code.is_some() && !out.no_code {
         for most in MODULES.into_iter().skip(1) {
@@ -266,6 +318,8 @@ pub struct Job {
     pub cut: usize,
     /// Different labels too small for the code they should have.
     pub without_code: usize,
+    /// Different labels too small for the logo they should have.
+    pub without_logo: usize,
     laid: Vec<Laid>,
     options: JobOptions,
     height: f64,
@@ -284,7 +338,8 @@ impl Job {
             Stock::Sheet(s) => (s.height, 0.),
             Stock::Tape(t) => (t.width, t.edge),
         };
-        let (mut cut, mut without_code) = (0, 0);
+        let (mut cut, mut without_code, mut without_logo) = (0, 0, 0);
+        let logo = options.logo.as_ref();
         let laid: Vec<Laid> = labels
             .iter()
             .map(|label| {
@@ -292,7 +347,15 @@ impl Job {
                 let width = match (options.stock, options.tape_length) {
                     (Stock::Sheet(s), _) => s.width,
                     (_, TapeLength::Auto) => {
-                        let face = tape_length(label, code, height, edge).clamp(SHORTEST_TAPE, LONGEST_TAPE);
+                        let mut face = tape_length(label, code, height, edge);
+                        if let Some(mark) = logo {
+                            // It takes a share of the length, so the rest has to be long enough.
+                            face = (face / 0.74 + PAD).max(24.);
+                            if logo_room(mark, face, height).is_none() {
+                                face = tape_length(label, code, height, edge);
+                            }
+                        }
+                        let face = face.clamp(SHORTEST_TAPE, LONGEST_TAPE);
                         if flag { (face * 2. + wrap).ceil() } else { face }
                     }
                     (_, TapeLength::Millimetres(n)) => within(n, 8., 500., 60.),
@@ -301,10 +364,11 @@ impl Job {
                 let face = if own < 5. {
                     Face { cut: true, no_code: label.qr.is_some(), ..Face::default() }
                 } else {
-                    face(label, code, own, height, edge)
+                    face(label, code, (own, height), edge, logo)
                 };
                 cut += usize::from(face.cut);
                 without_code += usize::from(face.no_code);
+                without_logo += usize::from(face.no_logo);
                 let mut shapes = face.shapes;
                 if flag {
                     let by = own + wrap;
@@ -327,6 +391,7 @@ impl Job {
             next_free: (total > 0 && used > 0).then_some(used + 1),
             cut,
             without_code,
+            without_logo,
             laid,
             options,
             height,
@@ -347,6 +412,9 @@ impl Job {
         }
         if self.without_code > 0 {
             out.push(format!("{} no QR code, as it would be too fine to scan.", count(self.without_code)));
+        }
+        if self.without_logo > 0 {
+            out.push(format!("{} no logo, as there is no room for it.", count(self.without_logo)));
         }
         out
     }
@@ -385,7 +453,9 @@ impl Job {
 impl Shape {
     fn shifted(mut self, by: f64) -> Self {
         match &mut self {
-            Self::Text { x, .. } | Self::Swatch { x, .. } | Self::Qr { x, .. } => *x += by,
+            Self::Text { x, .. } | Self::Swatch { x, .. } | Self::Qr { x, .. } | Self::Logo { x, .. } => {
+                *x += by
+            }
         }
         self
     }
@@ -403,6 +473,10 @@ fn draw(shapes: &[Shape]) -> Vec<Item> {
             Shape::Text { x, y, size, bold, text } => {
                 items
                     .push(Item::Text(Text::new(*x, *y, *size, text.clone()).font(font(*bold)).colour(BLACK)));
+            }
+            Shape::Logo { x, y, room, mark } => {
+                let room = Rect { x: *x, y: *y, width: room.0, height: room.1 };
+                items.extend(mark.draw(room, Anchor::End));
             }
             Shape::Qr { x, y, size, text } => {
                 let Some(code) = encode(text) else { continue };
@@ -494,7 +568,7 @@ mod tests {
         let tapes = tapes().iter().map(|t| (60., t.width, t.edge));
         for (w, h, edge) in sheets.chain(tapes).chain([(8., 5., 0.), (210., 290., 0.)]) {
             for l in [&long, &label(), &short] {
-                for s in face(l, l.qr.as_deref().and_then(code), w, h, edge).shapes {
+                for s in face_alone(l, l.qr.as_deref().and_then(code), w, h, edge).shapes {
                     let (right, top, bottom) = match &s {
                         Shape::Text { x, y, size, bold, text } => {
                             assert!(*size >= MIN_TEXT * 0.5, "{w}×{h}");
@@ -502,6 +576,7 @@ mod tests {
                         }
                         Shape::Swatch { x, y, h, .. } => (x + SWATCH, *y, y + h),
                         Shape::Qr { x, y, size, .. } => (x + size, *y, y + size),
+                        Shape::Logo { x, y, room, .. } => (x + room.0, *y, y + room.1),
                     };
                     assert!(right <= w + 0.01 && top >= -0.01 && bottom <= h + 0.01, "{w}×{h} {s:?}");
                 }
@@ -521,7 +596,7 @@ mod tests {
     #[test]
     fn the_least_important_lines_go_first() {
         let l = Label { colour: None, ..label() };
-        let f = face(&l, None, 38., 6., 0.);
+        let f = face_alone(&l, None, 38., 6., 0.);
         assert!(f.cut && f.shapes.len() < 4);
         assert!(matches!(&f.shapes[0], Shape::Text { text, .. } if text == "UPLINK-1"));
     }
@@ -530,7 +605,7 @@ mod tests {
     fn a_code_is_drawn_only_when_it_can_be_scanned() {
         let text = "HQ/28/RK001/SW01/Gi1/0/13";
         let l = Label { qr: Some(text.into()), ..label() };
-        let f = face(&l, code(text), 63.5, 38.1, 0.);
+        let f = face_alone(&l, code(text), 63.5, 38.1, 0.);
         let (at, size) = f
             .shapes
             .iter()
@@ -544,7 +619,7 @@ mod tests {
         }
         let long = "x".repeat(150);
         let l = Label { qr: Some(long.clone()), ..label() };
-        assert!(face(&l, code(&long), 25.4, 10., 0.).no_code);
+        assert!(face_alone(&l, code(&long), 25.4, 10., 0.).no_code);
         assert_eq!(code(&"x".repeat(5000)), None);
     }
 

@@ -13,12 +13,14 @@ pub mod history;
 pub mod home;
 pub mod intro;
 pub mod keys;
+pub mod logo;
 pub mod menus;
 pub mod origin;
 #[cfg(target_os = "linux")]
 mod outputs;
 pub mod overlay;
 pub mod palette;
+pub mod pictures;
 pub mod place;
 pub mod present;
 pub mod project;

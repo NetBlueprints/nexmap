@@ -6,7 +6,7 @@ use gpui_kit::*;
 use nexmap_library::{
     Error, FileFate, Library, NewTask, Priority, Project, ProjectDetails, Status, Task, TaskState, Version,
 };
-use nexmap_model::Id;
+use nexmap_model::{Id, Logos};
 use time::Date;
 use zeroize::Zeroizing;
 
@@ -235,6 +235,7 @@ impl Home {
     /// Says that something did not work, in the dialog that asked if it is still open.
     pub(super) fn complain(&mut self, reason: String, cx: &mut Context<Self>) {
         audio::play(Sound::Error, cx);
+        cx.emit(HomeEvent::Refused);
         if let Some(dialog) = self.dialog.as_mut().filter(|d| d.busy) {
             dialog.busy = false;
             dialog.error = Some(reason.into());
@@ -545,6 +546,23 @@ impl Home {
                 cx,
             );
         });
+    }
+
+    /// Gives a project in the library another logo.
+    pub fn set_logo(&mut self, id: Id, label: &'static str, logos: Logos, cx: &mut Context<Self>) {
+        let Some(project) = self.data.project(&id) else { return };
+        let said = Said { title: label.into(), detail: project.name.clone().into(), ..Said::default() };
+        self.change(
+            said,
+            |_| {},
+            move |l| {
+                let (before, original) = l.set_logo(&id, &logos)?;
+                let id = id.clone();
+                let back = move |l: &mut Library| l.set_logo(&id, &before).map(drop);
+                Ok(Outcome::undone_by(back).keeping(original))
+            },
+            cx,
+        );
     }
 
     pub(super) fn duplicate(&mut self, id: &Id, window: &mut Window, cx: &mut Context<Self>) {

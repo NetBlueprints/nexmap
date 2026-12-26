@@ -4735,6 +4735,7 @@ dependencies = [
  "nexmap-art",
  "nexmap-engine",
  "nexmap-export",
+ "nexmap-images",
  "nexmap-import",
  "nexmap-library",
  "nexmap-model",
@@ -4783,6 +4784,7 @@ dependencies = [
  "jpeg-encoder",
  "nexmap-art",
  "nexmap-engine",
+ "nexmap-images",
  "nexmap-model",
  "nexmap-picture",
  "nexmap-plan",
@@ -4796,6 +4798,20 @@ dependencies = [
  "ttf-parser",
  "unicode-normalization",
  "zip",
+]
+
+[[package]]
+name = "nexmap-images"
+version = "0.5.0"
+dependencies = [
+ "base64 0.22.1",
+ "image",
+ "image-webp",
+ "moxcms",
+ "nexmap-picture",
+ "resvg",
+ "sha2",
+ "thiserror 2.0.24",
 ]
 
 [[package]]

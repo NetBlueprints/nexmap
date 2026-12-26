@@ -115,6 +115,10 @@ Choose **Leave it to run** and carry on. A card at the edge of the window shows 
 
 If a file could not be saved, the message says why. NexMap never replaces a file that it did not ask you about.
 
+## Your logo on it
+
+If the project has a [logo](logo.md), it stands on every export that has a page or a picture. Switch **Logo** off to leave it out. NexMap remembers that. Without **Names and labels**, or without **Names** in a rack drawing, the logo is left out too.
+
 ## Your name on it
 
 Your name stands on blueprints, PDFs, documentation and install packets. Change it or take it out under [You and your library](settings.md#you-and-your-library).

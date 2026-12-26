@@ -14,6 +14,7 @@ use crate::{
     home::Home,
     intro::{Finished, Intro, Look},
     keys::{self, *},
+    logo::{self, LogoChanged, LogoView, Whose},
     menus,
     overlay::{self, Dismissed},
     palette::{self, Around, Choice, Palette, PaletteEvent, commands::Scope},
@@ -93,6 +94,8 @@ struct Showing {
 pub(crate) struct Front {
     over: Option<Over>,
     showing: Option<Showing>,
+    /// The dialog for a logo, while it is the thing in front.
+    logo: Option<WeakEntity<LogoView>>,
     /// The tour that is going on beside all that.
     pub(crate) touring: crate::tour::Touring,
 }
@@ -448,6 +451,82 @@ impl Shell {
         self.cover(view, events, window, cx);
     }
 
+    // ---------- the logo ----------
+
+    /// Opens the logo of the open project.
+    pub fn open_logo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_busy(window, cx) || self.presentation().is_some() {
+            return;
+        }
+        let Some(design) = self.design() else { return };
+        let session = design.session.clone();
+        session.update(cx, |session, cx| session.finish_typing(cx));
+        let project = design.project.as_ref().map(|p| p.read(cx));
+        let document = session.read(cx).document();
+        let whose = Whose {
+            project: project.map(|p| p.id().clone()),
+            name: document.project.name.clone().into(),
+            protected: project.is_some_and(|p| p.is_protected()),
+        };
+        let logos = document.logos();
+        // Nothing else in the design changes while the dialog is in front.
+        let design = document.clone();
+        let room =
+            move |logos: &nexmap_model::Logos| Some(design.room_for_logos(logos).err()?.to_string().into());
+        let change = move |LogoChanged { label, logos }: &LogoChanged, cx: &mut App| {
+            session.update(cx, |session, cx| {
+                session.edit(label, cx, |d| d.set_logos(logos));
+            });
+        };
+        let view = cx.new(|cx| LogoView::new(whose, logos, window, cx).with_room(room));
+        self.show_logo(view, change, window, cx);
+    }
+
+    /// Opens the logo of a project in the library.
+    pub(crate) fn open_logo_of(
+        &mut self,
+        id: Id,
+        name: SharedString,
+        logos: nexmap_model::Logos,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Stage::Home { view, .. } = &self.stage else { return };
+        let home = view.clone();
+        let whose = Whose { project: Some(id.clone()), name, protected: false };
+        let change = move |LogoChanged { label, logos }: &LogoChanged, cx: &mut App| {
+            home.update(cx, |home, cx| home.set_logo(id.clone(), label, logos.clone(), cx));
+        };
+        let view = cx.new(|cx| LogoView::new(whose, logos, window, cx));
+        self.show_logo(view, change, window, cx);
+    }
+
+    fn show_logo(
+        &mut self,
+        view: Entity<LogoView>,
+        change: impl Fn(&LogoChanged, &mut App) + Clone + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let last = change.clone();
+        let events = vec![
+            cx.subscribe(&view, move |_, _, changed: &LogoChanged, cx| change(changed, cx)),
+            cx.subscribe_in(&view, window, move |this, view, _: &Dismissed, window, cx| {
+                if let Some(changed) = view.update(cx, |view, cx| view.last_change(cx)) {
+                    last(&changed, cx);
+                }
+                this.uncover(window, cx);
+            }),
+        ];
+        self.front.logo = Some(view.downgrade());
+        self.cover(view, events, window, cx);
+    }
+
+    /// The dialog for a logo, if it is open.
+    pub fn logo_view(&self) -> Option<Entity<LogoView>> {
+        self.front.logo.as_ref()?.upgrade()
+    }
+
     // ---------- presenting ----------
 
     pub fn start_presenting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -536,7 +615,9 @@ impl Shell {
             cx.subscribe_in(&view, window, |this, _, Chosen { document, making }, window, cx| {
                 this.uncover(window, cx);
                 start::remember(*making, cx);
-                this.create_as(document.clone(), Some(*making), window, cx);
+                let mut document = document.clone();
+                logo::give(&mut document, cx);
+                this.create_as(document, Some(*making), window, cx);
             }),
         ];
         self.cover(view, events, window, cx);
@@ -572,6 +653,7 @@ impl Shell {
             .on_action(cx.listener(|this, _: &CheckForUpdates, window, cx| this.open_updates(window, cx)))
             .on_action(cx.listener(|this, _: &ReportProblem, window, cx| this.open_report(None, window, cx)))
             .on_action(cx.listener(|this, _: &ShowOutline, window, cx| this.open_outline(window, cx)))
+            .on_action(cx.listener(|this, _: &EditLogo, window, cx| this.open_logo(window, cx)))
             .on_action(cx.listener(|this, _: &Present, window, cx| this.start_presenting(window, cx)))
             .on_action(cx.listener(|this, _: &NewProject, window, cx| this.begin(None, window, cx)))
             .on_action(cx.listener(|this, _: &NewDiagram, window, cx| {

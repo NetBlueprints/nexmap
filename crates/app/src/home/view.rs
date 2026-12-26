@@ -19,7 +19,7 @@ use gpui_kit::{
 };
 use nexmap_art::Scene;
 use nexmap_library::{Error, Library, MatchKind, Project, ProjectSort, SearchHit, Status};
-use nexmap_model::Id;
+use nexmap_model::{Id, Logos};
 use serde_json::json;
 
 use super::{
@@ -28,7 +28,7 @@ use super::{
     dialog::{Dialog, Toast},
     drawer::{Drawer, Tab},
     pieces::{KitScale, dot_grid, ghost, header, nothing, panel, quiet},
-    sketch::{Drawing, Sketch},
+    sketch::{self, Drawing, Sketch},
     *,
 };
 use crate::{
@@ -58,6 +58,10 @@ pub enum HomeEvent {
     OpenAt { project: Id, object: Id },
     /// Open this project and put this earlier version in place, as an edit.
     Restore { project: Id, version: Id },
+    /// Change the logo of this project, which is this now.
+    Logo { project: Id, name: SharedString, logos: Logos },
+    /// A change did not work. Why has been said.
+    Refused,
     /// Start something new, and ask what.
     New,
     /// Start something new of this kind.
@@ -183,6 +187,8 @@ pub struct Home {
     /// Cards across, as of the last frame.
     pub(super) across: usize,
     pub(super) covers: HashMap<Id, (i64, Cover)>,
+    /// The logos on the cards of projects that have one.
+    pub(super) logos: HashMap<Id, Logos>,
 
     pub(super) drawer: Option<Entity<Drawer>>,
     pub(super) palette: Option<(Entity<Palette>, Option<FocusHandle>, Subscription)>,
@@ -286,6 +292,7 @@ impl Home {
             selected: HashSet::new(),
             across: 1,
             covers: HashMap::new(),
+            logos: HashMap::new(),
             drawer: None,
             palette: None,
             dialog: None,
@@ -435,6 +442,21 @@ impl Home {
     }
 
     /// The cover for a project, drawing it in the background the first time.
+    /// Keeps the logo of a project for its card. The same picture on many cards is kept once.
+    pub(super) fn keep_logo(&mut self, id: Id, mut logos: Logos) {
+        self.logos.remove(&id);
+        if !logos.has_picture() {
+            return;
+        }
+        for picture in [&mut logos.light, &mut logos.dark].into_iter().flatten() {
+            let known = self.logos.values().flat_map(|l| [&l.light, &l.dark]).flatten();
+            if let Some(same) = known.into_iter().find(|other| *other == picture) {
+                *picture = same.clone();
+            }
+        }
+        self.logos.insert(id, logos);
+    }
+
     pub(super) fn cover(&mut self, project: &Project, cx: &mut Context<Self>) -> Cover {
         if project.locked || project.missing {
             return Cover::Blank;
@@ -460,14 +482,14 @@ impl Home {
                 Some(read) => read.await.ok().flatten().and_then(image),
                 None => None,
             };
+            // A protected file cannot be read here, so its logo never is.
+            let (drawn, logo) = cx.background_spawn(async move { sketch::read(&path) }).await;
             let cover = match picture {
                 Some(picture) => Cover::Picture(picture),
-                None => {
-                    let drawn = cx.background_spawn(async move { Drawing::read(&path) }).await;
-                    drawn.map_or(Cover::Blank, Cover::from)
-                }
+                None => drawn.map_or(Cover::Blank, Cover::from),
             };
             let _ = this.update(cx, |this, cx| {
+                this.keep_logo(id.clone(), logo);
                 this.covers.insert(id, (at, cover));
                 cx.notify();
             });

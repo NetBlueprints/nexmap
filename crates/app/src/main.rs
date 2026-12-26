@@ -23,6 +23,12 @@ fn file(url: &str) -> Option<PathBuf> {
 }
 
 fn main() {
+    // Pictures from outside are read in a process of their own. This is one, if it was
+    // started for that.
+    if nexmap_images::worker::answer(std::env::args_os()) {
+        return;
+    }
+    nexmap_images::worker::use_this_program();
     // The version before this one may still be closing.
     if nexmap_update::install::begin(std::env::args_os()) {
         return;

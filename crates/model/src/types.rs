@@ -5,7 +5,7 @@
 //! changing a field, read docs/FORMAT.md: files of every released version must go on
 //! opening.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -1087,6 +1087,25 @@ pub struct ProjectMeta {
     pub description: String,
     #[serde(default = "px")]
     pub units: String,
+    /// Since format 11.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logo: Option<Logo>,
+    #[serde(flatten)]
+    pub other: Other,
+}
+
+/// Which pictures among [`Document::assets`] are the project's logo.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Logo {
+    /// The one for paper and other light backgrounds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub light: Option<Id>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dark: Option<Id>,
+    /// Whose logo it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub organisation: Option<String>,
     #[serde(flatten)]
     pub other: Other,
 }
@@ -1135,8 +1154,10 @@ pub struct Document {
     pub join_choices: BTreeMap<String, String>,
     #[serde(default)]
     pub interfaces: Vec<Value>,
+    /// Pictures of the project's logo, and whatever else is kept here. Shared, so that
+    /// steps of undo do not each hold the pictures.
     #[serde(default)]
-    pub assets: Vec<Value>,
+    pub assets: Arc<Vec<Value>>,
     #[serde(default)]
     pub custom_fields: Vec<Value>,
     #[serde(flatten)]

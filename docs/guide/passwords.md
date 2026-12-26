@@ -16,7 +16,7 @@ Two ways to keep a design to yourself: lock the file with a password, or give aw
 ### What the password protects
 
 - The project's file. It is encrypted with AES-256.
-- What the library keeps about the project: its picture, client, notes, tasks, versions and unsaved work.
+- What the library keeps about the project: its picture, logo, client, notes, tasks, versions and unsaved work.
 
 ### What it does not protect
 
@@ -39,7 +39,7 @@ Want to ask a vendor or a forum about your network, without telling them whose i
 
 | Replaced | Left out | Kept |
 | --- | --- | --- |
-| The project's name | Serial numbers, asset tags, owners | The layout and the cabling |
+| The project's name | The [logo](logo.md) and the organisation, serial numbers, asset tags, owners | The layout and the cabling |
 | Names of devices, racks, places and zones | Circuit numbers, VLAN names, descriptions, notes | Port names, VLAN numbers, speeds |
 | Every address. What shared a subnet still does | Pictures, rules and prices | Makers and models, if you like |
 

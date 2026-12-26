@@ -49,6 +49,8 @@ Under **Print on it**, switch each part on or off.
 
 **QR code** adds a code with the full path, such as `HQ/28/RK001/SW01/Gi1/0/13`. It is plain text and not a web link, so any phone reads it without a connection. Paths begin with your [places](places.md), if you have them.
 
+**Logo** puts the project's [logo](logo.md) at the right of each label that has room for it. It is off until you want it, and is offered only if the project has a logo.
+
 If a label is small, the least important lines are dropped from the end. NexMap never makes up a number: a cable without a label has no heading.
 
 ## Labels round a cable

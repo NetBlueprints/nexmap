@@ -3,7 +3,8 @@
 *{box-sizing:border-box}
 html{scroll-behavior:smooth;scroll-padding-top:1rem}
 body{margin:0;background:var(--page);color:var(--body);font:400 14px/1.55 Geist,system-ui,sans-serif}
-header{padding:40px 32px 24px;border-bottom:1px solid var(--edge)}
+header{display:flex;flex-flow:row-reverse wrap;align-items:flex-start;justify-content:flex-end;gap:16px 32px;padding:40px 32px 24px;border-bottom:1px solid var(--edge)}
+header>div:last-child{flex:1 1 300px;min-width:0}
 h1,h2,h3,h4{color:var(--ink);font-weight:600;letter-spacing:-.01em;break-after:avoid;overflow-wrap:anywhere}
 h1{margin:0;font-size:30px;line-height:1.2}
 h2{margin:0 0 4px;font-size:20px}

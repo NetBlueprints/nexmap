@@ -212,7 +212,13 @@ impl Library {
              INSERT OR IGNORE INTO main.version_bodies SELECT version_id, body FROM former.version_bodies
                  WHERE version_id IN (SELECT id FROM main.versions);
              INSERT OR IGNORE INTO main.settings SELECT key, value FROM former.settings
-                 WHERE key != 'unsureProjects';",
+                 WHERE key != 'unsureProjects';
+             -- The logo for new projects, where only the switch beside it was used here.
+             UPDATE main.settings AS o SET value = json_set(o.value, '$.usual', json_extract(t.value, '$.usual'))
+                 FROM former.settings t WHERE o.key = 'logo' AND t.key = 'logo'
+                 AND json_valid(o.value) AND json_valid(t.value)
+                 AND json_type(o.value) = 'object' AND json_type(t.value, '$.usual') = 'object'
+                 AND coalesce(json_type(o.value, '$.usual'), 'null') = 'null';",
         )?;
         let all: Vec<(Id, Id)> = tx
             .prepare("SELECT theirs, ours FROM same")?

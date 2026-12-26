@@ -16,6 +16,8 @@ They come in this order:
 2. Each of your [views](views-and-colours.md#keep-a-view), in the order you made them.
 3. Each rack.
 
+If the project has a [logo](logo.md), it stands at the bottom right.
+
 So to prepare a talk, keep a view of each part you want to speak about, and give it a name. The name shows at the bottom left. Hidden layers stay hidden, and each view shows the layers it was kept with.
 
 ## Keys while presenting

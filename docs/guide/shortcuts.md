@@ -29,6 +29,7 @@ These work on every screen. Those about a project need one to be open.
 | Compare with a file | - | - |
 | Import | <kbd>Ctrl</kbd>+<kbd>I</kbd> | <kbd>Cmd</kbd>+<kbd>I</kbd> |
 | Export | <kbd>Ctrl</kbd>+<kbd>E</kbd> | <kbd>Cmd</kbd>+<kbd>E</kbd> |
+| Logo | - | - |
 | Protect with a password | - | - |
 | Save a safe copy | - | - |
 | Add rack gear to the diagram | - | - |

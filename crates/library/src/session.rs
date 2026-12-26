@@ -6,7 +6,7 @@ use std::{
     sync::Arc,
 };
 
-use nexmap_model::{Document, Id, Origin, now as timestamp};
+use nexmap_model::{Document, Id, Logos, Origin, now as timestamp};
 use rusqlite::{OptionalExtension, params};
 use zeroize::Zeroizing;
 
@@ -637,6 +637,48 @@ impl Library {
         password: Option<&str>,
     ) -> Result<Option<PathBuf>> {
         let name = tidy_name(name).ok_or(Error::NameNeeded)?;
+        let kept = name.clone();
+        let edit = move |doc: &mut Document| {
+            doc.project.name = kept;
+            Ok(())
+        };
+        self.amend(project, password, (ActivityKind::Renamed, &name), edit)
+    }
+
+    /// Gives a project that is not open another logo. Returns the one it had, and where the
+    /// file as it was has been kept, as in `Saved::original`. A protected project has to be
+    /// opened for it, and so has one with work that was never saved: that would come back
+    /// without the logo.
+    pub fn set_logo(&mut self, project: &Id, logos: &Logos) -> Result<(Logos, Option<PathBuf>)> {
+        let drafts: i64 = self.conn.query_row(
+            "SELECT count(*) FROM drafts WHERE project_id = ?1",
+            [project.as_str()],
+            |r| r.get(0),
+        )?;
+        if drafts > 0 {
+            return Err(Error::BadProject(
+                "There is work in this project that was never saved. Open it to change its logo.".into(),
+            ));
+        }
+        let mut before = Logos::default();
+        let edit = |doc: &mut Document| {
+            before = doc.logos();
+            doc.room_for_logos(logos).map_err(|why| Error::BadProject(why.to_string()))?;
+            doc.set_logos(logos);
+            Ok(())
+        };
+        let original = self.amend(project, None, (ActivityKind::Saved, ""), edit)?;
+        Ok((before, original))
+    }
+
+    /// Changes something in the file of a project that is not open, and lists it as `said`.
+    fn amend(
+        &mut self,
+        project: &Id,
+        password: Option<&str>,
+        (kind, said): (ActivityKind, &str),
+        edit: impl FnOnce(&mut Document) -> Result<()>,
+    ) -> Result<Option<PathBuf>> {
         // Before reading, so that what is read is not about to be replaced.
         let _edit = self.edit_lock(project)?;
         let row = entry(&self.conn, project)?;
@@ -646,7 +688,7 @@ impl Library {
         if doc.project.id != *project {
             return Err(Error::FileMissing { path: row.path });
         }
-        doc.project.name.clone_from(&name);
+        edit(&mut doc)?;
         doc.project.updated_at = timestamp();
         let lock = lock.as_ref();
         let bytes = contents(&doc, lock)?;
@@ -654,12 +696,12 @@ impl Library {
         let stamp = files::write(&row.path, &bytes, Expect::Unchanged(&before.hash))?;
         let tx = self.write()?;
         record(&tx, project, &row.path, &stamp, mark(lock).as_deref(), facts(&doc, lock))?;
-        // A draft was begun from the file as it was. Only the name differs, so it still fits.
+        // A draft was begun from the file as it was. Little differs, so it still fits.
         tx.execute(
             "UPDATE drafts SET base_hash = ?3 WHERE project_id = ?1 AND base_hash = ?2",
             params![project.as_str(), before.hash, stamp.hash],
         )?;
-        log(&tx, project, ActivityKind::Renamed, &name)?;
+        log(&tx, project, kind, said)?;
         log_original(&tx, project, original.as_deref())?;
         tx.commit()?;
         Ok(original)

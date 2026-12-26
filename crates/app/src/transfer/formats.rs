@@ -21,13 +21,14 @@ use nexmap_export::{
     document::{self, Outline},
     file_name,
     labels::{self, CustomSheet, Fields, Job, JobOptions, LabelScope, Sheet, Stock, Style},
+    logo::Mark,
     package::{self, PackageOptions},
     pages::{self, PageInfo, Pages, PdfOptions},
     racks::{self, ElevationOptions},
     sheet::{Page, Paper},
     viewer,
 };
-use nexmap_model::{Document, Id, Projection, to_json};
+use nexmap_model::{Document, Id, Logos, Projection, to_json};
 use nexmap_plan::{
     colour::ColourBy,
     redact::{Dropped, RedactOptions, redact},
@@ -256,6 +257,8 @@ pub struct LabelChoices {
     /// The first free label on a part-used sheet, from 1.
     pub start: usize,
     pub nudge: (f64, f64),
+    /// Labels are small, so they have the logo only when it is asked for.
+    pub logo: bool,
     pub fields: Fields,
     /// The page shown.
     pub page: usize,
@@ -320,6 +323,8 @@ pub struct Choices {
     pub unit: LengthUnit,
     /// The colours of the kinds of cable, where racks show their cables by kind.
     pub by_kind: Option<Colours>,
+    /// The project's logo, where there is one.
+    pub logo: bool,
 }
 
 impl Default for Choices {
@@ -357,6 +362,7 @@ impl Default for Choices {
                 copies: 1,
                 start: 1,
                 nudge: (0., 0.),
+                logo: false,
                 fields: Fields::default(),
                 page: 0,
             },
@@ -366,6 +372,7 @@ impl Default for Choices {
             author: String::new(),
             unit: LengthUnit::default(),
             by_kind: None,
+            logo: true,
         }
     }
 }
@@ -481,7 +488,41 @@ impl Choices {
         options.copies = chosen.copies;
         options.start = chosen.start;
         options.nudge = chosen.nudge;
+        options.logo = if chosen.logo { Mark::of(design, None) } else { None };
         Job::new(&what, options)
+    }
+
+    /// Whether this kind has a place for the logo, or for the name that goes with it.
+    pub fn takes_logo(&self, design: &Document) -> bool {
+        match self.kind {
+            Kind::Documentation if self.markdown => {
+                design.project.logo.as_ref().is_some_and(|logo| logo.organisation.is_some())
+            }
+            Kind::Diagram
+            | Kind::RackDrawing
+            | Kind::Pdf
+            | Kind::Viewer
+            | Kind::Documentation
+            | Kind::InstallPacket
+            | Kind::Package => design.has_logo(),
+            _ => false,
+        }
+    }
+
+    /// Whether names are left out of the drawing. Whose it is goes with them.
+    pub fn hides_names(&self) -> bool {
+        match self.kind {
+            Kind::Diagram | Kind::Pdf => !self.labels,
+            Kind::RackDrawing => !self.names,
+            _ => false,
+        }
+    }
+
+    /// The design without its logo, where it is to be left out.
+    fn bare(&self, design: &Document) -> Option<Document> {
+        let labels = self.kind == Kind::Labels;
+        let out = design.has_logo() && !labels && (!self.logo || self.hides_names());
+        out.then(|| design.without_logo())
     }
 
     /// Whether it takes long enough that it should wait to be asked for.
@@ -544,7 +585,9 @@ fn racked(reach: &Reach) -> RackScope<'_> {
 }
 
 /// Makes the finished file.
-pub fn make(design: &Document, choices: &Choices) -> Result<Export, String> {
+pub fn make(whole: &Document, choices: &Choices) -> Result<Export, String> {
+    let bare = choices.bare(whole);
+    let design = bare.as_ref().unwrap_or(whole);
     let reach = choices.covers();
     let scope = racked(&reach);
     let diagram = choices.diagram(design);
@@ -590,6 +633,10 @@ pub fn make(design: &Document, choices: &Choices) -> Result<Export, String> {
             .ok_or("There is nothing to label here. Pick another kind of label or another rack.")?,
         Kind::Package => {
             let project = match &choices.sealed {
+                // The project itself is always all of it.
+                Sealed::Plain if bare.is_some() => {
+                    Some(to_json(whole).map_err(|e| e.to_string())?.into_bytes())
+                }
                 Sealed::Plain => None,
                 Sealed::Protected(bytes) => Some(bytes.to_vec()),
                 Sealed::Unread(why) => return Err(why.clone()),
@@ -666,6 +713,7 @@ pub enum View {
     },
     Document {
         outline: Arc<Outline>,
+        logos: Logos,
         picture: Option<Shown>,
     },
     Text(Arc<Vec<SharedString>>),
@@ -702,6 +750,7 @@ fn sketch(design: &Document, choices: &Choices) -> Result<Shown, String> {
 /// A small picture of a whole design: its diagram, or its racks if that is all it has.
 pub fn preview(design: &Document) -> Result<Option<Shown>, String> {
     let choices = Choices::default();
+    let design = &design.without_logo();
     if design.is_drawn() {
         sketch(design, &choices).map(Some)
     } else if design.racks.is_empty() {
@@ -736,7 +785,9 @@ fn rack_page(design: &Document, choices: &Choices) -> Result<(Shown, Option<f32>
 }
 
 /// Makes what is shown before the file is saved.
-pub fn view(design: &Document, choices: &Choices) -> Result<View, String> {
+pub fn view(whole: &Document, choices: &Choices) -> Result<View, String> {
+    let bare = choices.bare(whole);
+    let design = bare.as_ref().unwrap_or(whole);
     if let Some((title, hint)) = choices.nothing(design) {
         return Ok(View::Nothing(title.into(), hint.into()));
     }
@@ -747,11 +798,14 @@ pub fn view(design: &Document, choices: &Choices) -> Result<View, String> {
     Ok(match choices.kind {
         Kind::Diagram => View::Picture { shown: sketch(design, choices)?, paper: None, caption: None },
         Kind::Viewer => View::Picture {
-            shown: sketch(design, choices)?,
+            // The page has the logo over the drawing, beside the name.
+            shown: sketch(&design.without_logo(), choices)?,
             paper: None,
-            caption: Some(
-                "In the page, the drawing pans and zooms, and a click on a device shows its details.",
-            ),
+            caption: Some(if design.has_logo() {
+                "In the page, the drawing pans and zooms, and a click on a device shows its details. The logo is at the top."
+            } else {
+                "In the page, the drawing pans and zooms, and a click on a device shows its details."
+            }),
         },
         Kind::Pdf => {
             let page = Page { paper: choices.paper, landscape: choices.landscape };
@@ -791,7 +845,12 @@ pub fn view(design: &Document, choices: &Choices) -> Result<View, String> {
         }
         Kind::Documentation => View::Document {
             outline: Arc::new(document::outline(design, choices.stamp())),
-            picture: if design.is_drawn() { Some(sketch(design, choices)?) } else { preview(design)? },
+            picture: if design.is_drawn() {
+                Some(sketch(&design.without_logo(), choices)?)
+            } else {
+                preview(design)?
+            },
+            logos: design.logos(),
         },
         Kind::Inventory
         | Kind::Links
@@ -1088,6 +1147,25 @@ mod tests {
         assert_eq!((rows.len(), total), (2, 3));
         assert_eq!(rows[0], ["a", "b, \"c\""]);
         assert_eq!(rows[1], ["1", "two lines"]);
+    }
+
+    #[test]
+    fn whose_design_it_is_stays_out_where_names_do() {
+        let mut design = office();
+        design.set_logos(&Logos { organisation: "Kestrel Works".into(), ..Logos::default() });
+        let holds = |choices: &Choices| {
+            let made = make(&design, choices).unwrap();
+            made.bytes.windows(13).any(|w| w == b"Kestrel Works")
+        };
+        let blueprint = Choices { picture: Picture::Svg, projection: Drawn::Blueprint, ..Default::default() };
+        assert!(blueprint.takes_logo(&design) && holds(&blueprint));
+        assert!(!holds(&Choices { labels: false, ..blueprint.clone() }), "without names");
+        assert!(!holds(&Choices { logo: false, ..blueprint.clone() }), "switched off");
+        assert!(!holds(&Choices { kind: Kind::SafeCopy, ..Default::default() }));
+        let words = Choices { kind: Kind::Documentation, markdown: true, ..Default::default() };
+        assert!(holds(&words) && !holds(&Choices { logo: false, ..words }));
+        assert!(!Choices::default().label.logo, "labels are small");
+        assert!(!blueprint.takes_logo(&office()));
     }
 
     #[test]
