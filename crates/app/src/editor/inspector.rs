@@ -41,6 +41,7 @@ use crate::{
     audio::{self, Sound},
     keys::EditLogo,
     logo::Followed,
+    motion,
     theme::{MONO, Signal},
     ui::{Tone, eyebrow},
     ways,
@@ -197,7 +198,7 @@ impl Inspector {
                     // A little of what is above it stays in sight.
                     let by = spot.top() - shown.top() - px(48.);
                     scroll.set_offset(scroll.offset() - point(px(0.), by));
-                    window.request_animation_frame();
+                    motion::once_more(window);
                 }
             },
             |_, _, _, _| {},

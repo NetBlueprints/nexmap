@@ -18,6 +18,7 @@ use nexmap_art::{Icon, Scene, Theme as Ink, scene_svg};
 
 use crate::{
     assets::icon,
+    motion::{MotionExt as _, dims},
     overlay,
     theme::{MONO, Signal},
     ui::{Tone, eyebrow},
@@ -125,7 +126,8 @@ impl Frame {
                     .border_t_1()
                     .border_color(theme.border)
                     .child(footer),
-            );
+            )
+            .opens("transfer-arrives", 6.);
         div()
             .absolute()
             .inset_0()
@@ -133,7 +135,7 @@ impl Frame {
             .flex()
             .items_center()
             .justify_center()
-            .bg(theme.overlay)
+            .child(dims("transfer-dims", cx))
             .child(div().track_focus(focus).child(card).focus_trap("transfer-trap", focus))
     }
 }
@@ -397,16 +399,10 @@ pub fn working(cx: &App) -> AnyElement {
     let spark = Signal::of(cx).spark;
     let track = div().relative().h(px(2.)).w_full().overflow_hidden().bg(cx.theme().border);
     let bar = div().absolute().top_0().h_full().w(relative(0.3)).bg(spark);
-    if cx.reduce_motion() {
-        return track.child(bar.left(relative(0.35))).into_any_element();
-    }
-    track
-        .child(bar.with_animation(
-            "transfer-working",
-            Animation::new(std::time::Duration::from_millis(1300)).repeat().with_max_fps(30.),
-            |el, t| el.left(relative(t * 1.3 - 0.3)),
-        ))
-        .into_any_element()
+    let bar = bar.left(relative(0.35));
+    let time = std::time::Duration::from_millis(1300);
+    let bar = bar.lasts("transfer-working", time, true, cx, |el, t| el.left(relative(t * 1.3 - 0.3)));
+    track.child(bar).into_any_element()
 }
 
 /// A long list with its scrollbar over the edge.

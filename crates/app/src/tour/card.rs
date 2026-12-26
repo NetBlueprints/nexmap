@@ -16,7 +16,8 @@ use super::{Act, Facts, Stands, Step, Tour, marks};
 use crate::{
     assets::icon,
     audio::{self, Sound},
-    home::pieces::{KitScale, arrive},
+    home::pieces::KitScale,
+    motion::{self, Beat, MotionExt as _},
     theme::{SANS, Signal},
     ui::{Tone, eyebrow},
 };
@@ -431,7 +432,7 @@ impl Render for TourCard {
                     || !near(Some(used.2), marks::drawing("tour-window", cx))
                 {
                     let this = this.clone();
-                    window.on_next_frame(move |_, cx| {
+                    motion::next_frame(window, move |_, cx| {
                         let _ = this.update(cx, |_, cx| cx.notify());
                     });
                 }
@@ -455,11 +456,8 @@ impl Render for TourCard {
                 .inset_0()
                 .child(marks::mark("tour-window"))
                 .children(ring_at.map(|ring| {
-                    ring.with_animation(
-                        ElementId::Name(format!("ring-{arriving}").into()),
-                        Animation::new(Duration::from_millis(420)).with_easing(arrive),
-                        |el, t| el.opacity(t),
-                    )
+                    let id = ElementId::Name(format!("ring-{arriving}").into());
+                    ring.comes(id, Beat::Open, |el, way| el.opacity(way.clear))
                 }))
                 .child(card)
                 .child(check)

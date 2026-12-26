@@ -43,6 +43,7 @@ use super::{
 use crate::{
     audio::{self, Sound},
     editor::{Event, Session, Viewport},
+    motion::Motion,
     ui::Tone,
 };
 
@@ -840,7 +841,7 @@ impl RackDesigner {
         let mut camera = self.camera.borrow_mut();
         camera.auto = true;
         camera.glide = None;
-        if !cx.reduce_motion() && camera.bounds.size.width > px(0.) {
+        if Motion::of(cx).moves() && camera.bounds.size.width > px(0.) {
             let view = camera.view;
             camera.glide = Some((view, view, cx.background_executor().now()));
         }

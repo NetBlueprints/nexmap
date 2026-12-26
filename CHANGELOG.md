@@ -17,6 +17,11 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   pixels go into the project: no notes, places or scripts.
 - The preview of an install packet and of a rack drawing as PDF shows the page as it will be.
 
+- **Choose how much moves** under **Settings**, **Sound and motion**: **Follow my system**, **Full**,
+  **Subtle**, which only fades, or **Off**, where nothing fades, moves or blinks. A small example
+  shows the difference, and **Turn motion on or off** is a command. What you chose before stays:
+  **Allow** is now called **Full**, and **Reduce** is called **Subtle**.
+
 ### Fixed
 
 - Moving about in a diagram with thousands of devices was slow: each picture took longer the

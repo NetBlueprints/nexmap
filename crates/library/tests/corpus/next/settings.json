@@ -1,9 +1,9 @@
 {
-  "nexmapSettings": 4,
+  "nexmapSettings": 5,
   "minReader": 2,
   "look": "light",
   "settings": {
-    "form": 4,
+    "form": 5,
     "minReader": 2,
     "spark": "teal",
     "density": "compact",
@@ -27,6 +27,7 @@
     "sound": false,
     "volume": 0.5,
     "motion": "less",
+    "motionOff": false,
     "deviceLooks": {},
     "keys": {
       "canvas::Fit": "ctrl-9"

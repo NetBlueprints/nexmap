@@ -32,7 +32,7 @@ fn at(
                     card.update(cx, |card, cx| card.go(1, cx));
                     let act = card.read(cx).step().and_then(|s| s.try_it.as_ref()).map(|t| t.act);
                     if let Some(act) = act.filter(|_| done && turn) {
-                        window.on_next_frame(move |window, cx| {
+                        crate::motion::next_frame(window, move |window, cx| {
                             later.update(cx, |shell, cx| act(shell, window, cx));
                         });
                     }

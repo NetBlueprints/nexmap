@@ -38,6 +38,7 @@ use super::{
 };
 use crate::{
     audio::{self, Sound},
+    motion::{MotionExt as _, dims},
     overlay,
     theme::{MONO, Signal},
     ui::{Tone, eyebrow},
@@ -620,7 +621,8 @@ impl RackDesigner {
                         )
                     })
                     .child(action)
-            }));
+            }))
+            .opens("rack-dialog-arrives", 6.);
         Some(
             div()
                 .absolute()
@@ -629,7 +631,7 @@ impl RackDesigner {
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(theme.overlay)
+                .child(dims("rack-dialog-dims", cx))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, _, window, cx| this.close_dialog(window, cx)),

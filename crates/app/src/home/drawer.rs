@@ -28,14 +28,15 @@ use super::{
     dialog::{Answer, Ask, field},
     menu::{self, item},
     pieces::{
-        arrive, dot, focus_ring, framed, ghost, icon_button, key, mono, nothing, priority_tone, progress,
-        quiet, status_badge, tag_colour, tick, tip,
+        dot, focus_ring, framed, ghost, icon_button, key, mono, nothing, priority_tone, progress, quiet,
+        status_badge, tag_colour, tick, tip,
     },
     view::{DragLabel, Home, HomeEvent},
 };
 use crate::{
     assets::icon,
     logo,
+    motion::{Beat, MotionExt as _, dims},
     store::{Changed, Store},
     theme::Signal,
     ui::{Tone, badge, eyebrow},
@@ -1473,11 +1474,8 @@ impl Render for Drawer {
                             })),
                     ),
             )
-            .with_animation(
-                "drawer-arrives",
-                Animation::new(Duration::from_millis(320)).with_easing(arrive),
-                move |el, t| el.right(px(-48. * (1. - t))).opacity(t),
-            );
+            // It comes from the side of the window that it belongs to.
+            .comes("drawer-arrives", Beat::Open, |el, way| el.right(px(-8. * way.left)).opacity(way.clear));
         let home = self.home.clone();
         div()
             .track_focus(&self.focus)
@@ -1485,7 +1483,7 @@ impl Render for Drawer {
             .absolute()
             .inset_0()
             .occlude()
-            .bg(cx.theme().overlay)
+            .child(dims("drawer-dims", cx))
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                 let home = home.clone();
                 window.defer(cx, move |window, cx| {

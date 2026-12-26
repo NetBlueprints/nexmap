@@ -11,6 +11,7 @@ use super::{
 };
 use crate::{
     audio::{self, Sound},
+    motion::{self, Motion},
     start::Making,
     theme::{MONO, SANS},
     ui::draws_without_a_card,
@@ -196,7 +197,7 @@ impl Intro {
             frozen: None,
             finished: false,
         };
-        if cx.reduce_motion() || draws_without_a_card(window) {
+        if !Motion::of(cx).moves() || draws_without_a_card(window) {
             this.rest(window, cx);
         }
         this
@@ -516,19 +517,19 @@ impl Render for Intro {
         self.now = cx.background_executor().now();
         if self.frozen.is_none() && !self.still {
             // On Linux the system says that it wants less motion a moment after the start.
-            if self.step() || cx.reduce_motion() {
+            if self.step() || !Motion::of(cx).moves() {
                 self.rest(window, cx);
             }
             self.play_cues(cx);
             let over = self.at >= beat::DONE + if self.again { FAREWELL } else { 0. };
             if over && self.asked.is_none() && !self.finished {
-                cx.on_next_frame(window, |this, window, cx| {
+                motion::next_in(window, cx, |this, window, cx| {
                     this.hurry(window, cx);
                 });
             }
             // What asks for no frame costs nothing, so the last ones say so.
             if !self.still && self.frame().traffic > 0. {
-                window.request_animation_frame();
+                motion::go_on(window);
             }
         }
 

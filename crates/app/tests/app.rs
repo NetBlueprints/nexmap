@@ -590,7 +590,9 @@ fn settings_go_to_a_file_and_come_back_from_one(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn motion_is_reduced_when_the_person_says_so_whatever_the_system_says(cx: &mut TestAppContext) {
     let (_bench, cx) = open(cx, |_| {});
-    for (motion, reduced) in [(settings::Motion::Less, true), (settings::Motion::Full, false)] {
+    for (motion, reduced) in
+        [(settings::Motion::Subtle, true), (settings::Motion::Off, true), (settings::Motion::Full, false)]
+    {
         cx.update(|_, cx| {
             settings::change(cx, |s| s.motion = motion);
             // As the kit does when the system answers, or is asked again.
@@ -700,4 +702,108 @@ fn a_task_about_a_device_leads_back_to_it_and_outlives_it(cx: &mut TestAppContex
     press(cx, "secondary-s");
     assert_eq!(lead_back(cx), HashSet::new());
     assert_eq!(tasks(cx).len(), 1);
+}
+
+// ---------- motion ----------
+
+/// How many frames are asked for without any time going by. What only needs one more frame
+/// stops by itself. A movement does not, as it is where it was.
+fn asked(cx: &mut VisualTestContext) -> usize {
+    for n in 0..12 {
+        cx.run_until_parked();
+        if cx.update(|window, cx| window.simulate_next_frame(cx)) == 0 {
+            return n;
+        }
+    }
+    12
+}
+
+/// Every command that can be run here, one after another, on a design with something chosen.
+fn after_every_command(motion: settings::Motion, wait: Duration, cx: &mut TestAppContext) {
+    /// These leave the window, or ask the system for a file or a website.
+    const ELSEWHERE: [&str; 9] = [
+        "Quit",
+        "Open a file",
+        "Save settings to a file",
+        "Read settings from a file",
+        "Read the guide",
+        "Compare with a file",
+        "Turn motion on or off",
+        "Turn sound on or off",
+        "Full screen",
+    ];
+    let (bench, cx) = open(cx, |_| {});
+    cx.update(|_, cx| settings::change(cx, |s| s.motion = motion));
+    let mut session = bench.draw(office(), cx);
+    let mut moving = Vec::new();
+    for racks in [false, true] {
+        for command in Command::all().filter(|c| !ELSEWHERE.contains(&c.title)) {
+            cx.dispatch_action(keys::OpenDiagram);
+            if racks {
+                cx.dispatch_action(keys::OpenRacks);
+            }
+            session.update(cx, |s, cx| {
+                let some = s.document().devices.ids().take(3).cloned().collect();
+                s.select(some, false, cx);
+            });
+            settle(cx);
+            if bench.shell.read_with(cx, |shell, _| !shell.is_open()) {
+                break;
+            }
+            cx.update(|window, cx| window.dispatch_action((command.action)(), cx));
+            settle(cx);
+            cx.executor().advance_clock(wait);
+            cx.run_until_parked();
+            if asked(cx) > 6 {
+                moving.push(command.title);
+            }
+            press(cx, "escape");
+            press(cx, "escape");
+            // Some begin another design.
+            if bench
+                .shell
+                .read_with(cx, |shell, cx| shell.project().is_none_or(|p| p.read(cx).session != session))
+            {
+                session = bench.draw(office(), cx);
+            }
+        }
+    }
+    assert!(moving.is_empty(), "{moving:?} still ask for frames after {wait:?}");
+}
+
+#[gpui_kit::test]
+fn with_motion_off_no_command_starts_a_movement(cx: &mut TestAppContext) {
+    after_every_command(settings::Motion::Off, Duration::ZERO, cx);
+}
+
+#[gpui_kit::test]
+fn at_rest_no_frame_is_asked_for_after_any_command(cx: &mut TestAppContext) {
+    after_every_command(settings::Motion::Full, Duration::from_secs(12), cx);
+}
+
+#[gpui_kit::test]
+fn motion_is_turned_off_and_on_by_a_command_and_the_example_plays(cx: &mut TestAppContext) {
+    use settings::Motion;
+    let (_bench, cx) = open(cx, |_| {});
+    let now = |cx: &mut VisualTestContext| cx.update(|_, cx| settings::get(cx).motion);
+    cx.dispatch_action(keys::ToggleMotion);
+    assert_eq!(now(cx), Motion::Off);
+    cx.dispatch_action(keys::ToggleMotion);
+    assert_eq!(now(cx), Motion::System);
+    press(cx, "secondary-,");
+    click(cx, "section-Sound and motion");
+    click(cx, "motion-off");
+    cx.executor().advance_clock(Duration::from_secs(12));
+    settle(cx);
+    assert_eq!(now(cx), Motion::Off);
+    assert!(asked(cx) < 3);
+    click(cx, "motion-example");
+    assert!(asked(cx) < 3, "with Off it is simply there");
+    click(cx, "motion-less");
+    assert_eq!(now(cx), Motion::Subtle);
+    assert!(asked(cx) > 6, "it plays when the choice changes");
+    cx.executor().advance_clock(Duration::from_secs(1));
+    assert!(asked(cx) < 3);
+    click(cx, "motion-example");
+    assert!(asked(cx) > 6);
 }

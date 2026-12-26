@@ -15,6 +15,7 @@ pub mod intro;
 pub mod keys;
 pub mod logo;
 pub mod menus;
+pub mod motion;
 pub mod origin;
 #[cfg(target_os = "linux")]
 mod outputs;

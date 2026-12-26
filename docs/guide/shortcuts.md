@@ -38,6 +38,7 @@ These work on every screen. Those about a project need one to be open.
 | Read settings from a file | - | - |
 | Change between light and dark | - | - |
 | Turn sound on or off | - | - |
+| Turn motion on or off | - | - |
 | Full screen | <kbd>F11</kbd> | <kbd>F11</kbd> |
 | Take the tour | - | - |
 | Tour of what's new | - | - |

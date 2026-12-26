@@ -1,6 +1,6 @@
 //! The first page: what to do next, what needs attention, the figures, then recent work.
 
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 
 use gpui_kit::{
     component::{
@@ -18,11 +18,12 @@ use nexmap_model::Id;
 use super::{
     data::{Filter, Need, When, ago, count, due_words, grouped, overdue},
     drawer::Tab,
-    pieces::{SERIES, arrive, bars, dot, framed, go, key, mono, nothing, panel, quiet, section, status_tone},
+    pieces::{SERIES, bars, dot, framed, go, key, mono, nothing, panel, quiet, section, status_tone},
     view::{Home, HomeEvent, Page},
 };
 use crate::{
     assets::icon,
+    motion::{Beat, MotionExt as _},
     start::Making,
     theme::Signal,
     ui::{Tone, eyebrow},
@@ -531,21 +532,17 @@ impl Home {
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(grouped(value))
                                 // The headline figure counts up once.
-                                .with_animation(
-                                    "count",
-                                    Animation::new(Duration::from_millis(700)).with_easing(arrive),
-                                    move |el, t| {
-                                        if t < 1. {
-                                            div()
-                                                .text_size(px(24.))
-                                                .line_height(px(32.))
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .child(grouped((value as f32 * t).round() as usize))
-                                        } else {
-                                            el
-                                        }
-                                    },
-                                ),
+                                .comes("count", Beat::Count, move |el, way| {
+                                    if way.left > 0. {
+                                        div()
+                                            .text_size(px(24.))
+                                            .line_height(px(32.))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .child(grouped((value as f32 * way.clear).round() as usize))
+                                    } else {
+                                        el
+                                    }
+                                }),
                         )
                         .child(div().text_lg().text_color(cx.theme().muted_foreground).child(unit)),
                 )

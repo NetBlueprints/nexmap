@@ -32,7 +32,7 @@ use crate::{
     assets::icon,
     audio::{self, Sound},
     editor::{self, Event, Notice, Session},
-    settings,
+    motion, settings,
     theme::Signal,
     ui::{Tone, eyebrow},
     ways,
@@ -1665,9 +1665,10 @@ impl ImportWindow {
             el.child(
                 Button::new("import-apply")
                     .primary()
-                    .label(if placing { "Add picture" } else { "Import" })
-                    .loading(self.applying)
                     .disabled(!placing && (busy || self.is_idle()))
+                    .map(|b| {
+                        motion::at_work(b, if placing { "Add picture" } else { "Import" }, self.applying, cx)
+                    })
                     .on_click(cx.listener(|this, _, _, cx| this.apply(cx))),
             )
         })

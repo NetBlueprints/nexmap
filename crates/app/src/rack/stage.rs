@@ -37,6 +37,7 @@ use crate::{
     assets::icon,
     audio::{self, Sound},
     editor::{MIN_SCALE, Viewport},
+    motion::{self, Beat, Motion, Run},
     theme::{MONO, Signal},
     tour::marked,
     ui::{Tone, badge, eyebrow},
@@ -44,18 +45,6 @@ use crate::{
 
 /// Pointer travel, in pixels, before a press becomes a drag.
 const DRAG_THRESHOLD: f64 = 4.;
-const GLIDE: f32 = 0.38;
-const TRACE: f32 = 0.7;
-const FADE: f32 = 0.32;
-
-fn ease_out(t: f32) -> f32 {
-    1. - (1. - t.clamp(0., 1.)).powi(3)
-}
-
-fn ease_in_out(t: f32) -> f32 {
-    let t = t.clamp(0., 1.);
-    t * t * (3. - 2. * t)
-}
 
 fn between(a: Point, b: Point) -> Rect {
     Rect { x: a.x.min(b.x), y: a.y.min(b.y), width: (a.x - b.x).abs(), height: (a.y - b.y).abs() }
@@ -654,11 +643,8 @@ impl RackDesigner {
     // ---- drawing ---------------------------------------------------------
 
     pub(super) fn look(&self, cx: &App) -> Look {
-        let still = cx.reduce_motion();
-        let now = cx.background_executor().now();
-        let since = |at: std::time::Instant, length: f32| {
-            if still { 1. } else { (now.saturating_duration_since(at).as_secs_f32() / length).min(1.) }
-        };
+        let (now, motion) = (cx.background_executor().now(), Motion::of(cx));
+        let since = |at: std::time::Instant, beat: Beat| Run::new(beat, at).at(now, motion);
         let wire = match (&self.gesture, &self.cable_from) {
             (Gesture::Cable { from, to, moving }, _) => Some((from.clone(), *to, moving.clone())),
             (_, Some(from)) => Some((from.clone(), self.on_floor(self.pointer), self.moving.clone())),
@@ -710,13 +696,13 @@ impl RackDesigner {
             note: self.note.clone(),
             hover: self.hover.clone(),
             trace: self.trace.as_ref().map(|(t, ..)| t.clone()),
-            traced: self.trace.as_ref().map_or(1., |(.., at)| ease_in_out(since(*at, TRACE))),
+            traced: self.trace.as_ref().map_or(1., |(.., at)| motion::follow(since(*at, Beat::Trace))),
             ghosts: self.placing.as_ref().map(|p| p.ghosts.clone()).unwrap_or_default(),
             lit: self.placing.as_ref().map(|p| {
                 let (span, fixing) = self.shape_in_hand();
                 (span, fixing, p.lit.clone())
             }),
-            failure: self.failure.map(|(feed, at)| (feed, ease_out(since(at, FADE)))),
+            failure: self.failure.map(|(feed, at)| (feed, motion::come(since(at, Beat::Light)))),
             tints: Rc::new(self.tints(cx).0),
             wire,
             holding,
@@ -771,7 +757,6 @@ impl RackDesigner {
         let mut look = self.look(cx);
         let (floor, work, faces, camera) =
             (self.floor.clone(), self.work.clone(), self.faces.clone(), self.camera.clone());
-        let still = cx.reduce_motion();
         let cursor = match &self.gesture {
             Gesture::Pan { .. } => CursorStyle::ClosedHand,
             Gesture::Carry | Gesture::Rack { .. } | Gesture::Area { .. } => CursorStyle::ClosedHand,
@@ -840,21 +825,22 @@ impl RackDesigner {
                             let target = paint::fit(&floor, work.as_deref(), &look, bounds);
                             camera.view = match camera.glide {
                                 Some((from, _, since)) => {
-                                    let t = cx.background_executor().now().saturating_duration_since(since).as_secs_f32() / GLIDE;
-                                    if t >= 1. {
+                                    let (now, motion) = (cx.background_executor().now(), Motion::of(cx));
+                                    let run = Run::new(Beat::Camera, since);
+                                    if run.is_over(now, motion) {
                                         camera.glide = None;
                                         target
                                     } else {
-                                        window.request_animation_frame();
-                                        mix(from, target, f64::from(ease_out(t)))
+                                        motion::go_on(window);
+                                        mix(from, target, f64::from(run.way(now, motion)))
                                     }
                                 }
                                 None => target,
                             };
                         }
                         let moving = look.traced < 1. || look.failure.is_some_and(|(_, t)| t < 1.);
-                        if moving && !still {
-                            window.request_animation_frame();
+                        if moving {
+                            motion::go_on(window);
                         }
                         camera.detail = camera.detail.for_zoom(camera.view.scale * UNIT_MM);
                         look.view = camera.view;

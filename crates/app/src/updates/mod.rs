@@ -33,6 +33,7 @@ pub use view::{UpdatesEvent, UpdatesView};
 pub use whats_new::{WhatsNew, WhatsNewEvent};
 pub use words::{News, all_news, draw as draw_news, news_since};
 
+use crate::motion;
 use crate::{
     home::clock::Clock,
     report::crash,
@@ -249,8 +250,8 @@ pub fn opened(returning: bool, cx: &mut App) {
 pub fn watch(window: &Window, cx: &App) {
     let Some(updates) = existing(cx) else { return };
     // The first of these comes just before a frame is drawn, and the second after it.
-    window.on_next_frame(move |window, _| {
-        window.on_next_frame(move |_, cx| updates.update(cx, Updates::works));
+    motion::next_frame(window, move |window, _| {
+        motion::next_frame(window, move |_, cx| updates.update(cx, Updates::works));
     });
 }
 

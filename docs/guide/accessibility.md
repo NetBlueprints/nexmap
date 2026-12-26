@@ -56,9 +56,11 @@ Nothing is said by colour alone. States have a word and a mark. When a drawing i
 
 ## Less motion and sound
 
-- **Motion** follows your system. If your computer asks apps to reduce motion, NexMap does. You can also choose **Reduce** in NexMap alone.
+- **Motion** follows your system. If your computer asks apps to reduce motion, NexMap only fades things, and nothing changes its place on the way. You can choose that in NexMap alone with **Subtle**.
+- With **Off** nothing fades, moves or blinks at all. **Turn motion on or off** in [Search and commands](network-designer.md#search-for-anything) does it from the keyboard. [Settings](settings.md#sound-and-motion) has the difference between the choices.
+- Nothing is said by motion alone, and you never have to wait for it: keys and clicks count while something is still moving.
 - **Sounds** can be turned off. No sound tells you anything that is not on the screen too.
-- The opening needs no input, and any of <kbd>Enter</kbd>, <kbd>Space</kbd> and <kbd>Esc</kbd> goes past it. With reduced motion it is a still picture.
+- The opening needs no input, and any of <kbd>Enter</kbd>, <kbd>Space</kbd> and <kbd>Esc</kbd> goes past it. With less motion it is a still picture.
 - [Tours](help.md#take-the-tour) work without a mouse: <kbd>Alt</kbd>+<kbd>Enter</kbd> goes on, **Show me** does what a step asks for, and <kbd>Esc</kbd> ends it.
 
 These are all in [Settings](settings.md).

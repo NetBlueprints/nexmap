@@ -16,6 +16,7 @@ use crate::{
     keys::{self, *},
     logo::{self, How, LogoChanged, LogoView, Whose},
     menus,
+    motion::{self, Beat, Run},
     overlay::{self, Dismissed},
     palette::{self, Around, Choice, Palette, PaletteEvent, commands::Scope},
     present::{self, Left, Presentation},
@@ -93,6 +94,8 @@ struct Showing {
 #[derive(Default)]
 pub(crate) struct Front {
     over: Option<Over>,
+    /// Since when the ground behind what was closed clears again.
+    clears: Option<Run>,
     showing: Option<Showing>,
     /// The dialog for a logo, while it is the thing in front.
     logo: Option<WeakEntity<LogoView>>,
@@ -103,6 +106,18 @@ pub(crate) struct Front {
 impl Front {
     pub fn over(&self) -> Option<AnyView> {
         self.over.as_ref().map(|over| over.view.clone())
+    }
+
+    /// The dimmed ground, for a moment after what was in front has gone.
+    pub fn clearing(&mut self, cx: &App) -> Option<AnyElement> {
+        if self.over.is_some() {
+            self.clears = None;
+        }
+        let clearing = motion::clears(self.clears?, cx);
+        if clearing.is_none() {
+            self.clears = None;
+        }
+        clearing.map(IntoElement::into_any_element)
     }
 }
 
@@ -189,6 +204,7 @@ impl Shell {
 
     pub(crate) fn uncover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(over) = self.front.over.take() else { return };
+        self.front.clears = Some(Run::new(Beat::Close, cx.background_executor().now()));
         if let Stage::Home { view, .. } = &self.stage {
             view.clone().update(cx, |home, cx| home.let_toasts_go(cx));
         }
@@ -714,6 +730,16 @@ impl Shell {
             .on_action(cx.listener(|_, _: &ToggleSound, window, cx| {
                 settings::change(cx, |s| s.sound = !s.sound);
                 let words = if settings::with(cx, |s| s.sound) { "Sound is on." } else { "Sound is off." };
+                window.push_notification(Notification::info(words), cx);
+            }))
+            .on_action(cx.listener(|_, _: &ToggleMotion, window, cx| {
+                use settings::Motion::{Off, System};
+                settings::change(cx, |s| s.motion = if s.motion == Off { System } else { Off });
+                let words = if settings::with(cx, |s| s.motion) == Off {
+                    "Motion is off."
+                } else {
+                    "Motion follows your system again."
+                };
                 window.push_notification(Notification::info(words), cx);
             }))
             .on_action(cx.listener(|_, _: &ToggleFullScreen, window, _| window.toggle_fullscreen()))

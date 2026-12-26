@@ -47,6 +47,7 @@ use super::{
 };
 use crate::{
     audio::{self, Sound},
+    motion::{MotionExt as _, dims},
     overlay,
     transfer::{first_folder, save},
     ui::{Tone, badge, eyebrow},
@@ -491,7 +492,7 @@ impl Workbench {
                 Some(Answer::Make(..) | Answer::None) => return None,
             };
         let theme = cx.theme();
-        let (radius, ground, veil) = (theme.radius_lg, theme.popover, theme.overlay);
+        let (radius, ground) = (theme.radius_lg, theme.popover);
         let card = div()
             .id("review")
             .debug_selector(|| "review".into())
@@ -542,7 +543,8 @@ impl Workbench {
                     .border_t_1()
                     .border_color(border)
                     .children(buttons),
-            );
+            )
+            .opens("review-arrives", 6.);
         Some(
             div()
                 .absolute()
@@ -551,11 +553,11 @@ impl Workbench {
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(veil)
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, _, window, cx| this.close_review(window, cx)),
                 )
+                .child(dims("review-dims", cx))
                 .child(
                     div()
                         .track_focus(&review.focus)

@@ -7,7 +7,6 @@ use gpui_kit::{
     component::{
         ActiveTheme as _,
         input::{Input, InputEvent, InputState},
-        spinner::Spinner,
     },
     prelude::FluentBuilder as _,
     *,
@@ -22,7 +21,8 @@ use super::{
 };
 use crate::{
     assets::icon,
-    home::pieces::{KitScale, arrive, dot, mono, nothing, quiet, status_tone},
+    home::pieces::{KitScale, dot, mono, nothing, quiet, status_tone},
+    motion::{self, MotionExt as _, dims},
     settings::keymap,
     store::Store,
     theme::MONO,
@@ -501,7 +501,8 @@ impl Render for Palette {
                             .aria_label("Search everything"),
                     )
                     .when(self.searching, |el| {
-                        el.child(div().text_color(cx.theme().muted_foreground).child(Spinner::new()))
+                        let sign = motion::waits(Some("Searching"), cx);
+                        el.child(div().text_color(cx.theme().muted_foreground).children(sign))
                     }),
             )
             .child(body)
@@ -534,11 +535,8 @@ impl Render for Palette {
                         )
                     }),
             )
-            .with_animation(
-                "palette-arrives",
-                Animation::new(Duration::from_millis(260)).with_easing(arrive),
-                |el, t| el.opacity(t).mt(px(-8. * (1. - t))),
-            );
+            // From the bar at the top, where one also presses for it.
+            .opens("palette-arrives", -6.);
         KitScale(
             div()
                 .track_focus(&self.focus)
@@ -556,9 +554,9 @@ impl Render for Palette {
                 .flex_col()
                 .items_center()
                 .pt(relative(0.11))
-                .bg(cx.theme().overlay)
                 .font_family(crate::theme::SANS)
                 .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.emit(PaletteEvent::Closed)))
+                .child(dims("palette-dims", cx))
                 .child(card)
                 .focus_trap("palette", &self.focus)
                 .into_any_element(),

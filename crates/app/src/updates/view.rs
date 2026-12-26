@@ -2,10 +2,9 @@
 
 use gpui_kit::{
     component::{
-        ActiveTheme as _, Sizable as _,
+        ActiveTheme as _,
         button::{Button, ButtonVariants as _},
         scroll::ScrollableElement as _,
-        spinner::Spinner,
         switch::Switch,
     },
     prelude::FluentBuilder as _,
@@ -22,6 +21,7 @@ use crate::{
         data::{ago, day},
         pieces::{framed, icon_button, mark_tile, mono, progress, quiet},
     },
+    motion,
     overlay::{self, Dismissed},
     settings::{self, Updates as Choice},
     ui::{Tone, eyebrow},
@@ -237,7 +237,7 @@ impl UpdatesView {
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(UpdatesEvent::Install))),
                 ),
             State::Installing => row()
-                .child(Spinner::new().small())
+                .children(motion::waits(None, cx))
                 .child(words("Installing. Your system may ask for your password. If it is installing something else, this waits.".into(), cx)),
             State::ByHand { words: said, command, show } => div()
                 .flex()
@@ -362,7 +362,7 @@ impl Render for UpdatesView {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(Spinner::new())
+                    .children(motion::waits(None, cx))
                     .into_any_element(),
                 "Asking GitHub",
                 "This takes a moment.",

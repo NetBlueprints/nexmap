@@ -56,6 +56,6 @@ NexMap draws less detail while you move, and fills it in when you stop. If turni
 - Turn cables off with <kbd>C</kbd>.
 - Make the window smaller.
 
-See also [NexMap is slow](troubleshooting.md#nexmap-is-slow). If your computer asks apps to reduce motion, the view jumps to its new place instead of moving there.
+See also [NexMap is slow](troubleshooting.md#nexmap-is-slow). If your computer asks apps to reduce motion, or [Motion](settings.md#sound-and-motion) is **Subtle** or **Off**, the view jumps to its new place instead of moving there.
 
 The 3D view is for the screen. For paper, export the [rack drawing](export.md#rack-drawing).

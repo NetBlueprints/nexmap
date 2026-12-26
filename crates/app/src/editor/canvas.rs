@@ -3,7 +3,7 @@ use std::{
     collections::{HashMap, HashSet},
     rc::Rc,
     sync::Arc,
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 use gpui_kit::{
@@ -35,6 +35,7 @@ use super::{
 };
 use crate::{
     audio::{self, Sound},
+    motion::{self, Beat, Motion, Run},
     settings,
 };
 
@@ -46,7 +47,6 @@ const REACH: f64 = 5.;
 const CATCH: f64 = 6.;
 /// The spacing of the optional grid, in scene units.
 const GRID: f64 = 11.;
-const GLIDE: Duration = Duration::from_millis(320);
 
 #[derive(Default)]
 enum Gesture {
@@ -339,7 +339,7 @@ impl Canvas {
     /// Moves the view there smoothly, or at once when motion is reduced.
     pub(super) fn glide_to(&mut self, to: Viewport, cx: &mut Context<Self>) {
         (self.fitted_to, self.filled) = (None, None);
-        if cx.reduce_motion() || self.viewport == to {
+        if !Motion::of(cx).moves() || self.viewport == to {
             self.viewport = to;
             self.glide = None;
         } else {
@@ -1078,9 +1078,9 @@ impl Canvas {
 
     /// Ends every movement at once, for a still picture.
     #[cfg(feature = "frames")]
-    pub fn settle(&mut self, cx: &App) {
+    pub fn settle(&mut self, _: &App) {
         if let Some(stress) = &mut self.stress {
-            stress.settle(cx.background_executor().now());
+            stress.settle();
         }
         if let Some((_, to, _)) = self.glide.take() {
             self.viewport = to;
@@ -1098,9 +1098,9 @@ impl Canvas {
 
     /// Fails a device in the stress test, or brings it back.
     pub fn toggle_failure(&mut self, id: &Id, cx: &mut Context<Self>) {
-        let still = cx.reduce_motion();
+        let motion = Motion::of(cx);
         if let Some(stress) = &mut self.stress {
-            let fails = stress.toggle(id, &self.scene, still, cx.background_executor().now());
+            let fails = stress.toggle(id, &self.scene, motion, cx.background_executor().now());
             audio::play(if fails { Sound::Fail } else { Sound::Recover }, cx);
             self.cursor = Some(id.clone());
             cx.emit(CanvasEvent::StressChanged);
@@ -1359,15 +1359,15 @@ impl Canvas {
     }
 
     /// Moves a glide on by one frame.
-    fn advance(&mut self, now: Instant, window: &mut Window) {
+    fn advance(&mut self, now: Instant, motion: Motion, window: &mut Window) {
         let Some((from, to, start)) = self.glide else { return };
-        let t = now.saturating_duration_since(start).as_secs_f64() / GLIDE.as_secs_f64();
-        if t >= 1. {
+        let run = Run::new(Beat::Camera, start);
+        if run.is_over(now, motion) {
             self.viewport = to;
             self.glide = None;
             return;
         }
-        let ease = 1. - (1. - t).powi(3);
+        let ease = f64::from(run.way(now, motion));
         let mix = |a: f64, b: f64| a + (b - a) * ease;
         // Zoom evenly by ratio, or zooming out would seem to rush at the end.
         let scale = from.scale * (to.scale / from.scale).powf(ease);
@@ -1375,7 +1375,7 @@ impl Canvas {
             scale,
             offset: Point { x: mix(from.offset.x, to.offset.x), y: mix(from.offset.y, to.offset.y) },
         };
-        window.request_animation_frame();
+        motion::go_on(window);
     }
 
     /// What a screen reader says about the canvas.
@@ -1444,14 +1444,15 @@ impl Render for Canvas {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renew_scene(cx);
         let now = cx.background_executor().now();
-        self.advance(now, window);
+        let motion = Motion::of(cx);
+        self.advance(now, motion, window);
         let focused = self.focus.is_focused(window) && window.last_input_was_keyboard();
         let mut look = self.look(focused, cx);
         if let Some(stress) = &mut self.stress {
-            let (frame, moving) = stress.frame(now);
+            let (frame, moving) = stress.frame(now, motion);
             look.overlay.stress = Some(frame);
             if moving {
-                window.request_animation_frame();
+                motion::go_on(window);
             }
         }
         let known = self.bounds.clone();

@@ -89,6 +89,23 @@ A new thing with a picture refers to it by id, and adds itself to `pictures_show
 `crates/model/src/pictures.rs`. Floor plans on the canvas are older, are kept as drawings,
 and have a crate of their own, `nexmap-picture`.
 
+**One place for motion.** [`motion.rs`](../crates/app/src/motion.rs) decides what moves, how
+long it takes and when a frame is asked for. A test fails when any other file makes an
+animation or asks for a frame.
+
+1. There are three levels. Full is all of it. Subtle fades, and nothing changes its place: it is
+   what the system's wish for less motion gives, and drawing without a graphics card. Off is
+   nothing at all, not even a blinking cursor, and a wait says so in words.
+2. A `Beat` names what moves, and has its time and the least level it plays at. A `Run` is a beat
+   since a moment. Where it does not play it is over at once, so changing the setting ends what
+   is under way.
+3. The document has changed before anything moves, and only the picture follows. Pointing, saving,
+   exporting and undoing never see anything on its way. Input counts at once. A new way begins
+   where the thing is seen, not where the last one began.
+4. When nothing moves, no frame is asked for. A test counts them after every command.
+5. The setting is kept as the word `less` and `motionOff` beside it, so that a version that knows no
+   Off still moves less.
+
 **What is live is documented.** Everything people meet in the app is in the user guide,
 [docs/guide](guide). Tests in `crates/app/src/guide.rs` read the app's own lists and fail
 when something is missing.

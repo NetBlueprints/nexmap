@@ -13,6 +13,7 @@ use nexmap_rack::{
 use super::{DIAGRAM, Facts, RACKS, Tour, TourCard, TourEvent, unlike_ports};
 use crate::{
     editor::Tab,
+    motion,
     rack::{PartsEditor, RackDesigner},
     settings,
     shell::{Shell, Side, Stage},
@@ -47,7 +48,7 @@ impl Shell {
         if self.front.touring.due && !self.is_covered() && !self.is_busy(window, cx) {
             self.front.touring.due = false;
             if let Some(tour) = self.tour_wanted(cx) {
-                cx.on_next_frame(window, |this, window, cx| this.begin_tour(tour, window, cx));
+                motion::next_in(window, cx, |this, window, cx| this.begin_tour(tour, window, cx));
             }
         }
         let card = self.front.touring.card.clone()?;

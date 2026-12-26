@@ -11,14 +11,15 @@ use super::{
         floor::Hit,
         view::{Gesture, RackDesigner},
     },
-    GLIDE, KEY_SLIDE, KEY_TILT, KEY_TURN, ShowIn3d, SlideDown, SlideLeft, SlideRight, SlideUp, TiltDown,
-    TiltUp, ToggleDoors, ToggleSides, TurnLeft, TurnRight, Unhurried, ViewCorner, ViewFront, ViewLeft,
-    ViewRear, ViewRight, gaps,
+    KEY_SLIDE, KEY_TILT, KEY_TURN, ShowIn3d, SlideDown, SlideLeft, SlideRight, SlideUp, TiltDown, TiltUp,
+    ToggleDoors, ToggleSides, TurnLeft, TurnRight, Unhurried, ViewCorner, ViewFront, ViewLeft, ViewRear,
+    ViewRight, gaps,
     paint::{self, Scene},
     smooth,
 };
 use crate::{
     audio::{self, Sound},
+    motion::{self, Beat, Motion, Run},
     theme::Signal,
 };
 use nexmap_rack::solid::{Outlook, v3};
@@ -133,7 +134,6 @@ impl RackDesigner {
         let (eye, camera) = (self.space.eye.clone(), self.camera.clone());
         let pace = eye.clone();
         let (panels, doors) = (self.space.panels, self.space.doors);
-        let still = cx.reduce_motion();
         let key = self.key_shows();
         let subject = self.subject().map(|mut b| {
             // The trays are part of the row while there is something in them.
@@ -157,8 +157,8 @@ impl RackDesigner {
                 }
                 eye.now = match eye.from {
                     Some((from, since)) => {
-                        let t = now.saturating_duration_since(since).as_secs_f32() / GLIDE;
-                        window.request_animation_frame();
+                        let t = Run::new(Beat::Camera, since).at(now, Motion::of(cx));
+                        motion::go_on(window);
                         if t >= 1. {
                             eye.from = None;
                             eye.to
@@ -168,10 +168,10 @@ impl RackDesigner {
                     }
                     None => eye.to,
                 };
-                let animated = !still && (look.traced < 1. || look.failure.is_some_and(|(_, t)| t < 1.));
+                let animated = look.traced < 1. || look.failure.is_some_and(|(_, t)| t < 1.);
                 let moving = eye.moving(now) || animated;
                 if animated {
-                    window.request_animation_frame();
+                    motion::go_on(window);
                 }
                 let thrift = if moving { eye.thrift.max(1.) } else { 1. };
                 (floor, work, room, look, eye.now.frame(w, h), moving, thrift)

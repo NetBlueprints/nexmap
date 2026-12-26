@@ -13,6 +13,7 @@ use nexmap_model::Id;
 
 use crate::{
     assets::icon,
+    motion::{Beat, MotionExt as _},
     theme::{MONO, Signal},
     ui::{Tone, eyebrow},
 };
@@ -289,16 +290,10 @@ pub fn scrolls(list: UniformList, handle: &UniformListScrollHandle) -> Div {
 
 /// A placeholder in the shape of what is coming.
 pub fn ghost(width: DefiniteLength, height: f32, cx: &App) -> impl IntoElement {
-    div().w(width).h(px(height)).rounded(px(3.)).bg(cx.theme().muted_foreground.opacity(0.16)).with_animation(
-        "waiting",
-        Animation::new(Duration::from_millis(1600)).repeat().with_easing(bounce(ease_in_out)),
-        |el, t| el.opacity(1. - t * 0.5),
-    )
-}
-
-/// Slows into place, as the kit's arrivals do.
-pub fn arrive(t: f32) -> f32 {
-    1. - (1. - t).powi(4)
+    let shape = div().w(width).h(px(height)).rounded(px(3.)).bg(cx.theme().muted_foreground.opacity(0.16));
+    shape.lasts("waiting", Duration::from_millis(1600), true, cx, |el, t| {
+        el.opacity(1. - bounce(ease_in_out)(t) * 0.5)
+    })
 }
 
 /// The top of a page: its name, a line about it, and what can be done.
@@ -359,11 +354,10 @@ pub fn header(
                     linear_color_stop(spark, 0.),
                     linear_color_stop(spark.opacity(0.), 1.),
                 )))
-                .with_animation(
-                    SharedString::from(format!("trace-{name}")),
-                    Animation::new(Duration::from_millis(900)).with_easing(ease_in_out),
-                    |el, t| el.w(relative(t * 0.85)),
-                ),
+                .w(relative(0.85))
+                .comes(SharedString::from(format!("trace-{name}")), Beat::Camera, |el, way| {
+                    el.w(relative((1. - way.left) * 0.85))
+                }),
         )
 }
 

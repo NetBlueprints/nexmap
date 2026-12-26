@@ -169,8 +169,32 @@ choices! {
     Motion {
         #[default]
         System = "system" "Follow my system",
-        Less = "less" "Reduce",
-        Full = "full" "Allow",
+        Full = "full" "Full",
+        /// Fades and colours, but nothing changes its place.
+        Subtle = "less" "Subtle",
+        /// No fading and no blinking either.
+        Off = "off" "Off",
+    }
+}
+
+impl Motion {
+    /// What is stored in a word that every version knows, and whether it is off on top of
+    /// that. Versions before form 5 would take an unknown word for the system's choice, and
+    /// everything would move again for somebody who wants nothing to.
+    fn stored(self) -> (&'static str, bool) {
+        match self {
+            Self::Off => (Self::Subtle.word(), true),
+            other => (other.word(), false),
+        }
+    }
+
+    /// An older version may have changed the word since, and that is the newer wish.
+    fn from_stored(word: &Value, off: &Value) -> Self {
+        match Self::read(word) {
+            Self::Subtle if off == &Value::Bool(true) => Self::Off,
+            // Never written as a word, and yet it can only mean one thing.
+            other => other,
+        }
     }
 }
 
@@ -315,7 +339,7 @@ fn known_tours() -> BTreeSet<String> {
 
 /// The form in which settings are stored and put in a file. docs/FORMAT.md says when to
 /// raise it. A newer form can carry `minReader`, as a project can.
-pub const FORM: u32 = 4;
+pub const FORM: u32 = 5;
 
 /// The oldest form whose readers may use these settings and write them back: they keep the
 /// ones they do not know.
@@ -323,7 +347,8 @@ const MIN_READER: u32 = 2;
 
 /// The step at index `n` takes settings from form `n + 1` to `n + 2`. Never change one
 /// that has shipped: add another. The length says so if one is forgotten.
-const STEPS: [fn(&mut Map<String, Value>); FORM as usize - 1] = [motion, cable_lengths, cable_kinds];
+const STEPS: [fn(&mut Map<String, Value>); FORM as usize - 1] =
+    [motion, cable_lengths, cable_kinds, no_motion];
 
 /// Form 2 asks whether to follow the system. Before it only "on" had been asked for:
 /// "off" was what it came with. 0.2.0 wrote the new choice and still no form, so what is
@@ -331,7 +356,7 @@ const STEPS: [fn(&mut Map<String, Value>); FORM as usize - 1] = [motion, cable_l
 fn motion(stored: &mut Map<String, Value>) {
     let less = stored.shift_remove("reduceMotion") == Some(Value::Bool(true));
     if less && stored.get("motion").is_none_or(Value::is_null) {
-        stored.insert("motion".into(), Motion::Less.word().into());
+        stored.insert("motion".into(), Motion::Subtle.word().into());
     }
 }
 
@@ -341,6 +366,9 @@ fn cable_lengths(_: &mut Map<String, Value>) {}
 /// Form 4 adds the colours of the kinds of cable, and the tours that were shown. Without
 /// them the usual colours are used, and the person is taken to know their way.
 fn cable_kinds(_: &mut Map<String, Value>) {}
+
+/// Form 5 can turn motion off altogether. Without a word about it, it is as it was.
+fn no_motion(_: &mut Map<String, Value>) {}
 
 fn is_hex(colour: &str) -> bool {
     colour.starts_with('#') && nexmap_model::is_safe_colour(colour)
@@ -461,7 +489,7 @@ impl Settings {
             zoom_reversed: on("zoomReversed", usual.zoom_reversed),
             sound: on("sound", usual.sound),
             volume: number("volume", usual.volume, (0., 1.)),
-            motion: Motion::read(&stored["motion"]),
+            motion: Motion::from_stored(&stored["motion"], &stored["motionOff"]),
             updates: Updates::read(&stored["updates"]),
             tours: stored["tours"].as_array().map_or_else(known_tours, |tours| {
                 let names = tours.iter().filter_map(Value::as_str).filter(|name| name.len() <= LONGEST_KEYS);
@@ -511,7 +539,8 @@ impl Settings {
             "zoomReversed": self.zoom_reversed,
             "sound": self.sound,
             "volume": self.volume,
-            "motion": self.motion.word(),
+            "motion": self.motion.stored().0,
+            "motionOff": self.motion.stored().1,
             "updates": self.updates.word(),
             "tours": self.tours,
             "keys": self.keys,
@@ -536,7 +565,9 @@ impl Settings {
             (Self::read(Some(stored), None).write(), self.write())
         {
             for (name, value) in now {
-                if before.get(&name) != Some(&value) || !kept.contains_key(&name) || name == "form" {
+                // "Off" counts only beside its word, which an older version may have changed.
+                let always = name == "form" || name == "motionOff";
+                if always || before.get(&name) != Some(&value) || !kept.contains_key(&name) {
                     kept.insert(name, value);
                 }
             }
@@ -666,7 +697,7 @@ mod tests {
             zoom_reversed: true,
             sound: false,
             volume: 0.5,
-            motion: Motion::Less,
+            motion: Motion::Off,
             updates: Updates::Automatic,
             tours: ["racks".to_owned()].into(),
             name: "Robin".into(),
@@ -708,12 +739,13 @@ being read, so do these in order. docs/FORMAT.md says more about each.
   4. Run `cargo run -p nexmap-app --example corpus -- write` for sample files.
 ";
 
-    /// What is stored in form 4.
+    /// What is stored in form 5.
     const SHAPE: &str = "form number, minReader number, spark text, density text, text text, grid text, snap yes or no, \
         nameSize text, showAddresses yes or no, showLinkNames yes or no, showPorts yes or no, \
         linkShape text, linkArrow text, minimap yes or no, cableLengths text, kindColours yes or no, \
         cablesByKind yes or no, cableKinds list, wheel text, zoomSpeed number, \
-        zoomReversed yes or no, sound yes or no, volume number, motion text, updates text, tours list, keys list, \
+        zoomReversed yes or no, sound yes or no, volume number, motion text, motionOff yes or no, \
+        updates text, tours list, keys list, \
         deviceLooks list";
 
     #[test]
@@ -726,7 +758,7 @@ being read, so do these in order. docs/FORMAT.md says more about each.
             _ => "list",
         };
         let now: Vec<String> = stored.iter().map(|(name, v)| format!("{name} {}", kind(v))).collect();
-        assert_eq!((FORM, now.join(", ").as_str()), (4, SHAPE), "{WHAT_TO_DO}");
+        assert_eq!((FORM, now.join(", ").as_str()), (5, SHAPE), "{WHAT_TO_DO}");
     }
 
     #[test]
@@ -811,10 +843,36 @@ being read, so do these in order. docs/FORMAT.md says more about each.
     #[test]
     fn asking_for_less_motion_in_an_older_version_still_counts() {
         let read = |stored| Settings::read(Some(&stored), None).motion;
-        assert_eq!(read(json!({ "reduceMotion": true })), Motion::Less);
+        assert_eq!(read(json!({ "reduceMotion": true })), Motion::Subtle);
         // "Off" was only ever what it came with.
         assert_eq!(read(json!({ "reduceMotion": false })), Motion::System);
         assert_eq!(read(json!({ "reduceMotion": true, "motion": "full" })), Motion::Full);
+    }
+
+    #[test]
+    fn motion_that_is_off_is_reduced_for_versions_that_know_no_off() {
+        let off = Settings { motion: Motion::Off, ..Settings::default() }.write();
+        assert_eq!(
+            (&off["motion"], &off["motionOff"], &off["minReader"]),
+            (&json!("less"), &json!(true), &json!(2))
+        );
+        let read = |stored: &Value| Settings::read(Some(stored), None).motion;
+        assert_eq!(read(&off), Motion::Off);
+        // An older version keeps what it does not know, and may since have allowed motion.
+        let mut since = off.clone();
+        since["motion"] = "full".into();
+        assert_eq!(read(&since), Motion::Full);
+        since["motion"] = "system".into();
+        assert_eq!(read(&since), Motion::System);
+        let subtle = Settings { motion: Motion::Subtle, ..Settings::read(Some(&since), None) };
+        assert_eq!(read(&subtle.write_over(Some(&since)).unwrap()), Motion::Subtle);
+        // Its own words still mean what they did.
+        assert_eq!(read(&json!({ "form": 4, "motion": "less" })), Motion::Subtle);
+        assert_eq!(read(&json!({ "form": 4, "motion": "full" })), Motion::Full);
+        for other in Motion::ALL {
+            let written = Settings { motion: *other, ..Settings::default() }.write();
+            assert_eq!(read(&written), *other);
+        }
     }
 
     #[test]

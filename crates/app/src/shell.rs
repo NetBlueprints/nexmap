@@ -140,15 +140,10 @@ pub struct Shell {
 impl Shell {
     /// Shows the opening to a new person, and the library to anyone else.
     pub fn start(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        crate::motion::watch(window, cx);
         // Task bars show it from the very first moment.
         window.set_window_title("NexMap");
         cx.on_focus_lost(window, Self::refocus).detach();
-        if crate::ui::draws_without_a_card(window) {
-            // A blinking caret has the processor draw the whole window twice a second.
-            component::Theme::update(cx, |theme| {
-                theme.cursor_blink = gpui_kit::base::input::CursorBlink::steady()
-            });
-        }
         let shell = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
             // `close` closes the window itself, a moment later.
@@ -1937,6 +1932,7 @@ impl Render for Shell {
             },
         };
         // Only at the library, where it interrupts nothing.
+        let clearing = self.front.clearing(cx);
         let notice = self.is_home().then(|| self.render_notice(cx)).flatten();
         let root = div().key_context("Shell").relative().size_full().flex().flex_col();
         self.listen(root, cx)
@@ -1984,6 +1980,7 @@ impl Render for Shell {
             .child(div().flex_1().min_h_0().child(screen))
             .children(notice)
             .children(self.front.over())
+            .children(clearing)
             .children(tour)
             .child(self.transfer.clone())
     }

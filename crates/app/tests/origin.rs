@@ -322,7 +322,7 @@ fn sample_settings() -> Settings {
         zoom_reversed: true,
         sound: false,
         volume: 0.5,
-        motion: Motion::Less,
+        motion: Motion::Subtle,
         // Kept out of the samples: each person is asked for themselves.
         updates: Updates::default(),
         // They say nothing of tours.

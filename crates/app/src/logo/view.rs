@@ -8,7 +8,6 @@ use gpui_kit::{
         button::{Button, ButtonVariants as _},
         input::{Input, InputEvent, InputState},
         scroll::ScrollableElement as _,
-        spinner::Spinner,
         switch::Switch,
     },
     prelude::FluentBuilder as _,
@@ -24,6 +23,7 @@ use crate::{
     assets::icon,
     audio::{self, Sound},
     home::pieces::{focus_ring, icon_button, keys, quiet, tip},
+    motion,
     overlay::{self, Dismissed},
     pictures,
     store::Store,
@@ -502,7 +502,7 @@ impl LogoView {
                 .gap_2()
                 .text_xs()
                 .text_color(faint)
-                .child(Spinner::new().small())
+                .children(motion::waits(None, cx))
                 .child("Reading it")
                 .into_any_element()
         } else if let Some((small, _)) = &small {

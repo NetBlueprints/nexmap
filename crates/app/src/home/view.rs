@@ -12,7 +12,6 @@ use gpui_kit::{
     component::{
         ActiveTheme as _,
         input::{InputEvent, InputState},
-        spinner::Spinner,
     },
     prelude::FluentBuilder as _,
     *,
@@ -34,7 +33,7 @@ use super::{
 use crate::{
     audio::{self, Sound},
     intro::Look,
-    overlay,
+    motion, overlay,
     palette::{Around, Choice, Palette, PaletteEvent, Recent, commands::Scope},
     rack::RackRow,
     settings,
@@ -917,7 +916,7 @@ impl Home {
                         .items_center()
                         .gap_2()
                         .text_color(cx.theme().muted_foreground)
-                        .child(Spinner::new())
+                        .children(motion::waits(None, cx))
                         .child(quiet("Still working", cx)),
                 )
             })

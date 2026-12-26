@@ -9,7 +9,7 @@ use std::{
 use gpui_kit::{
     base::FocusTrapElement as _,
     component::{
-        ActiveTheme as _, Disableable as _,
+        ActiveTheme as _,
         button::{Button, ButtonVariants as _},
         calendar::{Calendar, CalendarEvent, CalendarState},
         input::{Input, InputState},
@@ -26,12 +26,13 @@ use super::{
     Submit,
     clock::{from_civil, to_civil},
     data::day,
-    pieces::{arrive, icon_button, mono},
+    pieces::{icon_button, mono},
     view::{Home, Page},
 };
 use crate::{
     assets::icon,
     audio::{self, Sound},
+    motion::{self, MotionExt as _, dims},
     shell::forget_copy,
     theme::Signal,
     ui::{Tone, eyebrow},
@@ -368,10 +369,7 @@ impl Home {
             }
         };
         let footer = (!matches!(dialog.kind, Kind::Date { .. })).then(|| {
-            let yes = Button::new("dialog-submit")
-                .label(dialog.verb)
-                .loading(dialog.busy)
-                .disabled(dialog.busy)
+            let yes = motion::at_work(Button::new("dialog-submit"), dialog.verb, dialog.busy, cx)
                 .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx)));
             div()
                 .mt_1()
@@ -453,11 +451,7 @@ impl Home {
                     })
                     .children(footer),
             )
-            .with_animation(
-                "dialog-arrives",
-                Animation::new(Wait::from_millis(320)).with_easing(arrive),
-                |el, t| el.opacity(t).mt(px(8. * (1. - t))),
-            );
+            .opens("dialog-arrives", 6.);
         Some(
             div()
                 .track_focus(&dialog.focus)
@@ -469,7 +463,7 @@ impl Home {
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(cx.theme().overlay)
+                .child(dims("dialog-dims", cx))
                 .child(card)
                 .focus_trap("dialog", &dialog.focus),
         )
@@ -537,15 +531,11 @@ impl Home {
             _ => Icon::Success,
         };
         let words = format!("{}. {}", toast.title, toast.detail);
-        let still = self.still || cx.reduce_motion() || toast.stays;
-        let fuse = div().absolute().left_0().bottom_0().h(px(2.)).bg(colour);
-        let fuse = if still {
-            fuse.w(relative(0.62)).into_any_element()
+        let fuse = div().absolute().left_0().bottom_0().h(px(2.)).bg(colour).w(relative(0.62));
+        let fuse = if self.still || toast.stays {
+            fuse.into_any_element()
         } else {
-            fuse.with_animation(("fuse", toast.id), Animation::new(STAY).with_max_fps(30.), |el, t| {
-                el.w(relative(1. - t))
-            })
-            .into_any_element()
+            fuse.lasts(("fuse", toast.id), STAY, false, cx, |el, t| el.w(relative(1. - t)))
         };
         let card = div()
             .id("toast")
@@ -604,11 +594,9 @@ impl Home {
                 },
             )))
             .children((!toast.stays).then_some(fuse))
-            .with_animation(
-                ("toast", toast.id),
-                Animation::new(Wait::from_millis(320)).with_easing(arrive),
-                |el, t| el.opacity(t).mb(px(-8. * (1. - t))),
-            );
+            .comes(("toast", toast.id), motion::Beat::Open, |el, way| {
+                el.opacity(way.clear).mb(px(-6. * way.left))
+            });
         Some(
             div()
                 .absolute()
