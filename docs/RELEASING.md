@@ -47,7 +47,11 @@ With every version:
    belong there, and that it asks for `runFullTrust` and nothing else.
 2. Run Microsoft's own check over it on a Windows computer where the package opens, and keep the
    report. It comes with the Windows SDK, and needs an administrator who is at the screen:
-   `appcert test -appxpackagepath <file> -reportoutputpath <report.xml>`.
+   `appcert test -appxpackagepath <file> -reportoutputpath <report.xml>`. For this the package has to be
+   signed with a certificate that only that computer trusts, and whose subject is the publisher. The
+   result has to be PASS. The optional test **Blocked executables** fails, because NexMap can open the
+   browser and the Explorer and names shells in what it knows about gear. Windows in S mode may stop
+   those, and nothing else depends on it.
 3. Publish the release on GitHub first. Whoever has both an installed NexMap and the one from the
    Store then gets both at about the same time. That matters when the catalogue has changed, because
    the older one cannot read it any more.
