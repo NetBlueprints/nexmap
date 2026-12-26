@@ -215,7 +215,15 @@ impl ExportWindow {
             crate::logo::set_on_exports(on, cx);
             choose(on, window, cx);
         };
-        Some(toggle("logo", "Logo", self.choices.logo, cx, choose).into_any_element())
+        let switch = toggle("logo", "Logo", self.choices.logo, cx, choose);
+        if self.choices.kind != Kind::Package {
+            return Some(switch.into_any_element());
+        }
+        let words = match self.choices.logo && !self.choices.labels {
+            true => "Names are off, so the diagram has no logo. The project file in the package keeps it.",
+            false => "The project file in the package keeps its logo.",
+        };
+        Some(div().flex().flex_col().gap_1().child(switch).child(quiet(words, cx)).into_any_element())
     }
 
     /// Whether gear that is only in a rack is drawn, where the diagram has some.
