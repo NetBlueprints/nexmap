@@ -22,7 +22,7 @@ single points of failure and shows what would break, while you work.
 
 | System | File |
 | --- | --- |
-| Windows 11, or Windows 10 from version 1809 | **NexMap** in the Microsoft Store, or `.exe`, which also runs on version 1803 |
+| Windows 11, or Windows 10 from version 1809 | **[NexMap in the Microsoft Store](https://apps.microsoft.com/detail/9n696c7gwktl)**, or `.exe`, which also runs on version 1803 |
 | macOS 15 or newer, Apple silicon | `.dmg` |
 | Ubuntu, Debian, Mint, Pop!_OS | `.deb` |
 | Fedora, openSUSE | `.rpm` |
