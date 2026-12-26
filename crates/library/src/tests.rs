@@ -1349,14 +1349,15 @@ fn a_file_made_before_its_project_had_a_name_gets_the_first_one() {
     fs::write(place.files().join("Maple office.nexmap"), "somebody else's").unwrap();
     let Opened { mut project, mut document, .. } = create(&mut library, "Untitled");
     assert!(project.path().ends_with("Untitled.nexmap"));
+    // Its folder by its full name, which a Mac and Windows write differently from the one given.
+    let first = project.path().to_owned();
 
     // Not before it has one…
     assert_eq!(library.save(&mut project, &document, OnConflict::Stop).unwrap().renamed, None);
     document.project.name = "Maple office".into();
     let saved = library.save(&mut project, &document, OnConflict::Stop).unwrap();
     // …and never in the place of another file.
-    // The library knows its folder by its full name, which a Mac and Windows write differently.
-    let now = library.library_folder().join("Maple office 2.nexmap");
+    let now = first.with_file_name("Maple office 2.nexmap");
     assert_eq!((saved.renamed.as_deref(), project.path()), (Some(&*now), &*now));
     assert!(saved.catalogue_error.is_none() && !place.files().join("Untitled.nexmap").exists());
     assert_eq!(library.project(project.id()).unwrap().path, now);
