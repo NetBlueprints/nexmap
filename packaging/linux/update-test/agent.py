@@ -37,7 +37,8 @@ def answer(process, name, password, wait_for=None):
             number = re.search(r"(\d+)\.[^\n]*\b%s\b" % re.escape(name), said)
             os.write(terminal, (number.group(1) if number else "1").encode() + b"\n")
             say("chose", name)
-            said = said[who.end():]
+            # What is asked stands above the choice of a person.
+            said = said[: who.start()] + said[who.end():]
         asked = re.search(r"Password[^\n]*: ?", said)
         if asked:
             say("asked:", " | ".join(re.sub(r"\x1b\[[\d;]*m", "", said).split("\n"))[:300].replace("\r", ""))
