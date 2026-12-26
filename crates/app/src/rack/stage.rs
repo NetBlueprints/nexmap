@@ -511,6 +511,10 @@ impl RackDesigner {
 
     /// The button of the mouse has come up, with the window at hand for what that opens.
     pub(super) fn lift(&mut self, event: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // The next key is for what was just put down, and not for the list it came from.
+        if matches!(self.gesture, Gesture::Carry) && self.on_stage(self.pointer) {
+            self.focus.focus(window, cx);
+        }
         self.release(cx);
         if let Some(at) = self.right.take().filter(|_| event.button == MouseButton::Right)
             && self.on_stage(at)

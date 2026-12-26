@@ -114,6 +114,7 @@ NexMap 0.3.0 to 0.4.0 open a design with parts and keep all of it, without showi
 - A design with devices and no rack is offered the empty racks first, and says what waits for one.
 - The preview of a rack drawing shows the page that is saved. A wall rack drawn alone is larger, with
   less wall under it.
+- Keys such as F work right after gear was dragged into a rack. They waited for a click.
 - A device moved in 3D is named, with where it went and **Undo**.
 - The small pictures of racks can be made out in the dark.
 - In a small window, the button for the gear library says **Gear**.

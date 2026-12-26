@@ -154,7 +154,9 @@ fn gear_dragged_from_the_library_lands_where_it_is_dropped(cx: &mut TestAppConte
     let id = added.into_iter().next().unwrap();
     assert_eq!(slot(&session, id.as_str(), cx), ("r2".into(), 7));
 
-    view.update_in(cx, |v, window, cx| v.focus_handle(cx).focus(window, cx));
+    // The keyboard goes with it.
+    cx.simulate_keystrokes("f");
+    assert_eq!(view.read_with(cx, |v, _| v.side()), Side::Rear);
     cx.simulate_keystrokes("secondary-z");
     assert_eq!(count(&session, cx), 2);
 }
