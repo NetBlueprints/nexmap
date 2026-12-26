@@ -72,7 +72,7 @@ To read it again, open **Help** and choose **What's new**. The newest version is
 
 On Windows there are two ways to get the same app. Both use the same projects in your Documents, and the same list of projects, tasks, tags, versions, settings and unsaved work.
 
-**To change from the installer to the Store**, get NexMap from the Store and open it once. It brings everything along. If the other NexMap is open, it says so: close that, then open this one again. After that you can remove the other one.
+**To change from the installer to the Store**, get NexMap from the Store and open it once. It brings everything along. If the other NexMap is open, it says so: close that, then choose **Retry**. After that you can remove the other one.
 
 **To change back**, install it from the download page and open it. Everything is there.
 

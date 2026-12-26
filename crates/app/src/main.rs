@@ -15,7 +15,7 @@ use nexmap_app::{
     store::Store,
     theme, transfer, updates,
 };
-use nexmap_library::Home;
+use nexmap_library::{Error, Home};
 
 /// The file a `file://` link points to. Other links are ignored.
 fn file(url: &str) -> Option<PathBuf> {
@@ -79,7 +79,18 @@ fn main() {
             crash::watch(home.places.data.clone());
             updates::init(&home.places.data, &home.downloads, cx);
         });
-        match home.and_then(|home| Store::init_home(home, cx)) {
+        let opened = home.and_then(|home| {
+            loop {
+                match Store::init_home(home.clone(), cx) {
+                    // An empty library here would look as if everything had gone.
+                    Err(Error::OpenElsewhere) if unopened::waits_for_other() => {}
+                    opened => return opened,
+                }
+            }
+        });
+        match opened {
+            // The person will come back to it.
+            Err(Error::OpenElsewhere) => return cx.quit(),
             Ok(store) => {
                 // Read before there is a window, so that it opens where it was and in
                 // the right colours.

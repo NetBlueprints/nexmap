@@ -8,7 +8,7 @@ Find what you see, and try the steps in order. If nothing helps, [report it](hel
 
 **"VCRUNTIME140.dll was not found" on Windows.** Versions before 0.4.0 needed a library that a new Windows does not have. [Download the newest version](https://nexmap.xyz/#download) and install it over the old one. Your projects stay.
 
-**"Another NexMap is open that keeps its own list of projects."** The first time you open NexMap from the Microsoft Store, it brings along what a NexMap from the installer has. For that the other one has to be closed. Close all its windows, then open this one again.
+**"The NexMap you had before is still open."** The first time you open NexMap from the Microsoft Store, it brings along what a NexMap from the installer has. For that the other one has to be closed. Close all its windows, then choose **Retry**.
 
 **Windows says it protected your PC, or macOS says it cannot check the app.** That is expected, as the app is not signed yet. [Install NexMap](install.md) says what to choose. NexMap [from the Microsoft Store](install.md#from-the-microsoft-store) opens without a warning.
 

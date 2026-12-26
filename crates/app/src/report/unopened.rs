@@ -66,22 +66,34 @@ fn is_due(drawn: &AtomicBool, told: &AtomicBool) -> bool {
 /// Shows the words with two buttons. True for the one that opens the page.
 #[cfg(windows)]
 fn ask() -> bool {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        IDYES, MB_ICONERROR, MB_SETFOREGROUND, MB_YESNO, MessageBoxW,
-    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{IDYES, MB_ICONERROR, MB_YESNO};
+    show(TITLE, WORDS, MB_YESNO | MB_ICONERROR) == IDYES
+}
+
+/// Says that this NexMap has to wait until another one is closed, before there is a window.
+/// True to try again. Only Windows can have two that keep lists of their own.
+pub fn waits_for_other() -> bool {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{IDRETRY, MB_ICONINFORMATION, MB_RETRYCANCEL};
+        const WORDS: &str = "The NexMap you had before is still open. Close all its windows, then choose Retry.\n\nYour projects, tasks, settings and unsaved work then come along to this one.";
+        show("NexMap", WORDS, MB_RETRYCANCEL | MB_ICONINFORMATION) == IDRETRY
+    }
+    #[cfg(not(windows))]
+    false
+}
+
+/// A window of the system. Gives the button that was chosen.
+#[cfg(windows)]
+fn show(title: &str, words: &str, style: u32) -> i32 {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MB_SETFOREGROUND, MessageBoxW};
     let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
-    let (words, title) = (wide(WORDS), wide(TITLE));
+    let (words, title) = (wide(words), wide(title));
     #[expect(unsafe_code, reason = "Windows has no other way to ask without a window of our own")]
     // SAFETY: both texts end in a zero and outlive the call, and no window owns it.
-    let answer = unsafe {
-        MessageBoxW(
-            std::ptr::null_mut(),
-            words.as_ptr(),
-            title.as_ptr(),
-            MB_YESNO | MB_ICONERROR | MB_SETFOREGROUND,
-        )
-    };
-    answer == IDYES
+    unsafe {
+        MessageBoxW(std::ptr::null_mut(), words.as_ptr(), title.as_ptr(), style | MB_SETFOREGROUND)
+    }
 }
 
 #[cfg(target_os = "macos")]
