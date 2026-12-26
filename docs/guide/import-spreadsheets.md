@@ -105,6 +105,8 @@ core-1,Gi1/0/1,fw-1,Gi0/2,Cat 6A,2 m,C-0001,blue
 core-1,Te1/1/1,fw-1,Te0/1,OM4,3 m,C-0002,
 ```
 
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/importcables-dark.webp"><img src="images/importcables-light.webp" alt="A list of cables being imported: three rows that become cables with both ends, kind, length and label, and two rows that are left out with the reason"></picture>
+
 | Field | Columns it finds by itself |
 | --- | --- |
 | **From device** (needed) | from device, from, device a, side a device, source, a |
