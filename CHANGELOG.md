@@ -19,6 +19,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   a rack. They go under what is drawn.
 - Thousands of devices came in as a ribbon eight wide, and **Arrange in rows** put them in one endless row.
   Both make a block about as wide as high.
+- **Tidy up** said "It is tidy already" while a link ran behind a device. It now takes such links round, as
+  **Arrange in rows** does too, and says so if one cannot get round. Both then show the whole drawing, clear
+  of the tools at the top.
 
 ## 0.5.0
 
