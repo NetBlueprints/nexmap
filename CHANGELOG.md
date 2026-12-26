@@ -6,16 +6,25 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 - **Put a logo on a project**: a picture for light backgrounds and one for dark, or only one of
   them, and the name of the organisation. Choose a file, drop it or paste it. PNG, JPG, WebP
-  and SVG. It stands on PDFs, rack drawings, install packets, pictures, blueprints, interactive
+  and SVG. **Logo…** is in the **…** menu of both designers. It stands on PDFs, rack drawings, install packets, pictures, blueprints, interactive
   pages and documentation, always in a place of its own. In NexMap it is beside the project's
   name, on its card and in a presentation.
 - **Logo** in the export window leaves it out. Labels have it only when you ask for it. A safe
   copy never does.
-- **Use for new projects** keeps a logo on this computer, and **Use the logo of another
-  project** copies one.
+- **Use for new projects** keeps a logo on this computer until you choose **Stop using it**,
+  and **Use the logo of another project** copies one.
 - **Pictures are read in a process of their own** that is stopped when it takes too long. Only
   pixels go into the project: no notes, places or scripts.
 - The preview of an install packet and of a rack drawing as PDF shows the page as it will be.
+
+### Fixed
+
+- The last column of cards in the library was cut off on Linux, where a window draws its own
+  shadow.
+- The word that a file is a copy of a project stayed in front of dialogs, also after it was put
+  right. It goes by itself now, and the library still offers **Make it separate**.
+- A scrollbar hid the ends of the shortcuts in the **…** menu.
+- Ctrl+Z in the library works while the details of a project are open.
 
 ## 0.5.0
 
