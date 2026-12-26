@@ -9,7 +9,7 @@ use resvg::{
 use crate::{
     ExportError,
     colour::WHITE,
-    draw::Drawing,
+    draw::{Affine, Drawing, Item},
     fonts::{self, Used},
     progress, svg,
 };
@@ -87,6 +87,9 @@ pub(crate) fn render(drawing: &Drawing, scale: f64) -> Result<(Pixmap, Plan), Ex
     // Units would be turned into pixels by the reader; here one unit is one pixel.
     let mut plain = drawing.clone();
     plain.unit = crate::draw::Unit::Pixel;
+    let (across, down) = (f64::from(plan.width) / width.max(1e-9), f64::from(plan.height) / height.max(1e-9));
+    let Rect { x, y, .. } = drawing.view;
+    measure(&mut plain.items, Affine([across, 0., 0., down, -x * across, -y * down]));
     let text = svg::write(&plain, svg::Fonts::Named);
     parts.next();
     let tree = usvg::Tree::from_str(&text, &options(used.covered())).map_err(|_| ExportError::Drawing)?;
@@ -99,6 +102,32 @@ pub(crate) fn render(drawing: &Drawing, scale: f64) -> Result<(Pixmap, Plan), Ex
     parts.next();
     resvg::render(&tree, Transform::from_scale(x as f32, y as f32), &mut pixels.as_mut());
     Ok((pixels, plan))
+}
+
+/// Makes the pictures in a drawing as large as they come out, and sets them on whole pixels.
+/// What draws them here looks at a few pixels for each it makes, so a picture made much
+/// smaller by it would come out ragged. `to` leads from the drawing to its pixels.
+fn measure(items: &mut [Item], to: Affine) {
+    for item in items {
+        match item {
+            Item::Group(group) => measure(&mut group.items, to.after(group.transform)),
+            Item::Image { at, href, .. } => {
+                let [a, b, c, d, e, f] = to.after(*at).0;
+                // Turned or mirrored, it does not lie on the pixels anyway.
+                if b.abs() > 1e-9 || c.abs() > 1e-9 || !(a > 0. && d > 0. && a.max(d) < 1e5) {
+                    continue;
+                }
+                let (w, h) = (a.round().max(1.), d.round().max(1.));
+                if let (Some(made), Some(back)) =
+                    (nexmap_images::to_measure(href, w as u32, h as u32), to.back())
+                {
+                    *href = made.into();
+                    *at = back.after(Affine([w, 0., 0., h, e.round(), f.round()]));
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 pub(crate) fn png(drawing: &Drawing, scale: f64) -> Result<(Vec<u8>, Plan), ExportError> {
@@ -146,11 +175,7 @@ pub(crate) fn decode(href: &str, width: f64, height: f64) -> Option<Pixels> {
     let (w, h) = (shape(width), shape(height));
     let drawing = Drawing {
         view: Rect { x: 0., y: 0., width: w, height: h },
-        items: vec![crate::draw::Item::Image {
-            at: crate::draw::Affine([w, 0., 0., h, 0., 0.]),
-            href: href.into(),
-            opacity: 1.,
-        }],
+        items: vec![Item::Image { at: Affine([w, 0., 0., h, 0., 0.]), href: href.into(), opacity: 1. }],
         ..Drawing::default()
     };
     let (pixels, _) = render(&drawing, 1.).ok()?;
@@ -173,6 +198,43 @@ mod tests {
     fn an_ordinary_picture_keeps_its_scale() {
         assert_eq!(plan(800., 600., 2.), Plan { width: 1600, height: 1200, scale: 2., reduced: false });
         assert!(plan(800., 600., 2.).note(2.).is_none());
+    }
+
+    /// The logo as it comes out of a picture is what is left of all its pixels.
+    #[test]
+    fn a_picture_drawn_much_smaller_stays_smooth_and_in_its_place() {
+        // Stripes of one pixel, clear between them, which come out as an even grey.
+        let stripes = image(900, 90, |x| if x % 2 == 0 { [0, 0, 0, 255] } else { [0; 4] });
+        let inner =
+            Item::Image { at: Affine([300., 0., 0., 30., 0., 0.]), href: stripes.into(), opacity: 1. };
+        let drawing = Drawing {
+            view: Rect { x: -10., y: 5., width: 200., height: 100. },
+            ground: Some(WHITE),
+            items: vec![Item::placed(Affine::place(20.3, 40.7, 0.37), None, vec![inner])],
+            ..Drawing::default()
+        };
+        for scale in [1., 2., 3.7] {
+            let (pixels, plan) = render(&drawing, scale).unwrap();
+            let k = plan.scale;
+            let at = |x: f64, y: f64| {
+                pixels.pixel(((x + 10.) * k) as u32, ((y - 5.) * k) as u32).map(|p| p.red()).unwrap()
+            };
+            for x in 24..125 {
+                let grey = at(f64::from(x), 46.);
+                assert!((90..170).contains(&grey), "{scale} {x} {grey}");
+            }
+            assert!(at(18., 46.) > 250 && at(134., 46.) > 250 && at(60., 54.) > 250, "{scale}");
+        }
+    }
+
+    fn image(width: u32, height: u32, colour: impl Fn(u32) -> [u8; 4]) -> String {
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        let mut pixels = Pixmap::new(width, height).unwrap();
+        for (i, p) in pixels.pixels_mut().iter_mut().enumerate() {
+            let [r, g, b, a] = colour(i as u32 % width);
+            *p = resvg::tiny_skia::ColorU8::from_rgba(r, g, b, a).premultiply();
+        }
+        format!("data:image/png;base64,{}", STANDARD.encode(pixels.encode_png().unwrap()))
     }
 
     #[test]

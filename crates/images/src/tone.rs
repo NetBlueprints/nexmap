@@ -105,8 +105,8 @@ fn outline(picture: &RgbaImage) -> Option<Vec<[u8; 4]>> {
     Some(shown.filter(|(x, y, _)| touches(*x, *y)).map(|(.., p)| p.0).collect())
 }
 
-/// Whether one colour can be told from another at a glance: by how light it is, or by a
-/// strong hue on a light ground, such as yellow on white.
+/// Whether one colour can be told from another at a glance, by how light each is. A hue alone
+/// does not do: bright yellow on white is lost in print and from a little way off.
 fn is_seen(colour: Rgb, ground: Rgb) -> bool {
     static LINEAR: LazyLock<[f64; 256]> = LazyLock::new(|| {
         std::array::from_fn(|i| {
@@ -119,7 +119,5 @@ fn is_seen(colour: Rgb, ground: Rgb) -> bool {
     };
     let (a, b) = (light(colour), light(ground));
     let ratio = (a.max(b) + 0.05) / (a.min(b) + 0.05);
-    let hue =
-        |c: Rgb| i32::from(c.into_iter().max().unwrap_or(0)) - i32::from(c.into_iter().min().unwrap_or(0));
-    ratio >= 2.1 || (ratio >= 1.25 && a.min(b) > 0.3 && (hue(colour) - hue(ground)).abs() > 110)
+    ratio >= 2.1
 }

@@ -12,7 +12,8 @@ use std::{
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use image::{DynamicImage, ImageFormat, Rgba, RgbaImage};
 use nexmap_images::{
-    Cancel, ImageError, LONGEST, MAX_BYTES, MOST_KEPT, OpenPicture, Picture, Source, take_in, worker,
+    Cancel, ImageError, LONGEST, MAX_BYTES, MOST_KEPT, OpenPicture, Picture, Source, take_in, to_measure,
+    worker,
 };
 
 const LIGHT: &[u8] = include_bytes!("pictures/kestrel-light.svg");
@@ -106,7 +107,7 @@ fn every_kind_is_taken_and_its_empty_margins_go() {
         let made = take(&packed(&bar([20, 40, 90, 255], [0; 4]), format)).unwrap();
         assert_eq!((made.width, made.height, made.notes.len()), (400, 100, 0), "{format:?}");
     }
-    // A solid ground is part of the picture, so a little of it stays.
+    // Of a white ground a little stays.
     let made = take(&packed(&bar([20, 40, 90, 255], [255; 4]), ImageFormat::Jpeg)).unwrap();
     assert!((416..=432).contains(&made.width) && (116..=132).contains(&made.height), "{made:?}");
     let made = take(LIGHT).unwrap();
@@ -121,6 +122,51 @@ fn every_kind_is_taken_and_its_empty_margins_go() {
     ]
     .concat();
     assert_eq!(take(&named).unwrap().id, made.id);
+}
+
+#[test]
+fn a_coloured_or_dark_ground_belongs_to_the_picture() {
+    for ground in [[123, 30, 58, 255], [11, 61, 145, 255], [0, 0, 0, 255], [225, 225, 225, 255]] {
+        let made = take(&packed(&bar([255; 4], ground), ImageFormat::Png)).unwrap();
+        assert_eq!((made.width, made.height), (600, 300), "{ground:?}");
+    }
+    // The clear room round such a square goes, and nearly white is as good as white.
+    let square = RgbaImage::from_fn(500, 500, |x, y| {
+        let inside = (100..400).contains(&x) && (100..400).contains(&y);
+        Rgba(match inside {
+            true if (200..300).contains(&x) => [255; 4],
+            true => [123, 30, 58, 255],
+            false => [0; 4],
+        })
+    });
+    let made = take(&packed(&square, ImageFormat::Png)).unwrap();
+    assert_eq!((made.width, made.height), (300, 300));
+    let made = take(&packed(&bar([20, 40, 90, 255], [246, 244, 241, 255]), ImageFormat::Png)).unwrap();
+    assert!(made.width < 440, "{}", made.width);
+    // One colour and nothing else is nothing to see.
+    assert_eq!(
+        take(&packed(&bar([9, 90, 9, 255], [9, 90, 9, 255]), ImageFormat::Png)),
+        Err(ImageError::Empty)
+    );
+}
+
+#[test]
+fn a_picture_made_to_measure_counts_every_pixel() {
+    // Stripes of one pixel: whatever only looks at some of them finds black or nothing.
+    let stripes = RgbaImage::from_fn(900, 90, |x, _| Rgba(if x % 2 == 0 { [0, 0, 0, 255] } else { [0; 4] }));
+    let href =
+        |p: &RgbaImage| format!("data:image/png;base64,{}", STANDARD.encode(packed(p, ImageFormat::Png)));
+    let made = to_measure(&href(&stripes), 131, 13).unwrap();
+    let bytes = STANDARD.decode(made.split_once(',').unwrap().1).unwrap();
+    let made = image::load_from_memory(&bytes).unwrap().into_rgba8();
+    assert_eq!(made.dimensions(), (131, 13));
+    assert!(made.pixels().all(|p| p.0[3].abs_diff(128) < 20 && p.0[..3] == [0; 3]));
+    // No smaller than it is, and nothing that is not one of ours.
+    assert!(
+        to_measure(&href(&stripes), 900, 90).is_none()
+            && to_measure("data:image/png;base64,AAAA", 9, 9).is_none()
+    );
+    assert!(to_measure(&href(&stripes), 0, 9).is_none());
 }
 
 #[test]
@@ -399,8 +445,9 @@ fn a_plate_stands_only_behind_what_would_be_lost() {
     assert!(plate([0, 0, 0, 255], NIGHT).is_some() && plate([0, 0, 0, 255], PAPER).is_none());
     // Half clear black on white is grey, and on black it is nothing.
     assert!(plate([0, 0, 0, 120], PAPER).is_none() && plate([0, 0, 0, 90], NIGHT).is_some());
-    // Yellow is light, and still easy to see on white.
-    assert!(plate([255, 200, 0, 255], PAPER).is_none());
+    // Bright yellow is lost on white, and orange is not.
+    assert!(plate([255, 220, 60, 255], PAPER).is_some_and(|p| p[0] < 80));
+    assert!(plate([234, 88, 12, 255], PAPER).is_none() && plate([255, 220, 60, 255], NIGHT).is_none());
     // Black on the blue of a blueprint, and navy on black, are too close.
     assert!(
         plate([0, 0, 0, 255], [0x12, 0x3e, 0x6b]).is_some() && plate([26, 58, 138, 255], NIGHT).is_some()

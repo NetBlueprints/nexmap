@@ -24,6 +24,27 @@ impl Affine {
         Self([scale, 0., 0., scale, x, y])
     }
 
+    /// This, applied to what another gives.
+    pub(crate) fn after(&self, first: Self) -> Self {
+        let ([a, b, c, d, e, f], [g, h, i, j, k, l]) = (self.0, first.0);
+        Self([
+            a * g + c * h,
+            b * g + d * h,
+            a * i + c * j,
+            b * i + d * j,
+            a * k + c * l + e,
+            b * k + d * l + f,
+        ])
+    }
+
+    /// What undoes this. `None` when it flattens everything.
+    pub(crate) fn back(&self) -> Option<Self> {
+        let [a, b, c, d, e, f] = self.0;
+        let area = a * d - b * c;
+        let undone = Self([d, -b, -c, a, c * f - d * e, b * e - a * f].map(|n| n / area));
+        (area.is_normal() && undone.0.iter().all(|n| n.is_finite())).then_some(undone)
+    }
+
     pub fn apply(&self, p: Point) -> Point {
         let [a, b, c, d, e, f] = self.0;
         Point { x: a * p.x + c * p.y + e, y: b * p.x + d * p.y + f }

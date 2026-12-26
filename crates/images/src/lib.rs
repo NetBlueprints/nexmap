@@ -38,7 +38,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use sha2::{Digest as _, Sha256};
 
 pub use image::{Frame, RgbaImage};
-pub use open::OpenPicture;
+pub use open::{OpenPicture, to_measure};
 pub use tone::Rgb;
 
 /// The largest file, in bytes.

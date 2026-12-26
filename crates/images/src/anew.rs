@@ -10,11 +10,14 @@ use crate::{LONGEST, MOST_KEPT, check::Kind};
 const FAINT: u8 = 8;
 /// A photograph's plain ground is never quite plain, least of all beside letters.
 const UNEVEN: u8 = 24;
+/// From here on a ground is paper. A darker or coloured one belongs to the picture.
+const WHITE: u8 = 236;
 /// Up to this a picture is kept without any loss. Drawings and letters are far below it.
 const SMALL: usize = 160 * 1024;
 
-/// The box round everything that differs from the background: clear, or the one colour
-/// that all four corners have. `None` when nothing does.
+/// The box round everything that differs from an empty background: a clear one, or a white
+/// one in all four corners. Any other colour is part of the picture, such as the red square
+/// round a white letter, and stays whole. `None` when there is nothing to see at all.
 pub(crate) fn content(picture: &RgbaImage) -> Option<[u32; 4]> {
     let (w, h) = picture.dimensions();
     let (right, bottom) = (w.checked_sub(1)?, h.checked_sub(1)?);
@@ -40,8 +43,10 @@ pub(crate) fn content(picture: &RgbaImage) -> Option<[u32; 4]> {
     if !solid {
         return Some([l, t, r - l + 1, b - t + 1]);
     }
-    // A solid ground is part of the picture. A little of it stays, or on another colour
-    // the letters would touch the edge.
+    if corner.0[..3].iter().any(|c| *c < WHITE) {
+        return Some([0, 0, w, h]);
+    }
+    // A little of the paper stays, or on another colour the letters would touch the edge.
     let room = ((r - l + 1).min(b - t + 1) / 8).max(1);
     let (l, t) = (l.saturating_sub(room), t.saturating_sub(room));
     let (r, b) = ((r + room).min(right), (b + room).min(bottom));
@@ -69,18 +74,26 @@ pub(crate) fn fit(picture: &RgbaImage, width: u32, height: u32) -> RgbaImage {
     if scale >= 1. {
         return picture.clone();
     }
+    let side = |n: u32| ((f64::from(n) * scale).round() as u32).max(1);
+    squeeze(picture, side(w), side(h))
+}
+
+/// The same to exactly this size. Every pixel of the picture counts for what comes out, so
+/// thin lines and small letters stay smooth.
+pub(crate) fn squeeze(picture: &RgbaImage, width: u32, height: u32) -> RgbaImage {
+    let (w, h) = picture.dimensions();
+    let scale = (f64::from(width) / f64::from(w)).max(f64::from(height) / f64::from(h));
     // Whole steps first, which cost little, and leave twice as much as is wanted.
     let step = (0.5 / scale).floor() as u32;
     let coarse = (step > 1).then(|| shrink(picture, step));
     let picture = coarse.as_ref().unwrap_or(picture);
-    let side = |n: u32| ((f64::from(n) * scale).round() as u32).max(1);
     let deep =
         image::ImageBuffer::<Rgba<u16>, Vec<u16>>::from_fn(picture.width(), picture.height(), |x, y| {
             let [r, g, b, a] = picture.get_pixel(x, y).0;
             let part = |c: u8| u16::from(c) * u16::from(a);
             Rgba([part(r), part(g), part(b), u16::from(a) * 255])
         });
-    let small = imageops::resize(&deep, side(w), side(h), imageops::FilterType::CatmullRom);
+    let small = imageops::resize(&deep, width, height, imageops::FilterType::CatmullRom);
     RgbaImage::from_fn(small.width(), small.height(), |x, y| plain(small.get_pixel(x, y).0.map(f32::from)))
 }
 
