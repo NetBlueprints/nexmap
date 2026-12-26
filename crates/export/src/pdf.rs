@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use nexmap_art::Rgb;
 use nexmap_model::Rect;
+use nexmap_picture::Room;
 use pdf_writer::{
     Content, Filter, Finish, Name, Pdf, Ref, Str, TextStr,
     types::{
@@ -36,11 +37,17 @@ struct Writer {
     /// Opacity in thousandths, as (fill, stroke).
     fades: BTreeSet<(u16, u16)>,
     images: HashMap<String, (usize, Option<raster::Pixels>)>,
+    room: Room,
 }
 
 /// Page after page of drawings.
 pub(crate) fn write(pages: &[Drawing], meta: &Meta) -> Vec<u8> {
-    let mut writer = Writer { glyphs: BTreeMap::new(), fades: BTreeSet::new(), images: HashMap::new() };
+    let mut writer = Writer {
+        glyphs: BTreeMap::new(),
+        fades: BTreeSet::new(),
+        images: HashMap::new(),
+        room: Room::default(),
+    };
     let mut symbols: BTreeMap<&str, Vec<u8>> = BTreeMap::new();
     let mut parts = progress::stage(pages.len());
     let contents: Vec<Vec<u8>> = pages
@@ -304,7 +311,7 @@ impl Writer {
                 let (n, pixels) = self
                     .images
                     .entry(href.to_string())
-                    .or_insert_with(|| (count, raster::decode(href, a.hypot(b), d.hypot(e))));
+                    .or_insert_with(|| (count, raster::decode(href, a.hypot(b), d.hypot(e), &mut self.room)));
                 if pixels.is_none() {
                     return;
                 }

@@ -433,6 +433,14 @@ pub(crate) fn scene<'a>(document: &'a Document, options: &DiagramOptions) -> Sce
 
     let mut notes = Vec::new();
     let objects = self::notes::draw(document, options, &look, floor, &placed, &by_id);
+    if objects.left_out > 0 {
+        notes.push(format!(
+            "{} in this design cannot be shown and {} left out. The project file still has {}.",
+            names::plural(objects.left_out, "picture"),
+            if objects.left_out == 1 { "is" } else { "are" },
+            if objects.left_out == 1 { "it" } else { "them" },
+        ));
+    }
     let cables = links::draw(&links::Input {
         document,
         links: &shown_links,

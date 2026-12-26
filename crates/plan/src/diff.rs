@@ -9,6 +9,7 @@
 //! match is certain.
 
 use std::{
+    cell::RefCell,
     collections::{HashMap, HashSet},
     fmt::{Display, Write as _},
 };
@@ -309,6 +310,8 @@ struct Side<'a> {
     places: Option<HashMap<Id, Id>>,
     /// What the lengths of cables are shown in.
     unit: LengthUnit,
+    /// Places in full, each worked out once: many things may be in one.
+    paths: RefCell<HashMap<Id, String>>,
 }
 
 /// An id that went away gets a mark no real id has, so it equals nothing.
@@ -321,7 +324,8 @@ fn mapped(map: &Option<HashMap<Id, Id>>, id: &Id) -> String {
 
 impl<'a> Side<'a> {
     fn new(doc: &'a Document) -> Self {
-        Self { doc, devices: None, racks: None, places: None, unit: LengthUnit::default() }
+        let unit = LengthUnit::default();
+        Self { doc, devices: None, racks: None, places: None, unit, paths: RefCell::default() }
     }
 
     fn device_name(&self, id: &Id) -> String {
@@ -384,8 +388,9 @@ impl<'a> Side<'a> {
     fn place(&self, id: &Option<Id>, text: &Option<String>) -> (String, String) {
         match id {
             Some(id) => {
-                let path = location_path(self.doc, id);
-                (format!("\u{1}{}", mapped(&self.places, id)), or(&path, "(missing location)"))
+                let mut paths = self.paths.borrow_mut();
+                let path = paths.entry(id.clone()).or_insert_with(|| location_path(self.doc, id));
+                (format!("\u{1}{}", mapped(&self.places, id)), or(path, "(missing location)"))
             }
             None => (opt(text).to_owned(), opt(text).to_owned()),
         }
@@ -901,12 +906,14 @@ fn code(text: &str) -> String {
     format!("`{}`", text.replace('`', "'").replace("\r\n", " ").replace(['\n', '\r'], " "))
 }
 
-/// A quoted cell where needed. One that a spreadsheet would run as a formula gets a
-/// leading quote mark.
+/// A quoted cell where needed, which a spreadsheet shows as text.
 fn csv_cell(text: &str) -> String {
-    let guard = if text.starts_with(['=', '+', '-', '@', '\t', '\r']) { "'" } else { "" };
-    let text = format!("{guard}{text}");
-    if text.contains(['"', ',', '\n', '\r']) { format!("\"{}\"", text.replace('"', "\"\"")) } else { text }
+    let text = guard_cell(text);
+    if text.contains(['"', ',', '\n', '\r', ';', '\t']) {
+        format!("\"{}\"", text.replace('"', "\"\""))
+    } else {
+        text
+    }
 }
 
 #[cfg(test)]
@@ -1243,16 +1250,37 @@ mod tests {
     }
 
     #[test]
+    fn many_places_inside_each_other_are_compared_quickly() {
+        let mut doc = Document::new("deep");
+        for n in 0..20_000 {
+            doc.locations.insert(Location {
+                id: format!("p{n}").as_str().into(),
+                parent_id: Some(format!("p{}", n + 1).as_str().into()),
+                ..Location::new(format!("R{n}"), LocationKind::Room)
+            });
+        }
+        let began = std::time::Instant::now();
+        let moved = edited(&doc, |doc| {
+            doc.locations.update("p0", |l| l.parent_id = Some("p9".into()));
+        });
+        let fields = &moved.entries[0].fields[0];
+        assert!(fields.before.starts_with("…/R32/") && fields.before.ends_with("/R1"), "{}", fields.before);
+        assert!(began.elapsed().as_secs() < 5, "{:?}", began.elapsed());
+    }
+
+    #[test]
     fn csv_cells_are_quoted_and_cannot_run_as_formulas() {
         let doc = design("switch:core", "");
         let d = edited(&doc, |doc| {
             doc.devices.update("core", |d| d.notes = Some("say \"hi\", ok".into()));
             add(doc, DeviceType::Switch, "=cmd()");
+            add(doc, DeviceType::Switch, "x;=cmd()");
         });
         assert_eq!(
             d.to_csv(),
             "kind,change,name,field,before,after\r\n\
              device,added,'=cmd(),,,\r\n\
+             device,added,\"x;'=cmd()\",,,\r\n\
              device,changed,core,Notes,,\"say \"\"hi\"\", ok\""
         );
     }

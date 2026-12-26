@@ -207,6 +207,7 @@ impl Canvas {
         settings::observe(cx, |this, cx| {
             (this.minimap, this.grid_snap) = settings::with(cx, |s| (s.minimap, s.snap));
         });
+        cx.on_release(|this, cx| this.pictures.borrow_mut().clear(cx)).detach();
         let (minimap, grid_snap) = settings::with(cx, |s| (s.minimap, s.snap));
         let scene = Rc::new(Scene::new(session.read(cx).document(), Plane::Flat));
         Self {
@@ -1296,6 +1297,11 @@ impl Canvas {
     }
 
     /// Puts a copied picture, such as a floor plan, under the drawing.
+    /// How many pictures have turned out not to be fit to show. For tests.
+    pub fn refused_pictures(&self) -> usize {
+        self.pictures.borrow().refused()
+    }
+
     fn paste_picture(&mut self, at: Point, cx: &mut Context<Self>) {
         let Some(item) = cx.read_from_clipboard() else { return };
         let picture = item.entries().iter().find_map(|e| match e {
@@ -1681,7 +1687,7 @@ impl Render for Canvas {
                             paint(
                                 &look,
                                 &mut sprites.borrow_mut(),
-                                &mut pictures.borrow_mut(),
+                                &pictures,
                                 bounds,
                                 window,
                                 cx,

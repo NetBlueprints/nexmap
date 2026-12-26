@@ -50,7 +50,7 @@ fn full() -> Value {
         blank(8),
         json!({
             "devices": [
-                device("a", json!({"ru": 2000, "ruSpan": 1500, "iconScale": 9, "height": 0, "x": -50000, "rackId": "r",
+                device("a", json!({"ru": 2000, "ruSpan": 60, "iconScale": 9, "height": 0, "x": -50000, "rackId": "r",
                     "managementIp": "10.0.0.1", "locked": true, "ratedPhases": 3, "extra": {"mine": [1, null]},
                     "interfaces": [{"id": "i", "name": "ge-0/0/0", "ip": "10.0.0.1/24", "vlan": 10, "future": 1.5}]})),
                 device("b", json!({"type": "quantum-switch", "width": -20, "status": "mothballed"}))
@@ -603,4 +603,22 @@ fn only_a_design_that_uses_the_newest_format_is_written_in_it() {
     assert_eq!(format(&document), (json!(9), json!(8)));
     document.locations.retain(|_| false);
     assert_eq!(format(&document), (json!(8), json!(null)));
+}
+
+#[test]
+fn a_device_higher_than_any_cabinet_is_limited_and_the_person_is_told() {
+    let devices = json!([
+        device("tall", json!({"rackId": "r", "ru": 1, "ruSpan": 1000, "later": 7})),
+        device("real", json!({"rackId": "r", "ru": 1, "ruSpan": 48})),
+        device("text", json!({"ruSpan": "2"})),
+        device("strip", json!({"rackId": "r", "ru": 1, "ruSpan": 1000, "mount": "rail"})),
+    ]);
+    let opened = open(&with(blank(8), json!({"devices": devices})));
+    let span = |id: &str| opened.document.devices.get(id).unwrap().ru_span;
+    assert_eq!((span("tall"), span("real"), span("text")), (Some(Device::MAX_UNITS), Some(48), Some(2)));
+    assert_eq!(span("strip"), Some(Rack::MAX_UNITS), "a strip can be as high as its rack");
+    assert!(opened.repairs.iter().any(|r| r == "1 position or size was out of range and was limited"));
+    // What is not known here stays.
+    assert_eq!(opened.document.devices.get("tall").unwrap().other["later"], json!(7));
+    assert!(open(&serde_json::from_str(&to_json(&opened.document).unwrap()).unwrap()).repairs.is_empty());
 }

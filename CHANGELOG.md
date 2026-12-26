@@ -8,6 +8,11 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 - With **Once a day**, GitHub was asked at every start, and the window with what is new never came.
 - A double click on a project's card opened the project and **Add a device** as well.
+- A project or a picture that somebody made to do harm could close NexMap, keep it busy without
+  end or use up the memory. Such a picture is now left out and stays in the file, with a word in
+  its place. Nothing could be read or changed that way.
+- A CSV file could still begin a formula inside a cell, in spreadsheets that split at semicolons.
+- Comparing designs with very many places inside each other took minutes.
 
 ## 0.5.0
 

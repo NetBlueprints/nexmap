@@ -3,7 +3,10 @@
 //! was taken comes along. What is already in a design may have been put there by another
 //! program, so it is looked at again before it is drawn.
 
+mod aside;
 mod cost;
+mod gif;
+mod look;
 
 use std::{
     borrow::Cow,
@@ -12,15 +15,23 @@ use std::{
         Arc, LazyLock, Mutex,
         atomic::{AtomicU64, Ordering},
     },
-    thread,
 };
 
-use base64::{Engine as _, engine::general_purpose::STANDARD};
-use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, codecs::jpeg::JpegEncoder, imageops};
+use base64::{
+    Engine as _, alphabet,
+    engine::general_purpose::{GeneralPurpose, GeneralPurposeConfig, STANDARD},
+};
+use image::{
+    DynamicImage, ImageDecoder, ImageEncoder as _, ImageFormat, ImageReader, RgbaImage,
+    codecs::{jpeg::JpegEncoder, png, webp::WebPDecoder},
+    imageops,
+};
 use resvg::{tiny_skia, usvg};
 
 /// Pixels in a picture, which decide how much memory it takes to open.
 pub const MAX_PIXELS: u64 = 100_000_000;
+/// Pixels that all pictures of a design take together while they are shown.
+pub const MAX_SHOWN: u64 = 200_000_000;
 /// How deeply the parts of a drawing may be nested.
 pub const MAX_DEPTH: usize = 512;
 
@@ -41,6 +52,10 @@ pub enum PictureError {
     TooDeep,
     #[error("This drawing has more effects than can be drawn in good time. Save it as a PNG and use that.")]
     TooSlow,
+    #[error("Parts of this drawing are too far apart to be drawn. Save it as a PNG and use that.")]
+    TooFar,
+    #[error("There are too many large pictures in this design to show this one too.")]
+    NoRoom,
 }
 
 /// The longest side a picture is kept at. A floor plan is still sharp at this size.
@@ -51,8 +66,21 @@ const LARGE: usize = 3 * 1024 * 1024;
 const QUALITY: u8 = 88;
 /// How large a picture is on the canvas: the longest side, in units of the drawing.
 const ON_CANVAS: (f64, f64) = (160., 1200.);
-/// A drawing may nest deeply, and reading it follows it down.
-const STACK: usize = 64 * 1024 * 1024;
+/// The longest side a drawing is made into pixels at.
+const SHARPEST: f64 = 8192.;
+/// The most memory one picture may ask for while it is unpacked, in bytes. The largest there
+/// may be, with the deepest colours, needs less.
+const UNPACKED: u64 = 1024 * 1024 * 1024;
+/// Pixels that may be in memory while a drawing is made into some.
+const ROOM: f64 = 200e6;
+
+const LENIENT: GeneralPurpose = GeneralPurpose::new(
+    &alphabet::STANDARD,
+    GeneralPurposeConfig::new()
+        .with_encode_padding(false)
+        .with_decode_padding_mode(base64::engine::DecodePaddingMode::Indifferent)
+        .with_decode_allow_trailing_bits(true),
+);
 
 /// A picture ready to go into a design.
 #[derive(Clone, Debug, PartialEq)]
@@ -112,13 +140,15 @@ fn is_svg(bytes: &[u8]) -> bool {
     }
 }
 
-/// Reads a PNG, JPG, WebP, GIF or SVG picture.
+/// Reads a PNG, JPG, WebP, GIF or SVG picture. It may take a while.
 pub fn read(bytes: &[u8]) -> Result<Picture, PictureError> {
-    match raster(bytes) {
-        Some(format) => read_pixels(bytes, format).map(Made::into_picture),
-        None if is_svg(bytes) => read_svg(bytes).map(Made::into_picture),
+    let bytes = bytes.to_vec();
+    let made = match raster(&bytes) {
+        Some(format) => aside::run(false, move || read_pixels(&bytes, format)),
+        None if is_svg(&bytes) => aside::run(true, move || redraw(&bytes)),
         None => Err(PictureError::Unknown),
-    }
+    };
+    made.map(Made::into_picture)
 }
 
 /// A picture made afresh.
@@ -141,14 +171,27 @@ impl Made {
     }
 }
 
-fn read_pixels(bytes: &[u8], format: ImageFormat) -> Result<Made, PictureError> {
+/// Unpacks a picture, or the first frame of one that moves.
+fn unpack(bytes: &[u8], format: ImageFormat) -> Result<DynamicImage, PictureError> {
     let damaged = |_| PictureError::Damaged;
+    if format == ImageFormat::Gif && gif::contents(bytes).is_some_and(|gif| !gif.fits) {
+        return Err(PictureError::Damaged);
+    }
     let mut decoder = ImageReader::with_format(Cursor::new(bytes), format).into_decoder().map_err(damaged)?;
     check_sides(decoder.dimensions())?;
+    let mut limits = image::Limits::no_limits();
+    limits.max_alloc = Some(UNPACKED);
+    decoder.set_limits(limits).map_err(damaged)?;
     // Photographs often lie on their side, with a note saying which way is up.
     let turned = decoder.orientation().map_err(damaged)?;
     let mut picture = DynamicImage::from_decoder(decoder).map_err(damaged)?;
     picture.apply_orientation(turned);
+    Ok(picture)
+}
+
+fn read_pixels(bytes: &[u8], format: ImageFormat) -> Result<Made, PictureError> {
+    let damaged = |_| PictureError::Damaged;
+    let mut picture = unpack(bytes, format)?;
 
     let mut notes = Vec::new();
     let (width, height) = (picture.width(), picture.height());
@@ -160,7 +203,7 @@ fn read_pixels(bytes: &[u8], format: ImageFormat) -> Result<Made, PictureError> 
             picture.height()
         ));
     }
-    if format == ImageFormat::Gif && moves(bytes) {
+    if moves(bytes, format) {
         notes.push("It moves. Only its first frame is used.".into());
     }
     let clear = picture.color().has_alpha() && picture.to_rgba8().pixels().any(|p| p.0[3] < 255);
@@ -201,11 +244,13 @@ fn pixels_of(bytes: &[u8], format: ImageFormat) -> Result<u64, PictureError> {
     check_sides(reader.into_dimensions().map_err(|_| PictureError::Damaged)?)
 }
 
-/// Whether a GIF has a second frame.
-fn moves(bytes: &[u8]) -> bool {
-    use image::AnimationDecoder as _;
-    image::codecs::gif::GifDecoder::new(Cursor::new(bytes))
-        .is_ok_and(|gif| gif.into_frames().take(2).filter(Result::is_ok).count() > 1)
+/// Whether it has a second frame.
+fn moves(bytes: &[u8], format: ImageFormat) -> bool {
+    match format {
+        ImageFormat::Gif => gif::contents(bytes).is_some_and(|gif| gif.moves),
+        ImageFormat::WebP => WebPDecoder::new(Cursor::new(bytes)).is_ok_and(|webp| webp.has_animation()),
+        _ => false,
+    }
 }
 
 fn embed(kind: &str, bytes: &[u8]) -> String {
@@ -215,29 +260,37 @@ fn embed(kind: &str, bytes: &[u8]) -> String {
 static FONTS: LazyLock<Arc<usvg::fontdb::Database>> = LazyLock::new(|| {
     let mut fonts = usvg::fontdb::Database::new();
     fonts.load_system_fonts();
+    // For words that ask for a font that is not here. Left to itself, the reader may take one
+    // that only has signs.
+    let here = |names: &[&'static str]| {
+        let has = |name: &&&str| fonts.faces().any(|f| f.families.iter().any(|(family, _)| family == **name));
+        names.iter().find(has).copied()
+    };
+    let sans = ["Arial", "Helvetica", "Liberation Sans", "DejaVu Sans", "Noto Sans", "Segoe UI"];
+    let serif = ["Times New Roman", "Times", "Liberation Serif", "DejaVu Serif", "Noto Serif"];
+    let mono = ["Courier New", "Courier", "Liberation Mono", "DejaVu Sans Mono", "Noto Sans Mono"];
+    let (sans, serif, mono) = (here(&sans), here(&serif), here(&mono));
+    if let Some(name) = sans {
+        fonts.set_sans_serif_family(name);
+    }
+    if let Some(name) = serif.or(sans) {
+        fonts.set_serif_family(name);
+    }
+    if let Some(name) = mono.or(sans) {
+        fonts.set_monospace_family(name);
+    }
     Arc::new(fonts)
 });
 
-/// Draws an SVG out again from its shapes. Only shapes, colours and embedded pictures
-/// survive that: scripts, links and anything that would be fetched have no place to go.
-fn read_svg(bytes: &[u8]) -> Result<Made, PictureError> {
-    let bytes = bytes.to_vec();
-    thread::Builder::new()
-        .stack_size(STACK)
-        .spawn(move || redraw(&bytes))
-        .map_err(|_| PictureError::Damaged)?
-        .join()
-        .map_err(|_| PictureError::Damaged)?
-}
-
 /// Reads a drawing, with everything in it that would be unsafe or endless to draw
-/// refused.
+/// refused. Only shapes, colours and embedded pictures survive that: scripts, links and
+/// anything that would be fetched have no place to go.
 fn open_svg(bytes: &[u8]) -> Result<usvg::Tree, PictureError> {
     let text = decode(bytes);
     check_depth(&text)?;
+    look::check(&text)?;
     let refused = Arc::new(Mutex::new(None));
-    let mut options =
-        usvg::Options { image_href_resolver: resolver(true, refused.clone()), ..Default::default() };
+    let mut options = usvg::Options { image_href_resolver: resolver(refused.clone()), ..Default::default() };
     if text.contains("<text") {
         options.fontdb = FONTS.clone();
     }
@@ -245,7 +298,8 @@ fn open_svg(bytes: &[u8]) -> Result<usvg::Tree, PictureError> {
     if let Some(why) = refused.lock().ok().and_then(|mut why| why.take()) {
         return Err(why);
     }
-    if cost::is_fair(&tree) { Ok(tree) } else { Err(PictureError::TooSlow) }
+    cost::check(&tree)?;
+    Ok(tree)
 }
 
 fn check_depth(text: &str) -> Result<(), PictureError> {
@@ -253,41 +307,30 @@ fn check_depth(text: &str) -> Result<(), PictureError> {
 }
 
 /// Finds the pictures inside a drawing. Links lead nowhere, so nothing is fetched. Ones
-/// that are too large are left out, and `refused` says why. With `afresh`, photographs
-/// are made again, without what they say about themselves.
-fn resolver(afresh: bool, refused: Arc<Mutex<Option<PictureError>>>) -> usvg::ImageHrefResolver<'static> {
+/// that are too large are left out, and `refused` says why. Photographs are made again,
+/// without what they say about themselves.
+fn resolver(refused: Arc<Mutex<Option<PictureError>>>) -> usvg::ImageHrefResolver<'static> {
     let seen = AtomicU64::new(0);
     let look = move |data: Arc<Vec<u8>>, options: &usvg::Options| -> Result<usvg::ImageKind, PictureError> {
         let Some(format) = raster(&data) else {
             if !is_svg(&data) {
                 return Err(PictureError::Damaged);
             }
-            check_depth(&decode(&data))?;
+            let text = decode(&data);
+            check_depth(&text)?;
+            look::check(&text)?;
             let tree = usvg::Tree::from_data_nested(&data, options).map_err(|_| PictureError::Damaged)?;
-            return if cost::is_fair(&tree) {
-                Ok(usvg::ImageKind::SVG(tree))
-            } else {
-                Err(PictureError::TooSlow)
-            };
+            cost::check(&tree)?;
+            return Ok(usvg::ImageKind::SVG(tree));
         };
         let pixels = pixels_of(&data, format)?;
         // One picture may be shown many times over, and is read again for each.
-        if afresh && seen.fetch_add(pixels, Ordering::Relaxed) + pixels > MAX_PIXELS {
+        if seen.fetch_add(pixels, Ordering::Relaxed) + pixels > MAX_PIXELS {
             return Err(PictureError::TooMuch);
         }
-        let (format, data) = if afresh {
-            let made = read_pixels(&data, format)?;
-            let format = if made.kind == "image/jpeg" { ImageFormat::Jpeg } else { ImageFormat::Png };
-            (format, Arc::new(made.bytes))
-        } else {
-            (format, data)
-        };
-        Ok(match format {
-            ImageFormat::Jpeg => usvg::ImageKind::JPEG(data),
-            ImageFormat::Gif => usvg::ImageKind::GIF(data),
-            ImageFormat::WebP => usvg::ImageKind::WEBP(data),
-            _ => usvg::ImageKind::PNG(data),
-        })
+        let made = read_pixels(&data, format)?;
+        let data = Arc::new(made.bytes);
+        Ok(if made.kind == "image/jpeg" { usvg::ImageKind::JPEG(data) } else { usvg::ImageKind::PNG(data) })
     };
     usvg::ImageHrefResolver {
         resolve_data: Box::new(move |_, data, options| {
@@ -306,22 +349,224 @@ fn resolver(afresh: bool, refused: Arc<Mutex<Option<PictureError>>>) -> usvg::Im
     }
 }
 
-/// For drawing a design with `usvg`: its pictures, without any that would take too much
-/// memory or time.
-pub fn safe_resolver() -> usvg::ImageHrefResolver<'static> {
-    resolver(false, Arc::default())
+/// For drawing a design with `usvg`: only pictures that [`to_draw`] has made into a PNG.
+pub fn own_resolver() -> usvg::ImageHrefResolver<'static> {
+    usvg::ImageHrefResolver {
+        resolve_data: Box::new(|_, data, _| {
+            (raster(&data) == Some(ImageFormat::Png)).then_some(usvg::ImageKind::PNG(data))
+        }),
+        resolve_string: Box::new(|_, _| None),
+    }
 }
 
-/// A picture of a design, ready to be drawn, with its kind. `None` when it is damaged, or
-/// would take too much memory or time. Drawings are slow to look through, so call this for
-/// them where waiting is fine.
-pub fn to_draw(bytes: &[u8]) -> Option<(&'static str, Cow<'_, [u8]>)> {
-    let Some(format) = raster(bytes) else {
-        let made = is_svg(bytes).then(|| read_svg(bytes).ok()).flatten()?;
-        return Some((made.kind, made.bytes.into()));
+/// The bytes in an address such as `data:image/png;base64,…`. `None` for anything else.
+pub fn embedded(href: &str) -> Option<Vec<u8>> {
+    let (kind, data) = href.trim_start().split_once(',')?;
+    let kind = kind.to_ascii_lowercase();
+    if !kind.starts_with("data:image/") {
+        return None;
+    }
+    if !kind.trim_end().ends_with(";base64") {
+        return Some(unescape(data));
+    }
+    let plain = |c: u8| match c {
+        // The form for addresses is read too.
+        b'-' => b'+',
+        b'_' => b'/',
+        c => c,
     };
-    pixels_of(bytes, format).ok()?;
-    Some((format.to_mime_type(), Cow::Borrowed(bytes)))
+    let data: Vec<u8> = data.bytes().filter(|c| !c.is_ascii_whitespace() && *c != b'=').map(plain).collect();
+    LENIENT.decode(data).ok()
+}
+
+/// Text as addresses carry it, with `%3C` for `<`.
+fn unescape(text: &str) -> Vec<u8> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while let Some(&c) = bytes.get(at) {
+        let code =
+            text.get(at + 1..at + 3).filter(|_| c == b'%').and_then(|n| u8::from_str_radix(n, 16).ok());
+        out.push(code.unwrap_or(c));
+        at += if code.is_some() { 3 } else { 1 };
+    }
+    out
+}
+
+/// Plain pixels: red, green, blue and how solid, for each.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pixels {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+impl Pixels {
+    pub fn count(&self) -> u64 {
+        u64::from(self.width) * u64::from(self.height)
+    }
+
+    /// As a PNG, made quickly rather than small. `None` if there is something wrong with it.
+    pub fn to_png(&self) -> Option<Vec<u8>> {
+        let mut out = Vec::new();
+        png::PngEncoder::new_with_quality(&mut out, png::CompressionType::Fast, png::FilterType::Sub)
+            .write_image(&self.rgba, self.width, self.height, image::ExtendedColorType::Rgba8)
+            .ok()?;
+        Some(out)
+    }
+}
+
+/// What a picture is wanted for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Use {
+    /// To be looked at from near and far.
+    Screen,
+    /// To fill so many pixels, and no more.
+    Print { width: f64, height: f64 },
+}
+
+/// Draws an SVG for a place in a larger picture, so many pixels wide and high, that begins
+/// within the first pixel at `x` and `y`. Put there as it is, it looks as if it had been drawn
+/// with the rest. `None` if it is no drawing, or takes more than `most` pixels.
+pub fn to_fit(bytes: &[u8], [x, y, width, height]: [f64; 4], most: u64) -> Option<Pixels> {
+    let sides = [(x + width).ceil(), (y + height).ceil()];
+    let fits = sides.iter().all(|n| (1. ..=2. * SHARPEST).contains(n)) && width > 0. && height > 0.;
+    if raster(bytes).is_some() || !is_svg(bytes) || !fits || sides[0] * sides[1] > most as f64 {
+        return None;
+    }
+    let bytes = bytes.to_vec();
+    aside::run(true, move || {
+        let tree = open_svg(&bytes)?;
+        if sides[0] * sides[1] > ROOM / cost::layers(&tree) {
+            return Err(PictureError::TooSlow);
+        }
+        let size = tree.size();
+        let at = tiny_skia::Transform::from_row(
+            width as f32 / size.width(),
+            0.,
+            0.,
+            height as f32 / size.height(),
+            x as f32,
+            y as f32,
+        );
+        let [w, h] = sides.map(|n| n as u32);
+        let mut pixels = tiny_skia::Pixmap::new(w, h).ok_or(PictureError::Damaged)?;
+        resvg::render(&tree, at, &mut pixels.as_mut());
+        Ok(Pixels { width: w, height: h, rgba: pixels.take_demultiplied() })
+    })
+    .ok()
+}
+
+/// A picture of a design as plain pixels, at most `most` of them. An SVG is drawn, and one that
+/// moves stands still. It may take a while, so call this for something that can wait.
+pub fn to_draw(bytes: &[u8], wanted: Use, most: u64) -> Result<Pixels, PictureError> {
+    if most == 0 {
+        return Err(PictureError::NoRoom);
+    }
+    let bytes = bytes.to_vec();
+    match raster(&bytes) {
+        Some(format) => aside::run(false, move || {
+            pixels_of(&bytes, format)?;
+            Ok(fitted(unpack(&bytes, format)?, wanted, most))
+        }),
+        None if is_svg(&bytes) => aside::run(true, move || {
+            let tree = open_svg(&bytes)?;
+            let (width, height) = (f64::from(tree.size().width()), f64::from(tree.size().height()));
+            let scale = match wanted {
+                // Twice as large as it says, or as a screen shows it.
+                Use::Screen => 2f64.max(2048. / width.max(height)),
+                // Finer than the paper, so that what is thin stays sharp.
+                Use::Print { width: w, height: h } => 2. * (w / width).max(h / height),
+            };
+            let pixels = draw(&tree, scale, most)?;
+            let (width, height) = (pixels.width(), pixels.height());
+            Ok(Pixels { width, height, rgba: pixels.take_demultiplied() })
+        }),
+        None => Err(PictureError::Unknown),
+    }
+}
+
+/// Whether a picture of a design can be shown, and whether it is one that moves.
+pub fn look(bytes: &[u8]) -> Result<bool, PictureError> {
+    let Some(format) = raster(bytes) else {
+        if !is_svg(bytes) {
+            return Err(PictureError::Unknown);
+        }
+        let bytes = bytes.to_vec();
+        // Nothing but drawing it tells.
+        return aside::run(true, move || {
+            let tree = open_svg(&bytes)?;
+            let longest = f64::from(tree.size().width().max(tree.size().height()));
+            draw(&tree, 1024. / longest, MAX_PIXELS).map(|_| false)
+        });
+    };
+    pixels_of(bytes, format)?;
+    if format == ImageFormat::Gif && gif::contents(bytes).is_some_and(|gif| !gif.fits) {
+        return Err(PictureError::Damaged);
+    }
+    Ok(moves(bytes, format))
+}
+
+fn fitted(picture: DynamicImage, wanted: Use, most: u64) -> Pixels {
+    let (width, height) = (f64::from(picture.width()), f64::from(picture.height()));
+    let room = (most as f64 / (width * height)).sqrt();
+    let scale = match wanted {
+        Use::Screen => room,
+        Use::Print { width: w, height: h } => room.min(2. * (w / width).max(h / height)),
+    };
+    let picture = if scale < 1. {
+        let side = |n: f64| ((n * scale) as u32).max(1);
+        picture.resize_exact(side(width), side(height), imageops::FilterType::Triangle)
+    } else {
+        picture
+    };
+    let picture: RgbaImage = picture.into_rgba8();
+    Pixels { width: picture.width(), height: picture.height(), rgba: picture.into_raw() }
+}
+
+/// Draws at a scale, or as near to it as there is room for.
+fn draw(tree: &usvg::Tree, scale: f64, most: u64) -> Result<tiny_skia::Pixmap, PictureError> {
+    let (width, height) = (f64::from(tree.size().width()), f64::from(tree.size().height()));
+    if !(width.is_finite() && height.is_finite() && width > 0. && height > 0.) {
+        return Err(PictureError::Damaged);
+    }
+    let room = (ROOM / cost::layers(tree)).min(most as f64);
+    // Too small to tell anything.
+    if room < 1024. {
+        return Err(if most < 1024 { PictureError::NoRoom } else { PictureError::TooSlow });
+    }
+    let scale = scale.min(SHARPEST / width.max(height)).min((room / width / height).sqrt());
+    let side = |n: f64| (n * scale).round().clamp(1., SHARPEST) as u32;
+    let (w, h) = (side(width), side(height));
+    let mut pixels = tiny_skia::Pixmap::new(w, h).ok_or(PictureError::Damaged)?;
+    let fit =
+        tiny_skia::Transform::from_scale(w as f32 / tree.size().width(), h as f32 / tree.size().height());
+    resvg::render(tree, fit, &mut pixels.as_mut());
+    Ok(pixels)
+}
+
+/// Room for the pixels of all pictures of a design.
+#[derive(Clone, Copy, Debug)]
+pub struct Room(u64);
+
+impl Default for Room {
+    fn default() -> Self {
+        Self(MAX_SHOWN)
+    }
+}
+
+impl Room {
+    /// The most that the next picture may take. The fuller it is, the less, so that many
+    /// pictures all find a place, if not at their sharpest.
+    pub fn share(self) -> u64 {
+        let share = self.0 / 8;
+        // Below this it would only be a smudge.
+        if share < 16 * 1024 { 0 } else { share }
+    }
+
+    pub fn take(&mut self, pixels: u64) {
+        self.0 = self.0.saturating_sub(pixels);
+    }
 }
 
 /// Reads bytes as text: UTF-16 with a byte order mark, UTF-8, and otherwise Latin-1.
@@ -343,15 +588,15 @@ fn decode(bytes: &[u8]) -> Cow<'_, str> {
     }
 }
 
+/// Draws an SVG out again from its shapes.
 fn redraw(bytes: &[u8]) -> Result<Made, PictureError> {
     let tree = open_svg(bytes)?;
-    let size = tree.size();
-    let (width, height) = (f64::from(size.width()), f64::from(size.height()));
-    if !(width.is_finite() && height.is_finite() && width > 0. && height > 0.) {
-        return Err(PictureError::Damaged);
-    }
+    let (width, height) = (f64::from(tree.size().width()), f64::from(tree.size().height()));
     let clean = tree.to_string(&usvg::WriteOptions::default());
-    if clean.len() <= LARGE {
+    // It has to open again, and to be drawn, wherever the design goes.
+    let opens =
+        || open_svg(clean.as_bytes()).and_then(|again| draw(&again, 512. / width.max(height), MAX_PIXELS));
+    if clean.len() <= LARGE && opens().is_ok() {
         return Ok(Made {
             kind: "image/svg+xml",
             bytes: clean.into_bytes(),
@@ -361,12 +606,8 @@ fn redraw(bytes: &[u8]) -> Result<Made, PictureError> {
         });
     }
     // Too much detail to draw again each time, so it becomes a picture of itself.
-    let scale = f64::from(LONGEST) / width.max(height);
-    let side = |n: f64| (n * scale).round().clamp(1., f64::from(LONGEST)) as u32;
-    let (w, h) = (side(width), side(height));
-    let mut pixels = tiny_skia::Pixmap::new(w, h).ok_or(PictureError::Damaged)?;
-    let fit = tiny_skia::Transform::from_scale(w as f32 / size.width(), h as f32 / size.height());
-    resvg::render(&tree, fit, &mut pixels.as_mut());
+    let pixels = draw(&tree, f64::from(LONGEST) / width.max(height), MAX_PIXELS)?;
+    let (w, h) = (pixels.width(), pixels.height());
     let png = pixels.encode_png().map_err(|_| PictureError::Damaged)?;
     Ok(Made {
         kind: "image/png",
@@ -433,6 +674,26 @@ mod tests {
         let jpg = encoded(&DynamicImage::ImageRgb8(picture.to_rgb8()), ImageFormat::Jpeg);
         assert!(read(&jpg).unwrap().href.starts_with("data:image/jpeg"));
         assert!(!is_picture(b"name,type\ncore,switch\n") && !is_picture(b"<mxfile/>") && !is_picture(b""));
+    }
+
+    #[test]
+    fn embedded_bytes_are_read_and_links_are_not() {
+        for (text, bytes) in [
+            ("", &b""[..]),
+            ("YQ==", b"a"),
+            ("Y Q", b"a"),
+            ("YWI=", b"ab"),
+            ("AP+ABwk=", &[0, 255, 128, 7, 9]),
+        ] {
+            assert_eq!(embedded(&format!("data:image/png;base64,{text}")).as_deref(), Some(bytes));
+        }
+        let written = "data:image/svg+xml;charset=utf-8,%3Csvg%20a='%'/>";
+        assert_eq!(embedded(written).as_deref(), Some(&b"<svg a='%'/>"[..]));
+        for other in
+            ["data:image/png;base64,not!", "data:text/html;base64,YQ==", "https://example.invalid/a.png"]
+        {
+            assert_eq!(embedded(other), None, "{other}");
+        }
     }
 
     #[test]

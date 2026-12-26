@@ -1,6 +1,7 @@
 //! Turns a drawing into pixels, within limits every program can open.
 
 use nexmap_model::Rect;
+use nexmap_picture::Room;
 use resvg::{
     tiny_skia::{Pixmap, Transform},
     usvg,
@@ -70,7 +71,7 @@ pub(crate) fn options(plain: bool) -> usvg::Options<'static> {
     usvg::Options {
         font_family: "Geist".into(),
         fontdb: fonts::database(plain),
-        image_href_resolver: nexmap_picture::safe_resolver(),
+        image_href_resolver: nexmap_picture::own_resolver(),
         ..Default::default()
     }
 }
@@ -87,6 +88,9 @@ pub(crate) fn render(drawing: &Drawing, scale: f64) -> Result<(Pixmap, Plan), Ex
     // Units would be turned into pixels by the reader; here one unit is one pixel.
     let mut plain = drawing.clone();
     plain.unit = crate::draw::Unit::Pixel;
+    let side = |pixels: u32, units: f64| f64::from(pixels) / units.max(1.);
+    let scale = [side(plan.width, width), side(plan.height, height)];
+    crate::pictures::plain(&mut plain.items, drawing.view, scale);
     let text = svg::write(&plain, svg::Fonts::Named);
     parts.next();
     let tree = usvg::Tree::from_str(&text, &options(used.covered())).map_err(|_| ExportError::Drawing)?;
@@ -141,28 +145,17 @@ pub(crate) struct Pixels {
 }
 
 /// Decodes an embedded picture at about the size it is shown.
-pub(crate) fn decode(href: &str, width: f64, height: f64) -> Option<Pixels> {
+pub(crate) fn decode(href: &str, width: f64, height: f64, room: &mut Room) -> Option<Pixels> {
     let shape = |n: f64| (n * 3.).clamp(16., 3000.).round();
-    let (w, h) = (shape(width), shape(height));
-    let drawing = Drawing {
-        view: Rect { x: 0., y: 0., width: w, height: h },
-        items: vec![crate::draw::Item::Image {
-            at: crate::draw::Affine([w, 0., 0., h, 0., 0.]),
-            href: href.into(),
-            opacity: 1.,
-        }],
-        ..Drawing::default()
-    };
-    let (pixels, _) = render(&drawing, 1.).ok()?;
-    let mut rgb = Vec::with_capacity(pixels.pixels().len() * 3);
-    let mut alpha = Vec::with_capacity(pixels.pixels().len());
-    for p in pixels.pixels() {
-        let p = p.demultiply();
-        rgb.extend([p.red(), p.green(), p.blue()]);
-        alpha.push(p.alpha());
+    let made = crate::pictures::sized(href, shape(width), shape(height), room)?;
+    let mut rgb = Vec::with_capacity(made.rgba.len() / 4 * 3);
+    let mut alpha = Vec::with_capacity(made.rgba.len() / 4);
+    for [r, g, b, a] in made.rgba.as_chunks::<4>().0 {
+        rgb.extend([r, g, b]);
+        alpha.push(*a);
     }
     let solid = alpha.iter().all(|a| *a == 255);
-    Some(Pixels { width: pixels.width(), height: pixels.height(), rgb, alpha: (!solid).then_some(alpha) })
+    Some(Pixels { width: made.width, height: made.height, rgb, alpha: (!solid).then_some(alpha) })
 }
 
 #[cfg(test)]

@@ -940,3 +940,44 @@ fn links_straight_up_and_across_show_at_every_zoom(cx: &mut TestAppContext) {
         }
     }
 }
+
+/// A design whose picture is in one of the files that ask for far more than they show.
+fn with_pictures(files: &[(&str, &str)]) -> Document {
+    use base64::Engine as _;
+    let mut document = design();
+    let layer = document.layers.at(0).unwrap().id.clone();
+    for (n, (file, kind)) in files.iter().enumerate() {
+        let path = format!("{}/../picture/tests/pictures/{file}", env!("CARGO_MANIFEST_DIR"));
+        let data = base64::engine::general_purpose::STANDARD.encode(std::fs::read(path).unwrap());
+        let area = nexmap_model::Rect { x: 40. * n as f64, y: -300., width: 400., height: 250. };
+        let href = format!("data:image/{kind};base64,{data}");
+        let picture = nexmap_model::CanvasObject::image(area, href, layer.clone()).unwrap();
+        document
+            .objects
+            .insert(nexmap_model::CanvasObject { id: format!("p{n}").as_str().into(), ..picture });
+    }
+    document
+}
+
+#[gpui_kit::test]
+fn pictures_that_ask_for_too_much_do_no_harm_and_stay_in_the_design(cx: &mut TestAppContext) {
+    let files = [
+        ("far-corner.svg", "svg+xml"),
+        ("large-tile.svg", "svg+xml"),
+        ("long-arc.svg", "svg+xml"),
+        ("flat-arc.svg", "svg+xml"),
+        ("first-frame.gif", "gif"),
+        ("second-frame.gif", "gif"),
+    ];
+    let document = with_pictures(&files);
+    let began = std::time::Instant::now();
+    let (bench, cx) = bench(document.clone(), cx);
+    for _ in 0..files.len() {
+        settle(cx);
+    }
+    assert!(began.elapsed().as_secs() < 30, "{:?}", began.elapsed());
+    let refused = bench.read_with(cx, |bench, cx| bench.canvas().read(cx).refused_pictures());
+    assert_eq!(refused, 5, "the last one has a sound first frame");
+    let kept = session_of(&bench, cx).read_with(cx, |s, _| s.document().objects.clone());
+    assert_eq!(kept, document.objects);
+}
