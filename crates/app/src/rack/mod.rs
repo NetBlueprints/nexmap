@@ -50,6 +50,7 @@ pub use parts::PartsEditor;
 pub use picture::{RackRow, Racks, cut_down};
 #[cfg(feature = "frames")]
 pub use shots::{shots, site as hall};
+pub use space::Unhurried;
 #[cfg(feature = "frames")]
 pub use space::shots::hall as busy_hall;
 pub use space::{

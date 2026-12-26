@@ -13,7 +13,7 @@ impl Workbench {
     }
 
     /// How many devices are switched off in a stress test.
-    pub(crate) fn failures(&self, cx: &App) -> usize {
+    pub fn failures(&self, cx: &App) -> usize {
         self.canvas().read(cx).stress.as_ref().map_or(0, |stress| stress.failed.len())
     }
 

@@ -1616,7 +1616,8 @@ impl PartsEditor {
             .child(div().relative().flex().flex_col().child(crate::tour::mark("parts-list")).child(eyebrow("Add a part", cx)).children(PARTS.iter().map(
                 |part| {
                     line(key("parts-add", part.key), part.label.into(), "".into(), cx)
-                        .debug_selector(|| format!("parts-add-{}", part.key))
+                        .relative()
+                        .child(crate::tour::mark(format!("parts-add-{}", part.key)))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.add_part(part, cx);
                         }))
@@ -1637,7 +1638,8 @@ impl PartsEditor {
                         cx,
                     )
                     .aria_label(format!("{}, {count} ports", ready.label))
-                    .debug_selector(|| format!("parts-ready-{}", ready.key))
+                    .relative()
+                    .child(crate::tour::mark(format!("parts-ready-{}", ready.key)))
                     .on_click(cx.listener(move |this, _, _, cx| this.use_ready(ready.key, cx)))
                 }),
             )),

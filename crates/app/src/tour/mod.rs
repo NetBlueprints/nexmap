@@ -14,7 +14,7 @@ mod shots;
 mod steps;
 
 pub use card::{TourCard, TourEvent};
-pub use marks::{found, mark, mark_at, marked, turn};
+pub use marks::{found, mark, mark_at, marked, names, turn};
 pub(crate) use run::Touring;
 #[cfg(feature = "frames")]
 pub use shots::shots;

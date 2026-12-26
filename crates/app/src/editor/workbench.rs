@@ -716,13 +716,13 @@ impl Workbench {
             .border_color(border)
             .child(icon_button("home", Icon::ArrowLeft, "All projects").on_click(emit(WorkbenchEvent::Home)))
             .child(rule())
-            .child(div().w(px(name_width)).font_weight(FontWeight::SEMIBOLD).child(fields::cell(
-                &self.session,
-                Field::ProjectName,
-                &project,
-                window,
-                cx,
-            )))
+            .child(
+                div()
+                    .w(px(name_width))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(mark("project-name"))
+                    .child(fields::cell(&self.session, Field::ProjectName, &project, window, cx)),
+            )
             .child(
                 div()
                     .id("saved")

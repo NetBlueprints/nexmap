@@ -2,6 +2,8 @@
 
 In about ten minutes you draw a small network, give it addresses, see what NexMap thinks of it, and save a picture. Install NexMap first: see [Install NexMap](install.md). On a Mac, press <kbd>Cmd</kbd> where this page says <kbd>Ctrl</kbd>.
 
+[<picture><source media="(prefers-color-scheme: dark)" srcset="images/film-first-network-dark.webp"><img src="images/film-first-network-light.webp" alt="Film, 54 seconds, no sound: a new project, six devices drawn and linked, and a name for it"></picture>](https://nexmap.xyz/docs/desktop/getting-started/#film-first-network)
+
 ## Start a project
 
 1. In the project library, choose **New project**, or press <kbd>Ctrl</kbd>+<kbd>N</kbd>.

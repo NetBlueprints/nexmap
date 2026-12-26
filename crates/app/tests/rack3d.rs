@@ -315,7 +315,7 @@ fn views_change_smoothly_unless_motion_is_reduced(cx: &mut TestAppContext) {
     view.update(cx, |v, cx| v.look_from(Outlook::Front, cx));
     cx.update(|window, cx| window.draw(cx).clear(cx));
     assert!((bearing(&view, cx).0 - before).abs() < 0.2, "it sets off from where it was");
-    std::thread::sleep(Duration::from_millis(700));
+    cx.executor().advance_clock(Duration::from_millis(700));
     settle(cx);
     assert!(bearing(&view, cx).0.abs() < 1e-3);
     cx.update(|_, cx| cx.set_reduce_motion(true));

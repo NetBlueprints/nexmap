@@ -648,8 +648,9 @@ impl RackDesigner {
 
     pub(super) fn look(&self, cx: &App) -> Look {
         let still = cx.reduce_motion();
+        let now = cx.background_executor().now();
         let since = |at: std::time::Instant, length: f32| {
-            if still { 1. } else { (at.elapsed().as_secs_f32() / length).min(1.) }
+            if still { 1. } else { (now.saturating_duration_since(at).as_secs_f32() / length).min(1.) }
         };
         let wire = match (&self.gesture, &self.cable_from) {
             (Gesture::Cable { from, to, moving }, _) => Some((from.clone(), *to, moving.clone())),
@@ -818,14 +819,14 @@ impl RackDesigner {
             }))
             .child(
                 canvas(
-                    move |bounds, window, _| {
+                    move |bounds, window, cx| {
                         let mut camera = camera.borrow_mut();
                         camera.bounds = bounds;
                         if camera.auto && bounds.size.width > px(0.) {
                             let target = paint::fit(&floor, work.as_deref(), &look, bounds);
                             camera.view = match camera.glide {
                                 Some((from, _, since)) => {
-                                    let t = since.elapsed().as_secs_f32() / GLIDE;
+                                    let t = cx.background_executor().now().saturating_duration_since(since).as_secs_f32() / GLIDE;
                                     if t >= 1. {
                                         camera.glide = None;
                                         target

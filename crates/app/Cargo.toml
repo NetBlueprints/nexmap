@@ -21,11 +21,16 @@ required-features = ["frames"]
 name = "turn"
 required-features = ["frames"]
 
+# Makes the short films of the guide.
+[[example]]
+name = "film"
+required-features = ["frames"]
+
 [features]
 # Lets a script use the running app, for testing. Works in debug builds only.
 driver = ["gpui-kit/driver"]
 # Draws the interface off screen, for tests and documentation pictures.
-frames = ["gpui-kit/test-support", "dep:gpui_renderer_wgpu", "dep:image"]
+frames = ["gpui-kit/test-support", "dep:gpui_renderer_wgpu", "dep:image", "dep:resvg"]
 
 [lints]
 workspace = true
@@ -34,6 +39,7 @@ workspace = true
 gpui-kit = "1.1.0"
 gpui_renderer_wgpu = { version = "=0.3.0", optional = true }
 image = { version = "0.25", default-features = false, features = ["png"], optional = true }
+resvg = { version = "0.49", default-features = false, features = ["text"], optional = true }
 serde_json = "1.0"
 zeroize = "1"
 url = "2"

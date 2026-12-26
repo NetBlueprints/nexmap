@@ -1,0 +1,75 @@
+title Tidy it up and give it addresses
+about Names, a tidy drawing, a range of addresses, and one for every device.
+after 1-first-network
+
+# The office has grown a little since: another desk, and a printer.
+off
+double part:0.26,0.55
+type desk
+key enter
+double part:0.7,0.42
+type printer
+key enter
+key c
+drag device:Switch to device:PC 2
+drag device:Switch to device:Printer
+key escape
+key escape
+click part:0.6,0.24
+check devices 8
+check links 7
+on
+wait 0.4
+
+say Double-click a device to change its name.
+look part:0.48,0.52 1.4
+double device:Switch
+key ctrl-a
+type SW-1
+key enter
+say Or select one, and press F2.
+click device:Firewall
+key f2
+key ctrl-a
+type FW-1
+key enter
+click part:0.7,0.62
+
+say Ctrl and K find any command. This one puts all in its place.
+key ctrl-k
+wait 0.2
+type arrange in
+wait 0.4
+key enter
+wait 1.2
+look all
+wait 0.6
+poster
+
+say Find the IP plan in the same way.
+key ctrl-k
+wait 0.2
+type ip plan
+wait 0.4
+key enter
+wait 0.6
+
+say Add a range of addresses for the office.
+look part:0.35,0.8 1.5
+click add
+wait 0.4
+click first-subnet + -300,0
+key ctrl-a
+type 192.0.2.0/24
+key tab
+type Office
+key enter
+check subnets 1
+
+say Then every device gets one that is free.
+click assign
+wait 0.8
+check addresses 7
+say Next, see what happens when something fails.
+look all
+wait 1.2

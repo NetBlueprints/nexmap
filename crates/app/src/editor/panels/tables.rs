@@ -756,6 +756,9 @@ impl Panel {
                     .border_color(edge)
                     .when(marked.as_ref() == Some(&s.id), |el| el.bg(spark.opacity(0.08)))
                     .children(cells.into_iter().zip(COLUMNS).map(|(c, col)| cell(col.share).child(c)))
+                    .when(document.subnets.at(0).is_some_and(|first| first.id == s.id), |el| {
+                        el.relative().child(crate::tour::mark("first-subnet"))
+                    })
                     .child(
                         icon_button(
                             ElementId::Name(format!("drop-{}", s.id).into()),

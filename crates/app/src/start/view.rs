@@ -22,6 +22,7 @@ use crate::{
     home::pieces::{icon_button, quiet},
     overlay::{self, Dismissed},
     settings,
+    tour::mark,
     ui::{Tone, eyebrow},
 };
 
@@ -276,7 +277,8 @@ impl Starts {
         let selector = key.clone();
         div()
             .id(SharedString::from(key))
-            .debug_selector(move || selector)
+            .relative()
+            .child(mark(selector))
             .role(Role::Button)
             .aria_label(format!("{}. {}", choice.name(), choice.about(self.step)))
             .when_some(self.handles.get(index), |el, handle| el.track_focus(handle))

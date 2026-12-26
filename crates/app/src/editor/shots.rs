@@ -311,7 +311,7 @@ pub fn shots() -> Vec<Shot> {
                 if let Some(id) = switch {
                     c.toggle_failure(&id, cx);
                 }
-                c.settle();
+                c.settle(cx);
             });
         },
     ));

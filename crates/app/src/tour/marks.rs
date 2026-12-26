@@ -23,6 +23,14 @@ pub fn found(id: &str, cx: &App) -> Option<Bounds<Pixels>> {
     cx.try_global::<Marks>()?.0.borrow().0.get(id).copied()
 }
 
+/// Everything that has a mark in the last frame, for whoever writes a script.
+pub fn names(cx: &App) -> Vec<SharedString> {
+    let Some(marks) = cx.try_global::<Marks>() else { return Vec::new() };
+    let mut names: Vec<_> = marks.0.borrow().0.keys().cloned().collect();
+    names.sort();
+    names
+}
+
 /// Where something is in the frame being drawn, as far as that has got.
 pub(super) fn drawing(id: &str, cx: &App) -> Option<Bounds<Pixels>> {
     cx.try_global::<Marks>()?.0.borrow().1.get(id).copied()

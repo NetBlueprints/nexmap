@@ -70,6 +70,12 @@ actions!(
     ]
 );
 
+/// While there is one of these, a room that moves is drawn with everything in it, however
+/// long that takes. For films, which nobody waits for.
+pub struct Unhurried;
+
+impl Global for Unhurried {}
+
 /// Sets up the shortcuts of the room.
 pub fn init(cx: &mut App) {
     crate::keys::bind(
@@ -132,8 +138,8 @@ impl Eye {
         self.thrift = (self.thrift.max(1.) * by).clamp(1., 2.4);
     }
 
-    fn moving(&self) -> bool {
-        self.from.is_some() || self.moved.is_some_and(|at| at.elapsed() < REST)
+    fn moving(&self, now: Instant) -> bool {
+        self.from.is_some() || self.moved.is_some_and(|at| now.saturating_duration_since(at) < REST)
     }
 }
 
@@ -292,7 +298,8 @@ impl RackDesigner {
         let mut eye = self.space.eye.borrow_mut();
         eye.to = to;
         eye.fits = fits;
-        eye.from = (!cx.reduce_motion() && eye.size.0 > 0.).then(|| (eye.now, Instant::now()));
+        eye.from =
+            (!cx.reduce_motion() && eye.size.0 > 0.).then(|| (eye.now, cx.background_executor().now()));
         eye.moved = None;
         drop(eye);
         self.space.sliding = false;
@@ -306,7 +313,8 @@ impl RackDesigner {
         if self.space.on {
             let mut eye = self.space.eye.borrow_mut();
             if eye.fits {
-                eye.from = (!cx.reduce_motion() && eye.size.0 > 0.).then(|| (eye.now, Instant::now()));
+                eye.from = (!cx.reduce_motion() && eye.size.0 > 0.)
+                    .then(|| (eye.now, cx.background_executor().now()));
             }
         } else if self.camera.borrow().auto {
             self.refit(cx);
@@ -328,7 +336,7 @@ impl RackDesigner {
         (eye.now, eye.to) = (camera, camera);
         eye.fits = false;
         eye.from = None;
-        eye.moved = Some(Instant::now());
+        eye.moved = Some(cx.background_executor().now());
         drop(eye);
         if self.face_camera() {
             cx.notify();

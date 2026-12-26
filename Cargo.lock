@@ -4743,6 +4743,7 @@ dependencies = [
  "nexmap-rack",
  "nexmap-sound",
  "nexmap-update",
+ "resvg",
  "ring",
  "rusqlite",
  "serde_json",

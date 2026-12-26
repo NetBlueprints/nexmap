@@ -51,3 +51,13 @@ lto = "thin"
 codegen-units = 1
 strip = "symbols"
 panic = "unwind"
+
+# For the films of the guide: quick enough to draw a second of film in a second or two, and
+# made again soon after a change.
+[profile.film]
+inherits = "release"
+opt-level = 2
+lto = false
+codegen-units = 16
+incremental = true
+strip = "none"
