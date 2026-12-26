@@ -255,6 +255,35 @@ fn escape_leaves_a_name_as_it_was(cx: &mut TestAppContext) {
     session.read_with(cx, |s, _| assert_eq!(s.editor().undo_label(), None));
 }
 
+/// One click opens a project from its card, and many people click twice.
+#[gpui_kit::test]
+fn the_second_click_on_a_project_does_nothing_in_the_design_it_opened(cx: &mut TestAppContext) {
+    let (bench, cx) = bench(linked(), cx);
+    let a = position(&bench, "a", cx);
+    let at = point(a.x, a.y + px(220.));
+    let press = |click_count| MouseDownEvent {
+        position: at,
+        button: MouseButton::Left,
+        click_count,
+        ..Default::default()
+    };
+    let release = |click_count| MouseUpEvent {
+        position: at,
+        button: MouseButton::Left,
+        click_count,
+        ..Default::default()
+    };
+    cx.simulate_event(press(2));
+    cx.simulate_event(release(2));
+    settle(cx);
+    cx.simulate_input("firew");
+    cx.simulate_keystrokes("enter");
+    settle(cx);
+    let count =
+        |cx: &mut VisualTestContext| session_of(&bench, cx).read_with(cx, |s, _| s.document().devices.len());
+    assert_eq!(count(cx), 2, "nothing was added");
+}
+
 #[gpui_kit::test]
 fn double_clicking_nothing_adds_the_device_that_is_typed(cx: &mut TestAppContext) {
     let (bench, cx) = bench(linked(), cx);

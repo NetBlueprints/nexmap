@@ -83,7 +83,7 @@ pub static DIAGRAM: Tour = Tour {
                 if_full: None,
                 done: |was, now| now.checks_open && !was.checks_open,
                 act: run::open_checks,
-                reply: "Each line leads to what it is about.",
+                reply: "What it finds is listed here, and each line leads to what it is about.",
             }),
             ready: Some(run::close_checks),
             in_parts: false,

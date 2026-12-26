@@ -152,6 +152,8 @@ pub struct Canvas {
     cursor: Option<Id>,
     space_held: bool,
     space_used: bool,
+    /// A press began here. The second of a double click that opened this design is not one of its own.
+    pressed_here: bool,
     pointer: Option<Point>,
     guides: Vec<Guide>,
     /// What was last fitted to the window. It stays fitted as panels open and close,
@@ -225,6 +227,7 @@ impl Canvas {
             cursor: None,
             space_held: false,
             space_used: false,
+            pressed_here: false,
             pointer: None,
             guides: Vec::new(),
             filled: None,
@@ -605,6 +608,7 @@ impl Canvas {
         window.prevent_default();
         let at = self.local(event.position);
         let tool = self.session.read(cx).tool;
+        let twice = std::mem::replace(&mut self.pressed_here, true) && event.click_count == 2;
         if event.button != MouseButton::Left || self.space_held || tool == Tool::Pan {
             self.space_used = self.space_held;
             let menu = event.button == MouseButton::Right;
@@ -640,7 +644,7 @@ impl Canvas {
                 && let Some(index) =
                     bends.iter().position(|b| near(self.viewport.to_screen(self.plane.project(*b))))
             {
-                if event.click_count == 2 {
+                if twice {
                     self.remove_bend(&link, index, cx);
                 } else {
                     self.gesture = Gesture::Bend { link, index, before: Some(bends) };
@@ -649,7 +653,7 @@ impl Canvas {
             }
         }
         let hit = self.object_at(at, false);
-        if event.click_count == 2 && matches!(tool, Tool::Select | Tool::Lasso) {
+        if twice && matches!(tool, Tool::Select | Tool::Lasso) {
             match hit.or_else(|| self.object_at(at, true)) {
                 Some(id) => self.edit_text(&id, window, cx),
                 None => self.open_add(at, window, cx),

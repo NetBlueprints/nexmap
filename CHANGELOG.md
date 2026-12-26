@@ -7,6 +7,7 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 ### Fixed
 
 - With **Once a day**, GitHub was asked at every start, and the window with what is new never came.
+- A double click on a project's card opened the project and **Add a device** as well.
 
 ## 0.5.0
 
