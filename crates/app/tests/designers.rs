@@ -45,6 +45,8 @@ fn open_as(
         library
             .set_setting("profile", &json!({ "look": "dark", "name": "Robin", "place": "office" }))
             .unwrap();
+        // This version has run before, so nothing is new.
+        library.set_setting("updates", &json!({ "ran": env!("CARGO_PKG_VERSION") })).unwrap();
     }
     fill(&mut library);
     drop(library);

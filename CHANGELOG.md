@@ -58,10 +58,18 @@ Ports and parts as they are in life, and cables that say what they are.
 - **On Linux, the question for your password** says that NexMap wants to install its new version,
   in place of a line of code. This starts with the update after this one. What you
   allow can only install a newer NexMap that its authors have signed.
+- **What's new, after an update**: the first time a new version opens, it shows what it brings and
+  what it fixes. If you skipped versions, theirs are there too.
 
-### Windows
+NexMap 0.3.0 to 0.4.0 open a design with parts and keep all of it, without showing the parts.
 
-- With large text on a small screen, a new window fits above the taskbar. Its lower edge was behind it.
+### Fixed
+
+- Two ready-made rooms had copper ports cabled straight to SFP+ ports. They now have the right
+  uplinks.
+- A stack is one switch, so its cables are no longer called a loop. Nor are console and USB
+  cables.
+- On Windows with large text and a small screen, a new window fits above the taskbar. Its lower edge was behind it.
 - **NexMap never closes without a word.** If the graphics of the computer cannot be started, a
   window of the system says so and opens the page that helps.
 - **Looking for new versions works on a new Windows.** It said that a secure connection could not
@@ -69,13 +77,6 @@ Ports and parts as they are in life, and cables that say what they are.
 - **Installed apps** in Windows lists **NexMap**, and no longer has the version in its name.
 - The installer says so when Windows is too old. NexMap needs Windows 10 version 1803, from
   2018, or newer.
-
-### Put right
-
-- A stack is one switch, so its cables are no longer called a loop. Nor are console and USB
-  cables.
-
-NexMap 0.3.0 to 0.4.0 open a design with parts and keep all of it, without showing the parts.
 
 ## 0.4.0
 

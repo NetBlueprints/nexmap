@@ -8,6 +8,7 @@ mod notice;
 #[cfg(feature = "frames")]
 mod shots;
 mod view;
+mod whats_new;
 mod words;
 
 use std::{
@@ -29,7 +30,8 @@ use serde_json::{Value, json};
 #[cfg(feature = "frames")]
 pub use shots::shots;
 pub use view::{UpdatesEvent, UpdatesView};
-pub use words::{News, all_news, draw as draw_news};
+pub use whats_new::{WhatsNew, WhatsNewEvent};
+pub use words::{News, all_news, draw as draw_news, news_since};
 
 use crate::{
     home::clock::Clock,
@@ -108,6 +110,8 @@ pub struct Updates {
     pub newer: Option<Newer>,
     /// The newest version heard of, which may be from another day.
     known: Option<Version>,
+    /// The version that ran here before this one, if it left word.
+    before: Option<Version>,
     /// The version that did not open here. It is not pointed out again.
     bad: Option<Version>,
     /// A window of this version has been drawn, so it works.
@@ -163,6 +167,7 @@ fn make(
             state: State::Idle,
             newer: None,
             known: None,
+            before: None,
             bad: None,
             drawn: false,
             looked: None,
@@ -304,6 +309,11 @@ impl Updates {
         self.notices.first()
     }
 
+    /// The version that ran here before this one, if it left word.
+    pub fn before(&self) -> Option<&Version> {
+        self.before.as_ref()
+    }
+
     /// The notice has been answered or closed.
     pub fn dismiss(&mut self, cx: &mut Context<Self>) {
         if !self.notices.is_empty() {
@@ -343,6 +353,7 @@ impl Updates {
             self.bad = Some(back);
         }
         // Versions before this one could be updated kept no word of having run.
+        self.before = version("ran").filter(|ran| *ran < self.version);
         if returning && version("ran").is_none_or(|ran| ran < self.version) {
             self.notices.push(Notice::News);
         }

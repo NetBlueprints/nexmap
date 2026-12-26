@@ -14,7 +14,7 @@ use gpui_kit::{
 use nexmap_art::Icon;
 use nexmap_update::DOWNLOADS;
 
-use super::{Notice, UpdatesEvent, UpdatesView, existing, of};
+use super::{Notice, UpdatesEvent, UpdatesView, WhatsNew, WhatsNewEvent, existing, of};
 use crate::{
     help::HelpPage,
     home::pieces::{KitScale, arrive, dot, framed, icon_button, quiet},
@@ -39,6 +39,28 @@ impl Shell {
             self.dismisses(&view, window, cx),
             cx.subscribe_in(&view, window, |this, _, UpdatesEvent::Install, window, cx| {
                 this.install_update(window, cx);
+            }),
+        ];
+        self.cover(view, events, window, cx);
+    }
+
+    /// The first time a new version runs, shows what it brought, over the library. If something
+    /// else is in front, the notice in the corner waits instead.
+    pub(crate) fn tell_news(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let updates = of(cx);
+        let news = matches!(updates.read(cx).notice(), Some(Notice::News));
+        if !news || !self.is_home() || self.is_covered() || self.is_busy(window, cx) {
+            return;
+        }
+        let view = cx.new(WhatsNew::new);
+        if view.read(cx).is_empty() {
+            return;
+        }
+        updates.update(cx, |updates, cx| updates.dismiss(cx));
+        let events = vec![
+            self.dismisses(&view, window, cx),
+            cx.subscribe_in(&view, window, |this, _, WhatsNewEvent::Everything, window, cx| {
+                this.open_help(HelpPage::News, window, cx);
             }),
         ];
         self.cover(view, events, window, cx);

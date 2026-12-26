@@ -137,7 +137,11 @@ impl Shell {
             shell.update(cx, |shell, cx| shell.close(window, cx)).is_err()
         });
         let news = updates::of(cx);
-        cx.observe(&news, |_, _, cx| cx.notify()).detach();
+        cx.observe_in(&news, window, |this, _, window, cx| {
+            this.tell_news(window, cx);
+            cx.notify();
+        })
+        .detach();
         let Some(store) = Store::global(cx) else {
             return match Store::why_closed(cx) {
                 Some(why) => Self::without_library(why, window, cx),

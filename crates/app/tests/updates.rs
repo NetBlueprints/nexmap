@@ -185,7 +185,7 @@ fn nothing_is_asked_of_github_until_the_person_agrees(cx: &mut TestAppContext) {
     let (server, folder) = (Server::new(), tempfile::tempdir().unwrap());
     let (bench, cx) = open(cx, folder.path(), false, Some(server.client()), archive());
     // What is new comes first, because this is the first version that can say so.
-    button(cx, "notice-close");
+    button(cx, "whats-new-done");
     wait(cx, DAY * 3);
     assert_eq!(server.heard(), 0);
     assert!(bounds(cx, "notice").is_some(), "the question waits");
@@ -208,7 +208,7 @@ fn only_when_i_ask_means_that(cx: &mut TestAppContext) {
     let (server, folder) = (Server::new(), tempfile::tempdir().unwrap());
     {
         let (_, cx) = open(cx, folder.path(), false, Some(server.client()), archive());
-        button(cx, "notice-close");
+        button(cx, "whats-new-close");
         // Closing the question is an answer too.
         button(cx, "notice-close");
         assert_eq!(cx.update(|_, cx| settings::with(cx, |s| s.updates)), Choice::Manual);
@@ -225,8 +225,10 @@ fn what_is_new_and_the_question_are_shown_once(cx: &mut TestAppContext) {
     let folder = tempfile::tempdir().unwrap();
     let stored = {
         let (bench, cx) = open(cx, folder.path(), false, None, archive());
-        button(cx, "notice-news");
-        assert!(bounds(cx, "help").is_some());
+        assert!(bounds(cx, "whats-new").is_some() && bounds(cx, "notice").is_none());
+        click(cx, "whats-new-fixed");
+        button(cx, "whats-new-all");
+        assert!(bounds(cx, "help").is_some() && bounds(cx, "whats-new").is_none());
         settle(cx);
         bench.store.read_with(cx, |store, _| store.now(|library| library.setting("updates"))).unwrap()
     };
@@ -235,6 +237,22 @@ fn what_is_new_and_the_question_are_shown_once(cx: &mut TestAppContext) {
     let mut again = TestAppContext::single();
     let (bench, cx) = open(&mut again, folder.path(), false, None, archive());
     assert!(bench.updates.read_with(cx, |updates, _| updates.notice().is_none()));
+    assert!(bounds(cx, "whats-new").is_none(), "once is enough");
+}
+
+#[gpui_kit::test]
+fn what_is_new_waits_for_what_went_wrong(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().unwrap();
+    let data = folder.path().join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(data.join("crash-note.txt"), "In: rules.rs, line 7\n").unwrap();
+    let (_bench, cx) = open(cx, folder.path(), false, None, archive());
+    assert!(bounds(cx, "notice").is_some() && bounds(cx, "whats-new").is_none());
+    button(cx, "notice-close");
+    assert!(bounds(cx, "whats-new").is_some());
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+    assert!(bounds(cx, "whats-new").is_none());
 }
 
 #[gpui_kit::test]
@@ -242,13 +260,14 @@ fn nothing_is_new_to_someone_new(cx: &mut TestAppContext) {
     let folder = tempfile::tempdir().unwrap();
     let (bench, cx) = open(cx, folder.path(), true, None, archive());
     assert!(bench.updates.read_with(cx, |updates, _| updates.notice().is_none()));
+    assert!(bounds(cx, "whats-new").is_none());
 }
 
 #[gpui_kit::test]
 fn a_flatpak_asks_nobody_and_says_why(cx: &mut TestAppContext) {
     let (server, folder) = (Server::new(), tempfile::tempdir().unwrap());
     let (bench, cx) = open(cx, folder.path(), false, Some(server.client()), Install::Flatpak);
-    button(cx, "notice-close");
+    button(cx, "whats-new-done");
     assert!(bounds(cx, "notice").is_none(), "there is nothing to agree to");
     cx.update(|_, cx| settings::change(cx, |s| s.updates = Choice::Automatic));
     cx.dispatch_action(keys::CheckForUpdates);

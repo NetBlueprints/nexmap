@@ -59,7 +59,9 @@ You can always go back by hand. Every version is on the [releases page](https://
 
 ## See what each version brought
 
-Open **Help** and choose **What's new**. The newest version is at the top, and yours is marked.
+The first time a new version opens, a window shows **What's new**, with a tab for what was fixed. If you skipped versions, theirs are there too. It comes once.
+
+To read it again, open **Help** and choose **What's new**. The newest version is at the top, and yours is marked.
 
 ## Remove NexMap
 
