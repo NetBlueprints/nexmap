@@ -88,6 +88,8 @@ NexMap 0.3.0 to 0.4.0 open a design with parts and keep all of it, without showi
   reaches the other windows when you go to them.
 - On a lean Linux, a double click on a `.nexmap` file did not find NexMap. The packages now bring
   what that takes.
+- **Links straight up or across could be missing** from the diagram when it was zoomed out, on an
+  ordinary screen. They were counted, and nothing showed them.
 - Messages such as "Saved" no longer cover the tools at the bottom.
 - On Linux, `.nexmap` files have an icon, the AppImage has its own in the dock on X11, and a window
   that no longer fills a scaled screen keeps its buttons on it.

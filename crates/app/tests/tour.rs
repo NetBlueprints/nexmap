@@ -197,6 +197,23 @@ fn every_step_can_be_done_and_goes_on_by_itself(cx: &mut TestAppContext) {
     }
 }
 
+/// The bays of the sample wait for cards, so a card fills one in place of a blank.
+#[gpui_kit::test]
+fn any_part_of_the_list_does_for_the_step_that_asks_for_one(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, |_| {});
+    for part in ["parts-add-psu", "parts-add-nic-2-rj45", "parts-add-nic-2-sfpp"] {
+        bench.take(&NEWS, cx);
+        click(cx, "tour-next");
+        let card = bench.card(cx).unwrap();
+        assert!(!card.read_with(cx, |card, _| card.is_done()));
+        click(cx, part);
+        assert!(card.read_with(cx, |card, _| card.is_done()), "{part}");
+        wait(cx, 5_000);
+        assert_eq!(bench.at(cx), Some(2), "{part}");
+        click(cx, "tour-skip");
+    }
+}
+
 #[gpui_kit::test]
 fn someone_new_is_shown_round_once(cx: &mut TestAppContext) {
     let (bench, cx) = open_as(cx, true, |_| {});

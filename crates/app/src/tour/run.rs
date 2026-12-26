@@ -87,7 +87,8 @@ impl Shell {
             devices: document.devices.len(),
             links: document.links.len(),
             cables: document.rack_cables.len(),
-            parts: document.devices.iter().map(|d| d.parts.len()).sum(),
+            // A card that goes in an empty bay takes the place of a blank, so blanks do not count.
+            parts: document.devices.iter().flat_map(|d| &d.parts).filter(|p| !p.is_empty()).count(),
             failed: diagram.failures(cx),
             checks_open: diagram.panel().read(cx).is_open(Tab::Checks),
             parts_open: self.front.over().is_some_and(|view| view.downcast::<PartsEditor>().is_ok()),
