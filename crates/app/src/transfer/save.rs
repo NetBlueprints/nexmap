@@ -171,6 +171,7 @@ pub fn count(n: usize, one: &str, many: &str) -> String {
 mod tests {
     use super::*;
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_made_up_folder_is_not_named() {
         let of = |path: &str| place_of(Path::new(path));

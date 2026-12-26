@@ -1355,7 +1355,8 @@ fn a_file_made_before_its_project_had_a_name_gets_the_first_one() {
     document.project.name = "Maple office".into();
     let saved = library.save(&mut project, &document, OnConflict::Stop).unwrap();
     // …and never in the place of another file.
-    let now = place.files().join("Maple office 2.nexmap");
+    // The library knows its folder by its full name, which a Mac and Windows write differently.
+    let now = library.library_folder().join("Maple office 2.nexmap");
     assert_eq!((saved.renamed.as_deref(), project.path()), (Some(&*now), &*now));
     assert!(saved.catalogue_error.is_none() && !place.files().join("Untitled.nexmap").exists());
     assert_eq!(library.project(project.id()).unwrap().path, now);
