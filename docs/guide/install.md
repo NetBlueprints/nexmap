@@ -24,7 +24,7 @@ NexMap draws with the graphics card, and can do without one, a little slower. On
 
 ### From the Microsoft Store
 
-1. Open **Microsoft Store** from the Start menu and search for **NexMap**, by NetBlueprints.
+1. Open **Microsoft Store** from the Start menu and search for **NexMap**, by Net Blueprints.
 2. Choose **Get**. There is no warning and no question for an administrator.
 
 NexMap is then in the Start menu, `.nexmap` files open with it, and the Store brings new versions by itself. The Store counts one higher in front: version 0.5.0 is 1.5.0 there. **Help**, **About** has NexMap's own number.
