@@ -78,6 +78,14 @@ Ports and parts as they are in life, and cables that say what they are.
 - **Show me**, in the window with what is new, goes through ports and parts, what goes in between
   two ports and the key of the cables, on a sample that is thrown away afterwards.
 
+### On Windows
+
+- **NexMap is in the Microsoft Store**, for Windows. It opens without a warning, and the Store
+  brings new versions. It is the same app as the one with the installer.
+- **One library for both.** Open the one from the Store once, and your projects, tasks, tags,
+  versions, settings and unsaved work are there. Change back whenever you like, or keep both.
+  Removing one leaves everything to the other.
+
 ### Updates
 
 - **On Linux, the question for your password** says that NexMap wants to install its new version,
@@ -143,6 +151,8 @@ NexMap 0.3.0 to 0.4.0 open a design with parts and keep all of it, without showi
   uplinks.
 - A stack is one switch, so its cables are no longer called a loop. Nor are console and USB
   cables.
+- On Windows, saving waits when another program has the file open for a moment, such as a virus
+  scanner or one that copies files to a cloud. It said that you do not have permission.
 - On Windows with large text and a small screen, a new window fits above the taskbar. Its lower edge was behind it.
 - **NexMap never closes without a word.** If the graphics of the computer cannot be started, a
   window of the system says so and opens the page that helps.

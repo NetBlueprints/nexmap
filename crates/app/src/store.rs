@@ -9,7 +9,7 @@ use std::{
 use futures::channel::oneshot;
 use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, Global, SharedString, Task};
 use nexmap_engine::{Severity, validate};
-use nexmap_library::{CatalogueState, Error, Library, Places, Uncounted};
+use nexmap_library::{CatalogueState, Error, Home, Library, Places, Uncounted};
 use nexmap_model::Document;
 
 /// Something in the library changed, so lists should be read again.
@@ -22,6 +22,8 @@ pub struct Store {
     library: Arc<Mutex<Library>>,
     /// True when the catalogue was damaged and had to be rebuilt from the files.
     pub rebuilt: bool,
+    /// Projects whose older unsaved work stayed in the list of a NexMap installed another way.
+    pub two_drafts: Vec<String>,
     /// Resolves when the newest piece of work is over.
     last: RefCell<Option<oneshot::Receiver<()>>>,
     counting: Counting,
@@ -61,10 +63,25 @@ impl Global for Closed {}
 impl Store {
     /// Opens the library and makes it available through [`Store::global`].
     pub fn init(places: Places, cx: &mut App) -> Result<Entity<Self>, Error> {
-        let (library, state) = Library::open(places)?;
+        Self::begin(Library::open(places)?, Vec::new(), cx)
+    }
+
+    /// The same for this computer's usual places, with whatever a NexMap installed another
+    /// way has kept.
+    pub fn init_home(home: Home, cx: &mut App) -> Result<Entity<Self>, Error> {
+        let (library, state, brought) = Library::open_home(home)?;
+        Self::begin((library, state), brought.two_drafts, cx)
+    }
+
+    fn begin(
+        (library, state): (Library, CatalogueState),
+        two_drafts: Vec<String>,
+        cx: &mut App,
+    ) -> Result<Entity<Self>, Error> {
         let store = cx.new(|_| Self {
             library: Arc::new(Mutex::new(library)),
             rebuilt: !matches!(state, CatalogueState::Ready | CatalogueState::New),
+            two_drafts,
             last: RefCell::default(),
             counting: Counting::default(),
         });

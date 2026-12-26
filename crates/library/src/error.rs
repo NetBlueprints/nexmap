@@ -23,6 +23,11 @@ pub enum Error {
     Conflict { path: PathBuf },
     #[error("This project is open in another NexMap window. Close it there first.")]
     InUse,
+    /// The one from the installer, while this one is from the Store, or the other way round.
+    #[error(
+        "Another NexMap is open that keeps its own list of projects. Close it, then open this one again. Everything in its list comes along."
+    )]
+    OpenElsewhere,
     #[error("This project is open to view only, so it cannot be changed here.")]
     ViewOnly,
     /// Another file already holds this project.

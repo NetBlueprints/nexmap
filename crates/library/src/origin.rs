@@ -119,7 +119,7 @@ impl Library {
     }
 }
 
-fn unsure(conn: &Connection) -> Result<Vec<Id>> {
+pub(crate) fn unsure(conn: &Connection) -> Result<Vec<Id>> {
     let text: Option<String> =
         conn.query_row("SELECT value FROM settings WHERE key = ?1", [UNSURE], |r| r.get(0)).optional()?;
     let list: Vec<String> = text.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();

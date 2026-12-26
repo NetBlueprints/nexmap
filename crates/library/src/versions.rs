@@ -217,6 +217,35 @@ impl Library {
     }
 }
 
+/// Keeps a stored design as a version for good, as it is. For one without a password.
+pub(crate) fn insert_plain(
+    conn: &rusqlite::Connection,
+    project: &Id,
+    at: Millis,
+    name: &str,
+    document: &Document,
+    hash: &str,
+    body: &[u8],
+) -> Result<()> {
+    let version = Id::new();
+    conn.execute(
+        "INSERT INTO versions (id, project_id, created_at, reason, name, counts, hash, size)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![
+            version.as_str(),
+            project.as_str(),
+            at,
+            VersionReason::Named.word(),
+            name,
+            counts_text(Counts::of(document)),
+            hash,
+            body.len() as i64,
+        ],
+    )?;
+    conn.execute("INSERT INTO version_bodies VALUES (?1, ?2)", params![version.as_str(), body])?;
+    Ok(())
+}
+
 fn check_named(conn: &rusqlite::Connection, project: &Id) -> Result<()> {
     let named: i64 = conn.query_row(
         "SELECT count(*) FROM versions WHERE project_id = ?1 AND name IS NOT NULL",

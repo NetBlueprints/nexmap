@@ -148,7 +148,11 @@ and in the racks, and how many rack units are used. All but the side is worked o
 file, and again whenever the file is not the one it was worked out from. So versions that do
 not know these rows, 0.3.0 and before, lose nothing by them and need no new step. Another row, `logo`, holds the logo for new
 projects under `usual`, with its pictures, and whether exports have the logo, `onExports`. Versions that do not know
-it leave it alone. **Settings**
+it leave it alone.
+On Windows two NexMaps may share one catalogue, from the Store and from the installer, and an
+older one may have a list of its own that is merged in: see
+[`shared.rs`](../crates/library/src/shared.rs). A new step in `MIGRATIONS` that adds a table or a
+column has to be told to `merge` there. **Settings**
 have a form of their own, with `FORM` and `STEPS` in
 [`values.rs`](../crates/app/src/settings/values.rs), and `minReader` works for them too.
 They also say which tours were shown. Settings that do not say so are from someone who knew
