@@ -51,7 +51,7 @@ The picture on a project is its diagram, or its racks if that is all it has. Bel
 
 Choose **Details**, or press <kbd>Space</kbd>.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="images/drawer-dark.webp"><img src="images/drawer-light.webp" alt="The details of a project: a picture, figures, status, due date, client, folder, tags and notes"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/drawer-dark.webp"><img src="images/drawer-light.webp" alt="The details of a project: a picture, figures, status, due date, client, folder, logo, tags and notes"></picture>
 
 - **About** has the status, due date, client or site, folder, [logo](logo.md), tags, notes and milestones.
 - **Tasks** are explained in [Tasks and milestones](tasks.md).

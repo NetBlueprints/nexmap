@@ -1687,7 +1687,7 @@ fn found_copy(error: &Error, window: &mut Window, cx: &mut App) {
     window.push_notification(said, cx);
     let gone = window.spawn(cx, async move |cx| {
         cx.background_executor().timer(STAY).await;
-        let _ = cx.update(|window, cx| forget_copy(window, cx));
+        let _ = cx.update(forget_copy);
     });
     gone.detach();
 }
