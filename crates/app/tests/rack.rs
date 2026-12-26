@@ -870,3 +870,135 @@ fn a_cable_that_fits_only_one_end_is_refused_with_the_reason(cx: &mut TestAppCon
     settle(cx);
     assert_eq!((made, cables(&session, cx).len()), (None, before));
 }
+
+#[gpui_kit::test]
+fn the_number_beside_suggestions_opens_them_and_links_can_be_patched_there(cx: &mut TestAppContext) {
+    let mut document = design();
+    document.links.insert(Link::new("sw".into(), "srv".into(), document.layers.at(0).unwrap().id.clone()));
+    let (session, view, _, cx) = open(document, cx);
+    let press = |selector: &'static str, cx: &mut VisualTestContext| {
+        let at = cx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is not on screen")).center();
+        cx.simulate_click(at, Modifiers::default());
+        settle(cx);
+    };
+    press("rack-findings", cx);
+    press("rack-patch-links", cx);
+    cx.update(|window, cx| view.update(cx, |v, cx| v.apply_patch(window, cx)));
+    assert_eq!(session.read_with(cx, |s, _| s.document().rack_cables.len()), 1);
+}
+
+#[gpui_kit::test]
+fn save_and_the_way_to_the_gear_are_in_sight_on_a_small_screen(cx: &mut TestAppContext) {
+    let (_, _, _, cx) = open(design(), cx);
+    // The letters of the tests are wider than the real ones. The pictures row-125 and row-150
+    // show windows that are narrower still.
+    for width in [1049., 880.] {
+        cx.simulate_resize(size(px(width), px(560.)));
+        settle(cx);
+        let gear = cx.debug_bounds("rack-library-toggle").unwrap();
+        assert!(gear.size.width > px(40.), "{width}: it says Gear");
+        let save = cx.debug_bounds("rack-save").unwrap().right();
+        assert!(save <= px(width), "{width}: {save}");
+    }
+}
+
+#[gpui_kit::test]
+fn a_design_with_gear_gets_the_empty_racks_first(cx: &mut TestAppContext) {
+    let first = |document: Document, cx: &mut TestAppContext| {
+        let (_, _, _, cx) = open(document, cx);
+        let top = |name: &'static str, cx: &mut VisualTestContext| cx.debug_bounds(name).unwrap().top();
+        top("rack-kind-std-42u", cx) < top("rack-template-home-lab-6u", cx)
+    };
+    let mut drawn = design();
+    drawn.racks.retain(|_| false);
+    assert!(first(drawn, cx));
+    assert!(!first(Document::new("New"), cx));
+}
+
+/// A switch with ports, and a server and a firewall as they come from the diagram.
+fn drawn() -> Document {
+    let mut document = design();
+    let layer = document.layers.at(0).unwrap().id.clone();
+    for (id, kind, ru) in [("web", DeviceType::Server, 3), ("fw", DeviceType::Firewall, 1)] {
+        let made = Device::new(kind, 0., 0., layer.clone());
+        document.devices.insert(Device {
+            id: id.into(),
+            name: id.into(),
+            rack_id: Some("r1".into()),
+            ru: Some(ru),
+            ..made
+        });
+    }
+    document.links.insert(Link::new("sw".into(), "web".into(), layer.clone()));
+    document.links.insert(Link::new("web".into(), "fw".into(), layer));
+    document
+}
+
+#[gpui_kit::test]
+fn a_cable_to_gear_without_ports_gives_it_the_usual_ones_in_one_step(cx: &mut TestAppContext) {
+    for (from, to) in [("sw", "web"), ("web", "sw"), ("web", "fw")] {
+        let (session, view, _, cx) = open(drawn(), cx);
+        view.update(cx, |v, cx| v.use_cable_tool(true, cx));
+        let at = |id: &str, cx: &mut VisualTestContext| {
+            let ru = slot(&session, id, cx).1;
+            unit(&view, "r1", ru, cx)
+        };
+        let (a, b) = (at(from, cx), at(to, cx));
+        drag(cx, a, b);
+        drop_at(cx, b);
+        let ports = |id: &str, cx: &mut VisualTestContext| {
+            session.read_with(cx, |s, _| s.document().devices.get(id).unwrap().interfaces.len())
+        };
+        assert_eq!(session.read_with(cx, |s, _| s.document().rack_cables.len()), 1, "{from} to {to}");
+        assert!(ports("web", cx) > 0);
+        assert!(view.read_with(cx, |v, _| v.notice_words()).unwrap().contains("usual ports"));
+        session.update(cx, |s, cx| s.undo(cx));
+        settle(cx);
+        assert_eq!(session.read_with(cx, |s, _| s.document().rack_cables.len()), 0);
+        assert_eq!((ports("web", cx), ports("fw", cx)), (0, 0), "one step takes all of it back");
+    }
+}
+
+#[gpui_kit::test]
+fn a_cable_that_goes_nowhere_says_why(cx: &mut TestAppContext) {
+    let mut document = drawn();
+    document.devices.update("web", |d| d.device_type = DeviceType::Ups);
+    let (session, view, _, cx) = open(document, cx);
+    // From a port, without the cable tool.
+    let (from, to) = (at_port(&view, "sw", 0, cx), unit(&view, "r1", 3, cx));
+    drag(cx, from, to);
+    drop_at(cx, to);
+    assert_eq!(session.read_with(cx, |s, _| s.document().rack_cables.len()), 0);
+    assert!(view.read_with(cx, |v, _| v.notice_words()).unwrap().contains("has no ports"));
+}
+
+#[gpui_kit::test]
+fn patching_from_the_diagram_gives_drawn_gear_its_ports(cx: &mut TestAppContext) {
+    let (session, view, _, cx) = open(drawn(), cx);
+    cx.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            v.open_patch(window, cx);
+            v.apply_patch(window, cx);
+        })
+    });
+    settle(cx);
+    session.read_with(cx, |s, _| {
+        assert_eq!(s.document().rack_cables.len(), 2);
+        for cable in s.document().rack_cables.iter() {
+            for end in [&cable.a_end, &cable.b_end] {
+                let device = s.document().devices.get(end.device_id.as_str()).unwrap();
+                assert!(device.interface(end.iface_id.as_str()).is_some());
+            }
+        }
+    });
+}
+
+#[gpui_kit::test]
+fn the_bar_follows_the_window_at_once(cx: &mut TestAppContext) {
+    let (_, _, _, cx) = open(design(), cx);
+    // Nothing else is drawn again after the scale of the screen has changed.
+    cx.simulate_resize(size(px(880.), px(560.)));
+    cx.run_until_parked();
+    let save = cx.debug_bounds("rack-save").unwrap().right();
+    assert!(save <= px(880.), "{save}");
+}

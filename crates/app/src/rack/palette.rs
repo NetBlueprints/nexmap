@@ -109,6 +109,26 @@ impl Palette {
         }
     }
 
+    /// For a small picture. In the dark there is little to tell its greys apart by, so they
+    /// are lighter than on the stage.
+    pub fn small(cx: &App) -> Self {
+        let mut own = Self::of(cx);
+        if own.dark {
+            let lift = |c: &mut Hsla, by: f32| c.l = (c.l * 1.35 + by).min(0.9);
+            own.materials.iter_mut().for_each(|c| lift(c, 0.09));
+            for c in [&mut own.frame, &mut own.post, &mut own.lit] {
+                lift(c, 0.08);
+            }
+            for c in [&mut own.frame_line, &mut own.wall_line] {
+                lift(c, 0.12);
+            }
+            for c in [&mut own.wall, &mut own.wall_foot] {
+                lift(c, 0.02);
+            }
+        }
+        own
+    }
+
     pub fn material(&self, material: Material) -> Hsla {
         self.materials[index(material)]
     }

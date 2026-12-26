@@ -75,9 +75,23 @@ impl RackDesigner {
     pub(super) fn port_meant(&self, hit: &Hit, other: Option<&PortRef>) -> Option<PortRef> {
         match hit {
             Hit::Port(port) => Some(port.clone()),
-            Hit::Device(id) if self.cable_tool && other.is_none_or(|o| o.device_id != *id) => {
+            Hit::Device(id) if other.is_none_or(|o| o.device_id != *id) => {
+                let device = self.floor.device(id)?;
                 let from = other.and_then(|at| self.takes(at));
-                first_free(self.floor.device(id)?, &self.floor.cabled, from)
+                if super::view::is_bare_gear(device) {
+                    // A cable in the hand is enough: there is no port to hit.
+                    if !self.cable_tool && other.is_none() {
+                        return None;
+                    }
+                    let mut outfits = self.outfits.borrow_mut();
+                    let same =
+                        |d: &Device| d.device_type == device.device_type && d.ru_span == device.ru_span;
+                    if !outfits.get(id).is_some_and(same) {
+                        outfits.insert(id.clone(), nexmap_rack::layouts::with_usual_ports(device)?);
+                    }
+                    return first_free(outfits.get(id)?, &self.floor.cabled, from);
+                }
+                self.cable_tool.then(|| first_free(device, &self.floor.cabled, from))?
             }
             _ => None,
         }
@@ -85,8 +99,33 @@ impl RackDesigner {
 
     /// What a port takes, while it is there.
     pub(super) fn takes(&self, at: &PortRef) -> Option<Connector> {
-        let device = self.floor.device(&at.device_id)?;
-        Some(connector(device, device.interface(at.iface_id.as_str())?))
+        let outfits = self.outfits.borrow();
+        let own = self.floor.device(&at.device_id)?;
+        let of = |device: &Device| Some(connector(device, device.interface(at.iface_id.as_str())?));
+        of(own).or_else(|| outfits.get(&at.device_id).and_then(of))
+    }
+
+    /// What to say when a cable was let go over gear and went in no port.
+    pub(super) fn miss(&self, id: &Id) -> String {
+        let device = self.floor.device(id);
+        if !self.cable_tool && device.is_some_and(|d| !d.interfaces.is_empty()) {
+            return format!(
+                "Let go on a port of {}, or use the cable tool, which finds one.",
+                device.map_or("the gear", |d| d.name.as_str())
+            );
+        }
+        self.no_port(id, true)
+    }
+
+    /// Why no cable goes to gear.
+    pub(super) fn no_port(&self, id: &Id, held: bool) -> String {
+        let Some(device) = self.floor.device(id) else { return "That gear is gone.".into() };
+        let name = &device.name;
+        match (device.interfaces.is_empty(), held) {
+            (true, _) => format!("{name} has no ports. Choose it and press E to give it some."),
+            (_, true) => format!("{name} has no free port that this cable fits."),
+            _ => format!("{name} has no free port."),
+        }
     }
 
     /// The end of the cable in a port, and the port at its other end.
@@ -100,7 +139,7 @@ impl RackDesigner {
     /// Whether what is in the hand may end at a port.
     pub(super) fn may_end(&self, from: &PortRef, moving: Option<&Moving>, to: &PortRef) -> bool {
         match moving {
-            Some(m) => check_move(self.document(), m.cable.as_str(), m.plug, to).is_ok(),
+            Some(m) => check_move(&self.fitted_out([to]), m.cable.as_str(), m.plug, to).is_ok(),
             None => self.may_connect(from, to).is_ok(),
         }
     }
@@ -125,7 +164,9 @@ impl RackDesigner {
         }
         let (device, port) = self.port_name(&to);
         let unit = self.unit;
+        let outfits = self.outfits.borrow().clone();
         let done = self.attempt("Move cable end", cx, |d| {
+            super::view::fit_out(d, &outfits, [&to]);
             let estimated = move_end(d, moving.cable.as_str(), moving.plug, to, unit)?;
             // What the design does without asking it does here too.
             super::between::settle_remembered(d, &moving.cable, unit)?;

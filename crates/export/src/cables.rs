@@ -23,8 +23,22 @@ fn is_light([r, g, b]: Rgb) -> bool {
     f64::from(r) * 0.299 + f64::from(g) * 0.587 + f64::from(b) * 0.114 > 140.
 }
 
-/// A cable along its way, with a plug at both ends.
-pub fn cable(points: &[Point], mark: &Mark, hue: Rgb) -> Vec<Item> {
+/// How an end of a cable is drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum End {
+    /// In a port.
+    Plugged,
+    /// It goes on, on the other side of the rack.
+    Through,
+}
+
+/// Where a cable goes through to the other side of the rack.
+fn through(at: Point, hue: Rgb) -> Item {
+    Item::dot(at, 1.4 * WIDE, Paint::fill(WHITE).edge(hue, 0.5 * WIDE))
+}
+
+/// A cable along its way, with what is at each end of it.
+pub fn cable(points: &[Point], mark: &Mark, hue: Rgb, ends: [End; 2]) -> Vec<Item> {
     let shade = mix(hue, BLACK, 0.45);
     let form = form(mark.family);
     let body = WIDE * form.width;
@@ -41,11 +55,15 @@ pub fn cable(points: &[Point], mark: &Mark, hue: Rgb) -> Vec<Item> {
         };
         items.push(Item::line(&beside(points, stripe.aside * body / 2.), paint));
     }
+    let mut end = |at: Point, next: Point, end: End| match end {
+        End::Plugged => items.extend(plug(at, next, mark, hue)),
+        End::Through => items.push(through(at, hue)),
+    };
     if let [first, second, ..] = points {
-        items.extend(plug(*first, *second, mark, hue));
+        end(*first, *second, ends[0]);
     }
     if let [.., second, last] = points {
-        items.extend(plug(*last, *second, mark, hue));
+        end(*last, *second, ends[1]);
     }
     items
 }
@@ -113,28 +131,38 @@ fn plug(at: Point, towards: Point, mark: &Mark, hue: Rgb) -> Vec<Item> {
     }
 }
 
+pub(crate) const THROUGH: &str = "Goes on at the other side";
+
 /// How high the key is on one line.
 const LINE: f64 = 30.;
 
 /// The key: each kind with a short piece of it and its name, set out over so much width.
-/// Gives what to draw from the top left, and how high it is. Empty without kinds.
-pub fn key(kinds: &[(Mark, Rgb)], width: f64) -> (Vec<Item>, f64) {
+/// `crossed` says that some go through to the other side. Gives what to draw from the top
+/// left, and how high it is. Empty without kinds.
+pub fn key(kinds: &[(Mark, Rgb)], crossed: bool, width: f64) -> (Vec<Item>, f64) {
     if kinds.is_empty() {
         return (Vec::new(), 0.);
     }
     let mut items = vec![Item::Text(Text::eyebrow(0., 19., 12., "Cables"))];
     let head = 76.;
     let (mut x, mut y) = (head, 0.);
-    for (mark, hue) in kinds {
-        let name = mark.family.label();
-        let long = 74. + 8.4 * name.chars().count() as f64 + 22.;
+    let all = kinds.iter().map(Some).chain(crossed.then_some(None));
+    for kind in all {
+        let name = kind.map_or(THROUGH, |(mark, _)| mark.family.label());
+        let short = if kind.is_some() { 74. } else { 30. };
+        let long = short + 8.4 * name.chars().count() as f64 + 22.;
         if x + long > width && x > head {
             (x, y) = (head, y + LINE);
         }
         let middle = y + 15.;
-        let run = [Point { x: x + 6., y: middle }, Point { x: x + 56., y: middle }];
-        items.extend(cable(&run, mark, *hue));
-        items.push(Item::Text(Text::new(x + 74., middle + 5., 14., name).colour(BODY)));
+        match kind {
+            Some((mark, hue)) => {
+                let run = [Point { x: x + 6., y: middle }, Point { x: x + 56., y: middle }];
+                items.extend(cable(&run, mark, *hue, [End::Plugged; 2]));
+            }
+            None => items.push(through(Point { x: x + 12., y: middle }, BODY)),
+        }
+        items.push(Item::Text(Text::new(x + short, middle + 5., 14., name).colour(BODY)));
         x += long;
     }
     (items, y + LINE)

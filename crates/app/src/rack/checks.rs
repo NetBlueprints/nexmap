@@ -12,7 +12,7 @@ use nexmap_library::VersionReason;
 use nexmap_model::Id;
 use nexmap_rack::{
     health::{Band, Health},
-    suggestions::{Severity, Suggestion, apply_safe_fixes},
+    suggestions::{self, Severity, Suggestion, apply_safe_fixes},
 };
 
 use super::{
@@ -77,6 +77,14 @@ impl RackDesigner {
                         )
                     })
             })))
+            .when(health.untagged > 0, |el| {
+                let who = match health.untagged {
+                    1 => "1 device has".into(),
+                    n => format!("{n} devices have"),
+                };
+                let words = format!("{who} no asset tag or model. That does not lower the score.");
+                el.child(div().text_xs().text_color(cx.theme().muted_foreground).child(words))
+            })
     }
 
     pub(super) fn render_checks(&mut self, cx: &mut Context<Self>) -> Div {
@@ -159,6 +167,7 @@ impl RackDesigner {
             .on_click(cx.listener(move |this, _, _, cx| this.show_objects(&objects, rack.as_ref(), cx)))
             .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(suggestion.title.clone()))
             .child(div().text_xs().text_color(theme.muted_foreground).child(suggestion.detail.clone()))
+            .children(self.way_on(i, &suggestion.id, cx))
             .children(fix.map(|fix| {
                 let words = fix.label();
                 Button::new(("rack-fix", i)).mt_1().xsmall().outline().label(words.clone()).on_click(
@@ -175,6 +184,29 @@ impl RackDesigner {
                     }),
                 )
             }))
+    }
+
+    /// A button for what has more to it than a fix.
+    fn way_on(&self, i: usize, id: &str, cx: &mut Context<Self>) -> Option<Button> {
+        let patch = match id {
+            suggestions::UNCABLED => true,
+            suggestions::LOOSE => false,
+            _ => return None,
+        };
+        let button = Button::new(("rack-way-on", i)).mt_1().xsmall().outline();
+        Some(if patch {
+            button.debug_selector(|| "rack-patch-links".into()).label("Patch from the diagram").on_click(
+                cx.listener(|this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.open_patch(window, cx);
+                }),
+            )
+        } else {
+            button.label("Show them").on_click(cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                this.show_schedule(Some(super::view::Schedule::Compare), cx);
+            }))
+        })
     }
 
     /// Applies every fix that only fills in blanks.

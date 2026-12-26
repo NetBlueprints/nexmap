@@ -714,9 +714,13 @@ impl FeedBalance {
     pub fn of<'a>(gear: impl IntoIterator<Item = &'a Device>) -> Self {
         let mut out = Self::default();
         for device in gear {
-            let Some(watts) = positive(device.watts).filter(|_| needs_power_cord(device)) else { continue };
             let feeds = feeds_of(device);
             let supplies = supplies_of(device);
+            // What it draws may not be known. That two supplies are on one feed is.
+            if !needs_power_cord(device) || positive(device.watts).is_none() && supplies.len() < 2 {
+                continue;
+            }
+            let watts = figure(device.watts);
             for supply in &supplies {
                 out.normal[supply.feed as usize] += watts / supplies.len() as f64;
             }

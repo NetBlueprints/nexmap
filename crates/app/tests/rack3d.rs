@@ -169,6 +169,9 @@ fn a_device_moves_within_and_between_racks_in_one_step(cx: &mut TestAppContext) 
     drag(cx, from, to);
     drop_at(cx, to);
     assert_eq!(slot(&session, "srv", cx), ("r1".into(), 8));
+    // Whoever meant to turn the view is told, with a way back.
+    let said = view.read_with(cx, |v, _| v.notice_words()).unwrap();
+    assert!(said.contains("to U8, front") && said.contains("turn the view"), "{said}");
     let (from, to) = (grip(&view, "r1", 8, cx), grip(&view, "r2", 2, cx));
     drag(cx, from, to);
     drop_at(cx, to);

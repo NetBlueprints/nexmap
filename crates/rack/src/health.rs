@@ -13,7 +13,6 @@ pub enum Part {
     Capacity,
     Redundancy,
     Cabling,
-    Inventory,
 }
 
 impl Part {
@@ -22,7 +21,6 @@ impl Part {
             Self::Capacity => "Capacity",
             Self::Redundancy => "Redundancy",
             Self::Cabling => "Cabling",
-            Self::Inventory => "Inventory",
         }
     }
 }
@@ -44,7 +42,7 @@ impl Band {
     }
 }
 
-/// One of the four parts of the score. They weigh the same.
+/// One of the three parts of the score. They weigh the same.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PartScore {
     pub part: Part,
@@ -57,7 +55,10 @@ pub struct PartScore {
 pub struct Health {
     /// From 0 to 100.
     pub score: u8,
-    pub parts: [PartScore; 4],
+    pub parts: [PartScore; 3],
+    /// Gear without an asset tag or a model. Good to have on paper, and no risk to a rack, so
+    /// it takes nothing off the score.
+    pub untagged: usize,
 }
 
 impl Health {
@@ -88,10 +89,9 @@ impl Health {
             part(Part::Capacity, capacity(budget)),
             part(Part::Redundancy, redundancy(gear, power)),
             part(Part::Cabling, cabling(findings, cables, unmeasured)),
-            part(Part::Inventory, inventory(gear)),
         ];
-        let score = (parts.iter().map(|p| p.score).sum::<f64>() / 4. * 100.).round() as u8;
-        Self { score, parts }
+        let score = (parts.iter().map(|p| p.score).sum::<f64>() / 3. * 100.).round() as u8;
+        Self { score, parts, untagged: untagged(gear) }
     }
 }
 
@@ -131,11 +131,11 @@ fn redundancy(gear: &[&Device], power: &RackPower) -> (f64, String) {
         let imbalance = balance.imbalance();
         score = (dual * 0.7 + (1. - imbalance) * 0.3).clamp(0., 1.);
         if balance.single_corded > 0 && dual < 0.5 {
-            note = format!("{} with one power cord.", plural(balance.single_corded, "device"));
+            note = format!("{} on one power feed.", plural(balance.single_corded, "device"));
         } else if imbalance >= 0.25 {
             note = format!("Feeds A and B are {} out of balance.", percent(imbalance, 1.));
         } else if balance.single_corded > 0 {
-            note = format!("{} with one power cord.", plural(balance.single_corded, "device"));
+            note = format!("{} on one power feed.", plural(balance.single_corded, "device"));
         }
     }
     // Two cords are no help if what is left cannot carry the load.
@@ -168,18 +168,10 @@ fn cabling(findings: usize, cables: usize, unmeasured: usize) -> (f64, String) {
     }
 }
 
-fn inventory(gear: &[&Device]) -> (f64, String) {
+fn untagged(gear: &[&Device]) -> usize {
     let filled = |text: &Option<String>| text.as_deref().is_some_and(|t| !t.trim().is_empty());
-    let known =
-        gear.iter().filter(|d| filled(&d.asset_tag) && (filled(&d.vendor) || filled(&d.model))).count();
-    let missing = gear.len() - known;
-    if missing == 0 {
-        return (1., "Inventory is complete.".into());
-    }
-    (
-        known as f64 / gear.len() as f64,
-        format!("{} without an asset tag or model.", plural(missing, "device")),
-    )
+    let known = |d: &&&Device| filled(&d.asset_tag) && (filled(&d.vendor) || filled(&d.model));
+    gear.iter().filter(|d| !known(d)).count()
 }
 
 #[cfg(test)]
@@ -222,7 +214,7 @@ mod tests {
     #[test]
     fn going_over_a_cap_costs_the_whole_of_capacity() {
         let h = health(&Rack { max_watts: Some(100.), ..r1() }, &[healthy("a", 1)], (0, 0, 0));
-        assert_eq!((h.parts[0].score, h.score, h.biggest_risk()), (0., 75, "Over the power cap."));
+        assert_eq!((h.parts[0].score, h.score, h.biggest_risk()), (0., 67, "Over the power cap."));
     }
 
     #[test]
@@ -255,15 +247,27 @@ mod tests {
     }
 
     #[test]
-    fn one_cord_missing_tags_and_cabling_each_lower_their_own_part() {
+    fn one_cord_and_cabling_each_lower_their_own_part_and_a_missing_tag_none() {
         let single = Device { power_feed: None, ..healthy("a", 1) };
-        assert_eq!(health(&r1(), &[single], (0, 0, 0)).biggest_risk(), "1 device with one power cord.");
+        assert_eq!(health(&r1(), &[single], (0, 0, 0)).biggest_risk(), "1 device on one power feed.");
         let bare = Device { asset_tag: None, ..healthy("b", 2) };
         let h = health(&r1(), &[healthy("a", 1), bare], (0, 0, 0));
-        assert_eq!((h.parts[3].score, h.biggest_risk()), (0.5, "1 device without an asset tag or model."));
+        assert_eq!((h.score, h.untagged), (100, 1));
         let h = health(&r1(), &[healthy("a", 1)], (2, 5, 5));
         assert_eq!((h.parts[2].score, h.biggest_risk()), (0.5, "2 cabling issues to review."));
         assert_eq!(health(&r1(), &[healthy("a", 1)], (0, 2, 1)).parts[2].score, 0.8);
         assert_eq!(health(&r1(), &[healthy("a", 1)], (usize::MAX, 0, 0)).parts[2].score, 0.);
+    }
+
+    #[test]
+    fn two_supplies_on_one_feed_are_a_risk_though_nobody_said_what_they_draw() {
+        let supply = |id: &str| nexmap_model::DevicePart {
+            id: id.into(),
+            feed: Some(PowerFeed::A),
+            ..nexmap_model::DevicePart::new(nexmap_model::PartKind::Supply)
+        };
+        let server = Device { parts: vec![supply("1"), supply("2")], watts: None, ..healthy("a", 1) };
+        let h = health(&r1(), &[server], (0, 0, 0));
+        assert_eq!(h.biggest_risk(), "1 device on one power feed.");
     }
 }

@@ -166,7 +166,7 @@ impl RackDesigner {
             let near = work
                 .paths
                 .iter()
-                .filter(|p| p.sides.contains(&self.side))
+                .filter_map(|p| p.seen_from(self.side))
                 .filter(|p| self.document().rack_cables.contains(p.cable.as_str()))
                 .filter(|p| self.kinds.of(self.mark(&p.cable).family) != Shown::Hidden)
                 .map(|p| (distance(&p.points, at), p))
@@ -251,9 +251,8 @@ impl RackDesigner {
             let port = hit.as_ref().and_then(|h| self.port_meant(h, Some(&from)));
             match (port, &hit) {
                 (Some(port), _) => self.pick_port(port, cx),
-                (None, Some(Hit::Device(id))) if self.cable_tool && *id != from.device_id => {
-                    let name = self.floor.device(id).map(|d| d.name.clone()).unwrap_or_default();
-                    self.refuse(format!("{name} has no free port that this cable fits."), cx);
+                (None, Some(Hit::Device(id))) if *id != from.device_id => {
+                    self.refuse(self.miss(id), cx);
                 }
                 _ => {}
             }
@@ -264,10 +263,7 @@ impl RackDesigner {
             Some(Hit::Device(id)) if self.cable_tool => match self.port_meant(&Hit::Device(id.clone()), None)
             {
                 Some(port) => Some(Hit::Port(port)),
-                None => {
-                    let name = self.floor.device(&id).map(|d| d.name.clone()).unwrap_or_default();
-                    return self.refuse(format!("{name} has no free port."), cx);
-                }
+                None => return self.refuse(self.no_port(&id, false), cx),
             },
             hit => hit,
         };
@@ -568,7 +564,14 @@ impl RackDesigner {
                     self.connect(from, to, cx);
                 }
                 // Let go over nothing, a cable stays in the port it was in.
-                _ => {}
+                _ => {
+                    if self.on_stage(self.pointer)
+                        && let Some(Hit::Device(id)) = self.under(self.pointer, self.on_floor(self.pointer))
+                        && id != from.device_id
+                    {
+                        self.refuse(self.miss(&id), cx);
+                    }
+                }
             },
             Gesture::Marquee { from, to, racks: true, .. } => {
                 let area = between(from, to);
@@ -665,7 +668,14 @@ impl RackDesigner {
             let shown = (self.only(), self.focused());
             let seen = |port| paint::find_port(&self.floor, self.side, shown, port);
             // The far end may be on the other side, or in a rack that is not shown.
-            let start = seen(&from).or_else(|| seen(&moving.as_ref()?.origin))?.center();
+            // Gear without ports yet is held by its middle.
+            let whole = |port: &PortRef| {
+                let device = self.floor.device(&port.device_id)?;
+                let rack = self.floor.place_of(device.rack_id.as_ref()?)?;
+                self.floor.seen_at(rack, device, self.side)
+            };
+            let origin = moving.as_ref().map(|m| &m.origin);
+            let start = seen(&from).or_else(|| seen(origin?)).or_else(|| whole(&from))?.center();
             let ok = match &self.hover {
                 Some(Hit::Port(port)) => self.may_end(&from, moving.as_ref(), port),
                 _ => true,

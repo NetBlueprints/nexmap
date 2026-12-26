@@ -23,7 +23,7 @@ use nexmap_model::{
 };
 use nexmap_rack::{
     Side,
-    faceplate::{Detail, face},
+    faceplate::face_as_built,
     joining::{modules_for, set_module},
     layouts::{PARTS, READY, Ready, ReadyPart, add_ready, for_device},
     parts::{self, Given, PartError, arrange, ground, own_side, title},
@@ -517,7 +517,7 @@ impl PartsEditor {
                 let c = r.center();
                 place.bounds.origin + point(px((c.x * place.scale) as f32), px((c.y * place.scale) as f32))
             };
-            let drawn = face(&device, side, Detail::Full);
+            let drawn = face_as_built(&device, side);
             let port = device.interfaces.iter().find(|p| p.name == name);
             if let Some(at) = port.and_then(|p| drawn.ports.iter().find(|d| d.id == p.id)) {
                 return Some(on(at.rect));
@@ -543,7 +543,7 @@ impl PartsEditor {
                 return None;
             }
             let on = place.to_face(at);
-            let drawn = face(device, side, Detail::Full);
+            let drawn = face_as_built(device, side);
             let port = drawn.ports.iter().find(|p| p.rect.contains(on)).map(|p| p.id.clone());
             let set = arrange(device, side);
             let part = set.parts.iter().find(|p| p.rect.contains(on)).map(|p| p.part.id.clone());
@@ -629,7 +629,7 @@ impl PartsEditor {
                 match over.map(|p| p.part.id.clone()) {
                     Some(part) => {
                         // Before the port that is nearest, without counting itself.
-                        let drawn = face(device, side, Detail::Full);
+                        let drawn = face_as_built(device, side);
                         let own: Vec<Id> =
                             device.ports_of(&part).filter(|p| p.id != *id).map(|p| p.id.clone()).collect();
                         let far = |p: &Id| {
@@ -1152,7 +1152,7 @@ impl PartsEditor {
     // ---- drawing ---------------------------------------------------------
 
     fn render_face(&self, side: Side, device: &Device, wide: f32, most: f32, cx: &mut Context<Self>) -> Div {
-        let drawn = face(device, side, Detail::Full);
+        let drawn = face_as_built(device, side);
         let (width, height) = (drawn.width, drawn.height);
         let scale = (f64::from(wide) / width).min(f64::from(most) / height).min(3.2);
         let set = arrange(device, side);
@@ -1234,7 +1234,12 @@ impl PartsEditor {
             Chosen::Part(id) => {
                 let part = device.part(id.as_str())?;
                 let ports = device.ports_of(id).count();
-                let what = if part.is_empty() { "empty".to_owned() } else { format!("{ports} ports") };
+                let what = match (part.is_empty(), &part.kind, ports) {
+                    (true, ..) => "empty".to_owned(),
+                    (_, PartKind::Supply, _) => "a power supply".to_owned(),
+                    (_, _, 1) => "1 port".to_owned(),
+                    _ => format!("{ports} ports"),
+                };
                 Some(format!("{} selected, {what}", title(part)))
             }
             Chosen::Port(id) => {
@@ -1576,7 +1581,10 @@ impl PartsEditor {
         });
         let line = |id: ElementId, name: SharedString, about: SharedString, cx: &App| {
             super::bits::row(id, name.clone(), false, cx)
-                .child(div().flex_1().min_w_0().truncate().text_sm().child(name))
+                .child(div().flex_1().min_w_0().text_sm().child(name).map(|el| {
+                    // Layouts can differ only at the end, so theirs goes on to a new line.
+                    if about.is_empty() { el.truncate() } else { el.line_clamp(3) }
+                }))
                 .child(div().flex_none().font_family(MONO).text_size(px(10.5)).text_color(muted).child(about))
         };
         let own: Vec<(Id, SharedString, usize)> = self
@@ -1585,7 +1593,7 @@ impl PartsEditor {
             .document()
             .port_layouts
             .iter()
-            .map(|l| (l.id.clone(), l.name.clone().into(), l.interfaces.len()))
+            .map(|l| (l.id.clone(), l.name.clone().into(), parts::port_count(&l.parts, &l.interfaces)))
             .collect();
         let ready: Vec<&'static Ready> = for_device(device);
         let this = this.clone();
@@ -1628,7 +1636,8 @@ impl PartsEditor {
                 ))
             .child(div().flex().flex_col().child(eyebrow("Ready-made layouts", cx)).children(
                 ready.into_iter().map(|ready| {
-                    let count = ready.layout().interfaces.len();
+                    let layout = ready.layout();
+                    let count = parts::port_count(&layout.parts, &layout.interfaces);
                     let kind = ready.model.map_or("", |_| "model · ");
                     line(
                         key("parts-ready", ready.key),
@@ -1905,7 +1914,7 @@ impl Render for PartsEditor {
         let slot = Slot::of(&device);
         let supplies = parts::supplies_of(&device).len();
         let mut about = vec![device.device_type.label().to_owned(), format!("{}U", slot.span)];
-        about.push(match device.interfaces.len() {
+        about.push(match parts::port_count(&device.parts, &device.interfaces) {
             1 => "1 port".into(),
             n => format!("{n} ports"),
         });
@@ -2007,6 +2016,9 @@ impl Render for PartsEditor {
             .child(div().id("parts-panel").flex_1().min_h_0().overflow_y_scroll().px_4().py_3().child(detail))
             .children(self.render_doubt(cx).map(|el| div().flex_none().px_4().pb_3().child(el)));
         let hint = match &self.chosen {
+            Chosen::Nothing if own.parts.is_empty() && own.interfaces.is_empty() => {
+                "Nothing is on it yet. Add a block of ports, or a part from the list."
+            }
             Chosen::Nothing => "Press a part to change it, or drag it to another place.",
             Chosen::Part(_) => "Press one of its ports for that port alone. Alt and an arrow moves the part.",
             Chosen::Port(_) => "Escape goes back to the part.",

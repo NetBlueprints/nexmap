@@ -350,6 +350,13 @@ pub fn add(device: &mut Device, spec: &Spec, side: Side, at: Option<Point>) -> R
     Ok(id)
 }
 
+/// Adds a part as a person does: a second supply goes on the other feed.
+pub fn add_one(device: &mut Device, spec: &Spec, side: Side, at: Option<Point>) -> Result<Id, PartError> {
+    let id = add(device, spec, side, at)?;
+    on_the_other_feed(device, &id);
+    Ok(id)
+}
+
 /// Finds a place for a part that is not among the device's own yet, or is in the hand.
 fn settle(device: &Device, part: &mut DevicePart, side: Side, at: Option<Point>) -> Result<(), PartError> {
     let ground = ground(device, side);
@@ -405,12 +412,8 @@ pub fn duplicate(device: &mut Device, part: &Id) -> Result<Id, PartError> {
     let mut copy = DevicePart { id: Id::new(), ..from.clone() };
     let mut called = crate::gear::Names::among(device.parts.iter().filter_map(|p| p.name.clone()));
     copy.name = from.name.as_deref().map(|n| called.copy_of(n));
-    if from.kind == PartKind::Supply
-        && let Some(feed) = &from.feed
-    {
-        // The point of a second supply is a second feed.
-        copy.feed = Some(if *feed == PowerFeed::B { PowerFeed::A } else { PowerFeed::B });
-    }
+    // The point of another supply is another feed.
+    copy.feed = from.feed.as_ref().map(|f| if *f == PowerFeed::B { PowerFeed::A } else { PowerFeed::B });
     let mut names = crate::gear::Names::among(device.interfaces.iter().map(|p| p.name.clone()));
     let first = from.pattern.as_deref().filter(|p| p.contains("{n}")).map(|p| next_number(device, p));
     for (i, port) in ports.iter().enumerate() {
@@ -432,6 +435,7 @@ pub fn duplicate(device: &mut Device, part: &Id) -> Result<Id, PartError> {
     settle(&next, &mut copy, side_of(&from), Some(near))?;
     let id = copy.id.clone();
     next.parts.push(copy);
+    on_the_other_feed(&mut next, &id);
     *device = next;
     Ok(id)
 }
@@ -635,7 +639,7 @@ pub fn fill_bay(device: &mut Device, bay: &Id, spec: &Spec) -> Result<Id, PartEr
     let mut next = device.clone();
     next.parts.retain(|p| p.id != *bay);
     let at = empty.x.zip(empty.y).map(|(x, y)| Point { x, y });
-    let id = add(&mut next, spec, side_of(&empty), at)?;
+    let id = add_one(&mut next, spec, side_of(&empty), at)?;
     *device = next;
     Ok(id)
 }
@@ -894,6 +898,29 @@ pub fn set_feeds(device: &mut Device, feed: &PowerFeed) {
         Some(bay) => fill_bay(device, &bay, &spec),
         None => add(device, &spec, side, None),
     };
+}
+
+/// Puts a supply that was just added on the other feed, when it is the second: that is the
+/// point of it. The first stays on the feed it is on.
+fn on_the_other_feed(device: &mut Device, new: &Id) {
+    let feed = match supplies_of(device).as_slice() {
+        [a, b] if a.feed == b.feed && (a.part.id == *new || b.part.id == *new) => a.feed,
+        _ => return,
+    };
+    device.power_feed = Some(PowerFeed::Both);
+    let meant = |id: &Id| if id == new { feed.other() } else { feed };
+    if supplies_of(device).iter().any(|s| s.feed != meant(&s.part.id)) {
+        // Left to themselves they would change places.
+        for part in device.parts.iter_mut().filter(|p| p.kind == PartKind::Supply && !p.is_empty()) {
+            part.feed = Some(meant(&part.id).into());
+        }
+    }
+}
+
+/// How many ports there are for cables. The inlet of a supply belongs to the supply.
+pub fn port_count(parts: &[DevicePart], ports: &[Interface]) -> usize {
+    let supplies: HashSet<&Id> = parts.iter().filter(|p| p.kind == PartKind::Supply).map(|p| &p.id).collect();
+    ports.iter().filter(|p| p.part_id.as_ref().is_none_or(|id| !supplies.contains(id))).count()
 }
 
 /// How many of its supplies a device needs to run.
