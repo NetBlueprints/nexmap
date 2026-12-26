@@ -32,7 +32,7 @@ jobs:
       - name: Get the older packages
         id: old
         run: |
-          mkdir -p dist/old dist/newer
+          mkdir -p dist/old dist/newer/packages dist/now/packages
           base=https://github.com/NetBlueprints/nexmap/releases
           for kind in deb rpm pkg.tar.zst; do
             curl -fsSL --retry 3 -o "dist/old/nexmap-$FROM-linux-x86_64.$kind" \
@@ -44,37 +44,51 @@ jobs:
       - name: Build the stand-in for the window
         run: |
           rustup toolchain install 1.100 --profile minimal
-          cargo +1.100 build --locked -p nexmap-update --example update
+          cargo +1.100 build --locked -p nexmap-update --example update --bin nexmap-install-update
           cp target/debug/examples/update dist/driver
+      - name: Fetch what is signed about the older version
+        run: |
+          for file in update.json update.json.sig; do
+            curl -fsSL --retry 3 -o "dist/old/$file" \
+              "https://github.com/NetBlueprints/nexmap/releases/download/v$FROM/$file"
+          done
       - name: Take the sample files of the older version
         run: cp -r "crates/library/tests/corpus/v$FROM" dist/written
-      - name: Make packages of a version from the future
+      - name: Make packages of this source, as the older version and as one from the future
         run: |
           sudo apt-get update
           sudo apt-get install -y rpm
           printf '#!/bin/sh\necho "NexMap 9.9.9"\n' >future
           chmod +x future
-          packaging/linux/package.sh future 9.9.9 dist/newer
-          docker run --rm -e PKGVER=9.9.9 -e STAGE=/work/dist/stage \
-            -v "$PWD:/work:ro" -v "$PWD/dist/newer:/out" archlinux:base-devel bash -euc '
-              useradd -m build
-              install -d -o build /tmp/pkg
-              cp /work/packaging/linux/PKGBUILD /tmp/pkg/
-              cd /tmp/pkg
-              runuser -u build -- env PKGVER="$PKGVER" STAGE="$STAGE" PKGDEST=/tmp/pkg makepkg --nodeps
-              cp /tmp/pkg/*.pkg.tar.zst "/out/nexmap-$PKGVER-linux-x86_64.pkg.tar.zst"'
+          helper=target/debug/nexmap-install-update
+          packaging/linux/package.sh future "$helper" 9.9.9 dist/newer/packages
+          packaging/linux/package.sh dist/driver "$helper" "$FROM" dist/now/packages
+          for made in "newer 9.9.9" "now $FROM"; do
+            read -r folder version <<<"$made"
+            docker run --rm -e PKGVER="$version" -e STAGE="/work/dist/$folder/stage" \
+              -e SYSTEM="/work/dist/$folder/system" \
+              -v "$PWD:/work:ro" -v "$PWD/dist/$folder/packages:/out" archlinux:base-devel bash -euc '
+                useradd -m build
+                install -d -o build /tmp/pkg
+                cp /work/packaging/linux/PKGBUILD /tmp/pkg/
+                cd /tmp/pkg
+                runuser -u build -- env PKGVER="$PKGVER" STAGE="$STAGE" SYSTEM="$SYSTEM" \
+                  PKGDEST=/tmp/pkg makepkg --nodeps
+                cp /tmp/pkg/*.pkg.tar.zst "/out/nexmap-$PKGVER-linux-x86_64.pkg.tar.zst"'
+          done
       - name: Make a package that takes long to install
         run: |
           printf '%s\n' 'Name: slow' 'Version: 1' 'Release: 1' 'Summary: Takes long' 'License: MIT' \
             'BuildArch: noarch' '%description' 'Takes long.' '%pre' 'sleep "$(cat /tmp/slow)"' '%files' >slow.spec
           rpmbuild --quiet -bb --define "_topdir $PWD/slow" slow.spec
-          cp slow/RPMS/noarch/*.rpm dist/newer/slow.rpm
+          cp slow/RPMS/noarch/*.rpm dist/newer/packages/slow.rpm
       - uses: actions/upload-artifact@v4
         with:
           name: gathered
           path: |
             dist/old
-            dist/newer
+            dist/newer/packages
+            dist/now/packages
             dist/driver
             dist/written
           if-no-files-found: error
@@ -85,7 +99,7 @@ jobs:
     needs: gather
     # A computer that is thrown away, as the test changes it as it likes.
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       max-parallel: 3

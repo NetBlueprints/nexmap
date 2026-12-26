@@ -1,12 +1,19 @@
 #!/bin/bash
-# Updates a package in every way that can go right or wrong: cases.sh <kind>
+# Updates a package in every way that can go right or wrong: cases.sh <kind> [now]
 #
 # The released package is installed, and its program replaced by examples/update.rs, which
 # takes the same steps as the window. Everything after that is real: the release page, the
 # signature, polkit, the password and the package tools.
+#
+# With "now" the package to begin with is one of the same version made from this source. It
+# brings along the helper that installs updates, and the words the system asks with.
 # shellcheck source=packaging/linux/update-test/common.sh
 . "$(dirname "$0")/common.sh"
-work=/tmp/work
+way=${2:-before}
+if [[ $way == now ]]; then old=/dist/now/packages/nexmap-$FROM-linux-x86_64.$kind; fi
+helper=/usr/libexec/nexmap/install-update
+policy=/usr/share/polkit-1/actions/xyz.nexmap.NexMap.policy
+work=/tmp/work-$way
 downloads=$data/updates
 mkdir -p "$work"
 
@@ -96,7 +103,29 @@ press_install
 finish
 is "it ends with" "$(last)" "installed"
 is "the person was asked" "$(grep -c asked: "$work/agent")" 1
+if [[ $way == now ]]; then
+  is "it was asked in our words" "$(grep -c 'NexMap wants to install its new version' "$work/agent")" 1
+fi
 is_updated
+
+if [[ $way == now ]]; then
+  # shellcheck source=packaging/linux/update-test/misuse.sh
+  . "$(dirname "$0")/misuse.sh"
+  for gone in "$helper" "$policy"; do
+    begin "Without $gone"
+    start_over
+    mv "$gone" "$work/gone"
+    sleep 2
+    go
+    until_said '^ready'
+    agent answer person "$PASSWORD"
+    press_install
+    finish
+    is "it ends with" "$(last)" "installed"
+    is "it was asked the way it was before" "$(grep -c '/bin/sh' "$work/agent")" 1
+    is_updated
+  done
+fi
 
 begin "The person closes the question"
 start_over
@@ -163,7 +192,7 @@ PY
         # Installing this takes as long as the file says.
         echo "$1" >/tmp/slow
         rpm -e --quiet slow 2>/dev/null
-        setsid dnf install -y -q /dist/newer/slow.rpm >/dev/null 2>&1 &
+        setsid dnf install -y -q /dist/newer/packages/slow.rpm >/dev/null 2>&1 &
       fi ;;
     *) (touch /var/lib/pacman/db.lck; sleep "$1"; rm -f /var/lib/pacman/db.lck) & ;;
   esac
@@ -292,7 +321,8 @@ file=$(sed -n 's/^ready //p' "$work/log")
 agent answer person "$PASSWORD" "$work/go"
 press_install
 for _ in $(seq 100); do grep -q asked: "$work/agent" && break; sleep 0.2; done
-printf 'x' | dd of="$file" bs=1 seek=5000 conv=notrunc status=none
+# Far enough in that none of it has been handed on yet.
+printf 'x' | dd of="$file" bs=1 seek=5000000 conv=notrunc status=none
 touch "$work/go"
 finish
 is "it ends with" "$(last)" "error The download was damaged*"
@@ -313,7 +343,7 @@ begin "A newer version than that is there"
 start_over
 go
 until_said '^ready'
-put "/dist/newer/nexmap-9.9.9-linux-x86_64.$kind"
+put "/dist/newer/packages/nexmap-9.9.9-linux-x86_64.$kind"
 agent answer person "$PASSWORD"
 press_install
 finish
@@ -344,7 +374,7 @@ is "files of the app that are left" "$left" ""
 begin "Remove a package made from this source"
 # Older ones left a few empty folders on systems that have no icons at all.
 rmdir -p /usr/share/icons/hicolor/scalable/apps 2>/dev/null
-put "/dist/newer/nexmap-9.9.9-linux-x86_64.$kind"
+put "/dist/newer/packages/nexmap-9.9.9-linux-x86_64.$kind"
 is "the package manager says" "$(recorded)" "9.9.9"
 sleep 3
 if remove; then ok "removed"; else bad "could not be removed"; fi

@@ -97,7 +97,11 @@ jobs:
           fi
           echo "version=$version" >>"$GITHUB_OUTPUT"
       - name: Build
-        run: cargo build --release --locked -p nexmap-app
+        run: |
+          cargo build --release --locked -p nexmap-app
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            cargo build --release --locked -p nexmap-update --bin nexmap-install-update
+          fi
       - name: Fetch the AppImage tools
         if: runner.os == 'Linux'
         run: |
@@ -111,17 +115,21 @@ jobs:
           echo "APPIMAGE_RUNTIME=$PWD/$runtime" >>"$GITHUB_ENV"
       - name: Package for Linux
         if: runner.os == 'Linux'
-        run: packaging/linux/package.sh target/release/nexmap "${{ steps.version.outputs.version }}" dist
+        run: |
+          packaging/linux/package.sh target/release/nexmap target/release/nexmap-install-update \
+            "${{ steps.version.outputs.version }}" dist
       - name: Package for Arch
         if: runner.os == 'Linux' && runner.arch == 'X64'
         run: |
           docker run --rm -e PKGVER="${{ steps.version.outputs.version }}" -e STAGE=/work/stage \
+            -e SYSTEM=/work/system \
             -v "$PWD:/work:ro" -v "$PWD/dist:/out" archlinux:base-devel bash -euc '
               useradd -m build
               install -d -o build /tmp/pkg
               cp /work/packaging/linux/PKGBUILD /tmp/pkg/
               cd /tmp/pkg
-              runuser -u build -- env PKGVER="$PKGVER" STAGE="$STAGE" PKGDEST=/tmp/pkg makepkg --nodeps
+              runuser -u build -- env PKGVER="$PKGVER" STAGE="$STAGE" SYSTEM="$SYSTEM" \
+                PKGDEST=/tmp/pkg makepkg --nodeps
               cp /tmp/pkg/*.pkg.tar.zst "/out/nexmap-$PKGVER-linux-x86_64.pkg.tar.zst"'
       - name: Package for macOS
         if: runner.os == 'macOS'

@@ -51,6 +51,7 @@ fn newer(versions: usize, file: bool) -> Newer {
             date: "2026-03-09".into(),
             notes: Vec::new(),
             files: Vec::new(),
+            signed: None,
         }),
         news: news.into_iter().take(versions).collect(),
         file: if file { Ok(asset) } else { Err(why.into()) },

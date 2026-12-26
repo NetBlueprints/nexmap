@@ -34,6 +34,34 @@ signed them. A pre-release is never the latest, so the app does not offer it.
 If a change makes the file unreadable for older versions, raise `FORMAT` in
 `crates/update/src/manifest.rs`. Older versions then send people to the download page.
 
+## The question for the password on Linux
+
+The deb, rpm and Arch packages bring along a helper, `/usr/libexec/nexmap/install-update`, and
+a polkit policy with the words the system asks in. `crates/update/src/admin.rs` is the whole of
+the helper. Any program of the person's can call it, so it believes nothing it is told:
+
+- It takes no arguments, no environment and no paths. It reads one stream: the signature,
+  `update.json` and the package. The app has kept these from the download.
+- The signature has to be by a key in `PUBLIC_KEYS`, as the helper itself was built with. The
+  version has to be newer than the one the package manager has on record, asked again right
+  before each try.
+- It works out the kind of package and the tool from the computer. The name, length and checksum
+  have to be those of the signed list. The package is checked in memory and then written to a
+  folder that only root can open.
+- The password is asked for every time.
+
+Keep it that small. A change to it needs a test for each way of misusing it, in
+`crates/update/src/admin/tests.rs` and in `packaging/linux/update-test/misuse.sh`.
+
+If the helper, the policy or the signed list is missing, the app runs its short script with
+`/bin/sh`, as versions up to 0.4.0 do. The archive, AppImage and Flatpak have no helper.
+A version signed by mistake or with a flaw can still be installed over an older one by
+anybody who has kept it, until something newer is there. So publish a newer one rather than
+only taking a release away.
+
+**Updating packages** goes through every case twice: from the released package, and from one
+of the same version made from this source, which has the helper.
+
 ## The signing key
 
 Make it once, on a computer you trust:

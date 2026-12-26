@@ -6,6 +6,8 @@
 //! signature over its exact bytes. The signature is checked before the file is read, and
 //! the file says how long each download is and what it must hash to.
 
+#[cfg(target_os = "linux")]
+pub mod admin;
 mod error;
 mod fetch;
 pub mod install;
@@ -19,7 +21,7 @@ pub use error::Error;
 pub use fetch::{Client, Found};
 pub use install::Install;
 pub use key::{PublicKey, SigningKey};
-pub use manifest::{Asset, FORMAT, Kind, Manifest, Note};
+pub use manifest::{Asset, FORMAT, Kind, Manifest, Note, Signed};
 pub use semver::Version;
 
 /// The public keys a new version may be signed with, in base64.

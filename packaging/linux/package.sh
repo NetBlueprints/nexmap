@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
-# Makes the Linux packages: package.sh <binary> <version> <out folder>
+# Makes the Linux packages: package.sh <binary> <helper> <version> <out folder>
 #
 #   .tar.gz, .deb and .rpm   need dpkg-deb and rpmbuild
 #   .AppImage                needs APPIMAGETOOL and APPIMAGE_RUNTIME to name those files
 #
+# <helper> is nexmap-install-update, which installs new versions as the administrator.
+#
 # The files as they are installed are left in <out folder>/../stage, for Flatpak and Arch.
+# What only a package may bring along is in <out folder>/../system, for Arch.
 set -euo pipefail
-binary="$(realpath "$1")" version=$2
-mkdir -p "$3"
-out="$(realpath "$3")"
+binary="$(realpath "$1")" helper="$(realpath "$2")" version=$3
+mkdir -p "$4"
+out="$(realpath "$4")"
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
 id=xyz.nexmap.NexMap
@@ -20,8 +23,10 @@ case "$arch" in
   *) echo "No packages are made for $arch" >&2; exit 1 ;;
 esac
 
-stage="$out/../stage"
-[[ -e "$stage" ]] && { echo "$stage is already there. Remove it first." >&2; exit 1; }
+stage="$out/../stage" system="$out/../system"
+for folder in "$stage" "$system"; do
+  [[ -e "$folder" ]] && { echo "$folder is already there. Remove it first." >&2; exit 1; }
+done
 work="$(mktemp -d)"
 trap 'rm -rf -- "${work:?}"' EXIT
 
@@ -33,11 +38,16 @@ install -Dm644 "$root/packaging/icon.svg" "$stage/usr/share/icons/hicolor/scalab
 install -Dm644 "$root/LICENSE" "$stage/usr/share/licenses/nexmap/LICENSE"
 install -Dm644 "$root/crates/app/assets/fonts/OFL.txt" "$stage/usr/share/licenses/nexmap/Geist-OFL.txt"
 
+# Only root can change these once a package has put them there.
+install -Dm755 "$helper" "$system/usr/libexec/nexmap/install-update"
+install -Dm644 "$here/$id.policy" "$system/usr/share/polkit-1/actions/$id.policy"
+
 echo "== archive"
 tar -C "$stage" --owner=0 --group=0 -czf "$out/$name.tar.gz" usr
 
 echo "== deb"
 cp -r "$stage" "$work/deb"
+cp -r "$system/." "$work/deb/"
 install -Dm644 "$root/LICENSE" "$work/deb/usr/share/doc/nexmap/copyright"
 mkdir "$work/deb/DEBIAN"
 cat >"$work/deb/DEBIAN/control" <<CONTROL
@@ -74,14 +84,19 @@ Recommends: xdg-desktop-portal
 A private, offline designer for networks and server racks.
 
 %install
-cp -a "$stage/." "%{buildroot}/"
+cp -a "$stage/." "$system/." "%{buildroot}/"
 
 %files
+%defattr(-,root,root,-)
 /usr/bin/nexmap
+/usr/libexec/nexmap
+/usr/share/polkit-1/actions/$id.policy
 /usr/share/applications/$id.desktop
 /usr/share/metainfo/$id.metainfo.xml
 /usr/share/mime/packages/$id.xml
 # Not every system has these, and then they are to go with the package.
+%dir /usr/share/polkit-1
+%dir /usr/share/polkit-1/actions
 %dir /usr/share/icons/hicolor
 %dir /usr/share/icons/hicolor/scalable
 %dir /usr/share/icons/hicolor/scalable/apps

@@ -22,8 +22,11 @@ use ureq::{
 };
 use url::Url;
 
-use crate::{Asset, Error, Manifest, PublicKey, REPOSITORY, key};
+use crate::{Asset, Error, Kind, Manifest, PublicKey, REPOSITORY, Signed, key};
 
+/// What was fetched about the new version, kept beside the download.
+pub(crate) const LIST: &str = "update.json";
+pub(crate) const LIST_SIGNATURE: &str = "update.json.sig";
 const LARGEST_MANIFEST: u64 = 1 << 20;
 const LARGEST_SIGNATURE: u64 = 1024;
 const MOST_REDIRECTS: usize = 5;
@@ -115,15 +118,16 @@ impl Client {
                 self.small(&agent, &format!("{at}.sig"), LARGEST_SIGNATURE)?,
             ))
         };
-        let (mut bytes, signature) = both()?;
+        let (mut bytes, mut signature) = both()?;
         if key::verify(&self.keys, &bytes, &signature).is_err() {
             // A release published between the two reads gives one file of each. Reading
             // again tells that from a file that nobody has signed.
             let again = both()?;
             key::verify(&self.keys, &again.0, &again.1)?;
-            bytes = again.0;
+            (bytes, signature) = again;
         }
-        let manifest = Manifest::read(&bytes)?;
+        let mut manifest = Manifest::read(&bytes)?;
+        manifest.signed = Some(Signed { list: bytes, signature });
         // An older one, however well signed, is never offered.
         Ok(if manifest.version > self.version { Found::Newer(Box::new(manifest)) } else { Found::Newest })
     }
@@ -148,6 +152,7 @@ impl Client {
         let done = folder.join(&asset.name);
         if is_intact(&done, asset) {
             progress(asset.size);
+            keep_list(manifest, asset, folder);
             return Ok(done);
         }
         let part = folder.join(format!("{}.part", asset.name));
@@ -162,6 +167,7 @@ impl Client {
         fetched?;
         let _ = fs::remove_file(&done);
         fs::rename(&part, &done).map_err(Error::disk("keep the download"))?;
+        keep_list(manifest, asset, folder);
         Ok(done)
     }
 
@@ -373,6 +379,14 @@ pub(crate) fn is_intact(path: &Path, asset: &Asset) -> bool {
     is_this(&mut file, asset.size, &asset.sha256)
 }
 
+/// The same for bytes in memory.
+#[cfg(target_os = "linux")]
+pub(crate) fn is_these(bytes: &[u8], asset: &Asset) -> bool {
+    let mut hash = Context::new(&SHA256);
+    hash.update(bytes);
+    bytes.len() as u64 == asset.size && matches(hash, &asset.sha256)
+}
+
 /// The same for a file that is open already.
 pub(crate) fn is_this(file: &mut File, size: u64, sha256: &str) -> bool {
     file.metadata().is_ok_and(|m| m.is_file() && m.len() == size)
@@ -387,6 +401,17 @@ pub(crate) fn hash_file(file: &mut File) -> io::Result<Context> {
             0 => return Ok(hash),
             n => hash.update(chunk.get(..n).unwrap_or_default()),
         }
+    }
+}
+
+/// Keeps what was signed beside a package, for the administrator's part to check again.
+/// Without it the package can still be installed, but the question for the password is
+/// harder to understand.
+fn keep_list(manifest: &Manifest, asset: &Asset, folder: &Path) {
+    let is_package = [Kind::Deb, Kind::Rpm, Kind::Pacman].iter().any(|kind| kind.word() == asset.kind);
+    if let Some(signed) = manifest.signed.as_ref().filter(|_| is_package) {
+        let _ = fs::write(folder.join(LIST), &signed.list);
+        let _ = fs::write(folder.join(LIST_SIGNATURE), &signed.signature);
     }
 }
 
@@ -415,6 +440,9 @@ fn tidy(folder: &Path, keep: &str) {
 /// Removes every download.
 pub(crate) fn clear(folder: &Path) {
     tidy(folder, "");
+    for name in [LIST, LIST_SIGNATURE] {
+        let _ = fs::remove_file(folder.join(name));
+    }
 }
 
 #[cfg(test)]

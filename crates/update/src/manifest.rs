@@ -27,6 +27,16 @@ pub struct Manifest {
     #[serde(default)]
     pub notes: Vec<Note>,
     pub files: Vec<Asset>,
+    /// As it was fetched, for whoever has to check the signature again.
+    #[serde(skip)]
+    pub signed: Option<Signed>,
+}
+
+/// The bytes of `update.json` and its signature.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Signed {
+    pub list: Vec<u8>,
+    pub signature: Vec<u8>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

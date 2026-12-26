@@ -53,6 +53,12 @@ Ports and parts as they are in life, and cables that say what they are.
 - **Ports from NetBox** come in from its JSON too, also console, power, front and rear ports.
 - Imported links use the ports they name.
 
+### Updates
+
+- **On Linux, the question for your password** says that NexMap wants to install its new version,
+  in place of a line of code. This starts with the update after this one. What you
+  allow can only install a newer NexMap that its authors have signed.
+
 ### Put right
 
 - A stack is one switch, so its cables are no longer called a loop. Nor are console and USB

@@ -179,6 +179,28 @@ fn fetch(server: &Server, folder: &Path) -> Result<std::path::PathBuf, Error> {
 }
 
 #[test]
+fn what_was_signed_is_kept_beside_a_package() {
+    let server = Server::new();
+    let mut signed = list("1.1.0");
+    signed["files"][0]["kind"] = "deb".into();
+    signed["files"][0]["name"] = "nexmap-1.1.0-linux-x86_64.deb".into();
+    server
+        .list(&signed)
+        .on("/releases/download/v1.1.0/nexmap-1.1.0-linux-x86_64.deb", [Answer::ok(contents())]);
+    let folder = tempfile::tempdir().unwrap();
+    let manifest = server.newer();
+    let asset = manifest.file(Kind::Deb, "linux", "x86_64").unwrap();
+    // The second time the file is there already.
+    for _ in 0..2 {
+        server.client().download(&manifest, asset, folder.path(), &|_| {}, &AtomicBool::new(false)).unwrap();
+        let kept = |name: &str| fs::read(folder.path().join(name)).unwrap();
+        assert_eq!(kept("update.json"), signed.to_string().into_bytes());
+        assert_eq!(kept("update.json.sig"), server.key.sign(signed.to_string().as_bytes()).into_bytes());
+        fs::remove_file(folder.path().join("update.json")).unwrap();
+    }
+}
+
+#[test]
 fn a_newer_version_is_found_and_fetched() {
     let server = Server::new();
     server.list(&list("1.1.0")).on(FILE, [Answer::to("/elsewhere?token=1")]);

@@ -19,8 +19,10 @@ for _ in $(seq 60); do
 done
 docker exec system systemctl start polkit
 failed=0
-for script in cases window; do
+for script in cases "cases now" window; do
+  # shellcheck disable=SC2086
+  set -- $script
   docker exec -e PASSWORD="$PASSWORD" -e FROM="$FROM" -e TO="$TO" system \
-    bash "/test/$script.sh" "$kind" || failed=1
+    bash "/test/$1.sh" "$kind" "${2:-}" || failed=1
 done
 exit "$failed"

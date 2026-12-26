@@ -10,7 +10,7 @@ use std::{
     fs,
     io::{self, IsTerminal as _, Read as _},
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Child, Command, Output, Stdio},
     thread,
     time::{Duration, Instant},
 };
@@ -73,7 +73,7 @@ pub enum Packager {
 }
 
 impl Packager {
-    fn tool(self) -> &'static str {
+    pub(crate) fn tool(self) -> &'static str {
         match self {
             Self::Apt => "apt-get",
             Self::Dnf => "dnf",
@@ -84,7 +84,7 @@ impl Packager {
 
     /// What it is told, ahead of the file. The signature on the list of files stands in for
     /// one on the package, so the tools are told not to ask for that.
-    fn args(self) -> &'static [&'static str] {
+    pub(crate) fn args(self) -> &'static [&'static str] {
         match self {
             Self::Apt => &["install", "--yes"],
             Self::Dnf => &["install", "--assumeyes"],
@@ -754,15 +754,57 @@ fn install_package(
     };
     let Some(pkexec) = find(root, "pkexec") else { return Ok(Some(by_hand)) };
     let mut command = Command::new(pkexec);
-    command
-        .arg("/bin/sh")
-        .args(as_administrator(&tool, packager.args(), file, asset, TRIES))
-        .stdin(Stdio::null());
     outside(&mut command);
-    let done = command.output().map_err(Error::disk("start the installation"))?;
+    let done = match through_helper(&mut command, file) {
+        Some(done) => done,
+        // A package from before the helper, or somebody took it out.
+        None => command
+            .arg("/bin/sh")
+            .args(as_administrator(&tool, packager.args(), file, asset, TRIES))
+            .stdin(Stdio::null())
+            .output(),
+    };
+    let done = done.map_err(Error::disk("start the installation"))?;
     let said = [done.stdout, done.stderr].map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
     let installed = administered(done.status.code(), &said, version, || version_of(program))?;
     Ok(if installed { None } else { Some(by_hand) })
+}
+
+/// Has the helper that came with the package install it, for which the system asks in our
+/// own words. It reads everything it needs from us and checks all of it: see `admin`.
+/// `None` if anything it takes is not here.
+#[cfg(target_os = "linux")]
+fn through_helper(pkexec: &mut Command, file: &Path) -> Option<io::Result<Output>> {
+    use std::io::Write as _;
+
+    use crate::admin::{HELPER, POLICY};
+    if !Path::new(HELPER).is_file() || !Path::new(POLICY).is_file() {
+        return None;
+    }
+    let folder = file.parent()?;
+    let list = fs::read(folder.join(fetch::LIST)).ok()?;
+    let signature = fs::read_to_string(folder.join(fetch::LIST_SIGNATURE)).ok()?;
+    let head = format!("{}\n{}\n", signature.trim(), list.len());
+    let mut package = fs::File::open(file).ok()?;
+    Some((|| {
+        pkexec.arg(HELPER).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut child = pkexec.spawn()?;
+        let pipe = child.stdin.take();
+        thread::scope(|scope| {
+            scope.spawn(move || {
+                // It stops listening when it has heard enough, and says why as it ends.
+                let Some(mut pipe) = pipe else { return };
+                let head = pipe.write_all(head.as_bytes()).and_then(|()| pipe.write_all(&list));
+                let _ = head.and_then(|()| io::copy(&mut package, &mut pipe));
+            });
+            child.wait_with_output()
+        })
+    })())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn through_helper(_: &mut Command, _: &Path) -> Option<io::Result<Output>> {
+    None
 }
 
 /// What it means that the administrator's part ended as it did. False if nobody could be
@@ -785,6 +827,8 @@ fn administered(
         }
         Some(115) => return Err(Error::Busy),
         Some(116) => return Err(Error::DiskFull),
+        // Only the helper looks at the signature again.
+        Some(117) => return Err(Error::NotSigned),
         _ => {}
     }
     // What is in place counts, and not the tool's word for it. One may succeed without doing
@@ -824,7 +868,7 @@ fn by_terminal(packager: Packager, file: &Path) -> String {
 }
 
 /// Finds a system tool in the places only the system can write to.
-fn find(root: &Path, tool: &str) -> Option<PathBuf> {
+pub(crate) fn find(root: &Path, tool: &str) -> Option<PathBuf> {
     ["usr/bin", "bin", "usr/sbin", "sbin"].iter().map(|dir| root.join(dir).join(tool)).find(|p| p.is_file())
 }
 
@@ -913,7 +957,7 @@ fn system_version(system: System) -> Option<String> {
         System::Linux => ("/usr/bin/getconf", ["GNU_LIBC_VERSION"]),
         System::Windows => return None,
     };
-    let done = Command::new(program).args(args).stdin(Stdio::null()).output().ok()?;
+    let done = Command::new(program).args(args).env_clear().stdin(Stdio::null()).output().ok()?;
     let said = String::from_utf8_lossy(&done.stdout).into_owned();
     said.split_whitespace().last().filter(|v| v.starts_with(|c: char| c.is_ascii_digit())).map(str::to_owned)
 }

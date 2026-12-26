@@ -89,7 +89,14 @@ pub fn describe(folder: &Path, version: &Version, date: &str, changelog: &str) -
     if notes.first().is_none_or(|note| note.version != *version) {
         return Err(Problem::NoNotes(version.clone()));
     }
-    let manifest = Manifest { format: FORMAT, version: version.clone(), date: date.to_owned(), notes, files };
+    let manifest = Manifest {
+        format: FORMAT,
+        version: version.clone(),
+        date: date.to_owned(),
+        notes,
+        files,
+        signed: None,
+    };
     manifest.check()?;
     let mut bytes = serde_json::to_vec_pretty(&manifest)?;
     bytes.push(b'\n');

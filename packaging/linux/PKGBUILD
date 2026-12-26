@@ -1,5 +1,5 @@
 # Packs the files that package.sh has laid out, for Arch and its relatives.
-# Run by the release workflow, with STAGE and PKGVER set.
+# Run by the release workflow, with STAGE, SYSTEM and PKGVER set.
 pkgname=nexmap
 pkgver=$PKGVER
 pkgrel=1
@@ -13,5 +13,5 @@ optdepends=('vulkan-driver: draws the interface'
 options=(!strip !debug)
 
 package() {
-  cp -a "$STAGE/." "$pkgdir/"
+  cp -a "$STAGE/." "$SYSTEM/." "$pkgdir/"
 }

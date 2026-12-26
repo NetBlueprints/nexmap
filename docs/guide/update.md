@@ -31,7 +31,9 @@ NexMap checks every download against a signature before it uses it. If something
 
 ### On Linux, with a package
 
-The question for your password names `/bin/sh` and begins with **Install the new NexMap**. Some systems want the password of an administrator instead of yours.
+The question for your password says **NexMap wants to install its new version**. When you update from 0.4.0 or earlier, it names `/bin/sh` one last time and begins with **Install the new NexMap**. Some systems want the password of an administrator instead of yours.
+
+What gets your permission can do one thing only: put a newer version in place that NexMap's authors have signed. It checks that by itself, whoever asks. If the question comes up when you have not chosen **Install and reopen**, close it.
 
 - **Another program is installing software.** NexMap waits for it. After a minute it says so, and you can try again when the other one is done. On Fedora it goes on waiting, and installs then.
 - **You updated NexMap in another way while it was open.** Choose **Install and reopen**, and it opens the version that is there now. An older version never takes the place of a newer one.
