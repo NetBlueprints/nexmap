@@ -111,6 +111,10 @@ impl Library {
             bring_all(&former, &data)?;
         }
         let (mut library, state) = Self::open_beside(places, Some(former.clone()))?;
+        if matches!(state, CatalogueState::Rebuilt { .. }) {
+            // What came from there is gone again, so it can come once more.
+            let _ = fs::remove_file(data.join(BROUGHT));
+        }
         // Without it the library is whole, and the next start tries again.
         let brought = if is_new { None } else { library.bring_rest(&former).ok() };
         drop(turn);

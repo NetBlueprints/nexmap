@@ -412,3 +412,15 @@ fn what_is_merged_is_all_there_is() {
         assert!(source.contains(&format!("FROM former.{table}")), "{table}");
     }
 }
+
+#[test]
+fn a_damaged_list_here_is_filled_from_the_old_one_again() {
+    let computer = Computer::new();
+    let mut old = computer.old();
+    let id = make(&mut old, "Office", None).project.id().clone();
+    old.add_task(&id, &task("Order cables")).unwrap();
+    drop(old);
+    drop(computer.store());
+    fs::write(computer.0.path().join(".nexmap").join(schema::FILE), vec![7; 9000]).unwrap();
+    assert_eq!(titles(&computer.store(), &id), ["Order cables"]);
+}
