@@ -19,6 +19,7 @@ mod schema;
 mod seal;
 mod search;
 mod session;
+mod shared;
 mod sides;
 mod tasks;
 #[cfg(test)]
@@ -33,6 +34,7 @@ pub use library::{Library, Places, Uncounted, documents};
 pub use origin::check_replaceable;
 pub use retention::{MAX_AUTOMATIC, MAX_NAMED};
 pub use session::{OpenProject, read_file, read_own_file};
+pub use shared::{Brought, Home};
 pub use types::*;
 pub use vault::{MIN_PASSWORD, marked};
 

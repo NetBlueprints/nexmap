@@ -34,7 +34,7 @@ const MAX_COVER: usize = 4 * 1024 * 1024;
 const MAX_NOTES: usize = 256 * 1024;
 /// Activity entries kept per project.
 const MAX_ACTIVITY: i64 = 1_000;
-const PLACES_FILE: &str = "library.json";
+pub(crate) const PLACES_FILE: &str = "library.json";
 
 /// Where things are kept.
 #[derive(Clone, Debug)]
@@ -66,7 +66,9 @@ pub fn documents() -> Option<PathBuf> {
 /// Every project, and everything about them. Calls block: use a background thread.
 pub struct Library {
     pub(crate) conn: Connection,
-    data: PathBuf,
+    pub(crate) data: PathBuf,
+    /// Where a NexMap that does not know this folder keeps its list: see [`crate::shared`].
+    pub(crate) former: Option<PathBuf>,
     folder: PathBuf,
     /// Keys of the protected projects open in this window. Held by their [`crate::OpenProject`].
     pub(crate) keys: HashMap<Id, Weak<Keyring>>,
@@ -90,7 +92,7 @@ pub(crate) struct Entry {
 
 /// Whether nobody else has the catalogue open, by taking the lock for this window alone.
 /// A program that is just being started holds it for a moment without meaning to.
-fn alone(in_use: &std::fs::File) -> bool {
+pub(crate) fn alone(in_use: &std::fs::File) -> bool {
     for wait in [0, 20, 60, 140, 280] {
         std::thread::sleep(std::time::Duration::from_millis(wait));
         if in_use.try_lock().is_ok() {
@@ -103,6 +105,10 @@ fn alone(in_use: &std::fs::File) -> bool {
 impl Library {
     /// Opens the library. A new or rebuilt catalogue is filled from the library folder first.
     pub fn open(places: Places) -> Result<(Self, CatalogueState)> {
+        Self::open_beside(places, None)
+    }
+
+    pub(crate) fn open_beside(places: Places, former: Option<PathBuf>) -> Result<(Self, CatalogueState)> {
         let Places { data, library } = places;
         create_private_folder(&data)?;
         create_private_folder(&data.join("locks"))?;
@@ -140,7 +146,7 @@ impl Library {
         };
         let folder = chosen_folder(&data).unwrap_or(library);
         let folder = dunce::canonicalize(&folder).unwrap_or(folder);
-        let mut this = Self { conn, data, folder, keys: HashMap::new(), _in_use: in_use };
+        let mut this = Self { conn, data, former, folder, keys: HashMap::new(), _in_use: in_use };
         this.finish_chores();
         if chore_due(&this.conn, "scan")? {
             // A list that stood here before knew which files are the person's own, and an
@@ -172,7 +178,9 @@ impl Library {
     /// Catalogues kept from before they were rebuilt or upgraded. Protecting a project does
     /// not reach into them: they are damaged, or meant to stay as they were.
     pub fn set_aside_catalogues(&self) -> Result<Vec<SetAside>> {
-        schema::kept_aside(&self.data)
+        let mut list = schema::kept_aside(&self.data)?;
+        list.extend(self.former_list());
+        Ok(list)
     }
 
     /// Deletes every catalogue in `set_aside_catalogues` for good, with the notes, tasks,
@@ -700,7 +708,7 @@ impl Library {
     }
 
     pub(crate) fn edit_lock_now(&self, project: &Id) -> Result<EditLock> {
-        EditLock::take(&self.data.join("locks"), project)
+        EditLock::take(&self.data.join("locks"), self.former.as_deref(), project)
     }
 
     pub(crate) fn sealer(&self, project: &Id) -> Result<Sealer> {
@@ -751,7 +759,7 @@ fn chosen_folder(data: &Path) -> Option<PathBuf> {
 }
 
 /// Only this person can look inside: other projects' names are in there.
-fn create_private_folder(path: &Path) -> Result<()> {
+pub(crate) fn create_private_folder(path: &Path) -> Result<()> {
     let mut builder = fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]

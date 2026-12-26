@@ -279,6 +279,36 @@ fn a_flatpak_asks_nobody_and_says_why(cx: &mut TestAppContext) {
     assert_eq!(cx.opened_url().as_deref(), Some(nexmap_update::DOWNLOADS));
 }
 
+#[gpui_kit::test]
+fn one_from_the_store_leaves_new_versions_to_it(cx: &mut TestAppContext) {
+    let (server, folder) = (Server::new(), tempfile::tempdir().unwrap());
+    // A NexMap from the installer shares the library, and has heard of a new version.
+    let places = Places { data: folder.path().join("data"), library: folder.path().join("designs") };
+    let (mut library, _) = Library::open(places).unwrap();
+    library.set_setting("updates", &json!({ "ran": "0.9.0", "known": "1.1.0" })).unwrap();
+    drop(library);
+    let downloads = folder.path().join("data/updates");
+    std::fs::create_dir_all(&downloads).unwrap();
+    std::fs::write(downloads.join("nexmap-updating-to"), "1.1.0\n1.0.0\n").unwrap();
+
+    let (bench, cx) = open(cx, folder.path(), false, Some(server.client()), Install::Store);
+    // What came with it is told as everywhere.
+    button(cx, "whats-new-done");
+    assert!(bounds(cx, "notice").is_none(), "there is nothing to agree to");
+    assert!(bounds(cx, "updates-chip").is_none());
+    assert!(bench.updates.read_with(cx, |u, _| u.chip()).is_none());
+    cx.update(|_, cx| settings::change(cx, |s| s.updates = Choice::Automatic));
+    wait(cx, Duration::from_secs(26 * 60 * 60));
+    cx.dispatch_action(keys::CheckForUpdates);
+    settle(cx);
+    assert_eq!(server.heard(), 0);
+    let why = bench.updates.read_with(cx, |u, _| u.why_not()).unwrap();
+    assert_eq!(why, "The Microsoft Store brings new versions.");
+    assert!(downloads.join("nexmap-updating-to").exists(), "that is not its own");
+    button(cx, "updates-store");
+    assert!(cx.opened_url().unwrap().starts_with("ms-windows-store://"));
+}
+
 #[cfg(unix)]
 mod installing {
     use std::{fs, os::unix::fs::PermissionsExt as _, path::PathBuf};

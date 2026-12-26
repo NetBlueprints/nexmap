@@ -53,6 +53,15 @@ fn megabytes(bytes: u64) -> String {
     if tenths < 100 { format!("{}.{} MB", tenths / 10, tenths % 10) } else { format!("{} MB", tenths / 10) }
 }
 
+/// Shows the Store where it says which apps have new versions.
+fn store_button() -> Button {
+    Button::new("updates-store")
+        .outline()
+        .icon(icon(Icon::External))
+        .label("Open the Microsoft Store")
+        .on_click(|_, _, cx| cx.open_url("ms-windows-store://downloadsandupdates"))
+}
+
 fn page_button(id: &'static str) -> Button {
     Button::new(id)
         .outline()
@@ -307,6 +316,7 @@ impl Render for UpdatesView {
         let (state, newer) = (updates.state.clone(), updates.newer.clone());
         let (version, looked, why_not) = (updates.version().clone(), updates.looked, updates.why_not());
         let looks = why_not.is_none();
+        let from_store = updates.is_from_store();
         let body = match (&newer, why_not, state) {
             (Some(newer), ..) => self.render_newer(newer, cx),
             (None, Some(why), _) => self
@@ -316,7 +326,11 @@ impl Render for UpdatesView {
                     why,
                     cx,
                 )
-                .child(div().mt_5().child(page_button("updates-page"))),
+                .child(div().mt_5().child(if from_store {
+                    store_button()
+                } else {
+                    page_button("updates-page")
+                })),
             (None, None, State::Failed { words, page }) => self
                 .said(
                     framed(Icon::Warning, 52., Some(Tone::Warning), cx).into_any_element(),

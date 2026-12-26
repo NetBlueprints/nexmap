@@ -128,6 +128,7 @@ fn install(
         var: &|_| None,
         ask: &|program, args| ask(root, program, args),
         entry: &|_| None,
+        package: &|| None,
     });
     let Install::Package(packager) = here else { return Err(Error::NoFile) };
     if installed(root, packager)? >= manifest.version {

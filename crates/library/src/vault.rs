@@ -267,6 +267,10 @@ impl StoredKey {
         format!("nexmap-catalogue-key|1|{}", self.id).into_bytes()
     }
 
+    pub fn is(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
+
     fn unwrap(&self, lock: &Lock) -> Option<RowKey> {
         let salt = BASE64.encode(&lock.salt);
         let id = BASE64.decode(&self.id).ok()?.try_into().ok()?;

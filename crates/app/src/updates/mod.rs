@@ -105,6 +105,8 @@ pub struct Updates {
     install: Option<Install>,
     /// The app's own folder.
     data: Option<PathBuf>,
+    /// Where downloads are kept.
+    downloads: Option<PathBuf>,
     version: Version,
     pub state: State,
     pub newer: Option<Newer>,
@@ -112,6 +114,9 @@ pub struct Updates {
     known: Option<Version>,
     /// The version that ran here before this one, if it left word.
     before: Option<Version>,
+    /// The newest version that ever ran here. One from the Store and one from the installer
+    /// can take turns.
+    ran: Option<Version>,
     /// The version that did not open here. It is not pointed out again.
     bad: Option<Version>,
     /// A window of this version has been drawn, so it works.
@@ -131,10 +136,16 @@ struct GlobalUpdates(Entity<Updates>);
 impl Global for GlobalUpdates {}
 
 /// Gets ready to look for new versions. Nothing is asked of anyone yet. `data` is the
-/// app's own folder.
-pub fn init(data: &Path, cx: &mut App) {
+/// app's own folder, and `downloads` where new versions are kept.
+pub fn init(data: &Path, downloads: &Path, cx: &mut App) {
     let version = this_version();
-    make(Client::new(version.clone()).ok(), None, Some(data.into()), version, cx);
+    // Known from the start, so that nothing is ever asked from the Store's.
+    let (install, client) = if nexmap_update::install::is_packaged() {
+        (Some(Install::Store), None)
+    } else {
+        (None, Client::new(version.clone()).ok())
+    };
+    make(client, install, Some((data.into(), downloads.into())), version, cx);
 }
 
 /// For tests and pictures: a client and a way of installing of their own.
@@ -146,16 +157,17 @@ pub fn init_with(
     version: Version,
     cx: &mut App,
 ) -> Entity<Updates> {
-    make(client, Some(install), Some(data.into()), version, cx)
+    make(client, Some(install), Some((data.into(), data.join("updates"))), version, cx)
 }
 
 fn make(
     client: Option<Client>,
     install: Option<Install>,
-    data: Option<PathBuf>,
+    folders: Option<(PathBuf, PathBuf)>,
     version: Version,
     cx: &mut App,
 ) -> Entity<Updates> {
+    let (data, downloads) = folders.unzip();
     let updates = cx.new(|cx| {
         // Choosing "automatically" in the settings counts at once.
         settings::observe(cx, |this: &mut Updates, cx| this.look_if_due(cx));
@@ -163,11 +175,13 @@ fn make(
             client,
             install,
             data,
+            downloads,
             version,
             state: State::Idle,
             newer: None,
             known: None,
             before: None,
+            ran: None,
             bad: None,
             drawn: false,
             looked: None,
@@ -180,11 +194,6 @@ fn make(
     });
     cx.set_global(GlobalUpdates(updates.clone()));
     updates
-}
-
-/// Where downloads are kept, within the app's own folder.
-pub fn folder(data: &Path) -> PathBuf {
-    data.join("updates")
 }
 
 pub fn this_version() -> Version {
@@ -275,6 +284,11 @@ impl Updates {
         self.install.as_ref()
     }
 
+    /// The Microsoft Store brings new versions, and nothing here has to do with them.
+    pub fn is_from_store(&self) -> bool {
+        self.install == Some(Install::Store)
+    }
+
     /// Why this copy cannot look for new versions, if it cannot.
     pub fn why_not(&self) -> Option<SharedString> {
         if let Some(install) = self.install.as_ref().filter(|install| !install.may_ask()) {
@@ -285,6 +299,10 @@ impl Updates {
 
     /// The few words in the title bar while there is something new.
     pub fn chip(&self) -> Option<SharedString> {
+        // It may know of one from a NexMap that was installed another way.
+        if self.is_from_store() {
+            return None;
+        }
         match &self.state {
             State::Fetching(have) => Some(format!("Downloading {}%", self.percent(*have)).into()),
             State::Ready(_) => Some("Ready to install".into()),
@@ -324,7 +342,7 @@ impl Updates {
 
     /// Where an update under way is noted.
     pub fn folder(&self) -> Option<PathBuf> {
-        self.data.as_deref().map(folder)
+        self.downloads.clone().filter(|_| !self.is_from_store())
     }
 
     fn works(&mut self, cx: &mut Context<Self>) {
@@ -354,6 +372,7 @@ impl Updates {
         }
         // Versions before this one could be updated kept no word of having run.
         self.before = version("ran").filter(|ran| *ran < self.version);
+        self.ran = version("ran");
         if returning && version("ran").is_none_or(|ran| ran < self.version) {
             self.notices.push(Notice::News);
         }
@@ -369,7 +388,7 @@ impl Updates {
         let Some(store) = Store::global(cx) else { return };
         let known = self.known.as_ref().map(Version::to_string);
         let bad = self.bad.as_ref().map(Version::to_string);
-        let ran = self.version.to_string();
+        let ran = self.ran.as_ref().unwrap_or(&self.version).max(&self.version).to_string();
         let value = json!({ "ran": ran, "looked": self.looked, "known": known, "bad": bad });
         store.read(cx).read(cx, move |library| library.set_setting(KEPT, &value)).detach();
     }

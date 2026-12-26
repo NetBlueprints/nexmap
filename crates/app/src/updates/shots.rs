@@ -119,6 +119,7 @@ pub fn shots() -> Vec<Shot> {
         ),
         ("updates-archive", full, Scene { install: Install::Archive, ..scene(State::Found, Some(newer(1, false))) }),
         ("updates-flatpak", full, Scene { install: Install::Flatpak, ..scene(State::Idle, None) }),
+        ("updates-store", full, Scene { install: Install::Store, ..scene(State::Idle, None) }),
         (
             "updates-command",
             full,

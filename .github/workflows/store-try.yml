@@ -1,0 +1,47 @@
+name: Try the Store package
+
+# Only for the branch that brings the package. It goes when that is merged.
+on:
+  push: { branches: [r17-store] }
+
+permissions:
+  contents: read
+
+concurrency:
+  group: store-try
+  cancel-in-progress: true
+
+jobs:
+  package:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    defaults:
+      run: { shell: bash }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust
+        run: |
+          rustup toolchain install 1.100 --profile minimal
+          rustup default 1.100
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: store-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: store-${{ hashFiles('Cargo.lock') }}-
+      - name: Build
+        run: cargo build --release --locked -p nexmap-app
+      - name: Package
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          python packaging/windows/store/package.py make target/release/nexmap.exe "$version" dist
+          cp target/release/nexmap.exe dist/
+          "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" //DVersion="$version" \
+            //DBinary="$(cygpath -w "$PWD/target/release/nexmap.exe")" \
+            //DOut="$(cygpath -w "$PWD/dist")" packaging/windows/nexmap.iss
+      - uses: actions/upload-artifact@v4
+        with: { name: store, path: dist/*, if-no-files-found: error }
+      - name: Test the library and the updates on Windows
+        run: cargo test --release --locked -p nexmap-library -p nexmap-update

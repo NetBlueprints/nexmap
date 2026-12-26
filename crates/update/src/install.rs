@@ -119,6 +119,8 @@ pub enum Install {
         who: Who,
     },
     Package(Packager),
+    /// The Microsoft Store looks after it, new versions and all.
+    Store,
     Flatpak,
     /// A system whose own files cannot be changed while it runs.
     Fixed,
@@ -138,6 +140,38 @@ pub struct Around<'a> {
     /// The folder that Windows says NexMap is installed in, for everyone or for this
     /// person. There can be one of each.
     pub entry: &'a dyn Fn(Who) -> Option<String>,
+    /// The folder of the package that Windows runs this program as, if it is one.
+    pub package: &'a dyn Fn() -> Option<PathBuf>,
+}
+
+/// Whether this copy came as a package, as the Microsoft Store brings it.
+pub fn is_packaged() -> bool {
+    package().is_some_and(|folder| env::current_exe().is_ok_and(|exe| is_inside(&exe, &folder)))
+}
+
+/// Windows' own word on it, which a file or a setting cannot copy. A program started by a
+/// packaged one could be given that one's name, so it has to be in the package as well.
+fn is_inside(exe: &Path, folder: &Path) -> bool {
+    let plain = |path: &Path| dunce::simplified(path).to_string_lossy().replace('/', r"\").to_lowercase();
+    plain(exe).strip_prefix(plain(folder).trim_end_matches('\\')).is_some_and(|rest| rest.starts_with('\\'))
+}
+
+#[cfg(windows)]
+fn package() -> Option<PathBuf> {
+    use windows_sys::Win32::{Foundation::ERROR_SUCCESS, Storage::Packaging::Appx::GetCurrentPackagePath};
+    /// Longer than any path that Windows gives a package.
+    const ROOM: u32 = 4096;
+    let (mut path, mut length) = (vec![0u16; ROOM as usize], ROOM);
+    #[expect(unsafe_code, reason = "only Windows can say whether this is a package")]
+    // SAFETY: `path` has room for `length` letters and both outlive the call.
+    let said = unsafe { GetCurrentPackagePath(&mut length, path.as_mut_ptr()) };
+    let end = path.iter().position(|letter| *letter == 0)?;
+    (said == ERROR_SUCCESS && end > 0).then(|| String::from_utf16_lossy(&path[..end]).into())
+}
+
+#[cfg(not(windows))]
+fn package() -> Option<PathBuf> {
+    None
 }
 
 impl Install {
@@ -156,6 +190,7 @@ impl Install {
                 done.status.success().then(|| String::from_utf8_lossy(&done.stdout).into_owned())
             },
             entry: &entry,
+            package: &package,
         })
     }
 
@@ -170,6 +205,9 @@ impl Install {
                     },
                     _ => Self::Archive,
                 }
+            }
+            System::Windows if (around.package)().is_some_and(|folder| is_inside(&around.exe, &folder)) => {
+                Self::Store
             }
             System::Windows => {
                 let folder = around.exe.parent().unwrap_or(Path::new(""));
@@ -245,6 +283,7 @@ impl Install {
             Self::Package(Packager::Apt) => "deb package",
             Self::Package(Packager::Dnf | Packager::Zypper) => "rpm package",
             Self::Package(Packager::Pacman) => "Arch package",
+            Self::Store => "Microsoft Store",
             Self::Flatpak => "Flatpak",
             Self::Fixed => "rpm package on a fixed system",
             Self::Archive => "archive or own build",
@@ -254,6 +293,7 @@ impl Install {
     /// Why NexMap cannot put a new version in place by itself, if it cannot.
     pub fn by_hand(&self) -> Option<&'static str> {
         match self {
+            Self::Store => Some("The Microsoft Store brings new versions."),
             Self::Flatpak => Some(
                 "Flatpak keeps NexMap away from the network, so it cannot look for new versions. The download page has them.",
             ),
@@ -269,7 +309,7 @@ impl Install {
 
     /// Whether it may ask GitHub at all.
     pub fn may_ask(&self) -> bool {
-        *self != Self::Flatpak
+        !matches!(self, Self::Flatpak | Self::Store)
     }
 
     /// The file of a new version that suits this computer.
@@ -281,7 +321,7 @@ impl Install {
             Self::Package(Packager::Apt) => Kind::Deb,
             Self::Package(Packager::Dnf | Packager::Zypper) => Kind::Rpm,
             Self::Package(Packager::Pacman) => Kind::Pacman,
-            Self::Flatpak | Self::Fixed | Self::Archive => return Err(Error::NoFile),
+            Self::Store | Self::Flatpak | Self::Fixed | Self::Archive => return Err(Error::NoFile),
         };
         let system = System::here();
         let asset = manifest.file(kind, system.word(), env::consts::ARCH).ok_or(Error::NoFile)?;
@@ -358,7 +398,7 @@ impl Install {
                 }
                 Restart::App(PACKAGED.into())
             }
-            Self::Flatpak | Self::Fixed | Self::Archive => return Err(Error::NoFile),
+            Self::Store | Self::Flatpak | Self::Fixed | Self::Archive => return Err(Error::NoFile),
         };
         // Without it only the tidying afterwards is missed.
         starts::reset(folder);
@@ -370,6 +410,10 @@ impl Install {
     /// place, the older one and the downloads can go. Gives the version that did not get
     /// installed, if one was on its way.
     pub fn settle(&self, folder: &Path, version: &Version) -> Option<Version> {
+        // What is there belongs to a NexMap from the installer.
+        if *self == Self::Store {
+            return None;
+        }
         let record = folder.join(RECORD);
         fs::metadata(&record).ok()?;
         match read_record(folder).map(|(to, _)| to) {
@@ -447,6 +491,10 @@ impl Restart {
 /// Call first thing in `main`. Waits for the version before this one to close, if that
 /// is what opened it. True if there is nothing more to do in this process.
 pub fn begin(args: impl IntoIterator<Item = OsString>) -> bool {
+    // The Store never opens it this way.
+    if is_packaged() {
+        return false;
+    }
     let mut args = args.into_iter().skip(1);
     let Some(first) = args.next() else { return false };
     if first == AFTER {
@@ -973,6 +1021,7 @@ mod tests {
         vars: HashMap<&'static str, OsString>,
         answers: Vec<(&'static str, &'static str)>,
         entries: Vec<(Who, String)>,
+        package: Option<PathBuf>,
     }
 
     impl Place {
@@ -982,6 +1031,7 @@ mod tests {
                 vars: HashMap::new(),
                 answers: Vec::new(),
                 entries: Vec::new(),
+                package: None,
             }
         }
 
@@ -1002,8 +1052,33 @@ mod tests {
                     self.answers.iter().find(|(p, _)| *p == program).map(|(_, said)| (*said).to_owned())
                 },
                 entry: &|who| self.entries.iter().find(|(w, _)| *w == who).map(|(_, place)| place.clone()),
+                package: &|| self.package.clone(),
             })
         }
+    }
+
+    #[test]
+    fn one_from_the_store_is_known_by_the_package_it_runs_in() {
+        let mut place = Place::new();
+        let exe = place.file("WindowsApps/NexMap_1.6.0.0_x64__abc/nexmap.exe");
+        // The folder's name proves nothing.
+        assert_eq!(place.tell(System::Windows, &exe), Install::Archive);
+        place.package = Some(place.root.path().join("windowsapps/NexMap_1.6.0.0_x64__abc/"));
+        // One of the installer's, opened by a program from the Store.
+        let own = place.file("Programs/NexMap/nexmap.exe");
+        place.file("Programs/NexMap/unins000.exe");
+        assert!(matches!(place.tell(System::Windows, &own), Install::Setup { .. }));
+        let near = place.file("WindowsApps/NexMap_1.6.0.0_x64__abcd/nexmap.exe");
+        assert_eq!(place.tell(System::Windows, &near), Install::Archive);
+        assert_eq!(place.tell(System::Windows, &exe), Install::Store);
+        assert_eq!(place.tell(System::Linux, &exe), Install::Archive);
+        assert!(!Install::Store.may_ask() && !is_packaged());
+
+        // It keeps its hands off what the installer's is doing.
+        let folder = tempfile::tempdir().unwrap();
+        write_record(folder.path(), &Version::new(2, 0, 0), &Version::new(1, 0, 0)).unwrap();
+        assert_eq!(Install::Store.settle(folder.path(), &Version::new(1, 0, 0)), None);
+        assert!(folder.path().join(RECORD).exists());
     }
 
     #[test]

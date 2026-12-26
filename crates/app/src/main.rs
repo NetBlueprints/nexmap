@@ -15,7 +15,7 @@ use nexmap_app::{
     store::Store,
     theme, transfer, updates,
 };
-use nexmap_library::Places;
+use nexmap_library::Home;
 
 /// The file a `file://` link points to. Other links are ignored.
 fn file(url: &str) -> Option<PathBuf> {
@@ -34,8 +34,11 @@ fn main() {
     }
     // A new version that twice showed no window gives way to the one before it. This comes
     // ahead of everything that could be what goes wrong.
-    if let Ok(places) = Places::system()
-        && nexmap_update::starts::guard(&updates::folder(&places.data), &updates::this_version())
+    // The Store looks after its own.
+    let home = Home::system(nexmap_update::install::is_packaged());
+    if let Ok(home) = home.as_ref()
+        && !nexmap_update::install::is_packaged()
+        && nexmap_update::starts::guard(&home.downloads, &updates::this_version())
     {
         return;
     }
@@ -71,12 +74,12 @@ fn main() {
         // Without a library the app still opens, and says that it cannot save.
         let mut before = None;
         let mut data = None;
-        let places = Places::system().inspect(|places| {
-            data = Some(places.data.clone());
-            crash::watch(places.data.clone());
-            updates::init(&places.data, cx);
+        let home = home.inspect(|home| {
+            data = Some(home.places.data.clone());
+            crash::watch(home.places.data.clone());
+            updates::init(&home.places.data, &home.downloads, cx);
         });
-        match places.and_then(|places| Store::init(places, cx)) {
+        match home.and_then(|home| Store::init_home(home, cx)) {
             Ok(store) => {
                 // Read before there is a window, so that it opens where it was and in
                 // the right colours.

@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What Windows and the Microsoft Store are told about NexMap. package.py fills in the words
+     in braces, most of them from identity.json. -->
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+         xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+         xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+         IgnorableNamespaces="uap rescap">
+  <Identity Name="{name}" Publisher="{publisher}" Version="{version}" ProcessorArchitecture="x64"/>
+  <Properties>
+    <DisplayName>{displayName}</DisplayName>
+    <PublisherDisplayName>{publisherDisplayName}</PublisherDisplayName>
+    <Description>Draw, check and document networks and server racks.</Description>
+    <Logo>icons\Store.png</Logo>
+  </Properties>
+  <Resources>
+    <Resource Language="en"/>
+    <Resource uap:Scale="100"/>
+    <Resource uap:Scale="200"/>
+    <Resource uap:Scale="400"/>
+  </Resources>
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="{least}.0" MaxVersionTested="10.0.26100.0"/>
+  </Dependencies>
+  <Capabilities>
+    <!-- Every program that is not made for the Windows sandbox needs it, and NexMap is one: it
+         opens and saves project files wherever the person keeps them. Nothing else is asked for.
+         "unvirtualizedResources" is not needed, as nothing is kept in AppData: see
+         crates/library/src/shared.rs. -->
+    <rescap:Capability Name="runFullTrust"/>
+  </Capabilities>
+  <Applications>
+    <Application Id="NexMap" Executable="nexmap.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements DisplayName="{displayName}" Description="Draw, check and document networks and server racks."
+                          BackgroundColor="transparent" Square150x150Logo="icons\Square.png"
+                          Square44x44Logo="icons\App.png">
+        <uap:DefaultTile ShortName="{displayName}" Square71x71Logo="icons\Small.png" Wide310x150Logo="icons\Wide.png"
+                         Square310x310Logo="icons\Large.png"/>
+      </uap:VisualElements>
+      <Extensions>
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="nexmap">
+            <uap:DisplayName>NexMap project</uap:DisplayName>
+            <uap:Logo>icons\Project.png</uap:Logo>
+            <uap:InfoTip>NexMap project</uap:InfoTip>
+            <uap:SupportedFileTypes>
+              <uap:FileType>.nexmap</uap:FileType>
+            </uap:SupportedFileTypes>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+</Package>

@@ -289,6 +289,7 @@ impl Help {
                         .child(quiet(text, cx).mt_0p5().line_height(relative(1.5))),
                 )
         };
+        let from_store = crate::updates::existing(cx).is_some_and(|u| u.read(cx).is_from_store());
         let system = format!("{} · {}", std::env::consts::OS, std::env::consts::ARCH);
         div()
             .p_6()
@@ -337,7 +338,11 @@ impl Help {
                             )
                             .child(
                                 quiet(
-                                    "There is no account, no cloud and no telemetry. NexMap connects to one place only, GitHub, to look for new versions, and only if you say so.",
+                                    if from_store {
+                                        "There is no account, no cloud and no telemetry. NexMap connects to nothing. The Microsoft Store brings new versions."
+                                    } else {
+                                        "There is no account, no cloud and no telemetry. NexMap connects to one place only, GitHub, to look for new versions, and only if you say so."
+                                    },
                                     cx,
                                 )
                                 .mt_0p5()

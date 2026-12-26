@@ -202,6 +202,11 @@ impl Shell {
                         store.update(cx, |store, _| store.rebuilt = false);
                         warn(REBUILT, window, cx);
                     }
+                    if let Some(store) = Store::global(cx) {
+                        for name in store.update(cx, |store, _| take(&mut store.two_drafts)) {
+                            warn(two_drafts(&name), window, cx);
+                        }
+                    }
                     this.open_waiting(window, cx);
                 }
                 Ok(_) => {
@@ -1659,6 +1664,15 @@ fn warn(text: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
 const REBUILT: &str = "The list of your projects was damaged, so it was made again from your files. \
     Every design is here. Folders, tags, tasks and versions from before could not be read, and the \
     damaged list was kept.";
+
+/// Shown once, for a project with a password that was left unsaved in two lists.
+fn two_drafts(name: &str) -> String {
+    format!(
+        "{name} has unsaved work here and in the NexMap you had before. The newer comes back when you \
+         open it. The older can be read with the password only, so it is still where it was: open the \
+         project in the NexMap from before to get it."
+    )
+}
 
 /// Shown at each start until the newer version is back.
 const NEWER_SETTINGS: &str = "Your settings are from a newer version of NexMap. This version uses \

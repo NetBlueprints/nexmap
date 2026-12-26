@@ -200,6 +200,8 @@ pub(crate) fn is_temp(name: &str) -> bool {
 #[derive(Debug)]
 pub(crate) struct EditLock {
     file: File,
+    /// The same in the folder an older NexMap uses, if there is one.
+    _there: Option<File>,
 }
 
 impl Drop for EditLock {
@@ -211,11 +213,13 @@ impl Drop for EditLock {
 }
 
 impl EditLock {
-    pub fn take(folder: &Path, project: &Id) -> Result<Self> {
+    pub fn take(folder: &Path, former: Option<&Path>, project: &Id) -> Result<Self> {
         // Hashed because an id from a file could hold anything, even a path.
         let name: String =
             hash(project.as_str().as_bytes())[..16].iter().map(|b| format!("{b:02x}")).collect();
-        let path = folder.join(name + ".lock");
+        let name = name + ".lock";
+        let _there = former.map_or(Ok(None), |former| crate::shared::open_there(former, &name))?;
+        let path = folder.join(name);
         let file = OpenOptions::new()
             .create(true)
             .write(true)
@@ -223,10 +227,10 @@ impl EditLock {
             .open(&path)
             .map_err(|e| Error::io("lock", &path, e))?;
         match file.try_lock() {
-            Ok(()) => Ok(Self { file }),
+            Ok(()) => Ok(Self { file, _there }),
             Err(TryLockError::WouldBlock) => Err(Error::InUse),
             // A disk that cannot lock: the check for changes on disk still guards every save.
-            Err(TryLockError::Error(e)) if e.kind() == ErrorKind::Unsupported => Ok(Self { file }),
+            Err(TryLockError::Error(e)) if e.kind() == ErrorKind::Unsupported => Ok(Self { file, _there }),
             Err(TryLockError::Error(e)) => Err(Error::io("lock", &path, e)),
         }
     }
