@@ -2,6 +2,12 @@
 
 Notable changes, newest first. Versions follow [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+### Fixed
+
+- With **Once a day**, GitHub was asked at every start, and the window with what is new never came.
+
 ## 0.5.0
 
 Ports and parts as they are in life, and cables that say what they are.
