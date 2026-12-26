@@ -38,6 +38,8 @@ Many findings have a button.
 
 Each is one step to undo.
 
+[<picture><source media="(prefers-color-scheme: dark)" srcset="images/film-find-a-mistake-dark.webp"><img src="images/film-find-a-mistake-light.webp" alt="Film, no sound: one address on two devices is found and put right with a button, and a gateway is filled in"></picture>](https://nexmap.xyz/docs/desktop/checking-your-design/#film-find-a-mistake)
+
 ## Fix many at once
 
 Choose **Fix what is safe**. NexMap works out everything it can put right without a decision from you, and shows you each change. Nothing happens until you choose to make the changes. One undo takes them all back, and a [version](versions.md) from before is kept.

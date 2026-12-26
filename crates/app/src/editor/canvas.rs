@@ -253,7 +253,7 @@ impl Canvas {
     fn after_edit(&mut self, cx: &mut Context<Self>) {
         self.renew_scene(cx);
         if let Some(stress) = &mut self.stress {
-            stress.renew(self.session.read(cx).document(), &self.scene);
+            stress.renew(self.session.read(cx).document(), &self.scene, cx.background_executor().now());
         }
         if self.cursor.as_ref().is_some_and(|id| self.scene.node(id).is_none()) {
             self.cursor = None;
@@ -343,7 +343,7 @@ impl Canvas {
             self.viewport = to;
             self.glide = None;
         } else {
-            self.glide = Some((self.viewport, to, Instant::now()));
+            self.glide = Some((self.viewport, to, cx.background_executor().now()));
         }
         cx.notify();
     }
@@ -1049,6 +1049,11 @@ impl Canvas {
         Some(self.in_window(self.viewport.to_screen(at)))
     }
 
+    /// Where a place on the flat drawing is in the window.
+    pub fn window_position(&self, at: Point) -> gpui_kit::Point<Pixels> {
+        self.in_window(self.viewport.to_screen(self.plane.project(at)))
+    }
+
     /// A window position on the flat drawing, if it is over the canvas.
     pub fn place_at(&self, position: gpui_kit::Point<Pixels>) -> Option<Point> {
         self.bounds.get().contains(&position).then(|| self.flat(self.local(position)))
@@ -1073,9 +1078,9 @@ impl Canvas {
 
     /// Ends every movement at once, for a still picture.
     #[cfg(feature = "frames")]
-    pub fn settle(&mut self) {
+    pub fn settle(&mut self, cx: &App) {
         if let Some(stress) = &mut self.stress {
-            stress.settle();
+            stress.settle(cx.background_executor().now());
         }
         if let Some((_, to, _)) = self.glide.take() {
             self.viewport = to;
@@ -1095,7 +1100,7 @@ impl Canvas {
     pub fn toggle_failure(&mut self, id: &Id, cx: &mut Context<Self>) {
         let still = cx.reduce_motion();
         if let Some(stress) = &mut self.stress {
-            let fails = stress.toggle(id, &self.scene, still);
+            let fails = stress.toggle(id, &self.scene, still, cx.background_executor().now());
             audio::play(if fails { Sound::Fail } else { Sound::Recover }, cx);
             self.cursor = Some(id.clone());
             cx.emit(CanvasEvent::StressChanged);
@@ -1354,9 +1359,9 @@ impl Canvas {
     }
 
     /// Moves a glide on by one frame.
-    fn advance(&mut self, window: &mut Window) {
+    fn advance(&mut self, now: Instant, window: &mut Window) {
         let Some((from, to, start)) = self.glide else { return };
-        let t = start.elapsed().as_secs_f64() / GLIDE.as_secs_f64();
+        let t = now.saturating_duration_since(start).as_secs_f64() / GLIDE.as_secs_f64();
         if t >= 1. {
             self.viewport = to;
             self.glide = None;
@@ -1438,11 +1443,12 @@ fn rect_between(a: Point, b: Point) -> Rect {
 impl Render for Canvas {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renew_scene(cx);
-        self.advance(window);
+        let now = cx.background_executor().now();
+        self.advance(now, window);
         let focused = self.focus.is_focused(window) && window.last_input_was_keyboard();
         let mut look = self.look(focused, cx);
         if let Some(stress) = &mut self.stress {
-            let (frame, moving) = stress.frame();
+            let (frame, moving) = stress.frame(now);
             look.overlay.stress = Some(frame);
             if moving {
                 window.request_animation_frame();

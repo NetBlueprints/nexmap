@@ -26,6 +26,8 @@ NexMap knows devices by their **Role**. A device without a role goes by its type
 
 NexMap reads a sentence exactly, or not at all. It does not guess. These are the five kinds.
 
+[<picture><source media="(prefers-color-scheme: dark)" srcset="images/film-rules-in-plain-words-dark.webp"><img src="images/film-rules-in-plain-words-light.webp" alt="Film, no sound: a rule about names is typed as a sentence, and a server gets a new name to keep it"></picture>](https://nexmap.xyz/docs/desktop/rules/#film-rules-in-plain-words)
+
 ### How many there must be
 
 ```rules

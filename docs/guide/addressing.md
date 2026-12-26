@@ -2,6 +2,8 @@
 
 Write down the ranges your network uses. NexMap then hands out free addresses, shows how full each range is and finds clashes. The checks work on what you drew. NexMap never contacts your network.
 
+[<picture><source media="(prefers-color-scheme: dark)" srcset="images/film-names-and-addresses-dark.webp"><img src="images/film-names-and-addresses-light.webp" alt="Film, no sound: a drawing is tidied, gets a range of addresses, and every device gets one of them"></picture>](https://nexmap.xyz/docs/desktop/addressing/#film-names-and-addresses)
+
 ## Add a subnet
 
 1. Open **IP plan** below the drawing.

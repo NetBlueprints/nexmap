@@ -1,0 +1,45 @@
+title Say your rules in plain words
+about Type a sentence, and NexMap holds the design to it.
+after 8-find-a-mistake
+
+off
+key escape
+key ctrl-s
+key ctrl-k
+type show the rules
+wait 0.5
+key enter
+wait 6
+on
+wait 0.4
+say A rule is a sentence that your design has to keep.
+look part:0.475,0.8 1.6
+wait 1
+say Type one in your own words. NexMap shows how it reads them.
+click "A rule in plain words"
+type every server is named SRV-#
+wait 1.4
+key enter
+wait 0.6
+say One name breaks it. Fix works out how to put that right.
+scroll every-subnet-has-gateway + 60,0 by 0,-160
+click fix-*
+wait 0.6
+say You see each change before it is made.
+wait 1.4
+click review-accept
+wait 0.6
+say Now the name follows the rule, and new ones will too.
+look part:0.475,0.45 1.6
+wait 1.4
+poster
+wait 0.8
+say A rule can also ask for something that is not there yet.
+look part:0.475,0.8 1.6
+click "A rule in plain words"
+type at least 2 firewalls
+wait 0.4
+key enter
+scroll every-subnet-has-gateway + 60,-20 by 0,-200
+wait 1.4
+check devices 10

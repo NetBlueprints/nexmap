@@ -374,12 +374,19 @@ is "files of the app that are left" "$left" ""
 begin "Remove a package made from this source"
 # Older ones left a few empty folders on systems that have no icons at all.
 rmdir -p /usr/share/icons/hicolor/scalable/apps 2>/dev/null
+# Fedora took away what NexMap needed together with it, and rpm fetches nothing by itself.
+if command -v dnf >/dev/null; then dnf install -y -q desktop-file-utils >/dev/null 2>&1; fi
 put "/dist/newer/packages/nexmap-9.9.9-linux-x86_64.$kind"
 is "the package manager says" "$(recorded)" "9.9.9"
 sleep 3
 if remove; then ok "removed"; else bad "could not be removed"; fi
-# What it needed stays, and belongs to other packages.
+# What it needed stays, and belongs to other packages. Those of desktop-file-utils keep lists they
+# write themselves, which no package owns, and openSUSE has a service that writes them.
 belongs() {
+  case $1 in
+    */share/applications/mimeinfo.cache | */share/applications/intent.cache) return 0 ;;
+    /etc/systemd/system/*/update-desktop-database.service) return 0 ;;
+  esac
   case $kind in
     deb) dpkg-query -S "$1" ;;
     rpm) rpm -qf "$1" ;;

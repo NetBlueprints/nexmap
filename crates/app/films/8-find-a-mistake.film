@@ -1,0 +1,53 @@
+title Find a mistake and put it right
+about NexMap checks while you draw. Many findings have a button that repairs them.
+after 7-bring-in-a-list
+
+# Back in Harbour Street, somebody has typed an address that was taken.
+off
+key ctrl-k
+type harbour
+wait 1
+key enter
+wait 2
+key ctrl-shift-d
+wait 1
+click rack-offer-hide
+click part:0.7,0.3
+click device:Printer
+click "Management address"
+key ctrl-a
+type 192.0.2.3
+key enter
+click part:0.7,0.3
+key ctrl-s
+wait 6
+on
+wait 0.5
+say NexMap checks while you draw. What it finds is counted here.
+look issues 1.7
+click issues
+wait 1
+say Two devices have one address. Click the line to go there.
+look part:0.42,0.75 1.7
+click finding-0
+look part:0.48,0.42 1.4
+wait 1
+poster
+wait 0.4
+say Resolve gives a new one to all but the first.
+look part:0.58,0.68 1.5
+click fix-0
+wait 1.2
+say The other line leads to the very field. Type what is missing.
+look part:0.42,0.75 1.7
+click finding-0
+wait 0.8
+type 192.0.2.1
+key enter
+wait 0.6
+say All clear. Undo takes each step back.
+look issues 1.7
+wait 1.6
+look all
+wait 0.8
+check addresses 7

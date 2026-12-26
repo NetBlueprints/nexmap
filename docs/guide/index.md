@@ -10,7 +10,8 @@ This guide is for version 0.5.0 of the desktop app. The [web app](https://nexmap
 
 1. [Install NexMap](install.md), and get past the warning your system may show the first time.
 2. [Make your first project](getting-started.md). It takes about ten minutes.
-3. Read [The screen, part by part](network-designer.md) when you want to know what a button is for.
+3. Watch one of the [films](films.md). Each shows one thing in under a minute.
+4. Read [The screen, part by part](network-designer.md) when you want to know what a button is for.
 
 > [!TIP]
 > Press <kbd>Ctrl</kbd>+<kbd>K</kbd> (<kbd>Cmd</kbd>+<kbd>K</kbd> on a Mac) at any time and type what you want to do. Every command in NexMap can be found that way, and so can your devices and projects.

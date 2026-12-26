@@ -1,7 +1,5 @@
 //! The room on screen: the picture, the tools beside it and its commands.
 
-use std::time::Instant;
-
 use gpui_kit::{
     component::{ActiveTheme as _, Selectable as _, Sizable as _, button::Button},
     *,
@@ -14,8 +12,8 @@ use super::{
         view::{Gesture, RackDesigner},
     },
     GLIDE, KEY_SLIDE, KEY_TILT, KEY_TURN, ShowIn3d, SlideDown, SlideLeft, SlideRight, SlideUp, TiltDown,
-    TiltUp, ToggleDoors, ToggleSides, TurnLeft, TurnRight, ViewCorner, ViewFront, ViewLeft, ViewRear,
-    ViewRight, gaps,
+    TiltUp, ToggleDoors, ToggleSides, TurnLeft, TurnRight, Unhurried, ViewCorner, ViewFront, ViewLeft,
+    ViewRear, ViewRight, gaps,
     paint::{self, Scene},
     smooth,
 };
@@ -145,7 +143,8 @@ impl RackDesigner {
             b
         });
         canvas(
-            move |bounds, window, _| {
+            move |bounds, window, cx| {
+                let now = cx.background_executor().now();
                 camera.borrow_mut().bounds = bounds;
                 let mut eye = eye.borrow_mut();
                 eye.size = (bounds.size.width.into(), bounds.size.height.into());
@@ -158,7 +157,7 @@ impl RackDesigner {
                 }
                 eye.now = match eye.from {
                     Some((from, since)) => {
-                        let t = since.elapsed().as_secs_f32() / GLIDE;
+                        let t = now.saturating_duration_since(since).as_secs_f32() / GLIDE;
                         window.request_animation_frame();
                         if t >= 1. {
                             eye.from = None;
@@ -170,7 +169,7 @@ impl RackDesigner {
                     None => eye.to,
                 };
                 let animated = !still && (look.traced < 1. || look.failure.is_some_and(|(_, t)| t < 1.));
-                let moving = eye.moving() || animated;
+                let moving = eye.moving(now) || animated;
                 if animated {
                     window.request_animation_frame();
                 }
@@ -190,9 +189,12 @@ impl RackDesigner {
                     thrift,
                     wire: None,
                 };
-                let start = Instant::now();
+                // How long it really takes, so this is the one clock that is not the app's.
+                let start = std::time::Instant::now();
                 paint::paint(&scene, bounds, window, cx);
-                pace.borrow_mut().keep_up(start.elapsed().as_secs_f32() * 1000., moving);
+                if !cx.has_global::<Unhurried>() {
+                    pace.borrow_mut().keep_up(start.elapsed().as_secs_f32() * 1000., moving);
+                }
             },
         )
         .size_full()

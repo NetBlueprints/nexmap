@@ -1213,6 +1213,11 @@ impl Shell {
         }
     }
 
+    /// The window with the ports and parts of a device, while it is open.
+    pub fn parts(&self) -> Option<Entity<PartsEditor>> {
+        self.front.over()?.downcast().ok()
+    }
+
     /// Which side of the open project is showing.
     pub fn showing(&self) -> Option<Side> {
         match &self.stage {

@@ -1,0 +1,62 @@
+title Ten keys worth knowing
+about One after the other, on a real design.
+after 11-labels-and-lists
+
+off
+key escape
+click rack-schedule-close
+key ctrl-s
+key ctrl-shift-d
+wait 1
+click part:0.7,0.3
+key ctrl-0
+wait 5
+on
+wait 0.4
+say Ctrl and F find a device, by its name or its address.
+look part:0.48,0.465 1.4
+key ctrl-f
+wait 0.3
+type print
+wait 0.5
+key enter
+wait 0.8
+say Press 2 to go close to what is chosen.
+key 2
+wait 1
+say Ctrl and 0 show everything again.
+key ctrl-0
+wait 0.8
+say Ctrl and D make a copy, with the next name.
+key ctrl-d
+wait 1
+say Ctrl and Z take it back.
+key ctrl-z
+wait 0.8
+say Press T for a note. Click where it goes, and write.
+key t
+click part:0.24,0.27
+type Harbour Street, ground floor
+wait 0.3
+key escape
+click part:0.68,0.3
+poster
+say Ctrl, Shift and R go to the racks, and D back to the diagram.
+key ctrl-shift-r
+wait 1
+key ctrl-shift-d
+wait 0.8
+say Press F5 to show the design to others, without the tools.
+look all
+key f5
+wait 2
+key escape
+wait 0.6
+say Ctrl and K find any command, and F1 lists every key.
+look part:0.5,0.5 1.25
+key ctrl-k
+wait 0.8
+key escape
+key f1
+wait 2.2
+check devices 10

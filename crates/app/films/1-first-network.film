@@ -1,0 +1,67 @@
+title Draw your first network
+about From an empty page to a small office, drawn and linked.
+
+off
+key ctrl-n
+wait 1
+on
+wait 0.4
+say A new project can be a drawing, a rack, or both. Take both.
+look part:0.4,0.42 1.4
+click make-both
+wait 0.2
+say Begin with a blank page.
+click start-blank
+wait 0.4
+
+say Drag what you need from the library to its place.
+look part:0.31,0.488 1.5
+drag library-isp to part:0.42,0.2315
+drag library-firewall to part:0.42,0.401
+check devices 2
+
+say Or double-click an empty place and type a few letters.
+double part:0.42,0.571
+wait 0.3
+type swi
+wait 0.3
+key enter
+check devices 3
+double part:0.32,0.745
+type serv
+key enter
+double part:0.418,0.74
+type desk
+key enter
+double part:0.51,0.735
+type acc
+key enter
+check devices 6
+
+say Press C, and drag from one device to the next.
+key c
+drag device:ISP to device:Firewall
+drag device:Firewall to device:Switch
+drag device:Switch to device:Server
+drag device:Switch to device:PC
+drag device:Switch to device:AP
+check links 5
+key escape
+poster
+
+say Click the name at the top, and give the project one of its own.
+look project-name 1.8
+click project-name
+key ctrl-a
+type Harbour Street
+key enter
+wait 0.3
+
+say Ctrl and S keep it in your library.
+key ctrl-s
+wait 1
+
+say That is a network. Next, names and addresses.
+look part:0.42,0.488 1.5
+click part:0.6,0.35
+wait 1.6

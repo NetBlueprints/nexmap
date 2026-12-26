@@ -1,0 +1,37 @@
+title Test what happens when something fails
+about Switch a device off, on paper, and see who is cut off.
+after 2-names-and-addresses
+
+off
+key escape
+click part:0.7,0.24
+key ctrl-0
+wait 5
+on
+wait 0.4
+
+say A test shows what a failure would do. Nothing real is touched.
+look test 1.7
+click test
+wait 0.8
+say Click the switch, and it goes dark. So does whatever needs it.
+look part:0.48,0.535 1.65
+click device:SW-1
+check failed 1
+wait 1.8
+poster
+say Click it again to bring it back.
+click device:SW-1
+check failed 0
+wait 0.4
+say One printer less is a nuisance. One firewall less is a day off.
+click device:Printer
+wait 1.2
+click device:Printer
+click device:FW-1
+wait 1.6
+check failed 1
+say Now you know where a second one is worth its money.
+click "Done"
+look all
+wait 1.6

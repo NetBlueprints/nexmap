@@ -534,7 +534,12 @@ impl Canvas {
                                 let _ = this.update(cx, |this, cx| {
                                     let still = cx.reduce_motion();
                                     if let Some(stress) = &mut this.stress {
-                                        stress.set_target(target.clone(), &this.scene, still);
+                                        stress.set_target(
+                                            target.clone(),
+                                            &this.scene,
+                                            still,
+                                            cx.background_executor().now(),
+                                        );
                                     }
                                     cx.notify();
                                 });
@@ -563,7 +568,7 @@ impl Canvas {
                 cx.listener(|this, _, _, cx| {
                     let still = cx.reduce_motion();
                     if let Some(stress) = &mut this.stress {
-                        stress.reset(&this.scene, still);
+                        stress.reset(&this.scene, still, cx.background_executor().now());
                         crate::audio::play(crate::audio::Sound::Recover, cx);
                     }
                     cx.notify();

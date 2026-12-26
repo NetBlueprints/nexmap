@@ -502,7 +502,8 @@ impl Library {
         let (added, sprites) = (carried.clone(), self.sprites.clone());
         div()
             .id(id.clone())
-            .debug_selector(move || format!("library-{id}"))
+            .relative()
+            .child(crate::tour::mark(format!("library-{id}")))
             .tab_index(0)
             .role(Role::Button)
             .aria_label(format!("Add {spoken}"))
@@ -543,8 +544,6 @@ impl Library {
         let square =
             self.square(kind.as_str().to_owned().into(), shown, name.into(), (38., 11.), window, cx).w_full();
         let tile = div().relative().child(square);
-        let tile =
-            if *kind == DeviceType::Switch { tile.child(crate::tour::mark("library-switch")) } else { tile };
         let looks = kind.looks().len();
         if looks < 2 {
             return tile;

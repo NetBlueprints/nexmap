@@ -26,7 +26,7 @@ NexMap draws with the graphics card, and can do without one, a little slower. On
 
 For Windows 11, or Windows 10 version 1809 or newer.
 
-1. Open **Microsoft Store** from the Start menu and search for **NexMap**, by Net Blueprints.
+1. Open **[NexMap in the Microsoft Store](https://apps.microsoft.com/detail/9n696c7gwktl)**, or open **Microsoft Store** from the Start menu and search for **NexMap**, by Net Blueprints.
 2. Choose **Get**. There is no warning and no question for an administrator.
 
 NexMap is then in the Start menu, `.nexmap` files open with it, and the Store brings new versions by itself. The Store counts one higher in front: version 0.5.0 is 1.5.0 there. **Help**, **About** has NexMap's own number.

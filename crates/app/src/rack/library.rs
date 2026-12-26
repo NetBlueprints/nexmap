@@ -247,7 +247,8 @@ impl RackDesigner {
         let id = id.into();
         let selector = id.to_string();
         row(id, format!("{label}. Press to place it in a rack."), on, cx)
-            .debug_selector(move || selector)
+            .relative()
+            .child(crate::tour::mark(selector))
             .cursor(CursorStyle::OpenHand)
             .on_mouse_down(
                 MouseButton::Left,

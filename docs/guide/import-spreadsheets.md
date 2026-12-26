@@ -13,6 +13,8 @@ NexMap guesses what the rows are and which column holds what. Correct it on the 
 
 **Columns not used** lists the rest. They are not lost from your file. They are only not brought in.
 
+[<picture><source media="(prefers-color-scheme: dark)" srcset="images/film-bring-in-a-list-dark.webp"><img src="images/film-bring-in-a-list-light.webp" alt="Film, no sound: rows copied from a spreadsheet become seven devices and six links, laid out in rows"></picture>](https://nexmap.xyz/docs/desktop/import-spreadsheets/#film-bring-in-a-list)
+
 ## Devices
 
 ```csv

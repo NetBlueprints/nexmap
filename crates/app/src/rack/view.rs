@@ -842,7 +842,7 @@ impl RackDesigner {
         camera.glide = None;
         if !cx.reduce_motion() && camera.bounds.size.width > px(0.) {
             let view = camera.view;
-            camera.glide = Some((view, view, Instant::now()));
+            camera.glide = Some((view, view, cx.background_executor().now()));
         }
         drop(camera);
         cx.notify();
@@ -1422,7 +1422,7 @@ impl RackDesigner {
             complete: bad.is_none(),
             end: bad.unwrap_or(TraceEnd::Reached).explain().into(),
         };
-        self.trace = Some((Rc::new(traced), readout, Instant::now()));
+        self.trace = Some((Rc::new(traced), readout, cx.background_executor().now()));
         cx.notify();
     }
 
@@ -1443,7 +1443,7 @@ impl RackDesigner {
     pub fn fail_feed(&mut self, feed: Option<Feed>, cx: &mut Context<Self>) {
         let next = feed.filter(|f| self.failure.is_none_or(|(now, _)| now != *f));
         audio::play(if next.is_some() { Sound::Fail } else { Sound::Recover }, cx);
-        self.failure = next.map(|f| (f, Instant::now()));
+        self.failure = next.map(|f| (f, cx.background_executor().now()));
         cx.notify();
     }
 

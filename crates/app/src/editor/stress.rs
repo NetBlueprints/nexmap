@@ -55,41 +55,40 @@ impl Stress {
     }
 
     /// Fails a device, or brings it back. Returns true when it failed.
-    pub fn toggle(&mut self, id: &Id, scene: &Scene, still: bool) -> bool {
+    pub fn toggle(&mut self, id: &Id, scene: &Scene, still: bool, now: Instant) -> bool {
         let fails = !self.failed.remove(id);
         if fails {
             self.failed.insert(id.clone());
         }
-        self.measure(Some(id), scene, still);
+        self.measure(Some(id), scene, still, now);
         fails
     }
 
-    pub fn reset(&mut self, scene: &Scene, still: bool) {
+    pub fn reset(&mut self, scene: &Scene, still: bool, now: Instant) {
         self.failed.clear();
-        self.measure(None, scene, still);
+        self.measure(None, scene, still, now);
     }
 
-    pub fn set_target(&mut self, target: Target, scene: &Scene, still: bool) {
+    pub fn set_target(&mut self, target: Target, scene: &Scene, still: bool, now: Instant) {
         self.target = target;
-        self.measure(None, scene, still);
+        self.measure(None, scene, still, now);
     }
 
     #[cfg(feature = "frames")]
-    pub fn settle(&mut self) {
-        let long_ago = Instant::now().checked_sub(FADE).unwrap_or_else(Instant::now);
+    pub fn settle(&mut self, now: Instant) {
+        let long_ago = now.checked_sub(FADE).unwrap_or(now);
         self.fades.values_mut().for_each(|f| f.starts = long_ago);
     }
 
     /// The design changed underneath.
-    pub fn renew(&mut self, document: &Document, scene: &Scene) {
+    pub fn renew(&mut self, document: &Document, scene: &Scene, now: Instant) {
         self.test = StressTest::new(document);
         self.failed.retain(|id| document.devices.contains(id.as_str()));
-        self.measure(None, scene, true);
+        self.measure(None, scene, true, now);
     }
 
-    fn measure(&mut self, from: Option<&Id>, scene: &Scene, still: bool) {
+    fn measure(&mut self, from: Option<&Id>, scene: &Scene, still: bool, now: Instant) {
         self.blast = Rc::new(self.test.fail(&self.failed, &self.target));
-        let now = Instant::now();
         let hops = from.map(|id| hops(scene, id)).unwrap_or_default();
         let dark: HashSet<&Id> = self.blast.failed.iter().chain(&self.blast.isolated).collect();
         let mut next = HashMap::new();
@@ -109,8 +108,7 @@ impl Stress {
     }
 
     /// What to draw now, and whether anything is still changing.
-    pub fn frame(&mut self) -> (paint::Stress, bool) {
-        let now = Instant::now();
+    pub fn frame(&mut self, now: Instant) -> (paint::Stress, bool) {
         self.fades.retain(|_, f| f.to > 0. || !f.over(now));
         let moving = self.fades.values().any(|f| !f.over(now));
         let dark = self.fades.iter().map(|(id, f)| (id.clone(), f.at(now))).collect();

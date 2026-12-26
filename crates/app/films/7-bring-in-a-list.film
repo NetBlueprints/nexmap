@@ -1,0 +1,57 @@
+title Bring in a list
+about The rows of a spreadsheet become a drawing.
+after 6-look-round-and-hand-over
+
+off
+key ctrl-n
+wait 1
+click make-network
+wait 0.5
+click start-blank
+wait 5
+copy Name,Type,Location,Management IP / quay-fw,firewall,Quay Lane,198.51.100.1 / quay-sw-1,switch,Quay Lane,198.51.100.2 / quay-sw-2,switch,Quay Lane,198.51.100.3 / quay-nas,nas,Quay Lane,198.51.100.10 / quay-ap-1,access point,Quay Lane,198.51.100.21 / quay-ap-2,access point,Quay Lane,198.51.100.22 / quay-cam,camera,Quay Lane,198.51.100.31
+on
+wait 0.4
+say Copy the rows of a spreadsheet, with the names of the columns.
+look part:0.5,0.42 1.45
+key ctrl-i
+wait 0.8
+say Then paste them here, or drop a file.
+click import-paste
+wait 0.8
+say NexMap finds out which column is what. Change it if it is wrong.
+look part:0.33,0.42 1.5
+point "Column for Type: Type"
+wait 1.2
+say Untick what you do not want, and import the rest.
+look import-apply 1.5
+click import-apply
+wait 0.8
+check devices 7
+look part:0.48,0.55 1.4
+wait 1.2
+click "Close"
+click part:0.6,0.3
+copy From,To / quay-fw,quay-sw-1 / quay-sw-1,quay-sw-2 / quay-sw-1,quay-nas / quay-sw-1,quay-ap-1 / quay-sw-2,quay-ap-2 / quay-sw-2,quay-cam
+say A second list says what is connected to what.
+key ctrl-i
+wait 0.6
+click import-paste
+wait 1.2
+look import-apply 1.5
+click import-apply
+check links 6
+say Put it in rows, and the list has become a drawing.
+look part:0.48,0.55 1.4
+click "Close"
+click part:0.6,0.3
+key ctrl-k
+type arrange in
+wait 0.3
+key enter
+key ctrl-0
+wait 0.3
+look part:0.48,0.562 1.55
+wait 0.6
+poster
+wait 1.6

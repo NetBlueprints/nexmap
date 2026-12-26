@@ -13,6 +13,7 @@ use nexmap_art::Icon;
 use crate::{
     assets::icon,
     theme::{MONO, Signal},
+    tour::mark,
     ui::{Tone, eyebrow},
 };
 
@@ -62,7 +63,8 @@ pub fn segments<T: Copy + PartialEq + 'static>(
             let choose = choose.clone();
             div()
                 .id(key(id, text))
-                .debug_selector(|| format!("{id}-{text}"))
+                .relative()
+                .child(mark(format!("{id}-{text}")))
                 .role(Role::RadioButton)
                 .aria_label(text)
                 .aria_selected(on)

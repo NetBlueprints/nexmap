@@ -1,0 +1,45 @@
+title Fill a rack
+about An empty cabinet on the wall, and gear that is on the drawing already.
+after 3-what-if-it-fails
+
+off
+key ctrl-shift-r
+wait 5
+on
+wait 0.4
+say Begin with an empty rack, or with a ready-made one.
+look part:0.3,0.4 1.6
+click rack-kind-wall-12u
+wait 0.8
+check racks 1
+
+say What is on the drawing waits at the left. Drag it to its place.
+look part:0.31,0.47 1.55
+drag device:FW-1 to unit:11
+drag device:SW-1 to unit:9
+drag device:Server to unit:4
+check racked 3
+
+say Everything else is in the library, a few letters away.
+click "Search gear"
+type ups
+wait 0.3
+drag rack-gear-ups-1u to unit:1
+click "Search gear"
+key ctrl-a
+type patch
+wait 0.3
+drag rack-gear-patch-24 to unit:10
+check racked 5
+
+say Press F to walk round to the back, and again to return.
+look unit:7 1.9
+key f
+wait 1.4
+poster
+wait 0.6
+key f
+wait 1
+say Next, ports and cables.
+look all
+wait 1
