@@ -52,7 +52,7 @@ pub(crate) fn read(path: &Path) -> Result<(Vec<u8>, Stamp)> {
     // Taken first: a write during the read then shows as a change next time.
     let (len, mtime) = glance(path)?;
     let mut bytes = Vec::with_capacity(len as usize);
-    File::open(path)
+    patiently(|| File::open(path))
         .and_then(|f| f.take(MAX_FILE_BYTES + 1).read_to_end(&mut bytes))
         .map_err(|e| Error::io("read", path, e))?;
     if bytes.len() as u64 > MAX_FILE_BYTES {
@@ -81,6 +81,30 @@ pub(crate) struct Staged {
     len: i64,
 }
 
+/// Whether another program has the file open at this moment, as a virus scanner, a program
+/// that copies files to a cloud or another NexMap may. Windows then refuses to replace it.
+/// "Access denied" can mean that too, or that this person may not: only waiting tells.
+fn is_held(error: &std::io::Error) -> bool {
+    const DENIED: i32 = 5;
+    const SHARING: i32 = 32;
+    const LOCKED: i32 = 33;
+    cfg!(windows) && matches!(error.raw_os_error(), Some(DENIED | SHARING | LOCKED))
+}
+
+/// How long to wait before each new try, in milliseconds. A second and a quarter in all.
+const WAITS: [u64; 7] = [10, 20, 40, 80, 160, 320, 640];
+
+/// Does it again while another program has the file open, for as long as [`WAITS`] says.
+fn patiently<T>(mut attempt: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    for wait in WAITS {
+        match attempt() {
+            Err(e) if is_held(&e) => std::thread::sleep(std::time::Duration::from_millis(wait)),
+            done => return done,
+        }
+    }
+    attempt()
+}
+
 /// Writes `bytes` to a temporary file in the target's own directory and syncs it.
 pub(crate) fn stage(path: &Path, bytes: &[u8]) -> Result<Staged> {
     let fail = |e| Error::io("save", path, e);
@@ -93,7 +117,9 @@ pub(crate) fn stage(path: &Path, bytes: &[u8]) -> Result<Staged> {
     let existing = match fs::metadata(&target) {
         Ok(meta) => {
             // A rename would replace a read-only file. Respect the user's marking instead.
-            OpenOptions::new().write(true).open(&target).map_err(fail)?;
+            let open = || OpenOptions::new().write(true).open(&target);
+            // Marked as read-only it stays so, however long one waits.
+            if meta.permissions().readonly() { open() } else { patiently(open) }.map_err(fail)?;
             Some(meta.permissions())
         }
         Err(e) if e.kind() == ErrorKind::NotFound => None,
@@ -120,22 +146,34 @@ pub(crate) fn stage(path: &Path, bytes: &[u8]) -> Result<Staged> {
 impl Staged {
     /// Puts the new contents in place in one step.
     pub fn commit(self, expect: Expect) -> Result<Stamp> {
-        let Self { temp, target, hash, len } = self;
-        match expect {
-            Expect::Absent => {
-                temp.persist_noclobber(&target).map_err(|e| Error::io("save", &target, e.error))?
-            }
-            Expect::Unchanged(old) => {
-                // As late as possible, to keep the gap before the rename small.
-                match read(&target) {
-                    Ok((_, now)) if now.hash == *old => {}
-                    Ok(_) => return Err(Error::Conflict { path: target }),
-                    Err(e) => return Err(e),
+        let Self { mut temp, target, hash, len } = self;
+        let mut waits = WAITS.into_iter();
+        loop {
+            let put = match expect {
+                Expect::Absent => temp.persist_noclobber(&target),
+                Expect::Unchanged(old) => {
+                    // As late as possible, to keep the gap before the rename small, and again
+                    // after each wait: whoever had the file open may have changed it.
+                    match read(&target) {
+                        Ok((_, now)) if now.hash == *old => {}
+                        Ok(_) => return Err(Error::Conflict { path: target }),
+                        Err(e) => return Err(e),
+                    }
+                    temp.persist(&target)
                 }
-                temp.persist(&target).map_err(|e| Error::io("save", &target, e.error))?
+                Expect::Anything => temp.persist(&target),
+            };
+            match put {
+                Ok(_) => break,
+                Err(e) => match waits.next().filter(|_| is_held(&e.error)) {
+                    Some(wait) => {
+                        temp = e.file;
+                        std::thread::sleep(std::time::Duration::from_millis(wait));
+                    }
+                    None => return Err(Error::io("save", &target, e.error)),
+                },
             }
-            Expect::Anything => temp.persist(&target).map_err(|e| Error::io("save", &target, e.error))?,
-        };
+        }
         sync_folder(&target);
         // The save is done, so nothing from here on may report it as failed.
         Ok(Stamp { hash, len, mtime: glance(&target).map_or(0, |(_, mtime)| mtime) })
@@ -182,7 +220,7 @@ pub(crate) fn relocate(from: &Path, to: &Path) -> Result<()> {
             }
         }
     }
-    if let Err(e) = fs::remove_file(from) {
+    if let Err(e) = patiently(|| fs::remove_file(from)) {
         // It stays where it was, and not in both places.
         let _ = fs::remove_file(to);
         return Err(Error::io("move", from, e));
@@ -288,6 +326,45 @@ mod tests {
         assert!(matches!(relocate(&other, &path), Err(Error::FileExists { .. })));
         assert_eq!(fs::read_to_string(&path).unwrap(), "mine");
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+    }
+
+    /// As a virus scanner does, or a program that copies files to a cloud.
+    #[cfg(windows)]
+    #[test]
+    fn saving_waits_for_a_program_that_has_the_file_open_for_a_moment() {
+        use std::{os::windows::fs::OpenOptionsExt, thread, time::Duration};
+        const READ: u32 = 1;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.nexmap");
+        // Letting others read, write or do nothing with it meanwhile.
+        for (shared, text) in [(READ, "one"), (READ | 2, "two"), (0, "three")] {
+            fs::write(&path, "before").unwrap();
+            let held = OpenOptions::new().read(true).share_mode(shared).open(&path).unwrap();
+            let gone = thread::spawn(move || {
+                thread::sleep(Duration::from_millis(250));
+                drop(held);
+            });
+            write(&path, text.as_bytes(), Expect::Unchanged(&hash(b"before"))).unwrap();
+            gone.join().unwrap();
+            assert_eq!(fs::read_to_string(&path).unwrap(), text);
+        }
+
+        // What somebody else wrote while this waited is not lost.
+        fs::write(&path, "before").unwrap();
+        let mut held = OpenOptions::new().write(true).share_mode(READ | 2).open(&path).unwrap();
+        let gone = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(250));
+            held.write_all(b"theirs").unwrap();
+        });
+        let saved = write(&path, b"mine", Expect::Unchanged(&hash(b"before")));
+        gone.join().unwrap();
+        assert!(matches!(saved, Err(Error::Conflict { .. })), "{saved:?}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "theirs");
+
+        // One that never lets go is told of, and nothing is left beside it.
+        let _held = OpenOptions::new().read(true).share_mode(READ).open(&path).unwrap();
+        assert!(write(&path, b"mine", Expect::Anything).is_err());
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
     }
 
     #[cfg(unix)]

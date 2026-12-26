@@ -55,12 +55,17 @@ def store_version(version):
     return f"{major + 1}.{minor}.{patch}.0"
 
 
+# Partner Center refuses a package for 10.0.17134 or older, whatever Microsoft's own check of
+# packages says. The next Windows is version 1809.
+OLDEST_IN_STORE = "10.0.17763"
+
+
 def least():
-    """The same Windows as for the installer."""
+    """The same Windows as for the installer, or the oldest the Store takes."""
     found = re.search(r"^MinVersion=(10\.0\.\d+)$", (HERE.parent / "nexmap.iss").read_text("utf-8"), re.M)
     if not found:
         sys.exit("nexmap.iss does not say which Windows it needs")
-    return found[1]
+    return max(found[1], OLDEST_IN_STORE, key=lambda version: int(version.rsplit(".", 1)[1]))
 
 
 def tool(name):

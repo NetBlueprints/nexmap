@@ -136,6 +136,8 @@ NexMap 0.3.0 to 0.4.0 open a design with parts and keep all of it, without showi
   uplinks.
 - A stack is one switch, so its cables are no longer called a loop. Nor are console and USB
   cables.
+- On Windows, saving waits when another program has the file open for a moment, such as a virus
+  scanner or one that copies files to a cloud. It said that you do not have permission.
 - On Windows with large text and a small screen, a new window fits above the taskbar. Its lower edge was behind it.
 - **NexMap never closes without a word.** If the graphics of the computer cannot be started, a
   window of the system says so and opens the page that helps.
