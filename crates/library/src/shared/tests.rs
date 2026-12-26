@@ -389,3 +389,26 @@ fn a_first_password_tells_of_the_old_list_too() {
     assert!(!computer.old_places().data.join(schema::FILE).exists());
     assert!(new.project(&id).is_ok());
 }
+
+/// `merge` names what there is. A new table or column in the catalogue has to be told to it, or
+/// what is in it stays behind. Then raise the number here.
+#[test]
+fn what_is_merged_is_all_there_is() {
+    assert_eq!(schema::MIGRATIONS.len(), 1);
+    let new = Computer::new();
+    let library = new.store();
+    let tables: Vec<String> = library
+        .conn
+        .prepare(
+            "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'search%' ORDER BY name",
+        )
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    let source = include_str!("../shared.rs");
+    for table in tables.iter().filter(|name| !["chores", "copies", "drafts"].contains(&&***name)) {
+        assert!(source.contains(&format!("FROM former.{table}")), "{table}");
+    }
+}

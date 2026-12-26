@@ -47,11 +47,10 @@ in under 50 ms in a release build. Avoid anything quadratic in devices or links.
 
 **One way out.** Only `nexmap-update` uses the network. It asks GitHub and nobody
 else, over HTTPS, sends nothing that tells one person from another, and believes
-only what is signed with a key compiled into the app. NexMap from the Microsoft Store does not use it
-at all. Nothing calls it before the
-person has asked or agreed. Problem reports, the
-guide and the download page open in the person's own browser; the app does not fetch or
-send them.
+only what is signed with a key compiled into the app. Nothing calls it before the
+person has asked or agreed, and NexMap from the Microsoft Store never does. Problem
+reports, the guide and the download page open in the person's own browser; the app does
+not fetch or send them.
 
 **One library on Windows.** An app from the Microsoft Store gets an AppData that Windows
 mixes with the real one and deletes with the app. Two catalogues in it wrote over each other when

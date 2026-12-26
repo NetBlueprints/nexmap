@@ -15,7 +15,7 @@ pub(crate) const FILE: &str = "catalogue.sqlite";
 
 /// Each step takes the catalogue from one version to the next. Never edit one
 /// that has shipped: add another, as docs/FORMAT.md says.
-const MIGRATIONS: &[&str] = &["
+pub(crate) const MIGRATIONS: &[&str] = &["
 CREATE TABLE folders (
     id TEXT PRIMARY KEY,
     parent_id TEXT REFERENCES folders(id),
