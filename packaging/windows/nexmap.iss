@@ -11,9 +11,11 @@ PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-MinVersion=10.0
+; What it draws with came with version 1803.
+MinVersion=10.0.17134
 LicenseFile=..\..\LICENSE
 SetupIconFile=nexmap.ico
+UninstallDisplayName=NexMap
 UninstallDisplayIcon={app}\nexmap.exe
 OutputDir={#Out}
 OutputBaseFilename=nexmap-{#Version}-windows-x86_64-setup

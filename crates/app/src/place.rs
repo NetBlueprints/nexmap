@@ -2,7 +2,7 @@
 
 use std::{fs, path::Path, time::Duration};
 
-use gpui_kit::{App, Bounds, Context, Global, Pixels, Window, WindowBounds, point, px, size};
+use gpui_kit::{App, Bounds, Context, Global, Pixels, Size, Window, WindowBounds, point, px, size};
 use nexmap_library::Library;
 use serde_json::{Value, json};
 
@@ -193,6 +193,12 @@ impl Place {
     }
 }
 
+/// The least size of a window that suits every screen. At twice the scale a common screen
+/// is less high than the interface would like, and the window has to fit all the same.
+pub fn least(screens: &[Screen]) -> Size<Pixels> {
+    screens.iter().fold(size(px(LEAST.0), px(LEAST.1)), |least, screen| least.min(&screen.area.size))
+}
+
 /// The screens there are, the main one first.
 pub fn screens(cx: &App) -> Vec<(Screen, gpui_kit::DisplayId)> {
     let main = cx.primary_display().map(|d| d.id());
@@ -316,6 +322,16 @@ mod tests {
         assert_eq!(Turn::take(folder.path()).before, 0);
         drop(second);
         assert_eq!(Turn::take(&folder.path().join("missing")).before, 0);
+    }
+
+    #[test]
+    fn a_window_fits_a_small_screen_at_twice_the_scale() {
+        let screens = [screen("laptop", 0., 0., 960., 492.), screen("desk", 960., 0., 1920., 1032.)];
+        assert_eq!(least(&screens), size(px(LEAST.0), px(492.)));
+        assert_eq!(least(&screens[1..]), size(px(LEAST.0), px(LEAST.1)));
+        assert_eq!(least(&[]), size(px(LEAST.0), px(LEAST.1)));
+        let (new, _) = Place::restore(None, &screens);
+        assert_eq!(new, WindowBounds::Windowed(area(0., 0., 960., 492.)));
     }
 
     #[test]

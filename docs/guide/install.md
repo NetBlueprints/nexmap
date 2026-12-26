@@ -8,7 +8,7 @@ The names of the files hold the version, such as `nexmap-0.4.0-windows-x86_64-se
 
 | Your computer | File | Needs |
 | --- | --- | --- |
-| Windows | `...-windows-x86_64-setup.exe` | Windows 10 or newer, 64-bit Intel or AMD |
+| Windows | `...-windows-x86_64-setup.exe` | Windows 11, or Windows 10 version 1803 or newer, 64-bit Intel or AMD |
 | Mac | `.dmg` | macOS 15 or newer, Apple silicon (M1 or later) |
 | Ubuntu, Debian, Mint, Pop!_OS | `.deb` | Ubuntu 22.04 or Debian 12, or newer |
 | Fedora, openSUSE | `.rpm` | A current version |
@@ -18,7 +18,7 @@ The names of the files hold the version, such as `nexmap-0.4.0-windows-x86_64-se
 
 On Linux there are files for `x86_64` (Intel and AMD) and `aarch64` (ARM). The Arch package is for `x86_64` only. The AppImage and the archive need the C library (glibc) 2.35 or newer, as in Ubuntu 22.04.
 
-NexMap draws with the graphics card. On Linux that takes a Vulkan driver, which most systems have. If the window stays empty or does not open, see [Troubleshooting](troubleshooting.md#nexmap-does-not-open).
+NexMap draws with the graphics card. Windows can do without one, a little slower. On Linux that takes a Vulkan driver, which most systems have. If the window stays empty or does not open, see [Troubleshooting](troubleshooting.md#nexmap-does-not-open).
 
 ## Windows
 

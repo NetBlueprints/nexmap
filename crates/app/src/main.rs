@@ -104,7 +104,7 @@ fn main() {
         let options = WindowOptions {
             window_bounds: Some(bounds),
             display_id: screen.and_then(|i| ids.get(i).copied()),
-            window_min_size: Some(size(px(place::LEAST.0), px(place::LEAST.1))),
+            window_min_size: Some(place::least(&screens)),
             app_id: Some("xyz.nexmap.NexMap".into()),
             // The app draws its own title bar, so it matches the theme on every system.
             window_decorations: Some(WindowDecorations::Client),

@@ -493,6 +493,13 @@ impl Intro {
     }
 }
 
+/// Whether the scene goes on moving. `asked` is how many seconds a question has been there.
+/// Without a graphics card the processor draws, and a scene behind a question would keep
+/// all of it busy for as long as someone thinks.
+fn moves(reduced: bool, software: bool, asked: Option<f32>) -> bool {
+    !reduced && !(software && asked.is_some_and(|seconds| seconds > 2.))
+}
+
 fn eyebrow(text: impl Into<SharedString>) -> impl IntoElement {
     div()
         .font_family(MONO)
@@ -518,7 +525,9 @@ impl Render for Intro {
             }
             self.play_cues(cx);
             // At rest the scene still carries traffic, unless motion is reduced.
-            if !cx.reduce_motion() {
+            let software = window.gpu_specs().is_some_and(|gpu| gpu.is_software_emulated);
+            let asked = self.asked.map(|_| self.question_at.elapsed().as_secs_f32());
+            if moves(cx.reduce_motion(), software, asked) {
                 window.request_animation_frame();
             }
         }
@@ -595,5 +604,18 @@ impl Render for Intro {
                         .on_click(cx.listener(|this, _, _, cx| this.finish(cx))),
                 ),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::moves;
+
+    #[test]
+    fn a_question_leaves_a_computer_without_a_graphics_card_in_peace() {
+        assert!(moves(false, true, None) && moves(false, true, Some(0.5)));
+        assert!(!moves(false, true, Some(3.)));
+        assert!(moves(false, false, Some(60.)));
+        assert!(!moves(true, false, None));
     }
 }

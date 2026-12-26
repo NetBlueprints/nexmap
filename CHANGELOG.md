@@ -2,6 +2,17 @@
 
 Notable changes, newest first. Versions follow [Semantic Versioning](https://semver.org).
 
+## 0.4.1
+
+What a new Windows 11 showed.
+
+- At 200% scale on a small screen, a new window fits above the taskbar. Its lower edge was behind it.
+- On a computer without a graphics card, the questions at the first start no longer keep the
+  whole processor busy.
+- **Installed apps** in Windows lists **NexMap**, and no longer has the version in its name.
+- The installer says so when Windows is too old. NexMap needs Windows 10 version 1803, from
+  2018, or newer.
+
 ## 0.4.0
 
 Large networks by site, handoffs people can read, and a first example to learn from.
