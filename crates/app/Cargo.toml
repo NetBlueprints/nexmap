@@ -21,6 +21,10 @@ required-features = ["frames"]
 name = "turn"
 required-features = ["frames"]
 
+[[example]]
+name = "moving"
+required-features = ["frames"]
+
 # Makes the short films of the guide.
 [[example]]
 name = "film"

@@ -19,6 +19,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ### Fixed
 
+- Moving about in a diagram with thousands of devices was slow: each picture took longer the
+  more links there were. With 2,000 devices and 4,000 links it now takes a fifteenth of the time.
 - The last column of cards in the library was cut off on Linux, where a window draws its own
   shadow.
 - The word that a file is a copy of a project stayed in front of dialogs, also after it was put
