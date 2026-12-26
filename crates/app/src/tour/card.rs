@@ -113,8 +113,9 @@ impl TourCard {
             self.done = true;
             let stays = reading(t.reply);
             audio::play(Sound::Success, cx);
-            // The last one stays: there is no hurry to leave.
-            if self.at + 1 == self.tour.steps.len() {
+            // The last one stays: there is no hurry to leave. So does one that opened a list,
+            // which is there to be read.
+            if self.at + 1 == self.tour.steps.len() || now.checks_open && !before.checks_open {
                 return;
             }
             self.going_on = cx.spawn(async move |this, cx| {

@@ -188,6 +188,10 @@ fn every_step_can_be_done_and_goes_on_by_itself(cx: &mut TestAppContext) {
             assert!(card.read_with(cx, |card, _| card.is_done()), "{} step {}", tour.key, i + 1);
             assert_eq!(bench.at(cx), Some(i), "there is time to see what came of it");
             wait(cx, 5_000);
+            if step.at == ["issues"] {
+                assert_eq!(bench.at(cx), Some(i), "the list is there to be read");
+                click(cx, "tour-next");
+            }
             if i == last {
                 assert_eq!(bench.at(cx), Some(i), "the last one waits for the person");
             }

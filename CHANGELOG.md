@@ -33,6 +33,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - **Names in several scripts came out as boxes** in pictures and PDFs, when a design had an emoji or another letter
   that few fonts have. Each letter now has the font that suits it, Arabic and Hebrew stand in the right order,
   and emoji are in the PDF as well.
+- In the tour, **Break something, safely** counted gear that is only in a rack as cut off already, in a design
+  one had just begun. The list of findings no longer closes before one can read it.
 
 ## 0.5.0
 

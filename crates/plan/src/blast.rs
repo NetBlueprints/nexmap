@@ -82,6 +82,9 @@ pub struct StressTest {
     /// For a design that draws no way out: which part each device is in, and how many are
     /// in it. What is left of a part goes on as long as it is the larger piece.
     parts: Option<(Vec<usize>, Vec<usize>)>,
+    /// Gear that is only in a rack and has no link. It is not on the diagram, so the diagram
+    /// has nothing to say about it.
+    only_racked: HashSet<Id>,
 }
 
 impl StressTest {
@@ -96,7 +99,11 @@ impl StressTest {
             (parts, sizes)
         });
         let ids: Vec<Id> = doc.devices.ids().cloned().collect();
+        let alone = |d: &&&nexmap_model::Device| !doc.links.iter().any(|l| l.touches(&d.id));
+        let only_racked =
+            graph.devices().iter().filter(|d| d.is_parked()).filter(alone).map(|d| d.id.clone()).collect();
         Self {
+            only_racked,
             positions: ids.iter().cloned().enumerate().map(|(i, id)| (id, i)).collect(),
             ids,
             wires: graph
@@ -152,6 +159,9 @@ impl StressTest {
             let set = if down[i] {
                 &mut blast.failed
             } else if before.hops[i].is_none() {
+                if self.only_racked.contains(id) {
+                    continue;
+                }
                 &mut blast.already_cut_off
             } else if after.hops[i].is_none() {
                 &mut blast.isolated
@@ -374,6 +384,17 @@ mod tests {
         assert_eq!(blast.isolated, ids("S"));
         assert_eq!(blast.already_cut_off, ids("LONE"));
         assert_eq!(blast.verdict(&doc).counts, "1 failed, 1 newly cut off, 1 already cut off");
+    }
+
+    #[test]
+    fn gear_that_is_only_in_a_rack_is_not_cut_off() {
+        let mut doc = design("isp:ISP switch:SW server:S ups:UPS switch:SW2", "ISP-SW S-SW SW2-SW");
+        for id in ["UPS", "SW2"] {
+            doc.devices.update(id, |d| (d.x, d.y) = (-9999., -9999.));
+        }
+        let blast = fail(&doc, "SW");
+        assert_eq!((blast.already_cut_off.len(), blast.isolated.clone()), (0, ids("S SW2")));
+        assert_eq!(blast.verdict(&doc).counts, "1 failed, 2 newly cut off");
     }
 
     #[test]
