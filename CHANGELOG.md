@@ -10,6 +10,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - A double click on a project's card opened the project and **Add a device** as well.
 - In **All projects**, the last column of cards was cut off at the right on Linux.
 - The word about a file that is a copy of another stayed, and covered what was opened after it.
+- **A rack said "Health 100" and "No risks" while all its gear hung on one power feed**, when nobody had
+  typed what the gear draws. The score, its words and the suggestions now go by the same test as
+  **If a feed fails**. The score of such racks goes down. It also says when it cannot know, such as with
+  a power strip without a rating, and one fault among many devices is no longer rounded away.
 - The keys in the **…** menu were hidden behind its scrollbar.
 
 ## 0.5.0

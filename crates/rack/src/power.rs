@@ -433,6 +433,21 @@ impl RackPower {
         left.count() >= self.needs.get(device).copied().unwrap_or(1)
     }
 
+    /// How many units have a cord.
+    pub fn powered(&self) -> usize {
+        self.by_device.len()
+    }
+
+    /// The units that are dark when one feed fails, whichever it is, and those that are dark
+    /// already. The score, the suggestions and the test of a feed all go by this.
+    pub fn at_risk(&self) -> BTreeMap<Id, DarkReason> {
+        let [mut a, b] = Feed::BOTH.map(|feed| FeedFailure::new(feed, [self]).dark);
+        for (device, reason) in b {
+            a.entry(device).or_insert(reason);
+        }
+        a
+    }
+
     fn is_live(&self, cord: &PowerCord) -> bool {
         self.strips.is_empty() || cord.plug.is_some()
     }
@@ -703,23 +718,18 @@ impl FeedFailure {
 /// How evenly the load sits on the two feeds.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct FeedBalance {
-    /// Watts on feeds A and B in normal use.
+    /// Watts on feeds A and B in normal use, as far as they are known.
     pub normal: [f64; 2],
-    pub dual_corded: usize,
-    /// Units that go dark with the one feed they are on.
-    pub single_corded: usize,
 }
 
 impl FeedBalance {
     pub fn of<'a>(gear: impl IntoIterator<Item = &'a Device>) -> Self {
         let mut out = Self::default();
         for device in gear {
-            let feeds = feeds_of(device);
-            let supplies = supplies_of(device);
-            // What it draws may not be known. That two supplies are on one feed is.
-            if !needs_power_cord(device) || positive(device.watts).is_none() && supplies.len() < 2 {
+            if !needs_power_cord(device) {
                 continue;
             }
+            let (feeds, supplies) = (feeds_of(device), supplies_of(device));
             let watts = figure(device.watts);
             for supply in &supplies {
                 out.normal[supply.feed as usize] += watts / supplies.len() as f64;
@@ -727,7 +737,6 @@ impl FeedBalance {
             for feed in feeds.iter().filter(|_| supplies.is_empty()) {
                 out.normal[*feed as usize] += watts / feeds.len() as f64;
             }
-            *(if feeds.len() == 2 { &mut out.dual_corded } else { &mut out.single_corded }) += 1;
         }
         out
     }
