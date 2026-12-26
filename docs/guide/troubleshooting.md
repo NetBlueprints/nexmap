@@ -4,6 +4,8 @@ Find what you see, and try the steps in order. If nothing helps, [report it](hel
 
 ## NexMap does not open
 
+**Version 0.4.0 says that a secure connection to GitHub could not be made, on a new Windows.** [Download the newest version](https://nexmap.xyz/#download) and install it over the old one. From 0.5.0 on, NexMap asks Windows itself whom to trust.
+
 **"VCRUNTIME140.dll was not found" on Windows.** Versions before 0.4.0 needed a library that a new Windows does not have. [Download the newest version](https://nexmap.xyz/#download) and install it over the old one. Your projects stay.
 
 **Windows says it protected your PC, or macOS says it cannot check the app.** That is expected, as the app is not signed yet. [Install NexMap](install.md) says what to choose.
