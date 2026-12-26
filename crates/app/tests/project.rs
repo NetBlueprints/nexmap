@@ -1127,3 +1127,40 @@ async fn a_window_takes_over_the_settings_of_another_when_it_is_used_again(cx: &
     let now = cx.update(|cx| settings::get(cx));
     assert!(now.spark == Spark::Teal && now.snap);
 }
+
+#[gpui_kit::test]
+async fn word_of_a_copied_file_goes_by_itself_and_never_covers_a_dialog(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let store = home.store(cx);
+    create(&store, cx).await;
+    settle(&store, cx).await;
+    let copy = home.0.path().join("Branch by mail.nexmap");
+    fs::copy(&home.files()[0], &copy).unwrap();
+    let (window, shell) = at_home(&store, cx).await;
+    let said =
+        |cx: &mut TestAppContext| window.update(cx, |_, window, cx| window.notifications(cx).len()).unwrap();
+    for over in [false, true] {
+        window
+            .update(cx, |_, window, cx| {
+                shell.update(cx, |shell, cx| shell.open_path(copy.clone(), window, cx));
+            })
+            .unwrap();
+        settle(&store, cx).await;
+        settle(&store, cx).await;
+        assert_eq!(said(cx), 1);
+        if over {
+            window
+                .update(cx, |_, window, cx| {
+                    shell.update(cx, |shell, cx| shell.open_settings(window, cx));
+                })
+                .unwrap();
+            cx.executor().advance_clock(Duration::from_secs(1));
+        } else {
+            cx.executor().advance_clock(Duration::from_secs(14));
+        }
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+        assert_eq!(said(cx), 0, "over: {over}");
+    }
+}

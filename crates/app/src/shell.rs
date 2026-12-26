@@ -5,6 +5,7 @@ use std::{
     mem::take,
     path::{Path, PathBuf},
     rc::Rc,
+    time::Duration,
 };
 
 use gpui_kit::{
@@ -853,6 +854,7 @@ impl Shell {
                     }
                 }
                 Err(Error::UnclearOrigin { path }) => this.join_if_ours(path, window, cx),
+                Err(error @ Error::Copy { .. }) => found_copy(&error, window, cx),
                 Err(error) => warn(error.to_string(), window, cx),
             });
         })
@@ -893,6 +895,7 @@ impl Shell {
                     };
                     origin::ask(&path, ours, window, cx);
                 }
+                Err(error @ Error::Copy { .. }) => found_copy(&error, window, cx),
                 Err(error) => warn(error.to_string(), window, cx),
             });
         })
@@ -1660,6 +1663,22 @@ fn add(library: &mut Library, path: &Path, ours: bool) -> Result<Id, Error> {
 fn inform(text: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
     window.push_notification(Notification::info(text), cx);
 }
+
+/// Says that a file is a copy of a project. The library lists it too, with a button that puts
+/// it right, so this goes by itself, and at once when something opens over it.
+fn found_copy(error: &Error, window: &mut Window, cx: &mut App) {
+    const STAY: Duration = Duration::from_secs(12);
+    let said = Notification::warning(error.to_string()).id::<FoundCopy>().autohide(false);
+    window.push_notification(said, cx);
+    let gone = window.spawn(cx, async move |cx| {
+        cx.background_executor().timer(STAY).await;
+        let _ = cx.update(|window, cx| window.remove_notification::<FoundCopy>(cx));
+    });
+    gone.detach();
+}
+
+/// Names the notice of a copy, so that it can be taken away.
+pub(crate) struct FoundCopy;
 
 fn warn(text: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
     window.push_notification(Notification::warning(text).autohide(false), cx);

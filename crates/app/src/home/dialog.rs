@@ -9,7 +9,7 @@ use std::{
 use gpui_kit::{
     base::FocusTrapElement as _,
     component::{
-        ActiveTheme as _, Disableable as _,
+        ActiveTheme as _, Disableable as _, WindowExt as _,
         button::{Button, ButtonVariants as _},
         calendar::{Calendar, CalendarEvent, CalendarState},
         input::{Input, InputState},
@@ -32,6 +32,7 @@ use super::{
 use crate::{
     assets::icon,
     audio::{self, Sound},
+    shell::FoundCopy,
     theme::Signal,
     ui::{Tone, eyebrow},
 };
@@ -163,6 +164,7 @@ impl Home {
         cx: &mut Context<Self>,
         act: impl Fn(&mut Self, Answer, &mut Context<Self>) + 'static,
     ) {
+        window.remove_notification::<FoundCopy>(cx);
         let before = window.focused(cx);
         let input = cx.new(|cx| InputState::new(window, cx).default_value(ask.value));
         let password = ask.password.then(|| {
