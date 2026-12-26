@@ -24,6 +24,8 @@ NexMap draws with the graphics card, and can do without one, a little slower. On
 
 ### From the Microsoft Store
 
+For Windows 11, or Windows 10 version 1809 or newer.
+
 1. Open **Microsoft Store** from the Start menu and search for **NexMap**, by Net Blueprints.
 2. Choose **Get**. There is no warning and no question for an administrator.
 
