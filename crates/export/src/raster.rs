@@ -1,5 +1,7 @@
 //! Turns a drawing into pixels, within limits every program can open.
 
+use std::rc::Rc;
+
 use nexmap_model::Rect;
 use resvg::{
     tiny_skia::{Pixmap, Transform},
@@ -11,7 +13,7 @@ use crate::{
     colour::WHITE,
     draw::Drawing,
     fonts::{self, Used},
-    progress, svg,
+    progress, svg, typefaces,
 };
 
 /// The longest side of a picture, in pixels.
@@ -87,6 +89,12 @@ pub(crate) fn render(drawing: &Drawing, scale: f64) -> Result<(Pixmap, Plan), Ex
     // Units would be turned into pixels by the reader; here one unit is one pixel.
     let mut plain = drawing.clone();
     plain.unit = crate::draw::Unit::Pixel;
+    if !used.covered() {
+        plain.items = typefaces::split_all(plain.items);
+        for symbol in plain.symbols.values_mut() {
+            *symbol = Rc::new(typefaces::split_all(symbol.to_vec()));
+        }
+    }
     let text = svg::write(&plain, svg::Fonts::Named);
     parts.next();
     let tree = usvg::Tree::from_str(&text, &options(used.covered())).map_err(|_| ExportError::Drawing)?;
@@ -154,15 +162,21 @@ pub(crate) fn decode(href: &str, width: f64, height: f64) -> Option<Pixels> {
         ..Drawing::default()
     };
     let (pixels, _) = render(&drawing, 1.).ok()?;
-    let mut rgb = Vec::with_capacity(pixels.pixels().len() * 3);
-    let mut alpha = Vec::with_capacity(pixels.pixels().len());
-    for p in pixels.pixels() {
-        let p = p.demultiply();
-        rgb.extend([p.red(), p.green(), p.blue()]);
-        alpha.push(p.alpha());
+    Some(Pixels::of(&pixels))
+}
+
+impl Pixels {
+    pub fn of(pixels: &Pixmap) -> Self {
+        let mut rgb = Vec::with_capacity(pixels.pixels().len() * 3);
+        let mut alpha = Vec::with_capacity(pixels.pixels().len());
+        for p in pixels.pixels() {
+            let p = p.demultiply();
+            rgb.extend([p.red(), p.green(), p.blue()]);
+            alpha.push(p.alpha());
+        }
+        let solid = alpha.iter().all(|a| *a == 255);
+        Self { width: pixels.width(), height: pixels.height(), rgb, alpha: (!solid).then_some(alpha) }
     }
-    let solid = alpha.iter().all(|a| *a == 255);
-    Some(Pixels { width: pixels.width(), height: pixels.height(), rgb, alpha: (!solid).then_some(alpha) })
 }
 
 #[cfg(test)]

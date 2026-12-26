@@ -29,6 +29,7 @@ pub mod sheet;
 pub mod svg;
 #[cfg(test)]
 mod testing;
+mod typefaces;
 pub mod viewer;
 
 pub use names::file_name;

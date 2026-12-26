@@ -30,6 +30,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   it. The preview says it first, and one press is enough.
 - **From behind, a cable that goes to the front of the rack was drawn on the wrong side**, on the screen and on
   paper. Left and right change places when you walk round a rack, as they did in 3D already.
+- **Names in several scripts came out as boxes** in pictures and PDFs, when a design had an emoji or another letter
+  that few fonts have. Each letter now has the font that suits it, Arabic and Hebrew stand in the right order,
+  and emoji are in the PDF as well.
 
 ## 0.5.0
 
