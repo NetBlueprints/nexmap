@@ -2,7 +2,7 @@
 
 use std::{collections::HashSet, path::PathBuf, sync::Arc};
 
-use gpui_kit::*;
+use gpui_kit::{component::WindowExt as _, *};
 use nexmap_library::{
     Error, FileFate, Library, NewTask, Priority, Project, ProjectDetails, Status, Task, TaskState, Version,
 };
@@ -20,6 +20,7 @@ use crate::{
     audio::{self, Sound},
     origin,
     ui::Tone,
+    shell::FoundCopy,
 };
 
 /// Steps kept for undo.
@@ -863,6 +864,7 @@ impl Home {
                         Ok(Outcome::default().keeping(original))
                     },
                     cx,
+        window.remove_notification::<FoundCopy>(cx);
                 );
             }
         };
