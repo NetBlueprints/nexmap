@@ -35,6 +35,7 @@ pub static DIAGRAM: Tour = Tour {
             text: "It is yours to change, and Undo takes anything back.",
             try_it: Some(Try {
                 words: "Click this one to see all about it on the right.",
+                if_full: None,
                 done: |was, now| now.selected > 0 && was.selected == 0,
                 act: run::choose_device,
                 reply: "There it is, on the right: its name, its address and its ports.",
@@ -49,6 +50,7 @@ pub static DIAGRAM: Tour = Tour {
             text: "Everything you can draw is in this list.",
             try_it: Some(Try {
                 words: "Drag a switch onto the drawing.",
+                if_full: None,
                 done: |was, now| now.devices > was.devices,
                 act: run::add_switch,
                 reply: "Nicely placed.",
@@ -63,6 +65,7 @@ pub static DIAGRAM: Tour = Tour {
             text: "Links are drawn with this tool, or with the key C.",
             try_it: Some(Try {
                 words: "Choose it, then drag from one device to another.",
+                if_full: None,
                 done: |was, now| now.links > was.links,
                 act: run::link_devices,
                 reply: "Connected.",
@@ -77,6 +80,7 @@ pub static DIAGRAM: Tour = Tour {
             text: "What it finds is counted here, often with a button that puts it right.",
             try_it: Some(Try {
                 words: "Click it to see the list.",
+                if_full: None,
                 done: |was, now| now.checks_open && !was.checks_open,
                 act: run::open_checks,
                 reply: "Each line leads to what it is about.",
@@ -91,6 +95,7 @@ pub static DIAGRAM: Tour = Tour {
             text: "A test shows who is cut off when a device fails.",
             try_it: Some(Try {
                 words: "Choose Test, then click a device to switch it off.",
+                if_full: None,
                 done: |was, now| now.failed > was.failed,
                 act: run::fail_device,
                 reply: "Whatever turned red has lost its way out. Good to know beforehand.",
@@ -124,6 +129,7 @@ pub static RACKS: Tour = Tour {
             text: "Gear can be dragged to another place, and it only goes where it fits.",
             try_it: Some(Try {
                 words: "Click this one to see what it is.",
+                if_full: None,
                 done: |was, now| now.selected > 0 && was.selected == 0,
                 act: run::choose_gear,
                 reply: "What it is, its power and its ports are on the right.",
@@ -138,7 +144,10 @@ pub static RACKS: Tour = Tour {
             text: "The free places light up while you carry it.",
             try_it: Some(Try {
                 words: "Drag something one unit high from this list into the rack.",
-                done: |was, now| now.devices > was.devices,
+                if_full: Some(
+                    "This rack is full. Add another with the plus over the drawing, and drag something in.",
+                ),
+                done: |was, now| now.racked > was.racked,
                 act: run::mount_gear,
                 reply: "It fits.",
             }),
@@ -152,6 +161,7 @@ pub static RACKS: Tour = Tour {
             text: "With this tool, or the key W, every port is a place to begin.",
             try_it: Some(Try {
                 words: "Choose it, then drag from one port to another.",
+                if_full: None,
                 done: |was, now| now.cables > was.cables,
                 act: run::cable_ports,
                 reply: "Plugged in, with a length that reaches.",
@@ -166,6 +176,7 @@ pub static RACKS: Tour = Tour {
             text: "That is where the power supplies are, and most of the mess.",
             try_it: Some(Try {
                 words: "Choose Rear, or press F.",
+                if_full: None,
                 done: |was, now| now.from_behind != was.from_behind,
                 act: run::flip_rack,
                 reply: "Much tidier than in real life.",
@@ -180,6 +191,7 @@ pub static RACKS: Tour = Tour {
             text: "NexMap shows what goes dark when a power feed fails.",
             try_it: Some(Try {
                 words: "Let feed A fail. Nothing real is harmed.",
+                if_full: None,
                 done: |was, now| now.feed_failed && !was.feed_failed,
                 act: run::fail_feed,
                 reply: "What went dark needs a second supply, or a second feed.",
@@ -213,6 +225,7 @@ pub static NEWS: Tour = Tour {
             text: "This is a sample to play with, so nothing here touches your own designs.",
             try_it: Some(Try {
                 words: "Press E to open the ports and parts of this server.",
+                if_full: None,
                 done: |was, now| now.parts_open && !was.parts_open,
                 act: run::open_parts,
                 reply: "Here are its front and its back.",
@@ -227,6 +240,7 @@ pub static NEWS: Tour = Tour {
             text: "Supplies, cards and ports go on the front and the back, and can be dragged about.",
             try_it: Some(Try {
                 words: "Choose any part from this list.",
+                if_full: None,
                 done: |was, now| now.parts > was.parts,
                 act: run::add_part,
                 reply: "It is on the device at once, and Undo takes it off.",
@@ -241,6 +255,7 @@ pub static NEWS: Tour = Tour {
             text: "The one in the ring takes a module, and a plain network cable does not go in by itself.",
             try_it: Some(Try {
                 words: "Press W, then drag from it to a network port on another device.",
+                if_full: None,
                 done: |was, now| now.asking || now.cables > was.cables,
                 act: run::join_unlike_ports,
                 reply: "And here comes the question.",
@@ -255,6 +270,7 @@ pub static NEWS: Tour = Tour {
             text: "What you choose is in the materials too, so nobody finds out on the day.",
             try_it: Some(Try {
                 words: "Take the first answer, or another you like better.",
+                if_full: None,
                 done: |was, now| now.cables > was.cables && !now.asking,
                 act: run::answer_question,
                 reply: "Done, and the module is on the list of materials.",
@@ -269,6 +285,7 @@ pub static NEWS: Tour = Tour {
             text: "The key names those in view, and shows, dims or hides each.",
             try_it: Some(Try {
                 words: "Press K to open it.",
+                if_full: None,
                 done: |was, now| now.key_open && !was.key_open,
                 act: run::open_key,
                 reply: "Press the eye beside a kind to dim it, or again to hide it.",

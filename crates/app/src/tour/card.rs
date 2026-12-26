@@ -276,7 +276,7 @@ impl Render for TourCard {
             div().size(px(6.)).rounded_full().bg(if n == here { spark } else { muted.opacity(0.35) })
         });
         let said = match trying {
-            Some(t) => format!("{} {} {}", step.title, step.text, t.words),
+            Some(t) => format!("{} {} {}", step.title, step.text, t.says(&self.now)),
             None => format!("{} {}", step.title, step.text),
         };
         let card = div()
@@ -330,7 +330,7 @@ impl Render for TourCard {
                     .child(div().flex_1().min_w_0().line_height(relative(1.4)).child(if done {
                         t.reply
                     } else {
-                        t.words
+                        t.says(&self.now)
                     }))
                     .when(!done, |el| {
                         el.child(

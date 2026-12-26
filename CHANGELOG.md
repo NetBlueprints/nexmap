@@ -91,8 +91,12 @@ NexMap 0.3.0 to 0.4.0 open a design with parts and keep all of it, without showi
 - **Links straight up or across could be missing** from the diagram when it was zoomed out, on an
   ordinary screen. They were counted, and nothing showed them.
 - Messages such as "Saved" no longer cover the tools at the bottom.
-- On Linux, `.nexmap` files have an icon, the AppImage has its own in the dock on X11, and a window
-  that no longer fills a scaled screen keeps its buttons on it.
+- On Linux, `.nexmap` files have an icon, and a window that no longer fills a scaled screen keeps
+  its buttons on it.
+- On Wayland with a scale such as 125%, the first window was half as large as it should be, with
+  **Continue** and **Save** out of sight. On a small screen it now fills it.
+- The ready-made racks have a second power feed and better cabling where they lacked it. A new
+  design no longer begins with poor health.
 - On Linux without a service for file windows, NexMap says what to install.
 - The Flatpak no longer names a made-up folder after an export.
 - The first questions kept a computer without a graphics card busy, and so did every blinking text

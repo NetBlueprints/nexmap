@@ -60,7 +60,7 @@ chmod +x nexmap-0.5.0-linux-x86_64.AppImage
 ./nexmap-0.5.0-linux-x86_64.AppImage
 ```
 
-Nothing is installed, so NexMap is not in your menu and `.nexmap` files do not open with it. On Wayland, the dock may show a plain icon for the same reason.
+Nothing is installed, so NexMap is not in your menu and `.nexmap` files do not open with it. Some docks, such as that of GNOME, show a plain icon for the same reason.
 
 ## Flatpak
 

@@ -3,7 +3,7 @@
 
 use nexmap_model::LocationKind::{Building, Floor, Room};
 
-use super::{Feed, STRIP_A, Spot, Stand, Template, Tier, at, on, patch, tie};
+use super::{Feed, STRIP_A, Spot, Stand, Template, Tier, at, left, on, patch, tie};
 
 const DATA: &str = "#2563eb";
 const UPLINK: &str = "#eab308";
@@ -129,8 +129,9 @@ pub(super) const SHOP: Template = Template {
         at(6, "firewall", "fw-01"),
         at(5, "cellular", "backup-line"),
         at(3, "recorder-1u", "cctv-01"),
-        at(1, "ups-1u", "ups-b"),
+        on(Feed::A, at(1, "ups-1u", "ups-b")),
         on(Feed::A, at(1, "pdu", "pdu-b")),
+        left(on(Feed::B, at(1, "pdu", "pdu-b2"))),
     ],
     also: &[Stand {
         spot: Spot {
@@ -326,8 +327,9 @@ pub(super) const SERVER_ROOM: Template = Template {
         at(33, "firewall", "fw-1"),
         at(32, "router", "router-1"),
         at(31, "wlc", "wifi-1"),
-        at(1, "ups-3u", "ups-n"),
+        on(Feed::A, at(1, "ups-3u", "ups-n")),
         on(Feed::A, at(1, "pdu-full", "pdu-n")),
+        left(on(Feed::B, at(1, "pdu-full", "pdu-n2"))),
     ],
     also: &[
         Stand {
@@ -341,8 +343,9 @@ pub(super) const SERVER_ROOM: Template = Template {
                 at(36, "server-2u", "host-2"),
                 at(34, "server-2u", "host-3"),
                 at(32, "server-1u", "mgmt-1"),
-                at(1, "ups-3u", "ups-s"),
+                on(Feed::A, at(1, "ups-3u", "ups-s")),
                 on(Feed::A, at(1, "pdu-full", "pdu-s")),
+                left(on(Feed::B, at(1, "pdu-full", "pdu-s2"))),
             ],
         },
         Stand {
@@ -354,8 +357,9 @@ pub(super) const SERVER_ROOM: Template = Template {
                 at(41, "cable-mgr", "cm-b"),
                 at(36, "storage", "san-1"),
                 at(33, "nas-2u", "backup-1"),
-                at(1, "ups-3u", "ups-b"),
+                on(Feed::A, at(1, "ups-3u", "ups-b")),
                 on(Feed::A, at(1, "pdu-full", "pdu-b")),
+                left(on(Feed::B, at(1, "pdu-full", "pdu-b2"))),
             ],
         },
         Stand {

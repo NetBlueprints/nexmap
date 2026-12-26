@@ -54,6 +54,17 @@ pub(crate) fn on_feeds(device: &mut Device, feed: Option<PowerFeed>) {
     }
 }
 
+/// Cords gear the way it is built, between two feeds: what has two supplies is on both, and
+/// the rest takes turns. `turn` counts those.
+pub(crate) fn as_built(device: &Device, turn: &mut usize) -> PowerFeed {
+    let supplies = device.parts.iter().filter(|p| p.kind == PartKind::Supply && !p.is_empty()).count();
+    if supplies > 1 {
+        return PowerFeed::Both;
+    }
+    *turn += 1;
+    if *turn % 2 == 1 { PowerFeed::A } else { PowerFeed::B }
+}
+
 /// Leaves a unit one supply, and a blank over each of the others: it has one cord.
 fn one_supply(device: &mut Device) {
     let spare = device.parts.iter_mut().filter(|p| p.kind == PartKind::Supply && !p.is_empty()).skip(1);

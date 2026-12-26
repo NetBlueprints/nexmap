@@ -14,6 +14,8 @@ pub const USUAL: (f32, f32) = (1280., 820.);
 pub const LEAST: (f32, f32) = (880., 600.);
 /// Moving a window tells of every step. This long after the last is soon enough.
 const QUIET: Duration = Duration::from_millis(400);
+/// A window that no longer fills its screen has the size it goes back to by then.
+const SETTLED: Duration = Duration::from_millis(80);
 /// How much of the top edge has to show for the window to be taken hold of.
 const GRIP: (f32, f32) = (160., 24.);
 
@@ -60,7 +62,7 @@ impl Turn {
     /// Moves a window clear of those before it, a little to the right and down. What would
     /// then be off the screen is taken off its size.
     pub fn beside(&self, bounds: WindowBounds, screen: Option<&Screen>) -> WindowBounds {
-        if self.before == 0 {
+        if self.before == 0 || screen.is_some_and(Screen::is_cramped) {
             return bounds;
         }
         let was = bounds.get_bounds();
@@ -99,6 +101,15 @@ pub struct Screen {
     /// All of it but the parts the system keeps for itself, measured the way
     /// windows are.
     pub area: Bounds<Pixels>,
+    /// How large a window can be there with all of it in view.
+    pub room: Size<Pixels>,
+}
+
+impl Screen {
+    /// Whether a window that needs the least it can do with has to fill it.
+    fn is_cramped(&self) -> bool {
+        self.room.width < px(LEAST.0) || self.room.height < px(LEAST.1)
+    }
 }
 
 impl Place {
@@ -164,7 +175,9 @@ impl Place {
             let other = || screens.iter().position(|s| shows(place, s));
             same.or_else(other).map(|i| (i, place.bounds.origin))
         });
-        let fitted = |screen: &Screen| wanted.min(&screen.area.size);
+        // A place there is no memory of is one where nothing of the window is covered.
+        let fitted =
+            |screen: &Screen| wanted.min(if place.is_some() { &screen.area.size } else { &screen.room });
         let (bounds, screen) = match (back, screens.first()) {
             (Some((i, origin)), _) => {
                 let (size, area) = (fitted(&screens[i]), screens[i].area);
@@ -184,8 +197,11 @@ impl Place {
             }
             (None, None) => (Bounds::new(point(px(0.), px(0.)), wanted), None),
         };
+        // Smaller than this, buttons would be out of reach, and all of a small screen is little.
+        let cramped = screen.and_then(|i| screens.get(i)).is_some_and(Screen::is_cramped);
         let bounds = match place.map(|p| p.mode) {
             Some(Mode::Maximised) => WindowBounds::Maximized(bounds),
+            _ if cramped => WindowBounds::Maximized(bounds),
             // Starting in full screen, perhaps from a talk weeks ago, would only surprise.
             _ => WindowBounds::Windowed(bounds),
         };
@@ -209,14 +225,19 @@ fn smaller(was: Size<Pixels>, screen: Size<Pixels>) -> Option<Size<Pixels>> {
 }
 
 /// The least size of a window that suits every screen. At twice the scale a common screen
-/// is less high than the interface would like, and the window has to fit all the same.
+/// is less high than the interface would like, and the window has to fit all the same: one
+/// that may not be as small as the room there is would hang over the edge when it fills it.
 pub fn least(screens: &[Screen]) -> Size<Pixels> {
-    screens.iter().fold(size(px(LEAST.0), px(LEAST.1)), |least, screen| least.min(&screen.area.size))
+    screens.iter().fold(size(px(LEAST.0), px(LEAST.1)), |least, screen| least.min(&screen.room))
 }
 
 /// The screens there are, the main one first.
 pub fn screens(cx: &App) -> Vec<(Screen, gpui_kit::DisplayId)> {
     let main = cx.primary_display().map(|d| d.id());
+    #[cfg(target_os = "linux")]
+    let known = crate::outputs::sizes();
+    #[cfg(not(target_os = "linux"))]
+    let known = std::collections::HashMap::<String, Size<Pixels>>::new();
     let mut all: Vec<_> = cx
         .displays()
         .into_iter()
@@ -226,7 +247,13 @@ pub fn screens(cx: &App) -> Vec<(Screen, gpui_kit::DisplayId)> {
             if cfg!(target_os = "macos") {
                 area.origin -= display.bounds().origin;
             }
-            (Screen { name: display.uuid().ok().map(|id| id.to_string()), area }, display.id())
+            let name = display.uuid().ok().map(|id| id.to_string());
+            if let Some(size) = name.as_ref().and_then(|name| known.get(name)) {
+                area.size = *size;
+            }
+            // Linux does not say what is behind its bars.
+            let kept = if cfg!(target_os = "linux") { size(px(KEPT.0), px(KEPT.1)) } else { Size::default() };
+            (Screen { name, room: area.size - kept, area }, display.id())
         })
         .collect();
     all.sort_by_key(|(_, id)| Some(*id) != main);
@@ -244,10 +271,22 @@ pub fn watch<T: 'static>(window: &mut Window, cx: &mut Context<T>) {
         cx.observe_window_bounds(window, move |_, window, cx| {
             let fills = window.is_maximized() || window.is_fullscreen();
             if std::mem::replace(&mut filled, fills) && !fills {
-                let screen = window.display(cx).map(|d| d.bounds().size);
-                if let Some(size) = screen.and_then(|screen| smaller(window.bounds().size, screen)) {
-                    window.resize(size);
-                }
+                // Asked anew, because its scale is what may have changed.
+                let name = window.display(cx).and_then(|d| d.uuid().ok()).map(|id| id.to_string());
+                let all = screens(cx);
+                let on = all.iter().find(|(screen, _)| screen.name == name).or(all.first());
+                let size = on.and_then(|(screen, _)| smaller(window.bounds().size, screen.area.size));
+                let Some(size) = size else { return };
+                // The size from before is only on its way in, and would take this one's place.
+                cx.spawn_in(window, async move |_, cx| {
+                    cx.background_executor().timer(SETTLED).await;
+                    let _ = cx.update(|window, _| {
+                        if !window.is_maximized() && !window.is_fullscreen() {
+                            window.resize(size);
+                        }
+                    });
+                })
+                .detach();
             }
         })
         .detach();
@@ -289,7 +328,8 @@ mod tests {
     }
 
     fn screen(name: &str, x: f32, y: f32, width: f32, height: f32) -> Screen {
-        Screen { name: Some(name.into()), area: area(x, y, width, height) }
+        let area = area(x, y, width, height);
+        Screen { name: Some(name.into()), area, room: area.size }
     }
 
     fn place(bounds: Bounds<Pixels>, screen: &str) -> Place {
@@ -373,8 +413,25 @@ mod tests {
         assert_eq!(least(&screens), size(px(LEAST.0), px(492.)));
         assert_eq!(least(&screens[1..]), size(px(LEAST.0), px(LEAST.1)));
         assert_eq!(least(&[]), size(px(LEAST.0), px(LEAST.1)));
+        // All of it is little enough.
         let (new, _) = Place::restore(None, &screens);
-        assert_eq!(new, WindowBounds::Windowed(area(0., 0., 960., 492.)));
+        assert_eq!(new, WindowBounds::Maximized(area(0., 0., 960., 492.)));
+    }
+
+    #[test]
+    fn the_first_window_is_no_smaller_than_it_needs() {
+        let new = |width: f32, height: f32| {
+            let whole = screen("laptop", 0., 0., width, height);
+            let room = whole.area.size - size(px(KEPT.0), px(KEPT.1));
+            Place::restore(None, &[Screen { room, ..whole }]).0
+        };
+        // 1280x800 at 100%, 125% and 150%, and full HD at 125%.
+        assert_eq!(new(1280., 800.), WindowBounds::Windowed(area(40., 24., 1200., 752.)));
+        assert!(matches!(new(1024., 640.), WindowBounds::Maximized(_)));
+        assert!(matches!(new(853., 533.), WindowBounds::Maximized(_)));
+        let small = Screen { room: size(px(773.), px(485.)), ..screen("laptop", 0., 0., 853., 533.) };
+        assert_eq!(least(&[small]), size(px(773.), px(485.)));
+        assert_eq!(new(1536., 864.), WindowBounds::Windowed(area(128., 24., 1280., 816.)));
     }
 
     #[test]

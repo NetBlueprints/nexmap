@@ -40,7 +40,7 @@ pub static ROOMS: [Room; 5] = [
     Room {
         key: "office-wall",
         label: "Small office wall rack",
-        hint: "12U with two switches, a firewall and Wi-Fi",
+        hint: "15U with two switches, a firewall and Wi-Fi",
         instead_of: "office-idf-12u",
         build: office_wall,
     },
@@ -205,16 +205,28 @@ const EDGE: &str = "#ea580c";
 /// One unit: its lowest rack unit, the gear, and its name.
 type Unit = (i32, &'static str, &'static str);
 
+/// How the gear of a rack is corded.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Cords {
+    /// Everything on one feed.
+    One,
+    /// Two feeds, and only what is built with two supplies is on both.
+    AsBuilt,
+    /// Everything on both.
+    Both,
+}
+
 /// Stands a rack at the end of the row, with its gear. With two feeds, each strip and UPS
-/// is on one of them and everything else is on both.
-fn stand(d: &mut Document, kind: &str, name: &str, feeds: usize, prefix: &str, units: &[Unit]) -> Option<()> {
+/// is on one of them.
+fn stand(d: &mut Document, kind: &str, name: &str, cords: Cords, prefix: &str, units: &[Unit]) -> Option<()> {
     let kind = rack_kind(kind)?;
     let mut rack = kind.rack(name);
     rack.order = Some(d.racks.len() as f64);
     let id = rack.id.clone();
     d.racks.insert(rack);
-    let on = |feed: usize| PowerFeed::from(Feed::BOTH[feed % feeds.clamp(1, 2)]);
-    let (mut strips, mut spares) = (0, 0);
+    let feeds = if cords == Cords::One { 1 } else { 2 };
+    let on = |feed: usize| PowerFeed::from(Feed::BOTH[feed % feeds]);
+    let (mut strips, mut spares, mut turn) = (0, 0, 0);
     for (ru, key, name) in units {
         let gear = gear(key)?;
         let mut slot = gear.slot(*ru, gear.span_in(kind.height));
@@ -230,8 +242,13 @@ fn stand(d: &mut Document, kind: &str, name: &str, feeds: usize, prefix: &str, u
             spares += 1;
             Some(on(spares - 1))
         } else {
-            let dual = feeds > 1 && d.devices.get(made.as_str()).is_some_and(needs_power_cord);
-            dual.then_some(PowerFeed::Both)
+            d.devices.get(made.as_str()).filter(|device| needs_power_cord(device)).and_then(|device| {
+                match cords {
+                    Cords::One => None,
+                    Cords::AsBuilt => Some(crate::backs::as_built(device, &mut turn)),
+                    Cords::Both => Some(PowerFeed::Both),
+                }
+            })
         };
         d.devices.update(made.as_str(), |device| {
             device.name = format!("{prefix}{name}");
@@ -268,7 +285,7 @@ fn home_lab(d: &mut Document, unit: LengthUnit) -> Option<()> {
         (3, "server-short", "lab-01"),
         (1, "ups-1u", "ups-01"),
     ];
-    stand(d, "wall-6u", "Home lab", 1, "", &GEAR)?;
+    stand(d, "wall-6u", "Home lab", Cords::One, "", &GEAR)?;
     patch(d, ("edge-rtr", 1), ("home-sw", 0), UPLINK, unit);
     patch(d, ("lab-01", 0), ("home-sw", 1), SERVER, unit);
     patch(d, ("lab-01", 1), ("home-sw", 2), SERVER, unit);
@@ -276,23 +293,26 @@ fn home_lab(d: &mut Document, unit: LengthUnit) -> Option<()> {
 }
 
 fn office_wall(d: &mut Document, unit: LengthUnit) -> Option<()> {
-    const GEAR: [Unit; 12] = [
-        (12, "patch-48", "patch-01"),
-        (11, "sw-48", "access-01"),
-        (10, "sw-48", "access-02"),
-        (9, "cable-mgr", "cm-01"),
-        (8, "router", "router-01"),
-        (7, "firewall", "fw-01"),
-        (6, "wlc", "wifi-01"),
-        (5, "server-short", "srv-01"),
-        (4, "server-short", "srv-02"),
+    const GEAR: [Unit; 13] = [
+        (15, "patch-48", "patch-01"),
+        (14, "sw-48", "access-01"),
+        (13, "sw-48", "access-02"),
+        (12, "cable-mgr", "cm-01"),
+        (11, "router", "router-01"),
+        (10, "firewall", "fw-01"),
+        (9, "wlc", "wifi-01"),
+        (7, "server-short", "srv-01"),
+        (6, "server-short", "srv-02"),
         (2, "ups-1u", "ups-02"),
         (1, "ups-1u", "ups-01"),
         (1, "pdu", "pdu-01"),
+        (1, "pdu", "pdu-02"),
     ];
-    stand(d, "wall-12u", "Office", 1, "", &GEAR)?;
+    stand(d, "wall-15u", "Office", Cords::AsBuilt, "", &GEAR)?;
     patch(d, ("router-01", 1), ("fw-01", 0), EDGE, unit);
     patch(d, ("fw-01", 1), ("access-01", 47), UPLINK, unit);
+    // To each of the switches, so that the loss of one leaves the other its way out.
+    patch(d, ("fw-01", 2), ("access-02", 46), UPLINK, unit);
     patch(d, ("access-01", 46), ("access-02", 47), UPLINK, unit);
     patch(d, ("wifi-01", 0), ("access-01", 40), ACCESS, unit);
     for (i, server) in ["srv-01", "srv-02"].into_iter().enumerate() {
@@ -303,7 +323,7 @@ fn office_wall(d: &mut Document, unit: LengthUnit) -> Option<()> {
 }
 
 fn edge_site(d: &mut Document, unit: LengthUnit) -> Option<()> {
-    const GEAR: [Unit; 9] = [
+    const GEAR: [Unit; 11] = [
         (12, "patch-24", "patch-01"),
         (11, "sw-24", "sw-01"),
         (10, "cable-mgr", "cm-01"),
@@ -313,11 +333,16 @@ fn edge_site(d: &mut Document, unit: LengthUnit) -> Option<()> {
         (6, "wlc", "wifi-01"),
         (4, "server-short", "edge-srv-01"),
         (1, "ups-1u", "ups-01"),
+        (1, "pdu", "pdu-01"),
+        (1, "pdu", "pdu-02"),
     ];
-    stand(d, "wall-12u", "Edge", 1, "", &GEAR)?;
+    stand(d, "wall-12u", "Edge", Cords::AsBuilt, "", &GEAR)?;
     patch(d, ("edge-01", 0), ("fw-01", 0), EDGE, unit);
     patch(d, ("lte-01", 0), ("edge-01", 1), EDGE, unit);
+    // The spare way out goes on when the usual box is what fails.
+    patch(d, ("lte-01", 1), ("fw-01", 2), EDGE, unit);
     patch(d, ("fw-01", 1), ("sw-01", 23), UPLINK, unit);
+    patch(d, ("fw-01", 3), ("sw-01", 22), UPLINK, unit);
     patch(d, ("wifi-01", 0), ("sw-01", 16), ACCESS, unit);
     patch(d, ("edge-srv-01", 0), ("sw-01", 0), SERVER, unit);
     patch(d, ("edge-srv-01", 1), ("sw-01", 1), SERVER, unit);
@@ -343,7 +368,7 @@ fn server_room(d: &mut Document, unit: LengthUnit) -> Option<()> {
         (1, "pdu-full", "pdu-a"),
         (1, "pdu-full", "pdu-b"),
     ];
-    stand(d, "std-24u-deep", "Server room", 2, "", &GEAR)?;
+    stand(d, "std-24u-deep", "Server room", Cords::Both, "", &GEAR)?;
     patch(d, ("router-01", 1), ("fw-01", 0), EDGE, unit);
     patch(d, ("fw-01", 1), ("core-01", 0), EDGE, unit);
     patch(d, ("lb-01", 0), ("core-01", 1), SERVER, unit);
@@ -392,7 +417,7 @@ fn data_centre_row(d: &mut Document, unit: LengthUnit) -> Option<()> {
         (1, "pdu-full", "pdu-a"),
         (1, "pdu-full", "pdu-b"),
     ];
-    stand(d, "std-42u", "A01 Network", 2, "a01-", &NETWORK)?;
+    stand(d, "std-42u", "A01 Network", Cords::Both, "a01-", &NETWORK)?;
     for (i, core) in ["a01-core-01", "a01-core-02"].into_iter().enumerate() {
         for (at, name) in ["a01-border-01", "a01-border-02"].into_iter().enumerate() {
             patch(d, (name, i), (core, at), EDGE, unit);
@@ -408,7 +433,7 @@ fn data_centre_row(d: &mut Document, unit: LengthUnit) -> Option<()> {
     patch(d, ("a01-core-01", 23), ("a01-core-02", 23), UPLINK, unit);
     for rack in 2..=4 {
         let prefix = format!("a{rack:02}-");
-        stand(d, "std-42u", &format!("A{rack:02} Servers"), 2, &prefix, &SERVERS)?;
+        stand(d, "std-42u", &format!("A{rack:02} Servers"), Cords::Both, &prefix, &SERVERS)?;
         for leaf in 1..=2 {
             let name = format!("{prefix}leaf-{leaf}");
             // The first leaf of each rack goes to one core and the second to the other, so
@@ -441,6 +466,28 @@ mod tests {
     };
 
     #[test]
+    fn nothing_ready_made_opens_in_red() {
+        use crate::health::Band;
+        let mut poor = Vec::new();
+        for ready in ready().chain(ROOMS.iter().map(Ready::Room)) {
+            let one = ready.document(LengthUnit::Metres);
+            for document in [Some(one), ready.on_both_sides(LengthUnit::Metres)].into_iter().flatten() {
+                let analysis = analyse(&document, Focus::default());
+                for rack in document.racks.iter() {
+                    let Some(report) = analysis.rack(rack.id.as_str()) else { continue };
+                    let health = &report.health;
+                    let notes: Vec<String> =
+                        health.parts.iter().map(|p| format!("{:.2} {}", p.score, p.note)).collect();
+                    if health.band() == Band::Poor {
+                        poor.push(format!("{} / {}: {} {notes:?}", ready.key(), rack.name, health.score));
+                    }
+                }
+            }
+        }
+        assert!(poor.is_empty(), "{poor:#?}");
+    }
+
+    #[test]
     fn every_room_fits_is_cabled_and_starts_without_a_problem() {
         for room in &ROOMS {
             let d = room.document(LengthUnit::Metres);
@@ -463,7 +510,7 @@ mod tests {
         }
         let held = |d: Document| (d.racks.len(), d.devices.len(), d.rack_cables.len());
         let held: Vec<_> = ROOMS.iter().map(|r| held(r.document(LengthUnit::Metres))).collect();
-        assert_eq!(held, [(1, 5, 3), (1, 12, 8), (1, 9, 6), (1, 16, 12), (4, 55, 75)]);
+        assert_eq!(held, [(1, 5, 3), (1, 13, 9), (1, 11, 8), (1, 16, 12), (4, 55, 75)]);
     }
 
     #[test]

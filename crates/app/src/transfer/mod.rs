@@ -707,7 +707,7 @@ impl Transfer {
                     .flex_1()
                     .min_w_0()
                     .child(div().text_sm().font_weight(FontWeight::MEDIUM).truncate().child(title))
-                    .child(bits::quiet(detail, cx).line_clamp(3)),
+                    .child(bits::quiet(detail, cx).line_clamp(6)),
             )
             .children(action)
             .when(!matches!(card, Card::Working { .. }), |el| {

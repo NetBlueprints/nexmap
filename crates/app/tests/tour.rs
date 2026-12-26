@@ -340,3 +340,51 @@ fn the_sample_has_ports_that_do_not_go_together_and_several_kinds_of_cable() {
     assert!(kinds.len() >= 3, "{kinds:?}");
     assert!(std::ptr::eq(tour::for_version("0.5.1").unwrap(), &NEWS) && tour::for_version("0.6.0").is_none());
 }
+
+#[gpui_kit::test]
+fn gear_that_waited_for_a_place_counts_and_a_full_rack_is_no_dead_end(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, |_| {});
+    bench.take(&RACKS, cx);
+    press(cx, "alt-enter");
+    let session = bench.shell.read_with(cx, |s, cx| s.diagram().unwrap().read(cx).session().clone());
+    // A switch from the first tour, which has no rack yet.
+    let id = session.update(cx, |s, cx| {
+        let layer = s.document().layers.at(0).unwrap().id.clone();
+        let device = nexmap_model::Device::new(nexmap_model::DeviceType::Switch, 0., 0., layer);
+        let id = device.id.clone();
+        s.edit("Add", cx, |d| drop(d.devices.insert(device)));
+        id
+    });
+    settle(cx);
+    let done = |cx: &mut VisualTestContext| bench.card(cx).unwrap().read_with(cx, |c, _| c.is_done());
+    assert!(!done(cx), "it is not in the rack yet");
+    session.update(cx, |s, cx| {
+        let rack = s.document().racks.ids().next().cloned();
+        s.edit("Place", cx, |d| {
+            d.devices.update(id.as_str(), |d| (d.rack_id, d.ru) = (rack, Some(2)));
+        });
+    });
+    settle(cx);
+    assert!(done(cx));
+
+    // The same step in a rack with no unit free.
+    press(cx, "escape");
+    bench.take(&RACKS, cx);
+    press(cx, "alt-enter");
+    let session = bench.shell.read_with(cx, |s, cx| s.diagram().unwrap().read(cx).session().clone());
+    session.update(cx, |s, cx| {
+        s.edit("Fill", cx, |d| {
+            let rack = d.racks.at(0).unwrap().clone();
+            let gear = nexmap_rack::catalogue::gear("sw-8").unwrap();
+            for ru in 1..=rack.ru_height {
+                let _ = nexmap_rack::placement::mount_new(d, gear, rack.id.as_str(), &gear.slot(ru, 1));
+            }
+        });
+    });
+    press(cx, "alt-enter");
+    click(cx, "tour-back");
+    assert!(!done(cx));
+    click(cx, "tour-act");
+    assert!(done(cx));
+    session.read_with(cx, |s, _| assert_eq!(s.document().racks.len(), 2));
+}

@@ -3,6 +3,8 @@
   <mime-type type="application/x-nexmap">
     <comment>NexMap project</comment>
     <icon name="xyz.nexmap.NexMap.document"/>
+    <!-- GNOME's Files looks for this one before it settles for a blank page. -->
+    <generic-icon name="xyz.nexmap.NexMap.document"/>
     <glob pattern="*.nexmap"/>
   </mime-type>
 </mime-info>

@@ -31,6 +31,10 @@ use crate::shell::{Shell, Side};
 pub struct Facts {
     pub selected: usize,
     pub devices: usize,
+    /// Devices in a rack, whether they are new or were waiting for a place.
+    pub racked: usize,
+    /// The rack that is shown has no unit free.
+    pub rack_full: bool,
     pub links: usize,
     pub cables: usize,
     pub parts: usize,
@@ -61,12 +65,20 @@ type Act = fn(&mut Shell, &mut Window, &mut Context<Shell>);
 /// Something to try, after which the tour goes on by itself.
 pub struct Try {
     pub words: &'static str,
+    /// What it says in place of that while the rack that is shown is full.
+    pub if_full: Option<&'static str>,
     /// Whether it is done: what was when the step began, and what is.
     pub done: fn(&Facts, &Facts) -> bool,
     /// Does it for someone who would rather watch, or who cannot drag.
     pub act: Act,
     /// What it says when that is done, for as long as it takes to read.
     pub reply: &'static str,
+}
+
+impl Try {
+    pub fn says(&self, now: &Facts) -> &'static str {
+        self.if_full.filter(|_| now.rack_full).unwrap_or(self.words)
+    }
 }
 
 pub struct Step {

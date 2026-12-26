@@ -15,6 +15,8 @@ pub mod intro;
 pub mod keys;
 pub mod menus;
 pub mod origin;
+#[cfg(target_os = "linux")]
+mod outputs;
 pub mod overlay;
 pub mod palette;
 pub mod place;

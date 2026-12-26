@@ -16,7 +16,7 @@ Empty ones are a **Floor cabinet**, an **Open frame** or a **Wall cabinet** in s
 | Ready-made | What is in it |
 | --- | --- |
 | Home lab | One 6U cabinet for the wall, cabled |
-| Small office wall rack | 12U with two switches, a firewall and Wi-Fi |
+| Small office wall rack | 15U with two switches, a firewall and Wi-Fi |
 | Edge site | 12U for a shop or a branch, with a spare way out |
 | Server room rack | 24U with hosts, storage and two UPS units |
 | Data centre row | Four 42U racks in one room: one for the network, three for servers |

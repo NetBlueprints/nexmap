@@ -2,6 +2,7 @@
 
 use gpui_kit::{App, Bounds, Context, Div, point, px, size};
 use nexmap_model::{DeviceType, Id, PortRef, Rect};
+use nexmap_rack::{catalogue::gear, placement::Space};
 
 use super::view::{Gesture, RackDesigner};
 use crate::tour::{mark_at, unlike_ports};
@@ -22,6 +23,13 @@ impl RackDesigner {
             || self.document().devices.iter().filter(|d| d.rack_id.is_some() && d.rack_id == self.rack);
         let switch = racked().find(|d| d.device_type == DeviceType::Switch);
         switch.or_else(|| racked().next()).map(|d| d.id.clone())
+    }
+
+    /// The rack that is shown has no room for one more unit at its front.
+    pub(crate) fn is_full(&self) -> bool {
+        let rack = self.rack.as_ref().and_then(|id| Space::in_document(self.document(), id.as_str()));
+        let one = gear("sw-8").map(|gear| gear.slot(1, 1));
+        rack.zip(one).is_some_and(|(space, slot)| space.lowest_free(&slot).is_none())
     }
 
     pub(crate) fn open_library(&mut self, cx: &mut Context<Self>) {
