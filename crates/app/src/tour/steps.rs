@@ -211,8 +211,89 @@ pub static RACKS: Tour = Tour {
     ],
 };
 
+/// How to say what runs, and to see what stops.
+const WHAT_RUNS: &[Step] = &[
+    Step {
+        at: &["tour-service", "plan-tools"],
+        stands: Stands::Left,
+        title: "Each frame is a machine",
+        text: "In it stands what runs there, and below it what gives it power.",
+        try_it: Some(Try {
+            words: "Click this service to see what it needs.",
+            if_full: None,
+            done: |was, now| now.picked > 0 && was.picked == 0,
+            act: run::choose_service,
+            reply: "The lines lead to what it needs, and to who uses it.",
+        }),
+        ready: Some(run::choose_nothing_here),
+        in_parts: false,
+    },
+    Step {
+        at: &["plan-add"],
+        stands: Stands::Beside,
+        title: "Add what runs on yours",
+        text: "Choose a machine first, and the service goes there.",
+        try_it: Some(Try {
+            words: "Press A, type two letters such as gr, and press Enter.",
+            if_full: None,
+            done: |was, now| now.services > was.services,
+            act: run::add_service,
+            reply: "Its usual ports and needs are suggested on the right. Keep what is true.",
+        }),
+        ready: Some(run::choose_machine),
+        in_parts: false,
+    },
+    Step {
+        at: &["plan-ask"],
+        stands: Stands::Beside,
+        title: "Ask what stops",
+        text: "This is what all the writing down is for.",
+        try_it: Some(Try {
+            words: "Press this to see what stops without the server.",
+            if_full: None,
+            done: |was, now| now.asked && !was.asked,
+            act: run::ask_what_stops,
+            reply: "Red has stopped. Who notices, and what would help, is on the right.",
+        }),
+        ready: Some(run::choose_machine),
+        in_parts: false,
+    },
+    Step {
+        at: &["running-faces"],
+        stands: Stands::Beside,
+        title: "The same as rooms",
+        text: "To show it to somebody who does not read plans.",
+        try_it: Some(Try {
+            words: "Press Rooms.",
+            if_full: None,
+            done: |was, now| now.in_rooms && !was.in_rooms,
+            act: run::go_to_rooms,
+            reply: "At the bottom right, let the cat find the power strip.",
+        }),
+        ready: Some(run::back_to_plan),
+        in_parts: false,
+    },
+];
+
+/// For the first time one says what runs on the machines.
+pub static SERVICES: Tour = Tour {
+    key: "services",
+    name: "What runs on your machines",
+    side: Side::Services,
+    sample: home,
+    steps: WHAT_RUNS,
+};
+
+/// What came with 0.7.0, which is the same.
+pub static NEWS: Tour =
+    Tour { key: "news-0.7.0", name: "New in 0.7.0", side: Side::Services, sample: home, steps: WHAT_RUNS };
+
+fn home() -> Document {
+    sample(Some(nexmap_running::examples::home()))
+}
+
 /// What came with 0.5.0.
-pub static NEWS: Tour = Tour {
+pub static PORTS: Tour = Tour {
     key: "news-0.5.0",
     name: "New in 0.5.0",
     side: Side::Racks,
@@ -297,13 +378,14 @@ pub static NEWS: Tour = Tour {
 };
 
 /// Every tour there is.
-pub fn all() -> [&'static Tour; 3] {
-    [&DIAGRAM, &RACKS, &NEWS]
+pub fn all() -> [&'static Tour; 5] {
+    [&DIAGRAM, &RACKS, &SERVICES, &PORTS, &NEWS]
 }
 
 /// The tour of what a version brought, if it has one. Fixes in between change nothing.
 pub fn for_version(version: &str) -> Option<&'static Tour> {
-    version.starts_with("0.5.").then_some(&NEWS)
+    let all = [("0.5.", &PORTS), ("0.7.", &NEWS)];
+    all.into_iter().find(|(begins, _)| version.starts_with(begins)).map(|(_, tour)| tour)
 }
 
 const SAMPLE: &str = "A sample to try";

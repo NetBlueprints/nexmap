@@ -116,6 +116,9 @@ fn making_words(making: Making) -> (&'static str, &'static str) {
         Making::Network => ("A network diagram", "What is connected to what"),
         Making::Racks => ("A rack design", "Gear in racks, with power and cables"),
         Making::Both => ("Both together", "One project, seen from two sides"),
+        Making::Services => {
+            (crate::running::name(), "What runs on the machines, and what stops without them")
+        }
     }
 }
 
@@ -370,12 +373,16 @@ impl Intro {
     fn render_question(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let arrival = self.question_arrival();
         let (title, hint) = match self.question {
-            0 => ("What would you like to make?", "Each has a designer of its own. You can use both later."),
+            0 => (
+                "What would you like to make?",
+                "Each has a designer of its own. You can use the others later.",
+            ),
             _ => (
                 match self.choices.making {
                     Making::Network => "What will you map first?",
                     Making::Racks => "Where will the racks stand?",
                     Making::Both => "What is it for?",
+                    Making::Services => "Where are the machines?",
                 },
                 "We will set up a first design to match. You can change everything.",
             ),

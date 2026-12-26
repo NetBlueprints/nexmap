@@ -31,6 +31,7 @@ Open them with <kbd>Ctrl</kbd>+<kbd>,</kbd> (<kbd>Cmd</kbd>+<kbd>,</kbd> on a Ma
 | **Cable lengths** | Follow my system, Metres, Feet | What the racks, lists, labels and exports show, and what you type. The first goes by your computer's region. |
 | **Colour new cables by kind** | On, off, and a colour for each kind | A new cable gets the colour of its [kind](rack-cabling.md#kinds-of-cable). Press a kind to choose its colour. Cables you have keep theirs. |
 | **Show cables by kind** | On, off | Draws every cable in the racks in the colour of its kind, on the screen and in exports. The design does not change. |
+| **What runs on the machines** | On, off | Offers [that side](services.md) in every project. A project that has services always shows it. |
 
 Resetting this section also forgets which [looks](devices.md#choose-a-look) you chose last.
 
@@ -50,6 +51,7 @@ If you use a mouse with a wheel, **Zooms** may suit you better.
 | --- | --- | --- |
 | **Sounds** | On, off | Small sounds when things connect, land or fail. **Turn sound on or off** is a command too. |
 | **Volume** | 0% to 100% | Let go of the slider to hear it. |
+| **Sounds in the rooms** | On, off | A cat, a digger and the like, where a design is shown [as rooms](services.md#the-same-as-rooms). They are off when **Sounds** is. |
 | **Motion** | Follow my system, Reduce, Allow | Reduced, things appear in place instead of moving there. |
 
 ## You and your library

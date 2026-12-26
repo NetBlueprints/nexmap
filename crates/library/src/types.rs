@@ -112,6 +112,8 @@ words! {
         Device = "device", "Device";
         Rack = "rack", "Rack";
         Subnet = "subnet", "Subnet";
+        Service = "service", "Service";
+        Person = "person", "Person";
     }
 }
 
@@ -126,10 +128,12 @@ words! {
 }
 
 words! {
-    /// One side of a project. Each has a designer of its own.
+    /// One side of a project. Each has a designer of its own. What people call the third is
+    /// written here and nowhere else in the app. The word that is stored does not follow it.
     Side {
         #[default] Diagram = "diagram", "Network diagram";
         Racks = "racks", "Rack design";
+        Services = "services", "Lifelines";
     }
 }
 
@@ -142,6 +146,8 @@ pub struct Shape {
     pub racks: bool,
     /// Rack units with something in them, in all racks together.
     pub units: u32,
+    /// What runs on the machines, or is needed from outside.
+    pub services: u32,
 }
 
 impl Shape {
@@ -149,11 +155,12 @@ impl Shape {
         match side {
             Side::Diagram => self.network,
             Side::Racks => self.racks,
+            Side::Services => self.services > 0,
         }
     }
 
     pub fn is_blank(self) -> bool {
-        !self.network && !self.racks
+        !self.network && !self.racks && self.services == 0
     }
 
     pub fn is_both(self) -> bool {
@@ -162,17 +169,18 @@ impl Shape {
 
     /// The one side it is about, when it is about one.
     pub fn only(self) -> Option<Side> {
-        match (self.network, self.racks) {
-            (true, false) => Some(Side::Diagram),
-            (false, true) => Some(Side::Racks),
-            _ => None,
-        }
+        let mut sides = Side::ALL.iter().copied().filter(|side| self.has(*side));
+        sides.next().filter(|_| sides.next().is_none())
     }
 
     /// The side to open it on: the one used last, unless only the other has anything.
     pub fn opens_on(self, last: Option<Side>) -> Side {
         match (self.only(), last) {
             (Some(only), _) => only,
+            // Nothing is on it any more, or it was only looked at.
+            (None, Some(last)) if !self.is_blank() && !self.has(last) => {
+                Side::ALL.iter().copied().find(|side| self.has(*side)).unwrap_or_default()
+            }
             (None, last) => last.unwrap_or_default(),
         }
     }

@@ -7,11 +7,34 @@ use nexmap_art::Icon;
 
 const FOLDER: &str = "signal/";
 
+/// Symbols of what runs on machines: whole, without the node, and only the node.
+const SERVICES: &str = "service/";
+
+fn service(name: &str) -> Option<String> {
+    let (part, slug) = name.strip_suffix(".svg")?.split_once('/')?;
+    let symbol = nexmap_art::service::symbol(slug, slug);
+    match part {
+        "whole" => Some(symbol.svg()),
+        "body" => Some(symbol.body_svg()),
+        "node" => Some(symbol.node_svg()),
+        _ => None,
+    }
+}
+
+/// Where the picture of a service is, or that of its group: the drawing, and its light.
+pub(crate) fn service_paths(slug: &str, group: &str) -> [SharedString; 2] {
+    let slug = nexmap_art::service::symbol(slug, group).slug;
+    ["body", "node"].map(|part| format!("{SERVICES}{part}/{slug}.svg").into())
+}
+
 /// Serves our own icons, and the component library's for its internals.
 pub struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        if let Some(drawing) = path.strip_prefix(SERVICES).and_then(service) {
+            return Ok(Some(Cow::Owned(drawing.into_bytes())));
+        }
         let ours = path.strip_prefix(FOLDER).and_then(|name| name.strip_suffix(".svg"));
         match ours.and_then(Icon::from_slug) {
             Some(icon) => Ok(Some(Cow::Owned(nexmap_art::svg(icon).into_bytes()))),

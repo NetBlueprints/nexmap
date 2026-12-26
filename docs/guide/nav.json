@@ -83,6 +83,16 @@
       ]
     },
     {
+      "title": "What runs on it",
+      "pages": [
+        {
+          "file": "services.md",
+          "title": "Lifelines: what runs on your machines",
+          "summary": "Say which services run where and what they need, and see what stops without them."
+        }
+      ]
+    },
+    {
       "title": "Plan addresses",
       "pages": [
         {

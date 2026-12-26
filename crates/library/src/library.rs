@@ -435,6 +435,7 @@ impl Library {
                     network: c.links > 0 || (c.devices > 0 && c.racks == 0),
                     racks: c.racks > 0,
                     units: 0,
+                    services: 0,
                 })
             });
             list.push(Project {
@@ -961,11 +962,15 @@ pub(crate) fn record(
         conn.execute("UPDATE activity SET detail = '' WHERE project_id = ?1", [id])?;
         conn.execute("INSERT OR IGNORE INTO chores VALUES ('scrub')", [])?;
     }
-    search::sync(conn, project, &[MatchKind::Device, MatchKind::Rack, MatchKind::Subnet], items)?;
+    search::sync(conn, project, &FROM_THE_DESIGN, items)?;
     index_details(conn, project)
 }
 
 /// Indexes what a person wrote about a project. For a protected one, only its file name and tags.
+/// What a search finds that is read from the design itself.
+const FROM_THE_DESIGN: [MatchKind; 5] =
+    [MatchKind::Device, MatchKind::Rack, MatchKind::Subnet, MatchKind::Service, MatchKind::Person];
+
 pub(crate) fn index_details(conn: &Connection, project: &Id) -> Result<()> {
     let key = project.as_str();
     let mut items = Vec::new();

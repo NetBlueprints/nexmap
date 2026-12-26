@@ -35,7 +35,7 @@ The picture on a project is its diagram, or its racks if that is all it has. Bel
 ### Find the ones you mean
 
 - Type in **Filter by name or client**.
-- **Kind** shows **Network diagrams**, **Rack designs** or those with **Both together**.
+- **Kind** shows **Network diagrams**, **Rack designs** those with **Both together**, or **Lifelines**, which say [what runs](services.md) and nothing else.
 - **Status**, **Tag** and **Needs** narrow the list. **Needs** has **Open issues**, **Overdue**, **Unsaved work** and **File missing**.
 - The order can be **Last opened**, **Name**, **Last changed**, **Due date** or **Status**.
 

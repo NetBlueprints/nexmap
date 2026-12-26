@@ -160,7 +160,7 @@ work, in SQLite. It changes only by a new step at the end of `MIGRATIONS` in
 [`schema.rs`](../crates/library/src/schema.rs). Words stored there never change.
 Its `settings` table also has a row for each project without a password, called `design:` and
 the project's id: which side the person was on last, whether there is anything on the diagram
-and in the racks, and how many rack units are used. All but the side is worked out from the
+and in the racks, how many rack units are used, and how many services there are. All but the side is worked out from the
 file, and again whenever the file is not the one it was worked out from. So versions that do
 not know these rows, 0.3.0 and before, lose nothing by them and need no new step. Another row, `logo`, holds the logo for new
 projects under `usual`, with its pictures, and whether exports have the logo, `onExports`. Versions that do not know

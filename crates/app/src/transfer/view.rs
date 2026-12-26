@@ -782,6 +782,8 @@ impl ExportWindow {
             (dropped.notes, "note", "notes"),
             (dropped.pictures, "picture", "pictures"),
             (dropped.rules, "rule", "rules"),
+            (dropped.services, "service", "services"),
+            (dropped.people, "person or team", "people and teams"),
             (dropped.unknown, "object from a newer NexMap", "objects from a newer NexMap"),
         ] {
             if n > 0 {

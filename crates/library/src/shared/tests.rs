@@ -209,6 +209,31 @@ fn what_an_old_version_did_meanwhile_is_added_and_nothing_here_changes() {
 }
 
 #[test]
+fn the_logo_for_new_projects_comes_along_unless_there_is_one() {
+    for (here, expected) in [
+        (None, json!({ "usual": { "organisation": "Kestrel" }, "onExports": true })),
+        (
+            Some(json!({ "usual": null, "onExports": false })),
+            json!({ "usual": { "organisation": "Kestrel" }, "onExports": false }),
+        ),
+        (
+            Some(json!({ "usual": { "organisation": "Tern" } })),
+            json!({ "usual": { "organisation": "Tern" } }),
+        ),
+    ] {
+        let computer = Computer::new();
+        drop(computer.old());
+        drop(computer.store());
+        if let Some(here) = &here {
+            computer.store().set_setting("logo", here).unwrap();
+        }
+        let theirs = json!({ "usual": { "organisation": "Kestrel" }, "onExports": true });
+        computer.old().set_setting("logo", &theirs).unwrap();
+        assert_eq!(computer.store().setting("logo").unwrap(), Some(expected));
+    }
+}
+
+#[test]
 fn versions_and_history_are_in_order_afterwards() {
     let computer = Computer::new();
     let mut old = computer.old();

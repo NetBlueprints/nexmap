@@ -1,0 +1,2040 @@
+//! What is known: about one thing, about the whole, or about what stops.
+
+use gpui_kit::{
+    component::{
+        ActiveTheme as _, Sizable as _,
+        button::{Button, ButtonVariants as _},
+        menu::{DropdownMenu as _, PopupMenuItem},
+        scroll::ScrollableElement as _,
+    },
+    prelude::FluentBuilder as _,
+    *,
+};
+use nexmap_art::Icon;
+use nexmap_model::{DeviceType, Id, Lifecycle, Person, Protocol, Service, ServicePort, Target};
+use nexmap_running::plan::{self, Ask, Is, Key, Need, advice};
+use nexmap_services::{Group, find};
+
+use super::{
+    pick::Purpose,
+    screen::{symbol, symbol_in},
+    view::Plan,
+};
+use crate::{
+    assets::icon,
+    audio::{self, Sound},
+    editor::{
+        fields::{Field, Pick, choice, field},
+        sprites::Finish,
+    },
+    home::pieces::{dot, icon_button},
+    theme::{MONO, Signal},
+    ui::{Tone, eyebrow},
+};
+
+pub(super) const WIDE: f32 = 304.;
+
+/// As the diagram says it of devices.
+const STATES: [(Lifecycle, &str); 4] = [
+    (Lifecycle::Planned, "Planned"),
+    (Lifecycle::Active, "Active"),
+    (Lifecycle::Maintenance, "Under maintenance"),
+    (Lifecycle::Decommissioned, "Taken out of use"),
+];
+
+/// A list that is long shows so many, and says how many more there are.
+const MOST: usize = 7;
+
+fn minutes(end: f32) -> String {
+    if end <= 0. {
+        "at once".into()
+    } else if end < 1. {
+        "1 min".into()
+    } else if end >= 90. {
+        format!("{:.1} h", end / 60.)
+    } else {
+        format!("{end:.0} min")
+    }
+}
+
+fn count(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
+impl Plan {
+    pub(super) fn panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let finish = if cx.theme().is_dark() { Finish::Dark } else { Finish::Light };
+        self.sprites.borrow_mut().begin(finish, window, cx);
+        let inside = match (self.ask.clone(), self.chosen) {
+            (Some(ask), _) => self.stops(&ask, window, cx),
+            (None, Some(_)) if !self.also.is_empty() => self.several(window, cx),
+            (None, Some(thing)) => self.one(thing, window, cx),
+            _ => self.whole(cx),
+        };
+        div()
+            .relative()
+            .w(px(WIDE))
+            .flex_none()
+            .h_full()
+            .border_l_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().sidebar)
+            .child(
+                div()
+                    .id("plan-panel")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.panel_scroll)
+                    .child(inside),
+            )
+            .vertical_scrollbar(&self.panel_scroll)
+            .into_any_element()
+    }
+
+    /// The picture of a thing, whatever it is.
+    pub(super) fn picture(&self, thing: usize, side: f32, window: &mut Window, cx: &mut App) -> Div {
+        let Some(own) = self.design.things.get(thing) else { return div() };
+        if let Some(id) = &own.picture {
+            let found = self.pictures.borrow().get(id, side, window, cx);
+            if let Some(picture) = found {
+                return picture.element(side, cx);
+            }
+        }
+        let ink = cx.theme().foreground.opacity(0.9);
+        let plain = |glyph: Icon| {
+            div()
+                .size(px(side))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(icon(glyph).size(px(side)).text_color(ink))
+        };
+        match &own.is {
+            Is::Machine(look) | Is::Strip(look) => {
+                let image = self.sprites.borrow_mut().get(*look, side * 1.25, window, cx);
+                let side = side * 1.25;
+                div().size(px(side)).flex_none().children(image.map(|i| img(i).size_full()))
+            }
+            Is::People(_) => plain(Icon::People),
+            Is::Power(None) => plain(Icon::Power),
+            Is::Power(Some(_)) => symbol("nut", "monitoring", side, cx),
+            Is::Line => symbol("internet-service", "other", side, cx),
+            Is::Host | Is::Service => symbol(own.slug, own.group, side, cx),
+        }
+    }
+
+    /// A part of the panel that can be closed.
+    fn section(&self, name: &'static str, title: impl Into<SharedString>, cx: &mut Context<Self>) -> Div {
+        self.section_with(name, title, None, cx)
+    }
+
+    /// The same, with a button at its right.
+    fn section_with(
+        &self,
+        name: &'static str,
+        title: impl Into<SharedString>,
+        act: Option<AnyElement>,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let shut = self.shut.contains(name);
+        let title = title.into();
+        let (muted, ring) = (cx.theme().muted_foreground, cx.theme().ring);
+        let head = div()
+            .flex()
+            .items_center()
+            .min_h(px(20.))
+            .child(
+                div()
+                    .id(SharedString::from(format!("plan-section-{name}")))
+                    .role(Role::Button)
+                    .aria_label(title.clone())
+                    .aria_expanded(!shut)
+                    .tab_index(0)
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .rounded(px(3.))
+                    .border_1()
+                    .border_color(transparent_black())
+                    .focus_visible(move |el| el.border_color(ring))
+                    .cursor_pointer()
+                    .child(
+                        icon(if shut { Icon::ChevronRight } else { Icon::ChevronDown })
+                            .size(px(10.))
+                            .text_color(muted),
+                    )
+                    .child(eyebrow(title, cx))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if !this.shut.remove(name) {
+                            this.shut.insert(name);
+                        }
+                        cx.notify();
+                    })),
+            )
+            .children(act);
+        div().flex().flex_col().gap_2().px_3().py_3().border_b_1().border_color(cx.theme().border).child(head)
+    }
+
+    fn is_open(&self, name: &'static str) -> bool {
+        !self.shut.contains(name)
+    }
+
+    fn plus(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        purpose: Purpose,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let on = self.is_picking(&purpose);
+        icon_button(id, Icon::Plus, label)
+            .size(px(20.))
+            .debug_selector(move || id.into())
+            .when(on, |b| b.primary())
+            .on_click(cx.listener(move |this, _, window, cx| {
+                if this.is_picking(&purpose) {
+                    this.picking = None;
+                    return cx.notify();
+                }
+                this.pick(purpose.clone(), window, cx);
+            }))
+            .into_any_element()
+    }
+
+    /// The list to choose from, if it is open for this.
+    fn list_for(&self, purpose: &Purpose, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
+        if self.is_picking(purpose) { self.picker(window, cx) } else { None }
+    }
+
+    /// One thing on a line, that can be pressed to go there.
+    fn link(
+        &self,
+        thing: usize,
+        aside: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let (hover, muted, ring) = (cx.theme().accent, cx.theme().muted_foreground, cx.theme().ring);
+        let own = self.design.things.get(thing);
+        let name = own.map_or_else(String::new, |t| t.name.to_string());
+        let small = if matches!(own.map(|t| t.is), Some(Is::Machine(_) | Is::Strip(_))) { 14.5 } else { 17. };
+        div()
+            .id(("plan-link", thing))
+            .role(Role::Button)
+            .aria_label(format!("Go to {name}"))
+            .tab_index(0)
+            .flex_1()
+            .min_w_0()
+            .mx(px(-6.))
+            .px(px(5.))
+            .h(px(27.))
+            .flex()
+            .items_center()
+            .gap_2p5()
+            .rounded(cx.theme().radius)
+            .border_1()
+            .border_color(transparent_black())
+            .focus_visible(move |el| el.border_color(ring))
+            .cursor_pointer()
+            .hover(move |el| el.bg(hover))
+            .child(
+                div()
+                    .w(px(18.))
+                    .flex_none()
+                    .flex()
+                    .justify_center()
+                    .child(self.picture(thing, small, window, cx)),
+            )
+            .child(div().flex_1().min_w_0().text_sm().truncate().child(name))
+            .child(div().flex_none().max_w(px(108.)).truncate().text_xs().text_color(muted).child(aside))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if this.ask.is_some() {
+                    this.ask(thing, cx)
+                } else {
+                    this.choose(Some(thing), cx)
+                }
+                this.follow = true;
+            }))
+    }
+
+    /// A line with a way to take it away again.
+    fn removable(
+        &self,
+        (id, n): (&'static str, usize),
+        line: impl IntoElement,
+        label: String,
+        cx: &mut Context<Self>,
+        gone: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) -> Div {
+        div().flex().items_center().gap_1().child(line).child(
+            icon_button((id, n), Icon::Close, label)
+                .size(px(20.))
+                .on_click(cx.listener(move |this, _, _, cx| gone(this, cx))),
+        )
+    }
+
+    fn text(&self, what: Field, id: &Id, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        field(&self.session, what, std::slice::from_ref(id), window, cx).into_any_element()
+    }
+
+    fn quiet(text: impl Into<SharedString>, cx: &App) -> Div {
+        div().text_xs().line_height(px(16.)).text_color(cx.theme().muted_foreground).child(text.into())
+    }
+
+    // ---- one thing ------------------------------------------------------------
+
+    fn head(&mut self, thing: usize, line: String, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let own = self.design.things[thing].clone();
+        let name = match &own.key {
+            Key::Service(id) => Some((Field::ServiceName, id.clone())),
+            Key::Person(id) => Some((Field::PersonName, id.clone())),
+            Key::Device(id) => Some((Field::Name, id.clone())),
+            _ => None,
+        };
+        let name = match name {
+            Some((what, id)) => {
+                let input = crate::editor::fields::cell(&self.session, what, &id, window, cx);
+                if std::mem::take(&mut self.naming_it) {
+                    input.focus_handle(cx).focus(window, cx);
+                    window.defer(cx, |window, cx| {
+                        window.dispatch_action(Box::new(gpui_kit::component::input::SelectAll), cx);
+                    });
+                }
+                input.into_any_element()
+            }
+            None => div()
+                .px_1()
+                .font_weight(FontWeight::SEMIBOLD)
+                .truncate()
+                .child(SharedString::from(own.name.clone()))
+                .into_any_element(),
+        };
+        let picture = self.picture(thing, 30., window, cx);
+        let theme = cx.theme();
+        let (border, ring, hover) = (theme.border, theme.ring, theme.accent);
+        let service = own.key.service().is_some();
+        let frame = div()
+            .id("plan-picture")
+            .debug_selector(|| "plan-picture".into())
+            .flex_none()
+            .size(px(48.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(theme.radius)
+            .border_1()
+            .border_color(border)
+            .child(picture)
+            .when(service, |el| {
+                el.role(Role::Button)
+                    .aria_label("Its picture. Choose another")
+                    .tab_index(0)
+                    .cursor_pointer()
+                    .hover(move |el| el.bg(hover))
+                    .focus_visible(move |el| el.border_color(ring))
+                    .tooltip(crate::home::pieces::tip("Give it a picture of your own"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.picturing = !this.picturing;
+                        this.picture_said = None;
+                        cx.notify();
+                    }))
+            });
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_3()
+            .py_3()
+            .border_b_1()
+            .border_color(border)
+            .child(frame)
+            .child(
+                div().flex_1().min_w_0().child(div().font_weight(FontWeight::SEMIBOLD).child(name)).child(
+                    div()
+                        .px_1()
+                        .font_family(MONO)
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .truncate()
+                        .child(line),
+                ),
+            )
+    }
+
+    fn actions(&self, thing: usize, cx: &mut Context<Self>) -> Div {
+        let own = &self.design.things[thing];
+        let service = own.key.service().is_some();
+        let machine = matches!(own.key, Key::Device(_));
+        let kept = !matches!(own.key, Key::Mains | Key::Internet | Key::Nowhere);
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .px_3()
+            .py_2()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .when(own.key != Key::Nowhere, |el| {
+                el.child(
+                    Button::new("plan-one-ask")
+                        .debug_selector(|| "plan-one-ask".into())
+                        .outline()
+                        .small()
+                        .icon(icon(Icon::StressTest))
+                        .label("What stops without it?")
+                        .on_click(cx.listener(move |this, _, _, cx| this.ask(thing, cx))),
+                )
+            })
+            .child(div().flex_1())
+            .when(machine, |el| {
+                el.child(
+                    icon_button("plan-one-drawn", Icon::Topology, "Show where it is drawn")
+                        .on_click(cx.listener(|this, _, _, cx| this.show_device(cx))),
+                )
+            })
+            .when(service, |el| {
+                el.child(
+                    icon_button("plan-one-copy", Icon::Duplicate, "Make another like it")
+                        .on_click(cx.listener(|this, _, _, cx| this.duplicate(cx))),
+                )
+            })
+            .when(kept, |el| {
+                el.child(
+                    icon_button("plan-one-delete", Icon::Trash, "Delete it")
+                        .debug_selector(|| "plan-one-delete".into())
+                        .on_click(cx.listener(|this, _, window, cx| this.delete(window, cx))),
+                )
+            })
+    }
+
+    fn one(&mut self, thing: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let own = self.design.things[thing].clone();
+        let line = match own.is {
+            Is::Service | Is::Host => match find(own.slug) {
+                Some(kind) => format!("{} · {}", kind.name, kind.group.label()),
+                None => "Something of your own".into(),
+            },
+            Is::Machine(_) => {
+                let known = |t: &str| (!t.is_empty()).then(|| t.to_owned());
+                let kind = known(if own.slug.is_empty() { "" } else { plan::kind_name(own.slug) });
+                let kind = kind.or_else(|| {
+                    let device = self.document(cx).devices.get(own.key.device()?.as_str())?;
+                    Some(device.device_type.label().to_owned())
+                });
+                let parts: Vec<String> = [kind, known(&own.address)].into_iter().flatten().collect();
+                parts.join(" · ")
+            }
+            Is::People(1) => "1 person".into(),
+            Is::People(count) => format!("{count} people"),
+            Is::Power(Some(lasts)) if lasts.is_finite() => format!("Lasts {}", minutes(lasts)),
+            Is::Power(Some(_)) => "Nothing is plugged into it".into(),
+            Is::Power(None) => "From the street".into(),
+            Is::Strip(_) => "Gives power on".into(),
+            Is::Line => "The line from outside".into(),
+        };
+        let mut all =
+            div().flex().flex_col().child(self.head(thing, line, window, cx)).child(self.actions(thing, cx));
+        match &own.key {
+            Key::Service(id) => {
+                if let Some(service) = self.service(id, cx).cloned() {
+                    all = self.of_service(all, thing, &service, window, cx);
+                }
+            }
+            Key::Person(id) => {
+                if let Some(person) = self.person(id, cx).cloned() {
+                    all = self.of_person(all, thing, &person, window, cx);
+                }
+            }
+            Key::Device(id) => all = self.of_device(all, thing, &id.clone(), window, cx),
+            Key::Nowhere => {
+                all = all.child(self.section("nowhere", "Without a machine", cx).child(Self::quiet(
+                    "Nobody has said yet where these run. Drag each to its machine.",
+                    cx,
+                )));
+                all = all.children(self.runs(thing, window, cx));
+            }
+            Key::Mains | Key::Internet => {
+                all = all.children(self.runs(thing, window, cx)).children(self.used(thing, window, cx));
+            }
+        }
+        all.into_any_element()
+    }
+
+    fn of_service(
+        &mut self,
+        mut all: Div,
+        thing: usize,
+        own: &Service,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let id = own.id.clone();
+        all = all.children(self.offers(own, cx));
+        if self.picturing || self.reading.is_some() || self.picture_said.is_some() {
+            all = all.child(self.pictures_of(thing, own, window, cx));
+        }
+        let key = Key::Service(id.clone());
+        all = all.child(self.needs(thing, &key, "Needs", window, cx)).children(self.used(thing, window, cx));
+        if self.design.things[thing].is == Is::Host || !self.design.children(thing).is_empty() {
+            all = all.children(self.runs(thing, window, cx));
+        }
+        all.child(self.where_it_is(thing, own, window, cx))
+            .child(self.how_it_is_kept(thing, own, window, cx))
+            .child(self.what_it_is(own, window, cx))
+    }
+
+    /// What it cannot do without, each with what for.
+    fn needs(
+        &self,
+        thing: usize,
+        owner: &Key,
+        title: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let needs = self.design.things[thing].needs.clone();
+        let purpose = Purpose::Needs(owner.clone());
+        let plus = self.plus("plan-need-add", "Say what it needs", purpose.clone(), cx);
+        let name = if needs.is_empty() { title.to_owned() } else { format!("{title} {}", needs.len()) };
+        let mut section = self.section_with("needs", name, Some(plus), cx);
+        if !self.is_open("needs") {
+            return section;
+        }
+        section = section.children(self.list_for(&purpose, window, cx));
+        if needs.is_empty() && !self.is_picking(&purpose) {
+            let words = if matches!(owner, Key::Person(_)) {
+                "Say what they use, and they are told of when it stops."
+            } else {
+                "Nothing, as far as anybody has said."
+            };
+            return section.child(Self::quiet(words, cx));
+        }
+        let rows: Vec<_> =
+            needs.iter().enumerate().map(|(n, need)| self.need(owner, n, need, window, cx)).collect();
+        section.children(rows)
+    }
+
+    fn need(&self, owner: &Key, n: usize, need: &Need, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let several = need.any.len() > 1;
+        let (muted, edge) = (cx.theme().muted_foreground, cx.theme().input);
+        let warning = Signal::of(cx).warning;
+        let other = Purpose::Or(owner.clone(), need.id.clone());
+        let rows: Vec<_> = need
+            .any
+            .iter()
+            .enumerate()
+            .map(|(i, thing)| {
+                let on = self.design.machine(*thing);
+                let aside =
+                    if on == *thing { String::new() } else { self.design.things[on].name.to_string() };
+                let line = self.link(*thing, aside, window, cx);
+                let to = self.design.things[*thing].key.clone();
+                let (owner, id) = (owner.clone(), need.id.clone());
+                let label = format!("Take {} away from it", self.design.things[*thing].name);
+                self.removable(("plan-part", n * 64 + i), line, label, cx, move |this, cx| {
+                    let done = this.change("Take apart", cx, |d| {
+                        plan::part(d, &owner, &id, &to);
+                        Ok(())
+                    });
+                    if done.is_some() {
+                        audio::play(Sound::Disconnect, cx);
+                    }
+                })
+            })
+            .collect();
+        // What somebody uses says itself what it is for, unless they have said more.
+        let person = matches!(owner, Key::Person(_));
+        let own = match owner {
+            Key::Person(id) => self.person(id, cx).map(|p| &p.needs),
+            _ => None,
+        };
+        let said = own.is_none_or(|needs| needs.iter().any(|n| n.id == need.id && n.notes.is_some()));
+        let what = match () {
+            () if !said => "Uses".into(),
+            () if need.what.is_empty() => "It cannot do without".into(),
+            () => need.what.clone(),
+        };
+        let bare = person && !said && !several;
+        let state = match (need.optional, several) {
+            (true, _) => "goes on without",
+            (false, true) if need.least > 1 => "several have to be there",
+            (false, true) => "one of these is enough",
+            _ => "",
+        };
+        let naming = self.shut_note(&need.id);
+        if bare && !naming && !need.any.is_empty() {
+            return div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .child(div().flex_1().min_w_0().children(rows))
+                .child(self.need_menu(owner, n, need, cx));
+        }
+        div()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(div().flex_1().min_w_0().truncate().child(SharedString::from(what)))
+                    .child(div().flex_none().child(state))
+                    .child(self.need_menu(owner, n, need, cx)),
+            )
+            .when(naming, |el| {
+                let id = match owner {
+                    Key::Service(id) | Key::Person(id) => id.clone(),
+                    _ => return el,
+                };
+                el.child(div().py_1().child(self.text(Field::NeedNotes(need.id.clone()), &id, window, cx)))
+            })
+            .child(
+                div()
+                    .when(several, |el| el.ml(px(1.)).pl(px(9.)).border_l_1().border_color(edge))
+                    .children(rows),
+            )
+            .when(need.any.is_empty(), |el| {
+                let words = if need.gone {
+                    "What did this is not in the design any more."
+                } else {
+                    "Nothing here does that yet."
+                };
+                el.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .py_1()
+                        .text_xs()
+                        .text_color(warning)
+                        .child(icon(Icon::Warning).size(px(13.)))
+                        .child(words),
+                )
+            })
+            .children(self.list_for(&other, window, cx))
+    }
+
+    /// Whether the words of a need are being written.
+    fn shut_note(&self, need: &Id) -> bool {
+        self.naming.as_ref() == Some(need)
+    }
+
+    fn need_menu(
+        &self,
+        owner: &Key,
+        n: usize,
+        need: &Need,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let view = cx.entity().downgrade();
+        let (owner, id, optional) = (owner.clone(), need.id.clone(), need.optional);
+        let several = need.any.len();
+        let least = need.least;
+        icon_button(("plan-need-more", n), Icon::More, format!("More about {}", need.what))
+            .size(px(20.))
+            .dropdown_menu(move |menu, _, _| {
+                let act = |go: fn(&mut Plan, &Key, &Id, &mut Window, &mut Context<Plan>)| {
+                    let (view, owner, id) = (view.clone(), owner.clone(), id.clone());
+                    move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                        let _ = view.update(cx, |this, cx| go(this, &owner, &id, window, cx));
+                    }
+                };
+                let menu = menu
+                    .min_w(px(220.))
+                    .item(PopupMenuItem::new("Add one that will do as well").on_click(act(
+                        |this, owner, id, window, cx| {
+                            this.pick(Purpose::Or(owner.clone(), id.clone()), window, cx);
+                        },
+                    )))
+                    .item(PopupMenuItem::new("Say what it is for").on_click(act(|this, _, id, _, cx| {
+                        this.naming = Some(id.clone());
+                        cx.notify();
+                    })))
+                    .separator()
+                    .item(PopupMenuItem::new("It goes on without this").checked(optional).on_click(act(
+                        |this, owner, id, _, cx| {
+                            this.change("It goes on without", cx, |d| {
+                                plan::change_need(d, owner, id, |n| {
+                                    n.optional = if n.is_optional() { None } else { Some(true) };
+                                    n.suggested = None;
+                                    true
+                                });
+                                Ok(())
+                            });
+                        },
+                    )));
+                let menu = if several > 2 {
+                    menu.item(
+                        PopupMenuItem::new("Two of these have to be there").checked(least > 1).on_click(act(
+                            |this, owner, id, _, cx| {
+                                this.change("How many it needs", cx, |d| {
+                                    plan::change_need(d, owner, id, |n| {
+                                        n.at_least = if n.at_least.unwrap_or(1) > 1 { None } else { Some(2) };
+                                        true
+                                    });
+                                    Ok(())
+                                });
+                            },
+                        )),
+                    )
+                } else {
+                    menu
+                };
+                menu.separator().item(PopupMenuItem::new("Remove this need").on_click(act(
+                    |this, owner, id, _, cx| {
+                        let done = this.change("Remove need", cx, |d| {
+                            plan::change_need(d, owner, id, |_| false);
+                            Ok(())
+                        });
+                        if done.is_some() {
+                            audio::play(Sound::Disconnect, cx);
+                        }
+                    },
+                )))
+            })
+    }
+
+    fn used(&self, thing: usize, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
+        let own = &self.design.things[thing];
+        let key = own.key.clone();
+        let users = self.design.users(thing).to_vec();
+        let service = key.service().is_some();
+        if users.is_empty() && !service && !matches!(key, Key::Internet) {
+            return None;
+        }
+        let purpose = Purpose::UsedBy(key.clone());
+        let plus = service.then(|| self.plus("plan-user-add", "Say who uses it", purpose.clone(), cx));
+        let title =
+            if users.is_empty() { "Needed by".to_owned() } else { format!("Needed by {}", users.len()) };
+        let section = self.section_with("used", title, plus, cx);
+        if !self.is_open("used") {
+            return Some(section);
+        }
+        let rows: Vec<_> = users
+            .iter()
+            .take(MOST)
+            .map(|i| {
+                let user = &self.design.things[*i];
+                let aside = match user.is {
+                    Is::People(1) | Is::Machine(_) => String::new(),
+                    Is::People(count) => format!("{count} people"),
+                    _ => self.design.things[self.design.machine(*i)].name.to_string(),
+                };
+                div().flex().child(self.link(*i, aside, window, cx))
+            })
+            .collect();
+        let rest = users.len().saturating_sub(MOST);
+        Some(
+            section
+                .children(self.list_for(&purpose, window, cx))
+                .when(users.is_empty() && !self.is_picking(&purpose), |el| {
+                    el.child(Self::quiet("Nobody has said that they use it.", cx))
+                })
+                .child(div().flex().flex_col().children(rows))
+                .when(rest > 0, |el| el.child(Self::quiet(format!("and {rest} more"), cx))),
+        )
+    }
+
+    /// What runs on a thing.
+    fn runs(&self, thing: usize, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
+        let children = self.design.children(thing).to_vec();
+        if !plan::can_carry(&self.design.things[thing].key) {
+            return None;
+        }
+        let add = icon_button("plan-run-add", Icon::Plus, "Add a service on it")
+            .size(px(20.))
+            .debug_selector(|| "plan-run-add".into())
+            .on_click(cx.listener(|this, _, window, cx| this.start_adding(window, cx)))
+            .into_any_element();
+        let title = if children.is_empty() { "Runs".to_owned() } else { format!("Runs {}", children.len()) };
+        let section = self.section_with("runs", title, Some(add), cx);
+        if !self.is_open("runs") {
+            return Some(section);
+        }
+        let rows: Vec<_> = children
+            .iter()
+            .take(40)
+            .map(|i| {
+                let own = &self.design.things[*i];
+                let below = self.design.children(*i).len();
+                let aside =
+                    if below > 0 { count(below, "service", "services") } else { own.port.to_string() };
+                div().flex().child(self.link(*i, aside, window, cx))
+            })
+            .collect();
+        let rest = children.len().saturating_sub(40);
+        Some(
+            section
+                .when(children.is_empty(), |el| {
+                    el.child(Self::quiet("Nothing yet. Press + and type two letters.", cx))
+                })
+                .child(div().flex().flex_col().children(rows))
+                .when(rest > 0, |el| el.child(Self::quiet(format!("and {rest} more"), cx))),
+        )
+    }
+
+    fn where_it_is(&self, thing: usize, own: &Service, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let section = self.section("where", "Where it is", cx);
+        if !self.is_open("where") {
+            return section;
+        }
+        let path = self.design.above(thing);
+        let place = path.last().and_then(|i| self.design.places.get(self.design.things[*i].place)).cloned();
+        let mut words: Vec<String> =
+            path.iter().rev().map(|i| self.design.things[*i].name.to_string()).collect();
+        if let Some(place) = place.filter(|p| !p.is_empty()) {
+            words.insert(0, place.to_string());
+        }
+        let id = own.id.clone();
+        let there: SharedString =
+            if words.is_empty() { "Nowhere yet".into() } else { words.join(" › ").into() };
+        let runs_on = self.pressable("plan-runs-on", "Runs on", there, Purpose::RunsOn, cx);
+        let ports: Vec<_> = own
+            .ports
+            .iter()
+            .enumerate()
+            .map(|(n, port)| {
+                let (service, gone) = (id.clone(), port.id.clone());
+                div()
+                    .flex()
+                    .items_end()
+                    .gap_1()
+                    .child(div().w(px(96.)).flex_none().child(self.text(
+                        Field::ServicePort(port.id.clone()),
+                        &id,
+                        window,
+                        cx,
+                    )))
+                    .child(self.text(Field::ServicePortName(port.id.clone()), &id, window, cx))
+                    .child(
+                        icon_button(("plan-port-gone", n), Icon::Close, "Remove this port")
+                            .size(px(20.))
+                            .mb(px(4.))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.change("Remove port", cx, |d| {
+                                    d.services.update(service.as_str(), |s| s.ports.retain(|p| p.id != gone));
+                                    Ok(())
+                                });
+                            })),
+                    )
+            })
+            .collect();
+        let subnets: Vec<Pick> = {
+            let subnets = &self.document(cx).subnets;
+            let named = subnets.iter().map(|s| {
+                let name = s.name.as_deref().filter(|n| !n.trim().is_empty());
+                Pick::new(
+                    s.id.to_string(),
+                    name.map_or_else(|| s.cidr.clone(), |n| format!("{n}, {}", s.cidr)),
+                )
+            });
+            if subnets.is_empty() {
+                Vec::new()
+            } else {
+                std::iter::once(Pick::new("", "Not said")).chain(named.take(200)).collect()
+            }
+        };
+        let subnet = (!subnets.is_empty()).then(|| {
+            let now = own.subnet_id.as_ref().map(|s| s.to_string()).unwrap_or_default();
+            let (view, service) = (cx.entity().downgrade(), id.clone());
+            choice("plan-subnet", "Subnet", Some(now.into()), subnets, cx, move |key, _, cx| {
+                let subnet = (!key.is_empty()).then(|| Id::from(key.as_ref()));
+                let _ = view.update(cx, |this, cx| {
+                    this.change("Subnet", cx, |d| {
+                        d.services.update(service.as_str(), |s| s.subnet_id = subnet);
+                        Ok(())
+                    });
+                });
+            })
+        });
+        let elsewhere: Vec<Target> = {
+            let now = self.document(cx).host_of(own).cloned();
+            own.runs_on.iter().filter(|t| Some(*t) != now.as_ref()).cloned().collect()
+        };
+        let add = id.clone();
+        section
+            .child(runs_on)
+            .children(self.list_for(&Purpose::RunsOn, window, cx))
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(self.text(Field::ServiceAddress, &id, window, cx))
+                    .child(self.text(Field::ServiceNetwork, &id, window, cx)),
+            )
+            .children(subnet)
+            .children(ports)
+            .child(div().flex().child(
+                Button::new("plan-port-add").ghost().xsmall().icon(icon(Icon::Plus)).label("Port").on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        this.change("Add port", cx, |d| {
+                            let port = ServicePort { port: None, ..ServicePort::new(1, Protocol::Tcp) };
+                            d.services.update(add.as_str(), |s| s.ports.push(port));
+                            Ok(())
+                        });
+                    }),
+                ),
+            ))
+            .child(self.targets(
+                ("plan-moves", "Moves to, when that is gone"),
+                &elsewhere,
+                Purpose::MovesTo(id.clone()),
+                "It stays where it is.",
+                |s, t| s.runs_on.retain(|o| o != t),
+                own,
+                window,
+                cx,
+            ))
+    }
+
+    /// A value that is chosen from a list.
+    fn pressable(
+        &self,
+        id: &'static str,
+        name: &'static str,
+        value: SharedString,
+        purpose: Purpose,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let theme = cx.theme();
+        let (ring, hover) = (theme.ring, theme.accent);
+        div().flex().flex_col().gap_1().child(eyebrow(name, cx)).child(
+            div()
+                .id(id)
+                .debug_selector(move || id.into())
+                .role(Role::Button)
+                .aria_label(format!("{name}: {value}. Change it"))
+                .tab_index(0)
+                .min_h(px(28.))
+                .px_2()
+                .py(px(4.))
+                .flex()
+                .items_center()
+                .gap_2()
+                .rounded(theme.radius)
+                .border_1()
+                .border_color(theme.input)
+                .when(theme.is_dark(), |el| el.bg(theme.foreground.opacity(0.035)))
+                .cursor_pointer()
+                .hover(move |el| el.bg(hover))
+                .focus_visible(move |el| el.border_color(ring))
+                .child(div().flex_1().min_w_0().text_sm().line_height(px(18.)).child(value))
+                .child(icon(Icon::ChevronDown).size(px(11.)).text_color(theme.muted_foreground))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if this.is_picking(&purpose) {
+                        this.picking = None;
+                        return cx.notify();
+                    }
+                    this.pick(purpose.clone(), window, cx);
+                })),
+        )
+    }
+
+    /// A list of things of the design that a service says something about.
+    #[allow(clippy::too_many_arguments)]
+    fn targets(
+        &self,
+        (id, name): (&'static str, &'static str),
+        targets: &[Target],
+        purpose: Purpose,
+        nothing: &'static str,
+        gone: fn(&mut Service, &Target),
+        own: &Service,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let plus = self.plus(id, "Add", purpose.clone(), cx);
+        let rows: Vec<_> = targets
+            .iter()
+            .enumerate()
+            .map(|(n, target)| {
+                let at = Key::of(target).and_then(|key| self.design.at(&key));
+                let (service, target) = (own.id.clone(), target.clone());
+                let line = match at {
+                    Some(at) => self.link(at, String::new(), window, cx).into_any_element(),
+                    None => {
+                        div().flex_1().child(Self::quiet("Not in the design any more", cx)).into_any_element()
+                    }
+                };
+                self.removable((id, n), line, "Remove".into(), cx, move |this, cx| {
+                    this.change("Remove", cx, |d| {
+                        d.services.update(service.as_str(), |s| gone(s, &target));
+                        Ok(())
+                    });
+                })
+            })
+            .collect();
+        let empty = rows.is_empty() && !self.is_picking(&purpose);
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(div().flex().items_center().child(div().flex_1().child(eyebrow(name, cx))).child(plus))
+            .children(self.list_for(&purpose, window, cx))
+            .children(rows)
+            .when(empty && !nothing.is_empty(), |el| el.child(Self::quiet(nothing, cx)))
+    }
+
+    fn how_it_is_kept(
+        &self,
+        _thing: usize,
+        own: &Service,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let section = self.section("kept", "How it is kept", cx);
+        if !self.is_open("kept") {
+            return section;
+        }
+        let id = own.id.clone();
+        let warning = Signal::of(cx).warning;
+        let blank = |t: &Option<String>| t.as_deref().is_none_or(|t| t.trim().is_empty());
+        let keeps = !blank(&own.data) || !own.data_on.is_empty();
+        let bare = keeps && blank(&own.backup) && own.backup_to.is_empty();
+        let keeper = Purpose::Keeper(id.clone());
+        let plus = self.plus("plan-keeper-add", "Add somebody", keeper.clone(), cx);
+        let keepers: Vec<_> = own
+            .keepers
+            .iter()
+            .enumerate()
+            .map(|(n, who)| {
+                let at = self.design.at(&Key::Person(who.clone()));
+                let (service, who) = (id.clone(), who.clone());
+                let line = match at {
+                    Some(at) => self.link(at, String::new(), window, cx).into_any_element(),
+                    None => {
+                        div().flex_1().child(Self::quiet("Not in the design any more", cx)).into_any_element()
+                    }
+                };
+                self.removable(("plan-keeper", n), line, "Remove".into(), cx, move |this, cx| {
+                    this.change("Who looks after it", cx, |d| {
+                        d.services.update(service.as_str(), |s| s.keepers.retain(|k| *k != who));
+                        Ok(())
+                    });
+                })
+            })
+            .collect();
+        section
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .child(div().flex_1().child(eyebrow("Looked after by", cx)))
+                            .child(plus),
+                    )
+                    .children(self.list_for(&keeper, window, cx))
+                    .when(keepers.is_empty() && !self.is_picking(&keeper), |el| {
+                        el.child(Self::quiet("Nobody yet", cx))
+                    })
+                    .children(keepers),
+            )
+            .child(self.text(Field::ServiceData, &id, window, cx))
+            .child(self.targets(
+                ("plan-data-on", "Kept on"),
+                &own.data_on,
+                Purpose::DataOn(id.clone()),
+                "On what it runs on.",
+                |s, t| s.data_on.retain(|o| o != t),
+                own,
+                window,
+                cx,
+            ))
+            .child(self.text(Field::ServiceBackup, &id, window, cx))
+            .child(self.targets(
+                ("plan-backup-to", "Backed up by"),
+                &own.backup_to,
+                Purpose::BackupTo(id.clone()),
+                if bare || !blank(&own.backup) { "" } else { "Nothing" },
+                |s, t| s.backup_to.retain(|o| o != t),
+                own,
+                window,
+                cx,
+            ))
+            .when(bare, |el| {
+                el.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .text_xs()
+                        .text_color(warning)
+                        .child(icon(Icon::Warning).size(px(13.)))
+                        .child("It keeps data, and nothing copies it."),
+                )
+            })
+            .child(self.text(Field::ServiceStart, &id, window, cx))
+            .child(self.text(Field::ServiceNotes, &id, window, cx))
+    }
+
+    fn what_it_is(&self, own: &Service, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let section = self.section("what", "What it is", cx);
+        if !self.is_open("what") {
+            return section;
+        }
+        let id = own.id.clone();
+        let kind = own.kind.as_deref().and_then(find);
+        let value: SharedString = match (&own.kind, kind) {
+            (_, Some(kind)) => kind.name.into(),
+            // From a later version, perhaps.
+            (Some(word), None) => word.clone().into(),
+            (None, None) => "Something of your own".into(),
+        };
+        let purpose = Purpose::Kind(id.clone());
+        let picks: Vec<Pick> = Group::ALL.iter().map(|g| Pick::new(g.slug(), g.label())).collect();
+        let group = kind.is_none().then(|| {
+            let now = own.group.clone().unwrap_or_else(|| Group::Other.slug().into());
+            let (view, service) = (cx.entity().downgrade(), id.clone());
+            choice("plan-group", "Drawn as", Some(now.into()), picks, cx, move |key, _, cx| {
+                let group = (key.as_ref() != Group::Other.slug()).then(|| key.to_string());
+                let _ = view.update(cx, |this, cx| {
+                    this.change("Drawn as", cx, |d| {
+                        d.services.update(service.as_str(), |s| s.group = group);
+                        Ok(())
+                    });
+                });
+            })
+        });
+        let states: Vec<Pick> =
+            STATES.iter().map(|(state, words)| Pick::new(state.as_str().to_owned(), *words)).collect();
+        let now = own
+            .status
+            .as_ref()
+            .map_or_else(|| Lifecycle::Active.as_str().to_owned(), |s| s.as_str().to_owned());
+        let (view, service) = (cx.entity().downgrade(), id.clone());
+        let status = choice("plan-status", "Status", Some(now.into()), states, cx, move |key, _, cx| {
+            let status = Lifecycle::from(key.as_ref());
+            let _ = view.update(cx, |this, cx| {
+                this.change("Status", cx, |d| {
+                    d.services.update(service.as_str(), |s| {
+                        s.status = Some(status).filter(|s| *s != Lifecycle::Active)
+                    });
+                    Ok(())
+                });
+            });
+        });
+        let mine = kind.is_some().then(|| {
+            let service = id.clone();
+            Button::new("plan-own-kind").ghost().xsmall().label("Make it something of my own").on_click(
+                cx.listener(move |this, _, _, cx| {
+                    this.change("What it is", cx, |d| {
+                        d.services.update(service.as_str(), |s| {
+                            s.group = s.kind.take().and_then(|k| Some(find(&k)?.group.slug().to_owned()));
+                        });
+                        Ok(())
+                    });
+                }),
+            )
+        });
+        section
+            .children(kind.map(|k| Self::quiet(k.what, cx)))
+            .child(self.pressable("plan-kind", "Kind", value, purpose.clone(), cx))
+            .children(self.list_for(&purpose, window, cx))
+            .children(group)
+            .child(status)
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(self.text(Field::ServiceVersion, &id, window, cx))
+                    .child(self.text(Field::ServiceImage, &id, window, cx)),
+            )
+            .children(mine.map(|b| div().flex().child(b)))
+    }
+
+    fn of_person(
+        &mut self,
+        all: Div,
+        thing: usize,
+        own: &Person,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let id = own.id.clone();
+        let key = Key::Person(id.clone());
+        let keeps: Vec<usize> = self
+            .document(cx)
+            .services
+            .iter()
+            .filter(|s| s.keepers.contains(&id))
+            .filter_map(|s| self.design.at(&Key::Service(s.id.clone())))
+            .collect();
+        let kept = (!keeps.is_empty()).then(|| {
+            let rows: Vec<_> = keeps
+                .iter()
+                .take(MOST)
+                .map(|i| {
+                    let on = self.design.things[self.design.machine(*i)].name.to_string();
+                    div().flex().child(self.link(*i, on, window, cx))
+                })
+                .collect();
+            let rest = keeps.len().saturating_sub(MOST);
+            let open = self.is_open("keeps");
+            self.section("keeps", format!("Looks after {}", keeps.len()), cx).when(open, |el| {
+                el.child(div().flex().flex_col().children(rows))
+                    .when(rest > 0, |el| el.child(Self::quiet(format!("and {rest} more"), cx)))
+            })
+        });
+        let (at, team) = (Purpose::At(id.clone()), Purpose::Team(id.clone()));
+        let list = |this: &Self,
+                    ids: &[Id],
+                    name: &'static str,
+                    of: fn(Id) -> Key,
+                    gone: fn(&mut Person, &Id),
+                    window: &mut Window,
+                    cx: &mut Context<Self>| {
+            let rows: Vec<_> = ids
+                .iter()
+                .enumerate()
+                .map(|(n, one)| {
+                    let (person, one) = (id.clone(), one.clone());
+                    let line = match this.design.at(&of(one.clone())) {
+                        Some(at) => this.link(at, String::new(), window, cx).into_any_element(),
+                        None => div()
+                            .flex_1()
+                            .child(Self::quiet("Not in the design any more", cx))
+                            .into_any_element(),
+                    };
+                    this.removable((name, n), line, "Remove".into(), cx, move |this, cx| {
+                        this.change("Remove", cx, |d| {
+                            d.people.update(person.as_str(), |p| gone(p, &one));
+                            Ok(())
+                        });
+                    })
+                })
+                .collect();
+            rows
+        };
+        let devices = list(
+            self,
+            &own.devices,
+            "plan-at-gone",
+            Key::Device,
+            |p, id| p.devices.retain(|d| d != id),
+            window,
+            cx,
+        );
+        let teams = list(
+            self,
+            &own.teams,
+            "plan-team-gone",
+            Key::Person,
+            |p, id| p.teams.retain(|d| d != id),
+            window,
+            cx,
+        );
+        let plus_at = self.plus("plan-at-add", "Say what they work at", at.clone(), cx);
+        let plus_team = self.plus("plan-team-add", "Put them in a team", team.clone(), cx);
+        let about = self.section("who", "Who they are", cx);
+        let open = self.is_open("who");
+        all.child(self.needs(thing, &key, "Uses", window, cx)).children(kept).child(about.when(open, |el| {
+            el.child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(div().w(px(84.)).flex_none().child(self.text(Field::PersonSize, &id, window, cx)))
+                    .child(self.text(Field::PersonRole, &id, window, cx)),
+            )
+            .child(self.text(Field::PersonContact, &id, window, cx))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .child(div().flex_1().child(eyebrow("Works at", cx)))
+                    .child(plus_at),
+            )
+            .children(self.list_for(&at, window, cx))
+            .children(devices)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .child(div().flex_1().child(eyebrow("In the team", cx)))
+                    .child(plus_team),
+            )
+            .children(self.list_for(&team, window, cx))
+            .children(teams)
+            .child(self.text(Field::PersonNotes, &id, window, cx))
+        }))
+    }
+
+    fn of_device(
+        &mut self,
+        mut all: Div,
+        thing: usize,
+        id: &Id,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let own = self.design.things[thing].clone();
+        let machine = matches!(own.is, Is::Machine(_));
+        if machine {
+            all = all.children(self.runs(thing, window, cx));
+        }
+        if let Some(system) = own.system {
+            let line = div().flex().child(self.link(system, String::new(), window, cx));
+            all = all.child(self.section("system", "Its system", cx).child(line));
+        }
+        all = all.children(self.used(thing, window, cx));
+        let carried: Vec<usize> =
+            (0..self.design.things.len()).filter(|i| self.design.things[*i].feeds.contains(&thing)).collect();
+        if !carried.is_empty() {
+            let rows: Vec<_> = carried
+                .iter()
+                .take(12)
+                .map(|i| div().flex().child(self.link(*i, String::new(), window, cx)))
+                .collect();
+            let rest = carried.len().saturating_sub(12);
+            let title = if own.is == Is::Line { "Goes to" } else { "Gives power to" };
+            let open = self.is_open("carries");
+            all = all.child(self.section("carries", format!("{title} {}", carried.len()), cx).when(
+                open,
+                |el| {
+                    el.child(div().flex().flex_col().children(rows))
+                        .when(rest > 0, |el| el.child(Self::quiet(format!("and {rest} more"), cx)))
+                },
+            ));
+        }
+        if carried.is_empty() && matches!(own.is, Is::Line | Is::Power(Some(_))) {
+            let words = if own.is == Is::Line {
+                "Nothing is joined to it yet. Take the joining tool, or press J, and draw a line from it to your router."
+            } else {
+                "Nothing is plugged into it yet. Take the joining tool, or press J, and draw a line from it to a machine."
+            };
+            all = all.child(self.section("carries", "What hangs on it", cx).child(Self::quiet(words, cx)));
+        }
+        let powered =
+            self.document(cx).devices.get(id.as_str()).is_some_and(|d| {
+                !matches!(d.device_type, DeviceType::Cloud | DeviceType::Isp | DeviceType::Vm)
+            });
+        if powered {
+            let purpose = Purpose::Into(id.clone());
+            let node = self.design.node(thing);
+            let from: Vec<usize> = self
+                .design
+                .net
+                .leads
+                .iter()
+                .filter(|l| l.power && Some(l.to) == node)
+                .filter_map(|l| self.design.thing_of(l.from))
+                .collect();
+            let from: Vec<usize> = {
+                let mut seen = std::collections::HashSet::new();
+                from.into_iter().filter(|i| seen.insert(*i)).collect()
+            };
+            let words: Vec<String> = from.iter().map(|i| self.design.things[*i].name.to_string()).collect();
+            let value: SharedString =
+                if words.is_empty() { "Its own battery".into() } else { words.join(", ").into() };
+            let open = self.is_open("power");
+            let ups = matches!(own.is, Is::Power(Some(_)));
+            let field = self.pressable("plan-into", "Plugged into", value, purpose.clone(), cx);
+            all = all.child(self.section("power", "Power", cx).when(open, |el| {
+                el.child(field)
+                    .children(self.list_for(&purpose, window, cx))
+                    .when(ups, |el| el.child(self.text(Field::Battery, id, window, cx)))
+            }));
+        }
+        let open = self.is_open("device");
+        all.child(self.section("device", "Where it is", cx).when(open, |el| {
+            el.child(self.text(Field::Address, id, window, cx))
+                .child(self.text(Field::Notes, id, window, cx))
+                .child(Self::quiet("The rest is known where it is drawn: on the diagram or in its rack.", cx))
+        }))
+    }
+
+    /// Several at once: what they are, and what can be done with all of them.
+    fn several(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let all: Vec<usize> = self.also.iter().copied().chain(self.chosen).collect();
+        let services = self.picked_services().len();
+        let rows: Vec<_> = all
+            .iter()
+            .take(24)
+            .map(|i| {
+                let on = self.design.machine(*i);
+                let aside = if on == *i { String::new() } else { self.design.things[on].name.to_string() };
+                div().flex().child(self.link(*i, aside, window, cx))
+            })
+            .collect();
+        let rest = all.len().saturating_sub(24);
+        let list = self.list_for(&Purpose::RunsOn, window, cx);
+        div()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .px_3()
+                    .py_3()
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child(format!("{} chosen", all.len())))
+                    .child(Self::quiet(
+                        "Drag them to another machine, or ask what stops without all of them.",
+                        cx,
+                    )),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .px_3()
+                    .py_2()
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .child(
+                        Button::new("plan-all-ask")
+                            .outline()
+                            .small()
+                            .icon(icon(Icon::StressTest))
+                            .label("What stops?")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                let keys = this.picked.clone();
+                                this.ask_keys(keys, cx);
+                            })),
+                    )
+                    .when(services == all.len(), |el| {
+                        el.child(
+                            Button::new("plan-all-move").outline().small().label("Move to\u{2026}").on_click(
+                                cx.listener(|this, _, window, cx| this.pick(Purpose::RunsOn, window, cx)),
+                            ),
+                        )
+                    })
+                    .child(
+                        icon_button("plan-all-delete", Icon::Trash, "Delete them")
+                            .on_click(cx.listener(|this, _, window, cx| this.delete(window, cx))),
+                    ),
+            )
+            .children(list.map(|l| div().p_3().child(l)))
+            .child(
+                self.section("several", "These", cx)
+                    .children(rows)
+                    .when(rest > 0, |el| el.child(Self::quiet(format!("and {rest} more"), cx))),
+            )
+            .into_any_element()
+    }
+
+    /// Our symbol, or a picture of one's own.
+    fn pictures_of(&self, thing: usize, own: &Service, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let spark = Signal::of(cx).spark;
+        let mine = own.picture_id.is_some();
+        let (radius, border, muted, ring) =
+            (cx.theme().radius, cx.theme().border, cx.theme().muted_foreground, cx.theme().ring);
+        let known = &self.design.things[thing];
+        let tile = |id: &'static str, on: bool| {
+            div()
+                .id(id)
+                .debug_selector(move || id.into())
+                .role(Role::Button)
+                .tab_index(0)
+                .size(px(46.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(radius)
+                .border_1()
+                .border_color(if on { spark } else { border })
+                .cursor_pointer()
+                .focus_visible(move |el| el.border_color(ring))
+                .when(on, |el| el.bg(spark.opacity(0.1)))
+        };
+        let shown = own.picture_id.as_ref().and_then(|id| {
+            let found = self.pictures.borrow().get(id, 30., window, cx);
+            found.map(|p| p.element(30., cx))
+        });
+        let damaged = mine && shown.is_none();
+        let (off, words) = (own.id.clone(), self.picture_said.clone());
+        let busy = self.reading.is_some();
+        self.section("picture", "Picture", cx)
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(
+                        tile("plan-picture-ours", !mine)
+                            .aria_label("Our symbol")
+                            .child(symbol(known.slug, known.group, 26., cx))
+                            .on_click(cx.listener(move |this, _, _, cx| this.set_picture(&off, None, cx))),
+                    )
+                    .when(mine, |el| {
+                        el.child(tile("plan-picture-own", true).aria_label("Your picture").children(shown))
+                    })
+                    .child(
+                        tile("plan-picture-choose", false)
+                            .aria_label("Choose a picture from your computer")
+                            .border_dashed()
+                            .child(icon(Icon::Plus).size(px(16.)).text_color(muted))
+                            .drag_over::<ExternalPaths>(move |el, _, _, _| el.border_color(ring))
+                            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+                                cx.stop_propagation();
+                                if let Some(path) = paths.paths().first() {
+                                    this.read_picture(nexmap_images::Source::File(path.clone()), cx);
+                                }
+                            }))
+                            .on_click(cx.listener(|this, _, _, cx| this.choose_picture(cx))),
+                    ),
+            )
+            .child(match (&words, busy) {
+                (Some(words), _) => div()
+                    .id("plan-picture-said")
+                    .role(Role::Alert)
+                    .aria_label(words.clone())
+                    .text_xs()
+                    .line_height(px(16.))
+                    .text_color(Tone::Warning.colour(cx))
+                    .child(words.clone())
+                    .into_any_element(),
+                (None, true) => Self::quiet("Reading it", cx).into_any_element(),
+                (None, _) => Self::quiet(
+                    if damaged {
+                        "This picture could not be shown. Choose it again, or use our symbol."
+                    } else if mine {
+                        "Your own file. It is kept in this design and goes nowhere else."
+                    } else {
+                        "Our symbol, or a picture from your computer: PNG, JPG, WebP or SVG. Use one you have the right to use."
+                    },
+                    cx,
+                )
+                .into_any_element(),
+            })
+    }
+
+    pub(super) fn set_picture(
+        &mut self,
+        service: &Id,
+        picture: Option<&nexmap_model::Picture>,
+        cx: &mut Context<Self>,
+    ) {
+        let label = if picture.is_some() { "Picture" } else { "Our symbol" };
+        // The one it has now makes room for another.
+        let room = picture.is_none_or(|p| {
+            let mut without = self.document(cx).clone();
+            without.set_picture(service, None);
+            match without.room_for([p]) {
+                Ok(()) => true,
+                Err(why) => {
+                    self.picture_said = Some(why.to_string().into());
+                    false
+                }
+            }
+        });
+        if !room {
+            audio::play(Sound::Error, cx);
+            return cx.notify();
+        }
+        let done = self.change(label, cx, |d| {
+            d.set_picture(service, picture);
+            Ok(())
+        });
+        if done.is_some() {
+            audio::play(Sound::Place, cx);
+            self.picture_said = None;
+        }
+        cx.notify();
+    }
+
+    fn choose_picture(&mut self, cx: &mut Context<Self>) {
+        let chosen = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Use this picture".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let said = match chosen.await {
+                Ok(Ok(Some(paths))) => {
+                    let Some(path) = paths.into_iter().next() else { return };
+                    let _ = this.update(cx, |this, cx| {
+                        this.read_picture(nexmap_images::Source::File(path), cx);
+                    });
+                    return;
+                }
+                Ok(Err(_)) => "Your system could not show its file window. Drop the file here instead.",
+                _ => return,
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.picture_said = Some(said.into());
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Reads a picture aside, and gives it to the service that is looked at.
+    pub fn read_picture(&mut self, source: nexmap_images::Source, cx: &mut Context<Self>) {
+        let Some(Key::Service(service)) = self.picked.last().cloned() else { return };
+        if let Some(before) = self.reading.take() {
+            before.stop();
+        }
+        let cancel = nexmap_images::Cancel::default();
+        self.reading = Some(cancel.clone());
+        self.picture_said = None;
+        let work = {
+            let cancel = cancel.clone();
+            cx.background_spawn(async move { crate::pictures::take(source, &cancel) })
+        };
+        cx.spawn(async move |this, cx| {
+            let made = work.await;
+            let _ = this.update(cx, |this, cx| {
+                if cancel.is_stopped() {
+                    return;
+                }
+                this.reading = None;
+                match made {
+                    Ok((picture, notes)) => {
+                        this.picturing = true;
+                        this.set_picture(&service, Some(&picture), cx);
+                        if this.picture_said.is_none() && !notes.is_empty() {
+                            this.picture_said = Some(notes.join(" ").into());
+                        }
+                    }
+                    Err(why) => {
+                        audio::play(Sound::Error, cx);
+                        this.picture_said = Some(why);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    // ---- the whole ---------------------------------------------------------------
+
+    fn whole(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let (muted, border, ink) = (theme.muted_foreground, theme.border, theme.foreground);
+        let (hover, ring, radius) = (theme.accent, theme.ring, theme.radius);
+        let services = self.design.count(|i| *i == Is::Service);
+        let people = self.design.heads();
+        let name = self.document(cx).project.name.clone();
+        let words = match (services, people) {
+            (0, _) if self.design.count(|i| matches!(i, Is::Machine(_))) == 0 => {
+                "Nothing here yet".to_owned()
+            }
+            (0, _) => "Machines, and nothing on them yet".to_owned(),
+            (_, 0) => format!("{}, and nobody who uses them yet", count(services, "service", "services")),
+            _ => format!(
+                "{} for {}",
+                count(services, "service", "services"),
+                count(people as usize, "person", "people")
+            ),
+        };
+        let head = div()
+            .px_3()
+            .py_3()
+            .border_b_1()
+            .border_color(border)
+            .child(div().font_weight(FontWeight::SEMIBOLD).truncate().child(name))
+            .child(div().text_sm().text_color(muted).child(words));
+        let heavy: Vec<(usize, usize, u32)> = self
+            .weights
+            .all
+            .iter()
+            .filter(|(i, count, _)| {
+                *count > 0
+                    && self.design.things.get(*i).is_some_and(|t| t.is != Is::Host && t.key != Key::Internet)
+            })
+            .take(6)
+            .copied()
+            .collect();
+        let most = heavy.iter().map(|w| w.1).max().unwrap_or(1);
+        let rows: Vec<_> = heavy
+            .into_iter()
+            .map(|(i, count, people)| {
+                let own = &self.design.things[i];
+                let share = count as f32 / most as f32;
+                div()
+                    .id(("plan-weight", i))
+                    .role(Role::Button)
+                    .aria_label(format!("What stops without {}: {count} services, {people} people", own.name))
+                    .tab_index(0)
+                    .mx(px(-6.))
+                    .px(px(5.))
+                    .py(px(4.))
+                    .rounded(radius)
+                    .border_1()
+                    .border_color(transparent_black())
+                    .focus_visible(move |el| el.border_color(ring))
+                    .cursor_pointer()
+                    .hover(move |el| el.bg(hover))
+                    .flex()
+                    .flex_col()
+                    .gap_1p5()
+                    .child(
+                        div()
+                            .flex()
+                            .items_baseline()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_sm()
+                                    .child(SharedString::from(own.name.clone())),
+                            )
+                            .child(div().font_family(MONO).text_xs().child(format!("{count}")))
+                            .child(
+                                div()
+                                    .min_w(px(66.))
+                                    .text_right()
+                                    .font_family(MONO)
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .flex_none()
+                                    .whitespace_nowrap()
+                                    .child(self::count(people as usize, "person", "people")),
+                            ),
+                    )
+                    .child(div().h(px(3.)).rounded(px(2.)).bg(border).child(
+                        div().h_full().rounded(px(2.)).bg(ink.opacity(0.75)).w(relative(share.max(0.02))),
+                    ))
+                    .on_click(cx.listener(move |this, _, _, cx| this.ask(i, cx)))
+            })
+            .collect();
+        let gaps: Vec<_> = self
+            .design
+            .gaps()
+            .into_iter()
+            .enumerate()
+            .map(|(n, gap)| {
+                let first = gap.which.first().copied();
+                let names: Vec<String> =
+                    gap.which.iter().take(3).map(|i| self.design.things[*i].name.to_string()).collect();
+                let more = gap.which.len().saturating_sub(3);
+                let mut names = names.join(", ");
+                if more > 0 {
+                    names = format!("{names} and {more} more");
+                }
+                let which = gap.which.clone();
+                div()
+                    .id(("plan-gap", n))
+                    .role(Role::Button)
+                    .aria_label(gap.words.clone())
+                    .tab_index(0)
+                    .mx(px(-6.))
+                    .px(px(5.))
+                    .py(px(4.))
+                    .flex()
+                    .gap_2p5()
+                    .rounded(radius)
+                    .border_1()
+                    .border_color(transparent_black())
+                    .focus_visible(move |el| el.border_color(ring))
+                    .cursor_pointer()
+                    .hover(move |el| el.bg(hover))
+                    .child(div().pt(px(7.)).child(dot(Tone::Warning.colour(cx), 6.)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().text_sm().child(gap.words))
+                            .child(div().text_xs().text_color(muted).child(names)),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        // The others are one step of the arrow keys in the search away.
+                        this.found_set = which.iter().copied().collect();
+                        (this.found, this.found_at) = (which.clone(), 0);
+                        this.choose(first, cx);
+                        this.follow = true;
+                    }))
+            })
+            .collect();
+        div()
+            .flex()
+            .flex_col()
+            .child(head)
+            .when(!rows.is_empty(), |el| {
+                let open = self.is_open("weight");
+                el.child(self.section("weight", "What carries the most", cx).when(open, |el| {
+                    el.child(Self::quiet("Services that stop with it, and who notices.", cx)).children(rows)
+                }))
+            })
+            .when(!gaps.is_empty(), |el| {
+                let open = self.is_open("gaps");
+                el.child(
+                    self.section("gaps", "Not written down yet", cx).when(open, |el| el.children(gaps)),
+                )
+            })
+            .when(services == 0, |el| {
+                el.child(self.section("begin", "How to begin", cx).child(
+                    div().text_sm().text_color(muted).line_height(px(20.)).child(
+                        "Add your machines, or draw them on the diagram. Press one, then Add. What you leave open can be filled in at any time, and is listed here until it is.",
+                    ),
+                ))
+            })
+            .into_any_element()
+    }
+
+    // ---- what stops ----------------------------------------------------------------
+
+    fn stops(&mut self, ask: &Ask, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let Some(&broken) = ask.at.last() else { return div().into_any_element() };
+        let signal = Signal::of(cx);
+        let (bad, warning, good) = (signal.bad, signal.warning, signal.good);
+        let theme = cx.theme();
+        let (muted, border, ink, accent, ring) =
+            (theme.muted_foreground, theme.border, theme.foreground, theme.accent, theme.ring);
+        let radius = theme.radius;
+        let design = self.design.clone();
+        let things = &design.things;
+        let moments: Vec<_> = ask
+            .moments(&design)
+            .into_iter()
+            .enumerate()
+            .map(|(n, moment)| {
+                let (time, on) = (moment.minute, ask.minute == moment.minute);
+                let past = time <= ask.minute;
+                let words = match (moment.services, moment.machines) {
+                    (0, 0) => "nothing else".to_owned(),
+                    (0, machines) => count(machines, "machine", "machines"),
+                    (services, _) => count(services, "service", "services"),
+                };
+                let when = if time <= 0. { "At once".to_owned() } else { format!("After {}", minutes(time)) };
+                div()
+                    .id(("plan-moment", n))
+                    .debug_selector(move || format!("plan-moment-{n}"))
+                    .role(Role::RadioButton)
+                    .aria_label(format!("{when}: {words}"))
+                    .aria_selected(on)
+                    .tab_index(0)
+                    .mx(px(-6.))
+                    .px(px(5.))
+                    .h(px(30.))
+                    .flex()
+                    .items_center()
+                    .gap_2p5()
+                    .rounded(radius)
+                    .border_1()
+                    .border_color(transparent_black())
+                    .focus_visible(move |el| el.border_color(ring))
+                    .cursor_pointer()
+                    .when(on, |el| el.bg(accent))
+                    .hover(move |el| el.bg(accent))
+                    .child(dot(if past { bad } else { warning }, 7.))
+                    .child(div().flex_1().text_sm().child(when))
+                    .child(div().font_family(MONO).text_xs().child(words))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(ask) = &mut this.ask {
+                            ask.minute = time;
+                        }
+                        audio::play(Sound::Select, cx);
+                        cx.notify();
+                    }))
+            })
+            .collect();
+        let (now, later, on) = ask.count(&design);
+        let gone = now + later;
+        let goes_on = div()
+            .h(px(30.))
+            .flex()
+            .items_center()
+            .gap_2p5()
+            .child(dot(good, 7.))
+            .child(div().flex_1().text_sm().child(if ask.less.is_empty() {
+                "Goes on".to_owned()
+            } else {
+                let less = ask.less.iter().filter(|i| things[**i].is == Is::Service).count();
+                if less > 0 { format!("Goes on, {less} with less") } else { "Goes on".into() }
+            }))
+            .child(div().font_family(MONO).text_xs().child(count(on, "service", "services")));
+
+        let mut people: Vec<(f32, usize)> = things
+            .iter()
+            .enumerate()
+            .filter(|(i, t)| matches!(t.is, Is::People(_)) && !ask.is_broken(*i))
+            .map(|(i, _)| (ask.end(i), i))
+            .collect();
+        people.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        let noticing: u32 = people
+            .iter()
+            .filter(|p| p.0.is_finite())
+            .map(|p| if let Is::People(n) = things[p.1].is { n } else { 0 })
+            .sum();
+        let everybody = !people.is_empty() && people.iter().all(|p| p.0.is_finite());
+        let rows: Vec<_> = people
+            .iter()
+            .take(12)
+            .map(|(end, i)| {
+                let own = &things[*i];
+                let Is::People(heads) = own.is else { return div() };
+                let gone = end.is_finite();
+                let tone = if !gone {
+                    good
+                } else if *end <= ask.minute {
+                    bad
+                } else {
+                    warning
+                };
+                let who = if heads == 1 { own.name.to_string() } else { format!("{}, {heads}", own.name) };
+                let missed: Vec<String> =
+                    ask.missed(&design, *i).iter().map(|m| things[*m].name.to_string()).collect();
+                let lost = match missed.as_slice() {
+                    [] => "Cannot go on.".to_owned(),
+                    [one] => format!("Without {one}."),
+                    [all @ .., last] => format!("Without {} and {last}.", all.join(", ")),
+                };
+                div().flex().gap_2p5().child(div().pt(px(6.)).child(dot(tone, 7.))).child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_sm()
+                        .line_height(px(19.))
+                        .child(
+                            div()
+                                .flex()
+                                .child(div().flex_1().when(!gone, |el| el.text_color(muted)).child(who))
+                                .when(gone, |el| {
+                                    el.child(
+                                        div()
+                                            .font_family(MONO)
+                                            .text_xs()
+                                            .text_color(muted)
+                                            .child(minutes(*end)),
+                                    )
+                                }),
+                        )
+                        .when(gone, |el| el.child(div().text_xs().text_color(muted).child(lost))),
+                )
+            })
+            .collect();
+
+        let back = ask.back(&design);
+        let more = back.len().saturating_sub(6);
+        let back: Vec<_> = back
+            .iter()
+            .take(6)
+            .enumerate()
+            .map(|(n, i)| {
+                let on = design.machine(*i);
+                let aside =
+                    if on == *i { things[*i].address.to_string() } else { things[on].name.to_string() };
+                div()
+                    .flex()
+                    .items_center()
+                    .child(
+                        div()
+                            .w(px(26.))
+                            .font_family(MONO)
+                            .text_xs()
+                            .text_color(muted)
+                            .child(format!("{}", n + 1)),
+                    )
+                    .child(self.link(*i, aside, window, cx))
+            })
+            .collect();
+        let with = if ask.at.len() == 1 { "it" } else { "them" };
+        let said = match gone {
+            0 => "Nothing else stops.".to_owned(),
+            1 => format!("One service stops with {with}."),
+            n => format!("{n} services stop with {with}."),
+        };
+        let who = match noticing {
+            _ if people.is_empty() => "Nobody in this design uses anything yet.".to_owned(),
+            0 => "Nobody notices.".into(),
+            _ if everybody => "Everybody notices.".into(),
+            1 => "One person notices.".into(),
+            n => format!("{n} people notice."),
+        };
+        let art = match things[broken].is {
+            Is::Service | Is::Host => symbol_in(things[broken].slug, things[broken].group, 17., bad, bad),
+            _ => self.picture(broken, 15., window, cx),
+        };
+        let names: Vec<String> = ask.at.iter().map(|i| things[*i].name.to_string()).collect();
+        let names = if names.len() > 2 {
+            format!("{} and {} more", names[0], names.len() - 1)
+        } else {
+            names.join(" and ")
+        };
+        let help = advice(&design, ask);
+        let show_back = !back.is_empty();
+        div()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .px_3()
+                    .py_3()
+                    .border_b_1()
+                    .border_color(border)
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(eyebrow(
+                        if ask.at.len() == 1 { "What stops if this does" } else { "What stops if these do" },
+                        cx,
+                    ))
+                    .child(
+                        div()
+                            .min_h(px(32.))
+                            .px_2()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .rounded(radius)
+                            .border_1()
+                            .border_color(bad.opacity(0.7))
+                            .bg(bad.opacity(0.08))
+                            .child(art)
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_sm()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(names),
+                            )
+                            .child(
+                                icon_button("plan-calm-here", Icon::Close, "Put it back")
+                                    .size(px(20.))
+                                    .on_click(cx.listener(|this, _, _, cx| this.calm(cx))),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("plan-said")
+                            .role(Role::Status)
+                            .aria_label(format!("{said} {who}"))
+                            .mt_1()
+                            .text_size(px(18.))
+                            .line_height(px(24.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(ink)
+                            .child(said),
+                    )
+                    .child(div().text_sm().text_color(muted).child(who))
+                    .child(Self::quiet("Press anything to ask about it instead. Hold Shift to add it.", cx)),
+            )
+            .child(
+                self.section("when", "When", cx)
+                    .gap_0p5()
+                    .when(self.is_open("when"), |el| el.children(moments).child(goes_on)),
+            )
+            .when(!rows.is_empty(), |el| {
+                let open = self.is_open("notices");
+                el.child(self.section("notices", "Who notices", cx).when(open, |el| el.children(rows)))
+            })
+            .children(help.map(|text| {
+                self.section("help", "What would help", cx)
+                    .child(div().text_sm().line_height(px(20.)).child(text))
+            }))
+            .when(show_back, |el| {
+                let open = self.is_open("back");
+                el.child(self.section("back", "Bring back in this order", cx).gap_0p5().when(open, |el| {
+                    el.children(back).when(more > 0, |el| {
+                        el.child(div().pt_1().child(Self::quiet(format!("and {more} more"), cx)))
+                    })
+                }))
+            })
+            .into_any_element()
+    }
+}

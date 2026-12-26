@@ -7,6 +7,7 @@ use gpui_kit::{
 };
 use nexmap_library::MatchKind;
 use nexmap_model::Id;
+use nexmap_running::plan::Key;
 
 use crate::{
     editor,
@@ -18,7 +19,7 @@ use crate::{
     menus,
     overlay::{self, Dismissed},
     palette::{self, Around, Choice, Palette, PaletteEvent, commands::Scope},
-    present::{self, Left, Presentation},
+    present::{self, Begin, Left, Presentation},
     project::Project,
     rack::{AddToDiagram, Added, RackDesigner},
     settings::{self, Section, SettingsEvent, SettingsView},
@@ -31,6 +32,7 @@ pub fn init(cx: &mut App) {
     palette::init(cx);
     overlay::init(cx);
     present::init(cx);
+    crate::running::init(cx);
     start::init(cx);
     keys::bind(
         cx,
@@ -44,6 +46,7 @@ pub fn init(cx: &mut App) {
             ("secondary-,", Box::new(OpenSettings)),
             ("secondary-shift-r", Box::new(OpenRacks)),
             ("secondary-shift-d", Box::new(OpenDiagram)),
+            ("secondary-shift-m", Box::new(OpenServices)),
             ("secondary-shift-o", Box::new(ShowOutline)),
             ("secondary-e", Box::new(editor::Export)),
             ("secondary-i", Box::new(editor::Import)),
@@ -110,6 +113,7 @@ impl Shell {
     fn scope(&self) -> Scope {
         match &self.stage {
             Stage::Design(design) if design.showing == Side::Racks => Scope::Racks,
+            Stage::Design(design) if design.showing == Side::Services => Scope::Plan,
             Stage::Design(_) => Scope::Diagram,
             _ => Scope::Home,
         }
@@ -117,7 +121,8 @@ impl Shell {
 
     pub(crate) fn show_menus(&self, cx: &mut Context<Self>) {
         let (scope, alone) = (self.scope(), self.alone(cx).is_some());
-        cx.defer(move |cx| menus::show(scope, alone, cx));
+        let services = self.has_services(cx).1;
+        cx.defer(move |cx| menus::show(scope, alone, services, cx));
     }
 
     /// Forgets what was in front, because what was behind it has gone.
@@ -175,10 +180,7 @@ impl Shell {
         let focus = match (&self.front.over, self.presentation(), &self.stage) {
             (Some(over), ..) => over.focus.clone(),
             (None, Some(presentation), _) => presentation.focus_handle(cx),
-            (None, None, Stage::Design(design)) => match (design.showing, &design.racks) {
-                (Side::Racks, Some(racks)) => racks.focus_handle(cx),
-                _ => design.diagram.focus_handle(cx),
-            },
+            (None, None, Stage::Design(design)) => design.focus_handle(cx),
             (None, None, Stage::Home { view, .. }) => view.focus_handle(cx),
             (None, None, Stage::Intro { view, .. }) => view.focus_handle(cx),
             (None, None, Stage::Starting) => return,
@@ -242,17 +244,20 @@ impl Shell {
         match choice {
             Choice::Command(command) => {
                 // The canvas acts, whichever panel had the keyboard.
-                let focus = match (design.showing, &design.racks) {
-                    (Side::Racks, Some(racks)) => racks.focus_handle(cx),
-                    _ => diagram.focus_handle(cx),
-                };
-                focus.focus(window, cx);
+                design.focus_handle(cx).focus(window, cx);
                 window.dispatch_action((command.action)(), cx);
             }
             Choice::Project(id) => self.leave_for(id, Then::Show, window, cx),
             Choice::Hit(hit) => {
                 let then = match (hit.kind, hit.object) {
-                    (MatchKind::Device | MatchKind::Rack | MatchKind::Subnet, Some(id)) => Then::Select(id),
+                    (
+                        MatchKind::Device
+                        | MatchKind::Rack
+                        | MatchKind::Subnet
+                        | MatchKind::Service
+                        | MatchKind::Person,
+                        Some(id),
+                    ) => Then::Select(id),
                     _ => Then::Show,
                 };
                 self.leave_for(hit.project, then, window, cx);
@@ -267,6 +272,7 @@ impl Shell {
                     .update(cx, |diagram, cx| diagram.insert_template(key, palette::template_name(key), cx));
             }
             Choice::Device(id) => self.show_device(id, window, cx),
+            Choice::Thing(id) => self.show_object(id, window, cx),
             Choice::View(id) => {
                 self.turn_to(Side::Diagram, window, cx);
                 diagram.update(cx, |diagram, cx| diagram.show_view(&id, cx));
@@ -287,6 +293,18 @@ impl Shell {
         if !crate::shell::holds(document, &id) {
             let text = "What this is about is no longer in the design.";
             return window.push_notification(Notification::info(text), cx);
+        }
+        let key = match () {
+            () if document.services.contains(id.as_str()) => Some(Key::Service(id.clone())),
+            () if document.people.contains(id.as_str()) => Some(Key::Person(id.clone())),
+            () => None,
+        };
+        if let Some(key) = key {
+            self.turn_to(Side::Services, window, cx);
+            if let Some(running) = self.running() {
+                running.update(cx, |running, cx| running.reveal(&key, cx));
+            }
+            return;
         }
         let device = document.devices.get(id.as_str());
         let in_racks = device.is_some_and(nexmap_engine::topology::is_parked);
@@ -537,9 +555,19 @@ impl Shell {
         let document = design.session.read(cx).document().clone();
         let canvas = design.diagram.read(cx).canvas().read(cx);
         let (projection, seen) = (canvas.projection(), canvas.window_size());
-        let racks = design.racks.as_ref().filter(|_| design.showing == Side::Racks);
-        let rack = racks.and_then(|r| r.read(cx).current_rack().cloned());
-        let view = cx.new(|cx| Presentation::new(&document, projection, Some(seen), rack.as_ref(), cx));
+        // It begins with what is on the screen.
+        let begin = match design.showing {
+            Side::Diagram => None,
+            Side::Racks => {
+                design.racks.as_ref().and_then(|r| r.read(cx).current_rack().cloned()).map(Begin::Rack)
+            }
+            Side::Services => design.running.as_ref().map(|r| match r.read(cx).rooms() {
+                Some(rooms) => Begin::Rooms(rooms.read(cx).at()),
+                None => Begin::Plan(r.read(cx).plan().read(cx).arranged()),
+            }),
+        };
+        let begin = begin.unwrap_or_default();
+        let view = cx.new(|cx| Presentation::new(&document, projection, Some(seen), &begin, cx));
         let left = cx.subscribe_in(&view, window, |this, _, _: &Left, window, cx| {
             this.stop_presenting(window, cx);
         });
@@ -666,12 +694,20 @@ impl Shell {
                 this.keep(cx);
                 this.create_as(nexmap_plan::practice::design(), Some(Making::Network), window, cx);
             }))
+            .on_action(cx.listener(|this, _: &NewServices, window, cx| {
+                this.begin(Some(Making::Services), window, cx);
+            }))
             .on_action(cx.listener(|this, _: &NewRackDesign, window, cx| {
                 this.begin(Some(Making::Racks), window, cx);
             }))
             .on_action(cx.listener(|this, _: &OpenFile, window, cx| {
                 if !this.is_busy(window, cx) {
                     this.open_file(window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &OpenServices, window, cx| {
+                if this.presentation().is_none() {
+                    this.turn_to(Side::Services, window, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &OpenRacks, window, cx| {

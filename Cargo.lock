@@ -4742,6 +4742,8 @@ dependencies = [
  "nexmap-picture",
  "nexmap-plan",
  "nexmap-rack",
+ "nexmap-running",
+ "nexmap-services",
  "nexmap-sound",
  "nexmap-update",
  "ring",

@@ -1,0 +1,525 @@
+//! What runs on the machines, with real key and pointer events, over a library on disk.
+
+#![allow(clippy::unwrap_used)]
+
+use std::{cell::RefCell, collections::HashSet, rc::Rc, time::Duration};
+
+use gpui_kit::{
+    AppContext as _, Bounds, ClipboardItem, Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext,
+    VisualTestContext, component::Root, point, px, size,
+};
+use nexmap_app::{
+    editor::{self, Session},
+    home, rack,
+    running::plan::Plan,
+    shell::{self, Shell, Side, Then},
+    store::Store,
+    transfer,
+};
+use nexmap_library::{Library, NewProject, Places};
+use nexmap_model::{Device, DeviceType, Document, Id, Service, Target};
+use nexmap_running::{examples, plan::Key};
+use serde_json::json;
+
+struct Bench {
+    shell: Entity<Shell>,
+    _folder: tempfile::TempDir,
+}
+
+/// Opens a design as somebody finds it in their library.
+fn open(cx: &mut TestAppContext, design: Document) -> (Bench, &mut VisualTestContext) {
+    let folder = tempfile::tempdir().unwrap();
+    let places = Places { data: folder.path().join("data"), library: folder.path().join("designs") };
+    let (mut library, _) = Library::open(places.clone()).unwrap();
+    library.set_setting("profile", &json!({ "look": "dark", "name": "Robin", "place": "office" })).unwrap();
+    library.set_setting("updates", &json!({ "ran": env!("CARGO_PKG_VERSION") })).unwrap();
+    let id = library.create_project(design, &NewProject::default()).unwrap().project.id().clone();
+    drop(library);
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        nexmap_app::theme::init(gpui_kit::component::ThemeMode::Dark, cx);
+        cx.set_reduce_motion(true);
+        editor::init(cx);
+        home::init(cx);
+        rack::init(cx);
+        shell::init(cx);
+        transfer::init(cx);
+        Store::init(places, cx).unwrap()
+    });
+    let slot = Rc::new(RefCell::new(None));
+    let inside = slot.clone();
+    let (_, cx) = cx.add_window_view(move |window, cx| {
+        let shell = cx.new(|cx| Shell::start(window, cx));
+        *inside.borrow_mut() = Some(shell.clone());
+        Root::new(shell, window, cx)
+    });
+    cx.simulate_resize(size(px(1440.), px(900.)));
+    let shell = slot.borrow().clone().unwrap();
+    settle(cx);
+    shell.update_in(cx, |shell, window, cx| shell.open_project(id, Then::Show, window, cx));
+    settle(cx);
+    settle(cx);
+    (Bench { shell, _folder: folder }, cx)
+}
+
+fn settle(cx: &mut VisualTestContext) {
+    cx.run_until_parked();
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+}
+
+fn press(cx: &mut VisualTestContext, keys: &str) {
+    cx.simulate_keystrokes(keys);
+    settle(cx);
+}
+
+fn type_in(cx: &mut VisualTestContext, text: &str) {
+    cx.simulate_input(text);
+    settle(cx);
+}
+
+fn bounds(cx: &mut VisualTestContext, name: &str) -> Option<Bounds<Pixels>> {
+    cx.debug_bounds(Box::leak(name.to_owned().into_boxed_str()))
+}
+
+fn click(cx: &mut VisualTestContext, name: &str) {
+    let at = bounds(cx, name).unwrap_or_else(|| panic!("{name} is not on screen")).center();
+    cx.simulate_click(at, Modifiers::default());
+    settle(cx);
+}
+
+fn drag(cx: &mut VisualTestContext, from: Point<Pixels>, to: Point<Pixels>) {
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+    for t in [0.2, 0.6, 1.] {
+        let at = from + (to - from) * t;
+        cx.simulate_mouse_move(at, MouseButton::Left, Modifiers::default());
+    }
+    settle(cx);
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+    settle(cx);
+}
+
+impl Bench {
+    fn session(&self, cx: &mut VisualTestContext) -> Entity<Session> {
+        let project = self.shell.read_with(cx, |shell, _| shell.project().cloned()).expect("an open project");
+        project.read_with(cx, |project, _| project.session.clone())
+    }
+
+    fn document(&self, cx: &mut VisualTestContext) -> Document {
+        self.session(cx).read_with(cx, |session, _| session.document().clone())
+    }
+
+    fn plan(&self, cx: &mut VisualTestContext) -> Entity<Plan> {
+        let running = self.shell.read_with(cx, |shell, _| shell.running()).expect("the plan");
+        running.read_with(cx, |running, _| running.plan().clone())
+    }
+
+    /// Where a thing is on the screen.
+    fn at(&self, cx: &mut VisualTestContext, name: &str) -> Point<Pixels> {
+        let stage = bounds(cx, "plan-stage").expect("the drawing");
+        self.plan(cx).read_with(cx, |plan, _| {
+            let key = plan.key_of(name).unwrap_or_else(|| panic!("{name} is not in the plan"));
+            let (x, y) = plan.place_of(&key).unwrap_or_else(|| panic!("{name} is not on the drawing"));
+            stage.origin + point(px(x), px(y))
+        })
+    }
+
+    fn picked(&self, cx: &mut VisualTestContext) -> Vec<String> {
+        self.plan(cx).read_with(cx, |plan, _| {
+            let named = |k: &Key| plan.design().at(k).map(|i| plan.design().things[i].name.to_string());
+            plan.picked().iter().filter_map(named).collect()
+        })
+    }
+
+    fn words(&self, cx: &mut VisualTestContext) -> String {
+        self.plan(cx).read_with(cx, |plan, _| plan.words().map(|w| w.to_string()).unwrap_or_default())
+    }
+}
+
+fn find<'a>(document: &'a Document, name: &str) -> &'a Service {
+    document.services.iter().find(|s| s.name == name).unwrap_or_else(|| panic!("{name}"))
+}
+
+/// Two servers, drawn and nothing more.
+fn two_servers() -> Document {
+    let mut d = Document::new("Harbour office");
+    let layer = d.layers.at(0).unwrap().id.clone();
+    for (n, name) in ["North", "South"].into_iter().enumerate() {
+        let device = Device::new(DeviceType::Server, n as f64 * 200., 0., layer.clone());
+        d.devices.insert(Device { name: name.into(), ..device });
+    }
+    d
+}
+
+#[gpui_kit::test]
+fn a_service_is_there_after_two_letters_and_saved_with_the_design(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, two_servers());
+    // Nobody who draws a network is spoken to of it but by one quiet button.
+    assert_eq!(bench.shell.read_with(cx, |s, _| s.showing()), Some(Side::Diagram));
+    click(cx, "add-services");
+    assert_eq!(bench.shell.read_with(cx, |s, _| s.showing()), Some(Side::Services));
+    let north = bench.at(cx, "North");
+    cx.simulate_click(north, Modifiers::default());
+    settle(cx);
+    assert_eq!(bench.picked(cx), ["North"]);
+    press(cx, "a");
+    type_in(cx, "nextcl");
+    press(cx, "enter");
+    let document = bench.document(cx);
+    let cloud = find(&document, "Nextcloud");
+    assert_eq!(cloud.runs_on.len(), 1);
+    assert!(cloud.ports.iter().all(|p| p.suggested == Some(true)));
+    assert_eq!(bench.picked(cx), ["Nextcloud"]);
+    // What it needs is not here, and one press adds it beside.
+    let before = document.services.len();
+    let missing = (0..6).find(|i| {
+        let key = format!("plan-keep-{i}");
+        bounds(cx, &key).is_some() && {
+            let need = cloud.needs.iter().position(|n| n.any_of.is_empty());
+            need.is_some_and(|n| *i == cloud.ports.len() + n)
+        }
+    });
+    click(cx, &format!("plan-keep-{}", missing.expect("something is missing")));
+    let document = bench.document(cx);
+    assert_eq!(document.services.len(), before + 1);
+    let cloud = find(&document, "Nextcloud").id.clone();
+    bench.plan(cx).update(cx, |plan, cx| plan.reveal(&Key::Service(cloud.clone()), cx));
+    settle(cx);
+    click(cx, "plan-accept");
+    let document = bench.document(cx);
+    assert!(nexmap_running::plan::offers(find(&document, "Nextcloud")).is_empty());
+    // Each was one step, and the first takes it all away again.
+    for _ in 0..3 {
+        press(cx, "secondary-z");
+    }
+    assert!(bench.document(cx).services.is_empty());
+    for _ in 0..3 {
+        press(cx, "secondary-shift-z");
+    }
+    press(cx, "secondary-s");
+    let folder = bench._folder.path().join("designs");
+    let file = std::fs::read_dir(folder).unwrap().filter_map(|f| Some(f.ok()?.path()));
+    let file = file.into_iter().find(|p| p.extension().is_some_and(|e| e == "nexmap")).unwrap();
+    let saved = nexmap_model::load(&std::fs::read(file).unwrap()).unwrap();
+    assert_eq!((saved.document.services.len(), saved.repairs), (before + 1, vec![]));
+}
+
+#[gpui_kit::test]
+fn a_service_is_dragged_to_another_machine_and_undo_brings_it_back(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, examples::home());
+    bench.shell.update_in(cx, |s, window, cx| s.turn_to(Side::Services, window, cx));
+    settle(cx);
+    let before = find(&bench.document(cx), "Films").runs_on.clone();
+    let (from, to) = (bench.at(cx, "Films"), bench.at(cx, "NAS"));
+    drag(cx, from, to);
+    let document = bench.document(cx);
+    let films = find(&document, "Films");
+    assert_ne!(films.runs_on, before);
+    // The storage has a system that carries the rest, so it is on that.
+    let machine = nexmap_model::Running::new(&document).machine(&films.id).map(|d| d.name.clone());
+    assert_eq!(machine.as_deref(), Some("NAS"));
+    assert!(bench.words(cx).starts_with("Films now runs on NAS"), "{}", bench.words(cx));
+    click(cx, "plan-said-undo");
+    assert_eq!(find(&bench.document(cx), "Films").runs_on, before);
+    // Something it carries is no place for it.
+    let (from, to) = (bench.at(cx, "Docker"), bench.at(cx, "Films"));
+    drag(cx, from, to);
+    assert_eq!(bench.document(cx).services, bench.document(cx).services);
+    assert_eq!(find(&bench.document(cx), "Films").runs_on, before);
+}
+
+#[gpui_kit::test]
+fn a_line_from_one_to_another_says_that_it_needs_it(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, examples::home());
+    bench.shell.update_in(cx, |s, window, cx| s.turn_to(Side::Services, window, cx));
+    settle(cx);
+    let count = |d: &Document, name: &str| find(d, name).needs.len();
+    let before = count(&bench.document(cx), "Recipes");
+    press(cx, "j");
+    let (from, to) = (bench.at(cx, "Recipes"), bench.at(cx, "PostgreSQL"));
+    drag(cx, from, to);
+    assert_eq!(count(&bench.document(cx), "Recipes"), before + 1);
+    // People use what they are joined to, whichever way the line went.
+    let (from, to) = (bench.at(cx, "Recipes"), bench.at(cx, "Sam"));
+    drag(cx, from, to);
+    let document = bench.document(cx);
+    assert_eq!(document.people.iter().find(|p| p.name == "Sam").unwrap().needs.len(), 2);
+    drag(cx, from, to);
+    assert!(bench.words(cx).contains("already"), "{}", bench.words(cx));
+}
+
+#[gpui_kit::test]
+fn asked_what_stops_it_answers_and_puts_everything_back(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, examples::office());
+    bench.shell.update_in(cx, |s, window, cx| s.turn_to(Side::Services, window, cx));
+    settle(cx);
+    let at = bench.at(cx, "Host 2");
+    cx.simulate_click(at, Modifiers::default());
+    settle(cx);
+    press(cx, "w");
+    let asked = |bench: &Bench, cx: &mut VisualTestContext, name: &str| {
+        bench.plan(cx).read_with(cx, |plan, _| {
+            let at = plan.design().at(&plan.key_of(name)?)?;
+            Some(plan.asked()?.end(at))
+        })
+    };
+    assert_eq!(asked(&bench, cx, "Nextcloud"), Some(0.));
+    assert_eq!(asked(&bench, cx, "Prometheus"), Some(f32::INFINITY));
+    // Another is asked about by pressing it, and with Shift it joins the first.
+    let at = bench.at(cx, "Host 1");
+    cx.simulate_click(at, Modifiers::shift());
+    settle(cx);
+    assert_eq!(asked(&bench, cx, "Prometheus"), Some(0.));
+    // Nothing in the design changed, and it is as it was.
+    assert!(!bench.session(cx).read_with(cx, |s, _| s.has_unsaved_changes()));
+    press(cx, "escape");
+    assert_eq!(asked(&bench, cx, "Nextcloud"), None);
+}
+
+#[gpui_kit::test]
+fn deleting_a_host_says_what_goes_with_it_first(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, examples::home());
+    bench.shell.update_in(cx, |s, window, cx| s.turn_to(Side::Services, window, cx));
+    settle(cx);
+    let before = bench.document(cx);
+    let at = bench.at(cx, "Docker");
+    cx.simulate_click(at, Modifiers::default());
+    settle(cx);
+    press(cx, "delete");
+    assert_eq!(bench.document(cx), before, "it asks first");
+    click(cx, "confirm-go");
+    let after = bench.document(cx);
+    assert!(after.services.iter().all(|s| s.name != "Films"));
+    press(cx, "secondary-z");
+    assert_eq!(bench.document(cx).services, before.services);
+    // One that carries nothing and is needed by nobody goes at once.
+    let at = bench.at(cx, "Recipes");
+    cx.simulate_click(at, Modifiers::default());
+    settle(cx);
+    press(cx, "delete");
+    assert_eq!(bench.document(cx).services.len(), before.services.len() - 1);
+}
+
+#[gpui_kit::test]
+fn a_device_never_takes_its_services_along_without_a_word(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, examples::home());
+    let session = bench.session(cx);
+    let server: Id = bench.document(cx).devices.iter().find(|d| d.name == "Home server").unwrap().id.clone();
+    let before = bench.document(cx);
+    // On the diagram.
+    bench.shell.update_in(cx, |s, window, cx| s.turn_to(Side::Diagram, window, cx));
+    session.update(cx, |s, cx| s.select(HashSet::from([server.clone()]), false, cx));
+    settle(cx);
+    press(cx, "delete");
+    assert_eq!(bench.document(cx), before, "the diagram asks first");
+    click(cx, "confirm-cancel");
+    press(cx, "delete");
+    click(cx, "confirm-go");
+    let after = bench.document(cx);
+    assert!(!after.devices.contains(server.as_str()) && after.services.iter().all(|s| s.name != "Films"));
+    press(cx, "secondary-z");
+    assert_eq!(bench.document(cx).services, before.services);
+    // In the racks.
+    let nas = before.devices.iter().find(|d| d.name == "NAS").unwrap().id.clone();
+    bench.shell.update_in(cx, |s, window, cx| s.turn_to(Side::Racks, window, cx));
+    session.update(cx, |s, cx| s.select(HashSet::from([nas.clone()]), false, cx));
+    settle(cx);
+    press(cx, "delete");
+    assert!(bench.document(cx).devices.contains(nas.as_str()), "the racks ask first");
+    click(cx, "confirm-go");
+    let after = bench.document(cx);
+    assert!(
+        !after.devices.contains(nas.as_str()) && after.services.iter().all(|s| s.name != "Shared folders")
+    );
+}
+
+const COMPOSE: &str = "services:\n  photos:\n    image: ghcr.io/immich-app/immich-server:v1\n    ports: ['2283:2283']\n    depends_on: [db]\n    environment:\n      DB_PASSWORD: do-not-keep-me\n  db:\n    image: postgres:17\n";
+
+#[gpui_kit::test]
+fn a_compose_file_is_looked_at_before_it_is_taken(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, two_servers());
+    bench.shell.update_in(cx, |s, window, cx| s.turn_to(Side::Services, window, cx));
+    settle(cx);
+    cx.write_to_clipboard(ClipboardItem::new_string(COMPOSE.into()));
+    let at = bench.at(cx, "South");
+    cx.simulate_click(at, Modifiers::default());
+    settle(cx);
+    press(cx, "secondary-v");
+    cx.executor().advance_clock(Duration::from_millis(400));
+    settle(cx);
+    assert!(bench.document(cx).services.is_empty(), "nothing is taken yet");
+    click(cx, "compose-add");
+    let document = bench.document(cx);
+    assert_eq!(document.services.len(), 2);
+    let south = document.devices.iter().find(|d| d.name == "South").unwrap().id.clone();
+    assert!(document.services.iter().all(|s| s.runs_on == [Target::device(south.clone())]));
+    assert!(!nexmap_model::to_json(&document).unwrap().contains("do-not-keep-me"));
+    assert_eq!(bench.picked(cx), ["photos", "db"]);
+    press(cx, "secondary-z");
+    assert!(bench.document(cx).services.is_empty());
+}
+
+#[gpui_kit::test]
+fn a_service_is_copied_with_what_runs_on_it(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, examples::home());
+    bench.shell.update_in(cx, |s, window, cx| s.turn_to(Side::Services, window, cx));
+    settle(cx);
+    let count = bench.document(cx).services.len();
+    let at = bench.at(cx, "Docker");
+    cx.simulate_click(at, Modifiers::default());
+    settle(cx);
+    press(cx, "secondary-c");
+    let at = bench.at(cx, "Study PC");
+    cx.simulate_click(at, Modifiers::default());
+    settle(cx);
+    press(cx, "secondary-v");
+    let document = bench.document(cx);
+    assert_eq!(document.services.len(), count + 13);
+    let machine = |name: &str| {
+        let running = nexmap_model::Running::new(&document);
+        running.machine(&find(&document, name).id).map(|d| d.name.clone())
+    };
+    assert_eq!(machine("Films 2").as_deref(), Some("Study PC"));
+    assert_eq!(bench.picked(cx), ["Docker 2"]);
+}
+
+#[gpui_kit::test]
+fn the_rooms_show_the_same_design(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, examples::home());
+    bench.shell.update_in(cx, |s, window, cx| s.turn_to(Side::Services, window, cx));
+    settle(cx);
+    click(cx, "running-face-Rooms");
+    let rooms = cx.update(|_, cx| {
+        let shell = bench.shell.read(cx);
+        shell.running().and_then(|r| r.read(cx).rooms().cloned()).expect("the rooms are shown")
+    });
+    let calm = |cx: &mut VisualTestContext| cx.update(|_, cx| rooms.read(cx).is_calm());
+    assert!(calm(cx));
+    assert_eq!(cx.update(|_, cx| rooms.read(cx).looks()), 1);
+    // The cat comes first in a home. Escape puts everything back.
+    click(cx, "running-choice-0");
+    assert!(!calm(cx));
+    press(cx, "escape");
+    assert!(calm(cx));
+    // With the keyboard: the next thing, and its plug.
+    press(cx, "right");
+    press(cx, "u");
+    assert!(!calm(cx));
+    press(cx, "escape");
+    // What helps can be tried, and then written down as one step.
+    click(cx, "running-choice-0");
+    cx.executor().advance_clock(Duration::from_secs(20));
+    settle(cx);
+    let before = bench.document(cx);
+    click(cx, "running-try");
+    assert_eq!(bench.document(cx), before, "trying changes nothing");
+    click(cx, "rooms-keep");
+    let after = bench.document(cx);
+    let id = |d: &Document, name: &str| d.devices.iter().find(|x| x.name == name).unwrap().id.clone();
+    let (server, ups) = (id(&after, "Home server"), id(&after, "UPS"));
+    let plug = after.plugs.iter().find(|p| p.device_id == server).unwrap();
+    assert_eq!(plug.into_id.as_ref(), Some(&ups));
+    assert!(calm(cx));
+    press(cx, "secondary-z");
+    assert_eq!(bench.document(cx), before);
+    // What only the plan can do goes there.
+    press(cx, "secondary-shift-1");
+    assert!(cx.update(|_, cx| bench.shell.read(cx).running().unwrap().read(cx).rooms().is_none()));
+}
+
+#[gpui_kit::test]
+fn everything_is_there_for_the_keyboard(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, examples::home());
+    bench.shell.update_in(cx, |s, window, cx| s.turn_to(Side::Services, window, cx));
+    settle(cx);
+    press(cx, "down");
+    let first = bench.picked(cx);
+    assert_eq!(first.len(), 1);
+    // Every thing on the drawing can be come to with the arrows.
+    let mut seen: HashSet<String> = first.into_iter().collect();
+    for key in ["down", "right", "down", "left", "down", "down", "right", "right", "up", "down", "down"] {
+        press(cx, key);
+        seen.extend(bench.picked(cx));
+    }
+    assert!(seen.len() >= 6, "{seen:?}");
+    press(cx, "secondary-f");
+    type_in(cx, "8096");
+    press(cx, "enter");
+    assert_eq!(bench.picked(cx), ["Films"]);
+    press(cx, "escape");
+    // Renamed where it is, as one step.
+    bench
+        .plan(cx)
+        .update_in(cx, |plan, window, cx| gpui_kit::Focusable::focus_handle(plan, cx).focus(window, cx));
+    press(cx, "f2");
+    settle(cx);
+    type_in(cx, "Cinema");
+    press(cx, "enter");
+    assert!(bench.document(cx).services.iter().any(|s| s.name == "Cinema"), "{:?}", bench.picked(cx));
+}
+
+#[gpui_kit::test]
+fn an_empty_design_begins_with_a_machine_or_an_example(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, Document::new("My services"));
+    bench.shell.update_in(cx, |s, window, cx| s.turn_to(Side::Services, window, cx));
+    settle(cx);
+    click(cx, "plan-way-machine");
+    let document = bench.document(cx);
+    assert_eq!(document.devices.len(), 1);
+    assert!(document.is_drawn(), "it is on the diagram as well");
+    press(cx, "secondary-z");
+    click(cx, "plan-way-home");
+    let document = bench.document(cx);
+    assert_eq!((document.project.name.as_str(), document.services.len() > 15), ("My services", true));
+}
+
+#[gpui_kit::test]
+fn a_picture_of_ones_own_is_kept_with_the_design(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, examples::home());
+    bench.shell.update_in(cx, |s, window, cx| s.turn_to(Side::Services, window, cx));
+    settle(cx);
+    let at = bench.at(cx, "Films");
+    cx.simulate_click(at, Modifiers::default());
+    settle(cx);
+    let drawing = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><circle cx="4" cy="4" r="4" fill="#f80"/></svg>"##;
+    let wait = |bench: &Bench, cx: &mut VisualTestContext| {
+        for _ in 0..200 {
+            std::thread::sleep(Duration::from_millis(20));
+            settle(cx);
+            if find(&bench.document(cx), "Films").picture_id.is_some() {
+                return true;
+            }
+        }
+        false
+    };
+    bench.plan(cx).update(cx, |plan, cx| {
+        plan.read_picture(nexmap_images::Source::Bytes(drawing.to_vec()), cx);
+    });
+    assert!(wait(&bench, cx));
+    assert_eq!(bench.document(cx).pictures_of_services().len(), 1);
+    // What is no picture changes nothing.
+    let before = bench.document(cx);
+    bench.plan(cx).update(cx, |plan, cx| plan.read_picture(nexmap_images::Source::Bytes(vec![1, 2, 3]), cx));
+    for _ in 0..20 {
+        std::thread::sleep(Duration::from_millis(10));
+        settle(cx);
+    }
+    assert_eq!(bench.document(cx), before);
+    press(cx, "secondary-z");
+    assert!(find(&bench.document(cx), "Films").picture_id.is_none());
+}
+
+#[gpui_kit::test]
+fn whoever_does_not_want_it_does_not_see_it(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, two_servers());
+    assert!(bounds(cx, "add-services").is_some());
+    cx.update(|_, cx| nexmap_app::settings::change(cx, |s| s.services = false));
+    settle(cx);
+    assert!(bounds(cx, "add-services").is_none() && bounds(cx, "side-services").is_none());
+    // A design that has some shows them all the same.
+    bench.session(cx).update(cx, |s, cx| {
+        s.edit("Add", cx, |d| drop(d.services.insert(Service::new("Films"))));
+    });
+    settle(cx);
+    assert!(bounds(cx, "side-services").is_some());
+}

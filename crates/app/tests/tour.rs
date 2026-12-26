@@ -13,7 +13,7 @@ use nexmap_app::{
     editor, home, rack, settings,
     shell::{self, Shell, Side, Then},
     store::Store,
-    tour::{self, DIAGRAM, NEWS, RACKS, Tour, TourCard},
+    tour::{self, DIAGRAM, PORTS, RACKS, Tour, TourCard},
     transfer,
 };
 use nexmap_library::{Library, NewProject, Places};
@@ -202,7 +202,7 @@ fn every_step_can_be_done_and_goes_on_by_itself(cx: &mut TestAppContext) {
 fn any_part_of_the_list_does_for_the_step_that_asks_for_one(cx: &mut TestAppContext) {
     let (bench, cx) = open(cx, |_| {});
     for part in ["parts-add-psu", "parts-add-nic-2-rj45", "parts-add-nic-2-sfpp"] {
-        bench.take(&NEWS, cx);
+        bench.take(&PORTS, cx);
         click(cx, "tour-next");
         let card = bench.card(cx).unwrap();
         assert!(!card.read_with(cx, |card, _| card.is_done()));
@@ -276,7 +276,7 @@ fn a_sample_leaves_nothing_behind_and_gives_back_what_was_there(cx: &mut TestApp
     let mut id = Id::default();
     let (bench, cx) = open(cx, |l| id = add(l, templates::build("small-office").unwrap()));
     // From the library, and back to it.
-    bench.take(&NEWS, cx);
+    bench.take(&PORTS, cx);
     assert!(!bench.shell.read_with(cx, |s, _| s.is_home()));
     press(cx, "secondary-s");
     press(cx, "escape");
@@ -338,7 +338,10 @@ fn the_sample_has_ports_that_do_not_go_together_and_several_kinds_of_cable() {
     let kinds: std::collections::HashSet<_> =
         nexmap_rack::joining::marks(&sample).into_values().map(|m| m.colour).collect();
     assert!(kinds.len() >= 3, "{kinds:?}");
-    assert!(std::ptr::eq(tour::for_version("0.5.1").unwrap(), &NEWS) && tour::for_version("0.6.0").is_none());
+    assert!(
+        std::ptr::eq(tour::for_version("0.5.1").unwrap(), &PORTS) && tour::for_version("0.6.0").is_none()
+    );
+    assert!(std::ptr::eq(tour::for_version("0.7.0").unwrap(), &tour::NEWS));
 }
 
 #[gpui_kit::test]

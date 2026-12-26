@@ -44,6 +44,12 @@ pub enum Sound {
     Fail,
     /// A device coming back in a stress test.
     Recover,
+    /// A cat settling down on something that was in use.
+    Purr,
+    /// A bucket going into the ground, and through what was in it.
+    Dig,
+    /// A battery saying how long it still has.
+    LowBattery,
     /// First launch: the low bed that swells underneath.
     IntroBed,
     /// First launch: one node lighting up. The number climbs a five-note scale and turns back at the top.
@@ -56,7 +62,7 @@ pub enum Sound {
 
 impl Sound {
     /// One of each sound, with the first node ping standing for them all.
-    pub const ALL: [Sound; 23] = [
+    pub const ALL: [Sound; 26] = [
         Sound::Hover,
         Sound::Press,
         Sound::Select,
@@ -76,6 +82,9 @@ impl Sound {
         Sound::Error,
         Sound::Fail,
         Sound::Recover,
+        Sound::Purr,
+        Sound::Dig,
+        Sound::LowBattery,
         Sound::IntroBed,
         Sound::NodePing(0),
         Sound::TraceSweep,
@@ -127,6 +136,9 @@ impl Sound {
             Sound::Error => spec("error", 380, -29.0, 250, 30.0, 4.0),
             Sound::Fail => spec("fail", 620, -29.0, 90, 50.0, 12.0),
             Sound::Recover => spec("recover", 650, -30.0, 90, 40.0, 5.0),
+            Sound::Purr => spec("purr", 700, -35.0, 400, 40.0, 6.0),
+            Sound::Dig => spec("dig", 620, -31.0, 300, 60.0, 0.0),
+            Sound::LowBattery => spec("low_battery", 220, -37.0, 200, 0.0, 4.0),
             Sound::IntroBed => spec("intro_bed", 9_000, -29.0, 3_000, 0.0, 0.0),
             Sound::NodePing(_) => spec("node_ping", 1_500, -33.0, 25, 30.0, 3.0),
             Sound::TraceSweep => spec("trace_sweep", 1_300, -35.0, 300, 20.0, 0.0),

@@ -94,6 +94,9 @@ impl RackDesigner {
                             cx.stop_propagation();
                             let gone = std::collections::HashSet::from([gone.clone()]);
                             this.disarm(cx);
+                            if this.session.update(cx, |s, cx| s.takes_services(&gone, false, cx)) {
+                                return;
+                            }
                             if this.edit("Delete", cx, |d: &mut Document| d.remove_devices(&gone)) {
                                 this.say_done("Deleted 1 device.", cx);
                             }

@@ -247,6 +247,10 @@ pub struct Settings {
     /// [`nexmap_rack::joining::colour_key`].
     pub cable_kinds: BTreeMap<String, String>,
 
+    /// What runs on the machines is offered for every design, and not only shown for those that
+    /// have something there.
+    pub services: bool,
+
     pub wheel: Wheel,
     /// 1 is the usual speed.
     pub zoom_speed: f32,
@@ -255,6 +259,8 @@ pub struct Settings {
     pub sound: bool,
     /// 0 to 1.
     pub volume: f32,
+    /// The view of a design as rooms has sounds of its own, such as a cat.
+    pub room_sounds: bool,
     pub motion: Motion,
 
     /// Agreed to on this computer, so it stays out of a settings file.
@@ -292,11 +298,13 @@ impl Default for Settings {
             kind_colours: true,
             cables_by_kind: false,
             cable_kinds: BTreeMap::new(),
+            services: true,
             wheel: Wheel::default(),
             zoom_speed: 1.,
             zoom_reversed: false,
             sound: true,
             volume: 1.,
+            room_sounds: true,
             motion: Motion::default(),
             updates: Updates::default(),
             tours: known_tours(),
@@ -315,7 +323,7 @@ fn known_tours() -> BTreeSet<String> {
 
 /// The form in which settings are stored and put in a file. docs/FORMAT.md says when to
 /// raise it. A newer form can carry `minReader`, as a project can.
-pub const FORM: u32 = 4;
+pub const FORM: u32 = 5;
 
 /// The oldest form whose readers may use these settings and write them back: they keep the
 /// ones they do not know.
@@ -323,7 +331,8 @@ const MIN_READER: u32 = 2;
 
 /// The step at index `n` takes settings from form `n + 1` to `n + 2`. Never change one
 /// that has shipped: add another. The length says so if one is forgotten.
-const STEPS: [fn(&mut Map<String, Value>); FORM as usize - 1] = [motion, cable_lengths, cable_kinds];
+const STEPS: [fn(&mut Map<String, Value>); FORM as usize - 1] =
+    [motion, cable_lengths, cable_kinds, services];
 
 /// Form 2 asks whether to follow the system. Before it only "on" had been asked for:
 /// "off" was what it came with. 0.2.0 wrote the new choice and still no form, so what is
@@ -341,6 +350,9 @@ fn cable_lengths(_: &mut Map<String, Value>) {}
 /// Form 4 adds the colours of the kinds of cable, and the tours that were shown. Without
 /// them the usual colours are used, and the person is taken to know their way.
 fn cable_kinds(_: &mut Map<String, Value>) {}
+
+/// Form 5 adds whether what runs is offered, and the sounds of the rooms. Without them both are.
+fn services(_: &mut Map<String, Value>) {}
 
 fn is_hex(colour: &str) -> bool {
     colour.starts_with('#') && nexmap_model::is_safe_colour(colour)
@@ -456,11 +468,13 @@ impl Settings {
                     (known && is_hex(colour)).then(|| (kind.clone(), colour.to_owned()))
                 })
                 .collect(),
+            services: on("services", usual.services),
             wheel: Wheel::read(&stored["wheel"]),
             zoom_speed: number("zoomSpeed", usual.zoom_speed, ZOOM_SPEEDS),
             zoom_reversed: on("zoomReversed", usual.zoom_reversed),
             sound: on("sound", usual.sound),
             volume: number("volume", usual.volume, (0., 1.)),
+            room_sounds: on("roomSounds", usual.room_sounds),
             motion: Motion::read(&stored["motion"]),
             updates: Updates::read(&stored["updates"]),
             tours: stored["tours"].as_array().map_or_else(known_tours, |tours| {
@@ -506,11 +520,13 @@ impl Settings {
             "kindColours": self.kind_colours,
             "cablesByKind": self.cables_by_kind,
             "cableKinds": self.cable_kinds,
+            "services": self.services,
             "wheel": self.wheel.word(),
             "zoomSpeed": self.zoom_speed,
             "zoomReversed": self.zoom_reversed,
             "sound": self.sound,
             "volume": self.volume,
+            "roomSounds": self.room_sounds,
             "motion": self.motion.word(),
             "updates": self.updates.word(),
             "tours": self.tours,
@@ -594,6 +610,7 @@ impl Settings {
                 (self.kind_colours, self.cables_by_kind) = (usual.kind_colours, usual.cables_by_kind);
                 self.cable_kinds.clear();
                 self.looks.clear();
+                self.services = usual.services;
             }
             Section::Pointer => {
                 (self.wheel, self.zoom_speed) = (usual.wheel, usual.zoom_speed);
@@ -601,7 +618,7 @@ impl Settings {
             }
             Section::Sound => {
                 (self.sound, self.volume) = (usual.sound, usual.volume);
-                self.motion = usual.motion;
+                (self.room_sounds, self.motion) = (usual.room_sounds, usual.motion);
             }
             Section::Library | Section::Updates => {}
             Section::Shortcuts => self.keys.clear(),
@@ -661,11 +678,13 @@ mod tests {
             kind_colours: false,
             cables_by_kind: true,
             cable_kinds: [("dac".to_owned(), "#dc2626".to_owned())].into(),
+            services: false,
             wheel: Wheel::Zooms,
             zoom_speed: 2.,
             zoom_reversed: true,
             sound: false,
             volume: 0.5,
+            room_sounds: false,
             motion: Motion::Less,
             updates: Updates::Automatic,
             tours: ["racks".to_owned()].into(),
@@ -708,12 +727,12 @@ being read, so do these in order. docs/FORMAT.md says more about each.
   4. Run `cargo run -p nexmap-app --example corpus -- write` for sample files.
 ";
 
-    /// What is stored in form 4.
+    /// What is stored in form 5.
     const SHAPE: &str = "form number, minReader number, spark text, density text, text text, grid text, snap yes or no, \
         nameSize text, showAddresses yes or no, showLinkNames yes or no, showPorts yes or no, \
         linkShape text, linkArrow text, minimap yes or no, cableLengths text, kindColours yes or no, \
-        cablesByKind yes or no, cableKinds list, wheel text, zoomSpeed number, \
-        zoomReversed yes or no, sound yes or no, volume number, motion text, updates text, tours list, keys list, \
+        cablesByKind yes or no, cableKinds list, services yes or no, wheel text, zoomSpeed number, \
+        zoomReversed yes or no, sound yes or no, volume number, roomSounds yes or no, motion text, updates text, tours list, keys list, \
         deviceLooks list";
 
     #[test]
@@ -726,7 +745,7 @@ being read, so do these in order. docs/FORMAT.md says more about each.
             _ => "list",
         };
         let now: Vec<String> = stored.iter().map(|(name, v)| format!("{name} {}", kind(v))).collect();
-        assert_eq!((FORM, now.join(", ").as_str()), (4, SHAPE), "{WHAT_TO_DO}");
+        assert_eq!((FORM, now.join(", ").as_str()), (5, SHAPE), "{WHAT_TO_DO}");
     }
 
     #[test]
@@ -796,6 +815,17 @@ being read, so do these in order. docs/FORMAT.md says more about each.
         let read = Settings::read(Some(&odd), None);
         assert_eq!(read.cable_kinds, [("os2".to_owned(), "#fff".to_owned())].into());
         assert_eq!(read.cable_colours()["os2"], "#fff");
+    }
+
+    #[test]
+    fn settings_that_say_nothing_of_services_offer_them() {
+        let old = json!({ "form": 4, "volume": 0.5 });
+        let read = Settings::read(Some(&old), None);
+        assert!(read.services && read.room_sounds);
+        let without = Settings { services: false, ..read };
+        let written = without.write_over(Some(&old)).unwrap();
+        assert_eq!((&written["form"], &written["services"]), (&json!(FORM), &json!(false)));
+        assert_eq!(Settings::read(Some(&written), None), without);
     }
 
     #[test]

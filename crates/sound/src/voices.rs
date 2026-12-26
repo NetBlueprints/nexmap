@@ -200,6 +200,50 @@ fn draw(c: &mut Canvas, sound: Sound, b: f32, t: f32) {
             c.tick(150.0, 0.12, 4_800.0 * b, 0.9);
             c.glass(150.0, A5 * t, 0.34, 120.0);
         }
+        Sound::Purr => {
+            // Breath over folds that flutter two dozen times a second, out and in again.
+            for n in 0..15 {
+                let at = 6.0 + n as f32 * 43.0;
+                let along = n as f32 / 14.0;
+                let swell = (along * std::f32::consts::PI).sin().max(0.0).powf(0.7);
+                c.noise(Noise {
+                    at,
+                    len: 34.0,
+                    amp: 0.5 * swell,
+                    from: 420.0 * b,
+                    to: 210.0 * b,
+                    q: 1.3,
+                    shape: Shape::Hump(0.22),
+                });
+                c.ring(at, D3 * t * (1.0 + 0.06 * swell), 0.32 * swell, 4.0, 13.0);
+            }
+        }
+        Sound::Dig => {
+            // Steel into earth, a shovel of gravel, and one thin thing that snaps.
+            c.tick(1.0, 0.5, 900.0 * b, 5.0);
+            c.knock(1.0, 1.0, b, &[(D2 * 1.5, 1.0, 46.0), (186.0, 0.7, 26.0), (420.0, 0.3, 10.0)]);
+            c.noise(Noise {
+                at: 24.0,
+                len: 330.0,
+                amp: 0.55,
+                from: 1_500.0 * b,
+                to: 380.0 * b,
+                q: 0.8,
+                shape: Shape::Hump(0.18),
+            });
+            for (at, hz) in [(70.0, 1_900.0), (128.0, 1_350.0), (171.0, 2_300.0), (236.0, 1_600.0)] {
+                c.tick(at, 0.18, hz * b, 1.6);
+            }
+            c.tick(300.0, 0.8, 4_300.0 * b, 0.9);
+            c.knock(300.0, 0.5, b, &[(1_480.0, 0.8, 5.0), (2_870.0, 0.5, 3.0)]);
+            c.glide(304.0, 260.0, &[0.12, 0.05], |x| {
+                (A5 * 2_f32.powf(-1.6 * x), rise(x, 0.03) * (-5.0 * x).exp())
+            });
+        }
+        Sound::LowBattery => {
+            c.tick(1.0, 0.12, 3_400.0 * b, 1.0);
+            c.glass(1.5, FS5 * t, 0.4, 46.0);
+        }
         Sound::IntroBed => bed(c),
         Sound::NodePing(index) => {
             c.tick(1.0, 0.12, 5_200.0 * b, 0.8);

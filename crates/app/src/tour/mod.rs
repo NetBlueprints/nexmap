@@ -18,7 +18,7 @@ pub use marks::{found, mark, mark_at, marked, turn};
 pub(crate) use run::Touring;
 #[cfg(feature = "frames")]
 pub use shots::shots;
-pub use steps::{DIAGRAM, NEWS, RACKS, all, for_version, news_sample, unlike_ports};
+pub use steps::{DIAGRAM, NEWS, PORTS, RACKS, SERVICES, all, for_version, news_sample, unlike_ports};
 
 use gpui_kit::{Context, Window};
 use nexmap_model::Document;
@@ -47,6 +47,13 @@ pub struct Facts {
     pub key_open: bool,
     /// The question what goes in between two ports is open.
     pub asking: bool,
+    /// Where one says what runs: what is chosen, how many services there are, whether it says
+    /// what stops, whether it is by need, and whether it is shown as rooms.
+    pub picked: usize,
+    pub services: usize,
+    pub asked: bool,
+    pub by_need: bool,
+    pub in_rooms: bool,
 }
 
 /// Where the card stands.

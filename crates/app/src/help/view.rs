@@ -360,6 +360,11 @@ impl Help {
                 "Free and open",
                 "NexMap is under the MIT licence: use it, change it and share it, for work too.",
             ))
+            .child(fact(
+                Icon::Info,
+                "Names of products",
+                "They are here only to say what something is, and belong to their owners. None of them supports NexMap.",
+            ))
             .child(
                 fact(
                     Icon::Container,

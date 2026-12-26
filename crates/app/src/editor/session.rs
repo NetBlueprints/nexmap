@@ -43,6 +43,13 @@ pub enum Event {
     Propose(Ask),
     /// Other parts of the design are shown now. The design is the same.
     Veiled,
+    /// Deleting these devices takes services with it that they do not see here. They are asked
+    /// about it in these words, and [`Session::delete_gone`] then does it.
+    Going {
+        gone: HashSet<Id>,
+        words: String,
+        rules: bool,
+    },
 }
 
 /// One site, building, floor or room that is shown by itself.
@@ -697,6 +704,31 @@ impl Session {
     /// Asks for the selection to be deleted. When rules rest on it, the person sees
     /// which ones first. Returns true if it has been deleted already.
     pub fn ask_to_delete(&mut self, cx: &mut Context<Self>) -> bool {
+        let gone = self.deletable();
+        if self.takes_services(&gone, true, cx) {
+            return false;
+        }
+        self.weigh_and_delete(cx)
+    }
+
+    /// Asks before devices go that something runs on. Returns whether it has asked.
+    pub fn takes_services(&mut self, gone: &HashSet<Id>, rules: bool, cx: &mut Context<Self>) -> bool {
+        let document = self.document();
+        let Some(words) = document.goes_with(gone, &HashSet::new()).words(document) else { return false };
+        cx.emit(Event::Going { gone: gone.clone(), words, rules });
+        true
+    }
+
+    /// Deletes what [`Event::Going`] asked about, now that the person has seen what goes too.
+    pub fn delete_gone(&mut self, gone: &HashSet<Id>, rules: bool, cx: &mut Context<Self>) -> bool {
+        // Rules may rest on it besides, which are shown for what is selected.
+        if rules && *gone == self.deletable() {
+            return self.weigh_and_delete(cx);
+        }
+        self.edit("Delete", cx, |document| delete(document, gone))
+    }
+
+    fn weigh_and_delete(&mut self, cx: &mut Context<Self>) -> bool {
         if rules::has_rules(self.document()) && !self.deletable().is_empty() {
             cx.emit(Event::Propose(Ask::Delete));
             return false;

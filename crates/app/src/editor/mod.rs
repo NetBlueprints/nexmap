@@ -7,7 +7,7 @@ mod arrange;
 mod canvas;
 mod description;
 mod editing;
-mod fields;
+pub(crate) mod fields;
 mod fixes;
 mod floating;
 mod hardware;
@@ -32,7 +32,7 @@ mod session;
 mod shots;
 mod sites;
 mod spots;
-mod sprites;
+pub(crate) mod sprites;
 mod stress;
 mod touring;
 mod viewport;
@@ -41,6 +41,7 @@ mod writer;
 
 pub use actions::*;
 pub use canvas::{Canvas, CanvasEvent};
+pub(crate) use fields::port_words;
 #[cfg(test)]
 pub(crate) use hardware::HARDWARE;
 pub(crate) use inspector::worked_out;
@@ -55,7 +56,7 @@ pub(crate) use pictures::decode_own as embedded_picture;
 pub(crate) use review::route_round;
 pub use room::with_room;
 pub use scene::Plane;
-pub use session::{Event, Notice, Session, Tool, is_blank};
+pub use session::{Event, Notice, Outcome, Session, Tool, is_blank};
 #[cfg(feature = "frames")]
 pub use shots::shots;
 pub use viewport::{MIN_SCALE, Viewport};

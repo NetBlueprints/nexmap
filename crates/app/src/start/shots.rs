@@ -85,6 +85,7 @@ pub fn shots() -> Vec<Shot> {
         add("network", Some(Making::Network));
         add("racks", Some(Making::Racks));
         add("both", Some(Making::Both));
+        add("services", Some(Making::Services));
     }
     for (size, width, height) in SIZES {
         let mut add = |name: &str,

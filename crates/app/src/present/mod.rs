@@ -15,6 +15,7 @@ use gpui_kit::{
 use nexmap_art::Icon;
 use nexmap_model::{Document, Id, Projection, View};
 use nexmap_rack::Side;
+use nexmap_running::plan::Arranged;
 #[cfg(feature = "frames")]
 pub use shots::shots;
 
@@ -26,6 +27,7 @@ use crate::{
     keys,
     logo::Followed,
     rack::Racks,
+    running::{plan::PlanSlide, rooms::Rooms},
     theme::{MONO, SANS, Signal},
     ui::eyebrow,
 };
@@ -66,7 +68,24 @@ pub enum Step {
     View(Id),
     /// A rack, by its place in the row.
     Rack(usize),
+    /// What runs on the machines.
+    Plan(Arranged),
+    /// The same as rooms, a few at a time.
+    Rooms(usize),
 }
+
+/// What to begin with.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Begin {
+    #[default]
+    Diagram,
+    Rack(Id),
+    Plan(Arranged),
+    Rooms(usize),
+}
+
+/// Rooms are for looking round, not for every one of a hundred.
+const ROOMS: usize = 6;
 
 pub struct Presentation {
     title: SharedString,
@@ -80,6 +99,9 @@ pub struct Presentation {
     session: Entity<Session>,
     canvas: Entity<Canvas>,
     racks: Racks,
+    /// Where something runs on the machines.
+    plan: Option<Entity<PlanSlide>>,
+    rooms: Option<Entity<Rooms>>,
     side: Side,
     logo: Followed,
     focus: FocusHandle,
@@ -95,12 +117,12 @@ impl Focusable for Presentation {
 
 impl Presentation {
     /// Shows a design. `projection` is how its diagram is drawn now, `seen` the size of
-    /// the canvas it is drawn on, and `rack` the one to begin with.
+    /// the canvas it is drawn on.
     pub fn new(
         document: &Document,
         projection: Projection,
         seen: Option<(f64, f64)>,
-        rack: Option<&Id>,
+        begin: &Begin,
         cx: &mut Context<Self>,
     ) -> Self {
         let racks = Racks::new(document);
@@ -108,7 +130,8 @@ impl Presentation {
         let drawn = document.is_drawn();
         let mut steps = Vec::new();
         let mut names: Vec<SharedString> = Vec::new();
-        if drawn || racks.ids().is_empty() {
+        let runs = !document.services.is_empty();
+        if drawn || (racks.ids().is_empty() && !runs) {
             steps.push(Step::Diagram);
             names.push("Whole diagram".into());
         }
@@ -127,10 +150,28 @@ impl Presentation {
         // A design of its own, so nothing done here can reach the real one.
         let session = cx.new(|_| Session::new(document.clone()));
         let canvas = cx.new(|cx| Canvas::new(session.clone(), cx));
-        let at = rack
-            .and_then(|id| racks.ids().iter().position(|r| r == id))
-            .and_then(|i| steps.iter().position(|s| *s == Step::Rack(i)))
-            .unwrap_or(0);
+        let (mut plan, mut rooms) = (None, None);
+        if runs {
+            // As it is on the screen now, or else by machine.
+            let way = if let Begin::Plan(way) = begin { *way } else { Arranged::ByMachine };
+            steps.push(Step::Plan(way));
+            names.push("What runs where".into());
+            plan = Some(cx.new(|_| PlanSlide::new(document, way)));
+            let shown = cx.new(|cx| Rooms::to_show(session.clone(), cx));
+            let looks = shown.read(cx).names();
+            for (i, name) in looks.into_iter().enumerate().take(ROOMS) {
+                steps.push(Step::Rooms(i));
+                names.push(if name.is_empty() { "As rooms".into() } else { name });
+            }
+            rooms = Some(shown);
+        }
+        let first = match begin {
+            Begin::Diagram => None,
+            Begin::Rack(id) => racks.ids().iter().position(|r| r == id).map(Step::Rack),
+            Begin::Plan(way) => Some(Step::Plan(*way)),
+            Begin::Rooms(i) => Some(Step::Rooms(*i)),
+        };
+        let at = first.and_then(|first| steps.iter().position(|s| *s == first)).unwrap_or(0);
         let mut this = Self {
             title: document.project.name.clone().into(),
             steps,
@@ -141,6 +182,8 @@ impl Presentation {
             session,
             canvas,
             racks,
+            plan,
+            rooms,
             side: Side::Front,
             logo: Followed::default(),
             focus: cx.focus_handle(),
@@ -180,6 +223,12 @@ impl Presentation {
             }
             _ => None,
         };
+        if let (Some(Step::Rooms(i)), Some(rooms)) = (self.step().cloned(), &self.rooms) {
+            rooms.update(cx, |rooms, cx| rooms.go(i, cx));
+        }
+        if let (Some(Step::Plan(_)), Some(plan)) = (self.step(), &self.plan) {
+            plan.update(cx, |plan, _| plan.fit());
+        }
         if let Some((view, whole)) = view {
             self.session.update(cx, |session, cx| session.show_layers(&view, cx));
             let seen = self.seen;
@@ -227,6 +276,8 @@ impl Presentation {
             Some(Step::View(_)) => "View",
             Some(Step::Rack(_)) if self.side == Side::Rear => "Rack, rear",
             Some(Step::Rack(_)) => "Rack, front",
+            Some(Step::Plan(_)) => crate::running::name(),
+            Some(Step::Rooms(_)) => "Rooms",
             _ => "Diagram",
         };
         div()
@@ -323,10 +374,13 @@ impl Render for Presentation {
         );
         let picture = match self.step() {
             Some(Step::Rack(i)) => self.racks.picture(*i, self.side).into_any_element(),
+            Some(Step::Plan(_)) => div().size_full().children(self.plan.clone()).into_any_element(),
+            Some(Step::Rooms(_)) => div().size_full().flex().children(self.rooms.clone()).into_any_element(),
             _ => self.canvas.clone().into_any_element(),
         };
         let canvas = self.canvas.clone();
-        let racks = self.is_rack();
+        let (plan, rooms) = (self.plan.clone(), self.rooms.clone());
+        let step = self.step().cloned();
         KitScale(
             div()
                 .id("presentation")
@@ -365,10 +419,19 @@ impl Render for Presentation {
                                     this.focus.focus(window, cx);
                                     this.by(1, cx);
                                 }))
-                                .when(!racks, |el| {
-                                    el.on_scroll(move |event: &ScrollEvent, _, cx| {
-                                        canvas.update(cx, |canvas, cx| canvas.scroll(event, cx));
-                                    })
+                                .on_scroll(move |event: &ScrollEvent, _, cx| match step {
+                                    Some(Step::Rack(_)) => {}
+                                    Some(Step::Plan(_)) => {
+                                        if let Some(plan) = &plan {
+                                            plan.update(cx, |plan, cx| plan.scroll(event, cx));
+                                        }
+                                    }
+                                    Some(Step::Rooms(_)) => {
+                                        if let Some(rooms) = &rooms {
+                                            rooms.update(cx, |rooms, cx| rooms.scroll(event, cx));
+                                        }
+                                    }
+                                    _ => canvas.update(cx, |canvas, cx| canvas.scroll(event, cx)),
                                 }),
                         ),
                 )

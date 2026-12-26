@@ -1,6 +1,7 @@
 //! The main window: the opening the first time, then the open project.
 
 use std::{
+    collections::HashSet,
     fs,
     mem::take,
     path::{Path, PathBuf},
@@ -41,6 +42,10 @@ use crate::{
     origin,
     project::{self, OldCopies, OriginalKept, Project, SaveState, StateChanged},
     rack::{Changes, PartsEditor, RackDesigner, RackEvent, ShowChange},
+    running::{
+        RunningEvent, RunningView,
+        plan::{ComposeAdded, ComposeView, looks_like_compose},
+    },
     settings::{self, PROFILE},
     start::{self, Making},
     store::Store,
@@ -65,7 +70,7 @@ pub(crate) enum Stage {
         view: Entity<Home>,
         _events: Subscription,
     },
-    Design(Design),
+    Design(Box<Design>),
 }
 
 /// An open project, with a screen for each side of it.
@@ -79,6 +84,10 @@ pub(crate) struct Design {
     pub diagram: Entity<Workbench>,
     /// Made when first shown.
     pub racks: Option<Entity<RackDesigner>>,
+    /// What runs on the machines, made when first shown.
+    pub running: Option<Entity<RunningView>>,
+    /// The person asked for that side, or began with it.
+    pub with_services: bool,
     pub showing: Side,
     filing: Filing,
     /// The design as it was when the person chose to leave without keeping it. Anything
@@ -97,7 +106,19 @@ impl Design {
     fn note_saving(&self, note: Option<(Tone, SharedString)>, cx: &mut Context<Shell>) {
         self.diagram.update(cx, |diagram, cx| diagram.set_save_note(note.clone(), cx));
         if let Some(racks) = &self.racks {
-            racks.update(cx, |racks, cx| racks.set_save_note(note, cx));
+            racks.update(cx, |racks, cx| racks.set_save_note(note.clone(), cx));
+        }
+        if let Some(running) = &self.running {
+            running.update(cx, |running, cx| running.set_save_note(note, cx));
+        }
+    }
+
+    /// What has the keyboard on the side that is showing.
+    pub fn focus_handle(&self, cx: &App) -> FocusHandle {
+        match (self.showing, &self.racks, &self.running) {
+            (Side::Racks, Some(racks), _) => racks.focus_handle(cx),
+            (Side::Services, _, Some(running)) => running.focus_handle(cx),
+            _ => self.diagram.focus_handle(cx),
         }
     }
 }
@@ -1048,11 +1069,18 @@ impl Shell {
     ) {
         let diagram = cx.new(|cx| Workbench::new(session.clone(), window, cx));
         let side = Shape::of(session.read(cx).document()).opens_on(side);
-        let edits = cx.subscribe(&session, |this, _, event: &editor::Event, cx| {
-            if *event == editor::Event::Edited {
-                this.tell_sides(cx);
-            }
-        });
+        let edits =
+            cx.subscribe_in(
+                &session,
+                window,
+                |this, session, event: &editor::Event, window, cx| match event {
+                    editor::Event::Edited => this.tell_sides(cx),
+                    editor::Event::Going { gone, words, rules } => {
+                        ask_going(session.clone(), gone.clone(), words, *rules, window, cx);
+                    }
+                    _ => {}
+                },
+            );
         let events = vec![
             edits,
             cx.subscribe_in(&diagram, window, |this, _, event: &WorkbenchEvent, window, cx| match event {
@@ -1062,7 +1090,9 @@ impl Shell {
                 WorkbenchEvent::Export => this.export(window, cx),
                 WorkbenchEvent::OpenRack(rack) => {
                     this.turn_to(Side::Racks, window, cx);
-                    if let Stage::Design(Design { racks: Some(racks), .. }) = &this.stage {
+                    if let Stage::Design(design) = &this.stage
+                        && let Some(racks) = &design.racks
+                    {
                         racks.update(cx, |racks, cx| racks.show_rack(rack.clone(), cx));
                     }
                 }
@@ -1080,12 +1110,14 @@ impl Shell {
         ];
         let drawn = session.clone();
         self.transfer.update(cx, |transfer, cx| transfer.attach(drawn, None, cx));
-        self.stage = Stage::Design(Design {
+        self.stage = Stage::Design(Box::new(Design {
             project: None,
             session,
             diagram,
             joined: false,
             racks: None,
+            running: None,
+            with_services: false,
             showing: Side::Diagram,
             filing: Filing::default(),
             given_up: None,
@@ -1093,7 +1125,7 @@ impl Shell {
             begun_here: false,
             behind: None,
             _events: events,
-        });
+        }));
         self.put_away();
         self.turn_to(side, window, cx);
         match project {
@@ -1109,6 +1141,16 @@ impl Shell {
         design.showing = side;
         match side {
             Side::Diagram => design.diagram.focus_handle(cx).focus(window, cx),
+            Side::Services => {
+                design.with_services = true;
+                if design.running.is_none() {
+                    let session = design.session.clone();
+                    let running = cx.new(|cx| RunningView::new(session, window, cx));
+                    design._events.push(cx.subscribe_in(&running, window, Self::heard_running));
+                    design.running = Some(running);
+                }
+                design.focus_handle(cx).focus(window, cx);
+            }
             Side::Racks => {
                 let session = design.session.clone();
                 let racks = match &design.racks {
@@ -1152,17 +1194,77 @@ impl Shell {
         cx.notify();
     }
 
+    fn heard_running(
+        &mut self,
+        _: &Entity<RunningView>,
+        event: &RunningEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            RunningEvent::GoHome => self.go_home(window, cx),
+            RunningEvent::Save => self.save(&Save, window, cx),
+            RunningEvent::Export => self.export(window, cx),
+            RunningEvent::Compose(on) => self.open_compose(on.clone(), None, window, cx),
+            RunningEvent::ShowDevice(id) => {
+                let Stage::Design(design) = &self.stage else { return };
+                let document = design.session.read(cx).document();
+                let device = document.devices.get(id.as_str());
+                let racked = device.is_some_and(nexmap_engine::topology::is_parked);
+                self.turn_to(if racked { Side::Racks } else { Side::Diagram }, window, cx);
+                self.show_object(id.clone(), window, cx);
+            }
+        }
+    }
+
+    /// Shows what is in a Docker Compose file before any of it is taken in.
+    pub fn open_compose(
+        &mut self,
+        on: Option<nexmap_model::Target>,
+        file: Option<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.is_busy(window, cx) || self.presentation().is_some() {
+            return;
+        }
+        let Stage::Design(design) = &self.stage else { return };
+        let session = design.session.clone();
+        session.update(cx, |session, cx| session.finish_typing(cx));
+        let view = cx.new(|cx| ComposeView::new(session, on, window, cx));
+        let pasted = cx.read_from_clipboard().and_then(|c| c.text()).filter(|t| looks_like_compose(t));
+        view.update(cx, |view, cx| match (file, pasted) {
+            (Some(file), _) => view.read_file(file, cx),
+            // What was copied to be pasted here saves a step.
+            (None, Some(text)) => view.set_text(text, window, cx),
+            _ => {}
+        });
+        let events = vec![
+            self.dismisses(&view, window, cx),
+            cx.subscribe_in(&view, window, |this, _, ComposeAdded(made), window, cx| {
+                this.uncover(window, cx);
+                this.turn_to(Side::Services, window, cx);
+                if let Some(running) = this.running() {
+                    running.update(cx, |running, cx| running.show_added(made, cx));
+                }
+            }),
+        ];
+        self.cover(view, events, window, cx);
+    }
+
     /// Remembers the side on screen, for the next time the project opens.
     fn note_side(&self, cx: &mut Context<Self>) {
-        let Stage::Design(Design { project: Some(project), showing, .. }) = &self.stage else { return };
+        let Stage::Design(design) = &self.stage else { return };
+        let Design { project: Some(project), showing, .. } = &**design else { return };
         let Some(store) = Store::global(cx) else { return };
         let (id, side) = (project.read(cx).id().clone(), *showing);
         // Not knowing it costs one press, so a failure is not worth a word.
         store.read(cx).read(cx, move |library| library.set_side(&id, side)).detach();
     }
 
-    /// The side the design is about, while it is about only one: nothing is on the other,
-    /// and nobody has asked for it.
+    /// Of the diagram and the racks, the one the design is about while it is about only one:
+    /// nothing is on the other, and nobody has asked for it. What runs on the machines is
+    /// beside either.
     pub fn alone(&self, cx: &App) -> Option<Side> {
         let Stage::Design(design) = &self.stage else { return None };
         if design.joined {
@@ -1174,8 +1276,18 @@ impl Shell {
             (true, true) => None,
             (true, false) => Some(Side::Diagram),
             (false, true) => Some(Side::Racks),
-            (false, false) => Some(design.showing),
+            (false, false) => Some(if design.showing == Side::Racks { Side::Racks } else { Side::Diagram }),
         }
+    }
+
+    /// Whether what runs is offered or shown for this design. Those who do not want it turn
+    /// it off in the settings, and see it only where a design has something there.
+    pub(crate) fn has_services(&self, cx: &App) -> (bool, bool) {
+        let Stage::Design(design) = &self.stage else { return (false, false) };
+        let shown = design.showing == Side::Services
+            || design.with_services
+            || !design.session.read(cx).document().services.is_empty();
+        (shown, shown || settings::with(cx, |s| s.services))
     }
 
     /// Lets the rack designer know whether there is a diagram, so that it does not talk of
@@ -1193,7 +1305,10 @@ impl Shell {
     /// two know of each other.
     pub fn add_side(&mut self, side: Side, window: &mut Window, cx: &mut Context<Self>) {
         let Stage::Design(design) = &mut self.stage else { return };
-        design.joined = true;
+        // What runs is no reason to speak of racks, or of a diagram.
+        if side != Side::Services {
+            design.joined = true;
+        }
         self.turn_to(side, window, cx);
     }
 
@@ -1209,6 +1324,14 @@ impl Shell {
     pub fn racks(&self) -> Option<Entity<RackDesigner>> {
         match &self.stage {
             Stage::Design(design) => design.racks.clone(),
+            _ => None,
+        }
+    }
+
+    /// What runs on the machines, once it has been shown.
+    pub fn running(&self) -> Option<Entity<RunningView>> {
+        match &self.stage {
+            Stage::Design(design) => design.running.clone(),
             _ => None,
         }
     }
@@ -1418,6 +1541,10 @@ impl Shell {
             let racks = racks.read(cx);
             return transfer::from_racks(racks.close_up().cloned(), racks.open_schedule());
         }
+        if let (Side::Services, Some(running)) = (design.showing, &design.running) {
+            let arranged = running.read(cx).plan().read(cx).arranged();
+            return Start { kind: Some(transfer::Kind::Plan), arranged, ..Start::default() };
+        }
         let diagram = design.diagram.read(cx);
         let canvas = diagram.canvas().read(cx);
         let projection = match canvas.plane() {
@@ -1455,6 +1582,15 @@ impl Shell {
     /// Files dropped on the window. Projects are opened; anything else is imported
     /// into the open design, one after another.
     pub fn dropped(&mut self, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
+        // A Compose file is no picture and no list of devices.
+        if self.is_open()
+            && let [path] = paths
+            && path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("yml") || e.eq_ignore_ascii_case("yaml"))
+        {
+            return self.open_compose(None, Some(path.clone()), window, cx);
+        }
         let is_project = |path: &PathBuf| path.extension().is_some_and(|e| e.eq_ignore_ascii_case("nexmap"));
         let (projects, others): (Vec<_>, Vec<_>) = paths.iter().cloned().partition(is_project);
         if others.is_empty() {
@@ -1522,6 +1658,8 @@ pub(crate) fn holds(document: &Document, id: &Id) -> bool {
         || document.subnets.contains(id)
         || document.objects.contains(id)
         || document.links.contains(id)
+        || document.services.contains(id)
+        || document.people.contains(id)
 }
 
 /// What to do once a project is open.
@@ -1593,6 +1731,28 @@ fn ask_password(
             )
             .on_ok(open)
     });
+}
+
+/// Something runs on the devices that are to go, and is not to go without a word.
+fn ask_going(
+    session: Entity<Session>,
+    gone: HashSet<Id>,
+    words: &str,
+    rules: bool,
+    window: &mut Window,
+    cx: &mut Context<Shell>,
+) {
+    let document = session.read(cx).document();
+    let title = match gone.iter().filter_map(|id| document.devices.get(id.as_str())).collect::<Vec<_>>() {
+        all if all.len() == 1 => format!("Delete {}?", display_name(all[0])),
+        all => format!("Delete {} devices?", all.len()),
+    };
+    let go = move |_: &mut Shell, cx: &mut Context<Shell>| {
+        if session.update(cx, |session, cx| session.delete_gone(&gone, rules, cx)) {
+            audio::play(Sound::Delete, cx);
+        }
+    };
+    crate::running::plan::confirm(title, words.to_owned(), "Delete", go, window, cx);
 }
 
 /// The design is in no file, and leaving would lose it. That is only for the person to
@@ -1770,6 +1930,7 @@ impl Shell {
             .text_xs()
             .text_color(muted);
         let alone = self.alone(cx);
+        let (services, offered) = self.has_services(cx);
         let design = match &mut self.stage {
             Stage::Design(design) => design,
             Stage::Home { .. } => return bar.child("NexMap"),
@@ -1779,70 +1940,93 @@ impl Shell {
         let document = design.session.read(cx).document().clone();
         let name = document.project.name.clone();
         let logo = design.logo.badge("title-logo", &document, cx.theme().title_bar, (84., 20.), window, cx);
-        let design = &*design;
+        let design_showing = design.showing;
         let bar = bar.children(logo).child(div().min_w_0().max_w(px(260.)).truncate().child(name));
         // The title bar would take a press for the start of a drag.
         let hold = |_: &MouseDownEvent, window: &mut Window, cx: &mut App| {
             window.prevent_default();
             cx.stop_propagation();
         };
-        let glyph = |side: Side| if side == Side::Racks { Icon::Rack } else { Icon::Topology };
-        if alone == Some(design.showing) {
-            let side = design.showing;
-            let (other, words, says) = match side {
-                Side::Diagram => {
-                    (Side::Racks, "Add racks", "Design the racks of this network, in the same project")
-                }
-                Side::Racks => (
-                    Side::Diagram,
-                    "Add a network diagram",
-                    "Draw how this gear is connected, in the same project",
-                ),
+        let glyph = |side: Side| match side {
+            Side::Diagram => Icon::Topology,
+            Side::Racks => Icon::Rack,
+            Side::Services => Icon::Isometric,
+        };
+        let quiet =
+            |id: &'static str, words: String, says: &'static str, other: Side, cx: &mut Context<Self>| {
+                div()
+                    .id(id)
+                    .debug_selector(move || id.into())
+                    .role(Role::Button)
+                    .aria_label(words.clone())
+                    .tab_index(0)
+                    .occlude()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap_1()
+                    .h(px(22.))
+                    .px_2()
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_color(cx.theme().title_bar_border)
+                    .cursor_pointer()
+                    .hover(|el| el.bg(cx.theme().muted).text_color(cx.theme().foreground))
+                    .focus_visible(|el| el.border_color(cx.theme().ring))
+                    .child(icon(Icon::Plus).size(px(11.)))
+                    .child(words)
+                    .tooltip(move |window, cx| component::tooltip::Tooltip::new(says).build(window, cx))
+                    .on_mouse_down(MouseButton::Left, hold)
+                    .on_click(cx.listener(move |this, _, window, cx| this.add_side(other, window, cx)))
             };
-            return bar
-                .child(
-                    div()
-                        .id("designer-name")
-                        .debug_selector(|| "designer-name".into())
-                        .role(Role::Label)
-                        .aria_label(side.label())
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .gap_1p5()
-                        .text_color(cx.theme().foreground)
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(icon(glyph(side)).size(px(13.)))
-                        .child(side.label()),
-                )
-                .child(
-                    div()
-                        .id("add-side")
-                        .debug_selector(|| "add-side".into())
-                        .role(Role::Button)
-                        .aria_label(words)
-                        .tab_index(0)
-                        .occlude()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .gap_1()
-                        .h(px(22.))
-                        .px_2()
-                        .rounded(px(4.))
-                        .border_1()
-                        .border_color(cx.theme().title_bar_border)
-                        .cursor_pointer()
-                        .hover(|el| el.bg(cx.theme().muted).text_color(cx.theme().foreground))
-                        .focus_visible(|el| el.border_color(cx.theme().ring))
-                        .child(icon(Icon::Plus).size(px(11.)))
-                        .child(words)
-                        .tooltip(move |window, cx| component::tooltip::Tooltip::new(says).build(window, cx))
-                        .on_mouse_down(MouseButton::Left, hold)
-                        .on_click(cx.listener(move |this, _, window, cx| this.add_side(other, window, cx))),
-                );
+        const RUNS: &str = "Say what runs on these machines, and see what stops when one fails";
+        // What the design has one of, and what it could have besides.
+        let more = alone.map(|side| match side {
+            Side::Racks => (
+                Side::Diagram,
+                "Add a network diagram",
+                "Draw how this gear is connected, in the same project",
+            ),
+            _ => (Side::Racks, "Add racks", "Design the racks of this network, in the same project"),
+        });
+        if let (Some(side), false) = (alone, services) {
+            let bar = bar.child(
+                div()
+                    .id("designer-name")
+                    .debug_selector(|| "designer-name".into())
+                    .role(Role::Label)
+                    .aria_label(side.label())
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap_1p5()
+                    .text_color(cx.theme().foreground)
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(icon(glyph(side)).size(px(13.)))
+                    .child(side.label()),
+            );
+            let bar = match more {
+                Some((other, words, says)) => bar.child(quiet("add-side", words.into(), says, other, cx)),
+                None => bar,
+            };
+            return if offered {
+                bar.child(quiet("add-services", crate::running::name().into(), RUNS, Side::Services, cx))
+            } else {
+                bar
+            };
         }
-        let sides = [(Side::Diagram, "Diagram", "side-diagram"), (Side::Racks, "Racks", "side-racks")];
+        let mut sides: Vec<(Side, &'static str, &'static str)> = match alone {
+            Some(Side::Racks) => vec![(Side::Racks, "Racks", "side-racks")],
+            Some(_) => vec![(Side::Diagram, "Diagram", "side-diagram")],
+            None => vec![(Side::Diagram, "Diagram", "side-diagram"), (Side::Racks, "Racks", "side-racks")],
+        };
+        if offered {
+            sides.push((Side::Services, crate::running::name(), "side-services"));
+        }
+        let showing = design_showing;
+        // There is no room for a fourth thing in a small window. The menus have it too.
+        let more = more.filter(|_| f32::from(window.viewport_size().width) >= 1000.);
+        let more = more.map(|(other, words, says)| quiet("add-side", words.into(), says, other, cx));
         bar.child(
             div()
                 .id("sides")
@@ -1856,8 +2040,8 @@ impl Shell {
                 .rounded(px(5.))
                 .bg(cx.theme().muted)
                 .on_mouse_down(MouseButton::Left, hold)
-                .children(sides.map(|(side, words, id)| {
-                    let on = design.showing == side;
+                .children(sides.into_iter().map(|(side, words, id)| {
+                    let on = showing == side;
                     let theme = cx.theme();
                     div()
                         .id(id)
@@ -1886,6 +2070,7 @@ impl Shell {
                         .on_click(cx.listener(move |this, _, window, cx| this.turn_to(side, window, cx)))
                 })),
         )
+        .children(more)
     }
 }
 
@@ -1899,8 +2084,9 @@ impl Render for Shell {
             Stage::Starting => div().into_any_element(),
             Stage::Intro { view, .. } => view.clone().into_any_element(),
             Stage::Home { view, .. } => view.clone().into_any_element(),
-            Stage::Design(design) => match (design.showing, &design.racks) {
-                (Side::Racks, Some(racks)) => racks.clone().into_any_element(),
+            Stage::Design(design) => match (design.showing, &design.racks, &design.running) {
+                (Side::Racks, Some(racks), _) => racks.clone().into_any_element(),
+                (Side::Services, _, Some(running)) => running.clone().into_any_element(),
                 _ => design.diagram.clone().into_any_element(),
             },
         };

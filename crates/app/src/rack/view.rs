@@ -345,7 +345,11 @@ impl RackDesigner {
                 Event::Notice(notice) if notice.refused => this.refuse(notice.text.clone(), cx),
                 Event::Notice(notice) => this.say(notice.text.clone(), Tone::Info, cx),
                 // These are for the diagram.
-                Event::Reveal(_) | Event::Propose(_) | Event::Outgrown | Event::Veiled => {}
+                Event::Reveal(_)
+                | Event::Propose(_)
+                | Event::Outgrown
+                | Event::Veiled
+                | Event::Going { .. } => {}
             }),
             cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -1242,6 +1246,13 @@ impl RackDesigner {
             return;
         }
         let count = self.chosen(cx).len();
+        let asked = self.session.update(cx, |s, cx| {
+            let gone = s.deletable();
+            s.takes_services(&gone, false, cx)
+        });
+        if asked {
+            return;
+        }
         if self.session.update(cx, |s, cx| s.delete_selection(cx)) {
             audio::play(Sound::Delete, cx);
             let text =

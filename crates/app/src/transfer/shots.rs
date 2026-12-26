@@ -187,6 +187,10 @@ pub fn shots() -> Vec<Shot> {
         choose(t, cx, |c| (c.label.logo, c.label.stock) = (true, StockPick::Sheet(1)));
     });
     add("logo-safe-copy", WIDE, harbour_logo, Plain, |t, w, cx| open(Kind::SafeCopy, t, w, cx));
+    let runs = nexmap_running::examples::office as fn() -> Document;
+    add("services", WIDE, runs, Plain, |t, w, cx| open(Kind::Plan, t, w, cx));
+    add("services-list", WIDE, runs, Plain, |t, w, cx| open(Kind::Services, t, w, cx));
+    add("services-document", WIDE, runs, Plain, |t, w, cx| open(Kind::Documentation, t, w, cx));
     add("devices", WIDE, harbour, Plain, |t, w, cx| open(Kind::Inventory, t, w, cx));
     add("cables-small", SMALL, harbour, Plain, |t, w, cx| open(Kind::Cables, t, w, cx));
     add("configs", WIDE, harbour, Plain, |t, w, cx| open(Kind::Configs, t, w, cx));
