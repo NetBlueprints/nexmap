@@ -197,6 +197,23 @@ fn every_step_can_be_done_and_goes_on_by_itself(cx: &mut TestAppContext) {
     }
 }
 
+/// The bays of the sample wait for cards, so a card fills one in place of a blank.
+#[gpui_kit::test]
+fn any_part_of_the_list_does_for_the_step_that_asks_for_one(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, |_| {});
+    for part in ["parts-add-psu", "parts-add-nic-2-rj45", "parts-add-nic-2-sfpp"] {
+        bench.take(&NEWS, cx);
+        click(cx, "tour-next");
+        let card = bench.card(cx).unwrap();
+        assert!(!card.read_with(cx, |card, _| card.is_done()));
+        click(cx, part);
+        assert!(card.read_with(cx, |card, _| card.is_done()), "{part}");
+        wait(cx, 5_000);
+        assert_eq!(bench.at(cx), Some(2), "{part}");
+        click(cx, "tour-skip");
+    }
+}
+
 #[gpui_kit::test]
 fn someone_new_is_shown_round_once(cx: &mut TestAppContext) {
     let (bench, cx) = open_as(cx, true, |_| {});
@@ -322,4 +339,52 @@ fn the_sample_has_ports_that_do_not_go_together_and_several_kinds_of_cable() {
         nexmap_rack::joining::marks(&sample).into_values().map(|m| m.colour).collect();
     assert!(kinds.len() >= 3, "{kinds:?}");
     assert!(std::ptr::eq(tour::for_version("0.5.1").unwrap(), &NEWS) && tour::for_version("0.6.0").is_none());
+}
+
+#[gpui_kit::test]
+fn gear_that_waited_for_a_place_counts_and_a_full_rack_is_no_dead_end(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, |_| {});
+    bench.take(&RACKS, cx);
+    press(cx, "alt-enter");
+    let session = bench.shell.read_with(cx, |s, cx| s.diagram().unwrap().read(cx).session().clone());
+    // A switch from the first tour, which has no rack yet.
+    let id = session.update(cx, |s, cx| {
+        let layer = s.document().layers.at(0).unwrap().id.clone();
+        let device = nexmap_model::Device::new(nexmap_model::DeviceType::Switch, 0., 0., layer);
+        let id = device.id.clone();
+        s.edit("Add", cx, |d| drop(d.devices.insert(device)));
+        id
+    });
+    settle(cx);
+    let done = |cx: &mut VisualTestContext| bench.card(cx).unwrap().read_with(cx, |c, _| c.is_done());
+    assert!(!done(cx), "it is not in the rack yet");
+    session.update(cx, |s, cx| {
+        let rack = s.document().racks.ids().next().cloned();
+        s.edit("Place", cx, |d| {
+            d.devices.update(id.as_str(), |d| (d.rack_id, d.ru) = (rack, Some(2)));
+        });
+    });
+    settle(cx);
+    assert!(done(cx));
+
+    // The same step in a rack with no unit free.
+    press(cx, "escape");
+    bench.take(&RACKS, cx);
+    press(cx, "alt-enter");
+    let session = bench.shell.read_with(cx, |s, cx| s.diagram().unwrap().read(cx).session().clone());
+    session.update(cx, |s, cx| {
+        s.edit("Fill", cx, |d| {
+            let rack = d.racks.at(0).unwrap().clone();
+            let gear = nexmap_rack::catalogue::gear("sw-8").unwrap();
+            for ru in 1..=rack.ru_height {
+                let _ = nexmap_rack::placement::mount_new(d, gear, rack.id.as_str(), &gear.slot(ru, 1));
+            }
+        });
+    });
+    press(cx, "alt-enter");
+    click(cx, "tour-back");
+    assert!(!done(cx));
+    click(cx, "tour-act");
+    assert!(done(cx));
+    session.read_with(cx, |s, _| assert_eq!(s.document().racks.len(), 2));
 }

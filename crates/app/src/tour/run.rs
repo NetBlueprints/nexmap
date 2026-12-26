@@ -85,9 +85,12 @@ impl Shell {
         Facts {
             selected: session.selection().len(),
             devices: document.devices.len(),
+            racked: document.devices.iter().filter(|d| d.rack_id.is_some()).count(),
+            rack_full: racks.is_some_and(|r| r.is_full()),
             links: document.links.len(),
             cables: document.rack_cables.len(),
-            parts: document.devices.iter().map(|d| d.parts.len()).sum(),
+            // A card that goes in an empty bay takes the place of a blank, so blanks do not count.
+            parts: document.devices.iter().flat_map(|d| &d.parts).filter(|p| !p.is_empty()).count(),
             failed: diagram.failures(cx),
             checks_open: diagram.panel().read(cx).is_open(Tab::Checks),
             parts_open: self.front.over().is_some_and(|view| view.downcast::<PartsEditor>().is_ok()),
@@ -341,6 +344,11 @@ pub(super) fn open_rack_library(shell: &mut Shell, _: &mut Window, cx: Cx) {
 }
 
 pub(super) fn mount_gear(shell: &mut Shell, _: &mut Window, cx: Cx) {
+    if shell.racks().is_some_and(|r| r.read(cx).is_full()) {
+        // As the step says: another rack, and then something in it.
+        let kind = nexmap_rack::rooms::empty_kinds().into_iter().next();
+        kind.into_iter().for_each(|kind| racks(shell, cx, |racks, cx| racks.add_rack(kind, cx)));
+    }
     let Some(rack) = shell.racks().and_then(|r| r.read(cx).current_rack().cloned()) else { return };
     let Some(gear) = nexmap_rack::catalogue::gear("sw-8") else { return };
     let Stage::Design(design) = &shell.stage else { return };

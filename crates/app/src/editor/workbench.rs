@@ -294,7 +294,9 @@ impl Workbench {
 
     /// Shows a few words for a moment.
     pub fn say(&mut self, notice: Notice, cx: &mut Context<Self>) {
-        audio::play(if notice.refused { Sound::Error } else { Sound::Success }, cx);
+        if !notice.remark {
+            audio::play(if notice.refused { Sound::Error } else { Sound::Success }, cx);
+        }
         let gone = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_secs(6)).await;
             let _ = this.update(cx, |this, cx| {
@@ -318,7 +320,7 @@ impl Workbench {
             [device] => cx.emit(WorkbenchEvent::AddTask(device.clone())),
             _ => {
                 let text = "Select one device to add a task about it.";
-                self.say(Notice { text: text.into(), refused: true }, cx);
+                self.say(Notice::refused(text), cx);
             }
         }
     }
@@ -329,7 +331,7 @@ impl Workbench {
             [device] => cx.emit(WorkbenchEvent::EditPorts(device.clone())),
             _ => {
                 let text = "Select one device to open its ports and parts.";
-                self.say(Notice { text: text.into(), refused: true }, cx);
+                self.say(Notice::refused(text), cx);
             }
         }
     }
@@ -339,7 +341,7 @@ impl Workbench {
         if !takes.is_empty() && !takes.contains(&true) {
             let text =
                 "What is selected takes no configuration. Switches, routers, firewalls and the like do.";
-            return self.say(Notice { text: text.into(), refused: true }, cx);
+            return self.say(Notice::refused(text), cx);
         }
         cx.emit(WorkbenchEvent::Configs);
     }
@@ -528,7 +530,7 @@ impl Workbench {
             let text =
                 "No device says where it is yet. Add your sites under Places, then put devices in them.";
             self.open_tab(Tab::Places, cx);
-            return self.say(Notice { text: text.into(), refused: true }, cx);
+            return self.say(Notice::refused(text), cx);
         }
         // All of it moves, so all of it is shown.
         self.session.update(cx, |session, cx| session.leave_focus(cx));
@@ -648,7 +650,7 @@ impl Workbench {
             }
         });
         if !added.is_empty() {
-            self.say(Notice { text: format!("{name} is beside your design.").into(), refused: false }, cx);
+            self.say(Notice::done(format!("{name} is beside your design.")), cx);
         }
     }
 
@@ -663,8 +665,11 @@ impl Workbench {
             })
         });
         self.open_tab(Tab::Rules, cx);
-        let text = if changed { format!("Added: {words}") } else { "That rule is already here.".into() };
-        self.say(Notice { text: text.into(), refused: false }, cx);
+        let notice = match changed {
+            true => Notice::done(format!("Added: {words}")),
+            false => Notice::remark("That rule is already here."),
+        };
+        self.say(notice, cx);
     }
 
     fn save_state(&self, cx: &App) -> (Tone, SharedString) {
@@ -1032,11 +1037,16 @@ impl Workbench {
             .when(selected > 0, |el| {
                 el.child(div().text_color(theme.foreground).child(format!("{selected} selected")))
             })
-            .child(div().font_family(MONO).child(format!(
-                "{} · {}",
-                count(document.devices.len(), "device"),
-                count(document.links.len(), "link")
-            )))
+            .child(div().font_family(MONO).child({
+                // What is only in the racks would be looked for here in vain.
+                let racked = document.devices.iter().filter(|d| d.is_parked()).count();
+                let drawn = count(document.devices.len() - racked, "device");
+                let links = count(document.links.len(), "link");
+                match racked {
+                    0 => format!("{drawn} · {links}"),
+                    n => format!("{drawn} · {links} · {n} more in the racks"),
+                }
+            }))
     }
 
     /// The edge of a panel, which can be dragged, or moved with the arrow keys.
@@ -1103,7 +1113,11 @@ impl Workbench {
 
     fn toast(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (notice, _) = self.notice.as_ref()?;
-        let tone = if notice.refused { Tone::Bad } else { Tone::Good };
+        let (tone, glyph) = match notice {
+            Notice { refused: true, .. } => (Tone::Bad, Icon::Error),
+            Notice { remark: true, .. } => (Tone::Info, Icon::Info),
+            _ => (Tone::Good, Icon::Success),
+        };
         let colour = tone.colour(cx);
         Some(
             div()
@@ -1127,11 +1141,7 @@ impl Workbench {
                         .py_1p5()
                         .border_color(colour.opacity(0.45))
                         .text_sm()
-                        .child(
-                            icon(if notice.refused { Icon::Error } else { Icon::Success })
-                                .small()
-                                .text_color(colour),
-                        )
+                        .child(icon(glyph).small().text_color(colour))
                         .child(div().min_w_0().child(notice.text.clone()))
                         .when(notice.refused && self.session.read(cx).has_refused(), |el| {
                             el.child(
@@ -1323,7 +1333,7 @@ impl Render for Workbench {
                 if this.analysis.read(cx).violations.is_empty() {
                     let kept = nexmap_engine::rules::has_rules(this.session.read(cx).document());
                     let text = if kept { "Every rule is kept." } else { "There are no rules yet." };
-                    return this.say(Notice { text: text.into(), refused: false }, cx);
+                    return this.say(Notice::remark(text), cx);
                 }
                 this.propose(Ask::AllRules, window, cx);
             }))
@@ -1337,8 +1347,8 @@ impl Render for Workbench {
             }))
             .on_action(cx.listener(|this, _: &KeepView, _, cx| {
                 this.save_view(cx);
-                let text = "This view is kept. Find it under Views.".into();
-                this.say(Notice { text, refused: false }, cx);
+                let text = "This view is kept. Find it under Views.";
+                this.say(Notice::done(text), cx);
             }))
             .on_action(cx.listener(|this, _: &NoColours, _, cx| this.colour_by(None, cx)))
             .on_action(cx.listener(|this, _: &ColourByVlan, _, cx| {

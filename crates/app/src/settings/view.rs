@@ -377,7 +377,7 @@ impl SettingsView {
                     })
                     .await
                 }
-                Ok(Err(error)) => (Tone::Bad, format!("The save dialog could not be opened. {error}")),
+                Ok(Err(error)) => (Tone::Bad, transfer::no_dialog(&error)),
                 Ok(Ok(None)) | Err(_) => return,
             };
             let _ = this.update(cx, |this, cx| {
@@ -405,7 +405,7 @@ impl SettingsView {
                     }
                 }
                 Ok(Err(error)) => {
-                    let words = format!("The file chooser could not be opened. {error}");
+                    let words = transfer::no_dialog(&error);
                     this.file = Some((Tone::Bad, words.into()));
                     cx.notify();
                 }

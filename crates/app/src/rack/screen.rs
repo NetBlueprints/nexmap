@@ -50,7 +50,8 @@ impl RackDesigner {
         let (border, muted) = (theme.border, theme.muted_foreground);
         let roomy = width >= 1240.;
         // Large text in a small window. Save must not go over the edge.
-        let tight = width / crate::settings::with(cx, |s| s.text.scale()) < 900.;
+        let scale = crate::settings::with(cx, |s| s.text.scale());
+        let tight = width / scale < 900.;
         let empty = self.is_bare();
         let (library, inspector) = self.panels(width);
         let this = cx.entity().downgrade();
@@ -73,7 +74,7 @@ impl RackDesigner {
         let redo = self.session.read(cx).editor().redo_label().is_some();
         // The field is as wide as the name, so the unsaved mark stays beside it.
         let letters = self.document().project.name.chars().count() as f32;
-        let name_width = (letters * 7.6 + 20.).clamp(76., if roomy { 210. } else { 112. });
+        let name_width = (letters * 7.6 + 20.).clamp(76., if tight { 112. } else { 240. });
 
         div()
             .flex()
@@ -110,12 +111,16 @@ impl RackDesigner {
             )
             .when(!empty, |el| {
                 el.child(div().w(px(1.)).h(px(20.)).mx_1().bg(border))
-                    .child(tool("rack-library-toggle", Icon::SidebarLeft, "Gear library", library).on_click(
-                        cx.listener(move |this, _, _, cx| {
-                            this.library_open = Some(!library);
-                            cx.notify();
-                        }),
-                    ))
+                    .child(
+                        tool("rack-library-toggle", Icon::SidebarLeft, "Gear library", library)
+                            .debug_selector(|| "rack-library-toggle".into())
+                            // Put away in a small window, it says where the gear is.
+                            .when(!library && (!tight || scale <= 1.), |b| b.label("Gear"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.library_open = Some(!library);
+                                cx.notify();
+                            })),
+                    )
                     .child(segments(
                         "rack-view",
                         "View",
@@ -442,7 +447,33 @@ impl RackDesigner {
                         .flex_1(),
                     )
                     .when(count > 0, |el| {
-                        el.child(crate::ui::badge(crate::ui::Tone::Warning, count.to_string(), cx))
+                        let badge = crate::ui::badge(crate::ui::Tone::Warning, count.to_string(), cx);
+                        if self.tab == Tab::Checks {
+                            return el.child(badge);
+                        }
+                        let words = match count {
+                            1 => "Show the 1 thing worth a look".into(),
+                            n => format!("Show the {n} things worth a look"),
+                        };
+                        let spark = crate::theme::Signal::of(cx).spark;
+                        el.child(
+                            badge
+                                .id("rack-findings")
+                                .debug_selector(|| "rack-findings".into())
+                                .role(Role::Button)
+                                .aria_label(words.clone())
+                                .tab_index(0)
+                                .cursor_pointer()
+                                .hover(|el| el.border_color(crate::ui::Tone::Warning.colour(cx)))
+                                .focus_visible(|el| el.border_color(spark))
+                                .tooltip(move |window, cx| {
+                                    component::tooltip::Tooltip::new(words.clone()).build(window, cx)
+                                })
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.tab = Tab::Checks;
+                                    cx.notify();
+                                })),
+                        )
                     }),
             )
             .child(
@@ -509,8 +540,9 @@ impl Render for RackDesigner {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_fields(window, cx);
         self.attend_question(window, cx);
-        let measured = f32::from(self.root.get().size.width);
-        let width = if measured > 0. { measured } else { f32::from(window.viewport_size().width) };
+        // It fills the window. What was measured is a frame old, and after a change of the scale
+        // or the size it can stay so for good, with the buttons past the edge.
+        let width = f32::from(window.viewport_size().width);
         let (library, inspector) = self.panels(width);
         let empty = self.is_bare();
         let border = cx.theme().border;

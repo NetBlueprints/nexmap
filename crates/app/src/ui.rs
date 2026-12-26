@@ -54,13 +54,14 @@ pub fn card(cx: &App) -> Div {
     div().border_1().border_color(cx.theme().border).bg(cx.theme().background).rounded(cx.theme().radius)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tone {
     Good,
     Fair,
     Warning,
     Bad,
     Info,
+    #[default]
     Neutral,
 }
 

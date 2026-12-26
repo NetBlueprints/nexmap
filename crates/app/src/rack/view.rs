@@ -263,6 +263,9 @@ pub struct RackDesigner {
     /// The end of a cable that the next port chosen is for.
     pub(super) moving: Option<Moving>,
     pub(super) cable_tool: bool,
+    /// Gear without ports as it will be once a cable goes to it. They get theirs in the step
+    /// that adds the cable.
+    pub(super) outfits: RefCell<HashMap<Id, Device>>,
     /// The cable just made, with the pairs that could follow it.
     pub(super) run: Option<Run>,
     /// The chosen note on the rack's drawing.
@@ -397,6 +400,7 @@ impl RackDesigner {
             cable_from: None,
             moving: None,
             cable_tool: false,
+            outfits: RefCell::default(),
             run: None,
             note: None,
             writing: None,
@@ -620,6 +624,11 @@ impl RackDesigner {
             });
         });
         cx.notify();
+    }
+
+    /// What the designer says at the foot of the stage. Used by tests.
+    pub fn notice_words(&self) -> Option<SharedString> {
+        self.notice.as_ref().map(|n| n.text.clone())
     }
 
     pub(super) fn say_done(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
@@ -1134,6 +1143,14 @@ impl RackDesigner {
         if matches!(placing.what, What::Gear(_)) {
             self.edited(cx);
             self.session.update(cx, |s, cx| s.select(HashSet::from([id]), false, cx));
+        } else if self.space.on {
+            // Many mean to turn the view, and at an angle a move is easy to miss.
+            let name = self.floor.device(&id).map(|d| d.name.clone()).unwrap_or_default();
+            let (units, side) = (ghost.slot.units(), ghost.slot.side);
+            self.say_done(
+                format!("Moved {name} to {units}, {side}. To turn the view, drag beside the rack."),
+                cx,
+            );
         }
         true
     }
@@ -1262,15 +1279,22 @@ impl RackDesigner {
 
     // ---- cables ----------------------------------------------------------
 
+    /// The design with ports on the gear at these ends that had none.
+    pub(super) fn fitted_out<'a>(&self, ends: impl IntoIterator<Item = &'a PortRef>) -> Document {
+        let mut document = self.document().clone();
+        fit_out(&mut document, &self.outfits.borrow(), ends);
+        document
+    }
+
     /// Whether a cable may join two ports, and if not, why.
     pub(super) fn may_connect(&self, a: &PortRef, b: &PortRef) -> Result<(), String> {
-        check_connect(self.document(), a, b).map_err(|e| e.to_string())
+        check_connect(&self.fitted_out([a, b]), a, b).map_err(|e| e.to_string())
     }
 
     pub fn connect(&mut self, a: PortRef, b: PortRef, cx: &mut Context<Self>) -> Option<Id> {
         self.cable_from = None;
         self.moving = None;
-        if let Err(why) = check_connect(self.document(), &a, &b) {
+        if let Err(why) = check_connect(&self.fitted_out([&a, &b]), &a, &b) {
             self.refuse(why.to_string(), cx);
             return None;
         }
@@ -1345,7 +1369,10 @@ impl RackDesigner {
 
     /// "sw-01 Gi1/0/1"
     pub(super) fn port_name(&self, port: &PortRef) -> (SharedString, SharedString) {
-        let device = self.floor.device(&port.device_id);
+        let outfits = self.outfits.borrow();
+        let device = self.floor.device(&port.device_id).map(|d| outfits.get(&d.id).unwrap_or(d));
+        let device = device.filter(|d| d.interface(port.iface_id.as_str()).is_some());
+        let device = device.or_else(|| self.floor.device(&port.device_id));
         let name = device.map_or("missing device".into(), |d| d.name.clone());
         let port = device
             .and_then(|d| d.interface(port.iface_id.as_str()))
@@ -1547,6 +1574,31 @@ impl RackDesigner {
         }
         (tints, legend)
     }
+}
+
+/// Gives gear its usual ports, where a cable is to go in one of them. Returns what got them.
+pub(super) fn fit_out<'a>(
+    document: &mut Document,
+    outfits: &HashMap<Id, Device>,
+    ends: impl IntoIterator<Item = &'a PortRef>,
+) -> Vec<Id> {
+    let mut given = Vec::new();
+    for end in ends {
+        let Some(outfit) = outfits.get(&end.device_id) else { continue };
+        let bare = document.devices.get(end.device_id.as_str()).is_some_and(is_bare_gear);
+        if bare && outfit.interface(end.iface_id.as_str()).is_some() {
+            document.devices.update(end.device_id.as_str(), |d| {
+                (d.interfaces, d.parts) = (outfit.interfaces.clone(), outfit.parts.clone());
+            });
+            given.push(end.device_id.clone());
+        }
+    }
+    given
+}
+
+/// Drawn, with nothing said about its ports.
+pub(super) fn is_bare_gear(device: &Device) -> bool {
+    device.interfaces.is_empty() && device.parts.is_empty()
 }
 
 /// Whether there is one rack and nothing else to see, so that it is shown close up.

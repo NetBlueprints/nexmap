@@ -112,6 +112,29 @@ pub fn system_revisited(cx: &mut App) {
     }
 }
 
+/// Takes over what another window changed meanwhile. Each window is a program of its own,
+/// and would otherwise go on in the old colours, and write the old settings back.
+pub fn revisited(cx: &mut App) {
+    let Some(store) = Store::global(cx) else { return };
+    let before = get(cx);
+    let found = store.read(cx).read(cx, |library| read(library));
+    cx.spawn(async move |cx| {
+        let Ok(stored) = found.await else { return };
+        cx.update(|cx| {
+            let held = cx.default_global::<Held>();
+            // What was changed here in the meantime is newer than what was read.
+            let ours = held.leaving.lock().unwrap_or_else(PoisonError::into_inner).is_some();
+            if stored.1.is_some() && held.known && !ours && held.now == before {
+                let settings = Settings::read(stored.0.as_ref(), stored.1.as_ref());
+                if settings != before {
+                    set(settings, cx);
+                }
+            }
+        });
+    })
+    .detach();
+}
+
 /// Takes over settings from elsewhere, such as a file, and keeps them.
 pub fn replace(settings: Settings, cx: &mut App) {
     change(cx, |now| *now = settings);

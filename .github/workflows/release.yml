@@ -141,11 +141,40 @@ jobs:
           "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" //DVersion="${{ steps.version.outputs.version }}" \
             //DBinary="$(cygpath -w "$PWD/target/release/nexmap.exe")" \
             //DOut="$(cygpath -w "$PWD/dist")" packaging/windows/nexmap.iss
+      # For the Store's package, which has to hold the same program as the installer.
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with: { name: program-Windows, path: target/release/nexmap.exe, if-no-files-found: error }
       - uses: actions/upload-artifact@v4
         with:
           name: nexmap-${{ runner.os }}-${{ runner.arch }}
           path: dist/*
           if-no-files-found: error
+
+  # For the Microsoft Store, where a person uploads it: see docs/RELEASING.md. It is not signed,
+  # as the Store does that, so it is no use to anybody else and stays out of the release.
+  # Nothing waits for it either.
+  store:
+    name: Microsoft Store
+    needs: package
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: windows-2022
+    timeout-minutes: 15
+    defaults:
+      run: { shell: bash }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: program-Windows, path: program }
+      - name: Make the package and check it
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          release=""
+          # A version that goes out needs the names from Partner Center.
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then release=--release; fi
+          python packaging/windows/store/package.py make program/nexmap.exe "$version" store $release
+      - uses: actions/upload-artifact@v4
+        with: { name: store-Windows-X64, path: store/*, if-no-files-found: error }
 
   # Apart from the others, because it needs newer tools than they are built with.
   flatpak:

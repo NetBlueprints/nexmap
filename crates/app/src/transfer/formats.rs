@@ -713,25 +713,26 @@ pub fn preview(design: &Document) -> Result<Option<Shown>, String> {
 }
 
 fn sketch_racks(design: &Document, choices: &Choices) -> Result<Shown, String> {
-    let reach = choices.covers();
-    // The first rack stands for them all on a page, as each has a page of its own. So does
-    // the first area.
-    let paged = choices.kind == Kind::InstallPacket || choices.rack_picture == RackPicture::Pdf;
-    let fleet = Fleet::new(design);
-    let first = match fleet.areas().iter().find(|a| !a.racks.is_empty()) {
-        Some(area) => Some(Reach::Area(area.place.clone())),
-        None => fleet.racks().first().map(|r| Reach::Rack(r.id.clone())),
-    };
-    let reach = match (reach, first) {
-        (Reach::All, Some(first)) if paged => first,
-        (reach, _) => reach,
-    };
-    let options =
-        if choices.kind == Kind::InstallPacket { ElevationOptions::default() } else { choices.elevation() };
+    let (reach, options) = (choices.covers(), choices.elevation());
     let view = racks::elevation(design, racked(&reach), &options).view;
     let scale = (PREVIEW / view.width.max(view.height).max(1.)).clamp(0.01, 2.);
     let export = racks::elevation_png(design, racked(&reach), &options, scale).map_err(|e| e.to_string())?;
     Shown::png(export.bytes).ok_or_else(|| "The preview could not be drawn.".into())
+}
+
+/// The page of the first rack as it is in the file, and its share of width to height.
+fn rack_page(design: &Document, choices: &Choices) -> Result<(Shown, Option<f32>), String> {
+    let options = match choices.kind {
+        Kind::InstallPacket => ElevationOptions::default(),
+        _ => choices.elevation(),
+    };
+    let reach = choices.covers();
+    let made = racks::elevation_preview(design, racked(&reach), &options, choices.paper, PREVIEW)
+        .map_err(|e| e.to_string())?;
+    let shown = made.and_then(|(png, turned)| Some((Shown::png(png)?, turned)));
+    let (shown, landscape) = shown.ok_or("The preview could not be drawn.")?;
+    let (width, height) = Page { paper: choices.paper, landscape }.size();
+    Ok((shown, Some((width / height) as f32)))
 }
 
 /// Makes what is shown before the file is saved.
@@ -768,17 +769,21 @@ pub fn view(design: &Document, choices: &Choices) -> Result<View, String> {
         }
         Kind::RackDrawing => {
             let paged = choices.rack_picture == RackPicture::Pdf;
+            let (shown, paper) =
+                if paged { rack_page(design, choices)? } else { (sketch_racks(design, choices)?, None) };
+            // With one rack there is no more to say.
+            let more = !matches!(choices.covers(), Reach::Rack(_)) && design.racks.len() > 1;
             View::Picture {
-                shown: sketch_racks(design, choices)?,
-                paper: if paged { shape(true) } else { None },
-                caption: paged.then_some("The first page. Each rack has one of its own."),
+                shown,
+                paper,
+                caption: (paged && more).then_some("The first rack. Each has a page of its own."),
             }
         }
-        Kind::InstallPacket => View::Picture {
-            shown: sketch_racks(design, choices)?,
-            paper: shape(true),
-            caption: Some("The first page. Cables, power cords and outlets follow as tables."),
-        },
+        Kind::InstallPacket => {
+            let (shown, paper) = rack_page(design, choices)?;
+            let caption = Some("The first rack. Cables, power cords and outlets follow as tables.");
+            View::Picture { shown, paper, caption }
+        }
         Kind::Documentation if choices.markdown => {
             let text = document::markdown(design, choices.stamp());
             let text = String::from_utf8_lossy(&text.bytes).into_owned();

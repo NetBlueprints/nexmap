@@ -4752,6 +4752,9 @@ dependencies = [
  "time",
  "ttf-parser",
  "url",
+ "uuid",
+ "wayland-client",
+ "wayland-protocols",
  "windows-sys 0.61.2",
  "winresource",
  "zeroize",
@@ -4905,6 +4908,7 @@ dependencies = [
  "ureq",
  "url",
  "windows-registry 0.6.1",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

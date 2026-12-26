@@ -10,6 +10,7 @@ use gpui_kit::{
 };
 use nexmap_art::Icon;
 
+use super::library::fit;
 use crate::{assets::icon, theme::MONO};
 
 pub struct Choice {
@@ -96,9 +97,9 @@ impl Picker {
                 let title = c.title.to_lowercase();
                 let detail = c.detail.to_lowercase();
                 let hit = |w: &&str| title.contains(*w) || detail.contains(*w) || c.also.contains(*w);
-                // What starts with the text typed comes first.
                 let offered = !(c.deep && words.is_empty());
-                (offered && words.iter().all(hit)).then(|| (u8::from(!title.starts_with(typed.trim())), i))
+                // What is called just that comes first.
+                (offered && words.iter().all(hit)).then(|| (fit(&c.title, &c.also, typed.trim()), i))
             })
             .collect();
         found.sort();

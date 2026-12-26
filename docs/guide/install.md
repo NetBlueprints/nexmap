@@ -1,6 +1,6 @@
 # Install NexMap
 
-Get the newest version from the [download page](https://github.com/NetBlueprints/nexmap/releases/latest). It is free, and there is no account to make.
+Get the newest version from the [download page](https://github.com/NetBlueprints/nexmap/releases/latest), or on Windows from the [Microsoft Store](#from-the-microsoft-store). It is free, and there is no account to make.
 
 ## Pick the right file
 
@@ -18,9 +18,20 @@ The names of the files hold the version, such as `nexmap-0.5.0-windows-x86_64-se
 
 On Linux there are files for `x86_64` (Intel and AMD) and `aarch64` (ARM). The Arch package is for `x86_64` only. The AppImage and the archive need the C library (glibc) 2.35 or newer, as in Ubuntu 22.04.
 
-NexMap draws with the graphics card. Windows can do without one, a little slower. On Linux that takes a Vulkan driver, which most systems have. If the window stays empty or does not open, see [Troubleshooting](troubleshooting.md#nexmap-does-not-open).
+NexMap draws with the graphics card, and can do without one, a little slower. On Linux it uses Vulkan, or OpenGL where there is no Vulkan driver. If the window stays empty or does not open, see [Troubleshooting](troubleshooting.md#nexmap-does-not-open).
 
 ## Windows
+
+### From the Microsoft Store
+
+1. Open **Microsoft Store** from the Start menu and search for **NexMap**, by Net Blueprints.
+2. Choose **Get**. There is no warning and no question for an administrator.
+
+NexMap is then in the Start menu, `.nexmap` files open with it, and the Store brings new versions by itself. The Store counts one higher in front: version 0.5.0 is 1.5.0 there. **Help**, **About** has NexMap's own number.
+
+It is the same app as the one below. You can change from one to the other, or have both: see [The Store and the installer](update.md#the-store-and-the-installer).
+
+### With the installer
 
 1. Edge may say that the file **isn't commonly downloaded**, because the installer is not signed yet. Point at the file in the list of downloads and choose the three dots, then **Keep**. Choose the arrow beside **Delete**, then **Keep anyway**.
 2. Open the `.exe` file. If you used another browser, Windows may say **Windows protected your PC**. Choose **More info**, then **Run anyway**.
@@ -43,9 +54,11 @@ Install the file you downloaded with your package tool. Change the name to that 
 ```sh
 sudo apt install ./nexmap-0.5.0-linux-x86_64.deb
 sudo dnf install ./nexmap-0.5.0-linux-x86_64.rpm
-sudo zypper install ./nexmap-0.5.0-linux-x86_64.rpm
+sudo zypper install --allow-unsigned-rpm ./nexmap-0.5.0-linux-x86_64.rpm
 sudo pacman -U nexmap-0.5.0-linux-x86_64.pkg.tar.zst
 ```
+
+The packages are not signed yet. openSUSE refuses those unless you say `--allow-unsigned-rpm`. Without it, zypper says **Package header is not signed!** and asks **Abort, retry, ignore?**, and only `i` goes on. You can [check the download](#check-the-download) first.
 
 The app is then in your menu, `.nexmap` files open with it, and `nexmap` works in a terminal.
 
@@ -58,6 +71,8 @@ chmod +x nexmap-0.5.0-linux-x86_64.AppImage
 ./nexmap-0.5.0-linux-x86_64.AppImage
 ```
 
+Nothing is installed, so NexMap is not in your menu and `.nexmap` files do not open with it. Some docks, such as that of GNOME, show a plain icon for the same reason.
+
 ## Flatpak
 
 ```sh
@@ -65,7 +80,7 @@ flatpak install ./nexmap-0.5.0-linux-x86_64.flatpak
 flatpak run xyz.nexmap.NexMap
 ```
 
-The Flatpak is closed off more than the others. It has no network at all, so it cannot look for new versions: get them from the download page. It can see your Documents folder. Files elsewhere reach it only through the system's own file chooser.
+The Flatpak is closed off more than the others. It has no network at all, so it cannot look for new versions: get them from the download page. It can see your Documents folder. Files elsewhere reach it only through the system's own file chooser. NexMap cannot see which folder that was, so it says **In the folder you chose** after an export.
 
 ## Check the download
 

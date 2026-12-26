@@ -15,7 +15,7 @@ pub(crate) const FILE: &str = "catalogue.sqlite";
 
 /// Each step takes the catalogue from one version to the next. Never edit one
 /// that has shipped: add another, as docs/FORMAT.md says.
-const MIGRATIONS: &[&str] = &["
+pub(crate) const MIGRATIONS: &[&str] = &["
 CREATE TABLE folders (
     id TEXT PRIMARY KEY,
     parent_id TEXT REFERENCES folders(id),
@@ -211,7 +211,7 @@ fn migrate(conn: &mut Connection, steps: &[&str]) -> Result<usize> {
 
 /// Version bodies are left out: they can be large, and damage there costs one
 /// version rather than the whole catalogue.
-fn check(conn: &Connection) -> Result<()> {
+pub(crate) fn check(conn: &Connection) -> Result<()> {
     for table in
         ["folders", "projects", "tags", "project_tags", "tasks", "milestones", "versions", "settings"]
     {

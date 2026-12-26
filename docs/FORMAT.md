@@ -138,7 +138,11 @@ Its `settings` table also has a row for each project without a password, called 
 the project's id: which side the person was on last, whether there is anything on the diagram
 and in the racks, and how many rack units are used. All but the side is worked out from the
 file, and again whenever the file is not the one it was worked out from. So versions that do
-not know these rows, 0.3.0 and before, lose nothing by them and need no new step. **Settings**
+not know these rows, 0.3.0 and before, lose nothing by them and need no new step.
+On Windows two NexMaps may share one catalogue, from the Store and from the installer, and an
+older one may have a list of its own that is merged in: see
+[`shared.rs`](../crates/library/src/shared.rs). A new step in `MIGRATIONS` that adds a table or a
+column has to be told to `merge` there. **Settings**
 have a form of their own, with `FORM` and `STEPS` in
 [`values.rs`](../crates/app/src/settings/values.rs), and `minReader` works for them too.
 They also say which tours were shown. Settings that do not say so are from someone who knew

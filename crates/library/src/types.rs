@@ -458,6 +458,8 @@ pub struct Saved {
     /// Set when the file was in an older format until now, or had been repaired to open:
     /// where a copy of it is, exactly as it was. Say so.
     pub original: Option<PathBuf>,
+    /// Set when the project got its first real name, and its file got it too: where it is now.
+    pub renamed: Option<PathBuf>,
 }
 
 /// A catalogue kept from before it was replaced or upgraded. It holds whatever it held

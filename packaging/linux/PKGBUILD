@@ -7,7 +7,7 @@ pkgdesc='Draw your network and see it think: a private, offline network and rack
 arch=(x86_64)
 url='https://github.com/NetBlueprints/nexmap'
 license=(MIT OFL-1.1)
-depends=(alsa-lib gcc-libs glibc hicolor-icon-theme libxcb libxkbcommon libxkbcommon-x11 vulkan-icd-loader)
+depends=(alsa-lib desktop-file-utils gcc-libs glibc hicolor-icon-theme libxcb libxkbcommon libxkbcommon-x11 shared-mime-info vulkan-icd-loader)
 optdepends=('vulkan-driver: draws the interface'
             'xdg-desktop-portal: file dialogs')
 options=(!strip !debug)

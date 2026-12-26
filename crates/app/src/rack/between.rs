@@ -106,7 +106,7 @@ impl RackDesigner {
         key: Option<&'static str>,
         cx: &mut Context<Self>,
     ) -> Option<Vec<Id>> {
-        let document = self.document().clone();
+        let document = self.fitted_out(pairs.iter().flat_map(|(a, b)| [a, b]));
         if key.is_none() {
             // The first pair that needs something speaks for the rest: a run is of one kind.
             let first = pairs.iter().find(|(a, b)| {
@@ -135,7 +135,9 @@ impl RackDesigner {
         let last = pairs.last().cloned()?;
         let (colour, by_kind, unit) = (self.cable_colour.clone(), self.new_colours(cx), self.unit);
         let step = if pairs.len() == 1 { "Connect ports" } else { "Connect several ports" };
+        let (outfits, mut given) = (self.outfits.borrow().clone(), Vec::new());
         let made = self.attempt(step, cx, |d| {
+            given = super::view::fit_out(d, &outfits, pairs.iter().flat_map(|(a, b)| [a, b]));
             let done = match pairs.as_slice() {
                 [(a, b)] => join_one(d, a, b, key, &colour, unit)?,
                 many => join_many(d, many, key, &colour, unit)?,
@@ -161,7 +163,19 @@ impl RackDesigner {
         if joined(&last.0, &last.1) {
             self.start_run(last.0, last.1, key);
         }
+        self.notice = None;
         self.tell(&made, pairs.len(), cx);
+        if self.notice.is_none()
+            && let Some(name) = given.first().and_then(|id| self.floor.device(id)).map(|d| d.name.clone())
+        {
+            let who = if given.len() > 1 { format!("{name} and the other end") } else { name };
+            self.say_done(
+                format!(
+                    "Connected. {who} got the usual ports of its kind. To change them, choose it and press E."
+                ),
+                cx,
+            );
+        }
         Some(made.cables)
     }
 
@@ -284,7 +298,7 @@ impl RackDesigner {
     /// Asks what goes in between before an end of a cable moves to a port that needs it.
     /// Returns whether there is a question.
     pub(super) fn ask_to_move(&mut self, moving: &Moving, to: &PortRef, cx: &mut Context<Self>) -> bool {
-        let document = self.document().clone();
+        let document = self.fitted_out([to]);
         let Some(cable) = document.rack_cables.get(moving.cable.as_str()) else { return false };
         let far = moving.plug.of(cable).1.clone();
         // Where the cable alone is right it keeps what it is.
@@ -330,7 +344,9 @@ impl RackDesigner {
             For::Settle(ways) => self.settle_with(&ways, Some(key), keep, cx),
             For::Move { moving, to } => {
                 let unit = self.unit;
+                let outfits = self.outfits.borrow().clone();
                 let moved = self.attempt("Move cable end", cx, |d| {
+                    super::view::fit_out(d, &outfits, [&to]);
                     move_end(d, moving.cable.as_str(), moving.plug, to, unit)?;
                     keep_answer(d, keep);
                     settle_all(d, std::slice::from_ref(&moving.cable), key, unit)

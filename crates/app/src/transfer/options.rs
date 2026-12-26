@@ -189,10 +189,11 @@ impl ExportWindow {
             Kind::RackDrawing | Kind::InstallPacket | Kind::Cables | Kind::PowerCords | Kind::PartsList
                 if c.covers() != Reach::All =>
             {
-                out.push(
-                    quiet("Cables that leave it are included, with the far rack named.", cx)
-                        .into_any_element(),
-                );
+                let words = match c.kind {
+                    Kind::RackDrawing => "Cables to other racks are not drawn. The cable list has them.",
+                    _ => "Cables that leave it are included, with the far rack named.",
+                };
+                out.push(quiet(words, cx).into_any_element());
             }
             _ => {}
         }

@@ -292,7 +292,11 @@ impl ExportWindow {
             clear: self.choices.kind != Kind::Pdf
                 && self.choices.ground == Ground::Clear
                 && self.choices.projection != Drawn::Blueprint,
-            whole: self.choices.kind == Kind::Pdf,
+            whole: match self.choices.kind {
+                Kind::Pdf | Kind::InstallPacket => true,
+                Kind::RackDrawing => self.choices.rack_picture == super::formats::RackPicture::Pdf,
+                _ => false,
+            },
             edge: cx.theme().border,
             check: cx.theme().muted,
         };

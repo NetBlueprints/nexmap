@@ -16,7 +16,7 @@ Empty ones are a **Floor cabinet**, an **Open frame** or a **Wall cabinet** in s
 | Ready-made | What is in it |
 | --- | --- |
 | Home lab | One 6U cabinet for the wall, cabled |
-| Small office wall rack | 12U with two switches, a firewall and Wi-Fi |
+| Small office wall rack | 15U with two switches, a firewall and Wi-Fi |
 | Edge site | 12U for a shop or a branch, with a spare way out |
 | Server room rack | 24U with hosts, storage and two UPS units |
 | Data centre row | Four 42U racks in one room: one for the network, three for servers |
@@ -50,6 +50,8 @@ A project opens on the side you used last. If only one side has something on it,
 | **Details**, **Suggestions** | What is chosen, and [what to do next](rack-checks.md). |
 
 ## Add a rack
+
+If you go to the racks with devices drawn and no rack yet, the empty racks come first. Pick one, and the devices that belong in a rack wait under **Unplaced gear**.
 
 1. Choose the plus beside the tabs. The command is **Add a rack** (<kbd>Shift</kbd>+<kbd>A</kbd>).
 2. **Room** says where it goes, **How many** adds several at once, and **Name** is what the first is called.

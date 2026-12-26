@@ -8,7 +8,9 @@ Find what you see, and try the steps in order. If nothing helps, [report it](hel
 
 **"VCRUNTIME140.dll was not found" on Windows.** Versions before 0.4.0 needed a library that a new Windows does not have. [Download the newest version](https://nexmap.xyz/#download) and install it over the old one. Your projects stay.
 
-**Windows says it protected your PC, or macOS says it cannot check the app.** That is expected, as the app is not signed yet. [Install NexMap](install.md) says what to choose.
+**"The NexMap you had before is still open."** The first time you open NexMap from the Microsoft Store, it brings along what a NexMap from the installer has. For that the other one has to be closed. Close all its windows, then choose **Retry**.
+
+**Windows says it protected your PC, or macOS says it cannot check the app.** That is expected, as the app is not signed yet. [Install NexMap](install.md) says what to choose. NexMap [from the Microsoft Store](install.md#from-the-microsoft-store) opens without a warning.
 
 **"NexMap could not open its window".** NexMap says this when the graphics of the computer cannot be started. Your projects are safe.
 
@@ -18,13 +20,13 @@ Find what you see, and try the steps in order. If nothing helps, [report it](hel
 
 If it still says so, [tell us](https://github.com/NetBlueprints/nexmap/issues/new/choose) which graphics card you have.
 
-**Smart App Control blocks it on Windows 11.** This part of Windows can stop apps that are not signed, and NexMap is not signed yet. Unlike **Windows protected your PC**, it has no **Run anyway**, and Windows cannot make an exception for one app. You can use the [web app](https://nexmap.xyz) in your browser instead, which needs no installing. Smart App Control can be turned off in **Windows Security**, under **App & browser control**, but then it no longer protects you from other apps either, and Windows may not let you turn it on again. We do not advise it for NexMap alone.
+**Smart App Control blocks it on Windows 11.** This part of Windows can stop apps that are not signed, and NexMap is not signed yet. Unlike **Windows protected your PC**, it has no **Run anyway**, and Windows cannot make an exception for one app. Get NexMap [from the Microsoft Store](install.md#from-the-microsoft-store) instead: that one is signed, by Microsoft. Smart App Control can be turned off in **Windows Security**, under **App & browser control**, but then it no longer protects you from other apps either, and Windows may not let you turn it on again. We do not advise it for NexMap alone.
 
 **On Linux, nothing happens.** Start it in a terminal and read what it says: `nexmap`, or the path of the AppImage.
 
 - *Permission denied*: make the AppImage runnable with `chmod +x`.
 - *GLIBC_2.35 not found*, or similar: your system is too old for this file. Try the Flatpak.
-- Something about Vulkan or a graphics adapter: install a Vulkan driver for your graphics card. On Debian and Ubuntu, `mesa-vulkan-drivers` serves most Intel and AMD cards. For NVIDIA, install its own driver.
+- Something about a graphics adapter: NexMap found neither Vulkan nor OpenGL. Install the driver for your graphics card. On Debian and Ubuntu, `mesa-vulkan-drivers` serves most Intel and AMD cards. For NVIDIA, install its own driver.
 
 **It opened before, and does not since an update.** See [If a new version does not open](update.md#if-a-new-version-does-not-open).
 
@@ -49,11 +51,13 @@ Working out some things takes a few seconds in a very large design. NexMap says 
 | That password does not open it | Check Caps Lock and the keyboard's language. If the file came from someone else, ask for it again. |
 | This looks like a web project, or it was made with the web app | See [Desktop and web projects](files.md#desktop-and-web-projects). |
 | A newer version saved it | [Update NexMap](update.md). |
-| This project is already open for editing | Another NexMap window has it. Close it there. |
+| This project is open in another NexMap window | Only one window at a time can change a project. Go on in that window, or close the project there. |
 | The file could not be found | It was moved or deleted. In the library, choose **Find it**. |
 | It opened with repairs | The file was damaged. Look over your design. The file as it was is kept beside it. |
 
 If a double-click opens another program, right-click the file and choose NexMap to open it with. In NexMap, **Open a file** always works.
+
+**On Linux, no window for files opens at all**, neither to open nor to save. NexMap asks the system for it, and some systems have no such service. Install `xdg-desktop-portal` and the part of it for your desktop, such as `xdg-desktop-portal-gnome`, `xdg-desktop-portal-kde` or `xdg-desktop-portal-gtk`. Then sign out and in again.
 
 ## A project is not in the library
 

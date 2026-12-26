@@ -15,6 +15,7 @@ use nexmap_rack::{
     rooms::{self, Ready},
 };
 
+use super::view::both_sides;
 use crate::{
     home::sketch::{Sketch, sketch},
     rack::RackRow,
@@ -65,7 +66,7 @@ pub fn template(key: &'static str) -> AnyElement {
 
 /// The diagram of a room.
 pub fn diagram_of(ready: Ready) -> AnyElement {
-    drawn((Of::Ready, ready.key()), || Sketch::of(&ready.on_both_sides(LengthUnit::default())?))
+    drawn((Of::Ready, ready.key()), || Sketch::of(&both_sides(ready, LengthUnit::default())?))
 }
 
 /// The racks of something ready-made, `most` pixels to a unit.

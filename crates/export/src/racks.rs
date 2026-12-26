@@ -23,7 +23,8 @@ use nexmap_rack::{
 };
 
 use crate::{
-    Export, ExportError, cables,
+    Export, ExportError,
+    cables::{self, End},
     colour::{self, BODY, INK, MUTED, WHITE, mix},
     diagram::notes,
     draw::{Affine, Anchor, Drawing, Item, Paint, Text},
@@ -77,7 +78,7 @@ const WHERE: f64 = 24.;
 const AREA_HEAD: f64 = 104.;
 /// Between a rack and the frame of its area.
 const AREA_EDGE: f64 = 36.;
-/// The gap drawn under a wall rack on its own sheet, where its true height would leave no
+/// The gap drawn under a wall rack that is drawn alone, where its true height would leave no
 /// room for the rack. A break in the line says that it is cut short.
 const CUT_LIFT: f64 = 300.;
 /// Between one rack and the next.
@@ -148,6 +149,14 @@ fn faceplate(face: &Faceplate, at: Rect, items: &mut Vec<Item>) {
     items.push(Item::Rect { rect: at, radius: 1.5, paint: Paint::line([0x4a; 3], 1.3) });
 }
 
+/// A cable as one side of a rack shows it.
+struct Run {
+    points: Vec<Point>,
+    mark: Mark,
+    hue: Rgb,
+    ends: [End; 2],
+}
+
 /// Where every cable runs and what it is, worked out once for all racks.
 #[derive(Default)]
 struct Cables {
@@ -164,19 +173,26 @@ impl Cables {
         Self { row, paths, marks: marks(fleet.document), by_kind: by_kind.cloned() }
     }
 
-    /// The cables that stay on one face of a rack, along their way in it. A run to another
+    /// The cables that stay in a rack, as far as they are seen from one side. A run to another
     /// rack is in the schedule instead: a line that leaves the picture helps nobody.
-    fn on(&self, fleet: &Fleet, rack: &Rack, view: Side) -> Vec<(Vec<Point>, Mark, Rgb)> {
+    fn on(&self, fleet: &Fleet, rack: &Rack, view: Side) -> Vec<Run> {
         let Some(home) = self.row.cabinets.iter().find(|c| c.rack == rack.id).map(|c| c.rect) else {
             return Vec::new();
         };
         let one = |path: &CablePath| {
+            let sides = path.sides;
+            let path = path.seen_from(view)?;
             let inside = path.points.first().is_some_and(|p| home.contains(*p));
             let cable = fleet.document.rack_cables.get(path.cable.as_str());
-            let cable = cable.filter(|_| inside && !path.overhead && path.sides == [view; 2])?;
+            let cable = cable.filter(|_| inside && !path.overhead)?;
             let mark = *self.marks.get(&path.cable)?;
             let points = path.points.iter().map(|p| Point { x: p.x - home.x, y: p.y - home.y }).collect();
-            Some((points, mark, cables::hue(&cable.color, &mark, self.by_kind.as_ref())))
+            Some(Run {
+                points,
+                mark,
+                hue: cables::hue(&cable.color, &mark, self.by_kind.as_ref()),
+                ends: sides.map(|s| if s == view { End::Plugged } else { End::Through }),
+            })
         };
         self.paths.iter().filter_map(one).collect()
     }
@@ -184,7 +200,7 @@ impl Cables {
     fn lines(&self, fleet: &Fleet, rack: &Rack, view: Side) -> Vec<Item> {
         self.on(fleet, rack, view)
             .iter()
-            .flat_map(|(run, mark, hue)| cables::cable(run, mark, *hue))
+            .flat_map(|run| cables::cable(&run.points, &run.mark, run.hue, run.ends))
             .collect()
     }
 }
@@ -631,7 +647,9 @@ enum Frame {
 }
 
 fn draw_racks(fleet: &Fleet, racks: &[&Rack], options: &ElevationOptions, frame: Frame) -> Drawing {
-    let gap = |rack: &Rack| if frame == Frame::Sheet { lift(rack).min(CUT_LIFT) } else { lift(rack) };
+    // Alone it has nothing to be higher than, so the wall under it only takes room.
+    let cut = frame == Frame::Sheet || racks.len() == 1;
+    let gap = |rack: &Rack| if cut { lift(rack).min(CUT_LIFT) } else { lift(rack) };
     let area = |rack: &Rack| fleet.area_at(fleet.place_of(rack.id.as_str())?);
     let framed = frame == Frame::Areas && in_rooms(fleet);
     let over = if framed { AREA_HEAD } else { 0. };
@@ -767,9 +785,11 @@ fn draw_racks(fleet: &Fleet, racks: &[&Rack], options: &ElevationOptions, frame:
     let mut items = rooms;
     let faces: &[Side] = if options.rear { &[Side::Front, Side::Rear] } else { &[Side::Front] };
     let seen = racks.iter().flat_map(|rack| faces.iter().flat_map(|side| cables.on(fleet, rack, *side)));
-    let kinds = cables::kinds(seen.map(|(_, mark, hue)| (mark, hue)));
+    let seen: Vec<Run> = seen.collect();
+    let crossed = seen.iter().any(|run| run.ends.contains(&End::Through));
+    let kinds = cables::kinds(seen.iter().map(|run| (run.mark, run.hue)));
     let left = PADDING + if framed { 0. } else { RULER };
-    let (key, high) = cables::key(&kinds, x - APART - left);
+    let (key, high) = cables::key(&kinds, crossed, x - APART - left);
     if high > 0. {
         items.push(Item::placed(Affine::shift(left, floor + foot + 30.), None, key));
         foot += 30. + high;
@@ -847,6 +867,24 @@ pub fn elevation_pdf(document: &Document, scope: Scope, options: &ElevationOptio
         bytes: pdf::write(&pages, &pdf::Meta { title: &document.project.name, true_size: false }),
         notes: Vec::new(),
     }
+}
+
+/// The page that [`elevation_pdf`] has for the first rack, as a picture of `pixels` along its
+/// longer side, and whether the page is turned. `None` without a rack.
+pub fn elevation_preview(
+    document: &Document,
+    scope: Scope,
+    options: &ElevationOptions,
+    paper: Paper,
+    pixels: f64,
+) -> Result<Option<(Vec<u8>, bool)>, ExportError> {
+    let fleet = Fleet::new(document);
+    let racks = scope.racks(&fleet);
+    let Some(rack) = racks.first() else { return Ok(None) };
+    let page = elevation_page(&fleet, rack, options, paper);
+    let (width, height) = (page.view.width, page.view.height);
+    let (picture, _) = raster::png(&page, pixels / width.max(height).max(1.))?;
+    Ok(Some((picture, width > height)))
 }
 
 fn nothing(document: &Document, paper: Paper) -> Drawing {
@@ -1376,6 +1414,7 @@ fn packet_pages(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cables::THROUGH;
     use crate::testing::office;
 
     fn words(d: &Drawing) -> Vec<&str> {
@@ -1404,11 +1443,49 @@ mod tests {
         let seen = |rack: &str| {
             let rack = d.racks.get(rack).unwrap();
             let drawn = cables.on(&fleet, rack, Side::Front);
-            [[0x06, 0xb6, 0xd4], [0xf5, 0x9e, 0x0b]]
-                .map(|c| drawn.iter().filter(|(.., hue)| *hue == c).count())
+            [[0x06, 0xb6, 0xd4], [0xf5, 0x9e, 0x0b]].map(|c| drawn.iter().filter(|run| run.hue == c).count())
         };
         // Two uplinks and no server cables in the first rack, the reverse in the second.
         assert_eq!((seen("ra"), seen("rb")), ([2, 0], [0, 2]));
+    }
+
+    #[test]
+    fn a_cable_from_front_to_back_is_on_both_sides() {
+        let mut d = office();
+        let far = |c: &nexmap_model::RackCable| c.b_end.clone();
+        let id = d.rack_cables.iter().find(|c| c.color == "#f59e0b").map(|c| c.id.clone()).unwrap();
+        let end = far(d.rack_cables.get(id.as_str()).unwrap());
+        d.devices.update(end.device_id.as_str(), |x| {
+            for port in x.interfaces.iter_mut().filter(|p| p.id == end.iface_id) {
+                (port.side, port.part_id) = (Some(nexmap_model::Face::Rear), None);
+            }
+        });
+        let fleet = Fleet::new(&d);
+        let cables = Cables::new(&fleet, None);
+        let rack = d.racks.get("rb").unwrap();
+        let ends = |side| -> Vec<[End; 2]> {
+            cables.on(&fleet, rack, side).iter().map(|r| r.ends).filter(|e| e[0] != e[1]).collect()
+        };
+        let [mut front, rear] = [Side::Front, Side::Rear].map(ends);
+        assert_eq!((front.len(), rear.len()), (1, 1));
+        front[0].reverse();
+        assert_eq!(front, rear);
+        assert!(words(&elevation(&d, Scope::All, &ElevationOptions::default())).contains(&THROUGH));
+    }
+
+    #[test]
+    fn a_wall_rack_drawn_alone_is_not_mostly_wall() {
+        let kind = nexmap_rack::catalogue::rack_kind("wall-12u").unwrap();
+        let mut d = Document::new("Depot");
+        d.racks.insert(Rack { floor_mm: Some(1300.), ..kind.rack("Wall") });
+        let one = d.racks.at(0).unwrap().id.clone();
+        let high =
+            |d: &Document| elevation(d, Scope::Rack(one.as_str()), &ElevationOptions::default()).view.height;
+        assert!(high(&d) < 2. * cabinet_size(d.racks.at(0).unwrap()).1);
+        let (png, turned) = elevation_preview(&d, Scope::All, &ElevationOptions::default(), Paper::A4, 400.)
+            .unwrap()
+            .unwrap();
+        assert!(turned && png.starts_with(b"\x89PNG"));
     }
 
     #[test]

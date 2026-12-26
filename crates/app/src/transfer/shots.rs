@@ -154,6 +154,9 @@ pub fn shots() -> Vec<Shot> {
         });
     });
     add("racks", WIDE, harbour, Plain, |t, w, cx| t.export(from_racks(None, None), w, cx));
+    add("wall-rack", WIDE, crate::rack::front_to_back, Nowhere, |t, w, cx| {
+        t.export(from_racks(None, None), w, cx);
+    });
     add("one-rack", WIDE, harbour, Plain, |t, w, cx| {
         t.export(from_racks(Some("rack-b".into()), None), w, cx);
         choose(t, cx, |c| c.rack_picture = super::formats::RackPicture::Png);

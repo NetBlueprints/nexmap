@@ -50,6 +50,19 @@ fn move_all(document: &mut Document, places: &[(Id, Point)]) {
     }
 }
 
+/// Reads devices and links that another window of NexMap copied.
+fn from_text(text: &str) -> Option<Clipboard> {
+    let text = text.replace("\r\n", "\n");
+    // Only what `copy` writes begins like this. Prose could be a line of NexText by chance.
+    if !text.starts_with("# Devices\n") {
+        return None;
+    }
+    let mut document = Document::new("");
+    nextext::apply(&mut document, &nextext::parse(&text))?;
+    let all = document.devices.ids().cloned().collect();
+    Some(Clipboard::copy(&document, &all)).filter(|copied| !copied.is_empty())
+}
+
 impl Session {
     /// The selected devices, notes and zones that may move, with their boxes.
     fn movable_boxes(&self) -> Vec<(Id, Rect)> {
@@ -79,7 +92,7 @@ impl Session {
     pub fn align(&mut self, edge: Edge, cx: &mut Context<Self>) -> bool {
         let boxes = self.movable_boxes();
         if boxes.len() < 2 {
-            self.notice("Select two or more things that are not locked to line them up.", cx);
+            self.remark("Select two or more things that are not locked to line them up.", cx);
             return false;
         }
         let Some(all) = boxes.iter().map(|(_, b)| *b).reduce(|a, b| a.union(&b)) else { return false };
@@ -104,7 +117,7 @@ impl Session {
     pub fn distribute(&mut self, direction: Direction, cx: &mut Context<Self>) -> bool {
         let mut boxes = self.movable_boxes();
         if boxes.len() < 3 {
-            self.notice("Select three or more things that are not locked to space them out.", cx);
+            self.remark("Select three or more things that are not locked to space them out.", cx);
             return false;
         }
         let low = |b: &Rect| if direction == Direction::Across { b.x } else { b.y };
@@ -166,7 +179,7 @@ impl Session {
         let document = self.document();
         let boxes = self.selection().iter().filter(|id| !document.links.contains(id.as_str())).count();
         if boxes < 2 {
-            self.notice("Select two or more devices, notes or zones to group them.", cx);
+            self.remark("Select two or more devices, notes or zones to group them.", cx);
             return false;
         }
         let group = Id::new();
@@ -180,7 +193,7 @@ impl Session {
 
     pub fn ungroup(&mut self, cx: &mut Context<Self>) -> bool {
         if !self.is_grouped() {
-            self.notice("Nothing that is selected is in a group.", cx);
+            self.remark("Nothing that is selected is in a group.", cx);
             return false;
         }
         self.update_selected("Ungroup", cx, |d| d.group_id = None, |o| o.group_id = None)
@@ -262,7 +275,14 @@ impl Session {
     pub fn paste(&mut self, at: Option<Point>, view: Option<Rect>, cx: &mut Context<Self>) -> bool {
         let text = cx.read_from_clipboard().and_then(|item| item.text());
         let held = COPIED.lock().unwrap_or_else(PoisonError::into_inner).clone();
-        let Some((_, copied)) = held.filter(|(ours, _)| text.as_ref() == Some(ours)) else { return false };
+        let (copied, whole) = match held.filter(|(ours, _)| text.as_ref() == Some(ours)) {
+            Some((_, copied)) => (copied, true),
+            // Another window of NexMap is a program of its own. What it copied comes as text.
+            None => match text.as_deref().and_then(from_text) {
+                Some(copied) => (copied, false),
+                None => return false,
+            },
+        };
         let offset = match (at, copied.bounds()) {
             (Some(at), Some(area)) => {
                 let c = area.center();
@@ -271,7 +291,12 @@ impl Session {
             _ => Point { x: 40., y: 40. },
         };
         let offset = self.room_for(&copied, offset, view);
-        self.add_copies("Paste", copied, offset, cx)
+        let done = self.add_copies("Paste", copied, offset, cx);
+        if done && !whole {
+            let text = "Pasted from another window. Ports, notes and zones are not copied between windows.";
+            self.remark(text, cx);
+        }
+        done
     }
 
     pub fn duplicate(&mut self, view: Option<Rect>, cx: &mut Context<Self>) -> bool {
@@ -301,7 +326,7 @@ impl Session {
     /// Adds a backup beside one device, joined to the same neighbours.
     pub fn add_twin(&mut self, device: &Id, cx: &mut Context<Self>) -> bool {
         let Some(plan) = resilience::plan_twin(self.document(), device) else {
-            self.notice("It is not connected to anything, so a second one would back nothing up.", cx);
+            self.remark("It is not connected to anything, so a second one would back nothing up.", cx);
             return false;
         };
         let mut added = Vec::new();
@@ -353,22 +378,27 @@ impl Session {
                 }
             }
         };
-        self.notice(text, cx);
-        outcome == Outcome::Changed
+        let done = outcome == Outcome::Changed;
+        if done {
+            self.notice(text, cx)
+        } else {
+            self.remark(text, cx)
+        }
+        done
     }
 
     /// Puts the selected devices that have no address in a new subnet of their own.
     pub fn segment(&mut self, cx: &mut Context<Self>) -> bool {
         let chosen = self.chosen_devices();
         if chosen.is_empty() {
-            self.notice("Select the devices to put in a subnet of their own.", cx);
+            self.remark("Select the devices to put in a subnet of their own.", cx);
             return false;
         }
         let document = self.document();
         let Some(plan) = address::plan_segment(document, &chosen) else {
             let text =
                 "Every selected device that can have an address has one. Clear those it should not keep.";
-            self.notice(text, cx);
+            self.remark(text, cx);
             return false;
         };
         let Some(range) = plan.new_subnet.as_ref().map(|s| s.cidr.to_string()) else { return false };
@@ -401,11 +431,11 @@ impl Session {
         match (plan.assignments.len(), plan.unassigned.len()) {
             (0, 0) => {
                 let text = "No port needs an address. A port gets one from the subnet its device is in, so give the device an address first.";
-                self.notice(text, cx);
+                self.remark(text, cx);
                 false
             }
             (0, _) => {
-                self.notice(
+                self.remark(
                     "The subnets those devices are in are full, so no port was given an address.",
                     cx,
                 );
@@ -438,7 +468,7 @@ impl Session {
         let links = match plan(self.document(), &self.chosen_devices()) {
             Ok(links) => links,
             Err(why) => {
-                self.notice(why.to_string(), cx);
+                self.remark(why.to_string(), cx);
                 return false;
             }
         };
@@ -466,7 +496,7 @@ impl Session {
             };
             links = self.document().links.iter().filter(touching).map(|l| l.id.clone()).collect();
             if links.is_empty() {
-                return self.notice("Nothing that is selected has a link.", cx);
+                return self.remark("Nothing that is selected has a link.", cx);
             }
         }
         cx.emit(Event::Propose(Ask::Route(links)));
@@ -486,7 +516,7 @@ impl Session {
         let plan = match wiring::plan_uplink(self.document(), (!chosen.is_empty()).then_some(&chosen)) {
             Ok(plan) => plan,
             Err(why) => {
-                self.notice(why.to_string(), cx);
+                self.remark(why.to_string(), cx);
                 return false;
             }
         };

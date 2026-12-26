@@ -118,6 +118,9 @@ const fn at(ru: i32, gear: &'static str, name: &'static str) -> Item {
 const fn on(feed: Feed, item: Item) -> Item {
     Item { feed: Some(feed), ..item }
 }
+const fn left(item: Item) -> Item {
+    Item { channel: Width::Left, ..item }
+}
 /// Strips for feeds A and B, in the right and left rear channels.
 const STRIP_A: Item = on(Feed::A, at(1, "pdu-full", "pdu-a"));
 const STRIP_B: Item = Item { channel: Width::Left, ..on(Feed::B, at(1, "pdu-full", "pdu-b")) };
@@ -377,6 +380,9 @@ impl Template {
         let mut rack = kind.rack(Names::of_racks(document).free(name));
         rack.order = Some(last.map_or(0., |last| last + 1.));
         let mut added: Vec<Device> = Vec::with_capacity(items.len());
+        let on_strip = |feed| items.iter().any(|i| i.feed == Some(feed) && i.gear.starts_with("pdu"));
+        let two_feeds = Feed::BOTH.into_iter().all(on_strip);
+        let mut turn = 0;
         for item in items {
             let Some(gear) = gear(item.gear) else { continue };
             let slot = gear.slot(item.ru, gear.span_in(kind.height));
@@ -393,6 +399,9 @@ impl Template {
                 Some(feed) => Some(feed.into()),
                 None if is_pdu(&device) => Some(next_strip_feed(&added).into()),
                 None if self.dual_corded && needs_power_cord(&device) => Some(PowerFeed::Both),
+                None if two_feeds && needs_power_cord(&device) => {
+                    Some(crate::backs::as_built(&device, &mut turn))
+                }
                 None => None,
             };
             crate::backs::on_feeds(&mut device, feed);

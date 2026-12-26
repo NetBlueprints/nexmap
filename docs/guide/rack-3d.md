@@ -8,7 +8,7 @@ Choose **3D** at the top of the rack designer, or press <kbd>3</kbd> for **See t
 
 | To | With a mouse | With a touchpad | With keys |
 | --- | --- | --- | --- |
-| Turn and tilt | Drag with the right button | Two fingers | <kbd>Ctrl</kbd> and the arrow keys |
+| Turn and tilt | Drag beside the rack, or anywhere with the right button | Two fingers | <kbd>Ctrl</kbd> and the arrow keys |
 | Slide | Hold <kbd>Space</kbd> and drag | <kbd>Shift</kbd> and two fingers | <kbd>Ctrl</kbd>+<kbd>Shift</kbd> and the arrow keys |
 | Zoom | Wheel | Pinch | <kbd>Ctrl</kbd>+<kbd>=</kbd> and <kbd>Ctrl</kbd>+<kbd>-</kbd> |
 | Show everything | The button at the bottom right | The same | <kbd>Ctrl</kbd>+<kbd>0</kbd> |
@@ -37,7 +37,7 @@ The compass at the top right shows where you stand. Click a mark on it to go the
 
 Everything works as in the flat view:
 
-- Click gear to see its details. Drag it to another slot.
+- Click gear to see its details. Drag it to another slot. NexMap says where it went, with **Undo** beside it.
 - Choose gear in the library, and the slots where it fits light up.
 - Drag from port to port to cable. Click a port to follow its run.
 - Colours, names, cables and a failed feed show here too.
