@@ -8,6 +8,16 @@ Find what you see, and try the steps in order. If nothing helps, [report it](hel
 
 **Windows says it protected your PC, or macOS says it cannot check the app.** That is expected, as the app is not signed yet. [Install NexMap](install.md) says what to choose.
 
+**"NexMap could not open its window".** NexMap says this when the graphics of the computer cannot be started. Your projects are safe.
+
+1. Update the driver of your graphics card. Take it from the maker of the card or computer, or from Windows Update.
+2. Start the computer again, and open NexMap.
+3. If you reach the computer from another one, try it at the computer itself. Some remote connections have no graphics.
+
+If it still says so, [tell us](https://github.com/NetBlueprints/nexmap/issues/new/choose) which graphics card you have.
+
+**Smart App Control blocks it on Windows 11.** This part of Windows can stop apps that are not signed, and NexMap is not signed yet. Unlike **Windows protected your PC**, it has no **Run anyway**, and Windows cannot make an exception for one app. You can use the [web app](https://nexmap.xyz) in your browser instead, which needs no installing. Smart App Control can be turned off in **Windows Security**, under **App & browser control**, but then it no longer protects you from other apps either, and Windows may not let you turn it on again. We do not advise it for NexMap alone.
+
 **On Linux, nothing happens.** Start it in a terminal and read what it says: `nexmap`, or the path of the AppImage.
 
 - *Permission denied*: make the AppImage runnable with `chmod +x`.

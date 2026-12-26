@@ -9,7 +9,7 @@ use gpui_kit::{
 };
 use nexmap_app::{
     audio, editor, home, place, rack,
-    report::crash,
+    report::{crash, unopened},
     settings,
     shell::{self, Shell},
     store::Store,
@@ -45,6 +45,12 @@ fn main() {
         std::env::args_os().skip(1).map(PathBuf::from).filter(|path| path.is_file()).collect();
     if !named.is_empty() {
         let _ = asked.unbounded_send(named);
+    }
+    // From here on something could keep the window from opening.
+    unopened::watch();
+    if !unopened::has_screen() {
+        eprintln!("nexmap: there is no screen here to open a window on");
+        std::process::exit(1);
     }
     let app = application().with_assets(nexmap_app::assets::Assets);
     // …and macOS sends it as a link, at any time.
@@ -112,6 +118,8 @@ fn main() {
         };
         let opened = open_window(options, cx, |window, cx| {
             updates::watch(window, cx);
+            // The first of these comes just before a frame is drawn, and the second after it.
+            window.on_next_frame(|window, _| window.on_next_frame(|_, _| unopened::drawn()));
             cx.new(|cx| {
                 place::watch(window, cx);
                 cx.spawn_in(window, async move |shell: WeakEntity<Shell>, cx| {
@@ -131,6 +139,7 @@ fn main() {
             if let Err(error) = opened.await {
                 // Without a window there is nothing to stay for.
                 eprintln!("nexmap: the window could not be opened: {error}");
+                unopened::tell();
                 cx.update(|cx| cx.quit());
             }
         })
