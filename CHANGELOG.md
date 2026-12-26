@@ -8,6 +8,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 - With **Once a day**, GitHub was asked at every start, and the window with what is new never came.
 - A double click on a project's card opened the project and **Add a device** as well.
+- In **All projects**, the last column of cards was cut off at the right on Linux.
+- The word about a file that is a copy of another stayed, and covered what was opened after it.
+- The keys in the **…** menu were hidden behind its scrollbar.
 
 ## 0.5.0
 

@@ -10,7 +10,7 @@ use std::{
 
 use gpui_kit::{
     component::{
-        ActiveTheme as _, WindowExt as _,
+        ActiveTheme as _,
         input::{InputEvent, InputState},
         spinner::Spinner,
     },
@@ -38,7 +38,7 @@ use crate::{
     palette::{Around, Choice, Palette, PaletteEvent, Recent, commands::Scope},
     rack::RackRow,
     settings,
-    shell::FoundCopy,
+    shell::forget_copy,
     start::Making,
     store::{Changed, Store},
     theme::SANS,
@@ -657,10 +657,10 @@ impl Home {
 
     pub fn show_details(&mut self, id: Id, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
         let Some(project) = self.data.project(&id).cloned() else { return };
+        forget_copy(window, cx);
         self.palette = None;
         let home = cx.weak_entity();
         let before = self.drawer.take().map_or_else(|| window.focused(cx), |d| d.read(cx).before.clone());
-        window.remove_notification::<FoundCopy>(cx);
         let drawer = cx.new(|cx| Drawer::new(project, tab, home, before, window, cx));
         self.drawer = Some(drawer);
         audio::play(Sound::Open, cx);
@@ -684,10 +684,10 @@ impl Home {
         if self.dialog.is_some() {
             return;
         }
+        forget_copy(window, cx);
         if self.palette.is_none() {
             let before = window.focused(cx);
             let around = Around {
-        window.remove_notification::<FoundCopy>(cx);
                 projects: Recent::list(self.data.projects.iter().map(Arc::as_ref)),
                 sealed: self.data.projects.iter().filter(|p| p.locked).count(),
                 ..Around::new(Scope::Home)
