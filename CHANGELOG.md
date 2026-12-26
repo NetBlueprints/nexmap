@@ -68,17 +68,82 @@ Ports and parts as they are in life, and cables that say what they are.
 - **Ports from NetBox** come in from its JSON too, also console, power, front and rear ports.
 - Imported links use the ports they name.
 
+### A warmer welcome
+
+- **The opening plays by itself**, in four seconds and without a sound, and asks two things in
+  place of four. Enter, Enter, Enter gets you to work.
+- **A short tour** in your first design, and one in the racks: a few cards that point at the real
+  thing, with something to try. It never blocks, Escape ends it, and **Take the tour** in the help
+  shows it again.
+- **Show me**, in the window with what is new, goes through ports and parts, what goes in between
+  two ports and the key of the cables, on a sample that is thrown away afterwards.
+
 ### Updates
 
 - **On Linux, the question for your password** says that NexMap wants to install its new version,
   in place of a line of code. This starts with the update after this one. What you
   allow can only install a newer NexMap that its authors have signed.
+- **What's new, after an update**: the first time a new version opens, it shows what it brings and
+  what it fixes. If you skipped versions, theirs are there too.
 
-### Windows
+NexMap 0.3.0 to 0.4.0 open a design with parts and keep all of it, without showing the parts.
 
-- At 200% scale on a small screen, a new window fits above the taskbar. Its lower edge was behind it.
-- On a computer without a graphics card, the questions at the first start no longer keep the
-  whole processor busy.
+### Fixed
+
+- A low soundness no longer stands in red beside "Nothing needs attention". It says in words what
+  it means, and **Next** says what would help most. A small network without backups is as most are.
+- A project that was saved before it had a name gives its file the first one, in place of
+  "Untitled".
+- A first design for the diagram and the racks is laid out so that no link runs through a device,
+  and its cables have no arrows. The devices are those that are drawn.
+- **Suggest** finds an address without a subnet, next to one such as 192.168.10.1/24. A notice that
+  nothing was done has no green tick.
+- "tablet" finds a tablet, and "phone" an IP phone before a phone system.
+- Devices copied in one window can be pasted in another. A change of the settings, such as to dark,
+  reaches the other windows when you go to them.
+- On a lean Linux, a double click on a `.nexmap` file did not find NexMap. The packages now bring
+  what that takes.
+- **Links straight up or across could be missing** from the diagram when it was zoomed out, on an
+  ordinary screen. They were counted, and nothing showed them.
+- Messages such as "Saved" no longer cover the tools at the bottom.
+- On Linux, `.nexmap` files have an icon, and a window that no longer fills a scaled screen keeps
+  its buttons on it.
+- On Wayland with a scale such as 125%, the first window was half as large as it should be, with
+  **Continue** and **Save** out of sight. On a small screen it now fills it.
+- The ready-made racks have a second power feed and better cabling where they lacked it. A new
+  design no longer begins with poor health.
+- On Linux without a service for file windows, NexMap says what to install.
+- The Flatpak no longer names a made-up folder after an export.
+- The first questions kept a computer without a graphics card busy, and so did every blinking text
+  cursor.
+- In the opening, Enter on **Back** went forward, and the answers could not be chosen from the
+  keyboard.
+- With large text in a small window, and after a change of the screen's scale, **Export** and **Save**
+  were outside the bar of the racks.
+- **A cable can go to gear that you drew.** Such gear has no ports yet, and the cable tool did nothing
+  there. It now gets the usual ports of its kind in the same step, also in **Patch from the diagram**.
+  Where no cable can go, NexMap says why.
+- The name of a project is no longer cut in the racks where there is room for it.
+- **A cable from the front of one device to the back of another** was missing from the rack
+  drawing. On the screen it seemed to end in gear it does not go to. It is on both sides now, with a
+  ring where it goes through.
+- **A missing asset tag or model no longer lowers the health of a rack.** It is mentioned beside the
+  score, so the score of many racks goes up.
+- Two power supplies on one feed count as a risk, also when nobody has typed what they draw.
+- The number beside **Suggestions** opens them. Links without a cable have a button that patches
+  them.
+- A design with devices and no rack is offered the empty racks first, and says what waits for one.
+- The preview of a rack drawing shows the page that is saved. A wall rack drawn alone is larger, with
+  less wall under it.
+- Keys such as F work right after gear was dragged into a rack. They waited for a click.
+- A device moved in 3D is named, with where it went and **Undo**.
+- The small pictures of racks can be made out in the dark.
+- In a small window, the button for the gear library says **Gear**.
+- Two ready-made rooms had copper ports cabled straight to SFP+ ports. They now have the right
+  uplinks.
+- A stack is one switch, so its cables are no longer called a loop. Nor are console and USB
+  cables.
+- On Windows with large text and a small screen, a new window fits above the taskbar. Its lower edge was behind it.
 - **NexMap never closes without a word.** If the graphics of the computer cannot be started, a
   window of the system says so and opens the page that helps.
 - **Looking for new versions works on a new Windows.** It said that a secure connection could not
@@ -86,13 +151,6 @@ Ports and parts as they are in life, and cables that say what they are.
 - **Installed apps** in Windows lists **NexMap**, and no longer has the version in its name.
 - The installer says so when Windows is too old. NexMap needs Windows 10 version 1803, from
   2018, or newer.
-
-### Put right
-
-- A stack is one switch, so its cables are no longer called a loop. Nor are console and USB
-  cables.
-
-NexMap 0.3.0 to 0.4.0 open a design with parts and keep all of it, without showing the parts.
 
 ## 0.4.0
 

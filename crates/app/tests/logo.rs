@@ -40,6 +40,8 @@ fn start(cx: &mut TestAppContext, fill: impl FnOnce(&mut Library)) -> (Bench, &m
     let places = Places { data: folder.path().join("data"), library: folder.path().join("designs") };
     let (mut library, _) = Library::open(places.clone()).unwrap();
     library.set_setting("profile", &serde_json::json!({ "look": "dark", "name": "Sam" })).unwrap();
+    // This version has run before, so nothing is new.
+    library.set_setting("updates", &serde_json::json!({ "ran": env!("CARGO_PKG_VERSION") })).unwrap();
     fill(&mut library);
     drop(library);
     cx.executor().allow_parking();

@@ -6,13 +6,14 @@
 //! device type library of NetBox. Where a document does not say what an inlet or a bay
 //! takes, neither does the layout.
 
-use std::sync::LazyLock;
+use std::{collections::HashSet, sync::LazyLock};
 
-use nexmap_model::{Device, DeviceType, Id, PartKind, Point, PortLayout, PowerFeed, Redundancy};
+use nexmap_model::{Device, DeviceType, Id, PartKind, Point, PortLayout, Redundancy};
 
 use crate::{
     gear::Side,
     parts::{self, PartError, Spec},
+    placement::Slot,
 };
 
 /// A part on offer, for the list in the editor of ports and parts.
@@ -205,13 +206,7 @@ pub fn add_ready(
 ) -> Result<Id, PartError> {
     parts::adopt(device);
     let spec = part.spec(device);
-    let before = parts::supplies_of(device).len();
-    let id = parts::add(device, &spec, side, at)?;
-    // The point of a second supply is a second feed.
-    if part.kind == PartWord::Supply && before == 1 && device.power_feed.is_none() {
-        device.power_feed = Some(PowerFeed::Both);
-    }
-    Ok(id)
+    parts::add_one(device, &spec, side, at)
 }
 
 /// Where a part of a layout stands.
@@ -843,6 +838,40 @@ pub fn for_device(device: &Device) -> Vec<&'static Ready> {
     let mut out: Vec<&'static Ready> = READY.iter().collect();
     out.sort_by_key(|r| rank(r));
     out
+}
+
+/// A device that was drawn without ports, with those that one of its kind usually has. What
+/// feeds it is left open, since nobody has said. `None` for one that has ports or parts, or
+/// whose kind says too little.
+pub fn with_usual_ports(device: &Device) -> Option<Device> {
+    let passive = crate::gear::is_cable_manager(device) || device.device_type == DeviceType::Ups;
+    if !device.interfaces.is_empty() || !device.parts.is_empty() || passive {
+        return None;
+    }
+    let span = Slot::of(device).span;
+    let mut out = device.clone();
+    let named = for_device(device).into_iter().next().filter(|r| r.model.is_some());
+    let like = READY
+        .iter()
+        .find(|r| r.model.is_none() && *r.device_type == device.device_type && r.span == span)
+        .filter(|_| device.device_type != DeviceType::Generic);
+    if let Some(ready) = named.or(like) {
+        parts::dress(&mut out, ready.layout(), &HashSet::new());
+        let supplies: HashSet<Id> =
+            out.parts.iter().filter(|p| p.kind == PartKind::Supply).map(|p| p.id.clone()).collect();
+        out.parts.retain(|p| !supplies.contains(&p.id));
+        out.interfaces.retain(|p| p.part_id.as_ref().is_none_or(|id| !supplies.contains(id)));
+        (out.redundancy, out.power_feed) = (device.redundancy.clone(), device.power_feed.clone());
+        if !out.interfaces.is_empty() {
+            return Some(out);
+        }
+    }
+    let count = device.shown_look().map_or(0, |l| l.ports).clamp(2, 48);
+    let spec =
+        Spec { count, connector: "RJ45".into(), pattern: "Port {n}".into(), first: 1, ..Spec::default() };
+    let mut out = device.clone();
+    parts::add(&mut out, &spec, Side::Front, None).ok()?;
+    Some(out)
 }
 
 /// The layout of a known model, by its name in [`crate::models::MODELS`].

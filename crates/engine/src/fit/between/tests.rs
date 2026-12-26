@@ -51,6 +51,20 @@ fn an_sfp_port_and_a_jack_are_told_apart_and_joined_with_a_module() {
 }
 
 #[test]
+fn ports_of_the_same_name_are_told_apart_by_their_devices() {
+    let made = |name: &str, kind: &str| Device {
+        name: name.into(),
+        interfaces: vec![Interface { kind: Some(kind.into()), ..Interface::new("eth1") }],
+        ..Device::new(DeviceType::Server, 0., 0., "l".into())
+    };
+    let (a, b) = (made("web-1", "SFP+"), made("web-2", "RJ45"));
+    let Answer::Between(found) = super::super::answer((&a, &a.interfaces[0]), (&b, &b.interfaces[0])) else {
+        panic!()
+    };
+    assert!(found.why().starts_with("eth1 of web-1 is an SFP+ port and eth1 of web-2 is"), "{}", found.why());
+}
+
+#[test]
 fn a_module_in_the_port_settles_it() {
     let (x, y) = (gear(Switch), gear(Switch));
     let with = |module: &str| Interface { module: Some(module.into()), ..port("One", "SFP+") };

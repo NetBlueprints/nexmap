@@ -45,6 +45,8 @@ fn open_as(
         library
             .set_setting("profile", &json!({ "look": "dark", "name": "Robin", "place": "office" }))
             .unwrap();
+        // This version has run before, so nothing is new.
+        library.set_setting("updates", &json!({ "ran": env!("CARGO_PKG_VERSION") })).unwrap();
     }
     fill(&mut library);
     drop(library);
@@ -287,12 +289,10 @@ fn an_empty_library_offers_both_designers(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_first_start_asks_too(cx: &mut TestAppContext) {
     let (bench, cx) = open_as(cx, false, |_| {});
-    // Motion is reduced, so the questions are there at once: name, what, where, look.
-    enter(cx);
+    // Motion is reduced, so the questions are there at once: what, and where. A press on an
+    // answer goes on.
     click(cx, "intro-option-1");
-    for _ in 0..3 {
-        button(cx, "intro-next");
-    }
+    button(cx, "intro-next");
     assert_eq!(bench.showing(cx), Some(Side::Racks));
     let made = bench.document(cx);
     assert!(!made.racks.is_empty() && !made.is_drawn());

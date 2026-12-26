@@ -47,5 +47,6 @@ pub fn all() -> Vec<Shot> {
     shots.extend(crate::updates::shots());
     shots.extend(crate::report::shots());
     shots.extend(crate::logo::shots());
+    shots.extend(crate::tour::shots());
     shots
 }

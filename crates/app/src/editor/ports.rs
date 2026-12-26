@@ -217,7 +217,10 @@ impl Inspector {
                                     1 => "One port was wired through to the rear.".to_owned(),
                                     n => format!("{n} ports were wired through to the rear."),
                                 };
-                                session.notice(text, cx);
+                                match made {
+                                    0 => session.remark(text, cx),
+                                    _ => session.notice(text, cx),
+                                }
                             });
                         })
                         .into_any_element(),
@@ -334,7 +337,7 @@ impl Inspector {
                         let Some(ip) = suggest_port_address(session.document(), &device, &port) else {
                             let text =
                                 "There is no subnet with a free address for this port. Look in the IP plan.";
-                            return session.notice(text, cx);
+                            return session.remark(text, cx);
                         };
                         session.edit("Port address", cx, |document| {
                             document.devices.update(device.as_str(), |d| {

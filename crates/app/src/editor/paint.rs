@@ -158,6 +158,17 @@ enum Dash {
     Dotted,
 }
 
+/// The box that a line straight up or across fills.
+fn straight(first: gpui_kit::Point<Pixels>, last: gpui_kit::Point<Pixels>, width: f32) -> Bounds<Pixels> {
+    let (dx, dy) = ((last.x - first.x).abs(), (last.y - first.y).abs());
+    let (corner, half) = (first.min(&last), px(width / 2.));
+    if dx < dy {
+        Bounds { origin: point(corner.x - half, corner.y), size: size(px(width), dy) }
+    } else {
+        Bounds { origin: point(corner.x, corner.y - half), size: size(dx, px(width)) }
+    }
+}
+
 impl Pen<'_> {
     fn point(&self, p: Point) -> gpui_kit::Point<Pixels> {
         let p = self.view.to_screen(p);
@@ -196,6 +207,11 @@ impl Pen<'_> {
         // All of one colour, so it makes no difference what is over what. Said once for all
         // of them, that is much quicker than finding it out for each.
         let mut quads: Vec<Bounds<Pixels>> = Vec::new();
+        // A box thinner than a dot of the screen is rounded to one or to none, and a link
+        // that is not there is a lie. So it gets a whole dot, and less colour instead.
+        let dot = 1. / self.window.scale_factor();
+        let thick = width.max(dot);
+        let thin = colour.opacity((width / dot).clamp(0.35, 1.));
         let mut shapes: Vec<PathBuilder> = Vec::new();
         let (mut path, mut count) = (start(), 0);
         let (mut boxes, mut boxed) = (solid(), 0);
@@ -208,13 +224,7 @@ impl Pen<'_> {
                 let last = self.point(*only);
                 let (dx, dy) = (f32::from(last.x - first.x).abs(), f32::from(last.y - first.y).abs());
                 if dx < 0.05 || dy < 0.05 {
-                    let (long, half) = (dx.max(dy), px(width / 2.));
-                    let corner = point(first.x.min(last.x), first.y.min(last.y));
-                    let area = if dx < dy {
-                        Bounds { origin: point(corner.x - half, corner.y), size: size(px(width), px(long)) }
-                    } else {
-                        Bounds { origin: point(corner.x, corner.y - half), size: size(px(long), px(width)) }
-                    };
+                    let area = straight(first, last, thick);
                     quads.push(area);
                     continue;
                 }
@@ -281,7 +291,7 @@ impl Pen<'_> {
         }
         self.window.paint_layer(|window| {
             for area in quads {
-                window.paint_quad(fill(area, colour));
+                window.paint_quad(fill(area, thin));
             }
             for path in shapes.into_iter().filter_map(|p| p.build().ok()) {
                 window.paint_path(path, colour);

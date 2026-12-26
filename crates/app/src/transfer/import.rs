@@ -26,7 +26,7 @@ use super::{
     Close, Go, PasteHere,
     bits::{Frame, key, menu, mono, notes, nothing, quiet, scene, scrolls, segments, toggle, working},
     review::{Controls, Found, Input, Map, Read, Review, Trouble, look, summary},
-    save::{count, guard},
+    save::{count, guard, no_dialog},
 };
 use crate::{
     assets::icon,
@@ -166,7 +166,7 @@ impl ImportWindow {
         // An enforced rule may take the import back. Its reason belongs here, not
         // behind this window.
         let notices = cx.subscribe(&session, |this: &mut Self, _, event: &Event, cx| {
-            if let Event::Notice(Notice { text, refused: true }) = event {
+            if let Event::Notice(Notice { text, refused: true, .. }) = event {
                 this.problem = Some(text.clone());
                 cx.notify();
             }
@@ -356,7 +356,7 @@ impl ImportWindow {
             let _ = this.update_in(cx, |this, window, cx| match chosen {
                 Ok(Ok(Some(paths))) => this.take_files(paths, window, cx),
                 Ok(Err(error)) => {
-                    this.problem = Some(format!("The file chooser could not be opened. {error}").into());
+                    this.problem = Some(no_dialog(&error).into());
                     cx.notify();
                 }
                 Ok(Ok(None)) | Err(_) => {}

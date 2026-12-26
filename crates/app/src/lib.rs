@@ -16,6 +16,8 @@ pub mod keys;
 pub mod logo;
 pub mod menus;
 pub mod origin;
+#[cfg(target_os = "linux")]
+mod outputs;
 pub mod overlay;
 pub mod palette;
 pub mod pictures;
@@ -29,6 +31,7 @@ pub mod shell;
 pub mod start;
 pub mod store;
 pub mod theme;
+pub mod tour;
 pub mod transfer;
 pub mod ui;
 pub mod updates;

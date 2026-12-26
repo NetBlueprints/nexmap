@@ -43,7 +43,7 @@ use nexmap_model::{CableKind, Device, DeviceType, Interface, PortRef};
 
 use super::{
     Cage, CageSize, CoaxPlug, Connector, Fibre, FibrePlug, Misfit, Mode, StackFamily, WideSize,
-    bare_connector, cable, connector, gbps, port_words, size_fits,
+    bare_connector, both_words, cable, connector, gbps, size_fits,
 };
 
 /// What two connectors are to each other.
@@ -561,7 +561,8 @@ pub(super) fn answer(a: (&Device, &Interface), b: (&Device, &Interface)) -> Answ
     match rule(kinds[0], kinds[1]) {
         Rule::Between(case) => {
             let speeds = [a, b].map(|(d, p)| gbps(d, p));
-            let ends = [(port_words(a.0, a.1), kinds[0]), (port_words(b.0, b.1), kinds[1])];
+            let [first, second] = both_words(a, b);
+            let ends = [(first, kinds[0]), (second, kinds[1])];
             Answer::Between(Between { case, ways: ways(case, kinds, speeds), ends })
         }
         _ => Answer::Fits(caution([a, b], kinds)),

@@ -1,4 +1,4 @@
-//! The first launch: an opening you take part in, then a few questions.
+//! The first launch: an opening that plays by itself, then two questions.
 
 mod paint;
 pub mod scene;

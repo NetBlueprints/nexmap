@@ -633,6 +633,8 @@ impl Grid {
 
 struct Painter<'a> {
     full: bool,
+    /// Draws the supplies that a back usually has, when the device does not say.
+    guess: bool,
     face: Faceplate,
     device: &'a Device,
     ports: Vec<(&'a Interface, Socket)>,
@@ -865,6 +867,16 @@ const ONE_ROW: Grid = Grid { rows: 1, bank: 0, along: false };
 
 /// One side of a unit: its own front, or its rear.
 pub fn face(device: &Device, side: Side, detail: Detail) -> Faceplate {
+    draw(device, side, detail, true)
+}
+
+/// The same without the power supplies that nobody has put in, for whoever is putting it
+/// together: what looks like a part can be taken hold of.
+pub fn face_as_built(device: &Device, side: Side) -> Faceplate {
+    draw(device, side, Detail::Full, false)
+}
+
+fn draw(device: &Device, side: Side, detail: Detail, guess: bool) -> Faceplate {
     let slot = Slot::of(device);
     let (width, height) = face_size(&slot);
     let style = Style::of(device);
@@ -885,7 +897,7 @@ pub fn face(device: &Device, side: Side, detail: Detail) -> Faceplate {
         label: None,
         tags: Vec::new(),
     };
-    let mut p = Painter { full: detail == Detail::Full, face: empty, device, ports };
+    let mut p = Painter { full: detail == Detail::Full, guess, face: empty, device, ports };
 
     let plate = match (style, side) {
         (Style::Patch | Style::Angled | Style::Cassettes | Style::Shelf | Style::Slack, _) => Material::Steel,
@@ -1728,10 +1740,11 @@ fn rear(p: &mut Painter, mut area: Area, style: Style) {
         }
         _ => {}
     }
-    let supplies = area.right((area.0.width * 0.4).min(180.), 6.);
     if style == Style::Ups {
-        p.vent(inset(supplies, 6.));
-    } else {
+        let vents = area.right((area.0.width * 0.4).min(180.), 6.);
+        p.vent(inset(vents, 6.));
+    } else if p.guess {
+        let supplies = area.right((area.0.width * 0.4).min(180.), 6.);
         p.supplies(supplies, 2);
     }
     let grid = Grid { rows: if p.ports.len() > 8 { 2 } else { 1 }, bank: 0, along: false };

@@ -111,11 +111,17 @@ impl Gear {
 
     /// A new unit, not yet in a rack or on the network diagram.
     pub fn device(&self, name: impl Into<String>, layer: Id) -> Device {
-        // Where it is certain, so that a cable that cannot go in is never offered.
-        let connector = match self.device_type {
-            DeviceType::Ups => Some("C13".to_owned()),
-            DeviceType::PatchPanel if self.first_port.0.is_empty() => Some("RJ45".to_owned()),
-            _ => None,
+        // Said wherever the drawing shows it, so that a cable that does not go in is never
+        // offered, and one asks what belongs in between. Telephone and test ports have many shapes.
+        let connector = |name: &str| match self.device_type {
+            DeviceType::Ups => Some("C13"),
+            DeviceType::PatchPanel => self.first_port.0.is_empty().then_some("RJ45"),
+            _ => match name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '/') {
+                "eth" | "nic" | "ge" | "Gi" => Some("RJ45"),
+                "Te" => Some("SFP+"),
+                "Twe" => Some("SFP28"),
+                _ => None,
+            },
         };
         let some = |value: f64| (value > 0.).then_some(value);
         let mut device = Device {
@@ -129,7 +135,10 @@ impl Gear {
             rated_watts: self.output_watts,
             rack_accessory: self.cable_manager.then_some(RackAccessory::CableManager),
             interfaces: (0..self.ports)
-                .map(|i| Interface { kind: connector.clone(), ..Interface::new(self.port_name(i)) })
+                .map(|i| {
+                    let name = self.port_name(i);
+                    Interface { kind: connector(&name).map(str::to_owned), ..Interface::new(name) }
+                })
                 .collect(),
             ..Device::new(self.device_type.clone(), PARKED, PARKED, layer)
         };
@@ -1144,6 +1153,10 @@ mod tests {
                     DeviceType::PatchPanel => matches!(found, Fibre(_)),
                     _ if name.starts_with("tty") => matches!(found, Console(_)),
                     _ if name.starts_with("Hu") => matches!(found, WideCage(_)),
+                    _ if ["eth", "nic", "ge", "Gi"].iter().any(|jack| name.starts_with(jack)) => {
+                        found == Rj45
+                    }
+                    _ if name.starts_with('T') => matches!(found, Cage(cage) if cage.size.is_some()),
                     // Channels and KVM ports are of many shapes.
                     _ => matches!(found, Network { .. } | Fibre(_) | Cage(_) | Unknown),
                 };

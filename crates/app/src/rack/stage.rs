@@ -38,6 +38,7 @@ use crate::{
     audio::{self, Sound},
     editor::{MIN_SCALE, Viewport},
     theme::{MONO, Signal},
+    tour::marked,
     ui::{Tone, badge, eyebrow},
 };
 
@@ -165,7 +166,7 @@ impl RackDesigner {
             let near = work
                 .paths
                 .iter()
-                .filter(|p| p.sides.contains(&self.side))
+                .filter_map(|p| p.seen_from(self.side))
                 .filter(|p| self.document().rack_cables.contains(p.cable.as_str()))
                 .filter(|p| self.kinds.of(self.mark(&p.cable).family) != Shown::Hidden)
                 .map(|p| (distance(&p.points, at), p))
@@ -250,9 +251,8 @@ impl RackDesigner {
             let port = hit.as_ref().and_then(|h| self.port_meant(h, Some(&from)));
             match (port, &hit) {
                 (Some(port), _) => self.pick_port(port, cx),
-                (None, Some(Hit::Device(id))) if self.cable_tool && *id != from.device_id => {
-                    let name = self.floor.device(id).map(|d| d.name.clone()).unwrap_or_default();
-                    self.refuse(format!("{name} has no free port that this cable fits."), cx);
+                (None, Some(Hit::Device(id))) if *id != from.device_id => {
+                    self.refuse(self.miss(id), cx);
                 }
                 _ => {}
             }
@@ -263,10 +263,7 @@ impl RackDesigner {
             Some(Hit::Device(id)) if self.cable_tool => match self.port_meant(&Hit::Device(id.clone()), None)
             {
                 Some(port) => Some(Hit::Port(port)),
-                None => {
-                    let name = self.floor.device(&id).map(|d| d.name.clone()).unwrap_or_default();
-                    return self.refuse(format!("{name} has no free port."), cx);
-                }
+                None => return self.refuse(self.no_port(&id, false), cx),
             },
             hit => hit,
         };
@@ -514,6 +511,10 @@ impl RackDesigner {
 
     /// The button of the mouse has come up, with the window at hand for what that opens.
     pub(super) fn lift(&mut self, event: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // The next key is for what was just put down, and not for the list it came from.
+        if matches!(self.gesture, Gesture::Carry) && self.on_stage(self.pointer) {
+            self.focus.focus(window, cx);
+        }
         self.release(cx);
         if let Some(at) = self.right.take().filter(|_| event.button == MouseButton::Right)
             && self.on_stage(at)
@@ -567,7 +568,14 @@ impl RackDesigner {
                     self.connect(from, to, cx);
                 }
                 // Let go over nothing, a cable stays in the port it was in.
-                _ => {}
+                _ => {
+                    if self.on_stage(self.pointer)
+                        && let Some(Hit::Device(id)) = self.under(self.pointer, self.on_floor(self.pointer))
+                        && id != from.device_id
+                    {
+                        self.refuse(self.miss(&id), cx);
+                    }
+                }
             },
             Gesture::Marquee { from, to, racks: true, .. } => {
                 let area = between(from, to);
@@ -664,7 +672,14 @@ impl RackDesigner {
             let shown = (self.only(), self.focused());
             let seen = |port| paint::find_port(&self.floor, self.side, shown, port);
             // The far end may be on the other side, or in a rack that is not shown.
-            let start = seen(&from).or_else(|| seen(&moving.as_ref()?.origin))?.center();
+            // Gear without ports yet is held by its middle.
+            let whole = |port: &PortRef| {
+                let device = self.floor.device(&port.device_id)?;
+                let rack = self.floor.place_of(device.rack_id.as_ref()?)?;
+                self.floor.seen_at(rack, device, self.side)
+            };
+            let origin = moving.as_ref().map(|m| &m.origin);
+            let start = seen(&from).or_else(|| seen(origin?)).or_else(|| whole(&from))?.center();
             let ok = match &self.hover {
                 Some(Hit::Port(port)) => self.may_end(&from, moving.as_ref(), port),
                 _ => true,
@@ -964,24 +979,34 @@ impl RackDesigner {
                     // Over a window it is shown beside that instead.
                     .children(self.dialog.is_none().then(|| self.render_notice(cx)).flatten()),
             )
+            .children(self.tour_marks(cx))
             .children(self.render_renaming(cx))
             .children(self.space.on.then(|| self.render_room_tools(cx)))
             .children(self.render_tip(cx))
     }
 
     /// The tools that change what a press on the racks means.
-    fn render_tools(&self, cx: &mut Context<Self>) -> Vec<Button> {
+    fn render_tools(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let on = self.cable_tool;
         vec![
-            tool("rack-cable-tool", Icon::Connect, "Cable tool", on)
-                .on_click(cx.listener(move |this, _, _, cx| this.use_cable_tool(!on, cx))),
+            marked(
+                "rack-cable-tool",
+                tool("rack-cable-tool", Icon::Connect, "Cable tool", on)
+                    .on_click(cx.listener(move |this, _, _, cx| this.use_cable_tool(!on, cx))),
+            )
+            .into_any_element(),
             tool("rack-ports", Icon::Port, "Connect ports from lists", false)
-                .on_click(cx.listener(|this, _, window, cx| this.open_ports(window, cx))),
-            tool("rack-kinds", Icon::ColourBy, "Key of the cables", self.kinds_open)
-                .debug_selector(|| "rack-kinds-open".into())
-                .on_click(cx.listener(|this, _, _, cx| this.open_kinds(!this.kinds_open, cx))),
+                .on_click(cx.listener(|this, _, window, cx| this.open_ports(window, cx)))
+                .into_any_element(),
+            marked(
+                "rack-kinds-open",
+                tool("rack-kinds", Icon::ColourBy, "Key of the cables", self.kinds_open)
+                    .on_click(cx.listener(|this, _, _, cx| this.open_kinds(!this.kinds_open, cx))),
+            )
+            .into_any_element(),
             tool("rack-note", Icon::Note, "Add a note", false)
-                .on_click(cx.listener(|this, _, window, cx| this.add_note(window, cx))),
+                .on_click(cx.listener(|this, _, window, cx| this.add_note(window, cx)))
+                .into_any_element(),
         ]
     }
 

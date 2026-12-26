@@ -31,7 +31,7 @@ Hidden layers are left out. A picture is at most 16,384 pixels on a side. If you
 
 ### Rack drawing
 
-Every rack from the front and the back, as PDF, PNG or SVG. **The back**, **Patch cables** and **Names** can be left out. A key names the [kinds of cable](rack-cabling.md#kinds-of-cable) that are drawn. Notes, title blocks and legends come along. Cables between racks are left out of the drawing. They are in the cable list. Racks on a wall hang at their height, and racks in rooms come [room by room](rack-areas.md#print-it). **Include** takes one room or one rack only.
+Every rack from the front and the back, as PDF, PNG or SVG. **The back**, **Patch cables** and **Names** can be left out. A key names the [kinds of cable](rack-cabling.md#kinds-of-cable) that are drawn. Notes, title blocks and legends come along. A cable that goes from the front of one device to the back of another is on both sides, and ends in a ring where it goes through. Cables between racks are left out of the drawing. They are in the cable list. Racks on a wall hang at their height when there are several, and one drawn alone hangs nearer the floor, so that it is larger. Racks in rooms come [room by room](rack-areas.md#print-it). **Include** takes one room or one rack only.
 
 ## Document
 

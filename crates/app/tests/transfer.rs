@@ -485,6 +485,23 @@ fn a_device_copied_on_the_canvas_still_pastes_as_a_device(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
+fn devices_from_another_window_paste_as_devices(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, office());
+    press(cx, "secondary-a secondary-c");
+    let text = cx.read_from_clipboard().and_then(|item| item.text()).unwrap();
+    let before = bench.design(cx);
+    // Another window knows nothing of what was copied but its text, here from another office.
+    copy(cx, &text.replace("SW-1", "SW-77").replace('\n', "\r\n"));
+    press(cx, "secondary-v");
+    assert!(!bench.is_open(cx));
+    let after = bench.design(cx);
+    assert_eq!((devices(&after), after.links.len()), (devices(&before) * 2, before.links.len() * 2));
+    assert!(after.devices.iter().any(|d| d.name == "SW-77"));
+    bench.undo(cx);
+    assert_eq!(bench.design(cx), before, "one step");
+}
+
+#[gpui_kit::test]
 fn conflicts_are_off_until_ticked_and_tick_all_leaves_them_alone(cx: &mut TestAppContext) {
     let mut design = office();
     let switch = design.devices.iter().find(|d| d.name == "SW-1").unwrap().id.clone();

@@ -49,6 +49,7 @@ use crate::{
     overlay::Dismissed,
     rack::Offer,
     theme::{MONO, Signal},
+    tour::{mark, marked},
     ui::{Tone, eyebrow},
 };
 
@@ -293,7 +294,9 @@ impl Workbench {
 
     /// Shows a few words for a moment.
     pub fn say(&mut self, notice: Notice, cx: &mut Context<Self>) {
-        audio::play(if notice.refused { Sound::Error } else { Sound::Success }, cx);
+        if !notice.remark {
+            audio::play(if notice.refused { Sound::Error } else { Sound::Success }, cx);
+        }
         let gone = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_secs(6)).await;
             let _ = this.update(cx, |this, cx| {
@@ -317,7 +320,7 @@ impl Workbench {
             [device] => cx.emit(WorkbenchEvent::AddTask(device.clone())),
             _ => {
                 let text = "Select one device to add a task about it.";
-                self.say(Notice { text: text.into(), refused: true }, cx);
+                self.say(Notice::refused(text), cx);
             }
         }
     }
@@ -328,7 +331,7 @@ impl Workbench {
             [device] => cx.emit(WorkbenchEvent::EditPorts(device.clone())),
             _ => {
                 let text = "Select one device to open its ports and parts.";
-                self.say(Notice { text: text.into(), refused: true }, cx);
+                self.say(Notice::refused(text), cx);
             }
         }
     }
@@ -338,7 +341,7 @@ impl Workbench {
         if !takes.is_empty() && !takes.contains(&true) {
             let text =
                 "What is selected takes no configuration. Switches, routers, firewalls and the like do.";
-            return self.say(Notice { text: text.into(), refused: true }, cx);
+            return self.say(Notice::refused(text), cx);
         }
         cx.emit(WorkbenchEvent::Configs);
     }
@@ -368,6 +371,14 @@ impl Workbench {
                 self.panel.update(cx, |panel, cx| panel.set_shown(open, cx));
             }
             cx.notify();
+        }
+    }
+
+    /// Opens the library, and closes the inspector if there is room for only one.
+    pub(super) fn open_left(&mut self, alone: bool, cx: &mut Context<Self>) {
+        self.show(Side::Left, true, cx);
+        if alone {
+            self.show(Side::Right, false, cx);
         }
     }
 
@@ -519,7 +530,7 @@ impl Workbench {
             let text =
                 "No device says where it is yet. Add your sites under Places, then put devices in them.";
             self.open_tab(Tab::Places, cx);
-            return self.say(Notice { text: text.into(), refused: true }, cx);
+            return self.say(Notice::refused(text), cx);
         }
         // All of it moves, so all of it is shown.
         self.session.update(cx, |session, cx| session.leave_focus(cx));
@@ -639,7 +650,7 @@ impl Workbench {
             }
         });
         if !added.is_empty() {
-            self.say(Notice { text: format!("{name} is beside your design.").into(), refused: false }, cx);
+            self.say(Notice::done(format!("{name} is beside your design.")), cx);
         }
     }
 
@@ -654,8 +665,11 @@ impl Workbench {
             })
         });
         self.open_tab(Tab::Rules, cx);
-        let text = if changed { format!("Added: {words}") } else { "That rule is already here.".into() };
-        self.say(Notice { text: text.into(), refused: false }, cx);
+        let notice = match changed {
+            true => Notice::done(format!("Added: {words}")),
+            false => Notice::remark("That rule is already here."),
+        };
+        self.say(notice, cx);
     }
 
     fn save_state(&self, cx: &App) -> (Tone, SharedString) {
@@ -784,67 +798,81 @@ impl Workbench {
                     .accessibility_label("Find a device")
                     .on_click(cx.listener(|this, _, window, cx| this.find(window, cx))),
             )
-            .child(icon_button("more", Icon::More, "More").dropdown_menu_with_anchor(Anchor::TopRight, {
-                let this = cx.entity();
-                let focus = self.canvas.focus_handle(cx);
-                let snap = self.canvas.read(cx).grid_snap;
-                let hides = self.session.read(cx).hides_rack_gear();
-                move |menu, _, _| {
-                    let open = |tab: Tab| {
-                        let this = this.clone();
-                        move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-                            this.update(cx, |this, cx| this.open_tab(tab, cx));
-                        }
-                    };
-                    menu.action_context(focus.clone())
-                        .min_w(px(220.))
-                        .item(
-                            PopupMenuItem::new("Edit as text")
-                                .icon(icon(Icon::Terminal))
-                                .on_click(open(Tab::Text)),
-                        )
-                        .item(
-                            PopupMenuItem::new("Compare versions")
-                                .icon(icon(Icon::Compare))
-                                .on_click(open(Tab::Compare)),
-                        )
-                        .separator()
-                        .menu_with_icon("Assign addresses", icon(Icon::Address), Box::new(AssignAddresses))
-                        .menu_with_icon("Arrange in rows", icon(Icon::Topology), Box::new(ArrangeInRows))
-                        .menu_with_icon("Tidy by site", icon(Icon::Tidy), Box::new(TidyBySite))
-                        .menu_with_icon("Overview of sites", icon(Icon::Location), Box::new(ShowSites))
-                        .item(
-                            PopupMenuItem::new("Show rack-only gear")
-                                .checked(!hides)
-                                .action(Box::new(ToggleRackGear)),
-                        )
-                        .item(
-                            PopupMenuItem::new("Snap to grid").checked(snap).action(Box::new(ToggleGridSnap)),
-                        )
-                        .separator()
-                        .menu_with_icon("Present", icon(Icon::Fullscreen), Box::new(keys::Present))
-                        .menu_with_icon("Topology outline", icon(Icon::Docs), Box::new(keys::ShowOutline))
-                        .menu_with_icon("Import", icon(Icon::Import), Box::new(Import))
-                        .menu_with_icon("Version history", icon(Icon::History), Box::new(keys::ShowHistory))
-                        .separator()
-                        .menu_with_icon("Commands", icon(Icon::Search), Box::new(keys::OpenPalette))
-                        .menu_with_icon("Settings", icon(Icon::Settings), Box::new(keys::OpenSettings))
-                        .menu_with_icon("Read the guide", icon(Icon::External), Box::new(keys::ReadGuide))
-                        .menu_with_icon(
-                            "Keyboard shortcuts",
-                            icon(Icon::Keyboard),
-                            Box::new(keys::ShowShortcuts),
-                        )
-                        .menu_with_icon("Glossary", icon(Icon::Docs), Box::new(keys::ShowGlossary))
-                        .menu_with_icon("What's new", icon(Icon::Star), Box::new(keys::ShowNews))
-                        .menu_with_icon(
-                            "Report a problem",
-                            icon(Icon::Warning),
-                            Box::new(keys::ReportProblem),
-                        )
-                        .menu_with_icon("About NexMap", icon(Icon::Info), Box::new(keys::ShowAbout))
-                }
-            }))
+            .child(marked(
+                "more",
+                icon_button("more", Icon::More, "More").dropdown_menu_with_anchor(Anchor::TopRight, {
+                    let this = cx.entity();
+                    let focus = self.canvas.focus_handle(cx);
+                    let snap = self.canvas.read(cx).grid_snap;
+                    let hides = self.session.read(cx).hides_rack_gear();
+                    move |menu, _, _| {
+                        let open = |tab: Tab| {
+                            let this = this.clone();
+                            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                                this.update(cx, |this, cx| this.open_tab(tab, cx));
+                            }
+                        };
+                        menu.action_context(focus.clone())
+                            .min_w(px(220.))
+                            .item(
+                                PopupMenuItem::new("Edit as text")
+                                    .icon(icon(Icon::Terminal))
+                                    .on_click(open(Tab::Text)),
+                            )
+                            .item(
+                                PopupMenuItem::new("Compare versions")
+                                    .icon(icon(Icon::Compare))
+                                    .on_click(open(Tab::Compare)),
+                            )
+                            .separator()
+                            .menu_with_icon(
+                                "Assign addresses",
+                                icon(Icon::Address),
+                                Box::new(AssignAddresses),
+                            )
+                            .menu_with_icon("Arrange in rows", icon(Icon::Topology), Box::new(ArrangeInRows))
+                            .menu_with_icon("Tidy by site", icon(Icon::Tidy), Box::new(TidyBySite))
+                            .menu_with_icon("Overview of sites", icon(Icon::Location), Box::new(ShowSites))
+                            .item(
+                                PopupMenuItem::new("Show rack-only gear")
+                                    .checked(!hides)
+                                    .action(Box::new(ToggleRackGear)),
+                            )
+                            .item(
+                                PopupMenuItem::new("Snap to grid")
+                                    .checked(snap)
+                                    .action(Box::new(ToggleGridSnap)),
+                            )
+                            .separator()
+                            .menu_with_icon("Present", icon(Icon::Fullscreen), Box::new(keys::Present))
+                            .menu_with_icon("Topology outline", icon(Icon::Docs), Box::new(keys::ShowOutline))
+                            .menu_with_icon("Import", icon(Icon::Import), Box::new(Import))
+                            .menu_with_icon(
+                                "Version history",
+                                icon(Icon::History),
+                                Box::new(keys::ShowHistory),
+                            )
+                            .separator()
+                            .menu_with_icon("Commands", icon(Icon::Search), Box::new(keys::OpenPalette))
+                            .menu_with_icon("Settings", icon(Icon::Settings), Box::new(keys::OpenSettings))
+                            .menu_with_icon("Take the tour", icon(Icon::Star), Box::new(keys::TakeTour))
+                            .menu_with_icon("Read the guide", icon(Icon::External), Box::new(keys::ReadGuide))
+                            .menu_with_icon(
+                                "Keyboard shortcuts",
+                                icon(Icon::Keyboard),
+                                Box::new(keys::ShowShortcuts),
+                            )
+                            .menu_with_icon("Glossary", icon(Icon::Docs), Box::new(keys::ShowGlossary))
+                            .menu_with_icon("What's new", icon(Icon::Star), Box::new(keys::ShowNews))
+                            .menu_with_icon(
+                                "Report a problem",
+                                icon(Icon::Warning),
+                                Box::new(keys::ReportProblem),
+                            )
+                            .menu_with_icon("About NexMap", icon(Icon::Info), Box::new(keys::ShowAbout))
+                    }
+                }),
+            ))
             .child(
                 Button::new("export")
                     .outline()
@@ -870,10 +898,11 @@ impl Workbench {
                     ("inspector", Icon::SidebarRight, "Inspector", Side::Right, self.right.open),
                 ]
                 .map(|(id, glyph, name, side, open)| {
-                    icon_button(id, glyph, name)
+                    let button = icon_button(id, glyph, name)
                         .selected(open)
                         .toggled(open)
-                        .on_click(cx.listener(move |this, _, _, cx| this.toggle(side, cx)))
+                        .on_click(cx.listener(move |this, _, _, cx| this.toggle(side, cx)));
+                    marked(id, button)
                 }),
             )
     }
@@ -984,6 +1013,8 @@ impl Workbench {
             .child(
                 div()
                     .id("issues")
+                    .relative()
+                    .child(mark("issues"))
                     .tab_index(0)
                     .role(Role::Button)
                     .aria_label(format!("{issues}. Show what was found"))
@@ -1006,11 +1037,16 @@ impl Workbench {
             .when(selected > 0, |el| {
                 el.child(div().text_color(theme.foreground).child(format!("{selected} selected")))
             })
-            .child(div().font_family(MONO).child(format!(
-                "{} · {}",
-                count(document.devices.len(), "device"),
-                count(document.links.len(), "link")
-            )))
+            .child(div().font_family(MONO).child({
+                // What is only in the racks would be looked for here in vain.
+                let racked = document.devices.iter().filter(|d| d.is_parked()).count();
+                let drawn = count(document.devices.len() - racked, "device");
+                let links = count(document.links.len(), "link");
+                match racked {
+                    0 => format!("{drawn} · {links}"),
+                    n => format!("{drawn} · {links} · {n} more in the racks"),
+                }
+            }))
     }
 
     /// The edge of a panel, which can be dragged, or moved with the arrow keys.
@@ -1077,7 +1113,11 @@ impl Workbench {
 
     fn toast(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (notice, _) = self.notice.as_ref()?;
-        let tone = if notice.refused { Tone::Bad } else { Tone::Good };
+        let (tone, glyph) = match notice {
+            Notice { refused: true, .. } => (Tone::Bad, Icon::Error),
+            Notice { remark: true, .. } => (Tone::Info, Icon::Info),
+            _ => (Tone::Good, Icon::Success),
+        };
         let colour = tone.colour(cx);
         Some(
             div()
@@ -1101,11 +1141,7 @@ impl Workbench {
                         .py_1p5()
                         .border_color(colour.opacity(0.45))
                         .text_sm()
-                        .child(
-                            icon(if notice.refused { Icon::Error } else { Icon::Success })
-                                .small()
-                                .text_color(colour),
-                        )
+                        .child(icon(glyph).small().text_color(colour))
                         .child(div().min_w_0().child(notice.text.clone()))
                         .when(notice.refused && self.session.read(cx).has_refused(), |el| {
                             el.child(
@@ -1131,7 +1167,7 @@ impl Workbench {
         )
     }
 
-    fn settle(&mut self, window: &Window) {
+    pub(super) fn settle(&mut self, window: &Window) {
         if self.settled {
             return;
         }
@@ -1175,6 +1211,8 @@ impl Render for Workbench {
                     .flex_1()
                     .min_h_0()
                     .child(self.canvas.clone())
+                    .child(mark("tour-stage"))
+                    .when(drawing, |el| el.child(self.tour_marks(cx)))
                     .children(self.lesson_card(cx).filter(|_| drawing))
                     .children(self.overview.as_ref().map(|(overview, _)| overview.clone()))
                     .on_drop(cx.listener(|this, carried: &Carried, window, cx| {
@@ -1295,7 +1333,7 @@ impl Render for Workbench {
                 if this.analysis.read(cx).violations.is_empty() {
                     let kept = nexmap_engine::rules::has_rules(this.session.read(cx).document());
                     let text = if kept { "Every rule is kept." } else { "There are no rules yet." };
-                    return this.say(Notice { text: text.into(), refused: false }, cx);
+                    return this.say(Notice::remark(text), cx);
                 }
                 this.propose(Ask::AllRules, window, cx);
             }))
@@ -1309,8 +1347,8 @@ impl Render for Workbench {
             }))
             .on_action(cx.listener(|this, _: &KeepView, _, cx| {
                 this.save_view(cx);
-                let text = "This view is kept. Find it under Views.".into();
-                this.say(Notice { text, refused: false }, cx);
+                let text = "This view is kept. Find it under Views.";
+                this.say(Notice::done(text), cx);
             }))
             .on_action(cx.listener(|this, _: &NoColours, _, cx| this.colour_by(None, cx)))
             .on_action(cx.listener(|this, _: &ColourByVlan, _, cx| {

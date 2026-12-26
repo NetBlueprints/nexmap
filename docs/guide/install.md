@@ -18,7 +18,7 @@ The names of the files hold the version, such as `nexmap-0.5.0-windows-x86_64-se
 
 On Linux there are files for `x86_64` (Intel and AMD) and `aarch64` (ARM). The Arch package is for `x86_64` only. The AppImage and the archive need the C library (glibc) 2.35 or newer, as in Ubuntu 22.04.
 
-NexMap draws with the graphics card. Windows can do without one, a little slower. On Linux that takes a Vulkan driver, which most systems have. If the window stays empty or does not open, see [Troubleshooting](troubleshooting.md#nexmap-does-not-open).
+NexMap draws with the graphics card, and can do without one, a little slower. On Linux it uses Vulkan, or OpenGL where there is no Vulkan driver. If the window stays empty or does not open, see [Troubleshooting](troubleshooting.md#nexmap-does-not-open).
 
 ## Windows
 
@@ -43,9 +43,11 @@ Install the file you downloaded with your package tool. Change the name to that 
 ```sh
 sudo apt install ./nexmap-0.5.0-linux-x86_64.deb
 sudo dnf install ./nexmap-0.5.0-linux-x86_64.rpm
-sudo zypper install ./nexmap-0.5.0-linux-x86_64.rpm
+sudo zypper install --allow-unsigned-rpm ./nexmap-0.5.0-linux-x86_64.rpm
 sudo pacman -U nexmap-0.5.0-linux-x86_64.pkg.tar.zst
 ```
+
+The packages are not signed yet. openSUSE refuses those unless you say `--allow-unsigned-rpm`. Without it, zypper says **Package header is not signed!** and asks **Abort, retry, ignore?**, and only `i` goes on. You can [check the download](#check-the-download) first.
 
 The app is then in your menu, `.nexmap` files open with it, and `nexmap` works in a terminal.
 
@@ -58,6 +60,8 @@ chmod +x nexmap-0.5.0-linux-x86_64.AppImage
 ./nexmap-0.5.0-linux-x86_64.AppImage
 ```
 
+Nothing is installed, so NexMap is not in your menu and `.nexmap` files do not open with it. Some docks, such as that of GNOME, show a plain icon for the same reason.
+
 ## Flatpak
 
 ```sh
@@ -65,7 +69,7 @@ flatpak install ./nexmap-0.5.0-linux-x86_64.flatpak
 flatpak run xyz.nexmap.NexMap
 ```
 
-The Flatpak is closed off more than the others. It has no network at all, so it cannot look for new versions: get them from the download page. It can see your Documents folder. Files elsewhere reach it only through the system's own file chooser.
+The Flatpak is closed off more than the others. It has no network at all, so it cannot look for new versions: get them from the download page. It can see your Documents folder. Files elsewhere reach it only through the system's own file chooser. NexMap cannot see which folder that was, so it says **In the folder you chose** after an export.
 
 ## Check the download
 
@@ -79,8 +83,12 @@ On a Mac the command is `shasum -a 256 -c SHA256SUMS`. It also complains about t
 
 ## The first time you open it
 
-NexMap shows a short opening. Press and hold the light in the middle, or choose **Skip**. Then it asks four things: what to call you, what you would like to make, what it is for, and how the app should look. From the second and third answers it makes a first design to suit: a network diagram, a rack design or both.
+NexMap shows a short opening and then asks two things: what you would like to make, and what it is for. There is nothing to do before that. A click or any of <kbd>Enter</kbd>, <kbd>Space</kbd> and <kbd>Esc</kbd> goes on sooner.
 
-Your name appears on drawings you export. It never leaves this computer. You can change every answer later in [Settings](settings.md), and see the opening again there.
+Click an answer, or choose it with the arrow keys and press <kbd>Enter</kbd>. The first answers are a good start, so <kbd>Enter</kbd> alone will do. NexMap makes a first design to suit: a network diagram, a rack design or both. **Skip** gives you a small home network.
+
+A moment later a [short tour](help.md#take-the-tour) begins. It never gets in the way, and <kbd>Esc</kbd> ends it.
+
+The opening makes no sound. If your computer asks for less motion, or has no graphics card, the first question is there at once. NexMap is light or dark as your computer is. You can change that in [Settings](settings.md), give the name that goes on your exports, and see the opening again.
 
 Next: [Make your first project](getting-started.md).

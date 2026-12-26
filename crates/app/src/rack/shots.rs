@@ -47,22 +47,95 @@ pub(super) fn build(
     }
 }
 
+/// The devices of the site, before there is a rack.
+fn drawn_only() -> Document {
+    let mut document = site();
+    document.racks.retain(|_| false);
+    document.rack_cables.retain(|_| false);
+    document
+}
+
+/// A switch from the library, and a server that was drawn and has no ports.
+fn drawn_in_rack() -> Document {
+    let mut document = front_to_back();
+    document.project.name = "Maple Studio office".into();
+    document.rack_cables.retain(|_| false);
+    let ids: Vec<Id> = document.devices.ids().cloned().collect();
+    for id in ids {
+        document.devices.update(id.as_str(), |d| {
+            if d.device_type == DeviceType::Server {
+                d.name = "web-01".into();
+                d.interfaces.clear();
+                d.parts.clear();
+            } else {
+                d.name = "access-01".into();
+            }
+        });
+    }
+    document
+}
+
+/// A switch and a server, with a cable from a front to a back.
+pub fn front_to_back() -> Document {
+    let mut document = Document::new("Harbour House");
+    let kind = nexmap_rack::catalogue::rack_kind("wall-12u");
+    let Some(rack) = kind.map(|k| k.rack("Wall")) else { return document };
+    let id = rack.id.clone();
+    document.racks.insert(rack);
+    let mut put = |key: &str, ru: i32| {
+        let gear = gear(key)?;
+        mount_new(&mut document, gear, id.as_str(), &gear.slot(ru, gear.span)).ok()
+    };
+    let (Some(switch), Some(server)) = (put("sw-24", 11), put("server-1u", 8)) else { return document };
+    let port = |d: &Document, device: &Id, rear: bool| {
+        let own = d.devices.get(device.as_str())?;
+        let at = |p: &&nexmap_model::Interface| {
+            (nexmap_rack::parts::own_side(own, p) == Side::Rear) == rear
+                && !nexmap_rack::gear::is_power_port(own, p)
+        };
+        let id = own.interfaces.iter().find(at)?.id.clone();
+        Some(PortRef { device_id: device.clone(), iface_id: id })
+    };
+    if let (Some(a), Some(b)) = (port(&document, &switch, false), port(&document, &server, true)) {
+        let _ = connect(&mut document, a, b, "#2563eb", LengthUnit::Metres);
+    }
+    document
+}
+
 pub fn shots() -> Vec<Shot> {
     let mut shots = super::kind_shots::shots();
     let mut add = |name: &str, width: f32, height: f32, document: fn() -> Document, set: Set| {
         shots.extend(Shot::both(&format!("rack-{name}"), width, height, build(document, set)));
     };
     add("empty", 1440., 900., || Document::new("Harbour House"), |_, _, _| {});
+    add("empty-drawn", 1440., 900., drawn_only, |_, _, _| {});
     add("empty-small", 880., 600., || Document::new("Harbour House"), |_, _, _| {});
     add("single", 1440., 900., site, |this, _, cx| this.show_single(true, cx));
     add("row", 1440., 900., site, |_, _, _| {});
     add("row-small", 880., 600., site, |_, _, _| {});
+    add("cable-to-drawn", 1240., 780., drawn_in_rack, |this, _, cx| {
+        this.show_single(true, cx);
+        this.use_cable_tool(true, cx);
+        let ports = ["access-01", "web-01"].map(|name| {
+            let id = this.document().devices.iter().find(|d| d.name == name).map(|d| d.id.clone());
+            id.and_then(|id| this.port_meant(&super::floor::Hit::Device(id), None))
+        });
+        if let [Some(a), Some(b)] = ports {
+            this.connect(a, b, cx);
+        }
+        this.show_side(Side::Rear, cx);
+    });
+    // A screen of 1280 by 800 at 125 and 150 percent.
+    add("row-125", 838., 560., site, |_, _, _| {});
+    add("row-150", 812., 500., site, |_, _, _| {});
     add("gear", 2400., 1500., every_gear, |this, _, cx| this.pick_gear("sw-chassis-7", cx));
     add("gear-rear", 2400., 1500., every_gear, |this, _, cx| this.show_side(Side::Rear, cx));
     add("single-small", 880., 600., site, |this, _, cx| {
         this.show_single(true, cx);
         select(this, "core-01", cx);
     });
+    add("through", 1440., 900., front_to_back, |_, _, _| {});
+    add("through-rear", 1440., 900., front_to_back, |this, _, cx| this.show_side(Side::Rear, cx));
     add("rear", 1440., 900., site, |this, _, cx| {
         this.show_single(true, cx);
         this.show_side(Side::Rear, cx);

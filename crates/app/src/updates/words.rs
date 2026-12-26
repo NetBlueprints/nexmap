@@ -3,11 +3,17 @@
 use std::sync::LazyLock;
 
 use gpui_kit::{component::ActiveTheme as _, *};
-use nexmap_update::notes::{self, Block, Span};
+use nexmap_update::{
+    Version,
+    notes::{self, Block, Span},
+};
 
 use crate::{theme::MONO, ui::eyebrow};
 
 const CHANGELOG: &str = include_str!("../../../../CHANGELOG.md");
+
+/// The headings over what was put right.
+const FIXES: [&str; 3] = ["fixed", "fixes", "put right"];
 
 /// One version and what it brought, ready to draw.
 #[derive(Clone, Debug)]
@@ -19,6 +25,24 @@ pub struct News {
 impl News {
     pub fn read(version: impl Into<SharedString>, text: &str) -> Self {
         Self { version: version.into(), blocks: notes::read(text) }
+    }
+
+    /// What it brings, and what it puts right.
+    pub fn parts(&self) -> [Self; 2] {
+        let mut parts = [Vec::new(), Vec::new()];
+        let mut at = 0;
+        for block in &self.blocks {
+            if let Block::Heading(spans) = block {
+                let words: String = spans.iter().map(|s| s.text.as_str()).collect();
+                at = usize::from(FIXES.contains(&words.trim().to_lowercase().as_str()));
+                // Its own tab says it already.
+                if at == 1 {
+                    continue;
+                }
+            }
+            parts[at].push(block.clone());
+        }
+        parts.map(|blocks| Self { version: self.version.clone(), blocks })
     }
 
     /// Whether the version or its notes speak of every word.
@@ -39,6 +63,17 @@ pub fn all_news() -> &'static [News] {
         notes::entries(CHANGELOG).into_iter().map(|e| News::read(e.version, e.text)).collect()
     });
     &ALL
+}
+
+/// What came after the version that ran here before, up to this one, newest first. Without
+/// a word of that one it is this version alone.
+pub fn news_since(before: Option<&Version>, now: &Version) -> Vec<News> {
+    let of = |news: &&News| Version::parse(&news.version).ok();
+    let known = all_news().iter().filter(|n| of(n).is_some_and(|v| v <= *now));
+    match before {
+        Some(before) => known.filter(|n| of(n).is_some_and(|v| v > *before)).cloned().collect(),
+        None => known.take(1).cloned().collect(),
+    }
 }
 
 /// The notes of one version.
@@ -115,7 +150,9 @@ fn line(id: ElementId, spans: &[Span], cx: &App) -> AnyElement {
 
 #[cfg(test)]
 mod tests {
-    use super::all_news;
+    use nexmap_update::Version;
+
+    use super::{News, all_news, news_since};
 
     #[test]
     fn the_app_knows_its_own_news() {
@@ -127,5 +164,33 @@ mod tests {
         let found: Vec<_> = news.iter().filter(|n| n.mentions(&["3d".into(), "cables".into()])).collect();
         assert!(!found.is_empty());
         assert!(!news.iter().any(|n| n.mentions(&["octarine".into()])));
+    }
+
+    #[test]
+    fn what_was_put_right_stands_apart() {
+        let news =
+            News::read("1.0.0", "Hello.\n\n### New\n\n- A\n\n### Put right\n\n- B\n- C\n\n### More\n\n- D\n");
+        let [new, fixed] = news.parts();
+        assert_eq!((new.blocks.len(), fixed.blocks.len()), (5, 2));
+        let [_, none] = News::read("1.0.0", "- A\n").parts();
+        assert!(none.blocks.is_empty());
+    }
+
+    #[test]
+    fn skipped_versions_are_told_too_and_later_ones_are_not() {
+        let since = |before: Option<Version>, now| -> Vec<String> {
+            news_since(before.as_ref(), &now).iter().map(|n| n.version.to_string()).collect()
+        };
+        let v = |minor, patch| Version::new(0, minor, patch);
+        assert_eq!(since(Some(v(3, 2)), v(4, 0)), ["0.4.0", "0.3.3"]);
+        assert_eq!(since(None, v(4, 0)), ["0.4.0"]);
+        assert!(since(Some(v(4, 0)), v(4, 0)).is_empty());
+    }
+
+    /// The window after an update has something to say on both sides.
+    #[test]
+    fn this_version_says_what_is_new() {
+        let news = news_since(None, &crate::updates::this_version());
+        assert!(!news[0].parts()[0].blocks.is_empty());
     }
 }

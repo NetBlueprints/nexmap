@@ -26,6 +26,8 @@ actions!(
         ShowHistory,
         CompareFile,
         EditLogo,
+        TakeTour,
+        TourNews,
         ReadGuide,
         ShowShortcuts,
         ShowGlossary,

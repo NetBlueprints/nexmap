@@ -7,19 +7,22 @@ use std::collections::HashSet;
 
 use crate::audio::Sound;
 
-/// When, in seconds after the spark is released, each part of the scene happens.
+/// When, in seconds after the spark wakes, each part of the scene happens. The parts
+/// overlap, so that it is short and nothing in it hurries.
 pub mod beat {
-    /// The last trace leaves by here.
-    pub const GROWN: f32 = 3.6;
+    /// The spark is there by itself for this long before it wakes.
+    pub const WAKE: f32 = 0.45;
+    /// The last trace arrives by here.
+    pub const GROWN: f32 = 1.9;
     /// Nodes leave the floor for their places in the mark.
-    pub const GATHER: f32 = 4.0;
-    pub const GATHERED: f32 = 5.3;
+    pub const GATHER: f32 = 1.5;
+    pub const GATHERED: f32 = 2.45;
     /// The mark is drawn as one stroke.
-    pub const MARK: f32 = 5.1;
-    pub const MARKED: f32 = 6.2;
-    pub const NAME: f32 = 6.0;
+    pub const MARK: f32 = 2.2;
+    pub const MARKED: f32 = 2.9;
+    pub const NAME: f32 = 2.45;
     /// The scene has settled and the first question can appear.
-    pub const DONE: f32 = 7.6;
+    pub const DONE: f32 = 3.5;
 }
 
 /// A point on the floor (`x`, `z`) or above it (`y`).
@@ -122,8 +125,8 @@ impl Network {
             }
 
             let length = route.len() as f32;
-            let starts_at = nodes[from].lit_at + 0.04 + rng.unit() * 0.12;
-            let ends_at = starts_at + 0.12 + length * 0.085;
+            let starts_at = nodes[from].lit_at + 0.04 + rng.unit() * 0.08;
+            let ends_at = starts_at + 0.1 + length * 0.06;
             if ends_at > beat::GROWN {
                 continue;
             }
@@ -155,7 +158,7 @@ pub fn cues(network: &Network) -> Vec<(f32, Sound)> {
     let mut lit: Vec<f32> = network.nodes.iter().skip(1).map(|node| node.lit_at).collect();
     lit.sort_by(f32::total_cmp);
     for at in lit {
-        if at >= quiet_until && note < 10 {
+        if at >= quiet_until && note < 6 {
             cues.push((at, Sound::NodePing(note)));
             note += 1;
             quiet_until = at + 0.3;
@@ -177,8 +180,8 @@ pub struct Camera {
 
 impl Camera {
     pub fn at(t: f32, width: f32, height: f32) -> Self {
-        let tilt = ease_in_out(ramp(t, 0.2, 3.4));
-        let pull = ease_in_out(ramp(t, 0., 3.8));
+        let tilt = ease_in_out(ramp(t, 0.1, 2.5));
+        let pull = ease_in_out(ramp(t, 0., 2.8));
         let top_down = std::f32::consts::FRAC_PI_2;
         Self {
             pitch: top_down + (0.42 - top_down) * tilt,
@@ -258,8 +261,8 @@ mod tests {
 
     #[test]
     fn the_network_is_the_same_every_time_and_grows_in_time() {
-        let (a, b) = (Network::grow(7, 110), Network::grow(7, 110));
-        assert!(a.nodes.len() > 70, "only {} nodes", a.nodes.len());
+        let (a, b) = (Network::grow(7, 80), Network::grow(7, 80));
+        assert!(a.nodes.len() > 50, "only {} nodes", a.nodes.len());
         assert_eq!(a.nodes.len(), b.nodes.len());
         assert!(a.nodes.iter().zip(&b.nodes).all(|(a, b)| a.at == b.at && a.lit_at == b.lit_at));
         assert!(a.traces.iter().all(|t| t.starts_at < t.ends_at && t.ends_at <= beat::GROWN));
@@ -267,7 +270,7 @@ mod tests {
 
     #[test]
     fn a_node_lights_only_when_its_trace_arrives() {
-        let network = Network::grow(3, 90);
+        let network = Network::grow(3, 70);
         for (node, trace) in network.nodes.iter().skip(1).zip(&network.traces) {
             assert_eq!(node.lit_at, trace.ends_at);
         }
@@ -275,7 +278,7 @@ mod tests {
 
     #[test]
     fn projection_is_finite_for_the_whole_scene() {
-        let network = Network::grow(7, 110);
+        let network = Network::grow(7, 80);
         for step in 0..200 {
             let camera = Camera::at(step as f32 * 0.05, 1440., 900.);
             for node in &network.nodes {
@@ -288,9 +291,9 @@ mod tests {
 
     #[test]
     fn cues_run_in_order_and_climb() {
-        let cues = cues(&Network::grow(7, 110));
+        let cues = cues(&Network::grow(7, 80));
         assert!(cues.windows(2).all(|pair| pair[0].0 <= pair[1].0));
-        assert!(cues.iter().filter(|(_, s)| matches!(s, Sound::NodePing(_))).count() >= 8);
+        assert!(cues.iter().filter(|(_, s)| matches!(s, Sound::NodePing(_))).count() >= 5);
         assert_eq!(cues.last().map(|c| c.1), Some(Sound::LogoChord));
     }
 

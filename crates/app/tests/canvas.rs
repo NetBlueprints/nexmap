@@ -10,7 +10,7 @@ use gpui_kit::{
     MouseMoveEvent, MouseUpEvent, Pixels, Point as ScreenPoint, TestAppContext, VisualTestContext, point, px,
     size,
 };
-use nexmap_app::editor::{Canvas, Event, Plane, Session, Tab, Tool, Workbench};
+use nexmap_app::editor::{Canvas, Event, Plane, Session, Tab, Tool, Viewport, Workbench};
 use nexmap_model::{Device, DeviceType, Document, Id, Link, ObjectContent, RuleKind, Subnet};
 
 /// Two devices, 200 apart. The canvas fits them, so positions come from the view.
@@ -212,20 +212,6 @@ fn locked_devices_stay_put(cx: &mut TestAppContext) {
     cx.simulate_mouse_up(a, MouseButton::Left, Modifiers::default());
     cx.simulate_keystrokes("delete");
     assert_eq!(x(&session, "a", cx), 0.);
-}
-
-#[gpui_kit::test]
-fn a_name_can_have_a_space_in_it(cx: &mut TestAppContext) {
-    cx.update(gpui_kit::init);
-    let (intro, cx) = cx.add_window_view(nexmap_app::intro::Intro::new);
-    cx.run_until_parked();
-    cx.simulate_keystrokes("enter enter");
-    cx.simulate_input("Ada B");
-    intro.read_with(cx, |intro, _| {
-        assert_eq!((intro.choices().name.as_str(), intro.question()), ("Ada B", 0))
-    });
-    cx.simulate_keystrokes("enter");
-    intro.read_with(cx, |intro, _| assert_eq!(intro.question(), 1));
 }
 
 /// Two linked devices, "a" and "b".
@@ -828,4 +814,100 @@ fn a_loose_picture_moves_and_a_locked_one_is_drawn_over(cx: &mut TestAppContext)
     assert_eq!(selected(&session, cx), HashSet::from(["plan".into()]));
     // What stands on it does not come along.
     assert_eq!(x(&session, "a", cx), 0.);
+}
+
+#[gpui_kit::test]
+fn enter_in_the_search_adds_what_is_called_that(cx: &mut TestAppContext) {
+    let (bench, cx) = bench(design(), cx);
+    let session = session_of(&bench, cx);
+    for (typed, kind, look) in
+        [("tablet", DeviceType::Mobile, Some("tablet")), ("phone", DeviceType::IpPhone, None)]
+    {
+        bench.update_in(cx, |bench, window, cx| bench.search_library("", window, cx));
+        cx.simulate_keystrokes("escape");
+        let search = cx.debug_bounds("library-search").unwrap();
+        click(cx, search.center());
+        cx.simulate_input(typed);
+        cx.simulate_keystrokes("enter");
+        settle(cx);
+        session.read_with(cx, |s, _| {
+            let added = s.document().devices.iter().last().unwrap();
+            assert_eq!((&added.device_type, added.look.as_deref()), (&kind, look), "{typed}");
+        });
+    }
+}
+
+#[gpui_kit::test]
+fn a_design_that_hangs_on_one_box_says_what_would_help_and_does_it(cx: &mut TestAppContext) {
+    let mut document = design();
+    let layer = document.layers.at(0).unwrap().id.clone();
+    for id in ["c", "d", "e"] {
+        let device = Device::new(DeviceType::EndUser, 100., 200., layer.clone());
+        document.devices.insert(Device { id: id.into(), ..device });
+        document.links.insert(Link::new("a".into(), id.into(), layer.clone()));
+    }
+    document.links.insert(Link::new("b".into(), "a".into(), layer));
+    let (bench, cx) = bench(document, cx);
+    assert!(cx.debug_bounds("advice-0").is_some() && cx.debug_bounds("advice-1").is_none());
+    let backup = cx.debug_bounds("raise-0").unwrap();
+    click(cx, backup.center());
+    let session = session_of(&bench, cx);
+    session.read_with(cx, |s, _| {
+        assert_eq!(s.document().devices.len(), 6);
+        assert!(s.document().links.len() > 4, "the backup is joined to the same neighbours");
+    });
+}
+
+/// A box thinner than a dot of the screen can be rounded to nothing, and the drawing then
+/// says that two devices are not joined.
+#[gpui_kit::test]
+fn links_straight_up_and_across_show_at_every_zoom(cx: &mut TestAppContext) {
+    let mut document = design();
+    let layer = document.layers.at(0).unwrap().id.clone();
+    let below = Device::new(DeviceType::Router, 0., 200., layer.clone());
+    document.devices.insert(Device { id: "c".into(), ..below });
+    for (id, to) in [("across", "b"), ("up", "c")] {
+        let link = Link::new("a".into(), to.into(), layer.clone());
+        document.links.insert(Link { id: id.into(), ..link });
+    }
+    let (bench, cx) = bench(document, cx);
+    // An ordinary screen. On a sharper one the lines are thick enough by themselves.
+    let window = cx.update(|window, _| window.window_handle());
+    cx.simulate_window_scale_factor_change(window, 1.);
+    settle(cx);
+    let canvas = bench.read_with(cx, |bench, _| bench.canvas().clone());
+    for scale in [0.2, 0.35, 0.5, 0.65, 0.8, 1.] {
+        for step in 0..8 {
+            let by = f64::from(step) / 8.;
+            let offset = nexmap_model::Point { x: 300. + by, y: 300. + by };
+            let view = Viewport { offset, scale };
+            canvas.update(cx, |canvas, cx| canvas.set_viewport(view, cx));
+            settle(cx);
+            let [a, b, c] = ["a", "b", "c"].map(|id| position(&bench, id, cx));
+            // What is drawn halfway between two devices, and is no dot of the ground.
+            let between = |from: ScreenPoint<Pixels>, to: ScreenPoint<Pixels>, cx: &mut VisualTestContext| {
+                let middle = point((from.x + to.x) / 2., (from.y + to.y) / 2.);
+                cx.update(|window, _| {
+                    let dots = window.scale_factor();
+                    let (x, y) = (f32::from(middle.x) * dots, f32::from(middle.y) * dots);
+                    let quads = window.painted_quads().into_iter().map(|q| q.bounds);
+                    quads
+                        .filter(|q| {
+                            let (left, top) = (q.origin.x.0, q.origin.y.0);
+                            let (width, height) = (q.size.width.0, q.size.height.0);
+                            (left - 1. ..=left + width + 1.).contains(&x)
+                                && (top - 1. ..=top + height + 1.).contains(&y)
+                                && width.min(height) <= 4.
+                                && width.max(height) >= 8.
+                        })
+                        .map(|q| q.size.width.0.min(q.size.height.0))
+                        .fold(None::<f32>, |most, thick| Some(most.map_or(thick, |m| m.max(thick))))
+                })
+            };
+            for (which, to) in [("across", b), ("up", c)] {
+                let thick = between(a, to, cx);
+                assert!(thick.is_some_and(|t| t >= 1.), "{which}, at {scale} and {by}: {thick:?}");
+            }
+        }
+    }
 }

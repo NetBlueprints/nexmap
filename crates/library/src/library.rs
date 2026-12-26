@@ -88,6 +88,18 @@ pub(crate) struct Entry {
     pub mtime: i64,
 }
 
+/// Whether nobody else has the catalogue open, by taking the lock for this window alone.
+/// A program that is just being started holds it for a moment without meaning to.
+fn alone(in_use: &std::fs::File) -> bool {
+    for wait in [0, 20, 60, 140, 280] {
+        std::thread::sleep(std::time::Duration::from_millis(wait));
+        if in_use.try_lock().is_ok() {
+            return true;
+        }
+    }
+    false
+}
+
 impl Library {
     /// Opens the library. A new or rebuilt catalogue is filled from the library folder first.
     pub fn open(places: Places) -> Result<(Self, CatalogueState)> {
@@ -108,7 +120,9 @@ impl Library {
             Ok((conn, false)) => (conn, CatalogueState::Ready),
             Err(Error::CatalogueDamaged) => {
                 in_use.unlock().map_err(|e| Error::io("lock", &data, e))?;
-                in_use.try_lock().map_err(|_| Error::CatalogueDamaged)?;
+                if !alone(&in_use) {
+                    return Err(Error::CatalogueDamaged);
+                }
                 // Another window may have rebuilt it while the lock was free.
                 let (conn, state) = match schema::open(&path) {
                     Ok((conn, _)) => (conn, CatalogueState::Ready),

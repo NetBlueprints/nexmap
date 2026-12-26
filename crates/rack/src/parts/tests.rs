@@ -293,3 +293,41 @@ fn a_damaged_file_is_drawn_as_well_as_it_can_be() {
     let drawn = face(&device, Side::Front, Detail::Full);
     assert_eq!(drawn.ports.len(), 40);
 }
+
+#[test]
+fn a_second_supply_goes_on_the_other_feed_and_the_first_stays_where_it_is() {
+    let ready = crate::layouts::ready_part("psu").unwrap();
+    for (was, feeds) in [
+        (None, [Feed::A, Feed::B]),
+        (Some(PowerFeed::A), [Feed::A, Feed::B]),
+        (Some(PowerFeed::B), [Feed::B, Feed::A]),
+    ] {
+        let mut copied = Device { power_feed: was, ..racked("s", Server, 1, 1) };
+        let first = crate::layouts::add_ready(&mut copied, ready, Side::Rear, None).unwrap();
+        let mut added = copied.clone();
+        crate::layouts::add_ready(&mut added, ready, Side::Rear, None).unwrap();
+        duplicate(&mut copied, &first).unwrap();
+        for device in [copied, added] {
+            assert_eq!(supplies_of(&device).iter().map(|s| s.feed).collect::<Vec<_>>(), feeds);
+            assert_eq!(supplies_of(&device)[0].part.id, first);
+        }
+    }
+}
+
+#[test]
+fn whoever_puts_a_device_together_sees_only_what_is_there() {
+    use crate::faceplate::{Detail, Light, Material, face, face_as_built};
+    let bare = server(1);
+    let handles = |f: crate::faceplate::Faceplate| {
+        (
+            f.parts.iter().filter(|p| p.material == Material::Handle).count(),
+            f.leds.iter().filter(|l| l.light == Light::Power).count(),
+        )
+    };
+    assert_eq!(handles(face(&bare, Side::Rear, Detail::Full)), (2, 2), "a rack shows the usual two supplies");
+    assert_eq!(handles(face_as_built(&bare, Side::Rear)), (0, 0), "none of them can be pressed");
+    let mut built = bare;
+    crate::layouts::add_ready(&mut built, crate::layouts::ready_part("psu").unwrap(), Side::Rear, None)
+        .unwrap();
+    assert_eq!((built.interfaces.len(), port_count(&built.parts, &built.interfaces)), (1, 0));
+}

@@ -1,7 +1,10 @@
 //! Patch cables: which managers they run through, how long they need to be, the
 //! path to draw for each, and connecting two ports.
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    borrow::Cow,
+    collections::{HashMap, HashSet},
+};
 
 use nexmap_engine::{
     LengthUnit,
@@ -502,6 +505,31 @@ pub struct CablePath {
     /// For a cable to another area: which of its points is where it leaves the one. The
     /// next is where it enters the other. What lies between is nobody's drawing.
     pub gap: Option<usize>,
+    /// How many points at each end lie between its port and the side channel.
+    reach: [usize; 2],
+}
+
+impl CablePath {
+    /// Goes from the front of its gear to the back of other gear.
+    pub fn is_crossed(&self) -> bool {
+        self.sides[0] != self.sides[1]
+    }
+
+    /// What can be seen of it from one side, or nothing when both ends are on the other. The
+    /// port of an end over there is behind the gear, so the cable stops in the channel, where
+    /// it goes through.
+    pub fn seen_from(&self, side: Side) -> Option<Cow<'_, Self>> {
+        if !self.sides.contains(&side) {
+            return None;
+        }
+        if !self.is_crossed() {
+            return Some(Cow::Borrowed(self));
+        }
+        let [from, end] = [0, 1].map(|i| if self.sides[i] == side { 0 } else { self.reach[i] });
+        let points = self.points.get(from..self.points.len().saturating_sub(end)).unwrap_or_default();
+        let gap = self.gap.and_then(|gap| gap.checked_sub(from));
+        Some(Cow::Owned(Self { points: points.to_vec(), gap, ..self.clone() }))
+    }
 }
 
 /// Cables side by side in a channel before they start to share a line.
@@ -541,7 +569,13 @@ pub fn cable_paths(fleet: &Fleet, row: &Row) -> Vec<CablePath> {
             let cabinet = row.cabinets.get(rack)?;
             let slot = Slot::of(device);
             let rect = slot_rect(fleet.racks()[rack], &slot);
-            let (left, top) = (cabinet.rect.x + rect.x, cabinet.rect.y + rect.y);
+            let side = port_side(device, port);
+            // Walking round the rack swaps left and right. Side rails are drawn where they are.
+            let x = match slot.fixing {
+                Fixing::Rack if side != slot.side => cabinet.rect.width - rect.x - rect.width,
+                _ => rect.x,
+            };
+            let (left, top) = (cabinet.rect.x + x, cabinet.rect.y + rect.y);
             let own_side = own_side(device, port);
             let ports = faces.entry((&device.id, own_side)).or_insert_with(|| {
                 let ports = face(device, own_side, Detail::Full).ports;
@@ -561,7 +595,7 @@ pub fn cable_paths(fleet: &Fleet, row: &Row) -> Vec<CablePath> {
                 device,
                 rack,
                 port: Point { x: left + centre.x, y: top + centre.y },
-                side: port_side(device, port),
+                side,
                 exit,
                 manager: level.map(|m| &m.id),
                 channel: upright.map(|m| Slot::of(m).channel()),
@@ -594,7 +628,9 @@ pub fn cable_paths(fleet: &Fleet, row: &Row) -> Vec<CablePath> {
         let same_rack = a.rack == b.rack;
         let shares_manager = a.manager.is_some() && a.manager == b.manager;
         let on_rail = |end: &End| Slot::of(end.device).fixing == Fixing::Rail;
-        let level = same_rack && (shares_manager || a.device.id == b.device.id && !on_rail(&a));
+        // From front to back a cable goes round the gear, and never straight through it.
+        let level =
+            same_rack && a.side == b.side && (shares_manager || a.device.id == b.device.id && !on_rail(&a));
         if level {
             points.extend([Point { y: a.exit, ..a.port }, Point { y: a.exit, ..b.port }]);
         } else {
@@ -646,6 +682,12 @@ pub fn cable_paths(fleet: &Fleet, row: &Row) -> Vec<CablePath> {
             sides: [a.side, b.side],
             overhead: !same_rack,
             gap,
+            // Rail gear has no way to go along its own front.
+            reach: [0, 1].map(|i| match (hidden[i], on_rail([&a, &b][i])) {
+                (true, _) => 0,
+                (_, true) => 1,
+                _ => 2,
+            }),
         });
     }
     out
@@ -834,6 +876,42 @@ mod tests {
         assert_eq!(first.points[0], Point { x: rect.x + centre.x, y: rect.y + centre.y });
         let lane = |i: usize| paths[i].points[2].x;
         assert_ne!(lane(0), lane(1), "cables side by side do not share a line");
+    }
+
+    /// A switch with its ports in front, and a server with a card at the back of its left half.
+    fn front_to_back(bay: Option<nexmap_model::Bay>) -> (Document, CablePath) {
+        let mut server = gear("srv", 11);
+        server.bay = bay;
+        server.interfaces[0].side = Some(nexmap_model::Face::Rear);
+        let doc = document(
+            [rack("r1", 24)],
+            [gear("sw", 23), server],
+            vec![cable("one", ("sw", "sw-3"), ("srv", "srv-0"))],
+        );
+        let fleet = Fleet::new(&doc);
+        let path = cable_paths(&fleet, &Row::new(&fleet)).remove(0);
+        (doc, path)
+    }
+
+    #[test]
+    fn a_cable_from_front_to_back_stops_where_it_goes_through() {
+        let (doc, path) = front_to_back(None);
+        assert!(path.is_crossed());
+        let fleet = Fleet::new(&doc);
+        let face = |id: &str| slot_rect(fleet.racks()[0], &Slot::of(doc.devices.get(id).unwrap()));
+        for (view, own, far) in [(Side::Front, "sw", "srv"), (Side::Rear, "srv", "sw")] {
+            let seen = path.seen_from(view).unwrap();
+            assert!(seen.points.iter().any(|p| face(own).contains(*p)), "{view:?} shows its own port");
+            assert!(!seen.points.iter().any(|p| face(far).contains(*p)), "{view:?} plugs nothing in {far}");
+        }
+    }
+
+    #[test]
+    fn a_port_at_the_back_of_half_a_unit_is_on_the_other_half() {
+        let (doc, path) = front_to_back(Some(nexmap_model::Bay::Left));
+        let rack = doc.racks.get("r1").unwrap();
+        let middle = crate::layout::cabinet_size(rack).0 / 2.;
+        assert!(path.points.last().unwrap().x > middle);
     }
 
     fn two() -> Document {

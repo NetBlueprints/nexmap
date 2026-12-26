@@ -10,7 +10,7 @@ use std::{
 use super::kinds::Marks;
 use nexmap_model::{Device, Document, Id, Point, PortRef, Rack, Rect};
 use nexmap_rack::{
-    Analysis, Fleet, Focus, Side, Width, analyse,
+    Analysis, Fleet, Focus, Side, analyse,
     cabling::{CablePath, cable_paths},
     faceplate::{Detail, Faceplate, Led, Part, Port, Tag, face_seen},
     layout::{Row, Shown, Zone, cabinet_size, slot_rect},
@@ -216,29 +216,7 @@ impl Work {
     pub fn arranged(document: &Document, shown: &Shown, rack: Option<&str>, device: Option<&str>) -> Self {
         let fleet = Fleet::new(document);
         let row = Row::arranged(&fleet, shown);
-        let mut paths = cable_paths(&fleet, &row);
-        let ends: HashMap<&Id, [&PortRef; 2]> =
-            document.rack_cables.iter().map(|c| (&c.id, [&c.a_end, &c.b_end])).collect();
-        for path in &mut paths {
-            let Some(ends) = ends.get(&path.cable) else { continue };
-            for (i, end) in ends.iter().enumerate() {
-                let Some(device) = document.devices.get(end.device_id.as_str()) else { continue };
-                let slot = Slot::of(device);
-                // The path is worked out as seen from the unit's own side. From
-                // behind, a half-width unit is on the other half.
-                if slot.width == Width::Full || slot.fixing == Fixing::Rail || path.sides[i] == slot.side {
-                    continue;
-                }
-                let shift = nexmap_rack::layout::PANEL_MM / 2. + 1.;
-                let shift = if slot.width == Width::Left { shift } else { -shift };
-                let last = path.points.len().saturating_sub(1);
-                for at in if i == 0 { [0, 1] } else { [last, last.saturating_sub(1)] } {
-                    if let Some(point) = path.points.get_mut(at) {
-                        point.x += shift;
-                    }
-                }
-            }
-        }
+        let paths = cable_paths(&fleet, &row);
         let runs = runs_out(document, &fleet, &row);
         let marks = nexmap_rack::joining::marks(document);
         Self { analysis: analyse(document, Focus { rack, device }), paths, runs, marks }

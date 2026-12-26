@@ -29,6 +29,11 @@ pub enum Severity {
     Good,
 }
 
+/// The suggestion about links of the diagram that no cable follows.
+pub const UNCABLED: &str = "links-not-cabled";
+/// The one about cables that reach no device at one of their ends.
+pub const LOOSE: &str = "loose-cables";
+
 /// The heading a suggestion goes under.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Topic {
@@ -559,7 +564,7 @@ fn feeds(list: &mut List, fleet: &Fleet) {
     let single: Vec<Id> =
         fleet.mounted().filter(|d| FeedBalance::of([*d]).single_corded == 1).map(|d| d.id.clone()).collect();
     if !single.is_empty() {
-        let title = format!("{} with one power cord", plural(single.len(), "device"));
+        let title = format!("{} on one power feed", plural(single.len(), "device"));
         let detail = "They go dark if their feed fails.".into();
         list.add(Severity::Warn, Topic::Power, "single-corded".into(), title, detail).objects = single;
     }
@@ -668,8 +673,10 @@ fn cabling(list: &mut List, fleet: &Fleet, findings: &[Finding], comparison: &Co
             if count == 1 { "1 link has".into() } else { format!("{count} links have") }
         );
         let detail = format!("{ends}the diagram joins them but no cable does. Patch it, or remove the link.");
-        list.add(Warn, Cabling, "links-not-cabled".into(), title, detail).objects =
-            comparison.not_cabled.iter().map(|(id, _)| id.clone()).collect();
+        // The devices at its ends, since the racks show no links.
+        let link = fleet.document.links.get(link.as_str());
+        list.add(Warn, Cabling, UNCABLED.into(), title, detail).objects =
+            link.map(|l| vec![l.source_id.clone(), l.target_id.clone()]).unwrap_or_default();
     }
     if let Some(run) = comparison.not_drawn.first() {
         let title = format!("{} missing from the diagram", plural(comparison.not_drawn.len(), "cable run"));
@@ -692,7 +699,7 @@ fn cabling(list: &mut List, fleet: &Fleet, findings: &[Finding], comparison: &Co
         );
         let detail =
             "They are part of no complete run. Often the panel port is not wired through to its rear.".into();
-        list.add(Info, Cabling, "loose-cables".into(), title, detail);
+        list.add(Info, Cabling, LOOSE.into(), title, detail);
     }
 }
 

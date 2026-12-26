@@ -904,6 +904,15 @@ pub(crate) fn port_words(device: &Device, port: &Interface) -> String {
     }
 }
 
+/// How two ports are called in one sentence. Those of the same name have their devices too.
+pub(crate) fn both_words(a: (&Device, &Interface), b: (&Device, &Interface)) -> [String; 2] {
+    let words = [a, b].map(|(device, port)| port_words(device, port));
+    if words[0] != words[1] {
+        return words;
+    }
+    [a, b].map(|(device, port)| format!("{} of {}", port_words(device, port), display_name(device)))
+}
+
 /// Whether these two ports can be joined, and if not, why. Something may have to go in
 /// between: [`answer`] says what.
 pub fn check(a: (&Device, &Interface), b: (&Device, &Interface)) -> Result<(), Misfit> {
@@ -911,7 +920,8 @@ pub fn check(a: (&Device, &Interface), b: (&Device, &Interface)) -> Result<(), M
     if fits(kinds[0], kinds[1]) {
         return Ok(());
     }
-    Err(Misfit { ends: [(port_words(a.0, a.1), kinds[0]), (port_words(b.0, b.1), kinds[1])] })
+    let [first, second] = both_words(a, b);
+    Err(Misfit { ends: [(first, kinds[0]), (second, kinds[1])] })
 }
 
 /// How many cables one port takes: the legs of a breakout cable share the port of its

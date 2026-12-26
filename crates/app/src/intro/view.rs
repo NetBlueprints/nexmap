@@ -3,14 +3,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gpui_kit::{
-    component::{
-        input::{Input, InputEvent, InputState},
-        *,
-    },
-    prelude::FluentBuilder as _,
-    *,
-};
+use gpui_kit::{component::*, prelude::FluentBuilder as _, *};
 
 use super::{
     paint::{Frame, paint},
@@ -20,23 +13,27 @@ use crate::{
     audio::{self, Sound},
     start::Making,
     theme::{MONO, SANS},
+    ui::draws_without_a_card,
 };
 
-/// How long the spark must be held.
-const CHARGE: f32 = 0.9;
-/// Longest name kept, in characters.
-const NAME_LIMIT: usize = 60;
+/// The most of the scene that one frame may take. A computer that stalls goes on where it
+/// was, and shows all of it.
+const LONGEST_STEP: f32 = 0.05;
+/// A frame that took longer than this is a slow one, and this many are too many.
+const SLOW: f32 = 0.12;
+const SLOW_FRAMES: u32 = 5;
+/// After so many seconds of thinking about a question the scene behind it comes to rest.
+const RESTS: (f32, f32) = (18., 21.);
+/// How long the name stays when nothing is asked after it.
+const FAREWELL: f32 = 1.4;
 
-actions!(intro, [Advance, Back, Skip]);
+actions!(intro, [Advance, Back, Skip, Previous, Next]);
 
-/// What the person told us. It stays on this computer.
-#[derive(Clone, Debug, Default, PartialEq)]
+/// What the person told us, to make a first design from.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Choices {
-    pub name: String,
     pub making: Making,
     pub place: Place,
-    pub look: Look,
-    pub quiet: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -88,8 +85,8 @@ impl Place {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Look {
     Light,
-    #[default]
     Dark,
+    #[default]
     System,
 }
 
@@ -109,17 +106,9 @@ impl Look {
     }
 
     const ALL: [Self; 3] = [Self::Light, Self::Dark, Self::System];
-
-    fn words(self) -> (&'static str, &'static str) {
-        match self {
-            Self::Light => ("Light", "Ink on paper"),
-            Self::Dark => ("Dark", "Easy at night"),
-            Self::System => ("Match my system", "Follows your computer"),
-        }
-    }
 }
 
-const QUESTIONS: usize = 4;
+const QUESTIONS: usize = 2;
 
 /// What to make, as the opening words it.
 fn making_words(making: Making) -> (&'static str, &'static str) {
@@ -136,30 +125,36 @@ pub struct Finished(pub Choices);
 /// A fixed instant, for drawing the opening off screen.
 #[derive(Clone, Copy)]
 pub enum Moment {
-    Waiting { clock: f32, charge: f32 },
-    Woken(f32),
+    /// Seconds after the spark wakes.
+    Scene(f32),
     Question(usize),
 }
 
+/// Plays by itself: a spark wakes a network, the network becomes the mark, and the first
+/// question comes. A press or a key goes on at once, and is never needed.
 pub struct Intro {
     network: Rc<Network>,
-    /// Sounds still to come, soonest last.
+    /// Sounds still to come, soonest last. The first launch has none: nobody asked for a
+    /// sound yet, and it may be late, or in a meeting. The first answer is the first sound.
     cues: Vec<(f32, Sound)>,
-    opened: Instant,
-    /// Set while the spark is held.
-    holding: Option<Instant>,
-    /// Charge left when the spark was let go, and when. It drains away.
-    released: (f32, Instant),
-    woken: Option<Instant>,
+    /// Where the scene is, in seconds after the spark wakes.
+    at: f32,
+    /// The time, as of this frame.
+    now: Instant,
+    /// The last frame, once there has been one.
+    drawn: Option<Instant>,
+    slow_frames: u32,
+    /// Nothing moves: the person wants it so, or it would only stutter.
+    still: bool,
+    /// Seen again by someone who knows it. Nothing is asked at the end.
+    again: bool,
     asked: Option<Instant>,
     question: usize,
     question_at: Instant,
     choices: Choices,
-    name: Entity<InputState>,
     focus: FocusHandle,
     frozen: Option<Moment>,
     finished: bool,
-    _name_events: Subscription,
 }
 
 impl EventEmitter<Finished> for Intro {}
@@ -174,41 +169,54 @@ impl Intro {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.bind_keys([
             KeyBinding::new("enter", Advance, Some("Intro")),
-            KeyBinding::new("space", Advance, Some("Intro && !Input")),
+            KeyBinding::new("space", Advance, Some("Intro")),
             KeyBinding::new("alt-left", Back, Some("Intro")),
+            KeyBinding::new("backspace", Back, Some("Intro")),
             KeyBinding::new("escape", Skip, Some("Intro")),
+            KeyBinding::new("up", Previous, Some("Intro")),
+            KeyBinding::new("down", Next, Some("Intro")),
         ]);
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder("Your name, or a nickname"));
-        let events = cx.subscribe_in(&name, window, |this, input, event: &InputEvent, _, cx| {
-            if matches!(event, InputEvent::Change) {
-                this.choices.name = input.read(cx).value().trim().chars().take(NAME_LIMIT).collect();
-                cx.notify();
-            }
-        });
         let focus = cx.focus_handle();
         focus.focus(window, cx);
-        audio::with(cx, |player| player.prepare());
-        let network = Network::grow(7, 110);
-        let now = Instant::now();
+        let now = cx.background_executor().now();
         let mut this = Self {
-            cues: cues(&network).into_iter().rev().collect(),
-            network: Rc::new(network),
-            opened: now,
-            holding: None,
-            released: (0., now),
-            woken: None,
+            network: Rc::new(Network::grow(7, 80)),
+            cues: Vec::new(),
+            at: -beat::WAKE,
+            now,
+            drawn: None,
+            slow_frames: 0,
+            still: false,
+            again: false,
             asked: None,
             question: 0,
             question_at: now,
             choices: Choices::default(),
-            name,
             focus,
             frozen: None,
             finished: false,
-            _name_events: events,
         };
-        if cx.reduce_motion() {
-            this.settle(window, cx);
+        if cx.reduce_motion() || draws_without_a_card(window) {
+            this.rest(window, cx);
+        }
+        this
+    }
+
+    /// The opening for someone who asks to see it again, with its sounds.
+    pub fn again(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut this = Self::new(window, cx);
+        this.again = true;
+        this.asked = None;
+        if this.still {
+            // It only shows the name, for as long as it takes to read.
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(Duration::from_secs_f32(FAREWELL * 2.)).await;
+                let _ = this.update(cx, |this, cx| this.finish(cx));
+            })
+            .detach();
+        } else {
+            audio::with(cx, |player| player.prepare());
+            this.cues = cues(&this.network).into_iter().rev().collect();
         }
         this
     }
@@ -222,88 +230,76 @@ impl Intro {
         this
     }
 
-    /// Starts from answers given before, for someone seeing the opening again.
-    pub fn remember(&mut self, name: &str, look: Look, window: &mut Window, cx: &mut Context<Self>) {
-        (self.choices.name, self.choices.look) = (name.to_owned(), look);
-        self.name.update(cx, |input, cx| input.set_value(name.to_owned(), window, cx));
+    pub fn choices(&self) -> Choices {
+        self.choices
     }
 
-    pub fn choices(&self) -> &Choices {
-        &self.choices
+    /// The question being asked, counting from 0, once there is one.
+    pub fn question(&self) -> Option<usize> {
+        self.asked.map(|_| self.question)
     }
 
-    /// The question being asked, counting from 0.
-    pub fn question(&self) -> usize {
-        self.question
+    fn since(&self, then: Instant) -> f32 {
+        self.now.saturating_duration_since(then).as_secs_f32()
     }
 
-    /// Plays whatever has come due. After a long stall, stale pings are dropped.
+    fn long_ago(&self) -> Instant {
+        self.now.checked_sub(Duration::from_secs(5)).unwrap_or(self.now)
+    }
+
+    /// Moves the scene on by the time since the last frame, and says whether it came too
+    /// late too often.
+    fn step(&mut self) -> bool {
+        let passed = self.drawn.replace(self.now).map_or(0., |last| self.since(last));
+        self.at += passed.min(LONGEST_STEP);
+        self.slow_frames += u32::from(passed > SLOW);
+        self.slow_frames >= SLOW_FRAMES
+    }
+
+    /// Plays whatever has come due.
     fn play_cues(&mut self, cx: &App) {
-        let Some(t) = self.woken.map(|at| at.elapsed().as_secs_f32()) else { return };
-        while let Some((at, sound)) = self.cues.pop_if(|(at, _)| *at <= t) {
-            if t - at < 0.25 {
-                audio::play(sound, cx);
-            }
+        while let Some((_, sound)) = self.cues.pop_if(|(at, _)| *at <= self.at) {
+            audio::play(sound, cx);
         }
     }
 
-    /// Goes straight to the questions, with the scene already at rest.
-    fn settle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let long_ago = |seconds: f32| {
-            Instant::now().checked_sub(Duration::from_secs_f32(seconds)).unwrap_or_else(Instant::now)
-        };
+    /// The end of the scene without the way there. Nothing moves from here on.
+    fn rest(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.still = true;
+        // By then every ring has faded.
+        self.at = beat::DONE + 1.;
         self.cues.clear();
-        audio::with(cx, |player| player.fade_out());
-        self.woken = Some(long_ago(beat::DONE + 2.));
-        self.ask(0, window, cx);
-        self.asked = Some(long_ago(2.));
-        self.question_at = long_ago(2.);
-    }
-
-    fn charge(&self) -> f32 {
-        let drained = (self.released.0 - self.released.1.elapsed().as_secs_f32() * 2.).max(0.);
-        match self.holding {
-            Some(since) => (drained + since.elapsed().as_secs_f32() / CHARGE).min(1.),
-            None => drained,
-        }
-    }
-
-    fn hold(&mut self, cx: &mut Context<Self>) {
-        if self.woken.is_none() && self.holding.is_none() {
-            self.released.0 = self.charge();
-            self.released.1 = Instant::now();
-            self.holding = Some(Instant::now());
-            cx.notify();
-        }
-    }
-
-    fn let_go(&mut self, cx: &mut Context<Self>) {
-        if self.holding.is_some() {
-            self.released = (self.charge(), Instant::now());
-            self.holding = None;
-            cx.notify();
+        if self.asked.is_none() && !self.again {
+            self.ask(0, window, cx);
+            self.asked = Some(self.long_ago());
         }
     }
 
     fn ask(&mut self, question: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.question = question;
-        self.question_at = Instant::now();
-        self.asked.get_or_insert_with(Instant::now);
-        if question == 0 {
-            self.name.update(cx, |name, cx| name.focus(window, cx));
-        } else {
-            self.focus.focus(window, cx);
-        }
+        self.now = cx.background_executor().now();
+        self.question_at = if self.still { self.long_ago() } else { self.now };
+        self.asked.get_or_insert(self.now);
+        self.focus.focus(window, cx);
         cx.notify();
     }
 
+    /// A press or a key while the scene plays: straight to what comes after it.
+    fn hurry(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.asked.is_some() || self.frozen.is_some() {
+            return false;
+        }
+        self.at = beat::DONE;
+        if self.again {
+            self.finish(cx);
+        } else {
+            self.ask(0, window, cx);
+        }
+        true
+    }
+
     fn advance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.woken.is_none() {
-            // The keyboard cannot hold comfortably, so one press is enough.
-            self.woken = Some(Instant::now());
-            cx.notify();
-        } else if self.asked.is_none() {
-            self.settle(window, cx);
+        if self.hurry(window, cx) {
         } else if self.question + 1 < QUESTIONS {
             self.ask(self.question + 1, window, cx);
         } else {
@@ -319,24 +315,47 @@ impl Intro {
 
     fn finish(&mut self, cx: &mut Context<Self>) {
         if !std::mem::replace(&mut self.finished, true) {
+            self.cues.clear();
             audio::with(cx, |player| player.fade_out());
-            cx.emit(Finished(self.choices.clone()));
+            cx.emit(Finished(self.choices));
         }
+    }
+
+    /// Takes the answer above or below the one that is chosen.
+    fn move_choice(&mut self, by: isize, cx: &mut Context<Self>) {
+        if self.asked.is_none() {
+            return;
+        }
+        let beside = |at: Option<usize>, count: usize| {
+            at.unwrap_or(0).saturating_add_signed(by).min(count.saturating_sub(1))
+        };
+        if self.question == 0 {
+            let at = Making::ALL.iter().position(|m| *m == self.choices.making);
+            self.choices.making = Making::ALL[beside(at, Making::ALL.len())];
+        } else {
+            let at = Place::ALL.iter().position(|p| *p == self.choices.place);
+            self.choices.place = Place::ALL[beside(at, Place::ALL.len())];
+        }
+        audio::play(Sound::Select, cx);
+        cx.notify();
     }
 
     fn frame(&self) -> Frame {
         match self.frozen {
-            Some(Moment::Waiting { clock, charge }) => Frame { clock, charge, woken: None, aside: 0. },
-            Some(Moment::Woken(t)) => Frame { clock: t, charge: 0., woken: Some(t), aside: 0. },
-            Some(Moment::Question(_)) => {
-                Frame { clock: 12., charge: 0., woken: Some(beat::DONE + 3.), aside: 1. }
+            Some(Moment::Scene(t)) => Frame { t, aside: 0., traffic: 1. },
+            Some(Moment::Question(_)) => Frame { t: beat::DONE + 3., aside: 1., traffic: 1. },
+            None => {
+                let seconds = |then: Instant| self.since(then);
+                Frame {
+                    t: self.at,
+                    aside: self.asked.map_or(0., |at| ease_in_out(ramp(seconds(at), 0., 0.7))),
+                    traffic: match self.asked {
+                        _ if self.still => 0.,
+                        Some(_) => 1. - ramp(seconds(self.question_at), RESTS.0, RESTS.1),
+                        None => 1.,
+                    },
+                }
             }
-            None => Frame {
-                clock: self.opened.elapsed().as_secs_f32(),
-                charge: self.charge(),
-                woken: self.woken.map(|at| at.elapsed().as_secs_f32()),
-                aside: self.asked.map_or(0., |at| ease_in_out(ramp(at.elapsed().as_secs_f32(), 0., 0.8))),
-            },
         }
     }
 
@@ -344,19 +363,15 @@ impl Intro {
         if self.frozen.is_some() {
             return 1.;
         }
-        let delay = if self.question == 0 { 0.45 } else { 0. };
-        ease_out(ramp(self.question_at.elapsed().as_secs_f32(), delay, delay + 0.5))
+        let delay = if self.question == 0 { 0.3 } else { 0. };
+        ease_out(ramp(self.since(self.question_at), delay, delay + 0.45))
     }
 
     fn render_question(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let arrival = self.question_arrival();
         let (title, hint) = match self.question {
-            0 => (
-                "What should we call you?",
-                "It appears on drawings you export. It never leaves this computer.",
-            ),
-            1 => ("What would you like to make?", "Each has a designer of its own. You can use both later."),
-            2 => (
+            0 => ("What would you like to make?", "Each has a designer of its own. You can use both later."),
+            _ => (
                 match self.choices.making {
                     Making::Network => "What will you map first?",
                     Making::Racks => "Where will the racks stand?",
@@ -364,33 +379,23 @@ impl Intro {
                 },
                 "We will set up a first design to match. You can change everything.",
             ),
-            _ => ("How should it look?", "You can switch at any time from the sidebar."),
         };
-        let greeting = match (self.question, self.choices.name.as_str()) {
-            (0, _) | (_, "") => format!("{} of {QUESTIONS}", self.question + 1),
-            (_, name) => format!("{} of {QUESTIONS} · {name}", self.question + 1),
-        };
-
         let body = match self.question {
-            0 => div().child(Input::new(&self.name).large().aria_label("Your name")).into_any_element(),
-            1 => self
-                .options(Making::ALL.map(|m| (making_words(m), self.choices.making == m)), cx, |this, i| {
-                    this.choices.making = Making::ALL[i]
-                })
-                .into_any_element(),
-            2 => self
+            0 => self
                 .options(
-                    Place::ALL.map(|p| (p.words(self.choices.making), self.choices.place == p)),
+                    title,
+                    Making::ALL.map(|m| (making_words(m), self.choices.making == m)),
                     cx,
-                    |this, i| {
-                        this.choices.place = Place::ALL[i];
-                    },
+                    |this, i| this.choices.making = Making::ALL[i],
                 )
                 .into_any_element(),
             _ => self
-                .options(Look::ALL.map(|l| (l.words(), self.choices.look == l)), cx, |this, i| {
-                    this.choices.look = Look::ALL[i];
-                })
+                .options(
+                    title,
+                    Place::ALL.map(|p| (p.words(self.choices.making), self.choices.place == p)),
+                    cx,
+                    |this, i| this.choices.place = Place::ALL[i],
+                )
                 .into_any_element(),
         };
         let last = self.question + 1 == QUESTIONS;
@@ -401,6 +406,8 @@ impl Intro {
             .left_0()
             .right_0()
             .top(relative(0.24))
+            .max_h(relative(0.74))
+            .overflow_y_scroll()
             .flex()
             .justify_center()
             .opacity(arrival)
@@ -422,7 +429,7 @@ impl Intro {
                             .flex()
                             .flex_col()
                             .gap_1p5()
-                            .child(eyebrow(greeting))
+                            .child(eyebrow(format!("Welcome · {} of {QUESTIONS}", self.question + 1)))
                             .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).child(title))
                             .child(div().text_sm().text_color(rgb(0xa1a1a1)).child(hint)),
                     )
@@ -452,19 +459,20 @@ impl Intro {
 
     fn options<const N: usize>(
         &self,
+        question: &'static str,
         options: [((&'static str, &'static str), bool); N],
         cx: &mut Context<Self>,
         choose: fn(&mut Self, usize),
     ) -> impl IntoElement {
-        div().flex().flex_col().gap_1p5().children(options.into_iter().enumerate().map(
+        let group = div().id("intro-options").role(Role::RadioGroup).aria_label(question);
+        group.flex().flex_col().gap_1p5().children(options.into_iter().enumerate().map(
             |(i, ((title, detail), chosen))| {
                 div()
                     .id(("intro-option", i))
                     .debug_selector(move || format!("intro-option-{i}"))
                     .role(Role::RadioButton)
-                    .aria_label(title)
+                    .aria_label(format!("{title}. {detail}"))
                     .aria_selected(chosen)
-                    .tab_index(0)
                     .cursor_pointer()
                     .px_3()
                     .py_2p5()
@@ -483,21 +491,15 @@ impl Intro {
                     }))
                     .child(div().font_weight(FontWeight::MEDIUM).child(title))
                     .child(div().ml_auto().text_sm().text_color(rgb(0x8a8a8a)).child(detail))
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    // Pressing an answer is an answer.
+                    .on_click(cx.listener(move |this, _, window, cx| {
                         choose(this, i);
                         audio::play(Sound::Select, cx);
-                        cx.notify();
+                        this.advance(window, cx);
                     }))
             },
         ))
     }
-}
-
-/// Whether the scene goes on moving. `asked` is how many seconds a question has been there.
-/// Without a graphics card the processor draws, and a scene behind a question would keep
-/// all of it busy for as long as someone thinks.
-fn moves(reduced: bool, software: bool, asked: Option<f32>) -> bool {
-    !reduced && !(software && asked.is_some_and(|seconds| seconds > 2.))
 }
 
 fn eyebrow(text: impl Into<SharedString>) -> impl IntoElement {
@@ -511,23 +513,21 @@ fn eyebrow(text: impl Into<SharedString>) -> impl IntoElement {
 
 impl Render for Intro {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.frozen.is_none() {
-            if self.woken.is_none() && self.holding.is_some() && self.charge() >= 1. {
-                self.holding = None;
-                self.woken = Some(Instant::now());
-            }
-            if self.asked.is_none() && self.woken.is_some_and(|at| at.elapsed().as_secs_f32() >= beat::DONE) {
-                cx.on_next_frame(window, |this, window, cx| {
-                    if this.asked.is_none() {
-                        this.ask(0, window, cx);
-                    }
-                });
+        self.now = cx.background_executor().now();
+        if self.frozen.is_none() && !self.still {
+            // On Linux the system says that it wants less motion a moment after the start.
+            if self.step() || cx.reduce_motion() {
+                self.rest(window, cx);
             }
             self.play_cues(cx);
-            // At rest the scene still carries traffic, unless motion is reduced.
-            let software = window.gpu_specs().is_some_and(|gpu| gpu.is_software_emulated);
-            let asked = self.asked.map(|_| self.question_at.elapsed().as_secs_f32());
-            if moves(cx.reduce_motion(), software, asked) {
+            let over = self.at >= beat::DONE + if self.again { FAREWELL } else { 0. };
+            if over && self.asked.is_none() && !self.finished {
+                cx.on_next_frame(window, |this, window, cx| {
+                    this.hurry(window, cx);
+                });
+            }
+            // What asks for no frame costs nothing, so the last ones say so.
+            if !self.still && self.frame().traffic > 0. {
                 window.request_animation_frame();
             }
         }
@@ -535,10 +535,7 @@ impl Render for Intro {
         let frame = self.frame();
         let network = self.network.clone();
         let asking = self.asked.is_some() || matches!(self.frozen, Some(Moment::Question(_)));
-        let prompt =
-            if frame.woken.is_none() { ramp(frame.clock, 1.6, 2.6) * (1. - frame.charge) } else { 0. };
-        let named = frame.woken.map_or(0., |t| ease_out(ramp(t, beat::NAME, beat::NAME + 0.8)))
-            * (1. - ramp(frame.aside, 0., 0.4));
+        let named = ease_out(ramp(frame.t, beat::NAME, beat::NAME + 0.6)) * (1. - ramp(frame.aside, 0., 0.4));
 
         div()
             .id("intro")
@@ -550,28 +547,29 @@ impl Render for Intro {
             .bg(rgb(0x050505))
             .text_color(rgb(0xf4f4f4))
             .font_family(SANS)
-            .on_action(cx.listener(|this, _: &Advance, window, cx| this.advance(window, cx)))
+            .on_action(cx.listener(|this, _: &Advance, window, cx| {
+                // On a button, the key is for that button.
+                if this.focus.is_focused(window) { this.advance(window, cx) } else { cx.propagate() }
+            }))
+            .on_action(cx.listener(|this, _: &Previous, _, cx| this.move_choice(-1, cx)))
+            .on_action(cx.listener(|this, _: &Next, _, cx| this.move_choice(1, cx)))
             .on_action(cx.listener(|this, _: &Back, window, cx| this.back(window, cx)))
-            .on_action(cx.listener(|this, _: &Skip, _, cx| this.finish(cx)))
-            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.hold(cx)))
-            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| this.let_go(cx)))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.let_go(cx)))
+            .on_action(cx.listener(|this, _: &Skip, window, cx| {
+                if !this.hurry(window, cx) {
+                    this.finish(cx);
+                }
+            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    this.hurry(window, cx);
+                }),
+            )
             .child(
                 canvas(|_, _, _| (), move |bounds, _, window, _| paint(&network, frame, bounds, window))
                     .absolute()
                     .inset_0()
                     .size_full(),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .right_0()
-                    .top(relative(0.62))
-                    .flex()
-                    .justify_center()
-                    .opacity(prompt)
-                    .child(eyebrow("Press and hold")),
             )
             .child(
                 div()
@@ -594,28 +592,114 @@ impl Render for Intro {
                     )
                     .child(div().text_color(rgb(0xa1a1a1)).child("Draw your network. See it think.")),
             )
-            .when(asking, |el| el.child(self.render_question(cx)))
-            .child(
-                div().absolute().bottom_6().right_6().child(
-                    button::Button::new("intro-skip")
-                        .map(button::ButtonVariants::ghost)
-                        .small()
-                        .label("Skip")
-                        .on_click(cx.listener(|this, _, _, cx| this.finish(cx))),
-                ),
-            )
+            .when(asking, |el| {
+                el.child(self.render_question(cx)).child(
+                    div().absolute().bottom_6().right_6().opacity(self.question_arrival()).child(
+                        button::Button::new("intro-skip")
+                            .map(button::ButtonVariants::ghost)
+                            .small()
+                            .label("Skip")
+                            .tooltip("Start with a small home network")
+                            .on_click(cx.listener(|this, _, _, cx| this.finish(cx))),
+                    ),
+                )
+            })
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::moves;
+    use std::time::Duration;
 
-    #[test]
-    fn a_question_leaves_a_computer_without_a_graphics_card_in_peace() {
-        assert!(moves(false, true, None) && moves(false, true, Some(0.5)));
-        assert!(!moves(false, true, Some(3.)));
-        assert!(moves(false, false, Some(60.)));
-        assert!(!moves(true, false, None));
+    use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+
+    use super::{Choices, Intro, Making, Place};
+
+    fn open(cx: &mut TestAppContext, still: bool) -> (Entity<Intro>, &mut VisualTestContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_reduce_motion(still);
+        });
+        cx.add_window_view(Intro::new)
+    }
+
+    /// Draws frames so many milliseconds apart, for as long as any are asked for. Returns how
+    /// many there were.
+    fn frames(cx: &mut VisualTestContext, apart: u64, most: usize) -> usize {
+        for n in 0..most {
+            cx.run_until_parked();
+            if cx.update(|window, cx| window.simulate_next_frame(cx)) == 0 {
+                return n;
+            }
+            cx.executor().advance_clock(Duration::from_millis(apart));
+        }
+        most
+    }
+
+    #[gpui_kit::test]
+    fn the_first_question_comes_by_itself_in_about_four_seconds(cx: &mut TestAppContext) {
+        let (intro, cx) = open(cx, false);
+        frames(cx, 20, 180);
+        assert_eq!(intro.read_with(cx, |i, _| i.question()), None, "after 3.6 seconds");
+        frames(cx, 20, 30);
+        assert_eq!(intro.read_with(cx, |i, _| i.question()), Some(0), "after 4.2 seconds");
+    }
+
+    #[gpui_kit::test]
+    fn any_key_goes_on_and_three_make_a_design(cx: &mut TestAppContext) {
+        for key in ["enter", "space", "escape"] {
+            let (intro, cx) = open(cx, false);
+            frames(cx, 20, 10);
+            cx.simulate_keystrokes(key);
+            assert_eq!(intro.read_with(cx, |i, _| i.question()), Some(0), "{key}");
+            cx.simulate_keystrokes("enter enter");
+            assert!(intro.read_with(cx, |i, _| i.finished), "{key}");
+            assert_eq!(intro.read_with(cx, |i, _| i.choices()), Choices::default());
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_arrow_keys_choose_and_going_back_keeps_the_answer(cx: &mut TestAppContext) {
+        let (intro, cx) = open(cx, true);
+        cx.simulate_keystrokes("down enter down down down down down down alt-left enter");
+        let chosen = Choices { making: Making::Racks, place: Place::Learning };
+        assert_eq!(intro.read_with(cx, |i, _| (i.choices(), i.question())), (chosen, Some(1)));
+    }
+
+    #[gpui_kit::test]
+    fn a_stall_skips_nothing_and_a_slow_computer_is_not_kept_waiting(cx: &mut TestAppContext) {
+        let (intro, cx) = open(cx, false);
+        frames(cx, 20, 10);
+        let before = intro.read_with(cx, |i, _| i.at);
+        cx.executor().advance_clock(Duration::from_secs(3));
+        frames(cx, 20, 2);
+        let after = intro.read_with(cx, |i, _| i.at);
+        assert!(after - before < 0.2, "from {before} to {after}");
+
+        let (intro, cx) = open(cx, false);
+        frames(cx, 400, 12);
+        assert_eq!(intro.read_with(cx, |i, _| i.question()), Some(0));
+        assert!(intro.read_with(cx, |i, _| i.still));
+    }
+
+    #[gpui_kit::test]
+    fn at_rest_it_asks_for_no_frame(cx: &mut TestAppContext) {
+        // Without motion, and without a graphics card, from the first question on.
+        let (intro, cx) = open(cx, true);
+        assert_eq!(intro.read_with(cx, |i, _| i.question()), Some(0));
+        frames(cx, 20, 3);
+        cx.executor().advance_clock(Duration::from_secs(5));
+        assert_eq!(frames(cx, 20, 50), 0);
+        // With one, after some time without an answer.
+        let (_, cx) = open(cx, false);
+        assert!(frames(cx, 50, 1000) < 600);
+    }
+
+    #[gpui_kit::test]
+    fn seen_again_it_asks_nothing(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let (intro, cx) = cx.add_window_view(Intro::again);
+        frames(cx, 20, 280);
+        assert!(intro.read_with(cx, |i, _| i.finished && i.question().is_none()));
     }
 }

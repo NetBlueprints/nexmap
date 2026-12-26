@@ -149,5 +149,21 @@ pub fn shots() -> Vec<Shot> {
         let found = Scene { install: image.clone(), state: State::Idle, newer: None, notice: Some(notice) };
         shots.extend(Shot::both(name, width, height, build(found)));
     }
+    for (name, (width, height), at) in
+        [("whats-new", full, 0), ("whats-new-fixed", full, 1), ("whats-new-small", small, 0)]
+    {
+        shots.extend(Shot::both(name, width, height, move |window: &mut Window, cx: &mut App| {
+            cx.set_reduce_motion(true);
+            let version = super::this_version();
+            let updates = init_with(None, Install::Archive, &std::env::temp_dir(), version, cx);
+            updates.update(cx, |updates, _| updates.before = Some(Version::new(0, 4, 0)));
+            let library = home::sample(window, cx);
+            let shell = cx.new(|cx| Shell::over_home(library, window, cx));
+            let view = cx.new(super::WhatsNew::new);
+            view.update(cx, |view, cx| view.choose(at, cx));
+            shell.update(cx, |shell, cx| shell.put_over(view, window, cx));
+            shell.into()
+        }));
+    }
     shots
 }

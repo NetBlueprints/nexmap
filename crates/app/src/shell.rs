@@ -86,6 +86,10 @@ pub(crate) struct Design {
     given_up: Option<Box<Document>>,
     /// Beside the name in the title bar.
     logo: Box<Followed>,
+    /// Made here and not opened from somewhere, so someone new may be shown round in it.
+    pub begun_here: bool,
+    /// What comes back once this one, a sample to try things on, is done with.
+    pub behind: Option<Box<Stage>>,
     _events: Vec<Subscription>,
 }
 
@@ -105,6 +109,8 @@ enum Filing {
     Nowhere,
     /// Its project is being made.
     Underway,
+    /// Nowhere, and it never will be: it is there to try things on.
+    Sample,
     /// In a file, with no library to look after it. What was written there last tells
     /// whether anything else has changed it since.
     Loose { path: PathBuf, written: Vec<u8> },
@@ -133,14 +139,26 @@ pub struct Shell {
 impl Shell {
     /// Shows the opening to a new person, and the library to anyone else.
     pub fn start(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        // Task bars show it from the very first moment.
+        window.set_window_title("NexMap");
         cx.on_focus_lost(window, Self::refocus).detach();
+        if crate::ui::draws_without_a_card(window) {
+            // A blinking caret has the processor draw the whole window twice a second.
+            component::Theme::update(cx, |theme| {
+                theme.cursor_blink = gpui_kit::base::input::CursorBlink::steady()
+            });
+        }
         let shell = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
             // `close` closes the window itself, a moment later.
             shell.update(cx, |shell, cx| shell.close(window, cx)).is_err()
         });
         let news = updates::of(cx);
-        cx.observe(&news, |_, _, cx| cx.notify()).detach();
+        cx.observe_in(&news, window, |this, _, window, cx| {
+            this.tell_news(window, cx);
+            cx.notify();
+        })
+        .detach();
         let Some(store) = Store::global(cx) else {
             return match Store::why_closed(cx) {
                 Some(why) => Self::without_library(why, window, cx),
@@ -164,6 +182,7 @@ impl Shell {
         cx.observe_window_activation(window, |_, window, cx| {
             if window.is_window_active() {
                 settings::system_revisited(cx);
+                settings::revisited(cx);
             }
         })
         .detach();
@@ -236,18 +255,21 @@ impl Shell {
     pub fn first_launch(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let intro = cx.new(|cx| Intro::new(window, cx));
         let events = cx.subscribe_in(&intro, window, |this, _, Finished(choices), window, cx| {
+            // The look follows the system and there is no name until the person says so in
+            // the settings.
+            settings::change(cx, |s| s.tours.clear());
             if let Some(store) = Store::global(cx) {
+                let (name, look) = settings::with(cx, |s| (s.name.clone(), s.look.word()));
                 let profile = json!({
-                    "name": choices.name,
+                    "name": name,
                     "place": choices.place.word(),
                     "making": choices.making.word(),
-                    "look": choices.look.word(),
+                    "look": look,
                 });
                 store
                     .update(cx, |store, cx| store.write(cx, move |l| l.set_setting(PROFILE, &profile)))
                     .detach_and_log_err(cx);
             }
-            settings::change(cx, |s| (s.look, s.name) = (choices.look, choices.name.clone()));
             this.ready = true;
             start::remember(choices.making, cx);
             if this.waiting.is_empty() {
@@ -296,6 +318,7 @@ impl Shell {
         self.enter(None, session, making.map(Making::side), window, cx);
         if let Stage::Design(design) = &mut self.stage {
             design.joined = making == Some(Making::Both);
+            design.begun_here = true;
             // Only the example that has something to find goes on from here.
             design.diagram.update(cx, |diagram, cx| diagram.start_lesson(window, cx));
         }
@@ -373,7 +396,7 @@ impl Shell {
                     this.save_at(path, window, cx);
                 }
                 Ok(Err(error)) => {
-                    warn(format!("The save dialog could not be opened. {error}"), window, cx);
+                    warn(transfer::no_dialog(&error), window, cx);
                 }
                 // Called off, or the design has gone from the screen.
                 Ok(Ok(_)) | Err(_) => {}
@@ -449,6 +472,12 @@ impl Shell {
         cx: &mut Context<Self>,
         then: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> bool {
+        // A sample goes without a question, and what is behind it is left in its place.
+        if self.leave_sample(window, cx)
+            && let Some(project) = self.project()
+        {
+            project.update(cx, Project::keep);
+        }
         let Stage::Design(design) = &self.stage else { return true };
         if design.project.is_some() {
             return true;
@@ -464,6 +493,59 @@ impl Shell {
         }
         unfiled(then, window, cx);
         false
+    }
+
+    /// Shows a design to try things on, over what is on screen now. It is in no file, and
+    /// [`Self::leave_sample`] throws it away.
+    pub(crate) fn show_sample(
+        &mut self,
+        document: Document,
+        side: Side,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(project) = self.project() {
+            project.update(cx, Project::keep);
+        }
+        self.leave_sample(window, cx);
+        let behind = std::mem::replace(&mut self.stage, Stage::Starting);
+        let session = cx.new(|_| Session::new(document));
+        self.enter(None, session, Some(side), window, cx);
+        if let Stage::Design(design) = &mut self.stage {
+            (design.behind, design.filing) = (Some(Box::new(behind)), Filing::Sample);
+        }
+        self.show_state(window, cx);
+    }
+
+    /// Puts back what a sample was shown over, just as it was. Returns whether there was one.
+    pub(crate) fn leave_sample(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Stage::Design(design) = &mut self.stage else { return false };
+        let Some(behind) = design.behind.take() else { return false };
+        self.stage = *behind;
+        self.put_away();
+        let back = match &self.stage {
+            Stage::Design(design) => Some((design.session.clone(), design.project.clone())),
+            _ => None,
+        };
+        match back {
+            Some((session, project)) => {
+                self.transfer.update(cx, |transfer, cx| {
+                    transfer.attach(session, None, cx);
+                    if let Some(project) = project {
+                        transfer.join(project, cx);
+                    }
+                });
+                self.show_state(window, cx);
+            }
+            None => {
+                self.transfer.update(cx, Transfer::detach);
+                window.set_window_title("NexMap");
+                window.set_window_edited(false);
+            }
+        }
+        self.refocus(window, cx);
+        cx.notify();
+        true
     }
 
     /// Its file is made, or could not be: leaves, if that was waiting for it.
@@ -729,7 +811,7 @@ impl Shell {
                 Ok(Ok(None)) | Err(_) => None,
                 Ok(Err(error)) => {
                     let _ = this.update_in(cx, |_, window, cx| {
-                        warn(format!("The file chooser could not be opened. {error}"), window, cx);
+                        warn(transfer::no_dialog(&error), window, cx);
                     });
                     None
                 }
@@ -1003,6 +1085,8 @@ impl Shell {
             filing: Filing::default(),
             given_up: None,
             logo: Box::default(),
+            begun_here: false,
+            behind: None,
             _events: events,
         });
         self.put_away();
@@ -1097,6 +1181,7 @@ impl Shell {
         if let Some(racks) = &design.racks {
             racks.update(cx, |racks, cx| racks.set_alone(alone == Some(Side::Racks), cx));
         }
+        self.expect_tour(cx);
     }
 
     /// Goes to the other side because the person wants something there. From now on the
@@ -1137,6 +1222,7 @@ impl Shell {
         let Some(project) = &design.project else {
             let note = match &design.filing {
                 Filing::Loose { .. } => None,
+                Filing::Sample => Some((Tone::Neutral, "A sample. It is not kept".into())),
                 Filing::Underway => Some((Tone::Neutral, "Saving".into())),
                 Filing::Nowhere => Some((Tone::Warning, "Not in a file".into())),
             };
@@ -1219,7 +1305,12 @@ impl Shell {
     }
 
     /// Opens the ports and parts of a device, from the racks or from the diagram.
-    fn edit_ports(&mut self, device: nexmap_model::Id, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn edit_ports(
+        &mut self,
+        device: nexmap_model::Id,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Stage::Design(design) = &self.stage else { return };
         let session = design.session.clone();
         let view = cx.new(|cx| PartsEditor::new(session, device, window, cx));
@@ -1247,7 +1338,7 @@ impl Shell {
                     }
                 }
                 Ok(Err(error)) => {
-                    warn(format!("The file chooser could not be opened. {error}"), window, cx);
+                    warn(transfer::no_dialog(&error), window, cx);
                 }
                 Ok(Ok(None)) | Err(_) => {}
             });
@@ -1405,6 +1496,9 @@ impl Shell {
         }
         match &design.filing {
             Filing::Nowhere => self.save_as(window, cx),
+            Filing::Sample => {
+                inform("This is a sample to try things on, so it is not saved.", window, cx);
+            }
             // The project takes edits made meanwhile as soon as its file is there.
             Filing::Underway => inform("Its file is still being made. Save again in a moment.", window, cx),
             Filing::Loose { path, written } => {
@@ -1784,6 +1878,7 @@ impl Shell {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.show_menus(cx);
+        let tour = self.render_tour(window, cx);
         let presenting = self.presentation().is_some();
         let screen = match &self.stage {
             _ if presenting => div().size_full().children(self.presentation()).into_any_element(),
@@ -1843,6 +1938,7 @@ impl Render for Shell {
             .child(div().flex_1().min_h_0().child(screen))
             .children(notice)
             .children(self.front.over())
+            .children(tour)
             .child(self.transfer.clone())
     }
 }

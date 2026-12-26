@@ -3,6 +3,7 @@
 //! is left out, so cost follows the window and not the size of the design.
 
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, HashMap, HashSet},
     rc::Rc,
 };
@@ -879,7 +880,7 @@ const ROUND_LIMIT: usize = 260;
 
 /// A cable that is in the window, with what it is and the colour it is drawn in.
 struct Near<'a> {
-    path: &'a CablePath,
+    path: Cow<'a, CablePath>,
     mark: Mark,
     colour: Hsla,
     shown: Shown,
@@ -894,7 +895,8 @@ fn cables(pen: &mut Pen, floor: &Floor, look: &Look, work: &Work, c: &Palette, v
     let near: Vec<Near> = work
         .paths
         .iter()
-        .filter(|p| p.sides.contains(&look.side) && look.lifted.as_ref() != Some(&p.cable))
+        .filter(|p| look.lifted.as_ref() != Some(&p.cable))
+        .filter_map(|p| p.seen_from(look.side))
         .filter(|p| {
             only.is_none_or(|cabinet| {
                 p.points
@@ -957,7 +959,9 @@ fn cables(pen: &mut Pen, floor: &Floor, look: &Look, work: &Work, c: &Palette, v
             let pen = &mut Pen { bounds, view, window, cx };
             for one in &near {
                 let live = is_live(look, one);
-                if live || width > 2. && !busy && one.shown == Shown::Full {
+                // Where one goes through to the other side shows at any size.
+                let crossed = one.path.is_crossed() && !busy && one.shown == Shown::Full;
+                if live || crossed || width > 2. && !busy && one.shown == Shown::Full {
                     plugs(pen, look, one, width.max(if live { 2. } else { 0. }), c);
                 }
             }
@@ -976,7 +980,7 @@ fn is_live(look: &Look, one: &Near) -> bool {
 fn leaving(pen: &mut Pen, floor: &Floor, look: &Look, near: &[Near], cabinet: Rect, c: &Palette) {
     let home = look.only.and_then(|i| floor.racks.get(i));
     let mut sides: [(Vec<String>, f64); 2] = [(Vec::new(), f64::INFINITY), (Vec::new(), f64::INFINITY)];
-    for path in near.iter().map(|n| n.path).filter(|p| p.overhead) {
+    for path in near.iter().map(|n| &n.path).filter(|p| p.overhead) {
         let Some(cable) = floor.document.rack_cables.get(path.cable.as_str()) else { continue };
         for (end, at) in [(&cable.a_end, path.points.first()), (&cable.b_end, path.points.last())] {
             let rack = floor.device(&end.device_id).and_then(|d| d.rack_id.as_ref());
@@ -1026,7 +1030,7 @@ fn draw_cables(pen: &mut Pen, look: &Look, near: &[Near], width: f32, busy: bool
         let look_of = form(*family);
         let own = width * look_of.width as f32;
         let colour = first.colour.opacity(if faded { 0.16 } else { 0.92 });
-        let paths: Vec<&CablePath> = group.iter().map(|n| n.path).collect();
+        let paths: Vec<&CablePath> = group.iter().map(|n| &*n.path).collect();
         if round {
             if width > 1.4 && !faded {
                 // Each with its own dark edge, so a bundle still reads as cables.
@@ -1049,21 +1053,21 @@ fn draw_cables(pen: &mut Pen, look: &Look, near: &[Near], width: f32, busy: bool
     }
     let reach = look.traced;
     // The light runs along the cables one after another.
-    let lengths: Vec<f64> = live.iter().map(|n| length(n.path)).collect();
+    let lengths: Vec<f64> = live.iter().map(|n| length(&n.path)).collect();
     let mut left = lengths.iter().sum::<f64>() * f64::from(reach);
     let order = |path: &CablePath| {
         look.trace.as_ref().and_then(|t| t.cables.iter().position(|c| *c == path.cable)).unwrap_or(0)
     };
-    live.sort_by_key(|n| order(n.path));
+    live.sort_by_key(|n| order(&n.path));
     for one in live {
-        let own = length(one.path);
+        let own = length(&one.path);
         let share = if own > 0. { (left / own).clamp(0., 1.) } else { 1. };
         left -= own;
         let look_of = form(one.mark.family);
         let thick = (width * look_of.width as f32).max(2.);
-        stroke(pen, &[one.path], thick + 6., c.spark.opacity(0.38), share);
-        stroke(pen, &[one.path], thick, one.colour, 1.);
-        stripes(pen, &[one.path], look_of.stripes, thick, one.colour, true);
+        stroke(pen, &[&one.path], thick + 6., c.spark.opacity(0.38), share);
+        stroke(pen, &[&one.path], thick, one.colour, 1.);
+        stripes(pen, &[&one.path], look_of.stripes, thick, one.colour, true);
     }
 }
 
@@ -1102,7 +1106,12 @@ fn stripes(
         let moved: Vec<CablePath> = match aside == 0. {
             true => Vec::new(),
             false => {
-                paths.iter().map(|p| CablePath { points: beside(&p.points, aside), ..(*p).clone() }).collect()
+                let aside = |path: &&CablePath| {
+                    let mut own = (*path).clone();
+                    own.points = beside(&own.points, aside);
+                    own
+                };
+                paths.iter().map(aside).collect()
             }
         };
         let own: Vec<&CablePath> = if moved.is_empty() { paths.to_vec() } else { moved.iter().collect() };
@@ -1201,10 +1210,15 @@ fn plugs(pen: &mut Pen, look: &Look, one: &Near, width: f32, c: &Palette) {
     let points = &one.path.points;
     let ends = [(points.first(), points.get(1)), (points.last(), points.iter().rev().nth(1))];
     for ((at, next), seen) in ends.into_iter().zip(one.path.sides) {
-        if let (Some(at), Some(next)) = (at, next.or(at))
-            && seen == look.side
-        {
+        let (Some(at), Some(next)) = (at, next.or(at)) else { continue };
+        if seen == look.side {
             kinds::plug(pen, *at, *next, &one.mark, width, one.colour, c);
+        } else if !one.path.points.is_empty() {
+            // A ring: here it goes through to the other side of the rack.
+            let across = px((width * 2.6).max(5.));
+            let ring = Bounds::centered_at(pen.at(*at), size(across, across));
+            let ring = fill(ring, c.page).corner_radii(across / 2.);
+            pen.window.paint_quad(ring.border_widths(px((width * 0.6).max(1.))).border_color(one.colour));
         }
     }
 }
@@ -1638,7 +1652,7 @@ pub fn miniature(
     cx: &mut App,
 ) {
     let Some(place) = floor.cabinet(0) else { return };
-    let colours = Palette::of(cx);
+    let colours = Palette::small(cx);
     let (width, height) = (f64::from(bounds.size.width), f64::from(bounds.size.height));
     // The whole row, where there is one, with a wall rack at its height over the floor.
     let wide = floor.row.width.max(place.width);
@@ -1672,7 +1686,7 @@ pub fn row(
     if floor.racks.is_empty() {
         return;
     }
-    let colours = Palette::of(cx);
+    let colours = Palette::small(cx);
     let (width, height) = (f64::from(bounds.size.width), f64::from(bounds.size.height));
     // Cables between racks run above them.
     let above = if work.is_some() && floor.racks.len() > 1 { 170. } else { 0. };

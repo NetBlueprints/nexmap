@@ -163,10 +163,27 @@ impl<'a, 'g> Planner<'a, 'g> {
     }
 }
 
-/// A free address for one device, for the inspector's "Suggest".
+/// A free address for one device, for the inspector's "Suggest". A design without subnets
+/// goes by the addresses it has: beside `192.168.10.1/24` comes `192.168.10.2`.
 pub fn suggest_address(doc: &Document, device: &Id) -> Option<IpAddr> {
+    if doc.subnets.is_empty() {
+        let mut allocator = HostAllocator::new(used(doc));
+        return written_networks(doc).into_iter().find_map(|cidr| allocator.next(cidr, None));
+    }
     let graph = Graph::new(doc);
     Planner::new(doc, &graph).next_for(doc.devices.get(device.as_str())?)
+}
+
+/// The networks of the addresses that are written with a prefix: the most used first, and
+/// of two alike the larger, because the smaller is most likely a line to a provider.
+fn written_networks(doc: &Document) -> Vec<Cidr> {
+    let mut uses: HashMap<Cidr, usize> = HashMap::new();
+    for cidr in slots(doc).filter(|slot| slot.text.contains('/')).filter_map(|slot| Cidr::parse(slot.text)) {
+        *uses.entry(cidr).or_default() += 1;
+    }
+    let mut networks: Vec<(Cidr, usize)> = uses.into_iter().collect();
+    networks.sort_by_key(|(cidr, uses)| (!cidr.is_ipv4(), std::cmp::Reverse(*uses), cidr.prefix(), *cidr));
+    networks.into_iter().map(|(cidr, _)| cidr).collect()
 }
 
 /// A free address for one port: from a subnet of its VLAN, or else the subnet its
@@ -631,6 +648,20 @@ mod tests {
         let only = plan_addresses(&doc, Some(&ids("C")));
         assert_eq!(show(&only.assignments), ["C 10.0.0.4"]);
         assert_eq!(suggest_address(&doc, &"D".into()).unwrap().to_string(), "10.0.0.4");
+    }
+
+    #[test]
+    fn without_subnets_a_suggestion_goes_by_the_addresses_there_are() {
+        let mut doc = design("firewall:FW switch:SW server:SRV", "");
+        let suggested = |doc: &Document| suggest_address(doc, &"SW".into()).map(|ip| ip.to_string());
+        assert_eq!(suggested(&doc), None);
+        set(&mut doc, "SRV", "10.0.0.9");
+        assert_eq!(suggested(&doc), None, "an address alone does not say how large its network is");
+        set(&mut doc, "FW", "192.168.10.1/24");
+        set_ports(&mut doc, "FW", &["203.0.113.2/30"]);
+        assert_eq!(suggested(&doc).as_deref(), Some("192.168.10.2"));
+        set(&mut doc, "SRV", "192.168.10.2/24");
+        assert_eq!(suggested(&doc).as_deref(), Some("192.168.10.3"));
     }
 
     #[test]

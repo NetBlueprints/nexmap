@@ -25,7 +25,7 @@ required-features = ["frames"]
 # Lets a script use the running app, for testing. Works in debug builds only.
 driver = ["gpui-kit/driver"]
 # Draws the interface off screen, for tests and documentation pictures.
-frames = ["gpui-kit/test-support", "dep:gpui_renderer_wgpu", "dep:image"]
+frames = ["gpui-kit/test-support", "dep:gpui_renderer_wgpu"]
 
 [lints]
 workspace = true
@@ -33,7 +33,7 @@ workspace = true
 [dependencies]
 gpui-kit = "1.1.0"
 gpui_renderer_wgpu = { version = "=0.3.0", optional = true }
-image = { version = "0.25", default-features = false, features = ["png"], optional = true }
+image = { version = "0.25", default-features = false, features = ["png"] }
 serde_json = "1.0"
 zeroize = "1"
 url = "2"
@@ -65,6 +65,11 @@ gpui-kit = { version = "1.1.0", features = ["test-support"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 gpui_renderer_wgpu = "=0.3.0"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+uuid = { version = "1", features = ["v5"] }
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
 
 [target."cfg(windows)".dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_UI_WindowsAndMessaging"] }

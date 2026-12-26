@@ -325,6 +325,8 @@ fn sample_settings() -> Settings {
         motion: Motion::Less,
         // Kept out of the samples: each person is asked for themselves.
         updates: Updates::default(),
+        // They say nothing of tours.
+        tours: Settings::default().tours,
         looks: Default::default(),
         // Came after the first samples, which follow the system.
         cable_lengths: CableLengths::default(),

@@ -83,7 +83,10 @@ impl Panel {
             1 => "One subnet was added to the IP plan.".to_owned(),
             n => format!("{n} subnets were added to the IP plan."),
         };
-        self.session.update(cx, |session, cx| session.notice(text, cx));
+        self.session.update(cx, |session, cx| match added {
+            0 => session.remark(text, cx),
+            _ => session.notice(text, cx),
+        });
     }
 
     pub(super) fn calculator(&mut self, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {

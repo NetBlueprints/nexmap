@@ -8,8 +8,8 @@ use gpui_kit::{
 use nexmap_art::Icon;
 use nexmap_engine::LengthUnit;
 use nexmap_library::Side;
-use nexmap_model::Document;
-use nexmap_plan::{practice, templates};
+use nexmap_model::{Arrow, Document};
+use nexmap_plan::{layout::auto_layout, practice, templates};
 use nexmap_rack::{
     catalogue::RackKind,
     rooms::{self, Ready},
@@ -19,6 +19,7 @@ use super::{Back, Down, First, Last, Left, Making, Right, Up, art, last};
 use crate::{
     assets::icon,
     audio::{self, Sound},
+    editor::route_round,
     home::pieces::{icon_button, quiet},
     overlay::{self, Dismissed},
     settings,
@@ -209,7 +210,7 @@ impl Starts {
             Choice::Blank => Document::new("Untitled"),
             Choice::Guided => practice::design(),
             Choice::Template(t) => templates::build(t.key).unwrap_or_else(|| Document::new("Untitled")),
-            Choice::Ready(ready) if both => ready.on_both_sides(unit).unwrap_or_else(|| ready.document(unit)),
+            Choice::Ready(ready) if both => both_sides(ready, unit).unwrap_or_else(|| ready.document(unit)),
             Choice::Ready(ready) => ready.document(unit),
             Choice::Empty(kind) => rooms::empty_rack(kind),
             Choice::EmptyRoom => rooms::empty_room(),
@@ -642,6 +643,19 @@ impl Render for Starts {
     }
 }
 
+/// A ready-made room with its gear on the diagram as well, laid out to be read: no link runs
+/// through a device, and none has an arrow, because a cable has no direction.
+pub fn both_sides(ready: Ready, unit: LengthUnit) -> Option<Document> {
+    let mut document = ready.on_both_sides(unit)?;
+    let links: Vec<_> = document.links.ids().cloned().collect();
+    for link in &links {
+        document.links.update(link.as_str(), |l| l.arrow = Some(Arrow::None));
+    }
+    auto_layout(&mut document, None);
+    route_round(&mut document, &links);
+    Some(document)
+}
+
 /// A design for someone who has just said what they want to make, and for what.
 pub fn first(making: Making, place: crate::intro::Place, unit: LengthUnit) -> (Document, Side) {
     use crate::intro::Place;
@@ -655,8 +669,23 @@ pub fn first(making: Making, place: crate::intro::Place, unit: LengthUnit) -> (D
         (Making::Network, _) | (_, None) => crate::shell::starter(place),
         (Making::Racks, Some(room)) => room.document(unit),
         (Making::Both, Some(room)) => {
-            Ready::Room(room).on_both_sides(unit).unwrap_or_else(|| room.document(unit))
+            both_sides(Ready::Room(room), unit).unwrap_or_else(|| room.document(unit))
         }
     };
     (document, making.side())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Arrow, LengthUnit, Ready, both_sides, rooms, route_round};
+
+    #[test]
+    fn a_diagram_made_from_racks_can_be_read() {
+        let ready = rooms::ready().chain(rooms::ROOMS.iter().map(Ready::Room));
+        for ready in ready {
+            let Some(mut document) = both_sides(ready, LengthUnit::Metres) else { continue };
+            assert!(document.links.iter().all(|l| l.arrow == Some(Arrow::None)), "{}", ready.key());
+            assert_eq!(route_round(&mut document, &[]), (0, 0), "{}: links run through devices", ready.key());
+        }
+    }
 }

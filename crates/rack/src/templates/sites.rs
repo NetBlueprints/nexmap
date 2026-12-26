@@ -3,7 +3,7 @@
 
 use nexmap_model::LocationKind::{Building, Floor, Room};
 
-use super::{Feed, STRIP_A, Spot, Stand, Template, Tier, at, on, patch, tie};
+use super::{Feed, STRIP_A, Spot, Stand, Template, Tier, at, left, on, patch, tie};
 
 const DATA: &str = "#2563eb";
 const UPLINK: &str = "#eab308";
@@ -129,8 +129,9 @@ pub(super) const SHOP: Template = Template {
         at(6, "firewall", "fw-01"),
         at(5, "cellular", "backup-line"),
         at(3, "recorder-1u", "cctv-01"),
-        at(1, "ups-1u", "ups-b"),
+        on(Feed::A, at(1, "ups-1u", "ups-b")),
         on(Feed::A, at(1, "pdu", "pdu-b")),
+        left(on(Feed::B, at(1, "pdu", "pdu-b2"))),
     ],
     also: &[Stand {
         spot: Spot {
@@ -171,7 +172,7 @@ pub(super) const SCHOOL: Template = Template {
         at(39, "cable-mgr-2u", "cm-1"),
         at(37, "sw-core", "core-1"),
         at(35, "cable-mgr-2u", "cm-2"),
-        at(34, "sw-48", "main-sw"),
+        at(34, "sw-48-up", "main-sw"),
         at(32, "firewall-2u", "fw-1"),
         at(30, "wlc", "wifi-1"),
         at(27, "server-2u", "host-1"),
@@ -230,7 +231,7 @@ pub(super) const SCHOOL: Template = Template {
     ],
     cords: &[
         patch(("panel-1", 1), ("main-sw", 1), 22, DATA),
-        patch(("main-sw", 45), ("core-1", 21), 2, UPLINK),
+        patch(("main-sw", 49), ("core-1", 21), 2, UPLINK),
         patch(("fw-1", 2), ("main-sw", 44), 1, EDGE),
         patch(("wifi-1", 1), ("main-sw", 43), 1, WIFI),
         patch(("host-1", 1), ("main-sw", 37), 2, SERVER),
@@ -319,15 +320,16 @@ pub(super) const SERVER_ROOM: Template = Template {
     items: &[
         at(42, "patch-48", "panel-n"),
         at(40, "cable-mgr-2u", "cm-n1"),
-        at(39, "sw-48", "access-1"),
-        at(38, "sw-48", "access-2"),
+        at(39, "sw-48-up", "access-1"),
+        at(38, "sw-48-up", "access-2"),
         at(36, "cable-mgr-2u", "cm-n2"),
         at(34, "sw-core", "core-1"),
         at(33, "firewall", "fw-1"),
         at(32, "router", "router-1"),
         at(31, "wlc", "wifi-1"),
-        at(1, "ups-3u", "ups-n"),
+        on(Feed::A, at(1, "ups-3u", "ups-n")),
         on(Feed::A, at(1, "pdu-full", "pdu-n")),
+        left(on(Feed::B, at(1, "pdu-full", "pdu-n2"))),
     ],
     also: &[
         Stand {
@@ -341,8 +343,9 @@ pub(super) const SERVER_ROOM: Template = Template {
                 at(36, "server-2u", "host-2"),
                 at(34, "server-2u", "host-3"),
                 at(32, "server-1u", "mgmt-1"),
-                at(1, "ups-3u", "ups-s"),
+                on(Feed::A, at(1, "ups-3u", "ups-s")),
                 on(Feed::A, at(1, "pdu-full", "pdu-s")),
+                left(on(Feed::B, at(1, "pdu-full", "pdu-s2"))),
             ],
         },
         Stand {
@@ -354,8 +357,9 @@ pub(super) const SERVER_ROOM: Template = Template {
                 at(41, "cable-mgr", "cm-b"),
                 at(36, "storage", "san-1"),
                 at(33, "nas-2u", "backup-1"),
-                at(1, "ups-3u", "ups-b"),
+                on(Feed::A, at(1, "ups-3u", "ups-b")),
                 on(Feed::A, at(1, "pdu-full", "pdu-b")),
+                left(on(Feed::B, at(1, "pdu-full", "pdu-b2"))),
             ],
         },
         Stand {
@@ -376,8 +380,8 @@ pub(super) const SERVER_ROOM: Template = Template {
     cords: &[
         patch(("panel-n", 1), ("access-1", 1), 8, DATA),
         patch(("panel-n", 21), ("access-2", 1), 8, DATA),
-        patch(("access-1", 47), ("core-1", 21), 2, UPLINK),
-        patch(("access-2", 47), ("core-1", 23), 2, UPLINK),
+        patch(("access-1", 49), ("core-1", 21), 2, UPLINK),
+        patch(("access-2", 49), ("core-1", 23), 2, UPLINK),
         patch(("router-1", 1), ("fw-1", 1), 1, EDGE),
         patch(("fw-1", 2), ("access-1", 45), 2, EDGE),
         patch(("wifi-1", 1), ("access-1", 44), 1, WIFI),

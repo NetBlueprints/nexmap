@@ -15,7 +15,7 @@ use nexmap_plan::resilience;
 use super::{Panel, PanelEvent, Slot, Tab, bar, nothing};
 use crate::{
     audio::{self, Sound},
-    editor::{fields::Field, fixes, inspector::tone_of, review::Ask, spots::spot},
+    editor::{analysis::Soundness, fields::Field, fixes, inspector::tone_of, review::Ask, spots::spot},
     theme::MONO,
     ui::{Tone, badge, eyebrow},
 };
@@ -70,7 +70,7 @@ impl Panel {
         let turn = self.checks.turn.as_ref().map_or(0, |(_, turn)| *turn);
         let Some(id) = issue.objects.get(turn).or(issue.objects.first()).cloned() else {
             let text = "This is about the design as a whole, so there is nothing to go to.";
-            return self.session.update(cx, |session, cx| session.notice(text, cx));
+            return self.session.update(cx, |session, cx| session.remark(text, cx));
         };
         let at = id.as_str();
         let table = if document.subnets.contains(at) {
@@ -297,6 +297,7 @@ impl Panel {
     pub(super) fn health(&mut self, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let analysis = self.analysis.read(cx);
         let (health, redundancy) = (analysis.health.clone(), analysis.redundancy.clone());
+        let Soundness { tone, word, says, early } = analysis.soundness;
         let document = self.session.read(cx).document().clone();
         if document.links.is_empty() {
             return nothing(
@@ -309,12 +310,7 @@ impl Panel {
         }
         let theme = cx.theme();
         let (muted, border, hover, ring) = (theme.muted_foreground, theme.border, theme.accent, theme.ring);
-        let (tone, word) = match health.score {
-            80.. => (Tone::Good, "Sound"),
-            60.. => (Tone::Fair, "Fair"),
-            40.. => (Tone::Warning, "Fragile"),
-            _ => (Tone::Bad, "Weak"),
-        };
+
         let colour = tone.colour(cx);
         let bars = div().flex().items_end().gap(px(3.)).children((1..=5).map(|i| {
             let on = u32::from(health.score) >= i * 20 - 10;
@@ -345,17 +341,18 @@ impl Panel {
                     .flex()
                     .items_end()
                     .gap_2p5()
-                    .child(
-                        div()
+                    .when(!early, |el| {
+                        let number = div()
                             .text_size(px(28.))
                             .line_height(px(30.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(colour)
-                            .child(health.score.to_string()),
-                    )
-                    .child(bars)
+                            .child(health.score.to_string());
+                        el.child(number).child(bars)
+                    })
                     .child(div().text_sm().text_color(colour).child(word)),
             )
+            .children(says.map(|says| div().text_xs().text_color(muted).child(says)))
             .child(fact("Single points of failure", health.single_points.len()))
             .child(fact("Links with no backup", health.critical_links.len()))
             .child(fact("Separate pieces", health.segments));

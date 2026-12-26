@@ -65,6 +65,22 @@ pub struct Focus {
 pub struct Notice {
     pub text: SharedString,
     pub refused: bool,
+    /// Nothing came of it, and nobody is to blame: a remark, and not a success.
+    pub remark: bool,
+}
+
+impl Notice {
+    pub fn done(text: impl Into<SharedString>) -> Self {
+        Self { text: text.into(), refused: false, remark: false }
+    }
+
+    pub fn refused(text: impl Into<SharedString>) -> Self {
+        Self { refused: true, ..Self::done(text) }
+    }
+
+    pub fn remark(text: impl Into<SharedString>) -> Self {
+        Self { remark: true, ..Self::done(text) }
+    }
 }
 
 /// What became of an edit.
@@ -338,8 +354,14 @@ impl Session {
         cx.emit(Event::Reveal(ids));
     }
 
+    /// Says that something was done.
     pub fn notice(&self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
-        cx.emit(Event::Notice(Notice { text: text.into(), refused: false }));
+        cx.emit(Event::Notice(Notice::done(text)));
+    }
+
+    /// Says why nothing was done, or something else worth knowing.
+    pub fn remark(&self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        cx.emit(Event::Notice(Notice::remark(text)));
     }
 
     pub(super) fn set_selection(&mut self, next: HashSet<Id>, cx: &mut Context<Self>) {
@@ -433,7 +455,7 @@ impl Session {
     ) -> bool {
         let outcome = self.attempt(label, cx, edit);
         if outcome == Outcome::Same {
-            self.notice(nothing, cx);
+            self.remark(nothing, cx);
         }
         outcome == Outcome::Changed
     }
@@ -449,7 +471,7 @@ impl Session {
         let rules = blocked.violations.iter().map(|v| v.rule.clone()).collect();
         self.refused =
             after.map(|after| Refused { label: label.to_owned(), before, after, rules, large: None });
-        cx.emit(Event::Notice(Notice { text: blocked.to_string().into(), refused: true }));
+        cx.emit(Event::Notice(Notice::refused(blocked.to_string())));
         cx.notify();
     }
 
@@ -463,11 +485,11 @@ impl Session {
     pub fn allow_refused(&mut self, cx: &mut Context<Self>) -> bool {
         self.finish_typing(cx);
         let Some(refused) = self.refused.take() else {
-            self.notice("No change has been taken back.", cx);
+            self.remark("No change has been taken back.", cx);
             return false;
         };
         if *self.document() != refused.before {
-            self.notice("The design has changed since. Make that change again.", cx);
+            self.remark("The design has changed since. Make that change again.", cx);
             return false;
         }
         let Refused { label, mut after, rules, large, .. } = refused;
@@ -692,7 +714,7 @@ impl Session {
                 1 => "One thing is locked, so it was not deleted.".to_owned(),
                 n => format!("{n} things are locked, so they were not deleted."),
             };
-            self.notice(what, cx);
+            self.remark(what, cx);
         }
         done
     }
