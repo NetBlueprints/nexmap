@@ -186,3 +186,18 @@ impl IdText for Option<Id> {
         self.as_ref().map_or("", Id::as_str)
     }
 }
+
+#[test]
+fn ready_made_gear_asks_what_goes_in_between() {
+    let mut d = Document::new("Ready-made");
+    let ends = ["sw-core", "server-1u"].map(|key| {
+        let device = crate::catalogue::gear(key).unwrap().device(key, "l".into());
+        let end = PortRef { device_id: device.id.clone(), iface_id: device.interfaces[0].id.clone() };
+        d.devices.insert(device);
+        end
+    });
+    let Answer::Between(found) = ask(&d, &ends[0], &ends[1], LengthUnit::Metres) else {
+        panic!("no question")
+    };
+    assert_eq!(found.case, Case::CageJack);
+}

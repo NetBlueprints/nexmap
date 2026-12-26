@@ -857,7 +857,12 @@ fn resting_on_a_port_lights_the_whole_run_through_a_panel(cx: &mut TestAppContex
 #[gpui_kit::test]
 fn a_cable_that_fits_only_one_end_is_refused_with_the_reason(cx: &mut TestAppContext) {
     let mut document = design();
-    document.devices.update("srv", |d| d.interfaces[0].name = "PSU-A".into());
+    document.devices.update("srv", |d| {
+        d.interfaces[0] = nexmap_model::Interface {
+            id: d.interfaces[0].id.clone(),
+            ..nexmap_model::Interface::new("PSU-A")
+        }
+    });
     document.devices.update("sw", |d| d.interfaces[0].name = "Gi1/0/1".into());
     let (session, view, _, cx) = open(document, cx);
     let before = cables(&session, cx).len();
