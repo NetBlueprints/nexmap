@@ -2,32 +2,33 @@
 
 NexMap gives each rack a score and suggests what to improve. It is all advice. Nothing stops you.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="images/racksuggest-dark.webp"><img src="images/racksuggest-light.webp" alt="The suggestions for a rack: its score of 63, the four parts it is made of, and a list of things worth fixing"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/racksuggest-dark.webp"><img src="images/racksuggest-light.webp" alt="The suggestions for a rack: its score of 62, the three parts it is made of, and a list of things worth fixing"></picture>
 
 ## The health score
 
-Choose a rack and look at **Health**. It is a number from 0 to 100, made of four parts that count the same.
+Choose a rack and look at **Health**. It is a number from 0 to 100, made of three parts that count the same.
 
 | Part | It is lower when |
 | --- | --- |
 | **Capacity** | The rack is over its power or weight cap, gear is deeper than the rack, or it is more than 90% full |
-| **Redundancy** | Devices have one power cord, the two feeds carry very different loads, or a strip or UPS could not carry on alone |
+| **Redundancy** | Devices are on one power feed only, the two feeds carry very different loads, or a strip or UPS could not carry on alone |
 | **Cabling** | There are findings about cables, or cables without a length |
-| **Inventory** | Devices have no asset tag, or neither maker nor model |
 
 80 and more is good, and below 50 is poor. The line under the number names the largest risk.
+
+Devices without an asset tag, or with neither maker nor model, are mentioned under the parts. They do not lower the score.
 
 Every finding about cables takes 25 points off **Cabling**, so four bring it to nothing. A busy rack can have a low score because of a few small things.
 
 ## Suggestions
 
-Choose **Suggestions** at the top right, or the number beside it. They come in groups:
+Choose **Suggestions** at the top right, or press the number beside it. They come in groups:
 
 - **Fix first**: something is wrong, such as a rack over its power cap.
-- **Worth fixing**: a risk, such as devices with one cord.
+- **Worth fixing**: a risk, such as devices on one power feed.
 - **Good to know**: nothing is wrong.
 
-Click a suggestion to go to what it is about. Some have a button, such as **Estimate lengths**, **Fill in depths**, **Balance feeds**, **Add PDU on feed B** or **Move to U12**.
+Click a suggestion to go to what it is about. Some have a button, such as **Estimate lengths**, **Fill in depths**, **Balance feeds**, **Add PDU on feed B** or **Move to U12**. Links that have no cable yet have **Patch from the diagram**, which lists the cables before it adds them.
 
 **Fix all safe** presses the buttons that only fill in blanks: missing lengths, and the depths of known models. It moves nothing.
 

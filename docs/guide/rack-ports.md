@@ -53,7 +53,7 @@ A device whose ports are a plain list can be taken apart first. **Take apart int
 
 ## Power supplies
 
-A device has up to eight. For each you can say its **Watts**, its **Feed** and whether it is **Hot-swap**, which means that it can be changed while the device runs.
+A device has up to eight. For each you can say its **Watts**, its **Feed** and whether it is **Hot-swap**, which means that it can be changed while the device runs. A second supply goes on the other feed by itself.
 
 **Spare supplies** says how many can fail:
 

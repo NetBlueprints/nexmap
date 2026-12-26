@@ -105,6 +105,10 @@ NexMap works the kind out from the two ports. Choose another under **Kind** in t
 
 The lists under **Schedules** can be cut down to one kind too.
 
+A cable from the front of one device to the back of another shows on both sides. It ends in a ring in the side channel, where it goes through.
+
+Gear that you drew on the diagram has no ports of its own yet. The first cable to it gives it the usual ports of its kind, in the same step to undo. Change them in [Ports and parts](rack-ports.md) with <kbd>E</kbd>.
+
 ## Old cables that do not fit
 
 Cables from older files that do not fit stay as they are. The [suggestions](rack-checks.md) list them, with a button to remove them.

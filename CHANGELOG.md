@@ -79,7 +79,26 @@ NexMap 0.3.0 to 0.4.0 open a design with parts and keep all of it, without showi
   cursor.
 - In the opening, Enter on **Back** went forward, and the answers could not be chosen from the
   keyboard.
-- With large text in a small window, **Export** and **Save** were outside the bar of the racks.
+- With large text in a small window, and after a change of the screen's scale, **Export** and **Save**
+  were outside the bar of the racks.
+- **A cable can go to gear that you drew.** Such gear has no ports yet, and the cable tool did nothing
+  there. It now gets the usual ports of its kind in the same step, also in **Patch from the diagram**.
+  Where no cable can go, NexMap says why.
+- The name of a project is no longer cut in the racks where there is room for it.
+- **A cable from the front of one device to the back of another** was missing from the rack
+  drawing. On the screen it seemed to end in gear it does not go to. It is on both sides now, with a
+  ring where it goes through.
+- **A missing asset tag or model no longer lowers the health of a rack.** It is mentioned beside the
+  score, so the score of many racks goes up.
+- Two power supplies on one feed count as a risk, also when nobody has typed what they draw.
+- The number beside **Suggestions** opens them. Links without a cable have a button that patches
+  them.
+- A design with devices and no rack is offered the empty racks first, and says what waits for one.
+- The preview of a rack drawing shows the page that is saved. A wall rack drawn alone is larger, with
+  less wall under it.
+- A device moved in 3D is named, with where it went and **Undo**.
+- The small pictures of racks can be made out in the dark.
+- In a small window, the button for the gear library says **Gear**.
 - Two ready-made rooms had copper ports cabled straight to SFP+ ports. They now have the right
   uplinks.
 - A stack is one switch, so its cables are no longer called a loop. Nor are console and USB

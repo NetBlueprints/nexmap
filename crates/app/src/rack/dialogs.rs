@@ -14,7 +14,7 @@ use gpui_kit::{
 };
 use nexmap_art::Icon;
 use nexmap_engine::fit::{Between, Case, What};
-use nexmap_model::Document;
+use nexmap_model::{Document, Id};
 use nexmap_rack::{
     Side,
     catalogue::RACK_KINDS,
@@ -34,7 +34,7 @@ use super::{
     paint,
     room_list::{HomeForm, RoomList},
     rooms::{ChooseForm, DeleteForm, NameForm},
-    view::RackDesigner,
+    view::{RackDesigner, fit_out, is_bare_gear},
 };
 use crate::{
     audio::{self, Sound},
@@ -198,9 +198,20 @@ impl RackDesigner {
     }
 
     pub fn open_patch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let plan = plan_patches(self.document(), self.unit);
+        // Gear that was drawn has no ports yet. It gets those of its kind along with its cables.
+        let mut document = self.document().clone();
+        let ends: std::collections::HashSet<&Id> =
+            self.document().links.iter().flat_map(|l| [&l.source_id, &l.target_id]).collect();
+        let bare = self.floor.gear.iter().flatten().filter(|id| ends.contains(id));
+        for device in bare.filter_map(|id| self.floor.device(id)).filter(|d| is_bare_gear(d)) {
+            if let Some(outfit) = nexmap_rack::layouts::with_usual_ports(device) {
+                document.devices.insert(outfit.clone());
+                self.outfits.borrow_mut().insert(device.id.clone(), outfit);
+            }
+        }
+        let plan = plan_patches(&document, self.unit);
         let pairs: Vec<_> = plan.patches.iter().map(|p| (p.a.clone(), p.b.clone())).collect();
-        let mut cases = questions(self.document(), &pairs, self.unit);
+        let mut cases = questions(&document, &pairs, self.unit);
         // Another port would have to be found for each of them, so it is no answer for all.
         for (between, _) in &mut cases {
             between.ways.retain(|w| !matches!(w.what, What::Port { .. }));
@@ -217,7 +228,9 @@ impl RackDesigner {
         let answers: Vec<(Case, &'static str)> =
             form.cases.iter().map(|(b, _)| b.case).zip(form.chosen).collect();
         let (unit, colours) = (self.unit, self.new_colours(cx));
+        let outfits = self.outfits.borrow().clone();
         let made = self.attempt("Patch from the diagram", cx, |d| {
+            fit_out(d, &outfits, plan.patches.iter().flat_map(|p| [&p.a, &p.b]));
             let before: std::collections::HashSet<_> = d.rack_cables.ids().cloned().collect();
             plan.apply(d);
             let new: Vec<_> = d.rack_cables.ids().filter(|id| !before.contains(*id)).cloned().collect();
@@ -362,6 +375,16 @@ impl RackDesigner {
     /// What the screen shows before there is a rack.
     pub(super) fn render_empty(&mut self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let size = window.viewport_size();
+        // Gear that is drawn wants a rack to go in, and not a rack that is full already.
+        let drawn = nexmap_rack::placement::unplaced(self.document()).len();
+        let about = match drawn {
+            0 => "Pick one that is close to yours. You can change every part of it.".to_owned(),
+            n => format!(
+                "Your design has {} for a rack. Pick an empty one, and {} beside it, ready to go in.",
+                if n == 1 { "1 device".into() } else { format!("{n} devices") },
+                if n == 1 { "it waits" } else { "they wait" },
+            ),
+        };
         let tall =
             (f32::from(size.height) - if size.width >= px(1000.) { 420. } else { 380. }).clamp(170., 420.);
         div().id("rack-empty").size_full().overflow_y_scroll().flex().flex_col().items_center().child(
@@ -386,11 +409,7 @@ impl RackDesigner {
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child("Plan a rack before you lift anything"),
                         )
-                        .child(
-                            div()
-                                .text_color(cx.theme().muted_foreground)
-                                .child("Pick one that is close to yours. You can change every part of it."),
-                        )
+                        .child(div().text_color(cx.theme().muted_foreground).child(about))
                         .child(
                             div().flex().items_center().gap_3().pt_2().child(
                                 Button::new("rack-empty-room")
@@ -405,7 +424,7 @@ impl RackDesigner {
                             ),
                         ),
                 )
-                .child(self.render_offer(tall, size.width >= px(1000.), false, cx)),
+                .child(self.render_offer(tall, size.width >= px(1000.), drawn > 0, cx)),
         )
     }
 
@@ -711,7 +730,16 @@ impl RackDesigner {
                 .border_color(theme.table_row_border)
                 .text_sm()
         };
-        let mut notes: Vec<String> = plan.conflicts.iter().take(50).map(ToString::to_string).collect();
+        let mut given: Vec<&Id> = Vec::new();
+        for id in plan.patches.iter().flat_map(|p| [&p.a.device_id, &p.b.device_id]) {
+            if self.floor.device(id).is_some_and(is_bare_gear) && !given.contains(&id) {
+                given.push(id);
+            }
+        }
+        let gets = given.iter().filter_map(|id| self.floor.device(id));
+        let mut notes: Vec<String> =
+            gets.map(|d| format!("{} gets the usual ports of its kind.", d.name)).collect();
+        notes.extend(plan.conflicts.iter().take(50).map(ToString::to_string));
         notes.extend(plan.misfits.iter().take(50).map(|(_, why)| why.to_string()));
         notes.extend(plan.out_of_ports.iter().take(50).filter_map(|(id, count)| {
             let name = &self.floor.device(id)?.name;

@@ -51,6 +51,8 @@ A project opens on the side you used last. If only one side has something on it,
 
 ## Add a rack
 
+If you go to the racks with devices drawn and no rack yet, the empty racks come first. Pick one, and the devices that belong in a rack wait under **Unplaced gear**.
+
 1. Choose the plus beside the tabs. The command is **Add a rack** (<kbd>Shift</kbd>+<kbd>A</kbd>).
 2. **Room** says where it goes, **How many** adds several at once, and **Name** is what the first is called.
 3. Pick an empty rack, or a complete one that is close to yours.
