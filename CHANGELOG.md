@@ -22,6 +22,7 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - **Tidy up** said "It is tidy already" while a link ran behind a device. It now takes such links round, as
   **Arrange in rows** does too, and says so if one cannot get round. Both then show the whole drawing, clear
   of the tools at the top.
+- "There is nothing to add", after pasting something that is no list, had a green tick.
 
 ## 0.5.0
 

@@ -469,8 +469,20 @@ fn prose_pasted_on_the_canvas_opens_nothing(cx: &mut TestAppContext) {
     let (bench, cx) = open(cx, office());
     let before = bench.design(cx);
     copy(cx, "Dear all, please find the plan attached.");
+    let said = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let session = bench.project(cx).read_with(cx, |project, _| project.session.clone());
+    let _heard = cx.update(|_, cx| {
+        let said = said.clone();
+        cx.subscribe(&session, move |_, event: &nexmap_app::editor::Event, _| {
+            if let nexmap_app::editor::Event::Notice(notice) = event {
+                *said.borrow_mut() = Some(notice.clone());
+            }
+        })
+    });
     press(cx, "secondary-v");
     assert!(!bench.is_open(cx));
+    let said = said.borrow().clone().expect("it says why nothing came of it");
+    assert!(said.remark && said.text.contains("nothing to add"), "no success: {}", said.text);
     assert_eq!(bench.design(cx), before);
 }
 
