@@ -663,6 +663,8 @@ pub enum View {
         paper: Option<f32>,
         pages: Arc<Vec<PageInfo>>,
         at: usize,
+        /// What is worth knowing about them before the file is made.
+        notes: Vec<String>,
     },
     Document {
         outline: Arc<Outline>,
@@ -765,6 +767,7 @@ pub fn view(design: &Document, choices: &Choices) -> Result<View, String> {
                 paper: shape(choices.landscape),
                 pages: Arc::new(made.pages),
                 at: made.at,
+                notes: made.notes,
             }
         }
         Kind::RackDrawing => {

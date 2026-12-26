@@ -26,6 +26,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - With a full disk, NexMap said "disk I/O error" when it started. It now says that the disk is full, and
   what to do.
 - The list of what to export said "Rack Rack 1".
+- **Make and save…** made the file and then waited for a second press when there was something to say about
+  it. The preview says it first, and one press is enough.
 
 ## 0.5.0
 

@@ -102,6 +102,8 @@ pub struct ExportWindow {
     /// A view is being made. Changes meanwhile wait for it, so at most one runs.
     busy: bool,
     made: Made,
+    /// What the engine had to say that has been on screen. It is no reason to wait again.
+    told: HashSet<String>,
     /// Whether the project's file has a password. `None` when it has no file.
     pub(super) protected: Option<bool>,
     /// The device whose configuration is shown.
@@ -176,6 +178,7 @@ impl ExportWindow {
             turned: false,
             busy: false,
             made: Made::Nothing,
+            told: HashSet::new(),
             protected: None,
             config: start.device,
             sheet: Rc::default(),
@@ -312,6 +315,9 @@ impl ExportWindow {
                 }
                 this.busy = false;
                 let empty = matches!(view, Ok(View::Nothing(..)) | Err(_));
+                if let Ok(View::Pages { notes, .. }) = &view {
+                    this.told.extend(notes.iter().cloned());
+                }
                 this.view = Some(view);
                 // Asked for while the view was still being made.
                 let asked = matches!(this.made, Made::Making { .. } | Made::Ready(_));
@@ -366,7 +372,8 @@ impl ExportWindow {
                 match made {
                     Ok(file) => {
                         // Anything worth knowing is read before the save dialog hides it.
-                        let ask = asked && file.notes.is_empty();
+                        let ask = asked && file.notes.iter().all(|note| this.told.contains(note));
+                        this.told.extend(file.notes.iter().cloned());
                         this.made = Made::Ready(file);
                         if ask {
                             this.save(cx);
@@ -667,7 +674,12 @@ impl ExportWindow {
                 (Tone::Warning, file.notes.clone(), format!("{}  ·  {}", file.file_name, facts.join("  ·  ")))
             }
             Made::Failed(why) => (Tone::Bad, vec![why.to_string()], "The file could not be made".to_owned()),
-            _ => return None,
+            _ => match &self.view {
+                Some(Ok(View::Pages { notes, pages, .. })) if !notes.is_empty() => {
+                    (Tone::Warning, notes.clone(), save::count(pages.len(), "page", "pages"))
+                }
+                _ => return None,
+            },
         };
         let said = lines.join(" ");
         Some(

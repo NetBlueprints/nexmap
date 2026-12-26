@@ -321,6 +321,34 @@ fn only_what_was_selected_is_exported(cx: &mut TestAppContext) {
     assert_eq!(rows(cx), 1);
 }
 
+/// The preview has said it before, so one press makes the file and asks where to put it.
+#[gpui_kit::test]
+fn a_warning_that_was_on_screen_does_not_ask_for_a_second_press(cx: &mut TestAppContext) {
+    let mut design = Document::new("Large");
+    let layer = design.layers.at(0).unwrap().id.clone();
+    for i in 0..1600 {
+        let (x, y) = (f64::from(i % 40) * 130., f64::from(i / 40) * 130.);
+        let device = nexmap_model::Device::new(nexmap_model::DeviceType::Switch, x, y, layer.clone());
+        design.devices.insert(nexmap_model::Device { name: format!("sw-{i}"), ..device });
+    }
+    let (bench, cx) = open(cx, design);
+    press(cx, "secondary-e");
+    let view = bench.choose(cx, Kind::Pdf);
+    // All of it on one page.
+    view.update(cx, |view, cx| view.set(cx, |c| c.pages = nexmap_export::pages::Pages::One));
+    settle(cx);
+    let told = |view: &ExportWindow| match view.view() {
+        Some(View::Pages { notes, .. }) => notes.clone(),
+        _ => Vec::new(),
+    };
+    assert!(view.read_with(cx, |v, _| v.file().is_none() && told(v)[0].contains("hard to read")));
+    assert!(cx.debug_bounds("export-facts").is_some(), "the warning is there before the file is");
+    view.update(cx, |view, cx| view.save(cx));
+    settle(cx);
+    bench.answer(cx, "Large.pdf");
+    assert!(fs::read(bench.out("Large.pdf")).unwrap().starts_with(b"%PDF"));
+}
+
 #[gpui_kit::test]
 fn a_package_waits_to_be_asked_for_and_can_be_left_to_run(cx: &mut TestAppContext) {
     let (bench, cx) = open(cx, office());

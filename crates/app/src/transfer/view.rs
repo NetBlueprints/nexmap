@@ -121,7 +121,7 @@ impl ExportWindow {
                     )
                     .into_any_element()
             }
-            View::Pages { shown, paper, pages, at } => {
+            View::Pages { shown, paper, pages, at, .. } => {
                 let picture = self.render_picture(&shown, paper, window, cx);
                 self.render_pages(picture, &pages, at, cx).into_any_element()
             }
