@@ -25,6 +25,7 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - "There is nothing to add", after pasting something that is no list, had a green tick.
 - With a full disk, NexMap said "disk I/O error" when it started. It now says that the disk is full, and
   what to do.
+- The list of what to export said "Rack Rack 1".
 
 ## 0.5.0
 
