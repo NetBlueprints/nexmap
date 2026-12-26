@@ -174,4 +174,19 @@ mod tests {
             assert!(named(SANS) != last && named(MONO) != last);
         });
     }
+
+    /// A scrollbar lies over the last few pixels of what it scrolls, such as the shortcuts in
+    /// a menu, and on some systems it is always there.
+    #[gpui_kit::test]
+    fn a_scrollbar_hides_nothing_behind_it(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::component::{ActiveTheme as _, ThemeMode};
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            for mode in [ThemeMode::Light, ThemeMode::Dark] {
+                super::init(mode, cx);
+                assert_eq!(cx.theme().scrollbar.a, 0., "{mode:?}");
+                assert!(cx.theme().scrollbar_thumb.a > 0.);
+            }
+        });
+    }
 }
