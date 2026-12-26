@@ -15,6 +15,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   **If a feed fails**. The score of such racks goes down. It also says when it cannot know, such as with
   a power strip without a rating, and one fault among many devices is no longer rounded away.
 - The keys in the **…** menu were hidden behind its scrollbar.
+- Devices that were pasted or imported landed far off the drawing when the project had gear that is only in
+  a rack. They go under what is drawn.
 
 ## 0.5.0
 

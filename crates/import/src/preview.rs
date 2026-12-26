@@ -599,10 +599,12 @@ pub(crate) fn new_device(kind: DeviceType, name: String) -> Device {
     Device { name, ..Device::new(kind, ORIGIN, ORIGIN, Id::from("")) }
 }
 
-/// Moves what is being added below what is already there.
+/// Moves what is being added below what is already there. Gear that is only in a rack waits
+/// far off the drawing, and a note on a rack has no place on it at all.
 fn place(changes: &mut [Change], document: &Document) {
-    let boxes =
-        document.devices.iter().map(Device::bounds).chain(document.objects.iter().map(|o| o.bounds()));
+    let devices = document.devices.iter().filter(|d| !d.is_parked()).map(Device::bounds);
+    let objects = document.objects.iter().filter(|o| o.is_on_diagram()).map(|o| o.bounds());
+    let boxes = devices.chain(objects);
     let (left, bottom) = boxes
         .filter(|b| (b.x + b.y + b.width + b.height).is_finite())
         .fold((f64::INFINITY, f64::NEG_INFINITY), |(x, y), b| (x.min(b.x), y.max(b.y + b.height)));
