@@ -656,8 +656,11 @@ impl Drawer {
             .items_center()
             .gap_3()
             .children(small.map(|(s, _)| s.draw()))
-            .child(quiet(logos.organisation, cx).flex_1().min_w_0().truncate())
-            .child(button);
+            // The button stands beside what it changes, or first where there is nothing yet.
+            .when(!logos.organisation.is_empty(), |el| {
+                el.child(quiet(logos.organisation, cx).min_w_0().truncate())
+            })
+            .child(button.flex_none());
         field("Logo", div().child(row).children(why.map(|why| quiet(why, cx))), cx)
     }
 
@@ -771,6 +774,7 @@ impl Drawer {
                     });
                 }))
         };
+        let logo = (!locked).then(|| self.render_logo(project, window, cx));
         let data = self.home.upgrade().map(|h| h.read(cx).data.clone()).unwrap_or_default();
         let tags = project.tags.iter().filter_map(|t| data.tag(t)).map(|tag| {
             let (project, tag_id) = (id.clone(), tag.id.clone());
@@ -876,6 +880,7 @@ impl Drawer {
                     )))
                     .child(half(field("Folder", folder, cx))),
             )
+            .children(logo)
             .child(field(
                 "Tags",
                 div().flex().flex_wrap().items_center().gap_1p5().children(tags).child(add_tag),
@@ -896,7 +901,6 @@ impl Drawer {
                         )
                         .child(Textarea::new(&self.notes).h(px(104.)).aria_label("Notes")),
                 )
-                .child(self.render_logo(project, window, cx))
                 .child(self.render_milestones(&clock, window, cx))
             })
             .into_any_element()

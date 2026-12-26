@@ -18,9 +18,10 @@ use super::{
 };
 use crate::{
     audio::{self, Sound},
+    logo::{How, LogoChanged},
     origin,
-    ui::Tone,
     shell::FoundCopy,
+    ui::Tone,
 };
 
 /// Steps kept for undo.
@@ -549,6 +550,18 @@ impl Home {
         });
     }
 
+    /// Changes the logo of a project as its dialog says, which may be a step back.
+    pub fn change_logo(&mut self, id: Id, changed: &LogoChanged, cx: &mut Context<Self>) {
+        // While a change is still being written, the last step is not the one that is meant.
+        let settled = self.writing == 0;
+        let is_ours = |what: Option<&SharedString>| settled && what.is_some_and(|w| w == changed.label);
+        match changed.how {
+            How::Undone if is_ours(self.undo.last().map(|u| &u.what)) => self.undo_last(cx),
+            How::Redone if is_ours(self.redo.last().map(|r| &r.what)) => self.redo_last(cx),
+            _ => self.set_logo(id, changed.label, changed.logos.clone(), cx),
+        }
+    }
+
     /// Gives a project in the library another logo.
     pub fn set_logo(&mut self, id: Id, label: &'static str, logos: Logos, cx: &mut Context<Self>) {
         let Some(project) = self.data.project(&id) else { return };
@@ -851,6 +864,7 @@ impl Home {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        window.remove_notification::<FoundCopy>(cx);
         let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let adopt = {
             let name = name.clone();
@@ -864,7 +878,6 @@ impl Home {
                         Ok(Outcome::default().keeping(original))
                     },
                     cx,
-        window.remove_notification::<FoundCopy>(cx);
                 );
             }
         };

@@ -322,8 +322,8 @@ fn notes_are_kept_when_the_drawer_closes(cx: &mut TestAppContext) {
     bench.lay_out(Layout::Grid, cx);
     press(cx, "right space");
     let drawer = bounds(cx, "drawer");
-    // Status, client, tags and then notes, under the picture.
-    let notes = point(drawer.center().x, drawer.top() + px(740.));
+    // Status, client, logo, tags and then notes, under the picture.
+    let notes = point(drawer.center().x, drawer.top() + px(800.));
     cx.simulate_click(notes, Modifiers::default());
     cx.simulate_input("Ring the porter first");
     press(cx, "escape");

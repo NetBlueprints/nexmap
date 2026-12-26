@@ -171,16 +171,130 @@ fn what_cannot_be_used_says_why_and_changes_nothing(cx: &mut TestAppContext) {
     cx.write_to_clipboard(ClipboardItem::new_string("no picture".into()));
     cx.simulate_keystrokes("secondary-v");
     settle(cx);
-    assert!(bench.said(cx, LogoSide::Dark).contains("clipboard"));
+    assert!(bench.said(cx, LogoSide::Light).contains("clipboard"));
+    // Nothing on it is said as well, as some systems hand over nothing for a file.
+    cx.write_to_clipboard(ClipboardItem { entries: Vec::new() });
+    bench.drop_on(cx, "logo-light", "moves.gif");
+    cx.simulate_keystrokes("secondary-v");
+    settle(cx);
+    assert!(bench.said(cx, LogoSide::Light).contains("Drop the file here"));
     assert!(!bench.design(cx).has_logo());
     // A drawing copied as text is a picture.
     cx.write_to_clipboard(ClipboardItem::new_string(String::from_utf8(DARK.to_vec()).unwrap()));
     cx.simulate_keystrokes("secondary-v");
     settle(cx);
-    assert!(bench.design(cx).logos().dark.is_some());
-    assert_eq!(bench.said(cx, LogoSide::Dark), "");
-    button(cx, "logo-dark-remove");
+    assert!(bench.design(cx).logos().light.is_some());
+    assert_eq!(bench.said(cx, LogoSide::Light), "");
+    button(cx, "logo-light-remove");
     assert!(!bench.design(cx).has_logo());
+}
+
+#[gpui_kit::test]
+fn what_is_pasted_goes_to_the_empty_place_and_then_where_the_keyboard_is(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx);
+    cx.dispatch_action(EditLogo);
+    settle(cx);
+    let paste = |cx: &mut VisualTestContext, words: String| {
+        cx.write_to_clipboard(ClipboardItem::new_string(words));
+        cx.simulate_keystrokes("secondary-v");
+        settle(cx);
+        let logos = bench.design(cx).logos();
+        [logos.light, logos.dark].map(|picture| picture.map(|p| p.id))
+    };
+    // The names of files, as a file manager may give them.
+    let named = |name: &str| bench.file(name).display().to_string();
+    let link = |name: &str| url::Url::from_file_path(bench.file(name)).unwrap().to_string();
+    assert!(cx.debug_bounds("logo-target-0").is_some());
+    let [light, none] = paste(cx, named("light.svg"));
+    assert!(light.is_some() && none.is_none() && cx.debug_bounds("logo-target-1").is_some());
+    let [same, dark] = paste(cx, link("dark.svg"));
+    assert!(same == light && dark.is_some() && dark != light);
+    // Both are there, so it is the one with the keyboard: first the light one, as nothing has it.
+    assert_eq!(paste(cx, named("dark.svg")), [dark.clone(), dark.clone()]);
+    cx.simulate_keystrokes("tab tab tab tab tab");
+    settle(cx);
+    assert_eq!(paste(cx, named("light.svg")), [dark, light]);
+    // Words that are no file are no picture.
+    paste(cx, format!("{}\nand more", named("light.svg")));
+    assert!(bench.said(cx, LogoSide::Dark).contains("clipboard"));
+}
+
+#[gpui_kit::test]
+fn undo_works_in_the_dialog_and_only_on_what_was_done_there(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx);
+    let session = bench.shell.read_with(cx, |shell, _| shell.project().cloned()).unwrap();
+    let session = session.read_with(cx, |project, _| project.session.clone());
+    session.update(cx, |session, cx| session.edit("Rename", cx, |d| d.project.name = "Harbour".into()));
+    cx.dispatch_action(EditLogo);
+    settle(cx);
+    bench.drop_on(cx, "logo-light", "light.svg");
+    bench.drop_on(cx, "logo-dark", "dark.svg");
+    let both = bench.design(cx).logos();
+    let press = |cx: &mut VisualTestContext, keys: &str| {
+        cx.simulate_keystrokes(keys);
+        settle(cx);
+        let shown = bench.view(cx).unwrap().read_with(cx, |view, _| view.logos().clone());
+        assert_eq!(shown, bench.design(cx).logos(), "the dialog shows what is in the design");
+        shown
+    };
+    let one = press(cx, "secondary-z");
+    assert!(one.dark.is_none() && one.light == both.light);
+    assert_eq!(press(cx, "secondary-shift-z"), both);
+    press(cx, "secondary-z");
+    button(cx, "logo-undo");
+    assert!(!bench.design(cx).has_logo());
+    // The name of the project was changed before, and is no business of this dialog.
+    press(cx, "secondary-z");
+    assert_eq!(bench.design(cx).project.name, "Harbour");
+    button(cx, "logo-redo");
+    assert_eq!(press(cx, "secondary-shift-z"), both);
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+    // Closed, the same steps are in the design's own history, once each.
+    bench.undo(cx);
+    bench.undo(cx);
+    assert!(!bench.design(cx).has_logo() && bench.design(cx).project.name == "Harbour");
+}
+
+#[gpui_kit::test]
+fn the_logo_of_new_projects_is_shown_and_stopped_from_any_project(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx);
+    cx.dispatch_action(EditLogo);
+    settle(cx);
+    assert!(cx.debug_bounds("logo-usual-stop").is_none());
+    bench.drop_on(cx, "logo-light", "light.svg");
+    button(cx, "logo-usual");
+    button(cx, "logo-light-remove");
+    assert!(cx.debug_bounds("logo-usual-stop").is_some(), "though this project has none");
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+    cx.dispatch_action(EditLogo);
+    settle(cx);
+    button(cx, "logo-usual-stop");
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+    cx.dispatch_action(EditLogo);
+    settle(cx);
+    assert!(cx.debug_bounds("logo-usual-stop").is_none());
+}
+
+#[gpui_kit::test]
+fn the_dialog_keeps_its_height_whatever_it_says(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx);
+    cx.dispatch_action(EditLogo);
+    settle(cx);
+    let high = cx.debug_bounds("logo").unwrap().size.height;
+    let steps: [&dyn Fn(&mut VisualTestContext); 5] = [
+        &|cx| bench.drop_on(cx, "logo-light", "moves.gif"),
+        &|cx| bench.drop_on(cx, "logo-light", "light.svg"),
+        &|cx| button(cx, "logo-usual"),
+        &|cx| bench.drop_on(cx, "logo-dark", "gone.png"),
+        &|cx| button(cx, "logo-light-remove"),
+    ];
+    for (i, step) in steps.into_iter().enumerate() {
+        step(cx);
+        assert_eq!(cx.debug_bounds("logo").unwrap().size.height, high, "step {i}");
+    }
 }
 
 #[gpui_kit::test]
@@ -247,6 +361,36 @@ fn a_project_in_the_library_gets_a_logo_without_being_opened(cx: &mut TestAppCon
     cx.simulate_keystrokes("secondary-z");
     settle(cx);
     assert!(!bench.saved("Harbour.nexmap").has_logo());
+}
+
+#[gpui_kit::test]
+fn undo_is_within_reach_when_a_logo_is_changed_in_the_library(cx: &mut TestAppContext) {
+    let (bench, cx) = library_of_one(cx, None);
+    let saved = || bench.saved("Harbour.nexmap").logos();
+    let said = |cx: &mut VisualTestContext| {
+        bench.shell.read_with(cx, |shell, cx| shell.home().and_then(|home| home.read(cx).said()))
+    };
+    button(cx, "drawer-logo");
+    bench.drop_on(cx, "logo-light", "light.svg");
+    bench.drop_on(cx, "logo-dark", "dark.svg");
+    assert!(saved().dark.is_some());
+    // Nothing is said behind the dialog, where its Undo could not be reached.
+    assert_eq!(said(cx), None);
+    cx.simulate_keystrokes("secondary-z");
+    settle(cx);
+    assert!(saved().light.is_some() && saved().dark.is_none());
+    cx.simulate_keystrokes("secondary-shift-z");
+    settle(cx);
+    assert!(saved().dark.is_some());
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+    assert!(said(cx).is_some_and(|said| said.starts_with("Logo for dark")), "it is said now");
+    button(cx, "toast-undo");
+    assert!(saved().light.is_some() && saved().dark.is_none());
+    // The keys do the same while the details are open.
+    cx.simulate_keystrokes("secondary-z");
+    settle(cx);
+    assert!(saved().is_empty());
 }
 
 #[gpui_kit::test]

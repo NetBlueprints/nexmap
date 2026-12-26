@@ -1,6 +1,6 @@
 //! The dialog for a project's logo.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gpui_kit::{
     component::{
@@ -23,7 +23,7 @@ use super::{look, of_file, set_usual, spoken, usual};
 use crate::{
     assets::icon,
     audio::{self, Sound},
-    home::pieces::{focus_ring, icon_button, quiet},
+    home::pieces::{focus_ring, icon_button, keys, quiet, tip},
     overlay::{self, Dismissed},
     pictures,
     store::Store,
@@ -50,10 +50,22 @@ pub struct Whose {
     pub protected: bool,
 }
 
-/// The logo is to be this now. Each is one step to undo.
+/// How the logo came to be what it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum How {
+    /// It was changed. Each time is one step to undo.
+    Made,
+    /// The last step was put back.
+    Undone,
+    /// What was put back is made again.
+    Redone,
+}
+
+/// The logo is to be this now.
 pub struct LogoChanged {
     pub label: &'static str,
     pub logos: Logos,
+    pub how: How,
 }
 
 enum Others {
@@ -76,9 +88,13 @@ pub struct LogoView {
     round: [u64; 2],
     /// The way to stop what is being read.
     busy: [Option<Cancel>; 2],
-    /// The one that a picture pasted goes to.
-    at: LogoSide,
+    /// Hold the keyboard while it is on a picture or on its buttons.
+    places: [FocusHandle; 2],
     others: Others,
+    /// What was changed in this dialog, with the logo as it was before each.
+    past: Vec<(&'static str, Logos)>,
+    /// What was put back, with the logo as it was after each. The next one is last.
+    future: Vec<(&'static str, Logos)>,
     /// Says why a logo does not fit into the design, if it does not.
     room: Room,
     focus: FocusHandle,
@@ -114,6 +130,19 @@ fn words(side: LogoSide) -> &'static str {
     }
 }
 
+/// The files that a text names, one on each line, if that is all it does.
+fn files_named(text: &str) -> Vec<PathBuf> {
+    let lines = text.lines().map(str::trim).filter(|line| !line.is_empty()).take(3);
+    let named = lines.map(|line| {
+        let path = match line.starts_with("file://") {
+            true => url::Url::parse(line).ok()?.to_file_path().ok()?,
+            false => Path::new(line).to_owned(),
+        };
+        (path.is_absolute() && path.is_file()).then_some(path)
+    });
+    named.collect::<Option<_>>().unwrap_or_default()
+}
+
 impl LogoView {
     pub fn new(whose: Whose, logos: Logos, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let organisation = cx.new(|cx| {
@@ -126,7 +155,6 @@ impl LogoView {
                 this.name(cx);
             }
         })];
-        let at = if logos.light.is_some() && logos.dark.is_none() { LogoSide::Dark } else { LogoSide::Light };
         Self {
             whose,
             logos,
@@ -134,8 +162,10 @@ impl LogoView {
             said: [None, None],
             round: [0; 2],
             busy: [None, None],
-            at,
+            places: [cx.focus_handle(), cx.focus_handle()],
             others: Others::Closed,
+            past: Vec::new(),
+            future: Vec::new(),
             room: Box::new(|_| None),
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
@@ -158,24 +188,64 @@ impl LogoView {
         self.said[index(side)].as_ref().map(|(_, words)| words)
     }
 
-    fn change(&mut self, label: &'static str, change: impl FnOnce(&mut Logos), cx: &mut Context<Self>) {
+    /// Changes the logo. What stands in the way is said beside the picture it is about.
+    fn change(
+        &mut self,
+        label: &'static str,
+        side: LogoSide,
+        change: impl FnOnce(&mut Logos),
+        cx: &mut Context<Self>,
+    ) {
         let before = self.logos.clone();
         change(&mut self.logos);
         if let Some(why) = (self.room)(&self.logos) {
             self.logos = before;
-            self.said[index(self.at)] = Some((Tone::Bad, why));
+            self.said[index(side)] = Some((Tone::Bad, why));
             return cx.notify();
         }
         if self.logos != before {
-            cx.emit(LogoChanged { label, logos: self.logos.clone() });
+            self.past.push((label, before));
+            self.future.clear();
+            cx.emit(LogoChanged { label, logos: self.logos.clone(), how: How::Made });
         }
         cx.notify();
+    }
+
+    /// Goes one step back, or forward again, among the changes made in this dialog.
+    fn turn_back(&mut self, how: How, window: &mut Window, cx: &mut Context<Self>) {
+        // A name that was typed is a step of its own.
+        self.name(cx);
+        let (from, to) = match how {
+            How::Redone => (&mut self.future, &mut self.past),
+            _ => (&mut self.past, &mut self.future),
+        };
+        let Some((label, logos)) = from.pop() else { return };
+        to.push((label, std::mem::replace(&mut self.logos, logos)));
+        for n in [0, 1] {
+            self.round[n] += 1;
+            self.stop(n);
+        }
+        self.said = [None, None];
+        audio::play(if how == How::Redone { Sound::Place } else { Sound::Undo }, cx);
+        let name = self.logos.organisation.clone();
+        self.organisation.update(cx, |input, cx| input.set_value(name, window, cx));
+        cx.emit(LogoChanged { label, logos: self.logos.clone(), how });
+        cx.notify();
+    }
+
+    /// The one that a picture pasted goes to: the first that is empty, and then the one that
+    /// has the keyboard.
+    fn target(&self, window: &Window, cx: &App) -> LogoSide {
+        let empty = |side: &LogoSide| self.logos.get(*side).is_none() && self.busy[index(*side)].is_none();
+        let held = |side: &LogoSide| self.places[index(*side)].contains_focused(window, cx);
+        let first = LogoSide::ALL.into_iter().find(empty);
+        first.or_else(|| LogoSide::ALL.into_iter().find(held)).unwrap_or(LogoSide::Light)
     }
 
     /// Takes over the name that was typed.
     fn name(&mut self, cx: &mut Context<Self>) {
         let typed = self.typed(cx);
-        self.change(NAMED, |logos| logos.organisation = typed, cx);
+        self.change(NAMED, LogoSide::Light, |logos| logos.organisation = typed, cx);
     }
 
     /// A name that was typed and not taken over yet, for when this closes.
@@ -183,7 +253,7 @@ impl LogoView {
         let typed = self.typed(cx);
         (typed != self.logos.organisation).then(|| {
             self.logos.organisation = typed;
-            LogoChanged { label: NAMED, logos: self.logos.clone() }
+            LogoChanged { label: NAMED, logos: self.logos.clone(), how: How::Made }
         })
     }
 
@@ -203,7 +273,7 @@ impl LogoView {
         let round = self.round[n];
         self.stop(n);
         let cancel = Cancel::default();
-        (self.busy[n], self.said[n], self.at) = (Some(cancel.clone()), None, side);
+        (self.busy[n], self.said[n]) = (Some(cancel.clone()), None);
         let made = cx.background_spawn(async move { pictures::take(source, &cancel) });
         cx.spawn(async move |this, cx| {
             let made = made.await;
@@ -222,11 +292,7 @@ impl LogoView {
                             LogoSide::Light => "Logo for light backgrounds",
                             LogoSide::Dark => "Logo for dark backgrounds",
                         };
-                        this.change(label, |logos| logos.set(side, Some(picture)), cx);
-                        // The next one pasted is most likely the other.
-                        if this.logos.get(side.other()).is_none() {
-                            this.at = side.other();
-                        }
+                        this.change(label, side, |logos| logos.set(side, Some(picture)), cx);
                     }
                     Err(why) => {
                         audio::play(Sound::Error, cx);
@@ -245,7 +311,6 @@ impl LogoView {
     }
 
     fn choose(&mut self, side: LogoSide, cx: &mut Context<Self>) {
-        self.at = side;
         let chosen = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -256,7 +321,7 @@ impl LogoView {
             let said = match chosen.await {
                 Ok(Ok(Some(paths))) => {
                     let Some(path) = paths.into_iter().next() else { return };
-                    let _ = this.update(cx, |this, cx| this.read_file(side, path, cx));
+                    let _ = this.update(cx, |this, cx| this.dropped(side, &[path], cx));
                     return;
                 }
                 Ok(Err(_)) => "Your system could not show its file window. Drop the file here, or paste it.",
@@ -270,38 +335,47 @@ impl LogoView {
         .detach();
     }
 
-    /// Files dropped or pasted: the first for this side, and a second for the other.
+    /// Files that were given: the first for this side, and a second for the other.
     pub fn dropped(&mut self, side: LogoSide, paths: &[PathBuf], cx: &mut Context<Self>) {
+        // What was said before was about something else.
+        self.said = [None, None];
         for (side, path) in [side, side.other()].into_iter().zip(paths) {
             self.read_file(side, path.clone(), cx);
         }
     }
 
-    fn paste(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(item) = cx.read_from_clipboard() else { return false };
-        let side = self.at;
-        for entry in item.entries() {
+    /// Takes the picture on the clipboard, or says that there is none.
+    fn paste(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.said = [None, None];
+        let side = self.target(window, cx);
+        for entry in cx.read_from_clipboard().iter().flat_map(ClipboardItem::entries) {
             match entry {
                 ClipboardEntry::Image(image) => {
-                    self.take(side, Source::Bytes(image.bytes.clone()), cx);
-                    return true;
+                    return self.take(side, Source::Bytes(image.bytes.clone()), cx);
                 }
-                ClipboardEntry::ExternalPaths(paths) => {
-                    self.dropped(side, paths.paths(), cx);
-                    return true;
+                ClipboardEntry::ExternalPaths(paths) if !paths.paths().is_empty() => {
+                    return self.dropped(side, paths.paths(), cx);
                 }
                 // A drawing copied as its text.
                 ClipboardEntry::String(text) if text.text().trim_start().starts_with('<') => {
-                    self.take(side, Source::Bytes(text.text().clone().into_bytes()), cx);
-                    return true;
+                    return self.take(side, Source::Bytes(text.text().clone().into_bytes()), cx);
                 }
-                ClipboardEntry::String(_) => {}
+                // Some file managers give the names of the files that were copied.
+                ClipboardEntry::String(text) => {
+                    let paths = files_named(text.text());
+                    if !paths.is_empty() {
+                        return self.dropped(side, &paths, cx);
+                    }
+                }
+                ClipboardEntry::ExternalPaths(_) => {}
             }
         }
-        self.said[index(side)] =
-            Some((Tone::Warning, "There is no picture on the clipboard. Copy the logo first.".into()));
+        // Where the system does not hand over a file that was copied, this is all there is.
+        self.said[index(side)] = Some((
+            Tone::Warning,
+            "There is no picture on the clipboard. Drop the file here or choose it.".into(),
+        ));
         cx.notify();
-        true
     }
 
     /// Stops reading a picture that is not wanted any more.
@@ -317,7 +391,7 @@ impl LogoView {
         self.stop(n);
         self.said[n] = None;
         audio::play(Sound::Delete, cx);
-        self.change("Remove a logo", |logos| logos.set(side, None), cx);
+        self.change("Remove a logo", side, |logos| logos.set(side, None), cx);
     }
 
     /// Finds the logos of the other projects that can be read.
@@ -387,11 +461,17 @@ impl LogoView {
         self.said = [None, None];
         self.others = Others::Closed;
         let name = logos.organisation.clone();
-        self.change("Logo of another project", |own| *own = logos, cx);
+        self.change("Logo of another project", LogoSide::Light, |own| *own = logos, cx);
         self.organisation.update(cx, |input, cx| input.set_value(name, window, cx));
     }
 
-    fn render_side(&mut self, side: LogoSide, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    fn render_side(
+        &mut self,
+        side: LogoSide,
+        target: LogoSide,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let n = index(side);
         let own = self.logos.get(side).is_some();
         let dark = side == LogoSide::Dark;
@@ -400,10 +480,11 @@ impl LogoView {
         let plate = small.as_ref().is_some_and(|(small, _)| small.has_plate());
         let faint = rgb(if dark { 0x9a9a9a } else { 0x6b6b6b });
         let (ring, border) = (cx.theme().ring, cx.theme().border);
+        // On one line each, so that nothing moves when one comes or goes.
         let caption = match (&small, plate) {
-            (Some((_, true)), true) => "Uses the other one, on a plate so that it is seen.",
-            (Some((_, true)), false) => "Uses the other one.",
-            (Some(_), true) => "It would hardly be seen here, so it gets a plate.",
+            (Some((_, true)), true) => "The other one, on a plate to be seen",
+            (Some((_, true)), false) => "The other one",
+            (Some(_), true) => "On a plate, or it would be lost here",
             _ => "",
         };
         let spoken: SharedString = match own {
@@ -435,16 +516,42 @@ impl LogoView {
                 .text_xs()
                 .text_color(faint)
                 .child(icon(Icon::Image).size(px(20.)))
-                .child("Choose, drop or paste")
+                .child(if side == target { "Choose, drop or paste" } else { "Choose or drop" })
                 .into_any_element()
+        };
+        let halo = BoxShadow {
+            color: ring.opacity(0.5),
+            offset: point(px(0.), px(0.)),
+            blur_radius: px(0.),
+            spread_radius: px(3.),
+            inset: false,
         };
         div()
             .flex_1()
             .min_w(px(200.))
+            .track_focus(&self.places[n])
             .flex()
             .flex_col()
             .gap_2()
-            .child(eyebrow(words(side), cx))
+            .child(
+                div()
+                    .h(px(18.))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(eyebrow(words(side), cx))
+                    // Where a picture goes that is pasted.
+                    .when(side == target, |el| {
+                        el.child(
+                            div()
+                                .id(("logo-target", n))
+                                .debug_selector(move || format!("logo-target-{n}"))
+                                .opacity(0.75)
+                                .tooltip(tip("A picture you paste goes here"))
+                                .child(keys("secondary-v", cx)),
+                        )
+                    }),
+            )
             .child(
                 div()
                     .id(id)
@@ -463,18 +570,13 @@ impl LogoView {
                     .bg(paper)
                     .cursor_pointer()
                     .hover(|el| el.border_color(ring.opacity(0.6)))
-                    .focus_visible(|el| focus_ring(el, cx))
+                    .focus_visible(|el| focus_ring(el, cx).shadow(vec![halo]))
                     .drag_over::<ExternalPaths>(move |el, _, _, _| el.border_color(ring))
                     .on_drop(cx.listener(move |this, paths: &ExternalPaths, _, cx| {
                         cx.stop_propagation();
                         this.dropped(side, paths.paths(), cx);
                     }))
                     .on_click(cx.listener(move |this, _, _, cx| this.choose(side, cx)))
-                    .on_hover(cx.listener(move |this, over: &bool, _, _| {
-                        if *over {
-                            this.at = side;
-                        }
-                    }))
                     .child(inside),
             )
             .child(
@@ -503,21 +605,100 @@ impl LogoView {
                                     "Remove the picture {}",
                                     words(side).to_lowercase()
                                 ))
-                                .on_click(cx.listener(move |this, _, _, cx| this.remove(side, cx))),
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.remove(side, cx);
+                                    // Its button has gone, and the keyboard stays where it was.
+                                    this.places[n].focus(window, cx);
+                                })),
                         )
                     }),
             )
-            .when(!caption.is_empty(), |el| el.child(quiet(caption, cx)))
-            .children(self.said[n].clone().map(|(tone, words)| {
+            .child(div().h(px(17.)).child(quiet(caption, cx).truncate()))
+    }
+
+    /// What there is to say about the pictures. Room for two lines is kept.
+    fn render_said(&self, cx: &App) -> Div {
+        let said = LogoSide::ALL.into_iter().filter_map(|side| {
+            let (tone, said) = self.said[index(side)].clone()?;
+            Some((side, tone, SharedString::from(format!("{}: {said}", words(side)))))
+        });
+        let said: Vec<AnyElement> = said
+            .map(|(side, tone, words)| {
                 div()
-                    .id(("logo-said", n))
+                    .id(("logo-said", index(side)))
                     .role(if tone == Tone::Bad { Role::Alert } else { Role::Note })
                     .aria_label(words.clone())
                     .text_xs()
                     .line_height(px(17.))
                     .text_color(tone.colour(cx))
                     .child(words)
-            }))
+                    .into_any_element()
+            })
+            .collect();
+        let room = div().min_h(px(36.)).line_height(px(17.)).flex().flex_col().gap_1();
+        if said.is_empty() {
+            let words = "One is enough. PNG, JPG, WebP or SVG. Use a logo you have the right to use.";
+            return room.child(quiet(words, cx).line_height(px(17.)));
+        }
+        room.children(said)
+    }
+
+    /// The logo that new projects get, whatever this project has.
+    fn render_usual(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let now = usual(cx);
+        let is_usual = !self.logos.is_empty() && now == self.logos;
+        let words = match (is_usual, self.whose.protected, self.logos.is_empty()) {
+            (true, ..) => "Every project you start on this computer gets this logo.",
+            (_, _, true) => "Give this project a logo first.",
+            (_, true, _) => "It is then kept on this computer outside the password of this project.",
+            _ if !now.is_empty() => "This logo would take the place of the one below.",
+            _ => "Kept on this computer only.",
+        };
+        let on = cx.theme().popover;
+        let small = look(&now, on, (96., 24.), window, cx);
+        let organisation = now.organisation.clone();
+        let has = match organisation.is_empty() {
+            true => "New projects get this logo.".to_owned(),
+            false => format!("New projects get the logo of {organisation}."),
+        };
+        let row = div().flex().items_center().gap_3();
+        let switch =
+            row.child(div().flex_1().min_w_0().child("Use for new projects").child(quiet(words, cx))).child(
+                Switch::new("logo-usual")
+                    .small()
+                    .checked(is_usual)
+                    .disabled(self.logos.is_empty())
+                    .accessibility_label("Use for new projects")
+                    .on_click(cx.listener(|this, on: &bool, _, cx| {
+                        this.name(cx);
+                        let logos = if *on { this.logos.clone() } else { Logos::default() };
+                        audio::play(Sound::Toggle, cx);
+                        set_usual(logos, cx);
+                        cx.notify();
+                    })),
+            );
+        let row = div().h(px(28.)).flex().items_center().gap_3();
+        let kept = if now.is_empty() {
+            row.child(quiet("New projects start without a logo.", cx))
+        } else {
+            row.children(small.map(|(small, _)| small.draw()))
+                .child(quiet(has, cx).flex_1().min_w_0().truncate())
+                .child(
+                    Button::new("logo-usual-stop")
+                        .debug_selector(|| "logo-usual-stop".into())
+                        .outline()
+                        .small()
+                        .label("Stop using it")
+                        .accessibility_label("Stop using it for new projects")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            audio::play(Sound::Toggle, cx);
+                            set_usual(Logos::default(), cx);
+                            this.focus.focus(window, cx);
+                            cx.notify();
+                        })),
+                )
+        };
+        div().flex().flex_col().gap_2().child(switch).child(kept)
     }
 
     fn render_others(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -592,11 +773,11 @@ impl LogoView {
 
 impl Render for LogoView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let sides = LogoSide::ALL.map(|side| self.render_side(side, window, cx));
+        let target = self.target(window, cx);
+        let sides = LogoSide::ALL.map(|side| self.render_side(side, target, window, cx));
+        let usual_row = self.render_usual(window, cx);
         let others = self.render_others(window, cx);
         let border = cx.theme().border;
-        let is_usual = !self.logos.is_empty() && usual(cx) == self.logos;
-        let another = !is_usual && !usual(cx).is_empty();
         let head = div()
             .flex_none()
             .h(px(56.))
@@ -625,33 +806,6 @@ impl Render for LogoView {
                 icon_button("logo-close", Icon::Close, "Close")
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(Dismissed))),
             );
-        let usual_row = div()
-            .flex()
-            .items_center()
-            .gap_3()
-            .child(div().flex_1().min_w_0().child("Use for new projects").child(quiet(
-                match (is_usual, another, self.whose.protected) {
-                    (true, _, _) => "Every project you start on this computer gets this logo.",
-                    (_, _, true) => "It is then kept on this computer outside the password of this project.",
-                    (_, true, _) => "New projects get another logo now. This one would take its place.",
-                    _ => "Kept on this computer only.",
-                },
-                cx,
-            )))
-            .child(
-                Switch::new("logo-usual")
-                    .small()
-                    .checked(is_usual)
-                    .disabled(self.logos.is_empty())
-                    .accessibility_label("Use for new projects")
-                    .on_click(cx.listener(|this, on: &bool, _, cx| {
-                        this.name(cx);
-                        let logos = if *on { this.logos.clone() } else { Logos::default() };
-                        audio::play(Sound::Toggle, cx);
-                        set_usual(logos, cx);
-                        cx.notify();
-                    })),
-            );
         let open = !matches!(self.others, Others::Closed);
         let body = div()
             .p_5()
@@ -659,7 +813,7 @@ impl Render for LogoView {
             .flex_col()
             .gap_4()
             .child(div().flex().flex_wrap().gap_4().children(sides))
-            .child(quiet("One is enough. PNG, JPG, WebP or SVG. Use a logo you have the right to use.", cx))
+            .child(self.render_said(cx))
             .child(
                 div()
                     .flex()
@@ -691,9 +845,9 @@ impl Render for LogoView {
             .w(px(540.))
             .flex()
             .flex_col()
-            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                 cx.stop_propagation();
-                this.dropped(this.at, paths.paths(), cx);
+                this.dropped(this.target(window, cx), paths.paths(), cx);
             }))
             .child(head)
             .child(
@@ -713,12 +867,34 @@ impl Render for LogoView {
                     .vertical_scrollbar(&self.scroll),
             )
             .child(
-                div().flex_none().px_5().py_3().flex().justify_end().border_t_1().border_color(border).child(
-                    Button::new("logo-done")
-                        .primary()
-                        .label("Done")
-                        .on_click(cx.listener(|_, _, _, cx| cx.emit(Dismissed))),
-                ),
+                div()
+                    .flex_none()
+                    .px_5()
+                    .py_3()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .border_t_1()
+                    .border_color(border)
+                    .child(
+                        icon_button("logo-undo", Icon::Undo, "Undo").disabled(self.past.is_empty()).on_click(
+                            cx.listener(|this, _, window, cx| this.turn_back(How::Undone, window, cx)),
+                        ),
+                    )
+                    .child(
+                        icon_button("logo-redo", Icon::Redo, "Redo")
+                            .disabled(self.future.is_empty())
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.turn_back(How::Redone, window, cx)),
+                            ),
+                    )
+                    .child(div().flex_1())
+                    .child(
+                        Button::new("logo-done")
+                            .primary()
+                            .label("Done")
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(Dismissed))),
+                    ),
             );
         let veil = overlay::veil("logo-veil", card, &self.focus, cx);
         div()
@@ -729,16 +905,27 @@ impl Render for LogoView {
                 let writing = this.organisation.focus_handle(cx).is_focused(window);
                 let is_text =
                     cx.read_from_clipboard().is_some_and(|c| c.text().is_some_and(|t| !t.is_empty()));
-                if !(writing && is_text) && this.paste(cx) {
+                if !(writing && is_text) {
+                    this.paste(window, cx);
                     cx.stop_propagation();
                 }
             }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                let writing = this.organisation.focus_handle(cx).is_focused(window);
-                if !writing && event.keystroke.key == "v" && event.keystroke.modifiers.secondary(cx) {
-                    this.paste(cx);
-                    cx.stop_propagation();
+                let pressed = &event.keystroke;
+                // In the text field these are for the text.
+                if this.organisation.focus_handle(cx).is_focused(window)
+                    || !pressed.modifiers.secondary(cx)
+                    || pressed.modifiers.alt
+                {
+                    return;
                 }
+                match (pressed.key.as_str(), pressed.modifiers.shift) {
+                    ("v", _) => this.paste(window, cx),
+                    ("z", false) => this.turn_back(How::Undone, window, cx),
+                    ("z", true) | ("y", false) => this.turn_back(How::Redone, window, cx),
+                    _ => return,
+                }
+                cx.stop_propagation();
             }))
             .child(veil)
     }

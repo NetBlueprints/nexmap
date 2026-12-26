@@ -124,7 +124,28 @@ impl Home {
         self.toast.as_ref().map(|t| format!("{}. {}", t.title, t.detail))
     }
 
+    /// Keeps good news back while a dialog of the window is in front: it would be said, and
+    /// its Undo would go, where nobody can reach it.
+    pub fn hold_toasts(&mut self) {
+        self.held = Some(None);
+    }
+
+    pub fn let_toasts_go(&mut self, cx: &mut Context<Self>) {
+        if let Some(Some(toast)) = self.held.take() {
+            self.say(toast, cx);
+        }
+    }
+
     pub(super) fn say(&mut self, toast: Toast, cx: &mut Context<Self>) {
+        match &mut self.held {
+            Some(held) if toast.tone == Tone::Good => {
+                *held = Some(toast);
+                return;
+            }
+            // What went wrong is said at once, and what went well before it no more.
+            Some(held) => *held = None,
+            None => {}
+        }
         let (id, goes) = (toast.id, !toast.stays);
         self.toast = Some(toast);
         if goes && !self.still {
@@ -143,6 +164,7 @@ impl Home {
     }
 
     fn open_dialog(&mut self, dialog: Dialog, window: &mut Window, cx: &mut Context<Self>) {
+        window.remove_notification::<FoundCopy>(cx);
         match &dialog.kind {
             Kind::Ask { label, input, password, .. } => {
                 let first = if label.is_empty() { password.as_ref().unwrap_or(input) } else { input };
@@ -164,7 +186,6 @@ impl Home {
         cx: &mut Context<Self>,
         act: impl Fn(&mut Self, Answer, &mut Context<Self>) + 'static,
     ) {
-        window.remove_notification::<FoundCopy>(cx);
         let before = window.focused(cx);
         let input = cx.new(|cx| InputState::new(window, cx).default_value(ask.value));
         let password = ask.password.then(|| {

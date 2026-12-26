@@ -19,7 +19,7 @@ use crate::{
 pub use shots::shots;
 #[cfg(feature = "frames")]
 pub(crate) use shots::{kestrel, with_logo};
-pub use view::{LogoChanged, LogoView, Whose};
+pub use view::{How, LogoChanged, LogoView, Whose};
 
 /// Where the library keeps the logo that new projects get, and whether exports have one.
 pub const KEPT: &str = "logo";

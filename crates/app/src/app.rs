@@ -14,7 +14,7 @@ use crate::{
     home::Home,
     intro::{Finished, Intro, Look},
     keys::{self, *},
-    logo::{self, LogoChanged, LogoView, Whose},
+    logo::{self, How, LogoChanged, LogoView, Whose},
     menus,
     overlay::{self, Dismissed},
     palette::{self, Around, Choice, Palette, PaletteEvent, commands::Scope},
@@ -189,6 +189,9 @@ impl Shell {
 
     pub(crate) fn uncover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(over) = self.front.over.take() else { return };
+        if let Stage::Home { view, .. } = &self.stage {
+            view.clone().update(cx, |home, cx| home.let_toasts_go(cx));
+        }
         // What had the keyboard may have gone in the meantime; `refocus` sees to that.
         match (over.before, self.presentation()) {
             (Some(before), None) => before.focus(window, cx),
@@ -474,9 +477,18 @@ impl Shell {
         let design = document.clone();
         let room =
             move |logos: &nexmap_model::Logos| Some(design.room_for_logos(logos).err()?.to_string().into());
-        let change = move |LogoChanged { label, logos }: &LogoChanged, cx: &mut App| {
+        let change = move |LogoChanged { label, logos, how }: &LogoChanged, cx: &mut App| {
             session.update(cx, |session, cx| {
-                session.edit(label, cx, |d| d.set_logos(logos));
+                // Nothing else is changed while the dialog is in front, so the last step is
+                // its own.
+                match how {
+                    How::Made => false,
+                    How::Undone => session.undo(cx),
+                    How::Redone => session.redo(cx),
+                };
+                if session.document().logos() != *logos {
+                    session.edit(label, cx, |d| d.set_logos(logos));
+                }
             });
         };
         let view = cx.new(|cx| LogoView::new(whose, logos, window, cx).with_room(room));
@@ -495,8 +507,9 @@ impl Shell {
         let Stage::Home { view, .. } = &self.stage else { return };
         let home = view.clone();
         let whose = Whose { project: Some(id.clone()), name, protected: false };
-        let change = move |LogoChanged { label, logos }: &LogoChanged, cx: &mut App| {
-            home.update(cx, |home, cx| home.set_logo(id.clone(), label, logos.clone(), cx));
+        home.update(cx, |home, _| home.hold_toasts());
+        let change = move |changed: &LogoChanged, cx: &mut App| {
+            home.update(cx, |home, cx| home.change_logo(id.clone(), changed, cx));
         };
         let view = cx.new(|cx| LogoView::new(whose, logos, window, cx));
         self.show_logo(view, change, window, cx);
@@ -521,6 +534,14 @@ impl Shell {
         ];
         self.front.logo = Some(view.downgrade());
         self.cover(view, events, window, cx);
+    }
+
+    /// The library, if that is what is shown.
+    pub fn home(&self) -> Option<Entity<Home>> {
+        match &self.stage {
+            Stage::Home { view, .. } => Some(view.clone()),
+            _ => None,
+        }
     }
 
     /// The dialog for a logo, if it is open.

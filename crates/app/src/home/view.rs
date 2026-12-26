@@ -196,6 +196,8 @@ pub struct Home {
     pub(super) palette: Option<(Entity<Palette>, Option<FocusHandle>, Subscription)>,
     pub(super) dialog: Option<Dialog>,
     pub(super) toast: Option<Toast>,
+    /// Set while a dialog is in front of the library, with what to say after it.
+    pub(super) held: Option<Option<Toast>>,
     pub(super) undo: Vec<super::change::Undo>,
     /// What was undone, the last of it last. A new change clears it.
     pub(super) redo: Vec<super::change::Redo>,
@@ -299,6 +301,7 @@ impl Home {
             palette: None,
             dialog: None,
             toast: None,
+            held: None,
             undo: Vec::new(),
             redo: Vec::new(),
             changes: 0,
@@ -679,10 +682,10 @@ impl Home {
 
     pub fn show_details(&mut self, id: Id, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
         let Some(project) = self.data.project(&id).cloned() else { return };
+        window.remove_notification::<FoundCopy>(cx);
         self.palette = None;
         let home = cx.weak_entity();
         let before = self.drawer.take().map_or_else(|| window.focused(cx), |d| d.read(cx).before.clone());
-        window.remove_notification::<FoundCopy>(cx);
         let drawer = cx.new(|cx| Drawer::new(project, tab, home, before, window, cx));
         self.drawer = Some(drawer);
         audio::play(Sound::Open, cx);
@@ -706,10 +709,10 @@ impl Home {
         if self.dialog.is_some() {
             return;
         }
+        window.remove_notification::<FoundCopy>(cx);
         if self.palette.is_none() {
             let before = window.focused(cx);
             let around = Around {
-        window.remove_notification::<FoundCopy>(cx);
                 projects: Recent::list(self.data.projects.iter().map(Arc::as_ref)),
                 sealed: self.data.projects.iter().filter(|p| p.locked).count(),
                 ..Around::new(Scope::Home)
@@ -1056,8 +1059,6 @@ impl Render for Home {
                 .on::<ShowTable>(|this, window, cx| this.set_layout(Layout::Table, window, cx))
                 .on::<ShowBoard>(|this, window, cx| this.set_layout(Layout::Board, window, cx))
                 .on::<Refresh>(|this, _, cx| this.look_again(cx))
-                .on::<Undo>(|this, _, cx| this.undo_last(cx))
-                .on::<Redo>(|this, _, cx| this.redo_last(cx))
                 .on::<Left>(|this, _, cx| this.step(-1, 0, false, cx))
                 .on::<Right>(|this, _, cx| this.step(1, 0, false, cx))
                 .on::<Up>(|this, _, cx| this.step(0, -1, false, cx))
@@ -1082,6 +1083,12 @@ impl Render for Home {
                 .on::<Rename>(|this, window, cx| this.with_one(|this, id| this.ask_rename(&id, window, cx)))
                 .on::<Duplicate>(|this, window, cx| this.with_one(|this, id| this.duplicate(&id, window, cx)))
                 .on::<Trash>(|this, _, cx| this.trash(this.chosen(), cx));
+        }
+        // The details of a project change things too, and what is said of it offers to undo it.
+        if self.dialog.is_none() && self.palette.is_none() {
+            wired = wired
+                .on::<Undo>(|this, _, cx| this.undo_last(cx))
+                .on::<Redo>(|this, _, cx| this.redo_last(cx));
         }
         let root = wired.0;
         KitScale(
