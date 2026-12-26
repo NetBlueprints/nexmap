@@ -4,10 +4,10 @@ after 1-first-network
 
 # The office has grown a little since: another desk, and a printer.
 off
-double part:0.26,0.55
+double part:0.232,0.728
 type desk
 key enter
-double part:0.7,0.42
+double part:0.596,0.75
 type printer
 key enter
 key c
@@ -16,13 +16,14 @@ drag device:Switch to device:Printer
 key escape
 key escape
 click part:0.6,0.24
+wait 4
 check devices 8
 check links 7
 on
 wait 0.4
 
 say Double-click a device to change its name.
-look part:0.48,0.52 1.4
+look part:0.42,0.488 1.5
 double device:Switch
 key ctrl-a
 type SW-1
@@ -33,31 +34,25 @@ key f2
 key ctrl-a
 type FW-1
 key enter
-click part:0.7,0.62
+click part:0.56,0.35
 
-say Ctrl and K find any command. This one puts all in its place.
-key ctrl-k
-wait 0.2
-type arrange in
-wait 0.4
-key enter
-wait 1.2
-look all
-wait 0.6
+say Ctrl, Shift and L tidy what you have. Undo takes it back.
+key ctrl-shift-l
+wait 1.4
 poster
 
-say Find the IP plan in the same way.
+say Ctrl and K find any command, by a few of its letters.
 key ctrl-k
-wait 0.2
+wait 0.3
 type ip plan
-wait 0.4
-key enter
 wait 0.6
+key enter
+wait 0.3
 
 say Add a range of addresses for the office.
-look part:0.35,0.8 1.5
+look part:0.42,0.8 1.7
 click add
-wait 0.4
+wait 0.3
 click first-subnet + -300,0
 key ctrl-a
 type 192.0.2.0/24
@@ -68,8 +63,11 @@ check subnets 1
 
 say Then every device gets one that is free.
 click assign
-wait 0.8
-check addresses 7
-say Next, see what happens when something fails.
-look all
 wait 1.2
+check addresses 7
+say Ctrl and J put the table away. There they are.
+look part:0.42,0.525 1.5
+key ctrl-j
+wait 1.6
+say Next, see what happens when something fails.
+wait 1

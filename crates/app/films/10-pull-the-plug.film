@@ -1,0 +1,45 @@
+title Pull the plug
+about See what goes dark when a power feed fails, and give it a second supply.
+after 9-rules-in-plain-words
+
+off
+key ctrl-j
+key ctrl-s
+key ctrl-shift-r
+wait 1
+click rack-offer-hide
+click part:0.62,0.75
+key escape
+wait 5
+on
+wait 0.4
+say Press A to see what goes dark when power feed A fails.
+look part:0.43,0.41 1.7
+key a
+wait 1.6
+say Gear with two supplies stays up. The switch has only one.
+point device:SW-1
+wait 1.6
+poster
+say Press A again, and the power is back.
+key a
+wait 0.6
+say Choose the switch, press E, and add a supply at the back.
+click device:SW-1
+look part:0.56,0.4 1.2
+key e
+wait 0.4
+click part:0.42,0.455
+click parts-add-psu
+wait 1
+click parts-done
+say Now let feed A fail once more. Everything stays up.
+look part:0.43,0.41 1.7
+key a
+wait 1.8
+say Press B, and see that the other feed may fail as well.
+key b
+wait 2
+key b
+wait 0.6
+check parts 23

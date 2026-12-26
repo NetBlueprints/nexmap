@@ -198,7 +198,8 @@ impl Panel {
                         Some(
                             div()
                                 .id(i)
-                                .debug_selector(move || format!("finding-{i}"))
+                                .relative()
+                                .child(crate::tour::mark(format!("finding-{i}")))
                                 .role(Role::Row)
                                 .aria_label(format!("{word}. {}", issue.message))
                                 .flex()

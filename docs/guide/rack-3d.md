@@ -23,6 +23,8 @@ The compass at the top right shows where you stand. Click a mark on it to go the
 | **3D from the left** | <kbd>8</kbd> |
 | **3D from the right** | <kbd>9</kbd> |
 
+[<picture><source media="(prefers-color-scheme: dark)" srcset="images/film-look-round-and-hand-over-dark.webp"><img src="images/film-look-round-and-hand-over-light.webp" alt="Film, no sound: a cabinet in 3D is turned round, and its drawing is saved as a PDF"></picture>](https://nexmap.xyz/docs/desktop/rack-3d/#film-look-round-and-hand-over)
+
 ## Open a cabinet
 
 **Sides** and **Doors** under the compass put the panels on or take them off. The commands are **Side panels on or off** (<kbd>S</kbd>) and **Doors on or off** (<kbd>D</kbd>). They are off at first, so that you can see in.

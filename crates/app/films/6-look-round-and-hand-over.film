@@ -6,32 +6,34 @@ off
 key k
 key escape
 key ctrl-0
-wait 1
+wait 5
 on
 wait 0.4
 say Press 3 to see it in 3D.
+look part:0.49,0.5 1.4
 key 3
 wait 1.4
-say Drag to walk round it.
-drag part:0.6,0.75 to part:0.42,0.7 to part:0.55,0.78
+say Drag beside it to walk round.
+drag part:0.68,0.79 to part:0.48,0.75 to part:0.62,0.81
 poster
 say Press 7 for the back, and 5 for the corner.
 key 7
-wait 1.2
+wait 1.4
 key 5
 wait 1.2
-say Ctrl and E open Export: every rack from the front and the back.
+say Ctrl and E open Export: every rack, from the front and the back.
+look all
 key ctrl-e
 wait 1
-look part:0.36,0.4 1.5
+look part:0.41,0.42 1.7
 wait 2
 say Save it as a PDF, for whoever builds it.
-look all
+look part:0.75,0.72 1.6
 point export-save
 wait 1.6
 say From an empty page to a finished plan. Now it is your turn.
 key escape
-wait 0.6
+look part:0.49,0.5 1.4
 key ctrl-s
 wait 1.6
 check cables 4

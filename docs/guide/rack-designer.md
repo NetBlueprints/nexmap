@@ -2,6 +2,8 @@
 
 Plan a rack before you lift anything: what goes where, whether it fits, how it is powered and how it is cabled. On a Mac, press <kbd>Cmd</kbd> where this page says <kbd>Ctrl</kbd>, and <kbd>Option</kbd> for <kbd>Alt</kbd>.
 
+[<picture><source media="(prefers-color-scheme: dark)" srcset="images/film-fill-a-rack-dark.webp"><img src="images/film-fill-a-rack-light.webp" alt="Film, no sound: an empty cabinet for the wall is filled with a firewall, a patch panel, a switch, a server and a UPS"></picture>](https://nexmap.xyz/docs/desktop/rack-designer/#film-fill-a-rack)
+
 ## Start a rack design
 
 A rack design needs no network diagram. It is a project of its own, with its own checks, drawings and lists.

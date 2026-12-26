@@ -21,6 +21,11 @@
           "summary": "Draw a small network, check it and save a picture, in ten minutes."
         },
         {
+          "file": "films.md",
+          "title": "Films",
+          "summary": "Twelve short films, each under a minute, from an empty page to a cabled rack."
+        },
+        {
           "file": "network-designer.md",
           "title": "The screen, part by part",
           "summary": "What every part of the window is for."

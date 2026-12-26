@@ -21,6 +21,8 @@ NexMap makes labels for cables, devices and patch panels from what your design s
 
 Cables and ports come from the [rack designer](rack-cabling.md). Without racks, you can still label devices.
 
+[<picture><source media="(prefers-color-scheme: dark)" srcset="images/film-labels-and-lists-dark.webp"><img src="images/film-labels-and-lists-light.webp" alt="Film, no sound: the list of cables, the list of what to buy, and a label for one end of a cable"></picture>](https://nexmap.xyz/docs/desktop/rack-labels/#film-labels-and-lists)
+
 ## Stock
 
 | Sheet | Size |

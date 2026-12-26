@@ -1,0 +1,65 @@
+title Labels, and the list of cables
+about What goes where, what to buy, and a label for each end of every cable.
+after 10-pull-the-plug
+
+# All cables but the first have their labels already.
+off
+key escape
+click rack-schedules
+wait 1
+click part:0.35,0.359
+click "Label"
+type C-02
+key enter
+click part:0.35,0.405
+click "Label"
+type C-03
+key enter
+click part:0.35,0.453
+click "Label"
+type C-04
+key enter
+click rack-schedule-close
+click part:0.62,0.75
+click rack-inspector-tab-Details
+click part:0.62,0.75
+key ctrl-s
+wait 5
+on
+wait 0.4
+say Schedules has the lists of the rack.
+look rack-schedules 1.6
+click rack-schedules
+look part:0.48,0.3 1.6
+say Each cable has both ends, its kind, and what goes in between.
+wait 1.8
+say Click one, and give it a label.
+look part:0.63,0.47 1.35
+click part:0.35,0.3135
+click "Label"
+type C-01
+key enter
+wait 1
+say Materials is the list of what to buy.
+look part:0.48,0.3 1.6
+click rack-schedule-Materials
+wait 1.8
+say Ctrl and E open Export. Labels makes one for each end.
+look all
+key ctrl-e
+wait 0.6
+look part:0.36,0.45 1.5
+scroll export-Cables by 0,-260
+click export-Labels
+wait 1.6
+say Choose what you print on: a sheet, or a roll of tape.
+look part:0.7,0.66 1.5
+click stock
+wait 0.6
+click "24 mm tape"
+wait 1.6
+say Whoever holds this end reads where the other one is.
+look part:0.41,0.36 1.6
+wait 2
+poster
+check cables 4

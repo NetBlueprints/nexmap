@@ -44,6 +44,7 @@ A line is one step. `#` begins a note.
 | `zoom TARGET by 150` | Holds Ctrl and turns the wheel |
 | `key ctrl-k` | Presses keys, and shows them |
 | `type TEXT` | Types |
+| `copy TEXT` | Puts text on the clipboard, as if it was copied elsewhere. ` / ` begins a new line. |
 | `wait 0.5` | Seconds |
 | `poster` | This moment is the still picture |
 | `check links 5` | Stops when there are not so many `devices`, `links`, `subnets`, `addresses`, `racks`, `racked` devices, `cables`, `modules`, `parts` or `failed` devices |
@@ -53,6 +54,7 @@ A target is one of these. Add ` + 0,40` to any of them for so many pixels to the
 | Target | What it is |
 | --- | --- |
 | `library-switch` | The name a tour or a test knows it by, or the id of a button. Give something new a name with `tour::mark`. |
+| `fix-*` | The first whose id begins like this |
 | `"Search gear"` | What a screen reader calls it |
 | `device:SW-1` | A device by its name: on the diagram, in the rack, or waiting for a place |
 | `port:SW-1/Gi1/0/1` | A port |

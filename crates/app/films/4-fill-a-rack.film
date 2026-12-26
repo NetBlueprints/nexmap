@@ -4,19 +4,17 @@ after 3-what-if-it-fails
 
 off
 key ctrl-shift-r
-wait 1
+wait 5
 on
 wait 0.4
-say Begin with a ready-made rack, or an empty one further down.
-scroll part:0.5,0.6 by 0,-600
-say This one hangs on a wall.
+say Begin with an empty rack, or with a ready-made one.
+look part:0.3,0.4 1.6
 click rack-kind-wall-12u
-wait 1
+wait 0.8
 check racks 1
-wait 0.6
 
 say What is on the drawing waits at the left. Drag it to its place.
-look part:0.32,0.52 1.4
+look part:0.31,0.47 1.55
 drag device:FW-1 to unit:11
 drag device:SW-1 to unit:9
 drag device:Server to unit:4
@@ -35,12 +33,13 @@ drag rack-gear-patch-24 to unit:10
 check racked 5
 
 say Press F to walk round to the back, and again to return.
-look all
-click part:0.62,0.75
+look unit:7 1.9
 key f
 wait 1.4
 poster
+wait 0.6
 key f
-wait 0.8
+wait 1
 say Next, ports and cables.
+look all
 wait 1

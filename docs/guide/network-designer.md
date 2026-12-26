@@ -89,3 +89,5 @@ On the left it says how saving stands, such as **Saved** or **Not saved yet**, a
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/palette-dark.webp"><img src="images/palette-light.webp" alt="Search and commands with &quot;add sw&quot; typed: a list of switches in every look, each to be joined to the selected device"></picture>
 
 Type part of what you want: a command, a device in this design or in another project, a device to add, a ready-made design, or a rule in plain words. Arrow keys move, <kbd>Enter</kbd> chooses and <kbd>Esc</kbd> closes.
+[<picture><source media="(prefers-color-scheme: dark)" srcset="images/film-ten-keys-dark.webp"><img src="images/film-ten-keys-light.webp" alt="Film, no sound: ten keys used one after the other on a small network"></picture>](https://nexmap.xyz/docs/desktop/network-designer/#film-ten-keys)
+

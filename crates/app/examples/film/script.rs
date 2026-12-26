@@ -91,6 +91,8 @@ pub enum Step {
     Zoom(Target, f32),
     Key(String),
     Type(String),
+    /// Text that was copied somewhere else, such as rows of a spreadsheet.
+    Copy(String),
     /// Seconds.
     Wait(f32),
     /// The picture that stands for the film.
@@ -145,7 +147,8 @@ pub fn all(folder: &Path) -> Result<Vec<Film>, Box<dyn std::error::Error>> {
             films.push(read(&name, &text).map_err(|wrong| format!("{name}.film, {wrong}"))?);
         }
     }
-    films.sort_by(|a, b| a.name.cmp(&b.name));
+    let place = |f: &Film| f.name.split('-').next().and_then(|n| n.parse::<u32>().ok());
+    films.sort_by(|a, b| (place(a), &a.name).cmp(&(place(b), &b.name)));
     Ok(films)
 }
 
@@ -198,6 +201,7 @@ fn step(word: &str, rest: &str) -> Result<Step, String> {
         "say" => Step::Say(rest.to_owned()),
         "type" => Step::Type(rest.to_owned()),
         "key" => Step::Key(rest.to_owned()),
+        "copy" => Step::Copy(rest.replace(" / ", "\n")),
         "wait" => Step::Wait(number(rest)?),
         "look" if rest == "all" => Step::Look(None, 1.),
         "look" => {

@@ -24,10 +24,12 @@ click parts-offer-Parts
 click parts-done
 click part:0.62,0.75
 key escape
+wait 5
 on
 wait 0.4
 
 say Choose a device, and press E to see what it is made of.
+look part:0.56,0.4 1.2
 click device:FW-1
 key e
 wait 0.5
@@ -42,14 +44,14 @@ click device:Server
 key e
 wait 0.4
 click parts-add-psu
-wait 0.8
+wait 1
 click parts-done
 
 say Hold Ctrl and turn the wheel, to go closer.
+look part:0.555,0.435 1.4
 zoom device:Patch Panel + -95,0 by 150
 
 say Press W, and drag a cable from one port to another.
-look part:0.55,0.46 1.28
 key w
 drag port:Patch Panel/1 to port:SW-1/Gi1/0/1
 drag port:Patch Panel/2 to port:SW-1/Gi1/0/3
@@ -57,22 +59,24 @@ check cables 2
 
 say These two do not match: one takes a module, one a plain plug.
 drag port:SW-1/Te1/1/1 to port:FW-1/port1
-wait 0.2
+wait 0.1
 say NexMap asks what goes in between. Enter takes its first answer.
-wait 1.6
+look rack-question 1.7
+wait 1.4
 key enter
 check cables 3
 check modules 1
 
 say Fast ports have a choice too. One short cable does it here.
+look part:0.555,0.435 1.4
 drag port:SW-1/Te1/1/2 to port:FW-1/port9
-wait 0.9
+wait 1.2
 key enter
 check cables 4
 key escape
 
 say Press K for the key. Every kind of cable has a look of its own.
-look part:0.55,0.55 1.28
+look part:0.45,0.6 1.5
 click unit:7
 key k
 wait 1

@@ -8,6 +8,7 @@
 //! - `--stills 0.5`: a picture each half second and no film, to look through
 //! - `--draft`: only a quick MP4
 //! - `--keep`: the frames as they were drawn too, in a very large file, to try encoders on
+//! - `--scripts <folder>`: scripts from somewhere else than `crates/app/films`
 //! - `--names`: no film, only what a script could point at where it ends
 
 mod picture;
@@ -50,6 +51,7 @@ struct Wanted {
     draft: bool,
     keep: bool,
     names: bool,
+    scripts: PathBuf,
 }
 
 fn wanted() -> Result<Wanted, Error> {
@@ -64,6 +66,7 @@ fn wanted() -> Result<Wanted, Error> {
         draft: false,
         keep: false,
         names: false,
+        scripts: Path::new(env!("CARGO_MANIFEST_DIR")).join("films"),
     };
     while let Some(option) = args.next() {
         let mut value = || args.next().ok_or_else(|| format!("{option} needs something after it"));
@@ -75,6 +78,7 @@ fn wanted() -> Result<Wanted, Error> {
             "--stills" => wanted.stills = Some(value()?.parse()?),
             "--draft" => wanted.draft = true,
             "--keep" => wanted.keep = true,
+            "--scripts" => wanted.scripts = value()?.into(),
             "--names" => wanted.names = true,
             other => return Err(format!("there is no option {other}").into()),
         }
@@ -85,7 +89,7 @@ fn wanted() -> Result<Wanted, Error> {
 fn main() -> Result<(), Error> {
     let wanted = wanted()?;
     std::fs::create_dir_all(&wanted.folder)?;
-    let films = script::all(&Path::new(env!("CARGO_MANIFEST_DIR")).join("films"))?;
+    let films = script::all(&wanted.scripts)?;
     for film in films.iter().filter(|f| wanted.only.as_ref().is_none_or(|name| f.name == *name)) {
         for look in &wanted.looks {
             make(film, &films, *look, &wanted)?;
@@ -122,8 +126,8 @@ fn make(film: &Film, films: &[Film], look: ThemeMode, wanted: &Wanted) -> Result
     let word = if look.is_dark() { "dark" } else { "light" };
     let name = format!("{}-{word}", film.slug());
     let text = Arc::new(gpui_renderer_wgpu::CosmicTextSystem::new(theme::SANS));
-    // As sharp as the film when it is twice as close.
-    let scale = SIZE.0 as f32 * 2. / WINDOW.0;
+    // As sharp as the film when it is this many times as close.
+    let scale = SIZE.0 as f32 * 2.4 / WINDOW.0;
     let mut player = Player::new(look, text, Arc::new(Assets), current_headless_renderer, scale)?;
     for earlier in before(film, films)? {
         player.play(earlier, None)?;
@@ -161,7 +165,21 @@ type Work = (Shown, Moment);
 /// between one frame and the next is quick on a desk, and a blow on the eye in a film.
 const SOFTLY: usize = 11;
 /// How much of the picture has to change at once for that, from 0 to 255 on average.
-const SUDDEN: f32 = 0.8;
+const SUDDEN: f32 = 0.6;
+
+/// How much of something sudden is there after so many frames.
+fn over(frames: usize) -> f32 {
+    player::ease(frames as f64 / (SOFTLY + 1) as f64) as f32
+}
+
+/// A picture on the way from one to another.
+fn mixed(from: &RgbaImage, to: &RgbaImage, share: f32) -> RgbaImage {
+    let mut picture = to.clone();
+    for (to, from) in picture.iter_mut().zip(from.as_raw()) {
+        *to = (f32::from(*to) * share + f32::from(*from) * (1. - share) + 0.5) as u8;
+    }
+    picture
+}
 
 /// How different two pictures are, on average. It looks at one pixel in many.
 fn difference(a: &RgbaImage, b: &RgbaImage) -> f32 {
@@ -175,11 +193,21 @@ fn difference(a: &RgbaImage, b: &RgbaImage) -> f32 {
     sum as f32 / count.max(1) as f32
 }
 
+struct Waiting {
+    picture: Arc<RgbaImage>,
+    moment: Moment,
+    before: Option<Arc<RgbaImage>>,
+    /// How much of it is not as in the frame before.
+    changed: f32,
+}
+
 /// Puts frames together on several threads, and hands them on in their order.
 struct Reel {
     painters: Vec<(SyncSender<Work>, JoinHandle<()>)>,
     writer: JoinHandle<Result<(), String>>,
     last: Option<Arc<RgbaImage>>,
+    /// The newest frame. What is done with it depends on the one after it.
+    waiting: Option<Waiting>,
     /// How much changed from the frame before the last to the last.
     changed: f32,
     /// What goes as something else comes, and since which frame.
@@ -223,7 +251,7 @@ impl Reel {
             }
             sink.finish().map_err(|e| e.to_string())
         });
-        Ok(Self { painters, writer, last: None, changed: 0., going: None, count: 0, raw })
+        Ok(Self { painters, writer, last: None, waiting: None, changed: 0., going: None, count: 0, raw })
     }
 
     fn add(&mut self, picture: RgbaImage, moment: Moment) -> Result<(), Error> {
@@ -232,27 +260,49 @@ impl Reel {
             Some(last) if **last == picture => last.clone(),
             _ => Arc::new(picture),
         };
-        if let Some(last) = self.last.replace(picture.clone()) {
-            let changed = if Arc::ptr_eq(&last, &picture) { 0. } else { difference(&last, &picture) };
-            // What moves by itself changes as much from each frame to the next.
-            if changed > SUDDEN && changed > 4. * self.changed {
-                self.going = Some((last, self.count));
-            }
-            self.changed = changed;
+        let before = self.last.replace(picture.clone());
+        let changed = match &before {
+            Some(last) if !Arc::ptr_eq(last, &picture) => difference(last, &picture),
+            _ => 0.,
+        };
+        let frame = Waiting { picture, moment, before, changed };
+        match self.waiting.replace(frame) {
+            Some(earlier) => self.put(earlier, changed),
+            None => Ok(()),
+        }
+    }
+
+    /// Hands a frame to a painter, once it is known how much the next one changes.
+    fn put(&mut self, frame: Waiting, next: f32) -> Result<(), Error> {
+        let Waiting { picture, moment, before, changed } = frame;
+        // What moves by itself changes as much from each frame to the next. A list that gets
+        // shorter with each letter would only be a blur, unless much of it goes at once.
+        let least = if moment.typing { 3. } else { SUDDEN };
+        let alone = changed > 2.5 * self.changed && changed > 2.5 * next;
+        self.changed = changed;
+        if let Some(before) = before.filter(|_| changed > least && alone) {
+            // Something may be coming already. It goes on from what is seen of that.
+            let seen = match self.going.take() {
+                Some((earlier, since)) if self.count - since < SOFTLY => {
+                    Arc::new(mixed(&earlier, &before, over(self.count - since)))
+                }
+                _ => before,
+            };
+            self.going = Some((seen, self.count));
         }
         self.going.take_if(|(_, since)| self.count - *since >= SOFTLY);
-        let going = self.going.as_ref().map(|(before, since)| {
-            let t = (self.count - since + 1) as f64 / (SOFTLY + 1) as f64;
-            (before.clone(), player::ease(t) as f32)
-        });
-        let picture = Shown { now: picture, going };
+        let going = self.going.as_ref().map(|(before, since)| (before.clone(), over(self.count - since + 1)));
         let painter = &self.painters[self.count % THREADS].0;
+        let picture = Shown { now: picture, going };
         painter.send((picture, moment)).map_err(|_| "a frame could not be put together")?;
         self.count += 1;
         Ok(())
     }
 
-    fn finish(self) -> Result<Option<PathBuf>, Error> {
+    fn finish(mut self) -> Result<Option<PathBuf>, Error> {
+        if let Some(last) = self.waiting.take() {
+            self.put(last, 0.)?;
+        }
         for (sender, thread) in self.painters {
             drop(sender);
             thread.join().map_err(|_| "a frame could not be put together")?;
@@ -332,7 +382,7 @@ fn finish(film: &Film, made: &Made, raw: &Path, folder: &Path, name: &str, draft
     h264.extend(if draft {
         ["-preset", "veryfast", "-crf", "23"]
     } else {
-        ["-preset", "slower", "-crf", "24"]
+        ["-preset", "slower", "-crf", "26"]
     });
     h264.extend(["-tune", "animation", "-g", "240", "-movflags", "+faststart"]);
     // What the chips in phones and televisions can play at sixty frames a second.
@@ -411,7 +461,10 @@ fn facts(film: &Film, made: &Made) -> Result<String, Error> {
             })
         })
         .collect();
+    // The step that the still picture is from.
+    let still = made.poster.and_then(|at| made.said.iter().position(|s| s.from <= at && at < s.to));
     let facts = serde_json::json!({
+        "still": still,
         "title": film.title,
         "about": film.about,
         "seconds": made.frames as f32 / RATE as f32,

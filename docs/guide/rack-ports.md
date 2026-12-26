@@ -4,7 +4,7 @@ Compose a device as it is in life: its power supplies, cards and ports, where th
 
 Gear from the library and in ready-made racks comes with a usual front and back. Change it when a design has to say which supply takes which feed, or which card a cable goes into.
 
-[<picture><source media="(prefers-color-scheme: dark)" srcset="images/film-ports-and-cables-dark.webp"><img src="images/film-ports-and-cables-light.webp" alt="Film, 53 seconds, no sound: a firewall gets its ports and a server a second power supply, then four cables are drawn and NexMap asks what goes in between"></picture>](https://nexmap.xyz/docs/desktop/rack-ports/#film-ports-and-cables)
+[<picture><source media="(prefers-color-scheme: dark)" srcset="images/film-ports-and-cables-dark.webp"><img src="images/film-ports-and-cables-light.webp" alt="Film, no sound: a firewall gets its ports and a server a second power supply, then four cables are drawn and NexMap asks what goes in between"></picture>](https://nexmap.xyz/docs/desktop/rack-ports/#film-ports-and-cables)
 
 ## Open it
 

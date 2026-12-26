@@ -1174,9 +1174,13 @@ fn signs(pen: &mut Pen, look: &Look, near: &[Near], width: f32, busy: bool, c: &
         if long(pair) * pen.view.scale < f64::from(size) * 5. {
             continue;
         }
-        // Not in the middle, where those of a bundle would lie on each other.
-        let place =
-            one.path.cable.as_str().bytes().fold(0u32, |n, b| n.wrapping_mul(31).wrapping_add(b.into()));
+        // Not in the middle, where those of a bundle would lie on each other. Where the ends
+        // are decides, so that it is the same place whenever the design is drawn.
+        let ends = [one.path.points.first(), one.path.points.last()];
+        let place = ends
+            .into_iter()
+            .flatten()
+            .fold(0u32, |n, end| n.wrapping_mul(31).wrapping_add((end.x / 4.).round() as i64 as u32));
         let share = 0.2 + f64::from(place % 13) / 13. * 0.6;
         let at = Point {
             x: pair[0].x + (pair[1].x - pair[0].x) * share,

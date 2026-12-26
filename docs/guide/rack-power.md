@@ -2,6 +2,8 @@
 
 A rack usually has two power feeds, A and B. Gear with two power supplies takes one from each, so that either feed can fail. NexMap works out which outlet each cord goes to, how loaded everything is, and what goes dark if a feed fails.
 
+[<picture><source media="(prefers-color-scheme: dark)" srcset="images/film-pull-the-plug-dark.webp"><img src="images/film-pull-the-plug-light.webp" alt="Film, no sound: a power feed fails and a switch goes dark, until it has a second supply"></picture>](https://nexmap.xyz/docs/desktop/rack-power/#film-pull-the-plug)
+
 ## See what a feed failure does
 
 Choose **A** or **B** beside **If a feed fails** at the top. The commands are **Fail power feed A** (<kbd>A</kbd>) and **Fail power feed B** (<kbd>B</kbd>).

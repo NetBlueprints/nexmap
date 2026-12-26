@@ -44,6 +44,8 @@ pub struct Moment {
     pub pointer: At,
     /// From 0 to 1: whether the button is down.
     pub held: f32,
+    /// Whether somebody is typing. What a letter changes is there at once, as on a desk.
+    pub typing: bool,
     /// Where it was pressed, and how long ago in seconds.
     pub presses: Vec<(At, f32)>,
     /// What is said, how clearly, and how far below its place.
@@ -97,6 +99,7 @@ pub struct Player {
     pointer: At,
     down: bool,
     held: f32,
+    typing: bool,
     presses: VecDeque<(At, u64)>,
     caption: Option<(Arc<str>, u64)>,
     leaving: Option<(Arc<str>, u64)>,
@@ -178,6 +181,7 @@ impl Player {
             pointer: (WINDOW.0 * 0.62, WINDOW.1 * 0.72),
             down: false,
             held: 0.,
+            typing: false,
             presses: VecDeque::new(),
             caption: None,
             leaving: None,
@@ -189,6 +193,7 @@ impl Player {
             settings::change(cx, |s| {
                 s.look = look;
                 s.sound = false;
+                s.text = settings::TextSize::Large;
                 s.motion = settings::Motion::Full;
                 s.tours = tour::all().iter().map(|t| t.key.to_owned()).collect();
             });
@@ -285,6 +290,7 @@ impl Player {
             }
             Step::Key(keys) => self.key(keys, viewer)?,
             Step::Type(text) => {
+                self.typing = true;
                 for (i, letter) in text.chars().enumerate() {
                     let key = Keystroke {
                         key: letter.to_lowercase().to_string(),
@@ -295,7 +301,12 @@ impl Player {
                     // As even as a person types, which is not quite.
                     self.rest([0.075, 0.095, 0.08, 0.11, 0.07][i % 5], viewer)?;
                 }
+                self.typing = false;
                 self.rest(0.25, viewer)?;
+            }
+            Step::Copy(text) => {
+                let item = gpui_kit::ClipboardItem::new_string(text.clone());
+                self.cx.update(|cx| cx.write_to_clipboard(item));
             }
             Step::Wait(time) => self.rest(*time, viewer)?,
             Step::Poster => self.made.poster = Some(self.made.frames),
@@ -378,6 +389,7 @@ impl Player {
             camera: self.camera,
             pointer: self.pointer,
             held: self.held,
+            typing: self.typing,
             keys: keys.collect(),
             presses: self.presses.iter().map(|(at, since)| (*at, seconds(now - since))).collect(),
             captions,
@@ -650,6 +662,14 @@ impl Player {
                 let marked = self.cx.update(|cx| tour::found(id, cx)).map(|at| at.center());
                 let id = id.clone();
                 let own = |window: &mut gpui_kit::Window| {
+                    // Something with an id of its own at the end: the first of its kind.
+                    if let Some(start) = id.strip_suffix('*') {
+                        let named = |e: &gpui_kit::test::ElementSnapshot| {
+                            e.path().last().is_some_and(|last| last.to_string().starts_with(start))
+                        };
+                        let all = window.elements();
+                        return all.iter().find(|e| e.visible() && named(e)).map(|e| e.bounds().center());
+                    }
                     let all = window.find_all(gpui_kit::ElementId::Name(id.into()));
                     all.iter().find(|e| e.visible()).map(|e| e.bounds().center())
                 };

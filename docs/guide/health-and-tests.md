@@ -2,6 +2,8 @@
 
 What happens if this switch dies? Can the camera reach the recorder? NexMap answers from what you drew.
 
+[<picture><source media="(prefers-color-scheme: dark)" srcset="images/film-what-if-it-fails-dark.webp"><img src="images/film-what-if-it-fails-light.webp" alt="Film, no sound: a switch is switched off in a test, and the five devices behind it go dark"></picture>](https://nexmap.xyz/docs/desktop/health-and-tests/#film-what-if-it-fails)
+
 ## Stress test
 
 1. Choose **Test** over the drawing. The command is **Stress test**.

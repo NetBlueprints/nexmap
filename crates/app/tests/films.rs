@@ -69,7 +69,7 @@ fn what_is_said_fits_and_every_film_has_what_it_needs() {
 fn the_guide_only_shows_films_there_are_and_has_their_pictures() {
     let guide = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/guide");
     let films: HashSet<String> = films().iter().map(|f| f.slug().to_owned()).collect();
-    let mut shown = 0;
+    let (mut shown, mut listed) = (HashSet::new(), HashSet::new());
     for entry in std::fs::read_dir(&guide).unwrap() {
         let path = entry.unwrap().path();
         if path.extension().is_none_or(|e| e != "md") {
@@ -79,16 +79,25 @@ fn the_guide_only_shows_films_there_are_and_has_their_pictures() {
         for link in std::fs::read_to_string(&path).unwrap().split("](").skip(1) {
             let address = link.split(')').next().unwrap();
             let Some((before, slug)) = address.split_once("#film-") else { continue };
-            assert!(films.contains(slug), "{page}.md shows {slug}, and there is no such film");
-            assert_eq!(before, format!("https://nexmap.xyz/docs/desktop/{page}/"), "{page}.md, {slug}");
+            assert!(films.contains(slug), "{page}.md names {slug}, and there is no such film");
+            let own = format!("https://nexmap.xyz/docs/desktop/{page}/");
+            if before != own {
+                // A link to a film that stands on another page.
+                listed.insert(slug.to_owned());
+                let other = before.trim_end_matches('/').rsplit('/').next().unwrap();
+                let other = std::fs::read_to_string(guide.join(format!("{other}.md"))).unwrap();
+                assert!(other.contains(&format!("]({address})")), "{page}.md: {slug} is not at {before}");
+                continue;
+            }
             for look in ["dark", "light"] {
                 let picture = guide.join(format!("images/film-{slug}-{look}.webp"));
                 assert!(picture.exists(), "{} is missing", picture.display());
             }
-            shown += 1;
+            assert!(shown.insert(slug.to_owned()), "{slug} is in the guide twice");
         }
     }
-    assert!(shown > 0);
+    assert_eq!(shown, films, "every film stands on a page of the guide");
+    assert_eq!(listed, films, "films.md has all of them");
 }
 
 #[test]

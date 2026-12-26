@@ -514,7 +514,8 @@ impl ExportWindow {
             let on = kind == self.choices.kind;
             div()
                 .id(key("export", kind.name()))
-                .debug_selector(move || format!("export-{}", kind.name()))
+                .relative()
+                .child(crate::tour::mark(format!("export-{}", kind.name())))
                 .role(Role::Tab)
                 .aria_label(format!("{}. {}", kind.name(), kind.about()))
                 .aria_selected(on)
