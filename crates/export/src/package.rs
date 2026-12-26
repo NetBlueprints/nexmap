@@ -115,25 +115,28 @@ pub fn handoff(document: &Document, options: &PackageOptions) -> Result<Export, 
         notes.extend(export.notes);
         files.push((name.to_owned(), export.bytes));
     };
+    // A diagram without names does not say whose it is either, as when it is saved alone.
+    let unsigned = (!diagram.labels && document.has_logo()).then(|| document.without_logo());
+    let drawn = unsigned.as_ref().unwrap_or(document);
+    let page = Page { paper: options.paper, landscape: true };
     // A design that is only racks has no diagram to hand over, and no links to list.
     let has_diagram = !is_only_racks(document);
     parts.next();
     if has_diagram {
-        add("diagram.svg", diagram::svg(document, &diagram));
+        add("diagram.svg", diagram::svg(drawn, &diagram));
     }
     // A picture too large for this computer should not cost the rest of the package.
     let mut missing = None;
     parts.next();
     if has_diagram {
-        match diagram::png(document, &diagram, options.scale) {
+        match diagram::png(drawn, &diagram, options.scale) {
             Ok(png) => add("diagram.png", png),
             Err(error) => missing = Some(error),
         }
     }
-    let page = Page { paper: options.paper, landscape: true };
     parts.next();
     if has_diagram {
-        add("diagram.pdf", pages::pdf(document, &diagram, &PdfOptions { page, pages: Pages::Auto }));
+        add("diagram.pdf", pages::pdf(drawn, &diagram, &PdfOptions { page, pages: Pages::Auto }));
     }
     parts.next();
     add("documentation.html", document::html(document, &diagram));

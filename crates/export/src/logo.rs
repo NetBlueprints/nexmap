@@ -267,6 +267,102 @@ mod tests {
         }
     }
 
+    fn texts(items: &[Item], out: &mut Vec<String>) {
+        for item in items {
+            match item {
+                Item::Text(text) => out.push(text.text.clone()),
+                Item::Group(group) => texts(&group.items, out),
+                _ => {}
+            }
+        }
+    }
+
+    fn named(name: &str) -> Document {
+        let mut d = with(Some(LIGHT), None);
+        let mut logos = d.logos();
+        logos.organisation = name.into();
+        d.set_logos(&logos);
+        d
+    }
+
+    #[test]
+    fn a_title_block_has_the_whole_name_before_it_cuts_any() {
+        let blueprint = DiagramOptions { projection: Projection::Blueprint, ..Default::default() };
+        let under = |name: &str| {
+            let mut all = Vec::new();
+            texts(&diagram::draw(&named(name), &blueprint).items, &mut all);
+            let bare = {
+                let mut all = Vec::new();
+                texts(&diagram::draw(&named("").without_logo(), &blueprint).items, &mut all);
+                all
+            };
+            all.retain(|t| !bare.contains(t));
+            all
+        };
+        let short = "Brimfold Cold Storage Ltd";
+        let long = "Kestrel Harbour Works and Cold Storage Group";
+        let longest = "The Kestrel Harbour Works, Cold Storage and Overland Transport Company of Tern A";
+        assert_eq!([short.len(), long.len(), longest.len()], [25, 44, 80]);
+        for name in ["Kestrel", short, long, longest] {
+            assert_eq!(under(name).join(" "), name);
+        }
+        assert_eq!((under("Kestrel").len(), under(short).len()), (1, 2));
+        // One long word is broken where it must be, and is whole too.
+        let word = "Donaudampfschifffahrtselektrizitätenhauptbetriebswerkbauunterbeamten";
+        assert_eq!(under(word).concat(), word);
+        // Letters as wide as they come do not fit, and then it says so.
+        let wide = "\u{5c71}".repeat(80);
+        assert!(under(&wide).concat().ends_with('…') && under(&wide).len() == 3);
+    }
+
+    #[test]
+    fn the_name_stands_at_the_foot_of_a_page_with_nothing_but_the_drawing() {
+        let logo_only = named("");
+        let mut name_only = named(NAME);
+        name_only.set_logos(&Logos { organisation: NAME.into(), ..Logos::default() });
+        for projection in [Projection::Flat, Projection::Blueprint] {
+            let says = |d: &Document| {
+                let options = DiagramOptions { projection: projection.clone(), ..Default::default() };
+                let page = Page { paper: Paper::A4, landscape: true };
+                let built = pages::build(d, &options, &PdfOptions { page, pages: Pages::One });
+                built.pages.iter().all(|page| {
+                    let mut all = Vec::new();
+                    texts(&page.items, &mut all);
+                    all.join(" ").contains(NAME)
+                })
+            };
+            assert!(says(&named(NAME)) && says(&name_only) && !says(&logo_only), "{projection:?}");
+        }
+    }
+
+    #[test]
+    fn a_diagram_without_names_has_no_logo_in_a_package_either() {
+        use std::io::Read as _;
+        let d = with(Some(LIGHT), None);
+        let files = |labels| {
+            let options = crate::package::PackageOptions {
+                diagram: DiagramOptions { labels, ..Default::default() },
+                scale: 0.25,
+                configs: false,
+                ..Default::default()
+            };
+            let made = crate::package::handoff(&d, &options).unwrap();
+            let mut zip = zip::ZipArchive::new(std::io::Cursor::new(made.bytes)).unwrap();
+            let mut read = |name: &str| {
+                let mut text = String::new();
+                zip.by_name(name).unwrap().read_to_string(&mut text).unwrap();
+                text
+            };
+            [read("diagram.svg"), read("project.nexmap"), read("documentation.md")]
+        };
+        let [drawing, project, _] = files(true);
+        assert!(drawing.contains("data:image/png") && project.contains("data:image/"));
+        let [drawing, project, words] = files(false);
+        assert!(!drawing.contains("data:image/png"));
+        // What names the gear anyway says whose it is, and the project is all of it.
+        assert!(project.contains("data:image/") && words.contains("Kestrel"));
+    }
+
     #[test]
     fn web_pages_carry_both_and_take_nothing_from_the_name() {
         let d = with(Some(LIGHT), Some(DARK));

@@ -50,6 +50,8 @@ const MOST_SHEETS: usize = 80;
 const LARGEST: f64 = 1.1;
 /// How tall a logo is at the foot of a page that has only the drawing.
 const FOOT: f64 = 26.;
+/// And how much the name of the organisation takes there by itself.
+const LINE: f64 = 10.;
 
 #[derive(Clone, Debug, PartialEq)]
 struct Sheet {
@@ -613,7 +615,12 @@ pub(crate) fn build(document: &Document, options: &DiagramOptions, print: &PdfOp
     // for it in its own title block.
     let blueprint = options.projection == nexmap_model::Projection::Blueprint;
     let mark = head.mark.as_ref().filter(|_| !blueprint);
-    let strip = if mark.is_some() { FOOT + 8. } else { 0. };
+    let name = Some(head.organisation.as_str()).filter(|name| !name.is_empty() && !blueprint);
+    let strip = match (mark, name) {
+        (Some(_), _) => FOOT + 8.,
+        (None, Some(_)) => LINE + 8.,
+        (None, None) => 0.,
+    };
     let full =
         Rect { x: margin, y: margin, width: width - 2. * margin, height: height - 2. * margin - strip };
     let printed = NAME_SIZE * (full.width / view.width).min(full.height / view.height).min(LARGEST);
@@ -779,7 +786,7 @@ pub(crate) fn build(document: &Document, options: &DiagramOptions, print: &PdfOp
         }
         _ => {
             let mut page = sheet::blank(print.page);
-            let ratio = if blueprint && head.mark.is_some() {
+            let ratio = if blueprint && document.has_logo() {
                 let sheet = diagram::draw(document, options);
                 place(&mut page, &sheet, sheet.view, full, LARGEST).0
             } else {
@@ -790,6 +797,11 @@ pub(crate) fn build(document: &Document, options: &DiagramOptions, print: &PdfOp
                 let room =
                     Rect { x: full.x + full.width - 5. * FOOT, y: foot, width: 5. * FOOT, height: FOOT };
                 page.items.extend(mark.draw(room, crate::draw::Anchor::End));
+            }
+            if let Some(name) = name {
+                let left = mark.map_or(0., |mark| mark.fit(5. * FOOT, FOOT).0 + 20.);
+                let text = Text::new(full.x, height - margin - 3., 7.5, name).font(Font::Mono).colour(MUTED);
+                page.text(text.fit(full.width - left));
             }
             pages.push(page);
             infos.push(info("Diagram", Some(ratio * NAME_SIZE)));

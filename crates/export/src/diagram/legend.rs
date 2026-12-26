@@ -188,12 +188,35 @@ impl Owner {
         (owner.mark.is_some() || !owner.name.is_empty()).then_some(owner)
     }
 
+    /// The name under the logo, over two lines before it gets smaller, and then over three
+    /// before any of it goes. Returns the lines and their size.
+    fn under(&self, width: f64) -> (Vec<String>, f64) {
+        const LEAST: f64 = 5.;
+        let font = Font::MonoMedium;
+        for (size, most) in [(7.5, 2), (6.5, 2), (5.8, 2), (LEAST, 3)] {
+            let lines = crate::fonts::wrap(font, &self.name, size, width);
+            if lines.len() <= most {
+                return (lines, size);
+            }
+        }
+        let mut lines = crate::fonts::wrap(font, &self.name, LEAST, width);
+        let rest = lines.split_off(2).join(" ");
+        // More than fits on the third line, so that it ends with the dots.
+        lines.push(crate::fonts::fit(font, &rest, LEAST, width));
+        (lines, LEAST)
+    }
+
     fn draw(&self, room: Rect, look: &Look) -> Vec<Item> {
+        let (under, size) = match self.mark {
+            Some(_) if !self.name.is_empty() => self.under(room.width - 16.),
+            _ => (Vec::new(), 0.),
+        };
+        let step = size * 1.25;
         let inside = Rect {
             x: room.x + 12.,
             y: room.y + 10.,
             width: room.width - 24.,
-            height: room.height - if self.name.is_empty() { 20. } else { 32. },
+            height: room.height - if under.is_empty() { 20. } else { 23. + step * under.len() as f64 },
         };
         let mut items = self.mark.as_ref().map(|m| m.draw(inside, Anchor::Middle)).unwrap_or_default();
         let middle = room.x + room.width / 2.;
@@ -204,7 +227,10 @@ impl Owner {
         if self.name.is_empty() {
             // The picture says it all.
         } else if self.mark.is_some() {
-            items.push(line(room.y + room.height - 9., 7.5, self.name.clone()));
+            let last = room.y + room.height - 9.;
+            let count = under.len();
+            let at = |i: usize| last - (count - 1 - i) as f64 * step;
+            items.extend(under.into_iter().enumerate().map(|(i, l)| line(at(i), size, l)));
         } else {
             let lines = crate::fonts::wrap(Font::MonoMedium, &self.name, 11., room.width - 16.);
             let count = lines.len().min(4);
