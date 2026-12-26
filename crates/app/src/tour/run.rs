@@ -1,0 +1,481 @@
+//! What the shell does for a tour: begins and ends it, keeps the design behind a sample, and
+//! knows how to do every step.
+
+use std::{collections::HashSet, time::Duration};
+
+use gpui_kit::*;
+use nexmap_model::{DeviceType, Id, PortRef};
+use nexmap_rack::{
+    Feed, Side as Face,
+    placement::{Slot, mount_new},
+};
+
+use super::{DIAGRAM, Facts, RACKS, Tour, TourCard, TourEvent, unlike_ports};
+use crate::{
+    editor::Tab,
+    rack::{PartsEditor, RackDesigner},
+    settings,
+    shell::{Shell, Side, Stage},
+};
+
+/// Long enough to see the first design before anything is said about it.
+const PAUSE: Duration = Duration::from_millis(900);
+
+/// The tour that is going on, or about to.
+#[derive(Default)]
+pub(crate) struct Touring {
+    card: Option<Entity<TourCard>>,
+    /// Time to begin, as soon as nothing is in front.
+    due: bool,
+    coming: Option<Task<()>>,
+    _events: Vec<Subscription>,
+}
+
+impl Shell {
+    /// The tour that is going on.
+    pub fn tour(&self) -> Option<&Entity<TourCard>> {
+        self.front.touring.card.as_ref()
+    }
+
+    /// The card to draw, once it knows how things are.
+    pub(crate) fn render_tour(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<TourCard>> {
+        super::turn(cx);
+        if self.front.touring.due && !self.is_covered() && !self.is_busy(window, cx) {
+            self.front.touring.due = false;
+            if let Some(tour) = self.tour_wanted(cx) {
+                cx.on_next_frame(window, |this, window, cx| this.begin_tour(tour, window, cx));
+            }
+        }
+        let card = self.front.touring.card.clone()?;
+        let facts = self.facts(cx);
+        let aside = self.leaves_no_room(&card, facts, window, cx);
+        card.update(cx, |card, cx| card.follow(facts, aside, cx));
+        Some(card)
+    }
+
+    /// Something else is in front, or the person is carrying something past.
+    fn leaves_no_room(
+        &self,
+        card: &Entity<TourCard>,
+        facts: Facts,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Stage::Design(design) = &self.stage else { return true };
+        let about_parts = card.read(cx).step().is_some_and(|step| step.in_parts);
+        let covered = if facts.parts_open { !about_parts } else { self.is_covered() };
+        let hands_full = cx.has_active_drag()
+            || match (design.showing, &design.racks) {
+                (Side::Racks, Some(racks)) => racks.read(cx).has_hands_full(),
+                _ => design.diagram.read(cx).has_hands_full(cx),
+            };
+        covered || hands_full || self.presentation().is_some() || self.is_busy(window, cx)
+    }
+
+    fn facts(&self, cx: &App) -> Facts {
+        let Stage::Design(design) = &self.stage else { return Facts::default() };
+        let session = design.session.read(cx);
+        let document = session.document();
+        let diagram = design.diagram.read(cx);
+        let racks = design.racks.as_ref().map(|racks| racks.read(cx));
+        Facts {
+            selected: session.selection().len(),
+            devices: document.devices.len(),
+            links: document.links.len(),
+            cables: document.rack_cables.len(),
+            parts: document.devices.iter().map(|d| d.parts.len()).sum(),
+            failed: diagram.failures(cx),
+            checks_open: diagram.panel().read(cx).is_open(Tab::Checks),
+            parts_open: self.front.over().is_some_and(|view| view.downcast::<PartsEditor>().is_ok()),
+            from_behind: racks.is_some_and(|r| r.side() == Face::Rear),
+            feed_failed: racks.is_some_and(|r| r.failed_feed().is_some()),
+            key_open: racks.is_some_and(|r| r.key_is_open()),
+            asking: racks.is_some_and(|r| r.is_asking()),
+        }
+    }
+
+    /// The tour for what is on screen, if this person has not had it. Only over something
+    /// begun here: a file somebody opened is there for a reason.
+    fn tour_wanted(&self, cx: &App) -> Option<&'static Tour> {
+        let Stage::Design(design) = &self.stage else { return None };
+        let tour = match design.showing {
+            Side::Diagram => &DIAGRAM,
+            Side::Racks => &RACKS,
+        };
+        let document = design.session.read(cx).document();
+        let empty = match design.showing {
+            Side::Diagram => document.devices.is_empty(),
+            Side::Racks => !document.devices.iter().any(|d| d.rack_id.is_some()),
+        };
+        let unwanted = !design.begun_here
+            || design.behind.is_some()
+            || empty
+            || design.diagram.read(cx).lesson_step(cx).is_some()
+            || self.front.touring.card.is_some();
+        (!unwanted && !settings::with(cx, |s| s.tours.contains(tour.key))).then_some(tour)
+    }
+
+    /// Has the tour for what is on screen come in a moment, if there is one to come.
+    pub(crate) fn expect_tour(&mut self, cx: &mut Context<Self>) {
+        let waits = self.front.touring.due || self.front.touring.coming.is_some();
+        if waits || self.tour_wanted(cx).is_none() {
+            return;
+        }
+        self.front.touring.coming = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(PAUSE).await;
+            let _ = this.update(cx, |this, cx| {
+                (this.front.touring.due, this.front.touring.coming) = (true, None);
+                cx.notify();
+            });
+        }));
+    }
+
+    /// Begins a tour of the design on screen.
+    pub fn begin_tour(&mut self, tour: &'static Tour, window: &mut Window, cx: &mut Context<Self>) {
+        let Stage::Design(design) = &self.stage else { return };
+        let sample = design.behind.is_some();
+        if design.showing != tour.side {
+            self.turn_to(tour.side, window, cx);
+        }
+        if !settings::with(cx, |s| s.tours.contains(tour.key)) {
+            settings::change(cx, |s| {
+                s.tours.insert(tour.key.to_owned());
+            });
+        }
+        let card = cx.new(|cx| TourCard::new(tour, sample, cx));
+        let heard = cx.subscribe_in(&card, window, |this, _, event: &TourEvent, window, cx| match event {
+            TourEvent::Began => this.ready_step(window, cx),
+            TourEvent::Act(act) => act(this, window, cx),
+            TourEvent::Over => this.end_tour(window, cx),
+        });
+        let shell = cx.weak_entity();
+        let keys = cx.intercept_keystrokes(move |event, window, cx| {
+            let taken = shell.update(cx, |shell, cx| shell.tour_key(&event.keystroke, window, cx));
+            if taken.unwrap_or(false) {
+                cx.stop_propagation();
+            }
+        });
+        self.front.touring = Touring { card: Some(card), _events: vec![heard, keys], ..Default::default() };
+        self.ready_step(window, cx);
+        cx.notify();
+    }
+
+    /// Opens what the step points at. A step with nothing to try has the keyboard itself, so
+    /// that Enter goes on.
+    fn ready_step(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(card) = self.front.touring.card.clone() else { return };
+        let Some(step) = card.read(cx).step() else { return };
+        if let Some(ready) = step.ready {
+            ready(self, window, cx);
+        }
+        let own = card.focus_handle(cx);
+        if step.try_it.is_none() {
+            own.focus(window, cx);
+        } else if own.contains_focused(window, cx) {
+            self.refocus(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Escape ends a tour and Alt+Enter goes on, wherever the keyboard is, unless something
+    /// in front has a use for the key.
+    fn tour_key(&mut self, key: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(card) = self.front.touring.card.clone() else { return false };
+        if card.read(cx).is_aside() {
+            return false;
+        }
+        let mods = key.modifiers;
+        match (key.key.as_str(), mods.alt, mods.control || mods.shift || mods.platform) {
+            ("enter", true, false) => card.update(cx, |card, cx| card.go(1, cx)),
+            ("escape", false, false) => {
+                let deeper = ["Input", "PopupMenu", "Overlay", "Dialog"];
+                let stack = window.context_stack();
+                let in_use = stack.iter().any(|c| deeper.iter().any(|name| c.contains(name)));
+                if in_use || self.facts(cx).asking {
+                    return false;
+                }
+                self.end_tour(window, cx);
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    pub fn end_tour(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.front.touring = Touring::default();
+        if !self.leave_sample(window, cx) {
+            self.refocus(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Takes a tour from the menu, in a small design made for it. What was on screen waits
+    /// behind it, as it was.
+    pub fn take_tour(&mut self, tour: Option<&'static Tour>, window: &mut Window, cx: &mut Context<Self>) {
+        self.uncover(window, cx);
+        self.stop_presenting(window, cx);
+        if self.is_busy(window, cx) {
+            return;
+        }
+        let tour = tour.unwrap_or(match self.showing() {
+            Some(Side::Racks) => &RACKS,
+            _ => &DIAGRAM,
+        });
+        self.show_sample((tour.sample)(), tour.side, window, cx);
+        self.begin_tour(tour, window, cx);
+    }
+
+    fn choose(&mut self, id: Option<Id>, cx: &mut Context<Self>) {
+        let Stage::Design(design) = &self.stage else { return };
+        design.session.update(cx, |s, cx| s.select(id.into_iter().collect::<HashSet<_>>(), false, cx));
+    }
+}
+
+/// What the steps do for someone, and what they open first. Each does nothing when there is
+/// nothing to do it to.
+type Cx<'a, 'b> = &'a mut Context<'b, Shell>;
+
+pub(super) fn choose_nothing(shell: &mut Shell, _: &mut Window, cx: Cx) {
+    shell.choose(None, cx);
+}
+
+pub(super) fn choose_device(shell: &mut Shell, _: &mut Window, cx: Cx) {
+    let id = shell.diagram().and_then(|d| d.read(cx).device_to_show(cx));
+    shell.choose(id, cx);
+}
+
+pub(super) fn open_library(shell: &mut Shell, window: &mut Window, cx: Cx) {
+    leave_test(shell, window, cx);
+    if let Some(diagram) = shell.diagram() {
+        diagram.update(cx, |diagram, cx| diagram.open_library(window, cx));
+    }
+}
+
+pub(super) fn add_switch(shell: &mut Shell, _: &mut Window, cx: Cx) {
+    shell.choose(None, cx);
+    if let Some(diagram) = shell.diagram() {
+        diagram.update(cx, |diagram, cx| diagram.add_kind(DeviceType::Switch, cx));
+    }
+}
+
+pub(super) fn link_devices(shell: &mut Shell, _: &mut Window, cx: Cx) {
+    let Stage::Design(design) = &shell.stage else { return };
+    let session = design.session.read(cx);
+    let document = session.document();
+    let joined = |id: &Id| document.links.iter().filter(|l| l.source_id == *id || l.target_id == *id).count();
+    // The one just added is the last without a link. It goes to the switch with the most.
+    let drawn = || document.devices.iter().filter(|d| session.is_drawn(d));
+    let loose = drawn().rfind(|d| joined(&d.id) == 0).or_else(|| drawn().next_back());
+    let Some(from) = loose.map(|d| d.id.clone()) else { return };
+    let others = drawn().filter(|d| d.id != from && !linked(document, &d.id, &from));
+    let Some(to) = others.max_by_key(|d| joined(&d.id)).map(|d| d.id.clone()) else { return };
+    design.session.update(cx, |s, cx| s.connect(&from, &to, cx));
+}
+
+fn linked(document: &nexmap_model::Document, a: &Id, b: &Id) -> bool {
+    document
+        .links
+        .iter()
+        .any(|l| (l.source_id == *a && l.target_id == *b) || (l.source_id == *b && l.target_id == *a))
+}
+
+pub(super) fn open_checks(shell: &mut Shell, _: &mut Window, cx: Cx) {
+    if let Some(diagram) = shell.diagram() {
+        diagram.update(cx, |diagram, cx| diagram.open_tab(Tab::Checks, cx));
+    }
+}
+
+pub(super) fn close_checks(shell: &mut Shell, window: &mut Window, cx: Cx) {
+    leave_test(shell, window, cx);
+    if let Some(diagram) = shell.diagram() {
+        diagram.update(cx, |diagram, cx| {
+            // The connect tool has done its part.
+            diagram.canvas().clone().update(cx, |c, cx| c.choose_tool(crate::editor::Tool::Select, cx));
+            diagram.close_panels(cx);
+        });
+    }
+}
+
+pub(super) fn fail_device(shell: &mut Shell, _: &mut Window, cx: Cx) {
+    let Some(diagram) = shell.diagram() else { return };
+    let id = diagram.read(cx).device_to_show(cx);
+    diagram.read(cx).canvas().clone().update(cx, |canvas, cx| {
+        if !canvas.is_stress_testing() {
+            canvas.start_stress_test(cx);
+        }
+        if let Some(id) = id {
+            canvas.toggle_failure(&id, cx);
+        }
+    });
+}
+
+pub(super) fn leave_test(shell: &mut Shell, _: &mut Window, cx: Cx) {
+    let Some(diagram) = shell.diagram() else { return };
+    diagram.read(cx).canvas().clone().update(cx, |canvas, cx| {
+        if canvas.is_stress_testing() {
+            canvas.end_stress_test(cx);
+        }
+    });
+}
+
+fn racks(shell: &Shell, cx: Cx, act: impl FnOnce(&mut RackDesigner, &mut Context<RackDesigner>)) {
+    if let Some(racks) = shell.racks() {
+        racks.update(cx, act);
+    }
+}
+
+pub(super) fn choose_gear(shell: &mut Shell, _: &mut Window, cx: Cx) {
+    let id = shell.racks().and_then(|racks| racks.read(cx).gear_to_show());
+    shell.choose(id, cx);
+}
+
+pub(super) fn open_rack_library(shell: &mut Shell, _: &mut Window, cx: Cx) {
+    racks(shell, cx, |racks, cx| {
+        racks.show_side(Face::Front, cx);
+        racks.open_library(cx);
+    });
+}
+
+pub(super) fn mount_gear(shell: &mut Shell, _: &mut Window, cx: Cx) {
+    let Some(rack) = shell.racks().and_then(|r| r.read(cx).current_rack().cloned()) else { return };
+    let Some(gear) = nexmap_rack::catalogue::gear("sw-8") else { return };
+    let Stage::Design(design) = &shell.stage else { return };
+    let session = design.session.clone();
+    let height = session.read(cx).document().racks.get(rack.as_str()).map_or(0, |r| r.ru_height);
+    let mut made = None;
+    session.update(cx, |session, cx| {
+        session.edit("Add a switch", cx, |document| {
+            made = (1..=height)
+                .rev()
+                .find_map(|ru| mount_new(document, gear, rack.as_str(), &Slot { ..gear.slot(ru, 1) }).ok());
+        });
+    });
+    if made.is_some() {
+        shell.choose(made, cx);
+    }
+}
+
+pub(super) fn cable_ports(shell: &mut Shell, _: &mut Window, cx: Cx) {
+    let Stage::Design(design) = &shell.stage else { return };
+    let document = design.session.read(cx).document().clone();
+    if let Some((a, b)) = like_ports(&document) {
+        racks(shell, cx, |racks, cx| drop(racks.connect(a, b, cx)));
+    }
+}
+
+/// Two free ports of different devices that one plain cable joins.
+fn like_ports(document: &nexmap_model::Document) -> Option<(PortRef, PortRef)> {
+    use nexmap_engine::fit::{Connector, connector};
+    let used = nexmap_rack::cabling::used_ports(document);
+    let first = |d: &nexmap_model::Device| {
+        let at = |p: &nexmap_model::Interface| PortRef { device_id: d.id.clone(), iface_id: p.id.clone() };
+        let free = |p: &&nexmap_model::Interface| {
+            matches!(connector(d, p), Connector::Rj45 | Connector::Network { fast: false })
+                && !used.contains(&at(p))
+        };
+        d.interfaces.iter().find(free).map(at)
+    };
+    let mut ends = document
+        .devices
+        .iter()
+        .filter(|d| d.rack_id.is_some() && matches!(d.device_type, DeviceType::Switch | DeviceType::Router))
+        .filter_map(first);
+    Some((ends.next()?, ends.next()?))
+}
+
+pub(super) fn drop_cable_tool(shell: &mut Shell, _: &mut Window, cx: Cx) {
+    racks(shell, cx, |racks, cx| racks.use_cable_tool(false, cx));
+}
+
+pub(super) fn flip_rack(shell: &mut Shell, _: &mut Window, cx: Cx) {
+    racks(shell, cx, |racks, cx| {
+        let to = if racks.side() == Face::Front { Face::Rear } else { Face::Front };
+        racks.show_side(to, cx);
+    });
+}
+
+pub(super) fn fail_feed(shell: &mut Shell, _: &mut Window, cx: Cx) {
+    racks(shell, cx, |racks, cx| racks.fail_feed(Some(Feed::A), cx));
+}
+
+pub(super) fn mend_feed(shell: &mut Shell, _: &mut Window, cx: Cx) {
+    racks(shell, cx, |racks, cx| {
+        if racks.failed_feed().is_some() {
+            racks.fail_feed(None, cx);
+        }
+    });
+}
+
+pub(super) fn choose_server(shell: &mut Shell, window: &mut Window, cx: Cx) {
+    close_parts(shell, window, cx);
+    let Stage::Design(design) = &shell.stage else { return };
+    let document = design.session.read(cx).document();
+    let server = document.devices.iter().find(|d| d.device_type == DeviceType::Server && d.rack_id.is_some());
+    let id = server.map(|d| d.id.clone());
+    shell.choose(id, cx);
+    racks(shell, cx, RackDesigner::open_details);
+}
+
+pub(super) fn open_parts(shell: &mut Shell, window: &mut Window, cx: Cx) {
+    if shell.facts(cx).parts_open {
+        return;
+    }
+    let Stage::Design(design) = &shell.stage else { return };
+    let session = design.session.read(cx);
+    let chosen = session.selected_devices().next().map(|d| d.id.clone());
+    let Some(id) = chosen.or_else(|| session.document().devices.ids().next().cloned()) else { return };
+    shell.edit_ports(id, window, cx);
+}
+
+pub(super) fn add_part(shell: &mut Shell, window: &mut Window, cx: Cx) {
+    // It may have been closed in the meantime.
+    open_parts(shell, window, cx);
+    let Some(view) = shell.front.over().and_then(|v| v.downcast::<PartsEditor>().ok()) else { return };
+    // Whichever still goes on it.
+    view.update(cx, |parts, cx| {
+        for part in nexmap_rack::layouts::PARTS.iter() {
+            if parts.add_part(part, cx) {
+                break;
+            }
+        }
+    });
+}
+
+pub(super) fn close_parts(shell: &mut Shell, window: &mut Window, cx: Cx) {
+    if shell.facts(cx).parts_open {
+        shell.uncover(window, cx);
+    }
+}
+
+pub(super) fn join_unlike_ports(shell: &mut Shell, _: &mut Window, cx: Cx) {
+    let Stage::Design(design) = &shell.stage else { return };
+    let ports = unlike_ports(design.session.read(cx).document());
+    racks(shell, cx, |racks, cx| {
+        if !racks.is_asking()
+            && let Some((a, b)) = ports
+        {
+            racks.connect(a, b, cx);
+        }
+    });
+}
+
+pub(super) fn answer_question(shell: &mut Shell, window: &mut Window, cx: Cx) {
+    racks(shell, cx, |racks, cx| racks.answer(window, cx));
+}
+
+pub(super) fn open_key(shell: &mut Shell, _: &mut Window, cx: Cx) {
+    racks(shell, cx, |racks, cx| racks.open_kinds(true, cx));
+}
+
+pub(super) fn close_key(shell: &mut Shell, _: &mut Window, cx: Cx) {
+    racks(shell, cx, |racks, cx| {
+        racks.use_cable_tool(false, cx);
+        if racks.is_asking() || racks.key_is_open() {
+            racks.open_kinds(false, cx);
+        }
+    });
+}

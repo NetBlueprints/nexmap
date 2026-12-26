@@ -16,11 +16,14 @@ use super::{News, draw_news, news_since, of};
 use crate::{
     home::pieces::{icon_button, mark_tile, mono, segment, segments},
     overlay::{self, Dismissed},
+    tour::{self, Tour},
 };
 
 pub enum WhatsNewEvent {
     /// Every version there has been.
     Everything,
+    /// The tour of what this version brought.
+    ShowMe(&'static Tour),
 }
 
 pub struct WhatsNew {
@@ -180,9 +183,17 @@ impl Render for WhatsNew {
                     .label("All versions")
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(WhatsNewEvent::Everything))),
             )
+            .children(tour::for_version(&self.version).map(|tour| {
+                Button::new("whats-new-show")
+                    .debug_selector(|| "whats-new-show".into())
+                    .primary()
+                    .label("Show me")
+                    .tooltip("Try the new things on a small sample. It takes a minute")
+                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(WhatsNewEvent::ShowMe(tour))))
+            }))
             .child(
                 Button::new("whats-new-done")
-                    .primary()
+                    .outline()
                     .label("Continue")
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(Dismissed))),
             );

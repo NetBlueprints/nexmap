@@ -1,7 +1,7 @@
 //! What can be set, and how it is written down. A value that cannot be read is
 //! the default, so a damaged setting never stops the app or its neighbours.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use nexmap_engine::LengthUnit;
 use nexmap_rack::joining::{Colours, USUAL_COLOURS, usual_colours};
@@ -260,6 +260,10 @@ pub struct Settings {
     /// Agreed to on this computer, so it stays out of a settings file.
     pub updates: Updates,
 
+    /// The tours that have been shown, by their names. They are about this person on this
+    /// computer, so they stay out of a settings file too.
+    pub tours: BTreeSet<String>,
+
     /// The person's name, as they gave it.
     pub name: String,
     /// Shortcuts changed by hand: an action's name, and its keys or nothing.
@@ -295,11 +299,18 @@ impl Default for Settings {
             volume: 1.,
             motion: Motion::default(),
             updates: Updates::default(),
+            tours: known_tours(),
             name: String::new(),
             keys: BTreeMap::new(),
             looks: BTreeMap::new(),
         }
     }
+}
+
+/// What someone needs no tour of: all there was before NexMap had any. Settings that say
+/// nothing of tours are from someone who knew it then. The first launch clears it.
+fn known_tours() -> BTreeSet<String> {
+    ["diagram", "racks"].map(str::to_owned).into()
 }
 
 /// The form in which settings are stored and put in a file. docs/FORMAT.md says when to
@@ -327,7 +338,8 @@ fn motion(stored: &mut Map<String, Value>) {
 /// Form 3 adds the unit of cable lengths. Without it the system is followed.
 fn cable_lengths(_: &mut Map<String, Value>) {}
 
-/// Form 4 adds the colours of the kinds of cable. Without them the usual ones are used.
+/// Form 4 adds the colours of the kinds of cable, and the tours that were shown. Without
+/// them the usual colours are used, and the person is taken to know their way.
 fn cable_kinds(_: &mut Map<String, Value>) {}
 
 fn is_hex(colour: &str) -> bool {
@@ -451,6 +463,10 @@ impl Settings {
             volume: number("volume", usual.volume, (0., 1.)),
             motion: Motion::read(&stored["motion"]),
             updates: Updates::read(&stored["updates"]),
+            tours: stored["tours"].as_array().map_or_else(known_tours, |tours| {
+                let names = tours.iter().filter_map(Value::as_str).filter(|name| name.len() <= LONGEST_KEYS);
+                names.take(MOST_KEYS).map(str::to_owned).collect()
+            }),
             name: profile["name"].as_str().unwrap_or_default().chars().take(LONGEST_NAME).collect(),
             keys: keys
                 .filter_map(|(action, keys)| Some((action.clone(), keys.as_str()?.to_owned())))
@@ -497,6 +513,7 @@ impl Settings {
             "volume": self.volume,
             "motion": self.motion.word(),
             "updates": self.updates.word(),
+            "tours": self.tours,
             "keys": self.keys,
             "deviceLooks": self.looks,
         })
@@ -531,12 +548,13 @@ impl Settings {
     }
 
     /// The settings as a file to take to another computer. The person's name, the place
-    /// of their library and whether to look for new versions belong to this one, so they
-    /// stay out.
+    /// of their library, whether to look for new versions and what they have been shown
+    /// belong to this one, so they stay out.
     pub fn to_file(&self) -> String {
         let mut settings = self.write();
         if let Some(settings) = settings.as_object_mut() {
             settings.remove("updates");
+            settings.remove("tours");
         }
         let file = json!({ "nexmapSettings": FORM, "minReader": MIN_READER, "look": self.look.word(), "settings": settings });
         format!("{file:#}\n")
@@ -552,7 +570,8 @@ impl Settings {
             return Err(FileProblem::NoSettings);
         }
         let profile = json!({ "look": file["look"], "name": self.name });
-        Ok(Self { updates: self.updates, ..Self::read(Some(&file["settings"]), Some(&profile)) })
+        let tours = self.tours.clone();
+        Ok(Self { updates: self.updates, tours, ..Self::read(Some(&file["settings"]), Some(&profile)) })
     }
 
     /// Puts one part back as it comes. The person's name and the place of the library
@@ -649,6 +668,7 @@ mod tests {
             volume: 0.5,
             motion: Motion::Less,
             updates: Updates::Automatic,
+            tours: ["racks".to_owned()].into(),
             name: "Robin".into(),
             looks: [("camera".to_owned(), "dome".to_owned())].into(),
             keys: [("canvas::Fit".to_owned(), "ctrl-9".to_owned())].into(),
@@ -667,9 +687,11 @@ mod tests {
         let theirs = unusual();
         let mine = Settings { name: "Sam".into(), updates: Updates::Manual, ..Settings::default() };
         let file = theirs.to_file();
-        assert!(!file.contains("Robin") && !file.contains("updates"));
+        assert!(!file.contains("Robin") && !file.contains("updates") && !file.contains("tours"));
         let read = mine.from_file(file.as_bytes()).expect("a settings file");
-        assert_eq!(read, Settings { name: "Sam".into(), updates: Updates::Manual, ..theirs });
+        let kept =
+            Settings { name: "Sam".into(), updates: Updates::Manual, tours: mine.tours.clone(), ..theirs };
+        assert_eq!(read, kept);
         for other in ["", "{}", "[1]", "{\"nexmapSettings\":1}", "{\"settings\":{}}", "name,type"] {
             assert_eq!(mine.from_file(other.as_bytes()), Err(FileProblem::NoSettings), "{other}");
         }
@@ -691,7 +713,7 @@ being read, so do these in order. docs/FORMAT.md says more about each.
         nameSize text, showAddresses yes or no, showLinkNames yes or no, showPorts yes or no, \
         linkShape text, linkArrow text, minimap yes or no, cableLengths text, kindColours yes or no, \
         cablesByKind yes or no, cableKinds list, wheel text, zoomSpeed number, \
-        zoomReversed yes or no, sound yes or no, volume number, motion text, updates text, keys list, \
+        zoomReversed yes or no, sound yes or no, volume number, motion text, updates text, tours list, keys list, \
         deviceLooks list";
 
     #[test]
@@ -777,6 +799,16 @@ being read, so do these in order. docs/FORMAT.md says more about each.
     }
 
     #[test]
+    fn only_someone_new_is_offered_the_tours() {
+        let known = Settings::read(Some(&json!({ "form": 3, "volume": 0.5 })), None);
+        assert!(known.tours.contains("diagram") && known.tours.contains("racks"));
+        let new = Settings { tours: BTreeSet::new(), ..Settings::default() };
+        assert!(Settings::read(Some(&new.write()), None).tours.is_empty());
+        let odd = Settings::read(Some(&json!({ "tours": [3, "racks", null, "x".repeat(500)] })), None);
+        assert_eq!(odd.tours, ["racks".to_owned()].into());
+    }
+
+    #[test]
     fn asking_for_less_motion_in_an_older_version_still_counts() {
         let read = |stored| Settings::read(Some(&stored), None).motion;
         assert_eq!(read(json!({ "reduceMotion": true })), Motion::Less);
@@ -814,7 +846,8 @@ being read, so do these in order. docs/FORMAT.md says more about each.
             assert!(settings.is_usual(section));
         }
         let updates = Updates::Automatic;
-        assert_eq!(settings, Settings { name: "Robin".into(), updates, ..Settings::default() });
+        let tours = unusual().tours;
+        assert_eq!(settings, Settings { name: "Robin".into(), updates, tours, ..Settings::default() });
     }
 
     #[test]

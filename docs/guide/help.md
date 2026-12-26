@@ -18,6 +18,20 @@ The box at the top searches the page you are on. None of this needs a connection
 
 **Read the guide** opens this guide in your browser. Everything here is about the newest version.
 
+## Take the tour
+
+A tour points at the real thing, one step at a time. Each step is a sentence, and most have something to try. Do it, and the tour goes on by itself.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/tour-dark.webp"><img src="images/tour-light.webp" alt="A card beside the switch in the library, with a line to try, Drag a switch onto the drawing, and the buttons Show me, Skip the tour, Back and Next"></picture>
+
+- In your first design a tour comes by itself, and another the first time there is something in your racks. Each comes once.
+- **Take the tour** shows it again, for the diagram or the racks, whichever you are in. It is in the menu with three dots, in the **Help** menu on a Mac, and in **Search and commands**.
+- **Tour of what's new** goes through what the newest version brought: ports and parts, what goes in between two ports, and the key of the cables. After an update, **Show me** in the window **What's new** does the same.
+
+These two use a small sample that is thrown away afterwards. **Back to my work** brings you back to where you were, with everything as you left it. A design you open from a file never starts a tour.
+
+**Show me** on the card does a step for you. **Next** and **Back** move without doing it. On the keyboard, <kbd>Alt</kbd>+<kbd>Enter</kbd> goes on and <kbd>Esc</kbd> ends the tour. The card steps aside while you drag something or open a window.
+
 ## Report a problem
 
 Found something that is wrong, or only odd? Please say so.

@@ -34,6 +34,7 @@ mod sites;
 mod spots;
 mod sprites;
 mod stress;
+mod touring;
 mod viewport;
 mod workbench;
 mod writer;

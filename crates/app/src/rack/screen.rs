@@ -22,12 +22,13 @@ use crate::{
     assets::icon,
     keys::{self, AddRackGear},
     theme::MONO,
+    tour::{mark, marked},
     transfer::{SafeCopy, SetPassword},
     ui::{Tone, eyebrow},
 };
 
 /// Below this width there is room for one side panel at a time.
-const WIDE: f32 = 1160.;
+pub(super) const WIDE: f32 = 1160.;
 
 impl RackDesigner {
     fn panels(&self, width: f32) -> (bool, bool) {
@@ -48,6 +49,8 @@ impl RackDesigner {
         let theme = cx.theme();
         let (border, muted) = (theme.border, theme.muted_foreground);
         let roomy = width >= 1240.;
+        // Large text in a small window. Save must not go over the edge.
+        let tight = width / crate::settings::with(cx, |s| s.text.scale()) < 900.;
         let empty = self.is_bare();
         let (library, inspector) = self.panels(width);
         let this = cx.entity().downgrade();
@@ -76,9 +79,8 @@ impl RackDesigner {
             .flex()
             .flex_none()
             .items_center()
-            .gap_2()
+            .map(|el| if tight { el.gap_1().px_2() } else { el.gap_2().px_3() })
             .h(px(48.))
-            .px_3()
             .border_b_1()
             .border_color(border)
             .child(
@@ -88,7 +90,7 @@ impl RackDesigner {
             .child(
                 div()
                     .w(px(name_width))
-                    .min_w(px(60.))
+                    .min_w(px(if tight { 36. } else { 60. }))
                     .flex_shrink(1.)
                     .text_sm()
                     .font_weight(FontWeight::SEMIBOLD)
@@ -129,15 +131,18 @@ impl RackDesigner {
                             });
                         },
                     ))
-                    .child(segments(
+                    .child(marked(
                         "rack-side",
-                        "Side",
-                        &[(Side::Front, "Front"), (Side::Rear, "Rear")],
-                        Some(self.side),
-                        cx,
-                        move |to, _, cx| {
-                            let _ = side.update(cx, |this, cx| this.show_side(to, cx));
-                        },
+                        segments(
+                            "rack-side",
+                            "Side",
+                            &[(Side::Front, "Front"), (Side::Rear, "Rear")],
+                            Some(self.side),
+                            cx,
+                            move |to, _, cx| {
+                                let _ = side.update(cx, |this, cx| this.show_side(to, cx));
+                            },
+                        ),
                     ))
                     .child(
                         Button::new("rack-lens")
@@ -181,32 +186,49 @@ impl RackDesigner {
                             .when(!roomy, |el| el.hidden())
                             .child(eyebrow("If a feed fails", cx)),
                     )
-                    .children([(Feed::A, "rack-fail-a", "A"), (Feed::B, "rack-fail-b", "B")].map(
-                        |(feed, id, name)| {
-                            let on = self.failed_feed() == Some(feed);
-                            Button::new(id)
-                                .small()
-                                .map(|b| if on { b.danger() } else { b.outline() })
-                                .label(if roomy { name.to_owned() } else { format!("Feed {name}") })
-                                .toggled(on)
-                                .accessibility_label(format!("Show what goes dark if feed {name} fails"))
-                                .tooltip(format!("What goes dark if feed {name} fails"))
-                                .on_click(cx.listener(move |this, _, _, cx| this.fail_feed(Some(feed), cx)))
-                        },
+                    .child(marked(
+                        "rack-feeds",
+                        div().flex().gap_2().children(
+                            [(Feed::A, "rack-fail-a", "A"), (Feed::B, "rack-fail-b", "B")].map(
+                                |(feed, id, name)| {
+                                    let on = self.failed_feed() == Some(feed);
+                                    Button::new(id)
+                                        .small()
+                                        .map(|b| if on { b.danger() } else { b.outline() })
+                                        .label(if roomy { name.to_owned() } else { format!("Feed {name}") })
+                                        .toggled(on)
+                                        .accessibility_label(format!(
+                                            "Show what goes dark if feed {name} fails"
+                                        ))
+                                        .tooltip(format!("What goes dark if feed {name} fails"))
+                                        .on_click(
+                                            cx.listener(move |this, _, _, cx| this.fail_feed(Some(feed), cx)),
+                                        )
+                                },
+                            ),
+                        ),
                     ))
             })
             .child(div().flex_1())
             .when(!empty, |el| {
                 el.child(
-                    div().w(px(if roomy { 210. } else { 150. })).flex_shrink(1.).min_w(px(96.)).child(
-                        Input::new(&self.find)
-                            .small()
-                            .aria_label("Find in the racks")
-                            .prefix(div().text_color(muted).child(icon(Icon::Search).xsmall()))
-                            .suffix(
-                                div().font_family(MONO).text_size(px(10.5)).text_color(muted).child(place),
-                            ),
-                    ),
+                    div()
+                        .w(px(if roomy { 210. } else { 150. }))
+                        .flex_shrink(1.)
+                        .min_w(px(if tight { 56. } else { 96. }))
+                        .child(
+                            Input::new(&self.find)
+                                .small()
+                                .aria_label("Find in the racks")
+                                .prefix(div().text_color(muted).child(icon(Icon::Search).xsmall()))
+                                .suffix(
+                                    div()
+                                        .font_family(MONO)
+                                        .text_size(px(10.5))
+                                        .text_color(muted)
+                                        .child(place),
+                                ),
+                        ),
                 )
                 .when(roomy, |el| {
                     el.child(
@@ -232,13 +254,16 @@ impl RackDesigner {
                     ),
                 )
             })
-            .child(tool("rack-commands", Icon::More, "More", false).dropdown_menu_with_anchor(
-                Anchor::TopRight,
-                {
-                    let focus = self.focus.clone();
-                    let alone = self.alone;
-                    move |menu, _, _| more(menu.action_context(focus.clone()), empty, alone)
-                },
+            .child(marked(
+                "rack-commands",
+                tool("rack-commands", Icon::More, "More", false).dropdown_menu_with_anchor(
+                    Anchor::TopRight,
+                    {
+                        let focus = self.focus.clone();
+                        let alone = self.alone;
+                        move |menu, _, _| more(menu.action_context(focus.clone()), empty, alone)
+                    },
+                ),
             ))
             .when(!empty, |el| {
                 el.child(
@@ -474,6 +499,7 @@ fn more(menu: PopupMenu, empty: bool, alone: bool) -> PopupMenu {
         .separator()
         .menu_with_icon("Commands", icon(Icon::Search), Box::new(keys::OpenPalette))
         .menu_with_icon("Settings", icon(Icon::Settings), Box::new(keys::OpenSettings))
+        .menu_with_icon("Take the tour", icon(Icon::Star), Box::new(keys::TakeTour))
         .menu_with_icon("Read the guide", icon(Icon::External), Box::new(keys::ReadGuide))
         .menu_with_icon("Keyboard shortcuts", icon(Icon::Keyboard), Box::new(keys::ShowShortcuts))
         .menu_with_icon("Report a problem", icon(Icon::Warning), Box::new(keys::ReportProblem))
@@ -542,7 +568,9 @@ impl Render for RackDesigner {
                                 .flex_none()
                                 .border_r_1()
                                 .border_color(border)
-                                .child(self.show_library(cx)),
+                                .relative()
+                                .child(self.show_library(cx))
+                                .child(mark("rack-library")),
                         )
                     })
                     .child(
@@ -558,6 +586,7 @@ impl Render for RackDesigner {
                                         .relative()
                                         .flex_1()
                                         .min_h_0()
+                                        .child(mark("tour-stage"))
                                         .child(if self.shows_cards() {
                                             self.render_cards(cx).into_any_element()
                                         } else if self.space.on {

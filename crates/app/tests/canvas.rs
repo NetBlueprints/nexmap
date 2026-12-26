@@ -214,20 +214,6 @@ fn locked_devices_stay_put(cx: &mut TestAppContext) {
     assert_eq!(x(&session, "a", cx), 0.);
 }
 
-#[gpui_kit::test]
-fn a_name_can_have_a_space_in_it(cx: &mut TestAppContext) {
-    cx.update(gpui_kit::init);
-    let (intro, cx) = cx.add_window_view(nexmap_app::intro::Intro::new);
-    cx.run_until_parked();
-    cx.simulate_keystrokes("enter enter");
-    cx.simulate_input("Ada B");
-    intro.read_with(cx, |intro, _| {
-        assert_eq!((intro.choices().name.as_str(), intro.question()), ("Ada B", 0))
-    });
-    cx.simulate_keystrokes("enter");
-    intro.read_with(cx, |intro, _| assert_eq!(intro.question(), 1));
-}
-
 /// Two linked devices, "a" and "b".
 fn linked() -> Document {
     let mut document = design();

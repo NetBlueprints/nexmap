@@ -488,6 +488,8 @@ impl RackDesigner {
                 .border_color(border)
                 .bg(popover)
                 .occlude()
+                .relative()
+                .child(crate::tour::mark("rack-kinds"))
                 .child(head)
                 .children(rows)
                 .children(empty)

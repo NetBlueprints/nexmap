@@ -1398,9 +1398,9 @@ impl RackDesigner {
         let wired = panel && is_fully_wired(device);
         let device_id = device.id.clone();
         section(title, cx)
-            .child(
+            .child(crate::tour::marked(
+                "rack-edit-ports",
                 Button::new("rack-edit-ports")
-                    .debug_selector(|| "rack-edit-ports".into())
                     .outline()
                     .small()
                     .icon(icon(Icon::Port))
@@ -1413,7 +1413,7 @@ impl RackDesigner {
                             cx.emit(RackEvent::EditPorts(id.clone()));
                         }
                     })),
-            )
+            ))
             .when(device.interfaces.is_empty(), |el| {
                 el.child(div().text_sm().text_color(muted).child("None"))
             })

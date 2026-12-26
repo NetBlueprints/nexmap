@@ -59,8 +59,9 @@ impl Shell {
         updates.update(cx, |updates, cx| updates.dismiss(cx));
         let events = vec![
             self.dismisses(&view, window, cx),
-            cx.subscribe_in(&view, window, |this, _, WhatsNewEvent::Everything, window, cx| {
-                this.open_help(HelpPage::News, window, cx);
+            cx.subscribe_in(&view, window, |this, _, event: &WhatsNewEvent, window, cx| match event {
+                WhatsNewEvent::Everything => this.open_help(HelpPage::News, window, cx),
+                WhatsNewEvent::ShowMe(tour) => this.take_tour(Some(tour), window, cx),
             }),
         ];
         self.cover(view, events, window, cx);

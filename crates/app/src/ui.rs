@@ -8,6 +8,17 @@ use crate::{
     theme::{MONO, Signal},
 };
 
+/// Whether the processor draws this window, because there is no graphics card. Every frame
+/// then costs many times as much, so nothing moves that need not. Windows does not call the
+/// driver it uses without a card a software one, so the names are asked too.
+pub fn draws_without_a_card(window: &Window) -> bool {
+    window.gpu_specs().is_some_and(|gpu| {
+        let name = format!("{} {}", gpu.device_name, gpu.driver_name).to_lowercase();
+        let known = ["microsoft basic", "warp", "llvmpipe", "lavapipe", "swiftshader", "softpipe"];
+        gpu.is_software_emulated || known.iter().any(|one| name.contains(one))
+    })
+}
+
 /// The voice of the interface: names a section, column or field.
 pub fn eyebrow(text: impl Into<SharedString>, cx: &App) -> Div {
     div()

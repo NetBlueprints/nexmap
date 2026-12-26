@@ -32,6 +32,7 @@ mod screen;
 #[cfg(feature = "frames")]
 mod shots;
 mod stage;
+mod touring;
 mod view;
 mod zones;
 

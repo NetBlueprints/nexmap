@@ -38,6 +38,7 @@ use crate::{
     audio::{self, Sound},
     editor::{MIN_SCALE, Viewport},
     theme::{MONO, Signal},
+    tour::marked,
     ui::{Tone, badge, eyebrow},
 };
 
@@ -964,24 +965,34 @@ impl RackDesigner {
                     // Over a window it is shown beside that instead.
                     .children(self.dialog.is_none().then(|| self.render_notice(cx)).flatten()),
             )
+            .children(self.tour_marks(cx))
             .children(self.render_renaming(cx))
             .children(self.space.on.then(|| self.render_room_tools(cx)))
             .children(self.render_tip(cx))
     }
 
     /// The tools that change what a press on the racks means.
-    fn render_tools(&self, cx: &mut Context<Self>) -> Vec<Button> {
+    fn render_tools(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let on = self.cable_tool;
         vec![
-            tool("rack-cable-tool", Icon::Connect, "Cable tool", on)
-                .on_click(cx.listener(move |this, _, _, cx| this.use_cable_tool(!on, cx))),
+            marked(
+                "rack-cable-tool",
+                tool("rack-cable-tool", Icon::Connect, "Cable tool", on)
+                    .on_click(cx.listener(move |this, _, _, cx| this.use_cable_tool(!on, cx))),
+            )
+            .into_any_element(),
             tool("rack-ports", Icon::Port, "Connect ports from lists", false)
-                .on_click(cx.listener(|this, _, window, cx| this.open_ports(window, cx))),
-            tool("rack-kinds", Icon::ColourBy, "Key of the cables", self.kinds_open)
-                .debug_selector(|| "rack-kinds-open".into())
-                .on_click(cx.listener(|this, _, _, cx| this.open_kinds(!this.kinds_open, cx))),
+                .on_click(cx.listener(|this, _, window, cx| this.open_ports(window, cx)))
+                .into_any_element(),
+            marked(
+                "rack-kinds-open",
+                tool("rack-kinds", Icon::ColourBy, "Key of the cables", self.kinds_open)
+                    .on_click(cx.listener(|this, _, _, cx| this.open_kinds(!this.kinds_open, cx))),
+            )
+            .into_any_element(),
             tool("rack-note", Icon::Note, "Add a note", false)
-                .on_click(cx.listener(|this, _, window, cx| this.add_note(window, cx))),
+                .on_click(cx.listener(|this, _, window, cx| this.add_note(window, cx)))
+                .into_any_element(),
         ]
     }
 

@@ -4,26 +4,26 @@ use super::{Intro, Moment};
 use crate::frames::Shot;
 
 pub fn shots() -> Vec<Shot> {
+    let full = (1440., 900.);
     let moments = [
-        ("intro-1-waiting", Moment::Waiting { clock: 4., charge: 0. }),
-        ("intro-2-charging", Moment::Waiting { clock: 5., charge: 0.7 }),
-        ("intro-3-wake", Moment::Woken(0.5)),
-        ("intro-4-wake", Moment::Woken(1.6)),
-        ("intro-5-wake", Moment::Woken(3.4)),
-        ("intro-6-gather", Moment::Woken(4.8)),
-        ("intro-7-mark", Moment::Woken(7.2)),
-        ("intro-8-name", Moment::Question(0)),
-        ("intro-9-making", Moment::Question(1)),
-        ("intro-10-place", Moment::Question(2)),
-        ("intro-11-look", Moment::Question(3)),
+        ("intro-1-spark", Moment::Scene(-0.15), full),
+        ("intro-2-wake", Moment::Scene(0.4), full),
+        ("intro-3-wake", Moment::Scene(1.), full),
+        ("intro-4-wake", Moment::Scene(1.5), full),
+        ("intro-5-gather", Moment::Scene(2.), full),
+        ("intro-6-mark", Moment::Scene(2.6), full),
+        ("intro-7-name", Moment::Scene(3.4), full),
+        ("intro-8-making", Moment::Question(0), full),
+        ("intro-9-place", Moment::Question(1), full),
+        ("intro-10-place-small", Moment::Question(1), (880., 600.)),
     ];
     moments
         .into_iter()
-        .map(|(name, moment)| Shot {
+        .map(|(name, moment, (width, height))| Shot {
             name: name.into(),
             mode: ThemeMode::Dark,
-            width: 1440.,
-            height: 900.,
+            width,
+            height,
             build: Box::new(move |window: &mut Window, cx: &mut App| -> AnyView {
                 cx.new(|cx| Intro::frozen(moment, window, cx)).into()
             }),

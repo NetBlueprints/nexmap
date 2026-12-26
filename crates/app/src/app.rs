@@ -93,6 +93,8 @@ struct Showing {
 pub(crate) struct Front {
     over: Option<Over>,
     showing: Option<Showing>,
+    /// The tour that is going on beside all that.
+    pub(crate) touring: crate::tour::Touring,
 }
 
 impl Front {
@@ -386,20 +388,13 @@ impl Shell {
         );
     }
 
-    /// Shows the first launch again, then the library. Nothing is made this time.
+    /// Shows the opening again, then the library. Nothing is asked and nothing is made.
     fn replay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.keep(cx);
         self.put_away();
-        let (name, look) = settings::with(cx, |s| (s.name.clone(), s.look));
-        let view = cx.new(|cx| {
-            let mut intro = Intro::new(window, cx);
-            intro.remember(&name, look, window, cx);
-            intro
-        });
-        let events = cx.subscribe_in(&view, window, |this, _, Finished(choices), window, cx| {
-            settings::change(cx, |s| (s.look, s.name) = (choices.look, choices.name.clone()));
-            this.go_home(window, cx);
-        });
+        let view = cx.new(|cx| Intro::again(window, cx));
+        let events =
+            cx.subscribe_in(&view, window, |this, _, _: &Finished, window, cx| this.go_home(window, cx));
         self.stage = Stage::Intro { view, _events: events };
         cx.notify();
     }
@@ -558,6 +553,10 @@ impl Shell {
             )
             .on_action(cx.listener(|this, _: &ReadSettings, window, cx| this.settings_file(true, window, cx)))
             .on_action(cx.listener(|_, _: &ReadGuide, _, cx| cx.open_url(GUIDE)))
+            .on_action(cx.listener(|this, _: &TakeTour, window, cx| this.take_tour(None, window, cx)))
+            .on_action(cx.listener(|this, _: &TourNews, window, cx| {
+                this.take_tour(Some(&crate::tour::NEWS), window, cx);
+            }))
             .on_action(cx.listener(|this, _: &ShowShortcuts, window, cx| {
                 this.open_help(HelpPage::Shortcuts, window, cx);
             }))

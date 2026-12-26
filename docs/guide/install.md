@@ -79,8 +79,12 @@ On a Mac the command is `shasum -a 256 -c SHA256SUMS`. It also complains about t
 
 ## The first time you open it
 
-NexMap shows a short opening. Press and hold the light in the middle, or choose **Skip**. Then it asks four things: what to call you, what you would like to make, what it is for, and how the app should look. From the second and third answers it makes a first design to suit: a network diagram, a rack design or both.
+NexMap shows a short opening and then asks two things: what you would like to make, and what it is for. There is nothing to do before that. A click or any of <kbd>Enter</kbd>, <kbd>Space</kbd> and <kbd>Esc</kbd> goes on sooner.
 
-Your name appears on drawings you export. It never leaves this computer. You can change every answer later in [Settings](settings.md), and see the opening again there.
+Click an answer, or choose it with the arrow keys and press <kbd>Enter</kbd>. The first answers are a good start, so <kbd>Enter</kbd> alone will do. NexMap makes a first design to suit: a network diagram, a rack design or both. **Skip** gives you a small home network.
+
+A moment later a [short tour](help.md#take-the-tour) begins. It never gets in the way, and <kbd>Esc</kbd> ends it.
+
+The opening makes no sound. If your computer asks for less motion, or has no graphics card, the first question is there at once. NexMap is light or dark as your computer is. You can change that in [Settings](settings.md), give the name that goes on your exports, and see the opening again.
 
 Next: [Make your first project](getting-started.md).

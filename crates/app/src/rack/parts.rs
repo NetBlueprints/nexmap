@@ -306,7 +306,8 @@ impl PartsEditor {
         }
     }
 
-    pub fn add_part(&mut self, part: &'static ReadyPart, cx: &mut Context<Self>) {
+    /// Puts a part where there is room for it. Returns whether there was.
+    pub fn add_part(&mut self, part: &'static ReadyPart, cx: &mut Context<Self>) -> bool {
         let side = self.side;
         // An empty bay of the kind is where it belongs.
         let bay = self.own(cx).and_then(|d| {
@@ -324,10 +325,10 @@ impl PartsEditor {
             }
             None => add_ready(d, part, side, None),
         });
-        if let Some(id) = made {
-            audio::play(Sound::Place, cx);
-            self.choose(Chosen::Part(id), cx);
-        }
+        let Some(id) = made else { return false };
+        audio::play(Sound::Place, cx);
+        self.choose(Chosen::Part(id), cx);
+        true
     }
 
     /// A block of ports to begin with, whose fields then say what it is.
@@ -1602,19 +1603,23 @@ impl PartsEditor {
         match self.offer {
             Offer::Parts => out
             .child(
-                Button::new("parts-group")
-                    .debug_selector(|| "parts-group".into())
-                    .primary()
-                    .small()
-                    .label("Add a block of ports")
-                    .on_click(cx.listener(|this, _, _, cx| this.add_group(cx))),
+                crate::tour::marked(
+                    "parts-group",
+                    Button::new("parts-group")
+                        .primary()
+                        .small()
+                        .label("Add a block of ports")
+                        .on_click(cx.listener(|this, _, _, cx| this.add_group(cx))),
+                ),
             )
             .children(redundancy)
-            .child(div().flex().flex_col().child(eyebrow("Add a part", cx)).children(PARTS.iter().map(
+            .child(div().relative().flex().flex_col().child(crate::tour::mark("parts-list")).child(eyebrow("Add a part", cx)).children(PARTS.iter().map(
                 |part| {
                     line(key("parts-add", part.key), part.label.into(), "".into(), cx)
                         .debug_selector(|| format!("parts-add-{}", part.key))
-                        .on_click(cx.listener(move |this, _, _, cx| this.add_part(part, cx)))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.add_part(part, cx);
+                        }))
                 },
             ))),
             Offer::Layouts => out
@@ -1971,6 +1976,8 @@ impl Render for PartsEditor {
         };
         let some = self.chosen != Chosen::Nothing;
         let side = div()
+            .relative()
+            .child(crate::tour::mark("parts-side"))
             .w(px(panel))
             .h_full()
             .flex_none()

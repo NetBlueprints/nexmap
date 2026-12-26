@@ -58,6 +58,7 @@ Nothing is said by colour alone. States have a word and a mark. When a drawing i
 
 - **Motion** follows your system. If your computer asks apps to reduce motion, NexMap does. You can also choose **Reduce** in NexMap alone.
 - **Sounds** can be turned off. No sound tells you anything that is not on the screen too.
-- The opening can be skipped with <kbd>Esc</kbd>.
+- The opening needs no input, and any of <kbd>Enter</kbd>, <kbd>Space</kbd> and <kbd>Esc</kbd> goes past it. With reduced motion it is a still picture.
+- [Tours](help.md#take-the-tour) work without a mouse: <kbd>Alt</kbd>+<kbd>Enter</kbd> goes on, **Show me** does what a step asks for, and <kbd>Esc</kbd> ends it.
 
 These are all in [Settings](settings.md).

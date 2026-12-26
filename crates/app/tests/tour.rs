@@ -1,0 +1,325 @@
+//! The tours: that every step points at something and can be done, that they come once and
+//! only to someone new, and that a sample leaves nothing behind. Over a library on disk.
+
+#![allow(clippy::unwrap_used)]
+
+use std::{cell::RefCell, rc::Rc, time::Duration};
+
+use gpui_kit::{
+    AppContext as _, Entity, Modifiers, Pixels, Size, TestAppContext, VisualTestContext, component::Root, px,
+    size,
+};
+use nexmap_app::{
+    editor, home, rack, settings,
+    shell::{self, Shell, Side, Then},
+    store::Store,
+    tour::{self, DIAGRAM, NEWS, RACKS, Tour, TourCard},
+    transfer,
+};
+use nexmap_library::{Library, NewProject, Places};
+use nexmap_model::{Document, Id};
+use nexmap_plan::templates;
+use nexmap_rack::rooms;
+use serde_json::json;
+
+struct Bench {
+    shell: Entity<Shell>,
+    store: Entity<Store>,
+    folder: tempfile::TempDir,
+}
+
+fn open_as(
+    cx: &mut TestAppContext,
+    new_here: bool,
+    fill: impl FnOnce(&mut Library),
+) -> (Bench, &mut VisualTestContext) {
+    let folder = tempfile::tempdir().unwrap();
+    let places = Places { data: folder.path().join("data"), library: folder.path().join("designs") };
+    let (mut library, _) = Library::open(places.clone()).unwrap();
+    if !new_here {
+        library.set_setting("profile", &json!({ "look": "dark", "name": "Robin" })).unwrap();
+        library.set_setting("updates", &json!({ "ran": env!("CARGO_PKG_VERSION") })).unwrap();
+    }
+    fill(&mut library);
+    drop(library);
+    let store = cx.update(|cx| {
+        gpui_kit::init(cx);
+        nexmap_app::theme::init(gpui_kit::component::ThemeMode::Dark, cx);
+        cx.set_reduce_motion(true);
+        editor::init(cx);
+        home::init(cx);
+        rack::init(cx);
+        shell::init(cx);
+        transfer::init(cx);
+        Store::init(places, cx).unwrap()
+    });
+    let slot = Rc::new(RefCell::new(None));
+    let inside = slot.clone();
+    let (_, cx) = cx.add_window_view(move |window, cx| {
+        let shell = cx.new(|cx| Shell::start(window, cx));
+        *inside.borrow_mut() = Some(shell.clone());
+        Root::new(shell, window, cx)
+    });
+    cx.simulate_resize(size(px(1440.), px(900.)));
+    let shell = slot.borrow().clone().unwrap();
+    settle(cx);
+    settle(cx);
+    (Bench { shell, store, folder }, cx)
+}
+
+fn open(cx: &mut TestAppContext, fill: impl FnOnce(&mut Library)) -> (Bench, &mut VisualTestContext) {
+    open_as(cx, false, fill)
+}
+
+/// Draws until nothing has moved: the card finds its place from the frame before.
+fn settle(cx: &mut VisualTestContext) {
+    for _ in 0..4 {
+        cx.run_until_parked();
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+    }
+    cx.run_until_parked();
+}
+
+fn wait(cx: &mut VisualTestContext, ms: u64) {
+    cx.executor().advance_clock(Duration::from_millis(ms));
+    settle(cx);
+}
+
+fn press(cx: &mut VisualTestContext, keys: &str) {
+    cx.simulate_keystrokes(keys);
+    settle(cx);
+}
+
+fn shown(cx: &mut VisualTestContext, name: &'static str) -> bool {
+    cx.debug_bounds(name).is_some()
+}
+
+fn click(cx: &mut VisualTestContext, name: &'static str) {
+    let at = cx.debug_bounds(name).unwrap_or_else(|| panic!("{name} is not on screen")).center();
+    cx.simulate_click(at, Modifiers::default());
+    settle(cx);
+}
+
+fn add(library: &mut Library, document: Document) -> Id {
+    library.create_project(document, &NewProject::default()).unwrap().project.id().clone()
+}
+
+impl Bench {
+    fn card(&self, cx: &mut VisualTestContext) -> Option<Entity<TourCard>> {
+        self.shell.read_with(cx, |shell, _| shell.tour().cloned())
+    }
+
+    fn at(&self, cx: &mut VisualTestContext) -> Option<usize> {
+        let card = self.card(cx)?;
+        Some(card.read_with(cx, |card, _| card.at()))
+    }
+
+    fn take(&self, tour: &'static Tour, cx: &mut VisualTestContext) {
+        cx.update(|window, cx| self.shell.update(cx, |s, cx| s.take_tour(Some(tour), window, cx)));
+        settle(cx);
+    }
+
+    fn go(&self, id: &Id, cx: &mut VisualTestContext) {
+        cx.update(|window, cx| {
+            self.shell.update(cx, |s, cx| s.open_project(id.clone(), Then::Show, window, cx))
+        });
+        settle(cx);
+        settle(cx);
+    }
+
+    fn projects(&self, cx: &mut VisualTestContext) -> usize {
+        self.store.read_with(cx, |store, _| store.now(|l| l.projects(&Default::default()))).unwrap().len()
+    }
+}
+
+/// What the step points at, if it can be seen.
+fn pointed_at(bench: &Bench, cx: &mut VisualTestContext) -> Option<&'static str> {
+    let card = bench.card(cx)?;
+    card.read_with(cx, |card, cx| card.step()?.at.iter().copied().find(|id| tour::found(id, cx).is_some()))
+}
+
+fn walk(bench: &Bench, tour: &'static Tour, size: Size<Pixels>, cx: &mut VisualTestContext) {
+    cx.simulate_resize(size);
+    settle(cx);
+    bench.take(tour, cx);
+    for (i, step) in tour.steps.iter().enumerate() {
+        assert_eq!(bench.at(cx), Some(i), "{}", tour.key);
+        let found = pointed_at(bench, cx);
+        assert!(found.is_some(), "{} step {}: none of {:?} is on the screen", tour.key, i + 1, step.at);
+        assert!(shown(cx, found.unwrap()), "the tests know it by the same name");
+        let card = cx.debug_bounds("tour-card").expect("the card");
+        let inside = card.left() >= px(0.) && card.top() >= px(0.);
+        assert!(inside && card.right() <= size.width && card.bottom() <= size.height, "{card:?}");
+        if step.stands != tour::Stands::Away {
+            let target = cx.update(|_, cx| tour::found(found.unwrap(), cx)).unwrap();
+            assert!(!card.intersects(&target), "{} step {} hides what it is about", tour.key, i + 1);
+        }
+        click(cx, "tour-next");
+    }
+    assert!(bench.card(cx).is_none(), "the last one ends it");
+}
+
+#[gpui_kit::test]
+fn every_step_points_at_something_that_is_there(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, |_| {});
+    for size in [size(px(1440.), px(900.)), size(px(880.), px(600.))] {
+        for tour in tour::all() {
+            walk(&bench, tour, size, cx);
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn every_step_can_be_done_and_goes_on_by_itself(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, |_| {});
+    for tour in tour::all() {
+        bench.take(tour, cx);
+        let last = tour.steps.len() - 1;
+        for (i, step) in tour.steps.iter().enumerate() {
+            assert_eq!(bench.at(cx), Some(i), "{}", tour.key);
+            if step.try_it.is_none() {
+                continue;
+            }
+            let card = bench.card(cx).unwrap();
+            assert!(!card.read_with(cx, |card, _| card.is_done()), "{} step {}", tour.key, i + 1);
+            click(cx, "tour-act");
+            assert!(card.read_with(cx, |card, _| card.is_done()), "{} step {}", tour.key, i + 1);
+            assert_eq!(bench.at(cx), Some(i), "there is time to see what came of it");
+            wait(cx, 5_000);
+            if i == last {
+                assert_eq!(bench.at(cx), Some(i), "the last one waits for the person");
+            }
+        }
+        click(cx, "tour-next");
+        assert!(bench.card(cx).is_none());
+    }
+}
+
+#[gpui_kit::test]
+fn someone_new_is_shown_round_once(cx: &mut TestAppContext) {
+    let (bench, cx) = open_as(cx, true, |_| {});
+    press(cx, "enter enter");
+    assert!(bench.card(cx).is_none(), "the design comes first");
+    wait(cx, 1_000);
+    assert_eq!(bench.card(cx).unwrap().read_with(cx, |c, _| c.tour().key), DIAGRAM.key);
+    // Working on goes along, and Escape ends it.
+    click(cx, "library-switch");
+    press(cx, "escape");
+    assert!(bench.card(cx).is_none());
+    let seen = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| settings::get(cx).tours.iter().cloned().collect::<Vec<_>>())
+    };
+    assert_eq!(seen(cx), ["diagram"]);
+    wait(cx, 5_000);
+    assert!(bench.card(cx).is_none(), "once is enough");
+    // The racks have one of their own, once there is something in them.
+    click(cx, "add-side");
+    wait(cx, 1_000);
+    assert!(bench.card(cx).is_none(), "there is nothing in them yet");
+    let row = rooms::room("home-lab").unwrap().document(Default::default());
+    cx.update(|window, cx| {
+        bench.shell.update(cx, |s, cx| s.create_as(row, Some(nexmap_app::start::Making::Racks), window, cx))
+    });
+    settle(cx);
+    wait(cx, 1_000);
+    assert_eq!(bench.card(cx).unwrap().read_with(cx, |c, _| c.tour().key), RACKS.key);
+    press(cx, "escape");
+    let stored = bench.store.read_with(cx, |store, _| store.now(|l| l.setting("settings"))).unwrap();
+    assert_eq!(stored.unwrap()["tours"], json!(["diagram", "racks"]));
+}
+
+#[gpui_kit::test]
+fn nobody_else_is_shown_round_without_asking(cx: &mut TestAppContext) {
+    // Someone who was here before there were tours.
+    let (bench, cx) = open(cx, |_| {});
+    let design = templates::build("home").unwrap();
+    cx.update(|window, cx| bench.shell.update(cx, |s, cx| s.create(design, window, cx)));
+    settle(cx);
+    wait(cx, 3_000);
+    assert!(bench.card(cx).is_none());
+}
+
+#[gpui_kit::test]
+fn a_file_from_elsewhere_opens_without_a_tour(cx: &mut TestAppContext) {
+    let (bench, cx) = open_as(cx, true, |_| {});
+    let path = bench.folder.path().join("Harbour office.nexmap");
+    std::fs::write(&path, nexmap_model::to_json(&templates::build("small-office").unwrap()).unwrap())
+        .unwrap();
+    cx.update(|window, cx| bench.shell.update(cx, |s, cx| s.open_from_system(vec![path], window, cx)));
+    press(cx, "enter enter");
+    settle(cx);
+    wait(cx, 3_000);
+    assert!(bench.shell.read_with(cx, |s, _| s.is_open()) && bench.card(cx).is_none());
+}
+
+#[gpui_kit::test]
+fn a_sample_leaves_nothing_behind_and_gives_back_what_was_there(cx: &mut TestAppContext) {
+    let mut id = Id::default();
+    let (bench, cx) = open(cx, |l| id = add(l, templates::build("small-office").unwrap()));
+    // From the library, and back to it.
+    bench.take(&NEWS, cx);
+    assert!(!bench.shell.read_with(cx, |s, _| s.is_home()));
+    press(cx, "secondary-s");
+    press(cx, "escape");
+    assert!(bench.shell.read_with(cx, |s, _| s.is_home()));
+    assert_eq!(bench.projects(cx), 1);
+
+    // From a design with work in it that is not saved.
+    bench.go(&id, cx);
+    let session = bench.shell.read_with(cx, |s, cx| s.project().unwrap().read(cx).session.clone());
+    session.update(cx, |s, cx| s.edit("Rename", cx, |d| d.project.name = "Quarry lab".into()));
+    settle(cx);
+    let before = session.read_with(cx, |s, _| s.document().clone());
+    bench.take(&RACKS, cx);
+    assert!(bench.shell.read_with(cx, |s, _| s.project().is_none()));
+    click(cx, "tour-act");
+    click(cx, "tour-skip");
+    let (now, side) =
+        bench.shell.read_with(cx, |s, cx| (s.project().unwrap().read(cx).session.clone(), s.showing()));
+    assert_eq!((now.entity_id(), side), (session.entity_id(), Some(Side::Diagram)));
+    now.read_with(cx, |s, _| assert!(*s.document() == before && s.has_unsaved_changes()));
+
+    // Leaving from inside it goes on from what is behind it.
+    bench.take(&DIAGRAM, cx);
+    press(cx, "secondary-shift-h");
+    assert!(bench.shell.read_with(cx, |s, _| s.is_home()) && bench.card(cx).is_none());
+    assert_eq!(bench.projects(cx), 1);
+    bench.go(&id, cx);
+    let kept = bench.shell.read_with(cx, |s, cx| s.project().unwrap().read(cx).session.clone());
+    kept.read_with(cx, |s, _| assert_eq!(s.document().project.name, "Quarry lab"));
+}
+
+#[gpui_kit::test]
+fn the_card_steps_aside_and_comes_back(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, |_| {});
+    bench.take(&DIAGRAM, cx);
+    assert!(shown(cx, "tour-card"));
+    press(cx, "secondary-k");
+    assert!(shown(cx, "palette") && !shown(cx, "tour-card"));
+    // This Escape is for the palette.
+    press(cx, "escape");
+    assert!(!shown(cx, "palette") && shown(cx, "tour-card"));
+    // From the keyboard, forwards.
+    press(cx, "alt-enter");
+    assert_eq!(bench.at(cx), Some(1));
+    click(cx, "tour-back");
+    assert_eq!(bench.at(cx), Some(0));
+    for _ in 0..5 {
+        press(cx, "alt-enter");
+    }
+    // The last step has nothing to try, so Enter alone ends it.
+    press(cx, "enter");
+    assert!(bench.card(cx).is_none());
+}
+
+#[test]
+fn the_sample_has_ports_that_do_not_go_together_and_several_kinds_of_cable() {
+    let sample = tour::news_sample();
+    assert!(tour::unlike_ports(&sample).is_some());
+    let kinds: std::collections::HashSet<_> =
+        nexmap_rack::joining::marks(&sample).into_values().map(|m| m.colour).collect();
+    assert!(kinds.len() >= 3, "{kinds:?}");
+    assert!(std::ptr::eq(tour::for_version("0.5.1").unwrap(), &NEWS) && tour::for_version("0.6.0").is_none());
+}

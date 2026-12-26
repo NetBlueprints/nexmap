@@ -49,6 +49,7 @@ use crate::{
     overlay::Dismissed,
     rack::Offer,
     theme::{MONO, Signal},
+    tour::{mark, marked},
     ui::{Tone, eyebrow},
 };
 
@@ -368,6 +369,14 @@ impl Workbench {
                 self.panel.update(cx, |panel, cx| panel.set_shown(open, cx));
             }
             cx.notify();
+        }
+    }
+
+    /// Opens the library, and closes the inspector if there is room for only one.
+    pub(super) fn open_left(&mut self, alone: bool, cx: &mut Context<Self>) {
+        self.show(Side::Left, true, cx);
+        if alone {
+            self.show(Side::Right, false, cx);
         }
     }
 
@@ -784,67 +793,81 @@ impl Workbench {
                     .accessibility_label("Find a device")
                     .on_click(cx.listener(|this, _, window, cx| this.find(window, cx))),
             )
-            .child(icon_button("more", Icon::More, "More").dropdown_menu_with_anchor(Anchor::TopRight, {
-                let this = cx.entity();
-                let focus = self.canvas.focus_handle(cx);
-                let snap = self.canvas.read(cx).grid_snap;
-                let hides = self.session.read(cx).hides_rack_gear();
-                move |menu, _, _| {
-                    let open = |tab: Tab| {
-                        let this = this.clone();
-                        move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-                            this.update(cx, |this, cx| this.open_tab(tab, cx));
-                        }
-                    };
-                    menu.action_context(focus.clone())
-                        .min_w(px(220.))
-                        .item(
-                            PopupMenuItem::new("Edit as text")
-                                .icon(icon(Icon::Terminal))
-                                .on_click(open(Tab::Text)),
-                        )
-                        .item(
-                            PopupMenuItem::new("Compare versions")
-                                .icon(icon(Icon::Compare))
-                                .on_click(open(Tab::Compare)),
-                        )
-                        .separator()
-                        .menu_with_icon("Assign addresses", icon(Icon::Address), Box::new(AssignAddresses))
-                        .menu_with_icon("Arrange in rows", icon(Icon::Topology), Box::new(ArrangeInRows))
-                        .menu_with_icon("Tidy by site", icon(Icon::Tidy), Box::new(TidyBySite))
-                        .menu_with_icon("Overview of sites", icon(Icon::Location), Box::new(ShowSites))
-                        .item(
-                            PopupMenuItem::new("Show rack-only gear")
-                                .checked(!hides)
-                                .action(Box::new(ToggleRackGear)),
-                        )
-                        .item(
-                            PopupMenuItem::new("Snap to grid").checked(snap).action(Box::new(ToggleGridSnap)),
-                        )
-                        .separator()
-                        .menu_with_icon("Present", icon(Icon::Fullscreen), Box::new(keys::Present))
-                        .menu_with_icon("Topology outline", icon(Icon::Docs), Box::new(keys::ShowOutline))
-                        .menu_with_icon("Import", icon(Icon::Import), Box::new(Import))
-                        .menu_with_icon("Version history", icon(Icon::History), Box::new(keys::ShowHistory))
-                        .separator()
-                        .menu_with_icon("Commands", icon(Icon::Search), Box::new(keys::OpenPalette))
-                        .menu_with_icon("Settings", icon(Icon::Settings), Box::new(keys::OpenSettings))
-                        .menu_with_icon("Read the guide", icon(Icon::External), Box::new(keys::ReadGuide))
-                        .menu_with_icon(
-                            "Keyboard shortcuts",
-                            icon(Icon::Keyboard),
-                            Box::new(keys::ShowShortcuts),
-                        )
-                        .menu_with_icon("Glossary", icon(Icon::Docs), Box::new(keys::ShowGlossary))
-                        .menu_with_icon("What's new", icon(Icon::Star), Box::new(keys::ShowNews))
-                        .menu_with_icon(
-                            "Report a problem",
-                            icon(Icon::Warning),
-                            Box::new(keys::ReportProblem),
-                        )
-                        .menu_with_icon("About NexMap", icon(Icon::Info), Box::new(keys::ShowAbout))
-                }
-            }))
+            .child(marked(
+                "more",
+                icon_button("more", Icon::More, "More").dropdown_menu_with_anchor(Anchor::TopRight, {
+                    let this = cx.entity();
+                    let focus = self.canvas.focus_handle(cx);
+                    let snap = self.canvas.read(cx).grid_snap;
+                    let hides = self.session.read(cx).hides_rack_gear();
+                    move |menu, _, _| {
+                        let open = |tab: Tab| {
+                            let this = this.clone();
+                            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                                this.update(cx, |this, cx| this.open_tab(tab, cx));
+                            }
+                        };
+                        menu.action_context(focus.clone())
+                            .min_w(px(220.))
+                            .item(
+                                PopupMenuItem::new("Edit as text")
+                                    .icon(icon(Icon::Terminal))
+                                    .on_click(open(Tab::Text)),
+                            )
+                            .item(
+                                PopupMenuItem::new("Compare versions")
+                                    .icon(icon(Icon::Compare))
+                                    .on_click(open(Tab::Compare)),
+                            )
+                            .separator()
+                            .menu_with_icon(
+                                "Assign addresses",
+                                icon(Icon::Address),
+                                Box::new(AssignAddresses),
+                            )
+                            .menu_with_icon("Arrange in rows", icon(Icon::Topology), Box::new(ArrangeInRows))
+                            .menu_with_icon("Tidy by site", icon(Icon::Tidy), Box::new(TidyBySite))
+                            .menu_with_icon("Overview of sites", icon(Icon::Location), Box::new(ShowSites))
+                            .item(
+                                PopupMenuItem::new("Show rack-only gear")
+                                    .checked(!hides)
+                                    .action(Box::new(ToggleRackGear)),
+                            )
+                            .item(
+                                PopupMenuItem::new("Snap to grid")
+                                    .checked(snap)
+                                    .action(Box::new(ToggleGridSnap)),
+                            )
+                            .separator()
+                            .menu_with_icon("Present", icon(Icon::Fullscreen), Box::new(keys::Present))
+                            .menu_with_icon("Topology outline", icon(Icon::Docs), Box::new(keys::ShowOutline))
+                            .menu_with_icon("Import", icon(Icon::Import), Box::new(Import))
+                            .menu_with_icon(
+                                "Version history",
+                                icon(Icon::History),
+                                Box::new(keys::ShowHistory),
+                            )
+                            .separator()
+                            .menu_with_icon("Commands", icon(Icon::Search), Box::new(keys::OpenPalette))
+                            .menu_with_icon("Settings", icon(Icon::Settings), Box::new(keys::OpenSettings))
+                            .menu_with_icon("Take the tour", icon(Icon::Star), Box::new(keys::TakeTour))
+                            .menu_with_icon("Read the guide", icon(Icon::External), Box::new(keys::ReadGuide))
+                            .menu_with_icon(
+                                "Keyboard shortcuts",
+                                icon(Icon::Keyboard),
+                                Box::new(keys::ShowShortcuts),
+                            )
+                            .menu_with_icon("Glossary", icon(Icon::Docs), Box::new(keys::ShowGlossary))
+                            .menu_with_icon("What's new", icon(Icon::Star), Box::new(keys::ShowNews))
+                            .menu_with_icon(
+                                "Report a problem",
+                                icon(Icon::Warning),
+                                Box::new(keys::ReportProblem),
+                            )
+                            .menu_with_icon("About NexMap", icon(Icon::Info), Box::new(keys::ShowAbout))
+                    }
+                }),
+            ))
             .child(
                 Button::new("export")
                     .outline()
@@ -870,10 +893,11 @@ impl Workbench {
                     ("inspector", Icon::SidebarRight, "Inspector", Side::Right, self.right.open),
                 ]
                 .map(|(id, glyph, name, side, open)| {
-                    icon_button(id, glyph, name)
+                    let button = icon_button(id, glyph, name)
                         .selected(open)
                         .toggled(open)
-                        .on_click(cx.listener(move |this, _, _, cx| this.toggle(side, cx)))
+                        .on_click(cx.listener(move |this, _, _, cx| this.toggle(side, cx)));
+                    marked(id, button)
                 }),
             )
     }
@@ -984,6 +1008,8 @@ impl Workbench {
             .child(
                 div()
                     .id("issues")
+                    .relative()
+                    .child(mark("issues"))
                     .tab_index(0)
                     .role(Role::Button)
                     .aria_label(format!("{issues}. Show what was found"))
@@ -1131,7 +1157,7 @@ impl Workbench {
         )
     }
 
-    fn settle(&mut self, window: &Window) {
+    pub(super) fn settle(&mut self, window: &Window) {
         if self.settled {
             return;
         }
@@ -1175,6 +1201,8 @@ impl Render for Workbench {
                     .flex_1()
                     .min_h_0()
                     .child(self.canvas.clone())
+                    .child(mark("tour-stage"))
+                    .when(drawing, |el| el.child(self.tour_marks(cx)))
                     .children(self.lesson_card(cx).filter(|_| drawing))
                     .children(self.overview.as_ref().map(|(overview, _)| overview.clone()))
                     .on_drop(cx.listener(|this, carried: &Carried, window, cx| {

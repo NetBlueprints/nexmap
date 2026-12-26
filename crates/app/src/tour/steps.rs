@@ -1,0 +1,380 @@
+//! What the tours say, and what they wait for.
+
+use std::collections::HashMap;
+
+use nexmap_model::{Document, Id, PortRef, Rack};
+use nexmap_plan::templates;
+use nexmap_rack::{
+    Side as Face,
+    cabling::{DEFAULT_COLOUR, connect},
+    catalogue::{gear, rack_kind},
+    gear::is_pdu,
+    joining,
+    parts::own_side,
+    placement::mount_new,
+    rooms,
+};
+
+use super::{Stands, Step, Tour, Try, run};
+use crate::shell::Side;
+
+const LIBRARY: &[&str] = &["library-switch", "library"];
+const RACK_LIBRARY: &[&str] = &["rack-library", "rack-library-toggle"];
+
+/// For the first design.
+pub static DIAGRAM: Tour = Tour {
+    key: "diagram",
+    name: "Welcome to NexMap",
+    side: Side::Diagram,
+    sample: || sample(templates::build("home")),
+    steps: &[
+        Step {
+            at: &["tour-device"],
+            stands: Stands::Left,
+            title: "Here is a network to begin with",
+            text: "It is yours to change, and Undo takes anything back.",
+            try_it: Some(Try {
+                words: "Click this one to see all about it on the right.",
+                done: |was, now| now.selected > 0 && was.selected == 0,
+                act: run::choose_device,
+                reply: "There it is, on the right: its name, its address and its ports.",
+            }),
+            ready: Some(run::choose_nothing),
+            in_parts: false,
+        },
+        Step {
+            at: LIBRARY,
+            stands: Stands::Beside,
+            title: "Add something",
+            text: "Everything you can draw is in this list.",
+            try_it: Some(Try {
+                words: "Drag a switch onto the drawing.",
+                done: |was, now| now.devices > was.devices,
+                act: run::add_switch,
+                reply: "Nicely placed.",
+            }),
+            ready: Some(run::open_library),
+            in_parts: false,
+        },
+        Step {
+            at: &["connect"],
+            stands: Stands::Away,
+            title: "Plug it in",
+            text: "Links are drawn with this tool, or with the key C.",
+            try_it: Some(Try {
+                words: "Choose it, then drag from one device to another.",
+                done: |was, now| now.links > was.links,
+                act: run::link_devices,
+                reply: "Connected.",
+            }),
+            ready: Some(run::leave_test),
+            in_parts: false,
+        },
+        Step {
+            at: &["issues"],
+            stands: Stands::Beside,
+            title: "NexMap checks while you draw",
+            text: "What it finds is counted here, often with a button that puts it right.",
+            try_it: Some(Try {
+                words: "Click it to see the list.",
+                done: |was, now| now.checks_open && !was.checks_open,
+                act: run::open_checks,
+                reply: "Each line leads to what it is about.",
+            }),
+            ready: Some(run::close_checks),
+            in_parts: false,
+        },
+        Step {
+            at: &["test"],
+            stands: Stands::Away,
+            title: "Break something, safely",
+            text: "A test shows who is cut off when a device fails.",
+            try_it: Some(Try {
+                words: "Choose Test, then click a device to switch it off.",
+                done: |was, now| now.failed > was.failed,
+                act: run::fail_device,
+                reply: "Whatever turned red has lost its way out. Good to know beforehand.",
+            }),
+            ready: Some(run::close_checks),
+            in_parts: false,
+        },
+        Step {
+            at: &["more"],
+            stands: Stands::Beside,
+            title: "You know your way around",
+            text: "Everything else is in here, or a few letters away with Search and commands, and so is this tour.",
+            try_it: None,
+            ready: Some(run::leave_test),
+            in_parts: false,
+        },
+    ],
+};
+
+/// For the first time in the racks.
+pub static RACKS: Tour = Tour {
+    key: "racks",
+    name: "Welcome to the racks",
+    side: Side::Racks,
+    sample: || sample(rooms::room("home-lab").map(|r| r.document(Default::default()))),
+    steps: &[
+        Step {
+            at: &["tour-gear"],
+            stands: Stands::Left,
+            title: "This is a rack, seen from the front",
+            text: "Gear can be dragged to another place, and it only goes where it fits.",
+            try_it: Some(Try {
+                words: "Click this one to see what it is.",
+                done: |was, now| now.selected > 0 && was.selected == 0,
+                act: run::choose_gear,
+                reply: "What it is, its power and its ports are on the right.",
+            }),
+            ready: Some(run::choose_nothing),
+            in_parts: false,
+        },
+        Step {
+            at: RACK_LIBRARY,
+            stands: Stands::Away,
+            title: "Put something in",
+            text: "The free places light up while you carry it.",
+            try_it: Some(Try {
+                words: "Drag something one unit high from this list into the rack.",
+                done: |was, now| now.devices > was.devices,
+                act: run::mount_gear,
+                reply: "It fits.",
+            }),
+            ready: Some(run::open_rack_library),
+            in_parts: false,
+        },
+        Step {
+            at: &["rack-cable-tool"],
+            stands: Stands::Away,
+            title: "Now the cables",
+            text: "With this tool, or the key W, every port is a place to begin.",
+            try_it: Some(Try {
+                words: "Choose it, then drag from one port to another.",
+                done: |was, now| now.cables > was.cables,
+                act: run::cable_ports,
+                reply: "Plugged in, with a length that reaches.",
+            }),
+            ready: None,
+            in_parts: false,
+        },
+        Step {
+            at: &["rack-side"],
+            stands: Stands::Away,
+            title: "Walk round to the back",
+            text: "That is where the power supplies are, and most of the mess.",
+            try_it: Some(Try {
+                words: "Choose Rear, or press F.",
+                done: |was, now| now.from_behind != was.from_behind,
+                act: run::flip_rack,
+                reply: "Much tidier than in real life.",
+            }),
+            ready: Some(run::drop_cable_tool),
+            in_parts: false,
+        },
+        Step {
+            at: &["rack-feeds"],
+            stands: Stands::Away,
+            title: "Pull the plug",
+            text: "NexMap shows what goes dark when a power feed fails.",
+            try_it: Some(Try {
+                words: "Let feed A fail. Nothing real is harmed.",
+                done: |was, now| now.feed_failed && !was.feed_failed,
+                act: run::fail_feed,
+                reply: "What went dark needs a second supply, or a second feed.",
+            }),
+            ready: Some(run::mend_feed),
+            in_parts: false,
+        },
+        Step {
+            at: &["rack-commands"],
+            stands: Stands::Beside,
+            title: "The rack is yours",
+            text: "Everything else is in here, or a few letters away with Search and commands, and so is this tour.",
+            try_it: None,
+            ready: Some(run::mend_feed),
+            in_parts: false,
+        },
+    ],
+};
+
+/// What came with 0.5.0.
+pub static NEWS: Tour = Tour {
+    key: "news-0.5.0",
+    name: "New in 0.5.0",
+    side: Side::Racks,
+    sample: news_sample,
+    steps: &[
+        Step {
+            at: &["tour-chosen"],
+            stands: Stands::Away,
+            title: "See what a device is made of",
+            text: "This is a sample to play with, so nothing here touches your own designs.",
+            try_it: Some(Try {
+                words: "Press E to open the ports and parts of this server.",
+                done: |was, now| now.parts_open && !was.parts_open,
+                act: run::open_parts,
+                reply: "Here are its front and its back.",
+            }),
+            ready: Some(run::choose_server),
+            in_parts: false,
+        },
+        Step {
+            at: &["parts-list", "parts-side"],
+            stands: Stands::Left,
+            title: "Build it like the real one",
+            text: "Supplies, cards and ports go on the front and the back, and can be dragged about.",
+            try_it: Some(Try {
+                words: "Choose any part from this list.",
+                done: |was, now| now.parts > was.parts,
+                act: run::add_part,
+                reply: "It is on the device at once, and Undo takes it off.",
+            }),
+            ready: Some(run::open_parts),
+            in_parts: true,
+        },
+        Step {
+            at: &["tour-port"],
+            stands: Stands::Away,
+            title: "Two ports that do not match",
+            text: "The one in the ring takes a module, and a plain network cable does not go in by itself.",
+            try_it: Some(Try {
+                words: "Press W, then drag from it to a network port on another device.",
+                done: |was, now| now.asking || now.cables > was.cables,
+                act: run::join_unlike_ports,
+                reply: "And here comes the question.",
+            }),
+            ready: Some(run::close_parts),
+            in_parts: false,
+        },
+        Step {
+            at: &["rack-question"],
+            stands: Stands::Beside,
+            title: "NexMap asks what goes in between",
+            text: "What you choose is in the materials too, so nobody finds out on the day.",
+            try_it: Some(Try {
+                words: "Take the first answer, or another you like better.",
+                done: |was, now| now.cables > was.cables && !now.asking,
+                act: run::answer_question,
+                reply: "Done, and the module is on the list of materials.",
+            }),
+            ready: Some(run::join_unlike_ports),
+            in_parts: false,
+        },
+        Step {
+            at: &["rack-kinds", "rack-kinds-open"],
+            stands: Stands::Beside,
+            title: "Every kind of cable looks like itself",
+            text: "The key names those in view, and shows, dims or hides each.",
+            try_it: Some(Try {
+                words: "Press K to open it.",
+                done: |was, now| now.key_open && !was.key_open,
+                act: run::open_key,
+                reply: "Press the eye beside a kind to dim it, or again to hide it.",
+            }),
+            ready: Some(run::close_key),
+            in_parts: false,
+        },
+    ],
+};
+
+/// Every tour there is.
+pub fn all() -> [&'static Tour; 3] {
+    [&DIAGRAM, &RACKS, &NEWS]
+}
+
+/// The tour of what a version brought, if it has one. Fixes in between change nothing.
+pub fn for_version(version: &str) -> Option<&'static Tour> {
+    version.starts_with("0.5.").then_some(&NEWS)
+}
+
+const SAMPLE: &str = "A sample to try";
+
+fn sample(ready: Option<Document>) -> Document {
+    let mut document = ready.unwrap_or_else(|| Document::new(SAMPLE));
+    document.project.name = SAMPLE.into();
+    document
+}
+
+/// A small rack with cables of several kinds, and ports that do not go together.
+pub fn news_sample() -> Document {
+    let mut document = Document::new(SAMPLE);
+    let Some(kind) = rack_kind("std-24u-deep") else { return document };
+    let rack = Rack { ru_height: 10, order: Some(0.), ..kind.rack("Sample rack") };
+    let id = rack.id.clone();
+    document.racks.insert(rack);
+    let mut made: HashMap<&str, Id> = HashMap::new();
+    for (ru, key, name) in [
+        (10, "patch-24", "patch-01"),
+        (9, "cable-mgr", "cm-01"),
+        (8, "sw-24-up", "access-01"),
+        (7, "sw-24-up", "access-02"),
+        (6, "sw-24-sfp", "core-01"),
+        (5, "firewall", "fw-01"),
+        (3, "server-2u", "app-01"),
+        (1, "ups-1u", "ups-01"),
+    ] {
+        let Some(gear) = gear(key) else { continue };
+        if let Ok(device) = mount_new(&mut document, gear, id.as_str(), &gear.slot(ru, gear.span)) {
+            document.devices.update(device.as_str(), |d| d.name = name.into());
+            made.insert(name, device);
+        }
+    }
+    let port = |document: &Document, (name, index): (&str, usize)| {
+        let device = document.devices.get(made.get(name)?.as_str())?;
+        Some(PortRef { device_id: device.id.clone(), iface_id: device.interfaces.get(index)?.id.clone() })
+    };
+    // Where glass runs, both ends have a module.
+    for (name, index) in [("core-01", 2), ("access-02", 24)] {
+        if let Some(at) = port(&document, (name, index)) {
+            joining::set_module(&mut document, &at, Some("10gbase-sr"));
+        }
+    }
+    for (a, b) in [
+        (("patch-01", 0), ("access-01", 0)),
+        (("patch-01", 1), ("access-01", 1)),
+        (("patch-01", 2), ("access-01", 2)),
+        (("patch-01", 3), ("access-01", 3)),
+        (("fw-01", 1), ("access-01", 23)),
+        (("access-01", 24), ("core-01", 0)),
+        (("access-02", 24), ("core-01", 2)),
+    ] {
+        if let (Some(a), Some(b)) = (port(&document, a), port(&document, b)) {
+            let _ = connect(&mut document, a, b, DEFAULT_COLOUR, Default::default());
+        }
+    }
+    let all: Vec<Id> = document.rack_cables.ids().cloned().collect();
+    joining::colour_by_kind(&mut document, &all, &joining::usual_colours());
+    document
+}
+
+/// Two free ports on the front of different devices that take something in between, for the
+/// person to join. The first is the one that takes a module.
+pub fn unlike_ports(document: &Document) -> Option<(PortRef, PortRef)> {
+    use nexmap_engine::fit::{Answer, Connector, connector};
+    let used = nexmap_rack::cabling::used_ports(document);
+    let mut cages = Vec::new();
+    let mut plain = Vec::new();
+    for device in document.devices.iter().filter(|d| d.rack_id.is_some() && !is_pdu(d)) {
+        for port in device.interfaces.iter().filter(|p| own_side(device, p) == Face::Front) {
+            let at = PortRef { device_id: device.id.clone(), iface_id: port.id.clone() };
+            if used.contains(&at) {
+                continue;
+            }
+            match connector(device, port) {
+                Connector::Cage(_) => cages.push(at),
+                Connector::Rj45 | Connector::Network { .. } => plain.push(at),
+                _ => {}
+            }
+        }
+    }
+    cages.iter().find_map(|a| {
+        let other = plain.iter().find(|b| {
+            let needs =
+                |answer| matches!(answer, Answer::Between(b) if b.case.is_needed() && !b.ways.is_empty());
+            b.device_id != a.device_id && needs(joining::ask(document, a, b, Default::default()))
+        });
+        other.map(|b| (a.clone(), b.clone()))
+    })
+}

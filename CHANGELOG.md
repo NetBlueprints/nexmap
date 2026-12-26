@@ -53,6 +53,16 @@ Ports and parts as they are in life, and cables that say what they are.
 - **Ports from NetBox** come in from its JSON too, also console, power, front and rear ports.
 - Imported links use the ports they name.
 
+### A warmer welcome
+
+- **The opening plays by itself**, in four seconds and without a sound, and asks two things in
+  place of four. Enter, Enter, Enter gets you to work.
+- **A short tour** in your first design, and one in the racks: a few cards that point at the real
+  thing, with something to try. It never blocks, Escape ends it, and **Take the tour** in the help
+  shows it again.
+- **Show me**, in the window with what is new, goes through ports and parts, what goes in between
+  two ports and the key of the cables, on a sample that is thrown away afterwards.
+
 ### Updates
 
 - **On Linux, the question for your password** says that NexMap wants to install its new version,
@@ -65,6 +75,11 @@ NexMap 0.3.0 to 0.4.0 open a design with parts and keep all of it, without showi
 
 ### Fixed
 
+- The first questions kept a computer without a graphics card busy, and so did every blinking text
+  cursor.
+- In the opening, Enter on **Back** went forward, and the answers could not be chosen from the
+  keyboard.
+- With large text in a small window, **Export** and **Save** were outside the bar of the racks.
 - Two ready-made rooms had copper ports cabled straight to SFP+ ports. They now have the right
   uplinks.
 - A stack is one switch, so its cables are no longer called a loop. Nor are console and USB

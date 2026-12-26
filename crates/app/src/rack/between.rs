@@ -518,6 +518,7 @@ impl RackDesigner {
                         .border_color(border)
                         .bg(popover)
                         .shadow_lg()
+                        .child(crate::tour::mark("rack-question"))
                         .child(
                             div()
                                 .flex()

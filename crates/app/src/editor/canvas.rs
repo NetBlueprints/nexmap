@@ -1082,6 +1082,11 @@ impl Canvas {
         }
     }
 
+    /// Something is in the hand: a device, a link, a corner, or the drawing itself.
+    pub(super) fn is_dragging(&self) -> bool {
+        !matches!(self.gesture, Gesture::None)
+    }
+
     pub fn is_stress_testing(&self) -> bool {
         self.stress.is_some()
     }

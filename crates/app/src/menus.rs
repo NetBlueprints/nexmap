@@ -239,11 +239,13 @@ pub fn menus(scope: Scope, alone: bool) -> Vec<Menu> {
     );
     all.push(Menu::new("Help").items([
         item("Read the Guide", Box::new(k::ReadGuide)),
+        item("Take the Tour", Box::new(k::TakeTour)),
         rule(),
         item("Keyboard Shortcuts", Box::new(k::ShowShortcuts)),
         item("Glossary", Box::new(k::ShowGlossary)),
         rule(),
         item("What's New", Box::new(k::ShowNews)),
+        item("Tour of What's New", Box::new(k::TourNews)),
         item("Report a Problem\u{2026}", Box::new(k::ReportProblem)),
     ]));
     all

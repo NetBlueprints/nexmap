@@ -27,6 +27,7 @@ pub mod shell;
 pub mod start;
 pub mod store;
 pub mod theme;
+pub mod tour;
 pub mod transfer;
 pub mod ui;
 pub mod updates;

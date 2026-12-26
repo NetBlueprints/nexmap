@@ -59,14 +59,14 @@ If you use a mouse with a wheel, **Zooms** may suit you better.
 | **Your name** | Shown on this computer, and on the blueprints, PDFs, documentation and install packets you export. It is never sent anywhere. Leave it empty if you like. |
 | **Library folder** | New projects are saved here. **Choose...** picks another folder. No files are moved: projects in the old folder stay in your library, where they are. |
 | **Settings file** | See the next part. |
-| **The opening** | **Play it** shows the first-launch sequence again. Your projects stay as they are. |
+| **The opening** | **Play it** shows the first-launch sequence again, with its sounds. It asks nothing, and your projects stay as they are. |
 
 ### Take your settings to another computer
 
 - **Save settings to a file** writes them to `nexmap-settings.json`.
 - **Read settings from a file** uses such a file. **Put back** returns to what you had.
 
-Your name, the library folder and whether to look for new versions stay out of the file. They belong to one computer. Your shortcuts are in it.
+Your name, the library folder, whether to look for new versions and which tours you have seen stay out of the file. They belong to one computer. Your shortcuts are in it.
 
 ## New versions
 

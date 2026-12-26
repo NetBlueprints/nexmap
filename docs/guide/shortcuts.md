@@ -38,6 +38,8 @@ These work on every screen. Those about a project need one to be open.
 | Change between light and dark | - | - |
 | Turn sound on or off | - | - |
 | Full screen | <kbd>F11</kbd> | <kbd>F11</kbd> |
+| Take the tour | - | - |
+| Tour of what's new | - | - |
 | Read the guide | - | - |
 | Keyboard shortcuts | <kbd>F1</kbd> or <kbd>?</kbd> | <kbd>F1</kbd> or <kbd>?</kbd> |
 | Glossary | - | - |

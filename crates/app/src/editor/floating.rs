@@ -32,6 +32,7 @@ use super::{
 use crate::{
     assets::icon,
     theme::{MONO, Signal},
+    tour::marked,
     ui::{Tone, eyebrow},
 };
 
@@ -140,7 +141,12 @@ impl Canvas {
             .p_1()
             .children(tools.map(|(id, glyph, name, which, action)| {
                 let on = tool == which && !testing;
-                self.act(id, glyph, name, action).disabled(testing).when(on, |b| b.primary()).toggled(on)
+                let button =
+                    self.act(id, glyph, name, action).disabled(testing).when(on, |b| b.primary()).toggled(on);
+                match which {
+                    Tool::Connect => marked("connect", button).into_any_element(),
+                    _ => button.into_any_element(),
+                }
             }))
             .child(rule(cx))
             .child(
@@ -180,12 +186,13 @@ impl Canvas {
                     }),
             )
             .child(rule(cx))
-            .child(
+            .child(marked(
+                "test",
                 self.act("test", Icon::StressTest, "Stress test", Box::new(ToggleStressTest))
                     .when(roomy, |b| b.label("Test"))
                     .when(testing, |b| b.primary())
                     .toggled(testing),
-            );
+            ));
         div().absolute().top_3().left_0().right_0().flex().justify_center().child(strip).into_any_element()
     }
 

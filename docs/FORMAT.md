@@ -141,6 +141,8 @@ file, and again whenever the file is not the one it was worked out from. So vers
 not know these rows, 0.3.0 and before, lose nothing by them and need no new step. **Settings**
 have a form of their own, with `FORM` and `STEPS` in
 [`values.rs`](../crates/app/src/settings/values.rs), and `minReader` works for them too.
+They also say which tours were shown. Settings that do not say so are from someone who knew
+NexMap before it had any.
 Tests guard both in the same way and say what to do. **The password envelope** has
 `VERSION` in [`vault.rs`](../crates/library/src/vault.rs): a new one must go on reading
 the old.
