@@ -1717,10 +1717,12 @@ impl Inspector {
                 .gap_2()
                 .children(shown)
                 .when(!organisation.is_empty(), |el| {
-                    el.child(div().text_xs().text_color(muted).child(organisation))
+                    // A file from elsewhere can have any length of it.
+                    el.child(div().w_full().text_xs().text_color(muted).line_clamp(2).child(organisation))
                 })
                 .child(
                     Button::new("edit-logo")
+                        .debug_selector(|| "edit-logo".into())
                         .outline()
                         .small()
                         .label(if document.has_logo() { "Change the logo" } else { "Add a logo" })

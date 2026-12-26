@@ -19,7 +19,7 @@ use nexmap_app::{
 };
 use nexmap_images::worker;
 use nexmap_library::{Library, NewProject, Places};
-use nexmap_model::{Document, LogoSide, load};
+use nexmap_model::{Document, LogoSide, Logos, load};
 use nexmap_plan::templates;
 
 const LIGHT: &[u8] = include_bytes!("../../images/tests/pictures/kestrel-light.svg");
@@ -276,6 +276,21 @@ fn the_logo_of_new_projects_is_shown_and_stopped_from_any_project(cx: &mut TestA
     cx.dispatch_action(EditLogo);
     settle(cx);
     assert!(cx.debug_bounds("logo-usual-stop").is_none());
+}
+
+#[gpui_kit::test]
+fn a_name_without_end_leaves_the_rest_of_the_inspector_in_its_place(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx);
+    let session = bench.shell.read_with(cx, |shell, _| shell.project().cloned()).unwrap();
+    let session = session.read_with(cx, |project, _| project.session.clone());
+    let mut top = |name: String| {
+        let logos = Logos { organisation: name, ..Logos::default() };
+        session.update(cx, |session, cx| session.edit("Logo", cx, |d| d.set_logos(&logos)));
+        settle(cx);
+        cx.debug_bounds("edit-logo").unwrap().top()
+    };
+    let short = top("Kestrel".into());
+    assert!(top("W".repeat(5000)) < short + px(40.));
 }
 
 #[gpui_kit::test]
