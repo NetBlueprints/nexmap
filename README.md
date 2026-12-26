@@ -1,6 +1,25 @@
 <p align="center"><img src="packaging/icon.svg" width="88" alt=""></p>
 <h1 align="center">NexMap</h1>
+<h3 align="center">Free, open source network design and rack planning software</h3>
 <p align="center">Draw your network. See it think.</p>
+
+<p align="center">
+  <a href="https://github.com/NetBlueprints/nexmap/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/NetBlueprints/nexmap?style=flat-square&color=2f6bff&label=release"></a>
+  <a href="https://github.com/NetBlueprints/nexmap/actions/workflows/ci.yml"><img alt="Build and test" src="https://img.shields.io/github/actions/workflow/status/NetBlueprints/nexmap/ci.yml?branch=main&style=flat-square&label=tests"></a>
+  <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-0bb4d4?style=flat-square"></a>
+  <a href="#get-it"><img alt="For Windows, macOS and Linux" src="https://img.shields.io/badge/for-Windows%20%7C%20macOS%20%7C%20Linux-555555?style=flat-square"></a>
+  <a href="https://apps.microsoft.com/detail/9n696c7gwktl"><img alt="In the Microsoft Store" src="https://img.shields.io/badge/Microsoft%20Store-get%20it-0078d4?style=flat-square"></a>
+  <img alt="Works offline, no account" src="https://img.shields.io/badge/works%20offline-no%20account-7a5cff?style=flat-square">
+  <img alt="Written in Rust" src="https://img.shields.io/badge/written%20in-Rust-b7410e?style=flat-square">
+</p>
+
+<p align="center">
+  <a href="#get-it"><b>Download</b></a> ·
+  <a href="https://nexmap.xyz/app/">Try it in the browser</a> ·
+  <a href="https://nexmap.xyz/docs/desktop/films/">Watch the films</a> ·
+  <a href="https://nexmap.xyz/docs/desktop/">Guide</a> ·
+  <a href="https://nexmap.xyz/">Website</a>
+</p>
 
 <p align="center">
   <picture>
@@ -9,9 +28,16 @@
   </picture>
 </p>
 
-NexMap is a free desktop app for designing networks and server racks on Linux,
-macOS and Windows. It understands what you draw: it checks addresses, finds
-single points of failure and shows what would break, while you work.
+NexMap is a free network diagram and server rack designer for Windows, macOS and
+Linux. It understands what you draw: it checks addresses, finds single points of
+failure and shows what would break, while you work. It is for a home lab as well as an
+office or a data centre, and it works without an account or a connection.
+
+| Draw | Check | Hand over |
+| --- | --- | --- |
+| Network diagrams, flat, in 3D or as a blueprint | Clashing addresses, subnets and VLANs | PDF, PNG, SVG and interactive HTML |
+| Server racks with real ports, cables and power | Single points of failure, and what a failure takes down | Cable labels, parts lists and full documentation |
+| From Visio, draw.io, spreadsheets, NetBox or the output of your switches | Rules you write in plain words | Starter configurations for your devices |
 
 > [!IMPORTANT]
 > NexMap is new and has not reached version 1.0. Keep copies of work you care about.
@@ -76,6 +102,24 @@ scans, or what your switches print.
 It also checks rules you write in plain words and can fix what breaks them, traces
 whether one device can reach another, plans subnets, compares versions, and draws
 your network flat, in 3D or as a blueprint.
+
+## Questions people ask
+
+**Is NexMap really free?** Yes. It is open source under the MIT licence. There is no paid
+version, no trial and no account.
+
+**Does it work offline?** Yes. Your designs are files on your own computer, and nothing is
+uploaded.
+
+**Can it open my Visio or draw.io diagrams?** It imports `.vsdx` and draw.io files, and also
+spreadsheets, NetBox exports, network scans and what your switches print. The guide says
+[what each import brings along](docs/guide/import.md).
+
+**Does it scan or monitor my network?** No. It is for planning and documenting. It never
+connects to your devices.
+
+**Is there a version for the browser?** Yes, [the web app](https://nexmap.xyz/app/), with a
+[repository of its own](https://github.com/NetBlueprints/nexmap-web).
 
 ## Private by design
 
