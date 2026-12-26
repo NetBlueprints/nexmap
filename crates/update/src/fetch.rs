@@ -321,21 +321,14 @@ impl Client {
         match self.source {
             Source::Here(_) => config = config.proxy(None),
             Source::GitHub => {
-                // The system's own list, so that a workplace's certificate works too. What
-                // is fetched has to be signed whoever vouches for the connection.
-                let found = rustls_native_certs::load_native_certs();
-                let certs: Vec<_> =
-                    found.certs.iter().map(|c| Certificate::from_der(c.as_ref()).to_owned()).collect();
-                if certs.is_empty() {
-                    return Err(Error::NotSecure);
-                }
+                let roots = roots()?;
                 #[expect(
                     deprecated,
                     reason = "it cannot hide this from a future computer, and all of it is public"
                 )]
                 let provider = Arc::new(rustls::crypto::ring::default_provider());
                 let tls = TlsConfig::builder()
-                    .root_certs(RootCerts::new_with_certs(&certs))
+                    .root_certs(roots)
                     .unversioned_rustls_crypto_provider(provider)
                     .build();
                 config = config.https_only(true).tls_config(tls);
@@ -343,6 +336,19 @@ impl Client {
         }
         Ok(config.build().new_agent())
     }
+}
+
+/// Who may vouch for a connection: whoever the system trusts, so that a workplace's
+/// certificate works too. What is fetched has to be signed whoever does.
+fn roots() -> Result<RootCerts, Error> {
+    // A new Windows lists only a few, and adds the others as they are needed, so the list
+    // does not have GitHub's until something else has asked for it. Windows itself knows.
+    if cfg!(windows) {
+        return Ok(RootCerts::PlatformVerifier);
+    }
+    let found = rustls_native_certs::load_native_certs();
+    let certs: Vec<_> = found.certs.iter().map(|c| Certificate::from_der(c.as_ref()).to_owned()).collect();
+    if certs.is_empty() { Err(Error::NotSecure) } else { Ok(RootCerts::new_with_certs(&certs)) }
 }
 
 /// What went wrong with a connection, in terms a person can act on.

@@ -8,6 +8,7 @@ mod form;
 mod redact;
 #[cfg(feature = "frames")]
 mod shots;
+pub mod unopened;
 mod view;
 
 pub use facts::Facts;

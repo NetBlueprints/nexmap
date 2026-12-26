@@ -22,7 +22,7 @@ single points of failure and shows what would break, while you work.
 
 | System | File |
 | --- | --- |
-| Windows 10 or newer | `.exe` |
+| Windows 11, or Windows 10 from version 1803 | `.exe` |
 | macOS 15 or newer, Apple silicon | `.dmg` |
 | Ubuntu, Debian, Mint, Pop!_OS | `.deb` |
 | Fedora, openSUSE | `.rpm` |

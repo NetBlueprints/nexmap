@@ -59,6 +59,19 @@ Ports and parts as they are in life, and cables that say what they are.
   in place of a line of code. This starts with the update after this one. What you
   allow can only install a newer NexMap that its authors have signed.
 
+### Windows
+
+- At 200% scale on a small screen, a new window fits above the taskbar. Its lower edge was behind it.
+- On a computer without a graphics card, the questions at the first start no longer keep the
+  whole processor busy.
+- **NexMap never closes without a word.** If the graphics of the computer cannot be started, a
+  window of the system says so and opens the page that helps.
+- **Looking for new versions works on a new Windows.** It said that a secure connection could not
+  be made, until another program had been to GitHub.
+- **Installed apps** in Windows lists **NexMap**, and no longer has the version in its name.
+- The installer says so when Windows is too old. NexMap needs Windows 10 version 1803, from
+  2018, or newer.
+
 ### Put right
 
 - A stack is one switch, so its cables are no longer called a loop. Nor are console and USB
