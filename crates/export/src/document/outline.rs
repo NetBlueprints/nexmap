@@ -22,6 +22,7 @@ use crate::{
     Stamp,
     names::{filled, line, plural, plural_as, short},
     rules::{self, Status},
+    services,
 };
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -147,7 +148,8 @@ pub fn outline(document: &Document, stamp: impl Into<Stamp>) -> Outline {
         && document.links.is_empty()
         && document.subnets.is_empty()
         && document.vlans.is_empty()
-        && document.racks.is_empty();
+        && document.racks.is_empty()
+        && document.services.is_empty();
     let mut sections = Vec::new();
     if empty {
         let mut summary = Section::new("Summary");
@@ -165,6 +167,7 @@ pub fn outline(document: &Document, stamp: impl Into<Stamp>) -> Outline {
             sections.extend(health(document, &points));
         }
         sections.extend(inventory(document));
+        sections.extend(running(document));
         sections.extend(addresses(document));
         sections.extend(vlans(document));
         sections.extend(connections(document));
@@ -363,6 +366,40 @@ fn inventory(document: &Document) -> Option<Section> {
             ..Section::new(if place.is_empty() { "No location" } else { &place })
         })
         .collect();
+    Some(section)
+}
+
+/// What runs on the machines, how to look after it, and what stops the most.
+fn running(document: &Document) -> Option<Section> {
+    if document.services.is_empty() {
+        return None;
+    }
+    let mut section = Section::new("What runs here");
+    section.intro = "Each service: what it runs on, what it answers on, and what it needs.".into();
+    section.table = Table::new(&services::COLUMNS.map(|(title, _)| title), services::list(document));
+    let care = services::care(document);
+    if !care.is_empty() {
+        section.sections.push(Section {
+            intro: "Where the data is, how it is kept safe, and how to start the service again.".into(),
+            table: Table::new(&["Service", "Data", "Backup", "How to start it", "Notes"], care),
+            ..Section::new("Looking after it")
+        });
+    }
+    let people = services::people(document);
+    if !people.is_empty() {
+        section.sections.push(Section {
+            table: Table::new(&["Who", "How many", "Uses"], people),
+            ..Section::new("Who uses it")
+        });
+    }
+    let heavy = services::heaviest(document, 10);
+    if !heavy.is_empty() {
+        section.sections.push(Section {
+            intro: "Machines and services that take the most others with them when they stop.".into(),
+            table: Table::new(&["If this stops", "Services that stop too", "People who notice"], heavy),
+            ..Section::new("What stops the most")
+        });
+    }
     Some(section)
 }
 

@@ -4789,6 +4789,8 @@ dependencies = [
  "nexmap-picture",
  "nexmap-plan",
  "nexmap-rack",
+ "nexmap-running",
+ "nexmap-services",
  "pdf-writer",
  "qrcode",
  "resvg",

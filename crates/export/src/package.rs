@@ -14,6 +14,7 @@ use crate::{
     names::{self, line, plural},
     pages::{self, Pages, PdfOptions},
     progress, racks,
+    services::{self, PlanOptions},
     sheet::{Page, Paper},
 };
 
@@ -97,6 +98,12 @@ fn validation(document: &Document) -> String {
 /// The steps of [`handoff`], for telling how far along it is.
 const PARTS: usize = 6;
 
+/// Whether there is a diagram to hand over, and links to list. A design that is only
+/// racks, or only what runs, has none.
+pub fn has_diagram(document: &Document) -> bool {
+    !is_only_racks(document) && (document.services.is_empty() || document.is_drawn())
+}
+
 /// The whole project: the editable file, the diagram as SVG, PNG and PDF, the lists,
 /// the documentation, and for racks their drawings and install packet.
 pub fn handoff(document: &Document, options: &PackageOptions) -> Result<Export, ExportError> {
@@ -115,8 +122,7 @@ pub fn handoff(document: &Document, options: &PackageOptions) -> Result<Export, 
         notes.extend(export.notes);
         files.push((name.to_owned(), export.bytes));
     };
-    // A design that is only racks has no diagram to hand over, and no links to list.
-    let has_diagram = !is_only_racks(document);
+    let has_diagram = has_diagram(document);
     parts.next();
     if has_diagram {
         add("diagram.svg", diagram::svg(document, &diagram));
@@ -144,6 +150,17 @@ pub fn handoff(document: &Document, options: &PackageOptions) -> Result<Export, 
     }
     if has_diagram {
         add("links.csv", csv::links(document, &Scope::Whole));
+    }
+    if !document.services.is_empty() {
+        let plan = PlanOptions {
+            paper: options.paper,
+            date: diagram.date.clone(),
+            author: diagram.author.clone(),
+            ..PlanOptions::default()
+        };
+        add("services.csv", services::table(document));
+        add("services.svg", services::svg(document, &plan));
+        add("services.pdf", services::pdf(document, &plan));
     }
     if !document.invariants.is_empty() || !document.custom_rules.is_empty() {
         add("rules.csv", csv::rules(document));

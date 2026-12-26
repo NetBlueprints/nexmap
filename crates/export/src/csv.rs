@@ -41,6 +41,11 @@ fn file(document: &Document, suffix: &str, text: String) -> Export {
     }
 }
 
+/// A list made elsewhere, as a file.
+pub(crate) fn list(document: &Document, suffix: &str, titles: &[&str], rows: &[Vec<String>]) -> Export {
+    file(document, suffix, table(titles, rows.iter().map(|r| r.iter().map(String::as_str).collect())))
+}
+
 fn own(text: &Option<String>) -> &str {
     text.as_deref().unwrap_or_default()
 }
