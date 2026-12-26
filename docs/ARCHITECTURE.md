@@ -74,15 +74,16 @@ code decodes, stores or draws such a picture.
 3. Decoding happens in a process of its own: the app starts itself with `--read-picture`,
    first thing in `main`. It is ended after ten seconds, at 1.5 GB of memory (seen on Linux
    only), and when the dialog closes. Where no process can be started, a thread does it.
-4. Only pixels go on: upright, in sRGB, without empty margins, at most 2,048 on a side and
-   512 KB, as PNG or WebP.
+4. Only pixels go on: upright, in sRGB, without clear or white margins, at most 2,048 on a
+   side and 512 KB, as PNG or WebP. A coloured ground belongs to the picture.
 5. `nexmap-model` keeps a picture once, under the hash of its bytes, with a limit of 20 MB
    for a design. What nothing shows is left out of the file when it is written. The open
    design keeps it, as undo may need it, and shares it between steps.
 6. Reading back trusts nothing: kind, size and hash are checked again. What fails stays in
    the file and is not drawn. Opening a design decodes none.
 7. `crates/app/src/pictures.rs` keeps small copies for the screen, made aside, up to 64 MB,
-   and gives them back on the graphics card too. A frame never waits for one.
+   and gives them back on the graphics card too. A frame never waits for one. What is exported
+   as pixels has them made to the size they come out at, by `to_measure` in the same crate.
 
 A new thing with a picture refers to it by id, and adds itself to `pictures_shown` in
 `crates/model/src/pictures.rs`. Floor plans on the canvas are older, are kept as drawings,
