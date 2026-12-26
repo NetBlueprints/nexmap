@@ -139,6 +139,10 @@ pub fn outline(document: &Document, stamp: impl Into<Stamp>) -> Outline {
     if !author.is_empty() {
         subtitle.push_str(&format!(", by {author}"));
     }
+    let organisation = crate::logo::organisation(document);
+    if !organisation.is_empty() {
+        subtitle.push_str(&format!(", {organisation}"));
+    }
     let empty = document.devices.is_empty()
         && document.links.is_empty()
         && document.subnets.is_empty()

@@ -37,6 +37,7 @@ use crate::{
     home::{Home, HomeEvent},
     intro::{Finished, Intro, Place},
     keys::{CompareFile, GoHome, Save, ShowHistory},
+    logo::{self, Followed},
     origin,
     project::{self, OldCopies, OriginalKept, Project, SaveState, StateChanged},
     rack::{Changes, PartsEditor, RackDesigner, RackEvent, ShowChange},
@@ -83,6 +84,8 @@ pub(crate) struct Design {
     /// The design as it was when the person chose to leave without keeping it. Anything
     /// drawn after that is asked about again.
     given_up: Option<Box<Document>>,
+    /// Beside the name in the title bar.
+    logo: Box<Followed>,
     _events: Vec<Subscription>,
 }
 
@@ -149,12 +152,13 @@ impl Shell {
             let report = library.rescan().unwrap_or_default();
             let stored = settings::read(library)?;
             let made = library.setting(start::LAST)?;
+            let logo = library.setting(logo::KEPT)?;
             // The opening has no room to say it, so the first start after it does.
             let left_out = match stored.1 {
                 Some(_) => origin::not_told(library, &report).unwrap_or_default(),
                 None => Vec::new(),
             };
-            Ok((stored, left_out, made))
+            Ok((stored, left_out, made, logo))
         });
         cx.observe_window_appearance(window, |_, _, cx| settings::system_changed(cx)).detach();
         cx.observe_window_activation(window, |_, window, cx| {
@@ -166,9 +170,10 @@ impl Shell {
         cx.spawn_in(window, async move |this, cx| {
             let found = found.await;
             let _ = this.update_in(cx, |this, window, cx| match found {
-                Ok((stored, left_out, made)) if stored.1.is_some() => {
+                Ok((stored, left_out, made, logo)) if stored.1.is_some() => {
                     this.ready = true;
                     start::adopt(made.as_ref(), cx);
+                    logo::adopt(logo.as_ref(), cx);
                     settings::adopt(&stored, cx);
                     this.go_home(window, cx);
                     if settings::is_newer(&stored) {
@@ -574,6 +579,15 @@ impl Shell {
             HomeEvent::New => this.begin(None, window, cx),
             HomeEvent::Make(making) => this.begin(Some(*making), window, cx),
             HomeEvent::OpenFile => this.open_file(window, cx),
+            HomeEvent::Logo { project, name, logos } => {
+                this.open_logo_of(project.clone(), name.clone(), logos.clone(), window, cx);
+            }
+            // What went wrong is said behind the dialog, so that gives way.
+            HomeEvent::Refused => {
+                if this.logo_view().is_some() {
+                    this.uncover(window, cx);
+                }
+            }
             HomeEvent::Unclear(path) => this.join_if_ours(path.clone(), window, cx),
         });
         window.set_window_title("NexMap");
@@ -988,6 +1002,7 @@ impl Shell {
             showing: Side::Diagram,
             filing: Filing::default(),
             given_up: None,
+            logo: Box::default(),
             _events: events,
         });
         self.put_away();
@@ -1635,7 +1650,7 @@ fn close_anyway(shell: WeakEntity<Shell>, error: Error, window: &mut Window, cx:
 
 impl Shell {
     /// The middle of the title bar: which designer this is, and the way to the other.
-    fn name_bar(&self, cx: &mut Context<Self>) -> Div {
+    fn name_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let muted = cx.theme().muted_foreground;
         let bar = div()
             .flex_1()
@@ -1646,21 +1661,25 @@ impl Shell {
             .gap_2()
             .text_xs()
             .text_color(muted);
-        let design = match &self.stage {
+        let alone = self.alone(cx);
+        let design = match &mut self.stage {
             Stage::Design(design) => design,
             Stage::Home { .. } => return bar.child("NexMap"),
             // The opening introduces itself.
             Stage::Starting | Stage::Intro { .. } => return bar,
         };
-        let name = design.session.read(cx).document().project.name.clone();
-        let bar = bar.child(div().min_w_0().max_w(px(260.)).truncate().child(name));
+        let document = design.session.read(cx).document().clone();
+        let name = document.project.name.clone();
+        let logo = design.logo.badge("title-logo", &document, cx.theme().title_bar, (84., 20.), window, cx);
+        let design = &*design;
+        let bar = bar.children(logo).child(div().min_w_0().max_w(px(260.)).truncate().child(name));
         // The title bar would take a press for the start of a drag.
         let hold = |_: &MouseDownEvent, window: &mut Window, cx: &mut App| {
             window.prevent_default();
             cx.stop_propagation();
         };
         let glyph = |side: Side| if side == Side::Racks { Icon::Rack } else { Icon::Topology };
-        if self.alone(cx) == Some(design.showing) {
+        if alone == Some(design.showing) {
             let side = design.showing;
             let (other, words, says) = match side {
                 Side::Diagram => {
@@ -1763,7 +1782,7 @@ impl Shell {
 }
 
 impl Render for Shell {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.show_menus(cx);
         let presenting = self.presentation().is_some();
         let screen = match &self.stage {
@@ -1817,7 +1836,7 @@ impl Render for Shell {
                 el.child(
                     TitleBar::new()
                         .on_close_window(cx.listener(|this, _, window, cx| this.close(window, cx)))
-                        .child(self.name_bar(cx))
+                        .child(self.name_bar(window, cx))
                         .children(self.render_chip(cx)),
                 )
             })

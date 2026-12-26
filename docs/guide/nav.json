@@ -236,6 +236,11 @@
           "summary": "Every kind of file NexMap makes, with its choices."
         },
         {
+          "file": "logo.md",
+          "title": "Put your logo on a project",
+          "summary": "Give a project a logo, for light and for dark, on all you print and send."
+        },
+        {
           "file": "rack-labels.md",
           "title": "Print labels",
           "summary": "Labels for cables, devices and panels, on sheets or tape."

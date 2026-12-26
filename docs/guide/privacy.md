@@ -36,7 +36,7 @@ Some buttons hand an address to your browser. NexMap itself connects to nothing 
 ## What is kept on your computer
 
 - Your projects, as files in your library folder.
-- In the app's own folder: the project list, tasks, versions, unsaved work, settings and your name.
+- In the app's own folder: the project list, tasks, versions, unsaved work, settings, your name, and the logo for new projects if you chose one.
 
 [Where everything is kept](saving.md#where-everything-is-kept) says where these folders are. Anyone who can use your account on the computer can read them. For designs that others must not read, [set a password](passwords.md).
 
@@ -48,7 +48,9 @@ An exported file goes where you put it, and says what it says. Before you send o
 - Your name stands on some exports: see [Your name on it](export.md#your-name-on-it).
 - For someone who may not know whose network it is, use a [safe copy](passwords.md#save-a-safe-copy).
 
-Photographs you put in a design lose the note of where they were taken.
+- A [logo](logo.md) and the name of the organisation say whose design it is. Switch **Logo** off, or use a safe copy.
+
+Photographs you put in a design lose the note of where they were taken. [What happens to a picture](logo.md#what-happens-to-a-picture) says how logos are read.
 
 ## See for yourself
 

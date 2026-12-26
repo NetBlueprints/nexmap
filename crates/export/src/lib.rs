@@ -17,6 +17,7 @@ pub mod document;
 pub mod draw;
 pub mod fonts;
 pub mod labels;
+pub mod logo;
 mod names;
 pub mod package;
 pub mod pages;

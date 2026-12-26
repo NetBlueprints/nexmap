@@ -1,6 +1,6 @@
 //! Writes an invented design in every format to a folder.
 //!
-//! `cargo run -p nexmap-export --release --example gallery -- <folder>`
+//! `cargo run -p nexmap-export --release --example gallery -- <folder> [logo] [logo for dark]`
 
 use std::{collections::HashMap, error::Error, fs, path::PathBuf, time::Instant};
 
@@ -10,13 +10,14 @@ use nexmap_export::{
     diagram::{self, DiagramOptions},
     document,
     labels::{self, Fields, Job, JobOptions, Kind, LabelScope, Stock, Style},
+    logo::Mark,
     package::{self, PackageOptions},
     pages::{self, Pages, PdfOptions},
     racks::{self, ElevationOptions},
     sheet::{Page, Paper},
     viewer,
 };
-use nexmap_model::Projection;
+use nexmap_model::{Logos, Picture, Projection};
 use nexmap_plan::colour::ColourBy;
 
 #[path = "../src/testing.rs"]
@@ -30,7 +31,24 @@ fn main() -> Result<(), Box<dyn Error>> {
         export.notes.iter().for_each(|n| println!("    {n}"));
         Ok(fs::write(folder.join(name), export.bytes)?)
     };
-    let design = testing::office();
+    let mut design = testing::office();
+    let picture = |n: usize| -> Result<Option<Picture>, Box<dyn Error>> {
+        let Some(path) = std::env::args().nth(n).filter(|p| p != "-") else { return Ok(None) };
+        let made = nexmap_images::take_in(nexmap_images::Source::File(path.into()), &Default::default())?;
+        made.notes.iter().for_each(|note| println!("logo: {note}"));
+        Ok(Some(Picture {
+            id: made.id.into(),
+            href: made.href.into(),
+            width: made.width,
+            height: made.height,
+        }))
+    };
+    let mut logos = Logos { light: picture(2)?, dark: picture(3)?, organisation: String::new() };
+    if logos.has_picture() {
+        logos.organisation = "Kestrel Harbour Works".into();
+    }
+    design.set_logos(&logos);
+    let design = design;
     let plain = DiagramOptions { date: "2026-03-14".into(), ..Default::default() };
     let start = Instant::now();
 
@@ -146,6 +164,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let fields = Fields { qr: true, ..Fields::default() };
     let every = LabelScope::All;
+    let logo = Mark::of(&design, None);
     for (name, kind, stock, style) in [
         ("labels-cables.pdf", Kind::Cables, Stock::Sheet(labels::sheets()[1]), Style::Flat),
         ("labels-flags.pdf", Kind::Cables, Stock::Sheet(labels::sheets()[5]), Style::Flag),
@@ -153,7 +172,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         ("labels-tape.pdf", Kind::Ports, Stock::Tape(labels::tapes()[1]), Style::Flat),
     ] {
         let items = labels::labels(&design, kind, &every, fields, false);
-        let job = Job::new(&items, JobOptions { style, ..JobOptions::new(stock) });
+        let job = Job::new(&items, JobOptions { style, logo: logo.clone(), ..JobOptions::new(stock) });
         save(name, labels::pdf(&design, &job).ok_or("There is nothing to label.")?)?;
     }
 

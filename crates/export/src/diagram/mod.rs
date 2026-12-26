@@ -19,7 +19,7 @@ use crate::{
     colour::{self, lightness, mix},
     draw::{Affine, Anchor, Drawing, Item, Paint, Seg, Text},
     fonts::{self, Font},
-    names, raster,
+    logo, names, raster,
     sheet::Stamp,
     svg::{self, Fonts},
 };
@@ -386,12 +386,26 @@ fn in_scope(scope: &Scope, id: &Id) -> bool {
     }
 }
 
-/// Draws the diagram.
+/// Draws the diagram, with the project's logo under it or in its title block.
 pub fn draw(document: &Document, options: &DiagramOptions) -> Drawing {
-    scene(document, options).drawing
+    signed(document, options).drawing
 }
 
+/// The diagram as a picture by itself.
+fn signed<'a>(document: &'a Document, options: &DiagramOptions) -> Scene<'a> {
+    let mut scene = compose(document, options, true);
+    if options.projection != Projection::Blueprint {
+        logo::sign(&mut scene.drawing, document);
+    }
+    scene
+}
+
+/// The diagram for a page that has the logo already.
 pub(crate) fn scene<'a>(document: &'a Document, options: &DiagramOptions) -> Scene<'a> {
+    compose(document, options, false)
+}
+
+fn compose<'a>(document: &'a Document, options: &DiagramOptions, with_logo: bool) -> Scene<'a> {
     let look = Look::new(options);
     let floor = if options.projection == Projection::Iso { Floor::Iso } else { Floor::Flat };
     let devices = shown(document, &options.scope);
@@ -506,7 +520,8 @@ pub(crate) fn scene<'a>(document: &'a Document, options: &DiagramOptions) -> Sce
         ground = look.paper;
         // The title block has its own strip, so it never covers the drawing.
         frame.height += legend::TITLE_HEIGHT;
-        let least = legend::TITLE_WIDTH + 2. * PADDING;
+        let owner = legend::Owner::of(document, &look).filter(|_| with_logo);
+        let least = legend::TITLE_WIDTH + owner.as_ref().map_or(0., |_| legend::OWNER_WIDTH) + 2. * PADDING;
         if frame.width < least {
             frame.x -= (least - frame.width) / 2.;
             frame.width = least;
@@ -514,8 +529,8 @@ pub(crate) fn scene<'a>(document: &'a Document, options: &DiagramOptions) -> Sce
         let mut sheet = legend::sheet(frame, &look);
         sheet.append(&mut items);
         items = sheet;
-        let title = legend::title_block(document, options, frame, placed.len(), shown_links.len(), &look);
-        items.extend(title);
+        let counts = (placed.len(), shown_links.len());
+        items.extend(legend::title_block(document, options, frame, counts, owner.as_ref(), &look));
     }
 
     let detail = match placed.len() {
@@ -619,7 +634,7 @@ fn stem(document: &Document) -> &str {
 
 /// The diagram as an SVG file that carries its own fonts.
 pub fn svg(document: &Document, options: &DiagramOptions) -> Export {
-    let scene = scene(document, options);
+    let scene = signed(document, options);
     Export {
         file_name: names::file_name(stem(document), "svg"),
         media_type: "image/svg+xml",
@@ -631,7 +646,7 @@ pub fn svg(document: &Document, options: &DiagramOptions) -> Export {
 /// The diagram as a PNG, `scale` pixels to a unit of the drawing. A very large one
 /// is made smaller, and the notes say so.
 pub fn png(document: &Document, options: &DiagramOptions, scale: f64) -> Result<Export, ExportError> {
-    let scene = scene(document, options);
+    let scene = signed(document, options);
     let (bytes, plan) = raster::png(&scene.drawing, scale)?;
     Ok(Export {
         file_name: names::file_name(stem(document), "png"),
@@ -648,7 +663,7 @@ pub fn jpg(
     scale: f64,
     quality: u8,
 ) -> Result<Export, ExportError> {
-    let scene = scene(document, options);
+    let scene = signed(document, options);
     let (bytes, plan) = raster::jpg(&scene.drawing, scale, quality)?;
     Ok(Export {
         file_name: names::file_name(stem(document), "jpg"),

@@ -5,7 +5,7 @@ use std::{fs::File, io::Read, path::Path, rc::Rc};
 use gpui_kit::{component::ActiveTheme as _, *};
 use nexmap_art::{Device as ArtDevice, Icon};
 use nexmap_engine::topology::is_parked;
-use nexmap_model::{Document, Rect};
+use nexmap_model::{Document, Logos, Rect};
 
 use crate::theme::Signal;
 
@@ -37,18 +37,23 @@ pub enum Drawing {
     Racks(Box<Document>),
 }
 
-impl Drawing {
-    /// Reads a project's file. `None` if there is nothing to draw, or it cannot be read.
-    pub fn read(path: &Path) -> Option<Self> {
+/// Reads a project's file for its card: what to draw, and its logo. Nothing where there is
+/// nothing, or it cannot be read.
+pub fn read(path: &Path) -> (Option<Drawing>, Logos) {
+    let document = || {
         let mut bytes = Vec::new();
         File::open(path).ok()?.take(MAX_FILE + 1).read_to_end(&mut bytes).ok()?;
         if bytes.len() as u64 > MAX_FILE {
             return None;
         }
         // Whether it may open is for the library to say, and it has.
-        Self::of(&nexmap_model::load_any(&bytes).ok()?.document)
-    }
+        Some(nexmap_model::load_any(&bytes).ok()?.document)
+    };
+    let Some(document) = document() else { return (None, Logos::default()) };
+    (Drawing::of(&document), document.logos())
+}
 
+impl Drawing {
     pub fn of(document: &Document) -> Option<Self> {
         match Sketch::of(document) {
             Some(sketch) => Some(Self::Diagram(sketch)),

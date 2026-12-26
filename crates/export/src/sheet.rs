@@ -2,12 +2,13 @@
 //! flows, and tables that carry their column titles over.
 
 use nexmap_art::Rgb;
-use nexmap_model::{Point, Rect};
+use nexmap_model::{Document, Point, Rect};
 
 use crate::{
     colour::{BODY, EDGE, INK, MUTED, RULE, WASH},
     draw::{Affine, Anchor, Drawing, Item, Paint, Text, Unit},
     fonts::{self, Font},
+    logo::{self, Mark},
     names,
 };
 
@@ -55,12 +56,40 @@ pub(crate) fn blank(page: Page) -> Drawing {
     Drawing { unit: Unit::Point, view, ground: Some(crate::colour::WHITE), ..Drawing::default() }
 }
 
+/// What every page of a document says of the project.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Head {
+    pub project: String,
+    pub mark: Option<Mark>,
+    /// Empty when it is not said.
+    pub organisation: String,
+}
+
+impl Head {
+    pub fn of(document: &Document) -> Self {
+        Self {
+            project: document.project.name.clone(),
+            mark: Mark::of(document, None),
+            organisation: logo::organisation(document),
+        }
+    }
+}
+
+/// The most of a page's head that a logo takes.
+const MARK: (f64, f64) = (126., 27.);
+
 /// Draws the heading of a page.
-pub(crate) fn heading(drawing: &mut Drawing, title: &str, project: &str) {
+pub(crate) fn heading(drawing: &mut Drawing, title: &str, head: &Head) {
     let width = drawing.view.width;
+    let mut end = width - MARGIN;
+    if let Some(mark) = &head.mark {
+        let room = Rect { x: end - MARK.0, y: 17., width: MARK.0, height: MARK.1 };
+        drawing.items.extend(mark.draw(room, Anchor::End));
+        end -= mark.fit(MARK.0, MARK.1).0 + 12.;
+    }
     let right =
-        Text { anchor: Anchor::End, ..Text::eyebrow(width - MARGIN, 40., 7.5, &names::short(project, 60)) };
-    let room = width - 2. * MARGIN - right.width() - 20.;
+        Text { anchor: Anchor::End, ..Text::eyebrow(end, 40., 7.5, &names::short(&head.project, 60)) };
+    let room = end - MARGIN - right.width() - 20.;
     drawing.text(Text::new(MARGIN, 41., 15., names::short(title, 200)).font(Font::SansSemi).fit(room));
     drawing.text(right);
     drawing.push(rule(MARGIN, 50., width - 2. * MARGIN, EDGE));
@@ -76,11 +105,10 @@ pub struct Stamp {
 }
 
 impl Stamp {
-    /// The day, and the name if there is one: "2026-03-14 · Robin".
-    fn foot(&self) -> String {
-        let author = names::short(&self.author, 80);
-        let date = names::short(&self.date, 10);
-        if author.is_empty() { date } else { format!("{date} · {author}") }
+    /// The day, and the names there are: "2026-03-14 · Robin · Kestrel Harbour Works".
+    fn foot(&self, organisation: &str) -> String {
+        let said = [names::short(&self.date, 10), names::short(&self.author, 80), organisation.to_owned()];
+        said.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ")
     }
 }
 
@@ -93,13 +121,13 @@ impl<T: AsRef<str> + ?Sized> From<&T> for Stamp {
 
 /// Numbers the pages, once it is known how many there are. The first `bare` pages
 /// count but show no number.
-pub(crate) fn number(pages: &mut [Drawing], stamp: &Stamp, bare: usize) {
+pub(crate) fn number(pages: &mut [Drawing], stamp: &Stamp, head: &Head, bare: usize) {
     let count = pages.len();
     for (i, page) in pages.iter_mut().enumerate().skip(bare) {
         let Rect { width, height, .. } = page.view;
         let small = |x, text: String| Text::new(x, height - 24., 7.5, text).font(Font::Mono).colour(MUTED);
         page.push(rule(MARGIN, height - 35., width - 2. * MARGIN, RULE));
-        page.text(small(MARGIN, format!("NexMap · {}", stamp.foot())));
+        page.text(small(MARGIN, format!("NexMap · {}", stamp.foot(&head.organisation))));
         page.text(small(width - MARGIN, format!("Page {} of {count}", i + 1)).anchor(Anchor::End));
     }
 }
@@ -151,13 +179,13 @@ pub(crate) struct Flow {
     pub pages: Vec<Drawing>,
     page: Page,
     title: String,
-    project: String,
+    head: Head,
     y: f64,
 }
 
 impl Flow {
-    pub fn new(page: Page, title: &str, project: &str) -> Self {
-        let mut flow = Self { pages: Vec::new(), page, title: title.into(), project: project.into(), y: 0. };
+    pub fn new(page: Page, title: &str, head: &Head) -> Self {
+        let mut flow = Self { pages: Vec::new(), page, title: title.into(), head: head.clone(), y: 0. };
         flow.turn();
         flow
     }
@@ -166,7 +194,7 @@ impl Flow {
         let mut drawing = blank(self.page);
         let title =
             if self.pages.is_empty() { self.title.clone() } else { format!("{} (continued)", self.title) };
-        heading(&mut drawing, &title, &self.project);
+        heading(&mut drawing, &title, &self.head);
         self.pages.push(drawing);
         self.y = self.page.body().y;
     }
@@ -329,7 +357,7 @@ mod tests {
 
     #[test]
     fn a_long_table_keeps_inside_the_page_and_repeats_its_titles() {
-        let mut flow = Flow::new(Page::default(), "Cables", "Test");
+        let mut flow = Flow::new(Page::default(), "Cables", &Head::default());
         let rows: Vec<Vec<Cell>> = (0..200)
             .map(|i| {
                 vec![
@@ -361,7 +389,7 @@ mod tests {
 
     #[test]
     fn a_column_nobody_filled_in_is_left_out() {
-        let mut flow = Flow::new(Page::default(), "T", "P");
+        let mut flow = Flow::new(Page::default(), "T", &Head::default());
         flow.table(
             &[Column::text("A"), Column::text("Empty")],
             &[vec![Cell::from("x".to_owned()), Cell::default()]],

@@ -18,7 +18,7 @@ use nexmap_art::{Icon, Scene};
 use nexmap_library::{
     Activity, ActivityKind, Error, Milestone, Priority, Project, Task, TaskState, Version, VersionReason,
 };
-use nexmap_model::Id;
+use nexmap_model::{Id, Logos};
 
 use super::{
     MoveTaskDown, MoveTaskUp,
@@ -35,6 +35,7 @@ use super::{
 };
 use crate::{
     assets::icon,
+    logo,
     store::{Changed, Store},
     theme::Signal,
     ui::{Tone, badge, eyebrow},
@@ -81,6 +82,8 @@ pub struct Drawer {
     pub tab: Tab,
     pub before: Option<FocusHandle>,
     state: State,
+    /// The project's logo. `None` until its file has been read.
+    logos: Option<Logos>,
     client: Entity<InputState>,
     notes: Entity<TextareaState>,
     new_task: Entity<InputState>,
@@ -94,6 +97,8 @@ pub struct Drawer {
     scroll: ScrollHandle,
     #[cfg(feature = "frames")]
     pretend: Option<(Vec<Version>, Vec<Activity>)>,
+    #[cfg(feature = "frames")]
+    pretend_logo: Option<Logos>,
     _events: Vec<Subscription>,
 }
 
@@ -160,7 +165,10 @@ impl Drawer {
             }),
         ];
         if let Some(store) = Store::global(cx) {
-            events.push(cx.subscribe(&store, |this, _, _: &Changed, cx| this.read(cx)));
+            events.push(cx.subscribe(&store, |this, _, _: &Changed, cx| {
+                this.read(cx);
+                this.read_logo(cx);
+            }));
         }
         if let Some(home) = home.upgrade() {
             events.push(cx.observe(&home, |_, _, cx| cx.notify()));
@@ -173,6 +181,7 @@ impl Drawer {
             tab,
             before,
             state: State::Waiting,
+            logos: None,
             client,
             notes,
             new_task,
@@ -184,10 +193,38 @@ impl Drawer {
             scroll: ScrollHandle::new(),
             #[cfg(feature = "frames")]
             pretend: None,
+            #[cfg(feature = "frames")]
+            pretend_logo: None,
             _events: events,
         };
         this.read(cx);
+        this.read_logo(cx);
         this
+    }
+
+    /// Reads the logo out of the project's file. A protected one keeps it to itself.
+    fn read_logo(&mut self, cx: &mut Context<Self>) {
+        if self.project.protected || self.project.missing {
+            return;
+        }
+        let path = self.project.path.clone();
+        let read = cx.background_spawn(async move { logo::of_file(&path) });
+        cx.spawn(async move |this, cx| {
+            let logos = read.await;
+            let _ = this.update(cx, |this, cx| {
+                #[cfg(feature = "frames")]
+                let logos = this.pretend_logo.clone().unwrap_or(logos);
+                this.logos = Some(logos);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Shows this logo whatever the file says.
+    #[cfg(feature = "frames")]
+    pub fn pretend_logo(&mut self, logos: Logos) {
+        self.pretend_logo = Some(logos);
     }
 
     /// Shows this history whatever the library says.
@@ -584,8 +621,48 @@ impl Drawer {
             .children(action.map(|b| b.h(px(28.))))
     }
 
+    /// The logo, and the way to change it.
+    fn render_logo(&mut self, project: &Project, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        // Its file is not opened from here, and unsaved work would come back without the logo.
+        let why = if project.missing {
+            Some("Its file is missing.")
+        } else if project.protected {
+            Some("Open the project to see or change its logo. It stays behind the password.")
+        } else if project.has_draft {
+            Some("There is unsaved work here. Open the project to change its logo.")
+        } else {
+            None
+        };
+        let logos = self.logos.clone().unwrap_or_default();
+        let on = cx.theme().popover;
+        let small = logo::look(&logos, on, (150., 30.), window, cx);
+        let (id, name) = (project.id.clone(), SharedString::from(project.name.clone()));
+        let verb = if logos.is_empty() { "Add a logo" } else { "Change" };
+        let ready = self.logos.is_some() && why.is_none();
+        let given = logos.clone();
+        let button = Button::new("drawer-logo")
+            .outline()
+            .h(px(28.))
+            .label(verb)
+            .accessibility_label(if logos.is_empty() { "Add a logo" } else { "Change the logo" })
+            .disabled(!ready)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                let event = HomeEvent::Logo { project: id.clone(), name: name.clone(), logos: given.clone() };
+                this.tell(window, cx, move |_, _, cx| cx.emit(event));
+            }));
+        let row = div()
+            .min_h(px(32.))
+            .flex()
+            .items_center()
+            .gap_3()
+            .children(small.map(|(s, _)| s.draw()))
+            .child(quiet(logos.organisation, cx).flex_1().min_w_0().truncate())
+            .child(button);
+        field("Logo", div().child(row).children(why.map(|why| quiet(why, cx))), cx)
+    }
+
     fn render_about(
-        &self,
+        &mut self,
         project: &Arc<Project>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -819,6 +896,7 @@ impl Drawer {
                         )
                         .child(Textarea::new(&self.notes).h(px(104.)).aria_label("Notes")),
                 )
+                .child(self.render_logo(project, window, cx))
                 .child(self.render_milestones(&clock, window, cx))
             })
             .into_any_element()

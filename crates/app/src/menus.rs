@@ -76,6 +76,7 @@ pub fn menus(scope: Scope, alone: bool) -> Vec<Menu> {
             rule(),
             item("Import\u{2026}", Box::new(e::Import)),
             item("Export\u{2026}", Box::new(e::Export)),
+            item("Logo\u{2026}", Box::new(k::EditLogo)),
         ]);
     }
     if design {

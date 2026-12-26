@@ -53,7 +53,7 @@ Choose **Details**, or press <kbd>Space</kbd>.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/drawer-dark.webp"><img src="images/drawer-light.webp" alt="The details of a project: a picture, figures, status, due date, client, folder, tags and notes"></picture>
 
-- **About** has the status, due date, client or site, folder, tags, notes and milestones.
+- **About** has the status, due date, client or site, folder, tags, notes, [logo](logo.md) and milestones.
 - **Tasks** are explained in [Tasks and milestones](tasks.md).
 - **Versions** has [earlier versions](versions.md) to bring back.
 - **Activity** lists what happened to the project.

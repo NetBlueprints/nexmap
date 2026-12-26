@@ -7,7 +7,7 @@ use crate::*;
 
 /// The newest `.nexmap` format this build reads, and the one it writes for a design that
 /// has something of it. docs/FORMAT.md says when to raise it, and what else that takes.
-pub const SCHEMA_VERSION: u32 = 10;
+pub const SCHEMA_VERSION: u32 = 11;
 /// The format of every other design, so that older versions can go on opening it.
 pub const PLAIN_VERSION: u32 = 8;
 /// The oldest format whose readers may open and save what this build writes, without
@@ -467,6 +467,7 @@ impl Document {
                 updated_at: now,
                 description: String::new(),
                 units: "px".into(),
+                logo: None,
                 other: Map::new(),
             },
             layers: [Layer::new("Default", 0.)].into_iter().collect(),
@@ -485,7 +486,7 @@ impl Document {
             port_layouts: Entities::new(),
             join_choices: Default::default(),
             interfaces: Vec::new(),
-            assets: Vec::new(),
+            assets: Default::default(),
             custom_fields: Vec::new(),
             other: Map::new(),
         }

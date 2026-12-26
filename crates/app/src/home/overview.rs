@@ -592,10 +592,11 @@ impl Home {
         &mut self,
         project: &Arc<Project>,
         width: f32,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let cover = self.render_cover(project, false, cx);
+        let logo = self.logo(project, window, cx);
         let id: Id = project.id.clone();
         let at = project.opened_at.unwrap_or(project.added_at);
         let name = project.name.clone();
@@ -614,7 +615,21 @@ impl Home {
                 div()
                     .px_3()
                     .py_2p5()
-                    .child(div().truncate().font_weight(FontWeight::MEDIUM).child(project.name.clone()))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(project.name.clone()),
+                            )
+                            .children(logo),
+                    )
                     .child(
                         div()
                             .mt_0p5()

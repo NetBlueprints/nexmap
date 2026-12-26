@@ -455,6 +455,15 @@ impl Home {
     // ---------- covers ----------
 
     /// The picture on a project, or what stands in its place.
+    /// The logo for a project's card. One with a password shows none, whatever is known.
+    pub(super) fn logo(&self, project: &Project, window: &mut Window, cx: &mut App) -> Option<Div> {
+        if project.protected || project.missing {
+            return None;
+        }
+        let on = cx.theme().popover;
+        Some(crate::logo::look(self.logos.get(&project.id)?, on, (64., 17.), window, cx)?.0.draw())
+    }
+
     pub(super) fn render_cover(
         &mut self,
         project: &Arc<Project>,
@@ -539,6 +548,7 @@ impl Home {
         let ring = self.ringed(&project.id, window);
         let group: SharedString = key("card", &project.id);
         let cover = self.render_cover(project, false, cx);
+        let logo = self.logo(project, window, cx);
         let flagged = project.has_draft || project.open_issues.is_some_and(|n| n > 0);
         let signal = Signal::of(cx);
         let under = project
@@ -625,6 +635,7 @@ impl Home {
                                     .font_weight(FontWeight::MEDIUM)
                                     .child(project.name.clone()),
                             )
+                            .children(logo)
                             .when(project.protected, |el| {
                                 el.child(
                                     icon(Icon::Lock).size(px(13.)).text_color(cx.theme().muted_foreground),

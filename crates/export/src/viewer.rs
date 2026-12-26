@@ -141,8 +141,9 @@ pub fn html(document: &Document, options: &DiagramOptions) -> Export {
 
     let title = line(&document.project.name, 200);
     let title = if title.is_empty() { "Network diagram".to_owned() } else { title };
+    let (logo, logo_style) = crate::logo::page(document, 26);
     let page = format!(
-        "<header><h1>{}</h1><span class=\"count\">{}</span><span class=\"gap\"></span>\
+        "<header>{logo}<h1>{}</h1><span class=\"count\">{}</span><span class=\"gap\"></span>\
          <input id=\"search\" type=\"search\" placeholder=\"Find a device\" aria-label=\"Find a device\"></header>\
          <main id=\"stage\">{}<div class=\"tools\">\
          <button id=\"out\" type=\"button\" aria-label=\"Zoom out\">−</button>\
@@ -166,7 +167,7 @@ pub fn html(document: &Document, options: &DiagramOptions) -> Export {
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
          <meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'sha256-{hash}'; \
          style-src 'unsafe-inline'; font-src data:; img-src data:; base-uri 'none'; form-action 'none'\">\
-         <title>{}</title><style>{}{STYLE}#stage{{background:#{r:02x}{g:02x}{b:02x}}}</style></head>\
+         <title>{}</title><style>{}{STYLE}{logo_style}#stage{{background:#{r:02x}{g:02x}{b:02x}}}</style></head>\
          <body>{page}<script>{SCRIPT}</script></body></html>\n",
         e(&title),
         used.css(),

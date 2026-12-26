@@ -25,6 +25,8 @@ pub(crate) const STEPS: [fn(&mut Fields); SCHEMA_VERSION as usize - 1] = [
     // A device may be built of parts, a port may hold a module, and a cable may say what
     // it is. None of them has to.
     |_| {},
+    // A project may have a logo. It does not have to.
+    |_| {},
 ];
 
 /// Brings a file of format `from` up to the present one.
@@ -188,6 +190,12 @@ mod tests {
         let file =
             json!({"devices": [{"id": "d", "interfaces": [{"id": "p"}]}], "rackCables": [{"id": "c"}]});
         assert_eq!(step(9, file.clone()), file);
+    }
+
+    #[test]
+    fn to_format_11_nothing_changes() {
+        let file = json!({"project": {"id": "p"}, "assets": [{"id": "a"}, 7]});
+        assert_eq!(step(10, file.clone()), file);
     }
 
     #[test]

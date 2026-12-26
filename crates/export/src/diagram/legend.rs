@@ -8,6 +8,7 @@ use super::{DiagramOptions, Health, Look, Placed, View, dash};
 use crate::{
     draw::{Anchor, Item, Paint, Text},
     fonts::Font,
+    logo::{self, Mark},
     names,
 };
 
@@ -172,13 +173,57 @@ pub(super) const TITLE_WIDTH: f64 = 372.;
 /// The strip a title block takes at the foot of the sheet.
 pub(super) const TITLE_HEIGHT: f64 = 74.;
 
+/// What the logo and the organisation take beside the title block.
+pub(super) const OWNER_WIDTH: f64 = 128.;
+
+/// Whose drawing it is.
+pub(super) struct Owner {
+    mark: Option<Mark>,
+    name: String,
+}
+
+impl Owner {
+    pub fn of(document: &Document, look: &Look) -> Option<Self> {
+        let owner = Self { mark: Mark::of(document, look.paper), name: logo::organisation(document) };
+        (owner.mark.is_some() || !owner.name.is_empty()).then_some(owner)
+    }
+
+    fn draw(&self, room: Rect, look: &Look) -> Vec<Item> {
+        let inside = Rect {
+            x: room.x + 12.,
+            y: room.y + 10.,
+            width: room.width - 24.,
+            height: room.height - if self.name.is_empty() { 20. } else { 32. },
+        };
+        let mut items = self.mark.as_ref().map(|m| m.draw(inside, Anchor::Middle)).unwrap_or_default();
+        let middle = room.x + room.width / 2.;
+        let line = |y: f64, size: f64, text: String| {
+            let text = Text::new(middle, y, size, text).font(Font::MonoMedium).colour(look.ink);
+            Item::Text(text.anchor(Anchor::Middle).fit(room.width - 16.))
+        };
+        if self.name.is_empty() {
+            // The picture says it all.
+        } else if self.mark.is_some() {
+            items.push(line(room.y + room.height - 9., 7.5, self.name.clone()));
+        } else {
+            let lines = crate::fonts::wrap(Font::MonoMedium, &self.name, 11., room.width - 16.);
+            let count = lines.len().min(4);
+            let top = room.y + room.height / 2. - count as f64 * 7. + 11.;
+            items.extend(
+                lines.into_iter().take(4).enumerate().map(|(i, l)| line(top + i as f64 * 14., 11., l)),
+            );
+        }
+        items
+    }
+}
+
 /// What the drawing is, how much it shows and when it was made.
 pub(super) fn title_block(
     document: &Document,
     options: &DiagramOptions,
     frame: Rect,
-    devices: usize,
-    links: usize,
+    (devices, links): (usize, usize),
+    owner: Option<&Owner>,
     look: &Look,
 ) -> Vec<Item> {
     const HEIGHT: f64 = 82.;
@@ -233,5 +278,10 @@ pub(super) fn title_block(
         ..Text::eyebrow(x + TITLE_WIDTH - 10., y + 13., 7.5, "NexMap")
     };
     items.push(Item::Text(brand));
+    if let Some(owner) = owner {
+        let room = Rect { x: x - OWNER_WIDTH, y, width: OWNER_WIDTH, height: HEIGHT };
+        items.push(Item::Rect { rect: room, radius: 0., paint: Paint::fill(look.card).edge(look.ink, 1.2) });
+        items.extend(owner.draw(room, look));
+    }
     items
 }

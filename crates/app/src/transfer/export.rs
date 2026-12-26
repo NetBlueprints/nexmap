@@ -31,7 +31,7 @@ use super::{
 use crate::{
     assets::icon,
     audio::{self, Sound},
-    settings,
+    logo, settings,
     store::Store,
     theme::Signal,
     ui::{Tone, eyebrow},
@@ -155,6 +155,7 @@ impl ExportWindow {
             author: settings::with(cx, |s| s.name.trim().to_owned()),
             unit: settings::length_unit(cx),
             by_kind: settings::with(cx, |s| s.cables_by_kind.then(|| s.cable_colours())),
+            logo: logo::on_exports(cx),
             ..Choices::default()
         };
         if let Some(rack) = start.rack {

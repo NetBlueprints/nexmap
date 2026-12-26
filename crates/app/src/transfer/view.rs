@@ -23,6 +23,8 @@ use super::{
 };
 use crate::{
     assets::icon,
+    logo,
+    pictures::Small,
     theme::{MONO, SANS, Signal},
     ui::{Tone, eyebrow},
 };
@@ -125,9 +127,13 @@ impl ExportWindow {
                 let picture = self.render_picture(&shown, paper, window, cx);
                 self.render_pages(picture, &pages, at, cx).into_any_element()
             }
-            View::Document { outline, picture } => {
+            View::Document { outline, picture, logos } => {
                 let picture = picture.and_then(|shown| self.painted(&shown, window, cx));
-                render_document(&outline, picture, cx).into_any_element()
+                {
+                    let logo = logo::look(&logos, white(), (160., 40.), window, cx);
+                    render_document(&outline, picture, logo.map(|(small, _)| small), cx)
+                }
+                .into_any_element()
             }
             View::Text(lines) => {
                 let widest = widest(&lines);
@@ -762,10 +768,12 @@ impl ExportWindow {
         cx: &App,
     ) -> impl IntoElement {
         let theme = cx.theme();
-        let mut left_out = vec![
+        let logo = self.design.has_logo().then(|| "The logo and the name of the organisation".to_owned());
+        let mut left_out: Vec<String> = logo.into_iter().collect();
+        left_out.extend([
             "Serial numbers, asset tags and owners".to_owned(),
             "Circuit IDs, VLAN names and descriptions".to_owned(),
-        ];
+        ]);
         for (n, one, many) in [
             (dropped.notes, "note", "notes"),
             (dropped.pictures, "picture", "pictures"),
@@ -913,6 +921,7 @@ fn render_files(files: Vec<(SharedString, SharedString)>, cx: &App) -> impl Into
 fn render_document(
     outline: &nexmap_export::document::Outline,
     picture: Option<(Shown, Arc<RenderImage>)>,
+    logo: Option<Small>,
     cx: &App,
 ) -> impl IntoElement {
     let (ink, muted, rule) = (rgb(0x141414), rgb(0x737373), rgb(0xe6e6e6));
@@ -1035,16 +1044,25 @@ fn render_document(
                     .child(
                         div()
                             .flex()
-                            .flex_col()
-                            .gap_1()
+                            .items_start()
+                            .gap_4()
                             .child(
                                 div()
-                                    .text_size(px(22.))
-                                    .line_height(px(28.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(outline.title.clone()),
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .text_size(px(22.))
+                                            .line_height(px(28.))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .child(outline.title.clone()),
+                                    )
+                                    .child(div().text_xs().text_color(muted).child(outline.subtitle.clone())),
                             )
-                            .child(div().text_xs().text_color(muted).child(outline.subtitle.clone())),
+                            .children(logo.map(|logo| logo.draw())),
                     )
                     .children(picture)
                     .children(parts)

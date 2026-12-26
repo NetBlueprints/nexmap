@@ -155,6 +155,7 @@ impl ExportWindow {
                 field(name, segments("scale", name, &sizes, c.scale, cx, choose), cx).into_any_element(),
             );
         }
+        out.extend(self.logo_option(cx));
         match kind {
             Kind::Package => self.package_options(&mut out, cx),
             Kind::Labels => self.label_options(&mut out, cx),
@@ -197,6 +198,23 @@ impl ExportWindow {
             _ => {}
         }
         out
+    }
+
+    /// The switch for the logo, where there is one. What was chosen is remembered.
+    fn logo_option(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.choices.takes_logo(&self.design) {
+            return None;
+        }
+        if self.choices.hides_names() {
+            let words = "Names are off, so the logo and the organisation are left out too.";
+            return Some(quiet(words, cx).into_any_element());
+        }
+        let choose = Self::pick(cx, |c, v| c.logo = v);
+        let choose = move |on, window: &mut Window, cx: &mut App| {
+            crate::logo::set_on_exports(on, cx);
+            choose(on, window, cx);
+        };
+        Some(toggle("logo", "Logo", self.choices.logo, cx, choose).into_any_element())
     }
 
     /// Whether gear that is only in a rack is drawn, where the diagram has some.
@@ -443,6 +461,10 @@ impl ExportWindow {
                     let change = Self::pick(cx, move |c: &mut Choices, v| *of(&mut c.label.fields) = v);
                     toggle(id, *name, *of(&mut now), cx, change)
                 }))
+                .when(self.design.logos().has_picture(), |el| {
+                    let change = Self::pick(cx, |c, v| c.label.logo = v);
+                    el.child(toggle("label-logo", "Logo", l.logo, cx, change))
+                })
                 .when(l.fields.qr, |el| {
                     el.child(quiet("The code holds the full path as plain text. It is not a web link.", cx))
                 })

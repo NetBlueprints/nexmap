@@ -201,6 +201,12 @@ impl Project {
         &self.id
     }
 
+    /// Whether its file has a password. Not known, and so false, in the moment that it is
+    /// being saved.
+    pub fn is_protected(&self) -> bool {
+        self.file.try_lock().is_ok_and(|file| file.is_protected())
+    }
+
     pub fn state(&self) -> &SaveState {
         &self.state
     }

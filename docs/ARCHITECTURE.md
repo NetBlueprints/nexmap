@@ -13,9 +13,10 @@ person has agreed.
 | `nexmap-engine` | Facts about a design: addresses, validation, rules, health | model |
 | `nexmap-plan` | Changes and what-ifs: path check, stress test, layout, addressing, NexText, templates, compare, redact | model, engine |
 | `nexmap-rack` | Rack placement, power, cabling, gear catalogue, rack drawings | model, engine |
-| `nexmap-picture` | Pictures from anywhere, made safe to keep and to draw | nothing of ours |
+| `nexmap-images` | The pipeline for pictures that people bring: taken in, drawn anew, read back | picture |
+| `nexmap-picture` | Floor plans and other pictures on the canvas, made safe to keep and to draw | nothing of ours |
 | `nexmap-import` | Reading other formats and command output | model, engine, picture |
-| `nexmap-export` | SVG, PDF, images, documents, CSV, device configs, labels | model, engine, plan, rack, art, picture |
+| `nexmap-export` | SVG, PDF, images, documents, CSV, device configs, labels | model, engine, plan, rack, art, images, picture |
 | `nexmap-library` | Projects on disk: catalogue, search, tasks, versions, recovery, encryption | model |
 | `nexmap-art` | Icons, device models and illustrations, all drawn as geometry | nothing of ours |
 | `nexmap-update` | Looking for, checking and installing new versions; reading release notes | nothing of ours |
@@ -51,6 +52,33 @@ only what is signed with a key compiled into the app. Nothing calls it before th
 person has asked or agreed. Problem reports, the
 guide and the download page open in the person's own browser; the app does not fetch or
 send them.
+
+**One pipeline for pictures.** The logo of a project, and any picture that a person gives to
+something in a design, goes through `nexmap-images`, and nothing may go round it. No other
+code decodes, stores or draws such a picture.
+
+1. The bytes are counted before they are read. The first of them say what the file is, and
+   not its name. PNG, JPEG, WebP and SVG are taken, and anything else is refused by name.
+2. The size is read from the header: at most 50 million pixels and 16,384 on a side. An SVG
+   is looked through for entities, depth, and what it comes to once everything it uses again
+   is in place. A picture inside goes through the same checks, a drawing inside does not go
+   on, and nothing outside the file is looked for.
+3. Decoding happens in a process of its own: the app starts itself with `--read-picture`,
+   first thing in `main`. It is ended after ten seconds, at 1.5 GB of memory (seen on Linux
+   only), and when the dialog closes. Where no process can be started, a thread does it.
+4. Only pixels go on: upright, in sRGB, without empty margins, at most 2,048 on a side and
+   512 KB, as PNG or WebP.
+5. `nexmap-model` keeps a picture once, under the hash of its bytes, with a limit of 20 MB
+   for a design. What nothing shows is left out of the file when it is written. The open
+   design keeps it, as undo may need it, and shares it between steps.
+6. Reading back trusts nothing: kind, size and hash are checked again. What fails stays in
+   the file and is not drawn. Opening a design decodes none.
+7. `crates/app/src/pictures.rs` keeps small copies for the screen, made aside, up to 64 MB,
+   and gives them back on the graphics card too. A frame never waits for one.
+
+A new thing with a picture refers to it by id, and adds itself to `pictures_shown` in
+`crates/model/src/pictures.rs`. Floor plans on the canvas are older, are kept as drawings,
+and have a crate of their own, `nexmap-picture`.
 
 **What is live is documented.** Everything people meet in the app is in the user guide,
 [docs/guide](guide). Tests in `crates/app/src/guide.rs` read the app's own lists and fail

@@ -11,21 +11,22 @@ are stored in it, and nothing is ever fetched.
 
 | Field | Holds |
 | --- | --- |
-| `schemaVersion` | The format, a whole number: 10, or 9 or 8 for a design with nothing in it that came later. |
+| `schemaVersion` | The format, a whole number: 11, or 10, 9 or 8 for a design with nothing in it that came later. |
 | `minReader` | Optional. The oldest format whose readers may open and save this file. |
 | `madeWith` | Which app made it: `"nexmap-desktop"`. |
 | `appVersion` | The version that saved it last. |
-| `project` | `id`, `name`, `createdAt`, `updatedAt`, `description`, `units` |
+| `project` | `id`, `name`, `createdAt`, `updatedAt`, `description`, `units`, and `logo`: which pictures are the project's logo |
 | `layers`, `devices`, `links`, `objects` | The diagram. Ports are inside their device, as `interfaces`. |
 | `vlans`, `subnets`, `locations`, `views` | What the diagram refers to, and ways to look at it |
 | `racks`, `rackCables` | Racks and the cables in them. Which gear is where is on the device. |
 | `portLayouts`, `joinChoices` | Ports and parts kept as templates, and what the design does without asking when two ports take something in between |
 | `invariants`, `customRules`, `enforcedRules` | The rules the design has to keep |
-| `interfaces`, `assets`, `customFields` | Reserved. Kept as they are. |
+| `assets` | Pictures that belong to the design, each once: `id`, `kind` (`picture`), `width`, `height` and `href`, a `data:` address with a PNG or WebP. Anything else in the list is kept as it is, and never shown. |
+| `interfaces`, `customFields` | Reserved. Kept as they are. |
 
 Every object has an `id` that is text and never changes. Things refer to each other by it,
 never by name. The whole list of fields is in
-[`crates/model/tests/shape/10.txt`](../crates/model/tests/shape/10.txt), and their meaning in
+[`crates/model/tests/shape/11.txt`](../crates/model/tests/shape/11.txt), and their meaning in
 [`types.rs`](../crates/model/src/types.rs).
 
 A project with a password is an envelope around that object, encrypted:
@@ -51,10 +52,17 @@ A project with a password is an envelope around that object, encrypted:
 | 9 | `floorMm` on a rack: how far its lowest edge is above the floor, in millimetres, when it hangs on a wall. `color` on a place. Both may be absent, and format 8 opens a file with them and keeps them. |
 | 10 | On a device `parts`, each with an `id`, a `kind`, a place on one side in millimetres, and for a supply its `watts`, `feed` and `hotSwap`; and `redundancy`. On a port `partId`, which part it belongs to, and `module`, what is plugged into it. On a cable `kind` and `asIs`, and on a link `asIs`: somebody chose to join two ports without what belongs in between. On the design `portLayouts` and `joinChoices`. All may be absent. |
 
-A design is written in the lowest format that holds it: 8, 9 or 10. 0.1.0 and 0.2.0 refuse
+| 11 | On the project `logo`: `light` and `dark`, each the id of a picture in `assets`, and `organisation`. All may be absent. |
+
+The id of a picture is `sha256-` and the hash of its bytes in hexadecimal. A picture whose hash is another is not shown. Whatever
+shows a picture refers to its id, and is named in `pictures_shown` in [`pictures.rs`](../crates/model/src/pictures.rs):
+a picture that nothing shows is left out when the file is written, except from a file of a later format.
+
+A design is written in the lowest format that holds it: 8, 9, 10 or 11. 0.1.0 and 0.2.0 refuse
 every format above 8, and go on opening a design that has nothing newer. 0.3.0 to 0.4.0 open
 a file of format 10 and keep all of it, but show a device's ports without its parts, and
-count a cord for each feed and not for each supply. `format_of` in [`load.rs`](../crates/model/src/load.rs)
+count a cord for each feed and not for each supply. 0.3.0 to 0.5.0 open a file of format 11 and keep
+all of it, but do not show the logo. `format_of` in [`load.rs`](../crates/model/src/load.rs)
 decides, and `PLAIN_VERSION` in [`factory.rs`](../crates/model/src/factory.rs) is that
 older format. A file that has nothing newer is not upgraded, so no original is kept beside it.
 
@@ -138,7 +146,9 @@ Its `settings` table also has a row for each project without a password, called 
 the project's id: which side the person was on last, whether there is anything on the diagram
 and in the racks, and how many rack units are used. All but the side is worked out from the
 file, and again whenever the file is not the one it was worked out from. So versions that do
-not know these rows, 0.3.0 and before, lose nothing by them and need no new step. **Settings**
+not know these rows, 0.3.0 and before, lose nothing by them and need no new step. Another row, `logo`, holds the logo for new
+projects under `usual`, with its pictures, and whether exports have the logo, `onExports`. Versions that do not know
+it leave it alone. **Settings**
 have a form of their own, with `FORM` and `STEPS` in
 [`values.rs`](../crates/app/src/settings/values.rs), and `minReader` works for them too.
 Tests guard both in the same way and say what to do. **The password envelope** has

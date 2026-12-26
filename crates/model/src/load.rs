@@ -202,7 +202,9 @@ fn format_of(document: &Document) -> u32 {
             || d.redundancy.is_some()
             || d.interfaces.iter().any(|p| p.module.is_some() || p.part_id.is_some())
     };
-    if !document.port_layouts.is_empty()
+    if document.project.logo.is_some() {
+        11
+    } else if !document.port_layouts.is_empty()
         || !document.join_choices.is_empty()
         || document.links.iter().any(|l| l.as_is.is_some())
         || document.rack_cables.iter().any(|c| c.kind.is_some() || c.as_is.is_some())
@@ -219,6 +221,8 @@ fn format_of(document: &Document) -> u32 {
 }
 
 fn to_json_within(document: &Document, limit: usize) -> serde_json::Result<String> {
+    let kept = document.assets_to_save().map(|assets| Document { assets, ..document.clone() });
+    let document = kept.as_ref().unwrap_or(document);
     let mut plain = None;
     let format = if document.schema_version == SCHEMA_VERSION { format_of(document) } else { SCHEMA_VERSION };
     if format < SCHEMA_VERSION {
@@ -693,6 +697,8 @@ const LOCATION: &[(&str, Rule)] = &[
 const VIEW: &[(&str, Rule)] = &[("name", TextOr("")), ("projection", Text)];
 const RULE: &[(&str, Rule)] =
     &[("toRole", TextOr("")), ("min", NumberOr(1.)), ("subnet", Text), ("pattern", Text)];
+/// Which pictures they name is not looked at here: one that is not there is not shown.
+const LOGO: &[(&str, Rule)] = &[("light", Reference), ("dark", Reference), ("organisation", Text)];
 const PROJECT: &[(&str, Rule)] = &[
     ("name", TextOr("Untitled")),
     ("createdAt", Text),
@@ -1036,7 +1042,7 @@ fn read_document(root: &mut Fields, version: u32, tally: &mut Tally) -> Document
         join_choices: take_choices(root, tally),
         // Reserved by the format, so passed through whatever they hold.
         interfaces: take_reserved(root, "interfaces"),
-        assets: take_reserved(root, "assets"),
+        assets: take_reserved(root, "assets").into(),
         custom_fields: take_reserved(root, "customFields"),
         other: std::mem::take(root),
     }
@@ -1079,6 +1085,14 @@ fn read_project(root: &mut Fields, tally: &mut Tally) -> ProjectMeta {
     };
     apply(&mut fields, PROJECT, tally);
     fix_id(&mut fields, &mut HashSet::new(), tally);
+    match fields.get_mut("logo") {
+        Some(Value::Object(logo)) => apply(logo, LOGO, tally),
+        Some(other) => {
+            tally.values += usize::from(!other.is_null());
+            fields.shift_remove("logo");
+        }
+        None => {}
+    }
     for stamp in ["createdAt", "updatedAt"] {
         fields.entry(stamp).or_insert_with(|| now().into());
     }

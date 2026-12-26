@@ -1,0 +1,266 @@
+//! Decoding in a process of its own.
+//!
+//! A thread cannot be stopped from outside, and a decoder that runs out of stack or memory
+//! takes the whole program with it. So the app starts itself again with [`ASKED`], gives
+//! that process the bytes and nothing else, and waits. It is ended when it takes too long,
+//! when it takes too much memory, and when the person has closed the dialog.
+
+use std::{
+    ffi::OsString,
+    io::{self, Read, Write},
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    sync::{OnceLock, mpsc},
+    thread,
+    time::{Duration, Instant},
+};
+
+use crate::{Cancel, ImageError, MAX_BYTES, MOST_KEPT, Made, PATIENCE, check::Kind, make as here};
+
+/// The one argument that makes this program read a picture and end.
+pub const ASKED: &str = "--read-picture";
+const GLANCE: Duration = Duration::from_millis(4);
+/// The most memory it may take. The largest picture there may be needs about half.
+const MEMORY: u64 = 1536 * 1024 * 1024;
+/// More than an answer ever has.
+const ANSWER: u64 = MOST_KEPT as u64 + 64 * 1024;
+
+static PROGRAM: OnceLock<PathBuf> = OnceLock::new();
+
+/// Names the program that answers to [`ASKED`]. Without one, pictures are read on a thread,
+/// which stops being waited for but goes on until it is done. Call it once, at start-up.
+pub fn use_program(program: PathBuf) {
+    let _ = PROGRAM.set(program);
+}
+
+/// The same for this very program, whose `main` calls [`answer`] first.
+pub fn use_this_program() {
+    // An update replaces the file, and this still leads to the one that is running.
+    let own = PathBuf::from("/proc/self/exe");
+    if cfg!(target_os = "linux") && own.exists() {
+        use_program(own);
+    } else if let Ok(program) = std::env::current_exe() {
+        use_program(program);
+    }
+}
+
+/// Reads a picture if that is what this process was started for, and says so. Call it before
+/// anything else.
+pub fn answer(arguments: impl IntoIterator<Item = OsString>) -> bool {
+    let mut arguments = arguments.into_iter().skip(1);
+    if arguments.next().is_none_or(|asked| asked != ASKED) || arguments.next().is_some() {
+        return false;
+    }
+    // What goes wrong is told to the one that asked, and nobody else.
+    std::panic::set_hook(Box::new(|_| {}));
+    let mut bytes = Vec::new();
+    if io::stdin().lock().take(MAX_BYTES as u64 + 1).read_to_end(&mut bytes).is_ok() {
+        let _ = io::stdout().lock().write_all(&written(&here(&bytes)));
+    }
+    true
+}
+
+pub(crate) fn make(bytes: Vec<u8>, cancel: &Cancel) -> Result<Made, ImageError> {
+    let answer = match PROGRAM.get() {
+        Some(program) => in_process(program, bytes, cancel, PATIENCE)?,
+        None => on_thread(bytes, cancel, PATIENCE)?,
+    };
+    understood(&answer).unwrap_or(Err(ImageError::Damaged))
+}
+
+/// Waits for an answer, and looks now and then whether to go on.
+fn wait(
+    told: &mpsc::Receiver<Vec<u8>>,
+    cancel: &Cancel,
+    patience: Duration,
+    mut fine: impl FnMut() -> Result<(), ImageError>,
+) -> Result<Vec<u8>, ImageError> {
+    let began = Instant::now();
+    loop {
+        match told.recv_timeout(GLANCE) {
+            Ok(answer) => return Ok(answer),
+            Err(mpsc::RecvTimeoutError::Disconnected) => return Err(ImageError::Damaged),
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+        }
+        if cancel.is_stopped() {
+            return Err(ImageError::Stopped);
+        }
+        if began.elapsed() > patience {
+            return Err(ImageError::TooSlow);
+        }
+        fine()?;
+    }
+}
+
+fn on_thread(bytes: Vec<u8>, cancel: &Cancel, patience: Duration) -> Result<Vec<u8>, ImageError> {
+    let (tell, told) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = tell.send(written(&here(&bytes)));
+    });
+    wait(&told, cancel, patience, || Ok(()))
+}
+
+/// Ends the process however this is left.
+struct Ended(Child);
+
+impl Drop for Ended {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn in_process(
+    program: &Path,
+    bytes: Vec<u8>,
+    cancel: &Cancel,
+    patience: Duration,
+) -> Result<Vec<u8>, ImageError> {
+    let started = Command::new(program)
+        .arg(ASKED)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn();
+    // It is safer in a process, and still safe without: every other check holds.
+    let Ok(child) = started else { return on_thread(bytes, cancel, patience) };
+    let id = child.id();
+    let mut child = Ended(child);
+    let (Some(mut stdin), Some(stdout)) = (child.0.stdin.take(), child.0.stdout.take()) else {
+        return Err(ImageError::Damaged);
+    };
+    let (tell, told) = mpsc::channel();
+    // Both end by themselves once the process has.
+    thread::spawn(move || {
+        let _ = stdin.write_all(&bytes);
+    });
+    thread::spawn(move || {
+        let mut answer = Vec::new();
+        if stdout.take(ANSWER).read_to_end(&mut answer).is_ok() {
+            let _ = tell.send(answer);
+        }
+    });
+    wait(&told, cancel, patience, || {
+        if memory(id).is_some_and(|held| held > MEMORY) { Err(ImageError::TooComplicated) } else { Ok(()) }
+    })
+}
+
+/// The memory a process holds, where that is easy to see. Elsewhere the limits on what is
+/// decoded have to do.
+fn memory(id: u32) -> Option<u64> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    let about = std::fs::read_to_string(format!("/proc/{id}/status")).ok()?;
+    let held = about.lines().find_map(|line| line.strip_prefix("VmRSS:"))?;
+    held.trim().strip_suffix("kB")?.trim().parse::<u64>().ok().map(|n| n * 1024)
+}
+
+/// An answer as bytes: how it went, the size, the notes and the picture.
+fn written(made: &Result<Made, ImageError>) -> Vec<u8> {
+    let mut out = Vec::new();
+    match made {
+        Ok(made) => {
+            let notes = made.notes.join("\n");
+            out.push(u8::from(made.kind == Kind::WebP));
+            for n in [made.width, made.height, notes.len() as u32] {
+                out.extend(n.to_le_bytes());
+            }
+            out.extend(notes.as_bytes());
+            out.extend(&made.bytes);
+        }
+        Err(why) => {
+            let (code, w, h) = match why {
+                ImageError::TooManyPixels { width, height } => (10, *width, *height),
+                ImageError::Empty => (11, 0, 0),
+                ImageError::TooComplicated => (12, 0, 0),
+                ImageError::Entities => (13, 0, 0),
+                ImageError::NotAPicture => (14, 0, 0),
+                _ => (15, 0, 0),
+            };
+            out.push(code);
+            out.extend(w.to_le_bytes());
+            out.extend(h.to_le_bytes());
+        }
+    }
+    out
+}
+
+/// Reads an answer. `None` for one that makes no sense.
+fn understood(answer: &[u8]) -> Option<Result<Made, ImageError>> {
+    let (code, rest) = answer.split_first()?;
+    let number = |at: usize| Some(u32::from_le_bytes(rest.get(at..at + 4)?.try_into().ok()?));
+    let (width, height) = (number(0)?, number(4)?);
+    let kind = match code {
+        0 => Kind::Png,
+        1 => Kind::WebP,
+        10 => return Some(Err(ImageError::TooManyPixels { width, height })),
+        11 => return Some(Err(ImageError::Empty)),
+        12 => return Some(Err(ImageError::TooComplicated)),
+        13 => return Some(Err(ImageError::Entities)),
+        14 => return Some(Err(ImageError::NotAPicture)),
+        _ => return Some(Err(ImageError::Damaged)),
+    };
+    let (notes, bytes) = rest.get(12..)?.split_at_checked(number(8)? as usize)?;
+    let notes = std::str::from_utf8(notes).ok()?.lines().map(str::to_owned).collect();
+    Some(Ok(Made { kind, bytes: bytes.to_vec(), width, height, notes }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A program that never answers. It says which process it is.
+    #[cfg(unix)]
+    #[test]
+    fn a_process_that_takes_too_long_or_is_not_wanted_is_ended() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let folder = std::env::temp_dir().join(format!("nexmap-images-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let (program, says) = (folder.join("never"), folder.join("id"));
+        let text = format!("#!/bin/sh\necho $$ > '{}'\nexec sleep 600\n", says.display());
+        std::fs::write(&program, text).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let ended = |asked: Cancel, patience| {
+            let why = in_process(&program, vec![1; 9_000_000], &asked, patience).unwrap_err();
+            let id = std::fs::read_to_string(&says).unwrap();
+            assert!(!Path::new("/proc").join(id.trim()).join("cmdline").exists(), "it still runs");
+            why
+        };
+        assert_eq!(ended(Cancel::default(), Duration::from_millis(400)), ImageError::TooSlow);
+        let cancel = Cancel::default();
+        let other = cancel.clone();
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(400));
+            other.stop();
+        });
+        let began = Instant::now();
+        assert_eq!(ended(cancel, Duration::from_secs(30)), ImageError::Stopped);
+        assert!(began.elapsed() < Duration::from_secs(5));
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn an_answer_that_makes_no_sense_is_a_damaged_file() {
+        let made = Made {
+            kind: Kind::WebP,
+            bytes: vec![1, 2, 3],
+            width: 4,
+            height: 5,
+            notes: vec!["a".into(), "b".into()],
+        };
+        let answer = written(&Ok(made.clone()));
+        assert_eq!(understood(&answer), Some(Ok(made)));
+        for end in 0..13 {
+            assert!(understood(&answer[..end]).is_none(), "{end}");
+        }
+        let mut lies = answer.clone();
+        lies[9..13].fill(0xff);
+        assert!(understood(&lies).is_none());
+        for why in
+            [ImageError::Empty, ImageError::Entities, ImageError::TooManyPixels { width: 7, height: 9 }]
+        {
+            assert_eq!(understood(&written(&Err(why.clone()))), Some(Err(why)));
+        }
+    }
+}

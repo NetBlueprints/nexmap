@@ -168,6 +168,22 @@ pub fn shots() -> Vec<Shot> {
         choose(t, cx, |c| c.pages = Pages::One);
     });
     add("documentation", WIDE, harbour, Plain, |t, w, cx| open(Kind::Documentation, t, w, cx));
+    add("logo-picture", WIDE, harbour_logo, Plain, |t, w, cx| open(Kind::Diagram, t, w, cx));
+    add("logo-dark", WIDE, harbour_logo, Plain, |t, w, cx| {
+        open(Kind::Diagram, t, w, cx);
+        choose(t, cx, |c| c.ground = Ground::Dark);
+    });
+    add("logo-no-names", WIDE, harbour_logo, Plain, |t, w, cx| {
+        open(Kind::Diagram, t, w, cx);
+        choose(t, cx, |c| c.labels = false);
+    });
+    add("logo-packet", WIDE, harbour_logo, Plain, |t, w, cx| open(Kind::InstallPacket, t, w, cx));
+    add("logo-documentation", WIDE, harbour_logo, Plain, |t, w, cx| open(Kind::Documentation, t, w, cx));
+    add("logo-labels", WIDE, harbour_logo, Plain, |t, w, cx| {
+        open(Kind::Labels, t, w, cx);
+        choose(t, cx, |c| (c.label.logo, c.label.stock) = (true, StockPick::Sheet(1)));
+    });
+    add("logo-safe-copy", WIDE, harbour_logo, Plain, |t, w, cx| open(Kind::SafeCopy, t, w, cx));
     add("devices", WIDE, harbour, Plain, |t, w, cx| open(Kind::Inventory, t, w, cx));
     add("cables-small", SMALL, harbour, Plain, |t, w, cx| open(Kind::Cables, t, w, cx));
     add("configs", WIDE, harbour, Plain, |t, w, cx| open(Kind::Configs, t, w, cx));
@@ -355,6 +371,11 @@ fn office() -> Document {
 }
 
 /// An office with two racks, makes and models, and cables.
+/// The same, with the logo of an invented organisation.
+fn harbour_logo() -> Document {
+    crate::logo::with_logo(harbour())
+}
+
 fn harbour() -> Document {
     let mut d = templates::build("redundant-office").unwrap_or_else(|| Document::new(""));
     d.project.name = "Harbour House".into();

@@ -19,6 +19,8 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, codecs::jpeg::JpegEncoder, imageops};
 use resvg::{tiny_skia, usvg};
 
+pub use cost::is_fair;
+
 /// Pixels in a picture, which decide how much memory it takes to open.
 pub const MAX_PIXELS: u64 = 100_000_000;
 /// How deeply the parts of a drawing may be nested.

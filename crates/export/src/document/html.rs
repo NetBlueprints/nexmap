@@ -138,9 +138,10 @@ fn section(s: &Section, depth: usize, out: &mut String) {
 pub(super) fn write(outline: &Outline, document: &Document, options: &DiagramOptions) -> String {
     let mut body = String::new();
     let only_racks = super::is_only_racks(document);
+    let (logo, logo_style) = crate::logo::page(document, 48);
     let _ = write!(
         body,
-        "<header><p class=\"eyebrow\">{}</p><h1>{}</h1><p class=\"subtitle\">{}</p></header>",
+        "<header>{logo}<div><p class=\"eyebrow\">{}</p><h1>{}</h1><p class=\"subtitle\">{}</p></div></header>",
         if only_racks { "Rack documentation" } else { "Network documentation" },
         e(&outline.title),
         e(&outline.subtitle)
@@ -163,10 +164,13 @@ pub(super) fn write(outline: &Outline, document: &Document, options: &DiagramOpt
     let mut used = Used::default();
     let (drawing, label) = if only_racks {
         let options = crate::racks::ElevationOptions::default();
-        (crate::racks::elevation(document, nexmap_rack::schedules::Scope::All, &options), "Rack drawing")
+        (
+            crate::racks::plain_elevation(document, nexmap_rack::schedules::Scope::All, &options),
+            "Rack drawing",
+        )
     } else {
         let ground = options.ground.or(Some(WHITE));
-        (diagram::draw(document, &DiagramOptions { ground, ..options.clone() }), "Network diagram")
+        (diagram::scene(document, &DiagramOptions { ground, ..options.clone() }).drawing, "Network diagram")
     };
     if document.devices.is_empty() && document.objects.is_empty() && !only_racks {
         // Nothing to show.
@@ -193,7 +197,7 @@ pub(super) fn write(outline: &Outline, document: &Document, options: &DiagramOpt
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
          <meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; \
          font-src data:; img-src data:; base-uri 'none'; form-action 'none'\">\
-         <title>{}</title><style>{}{STYLE}</style></head><body>{body}</body></html>\n",
+         <title>{}</title><style>{}{STYLE}{logo_style}</style></head><body>{body}</body></html>\n",
         e(&outline.title),
         used.css(),
     )

@@ -21,7 +21,7 @@ use super::{
     dialog::{Ask, Toast},
     drawer::Tab,
     pieces::series_word,
-    sketch::Drawing as Picture,
+    sketch,
     view::{Cover, Home, Layout, Load, Page},
 };
 use crate::{frames::Shot, store::Store, ui::Tone};
@@ -33,7 +33,7 @@ type Set = fn(&mut Home, &mut Window, &mut Context<Home>);
 pub fn shots() -> Vec<Shot> {
     let wide = (1440., 900.);
     let small = (880., 600.);
-    let list: [(&str, (f32, f32), Set); 35] = [
+    let list: [(&str, (f32, f32), Set); 39] = [
         ("home-overview", wide, |_, _, _| {}),
         ("home-overview-tall", (1440., 1240.), |_, _, _| {}),
         ("home-overview-protected", (1180., 800.), |home, _, _| {
@@ -58,6 +58,22 @@ pub fn shots() -> Vec<Shot> {
         }),
         ("home-overview-first", wide, |home, _, _| edit(home, |data| *data = Snapshot::default())),
         ("home-grid", wide, |home, window, cx| home.set_layout(Layout::Grid, window, cx)),
+        ("home-logos", wide, |home, window, cx| {
+            logos(home);
+            home.set_layout(Layout::Grid, window, cx);
+        }),
+        ("home-logos-overview", wide, |home, _, _| logos(home)),
+        ("home-logos-drawer", (1440., 1100.), |home, window, cx| {
+            logos(home);
+            drawer(home, "Harbour office", Tab::About, window, cx);
+            if let Some(drawer) = &home.drawer {
+                drawer.update(cx, |drawer, _| drawer.pretend_logo(crate::logo::kestrel(true, true)));
+            }
+        }),
+        ("home-logos-small", small, |home, window, cx| {
+            logos(home);
+            home.set_layout(Layout::Grid, window, cx);
+        }),
         ("home-grid-chosen", wide, |home, window, cx| {
             home.set_layout(Layout::Grid, window, cx);
             home.selected = home.shown.iter().skip(1).take(3).map(|p| p.id.clone()).collect();
@@ -212,7 +228,9 @@ fn draw_covers(home: &mut Home) {
     let folder = Path::new("/files/Documents/NexMap");
     let projects = home.data.projects.clone();
     for project in projects.iter().filter(|p| !p.missing && !p.locked) {
-        let cover = Picture::read(&project.path).map_or(Cover::Blank, Cover::from);
+        let (drawn, logo) = sketch::read(&project.path);
+        let cover = drawn.map_or(Cover::Blank, Cover::from);
+        home.keep_logo(project.id.clone(), logo);
         home.covers.insert(project.id.clone(), (project.modified_at, cover));
     }
     edit(home, |data| {
@@ -232,6 +250,15 @@ fn edit(home: &mut Home, change: impl FnOnce(&mut Snapshot)) {
 
 fn find(home: &Home, name: &str) -> Id {
     home.data.projects.iter().find(|p| p.name == name).map(|p| p.id.clone()).unwrap_or_default()
+}
+
+/// Gives some projects a logo, one of them only for light. The last has a password, and
+/// shows none.
+fn logos(home: &mut Home) {
+    for (name, dark) in [("Harbour office", true), ("Data hall 2", false), ("Vault room", true)] {
+        let id = find(home, name);
+        home.keep_logo(id, crate::logo::kestrel(true, dark));
+    }
 }
 
 fn drawer(home: &mut Home, name: &str, tab: Tab, window: &mut Window, cx: &mut Context<Home>) {
