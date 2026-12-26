@@ -94,6 +94,10 @@ pub enum Error {
     NewerCatalogue,
     #[error("The project catalogue is busy in another window. Try again.")]
     CatalogueBusy,
+    #[error(
+        "The list of your projects could not be written, most likely because the disk is full. Your files are as they were. Make room, and try again."
+    )]
+    CatalogueNoRoom,
     #[error("The project catalogue could not be used: {0}")]
     Catalogue(rusqlite::Error),
     #[error("Could not {action} {}: {source}", path.display())]
@@ -108,6 +112,8 @@ impl From<rusqlite::Error> for Error {
         match e.sqlite_error_code() {
             Some(DatabaseCorrupt | NotADatabase) => Self::CatalogueDamaged,
             Some(DatabaseBusy | DatabaseLocked) => Self::CatalogueBusy,
+            // Without room for the files beside it, SQLite speaks of the disk and not of the room.
+            Some(DiskFull | SystemIoFailure) => Self::CatalogueNoRoom,
             _ => Self::Catalogue(e),
         }
     }

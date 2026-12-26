@@ -23,6 +23,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   **Arrange in rows** does too, and says so if one cannot get round. Both then show the whole drawing, clear
   of the tools at the top.
 - "There is nothing to add", after pasting something that is no list, had a green tick.
+- With a full disk, NexMap said "disk I/O error" when it started. It now says that the disk is full, and
+  what to do.
 
 ## 0.5.0
 
