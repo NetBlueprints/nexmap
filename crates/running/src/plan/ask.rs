@@ -1,0 +1,288 @@
+//! "What stops if…?" for a plan, and how much each thing carries.
+
+use std::{
+    collections::HashSet,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+use super::design::{Design, Is, Key};
+use crate::{
+    net::Upset,
+    what_if::{Fate, Outcome, what_if},
+};
+
+/// What is asked: what stops with these, seen so many minutes later.
+#[derive(Clone, Debug)]
+pub struct Ask {
+    pub broken: Vec<Key>,
+    /// The same, by their place among the things.
+    pub at: Vec<usize>,
+    /// When each thing stops, in minutes. Never is infinite.
+    pub ends: Vec<f32>,
+    /// Those that go on with less.
+    pub less: HashSet<usize>,
+    /// The nearest thing that each one that stops had to have.
+    pub because: Vec<Option<usize>>,
+    /// Batteries that are used, and how many minutes each lasts.
+    pub batteries: Vec<(usize, f32)>,
+    pub minute: f32,
+}
+
+/// A moment at which something stops.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Moment {
+    pub minute: f32,
+    pub services: usize,
+    pub machines: usize,
+}
+
+fn nodes(design: &Design, things: &[usize]) -> HashSet<usize> {
+    let mut out: HashSet<usize> = things.iter().filter_map(|i| design.node(*i)).collect();
+    for thing in things.iter().filter(|i| design.things.get(**i).is_some_and(|t| t.key == Key::Internet)) {
+        // The internet is gone when every line is, and what runs out there is out of reach.
+        let lines = design.things.iter().enumerate().filter(|(_, t)| t.is == Is::Line);
+        out.extend(lines.filter_map(|(i, _)| design.node(i)));
+        out.extend(design.children(*thing).iter().filter_map(|i| design.node(*i)));
+    }
+    out
+}
+
+fn ends_of(design: &Design, outcome: &Outcome) -> Vec<f32> {
+    let end = |thing: usize| match design.node(thing).and_then(|n| outcome.fates.get(n)) {
+        Some(Fate::Stops { after, .. }) => *after,
+        _ => f32::INFINITY,
+    };
+    let mut ends: Vec<f32> = (0..design.things.len()).map(end).collect();
+    // A machine that stands for many of the same has no node, and stops with all that is on it.
+    for (at, thing) in design.things.iter().enumerate() {
+        if design.node(at).is_none() && thing.key != Key::Nowhere && !design.children(at).is_empty() {
+            ends[at] = design.children(at).iter().map(|i| ends[*i]).fold(0., f32::max);
+        }
+    }
+    ends
+}
+
+impl Ask {
+    /// Works out what stops with these things. `None` when none of them is there any more.
+    pub fn new(design: &Design, broken: &[Key]) -> Option<Self> {
+        let at: Vec<usize> = broken.iter().filter_map(|key| design.at(key)).collect();
+        if at.is_empty() {
+            return None;
+        }
+        let upset = Upset { broken: nodes(design, &at), ..Upset::default() };
+        let outcome = what_if(&design.net, &upset);
+        let mut ends = ends_of(design, &outcome);
+        at.iter().for_each(|i| ends[*i] = 0.);
+        let is_less = |i: &usize| design.node(*i).and_then(|n| outcome.fates.get(n)) == Some(&Fate::Less);
+        let because = |thing: usize| match design.node(thing).and_then(|n| outcome.fates.get(n)) {
+            Some(Fate::Stops { because: Some(cause), .. }) => design.thing_of(*cause),
+            _ => None,
+        };
+        Some(Self {
+            broken: at.iter().map(|i| design.things[*i].key.clone()).collect(),
+            less: (0..design.things.len()).filter(is_less).collect(),
+            because: (0..design.things.len()).map(because).collect(),
+            batteries: outcome
+                .batteries
+                .iter()
+                .filter_map(|(node, minutes)| Some((design.thing_of(*node)?, *minutes)))
+                .collect(),
+            ends,
+            at,
+            minute: 0.,
+        })
+    }
+
+    /// Whether a thing is asked about itself.
+    pub fn is_broken(&self, thing: usize) -> bool {
+        self.at.contains(&thing)
+    }
+
+    pub fn end(&self, thing: usize) -> f32 {
+        self.ends.get(thing).copied().unwrap_or(f32::INFINITY)
+    }
+
+    /// The moments at which something stops, the first at once.
+    pub fn moments(&self, design: &Design) -> Vec<Moment> {
+        let mut times: Vec<f32> = self.ends.iter().copied().filter(|e| e.is_finite()).collect();
+        times.push(0.);
+        times.sort_by(f32::total_cmp);
+        times.dedup();
+        times
+            .into_iter()
+            .map(|minute| {
+                let count = |want: &dyn Fn(&Is) -> bool| {
+                    let all = design.things.iter().enumerate();
+                    all.filter(|(i, t)| self.end(*i) == minute && !self.is_broken(*i) && want(&t.is)).count()
+                };
+                Moment {
+                    minute,
+                    services: count(&|is| *is == Is::Service),
+                    machines: count(&|is| matches!(is, Is::Machine(_))),
+                }
+            })
+            .filter(|m| m.minute == 0. || m.services + m.machines > 0)
+            .collect()
+    }
+
+    /// Services that stop by the minute that is shown, that stop later, and that go on.
+    pub fn count(&self, design: &Design) -> (usize, usize, usize) {
+        let ends =
+            design.things.iter().enumerate().filter(|(i, t)| t.is == Is::Service && !self.is_broken(*i));
+        ends.fold((0, 0, 0), |(now, later, on), (i, _)| match self.end(i) {
+            e if e <= self.minute => (now + 1, later, on),
+            e if e.is_finite() => (now, later + 1, on),
+            _ => (now, later, on + 1),
+        })
+    }
+
+    /// What somebody who cannot go on misses: the needs of theirs that are not met any more.
+    pub fn missed(&self, design: &Design, person: usize) -> Vec<usize> {
+        let Some(thing) = design.things.get(person) else { return Vec::new() };
+        let gone = |i: &usize| self.end(*i).is_finite();
+        let mut out: Vec<usize> = Vec::new();
+        for need in thing.needs.iter().filter(|n| !n.optional) {
+            let left = need.any.iter().filter(|i| !gone(i)).count();
+            if left < (need.least as usize).min(need.any.len()) {
+                out.extend(need.any.iter().filter(|i| gone(i)));
+            }
+        }
+        // They sit at something that stops, or are cut off from what they use.
+        if out.is_empty() {
+            out.extend(self.because.get(person).copied().flatten());
+        }
+        out.dedup();
+        out
+    }
+
+    /// Gear and services to start again, those that others wait for first.
+    pub fn back(&self, design: &Design) -> Vec<usize> {
+        let depth = design.net.depth();
+        let turn = |i: usize| design.node(i).and_then(|n| depth.get(n)).copied().unwrap_or(0);
+        let mut all: Vec<usize> = (0..design.things.len())
+            .filter(|i| self.end(*i).is_finite())
+            .filter(|i| matches!(design.things[*i].is, Is::Service | Is::Host | Is::Machine(_)))
+            .filter(|i| design.things[*i].folded.is_none())
+            .filter(|i| !matches!(design.things[*i].key, Key::Internet | Key::Nowhere))
+            .collect();
+        all.sort_by_key(|i| (turn(*i), *i));
+        all
+    }
+}
+
+/// How much each thing carries, worked out aside because it asks about every one of them.
+#[derive(Clone, Debug, Default)]
+pub struct Weights {
+    /// Each with the services that stop with it, and how many people notice, the most first.
+    pub all: Vec<(usize, usize, u32)>,
+    /// By thing, those without which it stops.
+    down: Vec<HashSet<usize>>,
+    up: Vec<HashSet<usize>>,
+}
+
+impl Weights {
+    /// Asks about every thing. It gives up when `stop` says so.
+    pub fn new(design: &Design, stop: &Arc<AtomicBool>) -> Option<Self> {
+        let count = design.things.len();
+        let mut out =
+            Self { all: Vec::with_capacity(count), down: vec![HashSet::new(); count], up: Vec::new() };
+        out.up = vec![HashSet::new(); count];
+        for at in 0..count {
+            if stop.load(Ordering::Relaxed) {
+                return None;
+            }
+            if matches!(design.things[at].is, Is::People(_)) || design.things[at].folded.is_some() {
+                continue;
+            }
+            let Some(ask) = Ask::new(design, &[design.things[at].key.clone()]) else { continue };
+            let (mut services, mut people) = (0, 0u32);
+            for (i, thing) in design.things.iter().enumerate().filter(|(i, _)| *i != at) {
+                if ask.end(i).is_finite() {
+                    out.up[at].insert(i);
+                    out.down[i].insert(at);
+                    match thing.is {
+                        Is::Service => services += 1,
+                        Is::People(n) => people = people.saturating_add(n),
+                        _ => {}
+                    }
+                }
+            }
+            if services > 0 || people > 0 {
+                out.all.push((at, services, people));
+            }
+        }
+        out.all.sort_by_key(|(i, services, people)| (std::cmp::Reverse((*people, *services)), *i));
+        Some(out)
+    }
+
+    /// What a thing stops without.
+    pub fn down(&self, thing: usize) -> Option<&HashSet<usize>> {
+        self.down.get(thing)
+    }
+
+    /// What stops with a thing.
+    pub fn up(&self, thing: usize) -> Option<&HashSet<usize>> {
+        self.up.get(thing)
+    }
+}
+
+/// What would help, in one or two sentences. Nothing when little hangs on it.
+pub fn advice(design: &Design, ask: &Ask) -> Option<String> {
+    let [broken] = ask.at.as_slice() else { return None };
+    let own = design.things.get(*broken)?;
+    let services: Vec<usize> = (0..design.things.len())
+        .filter(|i| design.things[*i].is == Is::Service && !ask.is_broken(*i) && ask.end(*i).is_finite())
+        .collect();
+    if services.len() < 2 {
+        return None;
+    }
+    let name = &own.name;
+    // Of what stops, what most of the others there need.
+    let heaviest = || {
+        let on = |i: &usize| design.above(*i).contains(broken);
+        let lost = |i: usize| design.users(i).iter().filter(|u| ask.end(**u).is_finite()).count();
+        let best = services
+            .iter()
+            .filter(|i| on(i))
+            .map(|i| (lost(*i), *i))
+            .max_by_key(|(n, i)| (*n, usize::MAX - i));
+        best.filter(|(n, _)| *n > 1).map(|(_, i)| design.things[i].name.clone())
+    };
+    Some(match own.is {
+        Is::Power(None) => {
+            let bare = design.things.iter().enumerate().find(|(i, t)| {
+                matches!(t.is, Is::Machine(_)) && !design.children(*i).is_empty() && ask.end(*i) == 0.
+            });
+            match (bare, ask.batteries.iter().map(|b| b.1).reduce(f32::min)) {
+                (Some((_, machine)), _) => format!(
+                    "{} is not on a battery. A UPS under it would keep what runs there going for a while.",
+                    machine.name
+                ),
+                (None, Some(minutes)) => format!(
+                    "The first battery is empty after {minutes:.0} minutes. That is the time to shut things down in good order.",
+                ),
+                (None, None) => return None,
+            }
+        }
+        Is::Power(Some(_)) | Is::Strip(_) => {
+            format!("Everything here hangs on {name}. A second supply for the busiest machine would keep it going.")
+        }
+        Is::Line => match design.count(|i| *i == Is::Line) {
+            1 => "There is one line. A second one of another kind, such as a mobile line, would keep what needs the internet going.".into(),
+            _ => return None,
+        },
+        Is::Machine(_) | Is::Host => match heaviest() {
+            Some(first) => format!(
+                "Nothing takes over from {name}. Start with {first}, which most of the rest needs, and run it in two places.",
+            ),
+            None => format!("Nothing takes over from {name}. A second place to run it would."),
+        },
+        Is::Service => format!(
+            "There is one {name}. A second one on another machine, joined as “one of these”, would keep the rest going.",
+        ),
+        Is::People(_) => return None,
+    })
+}

@@ -89,7 +89,11 @@ pub fn svg(icon: Icon) -> String {
 
 /// The icon's parts without the outer element, for use inside a larger drawing.
 pub fn svg_parts(icon: Icon) -> String {
-    let glyph = icon.glyph();
+    glyph_parts(&icon.glyph())
+}
+
+/// The parts of any drawing of the family, in `currentColor`.
+pub(crate) fn glyph_parts(glyph: &Glyph) -> String {
     let mut out = String::new();
     // Writing to a string cannot fail.
     for tint in &glyph.tint {

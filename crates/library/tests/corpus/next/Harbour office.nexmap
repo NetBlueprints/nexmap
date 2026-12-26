@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 11,
+  "schemaVersion": 12,
   "minReader": 8,
   "madeWith": "nexmap-desktop",
   "appVersion": "0.5.0",
@@ -121,6 +121,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "planned",
       "serial": "SN-0000",
       "assetTag": "TAG-0000",
@@ -523,6 +524,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "active",
       "serial": "SN-0001",
       "assetTag": "TAG-0001",
@@ -925,6 +927,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "maintenance",
       "serial": "SN-0002",
       "assetTag": "TAG-0002",
@@ -1327,6 +1330,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "decommissioned",
       "serial": "SN-0003",
       "assetTag": "TAG-0003",
@@ -1729,6 +1733,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "planned",
       "serial": "SN-0004",
       "assetTag": "TAG-0004",
@@ -2131,6 +2136,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "active",
       "serial": "SN-0005",
       "assetTag": "TAG-0005",
@@ -2533,6 +2539,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "maintenance",
       "serial": "SN-0006",
       "assetTag": "TAG-0006",
@@ -2935,6 +2942,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "decommissioned",
       "serial": "SN-0007",
       "assetTag": "TAG-0007",
@@ -3337,6 +3345,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "planned",
       "serial": "SN-0008",
       "assetTag": "TAG-0008",
@@ -3739,6 +3748,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "active",
       "serial": "SN-0009",
       "assetTag": "TAG-0009",
@@ -4141,6 +4151,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "maintenance",
       "serial": "SN-0010",
       "assetTag": "TAG-0010",
@@ -4543,6 +4554,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "decommissioned",
       "serial": "SN-0011",
       "assetTag": "TAG-0011",
@@ -4945,6 +4957,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "planned",
       "serial": "SN-0012",
       "assetTag": "TAG-0012",
@@ -5347,6 +5360,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "active",
       "serial": "SN-0013",
       "assetTag": "TAG-0013",
@@ -5749,6 +5763,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "maintenance",
       "serial": "SN-0014",
       "assetTag": "TAG-0014",
@@ -6151,6 +6166,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "decommissioned",
       "serial": "SN-0015",
       "assetTag": "TAG-0015",
@@ -6553,6 +6569,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "planned",
       "serial": "SN-0016",
       "assetTag": "TAG-0016",
@@ -6955,6 +6972,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "active",
       "serial": "SN-0017",
       "assetTag": "TAG-0017",
@@ -7357,6 +7375,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "maintenance",
       "serial": "SN-0018",
       "assetTag": "TAG-0018",
@@ -7759,6 +7778,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "decommissioned",
       "serial": "SN-0019",
       "assetTag": "TAG-0019",
@@ -8161,6 +8181,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "planned",
       "serial": "SN-0020",
       "assetTag": "TAG-0020",
@@ -8563,6 +8584,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "active",
       "serial": "SN-0021",
       "assetTag": "TAG-0021",
@@ -8965,6 +8987,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "maintenance",
       "serial": "SN-0022",
       "assetTag": "TAG-0022",
@@ -9367,6 +9390,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "decommissioned",
       "serial": "SN-0023",
       "assetTag": "TAG-0023",
@@ -9769,6 +9793,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "planned",
       "serial": "SN-0024",
       "assetTag": "TAG-0024",
@@ -10171,6 +10196,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "active",
       "serial": "SN-0025",
       "assetTag": "TAG-0025",
@@ -10573,6 +10599,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "maintenance",
       "serial": "SN-0026",
       "assetTag": "TAG-0026",
@@ -10975,6 +11002,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "decommissioned",
       "serial": "SN-0027",
       "assetTag": "TAG-0027",
@@ -11377,6 +11405,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "planned",
       "serial": "SN-0028",
       "assetTag": "TAG-0028",
@@ -11779,6 +11808,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "active",
       "serial": "SN-0029",
       "assetTag": "TAG-0029",
@@ -12181,6 +12211,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "maintenance",
       "serial": "SN-0030",
       "assetTag": "TAG-0030",
@@ -12583,6 +12614,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "decommissioned",
       "serial": "SN-0031",
       "assetTag": "TAG-0031",
@@ -12985,6 +13017,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "planned",
       "serial": "SN-0032",
       "assetTag": "TAG-0032",
@@ -13387,6 +13420,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "active",
       "serial": "SN-0033",
       "assetTag": "TAG-0033",
@@ -13789,6 +13823,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "maintenance",
       "serial": "SN-0034",
       "assetTag": "TAG-0034",
@@ -14191,6 +14226,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "decommissioned",
       "serial": "SN-0035",
       "assetTag": "TAG-0035",
@@ -14593,6 +14629,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "planned",
       "serial": "SN-0036",
       "assetTag": "TAG-0036",
@@ -14995,6 +15032,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "active",
       "serial": "SN-0037",
       "assetTag": "TAG-0037",
@@ -15397,6 +15435,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "maintenance",
       "serial": "SN-0038",
       "assetTag": "TAG-0038",
@@ -15799,6 +15838,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "decommissioned",
       "serial": "SN-0039",
       "assetTag": "TAG-0039",
@@ -16201,6 +16241,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "planned",
       "serial": "SN-0040",
       "assetTag": "TAG-0040",
@@ -16603,6 +16644,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "active",
       "serial": "SN-0041",
       "assetTag": "TAG-0041",
@@ -17005,6 +17047,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "maintenance",
       "serial": "SN-0042",
       "assetTag": "TAG-0042",
@@ -17407,6 +17450,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "decommissioned",
       "serial": "SN-0043",
       "assetTag": "TAG-0043",
@@ -17809,6 +17853,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "planned",
       "serial": "SN-0044",
       "assetTag": "TAG-0044",
@@ -18211,6 +18256,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "active",
       "serial": "SN-0045",
       "assetTag": "TAG-0045",
@@ -18613,6 +18659,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "maintenance",
       "serial": "SN-0046",
       "assetTag": "TAG-0046",
@@ -19015,6 +19062,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "decommissioned",
       "serial": "SN-0047",
       "assetTag": "TAG-0047",
@@ -19417,6 +19465,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "planned",
       "serial": "SN-0048",
       "assetTag": "TAG-0048",
@@ -19819,6 +19868,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "active",
       "serial": "SN-0049",
       "assetTag": "TAG-0049",
@@ -20221,6 +20271,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "maintenance",
       "serial": "SN-0050",
       "assetTag": "TAG-0050",
@@ -20623,6 +20674,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "decommissioned",
       "serial": "SN-0051",
       "assetTag": "TAG-0051",
@@ -21025,6 +21077,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "planned",
       "serial": "SN-0052",
       "assetTag": "TAG-0052",
@@ -21427,6 +21480,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "active",
       "serial": "SN-0053",
       "assetTag": "TAG-0053",
@@ -21829,6 +21883,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "maintenance",
       "serial": "SN-0054",
       "assetTag": "TAG-0054",
@@ -22231,6 +22286,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "decommissioned",
       "serial": "SN-0055",
       "assetTag": "TAG-0055",
@@ -22633,6 +22689,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "planned",
       "serial": "SN-0056",
       "assetTag": "TAG-0056",
@@ -23035,6 +23092,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "active",
       "serial": "SN-0057",
       "assetTag": "TAG-0057",
@@ -23437,6 +23495,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "maintenance",
       "serial": "SN-0058",
       "assetTag": "TAG-0058",
@@ -23839,6 +23898,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "decommissioned",
       "serial": "SN-0059",
       "assetTag": "TAG-0059",
@@ -24241,6 +24301,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "planned",
       "serial": "SN-0060",
       "assetTag": "TAG-0060",
@@ -24643,6 +24704,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "active",
       "serial": "SN-0061",
       "assetTag": "TAG-0061",
@@ -25045,6 +25107,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "maintenance",
       "serial": "SN-0062",
       "assetTag": "TAG-0062",
@@ -25447,6 +25510,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "decommissioned",
       "serial": "SN-0063",
       "assetTag": "TAG-0063",
@@ -25849,6 +25913,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "planned",
       "serial": "SN-0064",
       "assetTag": "TAG-0064",
@@ -26251,6 +26316,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "active",
       "serial": "SN-0065",
       "assetTag": "TAG-0065",
@@ -26653,6 +26719,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "maintenance",
       "serial": "SN-0066",
       "assetTag": "TAG-0066",
@@ -27055,6 +27122,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "decommissioned",
       "serial": "SN-0067",
       "assetTag": "TAG-0067",
@@ -27457,6 +27525,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "planned",
       "serial": "SN-0068",
       "assetTag": "TAG-0068",
@@ -27859,6 +27928,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "active",
       "serial": "SN-0069",
       "assetTag": "TAG-0069",
@@ -28261,6 +28331,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "maintenance",
       "serial": "SN-0070",
       "assetTag": "TAG-0070",
@@ -28663,6 +28734,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "decommissioned",
       "serial": "SN-0071",
       "assetTag": "TAG-0071",
@@ -29065,6 +29137,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "planned",
       "serial": "SN-0072",
       "assetTag": "TAG-0072",
@@ -29467,6 +29540,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "active",
       "serial": "SN-0073",
       "assetTag": "TAG-0073",
@@ -29869,6 +29943,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "maintenance",
       "serial": "SN-0074",
       "assetTag": "TAG-0074",
@@ -30271,6 +30346,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "decommissioned",
       "serial": "SN-0075",
       "assetTag": "TAG-0075",
@@ -30673,6 +30749,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "planned",
       "serial": "SN-0076",
       "assetTag": "TAG-0076",
@@ -31075,6 +31152,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "active",
       "serial": "SN-0077",
       "assetTag": "TAG-0077",
@@ -31477,6 +31555,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "maintenance",
       "serial": "SN-0078",
       "assetTag": "TAG-0078",
@@ -31879,6 +31958,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "decommissioned",
       "serial": "SN-0079",
       "assetTag": "TAG-0079",
@@ -32281,6 +32361,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "planned",
       "serial": "SN-0080",
       "assetTag": "TAG-0080",
@@ -32683,6 +32764,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "active",
       "serial": "SN-0081",
       "assetTag": "TAG-0081",
@@ -33085,6 +33167,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "maintenance",
       "serial": "SN-0082",
       "assetTag": "TAG-0082",
@@ -33487,6 +33570,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "decommissioned",
       "serial": "SN-0083",
       "assetTag": "TAG-0083",
@@ -33889,6 +33973,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "planned",
       "serial": "SN-0084",
       "assetTag": "TAG-0084",
@@ -34291,6 +34376,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "active",
       "serial": "SN-0085",
       "assetTag": "TAG-0085",
@@ -34693,6 +34779,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "maintenance",
       "serial": "SN-0086",
       "assetTag": "TAG-0086",
@@ -35095,6 +35182,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "decommissioned",
       "serial": "SN-0087",
       "assetTag": "TAG-0087",
@@ -35497,6 +35585,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "planned",
       "serial": "SN-0088",
       "assetTag": "TAG-0088",
@@ -35899,6 +35988,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "active",
       "serial": "SN-0089",
       "assetTag": "TAG-0089",
@@ -36301,6 +36391,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "maintenance",
       "serial": "SN-0090",
       "assetTag": "TAG-0090",
@@ -36703,6 +36794,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "a-later-status",
       "serial": "SN-0091",
       "assetTag": "TAG-0091",
@@ -43552,6 +43644,1323 @@
   "joinChoices": {
     "cage-jack": "copper-10g"
   },
+  "services": [
+    {
+      "id": "service-host",
+      "name": "The host",
+      "kind": "virtual-machine",
+      "group": "machines-virtual",
+      "pictureId": "sha256-service",
+      "runsOn": [
+        {
+          "kind": "device",
+          "id": "device-router",
+          "fromElsewhere": {
+            "of": "target",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "kind": "internet",
+          "fromElsewhere": {
+            "of": "target",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "deviceId": "device-server",
+      "needs": [
+        {
+          "id": "host-need",
+          "anyOf": [
+            {
+              "kind": "device",
+              "id": "device-router",
+              "fromElsewhere": {
+                "of": "target",
+                "deep": [
+                  1,
+                  2.5,
+                  null,
+                  true,
+                  {
+                    "word": "kept"
+                  }
+                ]
+              }
+            },
+            {
+              "kind": "service",
+              "id": "service-host",
+              "fromElsewhere": {
+                "of": "target",
+                "deep": [
+                  1,
+                  2.5,
+                  null,
+                  true,
+                  {
+                    "word": "kept"
+                  }
+                ]
+              }
+            },
+            {
+              "kind": "internet",
+              "fromElsewhere": {
+                "of": "target",
+                "deep": [
+                  1,
+                  2.5,
+                  null,
+                  true,
+                  {
+                    "word": "kept"
+                  }
+                ]
+              }
+            }
+          ],
+          "atLeast": 2,
+          "optional": true,
+          "role": "database",
+          "notes": "Only for the search",
+          "suggested": true,
+          "fromElsewhere": {
+            "of": "need",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "ports": [
+        {
+          "id": "host-tcp",
+          "port": 8000,
+          "to": 8010,
+          "inside": 80,
+          "protocol": "tcp",
+          "name": "Pages",
+          "suggested": true,
+          "fromElsewhere": {
+            "of": "service port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "id": "host-udp",
+          "port": 8000,
+          "to": 8010,
+          "inside": 80,
+          "protocol": "udp",
+          "name": "Pages",
+          "suggested": true,
+          "fromElsewhere": {
+            "of": "service port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "address": "https://host.example.net",
+      "network": "Behind the proxy",
+      "subnetId": "subnet-192.0.2.0/24",
+      "keepers": [
+        "person-team"
+      ],
+      "data": "/srv/data",
+      "dataOn": [
+        {
+          "kind": "device",
+          "id": "device-router",
+          "fromElsewhere": {
+            "of": "target",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "kind": "service",
+          "id": "service-host",
+          "fromElsewhere": {
+            "of": "target",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "kind": "internet",
+          "fromElsewhere": {
+            "of": "target",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "backup": "Every night, kept for a month",
+      "backupTo": [
+        {
+          "kind": "device",
+          "id": "device-router",
+          "fromElsewhere": {
+            "of": "target",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "kind": "service",
+          "id": "service-host",
+          "fromElsewhere": {
+            "of": "target",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "kind": "internet",
+          "fromElsewhere": {
+            "of": "target",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "start": "Start the store first, then this.",
+      "notes": "Moved here in spring",
+      "version": "4.2",
+      "image": "registry.example.net/host:4.2",
+      "status": "planned",
+      "suggested": [
+        "address",
+        "a-later-field"
+      ],
+      "order": 2,
+      "fromElsewhere": {
+        "of": "service",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "service-layer-1",
+      "name": "The layer-1",
+      "kind": "virtual-machine",
+      "group": "machines-virtual",
+      "pictureId": "sha256-service",
+      "runsOn": [
+        {
+          "kind": "service",
+          "id": "service-host",
+          "fromElsewhere": {
+            "of": "target",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "deviceId": "device-server",
+      "needs": [
+        {
+          "id": "layer-1-need",
+          "anyOf": [
+            {
+              "kind": "device",
+              "id": "device-router",
+              "fromElsewhere": {
+                "of": "target",
+                "deep": [
+                  1,
+                  2.5,
+                  null,
+                  true,
+                  {
+                    "word": "kept"
+                  }
+                ]
+              }
+            },
+            {
+              "kind": "service",
+              "id": "service-host",
+              "fromElsewhere": {
+                "of": "target",
+                "deep": [
+                  1,
+                  2.5,
+                  null,
+                  true,
+                  {
+                    "word": "kept"
+                  }
+                ]
+              }
+            },
+            {
+              "kind": "internet",
+              "fromElsewhere": {
+                "of": "target",
+                "deep": [
+                  1,
+                  2.5,
+                  null,
+                  true,
+                  {
+                    "word": "kept"
+                  }
+                ]
+              }
+            }
+          ],
+          "atLeast": 2,
+          "optional": true,
+          "role": "database",
+          "notes": "Only for the search",
+          "suggested": true,
+          "fromElsewhere": {
+            "of": "need",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "ports": [
+        {
+          "id": "layer-1-tcp",
+          "port": 8000,
+          "to": 8010,
+          "inside": 80,
+          "protocol": "tcp",
+          "name": "Pages",
+          "suggested": true,
+          "fromElsewhere": {
+            "of": "service port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "id": "layer-1-udp",
+          "port": 8000,
+          "to": 8010,
+          "inside": 80,
+          "protocol": "udp",
+          "name": "Pages",
+          "suggested": true,
+          "fromElsewhere": {
+            "of": "service port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "address": "https://host.example.net",
+      "network": "Behind the proxy",
+      "subnetId": "subnet-192.0.2.0/24",
+      "keepers": [
+        "person-team"
+      ],
+      "data": "/srv/data",
+      "dataOn": [
+        {
+          "kind": "device",
+          "id": "device-router",
+          "fromElsewhere": {
+            "of": "target",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "kind": "service",
+          "id": "service-host",
+          "fromElsewhere": {
+            "of": "target",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "kind": "internet",
+          "fromElsewhere": {
+            "of": "target",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "backup": "Every night, kept for a month",
+      "backupTo": [
+        {
+          "kind": "device",
+          "id": "device-router",
+          "fromElsewhere": {
+            "of": "target",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "kind": "service",
+          "id": "service-host",
+          "fromElsewhere": {
+            "of": "target",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "kind": "internet",
+          "fromElsewhere": {
+            "of": "target",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "start": "Start the store first, then this.",
+      "notes": "Moved here in spring",
+      "version": "4.2",
+      "image": "registry.example.net/host:4.2",
+      "status": "active",
+      "suggested": [
+        "address",
+        "a-later-field"
+      ],
+      "order": 2,
+      "fromElsewhere": {
+        "of": "service",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "service-layer-2",
+      "name": "The layer-2",
+      "kind": "virtual-machine",
+      "group": "machines-virtual",
+      "pictureId": "sha256-service",
+      "runsOn": [
+        {
+          "kind": "service",
+          "id": "service-layer-1",
+          "fromElsewhere": {
+            "of": "target",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "deviceId": "device-server",
+      "needs": [
+        {
+          "id": "layer-2-need",
+          "anyOf": [
+            {
+              "kind": "device",
+              "id": "device-router",
+              "fromElsewhere": {
+                "of": "target",
+                "deep": [
+                  1,
+                  2.5,
+                  null,
+                  true,
+                  {
+                    "word": "kept"
+                  }
+                ]
+              }
+            },
+            {
+              "kind": "service",
+              "id": "service-host",
+              "fromElsewhere": {
+                "of": "target",
+                "deep": [
+                  1,
+                  2.5,
+                  null,
+                  true,
+                  {
+                    "word": "kept"
+                  }
+                ]
+              }
+            },
+            {
+              "kind": "internet",
+              "fromElsewhere": {
+                "of": "target",
+                "deep": [
+                  1,
+                  2.5,
+                  null,
+                  true,
+                  {
+                    "word": "kept"
+                  }
+                ]
+              }
+            }
+          ],
+          "atLeast": 2,
+          "optional": true,
+          "role": "database",
+          "notes": "Only for the search",
+          "suggested": true,
+          "fromElsewhere": {
+            "of": "need",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "ports": [
+        {
+          "id": "layer-2-tcp",
+          "port": 8000,
+          "to": 8010,
+          "inside": 80,
+          "protocol": "tcp",
+          "name": "Pages",
+          "suggested": true,
+          "fromElsewhere": {
+            "of": "service port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "id": "layer-2-udp",
+          "port": 8000,
+          "to": 8010,
+          "inside": 80,
+          "protocol": "udp",
+          "name": "Pages",
+          "suggested": true,
+          "fromElsewhere": {
+            "of": "service port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "address": "https://host.example.net",
+      "network": "Behind the proxy",
+      "subnetId": "subnet-192.0.2.0/24",
+      "keepers": [
+        "person-team"
+      ],
+      "data": "/srv/data",
+      "dataOn": [
+        {
+          "kind": "device",
+          "id": "device-router",
+          "fromElsewhere": {
+            "of": "target",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "kind": "service",
+          "id": "service-host",
+          "fromElsewhere": {
+            "of": "target",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "kind": "internet",
+          "fromElsewhere": {
+            "of": "target",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "backup": "Every night, kept for a month",
+      "backupTo": [
+        {
+          "kind": "device",
+          "id": "device-router",
+          "fromElsewhere": {
+            "of": "target",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "kind": "service",
+          "id": "service-host",
+          "fromElsewhere": {
+            "of": "target",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "kind": "internet",
+          "fromElsewhere": {
+            "of": "target",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "start": "Start the store first, then this.",
+      "notes": "Moved here in spring",
+      "version": "4.2",
+      "image": "registry.example.net/host:4.2",
+      "status": "maintenance",
+      "suggested": [
+        "address",
+        "a-later-field"
+      ],
+      "order": 2,
+      "fromElsewhere": {
+        "of": "service",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "service-layer-3",
+      "name": "The layer-3",
+      "kind": "virtual-machine",
+      "group": "machines-virtual",
+      "pictureId": "sha256-service",
+      "runsOn": [
+        {
+          "kind": "service",
+          "id": "service-layer-2",
+          "fromElsewhere": {
+            "of": "target",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "deviceId": "device-server",
+      "needs": [
+        {
+          "id": "layer-3-need",
+          "anyOf": [
+            {
+              "kind": "device",
+              "id": "device-router",
+              "fromElsewhere": {
+                "of": "target",
+                "deep": [
+                  1,
+                  2.5,
+                  null,
+                  true,
+                  {
+                    "word": "kept"
+                  }
+                ]
+              }
+            },
+            {
+              "kind": "service",
+              "id": "service-host",
+              "fromElsewhere": {
+                "of": "target",
+                "deep": [
+                  1,
+                  2.5,
+                  null,
+                  true,
+                  {
+                    "word": "kept"
+                  }
+                ]
+              }
+            },
+            {
+              "kind": "internet",
+              "fromElsewhere": {
+                "of": "target",
+                "deep": [
+                  1,
+                  2.5,
+                  null,
+                  true,
+                  {
+                    "word": "kept"
+                  }
+                ]
+              }
+            }
+          ],
+          "atLeast": 2,
+          "optional": true,
+          "role": "database",
+          "notes": "Only for the search",
+          "suggested": true,
+          "fromElsewhere": {
+            "of": "need",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "ports": [
+        {
+          "id": "layer-3-tcp",
+          "port": 8000,
+          "to": 8010,
+          "inside": 80,
+          "protocol": "tcp",
+          "name": "Pages",
+          "suggested": true,
+          "fromElsewhere": {
+            "of": "service port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "id": "layer-3-udp",
+          "port": 8000,
+          "to": 8010,
+          "inside": 80,
+          "protocol": "udp",
+          "name": "Pages",
+          "suggested": true,
+          "fromElsewhere": {
+            "of": "service port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "address": "https://host.example.net",
+      "network": "Behind the proxy",
+      "subnetId": "subnet-192.0.2.0/24",
+      "keepers": [
+        "person-team"
+      ],
+      "data": "/srv/data",
+      "dataOn": [
+        {
+          "kind": "device",
+          "id": "device-router",
+          "fromElsewhere": {
+            "of": "target",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "kind": "service",
+          "id": "service-host",
+          "fromElsewhere": {
+            "of": "target",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "kind": "internet",
+          "fromElsewhere": {
+            "of": "target",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "backup": "Every night, kept for a month",
+      "backupTo": [
+        {
+          "kind": "device",
+          "id": "device-router",
+          "fromElsewhere": {
+            "of": "target",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "kind": "service",
+          "id": "service-host",
+          "fromElsewhere": {
+            "of": "target",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "kind": "internet",
+          "fromElsewhere": {
+            "of": "target",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "start": "Start the store first, then this.",
+      "notes": "Moved here in spring",
+      "version": "4.2",
+      "image": "registry.example.net/host:4.2",
+      "status": "decommissioned",
+      "suggested": [
+        "address",
+        "a-later-field"
+      ],
+      "order": 2,
+      "fromElsewhere": {
+        "of": "service",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    }
+  ],
+  "people": [
+    {
+      "id": "person-person",
+      "name": "The person",
+      "kind": "person",
+      "size": 12,
+      "role": "Keeps the lights on",
+      "contact": "Extension 100",
+      "devices": [
+        "device-laptop"
+      ],
+      "teams": [
+        "person-team"
+      ],
+      "needs": [
+        {
+          "id": "person-need",
+          "anyOf": [
+            {
+              "kind": "device",
+              "id": "device-router",
+              "fromElsewhere": {
+                "of": "target",
+                "deep": [
+                  1,
+                  2.5,
+                  null,
+                  true,
+                  {
+                    "word": "kept"
+                  }
+                ]
+              }
+            },
+            {
+              "kind": "service",
+              "id": "service-host",
+              "fromElsewhere": {
+                "of": "target",
+                "deep": [
+                  1,
+                  2.5,
+                  null,
+                  true,
+                  {
+                    "word": "kept"
+                  }
+                ]
+              }
+            },
+            {
+              "kind": "internet",
+              "fromElsewhere": {
+                "of": "target",
+                "deep": [
+                  1,
+                  2.5,
+                  null,
+                  true,
+                  {
+                    "word": "kept"
+                  }
+                ]
+              }
+            }
+          ],
+          "atLeast": 2,
+          "optional": true,
+          "role": "database",
+          "notes": "Only for the search",
+          "suggested": true,
+          "fromElsewhere": {
+            "of": "need",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "locationId": "place-room",
+      "notes": "Not on Fridays",
+      "order": 1,
+      "fromElsewhere": {
+        "of": "person",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "person-team",
+      "name": "The team",
+      "kind": "team",
+      "size": 12,
+      "role": "Keeps the lights on",
+      "contact": "Extension 100",
+      "devices": [
+        "device-laptop"
+      ],
+      "teams": [
+        "person-team"
+      ],
+      "needs": [
+        {
+          "id": "team-need",
+          "anyOf": [
+            {
+              "kind": "device",
+              "id": "device-router",
+              "fromElsewhere": {
+                "of": "target",
+                "deep": [
+                  1,
+                  2.5,
+                  null,
+                  true,
+                  {
+                    "word": "kept"
+                  }
+                ]
+              }
+            },
+            {
+              "kind": "service",
+              "id": "service-host",
+              "fromElsewhere": {
+                "of": "target",
+                "deep": [
+                  1,
+                  2.5,
+                  null,
+                  true,
+                  {
+                    "word": "kept"
+                  }
+                ]
+              }
+            },
+            {
+              "kind": "internet",
+              "fromElsewhere": {
+                "of": "target",
+                "deep": [
+                  1,
+                  2.5,
+                  null,
+                  true,
+                  {
+                    "word": "kept"
+                  }
+                ]
+              }
+            }
+          ],
+          "atLeast": 2,
+          "optional": true,
+          "role": "database",
+          "notes": "Only for the search",
+          "suggested": true,
+          "fromElsewhere": {
+            "of": "need",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "locationId": "place-room",
+      "notes": "Not on Fridays",
+      "order": 1,
+      "fromElsewhere": {
+        "of": "person",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    }
+  ],
+  "plugs": [
+    {
+      "id": "plug-1",
+      "deviceId": "device-router",
+      "intoId": "device-ups",
+      "outletId": "device-ups-port-0",
+      "supplyId": "device-router-part-supply",
+      "name": "Circuit 3",
+      "fromElsewhere": {
+        "of": "plug",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    }
+  ],
   "interfaces": [
     {
       "fromElsewhere": {
@@ -43592,6 +45001,13 @@
     },
     {
       "id": "sha256-logo-dark",
+      "kind": "picture",
+      "width": 1,
+      "height": 1,
+      "href": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+    },
+    {
+      "id": "sha256-service",
       "kind": "picture",
       "width": 1,
       "height": 1,

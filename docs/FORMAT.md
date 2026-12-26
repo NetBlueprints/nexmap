@@ -11,7 +11,7 @@ are stored in it, and nothing is ever fetched.
 
 | Field | Holds |
 | --- | --- |
-| `schemaVersion` | The format, a whole number: 11, or 10, 9 or 8 for a design with nothing in it that came later. |
+| `schemaVersion` | The format, a whole number: 12, or 11, 10, 9 or 8 for a design with nothing in it that came later. |
 | `minReader` | Optional. The oldest format whose readers may open and save this file. |
 | `madeWith` | Which app made it: `"nexmap-desktop"`. |
 | `appVersion` | The version that saved it last. |
@@ -20,13 +20,14 @@ are stored in it, and nothing is ever fetched.
 | `vlans`, `subnets`, `locations`, `views` | What the diagram refers to, and ways to look at it |
 | `racks`, `rackCables` | Racks and the cables in them. Which gear is where is on the device. |
 | `portLayouts`, `joinChoices` | Ports and parts kept as templates, and what the design does without asking when two ports take something in between |
+| `services`, `people`, `plugs` | What runs on the devices or is needed from outside, who uses it and looks after it, and what gear outside racks is plugged into |
 | `invariants`, `customRules`, `enforcedRules` | The rules the design has to keep |
 | `assets` | Pictures that belong to the design, each once: `id`, `kind` (`picture`), `width`, `height` and `href`, a `data:` address with a PNG or WebP. Anything else in the list is kept as it is, and never shown. |
 | `interfaces`, `customFields` | Reserved. Kept as they are. |
 
 Every object has an `id` that is text and never changes. Things refer to each other by it,
 never by name. The whole list of fields is in
-[`crates/model/tests/shape/11.txt`](../crates/model/tests/shape/11.txt), and their meaning in
+[`crates/model/tests/shape/12.txt`](../crates/model/tests/shape/12.txt), and their meaning in
 [`types.rs`](../crates/model/src/types.rs).
 
 A project with a password is an envelope around that object, encrypted:
@@ -51,15 +52,30 @@ A project with a password is an envelope around that object, encrypted:
 | --- | --- |
 | 9 | `floorMm` on a rack: how far its lowest edge is above the floor, in millimetres, when it hangs on a wall. `color` on a place. Both may be absent, and format 8 opens a file with them and keeps them. |
 | 10 | On a device `parts`, each with an `id`, a `kind`, a place on one side in millimetres, and for a supply its `watts`, `feed` and `hotSwap`; and `redundancy`. On a port `partId`, which part it belongs to, and `module`, what is plugged into it. On a cable `kind` and `asIs`, and on a link `asIs`: somebody chose to join two ports without what belongs in between. On the design `portLayouts` and `joinChoices`. All may be absent. |
-
 | 11 | On the project `logo`: `light` and `dark`, each the id of a picture in `assets`, and `organisation`. All may be absent. |
+| 12 | `services`, `people` and `plugs`, and `batteryWh` on a UPS. All may be absent. |
 
 The id of a picture is `sha256-` and the hash of its bytes in hexadecimal. A picture whose hash is another is not shown. Whatever
 shows a picture refers to its id, and is named in `pictures_shown` in [`pictures.rs`](../crates/model/src/pictures.rs):
 a picture that nothing shows is left out when the file is written, except from a file of a later format.
 
-A design is written in the lowest format that holds it: 8, 9, 10 or 11. 0.1.0 and 0.2.0 refuse
-every format above 8, and go on opening a design that has nothing newer. 0.3.0 to 0.4.0 open
+Of format 12:
+
+- A **service** says where it runs in `runsOn`, a list: the first that is there is where it is, and
+  the others are where it can move to. It may run on a device, on another service, as in a virtual
+  machine, or on the internet. A **need** of a service or a person has `anyOf`, of which `atLeast` have
+  to be there, one if that is absent. `role` says what a need is for, also while nothing fills it.
+- Whatever refers to something does it with a `kind` and an `id`. A kind that a version does not know is
+  kept and passed over, and so is an id that is not in the design, or a service that runs on itself. Nothing of
+  that is taken out when a file opens: 0.3.0 to 0.5.0 leave such ends when a device is deleted there.
+- `kind` of a service and `role` of a need are slugs of the [catalogue](SERVICES.md). They never change.
+- `pictureId` is the id of a picture in `assets`, as in the logo. It is there once for all the services that use it.
+- `suggested` marks what NexMap filled in and nobody has confirmed: on a need or a port `true`, and on a service
+  the names of its fields.
+
+A design is written in the lowest format that holds it: 8 to 12. 0.1.0 and 0.2.0 refuse
+every format above 8, and go on opening a design that has nothing newer. 0.3.0 to 0.5.0 open
+a file of format 12 and keep all of it, but show nothing of its services. 0.3.0 to 0.4.0 open
 a file of format 10 and keep all of it, but show a device's ports without its parts, and
 count a cord for each feed and not for each supply. 0.3.0 to 0.5.0 open a file of format 11 and keep
 all of it, but do not show the logo. `format_of` in [`load.rs`](../crates/model/src/load.rs)

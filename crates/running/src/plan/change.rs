@@ -1,0 +1,373 @@
+//! Changes to what runs where and who needs what, each on the document and each one step.
+
+use std::collections::HashSet;
+
+use nexmap_model::*;
+use nexmap_services::{Group, How, Kind, candidates, fills, find, new_service};
+
+use super::design::{Key, purpose};
+
+/// Something that NexMap filled in and nobody has said yet is right.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Offer {
+    Port(Id),
+    Need(Id),
+    /// A field of the service, by its name in the file.
+    Field(String),
+}
+
+/// How many of the same are joined at once, such as two name servers.
+const TOGETHER: usize = 3;
+
+/// Groups of which a service usually keeps something worth copying.
+const KEEPS: [Group; 9] = [
+    Group::Databases,
+    Group::Files,
+    Group::Storage,
+    Group::Office,
+    Group::Home,
+    Group::Identity,
+    Group::Development,
+    Group::Messaging,
+    Group::Security,
+];
+
+/// Whether services can be put on a thing.
+pub fn can_carry(key: &Key) -> bool {
+    matches!(key, Key::Device(_) | Key::Service(_) | Key::Internet | Key::Nowhere)
+}
+
+/// Adds a service: one of the catalogue with what NexMap knows of it as suggestions, or one's
+/// own by its name. Returns its id.
+pub fn add_service(document: &mut Document, kind: Result<&Kind, &str>, on: Option<&Target>) -> Id {
+    let on = on.filter(|t| document.has(t)).cloned();
+    let kind = match kind {
+        Ok(kind) => kind,
+        Err(name) => {
+            let made = Service { runs_on: on.into_iter().collect(), ..Service::new(name.trim()) };
+            let id = made.id.clone();
+            document.services.insert(made);
+            return id;
+        }
+    };
+    let on = on.or_else(|| (kind.runs.first() == Some(&How::Cloud)).then(Target::internet));
+    let made = new_service(kind, on);
+    let id = made.id.clone();
+    document.services.insert(made);
+    let mut filled: Vec<Vec<Target>> = Vec::new();
+    for need in &kind.needs {
+        let found = candidates(document, &id, need);
+        // Any of those that hold names or accounts will do, and that there are two is the point.
+        let alike = |role: &&str| ["dns-server", "directory-server", "ntp-server"].contains(role);
+        let most = if need.any_of.iter().any(alike) { TOGETHER } else { 1 };
+        filled.push(found.into_iter().take(most).map(Target::service).collect());
+    }
+    let copies = document.services.iter().find(|s| {
+        s.id != id && s.kind.as_deref().is_some_and(|k| fills(k, "backup-server") && k != kind.slug)
+    });
+    let copies = copies.map(|s| s.id.clone()).filter(|_| KEEPS.contains(&kind.group));
+    document.services.update(id.as_str(), |service| {
+        for (need, found) in service.needs.iter_mut().zip(filled) {
+            need.any_of = found;
+        }
+        // What it only does better with, and is not here, is not worth a word.
+        service.needs.retain(|need| !need.any_of.is_empty() || !need.is_optional());
+        if let Some(copies) = copies {
+            service.backup_to = vec![Target::service(copies)];
+            service.suggested.push("backupTo".into());
+        }
+    });
+    id
+}
+
+/// What is only suggested for a service, in the order it is shown.
+pub fn offers(service: &Service) -> Vec<Offer> {
+    let ports = service.ports.iter().filter(|p| p.suggested == Some(true)).map(|p| Offer::Port(p.id.clone()));
+    let needs = service.needs.iter().filter(|n| n.suggested == Some(true)).map(|n| Offer::Need(n.id.clone()));
+    let fields = service.suggested.iter().cloned().map(Offer::Field);
+    ports.chain(needs).chain(fields).collect()
+}
+
+/// Says that something suggested is right.
+pub fn accept(document: &mut Document, service: &Id, offer: &Offer) {
+    document.services.update(service.as_str(), |s| match offer {
+        Offer::Port(id) => s.ports.iter_mut().filter(|p| p.id == *id).for_each(|p| p.suggested = None),
+        Offer::Need(id) => s.needs.iter_mut().filter(|n| n.id == *id).for_each(|n| n.suggested = None),
+        Offer::Field(name) => s.suggested.retain(|f| f != name),
+    });
+}
+
+/// Leaves something suggested out.
+pub fn decline(document: &mut Document, service: &Id, offer: &Offer) {
+    document.services.update(service.as_str(), |s| match offer {
+        Offer::Port(id) => s.ports.retain(|p| p.id != *id),
+        Offer::Need(id) => s.needs.retain(|n| n.id != *id),
+        Offer::Field(name) => {
+            s.suggested.retain(|f| f != name);
+            match name.as_str() {
+                "backupTo" => s.backup_to.clear(),
+                "kind" => s.kind = None,
+                "address" => s.address = None,
+                "dataOn" => s.data_on.clear(),
+                "data" => s.data = None,
+                _ => {}
+            }
+        }
+    });
+}
+
+/// Says that everything suggested for a service is right.
+pub fn accept_all(document: &mut Document, service: &Id) {
+    document.services.update(service.as_str(), |s| {
+        s.ports.iter_mut().for_each(|p| p.suggested = None);
+        s.needs.iter_mut().for_each(|n| n.suggested = None);
+        s.suggested.clear();
+    });
+}
+
+/// Puts services on something else, in front of one that is there or at the end. What runs
+/// on them comes along. Returns why not, when it cannot be.
+pub fn move_to(
+    document: &mut Document,
+    services: &HashSet<Id>,
+    on: Option<&Target>,
+    before: Option<&Id>,
+) -> Result<(), &'static str> {
+    // One that runs in another that moves goes with it.
+    let within = |id: &Id| {
+        let running = Running::new(document);
+        running.way_down(id).into_iter().any(|t| t.service_id().is_some_and(|on| services.contains(on)))
+    };
+    let moving: Vec<Id> =
+        document.services.ids().filter(|id| services.contains(*id) && !within(id)).cloned().collect();
+    if let Some(on) = on {
+        if !document.has(on) {
+            return Err("That is not in the design any more.");
+        }
+        if moving.iter().any(|id| !document.can_run_on(id, on)) {
+            return Err("It cannot run on itself, or on something that runs on it.");
+        }
+    }
+    for id in &moving {
+        let now = document.services.get(id.as_str()).and_then(|s| document.host_of(s)).cloned();
+        document.services.update(id.as_str(), |s| match (on, &now) {
+            // Where it could move to besides stays as it is.
+            (Some(on), Some(now)) => {
+                s.runs_on.retain(|t| t == now || t != on);
+                s.runs_on.iter_mut().filter(|t| *t == now).for_each(|t| *t = on.clone());
+            }
+            (Some(on), None) => s.runs_on = vec![on.clone()],
+            (None, _) => s.runs_on.clear(),
+        });
+    }
+    let Some(on) = on else { return Ok(()) };
+    let beside: Vec<Id> = {
+        let running = Running::new(document);
+        let all = match on.kind {
+            TargetKind::Device => on.id.as_ref().map(|id| running.on_device(id)),
+            TargetKind::Service => on.id.as_ref().map(|id| running.on_service(id)),
+            _ => Some(running.apart()),
+        };
+        all.unwrap_or(&[]).iter().map(|s| s.id.clone()).collect()
+    };
+    let mut order: Vec<Id> = beside.into_iter().filter(|id| !moving.contains(id)).collect();
+    let at = before.and_then(|b| order.iter().position(|id| id == b)).unwrap_or(order.len());
+    order.splice(at..at, moving);
+    for (n, id) in order.iter().enumerate() {
+        let n = Some(n as f64);
+        if document.services.get(id.as_str()).is_some_and(|s| s.order != n) {
+            document.services.update(id.as_str(), |s| s.order = n);
+        }
+    }
+    Ok(())
+}
+
+/// What became of a join.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Joined {
+    /// The need that says so.
+    Needs(Key, Id),
+    /// It is plugged in there now.
+    Plugged,
+    /// A cable joins the two, on the diagram as well.
+    Linked,
+}
+
+fn needs_of(document: &Document, owner: &Key) -> Option<Vec<Need>> {
+    match owner {
+        Key::Service(id) => document.services.get(id.as_str()).map(|s| s.needs.clone()),
+        Key::Person(id) => document.people.get(id.as_str()).map(|p| p.needs.clone()),
+        _ => None,
+    }
+}
+
+fn set_needs(document: &mut Document, owner: &Key, needs: Vec<Need>) {
+    match owner {
+        Key::Service(id) => drop(document.services.update(id.as_str(), |s| s.needs = needs)),
+        Key::Person(id) => drop(document.people.update(id.as_str(), |p| p.needs = needs)),
+        _ => {}
+    }
+}
+
+fn is_power(document: &Document, id: &Id) -> bool {
+    document
+        .devices
+        .get(id.as_str())
+        .is_some_and(|d| d.device_type == DeviceType::Ups || nexmap_rack::gear::is_pdu(d))
+}
+
+/// Says that one thing needs another: `from` a service or people, and `to` whatever they
+/// cannot do without. A machine is plugged in instead.
+pub fn join(document: &mut Document, from: &Key, to: &Key) -> Result<Joined, &'static str> {
+    if from == to {
+        return Err("It cannot need itself.");
+    }
+    match (from, to) {
+        (Key::Device(device), Key::Device(into)) if is_power(document, into) => {
+            plug(document, device, Some(into))?;
+            return Ok(Joined::Plugged);
+        }
+        (Key::Device(device), Key::Mains) => {
+            plug(document, device, None)?;
+            return Ok(Joined::Plugged);
+        }
+        // The other way round is what was meant.
+        (Key::Device(_) | Key::Internet | Key::Mains, Key::Service(_) | Key::Person(_))
+        | (Key::Service(_), Key::Person(_)) => return join(document, to, from),
+        (Key::Device(a), Key::Device(b)) if is_power(document, a) => {
+            plug(document, b, Some(a))?;
+            return Ok(Joined::Plugged);
+        }
+        (Key::Device(a), Key::Device(b)) => {
+            link(document, a, b)?;
+            return Ok(Joined::Linked);
+        }
+        (Key::Mains, Key::Device(device)) => {
+            plug(document, device, None)?;
+            return Ok(Joined::Plugged);
+        }
+        (Key::Device(_), _) => return Err("Join a machine to its power, or to another machine."),
+        _ => {}
+    }
+    let Some(target) = to.target() else { return Err("Nothing can need that.") };
+    let Some(mut needs) = needs_of(document, from) else { return Err("Nothing is needed there.") };
+    if !document.has(&target) {
+        return Err("That is not in the design any more.");
+    }
+    if needs.iter().any(|n| n.any_of.contains(&target)) {
+        return Err("It is joined to that already.");
+    }
+    let kind = target.service_id().and_then(|id| document.services.get(id.as_str())?.kind.clone());
+    // It may be just what is missing.
+    let open = needs.iter_mut().find(|n| {
+        n.any_of.is_empty()
+            && n.role.as_deref().zip(kind.as_deref()).is_some_and(|(role, kind)| meets(kind, role))
+    });
+    let id = match open {
+        Some(need) => {
+            need.any_of.push(target);
+            need.suggested = None;
+            need.id.clone()
+        }
+        None => {
+            let need = Need { role: kind, ..Need::new([target]) };
+            let id = need.id.clone();
+            needs.push(need);
+            id
+        }
+    };
+    set_needs(document, from, needs);
+    Ok(Joined::Needs(from.clone(), id))
+}
+
+/// A cable between two machines, or from the line to a machine.
+fn link(document: &mut Document, a: &Id, b: &Id) -> Result<(), &'static str> {
+    if document
+        .links
+        .iter()
+        .any(|l| (l.source_id == *a && l.target_id == *b) || (l.source_id == *b && l.target_id == *a))
+    {
+        return Err("A cable joins them already.");
+    }
+    let layer = [a, b].iter().find_map(|id| document.devices.get(id.as_str()).map(|d| d.layer_id.clone()));
+    let Some(layer) = layer else { return Err("That is not in the design any more.") };
+    document.links.insert(Link { arrow: Some(Arrow::None), ..Link::new(a.clone(), b.clone(), layer) });
+    Ok(())
+}
+
+/// Whether a kind does what a role asks for.
+fn meets(kind: &str, role: &str) -> bool {
+    fills(kind, role) || (find(kind).is_some() && find(role).is_some() && purpose(kind) == purpose(role))
+}
+
+/// Adds another that will do as well to a need, such as a second name server.
+pub fn or(document: &mut Document, owner: &Key, need: &Id, to: &Key) -> Result<(), &'static str> {
+    let Some(target) = to.target().filter(|t| document.has(t)) else { return Err("Nothing can need that.") };
+    if owner == to {
+        return Err("It cannot need itself.");
+    }
+    let Some(mut needs) = needs_of(document, owner) else { return Err("Nothing is needed there.") };
+    let Some(one) = needs.iter_mut().find(|n| n.id == *need) else { return Err("That need is gone.") };
+    if one.any_of.contains(&target) {
+        return Err("It is joined to that already.");
+    }
+    one.any_of.push(target);
+    set_needs(document, owner, needs);
+    Ok(())
+}
+
+/// Changes one need, or takes it away.
+pub fn change_need(document: &mut Document, owner: &Key, need: &Id, change: impl FnOnce(&mut Need) -> bool) {
+    let Some(mut needs) = needs_of(document, owner) else { return };
+    let mut change = Some(change);
+    needs.retain_mut(|n| if n.id == *need { change.take().is_none_or(|change| change(n)) } else { true });
+    set_needs(document, owner, needs);
+}
+
+/// Takes what fills a need away. The need goes with the last of them.
+pub fn part(document: &mut Document, owner: &Key, need: &Id, from: &Key) {
+    let Some(target) = from.target() else { return };
+    change_need(document, owner, need, |n| {
+        n.any_of.retain(|t| *t != target);
+        !n.any_of.is_empty()
+    });
+}
+
+/// Plugs a machine into a strip or a UPS, or into the wall.
+pub fn plug(document: &mut Document, device: &Id, into: Option<&Id>) -> Result<(), &'static str> {
+    if !document.devices.contains(device.as_str()) {
+        return Err("That is not in the design any more.");
+    }
+    if let Some(into) = into {
+        // Round in a circle there is no power.
+        let mut at = Some(into.clone());
+        let mut seen = HashSet::new();
+        while let Some(id) = at.filter(|id| seen.insert(id.clone())) {
+            if id == *device {
+                return Err("It would be plugged into itself.");
+            }
+            at = document.plugs.iter().find(|p| p.device_id == id).and_then(|p| p.into_id.clone());
+        }
+    }
+    let now: Vec<&Plug> = document.plugs.iter().filter(|p| p.device_id == *device).collect();
+    if let [one] = now.as_slice()
+        && one.into_id.as_ref() == into
+    {
+        return Err("It is plugged in there already.");
+    }
+    document.plugs.retain(|p| p.device_id != *device);
+    // In a rack, the strips there would be taken for what it is in, unless something is said.
+    let racked = document.devices.get(device.as_str()).is_some_and(|d| d.rack_id.is_some());
+    if into.is_some() || racked {
+        document.plugs.insert(Plug::new(device.clone(), into.cloned()));
+    }
+    Ok(())
+}
+
+/// Adds a person or a team.
+pub fn add_people(document: &mut Document, name: &str, kind: PersonKind) -> Id {
+    let made = Person::new(name.trim(), kind);
+    let id = made.id.clone();
+    document.people.insert(made);
+    id
+}

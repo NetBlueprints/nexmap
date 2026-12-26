@@ -1,0 +1,720 @@
+//! What a plan shows, read from the document.
+
+use std::{
+    collections::{HashMap, HashSet},
+    hash::{DefaultHasher, Hash, Hasher},
+    sync::Arc,
+};
+
+use nexmap_art::{Device as Art, Look};
+use nexmap_engine::topology::display_name;
+use nexmap_model::{Device, Document, Id, Running, Service, Target, TargetKind};
+use nexmap_plan::sites::{Level, NO_PLACE, split_where};
+use nexmap_services::{Group, find};
+
+use crate::{
+    net::{Kind, Net, Upset},
+    scene::look_of,
+};
+
+/// What a thing of the plan is in the document. The last three are in none.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Key {
+    Device(Id),
+    Service(Id),
+    Person(Id),
+    /// The sockets in the wall.
+    Mains,
+    /// Everything outside.
+    Internet,
+    /// Where services are that nobody has given a place.
+    Nowhere,
+}
+
+impl Key {
+    /// How a service or a person refers to it.
+    pub fn target(&self) -> Option<Target> {
+        Some(match self {
+            Self::Device(id) => Target::device(id.clone()),
+            Self::Service(id) => Target::service(id.clone()),
+            Self::Internet => Target::internet(),
+            _ => return None,
+        })
+    }
+
+    pub fn of(target: &Target) -> Option<Self> {
+        Some(match target.kind {
+            TargetKind::Device => Self::Device(target.id.clone()?),
+            TargetKind::Service => Self::Service(target.id.clone()?),
+            TargetKind::Internet => Self::Internet,
+            TargetKind::Other(_) => return None,
+        })
+    }
+
+    pub fn service(&self) -> Option<&Id> {
+        if let Self::Service(id) = self { Some(id) } else { None }
+    }
+
+    pub fn device(&self) -> Option<&Id> {
+        if let Self::Device(id) = self { Some(id) } else { None }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Is {
+    /// A machine of the design, as it is drawn there.
+    Machine(Look),
+    /// Something that others run on: a virtual machine, or a container engine.
+    Host,
+    Service,
+    /// So many people who do one job.
+    People(u32),
+    /// A power supply, with the minutes it lasts by itself. The mains last no time.
+    Power(Option<f32>),
+    /// Gives power on, and has no place of its own on the plan.
+    Strip(Look),
+    /// The line from outside.
+    Line,
+}
+
+/// Something needed, from any one of these.
+#[derive(Clone, Debug)]
+pub struct Need {
+    pub id: Id,
+    pub any: Vec<usize>,
+    /// What it is for.
+    pub what: Arc<str>,
+    /// It goes on without.
+    pub optional: bool,
+    pub suggested: bool,
+    /// Something is named here that is not in the design any more.
+    pub gone: bool,
+    pub least: u32,
+}
+
+#[derive(Clone, Debug)]
+pub struct Thing {
+    pub key: Key,
+    pub is: Is,
+    pub name: Arc<str>,
+    /// Its kind in the catalogue. Empty for what is none of those.
+    pub slug: &'static str,
+    /// The group it is drawn as when it has no symbol of its own.
+    pub group: &'static str,
+    pub on: Option<usize>,
+    pub place: usize,
+    pub address: Arc<str>,
+    /// As it is shown beside the name: ":443".
+    pub port: Arc<str>,
+    pub needs: Vec<Need>,
+    /// What a machine is plugged into or hangs on, with strips left out.
+    pub feeds: Vec<usize>,
+    /// The system of a machine that carries all the rest on it. It is shown with the machine,
+    /// and has no line of its own.
+    pub system: Option<usize>,
+    /// The machine whose system it is.
+    pub folded: Option<usize>,
+    /// A picture of somebody's own, in place of the symbol.
+    pub picture: Option<Id>,
+    /// NexMap filled something in, and nobody has said yet that it is right.
+    pub suggested: bool,
+}
+
+/// What is not written down yet.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Gap {
+    /// "4 keep data that nothing backs up"
+    pub words: String,
+    pub which: Vec<usize>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Design {
+    pub document: Option<Document>,
+    pub net: Arc<Net>,
+    pub places: Vec<Arc<str>>,
+    pub things: Vec<Thing>,
+    by_key: HashMap<Key, usize>,
+    /// The node of each thing in the net, and the other way round.
+    nodes: Vec<Option<usize>>,
+    things_of: Vec<Option<usize>>,
+    children: Vec<Vec<usize>>,
+    users: Vec<Vec<usize>>,
+}
+
+/// What a kind is called, or what to call something that is of none.
+pub fn kind_name(slug: &str) -> &'static str {
+    find(slug).map_or("Something of your own", |k| k.name)
+}
+
+/// What a need is for, by the kind that fills it or is missing.
+pub fn purpose(role: &str) -> &str {
+    let Some(kind) = find(role) else { return role };
+    match kind.slug {
+        "redis" | "valkey" | "memcached" => return "Quick memory",
+        "mqtt-broker" | "mosquitto" | "emqx" => return "Messages between devices",
+        "mail-server" | "smtp-relay" => return "Mail",
+        "ntp-server" | "chrony" => return "The time",
+        _ => {}
+    }
+    match kind.group {
+        Group::Databases => "Database",
+        Group::Names => "Names",
+        Group::Identity => "Accounts and sign-in",
+        Group::Web => "Web address",
+        Group::Storage | Group::Files => "Its files",
+        Group::Backup => "Copies",
+        Group::Monitoring => "Figures",
+        _ => kind.name,
+    }
+}
+
+/// What a need of a service is for, in somebody's own words where there are any.
+pub fn purpose_of(need: &nexmap_model::Need, document: &Document) -> String {
+    if let Some(words) = need.notes.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+        return words.to_owned();
+    }
+    if let Some(role) = need.role.as_deref().filter(|r| !r.is_empty()) {
+        return purpose(role).to_owned();
+    }
+    let first = need.any_of.first();
+    let kind =
+        first.and_then(Target::service_id).and_then(|id| document.services.get(id.as_str())?.kind.as_deref());
+    match (kind, first.map(|t| &t.kind)) {
+        (Some(kind), _) => purpose(kind).to_owned(),
+        (_, Some(TargetKind::Internet)) => "The internet".to_owned(),
+        (_, Some(TargetKind::Device)) => "The device".to_owned(),
+        _ => String::new(),
+    }
+}
+
+/// Systems that a machine is run by: with one of them by itself on a machine, the rest runs on it.
+const SYSTEMS: [&str; 19] = [
+    "proxmox-ve",
+    "vmware-esxi",
+    "hyper-v",
+    "xcp-ng",
+    "hypervisor",
+    "kvm-libvirt",
+    "incus",
+    "linux-server",
+    "windows-server",
+    "macos-server",
+    "nas",
+    "truenas",
+    "synology-dsm",
+    "qnap-qts",
+    "unraid",
+    "openmediavault",
+    "opnsense",
+    "pfsense",
+    "openwrt",
+];
+
+/// Whether others usually run on a kind, so that it is shown as a place for them also while
+/// it is empty.
+fn is_host(slug: &str) -> bool {
+    SYSTEMS.contains(&slug)
+        || ["virtual-machine", "container", "docker", "podman", "kubernetes", "k3s"].contains(&slug)
+}
+
+fn port_of(service: &Service) -> String {
+    service.ports.iter().find_map(|p| p.port).map(|p| format!(":{p}")).unwrap_or_default()
+}
+
+fn address_of(device: &Device) -> String {
+    let own = device.management_ip.as_deref().map(str::trim).filter(|ip| !ip.is_empty());
+    let port = || device.interfaces.iter().find_map(|p| p.ip.as_deref()).filter(|ip| !ip.trim().is_empty());
+    let text = own.or_else(port).unwrap_or_default();
+    text.split('/').next().unwrap_or_default().to_owned()
+}
+
+/// The device of the diagram that is a service has the look of a cloud.
+fn cloud() -> Look {
+    Art::Cloud.into()
+}
+
+struct Making<'a> {
+    document: &'a Document,
+    out: Design,
+}
+
+impl Making<'_> {
+    fn push(&mut self, thing: Thing, node: Option<usize>) -> usize {
+        let at = self.out.things.len();
+        self.out.by_key.insert(thing.key.clone(), at);
+        self.out.things.push(thing);
+        self.out.nodes.push(node);
+        at
+    }
+
+    fn plain(key: Key, is: Is, name: &str, place: usize) -> Thing {
+        Thing {
+            key,
+            is,
+            name: name.into(),
+            slug: "",
+            group: "other",
+            on: None,
+            place,
+            address: "".into(),
+            port: "".into(),
+            needs: Vec::new(),
+            feeds: Vec::new(),
+            system: None,
+            folded: None,
+            picture: None,
+            suggested: false,
+        }
+    }
+
+    fn place(&mut self, name: &str) -> usize {
+        if let Some(at) = self.out.places.iter().position(|p| **p == *name) {
+            return at;
+        }
+        self.out.places.push(name.into());
+        self.out.places.len() - 1
+    }
+
+    fn service(&mut self, service: &Service, on: usize) -> usize {
+        let slug = service.kind.as_deref().and_then(find).map_or("", |k| k.slug);
+        let group = find(slug)
+            .map(|k| k.group)
+            .or_else(|| Group::find(service.group.as_deref()?))
+            .unwrap_or(Group::Other)
+            .slug();
+        let place = self.out.things[on].place;
+        let suggested = !service.suggested.is_empty()
+            || service.needs.iter().any(|n| n.suggested == Some(true))
+            || service.ports.iter().any(|p| p.suggested == Some(true));
+        let name = match service.name.trim() {
+            "" if !slug.is_empty() => kind_name(slug),
+            "" => "Without a name",
+            name => name,
+        };
+        let thing = Thing {
+            slug,
+            group,
+            on: Some(on),
+            address: service.address.as_deref().unwrap_or_default().trim().into(),
+            port: port_of(service).into(),
+            picture: service.picture_id.clone(),
+            suggested,
+            ..Self::plain(Key::Service(service.id.clone()), Is::Service, name, place)
+        };
+        let node = self.out.net.of_service(&service.id);
+        self.push(thing, node)
+    }
+
+    /// Everything that runs on something, however deep.
+    fn all_on(&mut self, running: &Running, on: usize, first: Vec<&Service>, seen: &mut HashSet<Id>) {
+        let mut next: Vec<(usize, &Service)> = first.into_iter().rev().map(|s| (on, s)).collect();
+        while let Some((on, service)) = next.pop() {
+            if !seen.insert(service.id.clone()) {
+                continue;
+            }
+            let made = self.service(service, on);
+            let own = running.on_service(&service.id);
+            if !own.is_empty() || is_host(self.out.things[made].slug) {
+                self.out.things[made].is = Is::Host;
+            }
+            next.extend(own.iter().rev().map(|s| (made, *s)));
+        }
+    }
+
+    /// What a node takes its power from in the end: a UPS or the wall.
+    fn sources(&self, node: usize) -> Vec<usize> {
+        let net = &self.out.net;
+        let mut out = Vec::new();
+        let mut seen = HashSet::from([node]);
+        let mut next = vec![node];
+        while let Some(at) = next.pop() {
+            for lead in net.leads.iter().filter(|l| l.power && l.to == at) {
+                match net.nodes.get(lead.from).map(|n| &n.kind) {
+                    Some(Kind::Mains | Kind::Ups { .. }) => {
+                        if !out.contains(&lead.from) {
+                            out.push(lead.from);
+                        }
+                    }
+                    Some(_) if seen.insert(lead.from) => next.push(lead.from),
+                    _ => {}
+                }
+            }
+        }
+        out.sort_unstable();
+        out
+    }
+}
+
+impl Design {
+    pub fn new(document: &Document) -> Self {
+        let net = Arc::new(Net::new(document));
+        let running = Running::new(document);
+        let mut m = Making { document, out: Self { net: net.clone(), ..Self::default() } };
+        // Things of the diagram that are services are shown as those.
+        let twins: HashSet<&Id> = document
+            .services
+            .iter()
+            .filter(|s| {
+                let itself = s.runs_on.iter().any(|t| t.device_id() == s.device_id.as_ref());
+                !s.runs_on.is_empty() && !itself
+            })
+            .filter_map(|s| s.device_id.as_ref())
+            .collect();
+        let shown = |d: &Device| {
+            !twins.contains(&d.id) && (net.of(&d.id).is_some() || !running.on_device(&d.id).is_empty())
+        };
+        let split = split_where(document, Level::Room, shown);
+        let named = split.places() > 0;
+        for group in &split.groups {
+            let name = if group.has_place() || named { group.name.as_str() } else { "" };
+            m.place(if name == NO_PLACE { "Elsewhere" } else { name });
+        }
+        if m.out.places.is_empty() {
+            m.out.places.push("".into());
+        }
+        let place = |id: &Id| split.of(id).unwrap_or(0);
+
+        m.push(Making::plain(Key::Mains, Is::Power(None), "Wall sockets", 0), Some(0));
+        let calm = Upset::default();
+        let state = net.solve(&calm);
+        let loads = net.loads(&calm, &state);
+        let mut machines = Vec::new();
+        for device in document.devices.iter().filter(|d| shown(d)) {
+            let node = net.of(&device.id);
+            let is = match node.and_then(|n| net.nodes.get(n)).map(|n| &n.kind) {
+                Some(Kind::Ups { .. }) => {
+                    let ups = node.unwrap_or_default();
+                    Is::Power(Some(net.minutes_of(ups, loads[ups]).unwrap_or(f32::INFINITY)))
+                }
+                Some(Kind::Strip) => Is::Strip(look_of(device)),
+                Some(Kind::Line) => Is::Line,
+                _ => Is::Machine(look_of(device)),
+            };
+            let key = Key::Device(device.id.clone());
+            let made = m.push(
+                Thing {
+                    address: address_of(device).into(),
+                    ..Making::plain(key, is, display_name(device), place(&device.id))
+                },
+                node,
+            );
+            if matches!(is, Is::Machine(_)) || !running.on_device(&device.id).is_empty() {
+                machines.push((made, device));
+            }
+        }
+        let mut seen: HashSet<Id> = HashSet::new();
+        for (made, device) in &machines {
+            m.all_on(&running, *made, running.on_device(&device.id).to_vec(), &mut seen);
+        }
+        // What is on the internet, and what nobody has given a place, each has a machine of its own.
+        let outside = |s: &&&Service| document.host_of(s).is_some();
+        let away: Vec<&Service> = running.apart().iter().filter(outside).copied().collect();
+        let needed = || {
+            let services = document.services.iter().flat_map(|s| &s.needs);
+            let needs = services.chain(document.people.iter().flat_map(|p| &p.needs));
+            needs.flat_map(|n| &n.any_of).any(|t| t.kind == TargetKind::Internet)
+        };
+        if !away.is_empty() || needed() {
+            let at = m.place("On the internet");
+            let made = m.push(Making::plain(Key::Internet, Is::Machine(cloud()), "The internet", at), None);
+            m.all_on(&running, made, away, &mut seen);
+        }
+        let mut lost: Vec<&Service> =
+            running.apart().iter().filter(|s| document.host_of(s).is_none()).copied().collect();
+        // Those that run on each other are reached from nowhere.
+        let reached: HashSet<&Id> = lost.iter().map(|s| &s.id).collect();
+        let below = |id: &Id, m: &Making| m.out.by_key.contains_key(&Key::Service(id.clone()));
+        let circles: Vec<&Service> =
+            document.services.iter().filter(|s| !below(&s.id, &m) && !reached.contains(&s.id)).collect();
+        if !lost.is_empty() || !circles.is_empty() {
+            let at = m.place("Without a machine");
+            let made = m.push(
+                Making::plain(Key::Nowhere, Is::Machine(Art::Generic.into()), "No machine yet", at),
+                None,
+            );
+            m.all_on(&running, made, std::mem::take(&mut lost), &mut seen);
+            for one in circles {
+                m.all_on(&running, made, vec![one], &mut seen);
+            }
+        }
+        for person in document.people.iter() {
+            let count = person.size.unwrap_or(1).max(1);
+            let name = if person.name.trim().is_empty() { "Without a name" } else { person.name.trim() };
+            let node = net.people.iter().find(|p| p.id == person.id).map(|p| p.node);
+            m.push(Making::plain(Key::Person(person.id.clone()), Is::People(count), name, 0), node);
+        }
+        m.join();
+        m.out.finish(document)
+    }
+}
+
+impl Making<'_> {
+    /// Fills in what refers to other things, now that all of them are there.
+    fn join(&mut self) {
+        let net = self.out.net.clone();
+        let mut things_of = vec![None; net.nodes.len()];
+        for (thing, node) in self.out.nodes.iter().enumerate() {
+            if let Some(slot) = node.and_then(|n| things_of.get_mut(n)) {
+                *slot = Some(thing);
+            }
+        }
+        self.out.things_of = things_of;
+        let document = self.document;
+        let needs = |of: &[nexmap_model::Need], out: &Design| -> Vec<Need> {
+            of.iter()
+                .map(|need| {
+                    let known: Vec<Option<usize>> = need
+                        .any_of
+                        .iter()
+                        .map(|t| {
+                            // A device that is drawn as the service it is.
+                            let twin = t.device_id().and_then(|id| out.twin(document, id));
+                            twin.or_else(|| out.by_key.get(&Key::of(t)?).copied())
+                        })
+                        .collect();
+                    Need {
+                        id: need.id.clone(),
+                        gone: known.iter().any(Option::is_none),
+                        any: known.into_iter().flatten().collect(),
+                        what: purpose_of(need, document).into(),
+                        optional: need.is_optional(),
+                        suggested: need.suggested == Some(true),
+                        least: need.at_least.unwrap_or(1).max(1),
+                    }
+                })
+                .collect()
+        };
+        let mut found: Vec<(usize, Vec<Need>)> = Vec::new();
+        for (at, thing) in self.out.things.iter().enumerate() {
+            let own = match &thing.key {
+                Key::Service(id) => document.services.get(id.as_str()).map(|s| s.needs.as_slice()),
+                Key::Person(id) => document.people.get(id.as_str()).map(|p| p.needs.as_slice()),
+                _ => None,
+            };
+            if let Some(own) = own.filter(|n| !n.is_empty()) {
+                found.push((at, needs(own, &self.out)));
+            }
+        }
+        for (at, needs) in found {
+            self.out.things[at].needs = needs;
+        }
+        let lines: Vec<usize> =
+            (0..self.out.things.len()).filter(|i| self.out.things[*i].is == Is::Line).collect();
+        for at in 0..self.out.things.len() {
+            let mut feeds = Vec::new();
+            match (&self.out.things[at].key, self.out.nodes[at]) {
+                (Key::Internet, _) => feeds.extend(&lines),
+                (Key::Device(_), Some(node)) => {
+                    let of = |n: usize| self.out.things_of.get(n).copied().flatten();
+                    feeds.extend(self.sources(node).into_iter().filter_map(of));
+                    let joined = net.leads.iter().filter(|l| !l.power).filter_map(|l| {
+                        let other = if l.from == node {
+                            l.to
+                        } else if l.to == node {
+                            l.from
+                        } else {
+                            return None;
+                        };
+                        of(other).filter(|i| lines.contains(i))
+                    });
+                    for line in joined {
+                        if !feeds.contains(&line) {
+                            feeds.push(line);
+                        }
+                    }
+                }
+                _ => {}
+            }
+            feeds.retain(|f| *f != at);
+            self.out.things[at].feeds = feeds;
+        }
+    }
+}
+
+impl Design {
+    fn twin(&self, document: &Document, device: &Id) -> Option<usize> {
+        if self.by_key.contains_key(&Key::Device(device.clone())) {
+            return None;
+        }
+        let own = document.services.iter().find(|s| s.device_id.as_ref() == Some(device))?;
+        self.by_key.get(&Key::Service(own.id.clone())).copied()
+    }
+
+    fn finish(mut self, document: &Document) -> Self {
+        let count = self.things.len();
+        // The system of a machine is shown with it when all the rest runs on that.
+        let mut direct = vec![Vec::new(); count];
+        for (i, thing) in self.things.iter().enumerate() {
+            if let Some(on) = thing.on {
+                direct[on].push(i);
+            }
+        }
+        for at in 0..count {
+            if let (Is::Machine(_), [only]) = (self.things[at].is, direct[at].as_slice())
+                && SYSTEMS.contains(&self.things[*only].slug)
+                && !self.things[*only].suggested
+            {
+                self.things[at].system = Some(*only);
+                self.things[at].slug = self.things[*only].slug;
+                self.things[at].group = self.things[*only].group;
+                self.things[*only].folded = Some(at);
+            }
+        }
+        self.children = direct;
+        let mut users = vec![Vec::new(); count];
+        for (i, thing) in self.things.iter().enumerate() {
+            for need in thing.needs.iter().flat_map(|n| &n.any) {
+                if !users[*need].contains(&i) {
+                    users[*need].push(i);
+                }
+            }
+        }
+        self.users = users;
+        self.document = Some(document.clone());
+        self
+    }
+
+    /// Where a thing is, if it is there.
+    pub fn at(&self, key: &Key) -> Option<usize> {
+        self.by_key.get(key).copied()
+    }
+
+    pub fn get(&self, thing: usize) -> Option<&Thing> {
+        self.things.get(thing)
+    }
+
+    pub fn node(&self, thing: usize) -> Option<usize> {
+        self.nodes.get(thing).copied().flatten()
+    }
+
+    pub fn thing_of(&self, node: usize) -> Option<usize> {
+        self.things_of.get(node).copied().flatten()
+    }
+
+    /// What runs straight on a thing. What runs on the system of a machine is on the machine.
+    pub fn children(&self, thing: usize) -> &[usize] {
+        let own = self.things.get(thing).and_then(|t| t.system).unwrap_or(thing);
+        self.children.get(own).map_or(&[], Vec::as_slice)
+    }
+
+    /// What it runs on, from the nearest to the machine.
+    pub fn above(&self, thing: usize) -> Vec<usize> {
+        let mut path: Vec<usize> = Vec::new();
+        let mut at = self.things.get(thing).and_then(|t| t.on);
+        while let Some(next) = at.filter(|n| !path.contains(n)) {
+            if self.things[next].folded.is_none() {
+                path.push(next);
+            }
+            at = self.things[next].on;
+        }
+        path
+    }
+
+    pub fn machine(&self, thing: usize) -> usize {
+        self.above(thing).last().copied().unwrap_or(thing)
+    }
+
+    /// Who needs a thing. Those that need one of several count too.
+    pub fn users(&self, thing: usize) -> &[usize] {
+        self.users.get(thing).map_or(&[], Vec::as_slice)
+    }
+
+    /// The address people reach it at: its own, or that of what it runs on.
+    pub fn address(&self, thing: usize) -> Arc<str> {
+        let own = std::iter::once(thing).chain(self.above(thing));
+        own.map(|i| self.things[i].address.clone()).find(|a| !a.is_empty()).unwrap_or_default()
+    }
+
+    /// What it needs and what needs it, step by step, without asking what would stop.
+    pub fn both_ways(&self, thing: usize) -> (HashSet<usize>, HashSet<usize>) {
+        let walk = |out: &dyn Fn(usize) -> Vec<usize>| {
+            let mut seen = HashSet::new();
+            let mut next = out(thing);
+            while let Some(at) = next.pop() {
+                if at != thing && seen.insert(at) {
+                    next.extend(out(at));
+                }
+            }
+            seen
+        };
+        let down = walk(&|i| {
+            let t = &self.things[i];
+            t.needs.iter().flat_map(|n| n.any.iter().copied()).chain(t.on).chain(t.feeds.clone()).collect()
+        });
+        let up = walk(&|i| self.users(i).iter().chain(&self.children[i]).copied().collect());
+        (down, up)
+    }
+
+    pub fn count(&self, want: impl Fn(&Is) -> bool) -> usize {
+        self.things.iter().filter(|t| t.folded.is_none() && want(&t.is)).count()
+    }
+
+    /// People in the design, all teams together.
+    pub fn heads(&self) -> u32 {
+        self.things.iter().map(|t| if let Is::People(n) = t.is { n } else { 0 }).fold(0, u32::saturating_add)
+    }
+
+    /// Whether anything runs here at all.
+    pub fn is_bare(&self) -> bool {
+        !self.things.iter().any(|t| matches!(t.key, Key::Service(_) | Key::Person(_)))
+    }
+
+    /// What decides where things are drawn. Two designs with the same are laid out alike.
+    pub fn outline(&self) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        self.places.len().hash(&mut hasher);
+        for thing in &self.things {
+            std::mem::discriminant(&thing.is).hash(&mut hasher);
+            (thing.on, thing.place, thing.system, thing.folded).hash(&mut hasher);
+            (&thing.feeds, thing.group).hash(&mut hasher);
+            for need in &thing.needs {
+                need.any.hash(&mut hasher);
+            }
+        }
+        hasher.finish()
+    }
+
+    fn written(&self, thing: &Thing) -> Option<&Service> {
+        self.document.as_ref()?.services.get(thing.key.service()?.as_str())
+    }
+
+    /// What is not written down yet, worst first.
+    pub fn gaps(&self) -> Vec<Gap> {
+        let blank = |text: &Option<String>| text.as_deref().is_none_or(|t| t.trim().is_empty());
+        let keeps = |s: &Service| !blank(&s.data) || !s.data_on.is_empty();
+        let which = |want: &dyn Fn(&Thing, &Service) -> bool| -> Vec<usize> {
+            let services = self.things.iter().enumerate().filter(|(_, t)| t.is == Is::Service);
+            services.filter(|(_, t)| self.written(t).is_some_and(|s| want(t, s))).map(|(i, _)| i).collect()
+        };
+        let nowhere = self.at(&Key::Nowhere);
+        let all: [(&str, &str, Vec<usize>); 5] = [
+            ("have no machine", "One has no machine", which(&|t, _| nowhere.is_some() && t.on == nowhere)),
+            (
+                "need something that is not here",
+                "One needs something that is not here",
+                which(&|t, _| t.needs.iter().any(|n| !n.optional && !n.suggested && n.any.is_empty())),
+            ),
+            (
+                "keep data that nothing backs up",
+                "One keeps data that nothing backs up",
+                which(&|_, s| keeps(s) && blank(&s.backup) && s.backup_to.is_empty()),
+            ),
+            (
+                "have nobody who looks after them",
+                "One has nobody who looks after it",
+                which(&|_, s| s.keepers.is_empty()),
+            ),
+            (
+                "do not say how to start them again",
+                "One does not say how to start it again",
+                which(&|_, s| keeps(s) && blank(&s.start)),
+            ),
+        ];
+        let word = |(many, one, which): (&str, &str, Vec<usize>)| Gap {
+            words: if which.len() == 1 { one.to_owned() } else { format!("{} {many}", which.len()) },
+            which,
+        };
+        all.into_iter().filter(|(.., which)| !which.is_empty()).map(word).collect()
+    }
+}

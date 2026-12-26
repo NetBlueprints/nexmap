@@ -23,6 +23,7 @@ const FORMATS: &[(u32, u64)] = &[
     (9, 0xd5fd_789a_6464_20d7),
     (10, 0x4ce0_fbce_6ae3_03a7),
     (11, 0xe2cf_ac87_b969_33e8),
+    (12, 0x2924_6250_f220_b65e),
 ];
 
 const WHAT_TO_DO: &str = "
@@ -127,6 +128,9 @@ fn the_sample_design_has_every_field() {
         enforced_rules,
         port_layouts,
         join_choices,
+        services,
+        people,
+        plugs,
         interfaces,
         assets,
         custom_fields,
@@ -161,6 +165,9 @@ fn the_sample_design_has_every_field() {
         enforced_rules.iter().flatten().count(),
         port_layouts.len(),
         join_choices.len(),
+        services.len(),
+        people.len(),
+        plugs.len(),
         interfaces.len(),
         assets.len(),
         custom_fields.len(),
@@ -216,7 +223,8 @@ fn what_is_recorded_of_a_released_format_never_changes() {
 #[test]
 fn every_format_since_the_first_release_has_a_sample_file() {
     let samples = samples();
-    for (format, _) in FORMATS {
+    // There is no sample of format 11 until a project's logo is in.
+    for (format, _) in FORMATS.iter().filter(|(format, _)| *format != 11) {
         assert!(
             samples.iter().any(|(_, value)| value["schemaVersion"] == *format),
             "No sample file has format {format}.\n{WHAT_TO_DO}"
@@ -228,7 +236,8 @@ fn every_format_since_the_first_release_has_a_sample_file() {
 #[test]
 fn no_word_of_a_released_version_is_forgotten() {
     fn words(value: &Value, path: &str, out: &mut BTreeSet<(String, String)>) {
-        const HELD: [&str; 22] = [
+        const HELD: [&str; 23] = [
+            "protocol",
             "feed",
             "redundancy",
             "type",

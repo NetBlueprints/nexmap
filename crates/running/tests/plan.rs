@@ -1,0 +1,380 @@
+//! Plans made from designs, and changed as people change them.
+
+#![allow(clippy::unwrap_used)]
+
+use std::{
+    collections::HashSet,
+    sync::{Arc, atomic::AtomicBool},
+    time::Instant,
+};
+
+use nexmap_model::*;
+use nexmap_running::{
+    examples::{self, Example},
+    plan::*,
+    samples,
+};
+use nexmap_services::find;
+
+fn at(design: &Design, name: &str) -> usize {
+    design.things.iter().position(|t| *t.name == *name).unwrap_or_else(|| panic!("{name}"))
+}
+
+fn key(design: &Design, name: &str) -> Key {
+    design.things[at(design, name)].key.clone()
+}
+
+fn service(document: &Document, name: &str) -> Id {
+    document.services.iter().find(|s| s.name == name).unwrap_or_else(|| panic!("{name}")).id.clone()
+}
+
+fn device(document: &Document, name: &str) -> Id {
+    document.devices.iter().find(|d| d.name == name).unwrap_or_else(|| panic!("{name}")).id.clone()
+}
+
+#[test]
+fn everything_has_one_place_and_nothing_lies_over_another() {
+    let designs = [examples::home(), examples::office(), examples::large(200, 600), examples::bare(), {
+        let mut empty = Document::new("Empty");
+        empty.people.insert(Person::new("Sam", PersonKind::Person));
+        empty
+    }];
+    for document in designs.iter().chain([&Document::new("Nothing"), &samples::home()]) {
+        let design = Design::new(document);
+        for arranged in [Arranged::ByMachine, Arranged::ByNeed] {
+            let sheet = lay(&design, arranged, PAGE);
+            assert!(sheet.size.0.is_finite() && sheet.size.1.is_finite());
+            if arranged == Arranged::ByMachine {
+                for (i, thing) in design.things.iter().enumerate() {
+                    // Power that no machine here stands on has no place, and neither have strips.
+                    let unused = matches!(thing.is, Is::Power(_) | Is::Line | Is::Strip(_));
+                    let there = sheet.find(i).is_some();
+                    assert!(
+                        there || unused || thing.folded.is_some(),
+                        "{} of {}",
+                        thing.name,
+                        document.project.name
+                    );
+                }
+            }
+            let rows: Vec<_> = sheet
+                .spots
+                .iter()
+                .filter(|s| {
+                    matches!(s.part, Part::Row(_) | Part::Host(_) | Part::Foot | Part::Alone | Part::People)
+                })
+                .collect();
+            for (n, a) in rows.iter().enumerate() {
+                for b in &rows[n + 1..] {
+                    let apart = a.at[0] + a.at[2] <= b.at[0] + 0.1
+                        || b.at[0] + b.at[2] <= a.at[0] + 0.1
+                        || a.at[1] + a.at[3] <= b.at[1] + 0.1
+                        || b.at[1] + b.at[3] <= a.at[1] + 0.1;
+                    assert!(apart, "{a:?} {b:?} {}", document.project.name);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_examples_hold_together() {
+    for example in Example::ALL {
+        let document = example.document();
+        assert!(Running::new(&document).loose().is_empty(), "{example:?}");
+        for service in document.services.iter() {
+            let kind = service.kind.as_deref().unwrap_or_default();
+            assert!(find(kind).is_some(), "{kind}");
+        }
+        let design = Design::new(&document);
+        let unclear: Vec<&str> =
+            design.net.unclear.iter().map(|(n, _)| design.net.nodes[*n].name.as_str()).collect();
+        assert!(unclear.is_empty(), "{example:?} {unclear:?}");
+        let again = load(to_json(&document).unwrap().as_bytes()).unwrap();
+        assert_eq!((again.repairs, again.document), (vec![], document));
+    }
+}
+
+#[test]
+fn a_machine_is_shown_with_its_system_and_stands_on_its_ups() {
+    let design = Design::new(&examples::office());
+    let host = &design.things[at(&design, "Host 1")];
+    assert_eq!((host.slug, &*host.address), ("proxmox-ve", "10.20.0.11"));
+    assert_eq!(host.feeds, [at(&design, "Rack UPS")]);
+    let system = host.system.unwrap();
+    assert!(design.things[system].folded.is_some());
+    // What runs on it is on the machine, and says so.
+    let directory = at(&design, "dc-1");
+    assert_eq!(design.above(directory), [at(&design, "Host 1")]);
+    assert!(design.children(at(&design, "Host 1")).contains(&directory));
+    assert!(matches!(design.things[at(&design, "Rack UPS")].is, Is::Power(Some(m)) if m > 5. && m < 60.));
+    assert_eq!(design.address(at(&design, "Nextcloud")).as_ref(), "10.20.0.31");
+    // The desks of the diagram are there too, and the strip on the floor is not in the way.
+    assert!(matches!(design.things[at(&design, "Floor strip")].is, Is::Strip(_)));
+    assert_eq!(design.things[at(&design, "Desk 1")].feeds, [at(&design, "Wall sockets")]);
+}
+
+#[test]
+fn asked_what_stops_it_says_when_and_who_misses_what() {
+    let design = Design::new(&examples::office());
+    let ask = Ask::new(&design, &[key(&design, "PostgreSQL")]).unwrap();
+    let nextcloud = at(&design, "Nextcloud");
+    assert_eq!(ask.end(nextcloud), 0.);
+    assert!(ask.end(at(&design, "Passwords")).is_infinite());
+    let sales = at(&design, "Sales");
+    assert_eq!(ask.missed(&design, sales), [nextcloud]);
+    assert!(ask.end(at(&design, "Reception")).is_infinite());
+    assert!(advice(&design, &ask).unwrap().contains("one of these"));
+    // One of two directory servers is enough.
+    let names: Vec<usize> =
+        (0..design.things.len()).filter(|i| design.things[*i].slug == "windows-dns").collect();
+    let ask = Ask::new(&design, &[design.things[names[0]].key.clone()]).unwrap();
+    assert!(ask.end(at(&design, "Traefik")).is_infinite());
+    let both: Vec<Key> = names.iter().map(|i| design.things[*i].key.clone()).collect();
+    assert_eq!(Ask::new(&design, &both).unwrap().end(at(&design, "Traefik")), 0.);
+
+    let ask = Ask::new(&design, &[Key::Mains]).unwrap();
+    let moments = ask.moments(&design);
+    assert!(moments.len() == 2 && moments[1].minute > 5. && moments[1].services > 20, "{moments:?}");
+    assert_eq!(ask.end(at(&design, "Printer")), 0.);
+    // Machines come before what runs on them, and a database before what needs it.
+    let back = ask.back(&design);
+    let turn = |name: &str| back.iter().position(|i| *i == at(&design, name)).unwrap();
+    assert!(turn("Host 2") < turn("PostgreSQL") && turn("PostgreSQL") < turn("Nextcloud"));
+
+    assert!(Ask::new(&design, &[Key::Device("gone".into())]).is_none());
+    let ask = Ask::new(&design, &[Key::Internet]);
+    assert!(ask.is_none(), "nothing here hangs on the internet as such");
+}
+
+#[test]
+fn what_carries_the_most_is_known_in_both_directions() {
+    let design = Design::new(&examples::office());
+    let weights = Weights::new(&design, &Arc::new(AtomicBool::new(false))).unwrap();
+    assert_eq!(&*design.things[weights.all[0].0].name, "Wall sockets");
+    let (cloud, base, host) = (at(&design, "Nextcloud"), at(&design, "PostgreSQL"), at(&design, "Host 2"));
+    assert!(weights.up(base).unwrap().contains(&cloud));
+    assert!([base, host].iter().all(|i| weights.down(cloud).unwrap().contains(i)));
+    assert!(Weights::new(&design, &Arc::new(AtomicBool::new(true))).is_none());
+}
+
+#[test]
+fn a_new_service_offers_what_is_usual_and_what_is_here() {
+    let mut document = examples::office();
+    let docker = Target::service(service(&document, "Traefik"));
+    let on = document.services.get(docker.id.as_ref().unwrap().as_str()).unwrap().runs_on[0].clone();
+    let made = add_service(&mut document, Ok(find("gitea").unwrap()), Some(&on));
+    let own = document.services.get(made.as_str()).unwrap();
+    assert_eq!((own.name.as_str(), &own.runs_on), ("Gitea", &vec![on.clone()]));
+    let offered = offers(own);
+    assert!(offered.len() >= 3, "{offered:?}");
+    let base = service(&document, "PostgreSQL");
+    assert!(own.needs.iter().any(|n| n.any_of == [Target::service(base.clone())]));
+    assert!(Design::new(&document).things[at(&Design::new(&document), "Gitea")].suggested);
+    // One is kept, one is left out, and then all the rest is right.
+    let need = own.needs.iter().find(|n| n.any_of == [Target::service(base.clone())]).unwrap().id.clone();
+    let port = own.ports[0].id.clone();
+    accept(&mut document, &made, &Offer::Need(need.clone()));
+    decline(&mut document, &made, &Offer::Port(port.clone()));
+    accept_all(&mut document, &made);
+    let own = document.services.get(made.as_str()).unwrap();
+    assert!(offers(own).is_empty() && own.ports.iter().all(|p| p.id != port));
+    assert!(own.needs.iter().any(|n| n.id == need && n.suggested.is_none()));
+    let ours = add_service(&mut document, Err("  Timesheet "), None);
+    let own = document.services.get(ours.as_str()).unwrap();
+    assert_eq!((own.name.as_str(), own.runs_on.len(), offers(own).len()), ("Timesheet", 0, 0));
+    let design = Design::new(&document);
+    assert_eq!(design.things[at(&design, "Timesheet")].on, design.at(&Key::Nowhere));
+    assert_eq!(design.gaps()[0].words, "One has no machine");
+}
+
+#[test]
+fn every_kind_can_be_added_and_all_of_it_accepted() {
+    let mut document = examples::home();
+    let on = Target::device(device(&document, "Home server"));
+    for kind in nexmap_services::all() {
+        let made = add_service(&mut document, Ok(kind), Some(&on));
+        accept_all(&mut document, &made);
+    }
+    let again = load(to_json(&document).unwrap().as_bytes()).unwrap();
+    assert_eq!((again.repairs, &again.document), (vec![], &document));
+    assert!(!lay(&Design::new(&document), Arranged::ByMachine, PAGE).spots.is_empty());
+}
+
+#[test]
+fn things_move_with_what_runs_on_them_and_never_onto_themselves() {
+    let mut document = examples::office();
+    let (apps, docker) = (service(&document, "apps-1"), {
+        let traefik = service(&document, "Traefik");
+        document.services.get(traefik.as_str()).unwrap().runs_on[0].id.clone().unwrap()
+    });
+    let refused =
+        move_to(&mut document, &[apps.clone()].into(), Some(&Target::service(docker.clone())), None);
+    assert!(refused.is_err());
+    let host = Target::device(device(&document, "Backup host"));
+    let moving = HashSet::from([apps.clone(), docker.clone()]);
+    move_to(&mut document, &moving, Some(&host), None).unwrap();
+    assert_eq!(document.services.get(apps.as_str()).unwrap().runs_on, std::slice::from_ref(&host));
+    // What is in it came along where it was.
+    assert_eq!(document.services.get(docker.as_str()).unwrap().runs_on, [Target::service(apps.clone())]);
+
+    // In front of another, and back again.
+    let names = |d: &Document| -> Vec<String> {
+        Running::new(d).on_service(&docker).iter().map(|s| s.name.clone()).collect()
+    };
+    let paper = service(&document, "Paperless");
+    let first = service(&document, "Traefik");
+    let on = Target::service(docker.clone());
+    move_to(&mut document, &[paper.clone()].into(), Some(&on), Some(&first)).unwrap();
+    assert_eq!(names(&document)[0], "Paperless");
+    move_to(&mut document, &[paper].into(), Some(&on), None).unwrap();
+    assert_eq!(names(&document).last().unwrap(), "Paperless");
+    // Where it moves to when its host is gone is not forgotten.
+    let other = Target::device(device(&document, "Host 1"));
+    document.services.update(apps.as_str(), |s| s.runs_on.push(other.clone()));
+    let second = Target::device(device(&document, "Host 2"));
+    move_to(&mut document, &[apps.clone()].into(), Some(&second), None).unwrap();
+    assert_eq!(document.services.get(apps.as_str()).unwrap().runs_on.len(), 2);
+    assert!(move_to(&mut document, &[apps].into(), Some(&Target::device("gone".into())), None).is_err());
+}
+
+#[test]
+fn a_join_is_a_need_or_a_cord_and_fills_what_is_missing() {
+    let mut document = examples::office();
+    let design = Design::new(&document);
+    let base = key(&design, "PostgreSQL");
+    let docker = design.things[at(&design, "Traefik")].on.unwrap();
+    let made = add_service(&mut document, Ok(find("wiki-js").or(find("bookstack")).unwrap()), None);
+    // Nothing fills what it needs until it is joined.
+    document.services.update(made.as_str(), |s| s.needs.iter_mut().for_each(|n| n.any_of.clear()));
+    let count = document.services.get(made.as_str()).unwrap().needs.len();
+    let own = Key::Service(made.clone());
+    let to = if find("mariadb").is_some() { key(&design, "MariaDB") } else { base.clone() };
+    join(&mut document, &own, &to).unwrap();
+    let needs = &document.services.get(made.as_str()).unwrap().needs;
+    assert_eq!(needs.len(), count, "{needs:?}");
+    assert!(join(&mut document, &own, &to).is_err() && join(&mut document, &own, &own).is_err());
+    let Joined::Needs(owner, need) = join(&mut document, &base, &key(&design, "Sales")).unwrap() else {
+        panic!()
+    };
+    assert_eq!(owner, key(&design, "Sales"), "people use services, whichever way it was drawn");
+    or(&mut document, &owner, &need, &to).unwrap();
+    part(&mut document, &owner, &need, &base);
+    part(&mut document, &owner, &need, &to);
+    let Key::Person(sales) = &owner else { panic!() };
+    assert!(document.people.get(sales.as_str()).unwrap().needs.iter().all(|n| n.id != need));
+    let _ = docker;
+
+    // A machine is plugged in, and never in a circle.
+    let (sign, ups) = (key(&design, "Welcome sign"), key(&design, "Rack UPS"));
+    assert_eq!(join(&mut document, &sign, &ups), Ok(Joined::Plugged));
+    let again = Design::new(&document);
+    assert_eq!(again.things[at(&again, "Welcome sign")].feeds, [at(&again, "Rack UPS")]);
+    assert_eq!(join(&mut document, &sign, &Key::Mains), Ok(Joined::Plugged));
+    let strip = key(&design, "Floor strip");
+    let desk = device(&document, "Floor strip");
+    assert!(plug(&mut document, &desk, Some(&desk)).is_err());
+    assert_eq!(join(&mut document, &strip, &ups), Ok(Joined::Plugged));
+    let ups = device(&document, "Rack UPS");
+    assert!(plug(&mut document, &ups, Some(&desk)).is_err());
+    assert_eq!(join(&mut document, &sign, &key(&design, "Host 1")), Ok(Joined::Linked));
+}
+
+#[test]
+fn damaged_designs_are_shown_and_never_stop_anything() {
+    let mut document = examples::home();
+    let ids: Vec<Id> = document.services.ids().cloned().collect();
+    // Two that run on each other, one on something that is gone, and a need of nothing.
+    document.services.update(ids[0].as_str(), |s| s.runs_on = vec![Target::service(ids[1].clone())]);
+    document.services.update(ids[1].as_str(), |s| s.runs_on = vec![Target::service(ids[0].clone())]);
+    document.services.update(ids[2].as_str(), |s| s.runs_on = vec![Target::device("gone".into())]);
+    document.services.update(ids[3].as_str(), |s| {
+        s.needs = vec![nexmap_model::Need::new([Target::service("gone".into())])]
+    });
+    document.plugs.insert(Plug::new("gone".into(), Some("gone too".into())));
+    // One in another, as deep as a file can say.
+    let mut on = Target::device(document.devices.at(0).unwrap().id.clone());
+    for n in 0..3000 {
+        let made = Service { runs_on: vec![on], ..Service::new(format!("S{n}")) };
+        on = Target::service(made.id.clone());
+        document.services.insert(made);
+    }
+    let design = Design::new(&document);
+    let services = design.things.iter().filter(|t| t.key.service().is_some()).count();
+    assert_eq!(services, document.services.len());
+    for arranged in [Arranged::ByMachine, Arranged::ByNeed] {
+        assert!(!lay(&design, arranged, PAGE).spots.is_empty());
+    }
+    let _ = Ask::new(&design, &[design.things[5].key.clone()]).map(|ask| ask.moments(&design));
+    let _ = design.gaps();
+}
+
+#[test]
+fn a_change_of_words_moves_nothing() {
+    let mut document = examples::office();
+    let before = Design::new(&document).outline();
+    let id = service(&document, "Nextcloud");
+    document.services.update(id.as_str(), |s| (s.name, s.notes) = ("Files".into(), Some("Hello".into())));
+    assert_eq!(Design::new(&document).outline(), before);
+    document.services.update(id.as_str(), |s| s.runs_on.clear());
+    assert_ne!(Design::new(&document).outline(), before);
+}
+
+/// Run with `--release --ignored --nocapture`.
+#[test]
+#[ignore = "takes time, and only says how much"]
+fn how_long_it_takes() {
+    for (machines, services) in [(25, 60), (200, 600), (1000, 2000)] {
+        let document = examples::large(machines, services);
+        let from = Instant::now();
+        let design = Design::new(&document);
+        let read = from.elapsed();
+        let from = Instant::now();
+        let sheet = lay(&design, Arranged::ByMachine, PAGE);
+        let laid = from.elapsed();
+        let from = Instant::now();
+        let _ = lay(&design, Arranged::ByNeed, PAGE);
+        let need = from.elapsed();
+        let from = Instant::now();
+        let _ = Ask::new(&design, &[Key::Mains]);
+        let asked = from.elapsed();
+        let from = Instant::now();
+        let _ = Weights::new(&design, &Arc::new(AtomicBool::new(false)));
+        println!(
+            "{machines} machines, {} services: read {read:?}, by machine {laid:?} ({:?}), by need {need:?}, asked {asked:?}, all weights {:?}",
+            document.services.len(),
+            sheet.size,
+            from.elapsed()
+        );
+    }
+}
+
+#[test]
+fn a_line_that_nothing_hangs_on_is_there_and_can_be_joined() {
+    let mut document = Document::new("New");
+    let layer = document.layers.ids().next().cloned().unwrap_or_default();
+    let mut add = |kind, name: &str| {
+        let device = nexmap_model::Device {
+            name: name.into(),
+            ..nexmap_model::Device::new(kind, 0., 0., layer.clone())
+        };
+        let id = device.id.clone();
+        document.devices.insert(device);
+        Key::Device(id)
+    };
+    use nexmap_model::DeviceType::*;
+    let (line, router, ups) = (add(Isp, "Line"), add(Router, "Router"), add(Ups, "UPS"));
+    let shown = |document: &Document, key: &Key| {
+        let design = Design::new(document);
+        let at = design.at(key).unwrap();
+        lay(&design, Arranged::ByMachine, PAGE).spots.iter().any(|s| s.thing == at)
+    };
+    assert!([&line, &router, &ups].iter().all(|k| shown(&document, k)));
+    assert_eq!(join(&mut document, &line, &router), Ok(Joined::Linked));
+    assert!(join(&mut document, &router, &line).is_err(), "once is enough");
+    assert_eq!(join(&mut document, &ups, &router), Ok(Joined::Plugged));
+    let design = Design::new(&document);
+    let feeds = &design.things[design.at(&router).unwrap()].feeds;
+    assert_eq!(feeds.len(), 2);
+    assert!([&line, &ups].iter().all(|k| feeds.contains(&design.at(k).unwrap())));
+}

@@ -31,6 +31,17 @@ pub const MAX_PART_BYTES: u64 = 60 * 1024 * 1024;
 /// Unpacked bytes of everything read from one archive.
 pub const MAX_UNPACKED_BYTES: u64 = 150 * 1024 * 1024;
 
+/// Largest Compose file that is read.
+pub const MAX_COMPOSE_BYTES: usize = 2 * 1024 * 1024;
+/// How deep a Compose file may nest.
+pub const MAX_YAML_DEPTH: usize = 48;
+/// Values read from a Compose file.
+pub const MAX_YAML_VALUES: usize = 200_000;
+/// Services taken from a Compose file.
+pub const MAX_COMPOSE_SERVICES: usize = 2_000;
+/// Ports, folders or needs kept for one of them.
+pub const MAX_COMPOSE_LIST: usize = 200;
+
 /// Pages read from a drawing.
 pub const MAX_PAGES: usize = 200;
 /// Shapes read from one page.

@@ -52,6 +52,14 @@ pub enum ImportError {
     BadJson,
     #[error("The file has no \"{list}\" list, so there is nothing to import.")]
     NoList { list: &'static str },
+    #[error("Line {line} of this file is not valid YAML, so it was not read. Check the spaces at its start.")]
+    BadYaml { line: usize },
+    #[error("This is {megabytes} MB. A Compose file can be up to {} MB.", limits::MAX_COMPOSE_BYTES / MB)]
+    ComposeTooLarge { megabytes: usize },
+    #[error("There are no services in this file. A Compose file lists them under \"services:\".")]
+    NoServices,
+    #[error("This file has more than {} services, which is too many to import.", thousands(*limit))]
+    TooManyServices { limit: usize },
     #[error(transparent)]
     Picture(#[from] nexmap_picture::PictureError),
     #[error("This is a NexMap project. Open it instead of importing it.")]

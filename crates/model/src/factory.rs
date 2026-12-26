@@ -7,7 +7,7 @@ use crate::*;
 
 /// The newest `.nexmap` format this build reads, and the one it writes for a design that
 /// has something of it. docs/FORMAT.md says when to raise it, and what else that takes.
-pub const SCHEMA_VERSION: u32 = 11;
+pub const SCHEMA_VERSION: u32 = 12;
 /// The format of every other design, so that older versions can go on opening it.
 pub const PLAIN_VERSION: u32 = 8;
 /// The oldest format whose readers may open and save what this build writes, without
@@ -184,6 +184,7 @@ impl Device {
             rated_volts: None,
             rated_phases: None,
             rated_watts: None,
+            battery_wh: None,
             status: None,
             serial: None,
             asset_tag: None,
@@ -446,6 +447,131 @@ impl CustomRule {
     }
 }
 
+impl Target {
+    pub fn device(id: Id) -> Self {
+        Self { kind: TargetKind::Device, id: Some(id), other: Map::new() }
+    }
+
+    pub fn service(id: Id) -> Self {
+        Self { kind: TargetKind::Service, id: Some(id), other: Map::new() }
+    }
+
+    pub fn internet() -> Self {
+        Self { kind: TargetKind::Internet, id: None, other: Map::new() }
+    }
+
+    /// The device it names, if it names one.
+    pub fn device_id(&self) -> Option<&Id> {
+        self.id.as_ref().filter(|_| self.kind == TargetKind::Device)
+    }
+
+    pub fn service_id(&self) -> Option<&Id> {
+        self.id.as_ref().filter(|_| self.kind == TargetKind::Service)
+    }
+}
+
+impl Need {
+    /// Any one of these.
+    pub fn new(any_of: impl IntoIterator<Item = Target>) -> Self {
+        Self {
+            id: Id::new(),
+            any_of: any_of.into_iter().collect(),
+            at_least: None,
+            optional: None,
+            role: None,
+            notes: None,
+            suggested: None,
+            other: Map::new(),
+        }
+    }
+
+    pub fn is_optional(&self) -> bool {
+        self.optional == Some(true)
+    }
+}
+
+impl ServicePort {
+    pub fn new(port: u16, protocol: Protocol) -> Self {
+        Self {
+            id: Id::new(),
+            port: Some(port),
+            to: None,
+            inside: None,
+            protocol: Some(protocol),
+            name: None,
+            suggested: None,
+            other: Map::new(),
+        }
+    }
+}
+
+impl Service {
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            id: Id::new(),
+            name: name.into(),
+            kind: None,
+            group: None,
+            picture_id: None,
+            runs_on: Vec::new(),
+            device_id: None,
+            needs: Vec::new(),
+            ports: Vec::new(),
+            address: None,
+            network: None,
+            subnet_id: None,
+            keepers: Vec::new(),
+            data: None,
+            data_on: Vec::new(),
+            backup: None,
+            backup_to: Vec::new(),
+            start: None,
+            notes: None,
+            version: None,
+            image: None,
+            status: None,
+            suggested: Vec::new(),
+            order: None,
+            other: Map::new(),
+        }
+    }
+}
+
+impl Person {
+    pub fn new(name: impl Into<String>, kind: PersonKind) -> Self {
+        Self {
+            id: Id::new(),
+            name: name.into(),
+            kind,
+            size: None,
+            role: None,
+            contact: None,
+            devices: Vec::new(),
+            teams: Vec::new(),
+            needs: Vec::new(),
+            location_id: None,
+            notes: None,
+            order: None,
+            other: Map::new(),
+        }
+    }
+}
+
+impl Plug {
+    /// A cord from a device into a strip or a UPS, or into the wall.
+    pub fn new(device_id: Id, into_id: Option<Id>) -> Self {
+        Self {
+            id: Id::new(),
+            device_id,
+            into_id,
+            outlet_id: None,
+            supply_id: None,
+            name: None,
+            other: Map::new(),
+        }
+    }
+}
+
 impl Document {
     /// Whether there is anything to see on the diagram. A design that is only racks has
     /// nothing there.
@@ -485,6 +611,9 @@ impl Document {
             enforced_rules: None,
             port_layouts: Entities::new(),
             join_choices: Default::default(),
+            services: Entities::new(),
+            people: Entities::new(),
+            plugs: Entities::new(),
             interfaces: Vec::new(),
             assets: Default::default(),
             custom_fields: Vec::new(),
@@ -492,9 +621,11 @@ impl Document {
         }
     }
 
-    /// Removes devices with everything that refers to them: links, cables, and
-    /// the pointers of notes. The notes themselves stay.
+    /// Removes devices with everything that refers to them: links, cables, the pointers of
+    /// notes, and what runs on them and nowhere else, which [`Self::goes_with`] tells
+    /// beforehand. The notes themselves stay.
     pub fn remove_devices(&mut self, gone: &std::collections::HashSet<Id>) {
+        self.remove_running(gone, &Default::default());
         self.devices.retain(|d| !gone.contains(&d.id));
         self.links.retain(|l| !gone.contains(&l.source_id) && !gone.contains(&l.target_id));
         self.rack_cables.retain(|c| !gone.contains(&c.a_end.device_id) && !gone.contains(&c.b_end.device_id));

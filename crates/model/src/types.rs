@@ -1,4 +1,4 @@
-//! The document model, matching the `.nexmap` format at schema version 8.
+//! The document model, matching the `.nexmap` format. docs/FORMAT.md names what each version added.
 //!
 //! Every entity keeps fields it does not recognise in `other`, so a file written
 //! by a newer build survives being opened and saved here. Before adding, renaming or
@@ -25,7 +25,10 @@ macro_rules! entity {
         }
     )*};
 }
-entity!(Layer, Device, Link, Vlan, Subnet, View, Location, Rack, RackCable, CustomRule, PortLayout);
+entity!(
+    Layer, Device, Link, Vlan, Subnet, View, Location, Rack, RackCable, CustomRule, PortLayout, Service,
+    Person, Plug,
+);
 
 /// Declares a closed set of words that tolerates words it does not know, so
 /// opening and saving a newer file keeps them.
@@ -275,6 +278,17 @@ vocabulary! {
         Naming = "naming",
     }
 }
+vocabulary! {
+    /// What a service runs on or needs, and what a person uses.
+    TargetKind {
+        Device = "device",
+        Service = "service",
+        /// Anything outside.
+        Internet = "internet",
+    }
+}
+vocabulary! { Protocol { Tcp = "tcp", Udp = "udp" } }
+vocabulary! { PersonKind { Person = "person", Team = "team" } }
 vocabulary! { Mark { Bold = "bold", Italic = "italic", Code = "code" } }
 vocabulary! { Align { Left = "left", Center = "center", Right = "right" } }
 vocabulary! { Dash { Dotted = "dotted", Dashed = "dashed", Solid = "solid" } }
@@ -518,6 +532,10 @@ pub struct Device {
     pub rated_phases: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rated_watts: Option<f64>,
+    /// What the battery of a UPS holds, in watt-hours. Absent means an estimate from its
+    /// size. Since format 12.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub battery_wh: Option<f64>,
     /// Absent means active.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<Lifecycle>,
@@ -1059,6 +1077,204 @@ pub struct RackCable {
     pub other: Other,
 }
 
+/// Something a service or a person hangs on. One whose id is not in the design is kept and
+/// passed over. Since format 12.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Target {
+    pub kind: TargetKind,
+    /// The device or the service. The internet has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<Id>,
+    #[serde(flatten)]
+    pub other: Other,
+}
+
+/// What a service or a person cannot do without, or does better with. Any one of `any_of`
+/// will do, such as either of two name servers. Since format 12.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Need {
+    pub id: Id,
+    /// Empty while nobody has said what fills it; `role` then says what is missing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub any_of: Vec<Target>,
+    /// How many of them it takes. Absent means one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_least: Option<u32>,
+    /// It goes on without, with less.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub optional: Option<bool>,
+    /// What it is for, as a kind of service, such as `database`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
+    /// NexMap filled it in, and nobody has said yet that it is right.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggested: Option<bool>,
+    #[serde(flatten)]
+    pub other: Other,
+}
+
+/// A port that a service answers on. Since format 12.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServicePort {
+    pub id: Id,
+    /// What others connect to, 1 to 65535.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
+    /// The last of a range.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<u16>,
+    /// The port within its container, when that is another.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inside: Option<u16>,
+    /// Absent means TCP.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protocol: Option<Protocol>,
+    /// What it is for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggested: Option<bool>,
+    #[serde(flatten)]
+    pub other: Other,
+}
+
+/// Something that runs: a program, a container, a virtual machine, or something on the
+/// internet that the design hangs on. Services nest by `runs_on`. Since format 12.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Service {
+    pub id: Id,
+    pub name: String,
+    /// What it is, as a word of the catalogue. Absent for one's own, and a word that is not
+    /// in the catalogue is kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    /// The group of a service of one's own, for its symbol.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    /// A picture of the person's own, among [`Document::assets`]. One that is not there, or
+    /// is damaged, is as if there were none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture_id: Option<Id>,
+    /// Where it runs. Any after the first are where it moves to when that is gone. Empty
+    /// while nobody has said.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub runs_on: Vec<Target>,
+    /// The device on the diagram that is this very thing, such as a virtual machine that is
+    /// drawn there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_id: Option<Id>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub needs: Vec<Need>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ports: Vec<ServicePort>,
+    /// How people reach it: a name, an address or a link.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+    /// The network it is in, in somebody's words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subnet_id: Option<Id>,
+    /// The people who look after it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keepers: Vec<Id>,
+    /// Where its data is, in words, and on what.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub data_on: Vec<Target>,
+    /// Where it is backed up to, in words, and on what.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backup: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub backup_to: Vec<Target>,
+    /// How to start it again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    /// The container image it is made from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
+    /// Absent means active.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<Lifecycle>,
+    /// Fields that NexMap filled in and nobody has said yet are right, by their names in
+    /// the file. Needs and ports say it themselves.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub suggested: Vec<String>,
+    /// Its place among those beside it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order: Option<f64>,
+    #[serde(flatten)]
+    pub other: Other,
+}
+
+/// Somebody who uses what runs, or looks after it: a person or a team. Since format 12.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Person {
+    pub id: Id,
+    pub name: String,
+    pub kind: PersonKind,
+    /// How many are in a team.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<u32>,
+    /// What they do.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    /// How to reach them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contact: Option<String>,
+    /// The devices they are at. Any one of them will do.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub devices: Vec<Id>,
+    /// The teams they are in.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub teams: Vec<Id>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub needs: Vec<Need>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location_id: Option<Id>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order: Option<f64>,
+    #[serde(flatten)]
+    pub other: Other,
+}
+
+/// A cord of a device outside a rack, and what it is plugged into. One for each cord, so a
+/// device with two supplies has two. A device without any is in a socket in the wall. Since
+/// format 12.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Plug {
+    pub id: Id,
+    pub device_id: Id,
+    /// The strip or the UPS. Absent means a socket in the wall.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub into_id: Option<Id>,
+    /// The outlet of the strip or the UPS.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outlet_id: Option<Id>,
+    /// The supply that the cord goes to, for a device that says what it is built of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supply_id: Option<Id>,
+    /// Which socket or circuit, in somebody's words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(flatten)]
+    pub other: Other,
+}
+
 /// A rule the author wrote. Unknown kinds are kept and reported as not checked.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1152,6 +1368,15 @@ pub struct Document {
     /// Since format 10.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub join_choices: BTreeMap<String, String>,
+    /// What runs on the devices, or is needed from outside. Since format 12.
+    #[serde(default, skip_serializing_if = "Entities::is_empty")]
+    pub services: Entities<Service>,
+    /// Who uses it and who looks after it. Since format 12.
+    #[serde(default, skip_serializing_if = "Entities::is_empty")]
+    pub people: Entities<Person>,
+    /// What gear outside racks is plugged into. Since format 12.
+    #[serde(default, skip_serializing_if = "Entities::is_empty")]
+    pub plugs: Entities<Plug>,
     #[serde(default)]
     pub interfaces: Vec<Value>,
     /// Pictures of the project's logo, and whatever else is kept here. Shared, so that

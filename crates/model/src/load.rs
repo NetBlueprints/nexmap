@@ -202,7 +202,13 @@ fn format_of(document: &Document) -> u32 {
             || d.redundancy.is_some()
             || d.interfaces.iter().any(|p| p.module.is_some() || p.part_id.is_some())
     };
-    if document.project.logo.is_some() {
+    if !document.services.is_empty()
+        || !document.people.is_empty()
+        || !document.plugs.is_empty()
+        || document.devices.iter().any(|d| d.battery_wh.is_some())
+    {
+        12
+    } else if document.project.logo.is_some() {
         11
     } else if !document.port_layouts.is_empty()
         || !document.join_choices.is_empty()
@@ -566,6 +572,7 @@ const DEVICE: &[(&str, Rule)] = &[
     ("ratedVolts", ANY),
     ("ratedPhases", Integer(0, u8::MAX as i64)),
     ("ratedWatts", ANY),
+    ("batteryWh", ANY),
     ("status", Text),
     ("serial", Text),
     ("assetTag", Text),
@@ -695,6 +702,49 @@ const LOCATION: &[(&str, Rule)] = &[
     ("color", Colour),
 ];
 const VIEW: &[(&str, Rule)] = &[("name", TextOr("")), ("projection", Text)];
+const SERVICE: &[(&str, Rule)] = &[
+    ("name", TextOr("")),
+    ("kind", Text),
+    ("group", Text),
+    ("pictureId", Reference),
+    ("deviceId", Reference),
+    ("address", Text),
+    ("network", Text),
+    ("subnetId", Reference),
+    ("data", Text),
+    ("backup", Text),
+    ("start", Text),
+    ("notes", Text),
+    ("version", Text),
+    ("image", Text),
+    ("status", Text),
+    ("order", ANY),
+];
+const NEED: &[(&str, Rule)] = &[
+    ("atLeast", Integer(1, u32::MAX as i64)),
+    ("optional", Flag),
+    ("role", Text),
+    ("notes", Text),
+    ("suggested", Flag),
+];
+const SERVICE_PORT: &[(&str, Rule)] = &[("protocol", Text), ("name", Text), ("suggested", Flag)];
+const PERSON: &[(&str, Rule)] = &[
+    ("name", TextOr("")),
+    ("kind", TextOr("person")),
+    ("size", Integer(0, u32::MAX as i64)),
+    ("role", Text),
+    ("contact", Text),
+    ("locationId", Reference),
+    ("notes", Text),
+    ("order", ANY),
+];
+const PLUG: &[(&str, Rule)] = &[
+    ("deviceId", Reference),
+    ("intoId", Reference),
+    ("outletId", Reference),
+    ("supplyId", Reference),
+    ("name", Text),
+];
 const RULE: &[(&str, Rule)] =
     &[("toRole", TextOr("")), ("min", NumberOr(1.)), ("subnet", Text), ("pattern", Text)];
 /// Which pictures they name is not looked at here: one that is not there is not shown.
@@ -1040,6 +1090,31 @@ fn read_document(root: &mut Fields, version: u32, tally: &mut Tally) -> Document
             },
         ),
         join_choices: take_choices(root, tally),
+        services: read_list(root, "services", ("service", "services"), SERVICE, tally, |service, tally| {
+            for list in ["runsOn", "dataOn", "backupTo"] {
+                fix_targets(service, list, tally);
+            }
+            for list in ["keepers", "suggested"] {
+                fix_words(service, list, tally);
+            }
+            fix_needs(service, tally);
+            fix_service_ports(service, tally);
+            true
+        }),
+        people: read_list(root, "people", ("person", "people"), PERSON, tally, |person, tally| {
+            for list in ["devices", "teams"] {
+                fix_words(person, list, tally);
+            }
+            fix_needs(person, tally);
+            true
+        }),
+        plugs: read_list(root, "plugs", ("plug", "plugs"), PLUG, tally, |plug, tally| {
+            let sound = plug.contains_key("deviceId");
+            if !sound {
+                tally.drop(("plug", "plugs"));
+            }
+            sound
+        }),
         // Reserved by the format, so passed through whatever they hold.
         interfaces: take_reserved(root, "interfaces"),
         assets: take_reserved(root, "assets").into(),
@@ -1149,6 +1224,78 @@ fn fix_ports(device: &mut Fields, tally: &mut Tally) {
         kept.push(Value::Object(port));
     }
     device.insert("interfaces".into(), kept.into());
+}
+
+/// A list of words or ids, without what is neither.
+fn fix_words(fields: &mut Fields, name: &str, tally: &mut Tally) {
+    if fields.contains_key(name) {
+        let words = take_words(fields, name, tally);
+        fields.insert(name.into(), words.into());
+    }
+}
+
+/// The objects of a list within an object, each repaired by `fix`.
+fn fix_objects(
+    fields: &mut Fields,
+    name: &str,
+    words: (&'static str, &'static str),
+    tally: &mut Tally,
+    mut fix: impl FnMut(&mut Fields, &mut Tally) -> bool,
+) {
+    if !fields.contains_key(name) {
+        return;
+    }
+    let mut sound: Vec<Value> = Vec::new();
+    for value in take_list(fields, name, tally) {
+        match value {
+            Value::Object(mut item) => {
+                if fix(&mut item, tally) {
+                    sound.push(Value::Object(item));
+                } else {
+                    tally.drop(words);
+                }
+            }
+            _ => tally.drop(words),
+        }
+    }
+    fields.insert(name.into(), sound.into());
+}
+
+/// What something runs on or needs. One that names nothing in the design is left as it is:
+/// it says that something is missing, and the next version may know what.
+fn fix_targets(fields: &mut Fields, name: &str, tally: &mut Tally) {
+    fix_objects(fields, name, ("reference", "references"), tally, |target, tally| {
+        apply_one(target, "id", Reference, tally);
+        target.get("kind").is_some_and(Value::is_string)
+    });
+}
+
+fn fix_needs(owner: &mut Fields, tally: &mut Tally) {
+    let mut seen = HashSet::new();
+    fix_objects(owner, "needs", ("need", "needs"), tally, |need, tally| {
+        apply(need, NEED, tally);
+        fix_targets(need, "anyOf", tally);
+        fix_id(need, &mut seen, tally);
+        true
+    });
+}
+
+fn fix_service_ports(service: &mut Fields, tally: &mut Tally) {
+    let mut seen = HashSet::new();
+    fix_objects(service, "ports", ("port", "ports"), tally, |port, tally| {
+        apply(port, SERVICE_PORT, tally);
+        for name in ["port", "to", "inside"] {
+            // A number that is no port is not put right by taking the nearest that is one.
+            let read = port.get(name).filter(|v| !v.is_null()).map(|v| finite(v).unwrap_or(-1.));
+            if read.is_some_and(|n| n.fract() != 0. || !(1. ..=65535.).contains(&n)) {
+                port.shift_remove(name);
+                tally.values += 1;
+            }
+            apply_one(port, name, Integer(1, u16::MAX as i64), tally);
+        }
+        fix_id(port, &mut seen, tally);
+        true
+    });
 }
 
 fn fix_waypoints(link: &mut Fields, tally: &mut Tally) {

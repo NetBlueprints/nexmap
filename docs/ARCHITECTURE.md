@@ -13,12 +13,14 @@ person has agreed.
 | `nexmap-engine` | Facts about a design: addresses, validation, rules, health | model |
 | `nexmap-plan` | Changes and what-ifs: path check, stress test, layout, addressing, NexText, templates, compare, redact | model, engine |
 | `nexmap-rack` | Rack placement, power, cabling, gear catalogue, rack drawings | model, engine |
+| `nexmap-services` | The kinds of service that homes and offices run: names, ports and needs, and finding them. See [SERVICES.md](SERVICES.md) | model |
 | `nexmap-images` | The pipeline for pictures that people bring: taken in, drawn anew, read back | picture |
 | `nexmap-picture` | Floor plans and other pictures on the canvas, made safe to keep and to draw | nothing of ours |
-| `nexmap-import` | Reading other formats and command output | model, engine, picture |
-| `nexmap-export` | SVG, PDF, images, documents, CSV, device configs, labels | model, engine, plan, rack, art, images, picture |
+| `nexmap-import` | Reading other formats and command output | model, engine, picture, services |
+| `nexmap-export` | SVG, PDF, images, documents, CSV, device configs, labels | model, engine, plan, rack, art, images, picture, running, services |
 | `nexmap-library` | Projects on disk: catalogue, search, tasks, versions, recovery, encryption | model |
 | `nexmap-art` | Icons, device models and illustrations, all drawn as geometry | nothing of ours |
+| `nexmap-running` | What runs on the machines: the plan of it, changing it, and what stops when something fails. A design as a place: rooms, gear and people | model, plan, rack, art, services |
 | `nexmap-update` | Looking for, checking and installing new versions; reading release notes | nothing of ours |
 | `nexmap-sound` | Interface sounds, all synthesised | nothing of ours |
 | `nexmap-app` | The interface, built on gpui-kit | everything |

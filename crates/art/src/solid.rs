@@ -8,7 +8,8 @@ use crate::model::{Detail, Led, LedKind, Line, Material, Model, Poly, VIEW};
 use crate::path::{Pt, bounds, lerp};
 use std::f32::consts::{PI, TAU};
 
-pub(crate) type V3 = [f32; 3];
+/// A point or a direction.
+pub type V3 = [f32; 3];
 
 const COS30: f32 = 0.866_025_4;
 /// How much longer a radius looks on screen than a unit along x, y or z.
@@ -16,13 +17,14 @@ const ROUND: f32 = 1.224_745;
 /// Space left around the drawing.
 const MARGIN: f32 = 4.;
 
-pub(crate) fn project(p: V3) -> Pt {
+/// Where a point is on the page.
+pub fn project(p: V3) -> Pt {
     [(p[0] - p[1]) * COS30, (p[0] + p[1]) * 0.5 - p[2]]
 }
 
 /// How a solid is coloured.
 #[derive(Clone, Copy)]
-pub(crate) enum Skin {
+pub enum Skin {
     /// Top, front and side each take their own body material.
     Body,
     /// One material all over, shaded by the direction of each face.
@@ -31,7 +33,7 @@ pub(crate) enum Skin {
 
 /// A flat face to draw on: an origin and two directions in model space.
 #[derive(Clone, Copy)]
-pub(crate) struct Face {
+pub struct Face {
     pub o: V3,
     pub u: V3,
     pub v: V3,
@@ -45,14 +47,15 @@ impl Face {
 
 /// The three visible faces of a box, each measured from its lower left corner.
 #[derive(Clone, Copy)]
-pub(crate) struct Block {
+pub struct Block {
     pub front: Face,
     pub side: Face,
     pub top: Face,
 }
 
+/// The way something is drawn out.
 #[derive(Clone, Copy)]
-pub(crate) enum Axis {
+pub enum Axis {
     X,
     Y,
     Z,
@@ -64,7 +67,8 @@ struct Part {
     polys: Vec<(Poly, Option<(usize, LedKind)>)>,
 }
 
-pub(crate) struct Builder {
+/// Builds one drawing out of solids.
+pub struct Builder {
     pub detail: Detail,
     parts: Vec<Part>,
     grouped: bool,
@@ -120,12 +124,12 @@ fn grow(profile: &[Pt], by: f32) -> Vec<Pt> {
 }
 
 /// Points of a circle, counter-clockwise.
-pub(crate) fn ring(c: Pt, r: f32, n: usize) -> Vec<Pt> {
+pub fn ring(c: Pt, r: f32, n: usize) -> Vec<Pt> {
     arc(c, r, 0., TAU * (n - 1) as f32 / n as f32, n)
 }
 
 /// `n` points along an arc, angles in radians.
-pub(crate) fn arc(c: Pt, r: f32, from: f32, to: f32, n: usize) -> Vec<Pt> {
+pub fn arc(c: Pt, r: f32, from: f32, to: f32, n: usize) -> Vec<Pt> {
     (0..n)
         .map(|i| {
             let a = from + (to - from) * i as f32 / (n.max(2) - 1) as f32;
@@ -135,7 +139,7 @@ pub(crate) fn arc(c: Pt, r: f32, from: f32, to: f32, n: usize) -> Vec<Pt> {
 }
 
 /// A rectangle with round corners, counter-clockwise.
-pub(crate) fn round_rect(x: f32, y: f32, w: f32, h: f32, r: f32, n: usize) -> Vec<Pt> {
+pub fn round_rect(x: f32, y: f32, w: f32, h: f32, r: f32, n: usize) -> Vec<Pt> {
     let corner = |cx, cy, turn: f32| arc([cx, cy], r, turn * PI / 2., (turn + 1.) * PI / 2., n);
     let mut out = corner(x + w - r, y + h - r, 0.);
     out.extend(corner(x + r, y + h - r, 1.));
@@ -571,6 +575,16 @@ impl Builder {
 
     // ---- result -----------------------------------------------------------
 
+    /// The drawing in its own measure, for a picture that has a place for it.
+    pub fn drawn(self) -> Drawn {
+        let whole = |pick: fn(f32, f32) -> f32, from: f32, side: fn(&Part) -> V3| -> V3 {
+            std::array::from_fn(|i| self.parts.iter().map(|p| side(p)[i]).fold(from, pick))
+        };
+        let (lo, hi) = (whole(f32::min, f32::MAX, |p| p.lo), whole(f32::max, f32::MIN, |p| p.hi));
+        let raw = self.finish();
+        Drawn { polys: raw.polys, leds: raw.leds, lo, hi }
+    }
+
     /// Sorts the parts from far to near and flattens them.
     pub fn finish(self) -> Raw {
         let order = sort(&self.parts);
@@ -601,8 +615,19 @@ impl Builder {
     }
 }
 
+/// A finished build in its own measure, seen from the usual corner: see [`project`].
+#[derive(Clone, Debug)]
+pub struct Drawn {
+    pub polys: Vec<Poly>,
+    /// Each light, and its place among the polygons.
+    pub leds: Vec<(LedKind, usize)>,
+    /// The box round it.
+    pub lo: V3,
+    pub hi: V3,
+}
+
 /// A finished build that has not been scaled to the view yet.
-pub(crate) struct Raw {
+pub struct Raw {
     polys: Vec<Poly>,
     leds: Vec<(LedKind, usize)>,
     foot: [Pt; 4],
@@ -610,7 +635,7 @@ pub(crate) struct Raw {
 
 /// The scale and shift that fit a drawing in the view.
 #[derive(Clone, Copy)]
-pub(crate) struct Fit {
+pub struct Fit {
     scale: f32,
     shift: Pt,
 }
@@ -714,7 +739,7 @@ fn sort(parts: &[Part]) -> Vec<usize> {
 }
 
 /// A smooth curve through space, for cables.
-pub(crate) fn curve(a: V3, b: V3, c: V3, d: V3, n: usize) -> Vec<V3> {
+pub fn curve(a: V3, b: V3, c: V3, d: V3, n: usize) -> Vec<V3> {
     (0..=n)
         .map(|i| {
             let t = i as f32 / n as f32;

@@ -1,0 +1,360 @@
+//! The course of a mishap in time, and what is said about it.
+
+use crate::net::{Kind, Net, Node, State, Upset};
+
+/// Seconds between two steps of something going out, and between two things of one step.
+const STEP: f32 = 0.55;
+const APART: f32 = 0.1;
+/// How long one thing takes to go out or come on.
+pub const FADE: f32 = 0.4;
+/// Time for whoever does it to arrive, before anything stops.
+pub const ARRIVES: f32 = 1.3;
+/// Seconds that a minute on the battery takes to watch.
+pub const MINUTE: f32 = 0.45;
+
+/// Who or what did it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Mishap {
+    /// On a power strip that it can get at.
+    Cat(usize),
+    /// Who needs the socket that this is in.
+    Cleaner(usize),
+    Digger,
+    Outage,
+    Pulled(usize),
+    /// A mug that fell over next to a machine.
+    Coffee(usize),
+    /// Lightning in the street: neither power nor a line.
+    Storm,
+}
+
+/// What has happened so far, as levels from 0, out, to 1, working.
+#[derive(Clone, Debug)]
+pub struct Tale {
+    pub mishap: Option<Mishap>,
+    pub upset: Upset,
+    pub state: State,
+    /// When each node changes, and from what level. Seconds from the start.
+    turns: Vec<Turn>,
+    /// Batteries in use: which, how many minutes they hold, and when they started.
+    pub batteries: Vec<(usize, f32, f32)>,
+    /// It goes on from an earlier part, so whoever did it has been there for a while.
+    pub again: bool,
+    /// Everything has come back, and this is that.
+    pub waking: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct Turn {
+    at: f32,
+    from: f32,
+    to: f32,
+}
+
+fn ease(t: f32) -> f32 {
+    let t = t.clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
+
+impl Tale {
+    pub fn calm(net: &Net) -> Self {
+        let n = net.nodes.len();
+        Self {
+            mishap: None,
+            upset: Upset::default(),
+            state: State::rest(n),
+            turns: vec![Turn { at: 0., from: 1., to: 1. }; n],
+            batteries: Vec::new(),
+            again: false,
+            waking: false,
+        }
+    }
+
+    /// Something happens now. The clock starts again at zero.
+    pub fn happen(net: &Net, mishap: Mishap, clock: f32, before: &Self) -> Self {
+        let mut upset = Upset::default();
+        match mishap {
+            Mishap::Cat(node) | Mishap::Cleaner(node) | Mishap::Coffee(node) => {
+                upset.broken.insert(node);
+            }
+            Mishap::Digger => upset.broken.extend(net.nodes.iter().position(|n| n.kind == Kind::Line)),
+            Mishap::Outage => {
+                upset.broken.insert(0);
+            }
+            Mishap::Pulled(lead) => {
+                upset.pulled.insert(lead);
+            }
+            Mishap::Storm => {
+                upset.broken.insert(0);
+                upset.broken.extend(net.nodes.iter().position(|n| n.kind == Kind::Line));
+            }
+        }
+        let wait = if matches!(mishap, Mishap::Pulled(_) | Mishap::Outage) { 0.35 } else { ARRIVES };
+        Self::from(net, Some(mishap), upset, before, clock, wait)
+    }
+
+    fn from(net: &Net, mishap: Option<Mishap>, upset: Upset, before: &Self, clock: f32, wait: f32) -> Self {
+        let state = net.solve(&upset);
+        let mut turns: Vec<Turn> = Vec::with_capacity(net.nodes.len());
+        let mut seen = vec![0usize; net.nodes.len() + 2];
+        for i in 0..net.nodes.len() {
+            let from = before.level(i, clock);
+            let to = f32::from(u8::from(state.up[i]));
+            let step = state.step[i];
+            let place = seen.get_mut(step).map_or(0, |s| std::mem::replace(s, *s + 1));
+            let at = wait + step.saturating_sub(1) as f32 * STEP + place as f32 * APART;
+            turns.push(Turn { at, from, to });
+        }
+        let loads = net.loads(&upset, &state);
+        let batteries = net
+            .on_battery(&upset, &state)
+            .into_iter()
+            .filter_map(|ups| Some((ups, net.minutes_of(ups, loads[ups])?, wait)))
+            .collect();
+        Self { mishap, upset, state, turns, batteries, again: false, waking: false }
+    }
+
+    /// Puts everything back, and lets it wake in the order that works.
+    pub fn mend(&self, net: &Net, clock: f32) -> Self {
+        let mut calm = Self::calm(net);
+        let depth = net.depth();
+        let mut order: Vec<(usize, usize)> =
+            (0..net.nodes.len()).filter(|i| !self.state.up[*i]).map(|i| (depth[i], i)).collect();
+        order.sort_unstable();
+        let mut at = 0.35;
+        let mut last = order.first().map_or(0, |o| o.0);
+        for (deep, node) in order {
+            at += if deep == last { APART * 1.4 } else { STEP };
+            last = deep;
+            calm.turns[node] = Turn { at, from: self.level(node, clock), to: 1. };
+        }
+        calm.waking = true;
+        calm
+    }
+
+    /// Goes on when a battery has run out by now. Nothing when none has.
+    pub fn runs_out(&self, net: &Net, clock: f32) -> Option<Self> {
+        let gone: Vec<usize> =
+            self.batteries.iter().filter(|b| self.left(b.0, clock) == Some(0.)).map(|b| b.0).collect();
+        if gone.is_empty() {
+            return None;
+        }
+        let mut upset = self.upset.clone();
+        upset.empty.extend(gone);
+        Some(Self { again: true, ..Self::from(net, self.mishap, upset, self, clock, 0.1) })
+    }
+
+    /// Minutes left on a battery that is in use.
+    pub fn left(&self, ups: usize, clock: f32) -> Option<f32> {
+        let (_, whole, from) = self.batteries.iter().find(|b| b.0 == ups)?;
+        Some((whole - (clock - from).max(0.) / MINUTE).max(0.))
+    }
+
+    /// How far a node works at a time: 1 in full, 0 not at all.
+    pub fn level(&self, node: usize, clock: f32) -> f32 {
+        let Some(turn) = self.turns.get(node) else { return 1. };
+        turn.from + (turn.to - turn.from) * ease((clock - turn.at) / FADE)
+    }
+
+    /// When a node changes, and whether it comes on.
+    pub fn turn(&self, node: usize) -> Option<(f32, bool)> {
+        let turn = self.turns.get(node)?;
+        ((turn.from - turn.to).abs() > 0.01).then_some((turn.at, turn.to > turn.from))
+    }
+
+    /// When the last thing has settled.
+    pub fn end(&self) -> f32 {
+        let last = self
+            .turns
+            .iter()
+            .filter(|t| (t.from - t.to).abs() > 0.01)
+            .map(|t| t.at + FADE)
+            .fold(0., f32::max);
+        if self.mishap.is_some() { last.max(ARRIVES + 0.4) } else { last }
+    }
+
+    /// The nodes that have stopped by a time, without what caused it.
+    pub fn stopped<'n>(&self, net: &'n Net, clock: f32) -> Vec<(usize, &'n Node)> {
+        let down = |i: usize| self.level(i, clock) < 0.5 && !self.upset.broken.contains(&i);
+        net.nodes.iter().enumerate().filter(|(i, _)| down(*i)).collect()
+    }
+}
+
+fn list(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+fn count(n: usize) -> String {
+    const WORDS: [&str; 13] = [
+        "no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven",
+        "twelve",
+    ];
+    WORDS.get(n).map_or_else(|| n.to_string(), |w| (*w).to_owned())
+}
+
+fn capital(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
+}
+
+/// What happened, and what came of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Words {
+    pub what: String,
+    pub then: String,
+}
+
+/// Puts a tale into words, as far as it has come.
+pub fn words(net: &Net, tale: &Tale, clock: f32) -> Words {
+    let lower = |i: usize| net.nodes.get(i).map_or_else(String::new, |n| named(&n.name));
+    let Some(mishap) = tale.mishap else {
+        return if tale.waking {
+            Words { what: "Everything wakes up again.".into(), then: woken(net, tale) }
+        } else {
+            Words {
+                what: "Everything works.".into(),
+                then: "Nobody thinks about it, and that is the idea.".into(),
+            }
+        };
+    };
+    let what = match mishap {
+        Mishap::Cat(_) => "The cat has chosen the power strip.".into(),
+        Mishap::Cleaner(_) => "The cleaner needed a socket.".into(),
+        Mishap::Digger => "A digger found the fibre before the map did.".into(),
+        Mishap::Outage => "The power is out in the whole street.".into(),
+        Mishap::Pulled(lead) => match net.leads.get(lead) {
+            Some(l) if l.power => format!("The plug of {} is out.", lower(l.to)),
+            Some(l) => format!("The cable from {} to {} is out.", lower(l.from), lower(l.to)),
+            None => "A cable is out.".into(),
+        },
+        Mishap::Coffee(node) => format!("Coffee, for {}.", lower(node)),
+        Mishap::Storm => "Lightning struck at the end of the street.".into(),
+    };
+    let stopped = tale.stopped(net, clock);
+    let gear: Vec<String> = stopped
+        .iter()
+        .filter(|(_, n)| matches!(n.kind, Kind::Gear { .. } | Kind::Ups { .. }))
+        .map(|(i, _)| lower(*i))
+        .collect();
+    let services = stopped.iter().filter(|(_, n)| matches!(n.kind, Kind::Service(_))).count();
+    let people = stopped.iter().filter(|(_, n)| matches!(n.kind, Kind::Person(_))).count();
+    let mut then = Vec::new();
+    for (ups, _, _) in &tale.batteries {
+        let minutes = tale.left(*ups, clock).unwrap_or(0.).ceil() as usize;
+        then.push(format!(
+            "{} holds for {} more {}.",
+            capital(&lower(*ups)),
+            if minutes == 0 { "no".into() } else { minutes.to_string() },
+            if minutes == 1 { "minute" } else { "minutes" }
+        ));
+    }
+    let with = |n: usize| format!("{} {}", count(n), if n == 1 { "service" } else { "services" });
+    match (gear.len(), services) {
+        (0, 0) if people == 0 && tale.batteries.is_empty() => then.push("Nobody has noticed yet.".into()),
+        (0, 0) if people > 0 && mishap == Mishap::Digger => then.push("Everything inside goes on.".into()),
+        (0, 0) if people > 0 => then.push("Nothing else stops.".into()),
+        (0, 0) => {}
+        (0, n) => then.push(format!("{} {}.", capital(&with(n)), if n == 1 { "stops" } else { "stop" })),
+        (n, 0) if n <= 3 => {
+            then.push(format!("{} {} dark.", capital(&list(&gear)), if n == 1 { "goes" } else { "go" }))
+        }
+        (n, 0) => then.push(format!("{} devices go dark.", capital(&count(n)))),
+        (n, s) if n <= 2 => then.push(format!(
+            "{} {} dark, and {} with {}.",
+            capital(&list(&gear)),
+            if n == 1 { "goes" } else { "go" },
+            with(s),
+            if n == 1 { "it" } else { "them" }
+        )),
+        (n, s) => then.push(format!("{} devices go dark, and {} with them.", capital(&count(n)), with(s))),
+    }
+    Words { what, then: then.join(" ") }
+}
+
+/// What came back, in its order.
+fn woken(net: &Net, tale: &Tale) -> String {
+    let mut back: Vec<(f32, usize)> =
+        (0..net.nodes.len()).filter_map(|i| tale.turn(i).filter(|t| t.1).map(|t| (t.0, i))).collect();
+    back.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let of = |i: usize| net.nodes.get(i);
+    let gear: Vec<String> = back
+        .iter()
+        .filter_map(|(_, i)| of(*i))
+        .filter(|n| matches!(n.kind, Kind::Gear { .. } | Kind::Ups { .. } | Kind::Line))
+        .map(|n| named(&n.name))
+        .collect();
+    let services =
+        back.iter().filter_map(|(_, i)| of(*i)).filter(|n| matches!(n.kind, Kind::Service(_))).count();
+    let first = match gear.len() {
+        0 => return "Whoever noticed goes on where they were.".into(),
+        1..=3 => list(&gear),
+        n => format!("{} devices", count(n)),
+    };
+    let then = match services {
+        0 => String::new(),
+        1 => ", and then the service that runs there".into(),
+        n => format!(", and then the {} services", count(n)),
+    };
+    format!("First {first}{then}.")
+}
+
+/// A name in the middle of a sentence. What is written in capitals stays so.
+fn lowered(name: &str) -> String {
+    let first = name.split_whitespace().next().unwrap_or("");
+    if first.chars().filter(|c| c.is_uppercase()).count() > 1 {
+        name.to_owned()
+    } else {
+        let mut chars = name.chars();
+        chars.next().map_or_else(String::new, |c| c.to_lowercase().chain(chars).collect())
+    }
+}
+
+/// A name as it stands in a sentence. One with a number is a name of its own.
+fn named(name: &str) -> String {
+    if name.contains(|c: char| c.is_ascii_digit()) {
+        name.to_owned()
+    } else {
+        format!("the {}", lowered(name))
+    }
+}
+
+/// Something that would have helped.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Advice {
+    pub text: String,
+    pub action: &'static str,
+    pub device: usize,
+    pub to: usize,
+}
+
+/// Looks for a machine that went dark although a UPS was near.
+pub fn advice(net: &Net, tale: &Tale) -> Option<Advice> {
+    tale.mishap?;
+    let ups = net.nodes.iter().position(|n| matches!(n.kind, Kind::Ups { .. }))?;
+    if !tale.state.up[ups] {
+        return None;
+    }
+    let (device, node) = net
+        .nodes
+        .iter()
+        .enumerate()
+        .filter(|(i, n)| !tale.state.up[*i] && matches!(n.kind, Kind::Gear { .. }))
+        .max_by_key(|(i, _)| net.runs_on(*i))
+        .filter(|(i, _)| net.runs_on(*i) > 0)?;
+    // Only worth saying when it would have gone on.
+    let tried = net.moved(device, ups);
+    tried.solve(&tale.upset).up[device].then(|| Advice {
+        text: format!(
+            "{} is not on the UPS. There it would go on, for {} minutes without power.",
+            capital(&named(&node.name)),
+            tried.minutes(ups, &tale.upset).unwrap_or(0.).floor()
+        ),
+        action: "Try it on the UPS",
+        device,
+        to: ups,
+    })
+}
