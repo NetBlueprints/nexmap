@@ -37,7 +37,7 @@ fn main() {
     // The Store looks after its own.
     let home = Home::system(nexmap_update::install::is_packaged());
     if let Ok(home) = home.as_ref()
-        && !nexmap_update::install::is_packaged()
+        && !nexmap_update::install::is_from_store()
         && nexmap_update::starts::guard(&home.downloads, &updates::this_version())
     {
         return;

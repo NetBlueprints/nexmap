@@ -59,7 +59,8 @@ pub struct Home {
 }
 
 impl Home {
-    /// This computer's usual places. `packaged` is for an app from the Microsoft Store.
+    /// This computer's usual places. `packaged` is for an app that Windows runs as a package,
+    /// as it does those from the Microsoft Store.
     pub fn system(packaged: bool) -> Result<Self> {
         let places = Places::system()?;
         let person = if cfg!(windows) { dirs::home_dir() } else { None };

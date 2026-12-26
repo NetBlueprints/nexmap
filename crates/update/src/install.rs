@@ -144,16 +144,29 @@ pub struct Around<'a> {
     pub package: &'a dyn Fn() -> Option<PathBuf>,
 }
 
-/// Whether this copy came as a package, as the Microsoft Store brings it.
+/// Whether Windows runs this as part of a package, which gives it an AppData of its own. That
+/// is so for a NexMap from the Microsoft Store, and could be for any that a packaged program opens.
 pub fn is_packaged() -> bool {
-    package().is_some_and(|folder| env::current_exe().is_ok_and(|exe| is_inside(&exe, &folder)))
+    package().is_some()
 }
 
-/// Windows' own word on it, which a file or a setting cannot copy. A program started by a
+/// Whether this copy came as a package, as the Microsoft Store brings it.
+pub fn is_from_store() -> bool {
+    package().is_some_and(|folder| {
+        env::current_exe().and_then(dunce::canonicalize).is_ok_and(|exe| is_inside(&exe, &folder))
+    })
+}
+
+/// Windows' own word on it, which a file or a setting cannot copy. A program opened by a
 /// packaged one could be given that one's name, so it has to be in the package as well.
+/// `exe` is in the plain form. The folder may lead to one on another drive.
 fn is_inside(exe: &Path, folder: &Path) -> bool {
     let plain = |path: &Path| dunce::simplified(path).to_string_lossy().replace('/', r"\").to_lowercase();
-    plain(exe).strip_prefix(plain(folder).trim_end_matches('\\')).is_some_and(|rest| rest.starts_with('\\'))
+    [folder.to_owned(), dunce::canonicalize(folder).unwrap_or_default()].iter().any(|folder| {
+        let folder = plain(folder);
+        let folder = folder.trim_end_matches('\\');
+        !folder.is_empty() && plain(exe).strip_prefix(folder).is_some_and(|rest| rest.starts_with('\\'))
+    })
 }
 
 #[cfg(windows)]
@@ -492,7 +505,7 @@ impl Restart {
 /// is what opened it. True if there is nothing more to do in this process.
 pub fn begin(args: impl IntoIterator<Item = OsString>) -> bool {
     // The Store never opens it this way.
-    if is_packaged() {
+    if is_from_store() {
         return false;
     }
     let mut args = args.into_iter().skip(1);
@@ -1072,7 +1085,7 @@ mod tests {
         assert_eq!(place.tell(System::Windows, &near), Install::Archive);
         assert_eq!(place.tell(System::Windows, &exe), Install::Store);
         assert_eq!(place.tell(System::Linux, &exe), Install::Archive);
-        assert!(!Install::Store.may_ask() && !is_packaged());
+        assert!(!Install::Store.may_ask() && !is_packaged() && !is_from_store());
 
         // It keeps its hands off what the installer's is doing.
         let folder = tempfile::tempdir().unwrap();

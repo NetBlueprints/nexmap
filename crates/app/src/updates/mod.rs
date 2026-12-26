@@ -140,7 +140,7 @@ impl Global for GlobalUpdates {}
 pub fn init(data: &Path, downloads: &Path, cx: &mut App) {
     let version = this_version();
     // Known from the start, so that nothing is ever asked from the Store's.
-    let (install, client) = if nexmap_update::install::is_packaged() {
+    let (install, client) = if nexmap_update::install::is_from_store() {
         (Some(Install::Store), None)
     } else {
         (None, Client::new(version.clone()).ok())
