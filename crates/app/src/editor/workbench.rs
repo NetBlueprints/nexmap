@@ -845,6 +845,7 @@ impl Workbench {
                             )
                             .separator()
                             .menu_with_icon("Present", icon(Icon::Fullscreen), Box::new(keys::Present))
+                            .menu_with_icon("Logo\u{2026}", icon(Icon::Image), Box::new(keys::EditLogo))
                             .menu_with_icon("Topology outline", icon(Icon::Docs), Box::new(keys::ShowOutline))
                             .menu_with_icon("Import", icon(Icon::Import), Box::new(Import))
                             .menu_with_icon(

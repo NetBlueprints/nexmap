@@ -522,6 +522,7 @@ fn more(menu: PopupMenu, empty: bool, alone: bool) -> PopupMenu {
             .menu_with_icon("Add a legend", icon(Icon::ColourBy), Box::new(c::AddLegend))
     };
     menu.separator()
+        .menu_with_icon("Logo\u{2026}", icon(Icon::Image), Box::new(keys::EditLogo))
         .menu_with_icon("Protect with a password", icon(Icon::Lock), Box::new(SetPassword))
         .menu_with_icon("Save a safe copy", icon(Icon::Redact), Box::new(SafeCopy))
         .separator()
