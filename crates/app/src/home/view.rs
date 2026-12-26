@@ -34,6 +34,7 @@ use super::{
 use crate::{
     audio::{self, Sound},
     intro::Look,
+    overlay,
     palette::{Around, Choice, Palette, PaletteEvent, Recent, commands::Scope},
     rack::RackRow,
     settings,
@@ -811,7 +812,7 @@ impl Home {
 
     /// Room for a page's contents, inside its margins.
     pub(super) fn room(window: &Window) -> f32 {
-        f32::from(window.viewport_size().width) - Self::rail_width(window) - 48.
+        f32::from(overlay::space(window).width) - Self::rail_width(window) - 48.
     }
 
     fn render_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {

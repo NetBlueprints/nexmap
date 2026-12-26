@@ -561,3 +561,22 @@ fn what_was_undone_can_be_done_again_until_something_else_changes(cx: &mut TestA
     press(cx, "secondary-shift-z");
     assert_eq!(pinned(&bench, cx), [false, false]);
 }
+
+/// Where a window draws its own frame, its size counts the shadow round it.
+#[gpui_kit::test]
+fn the_last_column_of_cards_is_whole_in_a_window_with_a_shadow(cx: &mut TestAppContext) {
+    let names = ["Alpha", "Beta", "Delta", "Gamma", "Kappa", "Omega", "Sigma"];
+    let (bench, cx) = open(cx, |l| names.iter().for_each(|name| drop(add(l, name))));
+    bench.lay_out(Layout::Grid, cx);
+    for inset in [0., 20.] {
+        cx.update(|window, _| window.set_client_inset(px(inset)));
+        for width in [1024., 1100., 1280., 1440., 1700.] {
+            cx.simulate_resize(size(px(width), px(1600.)));
+            settle(cx);
+            let right = names.map(|name| bounds(cx, &format!("project-{name}")).right());
+            let right = right.into_iter().fold(px(0.), |a, b| a.max(b));
+            // The margin on the right is that on the left.
+            assert!(right <= px(width - 2. * inset - 24.) + px(0.5), "{width} {inset} {right}");
+        }
+    }
+}
