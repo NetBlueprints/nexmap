@@ -2,84 +2,53 @@
 
 Notable changes, newest first. Versions follow [Semantic Versioning](https://semver.org).
 
-## Unreleased
+## 0.7.0
 
-- **What helps most?** One question, under **Health** and in the suggestions for the racks: which
-  single thing would keep most going when something fails? The answer is a short list, best first,
-  such as "A second link from ACC-2 to CORE-2. Today ACC-2 and 3 others lose the internet if CORE-1
-  fails. With this, they keep it." NexMap has tried each line on a copy first, with the same tests
-  that you have. Point at a line to see it on the drawing, and choose **Add it** to do it in one step.
-- It marks what costs nothing, such as a second power supply that only has to go in the other
-  feed, and says when a link needs a module in between or finds no free port. It says so when nothing
-  would help, and that one router is normal at home.
-- **Make a task** beside **Add it** keeps a line for later. The task is ticked when the design does
-  what the line promised, whichever way you got there.
-- **Next up** in the library now answers "what now?". At most five lines over all your projects,
-  each with what to do, the reason, and one button: "Give ACC-1 and ACC-2 different addresses.
-  Harbour office is due on Tuesday." It knows about unsaved work, due dates, milestones, mistakes
-  that the checks found, projects left alone, and warranties that end. The order is plain and in
-  the guide.
-- **Not now** puts a line away until tomorrow, or until something about it changes. When nothing
-  is waiting, NexMap says so and offers the project you had open last.
-- A project's details have **Next** for that project alone.
-- **Overdue** in the overview counts tasks and milestones too, not only projects. The figures under
-  **Needs attention** are no longer red.
-- **You see where things come from and go**, in a tenth to a third of a second. What you add
-  settles into its place, what you delete fades, and Undo fades it in again or lets it glide back.
-  A link that you draw shows which device it will join. Gear sits down on its rails, and shakes
-  once when there is no room. The mark slides from one tab or choice to the next, and dialogs
-  come from nearby. A path that you check is followed from end to end, and figures count to their
-  new value. What you do counts at once, also in the middle of it.
-- **Choose how much moves** under **Settings**, **Sound and motion**: **Follow my system**, **Full**,
-  **Subtle**, which only fades, or **Off**, where nothing fades, moves or blinks. A small example
-  shows the difference, and **Turn motion on or off** is a command. If your computer asks for less
-  motion, the first start asks how much you want. What you chose before stays:
-  **Allow** is now called **Full**, and **Reduce** is called **Subtle**.
-- **Tour of what's new**, and **Show me** in **What's new**, go through all three in a small sample.
+Your whole network on one page, what runs on it, and what helps most.
 
 ### Lifelines: what runs on your machines
 
-- **Lifelines**, the third side of a project: which services run on which machine, what each
-  needs, and who uses it. It begins from the machines you have drawn or put in racks.
-- **Add a service by typing**. NexMap knows several hundred, with their usual ports and needs,
-  and suggests them. Nothing counts until you keep it. Containers run on Docker, Docker on a
-  virtual machine, and that on a host.
-- **What stops if…?** shows what goes with a machine, a service, a battery or the line to the
-  internet, when, who notices, what would help, and in which order to bring things back.
-- **By machine** or **by need**, whichever answers the question.
-- **Rooms** shows the same design as a house, with its racks, its people and what runs on a shelf.
-  The cat finds the power strip, a digger meets the fibre, and you see who notices. A way to
-  prevent it can be tried and kept.
-- **Sheet** shows the whole design as one page that somebody understands who has never seen it.
-  The networks are on top, everything hangs under the port it is plugged into, each machine lists
-  what runs on it with its address, and the foot says what stops. It draws itself, for three
-  devices as for a data hall: a small design gets large type, and a large one gets everything on
-  the first page, with a card for each place or the racks in their rows, and then a page for each.
-- **Ask on the sheet what stops**, find a name or an address, and open what is counted.
-- **Type in what there is**: a whole network as a list, a line for each thing and further in for what
-  hangs on it or runs on it. What was understood stands beside it, and nothing is added before you say so.
-  Try the example, or paste a list or a table from your notes: bullets, tabs, commas and capitals do no harm.
-  A word that NexMap does not know is said and kept.
-- **Typed list** under **Export** gives the design back in the same words, to change and to type in again.
-- **More to write down**, and all of it optional: what is inside a machine, its system and its storage, the
-  Wi-Fi names of an access point, what a network may reach, and from where a service is reached. The
-  sheet shows it, with what outsiders can reach.
-- If the notes of a device plainly say "16 GB" or name its system, NexMap offers to put it in its field.
-- **The interactive page has the sheet too**, in one column for a phone, with search and with what stops.
-  It is still one file that needs no connection.
-- **Print the sheet** on A3, A4 or Letter, or save it as a picture. It is in the documentation and the
-  handoff package too.
-- **Its own short tour**, a way to start a project with it, and services and people in search.
-  A switch in the settings hides all of it. A presentation has a slide of the sheet, of the
-  plan and of the rooms.
-- **Paste a Docker Compose file**, and look at what it holds before anything is added.
-  Passwords and settings in it are neither read nor kept.
-- Room for what is usually in one person's head: who looks after it, where its data is, how it
-  is backed up and how to start it.
-- **In exports**: the plan as a picture and as a PDF, a list of the services, and a part of the
-  documentation. Without names, nothing says whose it is.
-- **Nothing goes silently**: deleting a machine says first which services go with it.
-- **Plugged into** asks for the outlet too, where a UPS or a power strip has them written down.
+- **Lifelines** is the third side of a project: which services run on which machine, what each needs, and
+  who uses it. It begins from the machines you have drawn or put in racks.
+- **The Sheet** shows the whole design as one page that somebody understands who has never seen it. The
+  networks are on top, everything hangs under the port it is plugged into, each machine lists what runs on
+  it, and the foot says what stops. It draws itself, for three devices as for a data hall. Print it on A3,
+  A4 or Letter, or save it as a picture.
+- **What stops if…?** shows what goes with a machine, a service, a battery or the line to the internet,
+  who notices, what would help, and in which order to bring things back.
+- **Type in what there is**: a whole network as a list. What was understood stands beside it, and nothing is
+  added before you say so. Try the example, or paste a list or a table from your notes. **Typed list** under
+  **Export** gives it back in the same words. A Docker Compose file can be pasted too.
+- **Plan** is for designing and documenting, by machine or by need. NexMap knows several hundred services
+  with their usual ports and needs, and suggests them.
+- **Rooms** shows the same design as a house. The cat finds the power strip, a digger meets the fibre, and
+  you see who notices.
+- **More to write down**, all of it optional: what is inside a machine, its storage, Wi-Fi names, what a
+  network may reach, and from where a service is reached.
+- **On a phone**: the interactive page has the sheet in one column, with search and what stops, in one file
+  that needs no connection.
+- A switch in the settings hides all of Lifelines.
+
+### What helps most?
+
+- One question, under **Health** and in the suggestions for the racks: which single thing would keep most
+  going when something fails? "A second link from ACC-2 to CORE-2. Today ACC-2 and 3 others lose the internet
+  if CORE-1 fails. With this, they keep it." NexMap has tried each line on a copy first.
+- Point at a line to see it on the drawing. **Add it** does it in one step, and **Make a task** keeps it for
+  later. What costs nothing is marked, and it says so when nothing would help.
+
+### What next
+
+- **Next up** in the library answers "what now?": at most five lines over all your projects, each with what to
+  do, the reason, and one button. **Not now** puts a line away until tomorrow.
+- A project's details have **Next** for that project alone. **Overdue** counts tasks and milestones too.
+
+### Motion
+
+- **You see where things come from and go**: what you add settles, what you delete fades, and Undo brings it
+  back in its place. What you do counts at once, also in the middle of it.
+- **Choose how much moves** under **Settings**, **Sound and motion**: **Follow my system**, **Full**, **Subtle**,
+  which only fades, or **Off**. **Allow** is now called **Full**, and **Reduce** is called **Subtle**.
 
 ### Fixed
 
