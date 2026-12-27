@@ -204,6 +204,7 @@ impl Canvas {
             }
             cx.notify();
         });
+        cx.on_release(|this, cx| this.pictures.borrow_mut().forget(cx)).detach();
         settings::observe(cx, |this, cx| {
             (this.minimap, this.grid_snap) = settings::with(cx, |s| (s.minimap, s.snap));
         });

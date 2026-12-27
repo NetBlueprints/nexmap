@@ -349,6 +349,23 @@ fn a_warning_that_was_on_screen_does_not_ask_for_a_second_press(cx: &mut TestApp
     assert!(fs::read(bench.out("Large.pdf")).unwrap().starts_with(b"%PDF"));
 }
 
+/// A preview is several megabytes, and each time the window opens there are new ones.
+#[gpui_kit::test]
+fn the_previews_are_let_go_of_with_the_window(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, office());
+    press(cx, "secondary-e");
+    let mut seen = Vec::new();
+    for kind in [Kind::Diagram, Kind::Pdf] {
+        let view = bench.choose(cx, kind);
+        settle(cx);
+        seen.push(view.read_with(cx, |v, _| std::sync::Arc::downgrade(v.painted_now().expect("a preview"))));
+    }
+    assert!(seen[0].upgrade().is_none(), "the one before is gone");
+    press(cx, "escape");
+    settle(cx);
+    assert!(!bench.is_open(cx) && seen[1].upgrade().is_none(), "the last one stays in memory");
+}
+
 #[gpui_kit::test]
 fn a_package_waits_to_be_asked_for_and_can_be_left_to_run(cx: &mut TestAppContext) {
     let (bench, cx) = open(cx, office());

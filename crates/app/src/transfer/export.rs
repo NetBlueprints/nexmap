@@ -95,6 +95,8 @@ pub struct ExportWindow {
     view: Option<Result<View, SharedString>>,
     /// The last picture that was decoded, shown until the next one is.
     drawn: Option<(Shown, Arc<RenderImage>)>,
+    /// The pictures that were decoded. They are kept for good unless they are let go of.
+    decoded: Vec<Arc<Image>>,
     /// Counts changes, so an answer to an old one is known.
     round: u64,
     /// Another page is wanted than the one a view is being made of.
@@ -174,6 +176,7 @@ impl ExportWindow {
             selected,
             view: None,
             drawn: None,
+            decoded: Vec::new(),
             round: 0,
             turned: false,
             busy: false,
@@ -191,6 +194,7 @@ impl ExportWindow {
             lines: UniformListScrollHandle::new(),
             _own: Vec::new(),
         };
+        cx.on_release(|this, cx| this.decoded.drain(..).for_each(|image| image.remove_asset(cx))).detach();
         if let Some(project) = project {
             this.look_up(project, cx);
         }
@@ -246,6 +250,11 @@ impl ExportWindow {
 
     pub fn view(&self) -> Option<&View> {
         self.view.as_ref()?.as_ref().ok()
+    }
+
+    /// The picture on screen, decoded.
+    pub fn painted_now(&self) -> Option<&Arc<RenderImage>> {
+        self.drawn.as_ref().map(|(_, picture)| picture)
     }
 
     /// The finished file, when there is one.
@@ -489,11 +498,15 @@ impl ExportWindow {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<(Shown, Arc<RenderImage>)> {
-        if self.drawn.as_ref().is_none_or(|(shown, _)| shown.image.id() != wanted.image.id())
-            && let Some(ready) = wanted.image.clone().use_render_image(window, cx)
-            && let Some((old, _)) = self.drawn.replace((wanted.clone(), ready))
-        {
-            old.image.remove_asset(cx);
+        let wants = |image: &Arc<Image>| image.id() == wanted.image.id();
+        if !self.drawn.as_ref().is_some_and(|(shown, _)| wants(&shown.image)) {
+            if !self.decoded.iter().any(wants) {
+                self.decoded.push(wanted.image.clone());
+            }
+            if let Some(ready) = wanted.image.clone().use_render_image(window, cx) {
+                self.drawn = Some((wanted.clone(), ready));
+                self.decoded.extract_if(.., |image| !wants(image)).for_each(|image| image.remove_asset(cx));
+            }
         }
         self.drawn.clone()
     }

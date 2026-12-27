@@ -15,6 +15,15 @@ type Slot = Arc<OnceLock<Option<Arc<Image>>>>;
 pub struct Pictures(HashMap<Id, (usize, Slot)>);
 
 impl Pictures {
+    /// Lets go of what was decoded. It would be kept for good.
+    pub fn forget(&mut self, cx: &mut App) {
+        for (_, slot) in self.0.drain().map(|(_, known)| known) {
+            if let Some(image) = slot.get().cloned().flatten() {
+                image.remove_asset(cx);
+            }
+        }
+    }
+
     /// The picture for an object, or `None` while it is decoded or if it cannot be.
     pub fn get(
         &mut self,
