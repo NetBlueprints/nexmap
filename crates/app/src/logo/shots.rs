@@ -52,7 +52,7 @@ fn dialog(logos: fn() -> Logos, set: Set) -> impl Fn(&mut Window, &mut App) -> A
 pub fn shots() -> Vec<Shot> {
     let wide = (1180., 800.);
     let small = (720., 480.);
-    let list: [(&str, (f32, f32), Give, Set); 7] = [
+    let list: [(&str, (f32, f32), Give, Set); 8] = [
         ("logo-empty", wide, || kestrel(false, false), |_, _| {}),
         ("logo-both", wide, || kestrel(true, true), |_, _| {}),
         ("logo-one", wide, || kestrel(true, false), |_, _| {}),
@@ -68,6 +68,16 @@ pub fn shots() -> Vec<Shot> {
                     "This file is larger than 10 MB. Save the logo smaller and choose it again.",
                     cx,
                 );
+            },
+        ),
+        (
+            "logo-out-of-reach",
+            wide,
+            || kestrel(false, false),
+            |view, cx| {
+                let words = super::view::out_of_reach();
+                view.pretend(LogoSide::Light, words.clone(), cx);
+                view.pretend(LogoSide::Dark, words, cx);
             },
         ),
         (

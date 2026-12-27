@@ -15,8 +15,13 @@ static SEEN: OnceLock<Vec<PathBuf>> = OnceLock::new();
 /// Finds out whether NexMap is closed off. Call it once, at start-up.
 pub fn look() {
     if Path::new("/.flatpak-info").exists() {
-        confine_to(nexmap_library::documents().into_iter().collect());
+        confine_to(seen(nexmap_library::documents(), std::env::home_dir()));
     }
+}
+
+/// The documents. Without a folder for them their place is the home folder, which is not open to it.
+fn seen(documents: Option<PathBuf>, home: Option<PathBuf>) -> Vec<PathBuf> {
+    documents.filter(|folder| Some(folder) != home.as_ref()).into_iter().collect()
 }
 
 /// Takes it that only these folders can be read.
@@ -35,7 +40,7 @@ fn hidden(path: &Path, seen: &[PathBuf]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::hidden;
+    use super::{PathBuf, hidden, seen};
 
     #[test]
     fn a_file_out_of_reach_is_told_from_one_that_has_gone() {
@@ -46,5 +51,13 @@ mod tests {
         assert!(!hidden(&documents.join("gone.nexmap"), &seen));
         // What the system's own window gives stands elsewhere, and is there.
         assert!(!hidden(dir.path(), &seen));
+    }
+
+    #[test]
+    fn without_a_folder_for_documents_the_home_folder_is_not_taken_for_one() {
+        let home = PathBuf::from("home");
+        let documents = home.join("Documents");
+        assert_eq!(seen(Some(documents.clone()), Some(home.clone())), [documents]);
+        assert!(seen(Some(home.clone()), Some(home)).is_empty());
     }
 }

@@ -6,7 +6,7 @@
 use std::{cell::RefCell, fs, rc::Rc};
 
 use gpui_kit::{
-    AppContext as _, Entity, ExternalPaths, FileDropEvent, TestAppContext, VisualTestContext,
+    AppContext as _, ClipboardItem, Entity, ExternalPaths, FileDropEvent, TestAppContext, VisualTestContext,
     component::{Root, WindowExt as _},
     px, size,
     test::TestWindowExt as _,
@@ -77,6 +77,14 @@ fn a_file_that_may_not_be_read_says_so_and_offers_the_way(cx: &mut TestAppContex
     cx.dispatch_action(nexmap_app::keys::EditLogo);
     settle(cx);
     let view = shell.read_with(cx, |shell, _| shell.logo_view()).unwrap();
+    // Copied in the file manager, which gives its name.
+    let link = url::Url::from_file_path(elsewhere.join("logo.svg")).unwrap().to_string();
+    cx.write_to_clipboard(ClipboardItem::new_string(link));
+    cx.simulate_keystrokes("secondary-v");
+    settle(cx);
+    let said = view.read_with(cx, |v, _| v.said(LogoSide::Light).map(|s| s.to_string())).unwrap();
+    assert_eq!(said, "NexMap may not read that folder. Use Choose a file.");
+    // Dropped.
     let at = cx.debug_bounds("logo-light").unwrap().center();
     let paths = ExternalPaths([elsewhere.join("logo.svg")].into_iter().collect());
     cx.simulate_event(FileDropEvent::Entered { position: at, paths });
@@ -84,5 +92,4 @@ fn a_file_that_may_not_be_read_says_so_and_offers_the_way(cx: &mut TestAppContex
     settle(cx);
     let said = view.read_with(cx, |v, _| v.said(LogoSide::Light).map(|s| s.to_string())).unwrap();
     assert_eq!(said, "NexMap may not read that folder. Use Choose a file.");
-    assert!(cx.debug_bounds("logo-reach").is_some());
 }

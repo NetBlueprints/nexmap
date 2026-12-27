@@ -38,8 +38,8 @@ const MOST_OFFERED: usize = 50;
 const DARK: u32 = 0x0f0f0f;
 const LIGHT: u32 = 0xffffff;
 
-/// A file that a closed-off NexMap may not read, with the button that can.
-fn out_of_reach() -> SharedString {
+/// A file that a closed-off NexMap may not read. The button that can is right above.
+pub(super) fn out_of_reach() -> SharedString {
     format!("{} Choose a file.", sandbox::HIDDEN).into()
 }
 
@@ -143,7 +143,8 @@ fn files_named(text: &str) -> Vec<PathBuf> {
             true => url::Url::parse(line).ok()?.to_file_path().ok()?,
             false => Path::new(line).to_owned(),
         };
-        (path.is_absolute() && path.is_file()).then_some(path)
+        // One out of reach is taken too, so that this is said.
+        (path.is_absolute() && (path.is_file() || sandbox::hides(&path))).then_some(path)
     });
     named.collect::<Option<_>>().unwrap_or_default()
 }
@@ -454,7 +455,7 @@ impl LogoView {
 
     /// Says this of a side, whatever happened. For pictures.
     #[cfg(feature = "frames")]
-    pub(super) fn pretend(&mut self, side: LogoSide, words: &'static str, cx: &mut Context<Self>) {
+    pub(super) fn pretend(&mut self, side: LogoSide, words: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.said[index(side)] = Some((Tone::Bad, words.into()));
         cx.notify();
     }
@@ -627,38 +628,21 @@ impl LogoView {
     }
 
     /// What there is to say about the pictures. Room for two lines is kept.
-    fn render_said(&self, cx: &mut Context<Self>) -> Div {
+    fn render_said(&self, cx: &App) -> Div {
         let said = LogoSide::ALL.into_iter().filter_map(|side| {
             let (tone, said) = self.said[index(side)].clone()?;
-            let way = said == out_of_reach();
-            Some((side, tone, SharedString::from(format!("{}: {said}", words(side))), way))
+            Some((side, tone, SharedString::from(format!("{}: {said}", words(side)))))
         });
         let said: Vec<AnyElement> = said
-            .map(|(side, tone, words, way)| {
-                let line = div()
+            .map(|(side, tone, words)| {
+                div()
                     .id(("logo-said", index(side)))
                     .role(if tone == Tone::Bad { Role::Alert } else { Role::Note })
                     .aria_label(words.clone())
                     .text_xs()
                     .line_height(px(17.))
                     .text_color(tone.colour(cx))
-                    .child(words);
-                if !way {
-                    return line.into_any_element();
-                }
-                let choose = Button::new(("logo-reach", index(side)))
-                    .debug_selector(|| "logo-reach".into())
-                    .outline()
-                    .xsmall()
-                    .label("Choose a file")
-                    .on_click(cx.listener(move |this, _, _, cx| this.choose(side, cx)));
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(line)
-                    .child(choose)
+                    .child(words)
                     .into_any_element()
             })
             .collect();
