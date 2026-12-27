@@ -44,34 +44,44 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## 0.6.0
 
-- **Tasks that finish themselves**: choose **Make a task** beside anything NexMap finds, in Checks,
-  Health, Rules and the suggestions for the racks. When the design has put it right, the task is
-  ticked by itself. A task says what to do, such as "Give ACC-1 and ACC-2 different
-  addresses". If the fault comes back, so does the task. What you tick or open yourself stays
-  as you left it.
+Tasks that finish themselves, and your logo on what you hand over.
+
+### Tasks
+
+- **Make a task** stands beside anything NexMap finds, in Checks, Health, Rules and the suggestions for
+  the racks. When the design has put it right, the task is ticked by itself. It says what to do,
+  such as "Give ACC-1 and ACC-2 different addresses". If the fault comes back, so does the
+  task. What you tick or open yourself stays as you left it.
 - **One task for all alike**, in the menu of a finding, counts down as you go: 4 of 6 left.
 - Devices with open tasks have a small dot, which **Views** turns off, and the inspector lists
   their tasks. The library shows how far each task is.
 - A task that you type about a device can be watched too, when it is certainly about something
   that NexMap has found.
-- **Put a logo on a project**: a picture for light backgrounds and one for dark, or only one of
-  them, and the name of the organisation. Choose a file, drop it or paste it. PNG, JPG, WebP
-  and SVG. **Logo…** is in the **…** menu of both designers. It stands on PDFs, rack drawings,
-  install packets, pictures, blueprints, interactive pages and documentation, always in a place
-  of its own. In NexMap it is beside the project's
-  name, on its card and in a presentation.
+
+### Your logo
+
+- **Put a logo on a project**: a picture for light backgrounds, one for dark, or only one of them, and
+  the name of the organisation. Choose a file, drop it or paste it. PNG, JPG, WebP and SVG.
+  **Logo…** is in the **…** menu of both designers.
+- It stands on PDFs, rack drawings, install packets, pictures, blueprints, interactive pages and
+  documentation, always in a place of its own, and in NexMap beside the project's name.
 - **Logo** in the export window leaves it out. Labels have it only when you ask for it. A safe
   copy never does.
 - **Use for new projects** keeps a logo on this computer until you choose **Stop using it**,
   and **Use the logo of another project** copies one.
+
+### Export
+
+- **Addresses** in the export window puts the address of each device under its name, as on the
+  screen. Until now they were left out without a word. The first time the switch is as the screen
+  is, and then as you left it.
+- The preview of an install packet and of a rack drawing as PDF shows the page as it will be.
+
+### Safer pictures
+
 - **Pictures are read in a process of their own**, logos and floor plans alike. One that was made
   to do harm can only stop that process, which has limits for its time and memory. Of a logo only
   pixels go into the project: no notes, places or scripts.
-- **Addresses** in the export window puts the address of each device under its name, as on the
-  screen, in pictures, PDFs, blueprints, interactive pages, documentation and packages. Until now
-  they were left out without a word. The first time the switch is as the screen is, and then as
-  you left it.
-- The preview of an install packet and of a rack drawing as PDF shows the page as it will be.
 
 ### Fixed
 

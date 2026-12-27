@@ -157,7 +157,7 @@ pub fn shots() -> Vec<Shot> {
             cx.set_reduce_motion(true);
             let version = super::this_version();
             let updates = init_with(None, Install::Archive, &std::env::temp_dir(), version, cx);
-            updates.update(cx, |updates, _| updates.before = Some(Version::new(0, 5, 0)));
+            updates.update(cx, |updates, _| updates.before = Some(Version::new(0, 5, 1)));
             let library = home::sample(window, cx);
             let shell = cx.new(|cx| Shell::over_home(library, window, cx));
             let view = cx.new(super::WhatsNew::new);
