@@ -513,9 +513,7 @@ impl ExportWindow {
         if self.help_field.is_some() {
             return;
         }
-        let field = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Restart the router. Then call Marie, 555 0100")
-        });
+        let field = cx.new(|cx| InputState::new(window, cx).placeholder("Such as: call Marie, 555 0100"));
         self._own.push(cx.subscribe(&field, |this, _, event: &InputEvent, cx| match event {
             InputEvent::PressEnter { .. } => this.write_help(cx),
             InputEvent::Change => cx.notify(),

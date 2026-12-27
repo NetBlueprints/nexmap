@@ -11,9 +11,16 @@ use crate::{
     limits,
     preview::{Change, ORIGIN, Plan, grid, grid_from, new_device, next_grid_row},
     text::{Notes, count, pattern, short},
-    visio::{ROOM, object_change, pixels, tightest},
+    visio::{ROOM, object_change, pixels, text_note, tightest},
     xml::{self, Node, Visit},
 };
+
+/// What is on a drawing besides devices.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Frame {
+    Zone,
+    Words,
+}
 
 /// Devices and links read from a diagram, a scan or a list.
 #[derive(Clone, Debug, Default)]
@@ -28,8 +35,8 @@ pub struct Graph {
     cut_links: usize,
     /// The next place in the grid new devices are laid out in.
     slot: usize,
-    /// Frames drawn round devices.
-    zones: Vec<(String, Rect)>,
+    /// Frames drawn round devices, and words that stand by themselves.
+    zones: Vec<(Frame, String, Rect)>,
     /// The file says where things stand.
     placed: bool,
 }
@@ -94,7 +101,12 @@ impl Graph {
         for (i, device) in self.devices.iter().enumerate() {
             plan.changes.push(Change::device(device_id(i), device.clone()));
         }
-        for (i, (name, bounds)) in self.zones.iter().enumerate() {
+        for (i, (kind, name, bounds)) in self.zones.iter().enumerate() {
+            if *kind == Frame::Words {
+                let note = text_note(bounds.x, bounds.y, bounds.width.max(120.), name);
+                plan.changes.push(object_change(format!("note|{i}"), format!("Note: {name}"), note));
+                continue;
+            }
             let mut zone = CanvasObject::shape(*bounds, ShapeKind::Rect, Id::from(""));
             zone.z = Some(-10.);
             if let ObjectContent::Shape { label, .. } = &mut zone.content {
@@ -303,7 +315,7 @@ const FARTHEST: f64 = 1e6;
 fn keep_places(
     devices: &mut [Device],
     at: &[Option<Rect>],
-    zones: &mut Vec<(String, Rect)>,
+    zones: &mut Vec<(Frame, String, Rect)>,
     top: f64,
 ) -> Option<f64> {
     let at: Vec<Rect> = at.iter().copied().collect::<Option<_>>()?;
@@ -315,7 +327,7 @@ fn keep_places(
     }
     let scale =
         tightest(middles.get(..1_500).unwrap_or(&middles)).map_or(1., |gap| (ROOM / gap).clamp(0.5, 3.));
-    let corners = middles.iter().copied().chain(zones.iter().map(|(_, z)| (z.x, z.y)));
+    let corners = middles.iter().copied().chain(zones.iter().map(|(_, _, z)| (z.x, z.y)));
     let (left, above) = corners.fold((f64::INFINITY, f64::INFINITY), |(x, y), at| (x.min(at.0), y.min(at.1)));
     let across = |x: f64| ORIGIN + (x - left) * scale;
     let down = |y: f64| top + (y - above) * scale;
@@ -325,7 +337,7 @@ fn keep_places(
         device.y = pixels(down(y) - device.height / 2.);
         bottom = bottom.max(device.y + device.height);
     }
-    for (_, zone) in zones {
+    for (_, _, zone) in zones {
         *zone = Rect {
             x: pixels(across(zone.x) - ROOM / 4.),
             y: pixels(down(zone.y) - ROOM / 4.),
@@ -353,7 +365,7 @@ fn read_page(cells: &[Cell<'_>], graph: &mut Graph) -> usize {
         .collect();
     let holding: HashSet<&str> =
         cells.iter().filter(|c| is(c, "vertex")).filter_map(|c| c.node.attr("parent")).collect();
-    let mut zones: Vec<(String, Rect)> = Vec::new();
+    let mut zones: Vec<(Frame, String, Rect)> = Vec::new();
     let mut at: Vec<Option<Rect>> = Vec::new();
     graph.slot = next_grid_row(graph.slot);
     let (began, top) = (graph.devices.len(), grid(graph.slot).1);
@@ -363,7 +375,7 @@ fn read_page(cells: &[Cell<'_>], graph: &mut Graph) -> usize {
             if let (Some(label), Some(bounds)) = (&cell.label, standing.of(id))
                 && graph.zones.len() + zones.len() < limits::MAX_DRAWING_NOTES
             {
-                zones.push((label.clone(), bounds));
+                zones.push((Frame::Zone, label.clone(), bounds));
             }
             continue;
         }
@@ -371,6 +383,16 @@ fn read_page(cells: &[Cell<'_>], graph: &mut Graph) -> usize {
             if let Some(label) = &cell.label {
                 edge_labels.entry(edge).or_insert(label);
             }
+            continue;
+        }
+        // Words by themselves, as a title over the drawing, are a note.
+        let style = cell.node.attr("style").unwrap_or_default();
+        if (style == "text" || style.starts_with("text;"))
+            && let Some(label) = &cell.label
+            && let Some(bounds) = cell.id.filter(|id| !joined.contains(id)).and_then(|id| standing.of(id))
+            && graph.zones.len() + zones.len() < limits::MAX_DRAWING_NOTES
+        {
+            zones.push((Frame::Words, label.clone(), bounds));
             continue;
         }
         let mut device = labelled_device(cell.label.clone(), graph.devices.len());
@@ -392,6 +414,15 @@ fn read_page(cells: &[Cell<'_>], graph: &mut Graph) -> usize {
         graph.placed = true;
         graph.slot = grid_from(bottom);
         graph.zones.append(&mut zones);
+    } else {
+        // Nothing says where things stand, and words are kept all the same: above one another.
+        let words = zones.into_iter().filter(|z| z.0 == Frame::Words).enumerate();
+        let below = grid(next_grid_row(graph.slot)).1;
+        graph.zones.extend(
+            words.map(|(n, (kind, text, at))| {
+                (kind, text, Rect { x: ORIGIN, y: below + 40. * n as f64, ..at })
+            }),
+        );
     }
     let mut loose = 0;
     for cell in cells.iter().filter(|c| is(c, "edge")) {

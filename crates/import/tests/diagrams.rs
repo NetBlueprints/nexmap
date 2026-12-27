@@ -110,6 +110,7 @@ fn drawio_shapes_stay_where_they_stand() {
             shape("a", "Router", "1", 300, 0),
             shape("b", "Switch", "1", 300, 120),
             hall.to_owned(),
+            r#"<mxCell id="t" value="The old mill" style="text;html=1;" vertex="1" parent="1"><mxGeometry x="0" y="0" width="200" height="30" as="geometry"/></mxCell>"#.to_owned(),
             shape("c", "Printer", "h", 20, 40),
             shape("d", "Camera", "h", 300, 40),
             r#"<mxCell id="e" edge="1" source="a" target="b"/>"#.to_owned(),
@@ -128,7 +129,10 @@ fn drawio_shapes_stay_where_they_stand() {
     assert!(at("Bridge").1 > at("Printer").1 + 100., "the next page is below the first");
     // The frame is a zone round what it holds, and no device.
     assert!(preview.changes.iter().any(|c| c.label == "Zone: Hall"));
-    let zone = doc.objects.iter().next().unwrap().bounds();
+    // Words by themselves are a note, and no device.
+    assert!(preview.changes.iter().any(|c| c.label == "Note: The old mill"));
+    let zone =
+        doc.objects.iter().find(|o| matches!(o.content, ObjectContent::Shape { .. })).unwrap().bounds();
     for name in ["Printer", "Camera"] {
         let device = named(&doc, name).bounds();
         assert!(zone.x < device.x && zone.x + zone.width > device.x + device.width, "{name}");
