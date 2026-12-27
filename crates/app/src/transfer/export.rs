@@ -21,6 +21,7 @@ use nexmap_export::{
 use nexmap_library::{Shape, Side};
 use nexmap_model::{Document, Id};
 use nexmap_plan::colour::ColourBy;
+use nexmap_running::plan::Arranged;
 
 use super::{
     Close, Go, addresses,
@@ -83,6 +84,8 @@ pub struct Start {
     pub selection: HashSet<Id>,
     pub projection: Drawn,
     pub colour_by: Option<ColourBy>,
+    /// Which way round the plan of what runs is.
+    pub arranged: Arranged,
     /// Whose configuration to show first.
     pub device: Option<Id>,
 }
@@ -150,16 +153,17 @@ impl ExportWindow {
         let selected = design.devices.ids().filter(|id| start.selection.contains(*id)).count();
         let mut choices = Choices {
             // A design that is only racks has no diagram to begin with.
-            kind: start.kind.unwrap_or(if Shape::of(&design).only() == Some(Side::Racks) {
-                Kind::RackDrawing
-            } else {
-                Kind::Diagram
+            kind: start.kind.unwrap_or(match Shape::of(&design).only() {
+                Some(Side::Racks) => Kind::RackDrawing,
+                Some(Side::Services) => Kind::Plan,
+                _ => Kind::Diagram,
             }),
             selection: start.selection,
             projection: start.projection,
             colour_by: start.colour_by,
             author: settings::with(cx, |s| s.name.trim().to_owned()),
             unit: settings::length_unit(cx),
+            arranged: start.arranged,
             by_kind: settings::with(cx, |s| s.cables_by_kind.then(|| s.cable_colours())),
             logo: logo::on_exports(cx),
             addresses: addresses::shown(cx),
@@ -459,7 +463,7 @@ impl ExportWindow {
 
     /// Moves along the list of kinds.
     fn step(&mut self, by: isize, cx: &mut Context<Self>) {
-        let all: Vec<Kind> = Kind::all().collect();
+        let all: Vec<Kind> = Kind::all().filter(|k| k.is_for(&self.design)).collect();
         let here = all.iter().position(|k| *k == self.choices.kind).unwrap_or(0);
         self.choose(all[here.saturating_add_signed(by).min(all.len() - 1)], cx);
     }
@@ -578,7 +582,7 @@ impl ExportWindow {
                 .flex_col()
                 .gap(px(1.))
                 .child(div().px_2().pt_3().pb_1().child(eyebrow(*name, cx)))
-                .children(kinds.iter().map(|kind| row(*kind)))
+                .children(kinds.iter().filter(|kind| kind.is_for(&self.design)).map(|kind| row(*kind)))
         });
         let (state, tone) = match self.protected {
             Some(true) => ("Password on", Tone::Good),

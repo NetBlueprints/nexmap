@@ -29,6 +29,7 @@ pub mod present;
 pub mod project;
 pub mod rack;
 pub mod report;
+pub mod running;
 pub mod settings;
 pub mod shell;
 pub mod start;

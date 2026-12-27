@@ -271,6 +271,10 @@ pub struct Settings {
     /// [`nexmap_rack::joining::colour_key`].
     pub cable_kinds: BTreeMap<String, String>,
 
+    /// What runs on the machines is offered for every design, and not only shown for those that
+    /// have something there.
+    pub services: bool,
+
     pub wheel: Wheel,
     /// 1 is the usual speed.
     pub zoom_speed: f32,
@@ -279,6 +283,8 @@ pub struct Settings {
     pub sound: bool,
     /// 0 to 1.
     pub volume: f32,
+    /// The view of a design as rooms has sounds of its own, such as a cat.
+    pub room_sounds: bool,
     pub motion: Motion,
 
     /// Agreed to on this computer, so it stays out of a settings file.
@@ -316,11 +322,13 @@ impl Default for Settings {
             kind_colours: true,
             cables_by_kind: false,
             cable_kinds: BTreeMap::new(),
+            services: true,
             wheel: Wheel::default(),
             zoom_speed: 1.,
             zoom_reversed: false,
             sound: true,
             volume: 1.,
+            room_sounds: true,
             motion: Motion::default(),
             updates: Updates::default(),
             tours: known_tours(),
@@ -367,7 +375,8 @@ fn cable_lengths(_: &mut Map<String, Value>) {}
 /// them the usual colours are used, and the person is taken to know their way.
 fn cable_kinds(_: &mut Map<String, Value>) {}
 
-/// Form 5 can turn motion off altogether. Without a word about it, it is as it was.
+/// Form 5 can turn motion off altogether, says whether what runs is offered, and has the sounds
+/// of the rooms. Without a word about them motion is as it was, and the others are on.
 fn no_motion(_: &mut Map<String, Value>) {}
 
 fn is_hex(colour: &str) -> bool {
@@ -484,11 +493,13 @@ impl Settings {
                     (known && is_hex(colour)).then(|| (kind.clone(), colour.to_owned()))
                 })
                 .collect(),
+            services: on("services", usual.services),
             wheel: Wheel::read(&stored["wheel"]),
             zoom_speed: number("zoomSpeed", usual.zoom_speed, ZOOM_SPEEDS),
             zoom_reversed: on("zoomReversed", usual.zoom_reversed),
             sound: on("sound", usual.sound),
             volume: number("volume", usual.volume, (0., 1.)),
+            room_sounds: on("roomSounds", usual.room_sounds),
             motion: Motion::from_stored(&stored["motion"], &stored["motionOff"]),
             updates: Updates::read(&stored["updates"]),
             tours: stored["tours"].as_array().map_or_else(known_tours, |tours| {
@@ -534,11 +545,13 @@ impl Settings {
             "kindColours": self.kind_colours,
             "cablesByKind": self.cables_by_kind,
             "cableKinds": self.cable_kinds,
+            "services": self.services,
             "wheel": self.wheel.word(),
             "zoomSpeed": self.zoom_speed,
             "zoomReversed": self.zoom_reversed,
             "sound": self.sound,
             "volume": self.volume,
+            "roomSounds": self.room_sounds,
             "motion": self.motion.stored().0,
             "motionOff": self.motion.stored().1,
             "updates": self.updates.word(),
@@ -625,6 +638,7 @@ impl Settings {
                 (self.kind_colours, self.cables_by_kind) = (usual.kind_colours, usual.cables_by_kind);
                 self.cable_kinds.clear();
                 self.looks.clear();
+                self.services = usual.services;
             }
             Section::Pointer => {
                 (self.wheel, self.zoom_speed) = (usual.wheel, usual.zoom_speed);
@@ -632,7 +646,7 @@ impl Settings {
             }
             Section::Sound => {
                 (self.sound, self.volume) = (usual.sound, usual.volume);
-                self.motion = usual.motion;
+                (self.room_sounds, self.motion) = (usual.room_sounds, usual.motion);
             }
             Section::Library | Section::Updates => {}
             Section::Shortcuts => self.keys.clear(),
@@ -692,11 +706,13 @@ mod tests {
             kind_colours: false,
             cables_by_kind: true,
             cable_kinds: [("dac".to_owned(), "#dc2626".to_owned())].into(),
+            services: false,
             wheel: Wheel::Zooms,
             zoom_speed: 2.,
             zoom_reversed: true,
             sound: false,
             volume: 0.5,
+            room_sounds: false,
             motion: Motion::Off,
             updates: Updates::Automatic,
             tours: ["racks".to_owned()].into(),
@@ -743,8 +759,8 @@ being read, so do these in order. docs/FORMAT.md says more about each.
     const SHAPE: &str = "form number, minReader number, spark text, density text, text text, grid text, snap yes or no, \
         nameSize text, showAddresses yes or no, showLinkNames yes or no, showPorts yes or no, \
         linkShape text, linkArrow text, minimap yes or no, cableLengths text, kindColours yes or no, \
-        cablesByKind yes or no, cableKinds list, wheel text, zoomSpeed number, \
-        zoomReversed yes or no, sound yes or no, volume number, motion text, motionOff yes or no, \
+        cablesByKind yes or no, cableKinds list, services yes or no, wheel text, zoomSpeed number, \
+        zoomReversed yes or no, sound yes or no, volume number, roomSounds yes or no, motion text, motionOff yes or no, \
         updates text, tours list, keys list, \
         deviceLooks list";
 
@@ -828,6 +844,17 @@ being read, so do these in order. docs/FORMAT.md says more about each.
         let read = Settings::read(Some(&odd), None);
         assert_eq!(read.cable_kinds, [("os2".to_owned(), "#fff".to_owned())].into());
         assert_eq!(read.cable_colours()["os2"], "#fff");
+    }
+
+    #[test]
+    fn settings_that_say_nothing_of_services_offer_them() {
+        let old = json!({ "form": 4, "volume": 0.5 });
+        let read = Settings::read(Some(&old), None);
+        assert!(read.services && read.room_sounds);
+        let without = Settings { services: false, ..read };
+        let written = without.write_over(Some(&old)).unwrap();
+        assert_eq!((&written["form"], &written["services"]), (&json!(FORM), &json!(false)));
+        assert_eq!(Settings::read(Some(&written), None), without);
     }
 
     #[test]

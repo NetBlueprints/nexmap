@@ -1,4 +1,4 @@
-//! The two sides of a project: what a design holds on each, and which one the person
+//! The sides of a project: what a design holds on each, and which one the person
 //! was on last.
 //!
 //! It is kept among the settings, a row for each project. Everything in a row can be
@@ -44,6 +44,7 @@ impl Shape {
             network: Self::has_network(document),
             racks: Self::has_racks(document),
             units: u32::try_from(units).unwrap_or(u32::MAX),
+            services: u32::try_from(document.services.len()).unwrap_or(u32::MAX),
         }
     }
 
@@ -63,6 +64,8 @@ impl Shape {
             network: row["network"].as_bool()?,
             racks: row["racks"].as_bool()?,
             units: row["units"].as_u64()?.try_into().ok()?,
+            // Versions that know nothing of them do not say.
+            services: row["services"].as_u64().and_then(|n| n.try_into().ok()).unwrap_or(0),
         })
     }
 }
@@ -121,6 +124,7 @@ pub(crate) fn note(
     now["network"] = json!(shape.network);
     now["racks"] = json!(shape.racks);
     now["units"] = json!(shape.units);
+    now["services"] = json!(shape.services);
     ahead::put_warranties(&mut now, warranties, hash);
     write(conn, project, &now)
 }
@@ -223,13 +227,17 @@ mod tests {
         assert_eq!(blank.opens_on(Some(Side::Racks)), Side::Racks);
         assert_eq!(blank.opens_on(None), Side::Diagram);
         let mut design = racks();
-        assert_eq!(shape(&design), Shape { network: false, racks: true, units: 3 });
+        assert_eq!(shape(&design), Shape { network: false, racks: true, units: 3, services: 0 });
         assert_eq!(shape(&design).opens_on(Some(Side::Diagram)), Side::Racks);
         let layer = design.layers.at(0).unwrap().id.clone();
         design.devices.insert(Device::new(DeviceType::Router, 0., 0., layer));
         assert!(shape(&design).is_both());
         assert_eq!(shape(&design).opens_on(None), Side::Diagram);
         assert_eq!(shape(&design).opens_on(Some(Side::Racks)), Side::Racks);
+        assert_eq!(shape(&design).opens_on(Some(Side::Services)), Side::Diagram, "nothing runs there");
+        design.services.insert(nexmap_model::Service::new("Films"));
+        assert_eq!(shape(&design).opens_on(Some(Side::Services)), Side::Services);
+        assert_eq!((shape(&design).services, shape(&design).is_both()), (1, true));
     }
 
     #[test]

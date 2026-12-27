@@ -27,6 +27,7 @@ pub mod progress;
 pub mod racks;
 pub mod raster;
 pub mod rules;
+pub mod services;
 pub mod sheet;
 pub mod svg;
 #[cfg(test)]

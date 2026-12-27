@@ -56,6 +56,8 @@ pub struct NexTextPlan {
     pub update_vlans: Vec<Update<Vlan>>,
     pub add_vlans: Vec<Vlan>,
     pub remove_vlans: Vec<Vlan>,
+    /// What runs on the removed devices and goes with them, in words.
+    pub running: Option<String>,
     /// Devices missing from the text that stay because they, or their layer, are locked.
     pub kept_devices: Vec<String>,
     /// Links that stay for the same reason, or because their device does.
@@ -156,6 +158,8 @@ pub fn plan(doc: &Document, parsed: &Parsed) -> NexTextPlan {
     }
     plan.lost_links = plan.remove_links.len() + doc.links.iter().filter(|l| goes_with_device(l)).count();
     plan.remove_devices = losses(doc, &removed, label);
+    let gone: HashSet<Id> = removed.iter().map(|d| d.id.clone()).collect();
+    plan.running = doc.goes_with(&gone, &HashSet::new()).words(doc);
 
     // Subnets by range and VLANs by number. Either may be there twice.
     let mut pool = Pool::new(doc.subnets.iter(), |s| s.cidr.clone());
@@ -285,6 +289,7 @@ impl NexTextPlan {
                 parts => format!("Removes {}, with {}", d.name, parts.join(", ")),
             });
         }
+        lines.extend(self.running.clone());
         if !self.remove_links.is_empty() {
             lines.push(format!(
                 "Removes {} between devices that stay",

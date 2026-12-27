@@ -17,11 +17,13 @@ These work on every screen. Those about a project need one to be open.
 | Save | <kbd>Ctrl</kbd>+<kbd>S</kbd> | <kbd>Cmd</kbd>+<kbd>S</kbd> |
 | New project | <kbd>Ctrl</kbd>+<kbd>N</kbd> | <kbd>Cmd</kbd>+<kbd>N</kbd> |
 | New network diagram | - | - |
+| New project of what runs | - | - |
 | New rack design | - | - |
 | Find the mistake: a guided example | - | - |
 | Open a file | <kbd>Ctrl</kbd>+<kbd>O</kbd> | <kbd>Cmd</kbd>+<kbd>O</kbd> |
 | Go to the project library | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>H</kbd> | <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>H</kbd> |
 | Go to the diagram | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd> | <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd> |
+| Go to what runs here | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd> | <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd> |
 | Go to the racks | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd> | <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd> |
 | Present | <kbd>F5</kbd> | <kbd>F5</kbd> |
 | Topology outline | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd> | <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd> |
@@ -244,6 +246,43 @@ These work in the rack designer, in 3D too.
 | Slide the 3D view down | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Down</kbd> | <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>Down</kbd> |
 | Half width while placing | <kbd>H</kbd> | <kbd>H</kbd> |
 | Put down what is in the hand | <kbd>Enter</kbd> | <kbd>Return</kbd> |
+| Step back or clear the selection | <kbd>Esc</kbd> | <kbd>Esc</kbd> |
+
+## Lifelines
+
+These work where you say what runs on the machines.
+
+| Command | Windows and Linux | Mac |
+| --- | --- | --- |
+| Undo | <kbd>Ctrl</kbd>+<kbd>Z</kbd> | <kbd>Cmd</kbd>+<kbd>Z</kbd> |
+| Redo | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> or <kbd>Ctrl</kbd>+<kbd>Y</kbd> | <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> or <kbd>Cmd</kbd>+<kbd>Y</kbd> |
+| Add a service | <kbd>A</kbd> | <kbd>A</kbd> |
+| Add people | - | - |
+| Paste a Compose file | - | - |
+| What stops if…? | <kbd>W</kbd> | <kbd>W</kbd> |
+| Say that one thing needs another | <kbd>J</kbd> | <kbd>J</kbd> |
+| By machine or by need | <kbd>N</kbd> | <kbd>N</kbd> |
+| See it as rooms | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>2</kbd> | <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>2</kbd> |
+| See it as a plan | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>1</kbd> | <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>1</kbd> |
+| Unplug, or plug in again | <kbd>U</kbd> | <kbd>U</kbd> |
+| Find anything here | <kbd>Ctrl</kbd>+<kbd>F</kbd> | <kbd>Cmd</kbd>+<kbd>F</kbd> |
+| Rename | <kbd>F2</kbd> | <kbd>F2</kbd> |
+| Move to another machine | <kbd>M</kbd> | <kbd>M</kbd> |
+| Copy | <kbd>Ctrl</kbd>+<kbd>C</kbd> | <kbd>Cmd</kbd>+<kbd>C</kbd> |
+| Paste | <kbd>Ctrl</kbd>+<kbd>V</kbd> | <kbd>Cmd</kbd>+<kbd>V</kbd> |
+| Make another like it | <kbd>Ctrl</kbd>+<kbd>D</kbd> | <kbd>Cmd</kbd>+<kbd>D</kbd> |
+| Delete | <kbd>Delete</kbd> or <kbd>Backspace</kbd> | <kbd>Fn Delete</kbd> or <kbd>Delete</kbd> |
+| Show where the machine is drawn | - | - |
+| Fit to window | <kbd>F</kbd> or <kbd>Shift</kbd>+<kbd>1</kbd> | <kbd>F</kbd> or <kbd>Shift</kbd>+<kbd>1</kbd> |
+| Zoom in | <kbd>+</kbd> or <kbd>=</kbd> | <kbd>+</kbd> or <kbd>=</kbd> |
+| Zoom out | <kbd>-</kbd> | <kbd>-</kbd> |
+| Show or hide the library | - | - |
+| Show or hide the details | - | - |
+| Go to the thing above | <kbd>Up</kbd> | <kbd>Up</kbd> |
+| Go to the thing below | <kbd>Down</kbd> | <kbd>Down</kbd> |
+| Go to the thing at the left | <kbd>Left</kbd> | <kbd>Left</kbd> |
+| Go to the thing at the right | <kbd>Right</kbd> | <kbd>Right</kbd> |
+| Open the menu of what is chosen | <kbd>Shift</kbd>+<kbd>F10</kbd> or <kbd>Menu</kbd> | <kbd>Shift</kbd>+<kbd>F10</kbd> or <kbd>Menu</kbd> |
 | Step back or clear the selection | <kbd>Esc</kbd> | <kbd>Esc</kbd> |
 
 ## Project library

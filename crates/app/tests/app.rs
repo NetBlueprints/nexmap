@@ -498,6 +498,25 @@ fn presenting_from_a_rack_begins_with_it(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn what_runs_has_slides_of_its_own(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, |_| {});
+    let session = bench.draw(nexmap_running::examples::home(), cx);
+    let before = session.read_with(cx, |s, _| s.document().clone());
+    press(cx, "f5");
+    assert_eq!(bench.step(cx), Some(Step::Diagram));
+    press(cx, "end");
+    assert_eq!(bench.step(cx), Some(Step::Rooms(0)));
+    // A click goes on, and pulls no plug.
+    cx.simulate_click(point(px(600.), px(400.)), Modifiers::default());
+    press(cx, "left");
+    assert!(matches!(bench.step(cx), Some(Step::Plan(_))));
+    press(cx, "escape secondary-shift-m f5");
+    assert!(matches!(bench.step(cx), Some(Step::Plan(_))), "it begins with what is on the screen");
+    press(cx, "escape");
+    assert!(session.read_with(cx, |s, _| *s.document() == before));
+}
+
+#[gpui_kit::test]
 fn a_device_in_the_outline_leads_to_the_diagram(cx: &mut TestAppContext) {
     let (bench, cx) = open(cx, |_| {});
     let session = bench.draw(office(), cx);
@@ -529,7 +548,7 @@ fn every_menu_item_is_an_action_the_app_knows(_: &mut TestAppContext) {
     let known =
         ["app::HideApp", "app::HideOthers", "app::ShowAll", "app::Minimise", "app::Zoom", "app::CloseWindow"];
     for scope in Scope::ALL {
-        for menu in nexmap_app::menus::menus(scope, false) {
+        for menu in nexmap_app::menus::menus(scope, false, true) {
             for item in menu.items {
                 let MenuItem::Action { action, name, .. } = item else { continue };
                 let action = action.name();
@@ -645,7 +664,7 @@ fn rack_gear_is_offered_on_both_sides_and_added_in_one_step(cx: &mut TestAppCont
 fn both_designers_have_the_same_ways_in_and_out() {
     use gpui_kit::MenuItem;
     for scope in [Scope::Diagram, Scope::Racks] {
-        let menus = nexmap_app::menus::menus(scope, false);
+        let menus = nexmap_app::menus::menus(scope, false, true);
         let names: Vec<String> = menus
             .iter()
             .flat_map(|m| &m.items)

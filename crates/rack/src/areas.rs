@@ -545,6 +545,8 @@ pub struct Holds {
     pub rows: Vec<String>,
     /// Other places inside it, which move out.
     pub places: Vec<String>,
+    /// What runs on that gear and nowhere else, in words. It goes when the gear is deleted.
+    pub running: Option<String>,
 }
 
 impl Holds {
@@ -596,7 +598,9 @@ pub fn holds(document: &Document, place: &Id) -> Holds {
     let others = others.filter(|d| d.location_id.as_ref().is_some_and(here)).count();
     let ends = |c: &&RackCable| gear.contains(&c.a_end.device_id) || gear.contains(&c.b_end.device_id);
     let named = |ids: &[Id]| ids.iter().map(|id| name(document, Some(id))).collect();
+    let all: HashSet<Id> = gear.iter().map(|id| (*id).clone()).collect();
     Holds {
+        running: document.goes_with(&all, &HashSet::new()).words(document),
         gear: gear.len(),
         drawn,
         cables: document.rack_cables.iter().filter(ends).count(),

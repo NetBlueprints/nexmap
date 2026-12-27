@@ -83,11 +83,13 @@ enum What {
     CableLengths,
     KindColours,
     CablesByKind,
+    Services,
     Wheel,
     ZoomSpeed,
     ZoomWay,
     Sound,
     Volume,
+    RoomSounds,
     Motion,
     Name,
     Folder,
@@ -118,7 +120,7 @@ const fn line(
 }
 
 #[rustfmt::skip]
-static LINES: [Line; 29] = {
+static LINES: [Line; 31] = {
     use Section::*;
     [
         line(Appearance, What::Theme, "Theme", "System follows your computer.", "light dark mode look colour"),
@@ -137,11 +139,13 @@ static LINES: [Line; 29] = {
         line(Canvas, What::CableLengths, "Cable lengths", "What the racks, lists, labels and exports show, and what you type.", "metres meters feet unit region measurement imperial metric rack"),
         line(Canvas, What::KindColours, "Colour new cables by kind", "Press a colour to change it. Cables you already have keep theirs.", "cable colour color fibre copper power dac stacking default rack"),
         line(Canvas, What::CablesByKind, "Show cables by kind", "Draws every cable in the colour of its kind. The design does not change.", "cable colour color rack fibre copper"),
+        line(Canvas, What::Services, "What runs on the machines", "A side of every project for its services, and what stops without them. A project that has some always shows it.", "services docker virtual machines plan rooms tab hide"),
         line(Pointer, What::Wheel, "Scrolling", "Hold Ctrl, or Command on a Mac, for the other one.", "wheel pan zoom mouse touchpad"),
         line(Pointer, What::ZoomSpeed, "Zoom speed", "How far one turn of the wheel goes.", "faster slower wheel"),
         line(Pointer, What::ZoomWay, "Reverse zoom", "Scrolling up zooms out.", "direction invert natural"),
         line(Sound, What::Sound, "Sounds", "Small sounds when things connect, land or fail.", "mute audio effects silence"),
         line(Sound, What::Volume, "Volume", "", "loud quiet audio"),
+        line(Sound, What::RoomSounds, "Sounds in the rooms", "A cat, a digger and the like, where a design is shown as rooms.", "cat life happen mute"),
         line(Sound, What::Motion, "Motion", "Subtle has fades and colours, and nothing changes its place on the way. Off has none of it, and no blinking.", "reduce animation animations effects blinking accessibility system full subtle off"),
         line(Library, What::Name, "Your name", "Shown on this computer, and on the blueprints, PDFs, documentation and install packets you export. It is never sent anywhere.", "person author"),
         line(Library, What::Folder, "Library folder", "New projects are saved here. Choosing another moves no files.", "location path place directory"),
@@ -787,6 +791,10 @@ impl SettingsView {
                 self.toggle("zoom-way", label, now.zoom_reversed, |s, on| s.zoom_reversed = on, cx)
             }
             What::Sound => self.toggle("sound", label, now.sound, |s, on| s.sound = on, cx),
+            What::RoomSounds => {
+                self.toggle("room-sounds", label, now.room_sounds, |s, on| s.room_sounds = on, cx)
+            }
+            What::Services => self.toggle("services", label, now.services, |s, on| s.services = on, cx),
             What::CableLengths => {
                 let all = CableLengths::ALL.iter().map(|u| (*u, u.word(), u.label()));
                 self.choices("cable-lengths", label, all, now.cable_lengths, |s, v| s.cable_lengths = v, cx)

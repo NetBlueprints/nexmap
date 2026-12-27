@@ -36,12 +36,14 @@ pub enum DiffKind {
     Rack,
     Cable,
     Location,
+    Service,
+    Person,
     Note,
     Rule,
 }
 
 impl DiffKind {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 11] = [
         Self::Device,
         Self::Link,
         Self::Subnet,
@@ -49,6 +51,8 @@ impl DiffKind {
         Self::Rack,
         Self::Cable,
         Self::Location,
+        Self::Service,
+        Self::Person,
         Self::Note,
         Self::Rule,
     ];
@@ -63,6 +67,8 @@ impl DiffKind {
             Self::Rack => "Racks",
             Self::Cable => "Rack cables",
             Self::Location => "Locations",
+            Self::Service => "Services",
+            Self::Person => "People",
             Self::Note => "Notes",
             Self::Rule => "Rules",
         }
@@ -77,6 +83,8 @@ impl DiffKind {
             Self::Rack => "rack",
             Self::Cable => "cable",
             Self::Location => "location",
+            Self::Service => "service",
+            Self::Person => "person",
             Self::Note => "note",
             Self::Rule => "rule",
         }
@@ -166,6 +174,10 @@ pub fn compare_in(before: &Document, after: &Document, unit: LengthUnit) -> Desi
     old.racks = id_map(&racks);
     let devices = pair(&before.devices, &after.devices, |d, _| key(&d.name), &old, &new);
     old.devices = id_map(&devices);
+    let services = pair(&before.services, &after.services, |s, _| key(&s.name), &old, &new);
+    old.services = id_map(&services);
+    let people = pair(&before.people, &after.people, |p, _| key(&p.name), &old, &new);
+    old.people = id_map(&people);
 
     diff.add_all(
         DiffKind::Location,
@@ -185,6 +197,9 @@ pub fn compare_in(before: &Document, after: &Document, unit: LengthUnit) -> Desi
         .filter(|(_, a)| !changed.contains(&a.id))
         .count();
 
+    let unnamed = "(unnamed)";
+    diff.add_all(DiffKind::Service, &services, (&old, &new), |s, _| or(&s.name, unnamed), compare_services);
+    diff.add_all(DiffKind::Person, &people, (&old, &new), |p, _| or(&p.name, unnamed), compare_people);
     let links = pair(&before.links, &after.links, |l, side| side.link_key(l), &old, &new);
     diff.add_all(DiffKind::Link, &links, (&old, &new), |l, side| side.link_title(l), compare_links);
     let subnets = pair(&before.subnets, &after.subnets, |s, _| key(&s.cidr), &old, &new);
@@ -308,6 +323,10 @@ struct Side<'a> {
     devices: Option<HashMap<Id, Id>>,
     racks: Option<HashMap<Id, Id>>,
     places: Option<HashMap<Id, Id>>,
+    services: Option<HashMap<Id, Id>>,
+    people: Option<HashMap<Id, Id>>,
+    /// What each device outside a rack is plugged into.
+    plugs: HashMap<&'a Id, Vec<&'a Plug>>,
     /// What the lengths of cables are shown in.
     unit: LengthUnit,
     /// Places in full, each worked out once: many things may be in one.
@@ -324,8 +343,21 @@ fn mapped(map: &Option<HashMap<Id, Id>>, id: &Id) -> String {
 
 impl<'a> Side<'a> {
     fn new(doc: &'a Document) -> Self {
-        let unit = LengthUnit::default();
-        Self { doc, devices: None, racks: None, places: None, unit, paths: RefCell::default() }
+        let mut plugs: HashMap<&Id, Vec<&Plug>> = HashMap::new();
+        for plug in doc.plugs.iter() {
+            plugs.entry(&plug.device_id).or_default().push(plug);
+        }
+        Self {
+            doc,
+            devices: None,
+            racks: None,
+            places: None,
+            services: None,
+            people: None,
+            plugs,
+            unit: LengthUnit::default(),
+            paths: RefCell::default(),
+        }
     }
 
     fn device_name(&self, id: &Id) -> String {
@@ -333,6 +365,63 @@ impl<'a> Side<'a> {
             Some(d) => or(&d.name, "(unnamed)"),
             None => "(missing device)".into(),
         }
+    }
+
+    /// What something runs on or needs, as compared and as shown.
+    fn targets<'t>(&self, targets: impl IntoIterator<Item = &'t Target>, between: &str) -> (String, String) {
+        let (mut keys, mut names) = (Vec::new(), Vec::new());
+        for target in targets {
+            let id = target.id.as_ref();
+            let (key, name) = match (&target.kind, id) {
+                (TargetKind::Internet, _) => (String::new(), "the internet".to_owned()),
+                (TargetKind::Device, Some(id)) => (mapped(&self.devices, id), self.device_name(id)),
+                (TargetKind::Service, Some(id)) => {
+                    let name = self.doc.services.get(id.as_str()).map(|s| or(&s.name, "(unnamed)"));
+                    (mapped(&self.services, id), name.unwrap_or_else(|| "(missing service)".into()))
+                }
+                (kind, id) => (id.map_or_else(String::new, Id::to_string), kind.to_string()),
+            };
+            keys.push(format!("{}\u{1}{key}", target.kind));
+            names.push(name);
+        }
+        (keys.join("\u{2}"), names.join(between))
+    }
+
+    fn needs(&self, needs: &[Need]) -> (String, String) {
+        let (mut keys, mut names) = (Vec::new(), Vec::new());
+        for need in needs {
+            let (key, name) = self.targets(&need.any_of, " or ");
+            let role = need.role.as_deref().unwrap_or("something");
+            let mut name = if name.is_empty() { format!("{role}, not chosen yet") } else { name };
+            if need.at_least.is_some_and(|n| n > 1) {
+                name = format!("{} of {name}", need.at_least.unwrap_or(1));
+            }
+            if need.is_optional() {
+                name += " (can do without)";
+            }
+            keys.push(format!("{key}\u{3}{}\u{3}{:?}", need.is_optional(), need.at_least));
+            names.push(name);
+        }
+        (keys.join("\u{4}"), names.join(", "))
+    }
+
+    fn names_of(&self, people: &[Id]) -> (String, String) {
+        let name = |id: &Id| {
+            let person = self.doc.people.get(id.as_str());
+            person.map_or_else(|| "(missing person)".to_owned(), |p| or(&p.name, "(unnamed)"))
+        };
+        let keys: Vec<String> = people.iter().map(|id| mapped(&self.people, id)).collect();
+        (keys.join("\u{1}"), people.iter().map(name).collect::<Vec<_>>().join(", "))
+    }
+
+    fn plugged(&self, device: &Id) -> (String, String) {
+        let (mut keys, mut names) = (Vec::new(), Vec::new());
+        for plug in self.plugs.get(device).into_iter().flatten() {
+            let into = plug.into_id.as_ref();
+            keys.push(into.map_or_else(String::new, |id| mapped(&self.devices, id)));
+            names.push(into.map_or_else(|| "the wall".to_owned(), |id| self.device_name(id)));
+        }
+        (keys.join("\u{1}"), names.join(", "))
     }
 
     fn port_name(&self, device: &Id, port: &Id) -> Option<&str> {
@@ -515,9 +604,63 @@ fn compare_devices(f: &mut Fields, b: &Device, a: &Device, (old, new): Sides) {
     f.value("ratedVolts", "Rated volts", b.rated_volts, a.rated_volts);
     f.value("ratedPhases", "Rated phases", b.rated_phases, a.rated_phases);
     f.value("ratedWatts", "Rated watts", b.rated_watts, a.rated_watts);
+    f.value("batteryWh", "Battery (Wh)", b.battery_wh, a.battery_wh);
     f.value("redundancy", "Spare supplies", b.redundancy.as_ref(), a.redundancy.as_ref());
+    f.shown("plugs", "Plugged into", old.plugged(&b.id), new.plugged(&a.id));
     compare_parts(f, &b.parts, &a.parts);
     compare_ports(f, &b.interfaces, &a.interfaces);
+}
+
+fn compare_services(f: &mut Fields, b: &Service, a: &Service, (old, new): Sides) {
+    f.text("name", "Name", &b.name, &a.name);
+    f.opt("kind", "Kind", &b.kind, &a.kind);
+    f.shown("runsOn", "Runs on", old.targets(&b.runs_on, ", then "), new.targets(&a.runs_on, ", then "));
+    f.shown("needs", "Needs", old.needs(&b.needs), new.needs(&a.needs));
+    f.text("ports", "Ports", &ports_of(b), &ports_of(a));
+    f.opt("address", "Address", &b.address, &a.address);
+    f.opt("network", "Network", &b.network, &a.network);
+    f.shown("keepers", "Looked after by", old.names_of(&b.keepers), new.names_of(&a.keepers));
+    f.opt("data", "Data", &b.data, &a.data);
+    f.shown("dataOn", "Data is on", old.targets(&b.data_on, ", "), new.targets(&a.data_on, ", "));
+    f.opt("backup", "Backup", &b.backup, &a.backup);
+    f.shown("backupTo", "Backed up to", old.targets(&b.backup_to, ", "), new.targets(&a.backup_to, ", "));
+    f.opt("start", "How to start it", &b.start, &a.start);
+    f.opt("version", "Version", &b.version, &a.version);
+    f.opt("image", "Image", &b.image, &a.image);
+    let status = |s: &Service| s.status.clone().unwrap_or(Lifecycle::Active);
+    f.value("status", "Status", Some(status(b)), Some(status(a)));
+    f.notes(&b.notes, &a.notes);
+}
+
+/// "80, 443/udp, 8000–8010"
+fn ports_of(service: &Service) -> String {
+    let one = |p: &ServicePort| {
+        let mut text = p.port.map_or_else(|| "?".to_owned(), |n| n.to_string());
+        if let Some(to) = p.to {
+            text += &format!("–{to}");
+        }
+        if let Some(protocol) = p.protocol.as_ref().filter(|p| **p != Protocol::Tcp) {
+            text += &format!("/{protocol}");
+        }
+        text
+    };
+    service.ports.iter().map(one).collect::<Vec<_>>().join(", ")
+}
+
+fn compare_people(f: &mut Fields, b: &Person, a: &Person, (old, new): Sides) {
+    f.text("name", "Name", &b.name, &a.name);
+    f.value("kind", "Kind", Some(&b.kind), Some(&a.kind));
+    f.value("size", "How many", b.size, a.size);
+    f.opt("role", "Role", &b.role, &a.role);
+    f.opt("contact", "Contact", &b.contact, &a.contact);
+    let at = |side: &Side, devices: &[Id]| {
+        let targets: Vec<Target> = devices.iter().cloned().map(Target::device).collect();
+        side.targets(&targets, ", ")
+    };
+    f.shown("devices", "Works at", at(old, &b.devices), at(new, &a.devices));
+    f.shown("teams", "Teams", old.names_of(&b.teams), new.names_of(&a.teams));
+    f.shown("needs", "Uses", old.needs(&b.needs), new.needs(&a.needs));
+    f.notes(&b.notes, &a.notes);
 }
 
 /// Parts by their ids. Where one stands is how the drawing looks, and not told.

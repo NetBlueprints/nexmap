@@ -595,7 +595,7 @@ impl RackDesigner {
                 2,
                 format!("Delete {them} too"),
                 format!(
-                    "{racks}, {} and {}.{}",
+                    "{racks}, {} and {}.{}{}",
                     count(holds.gear, "device"),
                     count(holds.cables, "cable"),
                     match holds.drawn {
@@ -603,7 +603,8 @@ impl RackDesigner {
                         n if n == holds.gear => " The devices go from the diagram as well.".to_owned(),
                         1 => " 1 of the devices is on the diagram, and goes from there as well.".to_owned(),
                         n => format!(" {n} of the devices are on the diagram, and go from there as well."),
-                    }
+                    },
+                    holds.running.as_ref().map(|words| format!(" {words}")).unwrap_or_default()
                 ),
             ),
         ];

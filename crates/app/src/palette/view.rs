@@ -240,6 +240,8 @@ impl Palette {
                 MatchKind::Device => "Devices",
                 MatchKind::Rack => "Racks",
                 MatchKind::Subnet => "Subnets",
+                MatchKind::Service => "Services",
+                MatchKind::Person => "People",
             },
             _ => entry.group.label(),
         };
@@ -380,6 +382,8 @@ fn grouped(hits: Vec<SearchHit>) -> Vec<Entry> {
                 MatchKind::Device => Icon::Switch,
                 MatchKind::Rack => Icon::Rack,
                 MatchKind::Subnet => Icon::Address,
+                MatchKind::Service => Icon::Isometric,
+                MatchKind::Person => Icon::People,
             };
             let title = if hit.title.is_empty() { hit.project_name.clone() } else { hit.title.clone() };
             let detail = hit.detail.clone().unwrap_or_default();

@@ -42,16 +42,19 @@ pub enum Making {
     Racks,
     /// One project with something on each side.
     Both,
+    /// What runs on the machines, before any of them is drawn.
+    Services,
 }
 
 impl Making {
-    pub const ALL: [Self; 3] = [Self::Network, Self::Racks, Self::Both];
+    pub const ALL: [Self; 4] = [Self::Network, Self::Racks, Self::Both, Self::Services];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Network => "Network diagram",
             Self::Racks => "Rack design",
             Self::Both => "Both together",
+            Self::Services => crate::running::name(),
         }
     }
 
@@ -64,6 +67,7 @@ impl Making {
                 "Put gear in racks, unit by unit. Plan its space, power and cables, and hand over the drawings."
             }
             Self::Both => "One project with a diagram and racks that share the same gear.",
+            Self::Services => "Write down what runs on your machines, and see what stops when one fails.",
         }
     }
 
@@ -73,6 +77,7 @@ impl Making {
             Self::Network => "network",
             Self::Racks => "racks",
             Self::Both => "both",
+            Self::Services => "services",
         }
     }
 
@@ -82,7 +87,11 @@ impl Making {
 
     /// The side it opens on.
     pub fn side(self) -> Side {
-        if self == Self::Racks { Side::Racks } else { Side::Diagram }
+        match self {
+            Self::Racks => Side::Racks,
+            Self::Services => Side::Services,
+            Self::Network | Self::Both => Side::Diagram,
+        }
     }
 }
 

@@ -14,7 +14,10 @@ use gpui_kit::{
     *,
 };
 use nexmap_engine::ip::{Cidr, is_valid_address, parse_ip};
-use nexmap_model::{Device, Document, Id, Interface, Link, ObjectContent};
+use nexmap_model::{
+    Device, Document, Id, Interface, Link, Need, ObjectContent, Person, PersonKind, Protocol, Service,
+    ServicePort,
+};
 
 use super::session::{Event, Session};
 use crate::{
@@ -68,6 +71,67 @@ pub enum Field {
     PlaceNotes,
     RackSite,
     RackNotes,
+    /// What a battery holds, of a UPS.
+    Battery,
+    ServiceName,
+    ServiceAddress,
+    ServiceNetwork,
+    ServicePort(Id),
+    ServicePortName(Id),
+    ServiceVersion,
+    ServiceImage,
+    ServiceData,
+    ServiceBackup,
+    ServiceStart,
+    ServiceNotes,
+    /// What a need is for, in one's own words. Of a service or of people.
+    NeedNotes(Id),
+    PersonName,
+    PersonSize,
+    PersonRole,
+    PersonContact,
+    PersonNotes,
+}
+
+/// "8080", "8000-8010/udp", or "8080:80" where a container has another port inside.
+pub fn port_words(port: &ServicePort) -> String {
+    let Some(first) = port.port else { return String::new() };
+    let mut out = first.to_string();
+    if let Some(last) = port.to {
+        out += &format!("-{last}");
+    }
+    if let Some(inside) = port.inside {
+        out += &format!(":{inside}");
+    }
+    match &port.protocol {
+        None | Some(Protocol::Tcp) => out,
+        Some(other) => format!("{out}/{other}"),
+    }
+}
+
+type PortRead = (u16, Option<u16>, Option<u16>, Option<Protocol>);
+
+/// Reads what [`port_words`] writes.
+fn read_port(text: &str) -> Option<PortRead> {
+    let text = text.trim().to_ascii_lowercase();
+    let (numbers, protocol) = match text.split_once('/') {
+        Some((numbers, protocol)) => (numbers, Some(Protocol::from(protocol.trim()))),
+        None => (text.as_str(), None),
+    };
+    if protocol.as_ref().is_some_and(|p| !Protocol::ALL.contains(p)) {
+        return None;
+    }
+    let number = |t: &str| t.trim().parse::<u16>().ok().filter(|n| *n > 0);
+    let (numbers, inside) = match numbers.split_once(':') {
+        Some((numbers, inside)) => (numbers, Some(number(inside)?)),
+        None => (numbers, None),
+    };
+    let (first, last) = match numbers.split_once('-') {
+        Some((first, last)) => (number(first)?, Some(number(last)?)),
+        None => (number(numbers)?, None),
+    };
+    let sound = last.is_none_or(|last| last > first);
+    sound.then_some((first, last, inside, protocol.filter(|p| *p != Protocol::Tcp)))
 }
 
 fn filled(text: &str) -> Option<String> {
@@ -112,6 +176,21 @@ impl Field {
             Self::SubnetName | Self::VlanName => "Name",
             Self::SubnetGateway => "Gateway",
             Self::VlanNumber => "Number",
+            Self::Battery => "Battery, in watt-hours",
+            Self::ServiceName | Self::PersonName => "Name",
+            Self::ServiceAddress => "Address",
+            Self::ServiceNetwork => "Network",
+            Self::ServicePort(_) => "Port",
+            Self::ServicePortName(_) | Self::NeedNotes(_) => "What it is for",
+            Self::ServiceVersion => "Version",
+            Self::ServiceImage => "Container image",
+            Self::ServiceData => "Its data",
+            Self::ServiceBackup => "How it is backed up",
+            Self::ServiceStart => "To start it again",
+            Self::ServiceNotes | Self::PersonNotes => "Notes",
+            Self::PersonSize => "How many",
+            Self::PersonRole => "What they do",
+            Self::PersonContact => "How to reach them",
         }
     }
 
@@ -129,13 +208,34 @@ impl Field {
             Self::PlaceCode => "HQ",
             Self::PortMedia(_) => "RJ45, SFP+, LC",
             Self::ProjectName => "Untitled",
+            Self::Battery => "Worked out from its size",
+            Self::ServiceAddress => "That of its host",
+            Self::ServiceNetwork => "Servers",
+            Self::ServicePort(_) => "443, or 53/udp",
+            Self::ServicePortName(_) => "Web page",
+            Self::ServiceVersion => "1.2.3",
+            Self::ServiceImage => "library/postgres",
+            Self::ServiceData => "/srv/data",
+            Self::ServiceBackup => "Every night at 01:00",
+            Self::ServiceStart => "Write it down for a bad day",
+            Self::ServiceNotes | Self::PersonNotes => "Anything the next person should know",
+            Self::PersonSize => "1",
+            Self::PersonContact => "Extension 12, or an address",
             _ => "",
         }
     }
 
     /// Whether it may run over several lines.
     fn long(&self) -> bool {
-        matches!(self, Self::Notes | Self::ProjectDescription | Self::PlaceNotes)
+        matches!(
+            self,
+            Self::Notes
+                | Self::ProjectDescription
+                | Self::PlaceNotes
+                | Self::ServiceStart
+                | Self::ServiceNotes
+                | Self::PersonNotes
+        )
     }
 
     /// Numbers, addresses and names of parts line up better in the mono face.
@@ -159,6 +259,13 @@ impl Field {
                 | Self::SubnetVlan
                 | Self::VlanNumber
                 | Self::PlaceCode
+                | Self::Battery
+                | Self::ServiceAddress
+                | Self::ServicePort(_)
+                | Self::ServiceVersion
+                | Self::ServiceImage
+                | Self::ServiceData
+                | Self::PersonSize
         )
     }
 
@@ -167,7 +274,34 @@ impl Field {
         let id = id.as_str();
         let some = |text: &Option<String>| text.clone().unwrap_or_default();
         let number = |n: Option<u16>| n.map(|n| n.to_string()).unwrap_or_default();
+        let service = || document.services.get(id);
+        let person = || document.people.get(id);
+        let port = |p: &Id| service()?.ports.iter().find(|o| o.id == *p);
         Some(match self {
+            Self::ServiceName => service()?.name.clone(),
+            Self::ServiceAddress => some(&service()?.address),
+            Self::ServiceNetwork => some(&service()?.network),
+            Self::ServicePort(p) => port_words(port(p)?),
+            Self::ServicePortName(p) => some(&port(p)?.name),
+            Self::ServiceVersion => some(&service()?.version),
+            Self::ServiceImage => some(&service()?.image),
+            Self::ServiceData => some(&service()?.data),
+            Self::ServiceBackup => some(&service()?.backup),
+            Self::ServiceStart => some(&service()?.start),
+            Self::ServiceNotes => some(&service()?.notes),
+            Self::NeedNotes(n) => {
+                let needs = service().map(|s| &s.needs).or_else(|| Some(&person()?.needs))?;
+                some(&needs.iter().find(|o| o.id == *n)?.notes)
+            }
+            Self::PersonName => person()?.name.clone(),
+            Self::PersonSize => person()?.size.map(|n| n.to_string()).unwrap_or_default(),
+            Self::PersonRole => some(&person()?.role),
+            Self::PersonContact => some(&person()?.contact),
+            Self::PersonNotes => some(&person()?.notes),
+            Self::Battery => {
+                let held = document.devices.get(id)?.battery_wh;
+                held.map(|wh| wh.to_string()).unwrap_or_default()
+            }
             Self::ProjectName => document.project.name.clone(),
             Self::ProjectDescription => document.project.description.clone(),
             Self::LayerName => document.layers.get(id)?.name.clone(),
@@ -242,6 +376,24 @@ impl Field {
                 }
             });
         }
+        // What somebody has written is no suggestion any more.
+        fn service(document: &mut Document, id: &str, field: &str, edit: impl FnOnce(&mut Service)) {
+            document.services.update(id, |s| {
+                s.suggested.retain(|f| f != field);
+                edit(s);
+            });
+        }
+        fn service_port(document: &mut Document, id: &str, port: &Id, edit: impl FnOnce(&mut ServicePort)) {
+            service(document, id, "", |s| {
+                if let Some(p) = s.ports.iter_mut().find(|p| p.id == *port) {
+                    p.suggested = None;
+                    edit(p);
+                }
+            });
+        }
+        fn person(document: &mut Document, id: &str, edit: impl FnOnce(&mut Person)) {
+            document.people.update(id, edit);
+        }
         /// A number from 1 to 4094, or none for blank text. `Err` leaves it alone.
         fn vlan(text: &str) -> Result<Option<u16>, ()> {
             match text.trim() {
@@ -250,6 +402,58 @@ impl Field {
             }
         }
         match self {
+            Self::Battery => {
+                let held = text.trim().parse::<f64>().ok().filter(|wh| *wh > 0. && *wh <= 1e7);
+                if held.is_some() || text.trim().is_empty() {
+                    device(document, id, |d| d.battery_wh = held);
+                }
+            }
+            Self::ServiceName => service(document, id, "name", |s| s.name = text.to_owned()),
+            Self::ServiceAddress => service(document, id, "address", |s| s.address = value),
+            Self::ServiceNetwork => service(document, id, "network", |s| s.network = as_typed),
+            Self::ServicePort(p) => match read_port(text) {
+                Some((first, last, inside, protocol)) => service_port(document, id, p, |port| {
+                    (port.port, port.to, port.inside, port.protocol) = (Some(first), last, inside, protocol);
+                }),
+                None if value.is_none() => service_port(document, id, p, |port| {
+                    (port.port, port.to, port.inside) = (None, None, None);
+                }),
+                None => {}
+            },
+            Self::ServicePortName(p) => service_port(document, id, p, |port| port.name = as_typed),
+            Self::ServiceVersion => service(document, id, "version", |s| s.version = value),
+            Self::ServiceImage => service(document, id, "image", |s| s.image = value),
+            Self::ServiceData => service(document, id, "data", |s| s.data = as_typed),
+            Self::ServiceBackup => service(document, id, "backup", |s| s.backup = as_typed),
+            Self::ServiceStart => service(document, id, "start", |s| s.start = as_typed),
+            Self::ServiceNotes => service(document, id, "notes", |s| s.notes = as_typed),
+            Self::NeedNotes(n) => {
+                let write = |needs: &mut Vec<Need>| {
+                    if let Some(need) = needs.iter_mut().find(|o| o.id == *n) {
+                        (need.notes, need.suggested) = (as_typed.clone(), None);
+                    }
+                };
+                if document.services.update(id, |s| write(&mut s.needs)).is_none() {
+                    person(document, id, |p| write(&mut p.needs));
+                }
+            }
+            Self::PersonName => person(document, id, |p| p.name = text.to_owned()),
+            Self::PersonSize => {
+                let size = text.trim().parse::<u32>().ok().filter(|n| (1..=1_000_000).contains(n));
+                if size.is_some() || text.trim().is_empty() {
+                    person(document, id, |p| {
+                        p.size = size;
+                        // One or many is all that makes a team.
+                        if PersonKind::ALL.contains(&p.kind) {
+                            let team = size.is_some_and(|n| n > 1);
+                            p.kind = if team { PersonKind::Team } else { PersonKind::Person };
+                        }
+                    });
+                }
+            }
+            Self::PersonRole => person(document, id, |p| p.role = as_typed),
+            Self::PersonContact => person(document, id, |p| p.contact = as_typed),
+            Self::PersonNotes => person(document, id, |p| p.notes = as_typed),
             Self::ProjectName => document.project.name = text.trim_start().to_owned(),
             Self::ProjectDescription => document.project.description = text.to_owned(),
             Self::LayerName => drop(document.layers.update(id, |l| l.name = text.to_owned())),
@@ -330,12 +534,24 @@ impl Field {
                 Self::SubnetRange => Some("Write a range, such as 10.0.0.0/24.".into()),
                 Self::VlanNumber => Some("Write a number from 1 to 4094.".into()),
                 Self::PlaceName => Some("Give this place a name.".into()),
+                Self::ServiceName | Self::PersonName => Some("Give it a name.".into()),
                 _ => None,
             };
         }
         match self {
             Self::Address | Self::PortAddress(_) => {
                 (!is_valid_address(text)).then(|| "Write an address, such as 10.0.0.5.".into())
+            }
+            Self::ServicePort(_) => read_port(text).is_none().then(|| {
+                "Write a port from 1 to 65535, such as 443, 53/udp, 8000-8010, or 8080:80 for another inside a container.".into()
+            }),
+            Self::PersonSize => {
+                let good = text.parse::<u32>().is_ok_and(|n| (1..=1_000_000).contains(&n));
+                (!good).then(|| "Write how many they are, such as 8.".into())
+            }
+            Self::Battery => {
+                let good = text.parse::<f64>().is_ok_and(|wh| wh > 0. && wh <= 1e7);
+                (!good).then(|| "Write a number of watt-hours, such as 432. It is on its data sheet.".into())
             }
             Self::SubnetRange => text.parse::<Cidr>().err().map(|e| e.to_string()),
             Self::SubnetGateway => {
@@ -713,7 +929,7 @@ pub fn icon_button(id: impl Into<ElementId>, glyph: nexmap_art::Icon, name: &'st
 
 #[cfg(test)]
 mod tests {
-    use nexmap_model::{Device, DeviceType, Document, Id, Interface};
+    use nexmap_model::{Device, DeviceType, Document, Id, Interface, Protocol, Service, ServicePort};
 
     use super::Field;
 
@@ -733,6 +949,33 @@ mod tests {
         }
         field.write(&mut document, &id, "");
         assert_eq!(field.read(&document, &id).as_deref(), Some(""));
+    }
+
+    #[test]
+    fn a_port_of_a_service_is_read_as_it_is_written() {
+        let mut document = Document::new("Test");
+        let port = ServicePort::new(443, Protocol::Tcp);
+        let own = Service { ports: vec![port.clone()], ..Service::new("Web") };
+        let id = own.id.clone();
+        document.services.insert(own);
+        let field = Field::ServicePort(port.id);
+        for (typed, shown) in [
+            ("53/udp", "53/udp"),
+            (" 8000 - 8010 ", "8000-8010"),
+            ("8080:80", "8080:80"),
+            ("8080:80/TCP", "8080:80"),
+            ("", ""),
+        ] {
+            field.write(&mut document, &id, typed);
+            assert_eq!(field.read(&document, &id).as_deref(), Some(shown));
+            assert_eq!(field.complaint(&document, &id, typed), None);
+        }
+        field.write(&mut document, &id, "22");
+        for bad in ["0", "70000", "80/icmp", "90-80", "a", "80:", "-"] {
+            field.write(&mut document, &id, bad);
+            assert_eq!(field.read(&document, &id).as_deref(), Some("22"), "{bad}");
+            assert!(field.complaint(&document, &id, bad).is_some(), "{bad}");
+        }
     }
 
     #[test]

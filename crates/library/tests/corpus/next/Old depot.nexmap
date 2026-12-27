@@ -1,8 +1,8 @@
 {
-  "schemaVersion": 11,
+  "schemaVersion": 12,
   "minReader": 8,
   "madeWith": "nexmap-desktop",
-  "appVersion": "0.5.1",
+  "appVersion": "0.6.0",
   "project": {
     "id": "project-old-depot",
     "name": "Old depot",
@@ -121,6 +121,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "planned",
       "serial": "SN-0000",
       "assetTag": "TAG-0000",
@@ -523,6 +524,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "active",
       "serial": "SN-0001",
       "assetTag": "TAG-0001",
@@ -925,6 +927,7 @@
       "ratedVolts": 230,
       "ratedPhases": 1,
       "ratedWatts": 3680,
+      "batteryWh": 432,
       "status": "maintenance",
       "serial": "SN-0002",
       "assetTag": "TAG-0002",
@@ -3324,6 +3327,1323 @@
   "joinChoices": {
     "cage-jack": "copper-10g"
   },
+  "services": [
+    {
+      "id": "service-host",
+      "name": "The host",
+      "kind": "virtual-machine",
+      "group": "machines-virtual",
+      "pictureId": "sha256-service",
+      "runsOn": [
+        {
+          "kind": "device",
+          "id": "device-router",
+          "fromElsewhere": {
+            "of": "target",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "kind": "internet",
+          "fromElsewhere": {
+            "of": "target",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "deviceId": "device-server",
+      "needs": [
+        {
+          "id": "host-need",
+          "anyOf": [
+            {
+              "kind": "device",
+              "id": "device-router",
+              "fromElsewhere": {
+                "of": "target",
+                "deep": [
+                  1,
+                  2.5,
+                  null,
+                  true,
+                  {
+                    "word": "kept"
+                  }
+                ]
+              }
+            },
+            {
+              "kind": "service",
+              "id": "service-host",
+              "fromElsewhere": {
+                "of": "target",
+                "deep": [
+                  1,
+                  2.5,
+                  null,
+                  true,
+                  {
+                    "word": "kept"
+                  }
+                ]
+              }
+            },
+            {
+              "kind": "internet",
+              "fromElsewhere": {
+                "of": "target",
+                "deep": [
+                  1,
+                  2.5,
+                  null,
+                  true,
+                  {
+                    "word": "kept"
+                  }
+                ]
+              }
+            }
+          ],
+          "atLeast": 2,
+          "optional": true,
+          "role": "database",
+          "notes": "Only for the search",
+          "suggested": true,
+          "fromElsewhere": {
+            "of": "need",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "ports": [
+        {
+          "id": "host-tcp",
+          "port": 8000,
+          "to": 8010,
+          "inside": 80,
+          "protocol": "tcp",
+          "name": "Pages",
+          "suggested": true,
+          "fromElsewhere": {
+            "of": "service port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "id": "host-udp",
+          "port": 8000,
+          "to": 8010,
+          "inside": 80,
+          "protocol": "udp",
+          "name": "Pages",
+          "suggested": true,
+          "fromElsewhere": {
+            "of": "service port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "address": "https://host.example.net",
+      "network": "Behind the proxy",
+      "subnetId": "subnet-192.0.2.0/24",
+      "keepers": [
+        "person-team"
+      ],
+      "data": "/srv/data",
+      "dataOn": [
+        {
+          "kind": "device",
+          "id": "device-router",
+          "fromElsewhere": {
+            "of": "target",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "kind": "service",
+          "id": "service-host",
+          "fromElsewhere": {
+            "of": "target",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "kind": "internet",
+          "fromElsewhere": {
+            "of": "target",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "backup": "Every night, kept for a month",
+      "backupTo": [
+        {
+          "kind": "device",
+          "id": "device-router",
+          "fromElsewhere": {
+            "of": "target",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "kind": "service",
+          "id": "service-host",
+          "fromElsewhere": {
+            "of": "target",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "kind": "internet",
+          "fromElsewhere": {
+            "of": "target",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "start": "Start the store first, then this.",
+      "notes": "Moved here in spring",
+      "version": "4.2",
+      "image": "registry.example.net/host:4.2",
+      "status": "planned",
+      "suggested": [
+        "address",
+        "a-later-field"
+      ],
+      "order": 2,
+      "fromElsewhere": {
+        "of": "service",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "service-layer-1",
+      "name": "The layer-1",
+      "kind": "virtual-machine",
+      "group": "machines-virtual",
+      "pictureId": "sha256-service",
+      "runsOn": [
+        {
+          "kind": "service",
+          "id": "service-host",
+          "fromElsewhere": {
+            "of": "target",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "deviceId": "device-server",
+      "needs": [
+        {
+          "id": "layer-1-need",
+          "anyOf": [
+            {
+              "kind": "device",
+              "id": "device-router",
+              "fromElsewhere": {
+                "of": "target",
+                "deep": [
+                  1,
+                  2.5,
+                  null,
+                  true,
+                  {
+                    "word": "kept"
+                  }
+                ]
+              }
+            },
+            {
+              "kind": "service",
+              "id": "service-host",
+              "fromElsewhere": {
+                "of": "target",
+                "deep": [
+                  1,
+                  2.5,
+                  null,
+                  true,
+                  {
+                    "word": "kept"
+                  }
+                ]
+              }
+            },
+            {
+              "kind": "internet",
+              "fromElsewhere": {
+                "of": "target",
+                "deep": [
+                  1,
+                  2.5,
+                  null,
+                  true,
+                  {
+                    "word": "kept"
+                  }
+                ]
+              }
+            }
+          ],
+          "atLeast": 2,
+          "optional": true,
+          "role": "database",
+          "notes": "Only for the search",
+          "suggested": true,
+          "fromElsewhere": {
+            "of": "need",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "ports": [
+        {
+          "id": "layer-1-tcp",
+          "port": 8000,
+          "to": 8010,
+          "inside": 80,
+          "protocol": "tcp",
+          "name": "Pages",
+          "suggested": true,
+          "fromElsewhere": {
+            "of": "service port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "id": "layer-1-udp",
+          "port": 8000,
+          "to": 8010,
+          "inside": 80,
+          "protocol": "udp",
+          "name": "Pages",
+          "suggested": true,
+          "fromElsewhere": {
+            "of": "service port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "address": "https://host.example.net",
+      "network": "Behind the proxy",
+      "subnetId": "subnet-192.0.2.0/24",
+      "keepers": [
+        "person-team"
+      ],
+      "data": "/srv/data",
+      "dataOn": [
+        {
+          "kind": "device",
+          "id": "device-router",
+          "fromElsewhere": {
+            "of": "target",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "kind": "service",
+          "id": "service-host",
+          "fromElsewhere": {
+            "of": "target",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "kind": "internet",
+          "fromElsewhere": {
+            "of": "target",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "backup": "Every night, kept for a month",
+      "backupTo": [
+        {
+          "kind": "device",
+          "id": "device-router",
+          "fromElsewhere": {
+            "of": "target",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "kind": "service",
+          "id": "service-host",
+          "fromElsewhere": {
+            "of": "target",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "kind": "internet",
+          "fromElsewhere": {
+            "of": "target",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "start": "Start the store first, then this.",
+      "notes": "Moved here in spring",
+      "version": "4.2",
+      "image": "registry.example.net/host:4.2",
+      "status": "active",
+      "suggested": [
+        "address",
+        "a-later-field"
+      ],
+      "order": 2,
+      "fromElsewhere": {
+        "of": "service",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "service-layer-2",
+      "name": "The layer-2",
+      "kind": "virtual-machine",
+      "group": "machines-virtual",
+      "pictureId": "sha256-service",
+      "runsOn": [
+        {
+          "kind": "service",
+          "id": "service-layer-1",
+          "fromElsewhere": {
+            "of": "target",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "deviceId": "device-server",
+      "needs": [
+        {
+          "id": "layer-2-need",
+          "anyOf": [
+            {
+              "kind": "device",
+              "id": "device-router",
+              "fromElsewhere": {
+                "of": "target",
+                "deep": [
+                  1,
+                  2.5,
+                  null,
+                  true,
+                  {
+                    "word": "kept"
+                  }
+                ]
+              }
+            },
+            {
+              "kind": "service",
+              "id": "service-host",
+              "fromElsewhere": {
+                "of": "target",
+                "deep": [
+                  1,
+                  2.5,
+                  null,
+                  true,
+                  {
+                    "word": "kept"
+                  }
+                ]
+              }
+            },
+            {
+              "kind": "internet",
+              "fromElsewhere": {
+                "of": "target",
+                "deep": [
+                  1,
+                  2.5,
+                  null,
+                  true,
+                  {
+                    "word": "kept"
+                  }
+                ]
+              }
+            }
+          ],
+          "atLeast": 2,
+          "optional": true,
+          "role": "database",
+          "notes": "Only for the search",
+          "suggested": true,
+          "fromElsewhere": {
+            "of": "need",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "ports": [
+        {
+          "id": "layer-2-tcp",
+          "port": 8000,
+          "to": 8010,
+          "inside": 80,
+          "protocol": "tcp",
+          "name": "Pages",
+          "suggested": true,
+          "fromElsewhere": {
+            "of": "service port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "id": "layer-2-udp",
+          "port": 8000,
+          "to": 8010,
+          "inside": 80,
+          "protocol": "udp",
+          "name": "Pages",
+          "suggested": true,
+          "fromElsewhere": {
+            "of": "service port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "address": "https://host.example.net",
+      "network": "Behind the proxy",
+      "subnetId": "subnet-192.0.2.0/24",
+      "keepers": [
+        "person-team"
+      ],
+      "data": "/srv/data",
+      "dataOn": [
+        {
+          "kind": "device",
+          "id": "device-router",
+          "fromElsewhere": {
+            "of": "target",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "kind": "service",
+          "id": "service-host",
+          "fromElsewhere": {
+            "of": "target",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "kind": "internet",
+          "fromElsewhere": {
+            "of": "target",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "backup": "Every night, kept for a month",
+      "backupTo": [
+        {
+          "kind": "device",
+          "id": "device-router",
+          "fromElsewhere": {
+            "of": "target",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "kind": "service",
+          "id": "service-host",
+          "fromElsewhere": {
+            "of": "target",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "kind": "internet",
+          "fromElsewhere": {
+            "of": "target",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "start": "Start the store first, then this.",
+      "notes": "Moved here in spring",
+      "version": "4.2",
+      "image": "registry.example.net/host:4.2",
+      "status": "maintenance",
+      "suggested": [
+        "address",
+        "a-later-field"
+      ],
+      "order": 2,
+      "fromElsewhere": {
+        "of": "service",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "service-layer-3",
+      "name": "The layer-3",
+      "kind": "virtual-machine",
+      "group": "machines-virtual",
+      "pictureId": "sha256-service",
+      "runsOn": [
+        {
+          "kind": "service",
+          "id": "service-layer-2",
+          "fromElsewhere": {
+            "of": "target",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "deviceId": "device-server",
+      "needs": [
+        {
+          "id": "layer-3-need",
+          "anyOf": [
+            {
+              "kind": "device",
+              "id": "device-router",
+              "fromElsewhere": {
+                "of": "target",
+                "deep": [
+                  1,
+                  2.5,
+                  null,
+                  true,
+                  {
+                    "word": "kept"
+                  }
+                ]
+              }
+            },
+            {
+              "kind": "service",
+              "id": "service-host",
+              "fromElsewhere": {
+                "of": "target",
+                "deep": [
+                  1,
+                  2.5,
+                  null,
+                  true,
+                  {
+                    "word": "kept"
+                  }
+                ]
+              }
+            },
+            {
+              "kind": "internet",
+              "fromElsewhere": {
+                "of": "target",
+                "deep": [
+                  1,
+                  2.5,
+                  null,
+                  true,
+                  {
+                    "word": "kept"
+                  }
+                ]
+              }
+            }
+          ],
+          "atLeast": 2,
+          "optional": true,
+          "role": "database",
+          "notes": "Only for the search",
+          "suggested": true,
+          "fromElsewhere": {
+            "of": "need",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "ports": [
+        {
+          "id": "layer-3-tcp",
+          "port": 8000,
+          "to": 8010,
+          "inside": 80,
+          "protocol": "tcp",
+          "name": "Pages",
+          "suggested": true,
+          "fromElsewhere": {
+            "of": "service port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "id": "layer-3-udp",
+          "port": 8000,
+          "to": 8010,
+          "inside": 80,
+          "protocol": "udp",
+          "name": "Pages",
+          "suggested": true,
+          "fromElsewhere": {
+            "of": "service port",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "address": "https://host.example.net",
+      "network": "Behind the proxy",
+      "subnetId": "subnet-192.0.2.0/24",
+      "keepers": [
+        "person-team"
+      ],
+      "data": "/srv/data",
+      "dataOn": [
+        {
+          "kind": "device",
+          "id": "device-router",
+          "fromElsewhere": {
+            "of": "target",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "kind": "service",
+          "id": "service-host",
+          "fromElsewhere": {
+            "of": "target",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "kind": "internet",
+          "fromElsewhere": {
+            "of": "target",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "backup": "Every night, kept for a month",
+      "backupTo": [
+        {
+          "kind": "device",
+          "id": "device-router",
+          "fromElsewhere": {
+            "of": "target",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "kind": "service",
+          "id": "service-host",
+          "fromElsewhere": {
+            "of": "target",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        },
+        {
+          "kind": "internet",
+          "fromElsewhere": {
+            "of": "target",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "start": "Start the store first, then this.",
+      "notes": "Moved here in spring",
+      "version": "4.2",
+      "image": "registry.example.net/host:4.2",
+      "status": "decommissioned",
+      "suggested": [
+        "address",
+        "a-later-field"
+      ],
+      "order": 2,
+      "fromElsewhere": {
+        "of": "service",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    }
+  ],
+  "people": [
+    {
+      "id": "person-person",
+      "name": "The person",
+      "kind": "person",
+      "size": 12,
+      "role": "Keeps the lights on",
+      "contact": "Extension 100",
+      "devices": [
+        "device-laptop"
+      ],
+      "teams": [
+        "person-team"
+      ],
+      "needs": [
+        {
+          "id": "person-need",
+          "anyOf": [
+            {
+              "kind": "device",
+              "id": "device-router",
+              "fromElsewhere": {
+                "of": "target",
+                "deep": [
+                  1,
+                  2.5,
+                  null,
+                  true,
+                  {
+                    "word": "kept"
+                  }
+                ]
+              }
+            },
+            {
+              "kind": "service",
+              "id": "service-host",
+              "fromElsewhere": {
+                "of": "target",
+                "deep": [
+                  1,
+                  2.5,
+                  null,
+                  true,
+                  {
+                    "word": "kept"
+                  }
+                ]
+              }
+            },
+            {
+              "kind": "internet",
+              "fromElsewhere": {
+                "of": "target",
+                "deep": [
+                  1,
+                  2.5,
+                  null,
+                  true,
+                  {
+                    "word": "kept"
+                  }
+                ]
+              }
+            }
+          ],
+          "atLeast": 2,
+          "optional": true,
+          "role": "database",
+          "notes": "Only for the search",
+          "suggested": true,
+          "fromElsewhere": {
+            "of": "need",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "locationId": "place-room",
+      "notes": "Not on Fridays",
+      "order": 1,
+      "fromElsewhere": {
+        "of": "person",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    },
+    {
+      "id": "person-team",
+      "name": "The team",
+      "kind": "team",
+      "size": 12,
+      "role": "Keeps the lights on",
+      "contact": "Extension 100",
+      "devices": [
+        "device-laptop"
+      ],
+      "teams": [
+        "person-team"
+      ],
+      "needs": [
+        {
+          "id": "team-need",
+          "anyOf": [
+            {
+              "kind": "device",
+              "id": "device-router",
+              "fromElsewhere": {
+                "of": "target",
+                "deep": [
+                  1,
+                  2.5,
+                  null,
+                  true,
+                  {
+                    "word": "kept"
+                  }
+                ]
+              }
+            },
+            {
+              "kind": "service",
+              "id": "service-host",
+              "fromElsewhere": {
+                "of": "target",
+                "deep": [
+                  1,
+                  2.5,
+                  null,
+                  true,
+                  {
+                    "word": "kept"
+                  }
+                ]
+              }
+            },
+            {
+              "kind": "internet",
+              "fromElsewhere": {
+                "of": "target",
+                "deep": [
+                  1,
+                  2.5,
+                  null,
+                  true,
+                  {
+                    "word": "kept"
+                  }
+                ]
+              }
+            }
+          ],
+          "atLeast": 2,
+          "optional": true,
+          "role": "database",
+          "notes": "Only for the search",
+          "suggested": true,
+          "fromElsewhere": {
+            "of": "need",
+            "deep": [
+              1,
+              2.5,
+              null,
+              true,
+              {
+                "word": "kept"
+              }
+            ]
+          }
+        }
+      ],
+      "locationId": "place-room",
+      "notes": "Not on Fridays",
+      "order": 1,
+      "fromElsewhere": {
+        "of": "person",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    }
+  ],
+  "plugs": [
+    {
+      "id": "plug-1",
+      "deviceId": "device-router",
+      "intoId": "device-ups",
+      "outletId": "device-ups-port-0",
+      "supplyId": "device-router-part-supply",
+      "name": "Circuit 3",
+      "fromElsewhere": {
+        "of": "plug",
+        "deep": [
+          1,
+          2.5,
+          null,
+          true,
+          {
+            "word": "kept"
+          }
+        ]
+      }
+    }
+  ],
   "interfaces": [
     {
       "fromElsewhere": {
@@ -3364,6 +4684,13 @@
     },
     {
       "id": "sha256-logo-dark",
+      "kind": "picture",
+      "width": 1,
+      "height": 1,
+      "href": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+    },
+    {
+      "id": "sha256-service",
       "kind": "picture",
       "width": 1,
       "height": 1,

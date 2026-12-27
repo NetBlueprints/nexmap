@@ -73,12 +73,28 @@ impl Facts {
             let detail = [Some(&*s.cidr), s.gateway.as_deref()].into_iter().flatten();
             Item::new(MatchKind::Subnet, Some(&s.id), s.name.as_deref().unwrap_or(&s.cidr), detail)
         });
+        let services = doc.services.iter().map(|s| {
+            let ports = s.ports.iter().filter_map(|p| p.port).map(|p| p.to_string());
+            let detail: Vec<String> =
+                [&s.address, &s.kind, &s.image].into_iter().flatten().cloned().chain(ports).collect();
+            Item::new(MatchKind::Service, Some(&s.id), &s.name, detail.iter().map(String::as_str))
+        });
+        let people = doc
+            .people
+            .iter()
+            .map(|p| Item::new(MatchKind::Person, Some(&p.id), &p.name, p.role.as_deref().into_iter()));
         Self {
             name: tidy_name(&doc.project.name).unwrap_or_else(|| "Untitled".into()),
             counts: Counts::of(doc),
             shape: Shape::of(doc),
             warranties: ahead::warranties(doc, now()),
-            items: devices.chain(racks).chain(subnets).take(MAX_ITEMS).collect(),
+            items: devices
+                .chain(racks)
+                .chain(subnets)
+                .chain(services)
+                .chain(people)
+                .take(MAX_ITEMS)
+                .collect(),
         }
     }
 }

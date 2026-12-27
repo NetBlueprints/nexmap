@@ -504,7 +504,7 @@ fn a_file_from_a_later_version_is_refused_unless_it_lets_us_in() {
     let mut library = computer.open();
     let later = |least: Option<u32>| {
         let mut file = file("Later", Some("nexmap-desktop"), "9.0.0");
-        file["schemaVersion"] = 12.into();
+        file["schemaVersion"] = (nexmap_model::SCHEMA_VERSION + 1).into();
         file["sensors"] = json!([{ "id": "s" }]);
         if let Some(least) = least {
             file["minReader"] = least.into();
@@ -521,12 +521,15 @@ fn a_file_from_a_later_version_is_refused_unless_it_lets_us_in() {
     let path = computer.put("files/later.nexmap", &later(Some(8)));
     let id = library.add_file(&path).unwrap();
     let opened = library.open_project(&id, None, Mode::Edit).unwrap();
-    assert_eq!((opened.newer, opened.migrated_from), (Some(12), None));
+    assert_eq!((opened.newer, opened.migrated_from), (Some(nexmap_model::SCHEMA_VERSION + 1), None));
     let (mut project, mut document) = (opened.project, opened.document);
     document.project.name = "Edited".into();
     let saved = library.save(&mut project, &document, OnConflict::Stop).unwrap();
     assert_eq!(saved.original, None);
     let now: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    assert_eq!((&now["schemaVersion"], &now["minReader"]), (&json!(12), &json!(8)));
+    assert_eq!(
+        (&now["schemaVersion"], &now["minReader"]),
+        (&json!(nexmap_model::SCHEMA_VERSION + 1), &json!(8))
+    );
     assert_eq!(now["sensors"], json!([{ "id": "s" }]));
 }

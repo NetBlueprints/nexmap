@@ -99,7 +99,16 @@ pub fn shots() -> Vec<Shot> {
     let present = |_: &mut Window, cx: &mut App| -> AnyView {
         cx.set_reduce_motion(true);
         let design = with_logo(nexmap_plan::practice::design());
-        cx.new(|cx| Presentation::new(&design, Projection::Flat, Some((1000., 700.)), None, cx)).into()
+        cx.new(|cx| {
+            Presentation::new(
+                &design,
+                Projection::Flat,
+                Some((1000., 700.)),
+                &crate::present::Begin::Diagram,
+                cx,
+            )
+        })
+        .into()
     };
     shots.extend(Shot::both("logo-present", wide.0, wide.1, present));
     shots

@@ -29,7 +29,9 @@ nexmap-export = { path = "crates/export" }
 nexmap-art = { path = "crates/art" }
 nexmap-rack = { path = "crates/rack" }
 nexmap-advice = { path = "crates/advice" }
+nexmap-running = { path = "crates/running" }
 nexmap-library = { path = "crates/library" }
+nexmap-services = { path = "crates/services" }
 nexmap-sound = { path = "crates/sound" }
 nexmap-update = { path = "crates/update" }
 

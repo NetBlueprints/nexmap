@@ -10,11 +10,12 @@ use nexmap_rack::{
     placement::{Slot, mount_new, unplaced},
 };
 
-use super::{DIAGRAM, Facts, RACKS, Tour, TourCard, TourEvent, unlike_ports};
+use super::{DIAGRAM, Facts, RACKS, SERVICES, Tour, TourCard, TourEvent, unlike_ports};
 use crate::{
     editor::Tab,
     motion,
     rack::{PartsEditor, RackDesigner},
+    running::plan::Plan,
     settings::{self, Section, SettingsView},
     shell::{Design, Shell, Side, Stage},
 };
@@ -80,6 +81,7 @@ impl Shell {
         let document = session.document();
         let diagram = design.diagram.read(cx);
         let racks = design.racks.as_ref().map(|racks| racks.read(cx));
+        let plan = design.running.as_ref().map(|r| r.read(cx).plan().read(cx));
         Facts {
             selected: session.selection().len(),
             devices: document.devices.len(),
@@ -102,6 +104,11 @@ impl Shell {
             feed_failed: racks.is_some_and(|r| r.failed_feed().is_some()),
             key_open: racks.is_some_and(|r| r.key_is_open()),
             asking: racks.is_some_and(|r| r.is_asking()),
+            picked: plan.map_or(0, |p| p.picked().len()),
+            services: document.services.len(),
+            asked: plan.is_some_and(|p| p.asked().is_some()),
+            by_need: plan.is_some_and(|p| p.arranged() == nexmap_running::plan::Arranged::ByNeed),
+            in_rooms: design.running.as_ref().is_some_and(|r| r.read(cx).rooms().is_some()),
         }
     }
 
@@ -112,11 +119,14 @@ impl Shell {
         let tour = match design.showing {
             Side::Diagram => &DIAGRAM,
             Side::Racks => &RACKS,
+            Side::Services => &SERVICES,
         };
         let document = design.session.read(cx).document();
         let empty = match design.showing {
             Side::Diagram => document.devices.is_empty(),
             Side::Racks => !document.devices.iter().any(|d| d.rack_id.is_some()),
+            // Whoever has written down a few by hand is in the middle of it, and knows how.
+            Side::Services => document.services.len() < 8,
         };
         let unwanted = !design.begun_here
             || design.behind.is_some()
@@ -247,6 +257,7 @@ impl Shell {
         }
         let tour = tour.unwrap_or(match self.showing() {
             Some(Side::Racks) => &RACKS,
+            Some(Side::Services) => &SERVICES,
             _ => &DIAGRAM,
         });
         self.show_sample((tour.sample)(), tour.side, window, cx);
@@ -264,6 +275,9 @@ fn hands_full(design: &Design, cx: &App) -> bool {
     cx.has_active_drag()
         || match (design.showing, &design.racks) {
             (Side::Racks, Some(racks)) => racks.read(cx).has_hands_full(),
+            (Side::Services, _) => {
+                design.running.as_ref().is_some_and(|r| r.read(cx).plan().read(cx).has_hands_full())
+            }
             _ => design.diagram.read(cx).has_hands_full(cx),
         }
 }
@@ -274,6 +288,52 @@ type Cx<'a, 'b> = &'a mut Context<'b, Shell>;
 
 pub(super) fn choose_nothing(shell: &mut Shell, _: &mut Window, cx: Cx) {
     shell.choose(None, cx);
+}
+
+/// Does something to the plan of what runs.
+fn on_plan(shell: &Shell, cx: Cx, act: impl FnOnce(&mut Plan, &mut Context<Plan>)) {
+    if let Some(running) = shell.running() {
+        let plan = running.read(cx).plan().clone();
+        plan.update(cx, act);
+    }
+}
+
+pub(super) fn choose_nothing_here(shell: &mut Shell, _: &mut Window, cx: Cx) {
+    on_plan(shell, cx, |plan, cx| plan.show_only(None, cx));
+}
+
+pub(super) fn choose_service(shell: &mut Shell, _: &mut Window, cx: Cx) {
+    on_plan(shell, cx, |plan, cx| plan.show_only(plan.to_show(false), cx));
+}
+
+pub(super) fn choose_machine(shell: &mut Shell, _: &mut Window, cx: Cx) {
+    on_plan(shell, cx, |plan, cx| plan.show_only(plan.to_show(true), cx));
+}
+
+pub(super) fn add_service(shell: &mut Shell, _: &mut Window, cx: Cx) {
+    on_plan(shell, cx, |plan, cx| {
+        if let Some(kind) = nexmap_services::find("grafana") {
+            plan.put(Ok(kind), plan.to_show(true), cx);
+        }
+    });
+}
+
+pub(super) fn ask_what_stops(shell: &mut Shell, _: &mut Window, cx: Cx) {
+    on_plan(shell, cx, |plan, cx| plan.ask_about(plan.to_show(true), cx));
+}
+
+pub(super) fn go_to_rooms(shell: &mut Shell, window: &mut Window, cx: Cx) {
+    on_plan(shell, cx, |plan, cx| plan.show_only(None, cx));
+    if let Some(running) = shell.running() {
+        running.update(cx, |running, cx| running.go_to_rooms(window, cx));
+    }
+}
+
+pub(super) fn back_to_plan(shell: &mut Shell, window: &mut Window, cx: Cx) {
+    on_plan(shell, cx, |plan, cx| plan.show_only(None, cx));
+    if let Some(running) = shell.running() {
+        running.update(cx, |running, cx| running.go_to_plan(window, cx));
+    }
 }
 
 pub(super) fn choose_device(shell: &mut Shell, _: &mut Window, cx: Cx) {

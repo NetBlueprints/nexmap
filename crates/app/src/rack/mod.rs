@@ -47,6 +47,17 @@ pub use kind_shots::diagram as diagram_of_kinds;
 pub use kinds::Shown;
 pub use onto::{AddToDiagram, Added, Offer};
 pub(crate) use palette::hex;
+pub(crate) use space::letters;
+
+/// What faceplates are coloured with here, for a drawing elsewhere that has to look the same.
+#[cfg(test)]
+pub(crate) fn material_colours(
+    materials: &[nexmap_rack::faceplate::Material],
+    cx: &gpui_kit::App,
+) -> Vec<gpui_kit::Hsla> {
+    let palette = palette::Palette::of(cx);
+    materials.iter().map(|m| palette.material(*m)).collect()
+}
 pub use parts::PartsEditor;
 pub use picture::{RackRow, Racks, cut_down};
 #[cfg(feature = "frames")]

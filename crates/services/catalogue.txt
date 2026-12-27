@@ -1,0 +1,2876 @@
+# What NexMap knows of each kind of service. docs/SERVICES.md says how to add to it, and
+# where each fact was read is in sources.txt. A field nobody has checked is left out.
+
+group = machines-virtual
+
+[virtual-machine]
+name = Virtual machine
+what = A whole computer in software, with its own operating system.
+also = vm, virtual server, guest
+
+[hypervisor]
+name = Hypervisor
+what = Lets one machine run many virtual ones.
+also = virtualization, virtual machine host
+
+[proxmox-ve]
+name = Proxmox VE
+what = Runs virtual machines and Linux containers, managed in a browser.
+also = proxmox, pve, proxmox virtual environment
+is = hypervisor
+port = 8006/tcp Web pages
+port = 5900-5999/tcp Screens of virtual machines
+port = 3128/tcp Screens by SPICE
+port = 22/tcp Command line and other hosts
+port = 5405-5412/udp Other hosts of the cluster
+runs = system
+
+[vmware-esxi]
+name = VMware ESXi
+what = Runs virtual machines straight on the hardware.
+also = esx, esxi, vsphere hypervisor, vmware
+is = hypervisor
+
+[vmware-vcenter]
+name = VMware vCenter Server
+what = Manages many ESXi hosts and their virtual machines from one place.
+also = vcenter, vsphere, vcsa
+port = 443/tcp Web pages
+
+[hyper-v]
+name = Hyper-V
+what = Runs virtual machines on Windows.
+also = hyperv, windows hypervisor
+is = hypervisor
+port = 6600/tcp Moving machines between hosts
+port = 443/tcp Copies on another host
+port = 80/tcp Copies on another host
+runs = role
+
+[xcp-ng]
+name = XCP-ng
+what = Runs virtual machines on the Xen hypervisor.
+also = xcp, xenserver, xen
+is = hypervisor
+port = 443/tcp Web pages and management
+runs = system
+
+[xen-orchestra]
+name = Xen Orchestra
+what = Manages and backs up the virtual machines of XCP-ng hosts.
+also = xo, xoa
+port = 80/tcp Web pages
+needs = redis | valkey
+
+[kvm-libvirt]
+name = KVM with libvirt
+what = Runs and manages virtual machines on plain Linux.
+also = kvm, qemu, libvirt, virsh
+is = hypervisor
+port = 16514/tcp Management, encrypted
+
+[incus]
+name = Incus
+what = Runs Linux containers and virtual machines side by side.
+also = lxc, lxd, linux containers
+is = hypervisor
+port = 8443/tcp Management
+
+[cockpit]
+name = Cockpit
+what = Looks after a Linux server from a browser.
+port = 9090/tcp Web pages
+runs = program
+
+group = containers
+
+[container]
+name = Container
+what = A program packed with all it needs, kept apart from the rest.
+also = docker container, lxc
+
+[docker]
+name = Docker Engine
+what = Runs programs in containers.
+also = docker ce, moby, container host
+port = 2376/tcp Management from other machines, when turned on
+runs = program
+
+[podman]
+name = Podman
+what = Runs containers without a background service.
+runs = program
+
+[portainer]
+name = Portainer
+what = Manages containers and their hosts in a browser.
+also = portainer ce, docker manager
+port = 9443/tcp Web pages
+port = 8000/tcp Hosts far away
+needs = docker
+runs = container
+
+[dockge]
+name = Dockge
+what = Edits, starts and stops Compose files in a browser.
+port = 5001/tcp Web pages
+needs = docker
+runs = container
+
+[kubernetes]
+name = Kubernetes
+what = Spreads containers over many machines and keeps them running.
+also = k8s, kube, cluster
+port = 6443/tcp Management
+port = 2379-2380/tcp Its own database
+port = 10250/tcp Each machine
+port = 30000-32767/tcp Services
+
+[k3s]
+name = K3s
+what = A small Kubernetes in a single program.
+also = lightweight kubernetes
+is = kubernetes
+port = 6443/tcp Management
+port = 8472/udp Network between machines
+port = 10250/tcp Each machine
+
+[rancher]
+name = Rancher
+what = Manages several Kubernetes clusters from one place.
+needs = kubernetes | k3s
+
+[harbor]
+name = Harbor
+what = Keeps container images, checks them and hands them out.
+is = container-registry
+port = 443/tcp Web pages and images
+port = 80/tcp Web pages and images
+needs = docker
+runs = container
+
+[container-registry]
+name = Container registry
+what = Keeps container images for machines to fetch.
+also = docker registry, distribution, image registry
+port = 5000/tcp Images
+runs = container
+
+[watchtower]
+name = Watchtower
+what = Replaces running containers when a newer image comes out.
+needs = docker
+runs = container
+
+[argo-cd]
+name = Argo CD
+what = Keeps a Kubernetes cluster the way a Git repository describes it.
+also = argocd, gitops
+needs = kubernetes
+needs = redis
+runs = container
+
+group = network
+
+[router]
+name = Router
+what = Passes traffic between networks and out to the internet.
+also = gateway
+
+[firewall]
+name = Firewall
+what = Decides what may pass between networks.
+also = packet filter
+
+[dhcp-server]
+name = DHCP server
+what = Gives each device its address when it joins the network.
+also = dhcp, address server
+port = 67/udp Address requests
+
+[vpn-server]
+name = VPN server
+what = Lets people reach the network safely from elsewhere.
+also = vpn, remote access
+
+[opnsense]
+name = OPNsense
+what = A firewall and router with a web interface.
+is = firewall, router, dhcp-server, dns-server
+port = 443/tcp Web pages
+port = 22/tcp Command line
+runs = system
+
+[pfsense]
+name = pfSense
+what = A firewall and router with a web interface.
+also = pf sense, netgate
+is = firewall, router, dhcp-server, dns-server
+port = 443/tcp Web pages
+port = 80/tcp Leads to the web pages
+port = 22/tcp Command line
+runs = system
+
+[openwrt]
+name = OpenWrt
+what = A Linux system for routers and access points.
+also = lede
+is = router, firewall
+
+[ipfire]
+name = IPFire
+what = A Linux firewall that divides a network into zones.
+is = firewall, router
+port = 444/tcp Web pages
+runs = system
+
+[vyos]
+name = VyOS
+what = A router and firewall run from a command line.
+also = vyatta
+is = router, firewall
+port = 22/tcp Command line
+runs = system
+
+[mikrotik-routeros]
+name = MikroTik RouterOS
+what = The system on MikroTik routers and switches.
+also = mikrotik, routeros, routerboard
+is = router, firewall
+
+[unifi-network]
+name = UniFi Network
+what = Sets up and watches UniFi switches, gateways and access points.
+also = unifi controller, ubiquiti, unifi, ui
+port = 8443/tcp Web pages
+port = 8080/tcp Devices
+port = 3478/udp Finding the way in
+port = 10001/udp Finding devices
+
+[omada-controller]
+name = Omada Controller
+what = Sets up and watches Omada switches, gateways and access points.
+also = omada, tp-link, omada sdn
+port = 8043/tcp Web pages
+port = 8088/tcp Web pages, not encrypted
+port = 29810/udp Finding devices
+
+[wireguard]
+name = WireGuard
+what = Joins machines and networks through encrypted tunnels.
+also = wg
+is = vpn-server
+port = 51820/udp Tunnel
+runs = program
+
+[openvpn]
+name = OpenVPN
+what = Lets people in through an encrypted tunnel.
+also = ovpn
+is = vpn-server
+port = 1194/udp Tunnel
+runs = program
+
+[tailscale]
+name = Tailscale
+what = Joins one's devices into a private network, wherever they are.
+also = tailnet
+is = vpn-server
+port = 41641/udp Tunnel
+runs = program
+
+[headscale]
+name = Headscale
+what = A control server for Tailscale clients that one runs oneself.
+also = tailscale server
+is = vpn-server
+port = 443/tcp Devices
+port = 80/tcp Certificates
+port = 3478/udp Finding the way in
+runs = container
+
+[netbird]
+name = NetBird
+what = Joins devices into a private network with rules on who reaches what.
+is = vpn-server
+port = 443/tcp Web pages and devices
+port = 3478/udp Finding the way in
+runs = container
+
+[zerotier]
+name = ZeroTier
+what = Joins devices far apart as if on one switch.
+also = zero tier
+is = vpn-server
+port = 9993/udp Tunnel
+
+[wg-easy]
+name = WireGuard Easy
+what = Runs WireGuard, with a web page for adding people.
+also = wireguard easy, wgeasy
+is = vpn-server
+port = 51820/udp Tunnel
+port = 51821/tcp Web pages
+runs = container
+
+[freeradius]
+name = FreeRADIUS
+what = Checks who may join the Wi-Fi or a wired port.
+also = radius, 802.1x
+port = 1812/udp Sign-in
+port = 1813/udp Accounts of use
+
+[windows-nps]
+name = Network Policy Server
+what = Checks who may join a network, with Windows accounts.
+also = nps, radius, network policy server
+port = 1812/udp Sign-in
+port = 1813/udp Accounts of use
+port = 1645/udp Sign-in, the older port
+port = 1646/udp Accounts of use, the older port
+runs = role
+
+[windows-dhcp]
+name = Windows DHCP Server
+what = Gives out addresses, managed with the rest of Windows Server.
+also = dhcp, microsoft dhcp
+is = dhcp-server
+port = 67/udp Address requests
+port = 647/tcp Its partner, when there are two
+runs = role
+
+[kea-dhcp]
+name = Kea DHCP
+what = Gives out addresses, with its records in files or a database.
+also = kea, isc dhcp
+is = dhcp-server
+port = 67/udp Address requests
+likes = postgresql | mysql | mariadb
+
+[netboot-xyz]
+name = netboot.xyz
+what = Starts machines over the network, with a menu of systems to install.
+also = netboot, pxe, tftp, network boot
+port = 69/udp Starting machines
+port = 3000/tcp Web pages
+port = 80/tcp Files
+runs = container
+
+[ntp-server]
+name = Time server
+what = Keeps every clock on the network right.
+also = ntp, sntp, time server
+port = 123/udp Time
+
+[chrony]
+name = chrony
+what = Keeps the clock right and gives the time to others.
+also = chronyd, ntp
+is = ntp-server
+port = 123/udp Time
+runs = program
+
+[netbox]
+name = NetBox
+what = Records addresses, racks and cables of a network.
+also = ipam, dcim
+needs = postgresql
+needs = redis
+runs = program
+
+[phpipam]
+name = phpIPAM
+what = Records which addresses are used and by what.
+also = ipam
+port = 80/tcp Web pages
+needs = mariadb | mysql
+runs = container
+
+[guacamole]
+name = Apache Guacamole
+what = Opens remote desktops and terminals in a browser.
+also = remote desktop gateway, clientless
+port = 8080/tcp Web pages
+needs = postgresql | mysql
+runs = container
+
+[rustdesk-server]
+name = RustDesk Server
+what = Helps remote desktops find each other and relays them.
+also = rustdesk, remote desktop, hbbs, hbbr
+port = 21115/tcp Finding the way in
+port = 21116/tcp Finding computers
+port = 21116/udp Finding computers
+port = 21117/tcp Passing screens on
+port = 21118/tcp Web app
+port = 21119/tcp Web app
+runs = container
+
+[windows-rds]
+name = Remote Desktop Services
+what = Gives people a Windows desktop or program that runs on a server.
+also = rds, rdp, terminal server, remote desktop
+port = 3389/tcp Desktops
+runs = role
+
+[meshcentral]
+name = MeshCentral
+what = Looks after other computers from a browser.
+port = 443/tcp Web pages and computers
+port = 80/tcp Leads to the web pages
+port = 4433/tcp Computers with Intel AMT
+
+group = names
+
+[dns-server]
+name = DNS server
+what = Turns names into addresses.
+also = dns, name server, resolver
+port = 53/tcp Name lookups
+port = 53/udp Name lookups
+
+[pi-hole]
+name = Pi-hole
+what = Answers names for the network and leaves out advertising.
+also = pihole, ad blocker
+is = dns-server
+port = 53/tcp Name lookups
+port = 53/udp Name lookups
+port = 80/tcp Web pages
+port = 443/tcp Web pages, encrypted
+port = 67/udp Address requests, when turned on
+runs = container
+
+[adguard-home]
+name = AdGuard Home
+what = Answers names for the network and blocks ads and trackers.
+also = adguard, ad blocker, agh
+is = dns-server
+port = 53/tcp Name lookups
+port = 53/udp Name lookups
+port = 80/tcp Web pages
+port = 443/tcp Web pages, encrypted
+port = 853/tcp Name lookups, encrypted
+port = 3000/tcp Setting up
+runs = container
+
+[unbound]
+name = Unbound
+what = Finds names by asking the internet's own name servers.
+is = dns-server
+port = 53/tcp Name lookups
+port = 53/udp Name lookups
+runs = program
+
+[bind]
+name = BIND 9
+what = Answers for one's own domains and looks up others.
+also = bind9, named
+is = dns-server
+port = 53/tcp Name lookups
+port = 53/udp Name lookups
+port = 953/tcp Management
+runs = program
+
+[dnsmasq]
+name = dnsmasq
+what = Small server for names and addresses on one network.
+is = dns-server, dhcp-server
+port = 53/tcp Name lookups
+port = 53/udp Name lookups
+port = 67/udp Address requests, when turned on
+runs = program
+
+[powerdns]
+name = PowerDNS Authoritative Server
+what = Answers for one's own domains, with records in a database.
+also = pdns
+is = dns-server
+port = 53/tcp Name lookups
+port = 53/udp Name lookups
+port = 8081/tcp Management
+needs = postgresql | mysql | mariadb
+
+[technitium-dns]
+name = Technitium DNS Server
+what = Answers and looks up names, with a web page to manage it.
+also = technitium
+is = dns-server
+port = 53/tcp Name lookups
+port = 53/udp Name lookups
+port = 5380/tcp Web pages
+runs = container
+
+[coredns]
+name = CoreDNS
+what = Answers names, built from small parts, often within Kubernetes.
+also = core dns
+is = dns-server
+port = 53/tcp Name lookups
+port = 53/udp Name lookups
+runs = program
+
+[windows-dns]
+name = Windows DNS Server
+what = Answers names for a Windows domain.
+also = microsoft dns, ad dns
+is = dns-server
+port = 53/tcp Name lookups
+port = 53/udp Name lookups
+runs = role
+
+[cloudflare-dns]
+name = Cloudflare DNS
+what = Answers for one's domains from a service on the internet.
+also = cloudflare
+is = dns-server, internet-service
+runs = cloud
+
+[ddns-updater]
+name = Dynamic DNS updater
+what = Keeps a name pointing at a home address that changes.
+also = ddns, dyndns, dynamic dns
+port = 8000/tcp Web pages
+runs = container
+
+group = web-front
+
+[web-server]
+name = Web server
+what = Hands out web pages.
+also = http server, website, webserver
+port = 80/tcp Web pages
+port = 443/tcp Web pages, encrypted
+
+[reverse-proxy]
+name = Reverse proxy
+what = Takes all web requests and passes each to the right service.
+also = proxy, load balancer
+port = 80/tcp Web pages
+port = 443/tcp Web pages, encrypted
+
+[nginx]
+name = nginx
+what = Serves web pages and passes requests on to other services.
+also = engine x
+is = web-server, reverse-proxy
+port = 80/tcp Web pages
+runs = program
+
+[nginx-proxy-manager]
+name = Nginx Proxy Manager
+what = Passes web names on to services and fetches their certificates, by a web page.
+also = npm, nginx manager
+is = reverse-proxy
+port = 80/tcp Web pages
+port = 443/tcp Web pages, encrypted
+port = 81/tcp Management
+runs = container
+
+[traefik]
+name = Traefik Proxy
+what = Passes requests on to services that it finds by itself.
+also = traefik proxy
+is = reverse-proxy
+port = 80/tcp Web pages
+port = 443/tcp Web pages, encrypted
+port = 8080/tcp Management
+runs = container
+
+[caddy]
+name = Caddy
+what = Serves websites and gets their certificates by itself.
+is = web-server, reverse-proxy
+port = 80/tcp Web pages
+port = 443/tcp Web pages, encrypted
+runs = program
+
+[haproxy]
+name = HAProxy
+what = Spreads connections over several servers.
+also = ha proxy, load balancer
+is = reverse-proxy
+runs = program
+
+[apache-httpd]
+name = Apache HTTP Server
+what = Serves websites.
+also = apache, apache2, httpd
+is = web-server
+port = 80/tcp Web pages
+runs = program
+
+[iis]
+name = Internet Information Services
+what = Serves websites on Windows.
+also = internet information services, windows web server
+is = web-server
+port = 80/tcp Web pages
+port = 443/tcp Web pages, encrypted
+runs = role
+
+[tomcat]
+name = Apache Tomcat
+what = Runs web applications written in Java.
+also = apache tomcat, java server
+is = web-server
+port = 8443/tcp Web pages, encrypted
+runs = program
+
+[cloudflare-tunnel]
+name = Cloudflare Tunnel
+what = Makes a service reachable from outside without opening a port.
+also = cloudflared, argo tunnel
+runs = program, container
+
+[varnish]
+name = Varnish Cache
+what = Keeps copies of web pages, so that they come faster.
+port = 6081/tcp Web pages
+needs = web-server
+runs = program
+
+[squid]
+name = Squid
+what = Fetches web pages for people inside, and keeps copies.
+port = 3128/tcp Web pages for people inside
+runs = program
+
+[wordpress]
+name = WordPress
+what = Runs a website or blog that people edit in a browser.
+also = wp, blog, cms
+needs = mariadb | mysql
+needs = web-server
+runs = program
+
+[ghost]
+name = Ghost
+what = Publishes articles and newsletters.
+port = 2368/tcp Web pages
+needs = mysql
+runs = program
+
+[drupal]
+name = Drupal
+what = Runs larger websites that several people edit.
+needs = mysql | mariadb | postgresql
+needs = web-server
+runs = program
+
+[homepage]
+name = Homepage
+what = A start page with links to one's services and how they are.
+also = gethomepage, dashboard, start page
+port = 3000/tcp Web pages
+likes = docker
+runs = container
+
+[homarr]
+name = Homarr
+what = A start page for one's services, arranged by dragging.
+also = dashboard, start page
+port = 7575/tcp Web pages
+runs = container
+
+[dashy]
+name = Dashy
+what = A start page for one's services that also checks them.
+also = dashboard, start page
+port = 8080/tcp Web pages
+runs = container
+
+[heimdall]
+name = Heimdall
+what = A start page with a tile for each service.
+also = dashboard, start page
+port = 80/tcp Web pages
+port = 443/tcp Web pages, encrypted
+runs = container
+
+[matomo]
+name = Matomo
+what = Counts visits to a website, with the figures kept at home.
+also = piwik, analytics
+needs = mysql | mariadb
+needs = web-server
+runs = program
+
+[umami]
+name = Umami
+what = Counts visits to a website without cookies.
+also = analytics
+port = 3000/tcp Web pages
+needs = postgresql
+runs = container
+
+group = identity
+
+[directory-server]
+name = Directory server
+what = Keeps the accounts and groups that others check against.
+also = ldap, directory, sign-in, accounts
+port = 389/tcp Directory
+port = 636/tcp Directory, encrypted
+
+[active-directory]
+name = Active Directory Domain Services
+what = Keeps the accounts, computers and rules of a Windows domain.
+also = ad ds, ad, active directory, domain controller, dc, ldap
+is = directory-server
+port = 389/tcp Directory
+port = 636/tcp Directory, encrypted
+port = 88/tcp Sign-in
+port = 88/udp Sign-in
+port = 464/tcp Changing passwords
+port = 3268/tcp All domains
+port = 3269/tcp All domains, encrypted
+port = 445/tcp Rules for computers
+runs = role
+
+[ad-certificate-services]
+name = Active Directory Certificate Services
+what = Gives out certificates within a Windows domain.
+also = ad cs, pki, certificate authority
+port = 135/tcp Requests from Windows
+runs = role
+
+[ad-federation-services]
+name = Active Directory Federation Services
+what = Lets Windows accounts sign in to services elsewhere.
+also = ad fs, adfs, single sign-on
+port = 443/tcp Sign-in
+port = 49443/tcp Sign-in with a certificate
+needs = active-directory
+runs = role
+
+[entra-id]
+name = Microsoft Entra ID
+what = Keeps accounts and sign-in for Microsoft's cloud and others.
+also = azure ad, azure active directory, aad
+is = internet-service
+runs = cloud
+
+[entra-connect]
+name = Microsoft Entra Connect Sync
+what = Copies accounts from Active Directory to Microsoft Entra ID.
+also = azure ad connect, aad connect, ad sync
+needs = active-directory
+needs = entra-id
+needs = microsoft-sql-server
+runs = program
+
+[openldap]
+name = OpenLDAP
+what = Keeps accounts and groups in a directory.
+also = slapd, ldap
+is = directory-server
+port = 389/tcp Directory
+port = 636/tcp Directory, encrypted
+runs = program
+
+[lldap]
+name = LLDAP
+what = A small directory of accounts with a web page.
+also = light ldap
+is = directory-server
+port = 3890/tcp Directory
+port = 17170/tcp Web pages
+likes = postgresql | mysql | mariadb
+runs = container
+
+[samba-ad-dc]
+name = Samba AD domain controller
+what = Runs a Windows domain without Windows.
+also = samba 4, samba domain controller
+is = directory-server
+
+[freeipa]
+name = FreeIPA
+what = Keeps accounts, machines and rules for Linux.
+also = ipa, idm, identity management
+is = directory-server
+port = 80/tcp Web pages
+port = 443/tcp Web pages, encrypted
+port = 389/tcp Directory
+port = 636/tcp Directory, encrypted
+port = 88/tcp Sign-in
+port = 88/udp Sign-in
+port = 464/tcp Changing passwords
+port = 464/udp Changing passwords
+runs = container
+
+[keycloak]
+name = Keycloak
+what = One sign-in for many web applications.
+also = sso, single sign-on, oidc, saml, red hat sso
+port = 8080/tcp Web pages
+port = 8443/tcp Web pages, encrypted
+needs = postgresql | mariadb | mysql | microsoft-sql-server | oracle-database
+runs = container
+
+[authentik]
+name = authentik
+what = One sign-in for many applications, with steps one arranges.
+also = sso, single sign-on, oidc, goauthentik
+port = 9000/tcp Web pages
+port = 9443/tcp Web pages, encrypted
+needs = postgresql
+runs = container
+
+[authelia]
+name = Authelia
+what = Asks for a sign-in and a second proof before a web service.
+also = sso, two-factor, 2fa
+port = 9091/tcp Web pages
+likes = redis
+likes = postgresql | mysql | mariadb
+runs = container
+
+[okta]
+name = Okta
+what = One sign-in for a company's applications, from the internet.
+also = sso
+is = internet-service
+
+group = storage
+
+[file-server]
+name = File server
+what = Keeps shared folders for people and machines.
+also = shares, smb, shared folders
+port = 445/tcp Shared folders
+
+[nas]
+name = Network storage
+what = Disks on the network that everybody can use.
+also = storage, network attached storage
+is = file-server
+
+[truenas]
+name = TrueNAS
+what = A storage system with shared folders, snapshots and apps.
+also = freenas, truenas scale, truenas core, zfs
+is = nas, file-server
+port = 443/tcp Web pages
+port = 80/tcp Web pages
+port = 22/tcp Command line
+port = 445/tcp Shared folders for Windows
+port = 2049/tcp Shared folders for Linux
+runs = system
+
+[synology-dsm]
+name = Synology DiskStation Manager
+what = The system on Synology storage, with shared folders and apps.
+also = synology, dsm, diskstation
+is = nas, file-server
+
+[qnap-qts]
+name = QNAP QTS
+what = The system on QNAP storage, with shared folders and apps.
+also = qnap, qts, quts hero
+is = nas, file-server
+
+[unraid]
+name = Unraid
+what = A storage system that takes disks of different sizes, with apps.
+is = nas, file-server
+port = 80/tcp Web pages
+port = 443/tcp Web pages, encrypted
+runs = system
+
+[openmediavault]
+name = openmediavault
+what = A storage system for ordinary computers, based on Debian.
+also = omv
+is = nas, file-server
+runs = system
+
+[samba]
+name = Samba
+what = Shares folders the way Windows does.
+also = smb, cifs, windows share
+is = file-server
+port = 445/tcp Shared folders
+port = 139/tcp Shared folders for old systems
+runs = program
+
+[nfs-server]
+name = NFS server
+what = Shares folders with Linux and other Unix systems.
+also = nfs
+is = file-server
+port = 2049/tcp Shared folders
+
+[windows-file-server]
+name = Windows file server
+what = Shares folders from Windows Server.
+also = smb, file and storage services, dfs
+is = file-server
+port = 445/tcp Shared folders
+runs = role
+
+[iscsi-target]
+name = iSCSI target
+what = Gives other machines a disk over the network.
+also = iscsi, san, block storage
+port = 3260/tcp Disks over the network
+
+[minio]
+name = MinIO
+what = Keeps files as objects, for programs that speak S3.
+also = s3, object storage, aistor
+port = 9000/tcp Objects
+port = 9001/tcp Web pages
+runs = container, program
+
+[ceph]
+name = Ceph
+what = Spreads storage over many machines, so that one may fail.
+also = rados, cephfs
+port = 3300/tcp Overseers
+port = 6789/tcp Overseers, the older way
+port = 6800-7568/tcp Disks and other parts
+port = 8443/tcp Web pages
+runs = program
+
+[glusterfs]
+name = GlusterFS
+what = Joins folders of several machines into one.
+also = gluster
+port = 24007-24008/tcp Management
+port = 49152/tcp The first folder, and one more for each other
+runs = program
+
+[sftpgo]
+name = SFTPGo
+what = Takes and gives files by SFTP, FTP and WebDAV.
+also = sftp, webdav
+port = 2022/tcp Files by SFTP
+port = 8080/tcp Web pages
+runs = container
+
+[ftp-server]
+name = FTP server
+what = Takes and gives files in the old way.
+also = ftp, vsftpd, proftpd
+port = 21/tcp Commands
+
+[syncthing]
+name = Syncthing
+what = Keeps folders the same on several devices.
+port = 22000/tcp Other devices
+port = 22000/udp Other devices
+port = 21027/udp Finding devices
+port = 8384/tcp Web pages
+runs = program
+
+[amazon-s3]
+name = Amazon S3
+what = Keeps files as objects in Amazon's cloud.
+also = s3, aws s3
+is = internet-service
+runs = cloud
+
+[garage]
+name = Garage
+what = Keeps objects on several small machines in different places.
+also = s3, object storage
+port = 3900/tcp Objects
+port = 3901/tcp Other machines
+port = 3902/tcp Web pages
+runs = container
+
+group = backup
+
+[backup-server]
+name = Backup server
+what = Keeps copies of what must not be lost.
+also = backup
+
+[proxmox-backup-server]
+name = Proxmox Backup Server
+what = Keeps backups of virtual machines, containers and hosts without storing anything twice.
+also = pbs, proxmox
+is = backup-server
+port = 8007/tcp Web pages and backups
+runs = system
+
+[veeam-backup]
+name = Veeam Backup & Replication
+what = Backs up virtual machines, servers and computers, and brings them back.
+also = veeam, vbr
+is = backup-server
+port = 443/tcp Web pages, console and programs
+port = 9419/tcp Programs, the older port
+port = 10006/tcp Backup services
+runs = program
+
+[borg]
+name = BorgBackup
+what = Makes encrypted backups that store repeated data once.
+also = borgbackup, borgmatic, vorta
+runs = program
+
+[restic]
+name = restic
+what = Makes encrypted backups to many kinds of storage.
+runs = program
+
+[restic-rest-server]
+name = rest-server
+what = Receives restic's backups over the network.
+also = restic server
+is = backup-server
+port = 8000/tcp Backups
+runs = program, container
+
+[kopia]
+name = Kopia
+what = Makes encrypted snapshots of folders, with a window or without.
+is = backup-server
+port = 51515/tcp Web pages and backups
+runs = program, container
+
+[duplicati]
+name = Duplicati
+what = Sends encrypted backups to storage on the internet or at home.
+port = 8200/tcp Web pages
+runs = program
+
+[urbackup]
+name = UrBackup
+what = Backs up the files and disks of computers on the network.
+is = backup-server
+port = 55414/tcp Web pages
+port = 55413/tcp Web pages by another web server
+runs = program
+
+[bacula]
+name = Bacula
+what = Backs up many machines to disk and tape by a plan.
+is = backup-server
+port = 9101/tcp The one that plans
+port = 9102/tcp Each machine
+port = 9103/tcp Storage
+runs = program
+
+[bareos]
+name = Bareos
+what = Backs up many machines to disk, tape and cloud.
+is = backup-server
+port = 9101/tcp The one that plans
+port = 9102/tcp Each machine
+port = 9103/tcp Storage
+needs = postgresql
+runs = program
+
+[synology-active-backup]
+name = Synology Active Backup for Business
+what = Backs up computers, servers and virtual machines to Synology storage.
+also = active backup, abb
+is = backup-server
+
+[time-machine]
+name = Time Machine
+what = Backs up Macs, here to a shared folder.
+also = mac backup
+needs = nas | file-server
+runs = role
+
+[acronis-cyber-protect]
+name = Acronis Cyber Protect
+what = Backs up computers and guards them against harmful programs.
+also = acronis
+is = backup-server
+
+[nakivo]
+name = NAKIVO Backup & Replication
+what = Backs up virtual machines and servers and copies them to another site.
+is = backup-server
+port = 4443/tcp Web pages
+port = 9446/tcp Moving data
+runs = program
+
+[backblaze-b2]
+name = Backblaze B2
+what = Keeps files on the internet, often as a second place for backups.
+also = b2, backblaze
+is = internet-service
+runs = cloud
+
+[windows-server-backup]
+name = Windows Server Backup
+what = The backup that comes with Windows Server.
+also = wbadmin
+runs = role
+
+group = media
+
+[media-server]
+name = Media server
+what = Plays films and music to screens in the house.
+also = films, movies, streaming, dlna
+
+[jellyfin]
+name = Jellyfin
+what = Plays one's own films, series and music on any screen.
+also = media server, films, movies
+is = media-server
+port = 8096/tcp Web pages and apps
+port = 8920/tcp Web pages and apps, encrypted
+port = 7359/udp Finding it on the network
+runs = program, container
+
+[plex]
+name = Plex Media Server
+what = Plays one's own films, series and music on any screen.
+also = plex media server, pms
+is = media-server
+port = 32400/tcp Web pages and apps
+port = 1900/udp Finding it on the network
+port = 8324/tcp Remote control
+port = 32410-32414/udp Finding it on the network
+port = 32469/tcp Screens by DLNA
+runs = program
+
+[emby]
+name = Emby Server
+what = Plays one's own films, series and music on any screen.
+also = emby media server
+is = media-server
+port = 8096/tcp Web pages and apps
+port = 8920/tcp Web pages and apps, encrypted
+port = 7359/udp Finding it on the network
+runs = container
+
+[navidrome]
+name = Navidrome
+what = Plays one's own music collection.
+also = music server, subsonic
+port = 4533/tcp Web pages and apps
+runs = container
+
+[audiobookshelf]
+name = Audiobookshelf
+what = Plays audiobooks and podcasts and remembers the place.
+also = abs, audiobooks, podcasts
+port = 13378/tcp Web pages and apps
+runs = container
+
+[kavita]
+name = Kavita
+what = Opens comics and books in a browser.
+also = comics, manga, books
+port = 5000/tcp Web pages
+runs = container
+
+[komga]
+name = Komga
+what = Keeps comics and opens them in a browser.
+also = comics, manga
+port = 25600/tcp Web pages
+runs = container
+
+[calibre-web]
+name = Calibre-Web
+what = Shows a Calibre book collection in a browser.
+also = calibre, ebooks
+port = 8083/tcp Web pages
+runs = program
+
+[sonarr]
+name = Sonarr
+what = Keeps a series collection complete and tidy.
+also = series, tv shows, arr
+port = 8989/tcp Web pages
+likes = prowlarr
+likes = qbittorrent | transmission | sabnzbd
+runs = program
+
+[radarr]
+name = Radarr
+what = Keeps a film collection complete and tidy.
+also = films, movies, arr
+port = 7878/tcp Web pages
+likes = prowlarr
+likes = qbittorrent | transmission | sabnzbd
+runs = program
+
+[lidarr]
+name = Lidarr
+what = Keeps a music collection complete and tidy.
+also = music, arr
+port = 8686/tcp Web pages
+likes = prowlarr
+likes = qbittorrent | transmission | sabnzbd
+runs = program
+
+[prowlarr]
+name = Prowlarr
+what = Manages the search sources of Sonarr, Radarr and others.
+also = indexer, arr
+port = 9696/tcp Web pages
+runs = program
+
+[bazarr]
+name = Bazarr
+what = Finds subtitles for films and series.
+also = subtitles, arr
+port = 6767/tcp Web pages
+needs = sonarr | radarr
+runs = container
+
+[jellyseerr]
+name = Seerr
+what = Lets the household ask for films and series.
+also = overseerr, jellyseerr, requests
+port = 5055/tcp Web pages
+needs = jellyfin | plex | emby
+likes = sonarr
+likes = radarr
+likes = postgresql
+runs = container
+
+[tautulli]
+name = Tautulli
+what = Shows what is played on Plex, and by whom.
+port = 8181/tcp Web pages
+needs = plex
+runs = container
+
+[qbittorrent]
+name = qBittorrent
+what = Downloads and shares files by BitTorrent.
+also = qbit, torrent
+port = 8080/tcp Web pages
+runs = program
+
+[transmission]
+name = Transmission
+what = Downloads and shares files by BitTorrent, with little fuss.
+also = torrent
+port = 9091/tcp Web pages
+port = 51413/tcp Other people
+port = 51413/udp Other people
+runs = program
+
+[sabnzbd]
+name = SABnzbd
+what = Downloads files from Usenet.
+also = sab, usenet, nzb
+port = 8080/tcp Web pages
+runs = program
+
+[tvheadend]
+name = Tvheadend
+what = Receives television and passes it on over the network.
+also = tv server, iptv
+port = 9981/tcp Web pages
+port = 9982/tcp Television programmes
+runs = container
+
+[music-assistant]
+name = Music Assistant
+what = Plays music from many sources on speakers around the house.
+port = 8095/tcp Web pages
+port = 8097/tcp Music to the speakers
+runs = container
+
+[tdarr]
+name = Tdarr
+what = Turns video files into another format, in the background.
+port = 8265/tcp Web pages
+port = 8266/tcp Machines that do the work
+runs = container
+
+group = photos-files
+
+[immich]
+name = Immich
+what = Keeps the photos and videos of phones, and finds them again.
+also = photos, google photos
+port = 2283/tcp Web pages and apps
+needs = postgresql
+needs = redis | valkey
+runs = container
+
+[photoprism]
+name = PhotoPrism
+what = Sorts and shows a photo collection.
+port = 2342/tcp Web pages
+likes = mariadb
+runs = container
+
+[nextcloud]
+name = Nextcloud
+what = Keeps files, calendars and contacts in step between people and devices.
+also = owncloud, files, drive
+needs = mariadb | mysql | postgresql | oracle-database
+needs = web-server
+likes = redis | valkey
+runs = program
+
+[owncloud]
+name = ownCloud
+what = Keeps files in step between people and devices.
+port = 8080/tcp Web pages
+likes = mariadb
+likes = redis
+runs = container
+
+[seafile]
+name = Seafile
+what = Keeps shared folders in step between devices.
+needs = mysql | mariadb
+needs = redis | memcached
+runs = container
+
+[paperless-ngx]
+name = Paperless-ngx
+what = Scans, reads and files paper documents.
+also = paperless, documents, dms
+port = 8000/tcp Web pages
+needs = redis
+likes = postgresql | mariadb | mysql
+runs = container
+
+[filebrowser]
+name = File Browser
+what = Opens the folders of a server in a browser.
+also = file manager
+port = 80/tcp Web pages
+runs = container
+
+[sharepoint-online]
+name = SharePoint Online
+what = Keeps a company's documents and pages in Microsoft's cloud.
+also = sharepoint, spo
+is = internet-service
+runs = cloud
+
+[onedrive]
+name = OneDrive
+what = Keeps a person's files in Microsoft's cloud.
+also = skydrive
+is = internet-service
+runs = cloud
+
+[google-drive]
+name = Google Drive
+what = Keeps files in Google's cloud.
+also = gdrive
+is = internet-service
+
+[dropbox]
+name = Dropbox
+what = Keeps files in step between devices, over the internet.
+is = internet-service
+
+[icloud]
+name = iCloud
+what = Keeps photos, files and backups of Apple devices.
+also = apple cloud
+is = internet-service
+runs = cloud
+
+[piwigo]
+name = Piwigo
+what = Shows photo albums in a browser.
+needs = mysql | mariadb
+needs = web-server
+runs = program
+
+[stirling-pdf]
+name = Stirling PDF
+what = Joins, splits and changes PDF files in a browser.
+port = 8080/tcp Web pages
+runs = container
+
+group = home
+
+[home-assistant]
+name = Home Assistant
+what = Runs the lights, heating and everything else in a house.
+also = hass, ha, hassio, smart home
+port = 8123/tcp Web pages and apps
+runs = system, container
+
+[openhab]
+name = openHAB
+what = Joins home devices of many makers under one set of rules.
+also = smart home
+port = 8080/tcp Web pages
+port = 8443/tcp Web pages, encrypted
+runs = program, container
+
+[domoticz]
+name = Domoticz
+what = Watches and switches devices in a house.
+port = 8080/tcp Web pages
+port = 443/tcp Web pages, encrypted
+runs = container
+
+[homebridge]
+name = Homebridge
+what = Makes other makers' devices appear in Apple Home.
+port = 8581/tcp Web pages
+runs = container
+
+[esphome]
+name = ESPHome
+what = Puts one's own programs on small home sensors and switches.
+also = esp32, esp8266
+port = 6052/tcp Web pages
+runs = container
+
+[zigbee2mqtt]
+name = Zigbee2MQTT
+what = Connects Zigbee devices without the makers' boxes.
+also = z2m, zigbee
+port = 8080/tcp Web pages
+needs = mqtt-broker
+runs = container
+
+[zwave-js-ui]
+name = Z-Wave JS UI
+what = Connects Z-Wave devices and shows how they are.
+also = zwavejs2mqtt, z-wave, zwave
+port = 8091/tcp Web pages
+port = 3000/tcp Home Assistant
+likes = mqtt-broker
+runs = container
+
+[node-red]
+name = Node-RED
+what = Joins devices and services by drawing lines between them.
+also = nodered, automation
+port = 1880/tcp Web pages
+runs = container
+
+[frigate]
+name = Frigate
+what = Records cameras, and notices people and cars.
+also = nvr, cameras
+is = video-surveillance
+port = 8971/tcp Web pages
+port = 5000/tcp Other programs, with no sign-in
+port = 8554/tcp Pictures for other programs
+port = 8555/tcp Live pictures
+port = 8555/udp Live pictures
+likes = mqtt-broker
+runs = container
+
+[scrypted]
+name = Scrypted
+what = Brings cameras of many makers to other home systems.
+port = 10443/tcp Web pages
+runs = container
+
+[iobroker]
+name = ioBroker
+what = Joins home devices of many makers in one place.
+port = 8081/tcp Web pages
+runs = program
+
+[matter-server]
+name = Matter Server
+what = Connects Matter devices to Home Assistant.
+also = matter, thread
+port = 5580/tcp Home Assistant and web pages
+runs = container
+
+[grocy]
+name = Grocy
+what = Keeps count of food and household things.
+needs = web-server
+runs = program
+
+[mealie]
+name = Mealie
+what = Keeps recipes and plans meals.
+port = 9000/tcp Web pages
+likes = postgresql
+runs = container
+
+[evcc]
+name = evcc
+what = Charges a car when the sun gives enough power.
+port = 7070/tcp Web pages
+runs = container
+
+[philips-hue-bridge]
+name = Philips Hue Bridge
+what = Connects Hue lights to the network.
+also = hue, philips hue
+
+group = monitoring
+
+[monitoring-server]
+name = Monitoring server
+what = Watches the others and says when something is wrong.
+also = monitoring
+
+[prometheus]
+name = Prometheus
+what = Collects figures from machines and services, and warns.
+also = metrics, tsdb
+port = 9090/tcp Web pages and programs
+likes = alertmanager
+runs = program
+
+[grafana]
+name = Grafana
+what = Draws charts of figures from many sources.
+also = charts, dashboards
+port = 3000/tcp Web pages
+runs = program
+
+[influxdb]
+name = InfluxDB
+what = Keeps figures that change with time.
+also = influx, time series
+is = database
+port = 8086/tcp Web pages and programs
+runs = program, container
+
+[telegraf]
+name = Telegraf
+what = Collects figures and passes them on.
+also = metrics agent
+runs = program
+
+[node-exporter]
+name = Prometheus Node Exporter
+what = Shows how a Linux machine is doing, for Prometheus.
+port = 9100/tcp Figures
+runs = program
+
+[alertmanager]
+name = Alertmanager
+what = Sorts the warnings of Prometheus and sends them on.
+port = 9093/tcp Web pages and programs
+port = 9094/tcp Others like it
+runs = container
+
+[loki]
+name = Grafana Loki
+what = Collects logs, to be read in Grafana.
+also = grafana loki, logs
+port = 3100/tcp Logs and questions
+runs = container
+
+[zabbix]
+name = Zabbix
+what = Watches machines, networks and services, and warns.
+port = 10051/tcp Agents and proxies
+needs = mysql | mariadb | postgresql
+runs = container, program
+
+[nagios-core]
+name = Nagios Core
+what = Checks machines and services by a plan, and warns.
+also = nagios
+needs = web-server
+runs = program
+
+[icinga]
+name = Icinga 2
+what = Checks machines and services, also across sites.
+also = icinga2
+port = 5665/tcp Agents and programs
+likes = redis
+likes = mysql | mariadb | postgresql
+runs = program
+
+[checkmk]
+name = Checkmk
+what = Finds and watches what a machine runs.
+also = check mk, cmk
+port = 8000/tcp Agents
+port = 80/tcp Web pages
+port = 443/tcp Web pages, encrypted
+port = 162/udp Messages from network gear
+runs = container
+
+[librenms]
+name = LibreNMS
+what = Finds network gear by itself and watches it.
+port = 8000/tcp Web pages
+needs = mariadb | mysql
+runs = container
+
+[prtg]
+name = PRTG Network Monitor
+what = Watches networks and machines, from Windows.
+also = paessler
+port = 443/tcp Web pages
+port = 23560/tcp Probes elsewhere
+
+[uptime-kuma]
+name = Uptime Kuma
+what = Checks that services answer, and says when they do not.
+also = kuma, status page
+port = 3001/tcp Web pages
+runs = container
+
+[netdata]
+name = Netdata
+what = Shows how a machine is doing, second by second.
+port = 19999/tcp Web pages
+runs = program
+
+[graylog]
+name = Graylog
+what = Collects logs from everywhere and searches them.
+port = 9000/tcp Web pages
+needs = mongodb
+runs = container
+
+[elasticsearch]
+name = Elasticsearch
+what = Searches large amounts of text and logs.
+also = elastic, elk, opensearch
+port = 9200/tcp Programs
+port = 9300/tcp Other machines
+runs = program, container
+
+[logstash]
+name = Logstash
+what = Takes in logs, puts them in order and passes them on.
+port = 5044/tcp Logs from Beats
+port = 9600/tcp How it is doing
+runs = container
+
+[kibana]
+name = Kibana
+what = Shows and searches what is in Elasticsearch.
+port = 5601/tcp Web pages
+needs = elasticsearch
+runs = program, container
+
+[syslog-server]
+name = Syslog server
+what = Collects the log lines of network gear.
+also = syslog, rsyslog, syslog-ng, log server
+port = 514/udp Log lines
+
+[scrutiny]
+name = Scrutiny
+what = Watches the health of disks.
+port = 8080/tcp Web pages
+needs = influxdb
+runs = container
+
+[speedtest-tracker]
+name = Speedtest Tracker
+what = Measures the internet line by a plan and keeps the results.
+port = 80/tcp Web pages
+port = 443/tcp Web pages, encrypted
+likes = mariadb | mysql | postgresql
+runs = container
+
+[nut]
+name = Network UPS Tools
+what = Watches a UPS and shuts machines down in time.
+also = ups tools, upsd
+port = 3493/tcp Machines that listen
+runs = program
+
+group = databases
+
+[database]
+name = Database
+what = Keeps the data of other programs.
+also = db, sql
+
+[postgresql]
+name = PostgreSQL
+what = A database that many services build on.
+also = postgres, pgsql, pg
+is = database
+port = 5432/tcp Programs
+runs = program
+
+[mysql]
+name = MySQL
+what = A database that many websites build on.
+also = my sql
+is = database
+
+[mariadb]
+name = MariaDB
+what = A database that grew out of MySQL.
+also = maria db
+is = database, mysql
+port = 3306/tcp Programs
+runs = program
+
+[microsoft-sql-server]
+name = Microsoft SQL Server
+what = Microsoft's database, for business programs.
+also = mssql, sql server, sql express
+is = database
+port = 1433/tcp Programs
+port = 1434/udp Finding a named one
+runs = program
+
+[oracle-database]
+name = Oracle Database
+what = Oracle's database, for business programs.
+also = oracle db
+is = database
+port = 1521/tcp Programs
+runs = program
+
+[mongodb]
+name = MongoDB
+what = Keeps data as documents instead of tables.
+also = mongo
+is = database
+port = 27017/tcp Programs
+runs = program
+
+[redis]
+name = Redis
+what = Keeps data in memory, where it is quick to reach.
+also = cache
+port = 6379/tcp Programs
+runs = container
+
+[valkey]
+name = Valkey
+what = Keeps data in memory, an open branch of Redis.
+also = cache
+is = redis
+port = 6379/tcp Programs
+runs = program
+
+[memcached]
+name = Memcached
+what = Remembers what was just asked for, so that pages come faster.
+also = cache
+port = 11211/tcp Programs
+runs = program
+
+[cassandra]
+name = Apache Cassandra
+what = Spreads a very large database over many machines.
+is = database
+port = 9042/tcp Programs
+port = 7000/tcp Other machines
+port = 7199/tcp Management
+runs = program
+
+[clickhouse]
+name = ClickHouse
+what = Answers questions about huge tables quickly.
+is = database
+port = 8123/tcp Programs by web
+port = 9000/tcp Programs
+port = 9009/tcp Other machines
+runs = program
+
+[couchdb]
+name = Apache CouchDB
+what = Keeps documents, and copies them between places.
+also = couch
+is = database
+port = 5984/tcp Programs and web pages
+runs = container
+
+[timescaledb]
+name = TimescaleDB
+what = PostgreSQL for figures that change with time.
+also = timescale, tigerdata
+is = database, postgresql
+port = 5432/tcp Programs
+runs = container
+
+[qdrant]
+name = Qdrant
+what = Finds things that are alike, for AI programs.
+also = vector database
+is = database
+port = 6333/tcp Programs and web pages
+port = 6334/tcp Programs by gRPC
+runs = container
+
+[adminer]
+name = Adminer
+what = Opens a database in a browser.
+port = 8080/tcp Web pages
+needs = database
+runs = container
+
+[phpmyadmin]
+name = phpMyAdmin
+what = Manages MySQL and MariaDB in a browser.
+needs = mysql | mariadb
+needs = web-server
+runs = program
+
+[pgadmin]
+name = pgAdmin
+what = Manages PostgreSQL in a browser or a window.
+also = pgadmin4
+port = 80/tcp Web pages
+port = 443/tcp Web pages, encrypted
+needs = postgresql
+runs = container, program
+
+group = messaging
+
+[mail-server]
+name = Mail server
+what = Takes, keeps and sends e-mail.
+also = smtp, imap, email, e-mail
+port = 25/tcp Mail between servers
+port = 587/tcp Sending mail
+port = 993/tcp Reading mail, encrypted
+
+[mqtt-broker]
+name = MQTT broker
+what = Passes short messages between devices.
+also = mqtt
+port = 1883/tcp Messages
+port = 8883/tcp Messages, encrypted
+
+[exchange-server]
+name = Microsoft Exchange Server
+what = Mail, calendars and contacts for a company, on its own servers.
+also = exchange, outlook
+is = mail-server
+port = 443/tcp Mail programs and web pages
+port = 25/tcp Mail between servers
+port = 587/tcp Sending mail
+port = 993/tcp Reading mail, encrypted
+port = 80/tcp Leads to the web pages
+needs = active-directory
+runs = program
+
+[exchange-online]
+name = Exchange Online
+what = Mail, calendars and contacts from Microsoft's cloud.
+also = office 365 mail, outlook
+is = mail-server, internet-service
+runs = cloud
+
+[postfix]
+name = Postfix
+what = Takes and sends mail between servers.
+also = smtp, mta
+is = mail-server
+port = 465/tcp Sending mail, encrypted
+port = 587/tcp Sending mail
+runs = program
+
+[dovecot]
+name = Dovecot
+what = Keeps mailboxes and lets people read them.
+also = imap, pop3
+is = mail-server
+port = 143/tcp Reading mail
+port = 993/tcp Reading mail, encrypted
+
+[mailcow]
+name = mailcow: dockerized
+what = A complete mail server with web mail, in containers.
+also = mailcow dockerized
+is = mail-server
+port = 25/tcp Mail between servers
+port = 80/tcp Web pages
+port = 443/tcp Web pages, encrypted
+port = 465/tcp Sending mail, encrypted
+port = 587/tcp Sending mail
+port = 143/tcp Reading mail
+port = 993/tcp Reading mail, encrypted
+port = 110/tcp Fetching mail
+port = 995/tcp Fetching mail, encrypted
+port = 4190/tcp Sorting rules
+needs = docker
+runs = container
+
+[roundcube]
+name = Roundcube
+what = Reads mail in a browser.
+also = webmail
+needs = mysql | mariadb | postgresql
+needs = mail-server
+needs = web-server
+runs = program
+
+[gmail]
+name = Gmail
+what = Mail from Google.
+also = google mail
+is = mail-server, internet-service
+port = 993/tcp Reading mail, encrypted
+port = 995/tcp Fetching mail, encrypted
+port = 465/tcp Sending mail, encrypted
+port = 587/tcp Sending mail
+
+[mosquitto]
+name = Eclipse Mosquitto
+what = A small broker for messages between devices.
+also = mqtt
+is = mqtt-broker
+port = 1883/tcp Messages
+runs = program
+
+[emqx]
+name = EMQX
+what = A broker for messages from very many devices.
+also = mqtt
+is = mqtt-broker
+port = 1883/tcp Messages
+port = 8883/tcp Messages, encrypted
+port = 8083/tcp Messages from browsers
+port = 8084/tcp Messages from browsers, encrypted
+port = 18083/tcp Web pages
+runs = container
+
+[rabbitmq]
+name = RabbitMQ
+what = Passes work and messages from one program to another.
+also = amqp, message queue
+port = 5672/tcp Programs
+port = 5671/tcp Programs, encrypted
+port = 4369/tcp Finding other machines
+port = 25672/tcp Other machines
+runs = program
+
+[apache-kafka]
+name = Apache Kafka
+what = Keeps streams of events that programs read at their own pace.
+also = kafka, event stream
+port = 9092/tcp Programs
+runs = container
+
+[nats]
+name = NATS
+what = Passes messages between programs quickly.
+port = 4222/tcp Programs
+port = 8222/tcp How it is doing
+port = 6222/tcp Other machines
+runs = container
+
+[ntfy]
+name = ntfy
+what = Sends notices to phones and computers.
+also = notify, push
+port = 80/tcp Web pages and apps
+runs = program, container
+
+[gotify]
+name = Gotify
+what = Sends notices to a phone or a browser.
+port = 80/tcp Web pages and apps
+runs = container
+
+[mattermost]
+name = Mattermost
+what = Chat for a team, on its own server.
+port = 8065/tcp Web pages and apps
+needs = postgresql
+runs = program
+
+[rocket-chat]
+name = Rocket.Chat
+what = Chat for a team, also with customers.
+also = rocketchat
+port = 3000/tcp Web pages and apps
+needs = mongodb
+runs = container
+
+[matrix-synapse]
+name = Synapse
+what = A server for encrypted chat in the Matrix network.
+also = matrix, element
+port = 8448/tcp Other servers
+port = 8008/tcp Apps, behind a proxy
+likes = postgresql
+runs = program, container
+
+[slack]
+name = Slack
+what = Chat for a team, over the internet.
+is = internet-service
+runs = cloud
+
+group = development
+
+[git-server]
+name = Git server
+what = Keeps the history of source code.
+also = git, source code
+port = 22/tcp Source code by SSH
+port = 9418/tcp Source code, for reading
+
+[gitea]
+name = Gitea
+what = Keeps source code, issues and packages, and needs little.
+is = git-server
+port = 3000/tcp Web pages
+port = 22/tcp Source code by SSH
+likes = postgresql | mysql | mariadb | microsoft-sql-server
+runs = container
+
+[forgejo]
+name = Forgejo
+what = Keeps source code, issues and packages, run by its community.
+is = git-server
+port = 3000/tcp Web pages
+port = 22/tcp Source code by SSH
+likes = postgresql | mysql
+runs = container
+
+[gitlab]
+name = GitLab
+what = Keeps source code, and builds, tests and releases it.
+also = gitlab ce, gitlab ee
+is = git-server
+port = 80/tcp Web pages
+port = 443/tcp Web pages, encrypted
+port = 22/tcp Source code by SSH
+needs = postgresql
+needs = redis
+runs = program
+
+[github]
+name = GitHub
+what = Keeps source code and issues, over the internet.
+is = git-server, internet-service
+runs = cloud
+
+[gitlab-runner]
+name = GitLab Runner
+what = Carries out the build jobs of GitLab.
+needs = gitlab
+runs = program
+
+[jenkins]
+name = Jenkins
+what = Builds and tests software, one step after another.
+also = ci, build server
+port = 8080/tcp Web pages
+port = 50000/tcp Machines that build
+runs = container
+
+[teamcity]
+name = TeamCity
+what = Builds and tests software on several machines.
+runs = program
+
+[sonarqube]
+name = SonarQube Server
+what = Looks for weak places in source code.
+port = 9000/tcp Web pages
+needs = postgresql | microsoft-sql-server | oracle-database
+runs = container
+
+[nexus-repository]
+name = Sonatype Nexus Repository
+what = Keeps packages and libraries for building software.
+also = nexus, sonatype
+port = 8081/tcp Web pages and packages
+runs = container
+
+[artifactory]
+name = JFrog Artifactory
+what = Keeps packages and build results.
+also = jfrog
+needs = postgresql | mysql | mariadb | microsoft-sql-server | oracle-database
+
+[code-server]
+name = code-server
+what = Opens a code editor in a browser.
+also = vs code, vscode
+port = 8080/tcp Web pages
+runs = program, container
+
+[ansible-awx]
+name = AWX
+what = Runs Ansible jobs from a web page.
+also = ansible, tower
+needs = postgresql
+needs = redis
+runs = container
+
+[semaphore-ui]
+name = Semaphore UI
+what = Runs Ansible, Terraform and other jobs from a web page.
+also = ansible semaphore
+likes = postgresql | mysql
+runs = container
+
+[n8n]
+name = n8n
+what = Joins services so that one thing sets off the next.
+port = 5678/tcp Web pages
+likes = postgresql
+runs = container
+
+[wsus]
+name = Windows Server Update Services
+what = Hands out Windows updates within the network.
+also = windows updates, update services
+port = 8530/tcp Updates
+port = 8531/tcp Updates, encrypted
+needs = iis
+runs = role
+
+[configuration-manager]
+name = Microsoft Configuration Manager
+what = Installs programs, updates and systems on a company's computers.
+also = sccm, mecm, configmgr, system center
+port = 80/tcp Computers
+port = 443/tcp Computers, encrypted
+needs = microsoft-sql-server
+runs = program
+
+group = office-work
+
+[microsoft-365]
+name = Microsoft 365
+what = Office programs, mail and meetings from Microsoft's cloud.
+also = office 365, m365, o365
+is = internet-service
+runs = cloud
+
+[google-workspace]
+name = Google Workspace
+what = Mail, documents and meetings from Google's cloud.
+also = g suite, google apps
+is = internet-service
+
+[collabora-online]
+name = Collabora Online
+what = Opens office documents in a browser, several people at once.
+also = collabora, code, libreoffice online
+port = 9980/tcp Documents
+runs = container
+
+[onlyoffice-docs]
+name = ONLYOFFICE Docs
+what = Opens office documents in a browser, several people at once.
+also = onlyoffice, document server
+port = 80/tcp Documents
+runs = container
+
+[bookstack]
+name = BookStack
+what = Keeps guides and notes in books and chapters.
+also = wiki
+needs = mysql | mariadb
+needs = web-server
+runs = program
+
+[wiki-js]
+name = Wiki.js
+what = Keeps knowledge in pages that everyone can edit.
+also = wikijs, wiki
+port = 3000/tcp Web pages
+needs = postgresql | mysql | mariadb | microsoft-sql-server
+runs = container
+
+[outline]
+name = Outline
+what = Keeps a team's notes and guides.
+port = 3000/tcp Web pages
+needs = postgresql
+needs = redis
+
+[confluence]
+name = Confluence
+what = Keeps a company's pages and plans.
+port = 8090/tcp Web pages
+port = 8091/tcp Editing together
+needs = postgresql | mysql | microsoft-sql-server | oracle-database
+
+[mediawiki]
+name = MediaWiki
+what = Runs an encyclopedia that everyone can edit.
+also = wiki
+needs = mariadb | mysql
+needs = web-server
+runs = program
+
+[jira]
+name = Jira
+what = Keeps track of tasks and problems in projects.
+port = 8080/tcp Web pages
+needs = postgresql | mysql | microsoft-sql-server | oracle-database
+
+[odoo]
+name = Odoo
+what = Sales, stock, invoices and more in one system.
+also = openerp, erp
+needs = postgresql
+runs = program
+
+[erpnext]
+name = ERPNext
+what = Accounts, stock and orders in one system.
+also = erp, frappe
+port = 8080/tcp Web pages
+needs = mariadb
+needs = redis
+runs = container
+
+[dolibarr]
+name = Dolibarr
+what = Invoices, customers and stock for a small firm.
+needs = mariadb | mysql | postgresql
+needs = web-server
+runs = program
+
+[invoice-ninja]
+name = Invoice Ninja
+what = Writes invoices and offers, and follows payments.
+port = 80/tcp Web pages
+needs = mysql
+runs = container
+
+[glpi]
+name = GLPI
+what = Records equipment and answers requests for help.
+also = helpdesk, inventory
+needs = mysql | mariadb
+needs = web-server
+runs = program
+
+[snipe-it]
+name = Snipe-IT
+what = Records who has which equipment.
+also = snipeit, asset management
+port = 80/tcp Web pages
+needs = mariadb
+runs = container
+
+[zammad]
+name = Zammad
+what = Gathers questions from customers and hands them out.
+also = helpdesk, tickets
+needs = postgresql
+needs = redis
+likes = elasticsearch
+runs = program
+
+[osticket]
+name = osTicket
+what = Turns questions by mail and web into tickets.
+also = helpdesk, tickets
+needs = mysql
+needs = web-server
+runs = program
+
+[vikunja]
+name = Vikunja
+what = Keeps lists of things to do, alone or with others.
+port = 3456/tcp Web pages
+likes = postgresql | mysql | mariadb
+runs = container
+
+[nocodb]
+name = NocoDB
+what = Shows a database as a spreadsheet for everybody.
+also = airtable
+port = 8080/tcp Web pages
+needs = postgresql
+needs = redis
+runs = container
+
+[actual-budget]
+name = Actual Budget
+what = Keeps a household budget.
+port = 5006/tcp Web pages
+runs = container
+
+[firefly-iii]
+name = Firefly III
+what = Follows where one's money goes.
+also = firefly 3, money
+port = 8080/tcp Web pages
+needs = mysql | mariadb
+runs = container
+
+[print-server]
+name = Print server
+what = Takes print jobs and passes them to printers.
+also = printing, printers
+port = 631/tcp Printing
+
+[cups]
+name = CUPS
+what = Prints from Linux and Mac, and shares printers.
+also = printing, ipp
+is = print-server
+port = 631/tcp Printing and web pages
+runs = program
+
+[windows-print-server]
+name = Windows print server
+what = Shares printers with the computers of a domain.
+also = printing, print spooler
+is = print-server
+port = 445/tcp Printing
+port = 139/tcp Printing, the older way
+runs = role
+
+[papercut]
+name = PaperCut NG
+what = Counts prints, and lets go of them at the printer.
+also = papercut mf
+port = 9191/tcp Web pages
+port = 9192/tcp Web pages, encrypted
+port = 9193/tcp Printers
+runs = program
+
+[moodle]
+name = Moodle
+what = Runs courses for schools and firms.
+needs = postgresql | mysql | mariadb
+runs = program
+
+group = security
+
+[password-manager]
+name = Password manager
+what = Keeps passwords safe and shares them.
+also = passwords
+
+[vaultwarden]
+name = Vaultwarden
+what = A light server for Bitwarden apps.
+also = bitwarden rs, bitwarden server
+is = password-manager
+port = 80/tcp Web pages and apps
+likes = postgresql
+runs = container
+
+[bitwarden]
+name = Bitwarden
+what = Keeps the passwords of a person or a company.
+is = password-manager
+port = 80/tcp Web pages and apps
+port = 443/tcp Web pages and apps, encrypted
+needs = docker
+needs = microsoft-sql-server
+runs = container
+
+[passbolt]
+name = Passbolt
+what = Keeps the passwords of a team.
+is = password-manager
+port = 80/tcp Web pages
+port = 443/tcp Web pages, encrypted
+needs = mariadb
+runs = container
+
+[hashicorp-vault]
+name = HashiCorp Vault
+what = Keeps secrets for programs and gives them out for a time.
+also = vault, secrets, openbao
+port = 8200/tcp Programs and web pages
+port = 8201/tcp Others like it
+runs = program
+
+[crowdsec]
+name = CrowdSec
+what = Notices attacks and shuts their sources out, together with others.
+port = 8080/tcp Those that shut out
+port = 6060/tcp Figures
+runs = program
+
+[fail2ban]
+name = Fail2Ban
+what = Shuts out addresses that fail to sign in too often.
+also = f2b
+runs = program
+
+[wazuh]
+name = Wazuh
+what = Watches computers for signs of an attack.
+also = siem, ossec
+port = 1517/tcp Agents
+port = 1514/tcp Agents before version 5
+port = 1515/tcp New agents before version 5
+port = 55000/tcp Programs
+port = 9200/tcp Its own database
+port = 443/tcp Web pages
+runs = program
+
+[security-onion]
+name = Security Onion
+what = Watches a network for signs of an attack.
+also = siem, ids
+port = 443/tcp Web pages
+port = 8220/tcp Agents
+
+[suricata]
+name = Suricata
+what = Looks into network traffic for attacks.
+also = ids, ips
+runs = program
+
+[snort]
+name = Snort
+what = Looks into network traffic for attacks.
+also = ids, ips
+runs = program
+
+[greenbone]
+name = Greenbone Community Edition
+what = Looks for known weaknesses in the machines of a network.
+also = openvas, gvm, vulnerability scanner
+port = 9392/tcp Web pages
+needs = postgresql
+needs = redis
+runs = container
+
+[step-ca]
+name = step-ca
+what = Gives out certificates within one's own network.
+also = smallstep, certificate authority, acme
+runs = program
+
+[microsoft-defender-endpoint]
+name = Microsoft Defender for Endpoint
+what = Guards computers and shows attacks, from Microsoft's cloud.
+also = defender atp, mde, edr
+is = internet-service
+runs = cloud
+
+[clamav]
+name = ClamAV
+what = Looks for harmful files.
+also = antivirus
+port = 3310/tcp Files to look at
+port = 7357/tcp Mail to look at
+runs = container
+
+[video-surveillance]
+name = Video recorder
+what = Records the cameras of a building.
+also = nvr, cctv, dvr, cameras
+
+[unifi-protect]
+name = UniFi Protect
+what = Records UniFi cameras and doorbells.
+also = ubiquiti protect
+is = video-surveillance
+port = 7447/tcp Pictures for other programs
+
+[blue-iris]
+name = Blue Iris
+what = Records cameras, on Windows.
+also = blueiris
+is = video-surveillance
+
+[milestone-xprotect]
+name = Milestone XProtect
+what = Records and manages many cameras.
+also = xprotect, milestone
+is = video-surveillance
+
+[access-control]
+name = Door access
+what = Decides who may open which door.
+also = doors, badges, door controller
+
+group = voice
+
+[phone-system]
+name = Phone system
+what = Connects calls within a house or firm and to the outside.
+also = pbx, telephony, voip, sip
+port = 5060/tcp Calls
+port = 5060/udp Calls
+
+[asterisk]
+name = Asterisk
+what = The engine that many phone systems are built on.
+is = phone-system
+
+[freepbx]
+name = FreePBX
+what = A phone system on Asterisk, managed in a browser.
+is = phone-system
+
+[fusionpbx]
+name = FusionPBX
+what = A phone system on FreeSWITCH, for several firms.
+is = phone-system
+port = 80/tcp Web pages
+port = 443/tcp Web pages, encrypted
+port = 5060-5069/tcp Calls
+port = 5060-5069/udp Calls
+runs = program
+
+[freeswitch]
+name = FreeSWITCH
+what = Connects calls, video and meetings.
+is = phone-system
+port = 5060/tcp Calls
+port = 5060/udp Calls
+
+[three-cx]
+name = 3CX
+what = A phone system for a firm, with apps.
+also = 3cx, threecx
+is = phone-system
+port = 5060/udp Calls
+port = 5060-5061/tcp Calls
+port = 9000-10999/udp Voices
+port = 5090/tcp Tunnel
+port = 5090/udp Tunnel
+port = 443/tcp Web pages and apps
+port = 5001/tcp Web pages and apps, the other port
+
+[microsoft-teams]
+name = Microsoft Teams
+what = Chat, meetings and calls from Microsoft's cloud.
+also = teams, ms teams
+is = internet-service
+
+[zoom]
+name = Zoom
+what = Video meetings over the internet.
+is = internet-service
+
+[jitsi-meet]
+name = Jitsi Meet
+what = Video meetings in a browser, on one's own server.
+also = jitsi
+port = 443/tcp Web pages
+port = 80/tcp Certificates
+port = 10000/udp Voices and pictures
+port = 3478/udp Finding the way in
+port = 5349/tcp Voices and pictures, when the other way is shut
+runs = program
+
+[bigbluebutton]
+name = BigBlueButton
+what = Online lessons with a board and small groups.
+also = bbb
+port = 80/tcp Web pages
+port = 443/tcp Web pages, encrypted
+port = 16384-32768/udp Voices and pictures
+runs = program
+
+[mumble]
+name = Mumble
+what = Talks in groups with little delay.
+port = 64738/tcp Management of the talk
+port = 64738/udp Voices
+
+[teamspeak]
+name = TeamSpeak
+what = Talks in groups, mostly while playing.
+also = ts3
+port = 9987/udp Voices
+port = 30033/tcp Files
+port = 10011/tcp Management
+runs = container
+
+[sip-provider]
+name = Phone line provider
+what = Connects a phone system to the public network.
+also = sip trunk, telephone line, voip provider
+is = internet-service
+
+group = games
+
+[game-server]
+name = Game server
+what = Holds the world that players meet in.
+also = games
+
+[minecraft-java]
+name = Minecraft: Java Edition server
+what = A Minecraft world for players on computers.
+also = minecraft, mc
+also = minecraft server
+is = game-server
+
+[minecraft-bedrock]
+name = Minecraft: Bedrock Edition server
+what = A Minecraft world for phones, consoles and Windows.
+also = minecraft, mcpe
+is = game-server
+runs = program
+
+[valheim]
+name = Valheim server
+what = A Viking world for a small group.
+is = game-server
+runs = program
+
+[palworld]
+name = Palworld server
+what = A world with creatures for a small group.
+is = game-server
+runs = program
+
+[terraria]
+name = Terraria server
+what = A flat world to dig and build in.
+is = game-server
+port = 7777/tcp Players
+runs = program
+
+[factorio]
+name = Factorio server
+what = A shared factory that keeps growing.
+is = game-server
+port = 34197/udp Players
+runs = program
+
+[counter-strike-2]
+name = Counter-Strike 2 server
+what = Matches of Counter-Strike 2.
+also = cs2, csgo, counter strike
+is = game-server
+
+[rust-game]
+name = Rust server
+what = A world where players survive against each other.
+is = game-server
+port = 28015/udp Players
+runs = program
+
+[satisfactory]
+name = Satisfactory server
+what = A shared factory in three dimensions.
+is = game-server
+port = 7777/tcp Management
+port = 7777/udp Players
+port = 8888/tcp Players
+runs = program
+
+[project-zomboid]
+name = Project Zomboid server
+what = A town full of zombies to survive in together.
+also = pz, zomboid
+is = game-server
+port = 16261/udp Players
+port = 16262/udp Players
+runs = program
+
+[pterodactyl]
+name = Pterodactyl
+what = Starts and manages game servers in a browser.
+needs = mariadb
+needs = redis
+runs = container
+
+[romm]
+name = RomM
+what = Keeps a collection of old games and plays them in a browser.
+port = 8080/tcp Web pages
+needs = mariadb
+needs = valkey | redis
+runs = container
+
+group = ai
+
+[ollama]
+name = Ollama
+what = Runs language models on one's own machine.
+also = llm, language model
+port = 11434/tcp Programs
+runs = program, container
+
+[open-webui]
+name = Open WebUI
+what = A chat page for language models at home.
+also = openwebui, ollama webui, chat
+port = 8080/tcp Web pages
+likes = ollama
+runs = container
+
+[localai]
+name = LocalAI
+what = Runs language, picture and speech models behind one interface.
+port = 8080/tcp Programs and web pages
+runs = container
+
+[vllm]
+name = vLLM
+what = Serves language models to many people at once.
+port = 8000/tcp Programs
+runs = program
+
+[llama-cpp]
+name = llama.cpp server
+what = Runs language models on modest hardware.
+also = llamacpp, llama server
+port = 8080/tcp Programs and web pages
+runs = container, program
+
+[lm-studio]
+name = LM Studio
+what = Finds and runs language models in a window.
+port = 1234/tcp Programs
+runs = program
+
+[comfyui]
+name = ComfyUI
+what = Makes pictures from steps one joins together.
+port = 8188/tcp Web pages
+runs = program
+
+[stable-diffusion-webui]
+name = Stable Diffusion web UI
+what = Makes pictures from words, in a browser.
+also = automatic1111, a1111, stable diffusion
+port = 7860/tcp Web pages
+runs = program
+
+[anythingllm]
+name = AnythingLLM
+what = Answers questions about one's own documents.
+port = 3001/tcp Web pages
+runs = container
+
+[librechat]
+name = LibreChat
+what = One chat page for language models of many makers.
+port = 3080/tcp Web pages
+needs = mongodb
+runs = container
+
+[jupyter]
+name = JupyterLab
+what = Notebooks that mix text, code and charts.
+also = jupyter notebook, jupyterlab
+port = 8888/tcp Web pages
+runs = program
+
+[whisper-wyoming]
+name = Wyoming Whisper
+what = Turns speech into text for a voice assistant at home.
+also = whisper, faster-whisper, speech to text
+port = 10300/tcp Voice assistant
+runs = container
+
+[openai-api]
+name = OpenAI API
+what = Language models over the internet, for one's own programs.
+also = chatgpt, gpt
+is = internet-service
+runs = cloud
+
+group = other
+
+[web-app]
+name = Web application
+what = A program that people use in a browser.
+also = application, website, web app
+
+[script]
+name = Scheduled job
+what = Something that runs by itself at set times.
+also = cron, scheduled task, timer
+
+[internet-service]
+name = Internet service
+what = Something on the internet that the design depends on.
+also = cloud, saas
+
+[windows-server]
+name = Windows Server
+what = Microsoft's system for servers.
+also = microsoft server
+port = 3389/tcp Desktops
+
+[linux-server]
+name = Linux server
+what = A server that runs Linux.
+also = linux, debian, ubuntu, red hat, rocky linux, alma linux
+port = 22/tcp Command line
+
+[macos-server]
+name = Mac server
+what = A Mac that does work for others.
+also = mac mini, macos server, os x server
+
+[apple-content-caching]
+name = Apple content caching
+what = Keeps Apple updates and downloads on a Mac, so each is fetched once.
+also = apple cache, content caching
+runs = role
+
+[aws]
+name = Amazon Web Services
+what = Rents machines, storage and much more in Amazon's cloud.
+also = amazon web services, amazon, ec2
+is = internet-service
+runs = cloud
+
+[azure]
+name = Microsoft Azure
+what = Rents machines, storage and much more in Microsoft's cloud.
+also = microsoft azure
+is = internet-service
+
+[google-cloud]
+name = Google Cloud
+what = Rents machines, storage and much more in Google's cloud.
+also = gcp
+is = internet-service
+runs = cloud
+
+[rss-reader]
+name = News reader
+what = Gathers news from websites one follows.
+also = rss, feeds
+
+[freshrss]
+name = FreshRSS
+what = Gathers news from websites one follows.
+is = rss-reader
+port = 80/tcp Web pages
+likes = postgresql | mariadb | mysql
+runs = container
+
+[miniflux]
+name = Miniflux
+what = A plain reader for news from websites.
+is = rss-reader
+port = 8080/tcp Web pages
+needs = postgresql
+runs = container, program
+
+[linkwarden]
+name = Linkwarden
+what = Keeps links with a copy of each page.
+also = bookmarks
+port = 3000/tcp Web pages
+needs = postgresql
+runs = container
+
+[karakeep]
+name = Karakeep
+what = Keeps links, notes and pictures, and sorts them.
+also = hoarder, bookmarks
+port = 3000/tcp Web pages
+runs = container
+
+[changedetection]
+name = changedetection.io
+what = Says when a web page changes.
+port = 5000/tcp Web pages
+runs = container
+
+[it-tools]
+name = IT Tools
+what = Small helpers for people who work with computers.
+port = 80/tcp Web pages
+runs = container
+
+[folding-at-home]
+name = Folding@home
+what = Lends spare computing time to medical research.
+runs = program

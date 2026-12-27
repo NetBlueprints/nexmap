@@ -13,8 +13,10 @@ workspace = true
 nexmap-model.workspace = true
 nexmap-engine.workspace = true
 nexmap-picture.workspace = true
+nexmap-services.workspace = true
 quick-xml = { version = "0.43.0", default-features = false }
 regex = { version = "1.13.2", default-features = false, features = ["std", "perf", "unicode-case", "unicode-perl"] }
+saphyr-parser = "0.4.1"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 thiserror = "2"

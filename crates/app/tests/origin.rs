@@ -304,6 +304,8 @@ async fn settings_of_a_newer_version_are_said_to_be_and_stay_as_they_are(cx: &mu
 fn sample_settings() -> Settings {
     use nexmap_app::{intro::Look, settings::*};
     Settings {
+        services: true,
+        room_sounds: true,
         look: Look::Light,
         spark: Spark::Teal,
         density: Density::Compact,

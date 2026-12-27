@@ -171,6 +171,7 @@ you would expect. Click the drawing, or press <kbd>Esc</kbd>, to give it the key
             Scope::Everywhere => "These work on every screen. Those about a project need one to be open.",
             Scope::Diagram => "These work in the network diagram.",
             Scope::Racks => "These work in the rack designer, in 3D too.",
+            Scope::Plan => "These work where you say what runs on the machines.",
             Scope::Home => "These work in the project library.",
             Scope::Writing => "These format the text of a note or a description.",
         };
@@ -372,6 +373,7 @@ fn every_command_is_explained() {
                 Scope::Racks => {
                     "rack-designer.md, rack-cabling.md, rack-3d.md, rack-power.md or rack-handoff.md"
                 }
+                Scope::Plan => "services.md",
                 Scope::Home => "library.md",
                 Scope::Writing => "notes-and-zones.md",
             };

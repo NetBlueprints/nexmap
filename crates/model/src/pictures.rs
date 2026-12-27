@@ -6,7 +6,10 @@
 //! a file may come from anyone, and hold anything under any name. What is not a picture of
 //! ours is kept as it is and never shown.
 
-use std::{collections::HashSet, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use serde_json::{Value, json};
 
@@ -109,7 +112,39 @@ impl Document {
     /// adds itself here, or its pictures go at the next save.
     fn pictures_shown(&self) -> HashSet<&str> {
         let logo = self.project.logo.iter().flat_map(|logo| [&logo.light, &logo.dark]);
-        logo.flatten().map(Id::as_str).collect()
+        let services = self.services.iter().filter_map(|service| service.picture_id.as_ref());
+        logo.flatten().chain(services).map(Id::as_str).collect()
+    }
+
+    /// The pictures of services that are there, each once, by their ids. A service whose
+    /// picture is not among them has its symbol. This copies them, so keep what it gives.
+    pub fn pictures_of_services(&self) -> HashMap<Id, Picture> {
+        let used: HashSet<&str> =
+            self.services.iter().filter_map(|s| s.picture_id.as_ref()).map(Id::as_str).collect();
+        if used.is_empty() {
+            return HashMap::new();
+        }
+        let mut out = HashMap::new();
+        for entry in self.assets.iter() {
+            // A damaged list may use an id twice, and the first is the one.
+            if entry["id"].as_str().is_some_and(|id| used.contains(id) && !out.contains_key(id))
+                && let Some(picture) = Picture::read(entry)
+            {
+                out.insert(picture.id.clone(), picture);
+            }
+        }
+        out
+    }
+
+    /// Gives a service a picture of its own, or takes it away. Returns false, and changes
+    /// nothing, when there is no such service.
+    pub fn set_picture(&mut self, service: &Id, picture: Option<&Picture>) -> bool {
+        if !self.services.contains(service.as_str()) {
+            return false;
+        }
+        picture.into_iter().for_each(|picture| self.add_picture(picture));
+        self.services.update(service.as_str(), |s| s.picture_id = picture.map(|p| p.id.clone()));
+        true
     }
 
     /// Whether these pictures still fit beside those that are shown. The rest go anyway.
@@ -152,7 +187,7 @@ impl Document {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Logos, load, to_json};
+    use crate::{Logos, Service, load, to_json};
 
     pub(crate) fn picture(word: &str) -> Picture {
         Picture {
@@ -185,6 +220,28 @@ mod tests {
         assert_eq!(saved.assets[0], theirs);
         editor.undo();
         assert_eq!(reopened(editor.document()).logos(), logo("AAAA"));
+    }
+
+    #[test]
+    fn a_picture_of_a_service_stays_as_long_as_one_shows_it() {
+        let mut d = Document::new("House");
+        d.services = ["A", "B"].map(Service::new).into_iter().collect();
+        let ids: Vec<Id> = d.services.ids().cloned().collect();
+        assert!(d.set_picture(&ids[0], Some(&picture("AAAA"))));
+        assert!(d.set_picture(&ids[1], Some(&picture("AAAA"))));
+        d.set_logos(&logo("AAAA"));
+        assert_eq!((d.assets.len(), reopened(&d) == d), (1, true));
+        d.set_logos(&Logos::default());
+        d.remove_services(&[ids[0].clone()].into());
+        assert_eq!(reopened(&d).pictures_of_services().len(), 1);
+        assert!(d.set_picture(&ids[1], None) && !d.set_picture(&ids[0], None));
+        assert!(reopened(&d).assets.is_empty());
+        // One that is not there, or is no picture of ours, is passed over and kept.
+        let theirs = json!({"id": "sha256-x", "kind": "picture", "href": "https://example.net/a.png"});
+        d.assets = Arc::new(vec![theirs]);
+        d.services.update(ids[1].as_str(), |s| s.picture_id = Some("sha256-x".into()));
+        assert!(d.pictures_of_services().is_empty());
+        assert_eq!(reopened(&d), d);
     }
 
     #[test]

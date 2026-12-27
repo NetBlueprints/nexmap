@@ -81,6 +81,22 @@ impl Small {
         (self.size.0 + edge, self.size.1 + edge)
     }
 
+    /// The copy itself, for what paints it by itself.
+    pub fn image(&self) -> &Arc<RenderImage> {
+        &self.image
+    }
+
+    /// Its width and height, without a plate.
+    pub fn shape(&self) -> (f32, f32) {
+        self.size
+    }
+
+    /// The colour of its plate, where it needs one.
+    pub fn plate(&self) -> Option<Hsla> {
+        let ([r, g, b], _) = self.plate?;
+        Some(rgb(u32::from_be_bytes([0, r, g, b])).into())
+    }
+
     pub fn draw(&self) -> Div {
         let (width, height) = self.size;
         div()

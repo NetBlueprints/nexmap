@@ -16,6 +16,7 @@ use nexmap_export::{
 };
 use nexmap_model::LocationKind;
 use nexmap_plan::{colour::ColourBy, sites::Level};
+use nexmap_running::plan::Arranged;
 
 use super::{
     bits::{field, menu, mono, quiet, remark, resting, segments, stepper, toggle},
@@ -46,7 +47,7 @@ impl ExportWindow {
         let c = &self.choices;
         let page = kind == Kind::Pdf
             || kind == Kind::InstallPacket
-            || (kind == Kind::RackDrawing && c.rack_picture == RackPicture::Pdf);
+            || (matches!(kind, Kind::RackDrawing | Kind::Plan) && c.rack_picture == RackPicture::Pdf);
         match kind {
             Kind::Diagram => {
                 let types = [(Picture::Png, "PNG"), (Picture::Jpg, "JPG"), (Picture::Svg, "SVG")];
@@ -56,7 +57,7 @@ impl ExportWindow {
                         .into_any_element(),
                 );
             }
-            Kind::RackDrawing => {
+            Kind::RackDrawing | Kind::Plan => {
                 let types = [(RackPicture::Pdf, "PDF"), (RackPicture::Png, "PNG"), (RackPicture::Svg, "SVG")];
                 let choose = Self::pick(cx, |c, v| c.rack_picture = v);
                 out.push(
@@ -97,6 +98,9 @@ impl ExportWindow {
         if drawn {
             self.diagram_options(&mut out, cx);
             out.extend(self.rack_gear(cx));
+        }
+        if kind == Kind::Plan {
+            self.plan_options(&mut out, cx);
         }
         if kind == Kind::RackDrawing {
             out.push(
@@ -150,7 +154,7 @@ impl ExportWindow {
             );
         }
         let sized = (kind == Kind::Diagram && c.picture != Picture::Svg)
-            || (kind == Kind::RackDrawing && c.rack_picture == RackPicture::Png)
+            || (matches!(kind, Kind::RackDrawing | Kind::Plan) && c.rack_picture == RackPicture::Png)
             || (kind == Kind::InstallPacket && c.packet_png)
             || kind == Kind::Package;
         if sized {
@@ -322,6 +326,39 @@ impl ExportWindow {
             choose(on, window, cx);
         };
         Some(toggle("addresses", NAME, self.choices.addresses, cx, choose).into_any_element())
+    }
+
+    fn plan_options(&self, out: &mut Vec<AnyElement>, cx: &Context<Self>) {
+        let c = &self.choices;
+        let ways = [(Arranged::ByMachine, "By machine"), (Arranged::ByNeed, "By need")];
+        let choose = Self::pick(cx, |c, v| c.arranged = v);
+        out.push(
+            field("Arranged", segments("arranged", "Arranged", &ways, c.arranged, cx, choose), cx)
+                .into_any_element(),
+        );
+        if c.rack_picture != RackPicture::Pdf {
+            let grounds = [(Ground::White, "White"), (Ground::Dark, "Dark"), (Ground::Clear, "None")];
+            let choose = Self::pick(cx, |c, v| c.ground = v);
+            out.push(
+                field("Background", segments("ground", "Background", &grounds, c.ground, cx, choose), cx)
+                    .into_any_element(),
+            );
+        }
+        out.push(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1p5()
+                .child(eyebrow("Show", cx))
+                .child(toggle("names", "Names", c.labels, cx, Self::pick(cx, |c, v| c.labels = v)))
+                .when(!c.labels, |el| {
+                    el.child(quiet(
+                        "Each thing says only what kind it is. Addresses, ports, places and your own pictures are left out.",
+                        cx,
+                    ))
+                })
+                .into_any_element(),
+        );
     }
 
     fn package_options(&self, out: &mut Vec<AnyElement>, cx: &Context<Self>) {

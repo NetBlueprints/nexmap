@@ -40,6 +40,17 @@ It is about the drawing only. An interactive page tells a device's address when 
 
 Every rack from the front and the back, as PDF, PNG or SVG. **The back**, **Patch cables** and **Names** can be left out. A key names the [kinds of cable](rack-cabling.md#kinds-of-cable) that are drawn. Notes, title blocks and legends come along. A cable that goes from the front of one device to the back of another is on both sides, and ends in a ring where it goes through. Cables between racks are left out of the drawing. They are in the cable list. Racks on a wall hang at their height when there are several, and one drawn alone hangs nearer the floor, so that it is larger. Racks in rooms come [room by room](rack-areas.md#print-it). **Include** takes one room or one rack only.
 
+### Lifelines
+
+What runs on your machines, once you have [written it down](services.md). It is offered only then.
+
+| Choice | Values |
+| --- | --- |
+| **File type** | PDF, PNG or SVG. A PDF of a large design has everything on the first page, then pages for each place that can be read, then a list of the services. |
+| **Arranged** | [By machine or by need](services.md#by-machine-or-by-need) |
+| **Background** | White, Dark or None, for a picture |
+| **Names** | Off, each thing says only what kind it is. Names of machines, services and people, addresses, ports, places, your own pictures and your logo are left out, and so is the list. |
+
 ## Document
 
 ### PDF
@@ -73,7 +84,7 @@ One web page that anyone can open, pan, zoom and search, without NexMap and with
 
 ### Documentation
 
-The design as built: inventory, addresses, ports, racks, rules and findings. As a web page, which also prints well, or as Markdown for a wiki.
+The design as built: inventory, what runs here, addresses, ports, racks, rules and findings. As a web page, which also prints well, or as Markdown for a wiki.
 
 ### Install packet
 
@@ -94,6 +105,7 @@ These are CSV files. They open in any spreadsheet.
 | **Cables** | Every patch cable with both ends, their racks and rooms, colour, label, length, kind, modules and feed. The heading says `length_m` or `length_ft`, by your [settings](settings.md#canvas). |
 | **Power cords** | Which device plugs into which outlet |
 | **Power strips** | The load on every strip and UPS |
+| **Services** | Every service with its machine, address, ports, needs, backup and all else that is [written down](services.md#what-the-next-person-has-to-know) |
 | **Parts list** | What to order: one row for each make and model, each kind of module, and each kind and length of cable |
 
 A cell that a spreadsheet would run as a formula gets a quote mark in front, so that opening a list is safe. So does a part of a cell after a semicolon, a tab or a line break, because some spreadsheets begin a new cell there. NexMap takes the marks away again when you import the list.
@@ -107,7 +119,7 @@ A cell that a spreadsheet would run as a formula gets a quote mark in front, so 
 
 ### Handoff package
 
-Everything in one ZIP. A design that is only racks comes without the diagram and the links. Otherwise it is the project file, the diagram as SVG, PNG and PDF, the documentation, the lists, and a report of the checks. For racks it adds the drawing, the install packet, the rack lists and a list of the [rooms](rack-areas.md). **Starter configs** can be left out.
+Everything in one ZIP. A design that is only racks comes without the diagram and the links. Otherwise it is the project file, the diagram as SVG, PNG and PDF, the documentation, the lists, and a report of the checks. If something runs on your machines, it adds the plan as SVG and PDF and the list of services. For racks it adds the drawing, the install packet, the rack lists and a list of the [rooms](rack-areas.md). **Starter configs** can be left out.
 
 > [!WARNING]
 > Anyone with the package can open everything in it. If your project has a password, only the project file in it stays protected.

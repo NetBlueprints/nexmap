@@ -29,6 +29,8 @@ pub enum Choice {
     Template(&'static str),
     /// Show a device that is already there.
     Device(Id),
+    /// Show a service, or somebody who uses one.
+    Thing(Id),
     View(Id),
     Rack(Id),
     /// Keep a rule, read from what was typed.
@@ -291,6 +293,19 @@ impl Index {
                 )
             }));
             entries.extend(document.devices.iter().map(device));
+            let known = |s: &nexmap_model::Service| {
+                s.kind.as_deref().and_then(nexmap_services::find).map_or("", |k| k.name)
+            };
+            entries.extend(document.services.iter().map(|s| {
+                let also = format!("service {} {}", known(s), s.address.as_deref().unwrap_or_default());
+                let choice = Choice::Thing(s.id.clone());
+                Entry::new(choice, Group::Devices, Icon::Isometric, s.name.clone(), known(s), &also)
+            }));
+            entries.extend(document.people.iter().map(|p| {
+                let role = p.role.clone().unwrap_or_default();
+                let choice = Choice::Thing(p.id.clone());
+                Entry::new(choice, Group::Devices, Icon::People, p.name.clone(), role, "people team person")
+            }));
         }
         let mut this = Self { around, entries };
         this.add_projects();

@@ -53,6 +53,74 @@ fn port(device: &str, n: usize) -> Interface {
     }
 }
 
+fn target(kind: &TargetKind) -> Target {
+    let to = match kind {
+        TargetKind::Device => text("device-router"),
+        TargetKind::Service => text("service-host"),
+        _ => None,
+    };
+    Target { kind: kind.clone(), id: to.map(id), other: unknown("target") }
+}
+
+fn targets() -> Vec<Target> {
+    TargetKind::ALL.iter().map(target).collect()
+}
+
+fn need(owner: &str) -> Need {
+    Need {
+        id: id(format!("{owner}-need")),
+        any_of: targets(),
+        at_least: Some(2),
+        optional: Some(true),
+        role: text("database"),
+        notes: text("Only for the search"),
+        suggested: Some(true),
+        other: unknown("need"),
+    }
+}
+
+fn service(name: &str, runs_on: Vec<Target>, status: Lifecycle) -> Service {
+    Service {
+        id: id(format!("service-{name}")),
+        name: format!("The {name}"),
+        kind: text("virtual-machine"),
+        group: text("machines-virtual"),
+        picture_id: Some("sha256-service".into()),
+        runs_on,
+        device_id: Some(id("device-server")),
+        needs: vec![need(name)],
+        ports: Protocol::ALL
+            .iter()
+            .map(|protocol| ServicePort {
+                id: id(format!("{name}-{protocol}")),
+                port: Some(8000),
+                to: Some(8010),
+                inside: Some(80),
+                protocol: Some(protocol.clone()),
+                name: text("Pages"),
+                suggested: Some(true),
+                other: unknown("service port"),
+            })
+            .collect(),
+        address: text("https://host.example.net"),
+        network: text("Behind the proxy"),
+        subnet_id: Some(id("subnet-192.0.2.0/24")),
+        keepers: vec![id("person-team")],
+        data: text("/srv/data"),
+        data_on: targets(),
+        backup: text("Every night, kept for a month"),
+        backup_to: targets(),
+        start: text("Start the store first, then this."),
+        notes: text("Moved here in spring"),
+        version: text("4.2"),
+        image: text("registry.example.net/host:4.2"),
+        status: Some(status),
+        suggested: vec!["address".to_owned(), "a-later-field".to_owned()],
+        order: Some(2.),
+        other: unknown("service"),
+    }
+}
+
 fn part(device: &str, n: usize, kind: &PartKind) -> DevicePart {
     DevicePart {
         id: id(format!("{device}-part-{kind}")),
@@ -114,6 +182,7 @@ fn device(n: usize, device_type: DeviceType) -> Device {
         rated_volts: Some(230.),
         rated_phases: Some(1),
         rated_watts: Some(3680.),
+        battery_wh: Some(432.),
         status: turn(Lifecycle::ALL, n),
         serial: Some(format!("SN-{n:04}")),
         asset_tag: Some(format!("TAG-{n:04}")),
@@ -369,6 +438,46 @@ pub fn maximal(name: &str) -> Document {
         })
         .collect();
 
+    let mut below = vec![target(&TargetKind::Device), target(&TargetKind::Internet)];
+    for (n, status) in Lifecycle::ALL.iter().enumerate() {
+        let name = if n == 0 { "host".to_owned() } else { format!("layer-{n}") };
+        doc.services.insert(service(&name, std::mem::take(&mut below), status.clone()));
+        below.push(Target {
+            kind: TargetKind::Service,
+            id: Some(id(format!("service-{name}"))),
+            other: unknown("target"),
+        });
+    }
+    doc.people = PersonKind::ALL
+        .iter()
+        .map(|kind| Person {
+            id: id(format!("person-{kind}")),
+            name: format!("The {kind}"),
+            kind: kind.clone(),
+            size: Some(12),
+            role: text("Keeps the lights on"),
+            contact: text("Extension 100"),
+            devices: vec![id("device-laptop")],
+            teams: vec![id("person-team")],
+            needs: vec![need(kind.as_str())],
+            location_id: Some(id("place-room")),
+            notes: text("Not on Fridays"),
+            order: Some(1.),
+            other: unknown("person"),
+        })
+        .collect();
+    doc.plugs = [Plug {
+        id: id("plug-1"),
+        device_id: id("device-router"),
+        into_id: Some(id("device-ups")),
+        outlet_id: Some(id("device-ups-port-0")),
+        supply_id: Some(id("device-router-part-supply")),
+        name: text("Circuit 3"),
+        other: unknown("plug"),
+    }]
+    .into_iter()
+    .collect();
+
     doc.invariants = vec!["no-spof".to_owned(), "a-later-rule".to_owned()];
     doc.custom_rules = RuleKind::ALL
         .iter()
@@ -388,7 +497,7 @@ pub fn maximal(name: &str) -> Document {
     doc.interfaces = kept("interfaces");
     let picture = |name: &str| json!({"id": name, "kind": "picture", "width": 1, "height": 1, "href": PIXEL});
     let mut assets = kept("assets");
-    assets.extend([picture("sha256-logo-light"), picture("sha256-logo-dark")]);
+    assets.extend([picture("sha256-logo-light"), picture("sha256-logo-dark"), picture("sha256-service")]);
     doc.assets = assets.into();
     doc.custom_fields = kept("customFields");
     doc.other = unknown("document");

@@ -25,6 +25,7 @@ pub mod redact;
 pub mod repair;
 pub mod resilience;
 pub mod rules_file;
+pub mod running;
 pub mod sites;
 pub mod subnets;
 pub mod templates;

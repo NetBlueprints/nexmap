@@ -598,7 +598,7 @@ fn by_place(doc: &Document, top: bool) -> Members {
 
 /// A place and everything it is in, outermost first. A loop in a damaged file ends
 /// the chain instead of hanging.
-pub(crate) fn location_chain<'a>(doc: &'a Document, id: &Id) -> Vec<&'a Location> {
+pub fn location_chain<'a>(doc: &'a Document, id: &Id) -> Vec<&'a Location> {
     let mut chain: Vec<&Location> = Vec::new();
     let mut seen = HashSet::new();
     let mut next = doc.locations.get(id.as_str());

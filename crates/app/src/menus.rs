@@ -3,31 +3,32 @@
 
 use gpui_kit::{Action, App, Global, Menu, MenuItem, OsAction, SystemMenuType};
 
-use crate::{editor as e, home as h, keys as k, palette::commands::Scope, rack, transfer};
+use crate::{editor as e, home as h, keys as k, palette::commands::Scope, rack, running as p, transfer};
 
 /// What is on screen, which decides what Undo in the menu undoes.
-struct Shown(Scope, bool);
+struct Shown(Scope, bool, bool);
 
 impl Global for Shown {}
 
 /// Shows the menus that suit what is on screen.
-pub fn show(scope: Scope, alone: bool, cx: &mut App) {
-    if cx.try_global::<Shown>().is_none_or(|shown| (shown.0, shown.1) != (scope, alone)) {
-        cx.set_global(Shown(scope, alone));
+pub fn show(scope: Scope, alone: bool, services: bool, cx: &mut App) {
+    if cx.try_global::<Shown>().is_none_or(|shown| (shown.0, shown.1, shown.2) != (scope, alone, services)) {
+        cx.set_global(Shown(scope, alone, services));
         refresh(cx);
     }
 }
 
 /// Makes the menus again, for when shortcuts have changed.
 pub fn refresh(cx: &mut App) {
-    let Some(Shown(scope, alone)) = cx.try_global::<Shown>() else { return };
-    let menus = menus(*scope, *alone);
+    let Some(Shown(scope, alone, services)) = cx.try_global::<Shown>() else { return };
+    let menus = menus(*scope, *alone, *services);
     cx.set_menus(menus);
 }
 
 /// The menus for one part of the app. What does not work there is left out, and so is what
-/// joins the two sides while a design has only one: `alone`.
-pub fn menus(scope: Scope, alone: bool) -> Vec<Menu> {
+/// joins the two sides while a design has only one: `alone`. `services` is whether what runs is
+/// offered at all.
+pub fn menus(scope: Scope, alone: bool, services: bool) -> Vec<Menu> {
     let item = |name: &'static str, action: Box<dyn Action>| MenuItem::Action {
         name: name.into(),
         action,
@@ -45,7 +46,8 @@ pub fn menus(scope: Scope, alone: bool) -> Vec<Menu> {
     };
     let rule = MenuItem::separator;
     let (diagram, racks) = (scope == Scope::Diagram, scope == Scope::Racks);
-    let design = diagram || racks;
+    let plan = scope == Scope::Plan;
+    let design = diagram || racks || plan;
 
     let app = vec![
         item("About NexMap", Box::new(k::ShowAbout)),
@@ -113,6 +115,17 @@ pub fn menus(scope: Scope, alone: bool) -> Vec<Menu> {
             known("Select All", Box::new(rack::SelectAll), OsAction::SelectAll),
             item("Find\u{2026}", Box::new(rack::Find)),
         ],
+        Scope::Plan => vec![
+            known("Undo", Box::new(p::Undo), OsAction::Undo),
+            known("Redo", Box::new(p::Redo), OsAction::Redo),
+            rule(),
+            known("Copy", Box::new(p::Copy), OsAction::Copy),
+            known("Paste", Box::new(p::Paste), OsAction::Paste),
+            item("Duplicate", Box::new(p::Duplicate)),
+            item("Rename", Box::new(p::Rename)),
+            item("Delete", Box::new(p::Delete)),
+            item("Find\u{2026}", Box::new(p::Find)),
+        ],
         _ => vec![
             known("Undo", Box::new(h::Undo), OsAction::Undo),
             known("Redo", Box::new(h::Redo), OsAction::Redo),
@@ -152,6 +165,18 @@ pub fn menus(scope: Scope, alone: bool) -> Vec<Menu> {
             rule(),
             item(if alone { "Add a Network Diagram" } else { "Diagram" }, Box::new(k::OpenDiagram)),
         ],
+        Scope::Plan => vec![
+            item("Fit to Window", Box::new(p::Fit)),
+            item("Zoom In", Box::new(p::ZoomIn)),
+            item("Zoom Out", Box::new(p::ZoomOut)),
+            rule(),
+            item("By Machine or by Need", Box::new(p::Turn)),
+            item("Library", Box::new(p::ToggleLibrary)),
+            item("Details", Box::new(p::TogglePanel)),
+            rule(),
+            item("Diagram", Box::new(k::OpenDiagram)),
+            item("Racks", Box::new(k::OpenRacks)),
+        ],
         _ => vec![
             item("Overview", Box::new(h::ShowOverview)),
             item("All Projects", Box::new(h::ShowProjects)),
@@ -159,6 +184,9 @@ pub fn menus(scope: Scope, alone: bool) -> Vec<Menu> {
             item("Trash", Box::new(h::ShowTrash)),
         ],
     };
+    if (diagram || racks) && services {
+        view.push(item(crate::running::name(), Box::new(k::OpenServices)));
+    }
     if design {
         view.extend([
             rule(),
@@ -234,6 +262,17 @@ pub fn menus(scope: Scope, alone: bool) -> Vec<Menu> {
             ]);
         }
         all.push(Menu::new("Rack").items(items));
+    }
+    if plan {
+        all.push(Menu::new("Services").items([
+            item("Add a Service\u{2026}", Box::new(p::AddService)),
+            item("Add People", Box::new(p::AddPeople)),
+            item("Paste a Compose File\u{2026}", Box::new(p::ReadCompose)),
+            item("Join\u{2026}", Box::new(p::JoinTool)),
+            item("Move to\u{2026}", Box::new(p::MoveTo)),
+            rule(),
+            item("What Stops If\u{2026}?", Box::new(p::WhatStops)),
+        ]));
     }
     all.push(
         Menu::new("Window").items([item("Minimise", Box::new(k::Minimise)), item("Zoom", Box::new(k::Zoom))]),

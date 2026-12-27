@@ -586,15 +586,16 @@ rusty-fork	0.3.1	MIT/Apache-2.0	Jason Lingle	205
 ryu	1.0.23	Apache-2.0 OR BSL-1.0	David Tolnay	57 237
 safe_arch	0.7.4	Zlib OR Apache-2.0 OR MIT	Lokathor	28 238 239
 same-file	1.0.6	Unlicense/MIT	Andrew Gallant	240
-schannel	0.1.31	MIT	Steven Fackler, Steffen Butzer	241
-schemars	1.2.3	MIT	Graham Esau	242
-schemars_derive	1.2.3	MIT	Graham Esau	242
+saphyr-parser	0.4.1	MIT OR Apache-2.0	Ethiraric, David Aguilar, Yuheng Chen	241
+schannel	0.1.31	MIT	Steven Fackler, Steffen Butzer	242
+schemars	1.2.3	MIT	Graham Esau	243
+schemars_derive	1.2.3	MIT	Graham Esau	243
 scoped-tls	1.0.1	MIT/Apache-2.0	Alex Crichton	33
-scopeguard	1.2.0	MIT OR Apache-2.0	bluss	243
+scopeguard	1.2.0	MIT OR Apache-2.0	bluss	244
 seahash	4.1.0	MIT	ticki, Tom Almeida	
-security-framework	3.7.0	MIT OR Apache-2.0	Steven Fackler, Kornel	244
-security-framework-sys	2.17.0	MIT OR Apache-2.0	Steven Fackler, Kornel	244
-self_cell	1.3.0	Apache-2.0 OR GPL-2.0-only	Lukas Bergdoll	28 245
+security-framework	3.7.0	MIT OR Apache-2.0	Steven Fackler, Kornel	245
+security-framework-sys	2.17.0	MIT OR Apache-2.0	Steven Fackler, Kornel	245
+self_cell	1.3.0	Apache-2.0 OR GPL-2.0-only	Lukas Bergdoll	28 246
 semver	1.0.28	MIT OR Apache-2.0	David Tolnay	2
 serde	1.0.230	MIT OR Apache-2.0	Erick Tryzelaar, David Tolnay	2
 serde-saphyr	1.3.0	MIT OR Apache-2.0		2
@@ -605,73 +606,73 @@ serde_derive_internals	0.30.0	MIT OR Apache-2.0	Erick Tryzelaar, David Tolnay	2
 serde_json	1.0.157	MIT OR Apache-2.0		2
 serde_repr	0.1.21	MIT OR Apache-2.0	David Tolnay	2
 serde_spanned	0.6.9	MIT OR Apache-2.0		14
-serde_urlencoded	0.7.1	MIT/Apache-2.0	Anthony Ramine	246
-sha1_smol	1.0.1	BSD-3-Clause	Armin Ronacher	247
+serde_urlencoded	0.7.1	MIT/Apache-2.0	Anthony Ramine	247
+sha1_smol	1.0.1	BSD-3-Clause	Armin Ronacher	248
 sha2	0.11.3	MIT OR Apache-2.0	RustCrypto Developers	165
-shellexpand	3.1.2	MIT/Apache-2.0	Vladimir Matveev, Ian Jackson	248
-signal-hook-registry	1.4.9	MIT OR Apache-2.0	Michal 'vorner' Vaner, Masaki Hara	249
-simd-adler32	0.3.10	MIT	Marvin Countryman	250
+shellexpand	3.1.2	MIT/Apache-2.0	Vladimir Matveev, Ian Jackson	249
+signal-hook-registry	1.4.9	MIT OR Apache-2.0	Michal 'vorner' Vaner, Masaki Hara	250
+simd-adler32	0.3.10	MIT	Marvin Countryman	251
 simd_cesu8	1.2.1	Apache-2.0 OR MIT	Sean C. Roach	2
-simd_helpers	0.1.1	MIT	Luca Barbato	251
+simd_helpers	0.1.1	MIT	Luca Barbato	252
 simdutf8	0.1.5	MIT OR Apache-2.0	Hans Kratz	93
 similar	2.7.0	Apache-2.0	Armin Ronacher, Pierre-Étienne Meunier, Brandon Williams	28
-simplecss	0.2.2	Apache-2.0 OR MIT		252
+simplecss	0.2.2	Apache-2.0 OR MIT		253
 siphasher	1.0.6	MIT OR Apache-2.0	Frank Denis	2
 skrifa	0.40.0	MIT OR Apache-2.0		102
 skrifa	0.44.0	MIT OR Apache-2.0		103
 skrifa	0.50.0	MIT OR Apache-2.0		103
-slab	0.4.12	MIT	Carl Lerche	253
-slotmap	1.1.1	Zlib	Orson Peters	254
-smallvec	1.16.7	MIT OR Apache-2.0	The Servo Project Developers	255
+slab	0.4.12	MIT	Carl Lerche	254
+slotmap	1.1.1	Zlib	Orson Peters	255
+smallvec	1.16.7	MIT OR Apache-2.0	The Servo Project Developers	256
 smol	2.0.2	Apache-2.0 OR MIT	Stjepan Glavina	2
 smol_str	0.3.7	MIT OR Apache-2.0	Aleksey Kladov, Lukas Wirth	2
 socket2	0.6.7	MIT OR Apache-2.0	Alex Crichton, Thomas de Zeeuw	33
-spin	0.10.1	MIT	Mathijs van de Nes, John Ericson, Joshua Barretto	256
-spin	0.9.9	MIT	Mathijs van de Nes, John Ericson, Joshua Barretto	256
+spin	0.10.1	MIT	Mathijs van de Nes, John Ericson, Joshua Barretto	257
+spin	0.9.9	MIT	Mathijs van de Nes, John Ericson, Joshua Barretto	257
 spirv	0.4.0+sdk-1.4.341.0	Apache-2.0	Lei Zhang	
-sqlite-wasm-rs	0.7.1	MIT	Spxg	257
-stable_deref_trait	1.2.1	MIT OR Apache-2.0	Robert Grosse	258
-static_assertions	1.1.0	MIT OR Apache-2.0	Nikolai Vazquez	259
+sqlite-wasm-rs	0.7.1	MIT	Spxg	258
+stable_deref_trait	1.2.1	MIT OR Apache-2.0	Robert Grosse	259
+static_assertions	1.1.0	MIT OR Apache-2.0	Nikolai Vazquez	260
 str_indices	0.4.4	MIT OR Apache-2.0	Nathan Vegdahl	93
-strict-num	0.1.1	MIT	Yevhenii Reizner	260
+strict-num	0.1.1	MIT	Yevhenii Reizner	261
 string_cache	0.8.9	MIT OR Apache-2.0	The Servo Project Developers	61
-strum	0.28.0	MIT	Peter Glotfelty	261
-strum_macros	0.28.0	MIT	Peter Glotfelty	261
-subtle	2.6.1	BSD-3-Clause	Isis Lovecruft, Henry de Valence	262
+strum	0.28.0	MIT	Peter Glotfelty	262
+strum_macros	0.28.0	MIT	Peter Glotfelty	262
+subtle	2.6.1	BSD-3-Clause	Isis Lovecruft, Henry de Valence	263
 svg_fmt	0.4.5	MIT/Apache-2.0	Nicolas Silva	
-svgtypes	0.16.2	Apache-2.0 OR MIT		263
-swash	0.2.11	Apache-2.0 OR MIT	Chad Brokaw	264
+svgtypes	0.16.2	Apache-2.0 OR MIT		264
+swash	0.2.11	Apache-2.0 OR MIT	Chad Brokaw	265
 syn	2.0.119	MIT OR Apache-2.0	David Tolnay	2
 syn	3.0.10	MIT OR Apache-2.0	David Tolnay	2
 sync_wrapper	1.0.3	Apache-2.0	Actyx AG	57
-synstructure	0.14.0	MIT	Nika Layzell	265
-sys-locale	0.3.2	MIT OR Apache-2.0	1Password	266
-sysinfo	0.31.4	MIT	Guillaume Gomez	267
-system-configuration	0.8.0	MIT OR Apache-2.0	Mullvad VPN	268
-system-configuration-sys	0.6.0	MIT OR Apache-2.0	Mullvad VPN	268
+synstructure	0.14.0	MIT	Nika Layzell	266
+sys-locale	0.3.2	MIT OR Apache-2.0	1Password	267
+sysinfo	0.31.4	MIT	Guillaume Gomez	268
+system-configuration	0.8.0	MIT OR Apache-2.0	Mullvad VPN	269
+system-configuration-sys	0.6.0	MIT OR Apache-2.0	Mullvad VPN	269
 taffy	0.16.1	MIT	Alice Cecile, Johnathan Kelley, Nico Burns	
-target-features	0.1.6	MIT OR Apache-2.0	Caleb Zulawski	269
-tauri-winrt-notification	0.8.1	MIT OR Apache-2.0	allenbenz, Tauri Programme within The Commons Conservancy	270
-tempfile	3.27.0	MIT OR Apache-2.0	Steven Allen, The Rust Project Developers, Ashley Mannix, Jason White	271
+target-features	0.1.6	MIT OR Apache-2.0	Caleb Zulawski	270
+tauri-winrt-notification	0.8.1	MIT OR Apache-2.0	allenbenz, Tauri Programme within The Commons Conservancy	271
+tempfile	3.27.0	MIT OR Apache-2.0	Steven Allen, The Rust Project Developers, Ashley Mannix, Jason White	272
 tendril	0.4.3	MIT/Apache-2.0	Keegan McAllister, Simon Sapin, Chris Morgan	109
 termcolor	1.4.1	Unlicense OR MIT	Andrew Gallant	7
 thiserror	1.0.69	MIT OR Apache-2.0	David Tolnay	2
 thiserror	2.0.24	MIT OR Apache-2.0	David Tolnay	2
 thiserror-impl	1.0.69	MIT OR Apache-2.0	David Tolnay	2
 thiserror-impl	2.0.24	MIT OR Apache-2.0	David Tolnay	2
-tiff	0.11.3	MIT	The image-rs Developers	272
-time	0.3.55	MIT OR Apache-2.0	Jacob Pratt, Time contributors	273
-time-core	0.1.9	MIT OR Apache-2.0	Jacob Pratt, Time contributors	273
-time-macros	0.2.32	MIT OR Apache-2.0	Jacob Pratt, Time contributors	273
+tiff	0.11.3	MIT	The image-rs Developers	273
+time	0.3.55	MIT OR Apache-2.0	Jacob Pratt, Time contributors	274
+time-core	0.1.9	MIT OR Apache-2.0	Jacob Pratt, Time contributors	274
+time-macros	0.2.32	MIT OR Apache-2.0	Jacob Pratt, Time contributors	274
 tiny-keccak	2.0.2	CC0-1.0	debris	58
-tiny-skia	0.12.0	BSD-3-Clause	Yevhenii Reizner	274
-tiny-skia-path	0.12.0	BSD-3-Clause	Yevhenii Reizner	274
+tiny-skia	0.12.0	BSD-3-Clause	Yevhenii Reizner	275
+tiny-skia-path	0.12.0	BSD-3-Clause	Yevhenii Reizner	275
 tinystr	0.8.5	Unicode-3.0	The ICU4X Project Developers	137
-tinytemplate	1.2.1	Apache-2.0 OR MIT	Brook Heisler	275
-tinyvec	1.13.3	Zlib OR Apache-2.0 OR MIT	Lokathor	28 2 276
-tokio	1.55.0	MIT	Tokio Contributors	278
-tokio-rustls	0.26.6	MIT OR Apache-2.0		277
-tokio-util	0.7.20	MIT	Tokio Contributors	278
+tinytemplate	1.2.1	Apache-2.0 OR MIT	Brook Heisler	276
+tinyvec	1.13.3	Zlib OR Apache-2.0 OR MIT	Lokathor	28 2 277
+tokio	1.55.0	MIT	Tokio Contributors	279
+tokio-rustls	0.26.6	MIT OR Apache-2.0		278
+tokio-util	0.7.20	MIT	Tokio Contributors	279
 toml	0.8.23	MIT OR Apache-2.0		14
 toml_datetime	0.6.11	MIT OR Apache-2.0		14
 toml_datetime	1.1.3+spec-1.1.0	MIT OR Apache-2.0		14
@@ -679,20 +680,20 @@ toml_edit	0.22.27	MIT OR Apache-2.0		14
 toml_edit	0.25.22+spec-1.1.0	MIT OR Apache-2.0		14
 toml_parser	1.1.7+spec-1.1.0	MIT OR Apache-2.0		14
 toml_write	0.1.2	MIT OR Apache-2.0		14
-tower	0.5.3	MIT	Tower Maintainers	280
-tower-http	0.6.11	MIT	Tower Maintainers	279
-tower-layer	0.3.3	MIT	Tower Maintainers	280
-tower-service	0.3.3	MIT	Tower Maintainers	280
-tracing	0.1.45	MIT	Eliza Weisman, Tokio Contributors	281
-tracing-attributes	0.1.32	MIT	Tokio Contributors, Eliza Weisman, David Barsky	281
-tracing-core	0.1.37	MIT	Tokio Contributors	281
+tower	0.5.3	MIT	Tower Maintainers	281
+tower-http	0.6.11	MIT	Tower Maintainers	280
+tower-layer	0.3.3	MIT	Tower Maintainers	281
+tower-service	0.3.3	MIT	Tower Maintainers	281
+tracing	0.1.45	MIT	Eliza Weisman, Tokio Contributors	282
+tracing-attributes	0.1.32	MIT	Tokio Contributors, Eliza Weisman, David Barsky	282
+tracing-core	0.1.37	MIT	Tokio Contributors	282
 triomphe	0.1.17	MIT OR Apache-2.0	Manish Goregaokar, The Servo Project Developers	15
-try-lock	0.2.5	MIT	Sean McArthur	282
-ttf-parser	0.25.1	MIT OR Apache-2.0	Caleb Maclennan, Laurenz Stampfl, Yevhenii Reizner, خالد حسني (Khaled Hosny)	263
+try-lock	0.2.5	MIT	Sean McArthur	283
+ttf-parser	0.25.1	MIT OR Apache-2.0	Caleb Maclennan, Laurenz Stampfl, Yevhenii Reizner, خالد حسني (Khaled Hosny)	264
 typed-path	0.13.0	MIT OR Apache-2.0	Chip Senkbeil	2
-typenum	1.20.1	MIT OR Apache-2.0		283
-uds_windows	1.2.1	MIT	Azure IoT Edge Devs, Harald Hoyer	284
-unarray	0.1.4	MIT OR Apache-2.0		285
+typenum	1.20.1	MIT OR Apache-2.0		284
+uds_windows	1.2.1	MIT	Azure IoT Edge Devs, Harald Hoyer	285
+unarray	0.1.4	MIT OR Apache-2.0		286
 unicase	2.10.0	MIT OR Apache-2.0	Sean McArthur	136
 unicode-bidi	0.3.18	MIT OR Apache-2.0	The Servo Project Developers	115
 unicode-id	0.3.7	MIT OR Apache-2.0	Boshen, erick.tryzelaar, kwantam, Manish Goregaokar	115
@@ -702,26 +703,26 @@ unicode-normalization	0.1.26	(MIT OR Apache-2.0) AND Unicode-3.0	kwantam, Manish
 unicode-properties	0.1.3	MIT/Apache-2.0	Charles Lew, Manish Goregaokar	115
 unicode-script	0.5.9	MIT OR Apache-2.0	Manish Goregaokar	15
 unicode-segmentation	1.14.0	MIT OR Apache-2.0	kwantam, Manish Goregaokar	115
-unicode-vo	0.1.0	MIT/Apache-2.0	Evgeniy Reizner	252
+unicode-vo	0.1.0	MIT/Apache-2.0	Evgeniy Reizner	253
 unicode-width	0.2.3	MIT OR Apache-2.0	kwantam, Manish Goregaokar	115
-universal-hash	0.6.1	MIT OR Apache-2.0	RustCrypto Developers	286
-untrusted	0.9.0	ISC	Brian Smith	287
-ureq	3.6.0	MIT OR Apache-2.0	Martin Algesten, Jacob Hoffman-Andrews	289
-ureq-proto	0.7.2	MIT OR Apache-2.0	Martin Algesten	28 288
+universal-hash	0.6.1	MIT OR Apache-2.0	RustCrypto Developers	287
+untrusted	0.9.0	ISC	Brian Smith	288
+ureq	3.6.0	MIT OR Apache-2.0	Martin Algesten, Jacob Hoffman-Andrews	290
+ureq-proto	0.7.2	MIT OR Apache-2.0	Martin Algesten	28 289
 url	2.5.9	MIT OR Apache-2.0	The rust-url developers	73
 usvg	0.49.0	Apache-2.0 OR MIT		225
 utf-8	0.7.6	MIT OR Apache-2.0	Simon Sapin	2
 utf8-zero	0.8.1	MIT OR Apache-2.0	Simon Sapin, Martin Algesten	2
 utf8_iter	1.1.0	Apache-2.0 OR MIT	Henri Sivonen	81
-utf8parse	0.2.2	Apache-2.0 OR MIT	Joe Wilm, Christian Duerr	290
+utf8parse	0.2.2	Apache-2.0 OR MIT	Joe Wilm, Christian Duerr	291
 utf_types	1.0.0	Apache-2.0 OR MIT	Henri Sivonen	81
-uuid	1.30.0	Apache-2.0 OR MIT		291
+uuid	1.30.0	Apache-2.0 OR MIT		292
 uuid-rng-internal	1.30.0	Apache-2.0 OR MIT	uuid-rs contributors	
-v_frame	0.3.9	BSD-2-Clause	Luca Barbato	292
+v_frame	0.3.9	BSD-2-Clause	Luca Barbato	293
 wait-timeout	0.2.1	MIT/Apache-2.0	Alex Crichton	33
 waker-fn	1.2.0	Apache-2.0 OR MIT	Stjepan Glavina	2
 walkdir	2.5.1	Unlicense/MIT	Andrew Gallant	7
-want	0.3.2	MIT	Sean McArthur	293
+want	0.3.2	MIT	Sean McArthur	294
 wasi	0.11.1+wasi-snapshot-preview1	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT	The Cranelift Project Developers	2
 wasip2	1.0.4+wasi-0.2.12	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT		2
 wasm-bindgen	0.2.130	MIT OR Apache-2.0	The wasm-bindgen Developers	33
@@ -731,18 +732,18 @@ wasm-bindgen-macro-support	0.2.130	MIT OR Apache-2.0	The wasm-bindgen Developers
 wasm-bindgen-shared	0.2.130	MIT OR Apache-2.0	The wasm-bindgen Developers	33
 wasm-streams	0.4.2	MIT OR Apache-2.0	Mattias Buelens	2
 wasm_thread	0.3.3	Apache-2.0 OR MIT	Jurgis Balciunas	2
-wayland-backend	0.3.17	MIT	Elinor Berger	294
-wayland-client	0.31.15	MIT	Elinor Berger	294
-wayland-cursor	0.31.14	MIT	Elinor Berger	294
-wayland-protocols	0.32.13	MIT	Elinor Berger	294
-wayland-protocols-plasma	0.3.12	MIT	Elinor Berger	294
-wayland-protocols-wlr	0.3.12	MIT	Elinor Berger	294
-wayland-scanner	0.31.11	MIT	Elinor Berger	294
-wayland-sys	0.31.11	MIT	Elinor Berger	294
+wayland-backend	0.3.17	MIT	Elinor Berger	295
+wayland-client	0.31.15	MIT	Elinor Berger	295
+wayland-cursor	0.31.14	MIT	Elinor Berger	295
+wayland-protocols	0.32.13	MIT	Elinor Berger	295
+wayland-protocols-plasma	0.3.12	MIT	Elinor Berger	295
+wayland-protocols-wlr	0.3.12	MIT	Elinor Berger	295
+wayland-scanner	0.31.11	MIT	Elinor Berger	295
+wayland-sys	0.31.11	MIT	Elinor Berger	295
 web-sys	0.3.107	MIT OR Apache-2.0	The wasm-bindgen Developers	33
-web-time	1.1.0	MIT OR Apache-2.0		295
-webpki-root-certs	1.0.12	CDLA-Permissive-2.0		296
-weezl	0.1.12	MIT OR Apache-2.0	The image-rs Developers	297
+web-time	1.1.0	MIT OR Apache-2.0		296
+webpki-root-certs	1.0.12	CDLA-Permissive-2.0		297
+weezl	0.1.12	MIT OR Apache-2.0	The image-rs Developers	298
 wgpu	31.0.1	MIT OR Apache-2.0		175
 wgpu-core	31.0.1	MIT OR Apache-2.0		175
 wgpu-core-deps-apple	31.0.1	MIT OR Apache-2.0		175
@@ -754,129 +755,129 @@ wgpu-hal	31.0.1	MIT OR Apache-2.0		175
 wgpu-naga-bridge	31.0.1	MIT OR Apache-2.0		175
 wgpu-sync	31.0.1	MIT OR Apache-2.0		175
 wgpu-types	31.0.1	MIT OR Apache-2.0		175
-which	8.0.7	MIT	Harry Fei	298
+which	8.0.7	MIT	Harry Fei	299
 wide	0.7.33	Zlib OR Apache-2.0 OR MIT	Lokathor	239
-winapi	0.3.9	MIT/Apache-2.0	Peter Atashian	299
+winapi	0.3.9	MIT/Apache-2.0	Peter Atashian	300
 winapi-i686-pc-windows-gnu	0.4.0	MIT/Apache-2.0	Peter Atashian	
 winapi-util	0.1.11	Unlicense OR MIT	Andrew Gallant	240
 winapi-x86_64-pc-windows-gnu	0.4.0	MIT/Apache-2.0	Peter Atashian	
-windows	0.57.0	MIT OR Apache-2.0	Microsoft	301
-windows	0.61.3	MIT OR Apache-2.0	Microsoft	301
-windows	0.62.2	MIT OR Apache-2.0		301
-windows-capture	1.5.0	MIT	NiiightmareXD	300
-windows-collections	0.2.0	MIT OR Apache-2.0		301
-windows-collections	0.3.2	MIT OR Apache-2.0		301
-windows-core	0.57.0	MIT OR Apache-2.0	Microsoft	301
-windows-core	0.61.2	MIT OR Apache-2.0	Microsoft	301
-windows-core	0.62.2	MIT OR Apache-2.0		301
-windows-future	0.2.1	MIT OR Apache-2.0		301
-windows-future	0.3.2	MIT OR Apache-2.0		301
-windows-implement	0.57.0	MIT OR Apache-2.0	Microsoft	301
-windows-implement	0.60.2	MIT OR Apache-2.0		301
-windows-interface	0.57.0	MIT OR Apache-2.0	Microsoft	301
-windows-interface	0.59.3	MIT OR Apache-2.0		301
-windows-link	0.1.3	MIT OR Apache-2.0	Microsoft	301
-windows-link	0.100.0	MIT OR Apache-2.0		301
-windows-link	0.101.0	MIT OR Apache-2.0		301
-windows-link	0.2.1	MIT OR Apache-2.0		301
-windows-numerics	0.2.0	MIT OR Apache-2.0		301
-windows-numerics	0.3.1	MIT OR Apache-2.0		301
-windows-registry	0.101.0	MIT OR Apache-2.0		301
-windows-registry	0.6.1	MIT OR Apache-2.0		301
-windows-result	0.1.2	MIT OR Apache-2.0	Microsoft	301
-windows-result	0.101.0	MIT OR Apache-2.0		301
-windows-result	0.3.4	MIT OR Apache-2.0	Microsoft	301
-windows-result	0.4.1	MIT OR Apache-2.0		301
-windows-strings	0.101.0	MIT OR Apache-2.0		301
-windows-strings	0.4.2	MIT OR Apache-2.0	Microsoft	301
-windows-strings	0.5.1	MIT OR Apache-2.0		301
-windows-sys	0.101.0	MIT OR Apache-2.0		301
-windows-sys	0.48.0	MIT OR Apache-2.0	Microsoft	301
-windows-sys	0.52.0	MIT OR Apache-2.0	Microsoft	301
-windows-sys	0.61.2	MIT OR Apache-2.0		301
-windows-targets	0.48.5	MIT OR Apache-2.0	Microsoft	301
-windows-targets	0.52.6	MIT OR Apache-2.0	Microsoft	301
-windows-threading	0.1.0	MIT OR Apache-2.0	Microsoft	301
-windows-threading	0.2.1	MIT OR Apache-2.0		301
-windows-version	0.1.7	MIT OR Apache-2.0		301
-windows_aarch64_gnullvm	0.48.5	MIT OR Apache-2.0	Microsoft	301
-windows_aarch64_gnullvm	0.52.6	MIT OR Apache-2.0	Microsoft	301
-windows_aarch64_msvc	0.48.5	MIT OR Apache-2.0	Microsoft	301
-windows_aarch64_msvc	0.52.6	MIT OR Apache-2.0	Microsoft	301
-windows_i686_gnu	0.48.5	MIT OR Apache-2.0	Microsoft	301
-windows_i686_gnu	0.52.6	MIT OR Apache-2.0	Microsoft	301
-windows_i686_gnullvm	0.52.6	MIT OR Apache-2.0	Microsoft	301
-windows_i686_msvc	0.48.5	MIT OR Apache-2.0	Microsoft	301
-windows_i686_msvc	0.52.6	MIT OR Apache-2.0	Microsoft	301
-windows_x86_64_gnu	0.48.5	MIT OR Apache-2.0	Microsoft	301
-windows_x86_64_gnu	0.52.6	MIT OR Apache-2.0	Microsoft	301
-windows_x86_64_gnullvm	0.48.5	MIT OR Apache-2.0	Microsoft	301
-windows_x86_64_gnullvm	0.52.6	MIT OR Apache-2.0	Microsoft	301
-windows_x86_64_msvc	0.48.5	MIT OR Apache-2.0	Microsoft	301
-windows_x86_64_msvc	0.52.6	MIT OR Apache-2.0	Microsoft	301
+windows	0.57.0	MIT OR Apache-2.0	Microsoft	302
+windows	0.61.3	MIT OR Apache-2.0	Microsoft	302
+windows	0.62.2	MIT OR Apache-2.0		302
+windows-capture	1.5.0	MIT	NiiightmareXD	301
+windows-collections	0.2.0	MIT OR Apache-2.0		302
+windows-collections	0.3.2	MIT OR Apache-2.0		302
+windows-core	0.57.0	MIT OR Apache-2.0	Microsoft	302
+windows-core	0.61.2	MIT OR Apache-2.0	Microsoft	302
+windows-core	0.62.2	MIT OR Apache-2.0		302
+windows-future	0.2.1	MIT OR Apache-2.0		302
+windows-future	0.3.2	MIT OR Apache-2.0		302
+windows-implement	0.57.0	MIT OR Apache-2.0	Microsoft	302
+windows-implement	0.60.2	MIT OR Apache-2.0		302
+windows-interface	0.57.0	MIT OR Apache-2.0	Microsoft	302
+windows-interface	0.59.3	MIT OR Apache-2.0		302
+windows-link	0.1.3	MIT OR Apache-2.0	Microsoft	302
+windows-link	0.100.0	MIT OR Apache-2.0		302
+windows-link	0.101.0	MIT OR Apache-2.0		302
+windows-link	0.2.1	MIT OR Apache-2.0		302
+windows-numerics	0.2.0	MIT OR Apache-2.0		302
+windows-numerics	0.3.1	MIT OR Apache-2.0		302
+windows-registry	0.101.0	MIT OR Apache-2.0		302
+windows-registry	0.6.1	MIT OR Apache-2.0		302
+windows-result	0.1.2	MIT OR Apache-2.0	Microsoft	302
+windows-result	0.101.0	MIT OR Apache-2.0		302
+windows-result	0.3.4	MIT OR Apache-2.0	Microsoft	302
+windows-result	0.4.1	MIT OR Apache-2.0		302
+windows-strings	0.101.0	MIT OR Apache-2.0		302
+windows-strings	0.4.2	MIT OR Apache-2.0	Microsoft	302
+windows-strings	0.5.1	MIT OR Apache-2.0		302
+windows-sys	0.101.0	MIT OR Apache-2.0		302
+windows-sys	0.48.0	MIT OR Apache-2.0	Microsoft	302
+windows-sys	0.52.0	MIT OR Apache-2.0	Microsoft	302
+windows-sys	0.61.2	MIT OR Apache-2.0		302
+windows-targets	0.48.5	MIT OR Apache-2.0	Microsoft	302
+windows-targets	0.52.6	MIT OR Apache-2.0	Microsoft	302
+windows-threading	0.1.0	MIT OR Apache-2.0	Microsoft	302
+windows-threading	0.2.1	MIT OR Apache-2.0		302
+windows-version	0.1.7	MIT OR Apache-2.0		302
+windows_aarch64_gnullvm	0.48.5	MIT OR Apache-2.0	Microsoft	302
+windows_aarch64_gnullvm	0.52.6	MIT OR Apache-2.0	Microsoft	302
+windows_aarch64_msvc	0.48.5	MIT OR Apache-2.0	Microsoft	302
+windows_aarch64_msvc	0.52.6	MIT OR Apache-2.0	Microsoft	302
+windows_i686_gnu	0.48.5	MIT OR Apache-2.0	Microsoft	302
+windows_i686_gnu	0.52.6	MIT OR Apache-2.0	Microsoft	302
+windows_i686_gnullvm	0.52.6	MIT OR Apache-2.0	Microsoft	302
+windows_i686_msvc	0.48.5	MIT OR Apache-2.0	Microsoft	302
+windows_i686_msvc	0.52.6	MIT OR Apache-2.0	Microsoft	302
+windows_x86_64_gnu	0.48.5	MIT OR Apache-2.0	Microsoft	302
+windows_x86_64_gnu	0.52.6	MIT OR Apache-2.0	Microsoft	302
+windows_x86_64_gnullvm	0.48.5	MIT OR Apache-2.0	Microsoft	302
+windows_x86_64_gnullvm	0.52.6	MIT OR Apache-2.0	Microsoft	302
+windows_x86_64_msvc	0.48.5	MIT OR Apache-2.0	Microsoft	302
+windows_x86_64_msvc	0.52.6	MIT OR Apache-2.0	Microsoft	302
 winnow	0.7.15	MIT		2
 winnow	1.0.5	MIT		2
-wio	0.2.2	MIT/Apache-2.0	Peter Atashian	302
+wio	0.2.2	MIT/Apache-2.0	Peter Atashian	303
 wit-bindgen	0.57.1	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT	Alex Crichton	2
 writeable	0.6.4	Unicode-3.0	The ICU4X Project Developers	137
 x11	2.21.0	MIT	daggerbot, Erle Pereira, AltF02	2
-x11rb	0.13.2	MIT OR Apache-2.0	Uli Schlachter, Eduardo Sánchez Muñoz, notgull	303
-x11rb-protocol	0.13.2	MIT OR Apache-2.0	Uli Schlachter, Eduardo Sánchez Muñoz, notgull	303
-xcb	1.7.1	MIT	Remi Thebault	304
-xcursor	0.3.12	MIT	Samuele Esposito	305
-xkbcommon	0.8.0	MIT	Remi THEBAULT	306
-xkbcommon	0.9.0	MIT	Remi THEBAULT	306
-xkeysym	0.2.1	MIT OR Apache-2.0 OR Zlib	John Nunley	307
+x11rb	0.13.2	MIT OR Apache-2.0	Uli Schlachter, Eduardo Sánchez Muñoz, notgull	304
+x11rb-protocol	0.13.2	MIT OR Apache-2.0	Uli Schlachter, Eduardo Sánchez Muñoz, notgull	304
+xcb	1.7.1	MIT	Remi Thebault	305
+xcursor	0.3.12	MIT	Samuele Esposito	306
+xkbcommon	0.8.0	MIT	Remi THEBAULT	307
+xkbcommon	0.9.0	MIT	Remi THEBAULT	307
+xkeysym	0.2.1	MIT OR Apache-2.0 OR Zlib	John Nunley	308
 xml5ever	0.18.1	MIT OR Apache-2.0	The xml5ever project developers	130
-xmlwriter	0.1.0	MIT	Evgeniy Reizner	308
+xmlwriter	0.1.0	MIT	Evgeniy Reizner	309
 xxhash-rust	0.8.21	BSL-1.0	Douman	237
-y4m	0.8.0	MIT	Kagami Hiiragi	309
-yazi	0.2.2	Apache-2.0 OR MIT	Chad Brokaw	264
-yeslogic-fontconfig-sys	6.0.2	MIT	Austin Bonander, The Servo Project Developers, YesLogic Pty. Ltd.	310
+y4m	0.8.0	MIT	Kagami Hiiragi	310
+yazi	0.2.2	Apache-2.0 OR MIT	Chad Brokaw	265
+yeslogic-fontconfig-sys	6.0.2	MIT	Austin Bonander, The Servo Project Developers, YesLogic Pty. Ltd.	311
 yoke	0.8.4	Unicode-3.0	Manish Goregaokar	137
 yoke-derive	0.8.4	Unicode-3.0	Manish Goregaokar	137
-zbus	5.19.0	MIT	Zeeshan Ali Khan	311
-zbus	6.8.0	MIT	Zeeshan Ali Khan	311
+zbus	5.19.0	MIT	Zeeshan Ali Khan	312
+zbus	6.8.0	MIT	Zeeshan Ali Khan	312
 zbus-lockstep	0.5.2	MIT	Luuk van der Duim, Tait Hoyem<tait@tait.tech>	2
 zbus-lockstep-macros	0.5.2	MIT	Luuk van der Duim	2
-zbus_macros	5.19.0	MIT	Marc-André Lureau, Zeeshan Ali Khan	311
-zbus_macros	6.8.0	MIT	Marc-André Lureau, Zeeshan Ali Khan	311
-zbus_names	4.3.5	MIT	Zeeshan Ali Khan	311
-zbus_utils	6.2.0	MIT	Zeeshan Ali Khan, turbocooler	311
-zbus_xml	5.2.1	MIT	Zeeshan Ali Khan	311
-zcheapstr	1.4.0	MIT	Zeeshan Ali Khan	312
+zbus_macros	5.19.0	MIT	Marc-André Lureau, Zeeshan Ali Khan	312
+zbus_macros	6.8.0	MIT	Marc-André Lureau, Zeeshan Ali Khan	312
+zbus_names	4.3.5	MIT	Zeeshan Ali Khan	312
+zbus_utils	6.2.0	MIT	Zeeshan Ali Khan, turbocooler	312
+zbus_xml	5.2.1	MIT	Zeeshan Ali Khan	312
+zcheapstr	1.4.0	MIT	Zeeshan Ali Khan	313
 zed-font-kit	0.14.1-zed	MIT OR Apache-2.0	Patrick Walton	2
 zed-font-kit	0.3.0	MIT OR Apache-2.0	Patrick Walton	2
-zed-scap	0.3.0	MIT	Siddharth, Pranav	313
-zed-xim	0.3.0	MIT	Riey	314
+zed-scap	0.3.0	MIT	Siddharth, Pranav	314
+zed-xim	0.3.0	MIT	Riey	315
 zed-xim-ctext	0.3.0	MIT	Riey	
 zed-xim-parser	0.3.0	MIT	Riey	
-zeno	0.3.3	Apache-2.0 OR MIT	Chad Brokaw	264
-zerocopy	0.8.66	BSD-2-Clause OR Apache-2.0 OR MIT		315
-zerocopy-derive	0.8.66	BSD-2-Clause OR Apache-2.0 OR MIT		315
+zeno	0.3.3	Apache-2.0 OR MIT	Chad Brokaw	265
+zerocopy	0.8.66	BSD-2-Clause OR Apache-2.0 OR MIT		316
+zerocopy-derive	0.8.66	BSD-2-Clause OR Apache-2.0 OR MIT		316
 zerofrom	0.1.8	Unicode-3.0	The ICU4X Project Developers	137
 zerofrom-derive	0.1.8	Unicode-3.0	Manish Goregaokar	137
-zeroize	1.9.2	Apache-2.0 OR MIT	The RustCrypto Project Developers	316
+zeroize	1.9.2	Apache-2.0 OR MIT	The RustCrypto Project Developers	317
 zeroize_derive	1.5.0	Apache-2.0 OR MIT	The RustCrypto Project Developers	4
 zerotrie	0.2.5	Unicode-3.0	The ICU4X Project Developers	137
 zerovec	0.11.9	Unicode-3.0	The ICU4X Project Developers	137
 zerovec-derive	0.11.7	Unicode-3.0	Manish Goregaokar	137
-zgvariant	2.0.0	MIT	Zeeshan Ali Khan	317
-zgvariant_derive	2.0.0	MIT	Zeeshan Ali Khan	317
-zip	9.10.1	MIT	Mathijs van de Nes, Marli Frost, Ryan Levick, Chris Hennick	256
-zlib-rs	0.6.10	Zlib		318
+zgvariant	2.0.0	MIT	Zeeshan Ali Khan	318
+zgvariant_derive	2.0.0	MIT	Zeeshan Ali Khan	318
+zip	9.10.1	MIT	Mathijs van de Nes, Marli Frost, Ryan Levick, Chris Hennick	257
+zlib-rs	0.6.10	Zlib		319
 zmij	1.0.23	MIT	David Tolnay	2
-zocket	0.2.1	MIT	Zeeshan Ali Khan	319
-zoter	0.3.0	MIT	Zeeshan Ali Khan	320
-zruntime	0.2.5	MIT	Zeeshan Ali Khan	321
-zstd	0.14.6	BSD-3-Clause	Alexandre Bury	322
-zstd-safe	8.5.0	BSD-3-Clause	Alexandre Bury	322
-zstd-sys	2.2.1+zstd.1.6.0	BSD-3-Clause AND BSD-2-Clause	Alexandre Bury	322 323 324
-zune-core	0.5.6	MIT OR Apache-2.0 OR Zlib		325
-zune-inflate	0.2.56	MIT OR Apache-2.0 OR Zlib		325
-zune-jpeg	0.5.19	MIT OR Apache-2.0 OR Zlib	caleb	325
-zvariant	5.15.1	MIT	Zeeshan Ali Khan	311
-zvariant_derive	5.15.1	MIT	Zeeshan Ali Khan	311
+zocket	0.2.1	MIT	Zeeshan Ali Khan	320
+zoter	0.3.0	MIT	Zeeshan Ali Khan	321
+zruntime	0.2.5	MIT	Zeeshan Ali Khan	322
+zstd	0.14.6	BSD-3-Clause	Alexandre Bury	323
+zstd-safe	8.5.0	BSD-3-Clause	Alexandre Bury	323
+zstd-sys	2.2.1+zstd.1.6.0	BSD-3-Clause AND BSD-2-Clause	Alexandre Bury	323 324 325
+zune-core	0.5.6	MIT OR Apache-2.0 OR Zlib		326
+zune-inflate	0.2.56	MIT OR Apache-2.0 OR Zlib		326
+zune-jpeg	0.5.19	MIT OR Apache-2.0 OR Zlib	caleb	326
+zvariant	5.15.1	MIT	Zeeshan Ali Khan	312
+zvariant_derive	5.15.1	MIT	Zeeshan Ali Khan	312
 zvariant_utils	4.2.0	MIT	Zeeshan Ali Khan, turbocooler	2
 %%
 Copyright (c) 2016-2018 The gimli Developers
@@ -9070,6 +9071,16 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
+%%
+Code up to and including commit `da52a68615f2ecdd6b7e4567019f280c433c1521` is licensed by Chen Yuheng under either of:
+  - [Apache License, Version 2.0](.licenses/ChenYuheng-Apache) (http://www.apache.org/licenses/LICENSE-2.0)
+  - [MIT License](./licenses/ChenYuheng-MIT) (http://opensource.org/licenses/MIT)
+
+Code modifications starting with commit `1d71a23b151dcc12b289d0f06d8207dd9c764216` (included) are licenced by Ethiraric under either of:
+  - [Apache License, Version 2.0](.licenses/Ethiraric-Apache) (http://www.apache.org/licenses/LICENSE-2.0)
+  - [MIT License](./licenses/Ethiraric-MIT) (http://opensource.org/licenses/MIT)
+
+Redistributions of this Work must include licenses of both Chen Yuheng and Ethiraric.
 %%
 Copyright (c) 2015 steffengy
 Portions of `src/link.rs` copyright (c) Microsoft Corporation.

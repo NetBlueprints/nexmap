@@ -6,7 +6,7 @@ use std::fmt;
 use gpui_kit::Action;
 use nexmap_art::Icon;
 
-use crate::{editor as e, home as h, keys as k, rack, transfer};
+use crate::{editor as e, home as h, keys as k, rack, running as p, transfer};
 
 /// Where an action works.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -16,12 +16,15 @@ pub enum Scope {
     Home,
     Diagram,
     Racks,
+    /// What runs on the machines.
+    Plan,
     /// Formatted text, while it has the keyboard.
     Writing,
 }
 
 impl Scope {
-    pub const ALL: [Self; 5] = [Self::Everywhere, Self::Diagram, Self::Racks, Self::Home, Self::Writing];
+    pub const ALL: [Self; 6] =
+        [Self::Everywhere, Self::Diagram, Self::Racks, Self::Plan, Self::Home, Self::Writing];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -29,6 +32,7 @@ impl Scope {
             Self::Home => "Project library",
             Self::Diagram => "Diagram",
             Self::Racks => "Racks",
+            Self::Plan => crate::running::name(),
             Self::Writing => "While writing",
         }
     }
@@ -107,11 +111,13 @@ commands! {
         "Save" Save Project "write file store" => k::Save;
         "New project" NewFile Nothing "create blank template start" => k::NewProject;
         "New network diagram" Topology Nothing "create project blank template start draw" => k::NewDiagram;
+        "New project of what runs" Isometric Nothing "create services docker virtual machines containers lifelines start" => k::NewServices;
         "New rack design" Rack Nothing "create project cabinet template start server room" => k::NewRackDesign;
         "Find the mistake: a guided example" Star Nothing "learn tutorial help first steps start practice lesson" => k::StartExample;
         "Open a file" FolderOpen Nothing "load import nexmap" => k::OpenFile;
         "Go to the project library" ArrowLeft Project "home all projects close back" => k::GoHome;
         "Go to the diagram" Topology Project "network designer switch" => k::OpenDiagram;
+        "Go to what runs here" Isometric Project "services plan docker virtual machines what stops if dependencies switch" => k::OpenServices;
         "Go to the racks" Rack Project "rack designer cabinet switch" => k::OpenRacks;
         "Present" Fullscreen Project "presentation full screen slideshow show read-only" => k::Present;
         "Topology outline" Docs Project "text list screen reader accessibility read summary" => k::ShowOutline;
@@ -131,7 +137,7 @@ commands! {
         "Turn motion on or off" Play Nothing "animations animation effects moving fade reduce calm still accessibility" => k::ToggleMotion;
         "Full screen" Maximise Nothing "window" => k::ToggleFullScreen;
         "Take the tour" Star Nothing "learn tutorial help first steps welcome show me around onboarding" => k::TakeTour;
-        "Tour of what's new" Star Nothing "learn tutorial help changes version motion animations" => k::TourNews;
+        "Tour of what's new" Star Nothing "learn tutorial help changes version motion animations services lifelines" => k::TourNews;
         "Read the guide" External Nothing "manual documentation help how to browser website" => k::ReadGuide;
         "Keyboard shortcuts" Keyboard Nothing "keys help cheat sheet hotkeys" => k::ShowShortcuts;
         "Glossary" Docs Nothing "help words meaning terms dictionary" => k::ShowGlossary;
@@ -333,6 +339,38 @@ commands! {
         "Half width while placing" Measure Keyboard "" => rack::ToggleHalf;
         "Put down what is in the hand" Check Keyboard "place mount" => rack::Confirm;
         "Step back or clear the selection" Close Keyboard "escape cancel" => rack::Cancel;
+    }
+    Plan "Plan" {
+        "Undo" Undo Nothing "back" => p::Undo;
+        "Redo" Redo Nothing "again" => p::Redo;
+        "Add a service" Plus Nothing "new insert docker container virtual machine program what runs" => p::AddService;
+        "Add people" People Nothing "team person user who uses" => p::AddPeople;
+        "Paste a Compose file" Import Nothing "docker compose yaml yml import containers" => p::ReadCompose;
+        "What stops if\u{2026}?" StressTest Nothing "impact failure outage simulate break depends" => p::WhatStops;
+        "Say that one thing needs another" Connect Nothing "join tool depends dependency connect" => p::JoinTool;
+        "By machine or by need" Blueprint Nothing "arrange arrangement turn layout" => p::Turn;
+        "See it as rooms" Isometric Nothing "playful place house office cat accident view" => p::ToRooms;
+        "See it as a plan" Blueprint Nothing "professional document view back" => p::ToPlan;
+        "Unplug, or plug in again" Power Keyboard "rooms pull cable cord" => p::Unplug;
+        "Find anything here" Search Nothing "search service address port" => p::Find;
+        "Rename" Edit Nothing "name title" => p::Rename;
+        "Move to another machine" ArrowRight Nothing "run on host migrate" => p::MoveTo;
+        "Copy" Copy Nothing "clipboard" => p::Copy;
+        "Paste" Paste Nothing "clipboard insert" => p::Paste;
+        "Make another like it" Duplicate Nothing "copy again" => p::Duplicate;
+        "Delete" Trash Nothing "remove" => p::Delete;
+        "Show where the machine is drawn" Topology Nothing "diagram rack device" => p::ShowDrawn;
+        "Fit to window" Fit Nothing "zoom everything" => p::Fit;
+        "Zoom in" ZoomIn Nothing "bigger" => p::ZoomIn;
+        "Zoom out" ZoomOut Nothing "smaller" => p::ZoomOut;
+        "Show or hide the library" SidebarLeft Nothing "panel services sidebar" => p::ToggleLibrary;
+        "Show or hide the details" SidebarRight Nothing "panel inspector sidebar" => p::TogglePanel;
+        "Go to the thing above" ChevronUp Keyboard "" => p::Up;
+        "Go to the thing below" ChevronDown Keyboard "" => p::Down;
+        "Go to the thing at the left" ArrowLeft Keyboard "" => p::Left;
+        "Go to the thing at the right" ArrowRight Keyboard "" => p::Right;
+        "Open the menu of what is chosen" More Keyboard "context right click" => p::OpenMenu;
+        "Step back or clear the selection" Close Keyboard "escape cancel put back" => p::PutBack;
     }
     Home "Home" {
         "Search the library" Search Keyboard "find palette" => h::Search;

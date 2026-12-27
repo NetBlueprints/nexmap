@@ -1,0 +1,46 @@
+//! A design as a plan: machines with what runs on them, standing on their power and their
+//! line, and the people who use it. It is worked out from the document each time, so there
+//! is nothing here to keep in step.
+//!
+//! What is laid out and what is changed is here. Drawing it is for the app and for the
+//! exports.
+
+mod ask;
+mod chain;
+mod change;
+mod design;
+mod section;
+
+pub use ask::{Ask, Moment, Weights, advice};
+pub use change::{
+    Joined, Offer, accept, accept_all, add_people, add_service, can_carry, change_need, decline, join,
+    move_to, offers, or, part, plug,
+};
+pub use design::{Design, Gap, Is, Key, Need, Thing, kind_name, purpose, purpose_of};
+pub use section::{ALONE, FOOT, HOST, Leg, Part, ROW, Sheet, Spot, WIDE, lay_some};
+
+/// The page a design is laid out for, whatever the window is, so that things stay in place.
+pub const PAGE: (f32, f32) = (860., 716.);
+
+/// How a plan is arranged.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Arranged {
+    /// By where things stand.
+    #[default]
+    ByMachine,
+    /// By what needs what.
+    ByNeed,
+}
+
+/// Lays a design out.
+pub fn lay(design: &Design, arranged: Arranged, page: (f32, f32)) -> Sheet {
+    match arranged {
+        Arranged::ByMachine => section::lay(design, page),
+        Arranged::ByNeed => chain::lay(design, page),
+    }
+}
+
+/// The heading over the first of a group, when it is arranged by need.
+pub fn heading(design: &Design, thing: usize) -> &'static str {
+    chain::head(design, thing)
+}

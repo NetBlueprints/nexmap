@@ -37,6 +37,30 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   **Allow** is now called **Full**, and **Reduce** is called **Subtle**.
 - **Tour of what's new**, and **Show me** in **What's new**, go through all three in a small sample.
 
+### Lifelines: what runs on your machines
+
+- **Lifelines**, the third side of a project: which services run on which machine, what each
+  needs, and who uses it. It begins from the machines you have drawn or put in racks.
+- **Add a service by typing**. NexMap knows several hundred, with their usual ports and needs,
+  and suggests them. Nothing counts until you keep it. Containers run on Docker, Docker on a
+  virtual machine, and that on a host.
+- **What stops if…?** shows what goes with a machine, a service, a battery or the line to the
+  internet, when, who notices, what would help, and in which order to bring things back.
+- **By machine** or **by need**, whichever answers the question.
+- **Rooms** shows the same design as a house, with its racks, its people and what runs on a shelf.
+  The cat finds the power strip, a digger meets the fibre, and you see who notices. A way to
+  prevent it can be tried and kept.
+- **Its own short tour**, a way to start a project with it, and services and people in search.
+  A switch in the settings hides all of it. A presentation has a slide of the plan and of the
+  rooms.
+- **Paste a Docker Compose file**, and look at what it holds before anything is added.
+  Passwords and settings in it are neither read nor kept.
+- Room for what is usually in one person's head: who looks after it, where its data is, how it
+  is backed up and how to start it.
+- **In exports**: the plan as a picture and as a PDF, a list of the services, and a part of the
+  documentation. Without names, nothing says whose it is.
+- **Nothing goes silently**: deleting a machine says first which services go with it.
+
 ### Fixed
 
 - In an empty library, the third way to start no longer runs out of a window of usual size.

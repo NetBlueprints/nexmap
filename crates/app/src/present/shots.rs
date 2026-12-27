@@ -2,7 +2,7 @@ use gpui_kit::{AnyView, App, AppContext as _, Window};
 use nexmap_model::{Camera, Document, Projection, View};
 use nexmap_plan::templates;
 
-use super::Presentation;
+use super::{Begin, Presentation};
 use crate::{frames::Shot, rack::hall};
 
 fn talk() -> Document {
@@ -39,7 +39,7 @@ pub fn shots() -> Vec<Shot> {
             let document = talk();
             cx.new(|cx| {
                 let seen = Some((1000., 700.));
-                let mut show = Presentation::new(&document, Projection::Flat, seen, None, cx);
+                let mut show = Presentation::new(&document, Projection::Flat, seen, &Begin::Diagram, cx);
                 show.go_to(step, cx);
                 show
             })
@@ -52,5 +52,16 @@ pub fn shots() -> Vec<Shot> {
     }
     shots.extend(Shot::both("present-small", 880., 600., at(0)));
     shots.extend(Shot::both("present-small-rack", 880., 600., at(3)));
+    let runs = |begin: Begin| {
+        move |_: &mut Window, cx: &mut App| -> AnyView {
+            cx.set_reduce_motion(true);
+            let document = nexmap_running::examples::office();
+            cx.new(|cx| Presentation::new(&document, Projection::Flat, None, &begin, cx)).into()
+        }
+    };
+    let plan = Begin::Plan(nexmap_running::plan::Arranged::ByMachine);
+    shots.extend(Shot::both("present-plan", 1600., 900., runs(plan.clone())));
+    shots.extend(Shot::both("present-plan-small", 880., 600., runs(plan)));
+    shots.extend(Shot::both("present-rooms", 1600., 900., runs(Begin::Rooms(0))));
     shots
 }

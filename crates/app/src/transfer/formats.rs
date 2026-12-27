@@ -25,6 +25,7 @@ use nexmap_export::{
     package::{self, PackageOptions},
     pages::{self, PageInfo, Pages, PdfOptions},
     racks::{self, ElevationOptions},
+    services::{self, PlanOptions},
     sheet::{Page, Paper},
     viewer,
 };
@@ -34,6 +35,7 @@ use nexmap_plan::{
     redact::{Dropped, RedactOptions, redact},
 };
 use nexmap_rack::{Fleet, joining::Colours, schedules::Scope as RackScope};
+use nexmap_running::plan::Arranged;
 
 use super::save::count;
 
@@ -58,11 +60,14 @@ pub enum Kind {
     Labels,
     Package,
     SafeCopy,
+    /// The plan of what runs, as a picture or a PDF.
+    Plan,
+    Services,
 }
 
 /// Kinds by what a person is after.
 pub const GROUPS: [(&str, &[Kind]); 5] = [
-    ("Picture", &[Kind::Diagram, Kind::RackDrawing]),
+    ("Picture", &[Kind::Diagram, Kind::RackDrawing, Kind::Plan]),
     ("Document", &[Kind::Pdf, Kind::Viewer, Kind::Documentation, Kind::InstallPacket]),
     (
         "Data",
@@ -75,6 +80,7 @@ pub const GROUPS: [(&str, &[Kind]); 5] = [
             Kind::PowerCords,
             Kind::PowerStrips,
             Kind::PartsList,
+            Kind::Services,
         ],
     ),
     ("For the gear", &[Kind::Configs, Kind::Labels]),
@@ -106,6 +112,8 @@ impl Kind {
             Self::Labels => "Labels",
             Self::Package => "Handoff package",
             Self::SafeCopy => "Safe copy",
+            Self::Plan => crate::running::name(),
+            Self::Services => "Services",
         }
     }
 
@@ -129,6 +137,8 @@ impl Kind {
             Self::Labels => "For cables, devices and patch panels, on sheets or tape.",
             Self::Package => "Everything about the project in one ZIP.",
             Self::SafeCopy => "The same design without its identity, to share with a vendor or a forum.",
+            Self::Plan => "What runs where, and what it needs, as a picture or for printing.",
+            Self::Services => "Every service with all that is written down about it, for a spreadsheet.",
         }
     }
 
@@ -152,6 +162,8 @@ impl Kind {
             Self::Labels => Icon::QrLabel,
             Self::Package => Icon::Archive,
             Self::SafeCopy => Icon::Redact,
+            Self::Plan => Icon::Isometric,
+            Self::Services => Icon::Server,
         }
     }
 
@@ -171,8 +183,20 @@ impl Kind {
             | Self::PowerCords
             | Self::PowerStrips
             | Self::PartsList => Cut::Racks,
-            Self::Documentation | Self::Rules | Self::Configs | Self::Package | Self::SafeCopy => Cut::Whole,
+            Self::Documentation
+            | Self::Rules
+            | Self::Configs
+            | Self::Package
+            | Self::SafeCopy
+            | Self::Plan
+            | Self::Services => Cut::Whole,
         }
+    }
+
+    /// Whether it is offered for this design. What runs on the machines is a thing of its
+    /// own, and stays out of the way of those who have written none of it down.
+    pub fn is_for(self, design: &Document) -> bool {
+        !matches!(self, Self::Plan | Self::Services) || !design.services.is_empty()
     }
 
     pub fn needs_racks(self) -> bool {
@@ -327,6 +351,8 @@ pub struct Choices {
     pub by_kind: Option<Colours>,
     /// The project's logo, where there is one.
     pub logo: bool,
+    /// Which way round the plan of what runs is.
+    pub arranged: Arranged,
 }
 
 impl Default for Choices {
@@ -376,6 +402,7 @@ impl Default for Choices {
             unit: LengthUnit::default(),
             by_kind: None,
             logo: true,
+            arranged: Arranged::ByMachine,
         }
     }
 }
@@ -457,6 +484,21 @@ impl Choices {
         }
     }
 
+    fn plan(&self) -> PlanOptions {
+        PlanOptions {
+            arranged: self.arranged,
+            names: self.labels,
+            ground: match self.ground {
+                Ground::White => Some([255; 3]),
+                Ground::Dark => Some(DARK),
+                Ground::Clear => None,
+            },
+            paper: self.paper,
+            date: self.date.clone(),
+            author: self.author.clone(),
+        }
+    }
+
     fn stamp(&self) -> Stamp {
         Stamp { date: self.date.clone(), author: self.author.clone() }
     }
@@ -508,7 +550,8 @@ impl Choices {
             | Kind::Viewer
             | Kind::Documentation
             | Kind::InstallPacket
-            | Kind::Package => design.has_logo(),
+            | Kind::Package
+            | Kind::Plan => design.has_logo(),
             _ => false,
         }
     }
@@ -516,7 +559,7 @@ impl Choices {
     /// Whether names are left out of the drawing. Whose it is goes with them.
     pub fn hides_names(&self) -> bool {
         match self.kind {
-            Kind::Diagram | Kind::Pdf => !self.labels,
+            Kind::Diagram | Kind::Pdf | Kind::Plan => !self.labels,
             Kind::RackDrawing => !self.names,
             _ => false,
         }
@@ -538,6 +581,7 @@ impl Choices {
             Kind::Diagram | Kind::Pdf | Kind::Viewer | Kind::Documentation | Kind::Configs => large,
             Kind::InstallPacket if self.packet_png => true,
             Kind::RackDrawing | Kind::InstallPacket => design.racks.len() > 12,
+            Kind::Plan => design.services.len() > 300,
             Kind::Labels => design.rack_cables.len() > 1500,
             _ => false,
         }
@@ -552,6 +596,12 @@ impl Choices {
             return Some(("There are no racks yet", "Add a rack in the rack designer. It will show here."));
         }
         match self.kind {
+            Kind::Plan | Kind::Services if design.services.is_empty() => {
+                Some(("Nothing runs here yet", "Add a service to a machine. It will show here."))
+            }
+            Kind::Diagram | Kind::Pdf | Kind::Viewer if !design.services.is_empty() && !design.is_drawn() => {
+                Some(("Nothing is on the diagram yet", "What runs on the machines has a picture of its own."))
+            }
             Kind::Diagram | Kind::Pdf | Kind::Viewer if !design.racks.is_empty() && !design.is_drawn() => {
                 Some((
                     "This design is only racks",
@@ -632,6 +682,15 @@ pub fn make(whole: &Document, choices: &Choices) -> Result<Export, String> {
         Kind::PowerCords => csv::power_cords(design, scope),
         Kind::PowerStrips => csv::power_sources(design, scope),
         Kind::PartsList => csv::bill_of_materials(design, scope, choices.unit),
+        Kind::Services => services::table(design),
+        Kind::Plan => {
+            let options = choices.plan();
+            match choices.rack_picture {
+                RackPicture::Png => services::png(design, &options, scale).map_err(words)?,
+                RackPicture::Svg => services::svg(design, &options),
+                RackPicture::Pdf => services::pdf(design, &options),
+            }
+        }
         Kind::Configs => config::all_configs(design, &choices.syntaxes).map_err(words)?,
         Kind::Labels => labels::pdf(design, &choices.job(design))
             .ok_or("There is nothing to label here. Pick another kind of label or another rack.")?,
@@ -767,6 +826,14 @@ pub fn preview(design: &Document) -> Result<Option<Shown>, String> {
     }
 }
 
+fn sketch_plan(design: &Document, choices: &Choices) -> Result<Shown, String> {
+    let options = choices.plan();
+    let view = services::draw(design, &options).view;
+    let scale = (PREVIEW / view.width.max(view.height).max(1.)).clamp(0.01, 2.);
+    let export = services::png(design, &options, scale).map_err(|e| e.to_string())?;
+    Shown::png(export.bytes).ok_or_else(|| "The preview could not be drawn.".into())
+}
+
 fn sketch_racks(design: &Document, choices: &Choices) -> Result<Shown, String> {
     let (reach, options) = (choices.covers(), choices.elevation());
     let view = racks::elevation(design, racked(&reach), &options).view;
@@ -840,6 +907,20 @@ pub fn view(whole: &Document, choices: &Choices) -> Result<View, String> {
                 caption: (paged && more).then_some("The first rack. Each has a page of its own."),
             }
         }
+        Kind::Plan if choices.rack_picture == RackPicture::Pdf => {
+            let (png, ratio, pages) =
+                services::preview(design, &choices.plan(), PREVIEW).map_err(|e| e.to_string())?;
+            View::Picture {
+                shown: Shown::png(png).ok_or("The preview could not be drawn.")?,
+                paper: Some(ratio as f32),
+                caption: (pages > 1).then_some(if choices.labels {
+                    "The first page. What is too small to read here has pages of its own, then a list."
+                } else {
+                    "The first page. What is too small to read here has pages of its own."
+                }),
+            }
+        }
+        Kind::Plan => View::Picture { shown: sketch_plan(design, choices)?, paper: None, caption: None },
         Kind::InstallPacket => {
             let (shown, paper) = rack_page(design, choices)?;
             let caption = Some("The first rack. Cables, power cords and outlets follow as tables.");
@@ -866,7 +947,8 @@ pub fn view(whole: &Document, choices: &Choices) -> Result<View, String> {
         | Kind::Cables
         | Kind::PowerCords
         | Kind::PowerStrips
-        | Kind::PartsList => {
+        | Kind::PartsList
+        | Kind::Services => {
             let export = make(design, choices)?;
             let (mut rows, total) = cells(&String::from_utf8_lossy(&export.bytes), ROWS + 1);
             if total <= 1 {
@@ -976,9 +1058,13 @@ fn contents(design: &Document, choices: &Choices) -> Vec<(SharedString, SharedSt
         ("documentation.html, .md".into(), "The design as built".into()),
         ("inventory.csv".into(), devices.into()),
     ];
-    if !document::is_only_racks(design) {
+    if package::has_diagram(design) {
         files.insert(1, ("diagram.svg, .png, .pdf".into(), "The diagram, as you set it here".into()));
         files.push(("links.csv".into(), count(design.links.len(), "link", "links").into()));
+    }
+    if !design.services.is_empty() {
+        let services = count(design.services.len(), "service", "services");
+        files.push(("services.csv, .svg, .pdf".into(), format!("{services}: a list and the plan").into()));
     }
     if !design.invariants.is_empty() || !design.custom_rules.is_empty() {
         files.push(("rules.csv".into(), "Your rules, and whether each holds".into()));
@@ -1065,7 +1151,7 @@ mod tests {
 
     #[test]
     fn every_kind_makes_a_file_and_a_view_or_says_why_not() {
-        for design in [office(), Document::new("Empty")] {
+        for design in [office(), nexmap_running::examples::office(), Document::new("Empty")] {
             for kind in Kind::all() {
                 let choices = Choices { kind, ..Default::default() };
                 let view = view(&design, &choices).unwrap_or_else(|e| panic!("{kind:?}: {e}"));
@@ -1138,13 +1224,26 @@ mod tests {
 
     #[test]
     fn the_package_listing_matches_what_the_engine_packs() {
-        let design = office();
-        let choices = Choices { kind: Kind::Package, ..Default::default() };
-        let made = make(&design, &choices).unwrap();
-        let text = String::from_utf8_lossy(&made.bytes).into_owned();
-        for (name, _) in contents(&design, &choices) {
-            let first = name.split(',').next().unwrap();
-            assert!(text.contains(first), "{first}");
+        let undrawn = {
+            let mut design = nexmap_running::examples::home();
+            let ids: Vec<Id> = design.devices.ids().cloned().collect();
+            ids.iter().for_each(|id| {
+                design.devices.update(id.as_str(), |d| (d.x, d.y) = (-9000., -9000.));
+            });
+            design
+        };
+        for design in [office(), nexmap_running::examples::office(), undrawn] {
+            let choices = Choices { kind: Kind::Package, scale: 1, ..Default::default() };
+            let made = make(&design, &choices).unwrap();
+            let text = String::from_utf8_lossy(&made.bytes).into_owned();
+            let listed = contents(&design, &choices);
+            for (name, _) in &listed {
+                let first = name.split(',').next().unwrap();
+                assert!(text.contains(first), "{first}");
+            }
+            for name in ["diagram.svg", "services.csv"] {
+                assert_eq!(text.contains(name), listed.iter().any(|(n, _)| n.starts_with(name)), "{name}");
+            }
         }
     }
 

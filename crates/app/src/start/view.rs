@@ -14,6 +14,7 @@ use nexmap_rack::{
     catalogue::RackKind,
     rooms::{self, Ready},
 };
+use nexmap_running::examples::Example;
 
 use super::{Back, Down, First, Last, Left, Making, Right, Up, art, last};
 use crate::{
@@ -44,6 +45,8 @@ enum Choice {
     Ready(Ready),
     Empty(&'static RackKind),
     EmptyRoom,
+    /// One that says what runs on its machines.
+    Runs(Example),
 }
 
 impl Choice {
@@ -56,6 +59,7 @@ impl Choice {
             Self::Ready(ready) => ready.label(),
             Self::Empty(kind) => rooms::plain_name(kind),
             Self::EmptyRoom => "Empty room",
+            Self::Runs(example) => example.name(),
         }
     }
 
@@ -63,7 +67,11 @@ impl Choice {
         match self {
             Self::Make(making) => making.about().into(),
             Self::Blank if making == Some(Making::Both) => "An empty drawing, and no racks yet.".into(),
+            Self::Blank if making == Some(Making::Services) => {
+                "No machines yet. Add them, or paste a Docker Compose file.".into()
+            }
             Self::Blank => "An empty drawing.".into(),
+            Self::Runs(example) => example.about().into(),
             Self::Guided => {
                 "A small office with one real mistake. Find it and put it right, in two minutes.".into()
             }
@@ -84,6 +92,8 @@ impl Choice {
             Self::Ready(ready) => format!("start-{}", ready.key()),
             Self::Empty(kind) => format!("start-{}", kind.key),
             Self::EmptyRoom => "start-empty-room".into(),
+            Self::Runs(Example::Home) => "start-runs-home".into(),
+            Self::Runs(Example::Office) => "start-runs-office".into(),
         }
     }
 }
@@ -112,6 +122,10 @@ fn groups(step: Option<Making>) -> Vec<Group> {
                 group(Some(FLAT), rooms::empty_brackets().into_iter().map(Choice::Empty).collect()),
                 group(Some("In several rooms"), sites.into_iter().map(Choice::Ready).collect()),
             ]
+        }
+        Some(Making::Services) => {
+            let ready = Example::ALL.into_iter().map(Choice::Runs);
+            vec![group(None, [Choice::Blank].into_iter().chain(ready).collect())]
         }
         Some(Making::Both) => {
             // The diagram is made from the cables, so one without any is no start for both.
@@ -215,6 +229,7 @@ impl Starts {
             Choice::Ready(ready) => ready.document(unit),
             Choice::Empty(kind) => rooms::empty_rack(kind),
             Choice::EmptyRoom => rooms::empty_room(),
+            Choice::Runs(example) => example.document(),
         };
         let making = if matches!(choice, Choice::Guided) { Making::Network } else { making };
         cx.emit(Chosen { document, making });
@@ -295,10 +310,10 @@ impl Starts {
     }
 
     fn render_question(&mut self, window: &Window, cx: &mut Context<Self>) -> Div {
-        self.rows = vec![vec![0, 1], vec![2], vec![3]];
+        self.rows = vec![vec![0, 1], vec![2], vec![3], vec![4]];
         let size = window.viewport_size();
         let small = size.width < px(960.) || size.height < px(700.);
-        let tall = (f32::from(size.height) - 482.).clamp(110., 270.);
+        let tall = (f32::from(size.height) - 536.).clamp(110., 270.);
         let muted = cx.theme().muted_foreground;
         let large = |this: &Self,
                      index: usize,
@@ -368,8 +383,27 @@ impl Starts {
             .child(div().flex_none().font_weight(FontWeight::MEDIUM).child(Making::Both.name()))
             .child(quiet(Making::Both.about(), cx).flex_1().min_w_0())
             .child(icon(Icon::ArrowRight).size(px(14.)).text_color(muted));
+        let services = self
+            .card(3, Choice::Make(Making::Services), window, cx)
+            .flex()
+            .items_center()
+            .gap_3()
+            .px_5()
+            .py_3()
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .justify_center()
+                    .w(px(57.))
+                    .text_color(muted)
+                    .child(icon(Icon::Isometric).size(px(17.))),
+            )
+            .child(div().flex_none().font_weight(FontWeight::MEDIUM).child(Making::Services.name()))
+            .child(quiet(Making::Services.about(), cx).flex_1().min_w_0())
+            .child(icon(Icon::ArrowRight).size(px(14.)).text_color(muted));
         let guided = self
-            .card(3, Choice::Guided, window, cx)
+            .card(4, Choice::Guided, window, cx)
             .flex()
             .items_center()
             .gap_3()
@@ -394,6 +428,7 @@ impl Starts {
             .gap_4()
             .child(div().flex().gap_4().child(network).child(racks))
             .child(both)
+            .child(services)
             .child(guided)
     }
 
@@ -422,7 +457,7 @@ impl Starts {
                 _ if slim => 8,
                 Making::Racks => 5,
                 Making::Network => 4,
-                Making::Both => 3,
+                Making::Both | Making::Services => 3,
             };
             let across = ((width - 40.) / (least + 12.)).floor().clamp(1., most as f32) as usize;
             // Two even rows read better than one with a straggler below it.
@@ -482,6 +517,7 @@ impl Starts {
             Making::Racks if short => 150.,
             Making::Racks => 196.,
             Making::Both => 150.,
+            Making::Services => 200.,
             Making::Network => 118.,
         };
         // Racks in one group share a scale, so their sizes can be compared.
@@ -517,6 +553,7 @@ impl Starts {
                         .child(icon(Icon::Validate).size(px(18.)).text_color(Tone::Bad.colour(cx))),
                 )
                 .into_any_element(),
+            Choice::Runs(example) => art::runs(example, cx),
             Choice::Blank | Choice::Make(_) => div()
                 .size_full()
                 .flex()
@@ -563,7 +600,7 @@ impl Render for Starts {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (border, muted) = (cx.theme().border, cx.theme().muted_foreground);
         let (title, about) = match self.step {
-            None => ("What would you like to make?", "You can add the other side to it whenever you like."),
+            None => ("What would you like to make?", "You can add another side to it whenever you like."),
             Some(Making::Network) => {
                 ("New network diagram", "Start empty, or from one that is close to yours.")
             }
@@ -572,6 +609,9 @@ impl Render for Starts {
             }
             Some(Making::Both) => {
                 ("New project with both", "The same gear stands in the racks and on the diagram.")
+            }
+            Some(Making::Services) => {
+                ("What runs on your machines", "Start empty, or from one that is close to yours.")
             }
         };
         let body = match self.step {
@@ -588,7 +628,11 @@ impl Render for Starts {
             .key_context("Starts")
             .w(px(if self.step.is_none() { 960. } else { 1100. }))
             .when(self.step.is_some(), |el| {
-                el.h(px(if self.step == Some(Making::Both) { 570. } else { 660. }))
+                el.h(px(match self.step {
+                    Some(Making::Both) => 570.,
+                    Some(Making::Services) => 400.,
+                    _ => 660.,
+                }))
             })
             .flex()
             .flex_col()
@@ -668,6 +712,10 @@ pub fn first(making: Making, place: crate::intro::Place, unit: LengthUnit) -> (D
         Place::DataCentre => "data-centre-row",
     };
     let document = match (making, rooms::room(room)) {
+        (Making::Services, _) => match place {
+            Place::Home | Place::Learning => Example::Home.document(),
+            _ => Example::Office.document(),
+        },
         (Making::Network, _) | (_, None) => crate::shell::starter(place),
         (Making::Racks, Some(room)) => room.document(unit),
         (Making::Both, Some(room)) => {

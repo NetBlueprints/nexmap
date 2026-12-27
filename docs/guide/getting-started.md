@@ -11,16 +11,17 @@ In about ten minutes you draw a small network, give it addresses, see what NexMa
    - **Network diagram**: what is connected to what. Choose this one now.
    - **Rack design**: gear in racks. See [Put a rack together](rack-designer.md).
    - **Both together**: one project with a diagram and racks that share the same gear.
+   - **Lifelines**: what runs on your machines, and what stops without them. See [What runs on your machines](services.md).
    - **New to NexMap?**: a small office with [one mistake to find](examples.md#new-to-nexmap-find-the-mistake), if you would rather try before you draw.
 3. Choose **Blank**. The others are [ready-made designs](examples.md) to change.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="images/start-dark.webp"><img src="images/start-light.webp" alt="The question What would you like to make, with two large choices, Network diagram and Rack design, and Both together and an example for beginners below them"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/start-dark.webp"><img src="images/start-light.webp" alt="The question What would you like to make, with two large choices, Network diagram and Rack design, and Both together, Lifelines and an example for beginners below them"></picture>
 
 An empty drawing opens. It is a file already, called Untitled, in your library folder.
 
-The arrow keys move between the choices, <kbd>Enter</kbd> chooses and <kbd>Backspace</kbd> goes back. What you made last is under the keyboard the next time. **New network diagram** and **New rack design** in [Search and commands](network-designer.md#search-for-anything) skip the question.
+The arrow keys move between the choices, <kbd>Enter</kbd> chooses and <kbd>Backspace</kbd> goes back. What you made last is under the keyboard the next time. **New network diagram**, **New rack design** and **New project of what runs** in [Search and commands](network-designer.md#search-for-anything) skip the question.
 
-You are not tied to your choice. The middle of the bar at the very top has **Add racks** or **Add a network diagram**, whenever you want the other side.
+You are not tied to your choice. The middle of the bar at the very top has **Add racks** or **Add a network diagram**, and **+ Lifelines**, whenever you want another side.
 
 4. Click the name at the top left and type `Harbour office`.
 

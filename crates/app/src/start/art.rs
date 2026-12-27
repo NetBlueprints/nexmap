@@ -9,11 +9,13 @@ use gpui_kit::{
 };
 use nexmap_art::{Detail, Device, Theme, VIEW, hex, model, model_svg_parts};
 use nexmap_engine::LengthUnit;
+use nexmap_export::services::{self, PlanOptions};
 use nexmap_plan::templates;
 use nexmap_rack::{
     catalogue::RackKind,
     rooms::{self, Ready},
 };
+use nexmap_running::examples::Example;
 
 use super::view::both_sides;
 use crate::{
@@ -57,6 +59,33 @@ fn drawn(key: (Of, &'static str), make: impl FnOnce() -> Option<Sketch>) -> AnyE
 /// The large picture of a rack design: a row of racks.
 pub fn hall(most: f64) -> AnyElement {
     rooms::room("data-centre-row").map_or_else(|| div().into_any_element(), |r| room(Ready::Room(r), most))
+}
+
+/// By name, and whether it is for a dark page. Nothing for one that could not be drawn.
+type Pictures = RefCell<HashMap<(&'static str, bool), Option<Arc<Image>>>>;
+
+thread_local! {
+    static RUNS: Pictures = RefCell::default();
+}
+
+/// The plan of an example that says what runs on its machines.
+pub fn runs(example: Example, cx: &App) -> AnyElement {
+    let dark = cx.theme().is_dark();
+    let made = || {
+        let ground = if dark { [0x17; 3] } else { [0xfa; 3] };
+        let options = PlanOptions { ground: Some(ground), ..PlanOptions::default() };
+        let made = services::png(&example.document(), &options, 0.8).ok()?;
+        Some(Arc::new(Image::from_bytes(ImageFormat::Png, made.bytes)))
+    };
+    let picture = RUNS.with_borrow_mut(|all| all.entry((example.name(), dark)).or_insert_with(made).clone());
+    div()
+        .size_full()
+        .p_2()
+        .flex()
+        .justify_center()
+        .overflow_hidden()
+        .children(picture.map(|image| img(image).h(px(184.)).object_fit(ObjectFit::Contain)))
+        .into_any_element()
 }
 
 /// A ready-made network.

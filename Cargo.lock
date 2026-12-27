@@ -4754,6 +4754,8 @@ dependencies = [
  "nexmap-picture",
  "nexmap-plan",
  "nexmap-rack",
+ "nexmap-running",
+ "nexmap-services",
  "nexmap-sound",
  "nexmap-update",
  "resvg",
@@ -4802,6 +4804,8 @@ dependencies = [
  "nexmap-picture",
  "nexmap-plan",
  "nexmap-rack",
+ "nexmap-running",
+ "nexmap-services",
  "pdf-writer",
  "qrcode",
  "resvg",
@@ -4837,8 +4841,10 @@ dependencies = [
  "nexmap-engine",
  "nexmap-model",
  "nexmap-picture",
+ "nexmap-services",
  "quick-xml 0.43.0",
  "regex",
+ "saphyr-parser",
  "serde",
  "serde_json",
  "thiserror 2.0.24",
@@ -4914,6 +4920,25 @@ dependencies = [
  "nexmap-model",
  "regex",
  "thiserror 2.0.24",
+]
+
+[[package]]
+name = "nexmap-running"
+version = "0.6.0"
+dependencies = [
+ "nexmap-art",
+ "nexmap-engine",
+ "nexmap-model",
+ "nexmap-plan",
+ "nexmap-rack",
+ "nexmap-services",
+]
+
+[[package]]
+name = "nexmap-services"
+version = "0.6.0"
+dependencies = [
+ "nexmap-model",
 ]
 
 [[package]]
@@ -6959,7 +6984,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -7019,6 +7044,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "93fc1dc3aaa9bfed95e02e6eadabb4baf7e3078b0bd1b4d7b6b0b68378900502"
 dependencies = [
  "winapi-util",
+]
+
+[[package]]
+name = "saphyr-parser"
+version = "0.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8af5472a0fd13242ab1e30a2ae6290d5b875a095dd17b21c26d01d556cf766bd"
+dependencies = [
+ "arraydeque",
+ "thiserror 2.0.24",
 ]
 
 [[package]]

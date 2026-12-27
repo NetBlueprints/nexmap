@@ -238,16 +238,19 @@ pub enum Kind {
     Network,
     Racks,
     Both,
+    /// What runs on the machines is what it is about.
+    Services,
 }
 
 impl Kind {
-    pub const ALL: [Self; 3] = [Self::Network, Self::Racks, Self::Both];
+    pub const ALL: [Self; 4] = [Self::Network, Self::Racks, Self::Both, Self::Services];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Network => "Network diagrams",
             Self::Racks => "Rack designs",
             Self::Both => "Both together",
+            Self::Services => crate::running::name(),
         }
     }
 
@@ -256,6 +259,7 @@ impl Kind {
             Self::Network => Icon::Topology,
             Self::Racks => Icon::Rack,
             Self::Both => Icon::Layers,
+            Self::Services => Icon::Isometric,
         }
     }
 
@@ -264,9 +268,11 @@ impl Kind {
     pub fn of(project: &Project) -> Option<Self> {
         let shape = project.shape?;
         Some(match shape.only().or(project.side).unwrap_or_default() {
+            // Whoever has machines there too was on that side last.
+            Side::Services if shape.services > 0 || shape.is_blank() => Self::Services,
             _ if shape.is_both() => Self::Both,
             Side::Racks => Self::Racks,
-            Side::Diagram => Self::Network,
+            Side::Diagram | Side::Services => Self::Network,
         })
     }
 }
@@ -281,6 +287,10 @@ pub fn holds(project: &Project) -> String {
         (Some(Kind::Racks), 0) => format!("{racks}, {devices}"),
         (Some(Kind::Racks), units) => format!("{racks}, {} used", count(units as usize, "unit")),
         (Some(Kind::Both), _) => format!("{devices}, {racks}"),
+        (Some(Kind::Services), _) => {
+            let services = project.shape.map_or(0, |s| s.services);
+            format!("{}, {devices}", count(services as usize, "service"))
+        }
         _ => devices,
     }
 }
@@ -674,12 +684,15 @@ mod tests {
                 (p.shape, p.counts, p.side) = (Some(shape), Some(Counts { devices, links, racks }), side);
             })
         };
-        let shape = |network, racks, units| Shape { network, racks, units };
+        let shape = |network, racks, units| Shape { network, racks, units, services: 0 };
         let seen = |p: Arc<Project>| (Kind::of(&p), holds(&p));
         let racks = made(shape(false, true, 41), (30, 0, 3), Some(Side::Diagram));
         assert_eq!(seen(racks), (Some(Kind::Racks), "3 racks, 41 units used".into()));
         let one = made(shape(false, true, 0), (0, 0, 1), None);
         assert_eq!(seen(one), (Some(Kind::Racks), "1 rack, empty".into()));
+        let runs = Shape { services: 9, ..shape(true, false, 0) };
+        let runs = made(runs, (3, 0, 0), Some(Side::Services));
+        assert_eq!(seen(runs), (Some(Kind::Services), "9 services, 3 devices".to_owned()));
         let network = made(shape(true, false, 0), (12, 11, 0), Some(Side::Racks));
         assert_eq!(seen(network), (Some(Kind::Network), "12 devices".into()));
         let both = made(shape(true, true, 9), (12, 11, 1), None);

@@ -36,6 +36,9 @@ pub struct Dropped {
     /// Objects from a newer version, which could contain anything.
     pub unknown: usize,
     pub rules: usize,
+    /// What runs on the machines says more about somebody than the machines do.
+    pub services: usize,
+    pub people: usize,
 }
 
 pub struct Redacted {
@@ -304,6 +307,7 @@ pub fn redact(doc: &Document, options: RedactOptions) -> Redacted {
             rated_volts: d.rated_volts,
             rated_phases: d.rated_phases,
             rated_watts: d.rated_watts,
+            battery_wh: d.battery_wh,
             status: d.status.as_ref().and_then(|v| known(v, Lifecycle::ALL)),
             z: d.z,
             group_id: d.group_id.as_ref().map(|g| groups.add(g)),
@@ -394,7 +398,12 @@ pub fn redact(doc: &Document, options: RedactOptions) -> Redacted {
         });
     }
 
-    let mut dropped = Dropped { rules: doc.invariants.len() + doc.custom_rules.len(), ..Dropped::default() };
+    let mut dropped = Dropped {
+        rules: doc.invariants.len() + doc.custom_rules.len(),
+        services: doc.services.len(),
+        people: doc.people.len(),
+        ..Dropped::default()
+    };
     for o in doc.objects.iter() {
         match &o.content {
             ObjectContent::Text { .. } => dropped.notes += 1,
@@ -673,7 +682,7 @@ mod tests {
         assert_eq!(fw.rack_id.as_ref(), Some(&doc.racks.at(0).unwrap().id));
         assert_eq!(fw.group_id, doc.objects.at(0).unwrap().group_id);
         assert_eq!((doc.rack_cables.len(), doc.objects.len(), doc.subnets.len()), (1, 1, 1));
-        assert_eq!(r.dropped, Dropped { notes: 1, pictures: 1, unknown: 1, rules: 2 });
+        assert_eq!(r.dropped, Dropped { notes: 1, pictures: 1, unknown: 1, rules: 2, ..Dropped::default() });
 
         let subnet = doc.subnets.at(0).unwrap();
         assert_eq!(subnet.gateway, fw.management_ip, "the gateway is still the firewall");

@@ -265,7 +265,7 @@ fn the_palette_and_the_menu_have_a_command_for_each(cx: &mut TestAppContext) {
         let command = Command::named(name).unwrap();
         for scope in [nexmap_app::palette::commands::Scope::Home, nexmap_app::palette::commands::Scope::Racks]
         {
-            let menus = nexmap_app::menus::menus(scope, true);
+            let menus = nexmap_app::menus::menus(scope, true, true);
             let file = menus.iter().find(|m| m.name == "File").unwrap();
             let action = (command.action)();
             let listed = file.items.iter().any(|item| {

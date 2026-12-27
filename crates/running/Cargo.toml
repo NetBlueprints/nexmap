@@ -1,0 +1,18 @@
+[package]
+name = "nexmap-running"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+nexmap-art.workspace = true
+nexmap-engine.workspace = true
+nexmap-model.workspace = true
+nexmap-plan.workspace = true
+nexmap-rack.workspace = true
+nexmap-services.workspace = true

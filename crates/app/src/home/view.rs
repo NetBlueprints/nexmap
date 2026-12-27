@@ -789,7 +789,14 @@ impl Home {
     /// Goes to what a search found.
     fn follow(&mut self, hit: SearchHit, window: &mut Window, cx: &mut Context<Self>) {
         match (hit.kind, hit.object) {
-            (MatchKind::Device | MatchKind::Rack | MatchKind::Subnet, Some(object)) => {
+            (
+                MatchKind::Device
+                | MatchKind::Rack
+                | MatchKind::Subnet
+                | MatchKind::Service
+                | MatchKind::Person,
+                Some(object),
+            ) => {
                 cx.emit(HomeEvent::OpenAt { project: hit.project, object });
             }
             (MatchKind::Tag, Some(tag)) => {

@@ -4,7 +4,7 @@
 
 mod compass;
 mod ink;
-mod letters;
+pub(crate) mod letters;
 mod paint;
 mod part;
 #[cfg(feature = "frames")]

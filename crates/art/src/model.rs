@@ -2,7 +2,7 @@
 
 use crate::Look;
 use crate::path::Pt;
-use crate::solid::Builder;
+use crate::solid::{Builder, Drawn};
 use std::sync::OnceLock;
 
 /// Side of the square every model is drawn in. All three levels of detail share
@@ -159,4 +159,11 @@ pub fn model(look: impl Into<Look>, detail: Detail) -> &'static Model {
         let fit = build(Detail::High).fit();
         build(detail).place(fit)
     })
+}
+
+/// The same drawing before it is fitted to the square, for standing in a larger picture.
+pub fn solid_model(look: impl Into<Look>, detail: Detail) -> Drawn {
+    let mut b = Builder::new(detail);
+    look.into().draw(&mut b);
+    b.drawn()
 }

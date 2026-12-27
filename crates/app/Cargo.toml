@@ -30,6 +30,10 @@ required-features = ["frames"]
 name = "film"
 required-features = ["frames"]
 
+[[example]]
+name = "running"
+required-features = ["frames"]
+
 [features]
 # Lets a script use the running app, for testing. Works in debug builds only.
 driver = ["gpui-kit/driver"]
@@ -59,6 +63,9 @@ nexmap-images.workspace = true
 nexmap-import.workspace = true
 nexmap-picture.workspace = true
 nexmap-library.workspace = true
+# A look at what is to come. No build that people get has it yet.
+nexmap-running.workspace = true
+nexmap-services.workspace = true
 nexmap-plan.workspace = true
 nexmap-rack.workspace = true
 nexmap-advice.workspace = true

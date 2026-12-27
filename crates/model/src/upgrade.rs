@@ -27,6 +27,8 @@ pub(crate) const STEPS: [fn(&mut Fields); SCHEMA_VERSION as usize - 1] = [
     |_| {},
     // A project may have a logo. It does not have to.
     |_| {},
+    // A design may hold services, people and plugs. None of them has to.
+    |_| {},
 ];
 
 /// Brings a file of format `from` up to the present one.
@@ -196,6 +198,12 @@ mod tests {
     fn to_format_11_nothing_changes() {
         let file = json!({"project": {"id": "p"}, "assets": [{"id": "a"}, 7]});
         assert_eq!(step(10, file.clone()), file);
+    }
+
+    #[test]
+    fn to_format_12_nothing_changes() {
+        let file = json!({"devices": [{"id": "d", "parts": [{"id": "s"}]}], "joinChoices": {"a": "b"}});
+        assert_eq!(step(11, file.clone()), file);
     }
 
     #[test]
