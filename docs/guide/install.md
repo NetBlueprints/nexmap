@@ -4,7 +4,7 @@ Get the newest version from the [download page](https://github.com/NetBlueprints
 
 ## Pick the right file
 
-The names of the files hold the version, such as `nexmap-0.6.0-windows-x86_64-setup.exe`.
+The names of the files hold the version, such as `nexmap-0.6.1-windows-x86_64-setup.exe`.
 
 | Your computer | File | Needs |
 | --- | --- | --- |
@@ -29,7 +29,7 @@ For Windows 11, or Windows 10 version 1809 or newer.
 1. Open **[NexMap in the Microsoft Store](https://apps.microsoft.com/detail/9n696c7gwktl)**, or open **Microsoft Store** from the Start menu and search for **NexMap**, by Net Blueprints.
 2. Choose **Get**. There is no warning and no question for an administrator.
 
-NexMap is then in the Start menu, `.nexmap` files open with it, and the Store brings new versions by itself. The Store counts one higher in front: version 0.6.0 is 1.6.0 there. **Help**, **About** has NexMap's own number.
+NexMap is then in the Start menu, `.nexmap` files open with it, and the Store brings new versions by itself. The Store counts one higher in front: version 0.6.1 is 1.6.1 there. **Help**, **About** has NexMap's own number.
 
 It is the same app as the one below. You can change from one to the other, or have both: see [The Store and the installer](update.md#the-store-and-the-installer).
 
@@ -54,10 +54,10 @@ You do this once. Always open NexMap from Applications and not from the disk ima
 Install the file you downloaded with your package tool. Change the name to that of your file.
 
 ```sh
-sudo apt install ./nexmap-0.6.0-linux-x86_64.deb
-sudo dnf install ./nexmap-0.6.0-linux-x86_64.rpm
-sudo zypper install --allow-unsigned-rpm ./nexmap-0.6.0-linux-x86_64.rpm
-sudo pacman -U nexmap-0.6.0-linux-x86_64.pkg.tar.zst
+sudo apt install ./nexmap-0.6.1-linux-x86_64.deb
+sudo dnf install ./nexmap-0.6.1-linux-x86_64.rpm
+sudo zypper install --allow-unsigned-rpm ./nexmap-0.6.1-linux-x86_64.rpm
+sudo pacman -U nexmap-0.6.1-linux-x86_64.pkg.tar.zst
 ```
 
 The packages are not signed yet. openSUSE refuses those unless you say `--allow-unsigned-rpm`. Without it, zypper says **Package header is not signed!** and asks **Abort, retry, ignore?**, and only `i` goes on. You can [check the download](#check-the-download) first.
@@ -69,8 +69,8 @@ The app is then in your menu, `.nexmap` files open with it, and `nexmap` works i
 An AppImage is one file that needs no installing. Keep it in a folder you may change, so that NexMap can replace it with a newer one.
 
 ```sh
-chmod +x nexmap-0.6.0-linux-x86_64.AppImage
-./nexmap-0.6.0-linux-x86_64.AppImage
+chmod +x nexmap-0.6.1-linux-x86_64.AppImage
+./nexmap-0.6.1-linux-x86_64.AppImage
 ```
 
 Nothing is installed, so NexMap is not in your menu and `.nexmap` files do not open with it. Some docks, such as that of GNOME, show a plain icon for the same reason.
@@ -78,7 +78,7 @@ Nothing is installed, so NexMap is not in your menu and `.nexmap` files do not o
 ## Flatpak
 
 ```sh
-flatpak install ./nexmap-0.6.0-linux-x86_64.flatpak
+flatpak install ./nexmap-0.6.1-linux-x86_64.flatpak
 flatpak run xyz.nexmap.NexMap
 ```
 

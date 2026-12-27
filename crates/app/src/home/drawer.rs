@@ -301,6 +301,12 @@ impl Drawer {
         });
     }
 
+    /// Stores what stands in the fields, before the library is left.
+    pub fn keep_typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.finish_renaming(window, cx);
+        self.keep_words(cx);
+    }
+
     /// Keeps the client and notes, if they have changed.
     pub fn keep_words(&mut self, cx: &mut Context<Self>) {
         self.typed = false;
@@ -435,21 +441,24 @@ impl Drawer {
         cx.notify();
     }
 
+    fn finish_renaming(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((task, input, _)) = self.renaming.take() else { return };
+        let title = input.read(cx).value().trim().to_owned();
+        if !title.is_empty() && title != task.title {
+            let after = Task { title, ..task.clone() };
+            self.tell(window, cx, move |home, _, cx| {
+                home.save_task(Said::quietly("Task renamed"), task, after, cx);
+            });
+        }
+        cx.notify();
+    }
+
     fn rename_task(&mut self, task: Task, window: &mut Window, cx: &mut Context<Self>) {
         let input = cx.new(|cx| InputState::new(window, cx).default_value(task.title.clone()));
         input.update(cx, |input, cx| input.focus(window, cx));
-        let events = cx.subscribe_in(&input, window, |this, input, event: &InputEvent, window, cx| {
-            if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur)
-                && let Some((task, ..)) = this.renaming.take()
-            {
-                let title = input.read(cx).value().trim().to_owned();
-                if !title.is_empty() {
-                    let after = Task { title, ..task.clone() };
-                    this.tell(window, cx, move |home, _, cx| {
-                        home.save_task(Said::quietly("Task renamed"), task, after, cx);
-                    });
-                }
-                cx.notify();
+        let events = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
+            if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                this.finish_renaming(window, cx);
             }
         });
         self.renaming = Some((task, input, events));

@@ -404,6 +404,7 @@ impl Shell {
 
     /// Asks where a design without a file should go, and puts it there.
     fn save_as(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.keep_typed(window, cx);
         let Some(session) = self.session() else { return };
         session.update(cx, |session, cx| session.finish_typing(cx));
         let name = nexmap_export::file_name(&session.read(cx).document().project.name, "nexmap");
@@ -492,6 +493,7 @@ impl Shell {
         cx: &mut Context<Self>,
         then: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> bool {
+        self.keep_typed(window, cx);
         // A sample goes without a question, and what is behind it is left in its place.
         if self.leave_sample(window, cx)
             && let Some(project) = self.project()
@@ -532,6 +534,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.keep_typed(window, cx);
         if let Some(project) = self.project() {
             project.update(cx, Project::keep);
         }
@@ -973,6 +976,7 @@ impl Shell {
             let why = Store::why_closed(cx).unwrap_or_default();
             return warn(format!("The project could not be opened. {why}"), window, cx);
         };
+        self.keep_typed(window, cx);
         if let Some(project) = self.project() {
             project.update(cx, Project::keep);
         }
@@ -1109,6 +1113,7 @@ impl Shell {
 
     /// Shows a design that belongs to no file.
     pub fn show(&mut self, document: Document, window: &mut Window, cx: &mut Context<Self>) {
+        self.keep_typed(window, cx);
         let session = cx.new(|_| Session::new(document));
         self.enter(None, session, None, window, cx);
     }
@@ -1697,7 +1702,23 @@ impl Shell {
         }
     }
 
+    /// What stands in a field counts, also when nobody has left it yet. Call it before a design is
+    /// saved or left.
+    pub(crate) fn keep_typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match &self.stage {
+            Stage::Design(design) => {
+                design.diagram.update(cx, |diagram, cx| diagram.keep_typed(window, cx));
+                if let Some(racks) = &design.racks {
+                    racks.update(cx, |racks, cx| racks.keep_typed(window, cx));
+                }
+            }
+            Stage::Home { view, .. } => view.update(cx, |home, cx| home.keep_typed(window, cx)),
+            _ => {}
+        }
+    }
+
     fn save(&mut self, _: &Save, window: &mut Window, cx: &mut Context<Self>) {
+        self.keep_typed(window, cx);
         let Stage::Design(design) = &self.stage else { return };
         if let Some(project) = &design.project {
             project.update(cx, |project, cx| project.save(OnConflict::Stop, cx));

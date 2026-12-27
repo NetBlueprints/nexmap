@@ -234,6 +234,13 @@ impl Focusable for Home {
 }
 
 impl Home {
+    /// What stands in a field counts, also when nobody has left it yet.
+    pub fn keep_typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(drawer) = &self.drawer {
+            drawer.update(cx, |drawer, cx| drawer.keep_typed(window, cx));
+        }
+    }
+
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut this = Self::bare(window, cx);
         match this.store.clone() {

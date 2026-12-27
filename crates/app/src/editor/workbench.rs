@@ -291,6 +291,11 @@ impl Workbench {
         &self.session
     }
 
+    /// Stores what is still being typed on the drawing, before the design is saved or left.
+    pub fn keep_typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.canvas.update(cx, |canvas, cx| canvas.keep_typed(window, cx));
+    }
+
     pub fn canvas(&self) -> &Entity<Canvas> {
         &self.canvas
     }
