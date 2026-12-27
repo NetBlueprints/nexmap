@@ -57,6 +57,7 @@ pub fn answer(arguments: impl IntoIterator<Item = OsString>) -> bool {
     if arguments.next().is_none_or(|asked| asked != ASKED) || arguments.next().is_some() {
         return false;
     }
+    limit::has_started();
     limit::this_process(MEMORY);
     // What goes wrong is told to the one that asked, and nobody else.
     std::panic::set_hook(Box::new(|_| {}));
