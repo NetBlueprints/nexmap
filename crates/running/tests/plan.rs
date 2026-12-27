@@ -406,3 +406,49 @@ fn a_machine_can_be_said_to_be_in_one_outlet_of_a_ups() {
     plug_outlet(&mut document, &two, &all[1].0).unwrap();
     assert_eq!(outlets(&document, &ups)[1].2.as_ref(), Some(&two));
 }
+
+/// Two machines that nothing joins, as after pasting a Compose file on them by hand. The
+/// database is still there before what needs it, and a circle is said.
+#[test]
+fn nothing_comes_back_before_what_it_needs() {
+    let mut document = Document::new("Shop");
+    let layer = document.layers.at(0).unwrap().id.clone();
+    for name in ["one", "two"] {
+        let own = nexmap_model::Device::new(nexmap_model::DeviceType::Server, 0., 0., layer.clone());
+        document.devices.insert(nexmap_model::Device { id: name.into(), name: name.into(), ..own });
+    }
+    let add = |document: &mut Document, name: &str, on: &str, needs: &[&str]| {
+        let mut own = nexmap_model::Service::new(name);
+        own.id = name.into();
+        own.runs_on = vec![Target::device(on.into())];
+        own.needs = needs.iter().map(|n| nexmap_model::Need::new([Target::service((*n).into())])).collect();
+        document.services.insert(own);
+    };
+    add(&mut document, "sign-in", "one", &["database"]);
+    add(&mut document, "web", "one", &["sign-in", "cache"]);
+    add(&mut document, "cache", "one", &[]);
+    add(&mut document, "alone", "one", &[]);
+    add(&mut document, "database", "two", &[]);
+    let order = |document: &Document| {
+        let design = Design::new(document);
+        let ask = Ask::new(&design, &[Key::Mains]).unwrap();
+        let names = |all: Vec<usize>| -> Vec<String> {
+            all.into_iter().map(|i| design.things[i].name.to_string()).collect()
+        };
+        (names(ask.back(&design)), names(ask.first_back(&design)), ask.circle_words(&design))
+    };
+    let (all, first, circle) = order(&document);
+    let turn = |name: &str| all.iter().position(|n| n == name).unwrap_or_else(|| panic!("{name}"));
+    assert!(turn("two") < turn("database") && turn("database") < turn("sign-in"));
+    assert!(turn("sign-in") < turn("web") && turn("cache") < turn("web"));
+    assert_eq!(all[..first.len()], first, "one order, wherever it is shown");
+    assert!(!first.contains(&"alone".to_owned()) && circle.is_none());
+    // The database keeps its people in the sign-in, and neither can be the first.
+    document
+        .services
+        .update("database", |s| s.needs = vec![nexmap_model::Need::new([Target::service("sign-in".into())])]);
+    let (all, _, circle) = order(&document);
+    assert_eq!(all.len(), 7);
+    let words = circle.unwrap();
+    assert!(words.starts_with("sign-in and database need each other"), "{words}");
+}

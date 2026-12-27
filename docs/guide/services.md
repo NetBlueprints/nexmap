@@ -77,7 +77,7 @@ Choose something and then **What stops without it?**, or run **What stops if…?
 - **When** says what stops at once and what stops when a battery is empty. Press a line to see that moment.
 - **Who notices** says for each team what they miss.
 - **What would help** has one piece of advice.
-- **Bring back in this order** is for afterwards: each comes after what it needs.
+- **Bring back in this order** is for afterwards. What others wait for comes first, and nothing before what it needs, whether or not the way between them is drawn. If services need each other all round, it says so. The [sheet](sheet.md) and the interactive page take their order from here.
 
 **Put it back**, or <kbd>Esc</kbd>, ends it. Asking changes nothing in the design.
 

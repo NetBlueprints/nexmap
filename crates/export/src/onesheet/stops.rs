@@ -393,28 +393,30 @@ impl Stops {
                 Some(format!("{first} with it, and {} cut off.", plural_as(self.cut.len(), "is", "are")))
             }
         });
-        // Only what others wait for. The rest comes back by itself, or in any order.
-        let back: Vec<usize> =
-            self.ask.back(design).into_iter().filter(|i| !self.ask.is_broken(*i)).collect();
-        let waits = |i: &usize| {
-            let below =
-                |j: &usize| *j != *i && (design.users(*i).contains(j) || design.above(*j).contains(i));
-            back.iter().any(below)
-        };
-        let mut order = if self.called.is_some()
-            || back.is_empty()
-            || self.ask.at.iter().any(|i| design.things[*i].key == Key::Internet)
-        {
+        let mut order: Vec<String> = if self.ask.at.iter().any(|i| design.things[*i].key == Key::Internet) {
             Vec::new()
         } else {
-            names[..1].to_vec()
+            let back = self.ask.first_back(design);
+            // A cable tray or a feed is no thing that one starts.
+            back.into_iter().filter(|i| self.called.is_none() || !self.ask.is_broken(*i)).map(name).collect()
         };
-        order.extend(back.iter().filter(|i| waits(i)).map(|i| name(*i)));
+        // A battery or a line is no gear that waits for others, and still the first to be there.
+        let first = self.ask.at[0];
+        let is_source = !self.ask.back(design).contains(&first);
+        let is_line = self.ask.at.iter().any(|i| design.things[*i].key == Key::Internet);
+        if self.called.is_none()
+            && !is_line
+            && !self.ask.back(design).is_empty()
+            && (is_source || order.is_empty())
+        {
+            order.insert(0, names[0].clone());
+        }
         order.truncate(5);
         // Of one thing there is no order.
         if order.len() > 1 || self.called.is_none() && !order.is_empty() {
             parts.push(format!("Afterwards start with {}.", order.join(", then ")));
         }
+        parts.extend(self.ask.circle_words(design));
         parts.extend(design.missing());
         if parts.is_empty() {
             parts.push("Nothing else stops, as far as is written down.".into());

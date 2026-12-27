@@ -628,17 +628,74 @@ impl Net {
         depth
     }
 
+    fn is_service(&self, node: usize) -> bool {
+        matches!(self.nodes[node].kind, Kind::Service(_))
+    }
+
+    /// The services that have to be there before this one: what it needs, whether or not
+    /// anybody has drawn how that is reached, and what it runs in.
+    pub fn before(&self, node: usize) -> Vec<usize> {
+        let wants = self.wants[node].iter().filter(|w| !w.optional).flat_map(|w| &w.any);
+        let needed = wants.filter_map(|g| match g {
+            Goal::Service(n) | Goal::Apart(n) if self.is_service(*n) => Some(*n),
+            _ => None,
+        });
+        needed.chain(self.hosts[node].iter().copied().filter(|h| self.is_service(*h))).collect()
+    }
+
+    /// Services that need each other, all round, so that none of them can be the first.
+    pub fn circles(&self) -> Vec<Vec<usize>> {
+        let n = self.nodes.len();
+        let before: Vec<Vec<usize>> =
+            (0..n).map(|i| if self.is_service(i) { self.before(i) } else { Vec::new() }).collect();
+        let mut needed_by = vec![Vec::new(); n];
+        for (i, all) in before.iter().enumerate() {
+            all.iter().for_each(|to| needed_by[*to].push(i));
+        }
+        // Each as it is done with, and then back from the last one.
+        let (mut done, mut seen) = (Vec::with_capacity(n), vec![false; n]);
+        for start in 0..n {
+            let mut way = if seen[start] { Vec::new() } else { vec![(start, 0)] };
+            seen[start] = true;
+            while let Some((at, next)) = way.last_mut() {
+                match before[*at].get(*next) {
+                    Some(to) => {
+                        *next += 1;
+                        if !std::mem::replace(&mut seen[*to], true) {
+                            way.push((*to, 0));
+                        }
+                    }
+                    None => {
+                        done.push(*at);
+                        way.pop();
+                    }
+                }
+            }
+        }
+        let mut out = Vec::new();
+        for start in done.into_iter().rev() {
+            let (mut own, mut next) = (Vec::new(), vec![start]);
+            while let Some(at) = next.pop() {
+                if std::mem::replace(&mut seen[at], false) {
+                    own.push(at);
+                    next.extend(&needed_by[at]);
+                }
+            }
+            if own.len() > 1 {
+                own.sort_unstable();
+                out.push(own);
+            }
+        }
+        out.sort();
+        out
+    }
+
     /// How many services have to be there before each, one after the other. Two that need
     /// each other start together.
     fn after(&self) -> Vec<usize> {
         let n = self.nodes.len();
-        let is_service = |i: usize| matches!(self.nodes[i].kind, Kind::Service(_));
-        let before = |i: usize| {
-            let wants = self.wants[i].iter().filter(|w| !w.optional).flat_map(|w| &w.any);
-            let needed = wants.filter_map(|g| if let Goal::Service(n) = g { Some(*n) } else { None });
-            let hosts = self.hosts[i].iter().copied().filter(|h| is_service(*h));
-            needed.chain(hosts).collect::<Vec<usize>>()
-        };
+        let is_service = |i: usize| self.is_service(i);
+        let before = |i: usize| self.before(i);
         let mut depth = vec![0usize; n];
         // 0 is not seen, 1 is on the way, 2 is done.
         let mut seen = vec![0u8; n];

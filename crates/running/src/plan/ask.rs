@@ -158,7 +158,8 @@ impl Ask {
         out
     }
 
-    /// Gear and services to start again, those that others wait for first.
+    /// Gear and services to start again: nothing before what it needs, and first of all what
+    /// others wait for. Whoever shows an order takes it from here.
     pub fn back(&self, design: &Design) -> Vec<usize> {
         let depth = design.net.depth();
         let turn = |i: usize| design.node(i).and_then(|n| depth.get(n)).copied().unwrap_or(0);
@@ -168,8 +169,57 @@ impl Ask {
             .filter(|i| design.things[*i].folded.is_none())
             .filter(|i| !matches!(design.things[*i].key, Key::Internet | Key::Nowhere))
             .collect();
-        all.sort_by_key(|i| (turn(*i), *i));
+        let waited = self.waited_for(design, &all);
+        all.sort_by_key(|i| (!waited.contains(i), turn(*i), *i));
         all
+    }
+
+    /// The first of [`Self::back`]: those that others wait for. The rest comes back by itself,
+    /// or in any order.
+    pub fn first_back(&self, design: &Design) -> Vec<usize> {
+        let all = self.back(design);
+        let waited = self.waited_for(design, &all);
+        all.into_iter().filter(|i| waited.contains(i)).collect()
+    }
+
+    fn waited_for(&self, design: &Design, all: &[usize]) -> HashSet<usize> {
+        let mut out = HashSet::new();
+        for own in all {
+            // What it is on, all the way down, and what it needs.
+            out.extend(design.above(*own));
+            let before = design.node(*own).map(|n| design.net.before(n)).unwrap_or_default();
+            out.extend(before.into_iter().filter_map(|n| design.thing_of(n)));
+        }
+        out.retain(|i| all.contains(i));
+        // Whoever is waited for waits for others in turn, and they are in it by the same rule.
+        out
+    }
+
+    /// Services among what has stopped that need each other, so that none can be the first.
+    pub fn circles(&self, design: &Design) -> Vec<Vec<usize>> {
+        let all = design.net.circles().into_iter();
+        all.map(|own| own.into_iter().filter_map(|n| design.thing_of(n)).collect::<Vec<usize>>())
+            .filter(|own| own.len() > 1 && own.iter().all(|i| self.end(*i).is_finite()))
+            .collect()
+    }
+
+    /// "Films and Names need each other. Start them together, and look whether both are there."
+    pub fn circle_words(&self, design: &Design) -> Option<String> {
+        let all = self.circles(design);
+        let first = all.first()?;
+        let mut names: Vec<String> = first.iter().map(|i| design.things[*i].name.to_string()).collect();
+        let more = names.len().saturating_sub(4);
+        names.truncate(4);
+        let last = if more > 0 { format!("{more} more") } else { names.pop().unwrap_or_default() };
+        let others = match all.len() - 1 {
+            0 => String::new(),
+            1 => " There is another such circle.".into(),
+            n => format!(" There are {n} more such circles."),
+        };
+        Some(format!(
+            "{} and {last} need each other, so none can be the first. Start them together, and then look whether all of them are there.{others}",
+            names.join(", ")
+        ))
     }
 }
 

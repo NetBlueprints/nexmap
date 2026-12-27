@@ -2024,6 +2024,7 @@ impl Plan {
             })
             .collect();
 
+        let circle = ask.circle_words(&design);
         let back = ask.back(&design);
         let more = back.len().saturating_sub(6);
         let back: Vec<_> = back
@@ -2152,9 +2153,11 @@ impl Plan {
             .when(show_back, |el| {
                 let open = self.is_open("back");
                 el.child(self.section("back", "Bring back in this order", cx).gap_0p5().when(open, |el| {
-                    el.children(back).when(more > 0, |el| {
-                        el.child(div().pt_1().child(Self::quiet(format!("and {more} more"), cx)))
-                    })
+                    el.children(back)
+                        .when(more > 0, |el| {
+                            el.child(div().pt_1().child(Self::quiet(format!("and {more} more"), cx)))
+                        })
+                        .children(circle.map(|words| div().pt_1().child(Self::quiet(words, cx))))
                 }))
             })
             .into_any_element()
