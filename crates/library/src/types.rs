@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use nexmap_model::{Document, Id};
 use time::Date;
 
-use crate::{Error, session::OpenProject};
+use crate::{Error, Watch, session::OpenProject};
 
 /// Milliseconds since 1970, UTC.
 pub type Millis = i64;
@@ -93,6 +93,7 @@ words! {
         Status = "status", "Status changed";
         TaskAdded = "task-added", "Task added";
         TaskDone = "task-done", "Task done";
+        TaskBack = "task-back", "Task open again";
         Version = "version", "Version saved";
         Protected = "protected", "Password set";
         Unprotected = "unprotected", "Password removed";
@@ -270,7 +271,7 @@ pub struct Tag {
     pub projects: u32,
 }
 
-/// A task. Give it to `update_task` with changes to save them.
+/// A task. `change_task` saves what is changed in it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Task {
     pub id: Id,
@@ -282,6 +283,8 @@ pub struct Task {
     pub due: Option<Date>,
     /// The object in the design it is about.
     pub object: Option<Id>,
+    /// What NexMap watches for it, if anything.
+    pub watch: Option<Watch>,
     pub created_at: Millis,
     pub done_at: Option<Millis>,
 }
@@ -294,6 +297,7 @@ pub struct NewTask {
     pub priority: Priority,
     pub due: Option<Date>,
     pub object: Option<Id>,
+    pub watch: Option<Watch>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

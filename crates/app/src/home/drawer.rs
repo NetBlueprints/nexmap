@@ -40,6 +40,7 @@ use crate::{
     store::{Changed, Store},
     theme::Signal,
     ui::{Tone, badge, eyebrow},
+    watch,
 };
 
 /// Notes are kept this long after the last key, and whenever the field is left.
@@ -1051,6 +1052,29 @@ impl Drawer {
 
     fn render_task(&self, task: Task, clock: &Clock, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let done = task.state == TaskState::Done;
+        // When it was done has a line of its own, or it would leave no room for the name.
+        let by_design = done.then(|| watch::progress_words(&task, clock)).flatten();
+        let sign = watch::sign(&task, self.project.opened_at, clock, cx).filter(|_| by_design.is_none());
+        let below = by_design.map(|words| watch::ask(&task.id, words, Vec::new(), cx));
+        let below = below.or_else(|| {
+            let words = watch::question(&task)?;
+            let (yes, no) = (task.clone(), task.clone());
+            let done =
+                watch::answer("done", &task.id, "Done").on_click(cx.listener(move |this, _, window, cx| {
+                    let task = yes.clone();
+                    this.tell(window, cx, move |home, _, cx| home.tick(&task, cx));
+                }));
+            let keep =
+                watch::answer("keep", &task.id, "Keep").on_click(cx.listener(move |this, _, window, cx| {
+                    let task = no.clone();
+                    this.tell(window, cx, move |home, _, cx| {
+                        let after = watch::kept(&task);
+                        home.save_task(Said::quietly("Task kept"), task, after, cx);
+                    });
+                }));
+            Some(watch::ask(&task.id, words, vec![done, keep], cx))
+        });
+        let below = below.or_else(|| Some(watch::ask(&task.id, watch::says(&task)?, Vec::new(), cx)));
         let muted = cx.theme().muted_foreground;
         let spark = Signal::of(cx).spark;
         let late = !done && task.due.is_some_and(|d| d < clock.today);
@@ -1093,7 +1117,7 @@ impl Drawer {
                     )
             }
         };
-        div()
+        let row = div()
             .id(key("task", &id))
             .debug_selector(|| format!("task-{title}"))
             .group(group.clone())
@@ -1141,6 +1165,7 @@ impl Drawer {
                     )
                     .into_any_element(),
             })
+            .children(sign)
             .when_some(task.object.clone(), |el, object| {
                 let name = self.details().and_then(|d| d.about.get(&object).cloned());
                 let (project, home) = (task.project.clone(), self.home.clone());
@@ -1185,7 +1210,8 @@ impl Drawer {
             .child(
                 icon_button(key("task-more", &id), Icon::More, "More")
                     .dropdown_menu_with_anchor(Anchor::TopRight, more),
-            )
+            );
+        div().flex().flex_col().child(row).children(below.map(|line| line.pl(px(38.)).pb_2()))
     }
 
     fn render_versions(&self, project: &Project, cx: &mut Context<Self>) -> AnyElement {
@@ -1467,7 +1493,8 @@ impl Render for Drawer {
                     ),
             )
             // It comes from the side of the window that it belongs to.
-            .comes("drawer-arrives", Beat::Open, |el, way| el.right(px(-8. * way.left)).opacity(way.clear));
+            .comes("drawer-arrives", Beat::Open, |el, way| el.right(px(-8. * way.left)).opacity(way.clear))
+            .card();
         let home = self.home.clone();
         div()
             .track_focus(&self.focus)

@@ -19,15 +19,20 @@ use nexmap_app::{
 };
 use nexmap_library::{Error, Home};
 
+/// Counts only in a process that reads pictures.
+#[global_allocator]
+static MEMORY: nexmap_picture::limit::Counted = nexmap_picture::limit::Counted;
+
 /// The file a `file://` link points to. Other links are ignored.
 fn file(url: &str) -> Option<PathBuf> {
     url::Url::parse(url).ok().filter(|url| url.scheme() == "file")?.to_file_path().ok()
 }
 
 fn main() {
-    // Pictures from outside are read in a process of their own. This is one, if it was
-    // started for that.
-    if nexmap_images::worker::answer(std::env::args_os()) {
+    // Pictures are read in a process of their own. This is one, if it was started for that.
+    if nexmap_images::worker::answer(std::env::args_os())
+        || nexmap_picture::process::answer(std::env::args_os())
+    {
         return;
     }
     nexmap_images::worker::use_this_program();

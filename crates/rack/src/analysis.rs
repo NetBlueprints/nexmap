@@ -142,6 +142,91 @@ mod tests {
         assert_eq!([cabling("r1"), cabling("r2"), cabling("r3")], [0.75, 0.75, 1.]);
     }
 
+    /// Holds one document to the promise that the score, the suggestions and the test of a
+    /// feed say the same.
+    fn agrees(doc: &Document, what: &str) {
+        use crate::{
+            health::Part,
+            suggestions::{Severity, Topic},
+        };
+        let analysis = analyse(doc, Focus::default());
+        for report in &analysis.racks {
+            let health = &report.health;
+            let part = health.parts.iter().find(|p| p.part == Part::Redundancy).unwrap();
+            let dark: Vec<_> =
+                Feed::BOTH.iter().flat_map(|f| FeedFailure::new(*f, [&report.power]).dark).collect();
+            let says = format!("{what}: {} {health:?} {dark:?}", report.rack);
+            let calm = health.biggest_risk().starts_with("No risks") || health.score == 100;
+            assert!(!calm || dark.is_empty(), "{says}");
+            assert_eq!(part.score >= 1. || part.percent() == 100, part.score >= 1., "{says}");
+            assert!(part.score < 1. || dark.is_empty(), "{says}");
+            for (device, _) in &dark {
+                let told = analysis.suggestions.iter().any(|s| {
+                    s.topic == Topic::Power
+                        && s.severity <= Severity::Warn
+                        && (s.objects.contains(device) || s.rack.as_ref() == Some(&report.rack))
+                });
+                assert!(told, "nothing is said about {device} in {says}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_rack_without_risks_loses_nothing_when_a_feed_fails() {
+        use crate::rooms::ready;
+        // Whatever can be started from.
+        for ready in ready() {
+            agrees(&ready.document(LengthUnit::Metres), ready.key());
+        }
+        // Each kind of device as it is drawn, alone in a rack: no watts, no feed, no parts.
+        for kind in DeviceType::ALL {
+            let drawn = racked("d", kind.clone(), 3, 1);
+            agrees(&document([rack("r1", 12)], [drawn], []), &format!("{kind:?}"));
+        }
+        // Mixed racks: with strips and UPS units or none, rated or not, and gear that says
+        // much, little or nothing about its power.
+        for seed in 1..=4000 {
+            let mut dice = Dice(seed);
+            let feeds = [None, Some(PowerFeed::A), Some(PowerFeed::B), Some(PowerFeed::Both)];
+            let mut gear = Vec::new();
+            for i in 0..dice.below(4) {
+                let feed = [PowerFeed::A, PowerFeed::B][dice.below(2)].clone();
+                let outlets = 1 + dice.below(6);
+                gear.push(Device {
+                    rated_amps: [None, Some(2.), Some(30.)][dice.below(3)],
+                    rated_volts: Some(230.),
+                    ..strip(&format!("p{i}"), feed, outlets, 42)
+                });
+            }
+            for i in 0..dice.below(3) {
+                gear.push(Device {
+                    power_feed: feeds[dice.below(4)].clone(),
+                    rated_watts: [None, Some(300.), Some(9000.)][dice.below(3)],
+                    ..racked(&format!("u{i}"), Ups, 1 + i as i32, 1)
+                });
+            }
+            for i in 0..1 + dice.below(6) {
+                let kind = [Switch, Server, PatchPanel, Generic, Firewall, Camera][dice.below(6)].clone();
+                let part = |dice: &mut Dice, n: usize| DevicePart {
+                    id: format!("s{n}").into(),
+                    feed: feeds[dice.below(3)].clone(),
+                    watts: [None, Some(500.)][dice.below(2)],
+                    ..DevicePart::new(PartKind::Supply)
+                };
+                let count = if dice.one_in(2) { 0 } else { dice.below(4) };
+                gear.push(Device {
+                    watts: [None, Some(120.), Some(900.)][dice.below(3)],
+                    power_feed: feeds[dice.below(4)].clone(),
+                    parts: (0..count).map(|n| part(&mut dice, n)).collect(),
+                    redundancy: [None, Some(Redundancy::None), Some(Redundancy::OneSpare)][dice.below(3)]
+                        .clone(),
+                    ..racked(&format!("d{i}"), kind, 10 + i as i32, 1)
+                });
+            }
+            agrees(&document([rack("r1", 42)], gear, []), &format!("seed {seed}"));
+        }
+    }
+
     /// Damaged files are opened as they are, so nothing in here may trust them.
     #[test]
     fn a_thoroughly_damaged_document_is_analysed_without_harm() {

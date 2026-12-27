@@ -904,6 +904,22 @@ fn save_and_the_way_to_the_gear_are_in_sight_on_a_small_screen(cx: &mut TestAppC
     }
 }
 
+/// A window beside another one, on a screen with a scale of 150%.
+#[gpui_kit::test]
+fn half_a_screen_keeps_what_matters_and_puts_the_rest_in_the_menu(cx: &mut TestAppContext) {
+    let (_, _, _, cx) = open(design(), cx);
+    cx.simulate_resize(size(px(640.), px(600.)));
+    settle(cx);
+    for name in ["rack-save", "rack-export", "rack-commands", "rack-side"] {
+        let at = cx.debug_bounds(name).unwrap_or_else(|| panic!("{name} is gone"));
+        assert!(at.right() <= px(640.) && at.left() >= px(0.), "{name}: {at:?}");
+    }
+    // Searching shows the field, and Save stays.
+    cx.dispatch_action(nexmap_app::rack::Find);
+    settle(cx);
+    assert!(cx.debug_bounds("rack-save").unwrap().right() <= px(640.));
+}
+
 #[gpui_kit::test]
 fn a_design_with_gear_gets_the_empty_racks_first(cx: &mut TestAppContext) {
     let first = |document: Document, cx: &mut TestAppContext| {

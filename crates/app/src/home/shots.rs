@@ -9,8 +9,8 @@ use std::{
 
 use gpui_kit::*;
 use nexmap_library::{
-    Activity, ActivityKind, Counts, Error, Library, MatchKind, Mode, NewProject, NewTask, Places, Priority,
-    ProjectDetails, SearchHit, Status, TaskState, Version, VersionReason,
+    Activity, ActivityKind, Counts, Error, Library, Lost, MatchKind, Mode, NewProject, NewTask, Places,
+    Priority, ProjectDetails, SearchHit, Sight, Status, Subject, TaskState, Version, VersionReason, Watch,
 };
 use nexmap_model::{Device, DeviceType, Document, Id, Link};
 use time::{Date, Duration};
@@ -681,6 +681,7 @@ fn fill(root: &Path) -> Result<(), Error> {
             library.add_task(&id, &new)?;
         }
         if sample.name == "Harbour office" {
+            watch_some(&mut library, &id)?;
             for (title, due) in [("Survey done", -20), ("Cabinet in place", 2), ("Handover", 6)] {
                 library.add_milestone(&id, title, on(Some(due)))?;
             }
@@ -711,6 +712,41 @@ fn fill(root: &Path) -> Result<(), Error> {
     let _ = std::fs::remove_file(gone);
     library.rescan()?;
     Ok(())
+}
+
+/// Tasks that were made of findings: one that counts down, one that the design has put right,
+/// and one about a device that is gone.
+fn watch_some(library: &mut Library, project: &Id) -> Result<(), Error> {
+    let alike = Subject { kind: Subject::ALIKE.into(), code: "orphaned-device".into(), ..Subject::default() };
+    let address = Subject {
+        kind: Subject::FINDING.into(),
+        code: "duplicate-ip".into(),
+        address: Some("10.10.0.11".into()),
+        ..Subject::default()
+    };
+    let gone = Subject {
+        code: "orphaned-device".into(),
+        objects: vec!["none".into()],
+        address: None,
+        ..address.clone()
+    };
+    let mut seen = Vec::new();
+    for (title, says, subject, of, sight) in [
+        ("Connect 6 devices", "Devices have no links.", alike, 6, Sight::Left(4)),
+        ("Connect AP-3", "AP-3 has no links.", gone, 1, Sight::Lost(Lost::Gone)),
+        (
+            "Give ACC-1 and ACC-2 different addresses",
+            "10.10.0.11 is used in 2 places.",
+            address,
+            1,
+            Sight::Left(0),
+        ),
+    ] {
+        let watch = Some(Watch::new(subject, says, of));
+        let new = NewTask { title: title.into(), watch, ..Default::default() };
+        seen.push((library.add_task(project, &new)?, sight));
+    }
+    library.see_tasks(project, &seen).map(drop)
 }
 
 /// A ready-made rack design under another name, on the diagram as well or not.

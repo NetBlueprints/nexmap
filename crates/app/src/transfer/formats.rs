@@ -298,6 +298,8 @@ pub struct Choices {
     pub projection: Drawn,
     pub colour_by: Option<ColourBy>,
     pub labels: bool,
+    /// The address of each device under its name. Off while names are.
+    pub addresses: bool,
     pub risks: bool,
     pub paper: Paper,
     pub landscape: bool,
@@ -342,6 +344,7 @@ impl Default for Choices {
             projection: Drawn::Flat,
             colour_by: None,
             labels: true,
+            addresses: false,
             risks: false,
             paper: Paper::A4,
             landscape: true,
@@ -436,6 +439,7 @@ impl Choices {
         DiagramOptions {
             scope: self.drawn_scope(design),
             labels: self.labels,
+            addresses: self.addresses,
             colour_by: self.colour_by,
             risks: self.risks,
             ground: match self.ground {
@@ -710,6 +714,8 @@ pub enum View {
         paper: Option<f32>,
         pages: Arc<Vec<PageInfo>>,
         at: usize,
+        /// What is worth knowing about them before the file is made.
+        notes: Vec<String>,
     },
     Document {
         outline: Arc<Outline>,
@@ -819,6 +825,7 @@ pub fn view(whole: &Document, choices: &Choices) -> Result<View, String> {
                 paper: shape(choices.landscape),
                 pages: Arc::new(made.pages),
                 at: made.at,
+                notes: made.notes,
             }
         }
         Kind::RackDrawing => {

@@ -292,8 +292,10 @@ impl Workbench {
                     // Everything stands elsewhere now.
                     self.canvas().update(cx, |canvas, cx| canvas.fit(cx));
                 }
-                if outcome != Outcome::Refused {
-                    self.say(Notice::done(said), cx);
+                match outcome {
+                    Outcome::Changed => self.say(Notice::done(said), cx),
+                    Outcome::Same => self.say(Notice::remark(said), cx),
+                    Outcome::Refused => {}
                 }
             }
             answer => {

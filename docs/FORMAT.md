@@ -136,6 +136,14 @@ something plain and write it back.
 7. If the upgrade changes anything in an old file, list it in `upgraded` in
    `crates/library/src/corpus.rs`, with the reason.
 
+### Values out of range
+
+A value that cannot be right is limited as the file opens, the person is told, and the original is
+kept (see [Older files](#older-files)). `LoadError` and the rules in
+[`load.rs`](../crates/model/src/load.rs) have the whole list. A rack is at most 1,000 units high
+(`ruHeight`). So is what stands beside the units (`mount` is `rail`). Any other device, and a port
+layout, is at most 100 (`ruSpan`, since 0.5.1; before, all could be 10,000). A place on the diagram is at most 10,000,000 from the middle.
+
 Never remove a field, a word or a step because nothing writes it any more. Something once
 did.
 
@@ -148,7 +156,13 @@ and in the racks, and how many rack units are used. All but the side is worked o
 file, and again whenever the file is not the one it was worked out from. So versions that do
 not know these rows, 0.3.0 and before, lose nothing by them and need no new step. Another row, `logo`, holds the logo for new
 projects under `usual`, with its pictures, and whether exports have the logo, `onExports`. Versions that do not know
-it leave it alone.
+it leave it alone. So does the row `export`, with `addresses`: whether exports show the address of each device.
+What NexMap watches for a task is in the `notes` of the task, after a person's own: a line that
+says so, and one with `nexmap-watch:` and JSON in base64. It is neither a column nor a table, because 0.5.0 uses the
+same catalogue. That version refuses a newer form, cannot merge a table with more columns, and
+seals and copies only what it knows. Notes it keeps whole. See
+[`watch.rs`](../crates/library/src/watch.rs). A new kind of subject, or a new field, needs no new step.
+`taskDots` says whether devices with tasks have a dot.
 On Windows two NexMaps may share one catalogue, from the Store and from the installer, and an
 older one may have a list of its own that is merged in: see
 [`shared.rs`](../crates/library/src/shared.rs). A new step in `MIGRATIONS` that adds a table or a

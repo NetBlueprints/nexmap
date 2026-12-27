@@ -66,7 +66,8 @@ fn risks_are_marked_only_when_asked_and_in_words() {
 #[test]
 fn a_raised_name_stands_above_its_device() {
     let mut d = pair();
-    let y = |d: &Document| Placed::new(d.devices.get("a").unwrap(), Floor::Flat, true, 4.).name.unwrap().y;
+    let y =
+        |d: &Document| Placed::new(d.devices.get("a").unwrap(), Floor::Flat, &plain(), 4.).name.unwrap().y;
     let below = y(&d);
     d.devices.update("a", |a| a.label_height = Some(12.));
     assert_eq!(y(&d), below);
@@ -87,6 +88,99 @@ fn labels_can_be_left_out() {
     }
     let without = drawn(&d, &DiagramOptions { labels: false, ..plain() });
     assert!(!without.contains("<text"));
+}
+
+/// The addresses of a pair of devices that are linked, one of them raised.
+fn addressed() -> Document {
+    let mut d = pair();
+    d.devices.update("a", |a| a.management_ip = Some("192.0.2.1/24".into()));
+    let long = "2001:db8:ffff:ffff:ffff:ffff:ffff:fff0";
+    d.devices.update("b", |b| (b.management_ip, b.label_height) = (Some(long.into()), Some(60.)));
+    d.links.update("l", |l| {
+        (l.source_interface, l.target_interface) = (Some("Gi0/1".into()), Some("Gi0/2".into()));
+        (l.bandwidth, l.vlan) = (Some("10G".into()), Some("10,20".into()));
+    });
+    d
+}
+
+#[test]
+fn addresses_are_drawn_only_when_asked_and_never_without_names() {
+    let d = addressed();
+    let svg = |labels, addresses, projection: &Projection| {
+        drawn(&d, &DiagramOptions { labels, addresses, projection: projection.clone(), ..plain() })
+    };
+    for projection in [Projection::Flat, Projection::Iso, Projection::Blueprint] {
+        let with = svg(true, true, &projection);
+        assert!(group(&with, "a").contains(">192.0.2.1/24<") && group(&with, "b").contains(">2001:db8:"));
+        assert!(with.contains(">Gi0/1<"));
+        for without in [svg(true, false, &projection), svg(false, true, &projection)] {
+            assert!(!without.contains("192.0.2") && !without.contains("2001:db8"), "{projection:?}");
+        }
+    }
+    assert!(!DiagramOptions::default().addresses);
+}
+
+#[test]
+fn an_address_stands_under_the_name_and_nothing_runs_through_it() {
+    let mut d = addressed();
+    // The link goes straight down, through where the words are.
+    d.devices.update("b", |b| (b.x, b.y, b.label_height) = (0., 320., None));
+    for projection in [Projection::Flat, Projection::Iso, Projection::Blueprint] {
+        let options = DiagramOptions { addresses: true, projection: projection.clone(), ..plain() };
+        let scene = compose(&d, &options, false);
+        let floor = if projection == Projection::Iso { Floor::Iso } else { Floor::Flat };
+        let own = Placed::new(d.devices.get("a").unwrap(), floor, &options, 3.);
+        let (bare, words) = {
+            let plain = DiagramOptions { addresses: false, ..options.clone() };
+            (Placed::new(d.devices.get("a").unwrap(), floor, &plain, 3.).name.unwrap(), own.name.unwrap())
+        };
+        assert!(words.y == bare.y && words.height > bare.height + 10. && words.y >= own.bounds.y);
+        let mut texts = Vec::new();
+        words_in(&scene.drawing.items, &mut texts);
+        let lines = points_of_link(&scene.drawing.items);
+        assert!(lines.len() > 100);
+        let at = |word: &str| texts.iter().find(|(t, _)| t == word).unwrap_or_else(|| panic!("{word}")).1;
+        assert!(at("192.0.2.1/24").y >= at("a").y + NAME_SIZE);
+        for word in ["Gi0/1", "10G"] {
+            assert!(!at(word).intersects(&words), "{word} {projection:?}");
+        }
+        let inside =
+            Rect { x: words.x + 1., y: words.y + 1., width: words.width - 2., height: words.height - 2. };
+        assert!(lines.iter().all(|p| !inside.contains(*p)), "{projection:?}");
+    }
+}
+
+/// The words with their places.
+fn words_in(items: &[Item], texts: &mut Vec<(String, Rect)>) {
+    for item in items {
+        match item {
+            Item::Text(t) => texts.push((t.text.clone(), item.bounds().unwrap())),
+            Item::Group(g) => words_in(&g.items, texts),
+            _ => {}
+        }
+    }
+}
+
+/// Points along the lines of the link.
+fn points_of_link(items: &[Item]) -> Vec<Point> {
+    let link = items.iter().find_map(|item| match item {
+        Item::Group(g) if g.id.as_deref() == Some("l") => Some(&g.items),
+        _ => None,
+    });
+    let mut all = Vec::new();
+    for item in link.unwrap() {
+        let Item::Path { segs, .. } = item else { continue };
+        let ends = segs.iter().filter_map(|s| match s {
+            Seg::Move(p) | Seg::Line(p) | Seg::Cubic(_, _, p) => Some(*p),
+            Seg::Close => None,
+        });
+        for w in ends.collect::<Vec<_>>().windows(2) {
+            let along = |t: f64| w[0].x + (w[1].x - w[0].x) * t;
+            let down = |t: f64| w[0].y + (w[1].y - w[0].y) * t;
+            all.extend((0..=100).map(|i| f64::from(i) / 100.).map(|t| Point { x: along(t), y: down(t) }));
+        }
+    }
+    all
 }
 
 #[test]

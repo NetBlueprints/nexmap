@@ -24,10 +24,17 @@ A picture for a document, chat or slide.
 | **Background** | White, Dark or None. JPG has no see-through ground. |
 | **Colour by** | The same as [on the screen](views-and-colours.md#colour-by-what-matters) |
 | **Names and labels** | On or off |
+| **Addresses** | On or off: the address of each device under its name. See [Addresses on a drawing](#addresses-on-a-drawing). |
 | **Weak points** | Marks single points of failure |
 | **Size** | 1 to 4 times, for PNG and JPG |
 
 Hidden layers are left out. A picture is at most 16,384 pixels on a side. If you ask for more, NexMap makes it smaller and says so.
+
+#### Addresses on a drawing
+
+**Addresses** is there for everything that draws the diagram: pictures, PDF, blueprint, the interactive page, the documentation and the handoff package. The first time it is as [the screen](settings.md) is. After that NexMap remembers what you chose, on this computer. It is off while **Names and labels** is, and not offered if no device has an address.
+
+It is about the drawing only. An interactive page tells a device's address when you click it, and the documentation, the lists and the project file have the addresses too. For someone who must not see them, use a [safe copy](passwords.md#save-a-safe-copy).
 
 ### Rack drawing
 
@@ -89,7 +96,7 @@ These are CSV files. They open in any spreadsheet.
 | **Power strips** | The load on every strip and UPS |
 | **Parts list** | What to order: one row for each make and model, each kind of module, and each kind and length of cable |
 
-A cell that a spreadsheet would run as a formula gets a quote mark in front, so that opening a list is safe.
+A cell that a spreadsheet would run as a formula gets a quote mark in front, so that opening a list is safe. So does a part of a cell after a semicolon, a tab or a line break, because some spreadsheets begin a new cell there. NexMap takes the marks away again when you import the list.
 
 ## For the gear
 

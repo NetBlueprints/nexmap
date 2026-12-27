@@ -143,6 +143,10 @@ impl Interface {
 }
 
 impl Device {
+    /// The tallest gear there can be. Power strips and cable managers beside the units can be
+    /// as high as the rack.
+    pub const MAX_UNITS: i32 = 100;
+
     pub fn new(device_type: DeviceType, x: f64, y: f64, layer_id: Id) -> Self {
         Self {
             id: Id::new(),

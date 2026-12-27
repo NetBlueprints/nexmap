@@ -20,6 +20,7 @@ use crate::{
     assets::icon,
     theme::Signal,
     ui::{badge, eyebrow},
+    watch,
 };
 
 const ROW: f32 = 45.;
@@ -158,6 +159,8 @@ impl Home {
         let about = object.as_ref().and_then(|o| self.data.about.get(&(task.project.clone(), o.clone())));
         let about = about.filter(|_| !narrow).cloned();
         let ticked = task.clone();
+        let looked = self.data.project(&task.project).and_then(|project| project.opened_at);
+        let sign = watch::sign(task, looked, &self.clock, cx);
         div()
             .id(key("task", &task.id))
             .debug_selector(|| format!("task-{}", task.title))
@@ -193,6 +196,11 @@ impl Home {
             .when(task.priority >= Priority::High && !done, |el| {
                 el.child(badge(priority_tone(task.priority), task.priority.label(), cx))
             })
+            .children(watch::question(task).map(|words| {
+                let words = if narrow { "Still to do?".into() } else { words };
+                quiet(words, cx).flex_none()
+            }))
+            .children(sign)
             .when_some(about, |el, about| el.child(quiet(about, cx).max_w(px(170.)).flex_none().truncate()))
             .when_some(object, |el, object| {
                 let project = task.project.clone();

@@ -7,7 +7,7 @@ use gpui_kit::*;
 use nexmap_model::{DeviceType, Id, PortRef};
 use nexmap_rack::{
     Feed, Side as Face,
-    placement::{Slot, mount_new},
+    placement::{Slot, mount_new, unplaced},
 };
 
 use super::{DIAGRAM, Facts, RACKS, Tour, TourCard, TourEvent, unlike_ports};
@@ -15,12 +15,14 @@ use crate::{
     editor::Tab,
     motion,
     rack::{PartsEditor, RackDesigner},
-    settings,
-    shell::{Shell, Side, Stage},
+    settings::{self, Section, SettingsView},
+    shell::{Design, Shell, Side, Stage},
 };
 
 /// Long enough to see the first design before anything is said about it.
 const PAUSE: Duration = Duration::from_millis(900);
+/// The same while gear waits to be put in the rack. Whoever is doing that comes first.
+const PLACING: Duration = Duration::from_secs(6);
 
 /// The tour that is going on, or about to.
 #[derive(Default)]
@@ -69,12 +71,7 @@ impl Shell {
         let Stage::Design(design) = &self.stage else { return true };
         let about_parts = card.read(cx).step().is_some_and(|step| step.in_parts);
         let covered = if facts.parts_open { !about_parts } else { self.is_covered() };
-        let hands_full = cx.has_active_drag()
-            || match (design.showing, &design.racks) {
-                (Side::Racks, Some(racks)) => racks.read(cx).has_hands_full(),
-                _ => design.diagram.read(cx).has_hands_full(cx),
-            };
-        covered || hands_full || self.presentation().is_some() || self.is_busy(window, cx)
+        covered || hands_full(design, cx) || self.presentation().is_some() || self.is_busy(window, cx)
     }
 
     fn facts(&self, cx: &App) -> Facts {
@@ -93,8 +90,16 @@ impl Shell {
             // A card that goes in an empty bay takes the place of a blank, so blanks do not count.
             parts: document.devices.iter().flat_map(|d| &d.parts).filter(|p| !p.is_empty()).count(),
             failed: diagram.failures(cx),
+            findings: diagram.analysis().read(cx).issues.len(),
+            logo: document.has_logo(),
+            tasks: design.tasks.as_ref().map_or(0, |tasks| tasks.read(cx).index().tasks.len()),
             checks_open: diagram.panel().read(cx).is_open(Tab::Checks),
             parts_open: self.front.over().is_some_and(|view| view.downcast::<PartsEditor>().is_ok()),
+            settings_open: self.front.over().is_some_and(|view| view.downcast::<SettingsView>().is_ok()),
+            places: document
+                .devices
+                .iter()
+                .fold(0, |sum: i64, d| sum.wrapping_mul(31).wrapping_add(d.x as i64 * 7 + d.y as i64)),
             from_behind: racks.is_some_and(|r| r.side() == Face::Rear),
             feed_failed: racks.is_some_and(|r| r.failed_feed().is_some()),
             key_open: racks.is_some_and(|r| r.key_is_open()),
@@ -130,7 +135,24 @@ impl Shell {
             return;
         }
         self.front.touring.coming = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(PAUSE).await;
+            // Not while the hands are full, nor right after they have done something.
+            let mut before = None;
+            loop {
+                let looked = this.update(cx, |this, cx| {
+                    let facts = this.facts(cx);
+                    let Stage::Design(design) = &this.stage else { return (false, None, PAUSE) };
+                    let waits = design.showing == Side::Racks
+                        && !unplaced(design.session.read(cx).document()).is_empty();
+                    let work = (facts.devices, facts.racked, facts.links, facts.cables);
+                    (hands_full(design, cx), Some(work), if waits { PLACING } else { PAUSE })
+                });
+                let Ok((busy, work, pause)) = looked else { return };
+                if !busy && before == Some(work) {
+                    break;
+                }
+                before = Some(work);
+                cx.background_executor().timer(pause).await;
+            }
             let _ = this.update(cx, |this, cx| {
                 (this.front.touring.due, this.front.touring.coming) = (true, None);
                 cx.notify();
@@ -239,6 +261,15 @@ impl Shell {
     }
 }
 
+/// Whether the person is carrying something, or drawing.
+fn hands_full(design: &Design, cx: &App) -> bool {
+    cx.has_active_drag()
+        || match (design.showing, &design.racks) {
+            (Side::Racks, Some(racks)) => racks.read(cx).has_hands_full(),
+            _ => design.diagram.read(cx).has_hands_full(cx),
+        }
+}
+
 /// What the steps do for someone, and what they open first. Each does nothing when there is
 /// nothing to do it to.
 type Cx<'a, 'b> = &'a mut Context<'b, Shell>;
@@ -250,6 +281,30 @@ pub(super) fn choose_nothing(shell: &mut Shell, _: &mut Window, cx: Cx) {
 pub(super) fn choose_device(shell: &mut Shell, _: &mut Window, cx: Cx) {
     let id = shell.diagram().and_then(|d| d.read(cx).device_to_show(cx));
     shell.choose(id, cx);
+}
+
+pub(super) fn delete_device(shell: &mut Shell, window: &mut Window, cx: Cx) {
+    choose_device(shell, window, cx);
+    if let Stage::Design(design) = &shell.stage {
+        design.session.update(cx, |s, cx| s.delete_selection(cx));
+    }
+}
+
+pub(super) fn undo(shell: &mut Shell, _: &mut Window, cx: Cx) {
+    if let Stage::Design(design) = &shell.stage {
+        design.session.update(cx, |s, cx| s.undo(cx));
+    }
+}
+
+pub(super) fn tidy(shell: &mut Shell, _: &mut Window, cx: Cx) {
+    shell.choose(None, cx);
+    if let Stage::Design(design) = &shell.stage {
+        design.session.update(cx, |s, cx| s.tidy(cx));
+    }
+}
+
+pub(super) fn open_motion(shell: &mut Shell, window: &mut Window, cx: Cx) {
+    shell.open_settings_at(Section::Sound, window, cx);
 }
 
 pub(super) fn open_library(shell: &mut Shell, window: &mut Window, cx: Cx) {
@@ -291,6 +346,43 @@ pub(super) fn open_checks(shell: &mut Shell, _: &mut Window, cx: Cx) {
     if let Some(diagram) = shell.diagram() {
         diagram.update(cx, |diagram, cx| diagram.open_tab(Tab::Checks, cx));
     }
+}
+
+pub(super) fn make_task(shell: &mut Shell, window: &mut Window, cx: Cx) {
+    open_checks(shell, window, cx);
+    if let Some(diagram) = shell.diagram() {
+        diagram.read(cx).panel().clone().update(cx, |panel, cx| panel.make_task_of_first(cx));
+    }
+}
+
+pub(super) fn put_right(shell: &mut Shell, window: &mut Window, cx: Cx) {
+    open_checks(shell, window, cx);
+    if let Some(diagram) = shell.diagram() {
+        diagram.read(cx).panel().clone().update(cx, |panel, cx| panel.fix_first(cx));
+    }
+}
+
+/// Nothing chosen and nothing below, so that the inspector shows the project.
+pub(super) fn show_project(shell: &mut Shell, window: &mut Window, cx: Cx) {
+    close_checks(shell, window, cx);
+    shell.choose(None, cx);
+    if let Some(diagram) = shell.diagram() {
+        diagram.update(cx, |diagram, cx| diagram.show_task(None, cx));
+    }
+}
+
+/// Gives the sample the logo of an organisation that does not exist.
+pub(super) fn give_logo(shell: &mut Shell, _: &mut Window, cx: Cx) {
+    let Stage::Design(design) = &shell.stage else { return };
+    let session = design.session.downgrade();
+    let made = cx.background_spawn(async { crate::logo::example() });
+    cx.spawn(async move |_, cx| {
+        let logos = made.await;
+        let _ = session.update(cx, |session, cx| {
+            session.edit("Add a logo", cx, |document| document.set_logos(&logos));
+        });
+    })
+    .detach();
 }
 
 pub(super) fn close_checks(shell: &mut Shell, window: &mut Window, cx: Cx) {

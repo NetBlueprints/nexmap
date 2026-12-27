@@ -22,6 +22,7 @@ mod names;
 pub mod package;
 pub mod pages;
 mod pdf;
+mod pictures;
 pub mod progress;
 pub mod racks;
 pub mod raster;
@@ -30,6 +31,7 @@ pub mod sheet;
 pub mod svg;
 #[cfg(test)]
 mod testing;
+mod typefaces;
 pub mod viewer;
 
 pub use names::file_name;

@@ -8,7 +8,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     *,
 };
-use nexmap_library::VersionReason;
+use nexmap_library::{Task, VersionReason};
 use nexmap_model::Id;
 use nexmap_rack::{
     health::{Band, Health},
@@ -23,6 +23,7 @@ use crate::{
     audio::{self, Sound},
     theme::MONO,
     ui::{Tone, eyebrow},
+    watch::{self, Wish},
 };
 
 pub fn tone(band: Band) -> Tone {
@@ -64,8 +65,8 @@ impl RackDesigner {
             )
             .child(div().text_sm().child(health.biggest_risk().to_owned()))
             .child(div().flex().flex_col().gap_2().pt_1().children(health.parts.iter().map(|part| {
-                let percent = (part.score * 100.).round();
-                let band = Band::of(percent.clamp(0., 100.) as u8);
+                let percent = part.percent();
+                let band = Band::of(percent);
                 div()
                     .flex()
                     .flex_col()
@@ -77,6 +78,9 @@ impl RackDesigner {
                         )
                     })
             })))
+            .when_some(health.unsure.clone(), |el, words| {
+                el.child(div().text_xs().text_color(cx.theme().muted_foreground).child(words))
+            })
             .when(health.untagged > 0, |el| {
                 let who = match health.untagged {
                     1 => "1 device has".into(),
@@ -95,6 +99,10 @@ impl RackDesigner {
         let suggestions = &work.analysis.suggestions;
         let safe = suggestions.iter().filter(|s| s.fix.as_ref().is_some_and(|f| f.is_safe())).count();
         let mut out = div().flex().flex_col();
+        let tasks = watch::list(self.tasks.as_ref(), None, cx);
+        if !tasks.is_empty() {
+            out = out.child(section("Tasks", cx).children(tasks));
+        }
         if let Some(report) = report {
             out = out.child(self.render_health(&report.health, cx));
         }
@@ -158,6 +166,14 @@ impl RackDesigner {
         let (objects, rack) = (suggestion.objects.clone(), suggestion.rack.clone());
         let fix = suggestion.fix.clone();
         let label: SharedString = suggestion.title.clone().into();
+        let task = self.tasks.as_ref().filter(|_| suggestion.is_to_do()).and_then(|tasks| {
+            let (session, about) = (self.session.clone(), suggestion.clone());
+            let index = tasks.read(cx).index().clone();
+            let made = index.for_suggestion(&suggestion.id);
+            let wish = move |cx: &App| Wish::of_racks(session.read(cx).document(), &about);
+            let id = ElementId::Name(format!("rack-task-{i}").into());
+            watch::button(Some(tasks), id, &suggestion.title, made, wish, cx)
+        });
         super::bits::row(("rack-suggestion", i), label, false, cx)
             .mx_2()
             .flex_col()
@@ -167,23 +183,31 @@ impl RackDesigner {
             .on_click(cx.listener(move |this, _, _, cx| this.show_objects(&objects, rack.as_ref(), cx)))
             .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(suggestion.title.clone()))
             .child(div().text_xs().text_color(theme.muted_foreground).child(suggestion.detail.clone()))
-            .children(self.way_on(i, &suggestion.id, cx))
-            .children(fix.map(|fix| {
-                let words = fix.label();
-                Button::new(("rack-fix", i)).mt_1().xsmall().outline().label(words.clone()).on_click(
-                    cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        let (mut count, unit) = (0, this.unit);
-                        let changed = this.edit(&words, cx, |d| count = fix.apply(d, unit));
-                        if changed {
-                            audio::play(Sound::Success, cx);
-                            this.say_done(format!("Done: {}.", words.to_lowercase()), cx);
-                        } else if count == 0 {
-                            this.refuse("There is nothing left to change here.", cx);
-                        }
-                    }),
-                )
-            }))
+            .child(
+                div()
+                    .mt_1()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .children(fix.map(|fix| {
+                        let words = fix.label();
+                        Button::new(("rack-fix", i)).xsmall().outline().label(words.clone()).on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                let (mut count, unit) = (0, this.unit);
+                                let changed = this.edit(&words, cx, |d| count = fix.apply(d, unit));
+                                if changed {
+                                    audio::play(Sound::Success, cx);
+                                    this.say_done(format!("Done: {}.", words.to_lowercase()), cx);
+                                } else if count == 0 {
+                                    this.refuse("There is nothing left to change here.", cx);
+                                }
+                            }),
+                        )
+                    }))
+                    .children(self.way_on(i, &suggestion.id, cx))
+                    .children(task),
+            )
     }
 
     /// A button for what has more to it than a fix.
@@ -193,7 +217,7 @@ impl RackDesigner {
             suggestions::LOOSE => false,
             _ => return None,
         };
-        let button = Button::new(("rack-way-on", i)).mt_1().xsmall().outline();
+        let button = Button::new(("rack-way-on", i)).xsmall().outline();
         Some(if patch {
             button.debug_selector(|| "rack-patch-links".into()).label("Patch from the diagram").on_click(
                 cx.listener(|this, _, window, cx| {
@@ -223,6 +247,19 @@ impl RackDesigner {
             let things = if count == 1 { "1 thing".into() } else { format!("{count} things") };
             self.say_done(format!("Filled in {things}."), cx);
         }
+    }
+
+    /// Looks at what a task is about, or at the list of them.
+    pub fn show_task(&mut self, task: Option<&Task>, cx: &mut Context<Self>) {
+        self.inspector_open = Some(true);
+        self.tab = super::view::Tab::Checks;
+        if let Some(device) =
+            task.and_then(|task| task.object.clone()).filter(|id| self.floor.device(id).is_some())
+        {
+            self.reveal(&device, cx);
+            self.tab = super::view::Tab::Details;
+        }
+        cx.notify();
     }
 
     /// Selects what a suggestion is about, and looks at it.

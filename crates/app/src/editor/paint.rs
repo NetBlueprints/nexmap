@@ -2,6 +2,7 @@
 //! be too small to see is left out, so cost follows the screen, not the design.
 
 use std::{
+    cell::RefCell,
     collections::{BTreeMap, HashMap, HashSet},
     rc::Rc,
     sync::Arc,
@@ -26,7 +27,7 @@ use super::{
     ink::Ink,
     moves::Marks,
     notes,
-    pictures::Pictures,
+    pictures::{self, Pictures, Shown},
     scene::{LABEL_HEIGHT, LETTER, Node, Plane, Scene, Wire, Zone, along, widen},
     sprites::{Finish, Sprites},
     viewport::Viewport,
@@ -60,6 +61,8 @@ pub struct Overlay {
     pub stress: Option<Stress>,
     pub route: Option<Rc<Reach>>,
     pub marks: Rc<RuleMarks>,
+    /// Devices with tasks that are not done.
+    pub tasked: Rc<HashSet<Id>>,
     /// Things to ring, with the colour of their status: added, changed.
     pub changed: Option<Rc<HashMap<Id, Hsla>>>,
 }
@@ -422,7 +425,7 @@ enum Layer {
 pub fn paint(
     look: &Look,
     sprites: &mut Sprites,
-    pictures: &mut Pictures,
+    pictures: &Rc<RefCell<Pictures>>,
     bounds: Bounds<Pixels>,
     window: &mut Window,
     cx: &mut App,
@@ -448,13 +451,18 @@ pub fn paint(
         let area = pen.rect(card.area);
         let object = look.document.objects.get(card.id.as_str());
         if let Some(ObjectContent::Image { href, opacity }) = object.map(|o| &o.content) {
-            match pictures.get(&card.id, href, pen.window, cx) {
-                Some(image) => {
+            match pictures::show(pictures, &look.document, &card.id, href, pen.window, cx) {
+                Shown::Picture(image) => {
                     let _ = pen.window.paint_image(area, area, Corners::default(), image, 0, false);
                     let veil = 1. - opacity.unwrap_or(1.).clamp(0., 1.) as f32;
                     pen.window.paint_quad(fill(area, paper.page.opacity(veil)));
                 }
-                None => pen.window.paint_quad(outline(area, paper.muted.opacity(0.5), BorderStyle::Dashed)),
+                shown => {
+                    pen.window.paint_quad(outline(area, paper.muted.opacity(0.5), BorderStyle::Dashed));
+                    if matches!(shown, Shown::Refused(_)) {
+                        not_shown(&mut pen, area, paper, cx);
+                    }
+                }
             }
         }
         if look.selection.contains(&card.id) {
@@ -524,6 +532,7 @@ pub fn paint(
     }
     if named && look.overlay.stress.is_none() {
         rule_marks(&mut pen, look, &visible, paper, &faint);
+        task_marks(&mut pen, look, &visible, paper, &faint);
     }
 
     for card in scene.cards.iter().filter(|c| !c.picture) {
@@ -977,6 +986,27 @@ fn keyboard_ring(pen: &mut Pen, area: Bounds<Pixels>, paper: Paper) {
         .paint_quad(outline(area.dilate(px(3.)), paper.spark, BorderStyle::Dashed).corner_radii(px(6.)));
 }
 
+/// Says in the place of a picture that it is there and cannot be shown.
+fn not_shown(pen: &mut Pen, area: Bounds<Pixels>, paper: Paper, cx: &mut App) {
+    let (big, small) = (px(12.), px(11.));
+    // From afar the outline has to do.
+    if area.size.width < px(250.) || area.size.height < px(60.) {
+        return;
+    }
+    let style = Type {
+        size: big,
+        colour: paper.muted,
+        mono: false,
+        weight: FontWeight::MEDIUM,
+        align: TextAlign::Center,
+        ground: None,
+    };
+    let at = point(area.center().x, area.center().y - px(17.));
+    pen.text("This picture cannot be shown".into(), at, style, cx);
+    let style = Type { size: small, weight: FontWeight::NORMAL, ..style };
+    pen.text("It stays in the project as it is.".into(), at + point(px(0.), px(18.)), style, cx);
+}
+
 #[allow(clippy::too_many_arguments)]
 fn words(
     pen: &mut Pen,
@@ -1117,7 +1147,12 @@ fn rule_marks(pen: &mut Pen, look: &Look, visible: &Rect, paper: Paper, faint: &
         (PathBuilder::fill(), PathBuilder::fill(), PathBuilder::stroke(unit * 1.6));
     let mut columns = PathBuilder::stroke(unit * 1.2);
     let (mut broken, mut held) = (false, false);
-    for node in look.scene.nodes.iter().filter(|n| n.tile.intersects(visible) && faint(&n.id) < 0.5) {
+    for node in look
+        .scene
+        .nodes
+        .iter()
+        .filter(|n| n.tile.intersects(visible) && faint(&n.id) < 0.5 && !look.hidden.contains(&n.id))
+    {
         let area = pen.rect(node.tile);
         if marks.broken.contains(&node.id) && !on_path(&node.id) {
             broken = true;
@@ -1160,6 +1195,31 @@ fn rule_marks(pen: &mut Pen, look: &Look, visible: &Rect, paper: Paper, faint: &
         pen.shape(edge, paper.page);
         pen.shape(diamonds, paper.warning);
         pen.shape(bars, paper.page);
+    }
+}
+
+/// A dot in the lower right corner of the devices that have tasks. It is round, where the
+/// signs of the rules have corners.
+fn task_marks(pen: &mut Pen, look: &Look, visible: &Rect, paper: Paper, faint: &dyn Fn(&Id) -> f32) {
+    let tasked = &look.overlay.tasked;
+    // From so far away they would only be noise.
+    let on_the_way = &look.marks.dots;
+    if tasked.is_empty() && on_the_way.is_empty() || pen.view.scale < 0.2 {
+        return;
+    }
+    let unit = px((1.15 * pen.view.scale).clamp(0.8, 1.5) as f32);
+    let marked = look.scene.nodes.iter().filter_map(|n| {
+        let clear = on_the_way.iter().find(|(id, _)| *id == n.id).map(|(_, clear)| *clear);
+        let clear = clear.or_else(|| tasked.contains(&n.id).then_some(1.))?;
+        (!look.hidden.contains(&n.id)).then_some((n, clear))
+    });
+    for (node, clear) in marked.filter(|(n, _)| n.tile.intersects(visible) && faint(&n.id) < 0.5) {
+        let area = pen.rect(node.tile);
+        let c = point(area.right() - unit * 5., area.bottom() - unit * 5.);
+        for (r, colour) in [(unit * 6., paper.page), (unit * 4.2, paper.spark)] {
+            let dot = Bounds { origin: point(c.x - r, c.y - r), size: size(r * 2., r * 2.) };
+            pen.window.paint_quad(fill(dot, colour.opacity(clear)).corner_radii(r));
+        }
     }
 }
 

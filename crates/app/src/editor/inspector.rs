@@ -43,7 +43,9 @@ use crate::{
     logo::Followed,
     motion,
     theme::{MONO, Signal},
+    tour::marked,
     ui::{Tone, eyebrow},
+    watch::{self, Watcher},
     ways,
 };
 
@@ -65,6 +67,8 @@ impl EventEmitter<InspectorEvent> for Inspector {}
 pub struct Inspector {
     pub(super) session: Entity<Session>,
     analysis: Entity<Analysis>,
+    /// The tasks that go with the design, once it is in a project.
+    tasks: Option<Entity<Watcher>>,
     sprites: Rc<RefCell<Sprites>>,
     rules: Entity<RuleNotes>,
     folded: Vec<&'static str>,
@@ -80,7 +84,7 @@ pub struct Inspector {
     unseen: Rc<Cell<bool>>,
     scroll: ScrollHandle,
     pub(super) focus: FocusHandle,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: Vec<Subscription>,
 }
 
 pub fn tone_of(severity: Severity) -> Tone {
@@ -136,6 +140,7 @@ impl Inspector {
         Self {
             session,
             analysis,
+            tasks: None,
             rules,
             sprites: Rc::default(),
             // Closed at first, because most devices leave them empty.
@@ -148,8 +153,15 @@ impl Inspector {
             unseen: Rc::default(),
             scroll,
             focus: cx.focus_handle(),
-            _subscriptions: [changes, findings],
+            _subscriptions: vec![changes, findings],
         }
+    }
+
+    /// Lists the tasks of a device.
+    pub fn follow_tasks(&mut self, tasks: Entity<Watcher>, cx: &mut Context<Self>) {
+        self._subscriptions.push(cx.observe(&tasks, |_, _, cx| cx.notify()));
+        self.tasks = Some(tasks);
+        cx.notify();
     }
 
     pub(super) fn field(&self, which: Field, ids: &[Id], window: &mut Window, cx: &mut App) -> AnyElement {
@@ -381,6 +393,10 @@ impl Inspector {
         )];
         out.push(self.papers(&display_name(device).to_owned().into(), cx));
         out.extend(self.findings(&device.id, cx));
+        let tasks = watch::list(self.tasks.as_ref(), Some(&device.id), cx);
+        if !tasks.is_empty() {
+            out.push(self.section("Tasks", None, |_| tasks, cx));
+        }
         out.push(self.rules.clone().into_any_element());
 
         let identity =
@@ -1721,14 +1737,15 @@ impl Inspector {
                     // A file from elsewhere can have any length of it.
                     el.child(div().w_full().text_xs().text_color(muted).line_clamp(2).child(organisation))
                 })
-                .child(
+                .child(marked(
+                    "tour-logo",
                     Button::new("edit-logo")
                         .debug_selector(|| "edit-logo".into())
                         .outline()
                         .small()
                         .label(if document.has_logo() { "Change the logo" } else { "Add a logo" })
                         .on_click(|_, window, cx| window.dispatch_action(Box::new(EditLogo), cx)),
-                )
+                ))
                 .into_any_element(),
         ];
         let figure = |name: &'static str, value: String, said: Option<Soundness>| {
@@ -1832,12 +1849,17 @@ impl Inspector {
         };
         let advice = soundness.filter(Soundness::has_advice).map(|said| self.advice(&health, said, cx));
         let next = next.into_iter().chain(advice).collect();
-        vec![
-            self.section("Project", None, |_| about, cx),
+        let tasks = watch::list(self.tasks.as_ref(), None, cx);
+        let mut out = vec![self.section("Project", None, |_| about, cx)];
+        if !tasks.is_empty() {
+            out.push(self.section("Tasks", None, |_| tasks, cx));
+        }
+        out.extend([
             self.section("Logo", None, |_| logo, cx),
             self.section("At a glance", None, |_| numbers, cx),
             self.section("Next", None, |_| next, cx),
-        ]
+        ]);
+        out
     }
 }
 

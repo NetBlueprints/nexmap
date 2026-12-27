@@ -109,11 +109,22 @@ fn open<'a>(
     client: Option<Client>,
     install: Install,
 ) -> (Bench, &'a mut VisualTestContext) {
-    let places = Places { data: folder.join("data"), library: folder.join("designs") };
     if !new {
-        let (mut library, _) = Library::open(places.clone()).unwrap();
+        let places = Places { data: folder.join("data"), library: folder.join("designs") };
+        let (mut library, _) = Library::open(places).unwrap();
         library.set_setting("profile", &json!({ "look": "dark", "name": "Robin" })).unwrap();
     }
+    open_as_it_is(cx, folder, client, install)
+}
+
+/// The same, with the settings and all else that is there.
+fn open_as_it_is<'a>(
+    cx: &'a mut TestAppContext,
+    folder: &Path,
+    client: Option<Client>,
+    install: Install,
+) -> (Bench, &'a mut VisualTestContext) {
+    let places = Places { data: folder.join("data"), library: folder.join("designs") };
     let (store, updates) = cx.update(|cx| {
         gpui_kit::init(cx);
         nexmap_app::theme::init(gpui_kit::component::ThemeMode::Dark, cx);
@@ -226,7 +237,10 @@ fn what_is_new_and_the_question_are_shown_once(cx: &mut TestAppContext) {
     let stored = {
         let (bench, cx) = open(cx, folder.path(), false, None, archive());
         assert!(bounds(cx, "whats-new").is_some() && bounds(cx, "notice").is_none());
-        click(cx, "whats-new-fixed");
+        // A version of fixes alone has no tabs.
+        if bounds(cx, "whats-new-fixed").is_some() {
+            click(cx, "whats-new-fixed");
+        }
         button(cx, "whats-new-all");
         assert!(bounds(cx, "help").is_some() && bounds(cx, "whats-new").is_none());
         settle(cx);
@@ -238,6 +252,40 @@ fn what_is_new_and_the_question_are_shown_once(cx: &mut TestAppContext) {
     let (bench, cx) = open(&mut again, folder.path(), false, None, archive());
     assert!(bench.updates.read_with(cx, |updates, _| updates.notice().is_none()));
     assert!(bounds(cx, "whats-new").is_none(), "once is enough");
+}
+
+/// The settings come before the record of the last look. A look in between wrote a record of its
+/// own over it: nobody heard what was new, and GitHub was asked at every start.
+#[gpui_kit::test]
+fn once_a_day_neither_asks_at_every_start_nor_forgets_what_is_new(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().unwrap();
+    {
+        let (_, cx) = open(cx, folder.path(), false, None, archive());
+        cx.update(|_, cx| settings::change(cx, |s| s.updates = Choice::Automatic));
+        settle(cx);
+    }
+    let places = Places { data: folder.path().join("data"), library: folder.path().join("designs") };
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+    let set = |looked: i64| {
+        let (mut library, _) = Library::open(places.clone()).unwrap();
+        library.set_setting("updates", &json!({ "ran": "0.4.0", "looked": looked })).unwrap();
+    };
+    set(now - 60 * 60 * 1000);
+    let server = Server::new();
+    {
+        let mut again = TestAppContext::single();
+        let (bench, cx) = open_as_it_is(&mut again, folder.path(), Some(server.client()), archive());
+        assert_eq!(cx.update(|_, cx| settings::with(cx, |s| s.updates)), Choice::Automatic);
+        assert!(bounds(cx, "whats-new").is_some(), "it is new here");
+        assert_eq!(server.heard(), 0, "an hour ago is not a day ago");
+        let ran = bench.updates.read_with(cx, |updates, _| updates.before().map(ToString::to_string));
+        assert_eq!(ran.as_deref(), Some("0.4.0"));
+    }
+    set(now - 25 * 60 * 60 * 1000);
+    let mut again = TestAppContext::single();
+    let (_, cx) = open_as_it_is(&mut again, folder.path(), Some(server.client()), archive());
+    assert!(server.heard() > 0, "a day has passed");
+    assert!(bounds(cx, "whats-new").is_some());
 }
 
 #[gpui_kit::test]

@@ -51,6 +51,8 @@ A project opens on the side you used last. If only one side has something on it,
 | Name, **Save**, **Export** | Click the name to rename the project. A dot beside it means that there are changes not saved yet. |
 | **Details**, **Suggestions** | What is chosen, and [what to do next](rack-checks.md). |
 
+In a narrow window, such as half of a screen, the colours, names, cables, feeds and the search are in the menu with three dots.
+
 ## Add a rack
 
 If you go to the racks with devices drawn and no rack yet, the empty racks come first. Pick one, and the devices that belong in a rack wait under **Unplaced gear**.

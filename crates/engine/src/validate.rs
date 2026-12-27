@@ -197,7 +197,7 @@ fn check_couplings(document: &Document, devices: &Devices, issues: &mut Vec<Issu
                 }
             };
             let message = format!("{} {} {problem}.", display_name(device), port.name);
-            issues.push(Issue::new(code, message, [&device.id]));
+            issues.push(Issue::new(code, message, [&device.id]).at(Some(&port.id)));
         }
     }
 }
@@ -320,10 +320,10 @@ fn check_addresses(document: &Document, plan: &CidrIndex<()>, issues: &mut Vec<I
     let mut owners: HashMap<Address, (usize, Vec<&Id>)> = HashMap::new();
     let mut count = 0;
     for device in document.devices.iter() {
-        let ports = device.interfaces.iter().filter_map(|p| p.ip.as_deref());
-        for raw in
-            device.management_ip.as_deref().into_iter().chain(ports).map(str::trim).filter(|a| !a.is_empty())
-        {
+        let ports = device.interfaces.iter().map(|p| (Some(&p.id), p.ip.as_deref()));
+        let all = std::iter::once((None, device.management_ip.as_deref())).chain(ports);
+        let all = all.filter_map(|(port, raw)| Some((port, raw?.trim())));
+        for (port, raw) in all.filter(|(_, raw)| !raw.is_empty()) {
             if !is_valid_address(raw) {
                 let (code, what) = if raw.contains('/') {
                     (Code::InvalidCidr, "a valid address and prefix")
@@ -331,12 +331,12 @@ fn check_addresses(document: &Document, plan: &CidrIndex<()>, issues: &mut Vec<I
                     (Code::InvalidIp, "a valid IP address")
                 };
                 let message = format!("“{raw}” on {} is not {what}.", display_name(device));
-                issues.push(Issue::new(code, message, [&device.id]));
+                issues.push(Issue::new(code, message, [&device.id]).at(port));
             }
             let ip = parse_host(raw);
             if let Some(ip) = ip.filter(|ip| !plan.is_empty() && ip.is_ipv4() && plan.best(*ip).is_none()) {
                 let message = format!("{ip} on {} is not in any of your subnets.", display_name(device));
-                issues.push(Issue::new(Code::IpOutsideSubnet, message, [&device.id]));
+                issues.push(Issue::new(Code::IpOutsideSubnet, message, [&device.id]).at(port));
             }
             let address = ip.map_or(Address::Text(strip_prefix(raw)), Address::Ip);
             owners.entry(address).or_insert_with(|| (count, Vec::new())).1.push(&device.id);
@@ -501,7 +501,9 @@ fn check_links(document: &Document, devices: &Devices, issues: &mut Vec<Issue>) 
                 None => {
                     let message =
                         format!("A link uses a port that was removed from {}.", display_name(device));
-                    issues.push(Issue::new(Code::MissingPort, message, [&link.id, &device.id]));
+                    issues.push(
+                        Issue::new(Code::MissingPort, message, [&link.id, &device.id]).at(Some(port_id)),
+                    );
                 }
             }
         }
@@ -532,9 +534,9 @@ fn check_links(document: &Document, devices: &Devices, issues: &mut Vec<Issue>) 
     }
     let mut overloaded: Vec<_> = port_use.into_iter().filter(|(_, (_, count, _))| *count > 1).collect();
     overloaded.sort_unstable_by_key(|(_, (order, ..))| *order);
-    for ((device, _), (_, count, name)) in overloaded {
+    for ((device, port), (_, count, name)) in overloaded {
         let message = format!("{count} links use the port {name}. A port usually has one.");
-        issues.push(Issue::new(Code::OverloadedPort, message, [device]));
+        issues.push(Issue::new(Code::OverloadedPort, message, [device]).at(Some(port)));
     }
 }
 

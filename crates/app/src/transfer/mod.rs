@@ -1,6 +1,7 @@
 //! Taking a design out of NexMap and bringing things in: the export and import
 //! windows, the project's password, and the jobs that outlive them.
 
+pub(crate) mod addresses;
 pub(crate) mod bits;
 mod export;
 mod formats;
@@ -401,7 +402,7 @@ impl Transfer {
                 }
                 Ok(Ok(_)) => {}
                 Ok(Err(_)) | Err(_) => session.update(cx, |session, cx| {
-                    session.notice(
+                    session.remark(
                         "That text is not a table or command output, so there is nothing to add.",
                         cx,
                     );

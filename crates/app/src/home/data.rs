@@ -478,6 +478,7 @@ mod tests {
             state: TaskState::ToDo,
             priority: Default::default(),
             due,
+            watch: None,
             object: None,
             created_at: 0,
             done_at: None,

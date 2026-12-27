@@ -122,6 +122,8 @@ pub struct Updates {
     bad: Option<Version>,
     /// A window of this version has been drawn, so it works.
     drawn: bool,
+    /// The record of the last look has been read. Until then none is written over it.
+    begun: bool,
     /// When GitHub was last asked.
     pub looked: Option<i64>,
     notices: Vec<Notice>,
@@ -185,6 +187,7 @@ fn make(
             ran: None,
             bad: None,
             drawn: false,
+            begun: false,
             looked: None,
             notices: Vec::new(),
             restart: None,
@@ -361,8 +364,10 @@ impl Updates {
 
     fn begin(&mut self, kept: &Value, note: Option<String>, returning: bool, cx: &mut Context<Self>) {
         let version = |key: &str| kept[key].as_str().and_then(|text| Version::parse(text).ok());
-        self.looked = kept["looked"].as_i64();
-        self.known = version("known");
+        self.begun = true;
+        // Somebody may have looked by hand already.
+        self.looked = self.looked.or(kept["looked"].as_i64());
+        self.known = self.known.take().or(version("known"));
         self.bad = version("bad");
         if let Some(note) = note {
             self.notices.push(Notice::Crash(note));
@@ -386,7 +391,7 @@ impl Updates {
     }
 
     fn keep(&self, cx: &mut Context<Self>) {
-        let Some(store) = Store::global(cx) else { return };
+        let Some(store) = Store::global(cx).filter(|_| self.begun) else { return };
         let known = self.known.as_ref().map(Version::to_string);
         let bad = self.bad.as_ref().map(Version::to_string);
         let ran = self.ran.as_ref().unwrap_or(&self.version).max(&self.version).to_string();
@@ -429,6 +434,10 @@ impl Updates {
     }
 
     fn look_if_due(&mut self, cx: &mut Context<Self>) {
+        // The settings are there before the record that says when the last look was.
+        if !self.begun {
+            return;
+        }
         let agreed = settings::with(cx, |s| s.updates) == Choice::Automatic;
         let resting = matches!(self.state, State::Idle | State::Newest | State::Failed { .. });
         if agreed && resting && self.newer.is_none() && is_due(self.looked, Clock::read().now) {

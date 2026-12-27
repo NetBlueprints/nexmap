@@ -321,6 +321,51 @@ fn only_what_was_selected_is_exported(cx: &mut TestAppContext) {
     assert_eq!(rows(cx), 1);
 }
 
+/// The preview has said it before, so one press makes the file and asks where to put it.
+#[gpui_kit::test]
+fn a_warning_that_was_on_screen_does_not_ask_for_a_second_press(cx: &mut TestAppContext) {
+    let mut design = Document::new("Large");
+    let layer = design.layers.at(0).unwrap().id.clone();
+    for i in 0..1600 {
+        let (x, y) = (f64::from(i % 40) * 130., f64::from(i / 40) * 130.);
+        let device = nexmap_model::Device::new(nexmap_model::DeviceType::Switch, x, y, layer.clone());
+        design.devices.insert(nexmap_model::Device { name: format!("sw-{i}"), ..device });
+    }
+    let (bench, cx) = open(cx, design);
+    press(cx, "secondary-e");
+    let view = bench.choose(cx, Kind::Pdf);
+    // All of it on one page.
+    view.update(cx, |view, cx| view.set(cx, |c| c.pages = nexmap_export::pages::Pages::One));
+    settle(cx);
+    let told = |view: &ExportWindow| match view.view() {
+        Some(View::Pages { notes, .. }) => notes.clone(),
+        _ => Vec::new(),
+    };
+    assert!(view.read_with(cx, |v, _| v.file().is_none() && told(v)[0].contains("hard to read")));
+    assert!(cx.debug_bounds("export-facts").is_some(), "the warning is there before the file is");
+    view.update(cx, |view, cx| view.save(cx));
+    settle(cx);
+    bench.answer(cx, "Large.pdf");
+    assert!(fs::read(bench.out("Large.pdf")).unwrap().starts_with(b"%PDF"));
+}
+
+/// A preview is several megabytes, and each time the window opens there are new ones.
+#[gpui_kit::test]
+fn the_previews_are_let_go_of_with_the_window(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, office());
+    press(cx, "secondary-e");
+    let mut seen = Vec::new();
+    for kind in [Kind::Diagram, Kind::Pdf] {
+        let view = bench.choose(cx, kind);
+        settle(cx);
+        seen.push(view.read_with(cx, |v, _| std::sync::Arc::downgrade(v.painted_now().expect("a preview"))));
+    }
+    assert!(seen[0].upgrade().is_none(), "the one before is gone");
+    press(cx, "escape");
+    settle(cx);
+    assert!(!bench.is_open(cx) && seen[1].upgrade().is_none(), "the last one stays in memory");
+}
+
 #[gpui_kit::test]
 fn a_package_waits_to_be_asked_for_and_can_be_left_to_run(cx: &mut TestAppContext) {
     let (bench, cx) = open(cx, office());
@@ -469,8 +514,20 @@ fn prose_pasted_on_the_canvas_opens_nothing(cx: &mut TestAppContext) {
     let (bench, cx) = open(cx, office());
     let before = bench.design(cx);
     copy(cx, "Dear all, please find the plan attached.");
+    let said = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let session = bench.project(cx).read_with(cx, |project, _| project.session.clone());
+    let _heard = cx.update(|_, cx| {
+        let said = said.clone();
+        cx.subscribe(&session, move |_, event: &nexmap_app::editor::Event, _| {
+            if let nexmap_app::editor::Event::Notice(notice) = event {
+                *said.borrow_mut() = Some(notice.clone());
+            }
+        })
+    });
     press(cx, "secondary-v");
     assert!(!bench.is_open(cx));
+    let said = said.borrow().clone().expect("it says why nothing came of it");
+    assert!(said.remark && said.text.contains("nothing to add"), "no success: {}", said.text);
     assert_eq!(bench.design(cx), before);
 }
 
@@ -1112,4 +1169,54 @@ fn the_diagram_puts_a_module_in_and_opens_the_ports_of_a_device(cx: &mut TestApp
     assert!(cx.debug_bounds("parts-done").is_some());
     press(cx, "escape");
     assert!(cx.debug_bounds("parts-done").is_none(), "escape closes it");
+}
+
+#[gpui_kit::test]
+fn addresses_are_exported_as_the_screen_shows_them_until_it_is_said_otherwise(cx: &mut TestAppContext) {
+    let address = office().devices.iter().find_map(|d| d.management_ip.clone()).unwrap();
+    let (bench, cx) = open(cx, office());
+    let view = |cx: &mut VisualTestContext| {
+        press(cx, "secondary-e");
+        let view = bench.exporting(cx);
+        view.update(cx, |view, cx| view.set(cx, |c| c.picture = Picture::Svg));
+        settle(cx);
+        view
+    };
+    let drawn = |cx: &mut VisualTestContext, view: &Entity<ExportWindow>| {
+        settle(cx);
+        let file = view.read_with(cx, |v, _| v.file().cloned()).expect("a file");
+        String::from_utf8(file.bytes.clone()).unwrap().contains(&format!(">{address}<"))
+    };
+    let one = view(cx);
+    assert!(drawn(cx, &one), "the screen shows them");
+    // Without names there is no place for them, and no switch to press.
+    button(cx, "names");
+    assert!(!drawn(cx, &one));
+    click(cx, "addresses");
+    assert!(!drawn(cx, &one));
+    button(cx, "names");
+    assert!(drawn(cx, &one), "it was not touched");
+    button(cx, "addresses");
+    assert!(!drawn(cx, &one));
+    press(cx, "escape");
+    // Now it is remembered, whatever the screen shows.
+    let two = view(cx);
+    assert!(!drawn(cx, &two));
+    press(cx, "escape");
+    let list = rusqlite::Connection::open(bench.folder.path().join("data/catalogue.sqlite")).unwrap();
+    let kept: String =
+        list.query_row("SELECT value FROM settings WHERE key = 'export'", [], |row| row.get(0)).unwrap();
+    assert_eq!(kept, r#"{"addresses":false}"#);
+}
+
+#[gpui_kit::test]
+fn a_design_without_addresses_is_not_asked_about_them(cx: &mut TestAppContext) {
+    let mut design = office();
+    let ids: Vec<_> = design.devices.ids().cloned().collect();
+    for id in ids {
+        design.devices.update(id.as_str(), |d| d.management_ip = None);
+    }
+    let (_, cx) = open(cx, design);
+    press(cx, "secondary-e");
+    assert!(cx.debug_bounds("names").is_some() && cx.debug_bounds("addresses").is_none());
 }

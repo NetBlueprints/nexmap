@@ -40,6 +40,7 @@ use crate::{
     assets::icon,
     motion::{Mark, MarkLook},
     theme::MONO,
+    watch::Watcher,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -117,6 +118,8 @@ pub struct Panel {
     session: Entity<Session>,
     canvas: Entity<Canvas>,
     analysis: Entity<Analysis>,
+    /// The tasks that go with the design, once it is in a project.
+    tasks: Option<Entity<Watcher>>,
     tab: Tab,
     shown: bool,
     pub(super) focus: FocusHandle,
@@ -176,6 +179,7 @@ impl Panel {
             session,
             canvas,
             analysis,
+            tasks: None,
             tab: Tab::Inventory,
             shown: false,
             focus: cx.focus_handle(),
@@ -186,6 +190,13 @@ impl Panel {
             choosing: None,
             _subscriptions: subscriptions,
         }
+    }
+
+    /// Shows which findings are in a task.
+    pub fn follow_tasks(&mut self, tasks: Entity<Watcher>, cx: &mut Context<Self>) {
+        self._subscriptions.push(cx.observe(&tasks, |_, _, cx| cx.notify()));
+        self.tasks = Some(tasks);
+        cx.notify();
     }
 
     pub fn open(&mut self, tab: Tab, cx: &mut Context<Self>) {

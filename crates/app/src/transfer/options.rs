@@ -18,7 +18,7 @@ use nexmap_model::LocationKind;
 use nexmap_plan::{colour::ColourBy, sites::Level};
 
 use super::{
-    bits::{field, menu, mono, quiet, remark, segments, stepper, toggle},
+    bits::{field, menu, mono, quiet, remark, resting, segments, stepper, toggle},
     export::{ExportEvent, ExportWindow},
     formats::{
         Choices, ConfigRow, Cut, Drawn, Ground, Kind, LabelChoices, Picture, RackPicture, Reach, Sealed,
@@ -29,6 +29,12 @@ use crate::ui::{Tone, eyebrow};
 
 /// Something a label can carry: its id, its name, and where it is switched.
 type Printed = (&'static str, &'static str, fn(&mut Fields) -> &mut bool);
+
+/// A rack in a list of other things. Most have a name that says so already, such as "Rack 1".
+fn rack_named(name: &SharedString) -> SharedString {
+    let says_so = name.split(|c: char| !c.is_alphanumeric()).any(|word| word.eq_ignore_ascii_case("rack"));
+    if says_so { name.clone() } else { format!("Rack {name}").into() }
+}
 
 impl ExportWindow {
     pub(super) fn render_options(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -245,9 +251,7 @@ impl ExportWindow {
             picks.push((Reach::Selection, format!("What is selected ({})", self.selected).into()));
         }
         picks.extend(self.areas.iter().map(|(id, name)| (Reach::Area(id.clone()), name.clone())));
-        picks.extend(
-            self.racks.iter().map(|(id, name)| (Reach::Rack(id.clone()), format!("Rack {name}").into())),
-        );
+        picks.extend(self.racks.iter().map(|(id, name)| (Reach::Rack(id.clone()), rack_named(name))));
         let choose = Self::pick(cx, |c, v| {
             c.reach = v;
             c.label.page = 0;
@@ -293,9 +297,31 @@ impl ExportWindow {
                 .gap_1p5()
                 .child(eyebrow("Show", cx))
                 .child(toggle("names", "Names and labels", c.labels, cx, Self::pick(cx, |c, v| c.labels = v)))
+                .children(self.address_option(cx))
                 .child(toggle("risks", "Weak points", c.risks, cx, Self::pick(cx, |c, v| c.risks = v)))
                 .into_any_element(),
         );
+    }
+
+    /// The switch for addresses, where a device has one. What was chosen is remembered.
+    fn address_option(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        const NAME: &str = "Addresses";
+        let has = |d: &nexmap_model::Device| {
+            !d.is_parked() && d.management_ip.as_ref().is_some_and(|ip| !ip.trim().is_empty())
+        };
+        if !self.design.devices.iter().any(has) {
+            return None;
+        }
+        if !self.choices.labels {
+            // They stand under the names, so without those there is no place for them.
+            return Some(resting("addresses", NAME, cx).into_any_element());
+        }
+        let choose = Self::pick(cx, |c, v| c.addresses = v);
+        let choose = move |on, window: &mut Window, cx: &mut App| {
+            super::addresses::keep(on, cx);
+            choose(on, window, cx);
+        };
+        Some(toggle("addresses", NAME, self.choices.addresses, cx, choose).into_any_element())
     }
 
     fn package_options(&self, out: &mut Vec<AnyElement>, cx: &Context<Self>) {
@@ -575,5 +601,16 @@ impl ExportWindow {
                     )
             }))
             .children(problem.map(|p| remark(Tone::Bad, p, cx)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rack_named;
+
+    #[test]
+    fn a_rack_is_called_one_once() {
+        let names = ["Rack 1", "Core rack", "CR1", "Racket"].map(|n| rack_named(&n.into()).to_string());
+        assert_eq!(names, ["Rack 1", "Core rack", "Rack CR1", "Rack Racket"]);
     }
 }

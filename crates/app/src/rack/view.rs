@@ -46,6 +46,7 @@ use crate::{
     editor::{Event, Session, Viewport},
     motion::Motion,
     ui::Tone,
+    watch::{Note, Watcher},
 };
 
 /// Something the rest of the app takes care of.
@@ -222,6 +223,12 @@ pub struct RackDesigner {
     pub(super) save_note: Option<(Tone, SharedString)>,
     pub(super) floor: Rc<Floor>,
     pub(super) work: Option<Rc<Work>>,
+    /// The state of the design that was worked out last.
+    thought_of: Option<u64>,
+    /// The tasks that go with the design.
+    pub(super) tasks: Option<Entity<Watcher>>,
+    /// The word about a task that was just made or done.
+    pub(super) task_note: Option<Entity<Note>>,
     thinking: Task<()>,
 
     pub(super) camera: Rc<RefCell<Camera>>,
@@ -248,6 +255,8 @@ pub struct RackDesigner {
     /// A press of the right button that has not become a drag.
     pub(super) right: Option<gpui_kit::Point<Pixels>>,
     pub(super) later: Option<Later>,
+    /// A press began here. The second of a double click that opened this design is not one of its own.
+    pub(super) pressed_here: bool,
     /// The room without a rack that gear in the hand is over.
     pub(super) aimed: Option<usize>,
     /// The list of rooms comes back once what was opened from it is done.
@@ -372,6 +381,9 @@ impl RackDesigner {
             session,
             floor,
             work: None,
+            thought_of: None,
+            tasks: None,
+            task_note: None,
             thinking: Task::ready(()),
             camera: Rc::new(RefCell::new(Camera {
                 view: Viewport::default(),
@@ -393,6 +405,7 @@ impl RackDesigner {
             popup: None,
             right: None,
             later: None,
+            pressed_here: false,
             aimed: None,
             listing: false,
             gesture: Gesture::None,
@@ -591,7 +604,9 @@ impl RackDesigner {
     /// Works out the analysis, the cable paths and any open list on another
     /// thread. A newer change replaces an older one still being worked on.
     pub(super) fn think(&mut self, cx: &mut Context<Self>) {
-        let document = self.document().clone();
+        let editor = self.session.read(cx).editor();
+        let (document, about) = (editor.document().clone(), editor.revision());
+        self.thought_of = None;
         let rack = self.rack.clone();
         let (schedule, unit, only) = (self.schedule, self.unit, self.listed);
         let (scope, shown) = (self.scope(), self.closed_now());
@@ -604,10 +619,29 @@ impl RackDesigner {
             let (work, table) = work.await;
             let _ = this.update(cx, |this, cx| {
                 this.work = Some(Rc::new(work));
+                this.thought_of = Some(about);
                 this.table = table.map(Rc::new);
                 cx.notify();
             });
         });
+    }
+
+    /// The state of the design that everything here is about. `None` while it is worked out.
+    pub fn thought_of(&self) -> Option<u64> {
+        self.thought_of
+    }
+
+    /// What was worked out about one state of the design, if that is the latest.
+    pub fn found_at(&self, revision: u64) -> Option<Rc<Work>> {
+        self.work.clone().filter(|_| self.thought_of == Some(revision))
+    }
+
+    /// Shows which suggestions are in a task, and the tasks of a device.
+    pub fn follow_tasks(&mut self, tasks: Entity<Watcher>, cx: &mut Context<Self>) {
+        self._events.push(cx.observe(&tasks, |_, _, cx| cx.notify()));
+        self.task_note = Some(cx.new(|cx| Note::new(&tasks, cx)));
+        self.tasks = Some(tasks);
+        cx.notify();
     }
 
     /// What the lists cover.

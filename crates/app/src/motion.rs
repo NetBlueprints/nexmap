@@ -50,6 +50,8 @@ pub enum Beat {
     Link,
     /// The ring on the device that a link would join, and the one the keyboard is on.
     Ring,
+    /// The dot on a device that has a task.
+    Dot,
     /// Gear going the last bit into its place.
     Slot,
     /// Gear that is refused.
@@ -69,7 +71,7 @@ pub enum Beat {
 }
 
 impl Beat {
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::Frame,
         Self::Tick,
         Self::Settle,
@@ -79,6 +81,7 @@ impl Beat {
         Self::Close,
         Self::Link,
         Self::Ring,
+        Self::Dot,
         Self::Slot,
         Self::Refuse,
         Self::Glide,
@@ -102,6 +105,7 @@ impl Beat {
             Self::Close => (120, Subtle),
             Self::Link => (160, Subtle),
             Self::Ring => (120, Subtle),
+            Self::Dot => (180, Subtle),
             Self::Slot => (110, Full),
             Self::Refuse => (180, Full),
             Self::Glide => (240, Full),
@@ -261,6 +265,15 @@ pub struct Comes<E> {
     beat: Beat,
     element: Option<E>,
     draw: Box<dyn Fn(E, Way) -> E>,
+    /// It is the card over a ground that [`dims`].
+    card: bool,
+}
+
+impl<E> Comes<E> {
+    /// Says that this is the card over a ground that [`dims`], which goes with it.
+    pub fn card(self) -> Self {
+        Self { card: true, ..self }
+    }
 }
 
 pub trait MotionExt: IntoElement + Sized + 'static {
@@ -271,16 +284,16 @@ pub trait MotionExt: IntoElement + Sized + 'static {
         beat: Beat,
         draw: impl Fn(Self, Way) -> Self + 'static,
     ) -> Comes<Self> {
-        Comes { id: id.into(), beat, element: Some(self), draw: Box::new(draw) }
+        Comes { id: id.into(), beat, element: Some(self), draw: Box::new(draw), card: false }
     }
 
-    /// Fades in over the last few pixels to its place, from below or, with less than
+    /// A card over the window. Fades in over the last few pixels to its place, from below or, with less than
     /// nothing, from above: from where the thing that opened it is.
     fn opens(self, id: impl Into<ElementId>, from: f32) -> Comes<Self>
     where
         Self: Styled,
     {
-        self.comes(id, Beat::Open, move |el, way| el.opacity(way.clear).mt(px(from * way.left)))
+        self.comes(id, Beat::Open, move |el, way| el.opacity(way.clear).mt(px(from * way.left))).card()
     }
 
     /// Shows how much of a time is left, or of a wait that nobody knows the end of. With less
@@ -347,11 +360,14 @@ impl<E: IntoElement + 'static> Element for Comes<E> {
         &mut self,
         _: Option<&GlobalElementId>,
         _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
+        bounds: Bounds<Pixels>,
         element: &mut AnyElement,
         window: &mut Window,
         cx: &mut App,
     ) {
+        if self.card {
+            cx.default_global::<Over>().now = Some(bounds);
+        }
         element.prepaint(window, cx);
     }
 
@@ -485,27 +501,70 @@ impl Element for Figure {
     }
 }
 
-/// The dimmed ground behind something that opened over the window. The first child of what
-/// covers it.
-pub fn dims(id: impl Into<ElementId>, cx: &App) -> impl IntoElement {
-    let ground = component::ActiveTheme::theme(cx).overlay;
-    div().absolute().inset_0().bg(ground).comes(id, Beat::Open, |el, way| el.opacity(way.clear))
+/// What stands over the window in this frame, if anything does: its card.
+#[derive(Default)]
+struct Over {
+    /// In the frame that is being made.
+    now: Option<Bounds<Pixels>>,
+    /// In the one before it.
+    was: Option<Bounds<Pixels>>,
+    goes: Option<Run>,
 }
 
-/// The same ground as it goes. It lies over what is already in use again, and takes no
-/// press or key.
-pub fn clears(run: Run, cx: &App) -> Option<impl IntoElement + use<>> {
-    let (now, motion) = (cx.background_executor().now(), Motion::of(cx));
+impl Global for Over {}
+
+/// The dimmed ground behind something that opened over the window. The first child of what
+/// covers it. [`clears`] takes it away again.
+pub fn dims(id: impl Into<ElementId>, cx: &App) -> impl IntoElement {
     let ground = component::ActiveTheme::theme(cx).overlay;
-    (!run.is_over(now, motion)).then(|| {
-        let left = 1. - run.way(now, motion);
-        canvas(
-            |_, window, _| go_on(window),
-            move |bounds, (), window, _| window.paint_quad(fill(bounds, ground.opacity(left))),
-        )
-        .absolute()
-        .inset_0()
-    })
+    let seen = canvas(
+        |_, _, cx| {
+            cx.default_global::<Over>().now.get_or_insert_default();
+        },
+        |_, (), _, _| {},
+    );
+    let ground = div().absolute().inset_0().bg(ground).child(seen.absolute());
+    ground.comes(id, Beat::Open, |el, way| el.opacity(way.clear))
+}
+
+/// Lets go of what stood over the window: its ground and its empty card fade for a moment.
+/// They are only paint. What is behind them is in use from the first moment, and no press or
+/// key goes to something that is on its way out. The last child of the window.
+pub fn clears() -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        |bounds, (), window, cx| {
+            let (now, motion) = (cx.background_executor().now(), Motion::of(cx));
+            let over = cx.default_global::<Over>();
+            if let Some(card) = over.now.take() {
+                (over.was, over.goes) = (Some(card), None);
+                return;
+            }
+            let Some(card) = over.was else { return };
+            let run = *over.goes.get_or_insert(Run::new(Beat::Close, now));
+            if run.is_over(now, motion) {
+                (over.was, over.goes) = (None, None);
+                return;
+            }
+            go_on(window);
+            let left = 1. - run.way(now, motion);
+            let theme = component::ActiveTheme::theme(cx);
+            let (ground, paper, edge, round) = (theme.overlay, theme.popover, theme.border, theme.radius_lg);
+            window.paint_quad(fill(bounds, ground.opacity(left)));
+            if card.size.width > px(0.) {
+                window.paint_quad(quad(
+                    card,
+                    round,
+                    paper.opacity(left * left),
+                    px(1.),
+                    edge.opacity(left * left),
+                    BorderStyle::Solid,
+                ));
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
 }
 
 // ---- the mark of what is chosen ----------------------------------------------------
@@ -607,7 +666,15 @@ impl Mark {
 /// The tick in a box, drawn from its beginning to its end when it is set. One that is there
 /// already when the box is first seen is simply there.
 pub fn ticks(id: impl Into<ElementId>, on: bool, colour: Hsla, side: f32) -> impl IntoElement {
-    let id = id.into();
+    tick(id.into(), on, false, colour, side)
+}
+
+/// The same for one that says that something was just done: it is drawn when it is first seen.
+pub fn ticks_off(id: impl Into<ElementId>, colour: Hsla, side: f32) -> impl IntoElement {
+    tick(id.into(), true, true, colour, side)
+}
+
+fn tick(id: ElementId, on: bool, fresh: bool, colour: Hsla, side: f32) -> impl IntoElement {
     canvas(
         |_, _, _| (),
         move |bounds, (), window, cx| {
@@ -617,6 +684,7 @@ pub fn ticks(id: impl Into<ElementId>, on: bool, colour: Hsla, side: f32) -> imp
                     let held = match held {
                         Some((was, run)) if was == on => (on, run),
                         Some(_) if on => (on, Some(Run::new(Beat::Tick, now))),
+                        None if on && fresh => (on, Some(Run::new(Beat::Tick, now))),
                         _ => (on, None),
                     };
                     (held.1, held)

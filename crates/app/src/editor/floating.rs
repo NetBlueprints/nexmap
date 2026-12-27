@@ -160,7 +160,10 @@ impl Canvas {
                     .selected(self.blueprint)
                     .toggled(self.blueprint),
             )
-            .child(self.act("tidy", Icon::Tidy, "Tidy up", Box::new(TidyUp)).disabled(testing))
+            .child(marked(
+                "tidy",
+                self.act("tidy", Icon::Tidy, "Tidy up", Box::new(TidyUp)).disabled(testing),
+            ))
             .when(!self.session.read(cx).document().locations.is_empty(), |el| {
                 el.child(self.act("sites", Icon::Location, "Overview of sites", Box::new(ShowSites)))
             })

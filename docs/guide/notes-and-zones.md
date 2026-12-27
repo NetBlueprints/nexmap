@@ -63,6 +63,8 @@ A floor plan makes a good background.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/plan-dark.webp"><img src="images/plan-light.webp" alt="The import window with a floor plan, and choices for its strength and for locking it in place"></picture>
 
-NexMap keeps the picture inside the project, so that the file works on any computer. Large pictures are made smaller, to 4096 pixels on the longest side. The place where a photograph was taken, and anything else hidden in the file, is left out.
+NexMap keeps the picture inside the project, so that the file works on any computer. Large pictures are made smaller, to 4096 pixels on the longest side. Of a picture that moves, only the first frame is used. The place where a photograph was taken, and anything else hidden in the file, is left out.
 
 A padlock in the corner of a picture means that it is locked. Dragging on it selects the devices over it, so you can draw as if it were paper. To change it, click it and choose **Unlock** beside it. Then drag the picture to move it, or its corners to resize it. A picture you paste is not locked. **Lock** it when it lies right.
+
+Where it says **This picture cannot be shown**, the picture is damaged or would take too much of your computer. This can happen in a project from somebody else. NexMap looks at pictures in a process of its own, so one that was made to do harm takes only that along. The picture stays in the file, and you can delete it like any other.

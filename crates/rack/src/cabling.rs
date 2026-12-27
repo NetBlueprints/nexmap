@@ -507,6 +507,9 @@ pub struct CablePath {
     pub gap: Option<usize>,
     /// How many points at each end lie between its port and the side channel.
     reach: [usize; 2],
+    /// Where the channel is that each end uses, as seen from the side of that end, and as
+    /// seen from the other side.
+    lanes: [Option<(f64, f64)>; 2],
 }
 
 impl CablePath {
@@ -517,7 +520,8 @@ impl CablePath {
 
     /// What can be seen of it from one side, or nothing when both ends are on the other. The
     /// port of an end over there is behind the gear, so the cable stops in the channel, where
-    /// it goes through.
+    /// it goes through. Walking round the rack swaps left and right, so the channel is on the
+    /// other side there.
     pub fn seen_from(&self, side: Side) -> Option<Cow<'_, Self>> {
         if !self.sides.contains(&side) {
             return None;
@@ -527,8 +531,12 @@ impl CablePath {
         }
         let [from, end] = [0, 1].map(|i| if self.sides[i] == side { 0 } else { self.reach[i] });
         let points = self.points.get(from..self.points.len().saturating_sub(end)).unwrap_or_default();
+        let round = |p: &Point| {
+            let mut lanes = (0..2).filter(|i| self.sides[*i] != side).filter_map(|i| self.lanes[i]);
+            lanes.find(|(own, _)| p.x == *own).map_or(*p, |(_, other)| Point { x: other, ..*p })
+        };
         let gap = self.gap.and_then(|gap| gap.checked_sub(from));
-        Some(Cow::Owned(Self { points: points.to_vec(), gap, ..self.clone() }))
+        Some(Cow::Owned(Self { points: points.iter().map(round).collect(), gap, ..self.clone() }))
     }
 }
 
@@ -582,7 +590,8 @@ pub fn cable_paths(fleet: &Fleet, row: &Row) -> Vec<CablePath> {
                 ports.into_iter().map(|p: Port| (p.id.clone(), p.centre())).collect()
             });
             let centre = ports.get(&port.id)?;
-            let [level, upright] = managers.beside(device);
+            // The managers on the other side of the rack hold nothing from here.
+            let [level, upright] = if side == slot.side { managers.beside(device) } else { [None, None] };
             let stagger = (index % 7) as f64 - 3.;
             let exit = match level {
                 Some(m) => {
@@ -626,6 +635,11 @@ pub fn cable_paths(fleet: &Fleet, row: &Row) -> Vec<CablePath> {
         };
         let is_left = |channel: Option<Width>| channel.map(|c| c == Width::Left);
         let same_rack = a.rack == b.rack;
+        let mut channels = [None, None];
+        let turned = |end: &End, x: f64| {
+            let cabinet = &row.cabinets[end.rack].rect;
+            Some((x, 2. * cabinet.x + cabinet.width - x))
+        };
         let shares_manager = a.manager.is_some() && a.manager == b.manager;
         let on_rail = |end: &End| Slot::of(end.device).fixing == Fixing::Rail;
         // From front to back a cable goes round the gear, and never straight through it.
@@ -635,9 +649,10 @@ pub fn cable_paths(fleet: &Fleet, row: &Row) -> Vec<CablePath> {
             points.extend([Point { y: a.exit, ..a.port }, Point { y: a.exit, ..b.port }]);
         } else {
             let left_a = is_left(a.channel)
-                .or_else(|| is_left(b.channel).filter(|_| same_rack))
+                .or_else(|| is_left(b.channel).filter(|_| same_rack && a.side == b.side))
                 .unwrap_or_else(|| near_middle(&a));
             let xa = lane(&a, left_a);
+            channels[0] = turned(&a, xa);
             let mut go = |end: &End, x: f64, out: bool| {
                 // Rail gear is in the channel already.
                 let y = if on_rail(end) { end.port.y } else { end.exit };
@@ -667,6 +682,7 @@ pub fn cable_paths(fleet: &Fleet, row: &Row) -> Vec<CablePath> {
                 }
                 if !hidden[1] {
                     let xb = lane(&b, is_left(b.channel).unwrap_or_else(|| near_middle(&b)));
+                    channels[1] = turned(&b, xb);
                     let y = if on_rail(&b) { b.port.y } else { b.exit };
                     points.extend([Point { x: xb, y: tray }, Point { x: xb, y }, Point { x: b.port.x, y }]);
                 }
@@ -682,6 +698,7 @@ pub fn cable_paths(fleet: &Fleet, row: &Row) -> Vec<CablePath> {
             sides: [a.side, b.side],
             overhead: !same_rack,
             gap,
+            lanes: channels,
             // Rail gear has no way to go along its own front.
             reach: [0, 1].map(|i| match (hidden[i], on_rail([&a, &b][i])) {
                 (true, _) => 0,
@@ -904,6 +921,11 @@ mod tests {
             assert!(seen.points.iter().any(|p| face(own).contains(*p)), "{view:?} shows its own port");
             assert!(!seen.points.iter().any(|p| face(far).contains(*p)), "{view:?} plugs nothing in {far}");
         }
+        // It is in one channel of the rack, which is on the other hand from behind.
+        let width = crate::layout::cabinet_size(fleet.racks()[0]).0;
+        let [front, rear] = [Side::Front, Side::Rear].map(|view| path.seen_from(view).unwrap().into_owned());
+        let through = [front.points.last().unwrap(), rear.points.first().unwrap()];
+        assert!((through[0].x + through[1].x - width).abs() < 0.01, "{through:?}");
     }
 
     #[test]

@@ -17,7 +17,7 @@ use crate::{
     help::HelpPage,
     home::pieces::{KitScale, dot, framed, icon_button, quiet},
     keys::CheckForUpdates,
-    motion::MotionExt as _,
+    motion::{Beat, MotionExt as _},
     project::Project,
     report::{Facts, Report},
     shell::Shell,
@@ -306,7 +306,7 @@ impl Shell {
                     .child(quiet(text, cx).mt_1().line_height(relative(1.5)))
                     .child(div().mt_3().flex().items_center().gap_2().children(actions)),
             )
-            .opens("notice-arrives", 6.);
+            .comes("notice-arrives", Beat::Open, |el, way| el.opacity(way.clear).mt(px(6. * way.left)));
         Some(
             div()
                 .absolute()

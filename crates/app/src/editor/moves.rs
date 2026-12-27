@@ -364,6 +364,8 @@ pub struct Marks {
     pub joins: Option<(Id, f32, f32)>,
     /// How many links of a path have not been followed yet.
     pub ahead: f32,
+    /// Devices whose dot comes or goes, and how clear it is.
+    pub dots: Vec<(Id, f32)>,
 }
 
 /// Rings and lines that come, slide or are followed. They stand for what is chosen, pointed
@@ -375,6 +377,8 @@ pub struct Signs {
     ring: Option<(Rect, Run)>,
     joins: Option<(Id, Run)>,
     path: Option<Run>,
+    /// The devices whose dot came, and those whose went.
+    dots: Option<(Vec<Id>, Vec<Id>, Run)>,
 }
 
 impl Signs {
@@ -397,6 +401,12 @@ impl Signs {
         }
     }
 
+    /// Other devices have tasks now.
+    pub fn dot(&mut self, before: &HashSet<Id>, after: &HashSet<Id>, now: Instant) {
+        let only = |a: &HashSet<Id>, b: &HashSet<Id>| a.difference(b).take(FEW).cloned().collect();
+        self.dots = Some((only(after, before), only(before, after), Run::new(Beat::Dot, now)));
+    }
+
     /// Another path is shown.
     pub fn trace(&mut self, now: Instant) {
         self.path = Some(Run::new(Beat::Trace, now));
@@ -409,7 +419,15 @@ impl Signs {
         self.ring.take_if(|(_, run)| run.is_over(now, motion));
         self.path.take_if(|run| run.is_over(now, motion));
         let joining = self.joins.as_ref().is_some_and(|(_, run)| !run.is_over(now, motion));
+        self.dots.take_if(|(.., run)| run.is_over(now, motion));
+        let dots = self.dots.iter().flat_map(|(came, went, run)| {
+            let way = run.way(now, motion);
+            let went = went.iter().map(move |id| (id.clone(), 1. - way));
+            came.iter().map(move |id| (id.clone(), way)).chain(went)
+        });
+        let dots = dots.collect();
         let marks = Marks {
+            dots,
             // It is seen from the first frame, so that a click never seems to do nothing.
             fresh: self.fresh.as_ref().map(|(ids, run)| (ids.clone(), 0.4 + 0.6 * run.way(now, motion))),
             ring: self.ring.zip(ring).map(|((from, run), to)| mix_box(from, to, run.way(now, motion))),
@@ -419,7 +437,11 @@ impl Signs {
             }),
             ahead: self.path.map_or(0., |run| (1. - follow(run.at(now, motion))) * links as f32),
         };
-        let moving = self.fresh.is_some() || self.ring.is_some() || self.path.is_some() || joining;
+        let moving = self.fresh.is_some()
+            || self.ring.is_some()
+            || self.path.is_some()
+            || joining
+            || self.dots.is_some();
         (marks, moving)
     }
 }
@@ -648,6 +670,11 @@ mod tests {
         signs.trace(now);
         assert_eq!(signs.frame(None, 4, now, full).0.ahead, 4.);
         assert_eq!(signs.frame(None, 4, now, Motion::still()).0.ahead, 0.);
+        signs.trace(now);
+        signs.dot(&[Id::from("a")].into(), &[Id::from("b")].into(), now);
+        let (marks, _) = signs.frame(None, 0, now + ms(60), full);
+        assert!(marks.dots.len() == 2 && marks.dots.iter().all(|(_, clear)| *clear > 0. && *clear < 1.));
+        assert!(signs.frame(None, 0, now, Motion::still()).0.dots.is_empty(), "with Off they are there");
         let area = |x: f64| Rect { x, y: 0., width: 10., height: 10. };
         signs.step(Some(area(0.)), now);
         let ring = signs.frame(Some(area(100.)), 0, now + ms(50), full).0.ring.expect("a ring");

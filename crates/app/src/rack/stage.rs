@@ -215,6 +215,7 @@ impl RackDesigner {
         // A press is on what is there, and not on what is still on its way.
         self.slides.settle();
         self.popup = None;
+        let clicks = if std::mem::replace(&mut self.pressed_here, true) { event.click_count } else { 1 };
         self.right = (event.button == MouseButton::Right && !self.space_held).then_some(event.position);
         let (local, at) = (self.local(event.position), self.on_floor(event.position));
         if self.space.on && self.press_room(event, local, cx) {
@@ -285,7 +286,7 @@ impl RackDesigner {
                 audio::play(Sound::Select, cx);
                 let (range, more) = (event.modifiers.shift, event.modifiers.secondary(cx));
                 self.pick_rack(index, range, more, cx);
-                if event.click_count == 2 && !add {
+                if clicks == 2 && !add {
                     let rack = self.floor.racks.get(index).cloned();
                     self.later = rack.map(|id| Later::Name(Named::Rack(id)));
                     self.gesture = Gesture::None;
@@ -298,7 +299,7 @@ impl RackDesigner {
             }
             Some(Hit::Area(index)) => {
                 let index = *index;
-                if self.press_area(index, at, event.click_count, cx) {
+                if self.press_area(index, at, clicks, cx) {
                     return;
                 }
             }

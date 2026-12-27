@@ -87,7 +87,7 @@ impl Asking {
 /// A picture about to be added, and how.
 struct Placing {
     picture: Picture,
-    image: Option<Arc<Image>>,
+    image: Option<Arc<RenderImage>>,
     /// In hundredths.
     strength: u8,
     locked: bool,
@@ -286,8 +286,7 @@ impl ImportWindow {
                 self.list_focus.focus(window, cx);
                 audio::play(Sound::Open, cx);
             }
-            Ok(Found::Picture(picture)) => {
-                let image = editor::embedded_picture(&picture.href).map(Arc::new);
+            Ok(Found::Picture(picture, image)) => {
                 self.step = Step::Picture(Placing { picture, image, strength: 100, locked: true });
                 self.focus.focus(window, cx);
                 audio::play(Sound::Open, cx);

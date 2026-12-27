@@ -2,6 +2,7 @@
 //!
 //! This crate does no input or output and knows nothing about the interface.
 
+mod cell;
 mod day;
 mod entities;
 mod factory;
@@ -15,6 +16,7 @@ mod pictures;
 mod types;
 mod upgrade;
 
+pub use cell::{guard_cell, read_cell};
 pub use day::local_day;
 pub use entities::{Entities, Entity, EntityMut};
 pub use factory::*;

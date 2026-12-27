@@ -7,6 +7,7 @@ use gpui_kit::{
         ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _,
         button::{Button, ButtonVariants as _},
         menu::{DropdownMenu as _, PopupMenuItem},
+        switch::Switch,
     },
     prelude::FluentBuilder as _,
     *,
@@ -18,7 +19,7 @@ use nexmap_engine::{
     topology::display_name,
 };
 use nexmap_export::config::is_configurable;
-use nexmap_library::VersionReason;
+use nexmap_library::{Task as ToDo, VersionReason};
 use nexmap_model::{Camera, CustomRule, DeviceType, Document, Id, Point, View};
 use nexmap_plan::{
     colour::ColourBy,
@@ -51,6 +52,7 @@ use crate::{
     theme::{MONO, Signal},
     tour::{mark, marked},
     ui::{Tone, eyebrow},
+    watch::{self, Note, Watcher},
 };
 
 /// Things that belong to the app rather than to the design. The shell acts on them.
@@ -136,6 +138,8 @@ pub struct Workbench {
     pub(super) by_site: Option<(Entity<BySite>, [Subscription; 2])>,
     /// What a tour would point at.
     pub(super) shown: std::cell::RefCell<super::touring::Shown>,
+    /// The word about a task that was just made or done.
+    note: Option<Entity<Note>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -229,8 +233,42 @@ impl Workbench {
             save_note: None,
             notice: None,
             review: None,
+            note: None,
             _subscriptions: subscriptions,
         }
+    }
+
+    /// Shows the tasks that go with the design: at the findings, on the drawing and in the
+    /// panel of a device.
+    pub(crate) fn follow_tasks(&mut self, tasks: &Entity<Watcher>, cx: &mut Context<Self>) {
+        self.panel.update(cx, |panel, cx| panel.follow_tasks(tasks.clone(), cx));
+        self.inspector.update(cx, |inspector, cx| inspector.follow_tasks(tasks.clone(), cx));
+        self.note = Some(cx.new(|cx| Note::new(tasks, cx)));
+        self._subscriptions.push(cx.observe(tasks, |this, tasks, cx| {
+            let marked = tasks.read(cx).marked().clone();
+            this.canvas.update(cx, |canvas, cx| {
+                if !Rc::ptr_eq(&canvas.tasked, &marked) {
+                    canvas.show_tasked(marked, cx);
+                }
+            });
+        }));
+    }
+
+    /// Looks at what a task is about, or at the list of them.
+    pub(crate) fn show_task(&mut self, task: Option<&ToDo>, cx: &mut Context<Self>) {
+        let subject =
+            task.and_then(|task| task.watch.as_ref()).into_iter().flat_map(|watch| &watch.subject.objects);
+        let document = self.session.read(cx).document();
+        let there = |id: &&Id| document.devices.contains(id.as_str()) || document.links.contains(id.as_str());
+        let about: Vec<Id> = match task.and_then(|task| task.object.as_ref()) {
+            Some(object) if there(&object) => vec![object.clone()],
+            _ => subject.filter(there).cloned().collect(),
+        };
+        self.session.update(cx, |session, cx| match about.is_empty() {
+            true => session.select(Default::default(), false, cx),
+            false => session.reveal(about, cx),
+        });
+        self.show(Side::Right, true, cx);
     }
 
     /// Opens the looks of a type in the library.
@@ -251,7 +289,7 @@ impl Workbench {
         &self.canvas
     }
 
-    pub(super) fn analysis(&self) -> &Entity<Analysis> {
+    pub(crate) fn analysis(&self) -> &Entity<Analysis> {
         &self.analysis
     }
 
@@ -747,12 +785,13 @@ impl Workbench {
                     }),
             )
             .child(rule())
-            .child(
+            .child(marked(
+                "undo",
                 icon_button("undo", Icon::Undo, "Undo")
                     .tooltip(undo.0)
                     .disabled(undo.1)
                     .on_click(cx.listener(|this, _, window, cx| this.on_canvas(&Undo, window, cx))),
-            )
+            ))
             .child(
                 icon_button("redo", Icon::Redo, "Redo")
                     .tooltip(redo.0)
@@ -977,6 +1016,18 @@ impl Workbench {
                     .icon(icon(Icon::Plus))
                     .label("Keep this view")
                     .on_click(cx.listener(|this, _, _, cx| this.save_view(cx))),
+            )
+            .child(
+                div().pt_1p5().mt_1().px_1().border_t_1().border_color(cx.theme().border).child(
+                    Switch::new("task-dots")
+                        .small()
+                        .checked(watch::has_dots(cx))
+                        .label("Dots on devices with tasks")
+                        .on_change(|on, _, cx| {
+                            watch::set_dots(*on, cx);
+                            audio::play(Sound::Toggle, cx);
+                        }),
+                ),
             );
         deferred(anchored().snap_to_window_with_margin(px(8.)).child(div().pt(px(4.)).child(list)))
             .into_any_element()
@@ -1239,6 +1290,7 @@ impl Render for Workbench {
                             }),
                     )
                     .children(self.toast(cx))
+                    .children(watch::over_the_drawing(self.note.as_ref()))
                     .children(self.finding.as_ref().map(|(picker, _)| {
                         deferred(
                             div()

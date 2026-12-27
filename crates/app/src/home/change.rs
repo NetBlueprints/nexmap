@@ -1147,9 +1147,9 @@ impl Home {
                 }
             },
             move |l| {
-                l.update_task(&after)?;
-                let before = before.clone();
-                Ok(Outcome::undone_by(move |l| l.update_task(&before)))
+                l.change_task(&before, &after)?;
+                let (before, after) = (before.clone(), after.clone());
+                Ok(Outcome::undone_by(move |l| l.change_task(&after, &before)))
             },
             cx,
         );
@@ -1184,6 +1184,7 @@ impl Home {
                             priority: task.priority,
                             due: task.due,
                             object: task.object,
+                            watch: task.watch,
                         },
                     )?;
                     l.order_tasks(&task.project, &order)

@@ -1,6 +1,6 @@
 use gpui_kit::{AnyView, App, AppContext as _, Window, component::ThemeMode};
 
-use super::{DIAGRAM, NEWS, RACKS, Tour};
+use super::{DIAGRAM, MOTION, NEWS, RACKS, TASKS, Tour};
 use crate::{
     frames::Shot,
     settings::{self, TextSize},
@@ -46,7 +46,9 @@ fn at(
 pub fn shots() -> Vec<Shot> {
     let (full, small) = ((1280., 820.), (880., 600.));
     let mut shots = Vec::new();
-    for (name, tour) in [("diagram", &DIAGRAM), ("racks", &RACKS), ("news", &NEWS)] {
+    for (name, tour) in
+        [("diagram", &DIAGRAM), ("racks", &RACKS), ("news", &NEWS), ("tasks", &TASKS), ("motion", &MOTION)]
+    {
         for step in 0..tour.steps.len() {
             let name = format!("tour-{name}-{}", step + 1);
             shots.extend(Shot::both(&name, full.0, full.1, at(tour, step, false, TextSize::Normal)));

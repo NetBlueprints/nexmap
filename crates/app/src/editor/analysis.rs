@@ -130,6 +130,8 @@ pub struct Analysis {
     pub redundancy: Option<PathRedundancy>,
     /// False until the first answers are in.
     pub ready: bool,
+    /// The state of the design that the answers are about.
+    about: Option<u64>,
     working: Option<Task<()>>,
     /// Something changed while working, so the answers on their way are old.
     stale: bool,
@@ -167,12 +169,18 @@ impl Analysis {
             path: None,
             redundancy: None,
             ready: false,
+            about: None,
             working: None,
             stale: false,
             _edits: edits,
         };
         this.refresh(cx);
         this
+    }
+
+    /// Which state of the design the checks have an answer about. `None` while they work.
+    pub fn answered(&self) -> Option<u64> {
+        self.about.filter(|_| self.ready && self.working.is_none() && !self.stale)
     }
 
     pub fn colour_by(&self) -> Option<ColourBy> {
@@ -212,7 +220,8 @@ impl Analysis {
             return;
         }
         self.stale = false;
-        let document = self.session.read(cx).document().clone();
+        let editor = self.session.read(cx).editor();
+        let (document, about) = (editor.document().clone(), editor.revision());
         let (ask, before) = (self.ask.clone(), self.colour.clone());
         let held = self.held.clone();
         let work = cx.background_spawn(async move { answer(&document, &ask, before.as_deref(), held) });
@@ -223,6 +232,7 @@ impl Analysis {
                 if this.stale {
                     this.refresh(cx);
                 }
+                this.about = Some(about);
                 this.show(answers, cx);
             });
         }));
