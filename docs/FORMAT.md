@@ -162,6 +162,11 @@ says so, and one with `nexmap-watch:` and JSON in base64. It is neither a column
 same catalogue. That version refuses a newer form, cannot merge a table with more columns, and
 seals and copies only what it knows. Notes it keeps whole. See
 [`watch.rs`](../crates/library/src/watch.rs). A new kind of subject, or a new field, needs no new step.
+Beside the shape, the row `design:` also has `warranty`, the days on which warranties end with a few names,
+and `faults`, what the checks found and what to do about it. Each says which `file` it is of, as 0.5.0
+notes a new file in the row and leaves these two behind. Then they do not count until the file is read again.
+The row `notNow` has what was put away under **Next up**: the `day`, and `lines` with an id and how the thing
+was then. It has no names, and counts on that day only.
 `taskDots` says whether devices with tasks have a dot.
 On Windows two NexMaps may share one catalogue, from the Store and from the installer, and an
 older one may have a list of its own that is merged in: see

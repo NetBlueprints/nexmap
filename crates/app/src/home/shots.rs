@@ -645,7 +645,7 @@ fn fill(root: &Path) -> Result<(), Error> {
     }
 
     // So that the numbers below stay as they are.
-    library.begin_counting(env!("CARGO_PKG_VERSION"))?;
+    library.begin_counting(crate::store::COUNTED_BY)?;
     for sample in &SAMPLES {
         let password = (sample.name == "Vault room").then_some("an invented password");
         let folder = folders.get(sample.folder);

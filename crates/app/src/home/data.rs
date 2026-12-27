@@ -529,6 +529,7 @@ mod tests {
             locked: false,
             missing: false,
             has_draft: false,
+            ahead: Default::default(),
         };
         change(&mut project);
         Arc::new(project)

@@ -8,9 +8,11 @@ use std::{
 
 use futures::channel::oneshot;
 use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, Global, SharedString, Task};
-use nexmap_engine::{Severity, validate};
-use nexmap_library::{CatalogueState, Error, Home, Library, Places, Uncounted};
+use nexmap_engine::{Code, Issue, Severity, validate};
+use nexmap_library::{CatalogueState, Counted, Error, Fault, Faults, Home, Library, Places, Uncounted};
 use nexmap_model::Document;
+
+use crate::watch::Wish;
 
 /// Something in the library changed, so lists should be read again.
 pub struct Changed;
@@ -48,8 +50,44 @@ const TELL_EVERY: usize = 25;
 /// What the library calls open issues: everything the checks list but the notes, which are
 /// often fine as they are.
 pub fn open_issues(document: &Document) -> u32 {
-    let serious = validate(document).iter().filter(|issue| issue.severity() > Severity::Info).count();
-    u32::try_from(serious).unwrap_or(u32::MAX)
+    serious(&validate(document))
+}
+
+fn serious(issues: &[Issue]) -> u32 {
+    number(issues.iter().filter(|issue| issue.severity() > Severity::Info).count())
+}
+
+fn number(n: usize) -> u32 {
+    u32::try_from(n).unwrap_or(u32::MAX)
+}
+
+/// Who counted, for the list to count again when something else does it. The end is for what
+/// is noted beside the number, and changes with that.
+pub const COUNTED_BY: &str = concat!(env!("CARGO_PKG_VERSION"), " with faults");
+/// Faults that are kept with what to do about them.
+const FAULTS: usize = 5;
+
+/// Everything the list keeps about a design that has to be looked at for it.
+fn look(document: &Document) -> Counted {
+    let issues = validate(document);
+    let fault = |wish: Wish| Fault { to_do: wish.title, object: wish.object, subject: wish.subject };
+    let wrong = || issues.iter().filter(|issue| issue.severity() == Severity::Error);
+    // Where somebody chose to do without a part, none is missing.
+    let as_is = |issue: &Issue| {
+        let id = issue.objects.first().map_or("", |id| id.as_str());
+        document.links.get(id).is_some_and(|l| l.as_is == Some(true))
+            || document.rack_cables.get(id).is_some_and(|c| c.as_is == Some(true))
+    };
+    let missing: Vec<&Issue> =
+        issues.iter().filter(|issue| issue.code == Code::PortBetween && !as_is(issue)).collect();
+    let parts = match missing.as_slice() {
+        [] => None,
+        [one] => Some(fault(Wish::of(document, one))),
+        more => Some(fault(Wish::of_all(Code::PortBetween, more.len()))),
+    };
+    let first = wrong().take(FAULTS).map(|issue| fault(Wish::of(document, issue))).collect();
+    let faults = Faults { wrong: number(wrong().count()), first, parts };
+    Counted::new(document, serious(&issues), faults)
 }
 
 impl EventEmitter<Changed> for Store {}
@@ -172,7 +210,7 @@ impl Store {
                 // What is still unknown is asked for again, because more may have come.
                 let Ok(list) = this.update(cx, |this, cx| {
                     this.read(cx, |library| {
-                        library.begin_counting(env!("CARGO_PKG_VERSION"))?;
+                        library.begin_counting(COUNTED_BY)?;
                         library.uncounted()
                     })
                 }) else {
@@ -202,14 +240,14 @@ impl Store {
                 let mut untold = false;
                 for (i, project) in list.into_iter().enumerate() {
                     let found = cx.background_spawn(async move {
-                        let issues = project.read().map(|document| open_issues(&document));
-                        (project, issues)
+                        let found = project.read().map(|document| look(&document));
+                        (project, found)
                     });
-                    let (project, issues) = found.await;
-                    let noted = this.update(cx, |this, cx| match issues {
-                        Ok(issues) => {
+                    let (project, found) = found.await;
+                    let noted = this.update(cx, |this, cx| match found {
+                        Ok(found) => {
                             let of = project.clone();
-                            this.read(cx, move |library| library.count_issues(&of, issues))
+                            this.read(cx, move |library| library.count_issues(&of, &found))
                         }
                         Err(_) => Task::ready(Ok(false)),
                     });

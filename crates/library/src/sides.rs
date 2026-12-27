@@ -11,7 +11,7 @@ use nexmap_model::{Document, Id, Mount};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 
-use crate::{Library, Result, Shape, Side, library::entry};
+use crate::{Ahead, Library, Result, Shape, Side, Warranty, ahead, library::entry, now};
 
 const PREFIX: &str = "design:";
 
@@ -67,19 +67,31 @@ impl Shape {
     }
 }
 
-/// What a row says: the shape if it is of the file as it is now, and the side.
-pub(crate) fn read(text: Option<&str>, hash: Option<&[u8]>) -> (Option<Shape>, Option<Side>) {
-    let Some(row) = text.and_then(|t| serde_json::from_str::<Value>(t).ok()) else { return (None, None) };
-    let current = hash.is_some_and(|hash| row["file"].as_str() == Some(&hex(hash)));
-    let side = row["side"].as_str().filter(|word| Side::ALL.iter().any(|s| s.word() == *word));
-    (Shape::read(&row).filter(|_| current), side.map(Side::from_word))
+/// What a row says.
+#[derive(Default)]
+pub(crate) struct Known {
+    /// If it is of the file as it is now.
+    pub shape: Option<Shape>,
+    pub side: Option<Side>,
+    pub ahead: Ahead,
 }
 
-fn hex(hash: &[u8]) -> String {
+pub(crate) fn read(text: Option<&str>, hash: Option<&[u8]>) -> Known {
+    let Some(row) = text.and_then(|t| serde_json::from_str::<Value>(t).ok()) else { return Known::default() };
+    let current = hash.is_some_and(|hash| row["file"].as_str() == Some(&hex(hash)));
+    let side = row["side"].as_str().filter(|word| Side::ALL.iter().any(|s| s.word() == *word));
+    Known {
+        shape: Shape::read(&row).filter(|_| current),
+        side: side.map(Side::from_word),
+        ahead: ahead::read(&row, hash),
+    }
+}
+
+pub(crate) fn hex(hash: &[u8]) -> String {
     hash.iter().take(8).map(|b| format!("{b:02x}")).collect()
 }
 
-fn row(conn: &Connection, project: &Id) -> Result<Value> {
+pub(crate) fn row(conn: &Connection, project: &Id) -> Result<Value> {
     let text: Option<String> = conn
         .query_row("SELECT value FROM settings WHERE key = ?1", [key(project)], |r| r.get(0))
         .optional()?;
@@ -88,7 +100,7 @@ fn row(conn: &Connection, project: &Id) -> Result<Value> {
     Ok(row.unwrap_or_else(|| json!({})))
 }
 
-fn write(conn: &Connection, project: &Id, row: &Value) -> Result<()> {
+pub(crate) fn write(conn: &Connection, project: &Id, row: &Value) -> Result<()> {
     conn.execute(
         "INSERT INTO settings VALUES (?1, ?2) ON CONFLICT DO UPDATE SET value = ?2",
         params![key(project), row.to_string()],
@@ -97,12 +109,19 @@ fn write(conn: &Connection, project: &Id, row: &Value) -> Result<()> {
 }
 
 /// Notes what the file with this hash holds.
-pub(crate) fn note(conn: &Connection, project: &Id, shape: Shape, hash: &[u8]) -> Result<()> {
+pub(crate) fn note(
+    conn: &Connection,
+    project: &Id,
+    shape: Shape,
+    warranties: &[Warranty],
+    hash: &[u8],
+) -> Result<()> {
     let mut now = row(conn, project)?;
     now["file"] = json!(hex(hash));
     now["network"] = json!(shape.network);
     now["racks"] = json!(shape.racks);
     now["units"] = json!(shape.units);
+    ahead::put_warranties(&mut now, warranties, hash);
     write(conn, project, &now)
 }
 
@@ -139,7 +158,7 @@ impl Library {
             let mut unknown = Vec::new();
             while let Some(r) = rows.next()? {
                 let hash: Vec<u8> = r.get(2)?;
-                if read(r.get::<_, Option<String>>(3)?.as_deref(), Some(&hash)).0.is_none() {
+                if read(r.get::<_, Option<String>>(3)?.as_deref(), Some(&hash)).shape.is_none() {
                     unknown.push((crate::library::id(r, 0)?, r.get::<_, String>(1)?.into(), hash));
                 }
             }
@@ -151,7 +170,8 @@ impl Library {
             if stamp.hash == *hash
                 && let Ok(read) = crate::design::parse(&bytes)
             {
-                note(&self.conn, &project, Shape::of(&read.document), &hash)?;
+                let warranties = ahead::warranties(&read.document, now());
+                note(&self.conn, &project, Shape::of(&read.document), &warranties, &hash)?;
             }
         }
         Ok(())

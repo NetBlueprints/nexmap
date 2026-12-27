@@ -277,6 +277,28 @@ impl Library {
         Ok(list)
     }
 
+    /// Milestones with a date that are not reached, in every project, soonest first. Those of
+    /// locked projects and of projects in the trash are left out.
+    pub fn open_milestones(&self) -> Result<Vec<Milestone>> {
+        let mut all = self.conn.prepare_cached(
+            "SELECT id, title, due, project_id FROM milestones WHERE due IS NOT NULL AND done_at IS NULL
+             AND project_id IN (SELECT id FROM projects WHERE trashed_at IS NULL) ORDER BY due, rowid",
+        )?;
+        let mut rows = all.query([])?;
+        let mut list = Vec::new();
+        while let Some(r) = rows.next()? {
+            let (milestone, project) = (id(r, 0)?, id(r, 3)?);
+            let sealer = self.sealer(&project)?;
+            if sealer.is_locked() {
+                continue;
+            }
+            let title = sealer.text_out("milestones.title", milestone.as_str(), r.get(1)?);
+            let due = date(r, 2)?;
+            list.extend(title.map(|title| Milestone { id: milestone, project, title, due, done_at: None }));
+        }
+        Ok(list)
+    }
+
     pub fn add_milestone(&mut self, project: &Id, title: &str, due: Option<Date>) -> Result<Id> {
         let milestone =
             Milestone { id: Id::new(), project: project.clone(), title: title.into(), due, done_at: None };

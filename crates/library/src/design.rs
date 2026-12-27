@@ -2,7 +2,7 @@
 
 use nexmap_model::{Document, Id, Loaded};
 
-use crate::{Counts, Error, MatchKind, Result, Shape, files, search::Item};
+use crate::{Counts, Error, MatchKind, Result, Shape, Warranty, ahead, files, now, search::Item};
 
 /// Longest name kept in the catalogue, in characters.
 const MAX_NAME: usize = 200;
@@ -52,6 +52,7 @@ pub(crate) struct Facts {
     pub name: String,
     pub counts: Counts,
     pub shape: Shape,
+    pub warranties: Vec<Warranty>,
     pub items: Vec<Item>,
 }
 
@@ -76,6 +77,7 @@ impl Facts {
             name: tidy_name(&doc.project.name).unwrap_or_else(|| "Untitled".into()),
             counts: Counts::of(doc),
             shape: Shape::of(doc),
+            warranties: ahead::warranties(doc, now()),
             items: devices.chain(racks).chain(subnets).take(MAX_ITEMS).collect(),
         }
     }

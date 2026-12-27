@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use nexmap_model::{Document, Id};
 use time::Date;
 
-use crate::{Error, Watch, session::OpenProject};
+use crate::{Ahead, Error, Watch, session::OpenProject};
 
 /// Milliseconds since 1970, UTC.
 pub type Millis = i64;
@@ -231,6 +231,8 @@ pub struct Project {
     pub missing: bool,
     /// Work from a session that did not end with a save.
     pub has_draft: bool,
+    /// What its design, as it was saved last, says about the days to come.
+    pub ahead: Ahead,
 }
 
 /// Which projects to list. The default is everything outside the trash.

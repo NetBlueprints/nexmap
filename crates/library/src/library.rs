@@ -17,8 +17,9 @@ use serde_json::Value;
 use time::{Date, format_description::StaticFormatDescription, macros::format_description};
 
 use crate::{
-    Activity, ActivityKind, CatalogueState, Counts, Error, FileFate, Folder, MatchKind, Millis, Project,
-    ProjectDetails, ProjectFilter, ProjectSort, Result, SetAside, Shape, Status, Tag,
+    Activity, ActivityKind, CatalogueState, Counts, Error, Faults, FileFate, Folder, MatchKind, Millis,
+    Project, ProjectDetails, ProjectFilter, ProjectSort, Result, SetAside, Shape, Status, Tag, Warranty,
+    ahead,
     design::{Facts, tidy_name},
     files::{self, EditLock, Expect, Stamp},
     now, schema,
@@ -429,10 +430,10 @@ impl Library {
                 _ => None,
             };
             let (row, hash) = (r.get::<_, Option<String>>(23)?, r.get::<_, Option<Vec<u8>>>(24)?);
-            let (shape, side) = sides::read(row.as_deref(), hash.as_deref());
+            let known = sides::read(row.as_deref(), hash.as_deref());
             // Until the file has been looked into, how much it holds has to do.
             let shape = counts.map(|c| {
-                shape.unwrap_or(Shape {
+                known.shape.unwrap_or(Shape {
                     network: c.links > 0 || (c.devices > 0 && c.racks == 0),
                     racks: c.racks > 0,
                     units: 0,
@@ -450,7 +451,8 @@ impl Library {
                 due: date(r, 8)?,
                 counts,
                 shape,
-                side: side.filter(|_| !sealer.protected),
+                side: known.side.filter(|_| !sealer.protected),
+                ahead: if sealer.protected { Default::default() } else { known.ahead },
                 open_issues: r.get(12)?,
                 added_at: r.get(13)?,
                 modified_at: r.get(14)?,
@@ -549,11 +551,16 @@ impl Library {
 
     /// Notes how many problems were found in a file [`Self::uncounted`] named. False if the
     /// project has moved on since, as it does when it is saved or gets a password.
-    pub fn count_issues(&mut self, of: &Uncounted, issues: u32) -> Result<bool> {
-        let changed = self.conn.execute(
+    pub fn count_issues(&mut self, of: &Uncounted, found: &Counted) -> Result<bool> {
+        let tx = self.write()?;
+        let changed = tx.execute(
             "UPDATE projects SET issues = ?3 WHERE id = ?1 AND file_hash = ?2 AND NOT protected",
-            params![of.project.as_str(), of.hash, issues],
+            params![of.project.as_str(), of.hash, found.issues],
         )?;
+        if changed > 0 {
+            ahead::note(&tx, &of.project, &found.warranties, &found.faults, &of.hash)?;
+        }
+        tx.commit()?;
         Ok(changed > 0)
     }
 
@@ -730,6 +737,21 @@ impl Library {
     }
 }
 
+/// What a look at a file has found, for the list to tell later.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Counted {
+    /// How many problems the list shows.
+    pub issues: u32,
+    pub faults: Faults,
+    warranties: Vec<Warranty>,
+}
+
+impl Counted {
+    pub fn new(document: &Document, issues: u32, faults: Faults) -> Self {
+        Self { issues, faults, warranties: ahead::warranties(document, now()) }
+    }
+}
+
 /// A project whose problems have not been counted, and its file as the library knows it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Uncounted {
@@ -812,7 +834,11 @@ pub(crate) fn date_text(date: Date) -> String {
 }
 
 pub(crate) fn date(r: &Row, column: usize) -> rusqlite::Result<Option<Date>> {
-    Ok(r.get::<_, Option<String>>(column)?.and_then(|t| Date::parse(&t, DATE).ok()))
+    Ok(r.get::<_, Option<String>>(column)?.and_then(|t| parse_date(&t)))
+}
+
+pub(crate) fn parse_date(text: &str) -> Option<Date> {
+    Date::parse(text, DATE).ok()
 }
 
 pub(crate) fn found(changed: usize, what: &'static str) -> Result<()> {
@@ -921,7 +947,7 @@ pub(crate) fn record(
     let path = path_text(path)?;
     let stem = || Path::new(path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let (name, counts, shape, items) = match facts {
-        Some(f) => (f.name, Some(f.counts), Some(f.shape), f.items),
+        Some(f) => (f.name, Some(f.counts), Some((f.shape, f.warranties)), f.items),
         None => (stem(), None, None, Vec::new()),
     };
     let was_open: Option<bool> =
@@ -951,7 +977,7 @@ pub(crate) fn record(
         stamp.mtime,
     ])?;
     match shape {
-        Some(shape) => sides::note(conn, project, shape, &stamp.hash)?,
+        Some((shape, warranties)) => sides::note(conn, project, shape, &warranties, &stamp.hash)?,
         None => sides::forget(conn, project)?,
     }
     conn.execute("DELETE FROM copies WHERE path = ?1", [path])?;
