@@ -232,13 +232,13 @@ pub fn list(watcher: Option<&Entity<Watcher>>, device: Option<&Id>, cx: &App) ->
                 .children(question(task).map(|words| {
                     let (done, keep) = (task.clone(), task.clone());
                     let (one, two) = (watcher.clone(), watcher.clone());
-                    ask(&task.id, words, cx)
-                        .child(answer("done", &task.id, "Done").on_click(move |_, _, cx| {
-                            one.update(cx, |watcher, cx| watcher.tick(&done, cx));
-                        }))
-                        .child(answer("keep", &task.id, "Keep").on_click(move |_, _, cx| {
-                            two.update(cx, |watcher, cx| watcher.keep(&keep, cx));
-                        }))
+                    let done = answer("done", &task.id, "Done").on_click(move |_, _, cx| {
+                        one.update(cx, |watcher, cx| watcher.tick(&done, cx));
+                    });
+                    let keep = answer("keep", &task.id, "Keep").on_click(move |_, _, cx| {
+                        two.update(cx, |watcher, cx| watcher.keep(&keep, cx));
+                    });
+                    ask(&task.id, words, vec![done, keep], cx)
                 }))
                 .into_any_element()
         })
@@ -250,8 +250,8 @@ pub fn list(watcher: Option<&Entity<Watcher>>, device: Option<&Id>, cx: &App) ->
     rows
 }
 
-/// A line with a question under a task. The answers are its children.
-pub fn ask(task: &Id, words: String, cx: &App) -> Stateful<Div> {
+/// A line with a question under a task.
+pub fn ask(task: &Id, words: String, answers: Vec<Button>, cx: &App) -> Stateful<Div> {
     div()
         .id(key("task-question", task))
         .pl(px(26.))
@@ -262,6 +262,8 @@ pub fn ask(task: &Id, words: String, cx: &App) -> Stateful<Div> {
         .text_xs()
         .text_color(cx.theme().muted_foreground)
         .child(div().child(words))
+        // Together, on a line of their own where there is no room beside the words.
+        .when(!answers.is_empty(), |el| el.child(div().flex().flex_none().gap_2().children(answers)))
 }
 
 pub fn answer(what: &str, task: &Id, label: &'static str) -> Button {

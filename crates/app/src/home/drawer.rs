@@ -1062,7 +1062,7 @@ impl Drawer {
         // When it was done has a line of its own, or it would leave no room for the name.
         let by_design = done.then(|| watch::progress_words(&task, clock)).flatten();
         let sign = watch::sign(&task, self.project.opened_at, clock, cx).filter(|_| by_design.is_none());
-        let below = by_design.map(|words| watch::ask(&task.id, words, cx));
+        let below = by_design.map(|words| watch::ask(&task.id, words, Vec::new(), cx));
         let below = below.or_else(|| {
             let words = watch::question(&task)?;
             let (yes, no) = (task.clone(), task.clone());
@@ -1079,7 +1079,7 @@ impl Drawer {
                         home.save_task(Said::quietly("Task kept"), task, after, cx);
                     });
                 }));
-            Some(watch::ask(&task.id, words, cx).child(done).child(keep))
+            Some(watch::ask(&task.id, words, vec![done, keep], cx))
         });
         let muted = cx.theme().muted_foreground;
         let spark = Signal::of(cx).spark;
