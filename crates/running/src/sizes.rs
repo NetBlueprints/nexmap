@@ -721,7 +721,10 @@ pub fn data_hall() -> Document {
             m.ports(&own, "", 24, "SFP28", "25G");
             m.ports(&own, "Up ", 2, "QSFP28", "100G");
             m.cable((&spines[k], &(r + 1).to_string()), (&own, "Up 1"), "100G", "10, 100, 200, 300");
-            m.with(&own, |d| (d.rack_id, d.ru) = (Some(rack_id.clone()), Some(42 - k as i32)));
+            m.with(&own, |d| {
+                (d.rack_id, d.ru) = (Some(rack_id.clone()), Some(42 - k as i32));
+                d.power_feed = Some(PowerFeed::Both);
+            });
             tops.push(own);
         }
         for s in 1..=17u32 {
@@ -731,15 +734,23 @@ pub fn data_hall() -> Document {
             for (k, top) in tops.iter().enumerate() {
                 m.cable((top, &s.to_string()), (&own, &(k + 1).to_string()), "25G", "10, 100, 200, 300");
             }
-            m.with(&own, |d| (d.rack_id, d.ru) = (Some(rack_id.clone()), Some(2 * s as i32)));
+            m.with(&own, |d| {
+                (d.rack_id, d.ru) = (Some(rack_id.clone()), Some(2 * s as i32));
+                d.power_feed = Some(PowerFeed::Both);
+            });
             if services < 600 && s < 16 {
                 services += 1;
                 let kind = ["nginx", "postgresql", "redis", "haproxy", "elasticsearch"][s as usize % 5];
                 m.service(&format!("{kind}-{services:03}"), kind, &on(&own), &[]);
             }
         }
-        let strip = m.device(Ups, &format!("{row}{:02}-power", r % 10 + 1), "");
-        m.with(&strip, |d| (d.look, d.rack_id) = (Some("strip".into()), Some(rack_id.clone())));
+        for (side, feed) in [("a", PowerFeed::A), ("b", PowerFeed::B)] {
+            let strip = m.device(Ups, &format!("{row}{:02}-power-{side}", r % 10 + 1), "");
+            m.ports(&strip, "Outlet ", 24, "C13", "");
+            m.with(&strip, |d| {
+                (d.look, d.rack_id, d.power_feed) = (Some("strip".into()), Some(rack_id.clone()), Some(feed));
+            });
+        }
     }
     m.doc
 }

@@ -139,6 +139,30 @@ pub struct Way {
     pub edges: Vec<usize>,
 }
 
+/// What belongs together when a design is told a part at a time: what stands in a place, or where
+/// there are hardly any places, what hangs on one host.
+#[derive(Clone, Debug)]
+pub struct Part {
+    pub name: String,
+    pub gear: Vec<usize>,
+    /// A place or one thing, and not several.
+    pub is_one: bool,
+    /// The rack that all of it is in, and how many units high that is.
+    pub rack: Option<(Id, i32)>,
+}
+
+const REST: &str = "Everything else";
+
+/// What goes at once when more than one thing fails.
+#[derive(Clone, Debug)]
+pub struct Together {
+    pub name: String,
+    /// Whatever fails, by its place among the things.
+    pub things: Vec<usize>,
+    /// What it is about, where nothing at all follows.
+    pub fine: &'static str,
+}
+
 /// A battery, and what is on it.
 #[derive(Clone, Debug)]
 pub struct Battery {
@@ -160,6 +184,10 @@ pub struct Facts {
     pub wires: Vec<Wire>,
     pub ways: Vec<Way>,
     pub batteries: Vec<Battery>,
+    pub parts: Vec<Part>,
+    /// Pairs of which one stands in for the other, and the feeds.
+    pub pairs: Vec<Together>,
+    pub feeds: Vec<Together>,
     /// What passes the network on and has something on it, each before what hangs on it.
     pub bands: Vec<usize>,
     /// Not joined to anything that passes the network on.
@@ -441,6 +469,9 @@ impl Facts {
             wires,
             ways: Vec::new(),
             batteries: Vec::new(),
+            parts: Vec::new(),
+            pairs: Vec::new(),
+            feeds: Vec::new(),
             bands: Vec::new(),
             loose: Vec::new(),
             index,
@@ -450,7 +481,121 @@ impl Facts {
         facts.find_ways();
         facts.hang();
         facts.find_batteries(document);
+        facts.find_parts(document);
+        facts.find_pairs();
+        facts.find_feeds(document);
         facts
+    }
+
+    fn find_parts(&mut self, document: &Document) {
+        let outside: HashSet<usize> = self.ways.iter().flat_map(|w| w.chain.iter().copied()).collect();
+        let strip = |g: &Gear| matches!(g.thing.map(|t| self.design.things[t].is), Some(Is::Strip(_)));
+        let own = |i: &usize| !outside.contains(i) && !strip(&self.gear[*i]);
+        let mut by: Vec<Vec<usize>> = vec![Vec::new(); self.places.len()];
+        for i in (0..self.gear.len()).filter(own) {
+            by[self.gear[i].place].push(i);
+        }
+        let named = by.iter().enumerate().filter(|(p, all)| !all.is_empty() && !self.places[*p].is_empty());
+        let mut parts: Vec<(String, Vec<usize>)> = Vec::new();
+        if named.count() >= 3 {
+            for (place, all) in by.into_iter().enumerate().filter(|(_, all)| !all.is_empty()) {
+                let name = self.places[place].clone();
+                parts.push((if name.is_empty() { "No place yet".into() } else { name }, all));
+            }
+        } else {
+            // What hangs on each host, and each machine with much in it.
+            let bands: HashSet<usize> = self.bands.iter().copied().collect();
+            let mut rest: Vec<usize> = Vec::new();
+            for i in self.bands.iter().copied().chain((0..self.gear.len()).filter(own)) {
+                let g = &self.gear[i];
+                if bands.contains(&i) {
+                    if parts.iter().any(|p| p.1[0] == i) {
+                        continue;
+                    }
+                    let small =
+                        g.down.iter().copied().filter(|d| !bands.contains(d) && !self.gear[*d].is_big());
+                    parts.push((g.name.clone(), std::iter::once(i).chain(small).collect()));
+                } else if g.is_big() {
+                    parts.push((g.name.clone(), vec![i]));
+                } else if g.up.is_none() {
+                    rest.push(i);
+                }
+            }
+            if !rest.is_empty() {
+                parts.push((REST.into(), rest));
+            }
+        }
+        self.parts = parts
+            .into_iter()
+            .map(|(name, gear)| {
+                let rack_of = |g: &usize| document.devices.get(self.gear[*g].id.as_str())?.rack_id.clone();
+                let first = rack_of(&gear[0]).filter(|r| gear.iter().all(|g| rack_of(g).as_ref() == Some(r)));
+                let rack =
+                    first.and_then(|id| Some((id.clone(), document.racks.get(id.as_str())?.ru_height)));
+                Part { is_one: name != REST, name, gear, rack }
+            })
+            .collect();
+    }
+
+    /// Two that pass the network on, where most of what hangs on the one also hangs on the other,
+    /// or that both stand at the top.
+    fn find_pairs(&mut self) {
+        let mut shared: HashMap<(usize, usize), usize> = HashMap::new();
+        for g in 0..self.gear.len() {
+            let mut far: Vec<usize> = self.beside(g).into_iter().filter(|o| self.gear[*o].is_net()).collect();
+            far.sort_unstable();
+            for (n, a) in far.iter().enumerate().take(4) {
+                for b in &far[n + 1..far.len().min(4)] {
+                    *shared.entry((*a, *b)).or_default() += 1;
+                }
+            }
+        }
+        let tops: Vec<usize> = self
+            .bands
+            .iter()
+            .copied()
+            .filter(|b| self.gear[*b].is_net() && self.gear[*b].up.is_none())
+            .collect();
+        for (n, a) in tops.iter().enumerate().take(6) {
+            for b in &tops[n + 1..tops.len().min(6)] {
+                if self.gear[*a].kind == self.gear[*b].kind {
+                    shared.entry((*a.min(b), *a.max(b))).or_insert(self.gear[*a].down.len());
+                }
+            }
+        }
+        let mut all: Vec<((usize, usize), usize)> = shared.into_iter().filter(|s| s.1 > 1).collect();
+        all.sort_by_key(|((a, b), n)| (std::cmp::Reverse(*n), *a, *b));
+        let pair = |((a, b), _): &((usize, usize), usize)| {
+            Some(Together {
+                name: format!("{} and {}", self.gear[*a].name, self.gear[*b].name),
+                things: vec![self.gear[*a].thing?, self.gear[*b].thing?],
+                fine: "",
+            })
+        };
+        self.pairs = all.iter().take(12).filter_map(pair).collect();
+    }
+
+    /// Each feed with all that gives it, where there are two.
+    fn find_feeds(&mut self, document: &Document) {
+        use nexmap_rack::gear::{Feed, feed_of_source};
+        let on = |feed: Feed| -> Vec<usize> {
+            let sources = self.gear.iter().filter_map(|g| {
+                let device = document.devices.get(g.id.as_str())?;
+                let gives = device.device_type == DeviceType::Ups && device.rack_id.is_some();
+                g.thing.filter(|_| gives && feed_of_source(device) == feed)
+            });
+            sources.collect()
+        };
+        let (a, b) = (on(Feed::A), on(Feed::B));
+        if a.is_empty() || b.is_empty() {
+            return;
+        }
+        let made = |name: &str, things| Together {
+            name: name.into(),
+            things,
+            fine: "Nothing stops. Everything has the other feed.",
+        };
+        self.feeds = vec![made("Feed A", a), made("Feed B", b)];
     }
 
     /// Where everything is at one site, its name in front of every place says nothing.

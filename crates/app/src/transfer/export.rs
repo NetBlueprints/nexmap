@@ -98,6 +98,8 @@ pub struct ExportWindow {
     /// Devices among what is selected.
     pub(super) selected: usize,
     view: Option<Result<View, SharedString>>,
+    /// How many pages the Sheet has on each paper, as far as it is known.
+    pub(super) sheet_pages: Vec<usize>,
     /// The last picture that was decoded, shown until the next one is.
     drawn: Option<(Shown, Arc<RenderImage>)>,
     /// The pictures that were decoded. They are kept for good unless they are let go of.
@@ -183,6 +185,7 @@ impl ExportWindow {
             areas,
             selected,
             view: None,
+            sheet_pages: Vec::new(),
             drawn: None,
             decoded: Vec::new(),
             round: 0,
@@ -338,6 +341,11 @@ impl ExportWindow {
                 let empty = matches!(view, Ok(View::Nothing(..)) | Err(_));
                 if let Ok(View::Pages { notes, .. }) = &view {
                     this.told.extend(notes.iter().cloned());
+                }
+                if let Ok(View::Picture { papers, .. }) = &view
+                    && !papers.is_empty()
+                {
+                    this.sheet_pages.clone_from(papers);
                 }
                 this.view = Some(view);
                 // Asked for while the view was still being made.

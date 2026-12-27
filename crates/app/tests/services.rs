@@ -446,6 +446,28 @@ fn the_sheet_draws_itself_follows_the_design_and_says_what_stops(cx: &mut TestAp
     assert_eq!(bench.picked(cx), ["Our photos"]);
 }
 
+/// It stayed empty until something else happened, as it learns how large it is only while it is
+/// drawn. So nothing is done here, and no frame is asked for.
+#[gpui_kit::test]
+fn the_sheet_is_there_without_anything_else_happening(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, sizes::home());
+    bench.shell.update_in(cx, |s, window, cx| s.turn_to(Side::Services, window, cx));
+    settle(cx);
+    bench.shell.update_in(cx, |shell, window, cx| {
+        let running = shell.running().unwrap();
+        running.update(cx, |r, cx| r.go(Face::Sheet, None, window, cx));
+    });
+    cx.run_until_parked();
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    let pages = cx.update(|_, cx| {
+        let shell = bench.shell.read(cx);
+        let sheet = shell.running().and_then(|r| r.read(cx).sheet().cloned()).expect("the sheet is shown");
+        sheet.read(cx).sheet().pages.len()
+    });
+    assert_eq!(pages, 1);
+}
+
 #[gpui_kit::test]
 fn the_rooms_show_the_same_design(cx: &mut TestAppContext) {
     let (bench, cx) = open(cx, examples::home());

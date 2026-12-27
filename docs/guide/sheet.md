@@ -1,0 +1,48 @@
+# The sheet: your whole design on one page
+
+Press **Sheet** at the top, or run **See it as a sheet** (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>2</kbd>). Your whole design is then one page that somebody understands who has never seen it. Print it and hang it on the door of the rack, or give it to whoever comes after you. It draws itself from what you have written down, and there is nothing to arrange. On a Mac, press <kbd>Cmd</kbd> where this page says <kbd>Ctrl</kbd>.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/sheet-dark.webp"><img src="images/sheet-light.webp" alt="A small lab as one sheet: five networks on top, the router, the switch with its ports, below each port what is plugged into it, the services of two machines with their addresses, and a list of addresses at the left"></picture>
+
+## How to read it
+
+| Where | What is there |
+| --- | --- |
+| On top | The networks, each with its colour, number and addresses |
+| At the left | What comes from outside, a list to find an address in, and a key |
+| In the middle | The router, then the switches with their ports. Each device hangs under the port it is plugged into. |
+| Inside a machine | What runs on it, by network and by kind, with name, address and what it needs |
+| Below the machines | The UPS, what is plugged into it, and what a power cut would do |
+| At the foot | **If it stops**: what takes the most with it. If nothing takes much by itself, it says which pair, rack or feed does. |
+
+- The colour of a cable is its network. Stripes mean that several share it, and a thicker cable is faster.
+- `.200` is the end of an address. The start stands above it.
+- Where a cable cannot go straight, words at both ends say where it goes.
+- Something that you have not written down is left out, or says in grey that it is not written down. NexMap does not guess.
+
+If the sheet lacks something, add it to the design. The first lines of the notes of a VLAN, a device or a service stand on it too, so write there what everybody may read.
+
+## Small and large designs
+
+A home with a handful of devices fills the page with large type. The more there is, the smaller the type, down to a size that can still be read. If one page is not enough, the first shows the whole. Under **What is where** it has a card for each place, with what stands and runs there and what stops without it. Racks stand in their rows, as they do in the hall. Then comes a page for each place or switch, and a list from A to Z.
+
+- Things that are alike are counted, such as 24 telephones on one switch. Press them to see their names.
+- <kbd>Page Down</kbd> and <kbd>Page Up</kbd> turn the page.
+- In a narrow window the sheet is laid out for A4, so that you can read it.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/sheetoffice-dark.webp"><img src="images/sheetoffice-light.webp" alt="The first page for an office with three hundred devices: its networks, two core switches, and a card for each switch that counts what is plugged into it"></picture>
+
+## Look closer and ask
+
+- Click anything to see what it needs, what needs it, and where it is drawn. On the keyboard, use the arrows and <kbd>Enter</kbd>.
+- **Find anything here** (<kbd>Ctrl</kbd>+<kbd>F</kbd>) takes a name or an address. <kbd>Enter</kbd> goes to the next one found.
+- Hold <kbd>Ctrl</kbd> and scroll to go closer, or press <kbd>+</kbd> and <kbd>-</kbd>. <kbd>F</kbd> makes it as wide as the window.
+- **What stops without it?** (<kbd>W</kbd>) marks it on the same page. What stops is red and struck through. What still runs but cannot be reached is red only. **Put it back**, or <kbd>Esc</kbd>, ends it.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/sheetstops-dark.webp"><img src="images/sheetstops-light.webp" alt="The same sheet without the file server: it and nine services are red and struck through, and a line on top says what to start first afterwards"></picture>
+
+To change something, press **Change it in the plan**. The sheet follows at once.
+
+## On paper
+
+**Export** offers the sheet first when you come from here: as PDF, PNG or SVG, laid out for A3, A4 or Letter. See [Export](export.md#sheet). It is made for A3. The smallest type on it is 6 points, which is as small as on a map. On A4 it has the same type and more pages.

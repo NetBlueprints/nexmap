@@ -204,6 +204,44 @@ fn everything_is_somewhere_and_the_least_type_is_six_points() {
 }
 
 #[test]
+fn no_page_but_the_last_is_a_third_empty() {
+    let mut bare = Vec::new();
+    for (name, make) in nexmap_running::sizes::ALL {
+        for paper in PAPERS {
+            let made = laid(&make(), paper);
+            let count = made.sheet.pages.len();
+            for (n, page) in made.sheet.pages.iter().enumerate().take(count.max(2) - 1) {
+                let part = page.used / made.sheet.size.1;
+                if part < 0.66 {
+                    bare.push(format!("{name} {paper:?} page {} of {count}: {part:.2}", n + 1));
+                }
+            }
+        }
+    }
+    assert!(bare.is_empty(), "{} pages:\n{}", bare.len(), bare.join("\n"));
+}
+
+#[test]
+fn names_take_a_second_line_before_they_are_cut() {
+    let mut cut = Vec::new();
+    for (name, make) in nexmap_running::sizes::ALL {
+        for paper in PAPERS {
+            let made = laid(&make(), paper);
+            for (n, page) in made.sheet.pages.iter().enumerate() {
+                for mark in page.marks.iter().filter(|m| m.part == Part::Name && m.owner.is_some()) {
+                    if let Shape::Text { text, .. } = &mark.shape
+                        && text.ends_with('\u{2026}')
+                    {
+                        cut.push(format!("{name} {paper:?} page {}: {text}", n + 1));
+                    }
+                }
+            }
+        }
+    }
+    assert!(cut.is_empty(), "{} names:\n{}", cut.len(), cut[..cut.len().min(40)].join("\n"));
+}
+
+#[test]
 fn the_same_design_gives_the_same_sheet() {
     for (name, make) in nexmap_running::sizes::ALL {
         let document = make();

@@ -54,7 +54,7 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   The networks are on top, everything hangs under the port it is plugged into, each machine lists
   what runs on it with its address, and the foot says what stops. It draws itself, for three
   devices as for a data hall: a small design gets large type, and a large one gets everything on
-  the first page and then a page for each place.
+  the first page, with a card for each place or the racks in their rows, and then a page for each.
 - **Ask on the sheet what stops**, find a name or an address, and open what is counted.
 - **Print the sheet** on A3, A4 or Letter, or save it as a picture. It is in the documentation and the
   handoff package too.

@@ -22,8 +22,8 @@ use super::{
     bits::{field, menu, mono, quiet, remark, resting, segments, stepper, toggle},
     export::{ExportEvent, ExportWindow},
     formats::{
-        Choices, ConfigRow, Cut, Drawn, Ground, Kind, LabelChoices, Picture, RackPicture, Reach, Sealed,
-        StockPick, rack_only,
+        Choices, ConfigRow, Cut, Drawn, Ground, Kind, LabelChoices, Picture, RackPicture, Reach,
+        SHEET_PAPERS, Sealed, StockPick, rack_only,
     },
 };
 use crate::ui::{Tone, eyebrow};
@@ -103,9 +103,14 @@ impl ExportWindow {
             self.plan_options(&mut out, cx);
         }
         if kind == Kind::Sheet {
-            let papers = [(Paper::A3, "A3"), (Paper::A4, "A4"), (Paper::Letter, "Letter")];
             let choose = Self::pick(cx, |c, v| c.sheet_paper = v);
-            let own = segments("sheet-paper", "Laid out for", &papers, c.sheet_paper, cx, choose);
+            let own = segments("sheet-paper", "Laid out for", &SHEET_PAPERS, c.sheet_paper, cx, choose);
+            let words = |((_, name), n): (&(Paper, &str), &usize)| {
+                format!("{name}: {n} {}", if *n == 1 { "page" } else { "pages" })
+            };
+            let counts: Vec<String> = SHEET_PAPERS.iter().zip(&self.sheet_pages).map(words).collect();
+            let own = div().flex().flex_col().gap_1p5().child(own);
+            let own = own.when(!counts.is_empty(), |el| el.child(quiet(counts.join(", "), cx)));
             out.push(field("Laid out for", own, cx).into_any_element());
             if c.rack_picture != RackPicture::Pdf {
                 let grounds = [(Ground::White, "White"), (Ground::Dark, "Dark")];

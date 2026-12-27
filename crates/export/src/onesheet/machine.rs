@@ -211,12 +211,27 @@ impl Lay<'_> {
         words
     }
 
-    fn entry_height(&self, thing: usize) -> f64 {
+    /// What stands at the end of the first line of a service, and how much room that takes.
+    fn end_of(&self, thing: usize, end: &str) -> (String, f64) {
+        let own = &self.f.design.things[thing];
+        let end = if end.is_empty() { own.port.to_string() } else { end.to_owned() };
+        let taken = if end.is_empty() { 0. } else { DIM.width(&end) + 6. };
+        (end, taken)
+    }
+
+    /// Whether a name takes a second line rather than being cut.
+    fn is_long(&self, thing: usize, end: &str, w: f64) -> bool {
+        !self.tight && NAME.width(&self.name(thing)) > w - 27. - self.end_of(thing, end).1
+    }
+
+    /// How high a service is in so much room.
+    fn entry_height(&self, thing: usize, end: &str, w: f64) -> f64 {
         if self.tight {
             return 17.;
         }
+        let long = if self.is_long(thing, end, w) { 13.5 } else { 0. };
         let more = usize::from(!self.detail(thing).is_empty()) + usize::from(!self.needs(thing).is_empty());
-        23. + more as f64 * 12.
+        23. + long + more as f64 * 12.
     }
 
     pub fn symbol(&self, b: &mut Block, thing: usize, x: f64, y: f64, side: f64) {
@@ -227,13 +242,12 @@ impl Lay<'_> {
 
     /// One service, with what is known of it.
     pub fn service(&self, thing: usize, end: &str, w: f64) -> Block {
-        let own = &self.f.design.things[thing];
         let name = self.name(thing);
-        let (h, me) = (self.entry_height(thing), Some(thing));
+        let (h, me) = (self.entry_height(thing, end, w), Some(thing));
         let mut b = Block::sized(w, h);
-        let port = own.port.to_string();
-        let end = if end.is_empty() { &port } else { end };
-        let taken = if end.is_empty() { 0. } else { DIM.width(end) + 6. };
+        let long = self.is_long(thing, end, w);
+        let (end, taken) = self.end_of(thing, end);
+        let end = end.as_str();
         if self.tight {
             self.symbol(&mut b, thing, 0., 1., 14.);
             b.text(20., 12., &name, w - 20. - taken, BODY.tone(Tone::Ink), me);
@@ -242,9 +256,9 @@ impl Lay<'_> {
             b.text_end(w, 11.5, end, taken, DIM, me);
         } else {
             self.symbol(&mut b, thing, 0., 2., 20.);
-            b.text(27., 13., &name, w - 27. - taken, NAME, me);
+            b.lines((27., 13.), &name, w - 27. - taken, 2, NAME, me);
             b.text_end(w, 13., end, taken, DIM, me);
-            let mut y = 25.;
+            let mut y = if long { 38.5 } else { 25. };
             let detail = self.detail(thing);
             let mono = detail.contains('.') && !detail.contains(' ');
             if b.text(27., y, &detail, w - 27., if mono { DIM } else { QUIET }, me) > 0. {
@@ -259,7 +273,7 @@ impl Lay<'_> {
         b
     }
 
-    fn height_of(&self, sections: &[Section], line: &Line) -> f64 {
+    fn height_of(&self, sections: &[Section], line: &Line, cw: f64) -> f64 {
         match line {
             Line::Head(i) => {
                 let own = &sections[*i];
@@ -272,7 +286,11 @@ impl Lay<'_> {
                 }
             }
             Line::Group(..) => 18.,
-            Line::Entry(s, e) => self.entry_height(sections[*s].entries[*e].thing),
+            Line::Entry(s, e) => {
+                let (section, entry) = (&sections[*s], &sections[*s].entries[*e]);
+                let inset = if section.net.is_some() { 9. } else { 0. };
+                self.entry_height(entry.thing, &entry.end, cw - inset)
+            }
         }
     }
 
@@ -309,9 +327,11 @@ impl Lay<'_> {
         out
     }
 
-    /// Splits lines over columns as evenly as they go. A heading is never the last of one.
-    fn split(&self, sections: &[Section], lines: &[Line], columns: usize) -> (Vec<Vec<usize>>, f64) {
-        let heights: Vec<f64> = lines.iter().map(|l| self.height_of(sections, l)).collect();
+    /// Splits lines over the columns of a card as evenly as they go. A heading is never the last of one.
+    fn split(&self, sections: &[Section], lines: &[Line], w: f64) -> (Vec<Vec<usize>>, f64) {
+        let columns = Self::columns_in(w);
+        let cw = ((w - 2. * PAD + GAP) / columns as f64 - GAP).min(300.);
+        let heights: Vec<f64> = lines.iter().map(|l| self.height_of(sections, l, cw)).collect();
         let fill = |most: f64| -> Vec<Vec<usize>> {
             let mut out: Vec<Vec<usize>> = vec![Vec::new()];
             let mut used = 0.;
@@ -365,21 +385,31 @@ impl Lay<'_> {
     pub fn machine_height(&self, thing: usize, w: f64) -> f64 {
         let sections = self.sections(thing);
         let lines = self.list(&sections);
-        HEAD + 14. + self.split(&sections, &lines, Self::columns_in(w)).1 + 12.
+        HEAD + 14. + self.split(&sections, &lines, w).1 + 12.
     }
 
-    /// A machine with everything in it, over as many cards as it takes at `most` high.
-    pub fn machine(&self, gear: Option<usize>, thing: usize, w: f64, most: f64) -> Vec<Block> {
+    /// A machine with everything in it, over as many cards as it takes at `most` high,
+    /// or the first of them at `first`.
+    pub fn machine(
+        &self,
+        gear: Option<usize>,
+        thing: usize,
+        w: f64,
+        (first, most): (f64, f64),
+    ) -> Vec<Block> {
         let sections = self.sections(thing);
         let mut lines = self.list(&sections);
         let mut out = Vec::new();
-        let columns = Self::columns_in(w);
         while !lines.is_empty() || out.is_empty() {
             // As much of it as a card holds.
             let mut take = lines.len();
-            let room = most - HEAD - 26.;
-            while take > 1 && self.split(&sections, &lines[..take], columns).1 > room {
+            let room = if out.is_empty() { first } else { most } - HEAD - 26.;
+            while take > 1 && self.split(&sections, &lines[..take], w).1 > room {
                 take = (take * 9 / 10).min(take - 1);
+            }
+            // A heading goes with what is under it.
+            while take > 1 && take < lines.len() && !matches!(lines[take - 1], Line::Entry(..)) {
+                take -= 1;
             }
             let rest = lines.split_off(take);
             out.push(self.machine_card(gear, thing, w, &sections, &lines, !out.is_empty()));
@@ -397,8 +427,9 @@ impl Lay<'_> {
         lines: &[Line],
         again: bool,
     ) -> Block {
-        let (columns, tall) = self.split(sections, lines, Self::columns_in(w));
-        let count = columns.len().max(1);
+        let (columns, tall) = self.split(sections, lines, w);
+        // As wide as they were measured, also when fewer of them are filled.
+        let count = columns.len().max(Self::columns_in(w));
         let h = HEAD + 14. + tall + 12.;
         let mut b = Block::sized(w, h);
         let me = Some(thing);
@@ -432,7 +463,7 @@ impl Lay<'_> {
                     bar = Some((section, y));
                 }
                 let inset = if sections[section].net.is_some() { 9. } else { 0. };
-                let high = self.height_of(sections, &lines[*i]);
+                let high = self.height_of(sections, &lines[*i], cw);
                 match &lines[*i] {
                     Line::Head(s) if high > 0. => {
                         let own = &sections[*s];
@@ -479,7 +510,13 @@ impl Lay<'_> {
         let used = b.text(x, y, &own.address, room, CODE, None);
         if let Some(host) = host {
             let after = if used > 0. { used + 7. } else { 0. };
-            b.text(x + after, y, host, room - after, DIM, None);
+            if after > 0. && DIM.width(host) > room - after {
+                // In a narrow card it has a line of its own.
+                y += 12.;
+                b.text(x, y, host, room, DIM, None);
+            } else {
+                b.text(x + after, y, host, room - after, DIM, None);
+            }
         }
         if used > 0. || host.is_some() {
             y += 13.;

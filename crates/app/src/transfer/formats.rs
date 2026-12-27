@@ -791,6 +791,10 @@ pub struct ConfigRow {
     pub todos: Vec<(SharedString, SharedString)>,
 }
 
+/// What the Sheet can be laid out for.
+pub const SHEET_PAPERS: [(Paper, &str); 3] =
+    [(Paper::A3, "A3"), (Paper::A4, "A4"), (Paper::Letter, "Letter")];
+
 /// What the middle of the window shows.
 #[derive(Clone)]
 pub enum View {
@@ -799,6 +803,8 @@ pub enum View {
         /// Drawn on a page of paper, with this share of width to height.
         paper: Option<f32>,
         caption: Option<&'static str>,
+        /// How many pages there are on each of [`SHEET_PAPERS`], for the Sheet.
+        papers: Vec<usize>,
     },
     /// One page of a PDF, and what is on the others.
     Pages {
@@ -902,11 +908,14 @@ pub fn view(whole: &Document, choices: &Choices) -> Result<View, String> {
         Some((width / height) as f32)
     };
     Ok(match choices.kind {
-        Kind::Diagram => View::Picture { shown: sketch(design, choices)?, paper: None, caption: None },
+        Kind::Diagram => {
+            View::Picture { shown: sketch(design, choices)?, paper: None, caption: None, papers: Vec::new() }
+        }
         Kind::Viewer => View::Picture {
             // The page has the logo over the drawing, beside the name.
             shown: sketch(&design.without_logo(), choices)?,
             paper: None,
+            papers: Vec::new(),
             caption: Some(if design.has_logo() {
                 "In the page, the drawing pans and zooms, and a click on a device shows its details. The logo is at the top."
             } else {
@@ -935,6 +944,7 @@ pub fn view(whole: &Document, choices: &Choices) -> Result<View, String> {
             // With one rack there is no more to say.
             let more = !matches!(choices.covers(), Reach::Rack(_)) && design.racks.len() > 1;
             View::Picture {
+                papers: Vec::new(),
                 shown,
                 paper,
                 caption: (paged && more).then_some("The first rack. Each has a page of its own."),
@@ -944,6 +954,7 @@ pub fn view(whole: &Document, choices: &Choices) -> Result<View, String> {
             let (png, ratio, pages) =
                 services::preview(design, &choices.plan(), PREVIEW).map_err(|e| e.to_string())?;
             View::Picture {
+                papers: Vec::new(),
                 shown: Shown::png(png).ok_or("The preview could not be drawn.")?,
                 paper: Some(ratio as f32),
                 caption: (pages > 1).then_some(if choices.labels {
@@ -958,11 +969,15 @@ pub fn view(whole: &Document, choices: &Choices) -> Result<View, String> {
             let options = choices.sheet();
             // Paper is white, whatever was chosen for a picture.
             let options = if paged { SheetOptions { ground: [255; 3], ..options } } else { options };
-            let (png, ratio, pages) =
-                onesheet::preview(design, &options, 0, PREVIEW).map_err(|e| e.to_string())?;
+            let papers = SHEET_PAPERS.map(|p| p.0);
+            let (png, ratio, counts) =
+                onesheet::preview(design, &options, PREVIEW, &papers).map_err(|e| e.to_string())?;
+            let own = papers.iter().position(|p| *p == options.paper);
+            let pages = own.and_then(|i| counts.get(i)).copied().unwrap_or(1);
             View::Picture {
                 shown: Shown::png(png).ok_or("The preview could not be drawn.")?,
                 paper: paged.then_some(ratio as f32),
+                papers: counts,
                 caption: (pages > 1).then_some(if paged {
                     "The first page: the whole of it. The parts have pages of their own."
                 } else {
@@ -970,11 +985,16 @@ pub fn view(whole: &Document, choices: &Choices) -> Result<View, String> {
                 }),
             }
         }
-        Kind::Plan => View::Picture { shown: sketch_plan(design, choices)?, paper: None, caption: None },
+        Kind::Plan => View::Picture {
+            shown: sketch_plan(design, choices)?,
+            paper: None,
+            caption: None,
+            papers: Vec::new(),
+        },
         Kind::InstallPacket => {
             let (shown, paper) = rack_page(design, choices)?;
             let caption = Some("The first rack. Cables, power cords and outlets follow as tables.");
-            View::Picture { shown, paper, caption }
+            View::Picture { shown, paper, caption, papers: Vec::new() }
         }
         Kind::Documentation if choices.markdown => {
             let text = document::markdown(design, choices.stamp());

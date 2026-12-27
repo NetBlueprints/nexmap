@@ -4,6 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use nexmap_model::Id;
 use nexmap_running::plan::{Is, Key};
 
 use super::{
@@ -54,10 +55,16 @@ pub struct Lay<'a> {
     /// And what runs on no machine of the design.
     elsewhere_told: bool,
     bands: HashSet<usize>,
+    /// Hosts may take several rows, so that more of what hangs there is told one by one.
+    pub spread: bool,
+    /// What is counted together is named one by one, with its address.
+    pub roomy: bool,
     /// Batteries that stand in a frame already.
     pub placed: HashSet<usize>,
     /// Kept free at the top right of the first page.
     logo_room: f64,
+    /// How much of the page that was made last is used, from the top.
+    filled: f64,
 }
 
 /// Whether hosts with little on them stand beside each other.
@@ -68,6 +75,15 @@ pub enum Pairs {
     Whole,
     /// Also when things of a kind are counted for it.
     Tight,
+}
+
+/// One line of what stops, along the foot.
+struct Foot {
+    name: String,
+    count: String,
+    share: f64,
+    words: String,
+    what: What,
 }
 
 /// A row of machines, in the frames of their places.
@@ -120,8 +136,11 @@ impl<'a> Lay<'a> {
             told: false,
             elsewhere_told: false,
             bands: f.bands.iter().copied().collect(),
+            spread: false,
+            roomy: false,
             placed: HashSet::new(),
             logo_room: 0.,
+            filled: 0.,
         }
     }
 
@@ -199,12 +218,13 @@ impl<'a> Lay<'a> {
         out
     }
 
-    /// Draws a row of machines. Those the cables do not reach say what they hang on.
-    pub fn frame(&mut self, frame: &Frame, w: f64, straight: &[usize]) -> Vec<Block> {
+    /// Draws a row of machines. Those the cables do not reach say what they hang on. The first
+    /// block may have to be lower than the others.
+    pub fn frame(&mut self, frame: &Frame, w: f64, straight: &[usize], first: f64) -> Vec<Block> {
         let mut parts: Vec<Vec<Block>> = Vec::new();
         for (g, from, to) in &frame.cards {
             let thing = self.f.gear[*g].thing.unwrap_or(0);
-            parts.push(self.machine(Some(*g), thing, to - from, self.most - 60.));
+            parts.push(self.machine(Some(*g), thing, to - from, (first - 60., self.most - 60.)));
         }
         let mut out = Vec::new();
         let turns = parts.iter().map(Vec::len).max().unwrap_or(0);
@@ -377,7 +397,8 @@ impl<'a> Lay<'a> {
     fn counts(&self) -> Vec<(String, String)> {
         let f = self.f;
         let is_way = |g: usize| f.ways.iter().any(|w| w.chain.first() == Some(&g));
-        let machines = (0..f.gear.len()).filter(|g| !is_way(*g)).count();
+        let strip = |g: usize| matches!(f.gear[g].thing.map(|t| f.design.things[t].is), Some(Is::Strip(_)));
+        let machines = (0..f.gear.len()).filter(|g| !is_way(*g) && !strip(*g)).count();
         let services = f.design.count(|is| *is == Is::Service);
         let people = f.design.heads();
         let mut out = Vec::new();
@@ -615,12 +636,30 @@ impl<'a> Lay<'a> {
         b
     }
 
-    /// What takes the most with it, along the foot.
-    fn stops(&self, tolls: &Tolls, w: f64) -> Block {
+    /// What takes the most with it, along the foot. Where no single thing takes much, what
+    /// fails together: a pair, a rack, a feed.
+    fn stops(&mut self, tolls: &Tolls, w: f64) -> Block {
         let mut b = Block::sized(w, 0.);
         let most = ((w / 210.).floor() as usize).clamp(1, 5);
-        let shown: Vec<_> = tolls.all.iter().take(most).collect();
-        b.eyebrow(0., 9., "If it stops", w);
+        let single = tolls.all.iter().take(most).map(|toll| Foot {
+            name: self.name(toll.thing),
+            count: toll.count_words(),
+            share: toll.share(tolls),
+            words: toll.words.clone(),
+            what: What::Thing(toll.thing),
+        });
+        let mut shown: Vec<Foot> = single.collect();
+        for wide in tolls.wide.iter().take(most - shown.len()) {
+            let what = What::Group(self.group(wide.things.clone()));
+            shown.push(Foot {
+                name: wide.name.clone(),
+                count: wide.count_words(),
+                share: tolls.share_of(wide),
+                words: wide.words.clone(),
+                what,
+            });
+        }
+        let used = b.eyebrow(0., 9., "If it stops", w);
         if shown.is_empty() {
             if self.f.gear.len() < 3 {
                 return Block::default();
@@ -630,24 +669,28 @@ impl<'a> Lay<'a> {
             b.h = 32.;
             return b;
         }
+        if tolls.all.is_empty() {
+            let words = match tolls.most {
+                0 => "No single device takes anything else with it.",
+                1 => "No single device takes more than one service with it.",
+                _ => "",
+            };
+            b.text(used + 10., 9., words, w - used - 10., BODY, None);
+        }
         const APART: f64 = 14.;
         let cw = ((w + APART) / shown.len() as f64 - APART).min(420.);
-        for (n, toll) in shown.into_iter().enumerate() {
+        for (n, foot) in shown.into_iter().enumerate() {
             let x = n as f64 * (cw + APART);
-            let count = toll.count_words();
-            let taken = CODE.width(&count) + 8.;
-            b.text(x, 26., &self.name(toll.thing), cw - taken, plain(NAME), None);
-            b.text_end(x + cw, 26., &count, taken, CODE, None);
+            let taken = CODE.width(&foot.count) + 8.;
+            b.text(x, 26., &foot.name, cw - taken, plain(NAME), None);
+            b.text_end(x + cw, 26., &foot.count, taken, CODE, None);
             b.fill(rect(x, 31., cw, 3.), 1.5, Tone::Wash, None);
-            b.fill(rect(x, 31., (cw * toll.share(tolls)).max(3.), 3.), 1.5, Tone::Bad, None);
-            b.lines((x, 46.), &toll.words, cw, 2, QUIET, None);
-            let words = format!("If {} stops: {count}. {}", self.name(toll.thing), toll.words);
-            b.spots.push(Spot {
-                at: rect(x, 14., cw, 46.),
-                what: What::Thing(toll.thing),
-                asks: true,
-                words,
-            });
+            if foot.share > 0. {
+                b.fill(rect(x, 31., (cw * foot.share).max(3.), 3.), 1.5, Tone::Bad, None);
+            }
+            b.lines((x, 46.), &foot.words, cw, 2, QUIET, None);
+            let words = format!("If {} stops: {}. {}", foot.name, foot.count, foot.words);
+            b.spots.push(Spot { at: rect(x, 14., cw, 46.), what: foot.what, asks: true, words });
         }
         b.h = 60.;
         b
@@ -665,7 +708,7 @@ impl<'a> Lay<'a> {
         let (big, small): (Vec<usize>, Vec<usize>) = all.iter().partition(|g| self.f.gear[**g].is_big());
         let mut y = 16.;
         for frame in self.frames(&big, w) {
-            for made in self.frame(&frame, w, &big) {
+            for made in self.frame(&frame, w, &big, self.most) {
                 let h = made.h;
                 b.put(made, 0., y);
                 y += h + 10.;
@@ -927,6 +970,7 @@ impl<'a> Lay<'a> {
         // A page with a little room to spare lets things breathe.
         let spare = (bottom - top - need).max(0.);
         let extra = (spare / blocks.len().max(1) as f64).min(14.);
+        self.filled = (top + need) / bottom;
         let mut at = top;
         for block in blocks {
             let h = block.h;
@@ -1053,6 +1097,16 @@ fn plain(s: Style) -> Style {
     Style { part: super::marks::Part::Plain, ..s }
 }
 
+/// What a block on the pages after the first is made of, so that it can be made again in
+/// another size.
+#[derive(Clone)]
+enum Source {
+    Hosts(Vec<usize>),
+    Loose(Vec<usize>),
+    Power(Vec<usize>),
+    Outside,
+}
+
 /// What goes on the pages after the first, with where it stands and the hosts on it.
 struct Stand {
     place: usize,
@@ -1060,31 +1114,60 @@ struct Stand {
     hosts: Vec<usize>,
     /// Its place is named over it. Otherwise each host says where it is.
     named: bool,
+    /// By its number, and how many blocks there are of the same.
+    source: usize,
+    of: usize,
 }
 
 /// A page while it is filled.
 #[derive(Default)]
 struct Draft {
-    blocks: Vec<(usize, Block, bool)>,
+    stands: Vec<Stand>,
     hosts: Vec<usize>,
     used: f64,
 }
 
-/// A line of what is on which page.
+/// What the first page says of something that is told whole on another.
 #[derive(Clone, PartialEq)]
-struct Content {
-    title: String,
+struct Tile {
+    name: String,
+    /// Which of [`Facts::parts`] it is. Without one it is a page that none of them is on.
+    part: Option<usize>,
     words: String,
-    page: usize,
+    pages: Vec<usize>,
+}
+
+impl Tile {
+    fn page_words(&self) -> String {
+        let n = |p: &usize| (p + 1).to_string();
+        match self.pages.as_slice() {
+            [] => String::new(),
+            [one] => format!("page {}", n(one)),
+            [a, b] => format!("pages {} and {}", n(a), n(b)),
+            [a, .., b] => format!("pages {} to {}", n(a), n(b)),
+        }
+    }
+}
+
+/// How a first page came out.
+struct First {
+    pages: Vec<Block>,
+    /// How much of everything that was to be on it is: nothing when something is left out,
+    /// and otherwise the rows of services in a summary.
+    full: usize,
 }
 
 const TOP: f64 = MARGIN + 38.;
 /// Room for the name of a place over what stands there.
 const NAMED: f64 = 24.;
+/// Between two summaries.
+const APART: f64 = 10.;
+/// How large a page of a large design may get.
+const LARGER: std::ops::Range<usize> = 3..11;
 
 impl Lay<'_> {
     /// Everything that the overview does not show whole, a place at a time.
-    fn stands(&mut self, w: f64) -> Vec<Stand> {
+    fn stands(&mut self, w: f64, sources: &mut Vec<Source>) -> Vec<Stand> {
         let f = self.f;
         // Places in the order in which the way in comes to them, one site after the other.
         let outside: HashSet<usize> = f.ways.iter().flat_map(|w| w.chain.clone()).collect();
@@ -1108,7 +1191,8 @@ impl Lay<'_> {
         };
         // Places with one host and nothing besides stand beside each other, as racks do.
         let light = |place: usize, whole: &HashSet<usize>| {
-            bands(place, whole).len() == 1
+            bands(place, whole).len() <= 2
+                && !bands(place, whole).is_empty()
                 && !f.loose.iter().any(|g| f.gear[*g].place == place)
                 && !f.batteries.iter().any(|b| f.gear[b.gear].place == place)
         };
@@ -1126,46 +1210,69 @@ impl Lay<'_> {
             }
         }
         let mut out: Vec<Stand> = Vec::new();
+        let mut add = |place: usize, made: Vec<(Vec<usize>, Block)>, named: bool, source: Source| {
+            let at = sources.len();
+            let of = made.len();
+            sources.push(source);
+            let stands =
+                made.into_iter().map(|(hosts, block)| Stand { place, block, hosts, named, source: at, of });
+            out.extend(stands);
+        };
+        let mut last = 0;
         for batch in batches {
             let place = batch[0];
+            last = place;
             let named = batch.len() == 1;
             let here: Vec<usize> = batch.iter().flat_map(|p| bands(*p, &self.whole)).collect();
-            for (hosts, block) in self.hosts(&here, w, Dense::Each, Pairs::Whole) {
-                let place = hosts.first().map_or(place, |h| f.gear[*h].place);
-                // Machines stand in the frame of their place, which has its name.
-                let named = named && !hosts.is_empty();
-                out.push(Stand { place, block, hosts, named });
+            // A block with hosts begins something, and those without go on with it.
+            let mut run: Vec<(Vec<usize>, Block)> = Vec::new();
+            let mut blocks = self.hosts(&here, w, Dense::Each, Pairs::Whole).into_iter().peekable();
+            while let Some(own) = blocks.next() {
+                run.push(own);
+                if blocks.peek().is_none_or(|b| !b.0.is_empty()) {
+                    let hosts = run[0].0.clone();
+                    let place = hosts.first().map_or(place, |h| f.gear[*h].place);
+                    add(place, std::mem::take(&mut run), named, Source::Hosts(hosts));
+                }
             }
             let loose: Vec<usize> = f.loose.iter().copied().filter(|g| f.gear[*g].place == place).collect();
-            let block = self.loose(&loose, w);
-            out.push(Stand { place, block, hosts: Vec::new(), named });
-            let own = |u: &usize| f.gear[f.batteries[*u].gear].place == place;
-            for block in self.power(w, own) {
-                out.push(Stand { place, block, hosts: Vec::new(), named });
+            if !loose.is_empty() {
+                let block = self.loose(&loose, w);
+                add(place, vec![(Vec::new(), block)], named, Source::Loose(loose));
+            }
+            let own = |u: &usize| f.gear[f.batteries[*u].gear].place == place && !self.placed.contains(u);
+            let batteries: Vec<usize> = (0..f.batteries.len()).filter(own).collect();
+            if !batteries.is_empty() {
+                let made = self.power(w, |u| batteries.contains(u));
+                let made = made.into_iter().map(|b| (Vec::new(), b)).collect();
+                add(place, made, named, Source::Power(batteries));
             }
         }
-        let last = out.last().map_or(0, |s| s.place);
-        let outside = if self.elsewhere_told { Vec::new() } else { self.outside_blocks(w) };
-        out.extend(outside.into_iter().map(|block| Stand {
-            place: last,
-            block,
-            hosts: Vec::new(),
-            named: false,
-        }));
-        out.retain(|s| s.block.h > 0.);
+        if !self.elsewhere_told {
+            let made: Vec<_> = self.outside_blocks(w).into_iter().map(|b| (Vec::new(), b)).collect();
+            if !made.is_empty() {
+                add(last, made, false, Source::Outside);
+            }
+        }
         out
     }
 
-    fn drafts(&mut self, w: f64, room: f64, first: usize) -> Vec<Draft> {
+    /// Whether a block has the name of its place over it, after the one before.
+    fn is_headed(&self, last: Option<usize>, place: usize, named: bool) -> bool {
+        let empty = self.f.places.get(place).is_none_or(|p| p.is_empty());
+        last != Some(place) && self.places_differ && named && !empty
+    }
+
+    fn drafts(&mut self, w: f64, room: f64, first: usize, sources: &mut Vec<Source>) -> Vec<Draft> {
         let f = self.f;
         let mut out: Vec<Draft> = Vec::new();
-        for stand in self.stands(w) {
+        for stand in self.stands(w, sources) {
             let site = |p: usize| f.sites.get(p).filter(|s| !s.is_empty());
-            let last = out.last().and_then(|d| d.blocks.last()).map(|b| b.0);
-            let empty = f.places.get(stand.place).is_none_or(|p| p.is_empty());
-            let bare = last == Some(stand.place) || !self.places_differ || !stand.named || empty;
-            let named = if bare { 0. } else { NAMED };
+            let last = out.last().and_then(|d| d.stands.last()).map(|s| s.place);
+            let named = if self.is_headed(last, stand.place, stand.named) { NAMED } else { 0. };
             let far = last.and_then(site).zip(site(stand.place)).is_some_and(|(a, b)| a != b);
+            // Another site begins another page, unless both together are little.
+            let far = far && out.last().is_some_and(|d| d.used > room * 0.55);
             let need = stand.block.h + named;
             if out.last().is_none_or(|d| far || d.used + need > room) {
                 if first + out.len() >= MOST_PAGES {
@@ -1176,86 +1283,234 @@ impl Lay<'_> {
             let Some(page) = out.last_mut() else { break };
             page.used += need + GAP;
             page.hosts.extend(&stand.hosts);
-            page.blocks.push((stand.place, stand.block, stand.named));
+            page.stands.push(stand);
         }
         out
     }
 
-    fn several(&mut self, (w, h): (f64, f64), o: &SheetOptions, tolls: &Tolls) -> Vec<Block> {
+    /// The same page in larger type, when nothing on it is told on another as well and as much
+    /// is told as before.
+    fn larger(&mut self, draft: &Draft, sources: &[Source], (w, room): (f64, f64)) -> Option<Vec<Stand>> {
         let f = self.f;
+        let whole =
+            draft.stands.iter().all(|s| draft.stands.iter().filter(|o| o.source == s.source).count() == s.of);
+        if !whole {
+            return None;
+        }
+        let keep = (self.placed.clone(), self.used.clone(), self.most);
+        // The batteries on it have to find their places again.
+        let spots = draft.stands.iter().flat_map(|s| &s.block.spots);
+        let shown: HashSet<usize> =
+            spots.filter_map(|s| if let What::Thing(t) = s.what { Some(t) } else { None }).collect();
+        let is_here = |u: &usize| f.gear[f.batteries[*u].gear].thing.is_some_and(|t| shown.contains(&t));
+        let mine: Vec<usize> = (0..f.batteries.len()).filter(is_here).collect();
+        self.placed.retain(|u| !mine.contains(u));
+        self.most = room - NAMED;
+        let mut out: Vec<Stand> = Vec::new();
+        let mut done: HashSet<usize> = HashSet::new();
+        let mut i = 0;
+        while i < draft.stands.len() {
+            let own = &draft.stands[i];
+            i += 1;
+            if !done.insert(own.source) {
+                continue;
+            }
+            let (named, at) = (own.named, own.source);
+            let blocks: Vec<(Vec<usize>, Block)> = match &sources[at] {
+                Source::Hosts(first) => {
+                    let mut hosts = first.clone();
+                    // Those after it on this page may stand beside it again.
+                    while let Some(next) = draft.stands.get(i) {
+                        match &sources[next.source] {
+                            _ if next.source == at || done.contains(&next.source) => {}
+                            Source::Hosts(more)
+                                if next.named == named && (!named || next.place == own.place) =>
+                            {
+                                done.insert(next.source);
+                                hosts.extend(more);
+                            }
+                            _ => break,
+                        }
+                        i += 1;
+                    }
+                    self.hosts(&hosts, w, Dense::Each, Pairs::Whole)
+                }
+                Source::Loose(all) => vec![(Vec::new(), self.loose(all, w))],
+                Source::Power(all) => {
+                    self.power(w, |u| all.contains(u)).into_iter().map(|b| (Vec::new(), b)).collect()
+                }
+                Source::Outside => self.outside_blocks(w).into_iter().map(|b| (Vec::new(), b)).collect(),
+            };
+            for (hosts, block) in blocks {
+                let place = hosts.first().map_or(own.place, |h| f.gear[*h].place);
+                out.push(Stand { place, block, hosts, named, source: at, of: 0 });
+            }
+        }
+        let mut used = 0.;
+        let mut last = None;
+        for stand in &out {
+            let head = if self.is_headed(last, stand.place, stand.named) { NAMED } else { 0. };
+            used += stand.block.h + head + GAP;
+            last = Some(stand.place);
+        }
+        let same = keep.1.iter().all(|(h, d)| self.used.get(h).is_none_or(|n| n <= d));
+        if used - GAP <= room && same && mine.iter().all(|u| self.placed.contains(u) || !keep.0.contains(u)) {
+            self.most = keep.2;
+            return Some(out);
+        }
+        (self.placed, self.used, self.most) = keep;
+        None
+    }
+
+    fn several(&mut self, (w, h): (f64, f64), o: &SheetOptions, tolls: &Tolls) -> Vec<(Block, f64)> {
         let inner = w - 2. * MARGIN;
         let room = h - MARGIN - FOOT - TOP;
-        self.most = room - NAMED;
         self.whole.clear();
         self.page_of.clear();
         // How long the overview is depends on how many pages follow, and those on what it shows
         // whole. After a turn or two both stay as they are.
-        let mut first = 1;
-        let mut contents: Vec<Content> = Vec::new();
-        let mut out = Vec::new();
-        for _ in 0..5 {
+        let mut tiles: Vec<Tile> = Vec::new();
+        let mut index = None;
+        let mut shown = (0, 0);
+        for turn in 0.. {
+            self.most = room - NAMED;
             self.groups.clear();
             self.placed.clear();
-
-            let overview = self.overview((w, h), o, tolls, &contents);
-            let before = std::mem::take(&mut contents);
-            let shown = (first, before.len());
-            first = overview.len();
-            let drafts = self.drafts(inner, room, first);
-            let index = if self.told { Vec::new() } else { self.address_pages((w, h), o) };
-            contents = drafts
-                .iter()
-                .enumerate()
-                .map(|(n, d)| Content { title: self.title_of(d), words: self.words_of(d), page: first + n })
-                .collect();
-            // Several pages of one place are told apart by a number.
-            for n in 0..contents.len() {
-                let same: Vec<usize> =
-                    (0..contents.len()).filter(|i| contents[*i].title == contents[n].title).collect();
-                if same.len() > 1 && same[0] == n {
-                    for (k, i) in same.iter().enumerate() {
-                        contents[*i].title += &format!(", {} of {}", k + 1, same.len());
-                    }
-                }
-            }
-            if !index.is_empty() {
-                let page = first + drafts.len();
-                contents.push(Content {
-                    title: "Find an address".into(),
-                    words: "Everything that has one, from A to Z".into(),
-                    page,
-                });
-            }
+            self.used.clear();
+            let first = self.overview((w, h), o, tolls, (&tiles, index));
+            let mut sources = Vec::new();
+            let drafts = self.drafts(inner, room, first.pages.len(), &mut sources);
+            let list = if self.told { Vec::new() } else { self.address_pages((w, h), o) };
+            let titles = self.titles(&drafts);
+            let before = (std::mem::take(&mut tiles), index, shown);
+            shown = (first.pages.len(), drafts.len());
+            tiles = self.tiles_of(&drafts, &titles, shown.0);
+            index = (!list.is_empty()).then_some(shown.0 + drafts.len());
             self.page_of.clear();
             self.page_of.extend(self.whole.iter().map(|h| (*h, 0)));
             for (n, draft) in drafts.iter().enumerate() {
-                self.page_of.extend(draft.hosts.iter().map(|h| (*h, first + n)));
+                self.page_of.extend(draft.hosts.iter().map(|h| (*h, shown.0 + n)));
             }
-            out = overview;
-            for (draft, content) in drafts.into_iter().zip(&contents) {
-                let mut page = Block::sized(w, h);
-                self.page_head(&mut page, &content.title, inner, o);
-                let several = draft.blocks.iter().any(|b| b.0 != draft.blocks[0].0);
-                let spare = (room - draft.used).max(0.);
-                let extra = (spare / draft.blocks.len().max(1) as f64).min(12.);
-                let mut y = TOP;
-                let mut place = usize::MAX;
-                for (own, block, named) in draft.blocks {
-                    let name = f.places.get(own).filter(|n| !n.is_empty() && named && self.places_differ);
-                    if let Some(name) = name.filter(|_| own != place && several) {
-                        page.eyebrow(MARGIN, y + 9., name, inner);
-                        y += NAMED;
-                    }
-                    place = own;
-                    let high = block.h;
-                    page.put(block, MARGIN, y);
-                    y += high + GAP + extra;
-                }
-                out.push(page);
+            if turn < 5 && before != (tiles.clone(), index, shown) {
+                continue;
             }
-            out.extend(index);
-            if contents == before && shown == (first, contents.len()) {
-                break;
+            // Where a page has room to spare, its type grows.
+            let mut out: Vec<(Block, f64)> = Vec::new();
+            for (draft, title) in drafts.into_iter().zip(&titles) {
+                let mut scales = SCALES[..LARGER.end].iter().filter(|_| draft.used < room * 0.8);
+                let found = scales.find_map(|s| {
+                    let page = (w / s - 2. * MARGIN, h / s - MARGIN - FOOT - TOP);
+                    Some((self.larger(&draft, &sources, page)?, *s))
+                });
+                let (stands, s) = found.unwrap_or((draft.stands, 1.));
+                out.push((self.page_of_stands(stands, title, (w / s, h / s), o), s));
+            }
+            let mut pages: Vec<(Block, f64)> = Vec::new();
+            pages.extend(self.grown(first, (w, h), o, tolls, (&tiles, index)));
+            pages.append(&mut out);
+            pages.extend(list.into_iter().map(|b| (b, 1.)));
+            return pages;
+        }
+        Vec::new()
+    }
+
+    /// The overview in the largest type in which it says as much.
+    fn grown(
+        &mut self,
+        first: First,
+        (w, h): (f64, f64),
+        o: &SheetOptions,
+        tolls: &Tolls,
+        tiles: (&[Tile], Option<usize>),
+    ) -> Vec<(Block, f64)> {
+        let plain = |pages: Vec<Block>| pages.into_iter().map(|b| (b, 1.)).collect();
+        if first.full == 0 || first.pages.len() > 1 {
+            return plain(first.pages);
+        }
+        let keep = (self.whole.clone(), self.told, self.elsewhere_told, self.used.clone());
+        for s in &SCALES[LARGER] {
+            self.used.clear();
+            let mut made = self.overview((w / s, h / s), o, tolls, tiles);
+            let same = self.used.iter().all(|(h, d)| keep.3.get(h).is_none_or(|k| d <= k));
+            let told = (&self.whole, self.told, self.elsewhere_told) == (&keep.0, keep.1, keep.2);
+            if made.full >= first.full && same && told && made.pages.len() == 1 {
+                return made.pages.pop().map(|b| (b, *s)).into_iter().collect();
+            }
+        }
+        (self.whole, self.told, self.elsewhere_told, self.used) = keep;
+        plain(first.pages)
+    }
+
+    fn page_of_stands(&self, stands: Vec<Stand>, title: &str, (w, h): (f64, f64), o: &SheetOptions) -> Block {
+        let f = self.f;
+        let inner = w - 2. * MARGIN;
+        let room = h - MARGIN - FOOT - TOP;
+        let mut page = Block::sized(w, h);
+        self.page_head(&mut page, title, inner, o);
+        let several = stands.iter().any(|s| s.place != stands[0].place);
+        let used: f64 = stands.iter().map(|s| s.block.h + GAP).sum();
+        let extra = ((room - used).max(0.) / stands.len().max(1) as f64).min(12.);
+        let heads = if several {
+            let mut last = None;
+            let head = |s: &Stand| {
+                let own = self.is_headed(last, s.place, s.named);
+                last = Some(s.place);
+                own
+            };
+            stands.iter().map(head).filter(|h| *h).count() as f64 * NAMED
+        } else {
+            0.
+        };
+        let extra = if used + heads + extra * stands.len() as f64 > room { 0. } else { extra };
+        let mut y = TOP;
+        let mut last = None;
+        for stand in stands {
+            if several && self.is_headed(last, stand.place, stand.named) {
+                page.eyebrow(MARGIN, y + 9., &f.places[stand.place], inner);
+                y += NAMED;
+            }
+            last = Some(stand.place);
+            let high = stand.block.h;
+            page.put(stand.block, MARGIN, y);
+            y += high + GAP + extra;
+        }
+        page
+    }
+
+    /// What the pages are called. Several of one place are told apart by a number.
+    fn titles(&self, drafts: &[Draft]) -> Vec<String> {
+        let plain: Vec<String> = drafts.iter().map(|d| self.title_of(d)).collect();
+        let number = |(n, title): (usize, &String)| {
+            let same = plain.iter().filter(|t| *t == title).count();
+            let at = plain[..=n].iter().filter(|t| *t == title).count();
+            if same > 1 { format!("{title}, {at} of {same}") } else { title.clone() }
+        };
+        plain.iter().enumerate().map(number).collect()
+    }
+
+    /// What the first page has to say of the others: each part of the design that is told on
+    /// one of them, and each page that no part is on.
+    fn tiles_of(&self, drafts: &[Draft], titles: &[String], first: usize) -> Vec<Tile> {
+        let f = self.f;
+        let on: Vec<HashSet<usize>> =
+            drafts.iter().map(|d| self.things_on(d).into_iter().collect()).collect();
+        let mut out: Vec<Tile> = Vec::new();
+        for (i, part) in f.parts.iter().enumerate() {
+            // Not where only one or two of many are named.
+            let is_on = |all: &HashSet<usize>| {
+                let own = part.gear.iter().filter_map(|g| f.gear[*g].thing);
+                let some = own.filter(|t| all.contains(t)).count();
+                some > 0 && some * 5 >= part.gear.len()
+            };
+            let pages: Vec<usize> = (0..on.len()).filter(|n| is_on(&on[*n])).map(|n| first + n).collect();
+            if !pages.is_empty() {
+                out.push(Tile { name: part.name.clone(), part: Some(i), words: String::new(), pages });
+            }
+        }
+        for (n, draft) in drafts.iter().enumerate() {
+            if !out.iter().any(|t| t.pages.contains(&(first + n))) {
+                let words = self.words_of(draft);
+                out.push(Tile { name: titles[n].clone(), part: None, words, pages: vec![first + n] });
             }
         }
         out
@@ -1265,7 +1520,7 @@ impl Lay<'_> {
         let f = self.f;
         let mut there: Vec<&str> = Vec::new();
         let hosts = draft.hosts.iter().map(|h| f.gear[*h].place);
-        let blocks = draft.blocks.iter().filter(|b| b.2).map(|b| b.0);
+        let blocks = draft.stands.iter().filter(|b| b.named).map(|b| b.place);
         for place in hosts.chain(blocks).filter_map(|p| f.places.get(p)) {
             if !place.is_empty() && !there.contains(&place.as_str()) {
                 there.push(place);
@@ -1283,7 +1538,7 @@ impl Lay<'_> {
         }
         if draft.hosts.is_empty() {
             // By the machines that are on it, where there are any.
-            let things = draft.blocks.iter().flat_map(|b| &b.1.spots).filter_map(|s| match s.what {
+            let things = draft.stands.iter().flat_map(|b| &b.block.spots).filter_map(|s| match s.what {
                 What::Thing(t) => f.at(f.design.things[t].key.device()?).filter(|g| f.gear[*g].is_big()),
                 _ => None,
             });
@@ -1299,20 +1554,23 @@ impl Lay<'_> {
         many(&draft.hosts.iter().map(name).collect::<Vec<_>>())
     }
 
-    /// What there is on a page, counted.
-    fn words_of(&self, draft: &Draft) -> String {
+    fn things_on(&self, draft: &Draft) -> Vec<usize> {
         let mut all: Vec<usize> = Vec::new();
-        for block in &draft.blocks {
-            for spot in &block.1.spots {
-                match spot.what {
-                    What::Thing(t) => all.push(t),
-                    What::Group(g) => all.extend(self.groups.get(g).into_iter().flatten()),
-                    What::Page(_) => {}
-                }
+        for spot in draft.stands.iter().flat_map(|s| &s.block.spots) {
+            match spot.what {
+                What::Thing(t) => all.push(t),
+                What::Group(g) => all.extend(self.groups.get(g).into_iter().flatten()),
+                What::Page(_) => {}
             }
         }
         all.sort_unstable();
         all.dedup();
+        all
+    }
+
+    /// What there is on a page, counted.
+    fn words_of(&self, draft: &Draft) -> String {
+        let all = self.things_on(draft);
         let gear = all.iter().filter_map(|t| self.f.at(self.f.design.things[*t].key.device()?));
         let services = all.iter().filter(|t| self.f.design.things[**t].is == Is::Service).count();
         let kinds = self.f.kinds(gear);
@@ -1320,15 +1578,376 @@ impl Lay<'_> {
         [services, kinds].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(", ")
     }
 
-    /// The whole design on one page, or a few: its networks, how it hangs together, what is on
-    /// which page, and what takes the most with it.
+    // ---- the first page ------------------------------------------------------------------
+
+    /// One part of the design in short: what stands there, what it hangs on, what runs there,
+    /// and what stops without it. No higher than `most`, and with
+    /// so many rows of services.
+    fn tile(&self, tile: &Tile, w: f64, (most, rows): (f64, usize), tolls: &Tolls) -> Block {
+        let f = self.f;
+        let mut b = Block::sized(w, 0.);
+        b.card(rect(0., 0., w, 0.), None);
+        let page = tile.page_words();
+        let taken = DIM.width(&page) + 8.;
+        let gear: &[usize] = tile.part.map_or(&[], |p| &f.parts[p].gear);
+        let mut say = tile.name.clone();
+        let mut y = 18.;
+        y +=
+            b.lines((11., y), &tile.name, w - 22. - taken, 2, Style { size: 13., ..plain(NAME) }, None) - 14.;
+        b.text_end(w - 11., 18., &page, taken, DIM, None);
+        if gear.is_empty() || most < 80. {
+            let words = if gear.is_empty() { tile.words.clone() } else { f.kinds(gear.iter().copied()) };
+            y += 12.;
+            y += b.lines((11., y), &words, w - 22., 2, QUIET, None);
+            say += &format!(", {words}");
+        }
+        let toll = tile.part.and_then(|p| tolls.parts.get(p)).filter(|t| t.0 + t.1 > 0);
+        let floor = most - if toll.is_some() { 24. } else { 8. };
+        if !gear.is_empty() && most >= 80. {
+            let words = f.kinds(gear.iter().copied());
+            say += &format!(", {words}");
+            y = self.crowd(&mut b, gear, y + 7., w, floor);
+            // What the hosts on it hang on.
+            let hosts: Vec<usize> =
+                gear.iter().copied().filter(|g| self.is_band(*g) || gear.len() == 1).collect();
+            let hangs: Vec<(usize, String)> = hosts
+                .iter()
+                .map(|g| (*g, self.hangs(*g)))
+                .filter(|(g, h)| {
+                    !h.is_empty() && !f.gear[*g].up.as_ref().is_some_and(|u| gear.contains(&u.0))
+                })
+                .collect();
+            let room = ((floor - y) / 13.).floor().clamp(0., 40.) as usize;
+            let lines = hangs.len().min(4).min(room);
+            for (g, on) in hangs.iter().take(lines) {
+                let own = &f.gear[*g];
+                y += 13.;
+                let line = if gear.len() == 1 { format!("on {on}") } else { format!("{} on {on}", own.name) };
+                b.text(11., y, &line, w - 22., QUIET, None);
+            }
+            y = self.list_of(&mut b, gear, y + 6., w, (floor, rows));
+        }
+        if let Some((services, cut)) = toll {
+            let words = lost_words(*services, *cut);
+            y += 6.;
+            b.fill(rect(11., y + 2.5, 3., 9.), 1.5, Tone::Bad, None);
+            let one = tile.part.is_some_and(|p| f.parts[p].is_one);
+            let without = if one { "Without it" } else { "Without them" };
+            b.text(19., y + 11., &format!("{without} {words}"), w - 30., BODY, None);
+            say += &format!(". {without} {words}");
+            y += 16.;
+        }
+        b.h = (y + 6.).max(46.);
+        if let Some(Shape::Rect { rect, .. }) = b.marks.first_mut().map(|m| &mut m.shape) {
+            rect.height = b.h;
+        }
+        let to = tile.pages.first().copied().unwrap_or(0);
+        b.spot(rect(0., 0., w, b.h), What::Page(to), format!("{say}, {page}"));
+        b
+    }
+
+    /// Each kind of thing with how many there are, side by side.
+    fn crowd(&self, b: &mut Block, gear: &[usize], y: f64, w: f64, floor: f64) -> f64 {
+        let f = self.f;
+        let mut kinds: Vec<(usize, usize)> = Vec::new();
+        for g in gear {
+            match kinds.iter_mut().find(|k| f.gear[k.0].kind == f.gear[*g].kind) {
+                Some(kind) => kind.1 += 1,
+                None => kinds.push((*g, 1)),
+            }
+        }
+        if let [(only, 1)] = kinds.as_slice() {
+            // One machine says what it is.
+            let own = &f.gear[*only];
+            b.mark(Shape::Model { look: own.look, at: pt(9., y - 2.), side: 38. }, own.thing);
+            b.text(54., y + 13., &own.role, w - 65., BODY, None);
+            self.known_in_line(b, *only, 54., y + 26., w - 65.);
+            return y + 38.;
+        }
+        kinds.sort_by_key(|k| std::cmp::Reverse(k.1));
+        let (mut x, mut y) = (11., y);
+        let cells: Vec<(usize, String, String, f64)> = kinds
+            .iter()
+            .map(|(g, n)| {
+                let words = super::read::many(&f.gear[*g].kind, *n);
+                let word = words.split_once(' ').map_or("", |w| w.1).to_owned();
+                let wide = 36. + QUIET.width(&word).max(NAME.width(&n.to_string())) + 14.;
+                (*g, n.to_string(), word, wide)
+            })
+            .collect();
+        for (n, (g, number, word, wide)) in cells.iter().enumerate() {
+            if x + wide > w && x > 11. {
+                if y + 68. > floor {
+                    let left = cells.len() - n;
+                    b.text(
+                        11.,
+                        y + 42.,
+                        &format!("and {}", names::plural(left, "other kind")),
+                        w - 22.,
+                        QUIET,
+                        None,
+                    );
+                    return y + 46.;
+                }
+                (x, y) = (11., y + 34.);
+            }
+            b.mark(Shape::Model { look: f.gear[*g].look, at: pt(x - 2., y), side: 32. }, None);
+            b.text(x + 35., y + 14., number, wide - 36., plain(NAME), None);
+            b.text(x + 35., y + 25.5, word, wide - 36., QUIET, None);
+            x += wide;
+        }
+        y + 34.
+    }
+
+    /// What runs on these, each with its symbol, as many as go.
+    fn list_of(&self, b: &mut Block, gear: &[usize], y: f64, w: f64, (floor, most): (f64, usize)) -> f64 {
+        let design = &self.f.design;
+        let things =
+            gear.iter().filter(|g| self.f.gear[**g].services > 0).filter_map(|g| self.f.gear[*g].thing);
+        let mut all: Vec<usize> =
+            things.flat_map(|t| self.sections(t)).flat_map(|s| s.entries).map(|e| e.thing).collect();
+        if all.is_empty() {
+            return y - 4.;
+        }
+        // What most others need is what one should know of first.
+        all.sort_by_key(|t| std::cmp::Reverse(design.users(*t).len()));
+        let widest = all.iter().map(|t| BODY.width(&self.name(*t))).fold(0., f64::max);
+        let columns = (((w - 22. + 10.) / (widest + 30.).clamp(110., 230.)).floor() as usize).max(1);
+        let cw = (w - 22. + 10.) / columns as f64;
+        let rows = ((floor - y) / 17.).floor().clamp(0., most as f64) as usize;
+        if rows == 0 {
+            return y - 4.;
+        }
+        let shown = if all.len() > rows * columns { rows * columns - 1 } else { all.len() };
+        for n in 0..shown.min(all.len()) + usize::from(shown < all.len()) {
+            let (x, y) = (11. + (n % columns) as f64 * cw, y + (n / columns) as f64 * 17.);
+            if n == shown {
+                let words = match shown {
+                    0 => names::plural(all.len(), "service"),
+                    n => format!("and {} more", all.len() - n),
+                };
+                b.text(x, y + 11.5, &words, cw - 10., QUIET, None);
+                break;
+            }
+            self.symbol(b, all[n], x, y, 14.);
+            let style = Style { part: super::marks::Part::Name, ..BODY };
+            b.text(x + 19., y + 11.5, &self.name(all[n]), cw - 29., style, Some(all[n]));
+        }
+        y + (shown.min(all.len()) + usize::from(shown < all.len())).div_ceil(columns) as f64 * 17.
+    }
+
+    /// Summaries side by side, and how many rows of services are on each at most.
+    fn tiles(&self, tiles: &[Tile], w: f64, h: f64, tolls: &Tolls) -> (Block, usize) {
+        if tiles.len() >= 8
+            && let Some(plan) = self.plan(tiles, w, h, tolls)
+        {
+            return plan;
+        }
+        let count = tiles.len();
+        let widest = ((w + APART) / (250. + APART)).floor().max(1.) as usize;
+        let across = |columns: usize| (w + APART) / columns as f64 - APART;
+        let most = widest.min(count).max(1);
+        // Each goes where the column is shortest so far, as high as it likes to be. The columns
+        // that all end at much the same height leave the least empty.
+        // Of what runs there as much is named as there is room for.
+        let mut best: Option<(f64, usize, Vec<Vec<Block>>)> = None;
+        const ROWS: [usize; 7] = [40, 20, 14, 10, 7, 4, 2];
+        let ways = ROWS.iter().flat_map(|r| (1..=most).map(move |c| (*r, c)));
+        for (rows, columns) in ways.filter(|(_, c)| across(*c) <= 640. || *c == most) {
+            if best.as_ref().is_some_and(|b| b.1 > rows) {
+                break;
+            }
+            let mut stacks: Vec<Vec<Block>> = vec![Vec::new(); columns];
+            let mut ends = vec![0f64; columns];
+            for own in tiles {
+                let made = self.tile(own, across(columns), (f64::INFINITY, rows), tolls);
+                let at = (0..columns).min_by(|a, b| (ends[*a] + 1.).total_cmp(&(ends[*b] + 1.))).unwrap_or(0);
+                ends[at] += made.h + APART;
+                stacks[at].push(made);
+            }
+            let high = ends.iter().copied().fold(0., f64::max) - APART;
+            if high > h {
+                continue;
+            }
+            let bare: f64 = ends.iter().map(|e| (high + APART - e) * across(columns)).sum();
+            // Room that is left below counts as well, but less.
+            let score = bare + (h - high) * w * 0.5;
+            if best.as_ref().is_none_or(|b| score < b.0) {
+                best = Some((score, rows, stacks));
+            }
+        }
+        if let Some((_, rows, stacks)) = best {
+            let mut b = Block::sized(w, 0.);
+            let columns = stacks.len();
+            let high = |s: &Vec<Block>| s.iter().map(|b| b.h + APART).sum::<f64>() - APART;
+            b.h = stacks.iter().map(high).fold(0., f64::max);
+            for (n, stack) in stacks.into_iter().enumerate() {
+                // A little that is missing at the end of a column goes to its last card.
+                let short = b.h - high(&stack);
+                let count = stack.len();
+                let mut y = 0.;
+                for (i, mut made) in stack.into_iter().enumerate() {
+                    if i + 1 == count && short <= 60. {
+                        made.h += short;
+                        if let Some(Shape::Rect { rect, .. }) = made.marks.first_mut().map(|m| &mut m.shape) {
+                            rect.height = made.h;
+                        }
+                        made.spots.iter_mut().for_each(|s| s.at.height = made.h);
+                    }
+                    let high = made.h;
+                    b.put(made, n as f64 * (across(columns) + APART), y);
+                    y += high + APART;
+                }
+            }
+            return (b, rows);
+        }
+        // More than goes there: each gives up some of what it would like.
+        let columns = most;
+        let wants: Vec<f64> =
+            tiles.iter().map(|t| self.tile(t, across(columns), (f64::INFINITY, 40), tolls).h).collect();
+        let mut rows: Vec<f64> =
+            wants.chunks(columns).map(|row| row.iter().copied().fold(0., f64::max)).collect();
+        let least = 46f64;
+        let room = h - APART * (rows.len() as f64 - 1.);
+        let more: f64 = rows.iter().map(|r| (r - least).max(0.)).sum();
+        let part = ((room - least * rows.len() as f64) / more.max(1.)).clamp(0., 1.);
+        rows.iter_mut().for_each(|r| *r = least + (*r - least).max(0.) * part);
+        let total = |rows: &[f64]| rows.iter().map(|h| h + APART).sum::<f64>() - APART;
+        let mut b = Block::sized(w, total(&rows));
+        let mut y = 0.;
+        for (row, high) in tiles.chunks(columns).zip(&rows) {
+            for (n, own) in row.iter().enumerate() {
+                let mut made = self.tile(own, across(columns), (*high, 40), tolls);
+                if let Some(Shape::Rect { rect, .. }) = made.marks.first_mut().map(|m| &mut m.shape) {
+                    rect.height = *high;
+                }
+                made.spots.iter_mut().for_each(|s| s.at.height = *high);
+                b.put(made, n as f64 * (across(columns) + APART), y);
+            }
+            y += high + APART;
+        }
+        (b, 0)
+    }
+
+    /// Racks in their rows, each with what is in it at its height.
+    fn plan(&self, tiles: &[Tile], w: f64, h: f64, tolls: &Tolls) -> Option<(Block, usize)> {
+        let f = self.f;
+        let document = f.design.document.as_ref()?;
+        let rack = |t: &Tile| f.parts[t.part?].rack.clone();
+        // One or two that are in no rack, such as the core of it, stand among them.
+        let racks: Vec<Option<(Id, i32)>> = tiles.iter().map(rack).collect();
+        if racks.iter().flatten().count() + 2 < racks.len() {
+            return None;
+        }
+        // Those whose names begin the same stand in a row.
+        let stem = |t: &Tile| t.name.trim_end_matches(|c: char| c.is_ascii_digit()).trim_end().to_owned();
+        let mut rows: Vec<(String, Vec<usize>)> = Vec::new();
+        for (i, tile) in tiles.iter().enumerate() {
+            let own = stem(tile);
+            match rows.last_mut().filter(|r| r.0 == own && r.1.len() < 14) {
+                Some(row) => row.1.push(i),
+                None => rows.push((own, vec![i])),
+            }
+        }
+        if rows.len() * 3 > tiles.len() {
+            rows = (0..tiles.len())
+                .collect::<Vec<_>>()
+                .chunks(10)
+                .map(|c| (String::new(), c.to_vec()))
+                .collect();
+        }
+        let across = rows.iter().map(|r| r.1.len()).max()?;
+        const NEAR: f64 = 8.;
+        let cw = ((w + NEAR) / across as f64 - NEAR).min(220.);
+        let high = ((h + NEAR) / rows.len() as f64 - NEAR).min(150.);
+        if cw < 100. || high < 52. {
+            return None;
+        }
+        let mut b = Block::sized(w, rows.len() as f64 * (high + NEAR) - NEAR);
+        // The rack itself, and where the words beside it begin.
+        let (thin, from) = if cw < 124. { (18., 32.) } else { (30., 46.) };
+        for (n, (_, row)) in rows.iter().enumerate() {
+            for (k, i) in row.iter().enumerate() {
+                let (tile, units) = (&tiles[*i], racks[*i].as_ref().map(|r| r.1));
+                let (x, y) = (k as f64 * (cw + NEAR), n as f64 * (high + NEAR));
+                let part = &f.parts[tile.part?];
+                let mut own = Block::sized(cw, high);
+                own.card(rect(0., 0., cw, high), None);
+                let tall = high - 16.;
+                let (from, units) =
+                    if let Some(units) = units { (from, units.clamp(1, 1000)) } else { (10., 0) };
+                let step = tall / f64::from(units.max(1));
+                let frame = Shape::Rect {
+                    rect: rect(8., 8., thin, tall),
+                    radius: 1.5,
+                    fill: Some(Tone::Wash),
+                    edge: Some((Tone::Edge, 1.)),
+                    dashed: false,
+                };
+                if units > 0 {
+                    own.mark(frame, None);
+                }
+                for g in part.gear.iter().filter(|_| units > 0) {
+                    let gear = &f.gear[*g];
+                    let Some(device) = document.devices.get(gear.id.as_str()) else { continue };
+                    let Some(at) = device.ru.filter(|r| (1..=units).contains(r)) else { continue };
+                    let span = f64::from(device.ru_span.unwrap_or(1).clamp(1, units));
+                    let thick = (step * span - step * 0.3).max(0.8);
+                    let mid = 8. + tall - (f64::from(at - 1) + span / 2.) * step;
+                    let tone = if gear.is_net() { Tone::Ink } else { Tone::Cable };
+                    let shape = Shape::Line {
+                        from: pt(10.5, mid),
+                        to: pt(5.5 + thin, mid),
+                        width: thick,
+                        tone,
+                        dashed: false,
+                    };
+                    let part = super::marks::Part::Frame;
+                    own.marks.push(super::marks::Mark { shape, owner: gear.thing, part });
+                }
+                let left = cw - from - 5.;
+                let mut say = tile.name.clone();
+                own.text(from, 20., &tile.name, left, plain(NAME), None);
+                let services: usize = part.gear.iter().map(|g| f.gear[*g].services).sum();
+                let kinds = f.kinds(part.gear.iter().copied());
+                let mut lines: Vec<String> = kinds.split(", ").map(str::to_owned).collect();
+                lines.truncate(2);
+                if services > 0 {
+                    lines.push(names::plural(services, "service"));
+                }
+                if let Some((services, cut)) =
+                    tile.part.and_then(|p| tolls.parts.get(p)).filter(|t| t.0 + t.1 > 0)
+                {
+                    say += &format!(". Without it {}", lost_words(*services, *cut));
+                }
+                // The page is there however low it is.
+                let most = ((high - 26.) / 12.5).floor().max(1.) as usize;
+                lines.truncate(most - 1);
+                lines.push(tile.page_words());
+                for (n, line) in lines.iter().take(most).enumerate() {
+                    own.text(from, 34. + n as f64 * 12.5, line, left, QUIET, None);
+                }
+                let to = tile.pages.first().copied().unwrap_or(0);
+                own.spot(
+                    rect(0., 0., cw, high),
+                    What::Page(to),
+                    format!("{say}, {kinds}, {}", tile.page_words()),
+                );
+                b.put(own, x, y);
+            }
+        }
+        Some((b, if high >= 84. { 40 } else { 0 }))
+    }
+
+    /// The whole design on one page, or a few: its networks, how it hangs together, what is
+    /// where, and what takes the most with it.
     fn overview(
         &mut self,
         (w, h): (f64, f64),
         o: &SheetOptions,
         tolls: &Tolls,
-        contents: &[Content],
-    ) -> Vec<Block> {
+        (tiles, index): (&[Tile], Option<usize>),
+    ) -> First {
         let f = self.f;
         let inner = w - 2. * MARGIN;
         let bottom = h - MARGIN - FOOT;
@@ -1351,27 +1970,25 @@ impl Lay<'_> {
             .copied()
             .filter(|b| f.gear[*b].down.iter().any(|d| self.is_band(*d)) || f.gear[*b].up.is_none())
             .collect();
-        let columns = ((inner + 10.) / 230.).floor().max(1.) as usize;
-        let list = 16. + contents.len().div_ceil(columns) as f64 * 54.;
-        // What is on which page has its place under the backbone, as long as there is not too
-        // much of it.
-        let foot = 74. + list.min((bottom - y) * 0.4);
+        // What is where has its place under the backbone, as long as there is not too much of it.
+        let columns = ((inner + 10.) / 260.).floor().max(1.) as usize;
+        let list = 16. + (tiles.len().div_ceil(columns) as f64 * 100.).min((bottom - y) * 0.42);
+        let foot = 74. + if tiles.is_empty() { 0. } else { list };
         self.brief = true;
         let mut made = Vec::new();
-        for (from, pairs) in [
-            (Dense::Each, Pairs::No),
-            (Dense::Each, Pairs::Whole),
-            (Dense::Kind, Pairs::Whole),
-            (Dense::Counted, Pairs::Whole),
-        ] {
+        let base = self.groups.len();
+        for (from, pairs) in
+            [(Dense::Each, Pairs::Whole), (Dense::Kind, Pairs::Whole), (Dense::Counted, Pairs::Whole)]
+        {
             self.whole.clear();
-            self.groups.clear();
+            self.groups.truncate(base);
             made = self.hosts(&spine, main, from, pairs);
             if y + made.iter().map(|b| b.1.h + GAP).sum::<f64>() + foot <= bottom {
                 break;
             }
         }
         self.brief = false;
+        let mut full = 40;
         let beside = made.first().map_or(0., |b| b.1.h.min(170.));
         let top = y;
         let mut left_end = top;
@@ -1403,6 +2020,7 @@ impl Lay<'_> {
                 for host in &hosts {
                     self.whole.remove(host);
                 }
+                full = 0;
                 continue;
             }
             let high = block.h;
@@ -1418,50 +2036,101 @@ impl Lay<'_> {
             page.put(block, x, y);
             y += high + GAP;
         }
+        // Under both columns, or under the right one alone where the left is much longer.
+        let aside = left > 0. && left_end > y + 90.;
+        let (x, across, y) = if aside { (x, main, y + 4.) } else { (MARGIN, inner, y.max(left_end) + 6.) };
+        let stops = self.stops(tolls, across);
+        let mut y = y;
         let mut pages = vec![page];
-        let mut y = y.max(left_end) + 6.;
-        if !contents.is_empty() {
-            let cw = (inner + 10.) / columns as f64 - 10.;
+        if !tiles.is_empty() || index.is_some() {
             if let Some(page) = pages.last_mut() {
-                page.eyebrow(MARGIN, y + 9., "What is on which page", inner);
+                let used = page.eyebrow(x, y + 9., "What is where", across);
+                if let Some(at) = index {
+                    let words = format!("Every address, from A to Z: page {}", at + 1);
+                    let wide = QUIET.width(&words);
+                    page.text_end(x + across, y + 9., &words, across - used - 20., QUIET, None);
+                    page.spot(rect(x + across - wide, y - 2., wide, 14.), What::Page(at), words);
+                }
             }
             y += 16.;
-            for row in contents.chunks(columns) {
-                if y + 48. > bottom {
-                    let mut next = Block::sized(w, h);
-                    self.page_head(&mut next, "What is on which page", inner, o);
-                    pages.push(next);
-                    y = TOP;
+            let room = bottom - y - if stops.h > 0. { stops.h + 14. } else { 0. };
+            let least = tiles.len().div_ceil(((across + APART) / 260.).floor().max(1.) as usize) as f64 * 56.;
+            if tiles.len() >= 8 && self.plan(tiles, across, room, tolls).is_some() || least <= room {
+                let (made, whole) = self.tiles(tiles, across, room, tolls);
+                full = full.min(whole);
+                let high = made.h;
+                if let Some(page) = pages.last_mut() {
+                    page.put(made, x, y);
                 }
-                let Some(page) = pages.last_mut() else { break };
-                for (c, own) in row.iter().enumerate() {
-                    let x = MARGIN + c as f64 * (cw + 10.);
-                    page.card(rect(x, y, cw, 46.), None);
-                    let number = format!("page {}", own.page + 1);
-                    let taken = DIM.width(&number) + 8.;
-                    page.text(x + 9., y + 16., &own.title, cw - 18. - taken, plain(NAME), None);
-                    page.text_end(x + cw - 9., y + 16., &number, taken, DIM, None);
-                    page.lines((x + 9., y + 29.), &own.words, cw - 18., 2, QUIET, None);
-                    let say = format!("{}, {}, {number}", own.title, own.words);
-                    page.spot(rect(x, y, cw, 46.), What::Page(own.page), say);
-                }
-                y += 54.;
+                y += high + 14.;
+            } else {
+                full = 0;
+                y = self.listed(&mut pages, tiles, (w, h), (x, across, y), o);
             }
-            y += 6.;
         }
-        let stops = self.stops(tolls, inner);
         if stops.h > 0. {
+            let (mut x, mut stops) = (x, stops);
             if y + stops.h > bottom {
                 let mut next = Block::sized(w, h);
                 self.page_head(&mut next, "If it stops", inner, o);
                 pages.push(next);
-                y = TOP;
+                (x, y) = (MARGIN, TOP);
+                stops = self.stops(tolls, inner);
             }
             if let Some(page) = pages.last_mut() {
-                page.put(stops, MARGIN, y);
+                page.put(stops, x, y);
             }
         }
-        pages
+        First { pages, full }
+    }
+
+    /// The same as a list over as many pages as it takes.
+    fn listed(
+        &self,
+        pages: &mut Vec<Block>,
+        tiles: &[Tile],
+        (w, h): (f64, f64),
+        (x, across, y): (f64, f64, f64),
+        o: &SheetOptions,
+    ) -> f64 {
+        let inner = w - 2. * MARGIN;
+        let bottom = h - MARGIN - FOOT;
+        let (mut x, mut across, mut y) = (x, across, y);
+        let mut rest = tiles;
+        while !rest.is_empty() {
+            let columns = ((across + 10.) / 230.).floor().max(1.) as usize;
+            let cw = (across + 10.) / columns as f64 - 10.;
+            if y + 48. > bottom {
+                let mut next = Block::sized(w, h);
+                self.page_head(&mut next, "What is where", inner, o);
+                pages.push(next);
+                (x, across, y) = (MARGIN, inner, TOP);
+                continue;
+            }
+            let Some(page) = pages.last_mut() else { break };
+            let (row, after) = rest.split_at(columns.min(rest.len()));
+            for (c, own) in row.iter().enumerate() {
+                let mut made = self.tile(own, cw, (46., 0), &Tolls::default());
+                if let Some(Shape::Rect { rect, .. }) = made.marks.first_mut().map(|m| &mut m.shape) {
+                    rect.height = 46.;
+                }
+                page.put(made, x + c as f64 * (cw + 10.), y);
+            }
+            rest = after;
+            y += 54.;
+        }
+        y + 6.
+    }
+}
+
+/// "14 services stop and 20 devices are cut off"
+fn lost_words(services: usize, cut: usize) -> String {
+    let stop = names::plural_as(services, "service stops", "services stop");
+    let off = names::plural_as(cut, "device is cut off", "devices are cut off");
+    match (services, cut) {
+        (_, 0) => stop,
+        (0, _) => off,
+        _ => format!("{stop} and {off}"),
     }
 }
 
@@ -1504,6 +2173,27 @@ pub fn lay(f: &Facts, paper: (f64, f64), o: &SheetOptions, tolls: &Tolls, logo: 
             });
             // The last that was tried is the one whose groups are kept.
             found = larger.or_else(|| at(&mut lay, 1., way));
+            // A page that is half empty has room to tell one by one what is counted on it.
+            let counted = lay.used.values().any(|d| *d > Dense::Each);
+            if counted && lay.filled < 0.72 {
+                let mut more = None;
+                for (spread, roomy) in [(true, false), (false, true)] {
+                    (lay.spread, lay.roomy) = (spread, roomy);
+                    let from = if spread { Dense::Each } else { way.1 };
+                    more = SCALES[LARGER.start..]
+                        .iter()
+                        .find_map(|s| at(&mut lay, *s, (Pairs::No, from)).filter(|made| made.1 || !whole));
+                    if more.is_some() {
+                        break;
+                    }
+                    (lay.spread, lay.roomy) = (false, false);
+                }
+                found = more.or_else(|| {
+                    let scale = found.as_ref().map_or(1., |f| f.2);
+                    let ways = [way, (Pairs::No, way.1), (Pairs::Whole, way.1)];
+                    ways.into_iter().find_map(|way| at(&mut lay, scale, way))
+                });
+            }
         }
     }
     let mut pages: Vec<(Block, f64)> = Vec::new();
@@ -1516,7 +2206,7 @@ pub fn lay(f: &Facts, paper: (f64, f64), o: &SheetOptions, tolls: &Tolls, logo: 
         }
         None => {
             lay.tight = false;
-            pages.extend(lay.several(paper, o, tolls).into_iter().map(|block| (block, 1.)));
+            pages = lay.several(paper, o, tolls);
         }
     }
     let count = pages.len();

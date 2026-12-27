@@ -129,6 +129,7 @@ pub fn is_empty(document: &Document) -> bool {
 
 struct Made {
     facts: Facts,
+    tolls: Tolls,
     sheet: Sheet,
     options: SheetOptions,
 }
@@ -155,8 +156,9 @@ fn unaddressed(document: &Document) -> Document {
 fn made(document: &Document, options: &SheetOptions) -> Made {
     let bare = (!options.addresses).then(|| unaddressed(document));
     let facts = Facts::read(bare.as_ref().unwrap_or(document));
-    let sheet = Sheet::new(&facts, options, &stops::weigh(&facts));
-    Made { facts, sheet, options: options.clone() }
+    let tolls = stops::weigh(&facts);
+    let sheet = Sheet::new(&facts, options, &tolls);
+    Made { facts, tolls, sheet, options: options.clone() }
 }
 
 impl Made {
@@ -253,20 +255,26 @@ pub fn pdf(document: &Document, options: &SheetOptions) -> Export {
     }
 }
 
-/// A page as a picture of `pixels` along its longer side, its share of width to height, and
-/// how many pages there are.
+/// The first page as a picture of `pixels` along its longer side, its share of width to height,
+/// and how many pages there are on each of `papers`.
 pub fn preview(
     document: &Document,
     options: &SheetOptions,
-    page: usize,
     pixels: f64,
-) -> Result<(Vec<u8>, f64, usize), ExportError> {
+    papers: &[Paper],
+) -> Result<(Vec<u8>, f64, Vec<usize>), ExportError> {
     let made = made(document, options);
-    let count = made.sheet.pages.len();
-    let shown = made.pages(document, options.ground, None, page + 1).pop().ok_or(ExportError::Drawing)?;
+    let count = |paper: &Paper| match *paper == options.paper {
+        true => made.sheet.pages.len(),
+        false => Sheet::new(&made.facts, &SheetOptions { paper: *paper, ..options.clone() }, &made.tolls)
+            .pages
+            .len(),
+    };
+    let counts = papers.iter().map(count).collect();
+    let shown = made.pages(document, options.ground, None, 1).pop().ok_or(ExportError::Drawing)?;
     let (width, height) = (shown.view.width, shown.view.height);
     let (picture, _) = raster::png(&shown, pixels / width.max(height).max(1.))?;
-    Ok((picture, width / height, count))
+    Ok((picture, width / height, counts))
 }
 
 #[cfg(test)]

@@ -55,12 +55,12 @@ What runs on your machines, once you have [written it down](services.md). It is 
 
 ### Sheet
 
-The whole design on [one page](services.md#the-whole-design-as-a-sheet) that somebody understands who has never seen it: networks, ports, devices, what runs on them, and what stops. For the door of the rack, or for whoever comes after you.
+The whole design on [one page](sheet.md) that somebody understands who has never seen it: networks, ports, devices, what runs on them, and what stops. For the door of the rack, or for whoever comes after you.
 
 | Choice | Values |
 | --- | --- |
 | **File type** | PDF, PNG or SVG. A PDF has all pages in one file. If there are several, a picture shows the first. |
-| **Laid out for** | A3, A4 or Letter. The type stays as large, so a smaller paper takes more pages. |
+| **Laid out for** | A3, A4 or Letter, with the number of pages that each takes. The type stays as large, so a smaller paper takes more. |
 | **Background** | White or Dark, for a picture |
 
 It always has names and addresses. For someone who must not see them, use a [safe copy](passwords.md#save-a-safe-copy).

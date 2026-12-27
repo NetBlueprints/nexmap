@@ -29,7 +29,7 @@ use crate::{
     audio::{self, Sound},
     editor::{Event, Session, sprites::Sprites},
     home::pieces::{dot, icon_button},
-    motion::{self, Mark},
+    motion::Mark,
     theme::{MONO, Signal},
     ui::{Tone, eyebrow, figures},
 };
@@ -211,7 +211,7 @@ impl SheetView {
             let minute = asked.ask.minute;
             self.stops = Stops::new(facts, &asked.ask.broken);
             if let Some(stops) = &mut self.stops {
-                stops.ask.minute = minute;
+                (stops.ask.minute, stops.called) = (minute, asked.called);
             }
         }
     }
@@ -431,7 +431,28 @@ impl SheetView {
                     self.ask(cx);
                 }
             }
+            What::Group(_) if asks => self.ask_together(at, cx),
             What::Group(_) => self.choose(Some(at), cx),
+        }
+    }
+
+    /// Asks about all of a group at once: a rack, a pair or a feed.
+    fn ask_together(&mut self, at: (usize, usize), cx: &mut Context<Self>) {
+        let Some(spot) = self.spot(at) else { return };
+        let What::Group(group) = spot.what else { return };
+        // "If Feed A stops: 0 stop. …"
+        let words = spot.words.strip_prefix("If ").and_then(|w| w.split_once(" stops: "));
+        let called = words.map(|w| w.0.to_owned());
+        let keys: Vec<Key> = match (self.made.sheet.groups.get(group), self.design()) {
+            (Some(all), Some(design)) => {
+                all.iter().filter_map(|t| Some(design.get(*t)?.key.clone())).collect()
+            }
+            _ => return,
+        };
+        self.choose(None, cx);
+        self.ask_keys(&keys, cx);
+        if let Some(stops) = &mut self.stops {
+            stops.called = called;
         }
     }
 
@@ -445,6 +466,12 @@ impl SheetView {
 
     /// Asks about what is chosen, or about what takes the most with it.
     pub fn ask(&mut self, cx: &mut Context<Self>) {
+        if self.key.is_none()
+            && let Some(at) = self.made.sheet.pages.first().and_then(|p| p.spots.iter().position(|s| s.asks))
+            && matches!(self.spot((0, at)).map(|s| s.what), Some(What::Group(_)))
+        {
+            return self.ask_together((0, at), cx);
+        }
         let first = || {
             let page = self.made.sheet.pages.first()?;
             let spot = page.spots.iter().find(|s| s.asks)?;
@@ -1068,16 +1095,17 @@ impl SheetView {
                         canvas(
                             {
                                 let this = this.clone();
-                                move |bounds, window, cx| {
-                                    this.update(cx, |this, _| {
+                                move |bounds, _, cx| {
+                                    let again = this.clone();
+                                    this.update(cx, |this, cx| {
                                         this.origin = bounds.origin;
                                         let size = (bounds.size.width.into(), bounds.size.height.into());
                                         if this.size != size {
                                             this.size = size;
                                             // Another paper may fit better now. What is said while a
-                                            // frame is being made is not heard, so it asks for one more.
+                                            // frame is being made is not heard, so it is said after it.
                                             if this.wanted() != this.paper || this.shown.is_none() {
-                                                motion::once_more(window);
+                                                cx.defer(move |cx| again.update(cx, |_, cx| cx.notify()));
                                             }
                                         }
                                         if this.fits {

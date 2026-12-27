@@ -35,13 +35,15 @@ pub struct Seg {
     /// Ports by their number on the device. Empty where nobody has written one down.
     pub ports: Vec<usize>,
     pub wires: Vec<usize>,
+    /// Everything in it is named, which takes room.
+    wide: bool,
     x: f64,
     w: f64,
 }
 
 impl Seg {
     fn new(kind: Kind, ports: Vec<usize>, wires: Vec<usize>) -> Self {
-        Self { kind, ports, wires, x: 0., w: 0. }
+        Self { kind, ports, wires, wide: false, x: 0., w: 0. }
     }
 
     fn mid(&self) -> f64 {
@@ -57,7 +59,10 @@ impl Seg {
             Kind::Free => (ports * 40. + 6., ports * 56.),
             Kind::One(_) => (102., 190.),
             Kind::Child(_) => (122., 220.),
-            Kind::Many(all) => ((ports.max(all.len() as f64 * 0.4) * 13. + 8.).clamp(140., 420.), 440.),
+            Kind::Many(all) => {
+                let most = if self.wide { 1160. } else { 440. };
+                ((ports.max(all.len() as f64 * 0.4) * 13. + 8.).clamp(140., 420.), most)
+            }
             Kind::Big(_) => (ports * 46. + 8., ports * 62. + 58.),
             Kind::Other(_) => (74., 130.),
         }
@@ -223,7 +228,8 @@ impl Lay<'_> {
             let run = &segs[i..last];
             let ports = run.iter().flat_map(|s| s.ports.clone()).collect();
             let wires = run.iter().flat_map(|s| s.wires.clone()).collect();
-            out.push(Seg::new(Kind::Many(all), ports, wires));
+            let wide = self.roomy && all.len() > 7;
+            out.push(Seg { wide, ..Seg::new(Kind::Many(all), ports, wires) });
             i = last;
         }
         out
@@ -254,7 +260,9 @@ impl Lay<'_> {
                 continue;
             }
             let need: f64 = self.segs(host, dense).iter().map(|s| s.wants().0).sum();
-            if need <= w {
+            // Over a few rows, where a page has room for them.
+            let rows = if self.spread && !self.brief { 4. } else { 1. };
+            if need <= w * rows {
                 return dense;
             }
         }
@@ -504,8 +512,15 @@ impl Lay<'_> {
                     .collect();
                 if !straight.is_empty() {
                     let placed = self.placed.clone();
-                    let made = self.frame(&frames[0], w, &straight);
-                    if made.len() == 1 && floor + 12. + made[0].h <= self.most {
+                    let left = self.most - floor - 12.;
+                    let mut made = self.frame(&frames[0], w, &straight, self.most);
+                    if made.len() > 1 || made[0].h > left {
+                        // As much of them as there is room for here, and the rest after it.
+                        self.placed = placed.clone();
+                        let some = left > 260. && left > self.most * 0.4 && left.is_finite();
+                        made = if some { self.frame(&frames[0], w, &straight, left) } else { Vec::new() };
+                    }
+                    if made.first().is_some_and(|b| b.h <= left) {
                         joined = Some((made, straight));
                     } else {
                         self.placed = placed;
@@ -528,7 +543,8 @@ impl Lay<'_> {
                 }
                 b.put(card, x, y + LANE);
             }
-            y = if tall > 0. { floor } else { y + if below.is_empty() { 0. } else { LANE } };
+            // Where nothing hangs, there are still words under the ports.
+            y = if tall > 0. { floor } else { y + if below.is_empty() { 14. } else { LANE } };
             if !last {
                 y += 12.;
             }
@@ -549,13 +565,15 @@ impl Lay<'_> {
                         self.cables(b, seg, b.h, top + inset, 14.);
                     }
                 }
-                for block in made {
+                let mut made = made.into_iter();
+                if let Some(block) = made.next() {
                     let h = block.h;
                     b.put(block, 0., top);
                     b.h = top + h;
                 }
+                out.extend(made);
             } else {
-                out.extend(self.frame(&frame, w, &[]));
+                out.extend(self.frame(&frame, w, &[], self.most));
             }
         }
         out
@@ -845,7 +863,7 @@ impl Lay<'_> {
         y + 20.
     }
 
-    fn known_in_line(&self, b: &mut Block, gear: usize, x: f64, y: f64, room: f64) {
+    pub fn known_in_line(&self, b: &mut Block, gear: usize, x: f64, y: f64, room: f64) {
         let own = &self.f.gear[gear];
         let used = b.text(x, y, &own.address, room, CODE, None);
         let x = if used > 0. { x + used + 10. } else { x };
@@ -933,7 +951,7 @@ impl Lay<'_> {
         // The networks it is in, where its cable does not say.
         let wires = own.up.as_ref().map(|u| u.1.as_slice()).unwrap_or_default();
         y += 10.;
-        y += b.lines((8., y), &own.name, room, 2, NAME, me) - 1.;
+        y += b.lines((8., y), &own.name, room, 5, NAME, me) - 1.;
         if own.role.to_lowercase() != own.name.to_lowercase() {
             b.text(8., y, &own.role, room, QUIET, None);
             y += 12.5;
@@ -1122,8 +1140,7 @@ impl Lay<'_> {
         let shown: Vec<&str> = words.split(", ").collect();
         let mut y = 18.;
         for line in shown.iter().take(3) {
-            b.text(x, y, line, w - x - 8., NAME, firm);
-            y += 13.5;
+            y += b.lines((x, y), line, w - x - 8., 2, NAME, firm);
         }
         if shown.len() > 3 {
             b.text(x, y, &format!("and {} other kinds", shown.len() - 3), w - x - 8., QUIET, None);
@@ -1139,9 +1156,25 @@ impl Lay<'_> {
             y += 12.5;
         }
         y = y.max(56.);
-        let mut names: Vec<&str> = all.iter().map(|g| f.gear[*g].name.as_str()).collect();
-        names.sort_by(|a, b| natural(a, b));
-        y += b.lines((8., y), &names.join(", "), w - 16., 2, QUIET, None);
+        let mut own: Vec<usize> = all.to_vec();
+        own.sort_by(|a, b| natural(&f.gear[*a].name, &f.gear[*b].name));
+        if self.roomy && all.len() > 7 {
+            // One by one, down and then across.
+            let columns = ((w / 210.).floor() as usize).max(1);
+            let rows = own.len().div_ceil(columns);
+            let cw = w / columns as f64;
+            for (n, g) in own.iter().enumerate() {
+                let (x, y) = (8. + (n / rows) as f64 * cw, y + (n % rows) as f64 * 14.);
+                let g = &f.gear[*g];
+                let taken = CODE.width(&g.address) + 6.;
+                b.text(x, y, &g.name, cw - 16. - taken, BODY, g.thing);
+                b.text_end(x + cw - 16., y, &g.address, taken, DIM, None);
+            }
+            y += rows as f64 * 14.;
+        } else {
+            let names: Vec<&str> = own.iter().map(|g| f.gear[*g].name.as_str()).collect();
+            y += b.lines((8., y), &names.join(", "), w - 16., 2, QUIET, None);
+        }
         // Joined to something else as well, all of them alike.
         let others = |g: usize| -> Vec<usize> {
             let up = f.gear[g].up.as_ref().map(|u| u.0);
