@@ -4743,6 +4743,7 @@ dependencies = [
  "gpui_renderer_wgpu",
  "image",
  "jiff 1.1.1",
+ "nexmap-advice",
  "nexmap-art",
  "nexmap-engine",
  "nexmap-export",

@@ -32,6 +32,7 @@ use super::{
     viewport::Viewport,
 };
 use crate::{
+    helps::Proposed,
     settings,
     theme::{MONO, SANS, Signal},
 };
@@ -62,6 +63,8 @@ pub struct Overlay {
     pub marks: Rc<RuleMarks>,
     /// Things to ring, with the colour of their status: added, changed.
     pub changed: Option<Rc<HashMap<Id, Hsla>>>,
+    /// A change that is proposed: what would be new, and what it would keep going.
+    pub proposed: Option<Rc<Proposed>>,
 }
 
 pub struct Look {
@@ -443,6 +446,10 @@ pub fn paint(
         {
             return if route.hops.iter().any(|h| h.device == *id) { 0. } else { 0.62 };
         }
+        if let Some(shown) = &overlay.proposed {
+            let lit = shown.saved.contains(id) || shown.about.contains(id);
+            return if lit || shown.links.iter().any(|(a, b)| a == id || b == id) { 0. } else { 0.62 };
+        }
         if let Some(picked) = &overlay.picked {
             return if picked.devices.contains(id) { 0. } else { 0.78 };
         }
@@ -450,6 +457,10 @@ pub fn paint(
     };
 
     paint_wires(&mut pen, look, &visible, paper, cx);
+
+    if let Some(shown) = &look.overlay.proposed {
+        paint_proposed(&mut pen, shown, scene, sprites, paper, cx);
+    }
 
     if let Some((from, to)) = &look.connecting
         && let Some(node) = scene.node(from)
@@ -465,6 +476,7 @@ pub fn paint(
     let plain = look.overlay.colour.is_none()
         && look.overlay.picked.is_none()
         && look.overlay.stress.is_none()
+        && look.overlay.proposed.is_none()
         && look.overlay.route.is_none();
     let marked = |n: &Node| {
         look.selection.contains(&n.id)
@@ -499,6 +511,11 @@ pub fn paint(
         let tag = look.overlay.colour.as_ref().and_then(|c| c.devices.get(&node.id));
         if let Some(tag) = tag {
             plate(&mut pen, tag, area, paper);
+        }
+        if look.overlay.proposed.as_ref().is_some_and(|p| p.saved.contains(&node.id)) {
+            let around = area.dilate(px(3.));
+            pen.window.paint_quad(fill(around, paper.good.opacity(0.14)).corner_radii(px(5.)));
+            pen.window.paint_quad(outline(around, paper.good, BorderStyle::Solid).corner_radii(px(5.)));
         }
         ring(&mut pen, node, look, paper);
         match sprites.get(node.art, area.size.width.into(), pen.window, cx) {
@@ -561,6 +578,54 @@ pub fn paint(
     if look.lasso.len() > 2 {
         pen.polygon(&look.lasso, paper.spark.opacity(0.08));
         pen.line(&look.lasso, 1.5, Dash::Dashed, paper.spark);
+    }
+}
+
+/// What a proposed change would add, in dashes: it is not there yet. The devices are drawn over
+/// the ends of its links.
+fn paint_proposed(
+    pen: &mut Pen,
+    shown: &Proposed,
+    scene: &Scene,
+    sprites: &mut Sprites,
+    paper: Paper,
+    cx: &mut App,
+) {
+    let new = shown.device.as_ref().and_then(|device| scene.ghost(device));
+    let middle = |id: &Id| {
+        let node = new.as_ref().filter(|node| node.id == *id).or_else(|| scene.node(id));
+        node.map(|node| node.tile.center())
+    };
+    let ends = shown.links.iter().filter_map(|(a, b)| Some([middle(a)?, middle(b)?]));
+    for line in ends {
+        // Clear of the links that are there and run the same way.
+        pen.line(&line, 7., Dash::Solid, paper.page.opacity(0.8));
+        pen.line(&line, 2.5, Dash::Dashed, paper.spark);
+    }
+    let Some(node) = new else { return };
+    let area = pen.rect(node.tile);
+    pen.window.paint_quad(fill(area.dilate(px(3.)), paper.page).corner_radii(px(5.)));
+    if let Some(image) = sprites.get(node.art, area.size.width.into(), pen.window, cx) {
+        let _ = pen.window.paint_image(area, area, Corners::default(), image, 0, false);
+    }
+    // Half there.
+    pen.window.paint_quad(fill(area.dilate(px(3.)), paper.page.opacity(0.35)).corner_radii(px(5.)));
+    pen.window.paint_quad(
+        outline(area.dilate(px(3.)), paper.spark, BorderStyle::Dashed)
+            .border_widths(px(1.5))
+            .corner_radii(px(5.)),
+    );
+    if pen.view.scale >= NAME_SCALE {
+        let size = px((12. * pen.view.scale).clamp(9., 24.) as f32);
+        let style = Type {
+            size,
+            colour: paper.spark,
+            mono: false,
+            weight: FontWeight::MEDIUM,
+            align: TextAlign::Center,
+            ground: Some(paper.page.opacity(0.88)),
+        };
+        pen.text(node.name.clone(), point(area.center().x, area.bottom() + px(5.)), style, cx);
     }
 }
 

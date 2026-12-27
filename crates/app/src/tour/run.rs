@@ -90,6 +90,8 @@ impl Shell {
             parts: document.devices.iter().flat_map(|d| &d.parts).filter(|p| !p.is_empty()).count(),
             failed: diagram.failures(cx),
             checks_open: diagram.panel().read(cx).is_open(Tab::Checks),
+            helps_open: diagram.panel().read(cx).helps.read(cx).is_open(),
+            helped: diagram.panel().read(cx).helps.read(cx).made(),
             parts_open: self.front.over().is_some_and(|view| view.downcast::<PartsEditor>().is_ok()),
             from_behind: racks.is_some_and(|r| r.side() == Face::Rear),
             feed_failed: racks.is_some_and(|r| r.failed_feed().is_some()),
@@ -312,6 +314,30 @@ fn linked(document: &nexmap_model::Document, a: &Id, b: &Id) -> bool {
 pub(super) fn open_checks(shell: &mut Shell, _: &mut Window, cx: Cx) {
     if let Some(diagram) = shell.diagram() {
         diagram.update(cx, |diagram, cx| diagram.open_tab(Tab::Checks, cx));
+    }
+}
+
+pub(super) fn open_health(shell: &mut Shell, window: &mut Window, cx: Cx) {
+    leave_test(shell, window, cx);
+    if let Some(diagram) = shell.diagram() {
+        diagram.update(cx, |diagram, cx| diagram.open_tab(Tab::Health, cx));
+    }
+}
+
+pub(super) fn ask_what_helps(shell: &mut Shell, window: &mut Window, cx: Cx) {
+    if let Some(diagram) = shell.diagram() {
+        diagram.update(cx, |diagram, cx| diagram.ask_what_helps(window, cx));
+    }
+}
+
+/// Does the first thing on the list.
+pub(super) fn do_what_helps(shell: &mut Shell, window: &mut Window, cx: Cx) {
+    ask_what_helps(shell, window, cx);
+    if let Some(diagram) = shell.diagram() {
+        let helps = diagram.read(cx).panel().read(cx).helps.clone();
+        helps.update(cx, |helps, cx| {
+            helps.add(0, cx);
+        });
     }
 }
 

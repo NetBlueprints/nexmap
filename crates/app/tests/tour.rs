@@ -342,7 +342,8 @@ fn the_sample_has_ports_that_do_not_go_together_and_several_kinds_of_cable() {
     let kinds: std::collections::HashSet<_> =
         nexmap_rack::joining::marks(&sample).into_values().map(|m| m.colour).collect();
     assert!(kinds.len() >= 3, "{kinds:?}");
-    assert!(std::ptr::eq(tour::for_version("0.5.1").unwrap(), &NEWS) && tour::for_version("0.6.0").is_none());
+    assert!(std::ptr::eq(tour::for_version("0.5.1").unwrap(), &NEWS));
+    assert!(std::ptr::eq(tour::for_version("0.6.0").unwrap(), tour::LATEST));
 }
 
 #[gpui_kit::test]

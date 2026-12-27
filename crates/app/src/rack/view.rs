@@ -43,6 +43,7 @@ use super::{
 use crate::{
     audio::{self, Sound},
     editor::{Event, Session, Viewport},
+    helps::{Helps, HelpsEvent, Proposed},
     ui::Tone,
 };
 
@@ -285,6 +286,9 @@ pub struct RackDesigner {
     pub(super) asking: Option<super::between::Asking>,
     pub(super) trace: Option<(Rc<Traced>, Readout, Instant)>,
     pub(super) failure: Option<(Feed, Instant)>,
+    /// What would help most, and the change it shows on the racks.
+    pub(crate) helps: Entity<Helps>,
+    pub(super) proposed: Option<Rc<Proposed>>,
     pub(super) lens: Lens,
     pub(super) names: bool,
     pub(super) cables: bool,
@@ -340,7 +344,18 @@ impl RackDesigner {
     pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search gear"));
         let find = cx.new(|cx| InputState::new(window, cx).placeholder("Find in the racks"));
+        let helps = cx.new(|cx| Helps::new(session.clone(), nexmap_advice::Scope::Racks, cx));
         let events = vec![
+            cx.subscribe_in(&helps, window, |this, _, event, window, cx| {
+                match event {
+                    HelpsEvent::Show { shown, bring } => this.propose(shown.clone(), *bring, cx),
+                    HelpsEvent::Closed if this.helps.focus_handle(cx).is_focused(window) => {
+                        this.focus.focus(window, cx);
+                    }
+                    HelpsEvent::Closed => {}
+                }
+                cx.notify();
+            }),
             cx.subscribe_in(&session, window, |this, _, event: &Event, window, cx| match event {
                 Event::Edited => this.edited(cx),
                 Event::SelectionChanged => this.selection_changed(window, cx),
@@ -415,6 +430,8 @@ impl RackDesigner {
             asking: None,
             trace: None,
             failure: None,
+            helps,
+            proposed: None,
             lens: Lens::Material,
             names: true,
             cables: true,

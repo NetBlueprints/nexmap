@@ -936,6 +936,12 @@ impl<'a> Artist<'a> {
                 self.shape(*tint, &corners(face, 0., (3. / scale).clamp(9., w)));
             }
         }
+        if let Some(helped) = &scene.look.helped {
+            for (face, _) in near.iter().filter(|(f, _)| id(f).is_some_and(|id| helped.saved.contains(id))) {
+                self.shape(self.c.good.opacity(0.16), &corners(face, 0., face.drawing.width));
+                self.outline(self.c.good, &corners(face, 0., face.drawing.width), 2.);
+            }
+        }
         let Some((failure, t)) = self.failure else { return };
         for (face, _) in near.iter().filter(|(f, _)| scene.is_dark(f.unit, failure)) {
             self.shape(self.c.page.opacity(0.68 * t), &corners(face, 0., face.drawing.width));

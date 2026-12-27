@@ -171,7 +171,13 @@ impl Workbench {
             cx.subscribe_in(&canvas, window, |this, _, event, _, cx| match event {
                 CanvasEvent::ColourBy(by) => this.colour_by(*by, cx),
                 CanvasEvent::Picked(id) => this.panel.update(cx, |panel, cx| panel.picked(id, cx)),
-                CanvasEvent::StressChanged => cx.notify(),
+                CanvasEvent::StressChanged => {
+                    // A test shows what is lost now, and the list what would not be.
+                    if this.canvas.read(cx).is_stress_testing() {
+                        this.panel.read(cx).helps.clone().update(cx, |helps, cx| helps.close(cx));
+                    }
+                    cx.notify();
+                }
                 CanvasEvent::PastedOther => cx.emit(WorkbenchEvent::Paste),
             }),
             cx.observe(&analysis, |this, analysis, cx| {
@@ -192,6 +198,12 @@ impl Workbench {
             cx.observe(&canvas, |_, _, cx| cx.notify()),
             cx.subscribe_in(&panel, window, |this, _, event, window, cx| match event {
                 PanelEvent::Open => this.show(Side::Bottom, true, cx),
+                PanelEvent::Grow(least) => {
+                    let most = window.viewport_size().height * 0.45;
+                    let size = this.bottom.size.max((*least).min(most));
+                    this.bottom.resize(size);
+                    cx.notify();
+                }
                 PanelEvent::Close => this.show(Side::Bottom, false, cx),
                 PanelEvent::ChooseVersion => cx.emit(WorkbenchEvent::ChooseVersion),
                 PanelEvent::FocusCanvas => this.canvas.focus_handle(cx).focus(window, cx),
@@ -293,6 +305,11 @@ impl Workbench {
     /// Opens one of the panels along the bottom.
     pub fn open_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
         self.panel.update(cx, |panel, cx| panel.open(tab, cx));
+    }
+
+    /// Opens the list of what would help most.
+    pub fn ask_what_helps(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.panel.update(cx, |panel, cx| panel.ask_what_helps(window, cx));
     }
 
     /// Shows a few words for a moment.
@@ -1331,6 +1348,7 @@ impl Render for Workbench {
             .on_action(cx.listener(|_, _: &MakeLabels, _, cx| cx.emit(WorkbenchEvent::Labels)))
             .on_action(cx.listener(|this, _: &AddTask, _, cx| this.add_task(cx)))
             .on_action(cx.listener(|this, _: &ShowHealth, _, cx| this.open_tab(Tab::Health, cx)))
+            .on_action(cx.listener(|this, _: &WhatHelps, window, cx| this.ask_what_helps(window, cx)))
             .on_action(cx.listener(|this, _: &ShowRules, _, cx| this.open_tab(Tab::Rules, cx)))
             .on_action(cx.listener(|this, _: &FixSafe, window, cx| this.propose(Ask::Safe, window, cx)))
             .on_action(cx.listener(|this, _: &FixRules, window, cx| {

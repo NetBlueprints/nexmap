@@ -71,7 +71,8 @@ actions!(
         ShowMaterials,
         ShowAreas,
         ShowBetween,
-        ShowCompare
+        ShowCompare,
+        WhatHelps
     ]
 );
 
@@ -317,6 +318,7 @@ impl RackDesigner {
             .on_action(cx.listener(|this, _: &ShowCords, _, cx| this.open_list(Schedule::Cords, cx)))
             .on_action(cx.listener(|this, _: &ShowStrips, _, cx| this.open_list(Schedule::Sources, cx)))
             .on_action(cx.listener(|this, _: &ShowMaterials, _, cx| this.open_list(Schedule::Materials, cx)))
+            .on_action(cx.listener(|this, _: &WhatHelps, window, cx| this.ask_what_helps(window, cx)))
             .on_action(cx.listener(|this, _: &ShowCompare, _, cx| this.open_list(Schedule::Compare, cx)))
     }
 

@@ -3,7 +3,10 @@
 use std::ops::Range;
 
 use gpui_kit::{
-    component::{ActiveTheme as _, Selectable as _, Sizable as _, button::Button},
+    component::{
+        ActiveTheme as _, Selectable as _, Sizable as _,
+        button::{Button, ButtonVariants as _},
+    },
     prelude::FluentBuilder as _,
     *,
 };
@@ -295,17 +298,33 @@ impl Panel {
             .into_any_element()
     }
 
+    fn ask_button(&self, cx: &mut Context<Self>) -> Div {
+        let ask = Button::new("what-helps")
+            .primary()
+            .xsmall()
+            .label("What helps most?")
+            .tooltip("The one thing to add or to plug in that keeps most going when something fails")
+            .on_click(cx.listener(|this, _, window, cx| this.ask_what_helps(window, cx)));
+        crate::tour::marked("what-helps", ask)
+    }
+
     pub(super) fn health(&mut self, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let analysis = self.analysis.read(cx);
         let (health, redundancy) = (analysis.health.clone(), analysis.redundancy.clone());
         let Soundness { tone, word, says, early } = analysis.soundness;
         let document = self.session.read(cx).document().clone();
+        // The list takes the room of all of it: there is enough to read in it.
+        if self.helps.read(cx).is_open() {
+            return div().flex().size_full().child(self.helps.clone()).into_any_element();
+        }
         if document.links.is_empty() {
+            // Without links there can still be racks with power to think of.
+            let ask = (!document.racks.is_empty()).then(|| self.ask_button(cx).into_any_element());
             return nothing(
                 Scene::NoLinks,
                 "Nothing to measure yet",
                 "Connect some devices, and NexMap works out what a single failure would cut off.",
-                None,
+                ask,
                 cx,
             );
         }
@@ -420,24 +439,12 @@ impl Panel {
                     .flex()
                     .flex_none()
                     .items_center()
-                    .justify_between()
+                    .gap_2()
                     .h(px(38.))
                     .px_4()
                     .child(eyebrow("What lowers it", cx))
-                    .when(plan.len() > 1, |el| {
-                        el.child(
-                            Button::new("harden")
-                                .outline()
-                                .xsmall()
-                                .label(format!("Add all {} backups", plan.len()))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    let twins = plan.clone();
-                                    this.edit("Add backups", cx, |document| {
-                                        resilience::add_twins(document, &twins);
-                                    });
-                                })),
-                        )
-                    }),
+                    .child(div().flex_1())
+                    .child(self.ask_button(cx)),
             )
             .child(div().flex_none().px_4().pb_2().text_xs().text_color(muted).child(SCORE_EXPLAINED))
             .child(
@@ -451,7 +458,23 @@ impl Panel {
                     .when(clear, |el| {
                         el.child(div().px_2().flex().child(badge(Tone::Good, "Nothing lowers the score", cx)))
                     })
-                    .children(risks),
+                    .children(risks)
+                    .when(plan.len() > 1, |el| {
+                        el.child(
+                            div().flex().px_2().pt_2().child(
+                                Button::new("harden")
+                                    .outline()
+                                    .xsmall()
+                                    .label(format!("Add all {} backups", plan.len()))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        let twins = plan.clone();
+                                        this.edit("Add backups", cx, |document| {
+                                            resilience::add_twins(document, &twins);
+                                        });
+                                    })),
+                            ),
+                        )
+                    }),
             );
 
         let name =

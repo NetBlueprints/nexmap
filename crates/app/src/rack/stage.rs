@@ -712,7 +712,12 @@ impl RackDesigner {
             hover: self.hover.clone(),
             trace: self.trace.as_ref().map(|(t, ..)| t.clone()),
             traced: self.trace.as_ref().map_or(1., |(.., at)| ease_in_out(since(*at, TRACE))),
-            ghosts: self.placing.as_ref().map(|p| p.ghosts.clone()).unwrap_or_default(),
+            ghosts: match &self.placing {
+                Some(placing) => placing.ghosts.clone(),
+                // While a feed fails, what that does is what there is to see.
+                None => self.proposed_strip().filter(|_| self.failure.is_none()).into_iter().collect(),
+            },
+            helped: self.proposed.clone().filter(|_| self.failure.is_none()),
             lit: self.placing.as_ref().map(|p| {
                 let (span, fixing) = self.shape_in_hand();
                 (span, fixing, p.lit.clone())

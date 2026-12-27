@@ -393,6 +393,21 @@ impl Scene {
         ids.into_iter().filter_map(find).reduce(|a, b| a.union(&b))
     }
 
+    /// A device that is not in the design yet, as it would be drawn. Nothing for gear that
+    /// would only be in a rack.
+    pub fn ghost(&self, device: &Device) -> Option<Node> {
+        (!device.is_parked() && device.rack_id.is_none()).then(|| Node {
+            id: device.id.clone(),
+            art: super::library::look(device),
+            tile: tile(device, self.plane),
+            name: one_line(&device.name, 28).into(),
+            detail: None,
+            locked: false,
+            raised: raised(device),
+            z: (0., 0.),
+        })
+    }
+
     /// The topmost device at a point on the plane. `reach` widens the target, so
     /// small devices stay easy to hit when zoomed out.
     pub fn node_at(&self, p: Point, reach: f64) -> Option<&Node> {

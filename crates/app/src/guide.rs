@@ -699,6 +699,20 @@ fn every_example_in_the_guide_works() {
 }
 
 #[test]
+fn the_guide_says_what_helps_most_as_the_app_does() {
+    let pages = pages();
+    let mut missing = Missing::default();
+    let page = "health-and-tests.md";
+    for (weight, what) in nexmap_advice::WEIGHTS {
+        missing.need(&pages, page, "what counts for how much,", &format!("| {what} | {weight} |"));
+    }
+    for cost in nexmap_advice::Cost::ALL {
+        missing.need(&pages, page, "what a change takes,", &format!("| {} |", cost.label()));
+    }
+    missing.tell();
+}
+
+#[test]
 fn the_guide_explains_the_score_as_the_app_does() {
     let pages = pages();
     let mut missing = Missing::default();

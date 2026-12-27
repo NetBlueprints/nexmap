@@ -4,6 +4,13 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- **What helps most?** One question, under **Health** and in the suggestions for the racks: which
+  single thing would keep most going when something fails? The answer is a short list, best first,
+  such as "A second link from ACC-2 to CORE-2. Today ACC-2 and 3 others lose the internet if CORE-1
+  fails. With this, they keep it." NexMap has tried each line on a copy first, with the same tests
+  that you have. Point at a line to see it on the drawing, and choose **Add it** to do it in one step.
+- It marks what costs nothing, such as a second power supply that only has to go in the other
+  feed. It says so when nothing would help, and that one router is normal at home.
 - **Put a logo on a project**: a picture for light backgrounds and one for dark, or only one of
   them, and the name of the organisation. Choose a file, drop it or paste it. PNG, JPG, WebP
   and SVG. **Logo…** is in the **…** menu of both designers. It stands on PDFs, rack drawings,

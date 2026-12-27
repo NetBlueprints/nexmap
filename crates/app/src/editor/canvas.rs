@@ -35,6 +35,7 @@ use super::{
 };
 use crate::{
     audio::{self, Sound},
+    helps::Proposed,
     settings,
 };
 
@@ -46,6 +47,8 @@ const REACH: f64 = 5.;
 const CATCH: f64 = 6.;
 /// The spacing of the optional grid, in scene units.
 const GRID: f64 = 11.;
+/// Smaller than this, what a proposed change is about cannot be made out.
+const READABLE: f64 = 0.3;
 const GLIDE: Duration = Duration::from_millis(320);
 
 #[derive(Default)]
@@ -177,6 +180,8 @@ pub struct Canvas {
     pub(super) route: Option<Rc<Reach>>,
     pub(super) marks: Rc<RuleMarks>,
     pub(super) changed: Option<Rc<HashMap<Id, Hsla>>>,
+    /// A change that is proposed, as it would look.
+    pub(super) proposed: Option<Rc<Proposed>>,
     pub(super) stress: Option<Stress>,
     /// The next device clicked answers a question instead of being selected.
     pub(super) asking: Option<SharedString>,
@@ -250,6 +255,7 @@ impl Canvas {
             route: None,
             marks: Rc::default(),
             changed: None,
+            proposed: None,
             stress: None,
             asking: None,
             editing: None,
@@ -420,7 +426,58 @@ impl Canvas {
         {
             self.cursor = Some(id.clone());
         }
-        let Some(area) = self.scene.area_of(ids) else { return };
+        if let Some(area) = self.scene.area_of(ids) {
+            self.bring(area, cx);
+        }
+    }
+
+    /// Shows a change as it would be, or no longer. With `bring`, it is moved into view.
+    pub fn propose(&mut self, proposed: Option<Rc<Proposed>>, bring: bool, cx: &mut Context<Self>) {
+        if let Some(shown) = proposed.as_ref().filter(|_| bring) {
+            // Nobody can look at what is left out for now.
+            let veil = self.session.read(cx).veil().clone();
+            if shown.about.iter().any(|id| veil.contains(id)) {
+                self.session.update(cx, |session, cx| session.leave_focus(cx));
+            }
+            self.renew_scene(cx);
+            let own = shown.device.as_ref().and_then(|d| self.scene.ghost(d)).map(|node| node.covers());
+            let near = self.scene.area_of(&shown.about).into_iter().chain(own).reduce(|a, b| a.union(&b));
+            // All that it keeps going, unless that is so much that nobody could make it out.
+            let all = near.into_iter().chain(self.scene.area_of(&shown.saved)).reduce(|a, b| a.union(&b));
+            let all = all.filter(|area| self.fitted(*area).scale >= READABLE);
+            if let Some(area) = all.or(near).filter(|area| !self.is_in_view(*area)) {
+                // One device alone would fill the window.
+                let spare = |length: f64, least: f64| ((least - length) / 2.).max(0.);
+                let (dx, dy) = (spare(area.width, 560.), spare(area.height, 320.));
+                let area = Rect {
+                    x: area.x - dx,
+                    y: area.y - dy,
+                    width: area.width + 2. * dx,
+                    height: area.height + 2. * dy,
+                };
+                self.glide_to(self.fitted(area), cx);
+                // The list may still be opening, and then there is less room for it.
+                self.fitted_to = Some(area);
+            }
+        }
+        self.proposed = proposed;
+        cx.notify();
+    }
+
+    /// Whether an area can be seen as it is now, large enough to make it out.
+    fn is_in_view(&self, area: Rect) -> bool {
+        // What is fitted stays so when a panel opens.
+        let to = self.glide.map_or(self.viewport, |(_, to, _)| to);
+        let whole = self.fitted_to.map(|all| (all, self.fitted(all).scale));
+        let (width, height) = self.window_size();
+        let (shown, scale) = whole.unwrap_or_else(|| (to.visible(width, height), to.scale));
+        let ends = [(0., 0.), (area.width, area.height)];
+        let within = |(x, y)| shown.contains(Point { x: area.x + x, y: area.y + y });
+        scale >= READABLE && ends.into_iter().all(within)
+    }
+
+    /// Brings a part of the drawing into view, moving no more than needed.
+    fn bring(&mut self, area: Rect, cx: &mut Context<Self>) {
         let (width, height) = self.window_size();
         let shown = self.viewport.visible(width, height);
         let margin = 60. / self.viewport.scale;
@@ -1379,6 +1436,7 @@ impl Canvas {
                 route: self.route.clone(),
                 marks: self.marks.clone(),
                 changed: self.changed.clone(),
+                proposed: self.proposed.clone(),
             },
             blueprint: self.blueprint,
         }

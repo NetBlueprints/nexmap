@@ -296,14 +296,57 @@ pub static NEWS: Tour = Tour {
     ],
 };
 
+/// What came with 0.6.0.
+pub static HELPS: Tour = Tour {
+    key: "news-0.6.0",
+    name: "New in 0.6.0",
+    side: Side::Diagram,
+    sample: || sample(Some(crate::helps::sample())),
+    steps: &[
+        Step {
+            at: &["what-helps"],
+            stands: Stands::Beside,
+            title: "One thing to add: which helps most?",
+            text: "This is a sample to play with, so nothing here touches your own designs.",
+            try_it: Some(Try {
+                words: "Choose What helps most?",
+                if_full: None,
+                done: |was, now| now.helps_open && !was.helps_open,
+                act: run::ask_what_helps,
+                reply: "Best first, each with what happens today and what happens with it.",
+            }),
+            ready: Some(run::open_health),
+            in_parts: false,
+        },
+        Step {
+            at: &["help-0"],
+            stands: Stands::Beside,
+            title: "Look before you add it",
+            text: "On the drawing, dashes are what would be new, and what is green would keep going.",
+            try_it: Some(Try {
+                words: "Choose Add it beside the line you like best.",
+                if_full: None,
+                done: |was, now| now.helped > was.helped,
+                act: run::do_what_helps,
+                reply: "It is in the design, and Undo takes it out. The list has the next best already.",
+            }),
+            ready: Some(run::ask_what_helps),
+            in_parts: false,
+        },
+    ],
+};
+
+/// The tour of what the newest version brought.
+pub static LATEST: &Tour = &HELPS;
+
 /// Every tour there is.
-pub fn all() -> [&'static Tour; 3] {
-    [&DIAGRAM, &RACKS, &NEWS]
+pub fn all() -> [&'static Tour; 4] {
+    [&DIAGRAM, &RACKS, &NEWS, &HELPS]
 }
 
 /// The tour of what a version brought, if it has one. Fixes in between change nothing.
 pub fn for_version(version: &str) -> Option<&'static Tour> {
-    version.starts_with("0.5.").then_some(&NEWS)
+    [("0.5.", &NEWS), ("0.6.", &HELPS)].into_iter().find(|(its, _)| version.starts_with(its)).map(|(_, t)| t)
 }
 
 const SAMPLE: &str = "A sample to try";

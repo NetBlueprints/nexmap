@@ -101,6 +101,8 @@ pub struct Look {
     /// How far along the run the light has got, from 0 to 1.
     pub traced: f32,
     pub ghosts: Vec<Ghost>,
+    /// What a proposed change would keep going.
+    pub helped: Option<Rc<crate::helps::Proposed>>,
     /// The height of what is being placed, with where it fits.
     pub lit: Option<(i32, Fixing, Rc<Lit>)>,
     pub failure: Option<(Feed, f32)>,
@@ -750,6 +752,10 @@ fn gear(
             let band =
                 Bounds { origin: body.origin, size: size(px(4.).min(body.size.width), body.size.height) };
             pen.quad(band, *tint);
+        }
+        if look.helped.as_ref().is_some_and(|h| h.saved.contains(id)) {
+            pen.quad(body, c.good.opacity(0.14));
+            pen.ring(body, c.good, 2.);
         }
         if let Some((failure, t)) = &failure {
             if failure.dark.contains_key(id) {
@@ -1835,6 +1841,7 @@ impl Look {
             trace: None,
             traced: 1.,
             ghosts: Vec::new(),
+            helped: None,
             lit: None,
             failure: None,
             tints: Rc::default(),

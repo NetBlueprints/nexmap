@@ -61,6 +61,7 @@ nexmap-picture.workspace = true
 nexmap-library.workspace = true
 nexmap-plan.workspace = true
 nexmap-rack.workspace = true
+nexmap-advice.workspace = true
 nexmap-update.workspace = true
 nexmap-model.workspace = true
 dunce = "1.0.5"

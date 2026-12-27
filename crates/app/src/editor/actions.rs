@@ -102,6 +102,7 @@ actions!(
         MakeLabels,
         EditPorts,
         ShowHealth,
+        WhatHelps,
         ShowRules,
         FixSafe,
         FixRules,

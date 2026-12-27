@@ -658,7 +658,7 @@ impl Shell {
             .on_action(cx.listener(|_, _: &ReadGuide, _, cx| cx.open_url(GUIDE)))
             .on_action(cx.listener(|this, _: &TakeTour, window, cx| this.take_tour(None, window, cx)))
             .on_action(cx.listener(|this, _: &TourNews, window, cx| {
-                this.take_tour(Some(&crate::tour::NEWS), window, cx);
+                this.take_tour(Some(crate::tour::LATEST), window, cx);
             }))
             .on_action(cx.listener(|this, _: &ShowShortcuts, window, cx| {
                 this.open_help(HelpPage::Shortcuts, window, cx);

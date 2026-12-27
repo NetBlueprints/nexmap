@@ -214,6 +214,27 @@ pub fn shots() -> Vec<Shot> {
     ] {
         shots.extend(tabbed(name, FULL, || template("redundant-office"), tab, |_, _, _| {}));
     }
+    for (name, size) in [("what-helps", FULL), ("what-helps-small", SMALL)] {
+        shots.extend(bench(name, size, crate::helps::sample, |b, window, cx| b.ask_what_helps(window, cx)));
+    }
+    shots.extend(bench("what-helps-link", FULL, crate::helps::sample, |b, window, cx| {
+        b.ask_what_helps(window, cx);
+        let helps = b.panel().read(cx).helps.clone();
+        // What is chosen comes after the answer.
+        cx.spawn(async move |_, cx| {
+            cx.background_executor().timer(std::time::Duration::from_millis(200)).await;
+            helps.update(cx, |helps, cx| helps.choose(1, cx));
+        })
+        .detach();
+    }));
+    shots.extend(bench(
+        "what-helps-home",
+        FULL,
+        || template("home"),
+        |b, window, cx| {
+            b.ask_what_helps(window, cx);
+        },
+    ));
     shots.extend(tabbed("checks", FULL, untidy, Tab::Checks, |_, _, _| {}));
     shots.extend(tabbed("checks-small", SMALL, untidy, Tab::Checks, |_, _, _| {}));
     shots.extend(tabbed("rules", FULL, ruled, Tab::Rules, |_, _, _| {}));

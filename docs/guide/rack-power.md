@@ -67,7 +67,7 @@ A device with two cords puts half its draw on each. When one feed fails, all of 
 
 ## What NexMap suggests
 
-Among the [suggestions](rack-checks.md) are strips that are over their rating, feeds with no strip or too few outlets, devices on one power feed, and feeds that carry very different loads. **Balance feeds** moves devices with one cord between the feeds. **Add PDU on feed B** adds the strip that is missing. PDU, power distribution unit, is another word for a power strip in a rack.
+Among the [suggestions](rack-checks.md) are strips that are over their rating, feeds with no strip or too few outlets, devices on one power feed, and feeds that carry very different loads. **Balance feeds** moves devices with one cord between the feeds. **Add PDU on feed B** adds the strip that is missing. [What helps most?](rack-checks.md#what-helps-most-when-a-feed-fails) finds the one change that keeps most of your gear on. PDU, power distribution unit, is another word for a power strip in a rack.
 
 > [!WARNING]
 > These figures help you to plan. They do not replace an electrician, or the rules that hold where you are.

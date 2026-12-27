@@ -48,7 +48,7 @@ Two things matter more than the number, so NexMap says these words in place of t
 
 A low score is not a fault, and never red. Faults are under **Checks**, and *Nothing needs attention* and *All clear* are about those. With nothing selected, the inspector lists under **Next** what would raise the score most, with a button that does it.
 
-**What lowers it** lists the reasons, the worst first. **Add a backup** puts a second device beside a weak one, joined to the same neighbours. **Add all backups** does so for every weak point at once.
+**What lowers it** lists the reasons, the worst first. **Add a backup** puts a second device beside a weak one, joined to the same neighbours. **Add all backups**, under the list, does so for every weak point at once. If you want only one thing, ask [what helps most](#what-helps-most).
 
 **Links with no backup** counts the links whose loss alone would split the network. They do not lower the score, because most desks have one cable on purpose.
 
@@ -64,6 +64,60 @@ At the right of Health, choose two devices. NexMap counts the paths between them
 - **No path**: they are not connected.
 - **One path**: a single failure parts them. **Show on the drawing** marks the links that would.
 - **Has a backup**: there are two paths or more.
+
+## What helps most?
+
+You have a little money, or one free afternoon. Which one thing would do the most good?
+
+1. Open **Health** below the drawing and choose **What helps most?** You can also type it in **Search and commands**.
+2. Read the list. It has at most five lines, the best first. Each says what happens today when something fails, and what happens with the change.
+3. Point at a line. On the drawing, dashes show what would be new, and what is green would keep going.
+4. Choose **Add it**. That is one step, and one undo takes it back. NexMap then works out the list again, so the next best thing comes up.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/whathelps-dark.webp"><img src="images/whathelps-light.webp" alt="The list of what helps most under a drawing: a second link from ACC-2 to CORE-2 is chosen, and the drawing shows it in dashes with the devices it would keep going in green"></picture>
+
+On the keyboard, <kbd>Up</kbd> and <kbd>Down</kbd> go from line to line, <kbd>Enter</kbd> adds the one that is chosen, and <kbd>Esc</kbd> closes the list.
+
+A line looks like this: *A second link from ACC-2 to CORE-2. Today ACC-2 and 3 others lose the internet if CORE-1 fails. With this, they keep it.* You can check it yourself: add it, choose **Test**, and fail CORE-1. NexMap has done just that, on a copy, before it says so. For gear in racks it does the same with [If a feed fails](rack-power.md#see-what-a-feed-failure-does).
+
+Each line says what it takes:
+
+| Mark | Meaning |
+| --- | --- |
+| **Costs nothing** | A cord that is there goes in an outlet that is there |
+| **Only a cable** | Both ends have a free port, and the line says which |
+| **A cable** | NexMap does not know every port of the two, so look for a free one first |
+| **A power supply** | One more, for gear with an empty bay |
+| **A power strip** | One more in the rack |
+| **A device** | A second one beside a device that much hangs on |
+
+NexMap names no prices. If you gave a device a price, the line about a second one says it.
+
+### How the order is made
+
+NexMap lets every device, every link, every port channel and each power feed fail, one at a time, and adds up what is lost. The change that lowers this sum most comes first. Among equals, the cheaper one does.
+
+Not everything counts the same:
+
+| What is lost | Counts |
+| --- | --- |
+| Servers, storage, phone systems and recorders | 4 |
+| Network gear, such as switches, firewalls and Wi-Fi | 2 |
+| Everything else, such as computers, printers and cameras | 1 |
+| Panels, power strips and other gear that no traffic ends at | 0 |
+
+### What it leaves out
+
+- **What is as it should be.** A home with one router gets no list: one router is normal there, and a second one rarely pays. A computer or a printer has one cable, and that is fine too.
+- **A second provider.** That is a contract and nothing to draw. NexMap says so when everything hangs on one.
+- **Ways round a firewall**, links between two sites, and anything that breaks [a rule you keep](rules.md) or is on a locked layer.
+- **A UPS.** It bridges a short cut in the power. When a feed is gone for good, the UPS on it goes too, so by this test it saves nothing.
+- **What nobody has said.** If gear does not say how many power supplies it has, NexMap does not promise that there is a second one.
+
+If nothing would help, it says so, and why. When it takes a while, with thousands of devices, the first lines are there early, and it says that it is still looking.
+
+> [!NOTE]
+> A second way between two switches makes a loop. Switches that are managed cope with that, if spanning tree is on. Simple ones do not.
 
 ## Check a path
 
