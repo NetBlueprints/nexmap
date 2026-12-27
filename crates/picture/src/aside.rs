@@ -16,7 +16,8 @@ use crate::PictureError;
 /// A drawing may nest deeply, and reading it follows it down.
 const STACK: usize = 64 * 1024 * 1024;
 /// How long a picture may take. The most detailed ones that are let through take a few seconds.
-const PATIENCE: Duration = Duration::from_secs(20);
+/// A build that is not optimised is many times slower.
+const PATIENCE: Duration = Duration::from_secs(if cfg!(debug_assertions) { 180 } else { 20 });
 /// Threads that may be left behind, still busy. After that no drawing is read until one ends.
 const LEFT: usize = 2;
 
