@@ -113,10 +113,9 @@ fn pieces(text: &str, stretch: Range<usize>, font: Font) -> Vec<Piece> {
 /// The text of a piece, as it is to be set. Read from the right, brackets and the like that
 /// stand alone would come out as if they were read from the left.
 fn set(text: &str, from_right: bool) -> String {
-    let shown = text.chars().filter(|c| !matches!(u32::from(*c), 0xfe00..=0xfe0f));
-    let neutral = !text.chars().any(char::is_alphanumeric);
-    if !(from_right && neutral) {
-        return shown.collect();
+    let shown: String = text.chars().filter(|c| !matches!(u32::from(*c), 0xfe00..=0xfe0f)).collect();
+    if !from_right || text.chars().any(char::is_alphanumeric) {
+        return shown;
     }
     let turned = |c: char| match c {
         '(' => ')',
@@ -131,7 +130,8 @@ fn set(text: &str, from_right: bool) -> String {
         '»' => '«',
         other => other,
     };
-    shown.map(turned).rev().collect()
+    // Several signs that make one letter stay together, as in the picture of a family.
+    shown.graphemes(true).rev().flat_map(|letter| letter.chars().map(turned)).collect()
 }
 
 /// How wide a text comes out that is in one typeface.
@@ -290,5 +290,6 @@ mod tests {
         assert!(parts[0].text.starts_with("AP"), "{parts:?}");
         assert_eq!(set(" (", true), ") ");
         assert_eq!(set(" (", false), " (");
+        assert_eq!(set("👨‍👩‍👧 ", true), " 👨‍👩‍👧");
     }
 }
