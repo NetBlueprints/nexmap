@@ -56,7 +56,7 @@ Zones do more than look good. A PDF can have [a page for each zone](export.md#pd
 
 A floor plan makes a good background.
 
-1. Choose **Import** and pick a PNG, JPG, WebP, GIF or SVG file. You can also copy a picture anywhere and paste it on the drawing with <kbd>Ctrl</kbd>+<kbd>V</kbd>.
+1. Choose **Import** and pick a PNG, JPG, WebP, GIF or SVG file. You can also copy a picture anywhere, or take a screenshot, and paste it on the drawing with <kbd>Ctrl</kbd>+<kbd>V</kbd>.
 2. When you import a file, choose how strong it shows: **Faint**, **Half**, **Strong** or **Solid**.
 3. Leave **Lock it in place** on. The picture then stays put while you draw over it.
 4. Choose **Add picture**.

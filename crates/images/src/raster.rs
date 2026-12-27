@@ -7,6 +7,7 @@ use image::{
     codecs::{png::PngDecoder, webp::WebPDecoder},
 };
 use moxcms::{ColorProfile, DataColorSpace, Layout, TransformOptions};
+use nexmap_picture::bitmap::Bitmap;
 
 use crate::{ImageError, anew, check, check::Kind, limits};
 
@@ -22,6 +23,17 @@ pub(crate) fn read(bytes: &[u8], kind: Kind) -> Result<(RgbaImage, Vec<String>),
     if moves(bytes, kind) {
         notes.push("It moves. Only its first picture is used.".to_owned());
     }
+    trimmed(picture, notes)
+}
+
+/// The same for a bitmap, which [`check::glance`] has let through.
+pub(crate) fn read_bitmap(bytes: &[u8]) -> Result<(RgbaImage, Vec<String>), ImageError> {
+    let bitmap = Bitmap::read(bytes).map_err(|_| ImageError::Damaged)?;
+    let picture = RgbaImage::from_raw(bitmap.width, bitmap.height, bitmap.rgba());
+    trimmed(picture.ok_or(ImageError::Damaged)?, Vec::new())
+}
+
+fn trimmed(picture: RgbaImage, mut notes: Vec<String>) -> Result<(RgbaImage, Vec<String>), ImageError> {
     let picture = anew::trim(picture).ok_or(ImageError::Empty)?;
     let (width, height) = picture.dimensions();
     if width.max(height) < COARSE {

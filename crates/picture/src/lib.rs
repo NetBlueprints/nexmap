@@ -4,6 +4,7 @@
 //! program, so it is looked at again before it is drawn.
 
 mod aside;
+pub mod bitmap;
 mod cost;
 mod gif;
 pub mod limit;
@@ -29,6 +30,8 @@ use image::{
     imageops,
 };
 use resvg::{tiny_skia, usvg};
+
+use bitmap::{Bitmap, NoBitmap};
 
 pub use cost::is_fair;
 
@@ -192,6 +195,9 @@ fn ask(ask: Ask, bytes: &[u8]) -> Result<Done, PictureError> {
 /// bytes is in here.
 fn work(ask: Ask, bytes: &[u8]) -> Result<Done, PictureError> {
     let format = raster(bytes);
+    if ask == Ask::Read && bitmap::is_bitmap(bytes) {
+        return read_bitmap(bytes).map(Done::Made);
+    }
     if format.is_none() && !is_svg(bytes) {
         return Err(PictureError::Unknown);
     }
@@ -221,8 +227,12 @@ fn work(ask: Ask, bytes: &[u8]) -> Result<Done, PictureError> {
     })
 }
 
-/// Reads a PNG, JPG, WebP, GIF or SVG picture. It may take a while.
+/// Reads a PNG, JPG, WebP, GIF or SVG picture, or a [`bitmap`] that was copied. It may take a while.
 pub fn read(bytes: &[u8]) -> Result<Picture, PictureError> {
+    if bitmap::is_bitmap(bytes) {
+        // They can be hundreds of megabytes, so what is refused is not even handed over.
+        header(bytes)?;
+    }
     match ask(Ask::Read, bytes)? {
         Done::Made(made) => Ok(made.into_picture()),
         _ => Err(PictureError::Damaged),
@@ -268,10 +278,29 @@ fn unpack(bytes: &[u8], format: ImageFormat) -> Result<DynamicImage, PictureErro
     Ok(picture)
 }
 
-fn read_pixels(bytes: &[u8], format: ImageFormat) -> Result<Made, PictureError> {
-    let damaged = |_| PictureError::Damaged;
-    let mut picture = unpack(bytes, format)?;
+/// The start of a bitmap, if it has no more pixels than there may be.
+fn header(bytes: &[u8]) -> Result<Bitmap<'_>, PictureError> {
+    let bitmap = Bitmap::read(bytes).map_err(|why| match why {
+        NoBitmap::OtherKind => PictureError::Unknown,
+        NoBitmap::Damaged => PictureError::Damaged,
+    })?;
+    check_sides((bitmap.width, bitmap.height))?;
+    Ok(bitmap)
+}
 
+fn read_bitmap(bytes: &[u8]) -> Result<Made, PictureError> {
+    let bitmap = header(bytes)?;
+    let picture = RgbaImage::from_raw(bitmap.width, bitmap.height, bitmap.rgba());
+    keep(DynamicImage::ImageRgba8(picture.ok_or(PictureError::Damaged)?), false, false)
+}
+
+fn read_pixels(bytes: &[u8], format: ImageFormat) -> Result<Made, PictureError> {
+    keep(unpack(bytes, format)?, format == ImageFormat::Jpeg, moves(bytes, format))
+}
+
+/// Packs a picture to go into a design.
+fn keep(mut picture: DynamicImage, photograph: bool, moves: bool) -> Result<Made, PictureError> {
+    let damaged = |_| PictureError::Damaged;
     let mut notes = Vec::new();
     let (width, height) = (picture.width(), picture.height());
     if width.max(height) > LONGEST {
@@ -282,7 +311,7 @@ fn read_pixels(bytes: &[u8], format: ImageFormat) -> Result<Made, PictureError> 
             picture.height()
         ));
     }
-    if moves(bytes, format) {
+    if moves {
         notes.push("It moves. Only its first frame is used.".into());
     }
     let clear = picture.color().has_alpha() && picture.to_rgba8().pixels().any(|p| p.0[3] < 255);
@@ -291,7 +320,7 @@ fn read_pixels(bytes: &[u8], format: ImageFormat) -> Result<Made, PictureError> 
         let encoder = JpegEncoder::new_with_quality(&mut out, QUALITY);
         picture.to_rgb8().write_with_encoder(encoder).map(|()| ("image/jpeg", out)).map_err(damaged)
     };
-    let (kind, bytes) = if format == ImageFormat::Jpeg {
+    let (kind, bytes) = if photograph {
         jpg(&picture)?
     } else {
         // Line drawings stay sharp as PNG. Deep colours are more than a screen shows.
@@ -717,6 +746,37 @@ mod tests {
     use image::{Rgb, RgbImage, Rgba, RgbaImage};
 
     use super::*;
+
+    /// A copied screen of 32 bits, bottom line first, with alpha left at zero.
+    fn copied(width: u32, height: u32, pixels: u32) -> Vec<u8> {
+        let mut out = b"BM".to_vec();
+        out.extend([0; 12]);
+        [40, width, height, 1 | 32 << 16].iter().for_each(|n: &u32| out.extend(n.to_le_bytes()));
+        out.resize(14 + 40, 0);
+        (0..pixels).for_each(|n| out.extend([200, 90, if n < width { 1 } else { 9 }, 0]));
+        out
+    }
+
+    #[test]
+    fn a_copied_screen_is_kept_as_a_png_and_only_read_when_pasted() {
+        let bytes = copied(300, 200, 60_000);
+        let made = read(&bytes).unwrap();
+        assert!(made.href.starts_with("data:image/png;base64,"), "{}", &made.href[..30]);
+        assert_eq!((made.width, made.height), (300., 200.));
+        let kept = image::load_from_memory(&embedded(&made.href).unwrap()).unwrap().to_rgba8();
+        assert_eq!(
+            (kept.get_pixel(0, 0).0, kept.get_pixel(299, 199).0),
+            ([9, 90, 200, 255], [1, 90, 200, 255])
+        );
+        // Not as a file, and not out of a design.
+        assert!(!is_picture(&bytes));
+        assert_eq!(look(&bytes), Err(PictureError::Unknown));
+        // Refused from the header, before anything is made of it.
+        let large = read(&copied(40_000, 40_000, 9)).unwrap_err();
+        assert_eq!(large, PictureError::Damaged, "it is not even all there");
+        assert_eq!(read(&bytes[..bytes.len() - 1]), Err(PictureError::Damaged));
+        assert_eq!(read(b"BM"), Err(PictureError::Damaged));
+    }
 
     fn png(width: u32, height: u32) -> Vec<u8> {
         encoded(

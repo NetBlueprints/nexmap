@@ -89,9 +89,12 @@ pub fn detect_commands(text: &str) -> Vec<Command> {
     merge::detect(text)
 }
 
-/// Reads a PNG, JPG, WebP, GIF or SVG picture.
+/// Reads a PNG, JPG, WebP, GIF or SVG picture, or a bitmap that was copied.
 pub fn read_picture(bytes: &[u8]) -> Result<Picture, ImportError> {
-    check_size(bytes.len())?;
+    // A copied screen is large as it is not packed. Its pixels are counted instead.
+    if !nexmap_picture::bitmap::is_bitmap(bytes) {
+        check_size(bytes.len())?;
+    }
     Ok(nexmap_picture::read(bytes)?)
 }
 

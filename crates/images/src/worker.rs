@@ -10,14 +10,14 @@ use std::{
     io::{self, Read, Write},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::{OnceLock, mpsc},
+    sync::{Arc, OnceLock, mpsc},
     thread,
     time::{Duration, Instant},
 };
 
 use nexmap_picture::limit;
 
-use crate::{Cancel, ImageError, MAX_BYTES, MOST_KEPT, Made, PATIENCE, check::Kind, make as here};
+use crate::{Cancel, ImageError, MAX_BITMAP, MOST_KEPT, Made, PATIENCE, check::Kind, make as here};
 
 /// The one argument that makes this program read a picture and end.
 pub const ASKED: &str = "--read-picture";
@@ -62,7 +62,7 @@ pub fn answer(arguments: impl IntoIterator<Item = OsString>) -> bool {
     // What goes wrong is told to the one that asked, and nobody else.
     std::panic::set_hook(Box::new(|_| {}));
     let mut bytes = Vec::new();
-    if io::stdin().lock().take(MAX_BYTES as u64 + 1).read_to_end(&mut bytes).is_ok() {
+    if io::stdin().lock().take(MAX_BITMAP as u64 + 1).read_to_end(&mut bytes).is_ok() {
         let _ = io::stdout().lock().write_all(&written(&here(&bytes)));
     }
     true
@@ -70,7 +70,7 @@ pub fn answer(arguments: impl IntoIterator<Item = OsString>) -> bool {
 
 pub(crate) fn make(bytes: Vec<u8>, cancel: &Cancel) -> Result<Made, ImageError> {
     let answer = match PROGRAM.get() {
-        Some(program) => twice(program, bytes, cancel, PATIENCE)?,
+        Some(program) => twice(program, bytes.into(), cancel, PATIENCE)?,
         None => on_thread(bytes, cancel, PATIENCE)?,
     };
     understood(&answer).unwrap_or(Err(ImageError::Damaged))
@@ -121,7 +121,12 @@ impl Drop for Ended {
 /// Tries once more when the process ended with nothing said, which need not be the picture's fault,
 /// as when the computer has no memory left. One that took too long is not: a person is waiting, and
 /// can choose it again.
-fn twice(program: &Path, bytes: Vec<u8>, cancel: &Cancel, patience: Duration) -> Result<Vec<u8>, ImageError> {
+fn twice(
+    program: &Path,
+    bytes: Arc<Vec<u8>>,
+    cancel: &Cancel,
+    patience: Duration,
+) -> Result<Vec<u8>, ImageError> {
     let answer = in_process(program, bytes.clone(), cancel, patience);
     let ended = answer.as_ref().is_ok_and(Vec::is_empty);
     if !ended || cancel.is_stopped() {
@@ -133,7 +138,7 @@ fn twice(program: &Path, bytes: Vec<u8>, cancel: &Cancel, patience: Duration) ->
 
 fn in_process(
     program: &Path,
-    bytes: Vec<u8>,
+    bytes: Arc<Vec<u8>>,
     cancel: &Cancel,
     patience: Duration,
 ) -> Result<Vec<u8>, ImageError> {
@@ -144,7 +149,7 @@ fn in_process(
         .stderr(Stdio::null())
         .spawn();
     // It is safer in a process, and still safe without: every other check holds.
-    let Ok(child) = started else { return on_thread(bytes, cancel, patience) };
+    let Ok(child) = started else { return on_thread(bytes.to_vec(), cancel, patience) };
     let mut child = Ended(child);
     let (Some(mut stdin), Some(stdout)) = (child.0.stdin.take(), child.0.stdout.take()) else {
         return Err(ImageError::Damaged);
@@ -232,7 +237,7 @@ mod tests {
         std::fs::write(&program, text).unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
         let ended = |asked: Cancel, patience| {
-            let why = in_process(&program, vec![1; 9_000_000], &asked, patience).unwrap_err();
+            let why = in_process(&program, vec![1; 9_000_000].into(), &asked, patience).unwrap_err();
             let id = std::fs::read_to_string(&says).unwrap();
             assert!(!Path::new("/proc").join(id.trim()).join("cmdline").exists(), "it still runs");
             why
@@ -261,7 +266,7 @@ mod tests {
         let text = "#!/bin/sh\ncat > /dev/null\ncd \"$(dirname \"$0\")\"\n[ -e once ] && printf answer\ntouch once\n";
         std::fs::write(&program, text).unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let answer = twice(&program, vec![1; 9_000], &Cancel::default(), Duration::from_secs(30));
+        let answer = twice(&program, vec![1; 9_000].into(), &Cancel::default(), Duration::from_secs(30));
         assert_eq!(answer, Ok(b"answer".to_vec()));
         let _ = std::fs::remove_dir_all(&folder);
     }

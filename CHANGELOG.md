@@ -57,6 +57,7 @@ Tasks that finish themselves, and your logo on what you hand over.
 - Warnings that were no longer true stayed, such as "open in another NexMap window" over the next project.
   They go when you try again, open something else or go to the library.
 - Opening the file of the project on screen said that it was open in another window.
+- On Windows, a screenshot can be pasted, as a logo and on the drawing. It was refused as "a BMP file".
 - On Windows, the pointer was busy for some seconds after a picture was opened or a logo chosen.
 
 ## 0.5.1
