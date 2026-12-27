@@ -277,3 +277,19 @@ fn a_large_design_is_tidy_soon() {
     overview(&d, &s);
     println!("split in {parts:?}, overview in {:?}", start.elapsed() - parts);
 }
+
+#[test]
+fn a_place_in_words_is_of_the_site_it_begins_with() {
+    let mut document = Document::new("Words");
+    for (name, place) in [("a", "Head Office, First, Closet"), ("b", "head office, Second"), ("c", "Barn")] {
+        let mut device = Device::new(DeviceType::Switch, 0., 0., Id::from("layer"));
+        (device.name, device.location) = (name.into(), Some(place.into()));
+        document.devices.insert(device);
+    }
+    let groups = |level| {
+        let split = split(&document, level);
+        split.groups.iter().map(|g| (g.name.clone(), g.devices.len())).collect::<Vec<_>>()
+    };
+    assert_eq!(groups(Level::Site), [("Barn".to_owned(), 1), ("Head Office".to_owned(), 2)]);
+    assert_eq!(groups(Level::Floor).len(), 3);
+}

@@ -595,6 +595,12 @@ impl ImportWindow {
                         settle_new_links(&design, d, answers);
                         settle_new_cables(&design, d, answers, &applied.plain_cables, &paint, unit);
                     });
+                    // A list says nothing of where things stand, as a drawing does.
+                    if matches!(preview.source, Source::Table(_))
+                        && let Some(next) = editor::in_order(&design, &changed, &applied.devices)
+                    {
+                        changed = next;
+                    }
                 }
                 Ok((preview, changed, applied, cases, answers.unwrap_or_default()))
             })
@@ -770,7 +776,7 @@ impl ImportWindow {
             ("All of it", "show running-config"),
         ];
         let reads: [(&str, &str); 6] = [
-            ("Spreadsheet", "CSV or TSV: devices, links, ports, cables, VLANs"),
+            ("Spreadsheet", "Excel .xlsx, CSV or TSV: devices, links, ports, cables"),
             ("Drawing", "Visio .vsdx, draw.io, GraphML"),
             ("Scan or export", "Nmap XML, NetBox JSON, topology JSON"),
             ("Picture", "PNG, JPG, WebP, GIF or SVG, to draw over"),
@@ -1008,13 +1014,21 @@ impl ImportWindow {
             0 => "Worth knowing".to_owned(),
             n => format!("Left out ({n})"),
         };
-        out.child(div().flex().flex_col().gap_2().child(eyebrow(title, cx)).child(
-            if review.notes.is_empty() {
-                quiet("None. Everything in it was read.", cx)
-            } else {
-                notes(Tone::Warning, review.notes.iter().take(100).cloned(), cx)
-            },
-        ))
+        out.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(eyebrow(title, cx))
+                .child(if review.notes.is_empty() {
+                    quiet("None. Everything in it was read.", cx)
+                } else {
+                    notes(Tone::Warning, review.notes.iter().take(100).cloned(), cx)
+                })
+                .when(review.missing_ports.is_some() && !review.rows.is_empty(), |el| {
+                    el.child(self.ways_to_ports(cx))
+                }),
+        )
     }
 
     /// Takes the rows of the table to be something else.
@@ -1395,6 +1409,9 @@ impl ImportWindow {
                     .on_click(cx.listener(move |this, _, _, cx| this.tick_all(shown.clone(), !every, cx))),
             );
         if self.lines.is_empty() {
+            if let Some(missing) = review.missing_ports.filter(|_| self.show == Show::All) {
+                return div().size_full().flex().flex_col().child(head).child(self.offer_ports(missing, cx));
+            }
             let unmatched = matches!(&review.controls, Controls::Table { columns, .. } if columns.iter().any(|c| c.missing));
             let (picture, title, hint): (_, _, SharedString) = match (self.show, review.notes.first()) {
                 (Show::All, _) if unmatched => (
@@ -1459,6 +1476,59 @@ impl ImportWindow {
                     .min_h_0()
                     .child(scrolls(list, &self.list)),
             )
+    }
+
+    /// A list of cables names ports that the devices do not have.
+    fn offer_ports(&self, missing: usize, cx: &mut Context<Self>) -> Stateful<Div> {
+        let cables = count(missing, "cable goes", "cables go");
+        nothing(
+            Scene::NoLinks,
+            "The ports are not there yet",
+            format!(
+                "{cables} to ports that your devices do not have yet. Links are lines on the diagram and keep \
+                 the numbers of the ports. Cables are for racks, and need the ports."
+            ),
+            cx,
+        )
+        .flex_1()
+        .child(self.ways_to_ports(cx).pt_4())
+    }
+
+    /// Both ways out, in one press each. What suits the design comes first.
+    fn ways_to_ports(&self, cx: &mut Context<Self>) -> Div {
+        let racked = self.design.devices.iter().any(|d| d.rack_id.is_some());
+        let ports = Button::new("import-make-ports")
+            .debug_selector(|| "import-make-ports".into())
+            .small()
+            .map(|b| if racked { b.primary() } else { b.outline() })
+            .label("Make the ports")
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.list_focus.focus(window, cx);
+                this.make_ports(cx);
+            }));
+        let links = Button::new("import-as-links")
+            .debug_selector(|| "import-as-links".into())
+            .small()
+            .map(|b| if racked { b.outline() } else { b.primary() })
+            .label("Take them as links")
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.list_focus.focus(window, cx);
+                this.read_as(TableKind::Links, cx);
+            }));
+        let ways = if racked { [ports, links] } else { [links, ports] };
+        div().flex().flex_wrap().gap_2().children(ways)
+    }
+
+    /// Makes the ports that a list of cables names.
+    pub fn make_ports(&mut self, cx: &mut Context<Self>) {
+        self.adjust(
+            |preview| {
+                if let Source::Table(table) = &mut preview.source {
+                    table.make_ports = true;
+                }
+            },
+            cx,
+        );
     }
 
     fn render_picture(&self, placing: &Placing, window: &Window, cx: &mut Context<Self>) -> Div {

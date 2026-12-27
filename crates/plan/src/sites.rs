@@ -50,6 +50,18 @@ impl Level {
         }
     }
 
+    /// What a place in words says at this level: "Head Office, First, Room 12" is of the site
+    /// "Head Office".
+    fn of_words(self, text: &str) -> &str {
+        let parts = match self {
+            Self::Site | Self::Building => 1,
+            Self::Floor => 2,
+            Self::Room => return text,
+        };
+        let end = text.match_indices(',').nth(parts - 1).map_or(text.len(), |(at, _)| at);
+        Some(text[..end].trim()).filter(|t| !t.is_empty()).unwrap_or(text)
+    }
+
     /// Whether a place of this kind is split further by this level.
     fn holds(self, kind: &LocationKind) -> bool {
         let depth = match kind {
@@ -134,6 +146,10 @@ pub fn split_where(document: &Document, level: Level, takes_part: impl Fn(&Devic
         let key = place.or_else(|| {
             let written_on = [d.location.as_deref(), rack.and_then(|r| r.site.as_deref())];
             let text = written_on.into_iter().flatten().map(str::trim).find(|t| !t.is_empty())?;
+            if let Some(Some(id)) = by_name.get(&text.to_lowercase()) {
+                return of_place(id);
+            }
+            let text = level.of_words(text);
             let same = text.to_lowercase();
             if let Some(Some(id)) = by_name.get(&same) {
                 return of_place(id);

@@ -71,7 +71,7 @@ At the right of Health, choose two devices. NexMap counts the paths between them
 
 You have a little money, or one free afternoon. Which one thing would do the most good?
 
-1. Open **Health** below the drawing and choose **What helps most?** You can also type it in **Search and commands**.
+1. Open **Health** below the drawing and choose **What helps most?** You can also type it in **Search and commands**, also as "budget" or "spend". In Lifelines it is under **More**.
 2. Read the list. It has at most five lines, the best first. Each says what happens today when something fails, and what happens with the change.
 3. Point at a line. On the drawing, dashes show what would be new, and what is green would keep going.
 4. Choose **Add it**. That is one step, and one undo takes it back. NexMap then works out the list again, so the next best thing comes up.

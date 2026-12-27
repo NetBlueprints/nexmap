@@ -51,6 +51,10 @@ impl<'a> Archive<'a> {
         Ok(Self { zip, names, budget, left: budget.total_bytes })
     }
 
+    pub fn has(&self, name: &str) -> bool {
+        self.names.contains_key(name)
+    }
+
     /// The bytes of a part, or `None` when there is no such part.
     pub fn read(&mut self, name: &str) -> Result<Option<Vec<u8>>, ImportError> {
         let Some(&index) = self.names.get(name) else { return Ok(None) };

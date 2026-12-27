@@ -27,7 +27,7 @@ use nexmap_running::{
     scene::look_of,
 };
 
-use crate::names;
+use crate::{document::natural, names};
 
 /// One network: a VLAN with its ranges, or a range that is in none.
 #[derive(Clone, Debug, PartialEq)]
@@ -467,6 +467,16 @@ impl Facts {
         let mut gear: Vec<Gear> = Vec::new();
         let mut by_id: HashMap<Id, usize> = HashMap::new();
         let mut port_at: HashMap<(usize, &str), usize> = HashMap::new();
+        // Ports that only the links name, as a list of cables does. They are ports all the same.
+        let mut named: HashMap<&Id, Vec<&str>> = HashMap::new();
+        for link in document.links.iter().filter(|l| carries_network(l)) {
+            for (device, port, name) in ends_in_words(link) {
+                if let (None, Some(name)) = (port, name) {
+                    named.entry(device).or_default().push(name);
+                }
+            }
+        }
+        let mut name_at: HashMap<(usize, String), usize> = HashMap::new();
         for device in document.devices.iter() {
             let thing = design.at(&Key::Device(device.id.clone()));
             if thing.is_none() || device.device_type == DeviceType::PatchPanel {
@@ -496,6 +506,18 @@ impl Facts {
                         Connector::Cage(_) | Connector::WideCage(_) | Connector::Fibre(_)
                     ),
                 });
+            }
+            for (i, port) in ports.iter().enumerate() {
+                name_at.entry((at, port.name.to_lowercase())).or_insert(i);
+            }
+            let mut more = named.remove(&device.id).unwrap_or_default();
+            more.sort_by(|a, b| natural(a, b));
+            for name in more {
+                let name = names::short(name, 24);
+                let next = ports.len();
+                if *name_at.entry((at, name.to_lowercase())).or_insert(next) == next {
+                    ports.push(Port { name, nets: Vec::new(), cage: false });
+                }
             }
             let mut own = tagged(view.devices.get(&device.id));
             let address = thing.map(|t| design.things[t].address.to_string()).unwrap_or_default();
@@ -561,7 +583,7 @@ impl Facts {
             }
         }
 
-        let wires = wires(document, &gear, &by_id, &port_at, &|id| tagged(view.links.get(id)));
+        let wires = wires(document, &gear, &by_id, &port_at, &name_at, &|id| tagged(view.links.get(id)));
         for (i, wire) in wires.iter().enumerate() {
             for (at, _) in wire.ends {
                 gear[at].wires.push(i);
@@ -1002,11 +1024,24 @@ fn no_socket(port: &nexmap_model::Interface) -> bool {
 
 type Tagged<'a> = &'a dyn Fn(&Id) -> Vec<usize>;
 
+/// Both ends of a link: the device, its port, and the name of the port as it was written.
+fn ends_in_words(link: &nexmap_model::Link) -> [(&Id, Option<&Id>, Option<&str>); 2] {
+    [
+        (&link.source_id, link.source_iface_id.as_ref(), said(&link.source_interface)),
+        (&link.target_id, link.target_iface_id.as_ref(), said(&link.target_interface)),
+    ]
+}
+
+fn said(text: &Option<String>) -> Option<&str> {
+    text.as_deref().map(str::trim).filter(|t| !t.is_empty())
+}
+
 fn wires(
     document: &Document,
     gear: &[Gear],
     by_id: &HashMap<Id, usize>,
     port_at: &HashMap<(usize, &str), usize>,
+    name_at: &HashMap<(usize, String), usize>,
     tagged: Tagged,
 ) -> Vec<Wire> {
     let wiring = Wiring::new(document);
@@ -1032,12 +1067,19 @@ fn wires(
         (Some(a), Some(b)) => Some(if megabits(&a) <= megabits(&b) { a } else { b }),
         _ => None,
     };
+    // A port that two links name in words is that of the first.
+    let linked = document.links.iter().filter(|l| carries_network(l)).flat_map(ends_in_words);
+    let mut taken: HashSet<(usize, usize)> = linked
+        .filter_map(|(device, port, _)| end(device, Some(port?)).and_then(|(at, port)| Some((at, port?))))
+        .collect();
     let mut out: Vec<Wire> = Vec::new();
     for link in document.links.iter().filter(|l| carries_network(l)) {
-        let ends = [
-            end(&link.source_id, link.source_iface_id.as_ref()),
-            end(&link.target_id, link.target_iface_id.as_ref()),
-        ];
+        let ends = ends_in_words(link).map(|(device, port, name)| {
+            let (at, found) = end(device, port)?;
+            let said = name.filter(|_| found.is_none() && port.is_none());
+            let said = said.and_then(|n| name_at.get(&(at, names::short(n, 24).to_lowercase())).copied());
+            Some((at, found.or(said.filter(|p| taken.insert((at, *p))))))
+        });
         let [Some(a), Some(b)] = ends else { continue };
         if a.0 == b.0 {
             continue;

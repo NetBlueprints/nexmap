@@ -203,6 +203,8 @@ pub(crate) struct Plan {
     pub changes: Vec<Change>,
     pub notes: Notes,
     pub skipped: usize,
+    /// Cables left out as a port they name is not in the design.
+    pub missing_ports: usize,
 }
 
 impl Plan {
@@ -223,6 +225,9 @@ pub struct Preview {
     pub notes: Vec<String>,
     /// Rows, hosts or entries that were not used.
     pub skipped: usize,
+    /// Cables of a list that are left out as a port they name is not in the design. See
+    /// [`Table::make_ports`].
+    pub missing_ports: usize,
     /// The layer new objects go on. `None`, or a layer that is gone, means the
     /// first layer.
     pub layer: Option<Id>,
@@ -266,6 +271,7 @@ impl Preview {
             changes: Vec::new(),
             notes: Vec::new(),
             skipped: 0,
+            missing_ports: 0,
             layer: None,
             choices: HashMap::new(),
         };
@@ -303,6 +309,7 @@ impl Preview {
         self.changes = plan.changes;
         self.notes = plan.notes.into_lines();
         self.skipped = plan.skipped;
+        self.missing_ports = plan.missing_ports;
     }
 
     /// The changes that would be applied: turned on, with all they need.

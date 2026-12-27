@@ -1,6 +1,8 @@
 # Import a spreadsheet
 
-Save your sheet as CSV, or copy the rows. The first line has to name the columns. Commas, semicolons and tabs all work. Then choose **Import**: see [Import](import.md).
+Take the Excel workbook as it is (`.xlsx`), save any other sheet as CSV, or copy the rows and paste them. The first line has to name the columns. Then choose **Import**: see [Import](import.md). An empty drawing has a button for it: **bring in a spreadsheet**.
+
+From a workbook, NexMap reads the first sheet that holds something, and says so if there are others. To take another one, copy its cells and paste them. An older `.xls`, or a workbook with a password, has to be saved as CSV in Excel first.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/importtable-dark.webp"><img src="images/importtable-light.webp" alt="A table being imported: which column holds what on the left, and the devices it would add on the right"></picture>
 
@@ -26,14 +28,14 @@ yard-1,camera,Example,V2,cctv,Yard,10.20.30.11,Faces the gate,dome
 
 | Field | Columns it finds by itself |
 | --- | --- |
-| **Name** (needed) | name, device, hostname, host |
+| **Name** (needed) | name, device, device name, hostname, host, asset name |
 | **Type** | type, device type, device role, role, kind |
-| **Vendor** | vendor, manufacturer, make |
-| **Model** | model, model number, model no |
+| **Vendor** | vendor, manufacturer, make, brand |
+| **Model** | model, model number, model no, make/model. From **Make/Model**, the first word becomes the vendor. |
 | **Role** | role, device role, function |
-| **Location** | location, site, room, rack |
+| **Location** | location, site, building, floor, room, rack. With a column each for the building, the floor and the room, all of them go in, as "Head Office, First, Closet 1F". |
 | **Management IP** | management ip, mgmt ip, ip, ip address, address, primary ip |
-| **Notes** | notes, description, comment |
+| **Notes** | notes, description, comment, remarks |
 | **Look** | look, form, form factor, variant |
 | **Status** | status, state, lifecycle. `Planned`, `Active`, `Maintenance` and `Decommissioned` are read. |
 | **Serial number** | serial, serial number, serial no |
@@ -42,6 +44,8 @@ yard-1,camera,Example,V2,cctv,Yard,10.20.30.11,Faces the gate,dome
 | **Warranty ends** | warranty expiry, warranty ends, warranty |
 
 Rows without a name are skipped. A device whose name is in your design already is added as a second one, and the checks then say that they share a name.
+
+Into an empty design, a list of a dozen devices or more comes in order: each site stands by itself with a zone round it, if the list says where things are. When the links come afterwards, everything is arranged in rows under the way in. What you have moved yourself by then stays where it is.
 
 ## Links
 
@@ -56,7 +60,7 @@ core-1,Gi1/0/1,fw-1,Gi0/2,copper,1G,"10,20",trunk,Uplink
 | --- | --- |
 | **From device** (needed) | source, from, a, src, from device, device a |
 | **From port** | source interface, source port, from port, a port, local port, port |
-| **To device** (needed) | target, to, b, dst, destination, to device, device b |
+| **To device** (needed) | target, to, b, dst, destination, to device, device b, connected to, uplink |
 | **To port** | target interface, target port, to port, b port, remote port, or a second port |
 | **Link type** | type, link type, media, cable |
 | **Bandwidth** | bandwidth, speed, rate |
@@ -66,6 +70,8 @@ core-1,Gi1/0/1,fw-1,Gi0/2,copper,1G,"10,20",trunk,Uplink
 | **Port-channel** | lacp, lag, port channel, channel group, bundle |
 | **Circuit ID** | circuit id, circuit |
 | **Name** | name, link, link name |
+
+Does your list of devices have a column such as **Connected to**? Import the same list a second time and choose **Links** under **Each row is one of your**. Each device is then linked to what stands there.
 
 If a name matches no device, or more than one, the row is skipped and listed under **Left out**.
 
@@ -99,7 +105,12 @@ A port the device has already gets what is blank filled in. If the table says so
 
 ## Rack cables
 
-Import the devices and their ports first. A cable goes by the device and the port at both ends.
+Import the devices first. A cable goes by the device and the port at both ends.
+
+If your devices do not have these ports yet, NexMap asks which you want, in one press:
+
+- **Take them as links**: each row becomes a line on the diagram. It keeps the port numbers, and they stand on the [sheet](sheet.md) and its page for the phone too.
+- **Make the ports**: the devices get the ports in the list, and the cables go into them. Choose this for racks.
 
 ```csv
 From device,From port,To device,To port,Kind,Length,Label,Colour

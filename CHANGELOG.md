@@ -37,6 +37,13 @@ Your whole network on one page, what runs on it, and what helps most.
 - Point at a line to see it on the drawing. **Add it** does it in one step, and **Make a task** keeps it for
   later. What costs nothing is marked, and it says so when nothing would help.
 
+### Your lists come in as they are
+
+- **Excel workbooks** (`.xlsx`) can be imported as they are, and more names of columns are known, such as
+  "Asset name", "Make/Model", "Building" and "Remarks". A long list comes in order, site by site.
+- **A list of cables** whose ports are not in the design yet becomes links, or makes the ports, in one press.
+- **A small shop** is a new way to begin: router, till, computers, printer, camera and Wi-Fi, without addresses.
+
 ### What next
 
 - **Next up** in the library answers "what now?": at most five lines over all your projects, each with what to
@@ -60,6 +67,8 @@ Your whole network on one page, what runs on it, and what helps most.
 - A device with a link of the type PoE stops with the switch that feeds it.
 - **Add a subnet** offers one for the first VLAN that has none, numbered like the others.
 - The search for devices knows more words, such as fibre modem, coordinator, hypervisor and dock.
+- **What looks like a password** in notes, typed lists and imported tables is left out, and NexMap says so.
+- "DHCP" as an address is no fault any more.
 - In an empty library, the third way to start no longer runs out of a window of usual size.
 - Moving about with hundreds of devices selected is two times as fast.
 

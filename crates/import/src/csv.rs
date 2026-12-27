@@ -132,21 +132,37 @@ type Headings = &'static [(Field, &'static [&'static str])];
 /// The headings each field goes by. A heading is used once, by the first field
 /// that wants it, so the order matters.
 const DEVICES: Headings = &[
-    (Field::Name, &["name", "device", "hostname", "host"]),
+    (
+        Field::Name,
+        &["name", "device", "hostname", "host", "device_name", "asset_name", "host_name", "computer_name"],
+    ),
     (Field::Type, &["type", "device_type", "device_role", "role", "kind"]),
-    (Field::Vendor, &["vendor", "manufacturer", "make"]),
-    (Field::Model, &["model", "model_number", "model_no", "device_type"]),
+    (Field::Vendor, &["vendor", "manufacturer", "make", "brand"]),
+    (
+        Field::Model,
+        &[
+            "model",
+            "model_number",
+            "model_no",
+            "device_type",
+            "make_model",
+            "make_and_model",
+            "vendor_model",
+            "manufacturer_model",
+            "brand_model",
+        ],
+    ),
     (Field::Role, &["role", "device_role", "function"]),
-    (Field::Location, &["location", "site", "room", "rack"]),
+    (Field::Location, &["location", "site", "building", "floor", "room", "rack"]),
     (
         Field::ManagementIp,
         &["management_ip", "mgmt_ip", "ip", "ip_address", "address", "primary_ip", "primary_ip4"],
     ),
-    (Field::Notes, &["notes", "description", "comment", "comments"]),
+    (Field::Notes, &["notes", "note", "description", "comment", "comments", "remark", "remarks"]),
     (Field::Look, &["look", "form", "form_factor", "variant"]),
     (Field::Status, &["status", "state", "lifecycle"]),
-    (Field::Serial, &["serial", "serial_number", "serial_no"]),
-    (Field::AssetTag, &["asset_tag", "asset", "asset_number"]),
+    (Field::Serial, &["serial", "serial_number", "serial_no", "serial_nr"]),
+    (Field::AssetTag, &["asset_tag", "asset", "asset_number", "asset_no", "inventory_number"]),
     (Field::Owner, &["owner", "owned_by"]),
     (Field::Warranty, &["warranty_expiry", "warranty_ends", "warranty"]),
 ];
@@ -172,7 +188,22 @@ const LINKS: Headings = &[
             "port",
         ],
     ),
-    (Field::Target, &["target", "to", "b", "dst", "destination", "device_b", "to_device", "target_device"]),
+    (
+        Field::Target,
+        &[
+            "target",
+            "to",
+            "b",
+            "dst",
+            "destination",
+            "device_b",
+            "to_device",
+            "target_device",
+            "connected_to",
+            "uplink",
+            "uplink_to",
+        ],
+    ),
     (
         Field::TargetPort,
         &[
@@ -338,6 +369,12 @@ impl TableKind {
     }
 }
 
+/// Columns that say together where a device is, from the large to the small.
+const PLACES: [&str; 5] = ["site", "building", "floor", "room", "rack"];
+/// Headings of columns that hold the maker and the model in one.
+const MAKE_AND_MODEL: [&str; 5] =
+    ["make_model", "make_and_model", "vendor_model", "manufacturer_model", "brand_model"];
+
 /// `Mgmt. IP ` and `mgmt_ip` are the same heading.
 fn heading_key(heading: &str) -> String {
     let words = heading.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty());
@@ -369,13 +406,21 @@ pub struct Table {
     rows: Vec<Vec<String>>,
     columns: HashMap<Field, usize>,
     cut: bool,
+    /// Ports that a list of cables names and the design does not have are made.
+    pub make_ports: bool,
+    /// Something to say about where the rows are from.
+    pub(crate) note: Option<String>,
 }
 
 impl Table {
     pub(crate) fn read(text: &str) -> Result<Self, ImportError> {
         let delimiter = detect_delimiter(text);
         // One more than the limit, to know whether anything was left out.
-        let mut cells = split_cells(text, delimiter, limits::MAX_ROWS + 2);
+        Self::from_cells(split_cells(text, delimiter, limits::MAX_ROWS + 2), delimiter)
+    }
+
+    /// A table from its rows, the headings first.
+    pub(crate) fn from_cells(mut cells: Vec<Vec<String>>, delimiter: char) -> Result<Self, ImportError> {
         if cells.is_empty() {
             return Err(ImportError::NoHeadings);
         }
@@ -393,14 +438,16 @@ impl Table {
         cells.iter_mut().flatten().filter(|c| c.contains('\'')).for_each(|c| *c = read_cell(c.trim_start()));
         let kind = TableKind::detect(&headings);
         let columns = guess_columns(kind, &headings);
-        Ok(Self { kind, delimiter, headings, rows: cells, columns, cut })
+        Ok(Self { kind, delimiter, headings, rows: cells, columns, cut, make_ports: false, note: None })
     }
 
     /// A table made from the ports in a file of another kind.
     pub(crate) fn of_ports(rows: Vec<Vec<String>>, cut: bool) -> Self {
         let headings = ["Device", "Port", "Connector", "Speed", "VLAN", "Side", "Notes"].map(str::to_owned);
         let columns = guess_columns(TableKind::Ports, &headings);
-        Self { kind: TableKind::Ports, delimiter: ',', headings: headings.into(), rows, columns, cut }
+        let headings = headings.into();
+        let kind = TableKind::Ports;
+        Self { kind, delimiter: ',', headings, rows, columns, cut, make_ports: false, note: None }
     }
 
     pub fn kind(&self) -> TableKind {
@@ -411,6 +458,15 @@ impl Table {
     pub fn set_kind(&mut self, kind: TableKind) {
         self.kind = kind;
         self.columns = guess_columns(kind, &self.headings);
+        // A list of devices with a column "Connected to": each row is a link from its device.
+        if kind == TableKind::Links
+            && self.column(Field::Source).is_none()
+            && self.column(Field::Target).is_some()
+            && let Some(name) = guess_columns(TableKind::Devices, &self.headings).get(&Field::Name)
+        {
+            self.columns.retain(|_, column| column != name);
+            self.columns.insert(Field::Source, *name);
+        }
     }
 
     pub fn delimiter(&self) -> char {
@@ -446,7 +502,8 @@ impl Table {
 
     /// Headings of columns that hold something but fill no field.
     pub fn unused_columns(&self) -> Vec<&str> {
-        let used: Vec<usize> = self.kind.fields().filter_map(|f| self.column(f)).collect();
+        let mut used: Vec<usize> = self.kind.fields().filter_map(|f| self.column(f)).collect();
+        used.extend(self.place_columns());
         let holds = |i: usize| self.rows.iter().any(|r| r.get(i).is_some_and(|c| !c.trim().is_empty()));
         let columns = self.headings.iter().enumerate();
         columns.filter(|(i, _)| !used.contains(i) && holds(*i)).map(|(_, h)| h.as_str()).collect()
@@ -458,12 +515,48 @@ impl Table {
         (!cell.is_empty()).then_some(cell)
     }
 
+    /// The columns that say where a device is, when several do: the building, the floor and
+    /// the room. None once the person has chosen another one.
+    fn place_columns(&self) -> Vec<usize> {
+        let Some(first) = self.column(Field::Location).filter(|_| self.kind == TableKind::Devices) else {
+            return Vec::new();
+        };
+        let keys: Vec<String> = self.headings.iter().map(|h| heading_key(h)).collect();
+        let free = |i: &usize| *i == first || !self.columns.values().any(|used| used == i);
+        let places: Vec<usize> =
+            PLACES.iter().filter_map(|p| keys.iter().position(|k| k == p)).filter(free).collect();
+        if places.iter().min() == Some(&first) { places } else { Vec::new() }
+    }
+
+    fn location(&self, row: &[String]) -> Option<String> {
+        let places = self.place_columns();
+        if places.len() < 2 {
+            return self.short(row, Field::Location);
+        }
+        let parts = places.into_iter().filter_map(|i| row.get(i)).map(|c| c.trim());
+        short(&parts.filter(|c| !c.is_empty()).collect::<Vec<_>>().join(", "))
+    }
+
+    /// The maker and the model, which some lists have in one column: "Cisco C9300-48P".
+    fn make_and_model(&self, row: &[String]) -> (Option<String>, Option<String>) {
+        let (vendor, model) = (self.short(row, Field::Vendor), self.short(row, Field::Model));
+        let heading = self.column(Field::Model).and_then(|i| self.headings.get(i)).map(|h| heading_key(h));
+        let in_one = heading.is_some_and(|h| MAKE_AND_MODEL.contains(&h.as_str()));
+        match model.as_deref().and_then(|m| m.split_once(' ')) {
+            Some((make, rest)) if in_one && vendor.is_none() => (short(make), short(rest)),
+            _ => (vendor, model),
+        }
+    }
+
     fn short(&self, row: &[String], field: Field) -> Option<String> {
         self.cell(row, field).and_then(short)
     }
 
     pub(crate) fn plan(&self, document: &Document) -> Plan {
         let mut plan = Plan::default();
+        if let Some(note) = &self.note {
+            plan.notes.add(note.clone());
+        }
         if self.cut {
             plan.notes.add(format!(
                 "Only the first {} rows were read. Split the table to import the rest.",
@@ -546,16 +639,17 @@ impl Table {
                 // Active goes without saying.
                 status.filter(|s| **s != Lifecycle::Active).cloned()
             });
+            let (vendor, model) = self.make_and_model(row);
             let mut device = Device {
                 status,
                 serial: self.short(row, Field::Serial),
                 asset_tag: self.short(row, Field::AssetTag),
                 owner: self.short(row, Field::Owner),
                 warranty_expiry: self.short(row, Field::Warranty),
-                vendor: self.short(row, Field::Vendor),
-                model: self.short(row, Field::Model),
+                vendor,
+                model,
                 role: self.short(row, Field::Role),
-                location: self.short(row, Field::Location),
+                location: self.location(row),
                 management_ip: self.short(row, Field::ManagementIp),
                 notes: self.cell(row, Field::Notes).and_then(long),
                 ..new_device(kind, name)
@@ -737,6 +831,14 @@ impl Table {
 
     /// Patch cables between ports that are in the design.
     fn plan_cables(&self, document: &Document, plan: &mut Plan) {
+        let with_ports;
+        let mut made = HashMap::new();
+        let document = if self.make_ports {
+            (with_ports, made) = self.with_ports(document, plan);
+            &with_ports
+        } else {
+            document
+        };
         let names = NameIndex::new(document.devices.iter());
         let ends = |c: &RackCable| [c.a_end.clone(), c.b_end.clone()];
         let mut plugged = fit::Plugged::new(document);
@@ -751,7 +853,8 @@ impl Table {
                 .map(|(device, port)| self.cable_end(&names, row, device, port));
             let (a, b) = match found {
                 [Ok(a), Ok(b)] => (a, b),
-                [Err(why), _] | [_, Err(why)] => {
+                [Err(Lack { why, port }), _] | [_, Err(Lack { why, port })] => {
+                    plan.missing_ports += usize::from(port);
                     plan.skip(format!("Row {n}: {why}, so the cable was skipped."));
                     continue;
                 }
@@ -821,9 +924,55 @@ impl Table {
                 )
             };
             plugged.add(document, &new);
+            let needs = [&new.a_end, &new.b_end].into_iter().filter_map(|e| made.get(&e.iface_id)).cloned();
+            let needs = needs.collect();
             let edit = Edit::AddCable(Box::new(new));
-            plan.changes.push(Change::new(format!("row|{n}"), Group::New, "Cables", words(&a), about, edit));
+            let change = Change::new(format!("row|{n}"), Group::New, "Cables", words(&a), about, edit);
+            plan.changes.push(Change { needs, ..change });
         }
+    }
+
+    /// The design with the ports that this list names and it does not have, and the changes
+    /// that make them by the ids of the ports.
+    fn with_ports(&self, before: &Document, plan: &mut Plan) -> (Document, HashMap<Id, String>) {
+        let (mut document, mut made) = (before.clone(), HashMap::new());
+        let mut full = HashSet::new();
+        let names = NameIndex::new(before.devices.iter());
+        for row in &self.rows {
+            for (device, port) in [(Field::Source, Field::SourcePort), (Field::Target, Field::TargetPort)] {
+                let (Some(text), Some(name)) = (self.cell(row, device), self.short(row, port)) else {
+                    continue;
+                };
+                let NameMatch::Found(found) = names.find(text) else { continue };
+                let id = found.id.clone();
+                let Some(device) = document.devices.get(id.as_str()).filter(|d| !full.contains(&d.id)) else {
+                    continue;
+                };
+                if port_of(device, &name).is_some() {
+                    continue;
+                }
+                if device.interfaces.len() >= limits::MAX_PORTS {
+                    plan.notes
+                        .add(format!("{} has as many ports as it can, so not all were made.", device.name));
+                    full.insert(id);
+                    continue;
+                }
+                let port = Interface::new(name.clone());
+                let change = format!("port|{id}|{}", name.to_lowercase());
+                let edit = Edit::AddPort { device: id.clone(), port: Box::new(port.clone()) };
+                plan.changes.push(Change::new(
+                    change.clone(),
+                    Group::New,
+                    &device.name,
+                    name,
+                    "New port".to_owned(),
+                    edit,
+                ));
+                made.insert(port.id.clone(), change);
+                document.devices.update(id.as_str(), |d| d.interfaces.push(port));
+            }
+        }
+        (document, made)
     }
 
     /// One end of a cable: a device and a port in two columns, or both in one, as in
@@ -834,14 +983,8 @@ impl Table {
         row: &[String],
         device: Field,
         port: Field,
-    ) -> Result<(&'a Device, &'a Interface), String> {
+    ) -> Result<(&'a Device, &'a Interface), Lack> {
         let text = self.cell(row, device).ok_or("an end has no device")?;
-        let port_of = |device: &'a Device, name: &str| {
-            let key = iface::key(name);
-            let same = |p: &&Interface| same_text(&p.name, name);
-            let own = device.interfaces.iter().find(same);
-            own.or_else(|| device.interfaces.iter().find(|p| !key.is_empty() && iface::key(&p.name) == key))
-        };
         let found = |name: &str| match names.find(name) {
             NameMatch::Found(device) => Ok(device),
             NameMatch::Missing => Err(format!("there is no device called {}", tidy(name, 100))),
@@ -849,9 +992,10 @@ impl Table {
         };
         if let Some(port) = self.cell(row, port) {
             let device = found(text)?;
-            return port_of(device, port)
-                .map(|p| (device, p))
-                .ok_or_else(|| format!("{} has no port {}", device.name, tidy(port, 60)));
+            return port_of(device, port).map(|p| (device, p)).ok_or_else(|| Lack {
+                why: format!("{} has no port {}", device.name, tidy(port, 60)),
+                port: true,
+            });
         }
         // Either name may have a colon in it, so every one is tried.
         for (at, _) in text.match_indices(':') {
@@ -861,7 +1005,7 @@ impl Table {
                 return Ok((device, port));
             }
         }
-        found(text).map_or_else(Err, |device| Err(format!("no port of {} is named", device.name)))
+        Err(format!("no port of {} is named", found(text)?.name).into())
     }
 
     fn vlan_number(&self, row: &[String], n: usize, plan: &mut Plan, otherwise: &str) -> Option<i64> {
@@ -966,6 +1110,32 @@ impl Table {
             ));
         }
     }
+}
+
+/// Why an end of a cable is not in the design.
+struct Lack {
+    why: String,
+    /// The device is there, and only the port is not.
+    port: bool,
+}
+
+impl From<String> for Lack {
+    fn from(why: String) -> Self {
+        Self { why, port: false }
+    }
+}
+
+impl From<&str> for Lack {
+    fn from(why: &str) -> Self {
+        why.to_owned().into()
+    }
+}
+
+/// A port of a device by its name, however it is shortened.
+fn port_of<'a>(device: &'a Device, name: &str) -> Option<&'a Interface> {
+    let key = iface::key(name);
+    let own = device.interfaces.iter().find(|p| same_text(&p.name, name));
+    own.or_else(|| device.interfaces.iter().find(|p| !key.is_empty() && iface::key(&p.name) == key))
 }
 
 pub(crate) fn too_many_devices() -> String {

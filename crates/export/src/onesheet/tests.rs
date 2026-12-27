@@ -490,3 +490,32 @@ fn without_a_line_outside_it_begins_at_the_firewall_or_the_core() {
     assert_eq!(first(&two_buildings(true)), ["wall", "core"]);
     assert_eq!(first(&two_buildings(false))[0], "core");
 }
+
+#[test]
+fn ports_that_only_the_links_name_are_on_the_sheet_and_the_phone() {
+    use nexmap_model::DeviceType;
+    let kinds = [
+        (DeviceType::Firewall, "fw"),
+        (DeviceType::Switch, "sw"),
+        (DeviceType::Server, "s1"),
+        (DeviceType::Server, "s2"),
+    ];
+    let mut document = joined(&kinds, &[("fw", "sw"), ("sw", "s1"), ("sw", "s2")]);
+    let ids: Vec<_> = document.links.iter().map(|l| l.id.clone()).collect();
+    // Two links say one port: it is that of the first, and the other keeps its row.
+    for (id, (from, to)) in ids.iter().zip([("lan1", "49"), ("7", "eth0"), ("7", "eth0")]) {
+        document.links.update(id.as_str(), |l| {
+            (l.source_interface, l.target_interface) = (Some(from.into()), Some(to.into()));
+        });
+    }
+    let made = laid(&document, Paper::A4);
+    let switch = made.facts.gear.iter().find(|g| g.name == "sw").unwrap();
+    assert_eq!(switch.ports.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["7", "49"]);
+    let ends: Vec<_> = made.facts.wires.iter().map(|w| w.ends.map(|(_, port)| port)).collect();
+    assert_eq!(ends, [[Some(0), Some(1)], [Some(0), Some(0)], [None, Some(0)]]);
+    let page = crate::viewer::html(&document, &crate::diagram::DiagramOptions::default());
+    let page = String::from_utf8(page.bytes).unwrap();
+    for port in ["lan1", "49", "7"] {
+        assert!(page.contains(&format!("<span class=\"port mono\">{port}</span>")), "{port}");
+    }
+}

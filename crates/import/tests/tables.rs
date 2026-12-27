@@ -4,6 +4,9 @@
 #![allow(clippy::unwrap_used)]
 
 mod common;
+#[path = "common/vsdx.rs"]
+#[allow(dead_code)]
+mod vsdx;
 
 use common::*;
 use nexmap_import::{
@@ -401,4 +404,149 @@ fn thousands_of_devices_come_in_about_as_wide_as_high() {
     assert!(wide < high * 1.5 && high < wide * 1.5, "{wide} by {high}");
     let places: std::collections::HashSet<_> = doc.devices.iter().map(|d| (d.x as i64, d.y as i64)).collect();
     assert_eq!(places.len(), 2000);
+}
+
+// The lists of somebody who had never seen NexMap.
+
+const INVENTORY: &[u8] = include_bytes!("first/devices.csv");
+const WORKBOOK: &[u8] = include_bytes!("first/devices.xlsx");
+const PATCHING: &[u8] = include_bytes!("first/cables.csv");
+
+#[test]
+fn a_list_of_what_a_company_has_is_read_at_once() {
+    let (doc, preview) = import_file(INVENTORY, "devices.csv", &empty());
+    assert_eq!((doc.devices.len(), preview.skipped), (250, 0));
+    let phone = named(&doc, "PHN-030");
+    let fields = [&phone.vendor, &phone.model, &phone.location, &phone.management_ip];
+    let expected = [Some("Yealink"), Some("T46U"), Some("Head Office, Second"), Some("10.1.30.50")];
+    assert_eq!(fields.map(Option::as_deref), expected);
+    let core = named(&doc, "SW-HO-CORE");
+    assert_eq!(core.location.as_deref(), Some("Head Office, Ground, Comms room"));
+    assert_eq!(named(&doc, "SCN-002").notes.as_deref(), Some("ask Priya"));
+    assert!(said(&preview, "The columns \"VLAN\", \"Connected to\", \"Dept\", \"Bought\" are not matched"));
+
+    // Another column for the place is that column alone.
+    let mut preview = read(INVENTORY, Some("devices.csv"), &empty()).unwrap();
+    table(&mut preview).set_column(Field::Location, Some(4));
+    preview.refresh(&empty());
+    let mut doc = empty();
+    preview.apply(&mut doc);
+    assert_eq!(named(&doc, "PHN-030").location.as_deref(), Some("Second"));
+}
+
+#[test]
+fn a_workbook_is_the_same_as_the_list_saved_from_it() {
+    let (from_csv, _) = import_file(INVENTORY, "devices.csv", &empty());
+    let (doc, preview) = import_file(WORKBOOK, "devices.xlsx", &empty());
+    assert_eq!(preview.format, Format::Table);
+    let what = |doc: &nexmap_model::Document| {
+        let mut all: Vec<_> = doc
+            .devices
+            .iter()
+            .map(|d| (d.name.clone(), d.device_type.clone(), d.model.clone(), d.location.clone()))
+            .collect();
+        all.sort_by(|a, b| a.0.cmp(&b.0));
+        all
+    };
+    assert_eq!(what(&doc), what(&from_csv));
+}
+
+#[test]
+fn a_workbook_as_excel_writes_it_is_read() {
+    let file = vsdx::zip(&[
+        (
+            "xl/workbook.xml",
+            br#"<workbook xmlns:r="x"><sheets><sheet name="Old" state="hidden" r:id="r1"/><sheet name="Kit &amp; more" r:id="r2"/><sheet name="To do" r:id="r3"/></sheets></workbook>"#.as_slice(),
+        ),
+        (
+            "xl/_rels/workbook.xml.rels",
+            br#"<Relationships><Relationship Id="r1" Target="worksheets/a.xml"/><Relationship Id="r2" Target="/xl/worksheets/b.xml"/></Relationships>"#.as_slice(),
+        ),
+        (
+            "xl/sharedStrings.xml",
+            br#"<sst><si><t>Name</t></si><si><r><rPr/><t>Serial </t></r><r><t>no</t></r></si><si><t>Warranty</t></si><si><t>nas-1</t></si></sst>"#.as_slice(),
+        ),
+        (
+            "xl/styles.xml",
+            br#"<styleSheet><numFmts><numFmt numFmtId="170" formatCode="[Red]dd/mm/yyyy"/></numFmts><cellXfs><xf numFmtId="0"/><xf numFmtId="170"/></cellXfs></styleSheet>"#.as_slice(),
+        ),
+        ("xl/worksheets/a.xml", b"<worksheet><sheetData><row><c><v>1</v></c></row></sheetData></worksheet>".as_slice()),
+        (
+            "xl/worksheets/b.xml",
+            br#"<worksheet><cols><col/></cols><sheetData>
+                <row r="1"><c r="A1" t="inlineStr"><is><t>Our kit, 2026</t></is></c></row>
+                <row r="3"><c r="A3" t="s"><v>0</v></c><c r="C3" t="s"><v>1</v></c><c r="D3" t="s"><v>2</v></c></row>
+                <row r="4"><c r="A4" t="s"><v>3</v></c><c r="B4" t="e"><v>#N/A</v></c><c r="C4"><v>40017</v></c><c r="D4" s="1"><f>TODAY()</f><v>46383</v></c></row>
+                </sheetData></worksheet>"#.as_slice(),
+        ),
+    ]);
+    let (doc, preview) = import_file(&file, "kit.xlsx", &empty());
+    let nas = named(&doc, "nas-1");
+    let fields = [&nas.serial, &nas.warranty_expiry].map(Option::as_deref);
+    assert_eq!(fields, [Some("40017"), Some("2026-12-27")]);
+    assert!(
+        said(&preview, "This is the sheet \"Kit & more\". The 1 other sheet was not read."),
+        "{:?}",
+        preview.notes
+    );
+}
+
+#[test]
+fn what_is_no_table_and_no_drawing_says_what_to_do() {
+    let why = |bytes: &[u8], name: &str| read(bytes, Some(name), &empty()).unwrap_err().to_string();
+    let old = [0xd0, 0xcf, 0x11, 0xe0, 0, 0, 0, 0];
+    let other = vsdx::zip(&[("content.xml", b"<a/>")]);
+    for words in [why(&old, "kit.XLS"), why(&old, "kit.xlsx"), why(&other, "kit.ods")] {
+        assert!(words.contains("CSV") && words.contains("copy the cells and paste them here"), "{words}");
+        assert!(!words.contains("Visio"), "{words}");
+    }
+    assert!(why(&old, "plan.vsd").contains("Visio"));
+}
+
+#[test]
+fn a_list_of_cables_whose_ports_are_not_there_makes_them_or_becomes_links() {
+    let (doc, _) = import_file(INVENTORY, "devices.csv", &empty());
+    let mut preview = read(PATCHING, Some("cables.csv"), &doc).unwrap();
+    assert_eq!((preview.totals().cables, preview.missing_ports), (0, 248));
+
+    table(&mut preview).make_ports = true;
+    preview.refresh(&doc);
+    assert_eq!(
+        (preview.totals().cables, preview.missing_ports, preview.skipped),
+        (248, 0, 0),
+        "{:?}",
+        preview.notes
+    );
+    let mut with_cables = doc.clone();
+    preview.apply(&mut with_cables);
+    assert_eq!(with_cables.rack_cables.len(), 248);
+    let first = with_cables.rack_cables.at(0).unwrap();
+    let port = |end: &nexmap_model::PortRef| {
+        let device = with_cables.devices.get(end.device_id.as_str()).unwrap();
+        format!("{} {}", device.name, device.interface(end.iface_id.as_str()).unwrap().name)
+    };
+    assert_eq!([port(&first.a_end), port(&first.b_end)], ["SW-HO-CORE 49", "SW-HO-1F 49"]);
+    // A cable goes only with its ports.
+    let new_port = preview.changes.iter_mut().find(|c| c.label == "49" && c.section == "SW-HO-1F").unwrap();
+    new_port.on = false;
+    assert_eq!(preview.totals().cables, 247);
+
+    table(&mut preview).set_kind(TableKind::Links);
+    preview.refresh(&doc);
+    let mut with_links = doc.clone();
+    preview.apply(&mut with_links);
+    assert_eq!(with_links.links.len(), 248);
+    let link = with_links.links.at(0).unwrap();
+    assert_eq!(link.source_interface.as_deref(), Some("49"));
+}
+
+#[test]
+fn a_list_of_devices_with_what_each_is_connected_to_gives_links_too() {
+    let (doc, _) = import_file(INVENTORY, "devices.csv", &empty());
+    let mut preview = read(INVENTORY, Some("devices.csv"), &doc).unwrap();
+    assert_eq!(table(&mut preview).kind(), TableKind::Devices);
+    table(&mut preview).set_kind(TableKind::Links);
+    preview.refresh(&doc);
+    let link = preview.changes.iter().find(|c| c.label.starts_with("PHN-030")).unwrap();
+    assert_eq!(link.label, "PHN-030 ↔ SW-HO-2F");
 }

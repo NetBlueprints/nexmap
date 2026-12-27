@@ -251,7 +251,7 @@ fn an_archive_with_too_many_parts_is_refused() {
 fn drawings_that_cannot_be_read_say_what_to_do() {
     let refused = |bytes: &[u8]| read(bytes, Some("x.vsdx"), &empty()).unwrap_err();
     assert_eq!(refused(&[0xd0, 0xcf, 0x11, 0xe0, 0, 0, 0, 0]), ImportError::OldVisio);
-    assert_eq!(refused(&vsdx::zip(&[("word/document.xml", b"<a/>")])), ImportError::NoVisioPages);
+    assert_eq!(refused(&vsdx::zip(&[("word/document.xml", b"<a/>")])), ImportError::NothingToRead);
     assert_eq!(refused(b"PK"), ImportError::BadArchive);
     let mut locked = vsdx::zip(&[("visio/pages/pages.xml", b"<Pages/>")]);
     let entry = locked.windows(4).rposition(|w| w == b"PK\x01\x02").unwrap();

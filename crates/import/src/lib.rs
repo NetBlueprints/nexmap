@@ -23,6 +23,7 @@ mod names;
 mod preview;
 mod text;
 mod visio;
+mod xlsx;
 mod xml;
 
 use nexmap_model::Document;
@@ -71,12 +72,28 @@ impl Format {
 /// Reads a file. Its contents decide what it is; the name only settles doubts.
 pub fn read(bytes: &[u8], file_name: Option<&str>, document: &Document) -> Result<Preview, ImportError> {
     check_size(bytes.len())?;
-    if bytes.starts_with(b"PK") || bytes.starts_with(&[0xd0, 0xcf, 0x11, 0xe0]) {
-        let drawing = visio::read(bytes)?;
-        return Ok(Preview::new(Format::Visio, Source::Drawing(drawing), document));
-    }
     let extension = file_name.and_then(|n| n.rsplit_once('.')).map(|(_, e)| e.to_ascii_lowercase());
-    read_decoded(&text::decode(bytes), extension.as_deref().unwrap_or_default(), document)
+    let extension = extension.as_deref().unwrap_or_default();
+    // The older binary formats, which are also the wrapper of a password-protected file.
+    if bytes.starts_with(&[0xd0, 0xcf, 0x11, 0xe0]) {
+        return Err(match extension {
+            "" | "vsd" | "vsdx" | "vsdm" | "vst" | "vss" => ImportError::OldVisio,
+            "xls" | "xlsx" | "xlsm" | "xlsb" | "xlt" => ImportError::OldWorkbook,
+            _ => ImportError::NothingToRead,
+        });
+    }
+    if bytes.starts_with(b"PK") {
+        let archive = archive::Archive::open(bytes, archive::Budget::default())?;
+        let (format, source) = if xlsx::is_workbook(&archive) {
+            (Format::Table, Source::Table(xlsx::read(archive)?))
+        } else if visio::is_drawing(&archive) {
+            (Format::Visio, Source::Drawing(visio::read(archive)?))
+        } else {
+            return Err(ImportError::NothingToRead);
+        };
+        return Ok(Preview::new(format, source, document));
+    }
+    read_decoded(&text::decode(bytes), extension, document)
 }
 
 /// Reads pasted text: a table, command output, or any of the text formats.

@@ -30,7 +30,7 @@ NexMap looks at what is in a file, not at its name. It reads only what is on you
 
 | Kind | Files | What comes in |
 | --- | --- | --- |
-| Spreadsheet | `.csv`, `.tsv`, or rows copied from a spreadsheet | Devices, links, ports, rack cables, subnets or VLANs: see [Import a spreadsheet](import-spreadsheets.md) |
+| Spreadsheet | `.xlsx`, `.csv`, `.tsv`, or rows copied from a spreadsheet | Devices, links, ports, rack cables, subnets or VLANs: see [Import a spreadsheet](import-spreadsheets.md) |
 | Command output | `.txt`, `.log`, or pasted | Neighbours, ports, VLANs, addresses, models: see [Import from switches and routers](import-from-devices.md) |
 | Visio | `.vsdx` | Shapes, connectors, frames and text |
 | draw.io | `.drawio`, `.xml` | Shapes and connectors |
@@ -40,7 +40,7 @@ NexMap looks at what is in a file, not at its name. It reads only what is on you
 | Topology JSON | `.json` | Devices with their ports, and links |
 | Picture | PNG, JPG, WebP, GIF, SVG | [A picture under the drawing](notes-and-zones.md#put-a-picture-under-the-drawing) |
 
-A `.nexmap` project is opened, not imported. An Excel workbook has to be saved as CSV first.
+A `.nexmap` project is opened, not imported. An older `.xls` workbook has to be saved as CSV first.
 
 ### Visio
 

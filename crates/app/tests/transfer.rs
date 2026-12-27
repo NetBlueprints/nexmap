@@ -1220,3 +1220,79 @@ fn a_design_without_addresses_is_not_asked_about_them(cx: &mut TestAppContext) {
     press(cx, "secondary-e");
     assert!(cx.debug_bounds("names").is_some() && cx.debug_bounds("addresses").is_none());
 }
+
+/// The list of a company with 250 devices in two buildings, and that of its cables.
+fn company(bench: &Bench, cx: &mut VisualTestContext, file: &str, bytes: &[u8]) -> Entity<ImportWindow> {
+    let path = bench.out(file);
+    fs::write(&path, bytes).unwrap();
+    bench.import(cx, Input::File(path))
+}
+
+const WORKBOOK: &[u8] = include_bytes!("../../import/tests/first/devices.xlsx");
+const PATCHING: &[u8] = include_bytes!("../../import/tests/first/cables.csv");
+
+#[gpui_kit::test]
+fn a_workbook_and_its_cables_become_a_drawing_by_site(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, Document::new("Empty"));
+    button(cx, "welcome-import");
+    settle(cx);
+    press(cx, "escape");
+    let sites = |design: &Document| {
+        let zones: Vec<_> = design.objects.iter().map(|o| o.bounds()).collect();
+        assert_eq!(zones.len(), 2, "one for each building");
+        for d in design.devices.iter() {
+            let c = d.bounds().center();
+            let inside = zones
+                .iter()
+                .filter(|z| (z.x..z.x + z.width).contains(&c.x) && (z.y..z.y + z.height).contains(&c.y));
+            assert_eq!(inside.count(), 1, "{}", d.name);
+        }
+    };
+    company(&bench, cx, "devices.xlsx", WORKBOOK);
+    button(cx, "import-apply");
+    let design = bench.design(cx);
+    assert_eq!(design.devices.len(), 250);
+    sites(&design);
+
+    // Its cables name ports that are nowhere yet. One press takes them as links.
+    let view = company(&bench, cx, "cables.csv", PATCHING);
+    view.read_with(cx, |v, _| assert_eq!(v.review().unwrap().missing_ports, Some(248)));
+    button(cx, "import-as-links");
+    view.read_with(cx, |v, _| assert_eq!(v.review().unwrap().totals.links, 248));
+    button(cx, "import-apply");
+    let linked = bench.design(cx);
+    assert_eq!(linked.links.len(), 248);
+    sites(&linked);
+    let y = |name: &str| linked.devices.iter().find(|d| d.name == name).unwrap().y;
+    assert!(y("SW-HO-CORE") < y("PC-080"), "a switch stands over what hangs on it");
+}
+
+#[gpui_kit::test]
+fn what_somebody_has_moved_stays_when_the_links_come(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, Document::new("Empty"));
+    company(&bench, cx, "devices.xlsx", WORKBOOK);
+    button(cx, "import-apply");
+    bench.edit(cx, |design| {
+        let id = design.devices.at(3).unwrap().id.clone();
+        design.devices.update(id.as_str(), |d| d.x += 37.);
+    });
+    let before = bench.design(cx);
+    company(&bench, cx, "cables.csv", PATCHING);
+    button(cx, "import-as-links");
+    button(cx, "import-apply");
+    let after = bench.design(cx);
+    assert_eq!((after.links.len(), &after.devices), (248, &before.devices));
+}
+
+#[gpui_kit::test]
+fn the_ports_of_a_list_of_cables_are_made_in_one_press(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, Document::new("Empty"));
+    company(&bench, cx, "devices.xlsx", WORKBOOK);
+    button(cx, "import-apply");
+    company(&bench, cx, "cables.csv", PATCHING);
+    button(cx, "import-make-ports");
+    button(cx, "import-apply");
+    let design = bench.design(cx);
+    assert_eq!(design.rack_cables.len(), 248);
+    assert!(design.devices.iter().find(|d| d.name == "SW-HO-CORE").unwrap().interfaces.len() > 3);
+}

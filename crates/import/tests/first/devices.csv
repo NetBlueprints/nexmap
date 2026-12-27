@@ -1,0 +1,251 @@
+Asset name;Type;Make/Model;Building;Floor;Room;IP;VLAN;Connected to;Dept;Bought;Remarks
+SW-HO-CORE;Switch;Cisco C9300-48P;Head Office;Ground;Comms room;10.1.0.2;99;;IT;2019-03-04;
+SW-HO-1F;Switch;Cisco C9200L-48P;Head Office;First;Closet 1F;10.1.0.3;99;;IT;2021-06-01;
+SW-HO-2F;Switch;Cisco C9200L-48P;Head Office;Second;Closet 2F;10.1.0.4;99;;IT;2019-03-04;
+SW-HO-2FB;Switch;Cisco C9200L-48P;Head Office;Second;Closet 2F;10.1.0.5;99;;IT;2021-06-01;
+SW-WH-1;Switch;Cisco C9200L-48P;Warehouse;Ground;Cage;10.2.0.2;99;;IT;2021-06-01;
+SW-WH-2;Switch;Cisco C9200L-48P;Warehouse;Mezzanine;Mezz cabinet;10.2.0.3;99;;IT;2019-03-04;
+FW-HO-01;Firewall;FortiGate 100F;Head Office;Ground;Comms room;10.1.0.1;99;SW-HO-CORE;IT;2020-02-01;only one, no spare!
+SRV-FILE;Server;Dell PowerEdge R740;Head Office;Ground;Comms room;10.1.10.10;10;SW-HO-CORE;IT;2019-05-20;files + backup
+SRV-ERP;Server;Dell PowerEdge R740;Head Office;Ground;Comms room;10.1.10.11;10;SW-HO-CORE;Finance;2019-05-20;ERP - call Dan before reboot
+NAS-01;NAS;Synology RS1221+;Head Office;Ground;Comms room;10.1.10.20;10;SW-HO-CORE;IT;2022-01-15;
+UPS-HO;UPS;APC Smart-UPS 3000;Head Office;Ground;Comms room;10.1.0.20;99;SW-HO-CORE;IT;2017-10-01;battery?
+PC-001;PC;Dell OptiPlex 7090;Warehouse;Ground;;10.2.20.21;20;SW-WH-1;Ops;2017-04-11;
+PC-002;PC;Dell OptiPlex 7090;Head Office;Second;;10.1.20.22;20;SW-HO-2F;Sales;2021-04-11;
+PC-003;PC;Dell OptiPlex 7090;Head Office;Second;;10.1.20.23;20;SW-HO-2F;Finance;2019-05-11;
+PC-004;PC;Dell OptiPlex 7090;Head Office;Second;;10.1.20.24;20;SW-HO-2F;HR;2022-07-11;
+PC-005;PC;Dell OptiPlex 7090;Warehouse;Ground;;10.2.20.25;20;SW-WH-1;Sales;2021-01-11;
+PC-006;PC;Dell OptiPlex 7090;Head Office;Second;;10.1.20.26;20;SW-HO-2F;HR;2020-07-11;
+PC-007;PC;Dell OptiPlex 7090;Head Office;Second;;10.1.20.27;20;SW-HO-2FB;Finance;2021-05-11;ask Priya
+PC-008;PC;Dell OptiPlex 7090;Head Office;Ground;;dhcp;20;SW-HO-CORE;Ops;2024-06-11;
+PC-009;PC;Dell OptiPlex 7090;Head Office;First;;10.1.20.29;20;SW-HO-1F;Finance;2024-05-11;
+PC-010;PC;Dell OptiPlex 7090;Head Office;Second;;10.1.20.30;20;SW-HO-2F;Finance;2022-02-11;ask Priya
+PC-011;PC;Dell OptiPlex 7090;Warehouse;Ground;;10.2.20.31;20;SW-WH-1;HR;2020-02-11;
+PC-012;PC;Dell OptiPlex 7090;Head Office;Second;;10.1.20.32;20;SW-HO-2F;Sales;2022-02-11;
+PC-013;PC;Dell OptiPlex 7090;Head Office;Second;;dhcp;20;SW-HO-2F;Ops;2022-03-11;moved?
+PC-014;PC;Dell OptiPlex 7090;Head Office;Ground;;10.1.20.34;20;SW-HO-CORE;Finance;2024-05-11;
+PC-015;PC;Dell OptiPlex 7090;Warehouse;Ground;;10.2.20.35;20;SW-WH-1;Sales;2022-01-11;
+PC-016;PC;Dell OptiPlex 7090;Warehouse;Mezzanine;;10.2.20.36;20;SW-WH-2;HR;2018-08-11;
+PC-017;PC;Dell OptiPlex 7090;Head Office;First;;10.1.20.37;20;SW-HO-1F;Sales;2017-03-11;
+PC-018;PC;Dell OptiPlex 7090;Head Office;First;;10.1.20.38;20;SW-HO-1F;HR;2024-04-11;
+PC-019;PC;Dell OptiPlex 7090;Head Office;Ground;;10.1.20.39;20;SW-HO-CORE;Ops;2023-04-11;
+PC-020;PC;Dell OptiPlex 7090;Warehouse;Mezzanine;;10.2.20.40;20;SW-WH-2;Sales;2020-07-11;
+PC-021;PC;Dell OptiPlex 7090;Warehouse;Mezzanine;;10.2.20.41;20;SW-WH-2;Ops;2020-01-11;
+PC-022;PC;Dell OptiPlex 7090;Warehouse;Ground;;10.2.20.42;20;SW-WH-1;Finance;2023-05-11;
+PC-023;PC;Dell OptiPlex 7090;Warehouse;Mezzanine;;10.2.20.43;20;SW-WH-2;HR;2023-01-11;
+PC-024;PC;Dell OptiPlex 7090;Head Office;Second;;10.1.20.44;20;SW-HO-2FB;HR;2019-06-11;
+PC-025;PC;Dell OptiPlex 7090;Head Office;Second;;10.1.20.45;20;SW-HO-2F;HR;2020-05-11;
+PC-026;PC;Dell OptiPlex 7090;Head Office;Second;;10.1.20.46;20;SW-HO-2FB;Ops;2020-01-11;
+PC-027;PC;Dell OptiPlex 7090;Head Office;First;;10.1.20.47;20;SW-HO-1F;Ops;2017-03-11;
+PC-028;PC;Dell OptiPlex 7090;Head Office;Second;;10.1.20.48;20;SW-HO-2FB;Ops;2020-01-11;
+PC-029;PC;Dell OptiPlex 7090;Head Office;Ground;;10.1.20.49;20;SW-HO-CORE;Ops;2018-07-11;moved?
+PC-030;PC;Dell OptiPlex 7090;Head Office;Second;;10.1.20.50;20;SW-HO-2FB;HR;2017-04-11;
+PC-031;PC;Dell OptiPlex 7090;Head Office;Second;;10.1.20.51;20;SW-HO-2F;HR;2024-09-11;
+PC-032;PC;Dell OptiPlex 7090;Warehouse;Ground;;10.2.20.52;20;SW-WH-1;Sales;2024-09-11;ask Priya
+PC-033;PC;Dell OptiPlex 7090;Warehouse;Ground;;dhcp;20;SW-WH-1;Sales;2017-05-11;ask Priya
+PC-034;PC;Dell OptiPlex 7090;Warehouse;Ground;;10.2.20.54;20;SW-WH-1;HR;2024-07-11;
+PC-035;PC;Dell OptiPlex 7090;Head Office;Second;;10.1.20.55;20;SW-HO-2F;Ops;2023-02-11;
+PC-036;PC;Dell OptiPlex 7090;Warehouse;Mezzanine;;10.2.20.56;20;SW-WH-2;Ops;2023-08-11;
+PC-037;PC;Dell OptiPlex 7090;Head Office;First;;10.1.20.57;20;SW-HO-1F;Ops;2023-02-11;moved?
+PC-038;PC;Dell OptiPlex 7090;Head Office;Second;;10.1.20.58;20;SW-HO-2F;Finance;2019-06-11;
+PC-039;PC;Dell OptiPlex 7090;Head Office;Second;;10.1.20.59;20;SW-HO-2F;Sales;2019-01-11;
+PC-040;PC;Dell OptiPlex 7090;Warehouse;Ground;;10.2.20.60;20;SW-WH-1;HR;2024-09-11;
+PC-041;PC;Dell OptiPlex 7090;Head Office;Second;;10.1.20.61;20;SW-HO-2FB;Ops;2020-03-11;ask Priya
+PC-042;PC;Dell OptiPlex 7090;Head Office;Ground;;10.1.20.62;20;SW-HO-CORE;Ops;2024-05-11;ask Priya
+PC-043;PC;Dell OptiPlex 7090;Head Office;Second;;10.1.20.63;20;SW-HO-2FB;Ops;2023-03-11;
+PC-044;PC;Dell OptiPlex 7090;Head Office;Second;;10.1.20.64;20;SW-HO-2F;Ops;2019-07-11;
+PC-045;PC;Dell OptiPlex 7090;Head Office;First;;10.1.20.65;20;SW-HO-1F;Ops;2020-06-11;
+PC-046;PC;Dell OptiPlex 7090;Head Office;Ground;;10.1.20.66;20;SW-HO-CORE;Finance;2022-06-11;
+PC-047;PC;Dell OptiPlex 7090;Warehouse;Ground;;10.2.20.67;20;SW-WH-1;HR;2018-06-11;moved?
+PC-048;PC;Dell OptiPlex 7090;Head Office;Ground;;10.1.20.68;20;SW-HO-CORE;HR;2024-02-11;moved?
+PC-049;PC;Dell OptiPlex 7090;Head Office;Ground;;10.1.20.69;20;SW-HO-CORE;Ops;2020-05-11;ask Priya
+PC-050;PC;Dell OptiPlex 7090;Head Office;Second;;10.1.20.70;20;SW-HO-2FB;Finance;2024-04-11;
+PC-051;PC;Dell OptiPlex 7090;Head Office;Second;;10.1.20.71;20;SW-HO-2F;HR;2024-07-11;
+PC-052;PC;Dell OptiPlex 7090;Head Office;Second;;10.1.20.72;20;SW-HO-2F;Ops;2017-05-11;
+PC-053;PC;Dell OptiPlex 7090;Head Office;Second;;10.1.20.73;20;SW-HO-2FB;HR;2022-07-11;
+PC-054;PC;Dell OptiPlex 7090;Head Office;First;;10.1.20.74;20;SW-HO-1F;Ops;2022-05-11;
+PC-055;PC;Dell OptiPlex 7090;Head Office;Second;;10.1.20.75;20;SW-HO-2FB;Ops;2018-03-11;
+PC-056;PC;Dell OptiPlex 7090;Warehouse;Ground;;10.2.20.76;20;SW-WH-1;Finance;2023-09-11;
+PC-057;PC;Dell OptiPlex 7090;Head Office;Second;;dhcp;20;SW-HO-2F;Finance;2019-02-11;
+PC-058;PC;Dell OptiPlex 7090;Warehouse;Mezzanine;;10.2.20.78;20;SW-WH-2;Ops;2017-05-11;
+PC-059;PC;Dell OptiPlex 7090;Head Office;First;;10.1.20.79;20;SW-HO-1F;Ops;2019-02-11;
+PC-060;PC;Dell OptiPlex 7090;Head Office;Ground;;10.1.20.80;20;SW-HO-CORE;HR;2019-09-11;
+PC-061;PC;Dell OptiPlex 7090;Warehouse;Mezzanine;;10.2.20.81;20;SW-WH-2;Sales;2023-03-11;
+PC-062;PC;Dell OptiPlex 7090;Head Office;Second;;10.1.20.82;20;SW-HO-2F;HR;2021-07-11;
+PC-063;PC;Dell OptiPlex 7090;Warehouse;Ground;;10.2.20.83;20;SW-WH-1;Sales;2021-01-11;
+PC-064;PC;Dell OptiPlex 7090;Head Office;First;;10.1.20.84;20;SW-HO-1F;Sales;2017-04-11;
+PC-065;PC;Dell OptiPlex 7090;Head Office;Second;;10.1.20.85;20;SW-HO-2FB;HR;2019-08-11;
+PC-066;PC;Dell OptiPlex 7090;Head Office;Second;;10.1.20.86;20;SW-HO-2FB;Finance;2020-02-11;
+PC-067;PC;Dell OptiPlex 7090;Head Office;Second;;10.1.20.87;20;SW-HO-2F;Ops;2017-04-11;
+PC-068;PC;Dell OptiPlex 7090;Head Office;Second;;10.1.20.88;20;SW-HO-2F;Ops;2022-02-11;
+PC-069;PC;Dell OptiPlex 7090;Head Office;Ground;;10.1.20.89;20;SW-HO-CORE;Sales;2022-09-11;
+PC-070;PC;Dell OptiPlex 7090;Head Office;Second;;10.1.20.90;20;SW-HO-2F;Finance;2017-08-11;
+PC-071;PC;Dell OptiPlex 7090;Head Office;First;;dhcp;20;SW-HO-1F;Sales;2022-03-11;
+PC-072;PC;Dell OptiPlex 7090;Warehouse;Ground;;10.2.20.92;20;SW-WH-1;Finance;2021-01-11;
+PC-073;PC;Dell OptiPlex 7090;Head Office;Ground;;10.1.20.93;20;SW-HO-CORE;Finance;2020-06-11;
+PC-074;PC;Dell OptiPlex 7090;Head Office;Second;;10.1.20.94;20;SW-HO-2F;Ops;2023-07-11;
+PC-075;PC;Dell OptiPlex 7090;Warehouse;Mezzanine;;10.2.20.95;20;SW-WH-2;HR;2021-09-11;
+PC-076;PC;Dell OptiPlex 7090;Warehouse;Ground;;10.2.20.96;20;SW-WH-1;Ops;2022-03-11;
+PC-077;PC;Dell OptiPlex 7090;Warehouse;Mezzanine;;10.2.20.97;20;SW-WH-2;Ops;2022-07-11;
+PC-078;PC;Dell OptiPlex 7090;Head Office;Second;;10.1.20.98;20;SW-HO-2FB;HR;2020-05-11;
+PC-079;PC;Dell OptiPlex 7090;Head Office;Ground;;10.1.20.99;20;SW-HO-CORE;HR;2021-03-11;
+PC-080;PC;Dell OptiPlex 7090;Head Office;Ground;;10.1.20.100;20;SW-HO-CORE;Finance;2018-04-11;
+PC-081;PC;Dell OptiPlex 7090;Head Office;Second;;10.1.20.101;20;SW-HO-2FB;Ops;2017-08-11;
+PC-082;PC;Dell OptiPlex 7090;Head Office;First;;10.1.20.102;20;SW-HO-1F;HR;2018-02-11;moved?
+PC-083;PC;Dell OptiPlex 7090;Head Office;Second;;10.1.20.103;20;SW-HO-2F;HR;2019-02-11;
+PC-084;PC;Dell OptiPlex 7090;Head Office;First;;10.1.20.104;20;SW-HO-1F;Sales;2019-04-11;
+PC-085;PC;Dell OptiPlex 7090;Warehouse;Mezzanine;;10.2.20.105;20;SW-WH-2;HR;2022-03-11;
+PC-086;PC;Dell OptiPlex 7090;Head Office;Ground;;10.1.20.106;20;SW-HO-CORE;Finance;2017-05-11;
+PC-087;PC;Dell OptiPlex 7090;Head Office;Second;;10.1.20.107;20;SW-HO-2FB;Finance;2019-07-11;
+PC-088;PC;Dell OptiPlex 7090;Head Office;Second;;10.1.20.108;20;SW-HO-2FB;Ops;2023-07-11;ask Priya
+PC-089;PC;Dell OptiPlex 7090;Warehouse;Ground;;10.2.20.109;20;SW-WH-1;Ops;2020-05-11;
+PC-090;PC;Dell OptiPlex 7090;Head Office;First;;10.1.20.110;20;SW-HO-1F;Ops;2023-06-11;
+PC-091;PC;Dell OptiPlex 7090;Head Office;First;;10.1.20.111;20;SW-HO-1F;Ops;2019-09-11;
+PC-092;PC;Dell OptiPlex 7090;Warehouse;Ground;;10.2.20.112;20;SW-WH-1;Ops;2024-01-11;
+PC-093;PC;Dell OptiPlex 7090;Head Office;Second;;10.1.20.113;20;SW-HO-2FB;Ops;2024-06-11;
+PC-094;PC;Dell OptiPlex 7090;Warehouse;Ground;;10.2.20.114;20;SW-WH-1;Ops;2020-02-11;
+PC-095;PC;Dell OptiPlex 7090;Warehouse;Ground;;10.2.20.115;20;SW-WH-1;Ops;2019-09-11;
+PC-096;PC;Dell OptiPlex 7090;Warehouse;Ground;;10.2.20.116;20;SW-WH-1;HR;2017-01-11;
+PC-097;PC;Dell OptiPlex 7090;Head Office;First;;10.1.20.117;20;SW-HO-1F;Finance;2019-05-11;
+PC-098;PC;Dell OptiPlex 7090;Head Office;Second;;10.1.20.118;20;SW-HO-2F;Ops;2019-06-11;
+PC-099;PC;Dell OptiPlex 7090;Head Office;Second;;10.1.20.119;20;SW-HO-2F;Ops;2017-09-11;
+PC-100;PC;Dell OptiPlex 7090;Head Office;First;;10.1.20.120;20;SW-HO-1F;Sales;2018-04-11;
+PC-101;PC;Dell OptiPlex 7090;Warehouse;Ground;;10.2.20.121;20;SW-WH-1;Sales;2022-02-11;
+PC-102;PC;Dell OptiPlex 7090;Head Office;First;;10.1.20.122;20;SW-HO-1F;Ops;2017-05-11;
+PC-103;PC;Dell OptiPlex 7090;Head Office;Second;;10.1.20.123;20;SW-HO-2F;Ops;2021-09-11;
+PC-104;PC;Dell OptiPlex 7090;Head Office;Ground;;10.1.20.124;20;SW-HO-CORE;Ops;2023-01-11;
+PC-105;PC;Dell OptiPlex 7090;Warehouse;Mezzanine;;10.2.20.125;20;SW-WH-2;Ops;2018-07-11;moved?
+PC-106;PC;Dell OptiPlex 7090;Head Office;Second;;10.1.20.126;20;SW-HO-2F;Finance;2019-04-11;
+PC-107;PC;Dell OptiPlex 7090;Head Office;Ground;;10.1.20.127;20;SW-HO-CORE;Sales;2017-05-11;
+PC-108;PC;Dell OptiPlex 7090;Head Office;Second;;10.1.20.128;20;SW-HO-2FB;HR;2022-03-11;
+PC-109;PC;Dell OptiPlex 7090;Warehouse;Ground;;10.2.20.129;20;SW-WH-1;Sales;2019-07-11;
+PC-110;PC;Dell OptiPlex 7090;Head Office;Second;;10.1.20.130;20;SW-HO-2F;Ops;2019-02-11;
+PHN-001;IP phone;Yealink T46U;Head Office;Ground;;10.1.30.21;30;SW-HO-CORE;Sales;2019-01-11;moved?
+PHN-002;IP phone;Yealink T46U;Warehouse;Mezzanine;;10.2.30.22;30;SW-WH-2;HR;2022-03-11;
+PHN-003;IP phone;Yealink T46U;Head Office;Second;;10.1.30.23;30;SW-HO-2FB;HR;2024-03-11;
+PHN-004;IP phone;Yealink T46U;Head Office;Ground;;10.1.30.24;30;SW-HO-CORE;HR;2020-05-11;
+PHN-005;IP phone;Yealink T46U;Head Office;Second;;10.1.30.25;30;SW-HO-2FB;Finance;2021-03-11;
+PHN-006;IP phone;Yealink T46U;Head Office;Second;;10.1.30.26;30;SW-HO-2F;HR;2024-05-11;
+PHN-007;IP phone;Yealink T46U;Head Office;First;;10.1.30.27;30;SW-HO-1F;Finance;2022-04-11;
+PHN-008;IP phone;Yealink T46U;Head Office;Second;;dhcp;30;SW-HO-2F;Sales;2017-01-11;
+PHN-009;IP phone;Yealink T46U;Head Office;First;;10.1.30.29;30;SW-HO-1F;Finance;2022-07-11;
+PHN-010;IP phone;Yealink T46U;Warehouse;Mezzanine;;10.2.30.30;30;SW-WH-2;Ops;2021-09-11;
+PHN-011;IP phone;Yealink T46U;Warehouse;Ground;;10.2.30.31;30;SW-WH-1;Sales;2023-01-11;
+PHN-012;IP phone;Yealink T46U;Head Office;Second;;10.1.30.32;30;SW-HO-2FB;Sales;2020-06-11;
+PHN-013;IP phone;Yealink T46U;Head Office;First;;dhcp;30;SW-HO-1F;Ops;2018-07-11;
+PHN-014;IP phone;Yealink T46U;Warehouse;Mezzanine;;10.2.30.34;30;SW-WH-2;Ops;2018-07-11;
+PHN-015;IP phone;Yealink T46U;Warehouse;Mezzanine;;10.2.30.35;30;SW-WH-2;Sales;2018-05-11;
+PHN-016;IP phone;Yealink T46U;Warehouse;Mezzanine;;10.2.30.36;30;SW-WH-2;Ops;2023-06-11;
+PHN-017;IP phone;Yealink T46U;Head Office;Second;;10.1.30.37;30;SW-HO-2FB;Sales;2022-07-11;
+PHN-018;IP phone;Yealink T46U;Head Office;Second;;10.1.30.38;30;SW-HO-2FB;Ops;2020-03-11;
+PHN-019;IP phone;Yealink T46U;Warehouse;Mezzanine;;10.2.30.39;30;SW-WH-2;HR;2020-03-11;moved?
+PHN-020;IP phone;Yealink T46U;Head Office;Second;;10.1.30.40;30;SW-HO-2F;Ops;2023-09-11;ask Priya
+PHN-021;IP phone;Yealink T46U;Head Office;Second;;10.1.30.41;30;SW-HO-2FB;Sales;2023-06-11;
+PHN-022;IP phone;Yealink T46U;Head Office;Second;;10.1.30.42;30;SW-HO-2F;Ops;2022-03-11;
+PHN-023;IP phone;Yealink T46U;Head Office;Second;;10.1.30.43;30;SW-HO-2FB;Finance;2024-07-11;
+PHN-024;IP phone;Yealink T46U;Head Office;Ground;;10.1.30.44;30;SW-HO-CORE;Ops;2021-03-11;
+PHN-025;IP phone;Yealink T46U;Head Office;Ground;;10.1.30.45;30;SW-HO-CORE;HR;2021-03-11;
+PHN-026;IP phone;Yealink T46U;Warehouse;Ground;;10.2.30.46;30;SW-WH-1;Finance;2022-06-11;ask Priya
+PHN-027;IP phone;Yealink T46U;Head Office;First;;10.1.30.47;30;SW-HO-1F;Sales;2018-01-11;
+PHN-028;IP phone;Yealink T46U;Warehouse;Ground;;10.2.30.48;30;SW-WH-1;HR;2018-09-11;
+PHN-029;IP phone;Yealink T46U;Warehouse;Ground;;dhcp;30;SW-WH-1;Finance;2020-04-11;
+PHN-030;IP phone;Yealink T46U;Head Office;Second;;10.1.30.50;30;SW-HO-2F;HR;2023-03-11;
+PHN-031;IP phone;Yealink T46U;Head Office;Second;;10.1.30.51;30;SW-HO-2F;Sales;2021-05-11;
+PHN-032;IP phone;Yealink T46U;Warehouse;Mezzanine;;10.2.30.52;30;SW-WH-2;Sales;2023-02-11;
+PHN-033;IP phone;Yealink T46U;Head Office;Ground;;10.1.30.53;30;SW-HO-CORE;Ops;2022-02-11;ask Priya
+PHN-034;IP phone;Yealink T46U;Head Office;Ground;;10.1.30.54;30;SW-HO-CORE;Ops;2023-09-11;ask Priya
+PHN-035;IP phone;Yealink T46U;Head Office;Ground;;10.1.30.55;30;SW-HO-CORE;Sales;2019-08-11;
+PHN-036;IP phone;Yealink T46U;Head Office;Second;;10.1.30.56;30;SW-HO-2FB;Ops;2023-04-11;ask Priya
+PHN-037;IP phone;Yealink T46U;Head Office;Second;;10.1.30.57;30;SW-HO-2F;Ops;2023-06-11;
+PHN-038;IP phone;Yealink T46U;Warehouse;Ground;;10.2.30.58;30;SW-WH-1;Finance;2019-07-11;
+PHN-039;IP phone;Yealink T46U;Head Office;First;;10.1.30.59;30;SW-HO-1F;Finance;2018-09-11;
+PHN-040;IP phone;Yealink T46U;Warehouse;Mezzanine;;dhcp;30;SW-WH-2;HR;2024-02-11;
+PHN-041;IP phone;Yealink T46U;Head Office;Second;;10.1.30.61;30;SW-HO-2F;Finance;2020-02-11;moved?
+PHN-042;IP phone;Yealink T46U;Warehouse;Mezzanine;;10.2.30.62;30;SW-WH-2;Ops;2017-02-11;
+PHN-043;IP phone;Yealink T46U;Head Office;First;;10.1.30.63;30;SW-HO-1F;HR;2022-04-11;ask Priya
+PHN-044;IP phone;Yealink T46U;Head Office;First;;10.1.30.64;30;SW-HO-1F;Finance;2022-01-11;
+PHN-045;IP phone;Yealink T46U;Warehouse;Mezzanine;;10.2.30.65;30;SW-WH-2;Ops;2019-03-11;ask Priya
+PHN-046;IP phone;Yealink T46U;Head Office;Second;;10.1.30.66;30;SW-HO-2FB;Ops;2022-06-11;
+PHN-047;IP phone;Yealink T46U;Head Office;Ground;;10.1.30.67;30;SW-HO-CORE;Ops;2021-05-11;
+PHN-048;IP phone;Yealink T46U;Warehouse;Mezzanine;;10.2.30.68;30;SW-WH-2;HR;2024-08-11;
+PHN-049;IP phone;Yealink T46U;Warehouse;Ground;;10.2.30.69;30;SW-WH-1;HR;2017-03-11;
+PHN-050;IP phone;Yealink T46U;Head Office;First;;10.1.30.70;30;SW-HO-1F;Ops;2019-01-11;
+PHN-051;IP phone;Yealink T46U;Warehouse;Ground;;10.2.30.71;30;SW-WH-1;Finance;2020-08-11;
+PHN-052;IP phone;Yealink T46U;Head Office;Second;;10.1.30.72;30;SW-HO-2F;Ops;2023-04-11;
+PHN-053;IP phone;Yealink T46U;Head Office;Ground;;10.1.30.73;30;SW-HO-CORE;HR;2020-01-11;
+PHN-054;IP phone;Yealink T46U;Head Office;Second;;10.1.30.74;30;SW-HO-2F;Sales;2019-06-11;
+PHN-055;IP phone;Yealink T46U;Head Office;Second;;10.1.30.75;30;SW-HO-2FB;Ops;2020-06-11;
+PHN-056;IP phone;Yealink T46U;Head Office;Ground;;10.1.30.76;30;SW-HO-CORE;Finance;2019-08-11;
+PHN-057;IP phone;Yealink T46U;Head Office;First;;10.1.30.77;30;SW-HO-1F;Ops;2022-06-11;moved?
+PHN-058;IP phone;Yealink T46U;Head Office;First;;10.1.30.78;30;SW-HO-1F;HR;2019-02-11;
+PHN-059;IP phone;Yealink T46U;Head Office;Ground;;10.1.30.79;30;SW-HO-CORE;Ops;2020-01-11;
+PHN-060;IP phone;Yealink T46U;Head Office;Second;;10.1.30.80;30;SW-HO-2FB;Sales;2018-03-11;
+PRN-001;Printer;HP LaserJet M507;Head Office;Second;;10.1.20.21;20;SW-HO-2F;Sales;2022-05-11;
+PRN-002;Printer;HP LaserJet M507;Head Office;Second;;10.1.20.22;20;SW-HO-2FB;Sales;2022-05-11;
+PRN-003;Printer;HP LaserJet M507;Warehouse;Mezzanine;;dhcp;20;SW-WH-2;HR;2019-07-11;ask Priya
+PRN-004;Printer;HP LaserJet M507;Warehouse;Ground;;10.2.20.24;20;SW-WH-1;Sales;2018-08-11;ask Priya
+PRN-005;Printer;HP LaserJet M507;Head Office;Second;;10.1.20.25;20;SW-HO-2FB;Sales;2023-07-11;moved?
+PRN-006;Printer;HP LaserJet M507;Head Office;Second;;10.1.20.26;20;SW-HO-2FB;Finance;2024-09-11;
+PRN-007;Printer;HP LaserJet M507;Warehouse;Mezzanine;;10.2.20.27;20;SW-WH-2;Sales;2024-09-11;
+PRN-008;Printer;HP LaserJet M507;Head Office;First;;10.1.20.28;20;SW-HO-1F;HR;2023-05-11;
+PRN-009;Printer;HP LaserJet M507;Head Office;Second;;10.1.20.29;20;SW-HO-2F;HR;2024-06-11;
+PRN-010;Printer;HP LaserJet M507;Head Office;Second;;10.1.20.30;20;SW-HO-2F;Finance;2022-02-11;
+PRN-011;Printer;HP LaserJet M507;Head Office;Second;;10.1.20.31;20;SW-HO-2FB;Ops;2023-09-11;
+PRN-012;Printer;HP LaserJet M507;Head Office;Second;;10.1.20.32;20;SW-HO-2FB;Ops;2021-06-11;
+PRN-013;Printer;HP LaserJet M507;Warehouse;Mezzanine;;10.2.20.33;20;SW-WH-2;Finance;2020-08-11;
+PRN-014;Printer;HP LaserJet M507;Head Office;First;;10.1.20.34;20;SW-HO-1F;HR;2017-03-11;
+PRN-015;Printer;HP LaserJet M507;Head Office;Second;;10.1.20.35;20;SW-HO-2F;Finance;2018-09-11;
+PRN-016;Printer;HP LaserJet M507;Head Office;First;;10.1.20.36;20;SW-HO-1F;Ops;2018-06-11;
+AP-001;Access point;Cisco C9120AXI;Head Office;Second;;10.1.99.21;99;SW-HO-2FB;HR;2024-03-11;
+AP-002;Access point;Cisco C9120AXI;Head Office;Second;;10.1.99.22;99;SW-HO-2F;Finance;2021-08-11;
+AP-003;Access point;Cisco C9120AXI;Head Office;First;;10.1.99.23;99;SW-HO-1F;Finance;2024-04-11;
+AP-004;Access point;Cisco C9120AXI;Head Office;Ground;;10.1.99.24;99;SW-HO-CORE;HR;2020-06-11;
+AP-005;Access point;Cisco C9120AXI;Head Office;First;;10.1.99.25;99;SW-HO-1F;Ops;2018-01-11;
+AP-006;Access point;Cisco C9120AXI;Head Office;Second;;10.1.99.26;99;SW-HO-2F;Sales;2021-04-11;
+AP-007;Access point;Cisco C9120AXI;Warehouse;Ground;;10.2.99.27;99;SW-WH-1;Ops;2018-01-11;
+AP-008;Access point;Cisco C9120AXI;Head Office;Ground;;10.1.99.28;99;SW-HO-CORE;Ops;2019-01-11;
+AP-009;Access point;Cisco C9120AXI;Head Office;Second;;10.1.99.29;99;SW-HO-2F;Ops;2024-03-11;
+AP-010;Access point;Cisco C9120AXI;Head Office;Second;;10.1.99.30;99;SW-HO-2F;HR;2021-05-11;
+AP-011;Access point;Cisco C9120AXI;Head Office;Second;;10.1.99.31;99;SW-HO-2FB;Sales;2022-02-11;
+AP-012;Access point;Cisco C9120AXI;Warehouse;Ground;;10.2.99.32;99;SW-WH-1;HR;2024-02-11;
+AP-013;Access point;Cisco C9120AXI;Head Office;Second;;10.1.99.33;99;SW-HO-2FB;Ops;2022-01-11;
+AP-014;Access point;Cisco C9120AXI;Warehouse;Ground;;10.2.99.34;99;SW-WH-1;Ops;2022-08-11;
+AP-015;Access point;Cisco C9120AXI;Warehouse;Ground;;10.2.99.35;99;SW-WH-1;Finance;2023-06-11;
+AP-016;Access point;Cisco C9120AXI;Head Office;Second;;10.1.99.36;99;SW-HO-2FB;Finance;2024-02-11;
+AP-017;Access point;Cisco C9120AXI;Head Office;Ground;;10.1.99.37;99;SW-HO-CORE;Finance;2023-02-11;
+AP-018;Access point;Cisco C9120AXI;Head Office;First;;10.1.99.38;99;SW-HO-1F;Finance;2019-02-11;
+AP-019;Access point;Cisco C9120AXI;Warehouse;Mezzanine;;10.2.99.39;99;SW-WH-2;Sales;2018-07-11;
+AP-020;Access point;Cisco C9120AXI;Head Office;Second;;10.1.99.40;99;SW-HO-2F;Ops;2020-02-11;
+CAM-001;Camera;Axis P3245-V;Head Office;Second;;10.1.40.21;40;SW-HO-2FB;HR;2024-05-11;
+CAM-002;Camera;Axis P3245-V;Head Office;Ground;;10.1.40.22;40;SW-HO-CORE;Ops;2020-09-11;
+CAM-003;Camera;Axis P3245-V;Head Office;First;;10.1.40.23;40;SW-HO-1F;Ops;2024-04-11;moved?
+CAM-004;Camera;Axis P3245-V;Warehouse;Mezzanine;;dhcp;40;SW-WH-2;Finance;2020-09-11;
+CAM-005;Camera;Axis P3245-V;Warehouse;Mezzanine;;10.2.40.25;40;SW-WH-2;Ops;2017-05-11;
+CAM-006;Camera;Axis P3245-V;Head Office;Ground;;10.1.40.26;40;SW-HO-CORE;Sales;2020-07-11;
+CAM-007;Camera;Axis P3245-V;Warehouse;Ground;;10.2.40.27;40;SW-WH-1;Ops;2019-01-11;moved?
+CAM-008;Camera;Axis P3245-V;Head Office;Ground;;10.1.40.28;40;SW-HO-CORE;HR;2020-06-11;
+CAM-009;Camera;Axis P3245-V;Head Office;First;;10.1.40.29;40;SW-HO-1F;Sales;2022-07-11;ask Priya
+CAM-010;Camera;Axis P3245-V;Warehouse;Mezzanine;;10.2.40.30;40;SW-WH-2;Ops;2019-05-11;
+CAM-011;Camera;Axis P3245-V;Head Office;Ground;;10.1.40.31;40;SW-HO-CORE;Ops;2023-07-11;moved?
+CAM-012;Camera;Axis P3245-V;Head Office;Ground;;10.1.40.32;40;SW-HO-CORE;Sales;2021-09-11;
+CAM-013;Camera;Axis P3245-V;Head Office;Ground;;10.1.40.33;40;SW-HO-CORE;Ops;2024-06-11;
+CAM-014;Camera;Axis P3245-V;Head Office;Ground;;10.1.40.34;40;SW-HO-CORE;Ops;2021-07-11;
+CAM-015;Camera;Axis P3245-V;Warehouse;Mezzanine;;10.2.40.35;40;SW-WH-2;HR;2017-03-11;
+CAM-016;Camera;Axis P3245-V;Head Office;Second;;10.1.40.36;40;SW-HO-2FB;Finance;2023-04-11;
+CAM-017;Camera;Axis P3245-V;Head Office;Second;;10.1.40.37;40;SW-HO-2FB;Finance;2023-02-11;
+CAM-018;Camera;Axis P3245-V;Warehouse;Ground;;10.2.40.38;40;SW-WH-1;Sales;2019-05-11;
+CAM-019;Camera;Axis P3245-V;Head Office;First;;10.1.40.39;40;SW-HO-1F;Sales;2018-02-11;
+CAM-020;Camera;Axis P3245-V;Warehouse;Mezzanine;;10.2.40.40;40;SW-WH-2;Finance;2020-05-11;
+CAM-021;Camera;Axis P3245-V;Warehouse;Ground;;10.2.40.41;40;SW-WH-1;Finance;2024-01-11;
+CAM-022;Camera;Axis P3245-V;Head Office;First;;10.1.40.42;40;SW-HO-1F;Finance;2024-03-11;ask Priya
+SCN-001;barcode scanner;Zebra TC52 dock;Warehouse;Mezzanine;;10.2.50.21;50;SW-WH-2;Ops;2017-04-11;moved?
+SCN-002;barcode scanner;Zebra TC52 dock;Warehouse;Mezzanine;;10.2.50.22;50;SW-WH-2;Sales;2017-02-11;ask Priya
+SCN-003;barcode scanner;Zebra TC52 dock;Warehouse;Ground;;10.2.50.23;50;SW-WH-1;HR;2019-07-11;moved?
+SCN-004;barcode scanner;Zebra TC52 dock;Warehouse;Ground;;10.2.50.24;50;SW-WH-1;Ops;2021-02-11;
+SCN-005;barcode scanner;Zebra TC52 dock;Warehouse;Mezzanine;;10.2.50.25;50;SW-WH-2;Finance;2020-02-11;
+SCN-006;barcode scanner;Zebra TC52 dock;Warehouse;Mezzanine;;10.2.50.26;50;SW-WH-2;Ops;2018-01-11;
+SCN-007;barcode scanner;Zebra TC52 dock;Warehouse;Ground;;dhcp;50;SW-WH-1;Ops;2024-08-11;
+SCN-008;barcode scanner;Zebra TC52 dock;Warehouse;Mezzanine;;10.2.50.28;50;SW-WH-2;HR;2019-07-11;
+SCN-009;barcode scanner;Zebra TC52 dock;Warehouse;Mezzanine;;10.2.50.29;50;SW-WH-2;HR;2024-09-11;
+SCN-010;barcode scanner;Zebra TC52 dock;Warehouse;Mezzanine;;10.2.50.30;50;SW-WH-2;Finance;2018-04-11;
+SCN-011;barcode scanner;Zebra TC52 dock;Warehouse;Mezzanine;;dhcp;50;SW-WH-2;Ops;2017-09-11;ask Priya

@@ -113,6 +113,8 @@ pub struct Review {
     pub sections: Vec<SharedString>,
     pub notes: Vec<SharedString>,
     pub skipped: usize,
+    /// Cables that wait for ports the design does not have, if there are any.
+    pub missing_ports: Option<usize>,
     pub totals: Totals,
     pub controls: Controls,
     /// Whether each row would be applied: ticked, with all it needs.
@@ -162,6 +164,7 @@ impl Review {
             sections,
             notes: preview.notes.iter().map(|n| n.clone().into()).collect(),
             skipped: preview.skipped,
+            missing_ports: Some(preview.missing_ports).filter(|n| *n > 0),
             totals: preview.totals(),
             controls: controls(preview, design),
             used: Vec::new(),

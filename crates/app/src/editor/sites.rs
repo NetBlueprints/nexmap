@@ -1275,6 +1275,42 @@ pub(super) fn tidy(document: &Document, plan: Plan, go_on: impl Fn() -> bool) ->
     Some((done.document, said))
 }
 
+/// A design just after a list was brought into it, put in order: each site by itself, and in
+/// rows from the way in down. `None` where somebody has arranged something, where there is
+/// little to arrange, or where nothing says what belongs together.
+pub(crate) fn in_order(before: &Document, after: &Document, added: &[Id]) -> Option<Document> {
+    let many = |d: &Document| (12..=3_000).contains(&d.devices.len());
+    let many_sites = |d: &Document| sites::split(d, Level::Site).places() > 1;
+    let order = |document: &Document| -> Option<Document> {
+        let mut next = document.clone();
+        nexmap_plan::layout::auto_layout(&mut next, None);
+        if many_sites(&next) {
+            next = sites::arrange(&next, Plan { level: Level::Site, zones: true }, covers, || true)?.document;
+        }
+        Some(next)
+    };
+    if !many(after) || !after.racks.is_empty() || (after.links.is_empty() && !many_sites(after)) {
+        return None;
+    }
+    let ours = if added.is_empty() {
+        // Links for devices that came before them. Whoever has moved one is left in peace.
+        let same = |now: &Document| {
+            before.devices.iter().zip(now.devices.iter()).all(|(a, b)| (a.x, a.y) == (b.x, b.y))
+        };
+        let is_grid = |d: &Document| {
+            let mut all = d.devices.iter().map(|d| (d.x, d.y));
+            let Some(first) = all.next() else { return false };
+            all.all(|(x, y)| (x - first.0) % 130. == 0. && (y - first.1) % 130. == 0.)
+        };
+        before.links.is_empty()
+            && !after.links.is_empty()
+            && (is_grid(before) && before.objects.is_empty() || order(before).is_some_and(|d| same(&d)))
+    } else {
+        before.devices.is_empty() && before.objects.is_empty()
+    };
+    if ours { order(after) } else { None }
+}
+
 /// The place a device is in, for the overview to begin with.
 pub(super) fn key_of(document: &Document, level: Level, device: &Id) -> Option<String> {
     let split = sites::split(document, level);

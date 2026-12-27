@@ -24,7 +24,15 @@ Press **Sheet** at the top, or run **See it as a sheet** (<kbd>Ctrl</kbd>+<kbd>S
 - Without a line to the internet the sheet begins at your firewall or router, and else at the switch that most goes through. **Add it** beside the page draws the line.
 - Something that you have not written down is left out, or says in grey that it is not written down. NexMap does not guess.
 
-If the sheet lacks something, add it to the design. The details of a machine have its **System**, what is **Inside it** and its **Storage**, and those of a service from where it is reached. [Typing it as a list](typing.md) is the quickest. The first lines of the notes of a VLAN, a device or a service stand on it too, so write there what everybody may read.
+If the sheet lacks something, add it to the design. The details of a machine have its **System**, what is **Inside it** and its **Storage**, and those of a service from where it is reached. [Typing it as a list](typing.md) is the quickest. The number of a port may stand in the ports of a device or only on a link. The first lines of the notes of a VLAN, a device or a service stand on it too, so write there what everybody may read.
+
+## If something goes wrong
+
+At the left the sheet says **If something goes wrong**: what the notes of your router and of the battery (UPS) say to do. If they say nothing, an empty line asks for it. Click it and write what to do and whom to call, such as "Restart the box, wait five minutes, then call the shop on the corner". It is left out where the page has no room for it.
+
+## A design from a template
+
+Some templates come with example addresses. **Take the example's addresses out**, beside the page, removes them in one step, so that nobody prints addresses that are not yours. What you have changed yourself stays.
 
 ## Small and large designs
 

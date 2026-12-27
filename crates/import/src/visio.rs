@@ -19,7 +19,7 @@ use nexmap_model::{
 
 use crate::{
     ImportError,
-    archive::{Archive, Budget},
+    archive::Archive,
     kinds::{fit_look, guess_type, type_from_stencil},
     limits,
     preview::{Change, Edit, Group, ORIGIN, Plan, new_device},
@@ -167,12 +167,13 @@ impl Drawing {
 
 // Reading.
 
-pub(crate) fn read(bytes: &[u8]) -> Result<Drawing, ImportError> {
-    // The older binary format, which is also the wrapper of a password-protected file.
-    if bytes.starts_with(&[0xd0, 0xcf, 0x11, 0xe0]) {
-        return Err(ImportError::OldVisio);
-    }
-    let mut parts = Parts { archive: Archive::open(bytes, Budget::default())? };
+/// Whether a ZIP file is a drawing.
+pub(crate) fn is_drawing(archive: &Archive<'_>) -> bool {
+    archive.has("visio/document.xml") || archive.has("visio/pages/pages.xml")
+}
+
+pub(crate) fn read(archive: Archive<'_>) -> Result<Drawing, ImportError> {
+    let mut parts = Parts { archive, visit };
     let index = parts.xml("visio/pages/pages.xml")?.ok_or(ImportError::NoVisioPages)?;
     let masters = read_masters(&mut parts)?;
 
@@ -220,18 +221,21 @@ pub(crate) fn read(bytes: &[u8]) -> Result<Drawing, ImportError> {
     Ok(Drawing { pages, notes, chosen_pages: chosen, stencils: HashMap::new(), with_notes: true })
 }
 
-struct Parts<'a> {
-    archive: Archive<'a>,
+/// The XML in a file from an Office program.
+pub(crate) struct Parts<'a> {
+    pub archive: Archive<'a>,
+    /// What to do with each element.
+    pub visit: fn(&Node) -> Visit,
 }
 
 impl Parts<'_> {
-    fn xml(&mut self, name: &str) -> Result<Option<Node>, ImportError> {
+    pub fn xml(&mut self, name: &str) -> Result<Option<Node>, ImportError> {
         let Some(bytes) = self.archive.read(name)? else { return Ok(None) };
-        xml::parse(&decode(&bytes), visit).map(Some)
+        xml::parse(&decode(&bytes), self.visit).map(Some)
     }
 
     /// Relation ids and the parts they name, for the part `folder` + `file`.
-    fn relations(&mut self, folder: &str, file: &str) -> Result<HashMap<String, String>, ImportError> {
+    pub fn relations(&mut self, folder: &str, file: &str) -> Result<HashMap<String, String>, ImportError> {
         let Some(root) = self.xml(&format!("{folder}_rels/{file}.rels"))? else { return Ok(HashMap::new()) };
         Ok(root
             .children_named("Relationship")

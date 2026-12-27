@@ -8,7 +8,7 @@ pub enum ImportError {
     #[error("This is {megabytes} MB. Imports can be up to {} MB, so try a smaller piece.", limits::MAX_INPUT_BYTES / MB)]
     TooLarge { megabytes: usize },
     #[error(
-        "NexMap does not recognise this file. It reads CSV, .vsdx, draw.io, GraphML, Nmap, NetBox and JSON files, pictures, and output from switches and routers."
+        "NexMap does not recognise this file. It reads CSV, .xlsx, .vsdx, draw.io, GraphML, Nmap, NetBox and JSON files, pictures, and output from switches and routers."
     )]
     Unrecognised,
     #[error(
@@ -31,10 +31,10 @@ pub enum ImportError {
 
     #[error("The file is damaged or is not a ZIP archive.")]
     BadArchive,
-    #[error("The file holds more than {} parts, which is too many for a drawing.", thousands(*limit))]
+    #[error("The file holds more than {} parts, which is too many to import.", thousands(*limit))]
     TooManyParts { limit: usize },
     #[error(
-        "The file unpacks to more than {megabytes} MB, far more than a drawing should, so it was not read."
+        "The file unpacks to more than {megabytes} MB, far more than a drawing or a list should, so it was not read."
     )]
     UnpacksTooBig { megabytes: u64 },
     #[error("The file is protected by a password. Save a copy without one and import that.")]
@@ -45,8 +45,16 @@ pub enum ImportError {
         "This is an older .vsd drawing or a password-protected one. In Visio, save it as an unprotected .vsdx and import that."
     )]
     OldVisio,
-    #[error("This file has no Visio pages in it.")]
+    #[error("This drawing has no pages in it.")]
     NoVisioPages,
+    #[error(
+        "This is an older .xls workbook or one with a password. Save it as CSV in Excel, or copy the cells and paste them here."
+    )]
+    OldWorkbook,
+    #[error(
+        "NexMap finds no drawing and no table in this file. If it is a spreadsheet, save it as CSV, or copy the cells and paste them here."
+    )]
+    NothingToRead,
 
     #[error("The file is not valid JSON, or is nested too deeply to be a list of devices.")]
     BadJson,
