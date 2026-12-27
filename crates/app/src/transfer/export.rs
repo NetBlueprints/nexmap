@@ -19,7 +19,7 @@ use nexmap_export::{
     progress::{self, Progress},
 };
 use nexmap_library::{Shape, Side};
-use nexmap_model::{Document, Id};
+use nexmap_model::{Care, Document, Id};
 use nexmap_plan::colour::ColourBy;
 use nexmap_running::plan::Arranged;
 
@@ -98,6 +98,8 @@ pub struct ExportWindow {
     /// Devices among what is selected.
     pub(super) selected: usize,
     view: Option<Result<View, SharedString>>,
+    /// Where something in the design looks like a password.
+    pub(super) secrets: Vec<SharedString>,
     /// How many pages the Sheet has on each paper, as far as it is known.
     pub(super) sheet_pages: Vec<usize>,
     /// The last picture that was decoded, shown until the next one is.
@@ -186,6 +188,7 @@ impl ExportWindow {
             areas,
             selected,
             view: None,
+            secrets: Vec::new(),
             sheet_pages: Vec::new(),
             drawn: None,
             decoded: Vec::new(),
@@ -214,6 +217,18 @@ impl ExportWindow {
         if let Some(project) = project {
             this.look_up(project, cx);
         }
+        let design = this.design.clone();
+        let found = cx.background_spawn(async move {
+            design.secrets(Care::Plain).iter().map(|p| p.to_string().into()).collect()
+        });
+        cx.spawn(async move |this, cx| {
+            let found: Vec<SharedString> = found.await;
+            let _ = this.update(cx, |this, cx| {
+                this.secrets = found;
+                cx.notify();
+            });
+        })
+        .detach();
         this.refresh(cx);
         this
     }
@@ -315,7 +330,8 @@ impl ExportWindow {
             audio::play(Sound::Select, cx);
             self.view = None;
             self.over = None;
-            self.set(cx, |c| c.kind = kind);
+            // Each kind has a usual way with what looks like a password.
+            self.set(cx, |c| (c.kind, c.leave_secrets) = (kind, None));
         }
     }
 

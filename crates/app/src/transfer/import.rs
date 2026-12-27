@@ -34,9 +34,9 @@ use crate::{
     editor::{self, Event, Notice, Session},
     motion,
     motion::{Mark, MarkLook},
-    settings,
+    secrets, settings,
     theme::Signal,
-    ui::{Tone, eyebrow},
+    ui::{Tone, eyebrow, tick_box},
     ways,
 };
 
@@ -1009,6 +1009,13 @@ impl ImportWindow {
                         }),
                 ),
         };
+        if !review.withheld.is_empty() {
+            let this = cx.entity().downgrade();
+            out = out.child(secrets::list(&review.withheld, cx, move |id, keep, _, cx| {
+                let id = id.to_owned();
+                let _ = this.update(cx, |this, cx| this.keep_secret(id, keep, cx));
+            }));
+        }
         let title = match review.skipped {
             0 if review.notes.is_empty() => "Left out".to_owned(),
             0 => "Worth knowing".to_owned(),
@@ -1029,6 +1036,12 @@ impl ImportWindow {
                     el.child(self.ways_to_ports(cx))
                 }),
         )
+    }
+
+    /// Lets in what looks like a password, or leaves it out again.
+    pub fn keep_secret(&mut self, id: String, keep: bool, cx: &mut Context<Self>) {
+        audio::play(Sound::Toggle, cx);
+        self.adjust(move |preview| preview.keep(&id, keep), cx);
     }
 
     /// Takes the rows of the table to be something else.
@@ -1784,22 +1797,6 @@ fn source_icon(format: nexmap_import::Format) -> Icon {
         NetBox | Topology => Icon::Inventory,
         CommandOutput => Icon::Terminal,
     }
-}
-
-fn tick_box(on: bool, cx: &App) -> Div {
-    let theme = cx.theme();
-    div()
-        .flex_none()
-        .size(px(15.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(3.))
-        .border_1()
-        .border_color(if on { theme.primary } else { theme.muted_foreground.opacity(0.6) })
-        .when(on, |el| {
-            el.bg(theme.primary).text_color(theme.primary_foreground).child(icon(Icon::Check).size(px(11.)))
-        })
 }
 
 fn render_line(

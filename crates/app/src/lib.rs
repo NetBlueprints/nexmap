@@ -31,6 +31,7 @@ pub mod rack;
 pub mod report;
 pub mod running;
 pub mod sandbox;
+mod secrets;
 pub mod settings;
 pub mod shell;
 pub mod start;

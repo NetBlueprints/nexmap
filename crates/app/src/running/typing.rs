@@ -1,6 +1,9 @@
 //! The whole design typed as a list, with what was understood of each line beside it.
 
-use std::{collections::HashMap, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
 
 use gpui_kit::{
     component::{
@@ -15,7 +18,7 @@ use gpui_kit::{
 use nexmap_art::Icon;
 use nexmap_import::looks_like_compose;
 use nexmap_library::VersionReason;
-use nexmap_model::{DeviceType, blank_secrets, left_out};
+use nexmap_model::{Care, DeviceType, Secret, blanked, secrets};
 use nexmap_running::typed::{self, Told, What};
 
 use super::plan::symbol;
@@ -25,6 +28,7 @@ use crate::{
     editor::{Session, device_icon},
     home::pieces::{icon_button, quiet},
     overlay::{self, Dismissed},
+    secrets::{self as said, Row},
     theme::{MONO, Signal},
     transfer::guard,
     ui::{eyebrow, key_cap},
@@ -68,8 +72,10 @@ pub struct TypedView {
     pausing: Task<()>,
     /// Tab goes on to the next button, as Escape was pressed.
     leaves: bool,
-    /// Lines that look like passwords, which are not taken.
-    secrets: usize,
+    /// Lines that look like passwords. They are not taken, unless somebody says so.
+    secrets: Vec<Row>,
+    /// The lines that are taken all the same, by what stands in them.
+    kept: HashSet<String>,
     /// It was here from the last time.
     again: bool,
     _events: Subscription,
@@ -100,6 +106,21 @@ core: switch, 8x 2.5G, 2x SFP+ 10G
 
 const STEP: &str = "  ";
 
+/// The list without what looks like a password, each line where it was, and what that is.
+fn looked_through(text: &str, kept: &HashSet<String>) -> (String, Vec<Row>) {
+    let found = secrets(text, Care::Strict);
+    let lines: Vec<&str> = if found.is_empty() { Vec::new() } else { text.split('\n').collect() };
+    let key = |own: &Secret| lines.get(own.line).copied().unwrap_or_default().trim().to_owned();
+    let rows = found.iter().map(|own| {
+        let key = key(own);
+        let keep = kept.contains(&key);
+        Row { words: format!("Line {}, {}", own.line + 1, own.begins).into(), key, keep }
+    });
+    let rows = rows.collect();
+    let out: Vec<Secret> = found.iter().filter(|own| !kept.contains(&key(own))).cloned().collect();
+    (blanked(text, &out), rows)
+}
+
 impl TypedView {
     pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let text = cx.new(|cx| TextareaState::new(window, cx).placeholder(EXAMPLE));
@@ -127,7 +148,8 @@ impl TypedView {
             writing: None,
             pausing: Task::ready(()),
             leaves: false,
-            secrets: 0,
+            secrets: Vec::new(),
+            kept: HashSet::new(),
             again: false,
             _events: events,
         };
@@ -242,31 +264,49 @@ impl TypedView {
 
     fn look(&mut self, cx: &mut Context<Self>) {
         let text = self.text.read(cx).value().to_string();
-        self.secrets = blank_secrets(&text).1;
         if text.trim().is_empty() {
             forget_unfinished(&self.session, cx);
             (self.told, self.looking) = (Vec::new(), Task::ready(()));
+            self.secrets = Vec::new();
             return cx.notify();
         }
         cx.default_global::<Unfinished>().0.insert(self.session.entity_id(), text.clone());
         let mut document = self.session.read(cx).document().clone();
         // Not for each letter of somebody who types fast.
         let wait = cx.background_executor().timer(Duration::from_millis(90));
+        let kept = self.kept.clone();
         let work = cx.background_spawn(async move {
             wait.await;
             guard(|| {
                 let before = document.clone();
-                let told = typed::enter(&mut document, &text);
-                Ok::<_, String>((told, document != before))
+                let (clean, rows) = looked_through(&text, &kept);
+                let told = typed::enter(&mut document, &clean);
+                Ok::<_, String>((told, document != before, rows))
             })
         });
         self.looking = cx.spawn(async move |this, cx| {
-            let told: Result<(Vec<Told>, bool), SharedString> = work.await;
+            let told: Result<(Vec<Told>, bool, Vec<Row>), SharedString> = work.await;
             let _ = this.update(cx, |this, cx| {
-                (this.told, this.changes) = told.unwrap_or_default();
+                (this.told, this.changes, this.secrets) = told.unwrap_or_default();
                 cx.notify();
             });
         });
+    }
+
+    /// Takes a line that looks like a password, or leaves it out again.
+    pub fn keep_secret(&mut self, line: &str, keep: bool, cx: &mut Context<Self>) {
+        if keep {
+            self.kept.insert(line.to_owned());
+        } else {
+            self.kept.remove(line);
+        }
+        audio::play(Sound::Toggle, cx);
+        self.look(cx);
+    }
+
+    /// What is left out, and may be kept.
+    pub fn withheld(&self) -> &[Row] {
+        &self.secrets
     }
 
     /// Puts all of it into the design, as one step.
@@ -275,6 +315,7 @@ impl TypedView {
         if text.trim().is_empty() {
             return;
         }
+        let (text, _) = looked_through(&text, &self.kept);
         let done = self.session.update(cx, |session, cx| {
             session.edit_large(VersionReason::BeforeImport, "Type in a list", cx, |document| {
                 let blank = document.devices.is_empty();
@@ -505,6 +546,14 @@ impl Render for TypedView {
             .when(wide, |el| el.border_l_1())
             .when(!wide, |el| el.border_t_1())
             .border_color(border)
+            .when(!self.secrets.is_empty(), |el| {
+                let this = cx.entity().downgrade();
+                let list = said::list(&self.secrets, cx, move |line, keep, _, cx| {
+                    let line = line.to_owned();
+                    let _ = this.update(cx, |this, cx| this.keep_secret(&line, keep, cx));
+                });
+                el.child(div().pb_3().child(list))
+            })
             .child(eyebrow(if ready { "What that is" } else { "How it is read" }, cx))
             .child(div().pt_2().when(ready, |el| el.children(rows)).when(!ready, |el| el.child(how)));
         let still = |t: &&Told| self.writing != Some(t.line);
@@ -526,7 +575,6 @@ impl Render for TypedView {
                 "Tab goes to the next button now, and Esc closes. What you typed stays for the next time."
                     .into()
             }
-            (_, None) if self.secrets > 0 => left_out(self.secrets),
             _ if self.again => "This is what you typed last time. It is not added yet.".into(),
             (_, None) if new == 0 && !self.changes => "All of this is there already.".into(),
             (_, None) if new == 0 => {

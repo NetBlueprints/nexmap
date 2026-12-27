@@ -1,5 +1,7 @@
 //! The design as text that can be edited and put back.
 
+use std::collections::HashSet;
+
 use gpui_kit::{
     component::{
         ActiveTheme as _, Disableable as _, Sizable as _,
@@ -10,11 +12,13 @@ use gpui_kit::{
     *,
 };
 use nexmap_library::VersionReason;
+use nexmap_model::{Care, secrets as find};
 use nexmap_plan::nextext::{self, NexTextPlan, Parsed, Severity};
 
 use super::{Panel, bar};
 use crate::{
     audio::{self, Sound},
+    secrets::{self, Row},
     theme::MONO,
     ui::{Tone, badge, eyebrow},
 };
@@ -29,6 +33,9 @@ pub struct State {
     plan: Option<NexTextPlan>,
     /// The person has seen what will be lost.
     confirming: bool,
+    /// Lines that look like passwords and are not in the design. They stay out until ticked.
+    withheld: Vec<Row>,
+    kept: HashSet<String>,
     _typing: Subscription,
 }
 
@@ -51,14 +58,76 @@ impl State {
             parsed: Parsed::default(),
             plan: None,
             confirming: false,
+            withheld: Vec::new(),
+            kept: HashSet::new(),
             _typing: typing,
         }
     }
 }
 
+/// The text without what looks like a password and is not in the design as it is, and what
+/// that is. What stands in quotes is looked at by itself, so that the rest of a line stays.
+fn look_through(text: &str, written: &str, kept: &HashSet<String>) -> (String, Vec<Row>) {
+    let (mut open, mut quotes, mut bare) = (None, Vec::new(), Vec::with_capacity(text.len()));
+    let mut before = b' ';
+    for (at, byte) in text.bytes().enumerate() {
+        let is_mark = byte == b'"' && before != b'\\';
+        match open {
+            Some(from) if is_mark || byte == b'\n' => {
+                quotes.push((from, at));
+                open = None;
+            }
+            None if is_mark => open = Some(at + 1),
+            _ => {}
+        }
+        before = byte;
+        bare.push(if is_mark { b' ' } else { byte });
+    }
+    // Only quotes were changed, each for one space.
+    let bare = String::from_utf8(bare).unwrap_or_default();
+    let found = find(&bare, Care::Strict);
+    if found.is_empty() {
+        return (text.to_owned(), Vec::new());
+    }
+    let known: HashSet<&str> = written.lines().map(str::trim).collect();
+    let lines: Vec<&str> = text.split('\n').collect();
+    let (mut rows, mut cuts) = (Vec::new(), Vec::new());
+    for own in found {
+        let line = lines.get(own.line).copied().unwrap_or_default().trim();
+        if known.contains(line) {
+            continue;
+        }
+        let keep = kept.contains(line);
+        rows.push(Row {
+            key: line.to_owned(),
+            words: format!("Line {}, {}", own.line + 1, own.begins).into(),
+            keep,
+        });
+        if !keep {
+            cuts.extend(own.cuts.into_iter().map(|cut| {
+                let next = quotes.partition_point(|(_, end)| *end < cut.start);
+                let end = quotes.get(next).filter(|q| q.0 <= cut.start).map_or(cut.end, |q| cut.end.min(q.1));
+                cut.start..end
+            }));
+        }
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    for cut in cuts {
+        if cut.start >= at {
+            out.push_str(&text[at..cut.start]);
+            at = cut.end;
+        }
+    }
+    out.push_str(&text[at..]);
+    (out, rows)
+}
+
 impl Panel {
     fn read_text(&mut self, cx: &mut Context<Self>) {
         let text = self.text.typed.read(cx).value();
+        let (text, withheld) = look_through(&text, &self.text.written, &self.text.kept);
+        self.text.withheld = withheld;
         self.text.parsed = nextext::parse(&text);
         self.text.confirming = false;
         self.text.plan = (!self.text.parsed.has_errors())
@@ -155,6 +224,20 @@ impl Panel {
             .gap_2()
             .border_l_1()
             .border_color(border)
+            .when(!state.withheld.is_empty(), |el| {
+                let this = cx.entity().downgrade();
+                el.child(secrets::list(&state.withheld, cx, move |line, keep, _, cx| {
+                    let line = line.to_owned();
+                    let _ = this.update(cx, |this, cx| {
+                        if keep {
+                            this.text.kept.insert(line);
+                        } else {
+                            this.text.kept.remove(&line);
+                        }
+                        this.read_text(cx);
+                    });
+                }))
+            })
             .when(confirming, |el| {
                 el.child(eyebrow("This removes", cx))
                     .children(losses.iter().take(60).map(|l| div().text_xs().child(l.clone())))
@@ -217,5 +300,29 @@ impl Panel {
                     .child(side),
             )
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{look_through, nextext};
+
+    #[test]
+    fn what_looks_like_a_password_leaves_the_rest_of_its_line() {
+        let text = "router r1 ip=192.0.2.1 password=Zq7mark look=dome\nswitch s1 notes=\"Hall, pw Zq7mark\" ip=192.0.2.2\nap a1 notes=\"password: old7mark\"";
+        let look = |kept: &[&str]| {
+            let kept = kept.iter().map(|k| (*k).to_owned()).collect();
+            look_through(text, "ap a1 notes=\"password: old7mark\"", &kept)
+        };
+        let (left, rows) = look(&[]);
+        assert_eq!(
+            left,
+            "router r1 ip=192.0.2.1  look=dome\nswitch s1 notes=\"Hall, \" ip=192.0.2.2\nap a1 notes=\"password: old7mark\""
+        );
+        let words: Vec<&str> = rows.iter().map(|r| r.words.as_ref()).collect();
+        assert_eq!(words, ["Line 1, password=…", "Line 2, pw …"]);
+        assert!(!nextext::parse(&left).has_errors());
+        let line = text.lines().nth(1).unwrap();
+        assert!(look(&[line]).0.contains("pw Zq7mark"));
     }
 }

@@ -7,7 +7,7 @@ use gpui_kit::{
     component::{
         ActiveTheme as _, Disableable as _, Sizable as _,
         button::{Button, ButtonVariants as _},
-        input::{Input, InputEvent, InputState, Textarea, TextareaState},
+        input::{self as keys_of, Input, InputEvent, InputState, Textarea, TextareaState},
         menu::{DropdownMenu as _, PopupMenuItem},
     },
     prelude::FluentBuilder as _,
@@ -23,6 +23,7 @@ use nexmap_running::typed;
 
 use super::session::{Event, Session};
 use crate::{
+    secrets::{self, Pasted},
     theme::{MONO, Signal},
     ui::eyebrow,
 };
@@ -762,6 +763,8 @@ pub struct FieldInput {
     input: Entry,
     frame: Frame,
     differs: bool,
+    /// Lines of a paste that were left out, until the field is left.
+    pasted: Option<Pasted>,
     _subscriptions: [Subscription; 2],
 }
 
@@ -795,7 +798,17 @@ impl FieldInput {
                 this.reload(false, window, cx);
             }
         });
-        Self { session, field, ids, key, input, frame, differs, _subscriptions: [typing, edits] }
+        Self {
+            session,
+            field,
+            ids,
+            key,
+            input,
+            frame,
+            differs,
+            pasted: None,
+            _subscriptions: [typing, edits],
+        }
     }
 
     fn heard(&mut self, event: &InputEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -804,10 +817,48 @@ impl FieldInput {
             InputEvent::PressEnter { .. } if self.field.long() => {}
             InputEvent::Blur | InputEvent::PressEnter { .. } => {
                 self.session.update(cx, |session, cx| session.finish_typing(cx));
+                secrets::left_field(&self.input.value(cx), cx);
                 self.reload(true, window, cx);
             }
             InputEvent::Focus => cx.notify(),
         }
+    }
+
+    /// Writes a text in place of the one that is there.
+    fn write(&mut self, label: &str, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let (field, ids) = (self.field.clone(), self.ids.clone());
+        self.session.update(cx, |session, cx| {
+            session.edit(label, cx, |document| {
+                for id in &ids {
+                    field.write(document, id, text);
+                }
+            })
+        });
+        self.input.set(text.to_owned(), window, cx);
+        cx.notify();
+    }
+
+    /// Several lines are looked through before they go into a note.
+    fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Entry::Area(state) = &self.input else { return false };
+        let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) else { return false };
+        let Some(own) = secrets::look_through(&text) else { return false };
+        let clean = own.clean.clone();
+        state.update(cx, |state, cx| state.replace(clean, window, cx));
+        self.pasted = Some(own);
+        self.typed(window, cx);
+        true
+    }
+
+    /// Puts what a paste lost where it was, or at the end when that has changed since.
+    fn put_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(own) = self.pasted.take() else { return };
+        let now = self.input.value(cx).to_string();
+        let next = match now.find(&own.clean).filter(|_| !own.clean.is_empty()) {
+            Some(at) => format!("{}{}{}", &now[..at], own.whole, &now[at + own.clean.len()..]),
+            None => [now.trim_end(), &own.whole].join("\n").trim_start().to_owned(),
+        };
+        self.write("Put lines back", &next, window, cx);
     }
 
     fn is_focused(&self, window: &Window, cx: &App) -> bool {
@@ -867,6 +918,21 @@ impl Render for FieldInput {
         let text = self.input.value(cx);
         let document = self.session.read(cx).document();
         let problem = self.ids.first().and_then(|id| self.field.complaint(document, id, &text));
+        let this = cx.entity().downgrade();
+        let told = if focused {
+            None
+        } else {
+            let own = this.clone();
+            secrets::hint("take-out", &text, cx, move |text, window, cx| {
+                let _ = own.update(cx, |this, cx| this.write("Take out a password", &text, window, cx));
+            })
+        };
+        let told = told.or_else(|| {
+            let own = self.pasted.as_ref()?;
+            Some(secrets::pasted(own, cx, move |window, cx| {
+                let _ = this.update(cx, |this, cx| this.put_back(window, cx));
+            }))
+        });
         let bad = Signal::of(cx).bad;
         let (name, mono, bare) = (self.field.label(), self.field.mono(), self.frame == Frame::Bare);
         let input = match &self.input {
@@ -878,11 +944,18 @@ impl Render for FieldInput {
                 .when(problem.is_some(), |el| el.border_color(bad))
                 .into_any_element(),
             Entry::Area(state) => {
-                Textarea::new(state).h(px(72.)).aria_label(name).text_sm().into_any_element()
+                let area = Textarea::new(state).h(px(72.)).aria_label(name).text_sm();
+                let paste = cx.listener(|this, _: &keys_of::Paste, window, cx| {
+                    if this.paste(window, cx) {
+                        cx.stop_propagation();
+                    }
+                });
+                div().capture_action(paste).child(area).into_any_element()
             }
         };
         match self.frame {
             Frame::Labelled => div()
+                .debug_selector(move || format!("field-{name}"))
                 .flex()
                 .flex_col()
                 .gap_1()
@@ -890,7 +963,8 @@ impl Render for FieldInput {
                 .flex_1()
                 .child(eyebrow(self.field.label(), cx))
                 .child(input)
-                .children(problem.map(|p| div().text_xs().text_color(bad).child(p))),
+                .children(problem.map(|p| div().text_xs().text_color(bad).child(p)))
+                .children(told),
             Frame::Bare => {
                 let theme = cx.theme();
                 let (hover, radius) = (theme.input, theme.radius);
@@ -910,6 +984,7 @@ impl Render for FieldInput {
                     .min_w_0()
                     .child(frame)
                     .children(problem.map(|p| div().text_xs().whitespace_nowrap().text_color(bad).child(p)))
+                    .children(told)
             }
         }
     }

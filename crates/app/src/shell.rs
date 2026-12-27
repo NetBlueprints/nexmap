@@ -341,12 +341,11 @@ impl Shell {
     /// Makes a project that opens as what the person set out to make.
     pub fn create_as(
         &mut self,
-        mut document: Document,
+        document: Document,
         making: Option<Making>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        document.leave_out_secrets(None);
         let again = document.clone();
         let then = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
             this.create_as(again.clone(), making, window, cx);

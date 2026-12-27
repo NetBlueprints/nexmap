@@ -30,5 +30,8 @@ pub use looks::Look;
 pub use origin::{MADE_WITH, MADE_WITH_WEB, MadeHere, Origin};
 pub use pictures::{MOST_PICTURES, Picture, TooManyPictures};
 pub use running::{GoesWith, Loose, LooseEnd, Running, far_words};
-pub use secrets::{blank_secrets, is_secret_name, left_out, without_secrets};
+pub use secrets::{
+    Care, Found, Place, Secret, blanked, clear, is_secret_name, left_out, look_like, secrets, secrets_in,
+    without,
+};
 pub use types::*;

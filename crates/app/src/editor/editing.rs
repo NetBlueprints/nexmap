@@ -7,7 +7,7 @@ use gpui_kit::{
     },
     *,
 };
-use nexmap_model::{Id, ObjectContent, Point, Rect};
+use nexmap_model::{Id, ObjectContent, Point, Rect, left_out};
 
 use super::{
     canvas::Canvas,
@@ -60,8 +60,14 @@ impl Canvas {
             Some(blocks) => {
                 let writer = cx.new(|cx| Writer::new(&blocks, Formats::Note, "Note", window, cx));
                 writer.focus_handle(cx).focus(window, cx);
-                let heard = cx.subscribe_in(&writer, window, |this, _, event, window, cx| match event {
+                let heard = cx.subscribe_in(&writer, window, |this, writer, event, window, cx| match event {
                     WriterEvent::Changed => cx.notify(),
+                    WriterEvent::LeftOut => {
+                        let count = writer.read(cx).left_out().map_or(0, |own| own.words.len());
+                        this.session.update(cx, |session, cx| {
+                            session.remark(format!("{} Undo brings them back.", left_out(count)), cx)
+                        });
+                    }
                     WriterEvent::Left => this.finish_editing(true, cx),
                     // Undo takes the words back. Losing them to one key would be worse.
                     WriterEvent::Escaped => {

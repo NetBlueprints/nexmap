@@ -550,3 +550,45 @@ fn a_list_of_devices_with_what_each_is_connected_to_gives_links_too() {
     let link = preview.changes.iter().find(|c| c.label.starts_with("PHN-030")).unwrap();
     assert_eq!(link.label, "PHN-030 ↔ SW-HO-2F");
 }
+
+/// It is named, left out, and comes in when somebody says so.
+#[test]
+fn what_looks_like_a_password_stays_out_until_it_is_ticked() {
+    let csv = "Name;Type;Password;Notes\nsw-3;switch;hunter2;up\nsw-4;switch;hunter2;Hall, admin pw: hunter2\nsw-5;switch;;Password: ask Robin\n";
+    let mut preview = read(csv.as_bytes(), Some("a.csv"), &empty()).unwrap();
+    let told: Vec<&str> = preview.withheld.iter().map(|w| w.words.as_str()).collect();
+    assert_eq!(told, ["Row 2, notes: admin pw: …"]);
+    let notes = |preview: &Preview, name: &str| {
+        let mut doc = empty();
+        preview.apply(&mut doc);
+        named(&doc, name).notes.clone()
+    };
+    assert_eq!(notes(&preview, "sw-4").as_deref(), Some("Hall"));
+    assert_eq!(notes(&preview, "sw-5").as_deref(), Some("Password: ask Robin"));
+    let id = preview.withheld[0].id.clone();
+    preview.keep(&id, true);
+    preview.refresh(&empty());
+    assert!(preview.withheld[0].keep);
+    assert_eq!(notes(&preview, "sw-4").as_deref(), Some("Hall, admin pw: hunter2"));
+
+    // The column itself comes in for nobody who has not asked for it twice.
+    table(&mut preview).set_column(Field::Notes, Some(2));
+    preview.refresh(&empty());
+    assert_eq!(preview.withheld[0].words, "The column \"Password\"");
+    assert!(table(&mut preview).samples(Field::Notes).is_empty());
+    assert_eq!(notes(&preview, "sw-3"), None);
+    let id = preview.withheld[0].id.clone();
+    preview.keep(&id, true);
+    preview.refresh(&empty());
+    assert_eq!(notes(&preview, "sw-3").as_deref(), Some("hunter2"));
+}
+
+#[test]
+fn a_list_as_a_company_has_it_is_read_in_a_moment_and_loses_nothing() {
+    let (_, preview) = import_file(INVENTORY, "devices.csv", &empty());
+    assert_eq!(preview.withheld, []);
+    let line = format!("name,notes\nsw-1,{}\n", "DB_PASS=a1 ".repeat(100_000));
+    let began = std::time::Instant::now();
+    let (doc, _) = import_file(line.as_bytes(), "a.csv", &empty());
+    assert!(began.elapsed().as_secs() < 20 && names(&doc) == ["sw-1"]);
+}

@@ -14,7 +14,7 @@ use nexmap_export::{
     pages::Pages,
     sheet::Paper,
 };
-use nexmap_model::LocationKind;
+use nexmap_model::{LocationKind, look_like};
 use nexmap_plan::{colour::ColourBy, sites::Level};
 use nexmap_running::plan::Arranged;
 
@@ -27,6 +27,9 @@ use super::{
     },
 };
 use crate::ui::{Tone, eyebrow};
+
+/// Lines that look like passwords and are named one by one.
+const SECRETS: usize = 5;
 
 /// Something a label can carry: its id, its name, and where it is switched.
 type Printed = (&'static str, &'static str, fn(&mut Fields) -> &mut bool);
@@ -45,6 +48,27 @@ impl ExportWindow {
             self.ensure_own(window, cx);
         }
         let c = &self.choices;
+        if !self.secrets.is_empty() {
+            let choose = Self::pick(cx, |c, v| c.leave_secrets = Some(v));
+            let more = self.secrets.len().saturating_sub(SECRETS);
+            let own = div()
+                .debug_selector(|| "export-secrets".into())
+                .flex()
+                .flex_col()
+                .gap_1p5()
+                .child(remark(Tone::Warning, look_like(self.secrets.len()), cx))
+                .children(self.secrets.iter().take(SECRETS).map(|w| quiet(w.clone(), cx)))
+                .when(more > 0, |el| el.child(quiet(format!("And {more} more."), cx)))
+                .child(toggle(
+                    "leave-secrets",
+                    "Leave them out of this export",
+                    c.leaves_secrets(),
+                    cx,
+                    choose,
+                ))
+                .child(quiet("Your project stays as it is. Not every password can be recognised.", cx));
+            out.push(field("Passwords", own, cx).into_any_element());
+        }
         let page = kind == Kind::Pdf
             || kind == Kind::InstallPacket
             || (matches!(kind, Kind::RackDrawing | Kind::Plan) && c.rack_picture == RackPicture::Pdf);

@@ -9,9 +9,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use nexmap_engine::iface;
 use nexmap_model::{Device, DeviceType, Id, Interface, Link};
 
-use super::{
-    Command, NAMELESS, address, clean, is_host_mac, lines, mac, mentions_secret, prompt, short_name, unquote,
-};
+use super::{Command, NAMELESS, address, clean, is_host_mac, lines, mac, prompt, short_name, unquote};
 use crate::{
     kinds::{Capabilities, decide_type, vendor},
     limits,
@@ -574,7 +572,7 @@ impl Reader {
             if entry.model.is_empty() {
                 entry.model = tidy(seen.model, limits::MAX_NAME);
             }
-            if entry.about.is_empty() && !mentions_secret(seen.about) {
+            if entry.about.is_empty() {
                 entry.about = tidy(seen.about, 300);
             }
             if entry.chassis.is_none() {

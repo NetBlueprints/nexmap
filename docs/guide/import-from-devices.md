@@ -61,7 +61,7 @@ If your design says something else, that is a **Conflict**. It is not ticked. Ti
 
 ## Passwords and keys
 
-NexMap reads a configuration line by line and takes only what is listed above. Passwords, keys and all the rest are dropped as they are read. They never reach your design or the disk.
+NexMap reads a configuration line by line and takes only what is listed above. Lines that set passwords, keys and communities are not among it. Somebody may have written a password into a description or the name of a VLAN. What NexMap recognises there is left out and named, and you can tick it to keep it. It cannot recognise every one, so look the descriptions over: see [Passwords in a design](privacy.md#passwords-in-a-design).
 
 ## What to expect
 

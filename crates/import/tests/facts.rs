@@ -171,11 +171,18 @@ enable secret 5 HIDDENl
     let (doc, preview) = import(config, &empty());
     assert_eq!(names(&doc), ["sw1", "sw2"]);
     assert_eq!(port(named(&doc, "sw1"), "Gi1/0/2").notes.as_deref(), Some("Lobby screen"));
-    assert_eq!(vlans(&doc), [(20, "VLAN 20")]);
+    assert_eq!(vlans(&doc), [(20, "guest")]);
+    assert!(!format!("{doc:?}").contains("HIDDEN"));
+    // Two may still be ticked. Nothing else of them was read, and what is shown has none.
     let everything = stored(&doc, &preview);
-    let at = everything.find("HIDDEN").map(|i| &everything[i.saturating_sub(80)..i + 10]);
-    assert_eq!(at, None);
-    assert!(said(&preview, "2 descriptions or names were left out for looking like a password"));
+    for letter in "abcdefgikl".chars() {
+        assert!(!everything.contains(&format!("HIDDEN{letter}")), "{letter}");
+    }
+    let shown: Vec<String> =
+        preview.changes.iter().map(|c| format!("{} {:?} {}", c.label, c.from, c.to)).collect();
+    assert!(!format!("{shown:?}{:?}{:?}", preview.notes, preview.withheld).contains("HIDDEN"));
+    let told: Vec<&str> = preview.withheld.iter().map(|w| w.words.as_str()).collect();
+    assert_eq!(told, ["sw1, Gi1/0/1, notes: password …", "VLAN 20, name: psk …"]);
 }
 
 #[test]

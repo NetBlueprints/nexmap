@@ -38,6 +38,7 @@ use crate::{
     assets::icon,
     logo,
     motion::{Beat, Mark, MarkLook, MotionExt as _, dims},
+    secrets,
     store::{Changed, Store},
     theme::Signal,
     ui::{Tone, badge, eyebrow},
@@ -137,11 +138,15 @@ impl Drawer {
         let mut events = vec![
             cx.subscribe(&client, |this, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                    secrets::left_field(&this.client.read(cx).value(), cx);
                     this.keep_words(cx);
                 }
             }),
             cx.subscribe(&notes, |this, _, event: &InputEvent, cx| match event {
-                InputEvent::Blur => this.keep_words(cx),
+                InputEvent::Blur => {
+                    secrets::left_field(&this.notes.read(cx).value(), cx);
+                    this.keep_words(cx);
+                }
                 InputEvent::Change => {
                     this.typed = true;
                     this.pausing = cx.spawn(async move |this, cx| {
@@ -157,6 +162,7 @@ impl Drawer {
                     let title = input.read(cx).value().trim().to_owned();
                     if !title.is_empty() {
                         input.update(cx, |input, cx| input.set_value("", window, cx));
+                        secrets::left_field(&title, cx);
                         let id = this.project.id.clone();
                         this.tell(window, cx, move |home, _, cx| home.add_task(id, title, cx));
                     }
@@ -452,6 +458,9 @@ impl Drawer {
             {
                 let title = input.read(cx).value().trim().to_owned();
                 if !title.is_empty() {
+                    if title != task.title {
+                        secrets::left_field(&title, cx);
+                    }
                     let after = Task { title, ..task.clone() };
                     this.tell(window, cx, move |home, _, cx| {
                         home.save_task(Said::quietly("Task renamed"), task, after, cx);
@@ -922,11 +931,27 @@ impl Drawer {
                                 .child(eyebrow("Notes", cx))
                                 .when(self.typed, |el| el.child(quiet("Saving\u{2026}", cx))),
                         )
-                        .child(Textarea::new(&self.notes).h(px(104.)).aria_label("Notes")),
+                        .child(Textarea::new(&self.notes).h(px(104.)).aria_label("Notes"))
+                        .children(self.notes_hint(window, cx)),
                 )
                 .child(self.render_milestones(&clock, window, cx))
             })
             .into_any_element()
+    }
+
+    /// A quiet line where the notes hold what looks like a password.
+    fn notes_hint(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
+        if self.notes.focus_handle(cx).is_focused(window) {
+            return None;
+        }
+        let this = cx.entity().downgrade();
+        let text = self.notes.read(cx).value();
+        secrets::hint("take-out-notes", &text, cx, move |text, window, cx| {
+            let _ = this.update(cx, |this, cx| {
+                this.notes.update(cx, |notes, cx| notes.set_value(text, window, cx));
+                this.keep_words(cx);
+            });
+        })
     }
 
     fn render_milestones(
@@ -1240,6 +1265,19 @@ impl Drawer {
                 icon_button(key("task-more", &id), Icon::More, "More")
                     .dropdown_menu_with_anchor(Anchor::TopRight, more),
             );
+        let below = below.or_else(|| {
+            let (home, own) = (self.home.clone(), task.clone());
+            let hint = secrets::hint(key("take-out", &task.id), &task.title, cx, move |title, _, cx| {
+                let title = title.trim().to_owned();
+                // A task has a name, whatever else it loses.
+                let title = if title.is_empty() { "A task without its password".into() } else { title };
+                let (before, after) = (own.clone(), Task { title, ..own.clone() });
+                let _ = home.update(cx, |home, cx| {
+                    home.save_task(Said::quietly("Task renamed"), before, after, cx);
+                });
+            });
+            hint.map(|line| line.id("task-hint"))
+        });
         div().flex().flex_col().child(row).children(below.map(|line| line.pl(px(38.)).pb_2()))
     }
 

@@ -408,6 +408,8 @@ pub struct Table {
     cut: bool,
     /// Ports that a list of cables names and the design does not have are made.
     pub make_ports: bool,
+    /// Columns under a title such as "Password" are read as well, once somebody has said so.
+    pub keep_secrets: bool,
     /// Something to say about where the rows are from.
     pub(crate) note: Option<String>,
 }
@@ -425,20 +427,23 @@ impl Table {
             return Err(ImportError::NoHeadings);
         }
         let headings: Vec<String> = cells.remove(0).iter().map(|h| tidy(h, limits::MAX_NAME)).collect();
-        // What stands under "Password" is let go at once, whatever it is matched to.
-        let secret: Vec<usize> = (0..headings.len()).filter(|i| is_secret_name(&headings[*i])).collect();
-        for (_, cell) in
-            cells.iter_mut().flat_map(|r| r.iter_mut().enumerate()).filter(|(i, _)| secret.contains(i))
-        {
-            cell.clear();
-        }
         let cut = cells.len() > limits::MAX_ROWS;
         cells.truncate(limits::MAX_ROWS);
         // Exports put a quote mark before what a spreadsheet would take for a formula.
         cells.iter_mut().flatten().filter(|c| c.contains('\'')).for_each(|c| *c = read_cell(c.trim_start()));
         let kind = TableKind::detect(&headings);
         let columns = guess_columns(kind, &headings);
-        Ok(Self { kind, delimiter, headings, rows: cells, columns, cut, make_ports: false, note: None })
+        Ok(Self {
+            kind,
+            delimiter,
+            headings,
+            rows: cells,
+            columns,
+            cut,
+            make_ports: false,
+            keep_secrets: false,
+            note: None,
+        })
     }
 
     /// A table made from the ports in a file of another kind.
@@ -447,7 +452,17 @@ impl Table {
         let columns = guess_columns(TableKind::Ports, &headings);
         let headings = headings.into();
         let kind = TableKind::Ports;
-        Self { kind, delimiter: ',', headings, rows, columns, cut, make_ports: false, note: None }
+        Self {
+            kind,
+            delimiter: ',',
+            headings,
+            rows,
+            columns,
+            cut,
+            make_ports: false,
+            keep_secrets: false,
+            note: None,
+        }
     }
 
     pub fn kind(&self) -> TableKind {
@@ -509,9 +524,23 @@ impl Table {
         columns.filter(|(i, _)| !used.contains(i) && holds(*i)).map(|(_, h)| h.as_str()).collect()
     }
 
+    fn is_secret(&self, column: usize) -> bool {
+        self.headings.get(column).is_some_and(|h| is_secret_name(h))
+    }
+
+    /// Titles such as "Password" of columns that somebody has matched to a field.
+    pub(crate) fn secret_columns(&self) -> impl Iterator<Item = &str> {
+        let used = self.kind.fields().filter_map(|f| self.column(f)).filter(|c| self.is_secret(*c));
+        used.map(|c| self.headings[c].as_str())
+    }
+
     /// The raw cell, trimmed; `None` when it is blank or not matched to a column.
     fn cell<'a>(&self, row: &'a [String], field: Field) -> Option<&'a str> {
-        let cell = row.get(self.column(field)?)?.trim();
+        let column = self.column(field)?;
+        if !self.keep_secrets && self.is_secret(column) {
+            return None;
+        }
+        let cell = row.get(column)?.trim();
         (!cell.is_empty()).then_some(cell)
     }
 

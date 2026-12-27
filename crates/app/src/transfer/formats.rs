@@ -30,7 +30,7 @@ use nexmap_export::{
     sheet::{Page, Paper},
     viewer,
 };
-use nexmap_model::{Document, Id, Logos, Projection, to_json};
+use nexmap_model::{Care, Document, Id, Logos, Projection, to_json};
 use nexmap_plan::{
     colour::ColourBy,
     redact::{Dropped, RedactOptions, redact},
@@ -330,6 +330,8 @@ impl LabelChoices {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Choices {
     pub kind: Kind,
+    /// Whether lines that look like passwords are left out. `None` goes by the kind.
+    pub leave_secrets: Option<bool>,
     pub reach: Reach,
     pub selection: HashSet<Id>,
     pub picture: Picture,
@@ -381,6 +383,7 @@ impl Default for Choices {
     fn default() -> Self {
         Self {
             kind: Kind::Diagram,
+            leave_secrets: None,
             reach: Reach::All,
             selection: HashSet::new(),
             picture: Picture::Png,
@@ -445,6 +448,13 @@ const PREVIEW: f64 = 1600.;
 const ROWS: usize = 500;
 
 impl Choices {
+    /// What goes to other people leaves out lines that look like passwords, unless somebody
+    /// says otherwise. The project itself stays as it is.
+    pub fn leaves_secrets(&self) -> bool {
+        let shared = matches!(self.kind, Kind::Viewer | Kind::Documentation | Kind::SafeCopy);
+        self.leave_secrets.unwrap_or(shared)
+    }
+
     /// The reach that this kind honours. One it does not have means all.
     pub fn covers(&self) -> Reach {
         match (self.kind.reach(), &self.reach) {
@@ -675,6 +685,8 @@ fn racked(reach: &Reach) -> RackScope<'_> {
 
 /// Makes the finished file.
 pub fn make(whole: &Document, choices: &Choices) -> Result<Export, String> {
+    let clean = choices.leaves_secrets().then(|| whole.without_secrets(Care::Plain));
+    let whole = clean.as_ref().unwrap_or(whole);
     let bare = choices.bare(whole);
     let design = bare.as_ref().unwrap_or(whole);
     let reach = choices.covers();
@@ -911,6 +923,8 @@ fn rack_page(design: &Document, choices: &Choices) -> Result<(Shown, Option<f32>
 
 /// Makes what is shown before the file is saved.
 pub fn view(whole: &Document, choices: &Choices) -> Result<View, String> {
+    let clean = choices.leaves_secrets().then(|| whole.without_secrets(Care::Plain));
+    let whole = clean.as_ref().unwrap_or(whole);
     let bare = choices.bare(whole);
     let design = bare.as_ref().unwrap_or(whole);
     if let Some((title, hint)) = choices.nothing(design) {

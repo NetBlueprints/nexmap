@@ -14,13 +14,12 @@ use nexmap_engine::{
 };
 
 use super::{
-    Command, NAMELESS, address, clean, holds_secret, is_host_mac, lines, mac, mentions_secret, prompt,
-    same_host, short_name,
+    Command, NAMELESS, address, clean, holds_secret, is_host_mac, lines, mac, prompt, same_host, short_name,
 };
 use crate::{
     kinds::vendor,
     limits,
-    text::{Notes, count, pattern, same_text, short, starts_like, thousands, tidy},
+    text::{Notes, pattern, same_text, short, starts_like, thousands, tidy},
 };
 
 /// How far a value can be trusted.
@@ -307,7 +306,6 @@ struct Reader {
     arista: AristaHeading,
     dropped_devices: usize,
     macs: usize,
-    secrets: usize,
     /// What is left of [`MAX_EXPANDED`].
     room: usize,
 }
@@ -332,7 +330,6 @@ fn read_lines(text: &str) -> Reader {
         arista: AristaHeading::None,
         dropped_devices: 0,
         macs: 0,
-        secrets: 0,
         room: MAX_EXPANDED,
     };
     let mut banner: Option<(String, usize)> = None;
@@ -512,10 +509,6 @@ impl Reader {
     }
 
     fn set_description(&mut self, place: usize, text: &str, source: Command, trust: Trust) {
-        if mentions_secret(text) {
-            self.secrets += 1;
-            return;
-        }
         let Some(text) = short(text) else { return };
         let Some(port) = self.port_mut(place) else { return };
         let (old, what) = (port.description.take(), format!("{} description", port.name));
@@ -582,9 +575,7 @@ impl Reader {
     }
 
     fn add_vlan(&mut self, vlan: u16, name: &str) {
-        let secret = mentions_secret(name);
-        self.secrets += usize::from(secret);
-        let name = if secret { String::new() } else { tidy(name, limits::MAX_NAME) };
+        let name = tidy(name, limits::MAX_NAME);
         if let Some(session) = self.session().filter(|_| !LEGACY_VLANS.contains(&vlan)) {
             let have = session.vlans.entry(vlan).or_default();
             if !name.is_empty() {
@@ -1036,10 +1027,6 @@ impl Reader {
         if disagreements.len() > 20 {
             notes
                 .add(format!("{} more values differ between commands.", thousands(disagreements.len() - 20)));
-        }
-        if self.secrets > 0 {
-            let left_out = count(self.secrets, "description or name was", "descriptions or names were");
-            notes.add(format!("{left_out} left out for looking like a password."));
         }
         if self.room == 0 {
             notes.add("The ranges of ports and VLANs add up to too many to read, so the last of them were left out.");

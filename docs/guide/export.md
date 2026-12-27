@@ -108,6 +108,10 @@ For the person at the rack: the drawing of each rack, room by room if you use [r
 
 ## Data
 
+### Lines that look like passwords
+
+If your design holds lines that look like passwords, the export window says how many, and where. **Leave them out of this export** is on for the interactive page, the documentation and the safe copy, and off for the rest. Your project stays as it is. NexMap [cannot recognise every one](privacy.md#passwords-in-a-design), so look a page over before you share it.
+
 ### Lists for a spreadsheet
 
 These are CSV files. They open in any spreadsheet.

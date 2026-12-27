@@ -67,7 +67,9 @@ Your whole network on one page, what runs on it, and what helps most.
 - A device with a link of the type PoE stops with the switch that feeds it.
 - **Add a subnet** offers one for the first VLAN that has none, numbered like the others.
 - The search for devices knows more words, such as fibre modem, coordinator, hypervisor and dock.
-- **What looks like a password** in notes, typed lists and imported tables is left out, and NexMap says so.
+- **Lines that look like passwords** are left out of what you paste or import, and named so that you can keep
+  them. What you type yourself is never changed: a quiet line says so when it looks like one, and the export
+  window can leave such lines out. NexMap cannot recognise every one, so look a page over before you share it.
 - "DHCP" as an address is no fault any more.
 - In an empty library, the third way to start no longer runs out of a window of usual size.
 - Moving about with hundreds of devices selected is two times as fast.

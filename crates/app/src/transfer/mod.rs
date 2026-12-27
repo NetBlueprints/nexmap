@@ -36,7 +36,7 @@ use nexmap_export::{Export, progress::Progress};
 use nexmap_model::{Document, Id};
 
 pub use export::{ExportEvent, ExportWindow, Job, Outcome, Start};
-pub use formats::{Drawn, Kind, Picture, Reach, StockPick, View};
+pub use formats::{Choices, Drawn, Kind, Picture, Reach, StockPick, View};
 pub(crate) use formats::{Shown, preview};
 pub use import::{ImportEvent, ImportWindow};
 pub use password::{PasswordEvent, PasswordWindow};
@@ -45,6 +45,11 @@ pub(crate) use save::no_dialog;
 pub(crate) use save::{guard, read as read_bytes, with_ending, write as write_file};
 #[cfg(feature = "frames")]
 pub use shots::shots;
+
+/// Makes the file that somebody has chosen.
+pub fn make_as(design: &Document, choices: &Choices) -> Result<Export, String> {
+    formats::make(design, choices)
+}
 
 /// Makes one kind of file with the usual choices.
 pub fn make(design: &Document, kind: Kind) -> Result<Export, String> {

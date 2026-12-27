@@ -1,0 +1,713 @@
+//! The words around a secret: what announces one, and what only speaks of one.
+
+/// How sure a name is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Name {
+    /// "password", "Wi-Fi password", "api key".
+    Strong,
+    /// The name of a setting, such as `DB_PASSWORD` or `API_KEY`. What follows is its value.
+    Setting,
+    /// It may well be something else, as "pass", "WPA2" and "community" are.
+    Weak,
+}
+
+const PASSWORD: &[&str] = &[
+    "password",
+    "passwd",
+    "pwd",
+    "pw",
+    "pswd",
+    "passphrase",
+    "passcode",
+    "passwort",
+    "kennwort",
+    "wachtwoord",
+    "motdepasse",
+    "mdp",
+    "contrasena",
+    "contraseña",
+    "senha",
+    "parola",
+    "hasło",
+    "haslo",
+    "heslo",
+    "lösenord",
+    "adgangskode",
+    "salasana",
+    "пароль",
+    "パスワード",
+    "密码",
+    "psk",
+    "secret",
+    "token",
+    "apikey",
+    "bearer",
+    "credentials",
+    "credential",
+    "creds",
+    "requirepass",
+    "psksecret",
+    "clave",
+    "zugangsdaten",
+    "phash",
+    "p/w",
+];
+/// Compact names of settings.
+const JOINED: &[&str] =
+    &["privatekey", "presharedkey", "secretkey", "accesskey", "sharedkey", "sharedsecret"];
+/// A key is a secret when such a word stands before it.
+const KEYS: &[&str] = &[
+    "api",
+    "private",
+    "preshared",
+    "shared",
+    "secret",
+    "access",
+    "auth",
+    "encryption",
+    "signing",
+    "wpa",
+    "wpa2",
+    "wpa3",
+    "wep",
+    "wifi",
+    "fi",
+    "wlan",
+    "radius",
+    "tacacs",
+    "luks",
+    "borg",
+    "bitlocker",
+    "recovery",
+    "license",
+    "licence",
+    "isakmp",
+    "locker",
+];
+/// Those of a kind that people also write down on purpose.
+const LOOSE_KEYS: &[&str] = &["access", "recovery", "license", "licence", "encryption", "signing", "shared"];
+/// What begins like one and is none.
+const HARMLESS: &[&str] = &[
+    "file",
+    "path",
+    "length",
+    "policy",
+    "manager",
+    "managers",
+    "reset",
+    "expiry",
+    "store",
+    "vault",
+    "safe",
+    "url",
+    "name",
+    "type",
+    "change",
+    "changes",
+    "rotation",
+    "portal",
+    "server",
+    "login",
+    "authentication",
+    "protected",
+    "less",
+    "field",
+    "prompt",
+    "ring",
+    "bucket",
+    "lab",
+    "door",
+    "santa",
+    "garden",
+    "command",
+    "id",
+    "ids",
+    "size",
+    "count",
+    "hint",
+    "enabled",
+    "ttl",
+    "lifetime",
+];
+
+/// Commands that say what the next word is.
+pub const KEYWORDS: &[&str] = &[
+    "plain-text-password-value",
+    "password",
+    "passwd",
+    "pwd",
+    "pw",
+    "pswd",
+    "pass",
+    "passphrase",
+    "passcode",
+    "passwort",
+    "kennwort",
+    "contrasena",
+    "contraseña",
+    "secret",
+    "token",
+    "apikey",
+    "psk",
+    "psksecret",
+    "key-string",
+    "pre-shared-key",
+    "authentication-key",
+    "wpa2",
+    "wpa3",
+    "plaintext",
+    "ciphertext",
+    "irreversible-cipher",
+    "phrase",
+    "aws",
+];
+/// What may stand between the two.
+pub const FILL: &[&str] = &[
+    "enc",
+    "sha",
+    "sha1",
+    "sha256",
+    "md5",
+    "aes",
+    "ascii",
+    "ascii-text",
+    "cipher",
+    "ciphertext",
+    "simple",
+    "plaintext",
+    "irreversible-cipher",
+    "read",
+    "local",
+    "hash",
+    "priv",
+    "word",
+    "for",
+    "the",
+    "root",
+    "nas",
+    "authentication",
+];
+/// First words of lines in the configuration of a switch, a router or a firewall.
+const CONFIG: &[&str] = &[
+    "enable",
+    "username",
+    "snmp-server",
+    "snmp-agent",
+    "set",
+    "neighbor",
+    "line",
+    "vtp",
+    "crypto",
+    "radius-server",
+    "tacacs-server",
+    "radius",
+    "tacacs",
+    "ntp",
+    "ip",
+    "standby",
+    "local-user",
+    "key-string",
+    "pre-shared-key",
+    "ikev1",
+    "wpa-psk",
+    "wpa-passphrase",
+    "encrypted-password",
+    "authentication-key",
+    "user",
+    "no",
+];
+const CONFIG_WORDS: &[&str] = &[
+    "ro",
+    "rw",
+    "any",
+    "all",
+    "algorithm",
+    "name",
+    "address",
+    "level",
+    "privilege",
+    "config",
+    "chain",
+    "manager",
+    "generate",
+    "encryption",
+    "admin",
+    "version",
+    "server",
+    "on",
+    "off",
+    "enable",
+    "none",
+    "traps",
+    "community",
+];
+
+pub fn is_key_kind(word: &str) -> bool {
+    KEYS.contains(&word) && !matches!(word, "access" | "shared" | "encryption" | "signing")
+        || matches!(word, "wi-fi" | "pre-shared" | "access" | "encryption")
+}
+
+pub fn is_config(line: &str) -> bool {
+    let mut words = line.split_whitespace();
+    let first = words.next().unwrap_or_default();
+    let second = words.next().unwrap_or_default();
+    if matches!(first, "user" | "ip" | "line" | "set" | "no" | "radius") {
+        // These begin a sentence as well.
+        return matches!(
+            second,
+            "snmp"
+                | "system"
+                | "security"
+                | "password"
+                | "passwd"
+                | "passphrase"
+                | "psksecret"
+                | "secret"
+                | "auth-pwd"
+                | "private-key"
+                | "ospf"
+                | "mgtuser"
+                | "shared"
+                | "vty"
+                | "admin"
+                | "enable"
+        );
+    }
+    first == "password" && second == "manager"
+        || CONFIG.contains(&first) && !second.ends_with([':', ',', '.'])
+}
+
+pub fn is_config_word(word: &str) -> bool {
+    CONFIG_WORDS.contains(&word)
+}
+
+pub fn has_words(text: &str) -> bool {
+    text.chars().any(char::is_alphanumeric)
+}
+
+/// The words of a name, as `dbPassword`, `DB_PASSWORD` and "db password" have the same two.
+fn words(name: &str) -> Vec<String> {
+    let mut out = vec![String::new()];
+    let mut small = false;
+    for c in name.chars().take(120) {
+        if !c.is_alphanumeric() {
+            out.push(String::new());
+            small = false;
+            continue;
+        }
+        if c.is_uppercase() && small {
+            out.push(String::new());
+        }
+        small = c.is_lowercase();
+        if let Some(last) = out.last_mut() {
+            last.extend(c.to_lowercase());
+        }
+    }
+    out.retain(|w| !w.is_empty());
+    out
+}
+
+/// What a name announces, if it announces a secret.
+pub fn name_of(name: &str) -> Option<Name> {
+    let name = name.trim().trim_matches(['"', '\'', '`', '*', '[', '{', '(', '<', '-', '•', '#']);
+    if name.is_empty() || name.len() > 400 {
+        return None;
+    }
+    // "password (admin)", "password[root]"
+    let name = match name.find(['(', '[']) {
+        Some(at) if at > 0 => name[..at].trim_end(),
+        _ => name,
+    };
+    // "Password for the NAS upstairs"
+    let lower = name.to_lowercase();
+    let name = match lower.find(" for ").or_else(|| lower.find(" of ")) {
+        Some(at) if name.is_char_boundary(at) => &name[..at],
+        _ => name,
+    };
+    if matches!(lower.as_str(), "p/w" | "mot de passe") || lower.ends_with(" mot de passe") {
+        return Some(Name::Strong);
+    }
+    let spaced = name.contains(char::is_whitespace);
+    let setting = !spaced
+        && (name.contains(['_', '-', '.'])
+            || name.chars().any(char::is_lowercase) && name.chars().skip(1).any(char::is_uppercase));
+    let mut all = words(name);
+    // `DB_PASS1`, `password2` and `SESSION_SECRET_1`
+    if all.len() > 1
+        && all.last().is_some_and(|w| w.chars().all(|c| c.is_ascii_digit()))
+        && setting
+        && name.contains('_')
+    {
+        all.pop();
+    }
+    let last = all.last()?.clone();
+    let trimmed = last.trim_end_matches(|c: char| c.is_ascii_digit());
+    let last = if last.starts_with("wpa") || trimmed.len() < 4 { last.as_str() } else { trimmed };
+    if HARMLESS.contains(&last) && !(setting && last == "hash") {
+        return None;
+    }
+    let before = all.len().checked_sub(2).map(|i| all[i].as_str()).unwrap_or_default();
+    let upper = setting && name.contains('_');
+    if last == "authorization" || last == "cookie" && !spaced {
+        return Some(Name::Weak);
+    }
+    // "Change the password: Robin" and "First pass: done" speak of something else.
+    let first = all.first().map(String::as_str).unwrap_or_default();
+    if spaced
+        && matches!(
+            first,
+            "change"
+                | "changed"
+                | "rotate"
+                | "renew"
+                | "reset"
+                | "forgot"
+                | "ask"
+                | "new"
+                | "old"
+                | "no"
+                | "without"
+                | "move"
+        )
+    {
+        return None;
+    }
+    if PASSWORD.contains(&last)
+        || last.len() > 8
+            && (last.ends_with("password") || last.ends_with("passwd") || last.ends_with("passwort"))
+    {
+        let vague = matches!(
+            last,
+            "secret"
+                | "token"
+                | "bearer"
+                | "clave"
+                | "parola"
+                | "credentials"
+                | "credential"
+                | "creds"
+                | "zugangsdaten"
+        );
+        // "Hardware token: YubiKey5" and "Client secret rotated"
+        if matches!(last, "token" | "bearer")
+            && matches!(before, "hardware" | "rsa" | "security" | "access" | "backhaul")
+            && !setting
+        {
+            return Some(Name::Weak);
+        }
+        return Some(match (setting, vague) {
+            (true, _) => Name::Setting,
+            (_, true) if last == "bearer" => Name::Weak,
+            _ => Name::Strong,
+        });
+    }
+    if JOINED.contains(&last) {
+        return Some(Name::Setting);
+    }
+    if last == "pass"
+        && setting
+        && !name.contains('_')
+        && !matches!(before, "db" | "user" | "root" | "admin" | "auth" | "smtp")
+    {
+        return None;
+    }
+    if last == "pass" {
+        let known =
+            matches!(before, "" | "db" | "user" | "root" | "admin" | "wifi" | "fi" | "require" | "sudo");
+        return if setting {
+            Some(Name::Setting)
+        } else {
+            known.then_some(Name::Weak).map(|n| if before.is_empty() { n } else { Name::Strong })
+        };
+    }
+    if matches!(last, "key" | "keys") && last == "key" {
+        if upper {
+            let harmless = matches!(
+                before,
+                "primary" | "foreign" | "sort" | "public" | "host" | "partition" | "row" | "cache"
+            );
+            return (!harmless).then_some(Name::Setting);
+        }
+        if KEYS.contains(&before) {
+            let is_pre = lower.contains("pre-shared") || lower.contains("bitlocker") && before == "locker";
+            let loose = !is_pre
+                && LOOSE_KEYS.contains(&before)
+                && !setting
+                && !(before == "access" && all.iter().any(|w| w == "secret"));
+            return Some(if loose { Name::Weak } else { Name::Strong });
+        }
+        return None;
+    }
+    if last == "schlüssel" {
+        return Some(Name::Strong);
+    }
+    if last == "community" {
+        return (before == "snmp" || all.len() == 1).then_some(Name::Weak);
+    }
+    if matches!(last, "wpa" | "wpa2" | "wpa3" | "wep" | "luks" | "snmp" | "pin") && all.len() == 1 {
+        return Some(Name::Weak);
+    }
+    if matches!(last, "phrase" | "codes") && matches!(before, "seed" | "recovery" | "backup") {
+        return Some(Name::Weak);
+    }
+    if upper
+        && (last == "auth"
+            || last == "salt"
+            || last == "base" && before == "key"
+            || last == "hash" && before == "password")
+        || setting && last == "hash" && before == "password"
+    {
+        return Some(Name::Setting);
+    }
+    if setting && last == "auth" && name.starts_with(['X', 'x']) || last == "pwd" {
+        return Some(Name::Setting);
+    }
+    None
+}
+
+/// Whether a word is none that people say: letters and digits mixed, or signs in it.
+pub fn is_odd(word: &str) -> bool {
+    let word = word.trim_matches(['"', '\'', '`', ',', ';', '(', ')', '.', '*']);
+    let count = word.chars().take(200).count();
+    if count < 4 {
+        return false;
+    }
+    let digits = word.chars().filter(char::is_ascii_digit).count();
+    let letters = word.chars().filter(|c| c.is_alphabetic()).count();
+    let signs = word
+        .chars()
+        .filter(|c| !c.is_alphanumeric() && !matches!(c, '-' | '/' | '\'' | '’' | '.' | ',' | ':' | '_'))
+        .count();
+    if signs > 0 {
+        return !word.contains("://")
+            && !(word.contains('@') && word.contains('.') && digits == 0)
+            && !word.starts_with(['+', '#'])
+            && letters + digits > 0;
+    }
+    if digits == 0 {
+        return false;
+    }
+    if letters == 0 {
+        // 4711 is one, and 2025-12-01, 10.0.0.1 and 5 are none.
+        return digits >= 4 && !word.contains(['-', '.', ':', '/', ',']);
+    }
+    let lower = word.to_lowercase();
+    // "vault-01", "5GHz", "802.1X", "KeePass2" and "SHA256:"
+    let known = [
+        "1password",
+        "keepass",
+        "yubikey",
+        "sha256",
+        "sha512",
+        "sha1",
+        "sha2",
+        "md5",
+        "ed25519",
+        "rsa",
+        "wpa",
+        "802.",
+        "vault",
+        "ldap",
+        "eap",
+        "v1",
+        "v2c",
+        "v3",
+        "ipsec",
+        "aes",
+        "8-psk",
+        "wlan",
+        "x509",
+        "radius",
+    ];
+    if known.iter().any(|k| lower.starts_with(k)) {
+        return false;
+    }
+    let lead =
+        word.trim_start_matches(|c: char| c.is_ascii_digit() || matches!(c, '.' | ',' | '-' | '×' | 'x'));
+    if lead.len() < word.len() && lead.len() <= 7 && lead.chars().all(|c| c.is_alphabetic() || c == '/') {
+        return false;
+    }
+    // A name and a number, as machines and places have.
+    let tail = word.trim_end_matches(|c: char| c.is_ascii_digit());
+    if let Some(name) = tail.strip_suffix(['-', '_'])
+        && word.len() - tail.len() <= 3
+        && name.chars().all(|c| c.is_alphabetic())
+    {
+        return false;
+    }
+    // Parts with strokes between them, as a licence or a circuit has.
+    let parts: Vec<&str> = word.split('-').collect();
+    if parts.len() >= 3
+        && parts
+            .iter()
+            .all(|p| p.len() <= 6 && p.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()))
+    {
+        return false;
+    }
+    // "1a:2b:3c" is an address of a card.
+    word.split([':', '-']).any(|p| p.len() != 2) || word.len() < 14
+}
+
+/// Names of one word that are plain enough with a word after them that nobody says.
+pub fn is_plain_weak(name: &str) -> bool {
+    matches!(name.to_lowercase().as_str(), "pass" | "authorization" | "cookie")
+}
+
+/// Capitals in the middle of a word, as nobody writes them.
+pub fn is_mixed(word: &str) -> bool {
+    let letters = word.chars().all(char::is_alphabetic) && word.chars().take(60).count() > 5;
+    let capitals = word.chars().filter(|c| c.is_uppercase()).count();
+    letters && capitals > 1 && capitals < word.chars().count() && !is_keeper(word)
+}
+
+/// Programs that keep passwords.
+pub fn is_keeper(word: &str) -> bool {
+    let word = word.to_lowercase();
+    ["1password", "keepass", "lastpass", "enpass", "nordpass", "passbolt", "proton", "vault", "bitwarden"]
+        .iter()
+        .any(|k| word.starts_with(k))
+}
+
+/// What stands for a secret or says that there is none.
+pub fn is_harmless_value(value: &str) -> bool {
+    let bare = value.trim().trim_matches(['"', '\'', '`', '.', ',', ';', '(', ')', '[', ']', '{', '}']);
+    const NOTHING: &[&str] = &[
+        "none",
+        "no",
+        "yes",
+        "true",
+        "false",
+        "null",
+        "unknown",
+        "required",
+        "changed",
+        "unchanged",
+        "default",
+        "tbd",
+        "todo",
+        "n/a",
+        "ask",
+        "unset",
+        "empty",
+        "blank",
+        "removed",
+        "hidden",
+        "redacted",
+        "disabled",
+        "enabled",
+        "off",
+        "on",
+        "secret",
+        "password",
+        "public",
+        "private",
+        "optional",
+        "same",
+        "not",
+    ];
+    bare.is_empty()
+        || bare.chars().all(|c| matches!(c, '*' | '•' | '…' | '.' | 'x' | 'X' | '?' | '-' | '_'))
+        || NOTHING.contains(&bare.to_lowercase().as_str())
+        || value.contains("${")
+        || value.contains("{{")
+        || value.trim_matches(['"', '\'']).starts_with('$')
+            && value.trim_matches(['"', '\'', '$']).chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            && !value.trim_matches(['"', '\'', '$']).is_empty()
+        || value.trim_matches(['"', '\'']).starts_with('!')
+            && value.trim_start_matches(['"', '\'', '!']).chars().all(|c| c.is_ascii_lowercase())
+        || value.trim().starts_with('<') && value.trim().ends_with('>')
+        || bare.starts_with("/run/")
+        || bare.starts_with("/etc/")
+}
+
+/// Whether what follows says where a secret is, who has it, or what is to be done.
+pub fn says_where(first: &str) -> bool {
+    const WHERE: &[&str] = &[
+        "in", "see", "ask", "at", "on", "is", "are", "kept", "stored", "under", "from", "with", "the",
+        "same", "not", "never", "behind", "only", "by", "for", "known", "written", "every", "changes",
+        "rotated", "expires", "no", "none", "bei", "im", "siehe", "steht", "beim", "en", "de", "letter",
+    ];
+    WHERE.contains(&first.to_lowercase().as_str())
+}
+
+/// Tokens that say by their form what they are, and how they begin.
+pub fn is_shape(word: &str) -> Option<&'static str> {
+    if word.len() < 12 {
+        return None;
+    }
+    let of = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.');
+    const HEADS: &[(&str, usize, &str)] = &[
+        ("ghp_", 20, "ghp_…"),
+        ("gho_", 20, "gho_…"),
+        ("ghu_", 20, "ghu_…"),
+        ("ghs_", 20, "ghs_…"),
+        ("ghr_", 20, "ghr_…"),
+        ("github_pat_", 20, "github_pat_…"),
+        ("glpat-", 16, "glpat-…"),
+        ("glrt-", 16, "glrt-…"),
+        ("sk_live_", 16, "sk_live_…"),
+        ("rk_live_", 16, "rk_live_…"),
+        ("npm_", 20, "npm_…"),
+        ("AIza", 28, "AIza…"),
+        ("hf_", 20, "hf_…"),
+        ("dckr_pat_", 16, "dckr_pat_…"),
+        ("SG.", 30, "SG.…"),
+        ("hvs.", 20, "hvs.…"),
+        ("tskey-", 12, "tskey-…"),
+        ("AGE-SECRET-KEY-", 20, "AGE-SECRET-KEY-…"),
+        ("xoxa-", 16, "xoxa-…"),
+        ("xoxb-", 16, "xoxb-…"),
+        ("xoxp-", 16, "xoxp-…"),
+        ("xoxr-", 16, "xoxr-…"),
+        ("xoxs-", 16, "xoxs-…"),
+    ];
+    for (head, least, begins) in HEADS {
+        if let Some(rest) = word.strip_prefix(head)
+            && rest.len() >= *least
+            && rest.chars().all(of)
+        {
+            return Some(begins);
+        }
+    }
+    let mixed = |t: &str| t.chars().any(|c| c.is_ascii_digit()) && t.chars().any(|c| c.is_ascii_alphabetic());
+    if let Some(rest) = word.strip_prefix("sk-")
+        && rest.chars().all(of)
+        && rest.split('-').any(|p| p.len() >= 16 && mixed(p))
+    {
+        return Some("sk-…");
+    }
+    if word.len() == 20
+        && word.starts_with("AKIA")
+        && word.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+    {
+        return Some("AKIA…");
+    }
+    if word.starts_with("eyJ") && word.len() > 33 && word.matches('.').count() >= 2 && word.chars().all(of) {
+        return Some("eyJ…");
+    }
+    for (head, begins) in [
+        ("$2y$", "$2y$…"),
+        ("$2a$", "$2a$…"),
+        ("$2b$", "$2b$…"),
+        ("$1$", "$1$…"),
+        ("$6$", "$6$…"),
+        ("$5$", "$5$…"),
+        ("$9$", "$9$…"),
+        ("$argon2", "$argon2…"),
+    ] {
+        if word.starts_with(head) {
+            return Some(begins);
+        }
+    }
+    // The bots of a messenger: a number, and a long word that begins with AA.
+    if let Some((number, rest)) = word.split_once(':')
+        && !number.is_empty()
+        && number.chars().all(|c| c.is_ascii_digit())
+        && rest.starts_with("AA")
+        && rest.len() >= 24
+        && rest.chars().all(of)
+    {
+        return Some("a token, …");
+    }
+    None
+}

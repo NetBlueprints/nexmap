@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-use nexmap_model::{Document, Id, Origin, without_secrets};
+use nexmap_model::{Document, Id, Origin};
 use rusqlite::{
     Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params, types::Value as Sql,
 };
@@ -506,11 +506,8 @@ impl Library {
         if sealer.is_locked() {
             return Err(Error::Locked);
         }
-        // Neither is kept with a password in it.
-        let clean = |text: &Option<String>| text.as_deref().map(|t| without_secrets(t).0);
-        let (client, notes) = (clean(&details.client), clean(&details.notes));
-        let client = client.as_deref().and_then(tidy_name);
-        let notes = notes.as_deref().filter(|n| !n.trim().is_empty());
+        let client = details.client.as_deref().and_then(tidy_name);
+        let notes = details.notes.as_deref().filter(|n| !n.trim().is_empty());
         check_notes(notes.unwrap_or_default())?;
         let key = project.as_str();
         let tx = self.write()?;

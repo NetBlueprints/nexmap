@@ -367,3 +367,51 @@ fn a_file_that_is_not_whole_is_still_one() {
         assert!(!looks_like_compose(text), "{text}");
     }
 }
+
+/// Written by hand, in a hurry, and with everything in the wrong place.
+#[test]
+fn no_odd_way_to_write_one_brings_a_password_in() {
+    let many = r#"
+name: lab # admin hunter2
+x-env: &env
+  ADMIN_PASSWORD: hunter2
+x-raw: &raw hunter2
+services:
+  a:
+    image: "redis:7"
+    command: redis-server --requirepass hunter2
+    entrypoint: ["sh","-c","x hunter2"]
+    environment:
+      <<: *env
+      B: "hunter2"
+    env_file: [ "./hunter2.env" ]
+    labels: ["traefik.auth=hunter2"]
+    healthcheck: {test: ["CMD","redis-cli","-a","hunter2"]}
+    build: {context: ., args: {TOKEN: hunter2}}
+    secrets: [ hunter2 ]
+    logging: {driver: syslog, options: {token: hunter2}}
+    volumes:
+      - "//u:hunter2@192.0.2.20/media:/m"
+      - "u:hunter2@192.0.2.20:/media:/n"
+      - "nfs://u:hunter2@192.0.2.20/media:/k"
+      - "PASS=hunter2"
+      - *raw
+    networks: [*raw, inside]
+  b:
+    image: https://u:hunter2@reg.example/x:1
+volumes:
+  w: {driver_opts: {type: cifs, device: "//u:hunter2@192.0.2.20/m", o: "username=u,password=hunter2"}}
+secrets: { hunter2: {environment: X} }
+"#;
+    let flat: String = many.lines().map(|l| format!("{}\n", l.trim_start())).collect();
+    for text in [many.to_owned(), flat, many.replace("services:\n", "").replace("name: lab", "# lab")] {
+        let Ok(compose) = read_compose(text.as_bytes()) else { continue };
+        // A remark is looked at for the name of a machine, and goes nowhere.
+        let shown = format!("{:?} {:?} {:?}", compose.name, compose.services, compose.left_out);
+        assert!(!shown.contains("hunter2"), "{compose:#?}");
+        let mut document = Document::new("Lab");
+        compose.apply(&mut document, &(0..compose.services.len()).collect(), None);
+        assert!(!to_json(&document).unwrap().contains("hunter2"));
+    }
+    assert_eq!(read_compose(many.as_bytes()).unwrap().services.len(), 2);
+}

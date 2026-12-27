@@ -167,7 +167,6 @@ pattern! {
 
     /* Settings that carry a password, key or community. */
     SECRET_LINE = r"(?i)^\s*(?:no\s+)?(?:enable\s+(?:secret|password|algorithm)|username\s|password\s|passwd\s|secret\s|snmp-server\s+(?:community|user|host)|snmp\s|key(?:-string|chain)?\s|pre-shared-key|crypto\s|certificate\s|(?:tacacs|radius)\S*\s|aaa\s|wpa-psk|passphrase|ip\s+(?:ssh|http)\s|ntp\s+authentication|authentication\s|.*\b(?:md5|key|secret|password|encrypted)\s+(?:0|[4-9])\s+\S)";
-    SECRET_VALUE = r"(?i)\b(?:password|passwd|pwd|psk|passphrase|secret|community)\s*(?:[:=]|\bis\b)\s*\S|\b(?:password|passwd|pwd|psk)\s+\S|\b(?:secret|key|md5)\s+(?:0|[4-9])\s+[0-9A-Za-z$./]{8,}";
 }
 
 /// A shell or device prompt, with or without a command after it.
@@ -188,11 +187,6 @@ fn prompt(line: &str) -> Option<Prompt<'_>> {
 /// anything else looks at them.
 fn holds_secret(line: &str) -> bool {
     SECRET_LINE.is_match(line)
-}
-
-/// Whether free text, such as a port description, has a password written in it.
-fn mentions_secret(text: &str) -> bool {
-    SECRET_VALUE.is_match(text)
 }
 
 #[cfg(test)]
@@ -255,7 +249,5 @@ mod tests {
         {
             assert!(!holds_secret(line), "{line}");
         }
-        assert!(mentions_secret("AP, password hunter2"));
-        assert!(!mentions_secret("Secret lab printer"));
     }
 }

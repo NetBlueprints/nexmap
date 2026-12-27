@@ -1,6 +1,6 @@
 //! Small pieces shared by every screen, from the Signal design language.
 
-use gpui_kit::{component::ActiveTheme as _, *};
+use gpui_kit::{component::ActiveTheme as _, prelude::FluentBuilder as _, *};
 use nexmap_art::Icon;
 
 use crate::{
@@ -118,4 +118,21 @@ pub fn empty_state(
         .child(div().text_color(cx.theme().muted_foreground).child(icon(glyph).size(px(32.))))
         .child(div().font_weight(FontWeight::SEMIBOLD).child(title.into()))
         .child(div().text_sm().text_color(cx.theme().muted_foreground).child(hint.into()))
+}
+
+/// A box that is ticked or not.
+pub fn tick_box(on: bool, cx: &App) -> Div {
+    let theme = cx.theme();
+    div()
+        .flex_none()
+        .size(px(15.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(3.))
+        .border_1()
+        .border_color(if on { theme.primary } else { theme.muted_foreground.opacity(0.6) })
+        .when(on, |el| {
+            el.bg(theme.primary).text_color(theme.primary_foreground).child(icon(Icon::Check).size(px(11.)))
+        })
 }

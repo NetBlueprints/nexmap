@@ -1,5 +1,5 @@
-//! Nothing that looks like a password is kept, whichever way it comes in. Each way is given one
-//! with a mark on it, over a library on disk, and the mark is looked for in all that is written.
+//! What comes in bulk is looked through first, and what looks like a password stays out unless
+//! somebody ticks it. What a person types stays letter for letter. Exports say what they hold.
 
 #![allow(clippy::unwrap_used)]
 
@@ -11,13 +11,12 @@ use gpui_kit::{
 use nexmap_app::{
     editor::{self, Session},
     home, rack,
-    running::TypeIn,
+    running::{TypeIn, TypedView},
     shell::{self, Shell, Side, Then},
     store::Store,
-    transfer,
+    transfer::{self, Choices, Kind},
 };
-use nexmap_import::read_text;
-use nexmap_library::{Library, NewProject, NewTask, Places, ProjectDetails};
+use nexmap_library::{Library, NewProject, NewTask, Places, ProjectDetails, Task, TaskState};
 use nexmap_model::{Device, DeviceType, Document, Id, Service};
 use serde_json::json;
 
@@ -187,113 +186,177 @@ fn a_list_with_a_password_in_it_leaves_that_out(cx: &mut TestAppContext) {
     bench.is_clean(cx, "the list");
 }
 
-#[gpui_kit::test]
-fn no_field_and_no_import_keeps_one(cx: &mut TestAppContext) {
-    let (bench, cx) = open(cx, design());
-    type Way = (&'static str, fn(&mut Document));
-    fn device(d: &mut Document, edit: impl FnOnce(&mut Device)) {
-        let id = d.devices.at(0).unwrap().id.clone();
-        d.devices.update(id.as_str(), edit);
-    }
-    fn service(d: &mut Document, edit: impl FnOnce(&mut Service)) {
-        let id = d.services.at(0).unwrap().id.clone();
-        d.services.update(id.as_str(), edit);
-    }
-    fn import(d: &mut Document, text: &str) {
-        let mut preview = read_text(text, d).unwrap();
-        preview.refresh(d);
-        drop(preview.apply(d));
-    }
-    let ways: [Way; 12] = [
-        ("notes", |d| device(d, |own| own.notes = Some("Upstairs\nroot password: hunter2".into()))),
-        ("rich notes", |d| {
-            device(d, |own| own.description_html = Some("<p>Admin</p><p>Password: <b>hunter2</b></p>".into()))
-        }),
-        ("a serial", |d| device(d, |own| own.serial = Some("pwd=hunter2".into()))),
-        ("started with", |d| {
-            service(d, |s| s.start = Some("docker run -e DB_PASS=hunter2 --name films films".into()))
-        }),
-        ("an address", |d| {
-            service(d, |s| s.address = Some("https://robin:hunter2@films.example.net/".into()))
-        }),
-        ("backed up to", |d| service(d, |s| s.backup = Some("restic, RESTIC_PASSWORD=hunter2".into()))),
-        ("the description", |d| d.project.description = "Wi-Fi password is hunter2".into()),
-        ("a spreadsheet", |d| {
-            import(
-                d,
-                "Name,Type,Password,Notes\nsw-1,switch,hunter2,upstairs\nsw-2,switch,hunter2,admin pw: hunter2",
-            )
-        }),
-        ("a spreadsheet's remarks", |d| {
-            import(
-                d,
-                "Name;Type;Notes\nsw-3;switch;login admin / password hunter2\nsw-4;switch;secret=hunter2",
-            )
-        }),
-        ("a switch", |d| {
-            import(
-                d,
-                "sw-5#show running-config\nhostname sw-5\nenable secret 9 $9$hunter2\nusername admin password 0 hunter2\nsnmp-server community hunter2 RO\ninterface GigabitEthernet1/0/1\n description uplink password hunter2\n switchport access vlan 20\n",
-            )
-        }),
-        ("the list", |d| {
-            drop(nexmap_running::typed::enter(
-                d,
-                "nas: NAS, note \"password: hunter2\"\nap: access point, Wi-Fi Home, wifi key hunter2x",
-            ))
-        }),
-        // It is the whole design, so what it does not name goes.
-        ("NexText", |d| {
-            let parsed = nexmap_plan::nextext::parse("router r1 ip=192.0.2.1 notes=\"password: hunter2\"");
-            drop(nexmap_plan::nextext::apply(d, &parsed));
-        }),
-    ];
-    for (way, edit) in ways {
-        if way == "NexText" {
-            let notes = bench.session.read_with(cx, |s, _| s.document().devices.at(0).unwrap().notes.clone());
-            assert_eq!(notes.as_deref(), Some("Upstairs"), "the rest stays");
-            let start =
-                bench.session.read_with(cx, |s, _| s.document().services.at(0).unwrap().start.clone());
-            assert_eq!(start.as_deref(), Some("docker run -e --name films films"));
-        }
-        bench.edit(cx, edit);
-        bench.is_clean(cx, way);
-    }
+/// Opens the list with this pasted into it.
+fn typing(bench: &Bench, cx: &mut VisualTestContext, list: &str) -> Entity<TypedView> {
+    bench.shell.update_in(cx, |s, window, cx| s.turn_to(Side::Services, window, cx));
+    settle(cx);
+    bench.shell.update_in(cx, |s, window, cx| s.type_in(&TypeIn, window, cx));
+    settle(cx);
+    cx.write_to_clipboard(ClipboardItem::new_string(list.into()));
+    cx.simulate_keystrokes("secondary-v");
+    wait(cx, 1);
+    bench.shell.read_with(cx, |s, _| s.on_top::<TypedView>()).expect("the window")
 }
 
+fn click(cx: &mut VisualTestContext, name: &'static str) {
+    let at = cx.debug_bounds(name).unwrap_or_else(|| panic!("no {name}")).center();
+    cx.simulate_click(at, Default::default());
+    settle(cx);
+}
+
+/// A column of passwords, a line of a command, and one that somebody wants to keep.
 #[gpui_kit::test]
-fn neither_does_the_library(cx: &mut TestAppContext) {
+fn each_line_left_out_of_a_list_is_named_and_can_be_kept(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, design());
+    let list = "Name\tIP\tType\tPassword\nnas\t192.0.2.5\tNAS\thunter2\ncam\t192.0.2.6\tcamera\thunter2b";
+    let view = typing(&bench, cx, list);
+    let words: Vec<String> =
+        view.read_with(cx, |v, _| v.withheld().iter().map(|r| r.words.to_string()).collect());
+    assert_eq!(words, ["Line 2, Password: …", "Line 3, Password: …"]);
+    click(cx, "secret-row-1");
+    wait(cx, 1);
+    assert_eq!(
+        view.read_with(cx, |v, _| v.withheld().iter().map(|r| r.keep).collect::<Vec<_>>()),
+        [false, true]
+    );
+    click(cx, "typing-add");
+    let text = bench.session.read_with(cx, |s, _| nexmap_model::to_json(s.document()).unwrap());
+    assert!(text.contains("nas") && text.contains("cam") && text.contains("192.0.2.6"));
+    assert!(text.contains("hunter2b") && !text.contains("hunter2\""), "only the one that was ticked");
+}
+
+const ORDINARY: &str = include_str!("../../model/tests/secrets/ordinary.txt");
+
+/// Tasks, details of projects and notes are the person's own, whatever they say.
+#[gpui_kit::test]
+fn what_somebody_types_stays_letter_for_letter(cx: &mut TestAppContext) {
     let (bench, cx) = open(cx, design());
     let id = bench.project.clone();
-    let done = bench.store.update(cx, |store, cx| {
-        store.write(cx, move |l| {
-            l.set_details(
-                &id,
-                &ProjectDetails { notes: Some("VPN\npassword: hunter2".into()), ..ProjectDetails::default() },
-            )?;
-            l.add_task(
-                &id,
-                &NewTask {
-                    notes: "token=hunter2".into(),
-                    title: "Renew it, password: hunter2".into(),
-                    ..NewTask::default()
-                },
-            )?;
+    let mut lines: Vec<String> = ORDINARY.lines().map(|l| l.replace('¦', "").trim().to_owned()).collect();
+    lines.extend(["Renew it, password: hunter2".into(), "DB_PASSWORD=hunter2".into()]);
+    let own = lines.clone();
+    let done = bench.store.read_with(cx, |store, _| {
+        store.now(|l| {
+            for line in &own {
+                let new = NewTask { title: line.clone(), notes: line.clone(), ..NewTask::default() };
+                let made = l.add_task(&id, &new)?;
+                let task = l.tasks(&id)?.into_iter().find(|t| t.id == made).unwrap();
+                assert_eq!((&task.title, &task.notes), (line, line));
+                // Ticked, and called something else and back.
+                let done = Task { state: TaskState::Done, ..task.clone() };
+                l.change_task(&task, &done)?;
+                let of = ProjectDetails {
+                    notes: Some(line.clone()),
+                    client: Some(line.clone()),
+                    ..ProjectDetails::default()
+                };
+                l.set_details(&id, &of)?;
+                let now = l.project(&id)?;
+                assert_eq!((now.notes.as_ref(), now.client.as_ref()), (Some(line), Some(line)));
+            }
+            let kept: Vec<String> = l.tasks(&id)?.into_iter().map(|t| t.title).collect();
+            assert!(kept == own && kept.len() > 380);
             Ok(())
         })
     });
+    done.unwrap();
     settle(cx);
-    drop(done);
-    bench.is_clean(cx, "the library");
+    for line in &lines {
+        bench.edit(cx, |d| {
+            let id = d.devices.at(0).unwrap().id.clone();
+            d.devices.update(id.as_str(), |own| own.notes = Some(line.clone()));
+        });
+        let now = bench.session.read_with(cx, |s, _| s.document().devices.at(0).unwrap().notes.clone());
+        assert_eq!(now.as_ref(), Some(line));
+    }
+    // What is copied is what is there.
+    bench.edit(cx, |d| {
+        let id = d.devices.at(0).unwrap().id.clone();
+        d.devices.update(id.as_str(), |own| own.notes = Some(lines.join("\n")));
+    });
+    bench.session.update(cx, |s, cx| {
+        let id = s.document().devices.at(0).unwrap().id.clone();
+        s.select([id].into(), false, cx);
+        assert!(s.copy(cx) && s.paste(None, None, cx));
+    });
+    let copied = bench.session.read_with(cx, |s, _| s.document().devices.at(1).unwrap().notes.clone());
+    assert_eq!(copied, Some(lines.join("\n")));
+    // And so is what is on disk.
+    cx.simulate_keystrokes("secondary-s");
+    wait(cx, 8);
+    let path = bench.store.read_with(cx, |store, _| store.now(|l| l.project(&bench.project))).unwrap().path;
+    let saved = nexmap_model::load(&std::fs::read(path).unwrap()).unwrap().document;
+    assert_eq!(saved.devices.at(0).unwrap().notes, Some(lines.join("\n")));
 }
 
-/// A design that is made from something else is as clean as one that is changed.
+/// A quiet line, once the field is left, and one press to take it out.
 #[gpui_kit::test]
-fn a_new_project_is_looked_through_too(cx: &mut TestAppContext) {
+fn a_note_that_holds_one_says_so_when_it_is_left(cx: &mut TestAppContext) {
     let (bench, cx) = open(cx, design());
-    let mut other = design();
-    other.project.description = "password: hunter2".into();
-    bench.shell.update_in(cx, |s, window, cx| s.create(other, window, cx));
+    let note = |cx: &mut VisualTestContext| {
+        bench.session.read_with(cx, |s, _| s.document().project.description.clone())
+    };
+    // A window in the background has no field that is left.
+    cx.update(|window, _| window.activate_window());
     settle(cx);
-    bench.is_clean(cx, "a new project");
+    click(cx, "field-Description");
+    cx.simulate_input("Upstairs\npassword: hunter2");
+    settle(cx);
+    assert!(cx.debug_bounds("secret-hint").is_none(), "not while somebody types");
+    cx.simulate_click(gpui_kit::point(px(700.), px(300.)), Default::default());
+    settle(cx);
+    assert_eq!(note(cx), "Upstairs\npassword: hunter2", "nothing is cut");
+    assert!(cx.debug_bounds("secret-hint").is_some());
+    click(cx, "secret-take-out");
+    assert_eq!(note(cx), "Upstairs");
+    assert!(cx.debug_bounds("secret-hint").is_none());
+    cx.simulate_keystrokes("secondary-z");
+    settle(cx);
+    assert_eq!(note(cx), "Upstairs\npassword: hunter2");
+}
+
+/// Several lines from somewhere else are looked through, and one press has them all.
+#[gpui_kit::test]
+fn a_paste_into_a_note_leaves_them_out_until_they_are_put_back(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, design());
+    let note = |cx: &mut VisualTestContext| {
+        bench.session.read_with(cx, |s, _| s.document().project.description.clone())
+    };
+    let text = "The stack\nDB_PASSWORD=hunter2\nruns on dock";
+    cx.write_to_clipboard(ClipboardItem::new_string(text.into()));
+    click(cx, "field-Description");
+    cx.simulate_keystrokes("secondary-v");
+    settle(cx);
+    assert_eq!(note(cx), "The stack\nruns on dock");
+    assert!(cx.debug_bounds("secret-pasted").is_some());
+    click(cx, "secret-put-back");
+    assert_eq!(note(cx), text);
+}
+
+/// What goes to others leaves them out, and says so. The project stays as it is.
+#[gpui_kit::test]
+fn an_export_says_what_it_holds(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, design());
+    bench.edit(cx, |d| {
+        let id = d.devices.at(0).unwrap().id.clone();
+        d.devices.update(id.as_str(), |own| own.notes = Some("Upstairs\npassword: hunter2".into()));
+        d.project.description = "Password: ask Robin".into();
+    });
+    let document = bench.session.read_with(cx, |s, _| s.document().clone());
+    let holds = |choices: &Choices| {
+        let made = transfer::make_as(&document, choices).unwrap();
+        String::from_utf8_lossy(&made.bytes).contains(MARK)
+    };
+    for kind in [Kind::Viewer, Kind::Documentation] {
+        assert!(!holds(&Choices { kind, ..Choices::default() }), "{kind:?}");
+    }
+    let whole = Choices { kind: Kind::Documentation, leave_secrets: Some(false), ..Choices::default() };
+    assert!(holds(&whole), "it is up to the person");
+    let list = Choices { kind: Kind::Inventory, ..Choices::default() };
+    assert!(holds(&list) && !holds(&Choices { leave_secrets: Some(true), ..list }));
+    cx.update(|window, cx| window.dispatch_action(Box::new(nexmap_app::editor::Export), cx));
+    settle(cx);
+    settle(cx);
+    assert!(cx.debug_bounds("export-secrets").is_some());
+    assert_eq!(bench.session.read_with(cx, |s, _| s.document().clone()), document);
 }

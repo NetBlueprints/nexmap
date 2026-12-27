@@ -1,13 +1,17 @@
 //! What an import would do, held as a value the person can edit and then apply.
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    borrow::Cow,
+    collections::{HashMap, HashSet},
+};
 
 use nexmap_engine::fit::Plugged;
 use nexmap_engine::fit::check_link_among;
 use nexmap_model::{
-    CanvasObject, Device, DeviceType, Document, Face, Id, Interface, Layer, Link, LinkMode, MAX_COORD,
-    PortRef, RackCable, Subnet, Vlan,
+    CanvasObject, Care, Device, DeviceType, Document, Face, Found, Id, Interface, Layer, Link, LinkMode,
+    MAX_COORD, PortRef, RackCable, Subnet, Vlan, clear, secrets, secrets_in, without,
 };
+use serde::{Deserialize, Serialize};
 
 use crate::{
     Format,
@@ -15,7 +19,7 @@ use crate::{
     graph::Graph,
     kinds::fit_look,
     merge::Output,
-    text::{Notes, thousands},
+    text::{Notes, thousands, tidy},
     visio::Drawing,
 };
 
@@ -42,7 +46,7 @@ pub enum DeviceValue {
 }
 
 /// New values for a port. Blank fields are left as they are.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct PortValues {
     pub vlan: Option<u16>,
     pub speed: Option<String>,
@@ -197,6 +201,16 @@ pub enum Source {
     Output(Output),
 }
 
+/// Something that looks like a password, and does not come in unless somebody says so.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Withheld {
+    /// The same after a refresh, so a choice survives.
+    pub id: String,
+    /// "Row 12, notes: password: …". Never the password.
+    pub words: String,
+    pub keep: bool,
+}
+
 /// The outcome of reading a source against a document.
 #[derive(Debug, Default)]
 pub(crate) struct Plan {
@@ -228,6 +242,8 @@ pub struct Preview {
     /// Cables of a list that are left out as a port they name is not in the design. See
     /// [`Table::make_ports`].
     pub missing_ports: usize,
+    /// What looks like a password in it.
+    pub withheld: Vec<Withheld>,
     /// The layer new objects go on. `None`, or a layer that is gone, means the
     /// first layer.
     pub layer: Option<Id>,
@@ -272,6 +288,7 @@ impl Preview {
             notes: Vec::new(),
             skipped: 0,
             missing_ports: 0,
+            withheld: Vec::new(),
             layer: None,
             choices: HashMap::new(),
         };
@@ -306,10 +323,78 @@ impl Preview {
             }
         }
         report_misfits(&mut plan, document);
+        self.withhold(&mut plan);
         self.changes = plan.changes;
+        // They may repeat a word of the file.
         self.notes = plan.notes.into_lines();
+        for note in &mut self.notes {
+            *note = without(note, &secrets(note, Care::Strict));
+        }
         self.skipped = plan.skipped;
         self.missing_ports = plan.missing_ports;
+    }
+
+    /// Finds what looks like a password, and shows none of it.
+    fn withhold(&mut self, plan: &mut Plan) {
+        let kept: HashSet<String> = self.withheld.drain(..).filter(|w| w.keep).map(|w| w.id).collect();
+        let mut add = |id: String, words: String| {
+            let keep = kept.contains(&id);
+            self.withheld.push(Withheld { id, words, keep });
+        };
+        if let Source::Table(table) = &self.source {
+            for title in table.secret_columns() {
+                add(COLUMNS_OF_SECRETS.to_owned(), format!("The column \"{}\"", tidy(title, 60)));
+            }
+        }
+        for change in &mut plan.changes {
+            let clean = |text: &str| without(text, &secrets(text, Care::Strict));
+            let at = match change.id.strip_prefix("row|") {
+                Some(row) => format!("Row {row}"),
+                None => {
+                    Some(clean(&change.label)).filter(|t| !t.is_empty()).unwrap_or(change.section.clone())
+                }
+            };
+            let mut any = false;
+            for (n, edit) in change.edits.iter().enumerate() {
+                let at = match edit {
+                    Edit::AddPort { port, .. } => clean(&port.name),
+                    // "Row 12" says more than a name in a list, and a name more than "New device".
+                    Edit::AddDevice(own) if !at.starts_with("Row ") && !clean(&own.name).is_empty() => {
+                        clean(&own.name)
+                    }
+                    _ => at.clone(),
+                };
+                for found in found_in(edit) {
+                    any = true;
+                    let line = if found.is_long {
+                        format!(", line {}", found.secret.line + 1)
+                    } else {
+                        String::new()
+                    };
+                    add(
+                        format!("{}|{n}|{}", change.id, key_of(&found)),
+                        format!("{at}, {}{line}: {}", found.field, found.secret.begins),
+                    );
+                }
+            }
+            if any {
+                (change.label, change.to) = (clean(&change.label), clean(&change.to));
+                change.from = change.from.take().map(|t| clean(&t));
+            }
+        }
+    }
+
+    /// Lets one of [`Self::withheld`] in after all, or leaves it out again. Call
+    /// [`refresh`](Self::refresh) afterwards.
+    pub fn keep(&mut self, id: &str, keep: bool) {
+        for own in self.withheld.iter_mut().filter(|w| w.id == id) {
+            own.keep = keep;
+        }
+        if id == COLUMNS_OF_SECRETS
+            && let Source::Table(table) = &mut self.source
+        {
+            table.keep_secrets = keep;
+        }
     }
 
     /// The changes that would be applied: turned on, with all they need.
@@ -350,12 +435,33 @@ impl Preview {
             return applied;
         }
         let layer = self.target_layer(document);
+        // What looks like a password stays out, unless somebody has ticked it.
+        let kept: HashSet<&str> = self.withheld.iter().filter(|w| w.keep).map(|w| w.id.as_str()).collect();
+        let suspect = !self.withheld.is_empty();
+        let edits: Vec<Vec<Cow<Edit>>> = chosen
+            .iter()
+            .map(|change| {
+                let clear = |(n, edit): (usize, &'_ Edit)| {
+                    let keep = |found: &Found| {
+                        kept.contains(format!("{}|{n}|{}", change.id, key_of(found)).as_str())
+                    };
+                    cleared(edit, keep)
+                };
+                let own = change.edits.iter().enumerate();
+                own.map(|(n, edit)| match suspect.then(|| clear((n, edit))).flatten() {
+                    Some(clean) => Cow::Owned(clean),
+                    None => Cow::Borrowed(edit),
+                })
+                .collect()
+            })
+            .collect();
         let mut made = vec![false; chosen.len()];
         let mut plugged = None;
         // Links last, once the devices at both ends are there.
         for links in [false, true] {
-            for (change, made) in chosen.iter().zip(&mut made) {
-                for edit in &change.edits {
+            for (own, made) in edits.iter().zip(&mut made) {
+                for edit in own {
+                    let edit = &**edit;
                     if let Edit::AddCable(cable) = edit
                         && links
                     {
@@ -384,6 +490,78 @@ impl Preview {
         document.layers.insert(layer);
         id
     }
+}
+
+const COLUMNS_OF_SECRETS: &str = "columns";
+
+fn key_of(found: &Found) -> String {
+    format!("{}|{}|{}", found.field, found.secret.line, found.secret.cuts.first().map_or(0, |c| c.start))
+}
+
+/// What looks like a password in what an edit would bring in.
+fn found_in(edit: &Edit) -> Vec<Found> {
+    let care = Care::Strict;
+    let text = |field: &str, text: &str| -> Vec<Found> {
+        let found = secrets(text, care).into_iter();
+        found.map(|secret| Found { field: field.into(), is_long: false, secret }).collect()
+    };
+    match edit {
+        Edit::AddDevice(own) => secrets_in(&**own, care),
+        Edit::SetDevice { value, .. } => match value {
+            DeviceValue::Name(t) => text("name", t),
+            DeviceValue::Vendor(t) => text("vendor", t),
+            DeviceValue::Model(t) => text("model", t),
+            DeviceValue::Serial(t) => text("serial", t),
+            DeviceValue::ManagementIp(t) => text("address", t),
+            DeviceValue::Type(_) => Vec::new(),
+        },
+        Edit::AddPort { port, .. } => secrets_in(&**port, care),
+        Edit::SetPort { values, .. } => secrets_in(values, care),
+        Edit::AddLink(own) => secrets_in(&**own, care),
+        Edit::AddVlan(own) => secrets_in(own, care),
+        Edit::RenameVlan { name, .. } => text("name", name),
+        Edit::AddSubnet(own) => secrets_in(own, care),
+        Edit::AddCable(own) => secrets_in(&**own, care),
+        Edit::AddObject(own) => secrets_in(&**own, care),
+        Edit::SetLink { .. } => Vec::new(),
+    }
+}
+
+/// The edit without them, or `None` when it is fine as it is.
+fn cleared(edit: &Edit, keep: impl Fn(&Found) -> bool) -> Option<Edit> {
+    let care = Care::Strict;
+    let text = |field: &str, text: &String| -> Option<String> {
+        let mut found = secrets(text, care);
+        found.retain(|own| !keep(&Found { field: field.into(), is_long: false, secret: own.clone() }));
+        (!found.is_empty()).then(|| without(text, &found))
+    };
+    Some(match edit {
+        Edit::AddDevice(own) => Edit::AddDevice(Box::new(clear(&**own, care, keep)?)),
+        Edit::SetDevice { id, value } => {
+            let value = match value {
+                DeviceValue::Name(t) => DeviceValue::Name(text("name", t)?),
+                DeviceValue::Vendor(t) => DeviceValue::Vendor(text("vendor", t)?),
+                DeviceValue::Model(t) => DeviceValue::Model(text("model", t)?),
+                DeviceValue::Serial(t) => DeviceValue::Serial(text("serial", t)?),
+                DeviceValue::ManagementIp(t) => DeviceValue::ManagementIp(text("address", t)?),
+                DeviceValue::Type(_) => return None,
+            };
+            Edit::SetDevice { id: id.clone(), value }
+        }
+        Edit::AddPort { device, port } => {
+            Edit::AddPort { device: device.clone(), port: Box::new(clear(&**port, care, keep)?) }
+        }
+        Edit::SetPort { device, port, values } => {
+            Edit::SetPort { device: device.clone(), port: port.clone(), values: clear(values, care, keep)? }
+        }
+        Edit::AddLink(own) => Edit::AddLink(Box::new(clear(&**own, care, keep)?)),
+        Edit::AddVlan(own) => Edit::AddVlan(clear(own, care, keep)?),
+        Edit::RenameVlan { id, name } => Edit::RenameVlan { id: id.clone(), name: text("name", name)? },
+        Edit::AddSubnet(own) => Edit::AddSubnet(clear(own, care, keep)?),
+        Edit::AddCable(own) => Edit::AddCable(Box::new(clear(&**own, care, keep)?)),
+        Edit::AddObject(own) => Edit::AddObject(Box::new(clear(&**own, care, keep)?)),
+        Edit::SetLink { .. } => return None,
+    })
 }
 
 impl LinkValues {

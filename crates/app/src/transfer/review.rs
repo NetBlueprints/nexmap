@@ -115,6 +115,8 @@ pub struct Review {
     pub skipped: usize,
     /// Cables that wait for ports the design does not have, if there are any.
     pub missing_ports: Option<usize>,
+    /// What looks like a password, and is left out unless it is ticked.
+    pub withheld: Vec<crate::secrets::Row>,
     pub totals: Totals,
     pub controls: Controls,
     /// Whether each row would be applied: ticked, with all it needs.
@@ -165,6 +167,15 @@ impl Review {
             notes: preview.notes.iter().map(|n| n.clone().into()).collect(),
             skipped: preview.skipped,
             missing_ports: Some(preview.missing_ports).filter(|n| *n > 0),
+            withheld: preview
+                .withheld
+                .iter()
+                .map(|w| crate::secrets::Row {
+                    key: w.id.clone(),
+                    words: w.words.clone().into(),
+                    keep: w.keep,
+                })
+                .collect(),
             totals: preview.totals(),
             controls: controls(preview, design),
             used: Vec::new(),

@@ -29,6 +29,7 @@ use super::{
     rich::{Kind, Prose},
     session::{Event, Session},
 };
+use crate::secrets;
 use crate::ui::eyebrow;
 
 actions!(writer, [Bold, Italic, Underline, InlineCode]);
@@ -61,6 +62,8 @@ pub enum WriterEvent {
     /// The keyboard went elsewhere.
     Left,
     Escaped,
+    /// Lines of a paste look like passwords and were left out. A step back brings them in.
+    LeftOut,
 }
 
 /// Which formatting the text can keep.
@@ -108,6 +111,7 @@ pub struct Writer {
     pub ink: Option<Hsla>,
     focus: FocusHandle,
     /// Holds the text and its buttons, so going from one to the other is not leaving.
+    left_out: Option<secrets::Pasted>,
     frame: FocusHandle,
     _leaving: Subscription,
 }
@@ -207,6 +211,8 @@ impl Writer {
         let leaving = cx.on_focus_out(&frame, window, |this, _, _, cx| {
             this.typing = false;
             this.composing = None;
+            this.left_out = None;
+            secrets::left_field(&this.prose.text(), cx);
             cx.emit(WriterEvent::Left);
             cx.notify();
         });
@@ -227,6 +233,7 @@ impl Writer {
             size: px(13.),
             ink: None,
             focus: cx.focus_handle().tab_stop(true),
+            left_out: None,
             frame,
             _leaving: leaving,
         }
@@ -465,8 +472,39 @@ impl Writer {
                 self.at = (end, end);
                 self.changed(cx);
             }
-            None => self.put(self.range(), text, cx),
+            None => {
+                let start = self.range().start;
+                self.put(self.range(), text, cx);
+                let whole = text.replace("\r\n", "\n");
+                self.left_out = secrets::look_through(&whole);
+                if let Some(own) = &self.left_out {
+                    let clean = own.clean.clone();
+                    self.typing = false;
+                    self.put(start..self.at.0, &clean, cx);
+                    cx.emit(WriterEvent::LeftOut);
+                }
+            }
         }
+    }
+
+    /// The lines that the last paste did not bring in.
+    pub fn left_out(&self) -> Option<&secrets::Pasted> {
+        self.left_out.as_ref()
+    }
+
+    /// Takes out what looks like a password.
+    fn take_out_secrets(&mut self, cx: &mut Context<Self>) {
+        let text = self.prose.text();
+        let mut cuts: Vec<Range<usize>> =
+            secrets::waiting(&text, cx).into_iter().flat_map(|s| s.cuts).collect();
+        cuts.sort_by_key(|c| std::cmp::Reverse(c.start));
+        self.remember(false);
+        for cut in cuts {
+            self.prose.remove(cut);
+        }
+        let end = self.prose.len();
+        self.at = (self.at.0.min(end), self.at.1.min(end));
+        self.changed(cx);
     }
 
     fn press(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -963,6 +1001,7 @@ impl ProseField {
                 this.reload(true, window, cx);
             }
             WriterEvent::Escaped => window.blur(cx),
+            WriterEvent::LeftOut => cx.notify(),
         });
         let edits = cx.subscribe_in(&session, window, |this, _, event, window, cx| {
             if matches!(event, Event::Edited) {
@@ -1012,6 +1051,24 @@ impl Render for ProseField {
             (cx.theme().input, cx.theme().ring, cx.theme().radius, cx.theme().background);
         let writer = self.writer.read(cx);
         let (frame, used) = (writer.frame().clone(), writer.is_in_use(window, cx));
+        let (text, left_out) = (writer.prose.text(), writer.left_out().cloned());
+        let (writer, again) = (self.writer.downgrade(), self.writer.downgrade());
+        let told = left_out.map(|own| {
+            secrets::pasted(&own, cx, move |_, cx| {
+                let _ = writer.update(cx, |writer, cx| {
+                    writer.left_out = None;
+                    writer.step(true, cx);
+                });
+            })
+        });
+        let told = told.or_else(|| {
+            let waits = !used && !secrets::waiting(&text, cx).is_empty();
+            waits.then(|| {
+                secrets::line("take-out", cx, move |_, cx| {
+                    let _ = again.update(cx, |writer, cx| writer.take_out_secrets(cx));
+                })
+            })
+        });
         let tools = self.writer.update(cx, |writer, cx| writer.tools(cx));
         field
             .child(
@@ -1033,6 +1090,7 @@ impl Render for ProseField {
                             .child(self.writer.clone()),
                     ),
             )
+            .children(told)
             .when(self.leaves_out, |el| {
                 el.child(hint(
                     "Some of it cannot be shown here, such as links, pictures or styles. It stays in the file until you change this text.",

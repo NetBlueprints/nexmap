@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use nexmap_model::{Id, without_secrets};
+use nexmap_model::Id;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use time::Date;
 
@@ -57,8 +57,8 @@ fn one_task(conn: &Connection, sealer: &Sealer, project: &Id, task: &Id) -> Resu
 /// Writes a task, and notes in the project's history when it is done. `turn` is what the
 /// design has made of it.
 fn store_task(conn: &Connection, sealer: &Sealer, task: &Task, turn: Option<Turn>) -> Result<()> {
-    let title = tidy_name(&without_secrets(&task.title).0).ok_or(Error::NameNeeded)?;
-    let notes = watch::join(&without_secrets(&task.notes).0, task.watch.as_ref());
+    let title = tidy_name(&task.title).ok_or(Error::NameNeeded)?;
+    let notes = watch::join(&task.notes, task.watch.as_ref());
     check_notes(&notes)?;
     let key = task.id.as_str();
     let done = task.state == TaskState::Done;
@@ -147,8 +147,8 @@ impl Library {
 
     /// Adds a task with an id it had before, so that whatever knew it still does.
     pub fn add_task_as(&mut self, task: &Id, project: &Id, new: &NewTask) -> Result<()> {
-        let title = tidy_name(&without_secrets(&new.title).0).ok_or(Error::NameNeeded)?;
-        let notes = watch::join(&without_secrets(&new.notes).0, new.watch.as_ref());
+        let title = tidy_name(&new.title).ok_or(Error::NameNeeded)?;
+        let notes = watch::join(&new.notes, new.watch.as_ref());
         check_notes(&notes)?;
         let sealer = self.unlocked(project)?;
         let key = task.as_str();
@@ -317,7 +317,7 @@ impl Library {
     }
 
     fn put_milestone(&mut self, m: &Milestone, new: bool) -> Result<()> {
-        let title = tidy_name(&without_secrets(&m.title).0).ok_or(Error::NameNeeded)?;
+        let title = tidy_name(&m.title).ok_or(Error::NameNeeded)?;
         let sealer = self.unlocked(&m.project)?;
         let (key, project) = (m.id.as_str(), m.project.as_str());
         let title = sealer.text_in("milestones.title", key, &title)?;

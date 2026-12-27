@@ -10,7 +10,7 @@ use std::{
     rc::Rc,
 };
 
-use nexmap_model::{Document, Id, Need, Protocol, Service, ServicePort, Target};
+use nexmap_model::{Care, Document, Id, Need, Protocol, Service, ServicePort, Target, secrets};
 use nexmap_services::{Kind, of_image};
 use saphyr_parser::{Event, Parser};
 
@@ -609,6 +609,10 @@ fn folder(node: &Node) -> Option<String> {
     let (from, to) = match node.text() {
         Some(text) => {
             let text = filled(&text);
+            // Nobody keeps anything in `PASS=x`, and a server may have its sign-in in front.
+            if text.contains('@') || !secrets(&text, Care::Strict).is_empty() {
+                return None;
+            }
             // `C:\data` has a colon that is no divider.
             let skip = usize::from(text.get(1..3).is_some_and(|t| t == ":\\" || t == ":/")) * 2;
             let (from, rest) = match text.get(skip..)?.split_once(':') {
@@ -782,7 +786,14 @@ fn parse(text: &str) -> Result<Node, ImportError> {
         });
         let secret = secret || in_options;
         let (anchor, node) = match event {
-            Event::Alias(id) => (0, anchors.get(id).cloned().unwrap_or(Node::Nothing)),
+            Event::Alias(id) => {
+                let node = anchors.get(id).cloned().unwrap_or(Node::Nothing);
+                // A value from elsewhere is no name of a network or a volume.
+                let list = open.len().checked_sub(2).map(|i| (&open[i].what, &open[i + 1].what));
+                let is_name = matches!(list, Some((Holds::Map(_, Some(key)), Holds::List(_)))
+                    if matches!(&**key, "networks" | "volumes"));
+                (0, if is_name && matches!(node, Node::Text(_)) { Node::Nothing } else { node })
+            }
             Event::Scalar(text, _, anchor, _) => {
                 let kept = match option.as_deref() {
                     Some("o") => Some(format!("addr={}", address_in(&text))),

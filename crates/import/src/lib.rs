@@ -36,7 +36,7 @@ pub use graph::Graph;
 pub use merge::{Match, MatchedBy, Output, PastedDevice, Target};
 pub use nexmap_picture::{Picture, is_picture};
 pub use preview::{
-    Applied, Change, DeviceValue, Edit, Group, LinkValues, PortValues, Preview, Source, Totals,
+    Applied, Change, DeviceValue, Edit, Group, LinkValues, PortValues, Preview, Source, Totals, Withheld,
 };
 pub use visio::{Drawing, Page, Shape, ShapeRole, StencilChoice, StencilUse};
 
