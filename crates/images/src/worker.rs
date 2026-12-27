@@ -2,8 +2,8 @@
 //!
 //! A thread cannot be stopped from outside, and a decoder that runs out of stack or memory
 //! takes the whole program with it. So the app starts itself again with [`ASKED`], gives
-//! that process the bytes and nothing else, and waits. It is ended when it takes too long,
-//! when it takes too much memory, and when the person has closed the dialog.
+//! that process the bytes and nothing else, and waits. It is ended when it takes too long and
+//! when the person has closed the dialog, and ends by itself when it asks for too much memory.
 
 use std::{
     ffi::OsString,
@@ -14,6 +14,8 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+
+use nexmap_picture::limit;
 
 use crate::{Cancel, ImageError, MAX_BYTES, MOST_KEPT, Made, PATIENCE, check::Kind, make as here};
 
@@ -33,14 +35,16 @@ pub fn use_program(program: PathBuf) {
     let _ = PROGRAM.set(program);
 }
 
-/// The same for this very program, whose `main` calls [`answer`] first.
+/// The same for this very program, whose `main` calls [`answer`] first. It reads the other
+/// pictures of a design too, which `nexmap-picture` has a process for that stays.
 pub fn use_this_program() {
     // An update replaces the file, and this still leads to the one that is running.
     let own = PathBuf::from("/proc/self/exe");
-    if cfg!(target_os = "linux") && own.exists() {
+    let own =
+        if cfg!(target_os = "linux") && own.exists() { Some(own) } else { std::env::current_exe().ok() };
+    if let Some(own) = own {
+        nexmap_picture::process::use_program(own.clone());
         use_program(own);
-    } else if let Ok(program) = std::env::current_exe() {
-        use_program(program);
     }
 }
 
@@ -51,6 +55,7 @@ pub fn answer(arguments: impl IntoIterator<Item = OsString>) -> bool {
     if arguments.next().is_none_or(|asked| asked != ASKED) || arguments.next().is_some() {
         return false;
     }
+    limit::this_process(MEMORY);
     // What goes wrong is told to the one that asked, and nobody else.
     std::panic::set_hook(Box::new(|_| {}));
     let mut bytes = Vec::new();
@@ -124,7 +129,6 @@ fn in_process(
         .spawn();
     // It is safer in a process, and still safe without: every other check holds.
     let Ok(child) = started else { return on_thread(bytes, cancel, patience) };
-    let id = child.id();
     let mut child = Ended(child);
     let (Some(mut stdin), Some(stdout)) = (child.0.stdin.take(), child.0.stdout.take()) else {
         return Err(ImageError::Damaged);
@@ -140,20 +144,10 @@ fn in_process(
             let _ = tell.send(answer);
         }
     });
-    wait(&told, cancel, patience, || {
-        if memory(id).is_some_and(|held| held > MEMORY) { Err(ImageError::TooComplicated) } else { Ok(()) }
-    })
-}
-
-/// The memory a process holds, where that is easy to see. Elsewhere the limits on what is
-/// decoded have to do.
-fn memory(id: u32) -> Option<u64> {
-    if !cfg!(target_os = "linux") {
-        return None;
-    }
-    let about = std::fs::read_to_string(format!("/proc/{id}/status")).ok()?;
-    let held = about.lines().find_map(|line| line.strip_prefix("VmRSS:"))?;
-    held.trim().strip_suffix("kB")?.trim().parse::<u64>().ok().map(|n| n * 1024)
+    let answer = wait(&told, cancel, patience, || Ok(()))?;
+    // It ends by itself when it has asked for too much memory, with nothing said.
+    let mut over = || child.0.wait().is_ok_and(|how| how.code() == Some(limit::OVER));
+    if answer.is_empty() && over() { Err(ImageError::TooComplicated) } else { Ok(answer) }
 }
 
 /// An answer as bytes: how it went, the size, the notes and the picture.

@@ -14,9 +14,9 @@ use std::{
 use crate::PictureError;
 
 /// A drawing may nest deeply, and reading it follows it down.
-const STACK: usize = 64 * 1024 * 1024;
+pub(crate) const STACK: usize = 64 * 1024 * 1024;
 /// How long a picture may take. The most detailed ones that are let through take a few seconds.
-const PATIENCE: Duration = Duration::from_secs(20);
+pub(crate) const PATIENCE: Duration = Duration::from_secs(20);
 /// Threads that may be left behind, still busy. After that no drawing is read until one ends.
 const LEFT: usize = 2;
 

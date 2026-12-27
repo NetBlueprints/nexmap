@@ -4879,8 +4879,10 @@ dependencies = [
  "image",
  "nexmap-model",
  "resvg",
+ "rustix",
  "svgtypes",
  "thiserror 2.0.24",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

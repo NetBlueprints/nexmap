@@ -14,7 +14,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   copy never does.
 - **Use for new projects** keeps a logo on this computer until you choose **Stop using it**,
   and **Use the logo of another project** copies one.
-- **Logos are read in a process of their own** that is stopped when it takes too long. Only
+- **Pictures are read in a process of their own**, logos and floor plans alike. One that was made
+  to do harm can only stop that process, which has limits for its time and memory. Of a logo only
   pixels go into the project: no notes, places or scripts.
 - **Addresses** in the export window puts the address of each device under its name, as on the
   screen, in pictures, PDFs, blueprints, interactive pages, documentation and packages. Until now

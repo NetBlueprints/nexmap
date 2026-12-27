@@ -6,7 +6,9 @@
 mod aside;
 mod cost;
 mod gif;
+pub mod limit;
 mod look;
+pub mod process;
 
 use std::{
     borrow::Cow,
@@ -58,6 +60,10 @@ pub enum PictureError {
     TooFar,
     #[error("There are too many large pictures in this design to show this one too.")]
     NoRoom,
+    #[error(
+        "This picture asks for more memory than there is for it. Save it smaller, or as a PNG, and use that."
+    )]
+    TooHeavy,
 }
 
 /// The longest side a picture is kept at. A floor plan is still sharp at this size.
@@ -142,18 +148,85 @@ fn is_svg(bytes: &[u8]) -> bool {
     }
 }
 
+/// What is wanted of a picture.
+#[derive(Clone, Debug, PartialEq)]
+enum Ask {
+    /// Made afresh, to go into a design.
+    Read,
+    /// Whether it can be shown.
+    Look,
+    /// Drawn for a place in a larger picture.
+    Fit {
+        place: [f64; 4],
+        most: u64,
+    },
+    Draw {
+        wanted: Use,
+        most: u64,
+    },
+}
+
+/// What came of it.
+#[derive(Debug, PartialEq)]
+enum Done {
+    Made(Made),
+    /// Whether it is one that moves.
+    Moves(bool),
+    Pixels(Pixels),
+}
+
+/// Has a picture read, by the process there is for that, or on a thread where there is none.
+fn ask(ask: Ask, bytes: &[u8]) -> Result<Done, PictureError> {
+    if let Some(done) = process::run(&ask, bytes) {
+        return done;
+    }
+    let bytes = bytes.to_vec();
+    aside::run(raster(&bytes).is_none(), move || work(ask, &bytes))
+}
+
+/// Does all the reading there is. Everything that looks further into a picture than its first
+/// bytes is in here.
+fn work(ask: Ask, bytes: &[u8]) -> Result<Done, PictureError> {
+    let format = raster(bytes);
+    if format.is_none() && !is_svg(bytes) {
+        return Err(PictureError::Unknown);
+    }
+    Ok(match ask {
+        Ask::Read => Done::Made(match format {
+            Some(format) => read_pixels(bytes, format)?,
+            None => redraw(bytes)?,
+        }),
+        Ask::Look => Done::Moves(match format {
+            Some(format) => looked(bytes, format)?,
+            None => {
+                // Nothing but drawing it tells.
+                let tree = open_svg(bytes)?;
+                let longest = f64::from(tree.size().width().max(tree.size().height()));
+                draw(&tree, 1024. / longest, MAX_PIXELS)?;
+                false
+            }
+        }),
+        Ask::Fit { place, .. } => Done::Pixels(placed(bytes, place)?),
+        Ask::Draw { wanted, most } => Done::Pixels(match format {
+            Some(format) => {
+                pixels_of(bytes, format)?;
+                fitted(unpack(bytes, format)?, wanted, most)
+            }
+            None => drawn(bytes, wanted, most)?,
+        }),
+    })
+}
+
 /// Reads a PNG, JPG, WebP, GIF or SVG picture. It may take a while.
 pub fn read(bytes: &[u8]) -> Result<Picture, PictureError> {
-    let bytes = bytes.to_vec();
-    let made = match raster(&bytes) {
-        Some(format) => aside::run(false, move || read_pixels(&bytes, format)),
-        None if is_svg(&bytes) => aside::run(true, move || redraw(&bytes)),
-        None => Err(PictureError::Unknown),
-    };
-    made.map(Made::into_picture)
+    match ask(Ask::Read, bytes)? {
+        Done::Made(made) => Ok(made.into_picture()),
+        _ => Err(PictureError::Damaged),
+    }
 }
 
 /// A picture made afresh.
+#[derive(Debug, PartialEq)]
 struct Made {
     kind: &'static str,
     bytes: Vec<u8>,
@@ -436,27 +509,31 @@ pub fn to_fit(bytes: &[u8], [x, y, width, height]: [f64; 4], most: u64) -> Optio
     if raster(bytes).is_some() || !is_svg(bytes) || !fits || sides[0] * sides[1] > most as f64 {
         return None;
     }
-    let bytes = bytes.to_vec();
-    aside::run(true, move || {
-        let tree = open_svg(&bytes)?;
-        if sides[0] * sides[1] > ROOM / cost::layers(&tree) {
-            return Err(PictureError::TooSlow);
-        }
-        let size = tree.size();
-        let at = tiny_skia::Transform::from_row(
-            width as f32 / size.width(),
-            0.,
-            0.,
-            height as f32 / size.height(),
-            x as f32,
-            y as f32,
-        );
-        let [w, h] = sides.map(|n| n as u32);
-        let mut pixels = tiny_skia::Pixmap::new(w, h).ok_or(PictureError::Damaged)?;
-        resvg::render(&tree, at, &mut pixels.as_mut());
-        Ok(Pixels { width: w, height: h, rgba: pixels.take_demultiplied() })
-    })
-    .ok()
+    match ask(Ask::Fit { place: [x, y, width, height], most }, bytes) {
+        Ok(Done::Pixels(pixels)) => Some(pixels),
+        _ => None,
+    }
+}
+
+fn placed(bytes: &[u8], [x, y, width, height]: [f64; 4]) -> Result<Pixels, PictureError> {
+    let sides = [(x + width).ceil(), (y + height).ceil()];
+    let tree = open_svg(bytes)?;
+    if sides[0] * sides[1] > ROOM / cost::layers(&tree) {
+        return Err(PictureError::TooSlow);
+    }
+    let size = tree.size();
+    let at = tiny_skia::Transform::from_row(
+        width as f32 / size.width(),
+        0.,
+        0.,
+        height as f32 / size.height(),
+        x as f32,
+        y as f32,
+    );
+    let [w, h] = sides.map(|n| n as u32);
+    let mut pixels = tiny_skia::Pixmap::new(w, h).ok_or(PictureError::Damaged)?;
+    resvg::render(&tree, at, &mut pixels.as_mut());
+    Ok(Pixels { width: w, height: h, rgba: pixels.take_demultiplied() })
 }
 
 /// A picture of a design as plain pixels, at most `most` of them. An SVG is drawn, and one that
@@ -465,43 +542,35 @@ pub fn to_draw(bytes: &[u8], wanted: Use, most: u64) -> Result<Pixels, PictureEr
     if most == 0 {
         return Err(PictureError::NoRoom);
     }
-    let bytes = bytes.to_vec();
-    match raster(&bytes) {
-        Some(format) => aside::run(false, move || {
-            pixels_of(&bytes, format)?;
-            Ok(fitted(unpack(&bytes, format)?, wanted, most))
-        }),
-        None if is_svg(&bytes) => aside::run(true, move || {
-            let tree = open_svg(&bytes)?;
-            let (width, height) = (f64::from(tree.size().width()), f64::from(tree.size().height()));
-            let scale = match wanted {
-                // Twice as large as it says, or as a screen shows it.
-                Use::Screen => 2f64.max(2048. / width.max(height)),
-                // Finer than the paper, so that what is thin stays sharp.
-                Use::Print { width: w, height: h } => 2. * (w / width).max(h / height),
-            };
-            let pixels = draw(&tree, scale, most)?;
-            let (width, height) = (pixels.width(), pixels.height());
-            Ok(Pixels { width, height, rgba: pixels.take_demultiplied() })
-        }),
-        None => Err(PictureError::Unknown),
+    match ask(Ask::Draw { wanted, most }, bytes)? {
+        Done::Pixels(pixels) => Ok(pixels),
+        _ => Err(PictureError::Damaged),
     }
+}
+
+fn drawn(bytes: &[u8], wanted: Use, most: u64) -> Result<Pixels, PictureError> {
+    let tree = open_svg(bytes)?;
+    let (width, height) = (f64::from(tree.size().width()), f64::from(tree.size().height()));
+    let scale = match wanted {
+        // Twice as large as it says, or as a screen shows it.
+        Use::Screen => 2f64.max(2048. / width.max(height)),
+        // Finer than the paper, so that what is thin stays sharp.
+        Use::Print { width: w, height: h } => 2. * (w / width).max(h / height),
+    };
+    let pixels = draw(&tree, scale, most)?;
+    let (width, height) = (pixels.width(), pixels.height());
+    Ok(Pixels { width, height, rgba: pixels.take_demultiplied() })
 }
 
 /// Whether a picture of a design can be shown, and whether it is one that moves.
 pub fn look(bytes: &[u8]) -> Result<bool, PictureError> {
-    let Some(format) = raster(bytes) else {
-        if !is_svg(bytes) {
-            return Err(PictureError::Unknown);
-        }
-        let bytes = bytes.to_vec();
-        // Nothing but drawing it tells.
-        return aside::run(true, move || {
-            let tree = open_svg(&bytes)?;
-            let longest = f64::from(tree.size().width().max(tree.size().height()));
-            draw(&tree, 1024. / longest, MAX_PIXELS).map(|_| false)
-        });
-    };
+    match ask(Ask::Look, bytes)? {
+        Done::Moves(moves) => Ok(moves),
+        _ => Err(PictureError::Damaged),
+    }
+}
+
+fn looked(bytes: &[u8], format: ImageFormat) -> Result<bool, PictureError> {
     pixels_of(bytes, format)?;
     if format == ImageFormat::Gif && gif::contents(bytes).is_some_and(|gif| !gif.fits) {
         return Err(PictureError::Damaged);

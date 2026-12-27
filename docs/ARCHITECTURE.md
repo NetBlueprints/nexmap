@@ -72,15 +72,15 @@ code decodes, stores or draws such a picture.
    is in place. A picture inside goes through the same checks, a drawing inside does not go
    on, and nothing outside the file is looked for.
 3. Decoding happens in a process of its own: the app starts itself with `--read-picture`,
-   first thing in `main`. It is ended after ten seconds, at 1.5 GB of memory (seen on Linux
-   only), and when the dialog closes. Where no process can be started, a thread does it.
+   first thing in `main`. It is ended after ten seconds, at 1.5 GB of memory, and when the
+   dialog closes. Where no process can be started, a thread does it.
 4. Only pixels go on: upright, in sRGB, without clear or white margins, at most 2,048 on a
    side and 512 KB, as PNG or WebP. A coloured ground belongs to the picture.
 5. `nexmap-model` keeps a picture once, under the hash of its bytes, with a limit of 20 MB
    for a design. What nothing shows is left out of the file when it is written. The open
    design keeps it, as undo may need it, and shares it between steps.
-6. Reading back trusts nothing: kind, size and hash are checked again. What fails stays in
-   the file and is not drawn. Opening a design decodes none.
+6. Reading back trusts nothing: kind, size and hash are checked again, and it is unpacked by the
+   process below. What fails stays in the file and is not drawn. Opening a design decodes none.
 7. `crates/app/src/pictures.rs` keeps small copies for the screen, made aside, up to 64 MB,
    and gives them back on the graphics card too. A frame never waits for one. What is exported
    as pixels has them made to the size they come out at, by `to_measure` in the same crate.
@@ -88,6 +88,23 @@ code decodes, stores or draws such a picture.
 A new thing with a picture refers to it by id, and adds itself to `pictures_shown` in
 `crates/model/src/pictures.rs`. Floor plans on the canvas are older, are kept as drawings,
 and have a crate of their own, `nexmap-picture`.
+
+**Pictures are read in another process.** Whatever looks further into a picture than its first
+bytes is in `work` in `nexmap-picture`, and `work` runs in a process: the app starts itself with
+`--read-pictures`, gives it bytes and gets pixels back. It stays for the next picture, for a
+minute, and is replaced when it has gone. The checks for drawings made to never end run in there
+too, and come first, but nothing hangs on them alone.
+
+- *Time*: after 20 seconds it is ended, on every system. It also ends by itself when it is left.
+- *Memory*: 2 GB (1.5 GB for logos). The allocator in [`limit.rs`](../crates/picture/src/limit.rs) counts
+  what our own code asks for and ends the process there, on every system. Behind that the system
+  holds what is not counted: `RLIMIT_DATA` on Linux, a job object on Windows. macOS keeps to no such
+  limit, so there the count is alone. All decoders are in Rust and are counted.
+- Where it cannot be started or does not answer, a thread does the work with the checks in front, and
+  the same time limit. A picture is never left out for want of a process.
+
+It runs as the same person with the same rights: it keeps a picture from taking the app down, and is
+no sandbox. It needs no permission in Flatpak or the Microsoft Store, as a program may start itself.
 
 **What is live is documented.** Everything people meet in the app is in the user guide,
 [docs/guide](guide). Tests in `crates/app/src/guide.rs` read the app's own lists and fail

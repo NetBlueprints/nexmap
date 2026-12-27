@@ -65,12 +65,14 @@ impl OpenPicture {
             return None;
         }
         let bytes = STANDARD.decode(data).ok()?;
-        let (kind, size) = checked(&bytes).ok()?;
+        let (_, size) = checked(&bytes).ok()?;
         if id_of(&bytes) != id {
             return None;
         }
-        // Nothing here should be able to go wrong any more. If it does, there is no picture.
-        let pixels = catch_unwind(AssertUnwindSafe(|| raster::decode(&bytes, kind).ok())).ok().flatten()?;
+        // Anyone can work out a hash, so it is unpacked where it can do no harm.
+        let most = u64::from(LONGEST) * u64::from(LONGEST);
+        let pixels = nexmap_picture::to_draw(&bytes, nexmap_picture::Use::Screen, most).ok()?;
+        let pixels = RgbaImage::from_raw(pixels.width, pixels.height, pixels.rgba)?;
         if pixels.dimensions() != size {
             return None;
         }
