@@ -423,7 +423,7 @@ impl Panel {
             .flex()
             .flex_col()
             .flex_none()
-            .w(px(210.))
+            .w(px(190.))
             .gap_2()
             .p_4()
             .border_r_1()
@@ -608,7 +608,7 @@ impl Panel {
             .flex()
             .flex_col()
             .flex_none()
-            .w(px(292.))
+            .w(px(250.))
             .gap_2()
             .p_4()
             .border_l_1()
@@ -621,7 +621,7 @@ impl Panel {
             .id("health")
             .size_full()
             .overflow_x_scroll()
-            .child(div().flex().h_full().min_w(px(780.)).child(score).child(risks).child(pair))
+            .child(div().flex().h_full().min_w(px(640.)).child(score).child(risks).child(pair))
             .into_any_element()
     }
 }

@@ -16,7 +16,7 @@ use nexmap_model::{
 
 use crate::{
     fit::{self, Connector},
-    ip::{Cidr, CidrIndex, is_valid_address, parse_host, parse_ip, strip_prefix},
+    ip::{Cidr, CidrIndex, is_dhcp, is_valid_address, parse_host, parse_ip, strip_prefix},
     issue::{Code, Issue},
     slot::Slot,
     topology::{display_name, expects_logical_links, is_parked},
@@ -328,7 +328,7 @@ fn check_addresses(document: &Document, plan: &CidrIndex<()>, issues: &mut Vec<I
         let ports = device.interfaces.iter().map(|p| (Some(&p.id), p.ip.as_deref()));
         let all = std::iter::once((None, device.management_ip.as_deref())).chain(ports);
         let all = all.filter_map(|(port, raw)| Some((port, raw?.trim())));
-        for (port, raw) in all.filter(|(_, raw)| !raw.is_empty()) {
+        for (port, raw) in all.filter(|(_, raw)| !raw.is_empty() && !is_dhcp(raw)) {
             if !is_valid_address(raw) {
                 let (code, what) = if raw.contains('/') {
                     (Code::InvalidCidr, "a valid address and prefix")

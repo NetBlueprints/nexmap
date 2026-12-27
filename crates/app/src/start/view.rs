@@ -706,7 +706,7 @@ pub fn both_sides(ready: Ready, unit: LengthUnit) -> Option<Document> {
 pub fn first(making: Making, place: crate::intro::Place, unit: LengthUnit) -> (Document, Side) {
     use crate::intro::Place;
     let room = match place {
-        Place::Home | Place::Learning => "home-lab",
+        Place::Home | Place::Learning | Place::Shop => "home-lab",
         Place::Office => "office-wall",
         Place::Campus => "edge-site",
         Place::DataCentre => "data-centre-row",
@@ -714,6 +714,7 @@ pub fn first(making: Making, place: crate::intro::Place, unit: LengthUnit) -> (D
     let document = match (making, rooms::room(room)) {
         (Making::Services, _) => match place {
             Place::Home | Place::Learning => Example::Home.document(),
+            Place::Shop => crate::shell::starter(place),
             _ => Example::Office.document(),
         },
         (Making::Network, _) | (_, None) => crate::shell::starter(place),

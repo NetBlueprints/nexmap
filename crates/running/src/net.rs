@@ -67,8 +67,9 @@ pub enum Kind {
 pub struct Node {
     pub name: String,
     pub kind: Kind,
-    /// Its device in the document.
+    /// Its device in the document, and what that is.
     pub device: Option<Id>,
+    pub sort: Option<DeviceType>,
 }
 
 /// A cord or a cable between two nodes.
@@ -258,7 +259,7 @@ impl Net {
     /// Reads a design.
     pub fn new(document: &Document) -> Self {
         let mut net = Self::default();
-        net.nodes.push(Node { name: "The mains".into(), kind: Kind::Mains, device: None });
+        net.nodes.push(Node { name: "The mains".into(), kind: Kind::Mains, device: None, sort: None });
         // Some draw the internet as a cloud, and nothing else.
         let has_line = document.devices.iter().any(|d| d.device_type == DeviceType::Isp);
         for device in document.devices.iter() {
@@ -288,7 +289,12 @@ impl Net {
             if kind == Kind::Line {
                 net.lines.push(net.nodes.len());
             }
-            net.nodes.push(Node { name: device.name.clone(), kind, device: Some(device.id.clone()) });
+            net.nodes.push(Node {
+                name: device.name.clone(),
+                kind,
+                device: Some(device.id.clone()),
+                sort: Some(device.device_type.clone()),
+            });
         }
         for service in document.services.iter() {
             let node = net.nodes.len();
@@ -297,6 +303,7 @@ impl Net {
                 name: service.name.clone(),
                 kind: Kind::Service(net.services.len()),
                 device: None,
+                sort: None,
             });
             net.services.push(Service {
                 id: service.id.clone(),
@@ -312,6 +319,7 @@ impl Net {
                 name: person.name.clone(),
                 kind: Kind::Person(net.people.len()),
                 device: None,
+                sort: None,
             });
             net.people.push(Person {
                 id: person.id.clone(),
@@ -388,6 +396,39 @@ impl Net {
     }
 
     /// What is joined at one moment.
+    /// Devices that people use and that work, and have lost their way to the internet.
+    pub fn offline(&self, state: &State, upset: &Upset) -> Vec<usize> {
+        let (rest, now) = (State::rest(self.nodes.len()), self.reach(state, upset));
+        let before = self.reach(&rest, &Upset::default());
+        let is_used = |n: &Node| {
+            use DeviceType::*;
+            n.sort.as_ref().is_some_and(|k| {
+                matches!(
+                    k,
+                    PointOfSale
+                        | EndUser
+                        | Laptop
+                        | Mobile
+                        | Printer
+                        | Camera
+                        | Tv
+                        | GameConsole
+                        | IpPhone
+                        | SmartSpeaker
+                        | Iot
+                        | VideoRecorder
+                        | Server
+                        | Nas
+                )
+            })
+        };
+        let lost = |i: &usize| {
+            let own = Root::Device(*i);
+            state.on(*i) && before.joined(own, Root::Outside) && !now.joined(own, Root::Outside)
+        };
+        self.nodes.iter().enumerate().filter(|(_, n)| is_used(n)).map(|(i, _)| i).filter(lost).collect()
+    }
+
     fn reach(&self, state: &State, upset: &Upset) -> Reach {
         let mut group: Vec<u32> = (0..self.nodes.len() as u32).collect();
         for (i, lead) in self.leads.iter().enumerate().filter(|(_, l)| !l.power) {

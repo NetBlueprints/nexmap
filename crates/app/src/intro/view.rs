@@ -46,6 +46,7 @@ pub struct Choices {
 pub enum Place {
     #[default]
     Home,
+    Shop,
     Office,
     Campus,
     DataCentre,
@@ -57,6 +58,7 @@ impl Place {
     pub fn word(self) -> &'static str {
         match self {
             Self::Home => "home",
+            Self::Shop => "shop",
             Self::Office => "office",
             Self::Campus => "campus",
             Self::DataCentre => "data-centre",
@@ -64,7 +66,8 @@ impl Place {
         }
     }
 
-    const ALL: [Self; 5] = [Self::Home, Self::Office, Self::Campus, Self::DataCentre, Self::Learning];
+    const ALL: [Self; 6] =
+        [Self::Home, Self::Shop, Self::Office, Self::Campus, Self::DataCentre, Self::Learning];
 
     fn words(self, making: Making) -> (&'static str, &'static str) {
         let racks = making == Making::Racks;
@@ -72,6 +75,9 @@ impl Place {
         match self {
             Self::Home => {
                 ("A home", pick("Wi-Fi, a few computers, maybe a lab", "A small cabinet on the wall"))
+            }
+            Self::Shop => {
+                ("A shop", pick("A router, a till, a printer, a camera", "A small cabinet in the back"))
             }
             Self::Office => {
                 ("An office", pick("Switches, phones, printers, guests", "A wall rack in a cupboard"))
@@ -513,7 +519,7 @@ impl Intro {
         choose: fn(&mut Self, usize),
     ) -> impl IntoElement {
         let group = div().id("intro-options").role(Role::RadioGroup).aria_label(question);
-        let group = group.flex().flex_col().map(|el| if low { el.gap_1() } else { el.gap_1p5() });
+        let group = group.flex().flex_col().map(|el| if low { el.gap(px(3.)) } else { el.gap_1p5() });
         group.children(options.into_iter().enumerate().map(|(i, ((title, detail), chosen))| {
             div()
                 .id(("intro-option", i))
@@ -523,7 +529,7 @@ impl Intro {
                 .aria_selected(chosen)
                 .cursor_pointer()
                 .px_3()
-                .map(|el| if low { el.py_1() } else { el.py_2p5() })
+                .map(|el| if low { el.py(px(1.)) } else { el.py_2p5() })
                 .flex()
                 .items_center()
                 .gap_3()

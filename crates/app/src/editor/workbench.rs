@@ -1068,7 +1068,11 @@ impl Workbench {
         let (errors, warnings) = (of(Severity::Error), of(Severity::Warning));
         let (issue_tone, issues) = match (analysis.ready, errors, warnings) {
             (false, ..) => (Tone::Neutral, "Checking".to_owned()),
-            (_, 0, 0) => (Tone::Good, "All clear".to_owned()),
+            (_, 0, 0) => match analysis.issues.len() {
+                0 => (Tone::Good, "All clear".to_owned()),
+                // They are listed under Checks, and none of them is a fault.
+                n => (Tone::Neutral, count(n, "remark")),
+            },
             (_, 0, w) => (Tone::Warning, count(w, "warning")),
             (_, e, 0) => (Tone::Bad, count(e, "error")),
             (_, e, w) => (Tone::Bad, format!("{}, {}", count(e, "error"), count(w, "warning"))),

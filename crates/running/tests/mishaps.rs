@@ -149,7 +149,7 @@ fn it_is_said_in_plain_words() {
     assert_eq!(said.what, "The cat has chosen the power strip.");
     assert_eq!(said.then, "The home server and the study PC go dark, and five services with them.");
     // Nothing has stopped yet when the cat is still on its way.
-    assert_eq!(words(&net, &tale, ARRIVES * 0.5).then, "Nobody has noticed yet.");
+    assert_eq!(words(&net, &tale, ARRIVES * 0.5).then, "Nothing has stopped yet.");
     let woken = words(&net, &tale.mend(&net, 60.), 0.);
     assert_eq!(woken.then, "First the study PC and the home server, and then the five services.");
 }
@@ -210,4 +210,23 @@ fn lightning_takes_the_power_and_the_line_and_leaves_the_ups() {
     let down = down(&net, &tale);
     assert!(down.iter().any(|n| n == "Home server") && down.iter().any(|n| n == "Kit"));
     assert!(!tale.batteries.is_empty() && !down.iter().any(|n| n == "NAS"));
+}
+
+/// A shop where nobody has written down who works there.
+#[test]
+fn the_things_say_who_would_notice_when_nobody_is_written_down() {
+    let mut shop = Document::new("Corner shop");
+    drop(nexmap_running::typed::enter(
+        &mut shop,
+        "Internet\nRouter from the phone company\n Till\n Office computer\n Back room computer\n Camera\n Wi-Fi\n   my phone",
+    ));
+    let net = net(&shop);
+    let tale = after(&net, Mishap::Digger);
+    let said = words(&net, &tale, 60.);
+    assert_eq!(said.then, "The till, two computers, the phone and the camera are offline.");
+    // It is a shop, and nobody lives in it.
+    let design = nexmap_running::plan::Design::new(&shop);
+    let blocks = nexmap_running::layout::blocks(&design);
+    let rooms: Vec<String> = blocks.iter().flat_map(|b| b.rooms()).map(str::to_owned).collect();
+    assert!(rooms.contains(&"Shop".to_owned()) && !rooms.iter().any(|r| r.contains("Living")), "{rooms:?}");
 }

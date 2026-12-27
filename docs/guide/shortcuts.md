@@ -261,6 +261,7 @@ These work where you say what runs on the machines.
 | Type in what there is | - | - |
 | Paste a Compose file | - | - |
 | What stops if…? | <kbd>W</kbd> | <kbd>W</kbd> |
+| What helps most? | - | - |
 | Say that one thing needs another | <kbd>J</kbd> | <kbd>J</kbd> |
 | By machine or by need | <kbd>N</kbd> | <kbd>N</kbd> |
 | See it as a sheet | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>2</kbd> | <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>2</kbd> |

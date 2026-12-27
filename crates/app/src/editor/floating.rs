@@ -394,7 +394,8 @@ impl Canvas {
         let art = std::sync::Arc::new(Image::from_bytes(ImageFormat::Svg, art.into_bytes()));
         let muted = theme.muted_foreground;
         let gear = nexmap_rack::onto_diagram::waiting(self.session.read(cx).document()).next().is_some();
-        let starters = ["home", "small-office", "redundant-office", "campus", "leaf-spine", "hybrid-cloud"];
+        let starters =
+            ["home", "shop", "small-office", "redundant-office", "campus", "leaf-spine", "hybrid-cloud"];
         let starters =
             nexmap_plan::templates::TEMPLATES.iter().filter(|t| starters.contains(&t.key)).map(|t| {
                 Button::new(t.key).outline().xsmall().label(t.name).tooltip(t.description).on_click(

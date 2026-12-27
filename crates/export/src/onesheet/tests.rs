@@ -171,6 +171,7 @@ fn everything_is_somewhere_and_the_least_type_is_six_points() {
                     match spot.what {
                         What::Thing(t) => drop(there.insert(t)),
                         What::Group(g) => there.extend(made.sheet.groups[g].iter().copied()),
+                        What::Help(_) => {}
                         What::Page(p) => assert!(p < made.sheet.pages.len(), "{name}: page {p}"),
                     }
                 }

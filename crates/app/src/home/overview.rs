@@ -12,7 +12,7 @@ use gpui_kit::{
     *,
 };
 use nexmap_art::{Icon, Scene};
-use nexmap_library::{ActivityKind, Project, Status};
+use nexmap_library::{ActivityKind, Project, Status, TaskState};
 use nexmap_model::Id;
 
 use super::{
@@ -189,6 +189,8 @@ impl Home {
     ) -> impl IntoElement + use<> {
         let words = if put_away {
             ("That is all for today.", "The rest can wait.")
+        } else if self.data.tasks.iter().any(|t| t.state != TaskState::Done) {
+            ("Nothing is due.", "Everything is saved, and what is left can wait.")
         } else {
             ("Nothing is waiting for you.", "Everything is saved, and nothing is due.")
         };

@@ -35,6 +35,7 @@ It lands beside what you have drawn, and is one step to undo. NexMap also keeps 
 | Name | What it shows |
 | --- | --- |
 | Home network | One router with wired and Wi-Fi devices. |
+| Small shop | A router with a till, two computers, a printer, a camera and Wi-Fi. No addresses, no VLANs. |
 | Home lab | Firewall, managed switch and a virtual machine host, with home and lab kept apart. |
 | Small office | One switch carrying staff, voice and guest VLANs behind a firewall. |
 | Redundant office | Two providers, firewalls and core switches, so any one of them can fail. |

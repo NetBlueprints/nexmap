@@ -1467,6 +1467,17 @@ impl Shell {
         self.cover(view.clone(), events, window, cx);
     }
 
+    /// From what runs, over to where the network is weighed.
+    pub fn what_helps(&mut self, _: &crate::running::WhatHelps, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_busy(window, cx) || self.presentation().is_some() {
+            return;
+        }
+        self.turn_to(Side::Diagram, window, cx);
+        if let Some(diagram) = self.diagram() {
+            diagram.update(cx, |diagram, cx| diagram.ask_what_helps(window, cx));
+        }
+    }
+
     /// A design as a list, typed. What was there stays.
     pub fn type_in(&mut self, _: &TypeIn, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_busy(window, cx) || self.presentation().is_some() {
@@ -2597,6 +2608,7 @@ impl Render for Shell {
             .text_color(cx.theme().foreground)
             .on_action(cx.listener(Self::save))
             .on_action(cx.listener(Self::type_in))
+            .on_action(cx.listener(Self::what_helps))
             .on_action(cx.listener(|this, _: &GoHome, window, cx| this.go_home(window, cx)))
             .on_action(cx.listener(|this, _: &ShowHistory, window, cx| this.show_history(window, cx)))
             .on_action(cx.listener(|this, _: &CompareFile, window, cx| {
@@ -2649,6 +2661,7 @@ impl Render for Shell {
 pub fn starter(place: Place) -> Document {
     let key = match place {
         Place::Home => "home",
+        Place::Shop => "shop",
         Place::Office => "small-office",
         Place::Campus => "campus",
         Place::DataCentre => "leaf-spine",

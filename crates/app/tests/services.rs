@@ -883,3 +883,25 @@ fn the_sheet_says_that_no_internet_is_drawn(cx: &mut TestAppContext) {
     settle(cx);
     assert!(bounds(cx, "sheet-slip-do").is_none());
 }
+
+/// On a small laptop a step back is as near as on a large screen.
+#[gpui_kit::test]
+fn undo_is_there_in_a_window_of_1024(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, sizes::home());
+    cx.simulate_resize(size(px(1024.), px(700.)));
+    bench.shell.update_in(cx, |s, window, cx| s.turn_to(Side::Services, window, cx));
+    settle(cx);
+    for face in [Face::Plan, Face::Sheet] {
+        bench.shell.update_in(cx, |shell, window, cx| {
+            let running = shell.running().unwrap();
+            running.update(cx, |r, cx| r.go(face, None, window, cx));
+        });
+        settle(cx);
+        let (undo, save) =
+            if face == Face::Plan { ("plan-undo", "plan-save") } else { ("sheet-undo", "sheet-save") };
+        cx.update(|window, _| {
+            assert!(window.find(undo).bounds().right() < px(1024.), "{face:?}");
+            assert!(window.find(save).bounds().right() <= px(1024.), "{face:?}: nothing is pushed out");
+        });
+    }
+}

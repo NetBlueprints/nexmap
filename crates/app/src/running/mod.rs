@@ -53,6 +53,8 @@ actions!(
         OpenMenu,
         ReadCompose,
         TypeIn,
+        /// Which single change would keep most going.
+        WhatHelps,
         Find,
         Turn,
         JoinTool,

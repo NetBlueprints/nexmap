@@ -116,6 +116,8 @@ pub enum What {
     /// Things that are counted together, by their place in [`super::Sheet::groups`].
     Group(usize),
     Page(usize),
+    /// What to do when something goes wrong, which is written in the notes of this thing.
+    Help(usize),
 }
 
 #[derive(Clone, Debug)]

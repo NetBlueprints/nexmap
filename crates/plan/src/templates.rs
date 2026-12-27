@@ -47,6 +47,13 @@ pub static TEMPLATES: &[Template] = &[
         draw: home,
     },
     Template {
+        key: "shop",
+        name: "Small shop",
+        description: "A router with a till, two computers, a printer, a camera and Wi-Fi. No addresses, no VLANs.",
+        category: Category::Home,
+        draw: shop,
+    },
+    Template {
         key: "home-lab",
         name: "Home lab",
         description: "Firewall, managed switch and a virtual machine host, with home and lab kept apart.",
@@ -133,6 +140,63 @@ pub fn build(key: &str) -> Option<Document> {
     Some(sketch.doc)
 }
 
+/// Devices and ranges that still have the addresses of the template a design began with. They
+/// are nobody's own, and look as if they were. Empty when most are changed.
+pub fn example_addresses(doc: &Document) -> (Vec<Id>, Vec<Id>) {
+    let bare = |a: &Option<String>| a.as_deref().and_then(parse_host);
+    let own: Vec<(&Id, &DeviceType, std::net::IpAddr)> =
+        doc.devices.iter().filter_map(|d| Some((&d.id, &d.device_type, bare(&d.management_ip)?))).collect();
+    if own.len() < 3 {
+        return Default::default();
+    }
+    let of = |template: &Template| {
+        let first = build(template.key)?;
+        let known: HashSet<(String, std::net::IpAddr)> = first
+            .devices
+            .iter()
+            .filter_map(|d| Some((d.device_type.as_str().to_owned(), bare(&d.management_ip)?)))
+            .collect();
+        let same: Vec<Id> = own
+            .iter()
+            .filter(|(_, kind, ip)| known.contains(&(kind.as_str().to_owned(), *ip)))
+            .map(|(id, ..)| (*id).clone())
+            .collect();
+        let ranges: HashSet<String> = first.subnets.iter().map(|s| s.cidr.clone()).collect();
+        let subnets: Vec<Id> =
+            doc.subnets.iter().filter(|s| ranges.contains(&s.cidr)).map(|s| s.id.clone()).collect();
+        (same.len() > 2 && same.len() * 2 > own.len() && !subnets.is_empty()).then_some((same, subnets))
+    };
+    TEMPLATES.iter().filter_map(of).max_by_key(|(same, _)| same.len()).unwrap_or_default()
+}
+
+/// Takes them out, and the ranges with them. What somebody has typed over them stays.
+pub fn take_out_examples(doc: &mut Document) {
+    let (devices, subnets) = example_addresses(doc);
+    let ranges: Vec<Cidr> =
+        subnets.iter().filter_map(|id| Cidr::parse(&doc.subnets.get(id.as_str())?.cidr)).collect();
+    let is_example = |a: &str| parse_host(a).is_some_and(|ip| ranges.iter().any(|r| r.contains(ip)));
+    for id in devices {
+        doc.devices.update(id.as_str(), |d| d.management_ip = None);
+    }
+    let ported: Vec<Id> = doc
+        .devices
+        .iter()
+        .filter(|d| d.interfaces.iter().any(|p| p.ip.as_deref().is_some_and(is_example)))
+        .map(|d| d.id.clone())
+        .collect();
+    for id in ported {
+        doc.devices.update(id.as_str(), |d| {
+            d.interfaces
+                .iter_mut()
+                .filter(|p| p.ip.as_deref().is_some_and(is_example))
+                .for_each(|p| p.ip = None);
+        });
+    }
+    for id in subnets {
+        doc.subnets.remove(id.as_str());
+    }
+}
+
 /// Adds a template to an open design, centred on a point, and returns what it added.
 ///
 /// Addresses and VLANs are left out, because the design has its own plan for them,
@@ -205,6 +269,11 @@ impl Sketch {
         for name in names {
             self.edit(name, |d| d.role = Some(role.into()));
         }
+    }
+
+    /// A cable of which nothing more is said.
+    fn plain(&mut self, from: &str, to: &str) {
+        self.doc.links.insert(Link::new(self.id(from), self.id(to), self.layer.clone()));
     }
 
     /// Starts a site. Devices added after it are there.
@@ -351,6 +420,22 @@ fn home(s: &mut Sketch) {
     s.network(0, "Home", "192.168.1.0/24", "Home router");
     s.wires("Home router", &["Landing Wi-Fi", "Living room TV", "Family NAS", "Printer"], "1G", &[]);
     s.wifi("Landing Wi-Fi", &["Laptop", "Phone"], 0);
+}
+
+/// For whoever has never seen an address: only what stands there, by the names it has there.
+fn shop(s: &mut Sketch) {
+    s.add(T::Isp, "Internet", 2.5, 0., "");
+    s.add(T::Router, "Router", 2.5, 1., "");
+    s.add(T::PointOfSale, "Till", 0., 2., "");
+    s.add(T::EndUser, "Office computer", 1., 2., "");
+    s.add(T::EndUser, "Back room computer", 2., 2., "");
+    s.add(T::Printer, "Printer", 3., 2., "");
+    s.add(T::Camera, "Camera", 4., 2., "");
+    s.add(T::AccessPoint, "Wi-Fi", 5., 2., "");
+    s.plain("Internet", "Router");
+    for name in ["Till", "Office computer", "Back room computer", "Printer", "Camera", "Wi-Fi"] {
+        s.plain("Router", name);
+    }
 }
 
 fn home_lab(s: &mut Sketch) {
@@ -752,9 +837,33 @@ mod tests {
     #[test]
     fn everything_that_can_have_an_address_has_one() {
         each(|t, doc| {
+            if t.key == "shop" {
+                let bare = doc.subnets.is_empty() && doc.vlans.is_empty();
+                assert!(bare && doc.devices.iter().all(|d| d.management_ip.is_none()));
+                return;
+            }
             assert!(plan_addresses(doc, None).is_empty(), "{}", t.key);
             assert!(!doc.subnets.is_empty() && doc.devices.iter().any(|d| is_addressable(&d.device_type)));
         });
+    }
+
+    #[test]
+    fn the_addresses_of_an_example_can_be_taken_out_and_ones_own_stay() {
+        each(|t, doc| {
+            let mut doc = doc.clone();
+            if t.key == "shop" {
+                assert_eq!(example_addresses(&doc), Default::default());
+                return;
+            }
+            let last = doc.devices.iter().rfind(|d| d.management_ip.is_some()).unwrap().id.clone();
+            doc.devices.update(last.as_str(), |d| d.management_ip = Some("192.168.77.5".into()));
+            assert!(!example_addresses(&doc).0.is_empty(), "{}", t.key);
+            take_out_examples(&mut doc);
+            let left: Vec<&str> = doc.devices.iter().filter_map(|d| d.management_ip.as_deref()).collect();
+            assert_eq!(left, ["192.168.77.5"], "{}", t.key);
+            assert!(doc.subnets.is_empty(), "{}", t.key);
+        });
+        assert_eq!(example_addresses(&Document::new("Empty")), Default::default());
     }
 
     #[test]
@@ -851,6 +960,7 @@ mod tests {
             .collect();
         let deserved = [
             ("home", 66),
+            ("shop", 75),
             ("home-lab", 40),
             ("small-office", 47),
             ("redundant-office", 90),

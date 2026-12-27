@@ -79,7 +79,7 @@ pub static DIAGRAM: Tour = Tour {
             title: "NexMap checks while you draw",
             text: "What it finds is counted here, often with a button that puts it right.",
             try_it: Some(Try {
-                words: "Click it to see the list.",
+                words: "Click it. What it finds comes in a list there, and now there may be nothing.",
                 if_full: None,
                 done: |was, now| now.checks_open && !was.checks_open,
                 act: run::open_checks,

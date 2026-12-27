@@ -1,5 +1,7 @@
 //! The course of a mishap in time, and what is said about it.
 
+use nexmap_model::DeviceType;
+
 use crate::net::{Kind, Net, Node, State, Upset};
 
 /// Seconds between two steps of something going out, and between two things of one step.
@@ -253,8 +255,11 @@ pub fn words(net: &Net, tale: &Tale, clock: f32) -> Words {
         ));
     }
     let with = |n: usize| format!("{} {}", count(n), if n == 1 { "service" } else { "services" });
+    // Where nobody is written down, the things say who would notice.
+    let offline = offline_words(net, tale).filter(|_| people == 0 && clock >= ARRIVES);
     match (gear.len(), services) {
-        (0, 0) if people == 0 && tale.batteries.is_empty() => then.push("Nobody has noticed yet.".into()),
+        (0, 0) if people == 0 && tale.batteries.is_empty() && offline.is_some() => {}
+        (0, 0) if people == 0 && tale.batteries.is_empty() => then.push("Nothing has stopped yet.".into()),
         (0, 0) if people > 0 && mishap == Mishap::Digger => then.push("Everything inside goes on.".into()),
         (0, 0) if people > 0 => then.push("Nothing else stops.".into()),
         (0, 0) => {}
@@ -272,7 +277,65 @@ pub fn words(net: &Net, tale: &Tale, clock: f32) -> Words {
         )),
         (n, s) => then.push(format!("{} devices go dark, and {} with them.", capital(&count(n)), with(s))),
     }
+    then.extend(offline);
     Words { what, then: then.join(" ") }
+}
+
+/// "The till, two computers and the camera are offline."
+fn offline_words(net: &Net, tale: &Tale) -> Option<String> {
+    use DeviceType::*;
+    let mut kinds: Vec<(DeviceType, Vec<usize>)> = Vec::new();
+    for node in net.offline(&tale.state, &tale.upset) {
+        let Some(kind) = net.nodes[node].sort.clone() else { continue };
+        match kinds.iter_mut().find(|k| k.0 == kind) {
+            Some(own) => own.1.push(node),
+            None => kinds.push((kind, vec![node])),
+        }
+    }
+    // What stands at a counter is missed first.
+    let rank = |k: &DeviceType| match k {
+        PointOfSale => 0,
+        EndUser => 1,
+        Laptop => 2,
+        Mobile => 3,
+        IpPhone => 4,
+        Tv | GameConsole => 5,
+        Printer => 6,
+        Camera | VideoRecorder => 7,
+        _ => 8,
+    };
+    kinds.sort_by_key(|k| rank(&k.0));
+    let word = |kind: &DeviceType| match kind {
+        PointOfSale => ("till", "tills"),
+        EndUser => ("computer", "computers"),
+        Laptop => ("laptop", "laptops"),
+        Mobile => ("phone", "phones"),
+        IpPhone => ("telephone", "telephones"),
+        Tv => ("television", "televisions"),
+        GameConsole => ("games console", "games consoles"),
+        Printer => ("printer", "printers"),
+        Camera => ("camera", "cameras"),
+        VideoRecorder => ("recorder", "recorders"),
+        Server => ("server", "servers"),
+        Nas => ("file server", "file servers"),
+        SmartSpeaker => ("speaker", "speakers"),
+        _ => ("smart device", "smart devices"),
+    };
+    let total: usize = kinds.iter().map(|k| k.1.len()).sum();
+    let mut parts: Vec<String> = kinds
+        .iter()
+        .take(4)
+        .map(|(kind, all)| match all.len() {
+            1 => format!("the {}", word(kind).0),
+            n => format!("{} {}", count(n), word(kind).1),
+        })
+        .collect();
+    let more: usize = kinds.iter().skip(4).map(|k| k.1.len()).sum();
+    if more > 0 {
+        parts.push(format!("{} more", count(more)));
+    }
+    let verb = if total == 1 { "is" } else { "are" };
+    (total > 0).then(|| format!("{} {verb} offline.", capital(&list(&parts))))
 }
 
 /// What came back, in its order.

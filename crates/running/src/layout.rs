@@ -81,6 +81,11 @@ impl Block {
         self.parts.is_empty()
     }
 
+    /// What the rooms are called.
+    pub fn rooms(&self) -> impl Iterator<Item = &str> {
+        self.parts.iter().map(|p| p.name.as_str())
+    }
+
     /// Whether a device is here.
     pub fn holds(&self, design: &Design, thing: usize) -> bool {
         let rack = device_of(design, thing).and_then(|d| d.rack_id.as_ref());
@@ -259,14 +264,18 @@ pub fn blocks(design: &Design) -> Vec<Block> {
             loose.into_iter().partition(|i| device_of(design, *i).is_some_and(is_network));
         if !rest.is_empty() {
             let sort = if homely { Sort::Living } else { Sort::Desks };
-            let name = if homely { "Living room" } else { "Office" };
+            let name = room_for_people(design, document, homely);
             parts.push((
                 above.clone(),
                 Part { name: name.into(), sort, loose: rest, racks: Vec::new(), people: Vec::new() },
             ));
         }
         if !gear.is_empty() || !racks.is_empty() {
-            let name = if homely { "Cupboard" } else { "Machine room" };
+            let name = match homely {
+                true => "Cupboard",
+                false if is_shop(design, document) => "Back room",
+                false => "Machine room",
+            };
             parts.push((
                 above,
                 Part { name: name.into(), sort: Sort::Machines, loose: gear, racks, people: Vec::new() },
@@ -278,7 +287,8 @@ pub fn blocks(design: &Design) -> Vec<Block> {
         && !design.net.people.is_empty()
         && parts.iter().all(|(_, p)| p.sort == Sort::Machines)
     {
-        let (name, sort) = if homely { ("Living room", Sort::Living) } else { ("Office", Sort::Desks) };
+        let name = room_for_people(design, document, homely);
+        let sort = if homely { Sort::Living } else { Sort::Desks };
         let above = parts[0].0.clone();
         parts.insert(
             0,
@@ -296,6 +306,24 @@ pub fn blocks(design: &Design) -> Vec<Block> {
     out
 }
 
+/// Whether a design is of a shop, a bar or the like: there is a till, or something is called so.
+fn is_shop(design: &Design, document: &Document) -> bool {
+    const WORDS: &[&str] = &["shop", "till", "counter", "bakery", "restaurant", "salon", "checkout"];
+    let word = |t: &str| t.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|w| WORDS.contains(&w));
+    document.devices.iter().any(|d| d.device_type == DeviceType::PointOfSale || word(&d.name))
+        || word(&document.project.name)
+        || design.places.iter().any(|p| word(p))
+}
+
+/// Where people are when nobody has said where anything is.
+fn room_for_people(design: &Design, document: &Document, homely: bool) -> &'static str {
+    match homely {
+        true => "Living room",
+        false if is_shop(design, document) => "Shop",
+        false => "Office",
+    }
+}
+
 /// Whether a design is of a home: how it is furnished, and who comes to the power strip.
 fn is_homely(design: &Design, document: &Document) -> bool {
     use DeviceType::*;
@@ -305,7 +333,7 @@ fn is_homely(design: &Design, document: &Document) -> bool {
     let teams = design.net.people.iter().any(|p| p.size > 1);
     let named =
         design.places.iter().any(|p| says(p, &["reception", "server room", "hall", "office", "workshop"]));
-    !teams && !named && (leisure || words || document.devices.len() < 12)
+    !teams && !named && !is_shop(design, document) && (leisure || words || document.devices.len() < 12)
 }
 
 /// What a room is in: its floor or building, by its own place or that of its rack.

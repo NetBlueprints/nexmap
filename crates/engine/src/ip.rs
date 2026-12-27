@@ -47,7 +47,20 @@ pub fn parse_ip_with_prefix(text: &str) -> Option<(IpAddr, u8)> {
 }
 
 /// Whether text is an acceptable device or port address: bare or with a prefix.
+/// "dhcp" where an address could stand: it has one, and it may change.
+pub fn is_dhcp(text: &str) -> bool {
+    matches!(
+        text.trim().to_ascii_lowercase().as_str(),
+        "dhcp" | "by dhcp" | "dhcp client" | "dynamic" | "automatic"
+    )
+}
+
+/// Whether a text is an address, with a prefix or without, or says that it comes by DHCP.
 pub fn is_valid_address(text: &str) -> bool {
+    // It gets one from a server, and which is not known.
+    if is_dhcp(text) {
+        return true;
+    }
     if text.contains('/') { parse_ip_with_prefix(text).is_some() } else { parse_ip(text).is_some() }
 }
 

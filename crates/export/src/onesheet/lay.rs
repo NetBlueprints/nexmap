@@ -1210,10 +1210,56 @@ impl<'a> Lay<'a> {
                     page.rule(MARGIN, y - 2., left);
                     y += 10.;
                 }
+                let h = legend.h;
                 page.put(legend, MARGIN, y);
+                y += h + 8.;
+            }
+            // Where the column has room to spare, and never at the cost of anything else.
+            let help = self.help(left);
+            if help.h > 0. && y + help.h + 16. < bottom {
+                if y > top {
+                    page.rule(MARGIN, y - 2., left);
+                    y += 10.;
+                }
+                page.put(help, MARGIN, y);
             }
         }
         Some((page, fits))
+    }
+
+    /// What to do and whom to call, out of the notes of the way in and of the batteries. While
+    /// nobody has written it, two lines to write on, with the mouse or with a pen.
+    fn help(&self, w: f64) -> Block {
+        let f = self.f;
+        let mut b = Block::sized(w, 0.);
+        let own = f.ways.iter().flat_map(|w| w.chain.iter().chain(&w.edges)).chain(f.bands.first());
+        let mut all: Vec<usize> = Vec::new();
+        for g in own.copied().chain(f.batteries.iter().map(|b| b.gear)) {
+            if !all.contains(&g) {
+                all.push(g);
+            }
+        }
+        let Some(thing) = all.first().and_then(|g| f.gear[*g].thing) else { return b };
+        b.eyebrow(0., 9., "If something goes wrong", w);
+        let mut y = 26.;
+        let said =
+            all.iter().flat_map(|g| f.gear[*g].notes.iter().filter(|n| is_help(n)).map(move |n| (*g, n)));
+        let said: Vec<(usize, &String)> = said.take(4).collect();
+        for (g, note) in &said {
+            let words = if said.len() > 1 { format!("{}: {note}", f.gear[*g].name) } else { (*note).clone() };
+            y += b.lines((0., y), &words, w, 4, BODY, None) + 2.;
+        }
+        if said.is_empty() {
+            b.text(0., y, "What to do, and whom to call:", w, QUIET, None);
+            for n in 1..=2 {
+                b.rule(0., y + 18. * f64::from(n), w);
+            }
+            y += 42.;
+        }
+        b.h = y;
+        let words = "If something goes wrong: what to do, and whom to call. Press to write it.";
+        b.spot(rect(0., 0., w, y - 4.), What::Help(thing), words);
+        b
     }
 
     /// What runs on the internet, and what nobody has given a machine.
@@ -1792,7 +1838,7 @@ impl Lay<'_> {
             match spot.what {
                 What::Thing(t) => all.push(t),
                 What::Group(g) => all.extend(self.groups.get(g).into_iter().flatten()),
-                What::Page(_) => {}
+                What::Page(_) | What::Help(_) => {}
             }
         }
         all.sort_unstable();
@@ -2360,6 +2406,32 @@ impl Lay<'_> {
         }
         y + 6.
     }
+}
+
+/// Whether a note says what to do, and not only what something is.
+fn is_help(note: &str) -> bool {
+    const WORDS: &[&str] = &[
+        "call",
+        "ring",
+        "phone",
+        "unplug",
+        "restart",
+        "reboot",
+        "gone",
+        "if",
+        "when",
+        "help",
+        "support",
+        "contact",
+        "ask",
+        "then",
+        "hotline",
+        "emergency",
+        "first",
+    ];
+    let words: Vec<String> =
+        note.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect();
+    words.len() > 2 && words.iter().filter(|w| WORDS.contains(&w.as_str())).count() > 0
 }
 
 /// "14 services stop and 20 devices are cut off"

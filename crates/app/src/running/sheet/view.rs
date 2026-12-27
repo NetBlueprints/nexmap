@@ -18,6 +18,7 @@ use nexmap_export::{
     sheet::Paper,
 };
 use nexmap_model::{Device, DeviceType, Document, Id, Link};
+use nexmap_plan::templates;
 use nexmap_running::plan::{Design, Key, kind_name};
 
 use super::{
@@ -27,7 +28,11 @@ use super::{
 use crate::{
     assets::icon,
     audio::{self, Sound},
-    editor::{Event, Session, sprites::Sprites},
+    editor::{
+        Event, Session,
+        fields::{self, Field},
+        sprites::Sprites,
+    },
     home::pieces::{dot, icon_button},
     motion::Mark,
     settings,
@@ -443,6 +448,14 @@ impl SheetView {
             })
         } else if self.lacks_internet() && !self.closed.contains("sheet-internet") {
             ("sheet-internet", "No internet is drawn.".into(), "Add it", |this, _, cx| this.add_internet(cx))
+        } else if self.has_example() && !self.closed.contains("sheet-example") {
+            let words = "The addresses here are those of the example, and not yours.";
+            ("sheet-example", words.into(), "Take the example's addresses out", |this, _, cx| {
+                this.session.update(cx, |s, cx| {
+                    s.edit("Take the example's addresses out", cx, templates::take_out_examples)
+                });
+                audio::play(Sound::Success, cx);
+            })
         } else {
             return None;
         };
@@ -498,6 +511,11 @@ impl SheetView {
         cx.notify();
     }
 
+    fn has_example(&self) -> bool {
+        let design = self.design().and_then(|d| d.document.as_ref());
+        design.is_some_and(|d| !templates::example_addresses(d).0.is_empty())
+    }
+
     /// There is a network, and nothing says how it gets out.
     fn lacks_internet(&self) -> bool {
         self.made.facts.as_ref().is_some_and(|f| f.ways.is_empty() && !f.bands.is_empty())
@@ -535,6 +553,7 @@ impl SheetView {
         audio::play(Sound::Select, cx);
         match what {
             What::Page(page) => self.go_to_page(page, cx),
+            What::Help(_) => self.choose(Some(at), cx),
             What::Thing(_) => {
                 self.choose(Some(at), cx);
                 if asks || self.stops.is_some() {
@@ -783,19 +802,19 @@ impl SheetView {
                             ),
                     ),
             )
-            .when(roomy, |el| {
+            .when(!tight, |el| {
                 el.child(icon_button("sheet-undo", Icon::Undo, "Undo").disabled(!undo).on_click(cx.listener(
                     |this, _, _, cx| {
                         this.session.update(cx, |s, cx| s.undo(cx));
                     },
                 )))
-                .child(
-                    icon_button("sheet-redo", Icon::Redo, "Redo").disabled(!redo).on_click(cx.listener(
-                        |this, _, _, cx| {
-                            this.session.update(cx, |s, cx| s.redo(cx));
-                        },
-                    )),
-                )
+            })
+            .when(roomy, |el| {
+                el.child(icon_button("sheet-redo", Icon::Redo, "Redo").disabled(!redo).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.session.update(cx, |s, cx| s.redo(cx));
+                    },
+                )))
             })
             .child(
                 div().relative().flex_none().child(crate::tour::mark("sheet-more")).child(
@@ -954,7 +973,7 @@ impl SheetView {
     }
 
     /// What is known of the chosen thing, and what can be asked about it.
-    fn card(&self, cx: &mut Context<Self>) -> Option<Div> {
+    fn card(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
         let spot = self.at.and_then(|at| self.spot(at))?.clone();
         let facts = self.made.facts.as_ref()?;
         let design = &facts.design;
@@ -973,6 +992,22 @@ impl SheetView {
         let quiet = |text: String| div().text_xs().line_height(px(16.)).text_color(muted).child(text);
         let body = match spot.what {
             What::Page(_) => return None,
+            What::Help(thing) => {
+                let id = design.get(thing)?.key.device()?.clone();
+                let name = design.get(thing)?.name.to_string();
+                let notes = fields::cell(&self.session, Field::Notes, &id, window, cx);
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(head("If something goes wrong".into()))
+                    .child(quiet(
+                        "What to do, and whom to call. It stands on the sheet, for whoever is there then."
+                            .into(),
+                    ))
+                    .child(notes)
+                    .child(quiet(format!("These are the notes of {name}.")))
+            }
             What::Group(group) => {
                 let all = self.made.sheet.groups.get(group)?;
                 let rows = all.iter().take(LISTED).map(|thing| {
@@ -1277,7 +1312,7 @@ impl SheetView {
             )
             .when(!self.alone && !empty && ready, |el| {
                 el.children(self.verdict(cx))
-                    .children(self.card(cx))
+                    .children(self.card(window, cx))
                     .children(self.slip(window, cx))
                     .child(self.corner(cx))
             })

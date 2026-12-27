@@ -160,13 +160,15 @@ impl Plan {
                             ),
                     ),
             )
-            .when(roomy, |el| {
+            .when(!tight, |el| {
                 el.child(
                     icon_button("plan-undo", Icon::Undo, "Undo")
                         .disabled(!undo)
                         .on_click(cx.listener(|this, _, _, cx| this.undo(cx))),
                 )
-                .child(
+            })
+            .when(roomy, |el| {
+                el.child(
                     icon_button("plan-redo", Icon::Redo, "Redo")
                         .disabled(!redo)
                         .on_click(cx.listener(|this, _, _, cx| this.redo(cx))),
@@ -624,6 +626,7 @@ fn more(menu: PopupMenu) -> PopupMenu {
     menu.min_w(px(240.))
         .menu_with_icon("Type in what there is", icon(Icon::Keyboard), Box::new(act::TypeIn))
         .menu_with_icon("Paste a Compose file", icon(Icon::Import), Box::new(act::ReadCompose))
+        .menu_with_icon("What helps most?", icon(Icon::Health), Box::new(act::WhatHelps))
         .menu_with_icon("Add people", icon(Icon::People), Box::new(act::AddPeople))
         .menu_with_icon("Import", icon(Icon::Import), Box::new(crate::editor::Import))
         .menu_with_icon("Export", icon(Icon::Export), Box::new(crate::editor::Export))
