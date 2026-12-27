@@ -90,6 +90,9 @@ pub struct SheetView {
     at: Option<(usize, usize)>,
     /// What was said beside the page and has been closed.
     closed: HashSet<&'static str>,
+    /// The device whose notes are being written, for a day when something goes wrong, and
+    /// whether the keyboard has yet to go there.
+    writes: Option<(Id, bool)>,
     key: Option<Key>,
     pub(super) stops: Option<Stops>,
     find: Entity<InputState>,
@@ -153,6 +156,7 @@ impl SheetView {
             hover: None,
             at: None,
             closed: HashSet::new(),
+            writes: None,
             key: None,
             stops: None,
             find,
@@ -217,6 +221,10 @@ impl SheetView {
         if self.at.is_none() {
             self.key = None;
         }
+        if self.writes.is_some() {
+            // Where it stands changes with what is written.
+            self.at = self.help_spot();
+        }
         let asked = self.stops.take();
         if let (Some(asked), Some(facts)) = (asked, &self.made.facts) {
             let minute = asked.ask.minute;
@@ -273,6 +281,18 @@ impl SheetView {
             pages.flat_map(|(p, page)| page.spots.iter().enumerate().map(move |(s, spot)| ((p, s), spot)));
         let first = first.filter(|(_, s)| matches!(s.what, What::Group(_))).map(|f| f.0).next();
         self.choose(first, cx);
+    }
+
+    fn help_spot(&self) -> Option<(usize, usize)> {
+        let pages = self.made.sheet.pages.iter().enumerate();
+        let mut all =
+            pages.flat_map(|(p, page)| page.spots.iter().enumerate().map(move |(s, spot)| ((p, s), spot)));
+        all.find(|(_, s)| matches!(s.what, What::Help(_))).map(|(at, _)| at)
+    }
+
+    /// Goes to where one writes what to do when something goes wrong.
+    pub fn write_help(&mut self, cx: &mut Context<Self>) {
+        self.choose(self.help_spot(), cx);
     }
 
     fn spot(&self, at: (usize, usize)) -> Option<&Spot> {
@@ -542,6 +562,10 @@ impl SheetView {
         self.at = at;
         self.key = at.and_then(|at| match self.spot(at)?.what {
             What::Thing(thing) => Some(self.design()?.get(thing)?.key.clone()),
+            _ => None,
+        });
+        self.writes = at.and_then(|at| match self.spot(at)?.what {
+            What::Help(thing) => Some((self.design()?.get(thing)?.key.device()?.clone(), true)),
             _ => None,
         });
         cx.notify();
@@ -972,8 +996,54 @@ impl SheetView {
         )
     }
 
+    /// Where one writes what to do when something goes wrong.
+    fn help_card(
+        &mut self,
+        id: &Id,
+        fresh: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let name =
+            nexmap_engine::topology::display_name(self.session.read(cx).document().devices.get(id.as_str())?)
+                .to_owned();
+        let notes = fields::cell(&self.session, Field::Notes, id, window, cx);
+        if fresh {
+            // The first press is enough to write.
+            self.writes = Some((id.clone(), false));
+            let field = notes.focus_handle(cx);
+            window.defer(cx, move |window, cx| field.focus(window, cx));
+        }
+        let muted = cx.theme().muted_foreground;
+        let quiet = |text: String| div().text_xs().line_height(px(16.)).text_color(muted).child(text);
+        let close = icon_button("sheet-card-close", Icon::Close, "Close")
+            .size(px(20.))
+            .on_click(cx.listener(|this, _, _, cx| this.choose(None, cx)));
+        let title =
+            div().flex_1().min_w_0().font_weight(FontWeight::SEMIBOLD).child("If something goes wrong");
+        Some(
+            self.on_a_card(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(div().flex().items_start().gap_2().child(title).child(close))
+                    .child(quiet(
+                        "What to do, and whom to call. It stands on the sheet, for whoever is there then."
+                            .into(),
+                    ))
+                    .child(notes)
+                    .child(quiet(format!("These are the notes of {name}."))),
+                cx,
+            ),
+        )
+    }
+
     /// What is known of the chosen thing, and what can be asked about it.
-    fn card(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
+    fn card(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
+        if let Some((id, fresh)) = self.writes.clone() {
+            return self.help_card(&id, fresh, window, cx);
+        }
         let spot = self.at.and_then(|at| self.spot(at))?.clone();
         let facts = self.made.facts.as_ref()?;
         let design = &facts.design;
@@ -991,23 +1061,7 @@ impl SheetView {
         };
         let quiet = |text: String| div().text_xs().line_height(px(16.)).text_color(muted).child(text);
         let body = match spot.what {
-            What::Page(_) => return None,
-            What::Help(thing) => {
-                let id = design.get(thing)?.key.device()?.clone();
-                let name = design.get(thing)?.name.to_string();
-                let notes = fields::cell(&self.session, Field::Notes, &id, window, cx);
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(head("If something goes wrong".into()))
-                    .child(quiet(
-                        "What to do, and whom to call. It stands on the sheet, for whoever is there then."
-                            .into(),
-                    ))
-                    .child(notes)
-                    .child(quiet(format!("These are the notes of {name}.")))
-            }
+            What::Page(_) | What::Help(_) => return None,
             What::Group(group) => {
                 let all = self.made.sheet.groups.get(group)?;
                 let rows = all.iter().take(LISTED).map(|thing| {
@@ -1144,9 +1198,12 @@ impl SheetView {
                     )
             }
         };
+        Some(self.on_a_card(body, cx))
+    }
+
+    fn on_a_card(&self, body: Div, cx: &App) -> Div {
         let card = super::super::plan::afloat(cx).w(px(300.)).max_w(px((self.size.0 - 28.).max(180.)));
-        let card = card.p_3().text_sm().child(body);
-        Some(div().absolute().left(px(14.)).bottom(px(14.)).child(card))
+        div().absolute().left(px(14.)).bottom(px(14.)).child(card.p_3().text_sm().child(body))
     }
 
     fn nothing(&self, cx: &mut Context<Self>) -> Div {

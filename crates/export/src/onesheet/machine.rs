@@ -793,7 +793,8 @@ impl Lay<'_> {
         if used > 0. || host.is_some() {
             y += 13.;
         }
-        let rest = own.notes.iter().skip(usize::from(noted.is_some())).take(1).cloned();
+        let rest = gear.into_iter().flat_map(|g| self.notes(g));
+        let rest = rest.filter(|n| noted.is_none_or(|h| h != n)).take(1).map(str::to_owned);
         let words: Vec<String> =
             std::iter::once(own.made.clone()).filter(|m| !m.is_empty()).chain(rest).collect();
         let used = b.text(x, y, &words.join(" \u{b7} "), room, QUIET, None);

@@ -457,8 +457,9 @@ impl Facts {
             match places.iter().position(|p| *p == text) {
                 Some(at) => at,
                 None => {
-                    places.push(text.clone());
-                    sites.push(text);
+                    // "Head Office, First, Closet" is at the site "Head Office".
+                    sites.push(text.split(',').next().unwrap_or_default().trim().to_owned());
+                    places.push(text);
                     places.len() - 1
                 }
             }

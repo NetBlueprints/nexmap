@@ -528,6 +528,15 @@ impl Table {
         if places.iter().min() == Some(&first) { places } else { Vec::new() }
     }
 
+    /// What the first rows hold for a field, to show beside the column chooser.
+    pub fn samples(&self, field: Field) -> Vec<String> {
+        let cells = self.rows.iter().filter_map(|row| match field {
+            Field::Location => self.location(row),
+            _ => self.cell(row, field).map(str::to_owned),
+        });
+        cells.take(2).map(|t| t.chars().take(40).collect()).collect()
+    }
+
     fn location(&self, row: &[String]) -> Option<String> {
         let places = self.place_columns();
         if places.len() < 2 {

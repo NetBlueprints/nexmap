@@ -1,6 +1,6 @@
 # Import a spreadsheet
 
-Take the Excel workbook as it is (`.xlsx`), save any other sheet as CSV, or copy the rows and paste them. The first line has to name the columns. Then choose **Import**: see [Import](import.md). An empty drawing has a button for it: **bring in a spreadsheet**.
+Take the Excel workbook as it is (`.xlsx`), save any other sheet as CSV, or copy the rows and paste them. The first line has to name the columns. Then choose **Import**: see [Import](import.md). An empty drawing has a button for it: **Bring in a spreadsheet**.
 
 From a workbook, NexMap reads the first sheet that holds something, and says so if there are others. To take another one, copy its cells and paste them. An older `.xls`, or a workbook with a password, has to be saved as CSV in Excel first.
 

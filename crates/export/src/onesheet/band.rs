@@ -876,11 +876,8 @@ impl Lay<'_> {
         let x = if used > 0. { x + used + 10. } else { x };
         let host = b.text(x, y, &own.host, room - used - 10., DIM, None);
         let (x, used) = if host > 0. { (x + host + 10., used + host + 10.) } else { (x, used) };
-        let words: Vec<&str> = [own.made.as_str()]
-            .into_iter()
-            .chain(own.notes.iter().map(String::as_str))
-            .filter(|t| !t.is_empty())
-            .collect();
+        let words: Vec<&str> =
+            [own.made.as_str()].into_iter().chain(self.notes(gear)).filter(|t| !t.is_empty()).collect();
         let said = b.text(x, y, &words.join(" \u{b7} "), room - used - 10., QUIET, None);
         let (x, used) = if said > 0. { (x + said + 10., used + said + 10.) } else { (x, used) };
         self.air(b, own, x, y, room - used - 10.);
@@ -991,7 +988,7 @@ impl Lay<'_> {
             }
             y += 13.;
         }
-        for (n, note) in own.notes.iter().enumerate() {
+        for (n, note) in self.notes(gear).enumerate() {
             let mono = note.contains('.') && !note.contains(' ');
             let most = if n == 0 { 2 } else { 1 };
             y += b.lines((8., y), note, room, most, if mono { DIM } else { QUIET }, None);

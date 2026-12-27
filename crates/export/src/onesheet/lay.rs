@@ -56,6 +56,8 @@ pub struct Lay<'a> {
     told: bool,
     /// And what runs on no machine of the design.
     elsewhere_told: bool,
+    /// What to do when something goes wrong has a place of its own on this page.
+    help_told: bool,
     bands: HashSet<usize>,
     /// Hosts may take several rows, so that more of what hangs there is told one by one.
     pub spread: bool,
@@ -140,6 +142,7 @@ impl<'a> Lay<'a> {
             whole: HashSet::new(),
             told: false,
             elsewhere_told: false,
+            help_told: false,
             bands: f.bands.iter().copied().collect(),
             doors: doors(f),
             spread: false,
@@ -344,7 +347,7 @@ impl<'a> Lay<'a> {
         let used = b.text(56., 19., &own.name, room, NAME, me);
         let words: Vec<&str> = [own.made.as_str(), own.address.as_str()]
             .into_iter()
-            .chain(own.notes.iter().take(1).map(String::as_str))
+            .chain(self.notes(battery.gear).take(1))
             .filter(|t| !t.is_empty())
             .collect();
         b.text(56. + used + 7., 19., &words.join(" \u{b7} "), room - used - 7., QUIET, None);
@@ -673,7 +676,7 @@ impl<'a> Lay<'a> {
                 let speed = if i == 0 { way.speed.as_str() } else { "" };
                 let told: Vec<&str> = [own.made.as_str(), own.address.as_str(), speed]
                     .into_iter()
-                    .chain(own.notes.iter().map(String::as_str))
+                    .chain(self.notes(*g))
                     .filter(|t| !t.is_empty())
                     .collect();
                 b.lines((56., y + 31.), &told.join(" \u{b7} "), w - 56., 2, QUIET, None);
@@ -1124,6 +1127,7 @@ impl<'a> Lay<'a> {
         let all = self.addresses();
         let legend = self.legend(260.);
         let has_left = !f.ways.is_empty() || !all.is_empty();
+        self.help_told = has_left && !self.what_to_do().1.is_empty();
         let left = if !has_left {
             0.
         } else if w < 700. {
@@ -1187,6 +1191,18 @@ impl<'a> Lay<'a> {
                 page.put(outsiders, MARGIN, y - 2.);
                 y += h + 10.;
             }
+            let mut help = self.help(left);
+            // What somebody has written for a bad day comes before any list.
+            if self.help_told {
+                if y > top {
+                    page.rule(MARGIN, y - 4., left);
+                    y += 8.;
+                }
+                let written = std::mem::replace(&mut help, Block::sized(left, 0.));
+                let h = written.h;
+                page.put(written, MARGIN, y);
+                y += h + 10.;
+            }
             let read = if legend.h > 0. { legend.h + 22. } else { 0. };
             let room = bottom - y - read - 24.;
             if !all.is_empty() {
@@ -1214,8 +1230,7 @@ impl<'a> Lay<'a> {
                 page.put(legend, MARGIN, y);
                 y += h + 8.;
             }
-            // Where the column has room to spare, and never at the cost of anything else.
-            let help = self.help(left);
+            // The empty lines: where there is room to spare, and never at the cost of anything else.
             if help.h > 0. && y + help.h + 16. < bottom {
                 if y > top {
                     page.rule(MARGIN, y - 2., left);
@@ -1227,11 +1242,15 @@ impl<'a> Lay<'a> {
         Some((page, fits))
     }
 
-    /// What to do and whom to call, out of the notes of the way in and of the batteries. While
-    /// nobody has written it, two lines to write on, with the mouse or with a pen.
-    fn help(&self, w: f64) -> Block {
+    /// The notes of a thing, without what stands under "If something goes wrong".
+    pub(super) fn notes(&self, gear: usize) -> impl Iterator<Item = &'a str> + use<'a> {
+        let told = self.help_told;
+        self.f.gear[gear].notes.iter().map(String::as_str).filter(move |n| !told || !is_help(n))
+    }
+
+    /// The things whose notes say what to do, the way in first, and what they say.
+    fn what_to_do(&self) -> (Option<usize>, Vec<(usize, &'a str)>) {
         let f = self.f;
-        let mut b = Block::sized(w, 0.);
         let own = f.ways.iter().flat_map(|w| w.chain.iter().chain(&w.edges)).chain(f.bands.first());
         let mut all: Vec<usize> = Vec::new();
         for g in own.copied().chain(f.batteries.iter().map(|b| b.gear)) {
@@ -1239,14 +1258,27 @@ impl<'a> Lay<'a> {
                 all.push(g);
             }
         }
-        let Some(thing) = all.first().and_then(|g| f.gear[*g].thing) else { return b };
+        let notes = |g: &usize| {
+            let g = *g;
+            f.gear[g].notes.iter().filter(|n| is_help(n)).map(move |n| (g, n.as_str()))
+        };
+        (all.first().copied(), all.iter().flat_map(notes).take(4).collect())
+    }
+
+    /// What to do and whom to call, out of the notes of the way in and of the batteries. While
+    /// nobody has written it, two lines to write on, with the mouse or with a pen.
+    fn help(&self, w: f64) -> Block {
+        let f = self.f;
+        let mut b = Block::sized(w, 0.);
+        let (first, said) = self.what_to_do();
+        // Pressing it opens the notes that say something already.
+        let first = said.first().map(|(g, _)| *g).or(first);
+        let Some(thing) = first.and_then(|g| f.gear[g].thing) else { return b };
         b.eyebrow(0., 9., "If something goes wrong", w);
         let mut y = 26.;
-        let said =
-            all.iter().flat_map(|g| f.gear[*g].notes.iter().filter(|n| is_help(n)).map(move |n| (*g, n)));
-        let said: Vec<(usize, &String)> = said.take(4).collect();
         for (g, note) in &said {
-            let words = if said.len() > 1 { format!("{}: {note}", f.gear[*g].name) } else { (*note).clone() };
+            let words =
+                if said.len() > 1 { format!("{}: {note}", f.gear[*g].name) } else { (*note).to_owned() };
             y += b.lines((0., y), &words, w, 4, BODY, None) + 2.;
         }
         if said.is_empty() {
@@ -2431,7 +2463,11 @@ fn is_help(note: &str) -> bool {
     ];
     let words: Vec<String> =
         note.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect();
-    words.len() > 2 && words.iter().filter(|w| WORDS.contains(&w.as_str())).count() > 0
+    // A telephone number is there to be called: "Marie, 0800 000 111".
+    let digits = |n: &str| n.chars().filter(char::is_ascii_digit).count();
+    let number =
+        note.split(|c: char| !c.is_ascii_digit() && !" +-/()".contains(c)).any(|part| digits(part) >= 7);
+    number || words.len() > 2 && words.iter().filter(|w| WORDS.contains(&w.as_str())).count() > 0
 }
 
 /// "14 services stop and 20 devices are cut off"

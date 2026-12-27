@@ -243,8 +243,10 @@ fn summary(document: &Document, findings: &[nexmap_engine::Issue], points: usize
         count(document.vlans.len(), "VLANs"),
         count(document.racks.len(), "Racks"),
     ];
-    let sites: HashSet<&str> =
-        document.devices.iter().filter_map(|d| filled(d.location.as_deref())).collect();
+    // "Head Office, First, Closet" is at the site "Head Office".
+    let written = document.devices.iter().filter_map(|d| filled(d.location.as_deref()));
+    let sites: HashSet<String> =
+        written.filter_map(|t| Some(t.split(',').next()?.trim().to_lowercase())).collect();
     let across =
         if sites.is_empty() { String::new() } else { format!(" across {}", plural(sites.len(), "site")) };
     let risk = match points {

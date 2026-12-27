@@ -425,26 +425,18 @@ impl Canvas {
                     "Drag a device here from the library, or double-click anywhere to add one by name.",
                 ))
                 .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .text_sm()
-                        .text_color(muted)
-                        .occlude()
-                        .child("Or")
-                        .child(
-                            Button::new("welcome-import")
-                                .debug_selector(|| "welcome-import".into())
-                                .outline()
-                                .xsmall()
-                                .icon(icon(Icon::Import))
-                                .label("bring in a spreadsheet")
-                                .tooltip("A list of devices or cables, a drawing, or what a switch answers")
-                                .on_click(|_, window, cx| {
-                                    window.dispatch_action(Box::new(super::actions::Import), cx);
-                                }),
-                        ),
+                    div().flex().items_center().gap_1().text_sm().text_color(muted).occlude().child(
+                        Button::new("welcome-import")
+                            .debug_selector(|| "welcome-import".into())
+                            .outline()
+                            .xsmall()
+                            .icon(icon(Icon::Import))
+                            .label("Bring in a spreadsheet")
+                            .tooltip("A list of devices or cables, a drawing, or what a switch answers")
+                            .on_click(|_, window, cx| {
+                                window.dispatch_action(Box::new(super::actions::Import), cx);
+                            }),
+                    ),
                 )
                 .when(gear, |el| {
                     el.child(

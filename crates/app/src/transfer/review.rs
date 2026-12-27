@@ -211,19 +211,10 @@ fn controls(preview: &Preview, design: &Document) -> Controls {
                 .fields()
                 .map(|field| {
                     let column = table.column(field);
-                    let sample = column.map(|c| {
-                        let cells = table.rows().iter().filter_map(|r| r.get(c)).map(|t| t.trim());
-                        let first: Vec<String> = cells
-                            .filter(|t| !t.is_empty())
-                            .take(2)
-                            .map(|t| t.chars().take(40).collect())
-                            .collect();
-                        first.join(", ")
-                    });
                     Column {
                         field,
                         column,
-                        sample: sample.unwrap_or_default().into(),
+                        sample: table.samples(field).join(", ").into(),
                         missing: missing == Some(field),
                     }
                 })

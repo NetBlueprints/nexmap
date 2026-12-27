@@ -905,3 +905,38 @@ fn undo_is_there_in_a_window_of_1024(cx: &mut TestAppContext) {
         });
     }
 }
+
+/// One press on the empty lines, and one types. The page is drawn again meanwhile.
+#[gpui_kit::test]
+fn what_to_do_when_something_goes_wrong_is_written_on_the_sheet(cx: &mut TestAppContext) {
+    use DeviceType::{EndUser, Isp, Router};
+    let mut design = lab(&[(Isp, "Internet", ""), (Router, "Box", ""), (EndUser, "Till", "")]);
+    let ids: Vec<Id> = design.devices.ids().cloned().collect();
+    let layer = design.layers.at(0).unwrap().id.clone();
+    for pair in ids.windows(2) {
+        design.links.insert(nexmap_model::Link::new(pair[0].clone(), pair[1].clone(), layer.clone()));
+    }
+    let (bench, cx) = open(cx, design);
+    bench.shell.update_in(cx, |s, window, cx| s.turn_to(Side::Services, window, cx));
+    settle(cx);
+    press(cx, "secondary-shift-2");
+    let wait = |cx: &mut VisualTestContext| {
+        settle(cx);
+        cx.executor().advance_clock(Duration::from_secs(1));
+        settle(cx);
+    };
+    wait(cx);
+    let sheet = cx.update(|_, cx| {
+        let shell = bench.shell.read(cx);
+        shell.running().and_then(|r| r.read(cx).sheet().cloned()).unwrap()
+    });
+    sheet.update(cx, |sheet, cx| sheet.write_help(cx));
+    wait(cx);
+    for part in ["Restart the box, ", "then call Marie, ", "0800 000 111"] {
+        type_in(cx, part);
+        wait(cx);
+    }
+    let document = bench.document(cx);
+    let first = document.devices.at(0).unwrap();
+    assert_eq!(first.notes.as_deref(), Some("Restart the box, then call Marie, 0800 000 111"));
+}

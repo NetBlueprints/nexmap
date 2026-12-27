@@ -519,3 +519,38 @@ fn ports_that_only_the_links_name_are_on_the_sheet_and_the_phone() {
         assert!(page.contains(&format!("<span class=\"port mono\">{port}</span>")), "{port}");
     }
 }
+
+#[test]
+fn what_to_do_stands_once_in_its_own_place() {
+    use nexmap_model::DeviceType;
+    let kinds = [(DeviceType::Isp, "Internet"), (DeviceType::Router, "box"), (DeviceType::EndUser, "till")];
+    for note in ["Restart the box and wait five minutes", "Marie, 0800 000 111"] {
+        let mut document = joined(&kinds, &[("Internet", "box"), ("box", "till")]);
+        document.devices.update("Internet", |d| d.notes = Some(note.into()));
+        for paper in PAPERS {
+            let made = laid(&document, paper);
+            let words: Vec<String> = made.sheet.pages[0]
+                .marks
+                .iter()
+                .filter_map(|m| {
+                    if let Shape::Text { text, .. } = &m.shape { Some(text.to_string()) } else { None }
+                })
+                .collect();
+            let first = note.split(' ').next().unwrap();
+            assert_eq!(words.iter().filter(|w| w.contains(first)).count(), 1, "{words:?}");
+            assert!(!words.iter().any(|w| w.starts_with("What to do")), "{words:?}");
+        }
+    }
+}
+
+#[test]
+fn a_site_is_counted_once_however_many_rooms_it_has() {
+    use nexmap_model::DeviceType::Switch;
+    let mut document = joined(&[(Switch, "a"), (Switch, "b"), (Switch, "c")], &[("a", "b"), ("b", "c")]);
+    for (id, place) in [("a", "Head Office, First"), ("b", "Head Office, Second"), ("c", "Barn")] {
+        document.devices.update(id, |d| d.location = Some(place.into()));
+    }
+    let made = laid(&document, Paper::A4);
+    let sites: std::collections::HashSet<_> = made.facts.sites.iter().filter(|s| !s.is_empty()).collect();
+    assert_eq!(sites.len(), 2);
+}
