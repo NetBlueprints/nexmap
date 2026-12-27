@@ -59,8 +59,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - **Print the sheet** on A3, A4 or Letter, or save it as a picture. It is in the documentation and the
   handoff package too.
 - **Its own short tour**, a way to start a project with it, and services and people in search.
-  A switch in the settings hides all of it. A presentation has a slide of the plan, of the
-  sheet and of the rooms.
+  A switch in the settings hides all of it. A presentation has a slide of the sheet, of the
+  plan and of the rooms.
 - **Paste a Docker Compose file**, and look at what it holds before anything is added.
   Passwords and settings in it are neither read nor kept.
 - Room for what is usually in one person's head: who looks after it, where its data is, how it

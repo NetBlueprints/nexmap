@@ -15,7 +15,7 @@ They come in this order:
 1. The whole diagram, as you have it: flat, in 3D or as a blueprint.
 2. Each of your [views](views-and-colours.md#keep-a-view), in the order you made them.
 3. Each rack.
-4. [What runs](services.md) on the machines, as a plan, as a sheet and then as rooms, if you have written it down.
+4. [What runs](services.md) on the machines, as a sheet, as a plan and then as rooms, if you have written it down.
 
 If the project has a [logo](logo.md), it stands at the bottom right.
 

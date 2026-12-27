@@ -27,6 +27,7 @@ fn draw_to(document: &Document, folder: &str, name: &str) {
     for (paper, word) in [(Paper::A3, "a3"), (Paper::A4, "a4")] {
         let began = std::time::Instant::now();
         let options = SheetOptions { paper, date: "2026-12-27".into(), ..Default::default() };
+        std::fs::write(format!("{folder}/{name}-{word}.pdf"), pdf(document, &options).bytes).unwrap();
         let made = made(document, &options);
         println!(
             "{name} {word}: {} pages, {:?}, {:?}",
