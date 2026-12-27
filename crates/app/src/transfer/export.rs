@@ -194,7 +194,11 @@ impl ExportWindow {
             lines: UniformListScrollHandle::new(),
             _own: Vec::new(),
         };
-        cx.on_release(|this, cx| this.decoded.drain(..).for_each(|image| image.remove_asset(cx))).detach();
+        cx.on_release(|this, cx| {
+            this.decoded.drain(..).for_each(|image| image.remove_asset(cx));
+            crate::memory::give_back(cx);
+        })
+        .detach();
         if let Some(project) = project {
             this.look_up(project, cx);
         }

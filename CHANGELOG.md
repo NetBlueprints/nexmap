@@ -46,7 +46,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   project with **Close and lose them**. It now goes when the work is safe, which NexMap tries again by
   itself, and never crosses into another project. Leaving a design whose work is not safe asks first.
 - The previews of exports and earlier versions, and the pictures in a design, stayed in memory after they were
-  closed.
+  closed. On Linux, what NexMap has finished with now goes back to the system, which came to hundreds of
+  megabytes after some work on a large design.
 
 ## 0.5.0
 

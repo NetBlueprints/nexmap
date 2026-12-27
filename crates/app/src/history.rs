@@ -122,7 +122,11 @@ impl History {
         if let Some(store) = Store::global(cx) {
             events.push(cx.subscribe(&store, |this, _, _: &Changed, cx| this.read(cx)));
         }
-        cx.on_release(Self::forget).detach();
+        cx.on_release(|this, cx| {
+            this.forget(cx);
+            crate::memory::give_back(cx);
+        })
+        .detach();
         let mut this = Self {
             project,
             versions: None,
