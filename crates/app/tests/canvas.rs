@@ -255,6 +255,35 @@ fn escape_leaves_a_name_as_it_was(cx: &mut TestAppContext) {
     session.read_with(cx, |s, _| assert_eq!(s.editor().undo_label(), None));
 }
 
+/// One click opens a project from its card, and many people click twice.
+#[gpui_kit::test]
+fn the_second_click_on_a_project_does_nothing_in_the_design_it_opened(cx: &mut TestAppContext) {
+    let (bench, cx) = bench(linked(), cx);
+    let a = position(&bench, "a", cx);
+    let at = point(a.x, a.y + px(220.));
+    let press = |click_count| MouseDownEvent {
+        position: at,
+        button: MouseButton::Left,
+        click_count,
+        ..Default::default()
+    };
+    let release = |click_count| MouseUpEvent {
+        position: at,
+        button: MouseButton::Left,
+        click_count,
+        ..Default::default()
+    };
+    cx.simulate_event(press(2));
+    cx.simulate_event(release(2));
+    settle(cx);
+    cx.simulate_input("firew");
+    cx.simulate_keystrokes("enter");
+    settle(cx);
+    let count =
+        |cx: &mut VisualTestContext| session_of(&bench, cx).read_with(cx, |s, _| s.document().devices.len());
+    assert_eq!(count(cx), 2, "nothing was added");
+}
+
 #[gpui_kit::test]
 fn double_clicking_nothing_adds_the_device_that_is_typed(cx: &mut TestAppContext) {
     let (bench, cx) = bench(linked(), cx);
@@ -909,5 +938,86 @@ fn links_straight_up_and_across_show_at_every_zoom(cx: &mut TestAppContext) {
                 assert!(thick.is_some_and(|t| t >= 1.), "{which}, at {scale} and {by}: {thick:?}");
             }
         }
+    }
+}
+
+/// A design whose picture is in one of the files that ask for far more than they show.
+fn with_pictures(files: &[(&str, &str)]) -> Document {
+    use base64::Engine as _;
+    let mut document = design();
+    let layer = document.layers.at(0).unwrap().id.clone();
+    for (n, (file, kind)) in files.iter().enumerate() {
+        let path = format!("{}/../picture/tests/pictures/{file}", env!("CARGO_MANIFEST_DIR"));
+        let data = base64::engine::general_purpose::STANDARD.encode(std::fs::read(path).unwrap());
+        let area = nexmap_model::Rect { x: 40. * n as f64, y: -300., width: 400., height: 250. };
+        let href = format!("data:image/{kind};base64,{data}");
+        let picture = nexmap_model::CanvasObject::image(area, href, layer.clone()).unwrap();
+        document
+            .objects
+            .insert(nexmap_model::CanvasObject { id: format!("p{n}").as_str().into(), ..picture });
+    }
+    document
+}
+
+#[gpui_kit::test]
+fn pictures_that_ask_for_too_much_do_no_harm_and_stay_in_the_design(cx: &mut TestAppContext) {
+    let files = [
+        ("far-corner.svg", "svg+xml"),
+        ("large-tile.svg", "svg+xml"),
+        ("long-arc.svg", "svg+xml"),
+        ("flat-arc.svg", "svg+xml"),
+        ("first-frame.gif", "gif"),
+        ("second-frame.gif", "gif"),
+    ];
+    let document = with_pictures(&files);
+    let began = std::time::Instant::now();
+    let (bench, cx) = bench(document.clone(), cx);
+    for _ in 0..files.len() {
+        settle(cx);
+    }
+    assert!(began.elapsed().as_secs() < 30, "{:?}", began.elapsed());
+    let refused = bench.read_with(cx, |bench, cx| bench.canvas().read(cx).refused_pictures());
+    assert_eq!(refused, 5, "the last one has a sound first frame");
+    let kept = session_of(&bench, cx).read_with(cx, |s, _| s.document().objects.clone());
+    assert_eq!(kept, document.objects);
+}
+
+/// Tidying and arranging leave no link behind a device, and show all of it clear of the tools.
+#[gpui_kit::test]
+fn tidying_takes_links_round_devices_and_shows_the_whole_design(cx: &mut TestAppContext) {
+    let mut document = design();
+    let layer = document.layers.at(0).unwrap().id.clone();
+    let far = Device::new(DeviceType::Router, 400., 0., layer.clone());
+    document.devices.insert(Device { id: "c".into(), ..far });
+    let link = Link::new("a".into(), "c".into(), layer);
+    document.links.insert(Link { id: "past-b".into(), ..link });
+    let (bench, cx) = bench(document, cx);
+    let session = session_of(&bench, cx);
+    let said = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let _heard = cx.update(|_, cx| {
+        let said = said.clone();
+        cx.subscribe(&session, move |_, event: &Event, _| {
+            if let Event::Notice(notice) = event {
+                said.borrow_mut().push(notice.text.to_string());
+            }
+        })
+    });
+    // Everything lines up, so only the link has to change.
+    cx.dispatch_action(nexmap_app::editor::TidyUp);
+    settle(cx);
+    let bends = session.read_with(cx, |s, _| s.document().links.get("past-b").unwrap().waypoints.clone());
+    assert!(bends.is_some_and(|bends| !bends.is_empty()), "the link still runs through b");
+    cx.dispatch_action(nexmap_app::editor::TidyUp);
+    settle(cx);
+    assert_eq!(*said.borrow(), ["It is lined up already."]);
+
+    let away = Viewport { offset: nexmap_model::Point { x: 5000., y: 5000. }, scale: 1. };
+    bench.read_with(cx, |b, _| b.canvas().clone()).update(cx, |c, cx| c.set_viewport(away, cx));
+    cx.dispatch_action(nexmap_app::editor::ArrangeInRows);
+    settle(cx);
+    let window = cx.update(|window, _| window.viewport_size());
+    for id in ["a", "b", "c"] {
+        let at = position(&bench, id, cx);
+        assert!(at.y > px(150.) && at.y < window.height && at.x < window.width, "{id} at {at:?}");
     }
 }

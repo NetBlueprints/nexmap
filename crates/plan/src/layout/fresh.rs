@@ -14,7 +14,7 @@ use super::round;
 const COLUMN_GAP: f64 = 104.;
 const ROW_GAP: f64 = 152.;
 const PART_GAP: f64 = 128.;
-/// Parts wrap to a new shelf past this width.
+/// Parts wrap to a new shelf past this width, or past the side of a square with room for all.
 const SHELF_WIDTH: f64 = 1400.;
 const GRID: f64 = 16.;
 const MARGIN: f64 = 40.;
@@ -58,11 +58,13 @@ pub(crate) fn layout_in_blocks(nodes: &[LayoutNode], links: &[(usize, usize)], m
     }
     let layout = Layout { nodes, neighbours, most: most.max(1) };
 
+    let room: f64 = nodes.iter().map(|n| (n.width + PART_GAP) * (n.height + PART_GAP)).sum();
+    let shelf = room.sqrt().max(SHELF_WIDTH);
     let mut places = vec![Point::default(); nodes.len()];
     let (mut left, mut top, mut shelf_height) = (0., 0., 0_f64);
     for part in layout.parts() {
         let (width, height) = layout.place_part(&part, &mut places);
-        if left > 0. && left + width > SHELF_WIDTH {
+        if left > 0. && left + width > shelf {
             left = 0.;
             top += shelf_height + PART_GAP;
             shelf_height = 0.;

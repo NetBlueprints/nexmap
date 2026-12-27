@@ -71,8 +71,9 @@ impl RackDesigner {
 
         let mut list = div().flex().flex_col().pb_4().px_2();
         if !waiting.is_empty() {
-            list = list.child(heading(format!("Unplaced gear · {}", waiting.len()), cx));
-            list = list.children(waiting.into_iter().map(|(id, name, about)| {
+            let block = div().relative().flex().flex_col().child(crate::tour::mark("rack-unplaced"));
+            let block = block.child(heading(format!("Unplaced gear · {}", waiting.len()), cx));
+            list = list.child(block.children(waiting.into_iter().map(|(id, name, about)| {
                 let what = What::Device(id.clone());
                 let on = self.placing.as_ref().is_some_and(|p| p.what == what);
                 let gone = id.clone();
@@ -100,7 +101,7 @@ impl RackDesigner {
                         })),
                     )
                     .into_any_element()
-            }));
+            })));
         }
         for group in Group::ALL {
             let here: Vec<&'static Gear> = gear.iter().copied().filter(|g| g.group == group).collect();

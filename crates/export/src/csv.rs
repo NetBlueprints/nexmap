@@ -1,7 +1,7 @@
 //! Lists for a spreadsheet.
 
 use nexmap_engine::{LengthUnit, fit::Module};
-use nexmap_model::{Document, Face, Id};
+use nexmap_model::{Document, Face, Id, guard_cell};
 use nexmap_rack::schedules::{self, Scope as RackScope};
 
 use crate::{
@@ -11,13 +11,10 @@ use crate::{
     rules,
 };
 
-/// A cell that a spreadsheet shows as text. One that would start a formula gets a
-/// leading quote mark, so opening the file cannot run anything.
+/// A cell that a spreadsheet shows as text, so that opening the file cannot run anything.
 pub fn cell(text: &str) -> String {
-    // The wide forms are read as formulas by some spreadsheets too.
-    const TRIGGERS: [char; 10] = ['=', '+', '-', '@', '\t', '\r', '＝', '＋', '－', '＠'];
     let text: String = text.chars().filter(|c| *c != '\0').collect();
-    let mut out = if text.starts_with(TRIGGERS) { format!("'{text}") } else { text };
+    let mut out = guard_cell(&text);
     if out.contains([',', '"', '\n', '\r', ';', '\t']) {
         out = format!("\"{}\"", out.replace('"', "\"\""));
     }
@@ -369,6 +366,7 @@ mod tests {
             assert!(cell(bad).trim_start_matches('"').starts_with('\''), "{bad:?}");
         }
         assert_eq!(cell("\0=1"), "'=1");
+        assert_eq!(cell("x;=1+1;"), "\"x;'=1+1;\"");
         assert_eq!(cell("a,\"b\"\nc"), "\"a,\"\"b\"\"\nc\"");
         assert_eq!((cell("sw-01"), cell("10.0.0.1/24")), ("sw-01".into(), "10.0.0.1/24".into()));
     }

@@ -27,6 +27,15 @@ use crate::{
     ui::{Tone, eyebrow},
 };
 
+/// Windows and macOS do not ask for a password here, and Linux may.
+const INSTALLING: &str = if cfg!(target_os = "linux") {
+    "Installing. Your system may ask for your password. If it is installing something else, this waits."
+} else if cfg!(windows) {
+    "Installing. NexMap closes, and opens again by itself. That can take half a minute."
+} else {
+    "Installing. NexMap closes, and opens again by itself."
+};
+
 pub enum UpdatesEvent {
     /// Keep everything, install the new version and open it.
     Install,
@@ -238,7 +247,7 @@ impl UpdatesView {
                 ),
             State::Installing => row()
                 .child(Spinner::new().small())
-                .child(words("Installing. Your system may ask for your password. If it is installing something else, this waits.".into(), cx)),
+                .child(words(INSTALLING.into(), cx)),
             State::ByHand { words: said, command, show } => div()
                 .flex()
                 .flex_col()

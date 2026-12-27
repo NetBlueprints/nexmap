@@ -72,7 +72,7 @@ To read it again, open **Help** and choose **What's new**. The newest version is
 
 On Windows there are two ways to get the same app. Both use the same projects in your Documents, and the same list of projects, tasks, tags, versions, settings and unsaved work.
 
-**To change from the installer to the Store**, get NexMap from the Store and open it once. It brings everything along. If the other NexMap is open, it says so: close that, then choose **Retry**. After that you can remove the other one.
+**To change from the installer to the Store**, get NexMap from the Store and open it once. It brings everything along. If the other NexMap is open, it says so: close that, then choose **Retry**. After that, better remove the other one: with two, the Start menu and **Open with** show two entries that look the same.
 
 **To change back**, install it from the download page and open it. Everything is there.
 
@@ -95,7 +95,7 @@ You can have both, and even have both open. A project can be changed in one wind
 | Flatpak | `flatpak uninstall xyz.nexmap.NexMap` |
 | AppImage, archive | Delete the file |
 
-Removing the app does not touch your projects, your unsaved work or your settings. That is so for NexMap from the Microsoft Store too, although Windows says there **This app and its related info will be removed**: NexMap keeps nothing of yours where Windows clears up. If you have two, removing one leaves the other as it was.
+Removing the app does not touch your projects, your unsaved work or your settings. That is so for NexMap from the Microsoft Store too, although Windows says there **This app and its related info will be uninstalled**: NexMap keeps nothing of yours where Windows clears up. If you have two, removing one leaves the other as it was.
 
 To remove all of that too, delete the library folder and the app's own folder. [Where everything is kept](saving.md#where-everything-is-kept) says where they are. A Mac also keeps a small file of its own about the app, `~/Library/Preferences/xyz.nexmap.NexMap.plist`.
 

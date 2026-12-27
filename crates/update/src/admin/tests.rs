@@ -312,3 +312,11 @@ fn the_policy_asks_every_time_and_only_for_this_helper() {
     let script = include_str!("../../../../packaging/linux/package.sh");
     assert!(script.contains(HELPER.trim_start_matches('/')) && script.contains("usr/share/polkit-1/actions"));
 }
+
+#[test]
+fn limits_of_whoever_started_it_do_not_reach_the_package_tool() {
+    let limit = |current, maximum| Rlimit { current, maximum };
+    assert_eq!(usually(limit(Some(20), Some(30)), FILES), limit(Some(1024), Some(1024)));
+    assert_eq!(usually(limit(Some(9_999), Some(500_000)), FILES), limit(Some(1024), Some(500_000)));
+    assert_eq!(usually(limit(None, None), STACK), limit(Some(STACK), None));
+}

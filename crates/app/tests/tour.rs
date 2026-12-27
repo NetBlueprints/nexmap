@@ -188,6 +188,10 @@ fn every_step_can_be_done_and_goes_on_by_itself(cx: &mut TestAppContext) {
             assert!(card.read_with(cx, |card, _| card.is_done()), "{} step {}", tour.key, i + 1);
             assert_eq!(bench.at(cx), Some(i), "there is time to see what came of it");
             wait(cx, 5_000);
+            if step.at == ["issues"] {
+                assert_eq!(bench.at(cx), Some(i), "the list is there to be read");
+                click(cx, "tour-next");
+            }
             if i == last {
                 assert_eq!(bench.at(cx), Some(i), "the last one waits for the person");
             }
@@ -387,4 +391,58 @@ fn gear_that_waited_for_a_place_counts_and_a_full_rack_is_no_dead_end(cx: &mut T
     click(cx, "tour-act");
     assert!(done(cx));
     session.read_with(cx, |s, _| assert_eq!(s.document().racks.len(), 2));
+}
+
+/// Whoever is putting gear in a rack is not interrupted, and what they take it from stays in
+/// sight when the tour does come.
+#[gpui_kit::test]
+fn the_tour_of_the_racks_waits_for_the_hands_and_leaves_the_list_free(cx: &mut TestAppContext) {
+    let (bench, cx) = open_as(cx, true, |_| {});
+    press(cx, "enter enter");
+    let mut document = rooms::room("home-lab").unwrap().document(Default::default());
+    let layer = document.layers.at(0).unwrap().id.clone();
+    for i in 0..5 {
+        let device = nexmap_model::Device::new(nexmap_model::DeviceType::Switch, 0., 0., layer.clone());
+        document.devices.insert(nexmap_model::Device { name: format!("Switch {i}"), ..device });
+    }
+    cx.update(|window, cx| {
+        bench.shell.update(cx, |s, cx| {
+            s.create_as(document, Some(nexmap_app::start::Making::Racks), window, cx);
+        })
+    });
+    settle(cx);
+    assert!(shown(cx, "rack-unplaced"), "gear waits");
+    let session = bench.shell.read_with(cx, |s, cx| s.diagram().unwrap().read(cx).session().clone());
+    // One after another, a few seconds apart.
+    for _ in 0..3 {
+        wait(cx, 3_000);
+        assert!(bench.card(cx).is_none(), "in the way of what is being done");
+        session.update(cx, |s, cx| {
+            s.edit("Place", cx, |d| {
+                let rack = d.racks.ids().next().cloned();
+                let next = d.devices.iter().find(|d| d.rack_id.is_none()).map(|d| d.id.clone()).unwrap();
+                d.devices.update(next.as_str(), |d| (d.rack_id, d.ru) = (rack, Some(1)));
+            });
+        });
+        settle(cx);
+    }
+    for _ in 0..3 {
+        wait(cx, 6_100);
+    }
+    let card = cx.debug_bounds("tour-card").expect("now there is time for it");
+    let list = cx.debug_bounds("rack-unplaced").unwrap();
+    assert!(!card.intersects(&list), "{card:?} covers {list:?}");
+}
+
+/// A screen of 1280 by 800 with a scale of 150%, less the bar of the desktop.
+#[gpui_kit::test]
+fn the_first_questions_fit_a_small_screen(cx: &mut TestAppContext) {
+    let (_, cx) = open_as(cx, true, |_| {});
+    cx.simulate_resize(size(px(853.), px(485.)));
+    settle(cx);
+    for question in 1..=2 {
+        let button = cx.debug_bounds("intro-next").unwrap();
+        assert!(button.bottom() < px(480.), "question {question}: {button:?}");
+        press(cx, "enter");
+    }
 }

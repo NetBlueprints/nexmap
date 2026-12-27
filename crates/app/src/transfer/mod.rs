@@ -400,7 +400,7 @@ impl Transfer {
                 }
                 Ok(Ok(_)) => {}
                 Ok(Err(_)) | Err(_) => session.update(cx, |session, cx| {
-                    session.notice(
+                    session.remark(
                         "That text is not a table or command output, so there is nothing to add.",
                         cx,
                     );

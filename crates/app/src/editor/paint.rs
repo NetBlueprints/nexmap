@@ -2,6 +2,7 @@
 //! be too small to see is left out, so cost follows the screen, not the design.
 
 use std::{
+    cell::RefCell,
     collections::{BTreeMap, HashMap, HashSet},
     rc::Rc,
     sync::Arc,
@@ -25,7 +26,7 @@ use super::{
     analysis::RuleMarks,
     ink::Ink,
     notes,
-    pictures::Pictures,
+    pictures::{self, Pictures, Shown},
     scene::{LABEL_HEIGHT, LETTER, Node, Plane, Scene, Wire, Zone, along, widen},
     sprites::{Finish, Sprites},
     viewport::Viewport,
@@ -377,7 +378,7 @@ enum Layer {
 pub fn paint(
     look: &Look,
     sprites: &mut Sprites,
-    pictures: &mut Pictures,
+    pictures: &Rc<RefCell<Pictures>>,
     bounds: Bounds<Pixels>,
     window: &mut Window,
     cx: &mut App,
@@ -403,13 +404,18 @@ pub fn paint(
         let area = pen.rect(card.area);
         let object = look.document.objects.get(card.id.as_str());
         if let Some(ObjectContent::Image { href, opacity }) = object.map(|o| &o.content) {
-            match pictures.get(&card.id, href, pen.window, cx) {
-                Some(image) => {
+            match pictures::show(pictures, &look.document, &card.id, href, pen.window, cx) {
+                Shown::Picture(image) => {
                     let _ = pen.window.paint_image(area, area, Corners::default(), image, 0, false);
                     let veil = 1. - opacity.unwrap_or(1.).clamp(0., 1.) as f32;
                     pen.window.paint_quad(fill(area, paper.page.opacity(veil)));
                 }
-                None => pen.window.paint_quad(outline(area, paper.muted.opacity(0.5), BorderStyle::Dashed)),
+                shown => {
+                    pen.window.paint_quad(outline(area, paper.muted.opacity(0.5), BorderStyle::Dashed));
+                    if matches!(shown, Shown::Refused(_)) {
+                        not_shown(&mut pen, area, paper, cx);
+                    }
+                }
             }
         }
         if look.selection.contains(&card.id) {
@@ -815,6 +821,27 @@ fn ring(pen: &mut Pen, node: &Node, look: &Look, paper: Paper) {
         pen.window
             .paint_quad(outline(area.dilate(px(3.)), paper.spark, BorderStyle::Dashed).corner_radii(px(6.)));
     }
+}
+
+/// Says in the place of a picture that it is there and cannot be shown.
+fn not_shown(pen: &mut Pen, area: Bounds<Pixels>, paper: Paper, cx: &mut App) {
+    let (big, small) = (px(12.), px(11.));
+    // From afar the outline has to do.
+    if area.size.width < px(250.) || area.size.height < px(60.) {
+        return;
+    }
+    let style = Type {
+        size: big,
+        colour: paper.muted,
+        mono: false,
+        weight: FontWeight::MEDIUM,
+        align: TextAlign::Center,
+        ground: None,
+    };
+    let at = point(area.center().x, area.center().y - px(17.));
+    pen.text("This picture cannot be shown".into(), at, style, cx);
+    let style = Type { size: small, weight: FontWeight::NORMAL, ..style };
+    pen.text("It stays in the project as it is.".into(), at + point(px(0.), px(18.)), style, cx);
 }
 
 #[allow(clippy::too_many_arguments)]

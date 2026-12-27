@@ -1,11 +1,11 @@
 //! Pictures, zones and notes.
 
-use std::{collections::HashMap, rc::Rc};
+use std::collections::HashMap;
 
 use nexmap_art::Rgb;
 use nexmap_model::{
     Align, Anchor as Target, Block, CanvasObject, Dash, Document, Mark, ObjectContent, Point, Projection,
-    Rect, Span,
+    Rect, ShapeKind, Span,
 };
 
 use super::{DiagramOptions, Floor, Look, Placed, floor_shape, in_scope, on_view};
@@ -222,6 +222,21 @@ pub(super) struct Layers {
     /// Zone names, over the links so that a crossing line does not strike them out.
     pub names: Vec<Item>,
     pub over: Vec<Item>,
+    /// Pictures that cannot be drawn.
+    pub left_out: usize,
+}
+
+/// Stands in the place of a picture that cannot be drawn, so that nobody misses it unawares.
+fn gap(r: Rect, floor: Floor, look: &Look) -> Item {
+    let paint = Paint::line(look.muted, 1.).dashed(&[4., 4.]);
+    let mut items = vec![floor_shape(&ShapeKind::Rect, r, floor, paint)];
+    let words =
+        Text::new(0., 0., 12., "This picture cannot be shown").colour(look.muted).anchor(Anchor::Middle);
+    if r.width > words.width() + 20. && r.height > 30. {
+        let middle = floor.at(r.center());
+        items.push(Item::Text(Text { at: Point { y: middle.y + 4., ..middle }, ..words }));
+    }
+    Item::group(None, items)
 }
 
 pub(super) fn draw(
@@ -239,6 +254,7 @@ pub(super) fn draw(
         .collect();
     objects.sort_by(|a, b| a.z.unwrap_or(0.).total_cmp(&b.z.unwrap_or(0.)));
     let (mut pictures, mut zones, mut titles, mut notes) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let mut left_out = 0;
     for object in objects {
         let r = object.bounds();
         let id = Some(object.id.as_str().to_owned());
@@ -247,6 +263,11 @@ pub(super) fn draw(
                 if !nexmap_model::is_embedded_image(href) {
                     continue;
                 }
+                let Some(href) = crate::pictures::checked(href) else {
+                    left_out += 1;
+                    pictures.push(gap(r, floor, look));
+                    continue;
+                };
                 let (o, x, y) = (
                     floor.at(Point { x: r.x, y: r.y }),
                     floor.at(Point { x: r.x + r.width, y: r.y }),
@@ -254,7 +275,7 @@ pub(super) fn draw(
                 );
                 pictures.push(Item::Image {
                     at: Affine([x.x - o.x, x.y - o.y, y.x - o.x, y.y - o.y, o.x, o.y]),
-                    href: Rc::from(href.as_str()),
+                    href,
                     opacity: opacity.filter(|o| o.is_finite()).unwrap_or(1.).clamp(0., 1.),
                 });
             }
@@ -345,7 +366,7 @@ pub(super) fn draw(
         }
     }
     pictures.extend(zones);
-    Layers { under: pictures, names: titles, over: notes }
+    Layers { under: pictures, names: titles, over: notes, left_out }
 }
 
 #[cfg(test)]

@@ -250,7 +250,9 @@ fn text(out: &mut String, t: &Text) {
         num(t.size),
         hex(t.colour)
     );
-    if t.font.family() != "Geist" {
+    if let Some(family) = &t.family {
+        let _ = write!(out, r#" font-family="'{}'""#, escape(&family.replace(['\'', '\\'], "")));
+    } else if t.font.family() != "Geist" {
         out.push_str(r#" font-family="Geist Mono, monospace""#);
     }
     if t.font != Font::Sans && t.font.weight() != 400 {

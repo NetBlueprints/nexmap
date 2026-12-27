@@ -7,7 +7,7 @@ use std::{
     sync::Arc,
 };
 
-use gpui_kit::SharedString;
+use gpui_kit::{RenderImage, SharedString};
 use nexmap_engine::topology::display_name;
 use nexmap_import::{
     Edit, Field, Format, Group, ImportError, Match, MatchedBy, Picture, Preview, Source, StencilChoice,
@@ -16,6 +16,7 @@ use nexmap_import::{
 use nexmap_model::{DeviceType, Document, Id};
 
 use super::save;
+use crate::editor::preview_picture;
 
 /// Pages drawn small, and shapes in all of them, before it takes too long.
 const MOST_MAPS: usize = 24;
@@ -319,7 +320,8 @@ pub struct Read {
 pub enum Found {
     Changes(Box<Read>),
     /// Something to draw over, such as a floor plan.
-    Picture(Picture),
+    /// With how it looks, if it can be shown.
+    Picture(Picture, Option<Arc<RenderImage>>),
 }
 
 fn known(error: ImportError) -> Trouble {
@@ -333,7 +335,9 @@ pub fn look(input: Input, design: &Document, selected: Option<Id>) -> Result<Fou
     };
     let bytes = save::read(&path).map_err(|why| Trouble { why: why.into(), project: false })?;
     if is_picture(&bytes) {
-        return read_picture(&bytes).map(Found::Picture).map_err(known);
+        let picture = read_picture(&bytes).map_err(known)?;
+        let shown = preview_picture(&picture.href);
+        return Ok(Found::Picture(picture, shown));
     }
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
     settle(read(&bytes, name.as_deref(), design).map_err(known)?, design, selected)

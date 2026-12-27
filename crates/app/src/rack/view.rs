@@ -246,6 +246,8 @@ pub struct RackDesigner {
     /// A press of the right button that has not become a drag.
     pub(super) right: Option<gpui_kit::Point<Pixels>>,
     pub(super) later: Option<Later>,
+    /// A press began here. The second of a double click that opened this design is not one of its own.
+    pub(super) pressed_here: bool,
     /// The room without a rack that gear in the hand is over.
     pub(super) aimed: Option<usize>,
     /// The list of rooms comes back once what was opened from it is done.
@@ -389,6 +391,7 @@ impl RackDesigner {
             popup: None,
             right: None,
             later: None,
+            pressed_here: false,
             aimed: None,
             listing: false,
             gesture: Gesture::None,

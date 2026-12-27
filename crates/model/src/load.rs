@@ -503,6 +503,9 @@ impl Tally {
 
 type Fields = Map<String, Value>;
 
+/// Units that a device is high at most. What stands beside the units can be as high as the rack.
+const MAX_SPAN: i64 = Device::MAX_UNITS as i64;
+
 /// What a field must hold, and what to do when it does not.
 #[derive(Clone, Copy)]
 enum Rule {
@@ -517,6 +520,8 @@ enum Rule {
     Geometry(f64),
     Integer(i64, i64),
     IntegerOr(i64),
+    /// How many units high something is, and at most.
+    Units(i64),
     Flag,
     FlagOr(bool),
     Colour,
@@ -550,7 +555,7 @@ const DEVICE: &[(&str, Rule)] = &[
     ("fill", Colour),
     ("rackId", Reference),
     ("ru", Integer(-MAX_RU, MAX_RU)),
-    ("ruSpan", Integer(-MAX_RU, MAX_RU)),
+    ("ruSpan", Units(Rack::MAX_UNITS as i64)),
     ("mount", Text),
     ("side", Text),
     ("bay", Text),
@@ -591,12 +596,8 @@ const PART: &[(&str, Rule)] = &[
     ("hotSwap", Flag),
 ];
 
-const PORT_LAYOUT: &[(&str, Rule)] = &[
-    ("name", TextOr("")),
-    ("type", TextOr("generic")),
-    ("ruSpan", Integer(-MAX_RU, MAX_RU)),
-    ("redundancy", Text),
-];
+const PORT_LAYOUT: &[(&str, Rule)] =
+    &[("name", TextOr("")), ("type", TextOr("generic")), ("ruSpan", Units(MAX_SPAN)), ("redundancy", Text)];
 
 const INTERFACE: &[(&str, Rule)] = &[
     ("name", TextOr("")),
@@ -718,6 +719,14 @@ fn apply_one(fields: &mut Fields, name: &str, rule: Rule, tally: &mut Tally) {
     let given = old.is_some();
     // The value to store, or `None` to leave the field out.
     let new: Option<Value> = match rule {
+        Units(most) => {
+            if old.and_then(finite).is_some_and(|n| n > most as f64) {
+                tally.geometry += 1;
+                fields.insert(name.into(), most.into());
+                return;
+            }
+            return apply_one(fields, name, Integer(-MAX_RU, most), tally);
+        }
         Text | Reference | TextOr(_) => match old {
             Some(Value::String(text)) if text.is_empty() && matches!(rule, Reference) => {
                 fields.shift_remove(name);
@@ -1104,6 +1113,9 @@ fn read_project(root: &mut Fields, tally: &mut Tally) -> ProjectMeta {
 
 fn fix_device(device: &mut Fields, tally: &mut Tally) {
     device.insert("kind".into(), "device".into());
+    if device.get("mount").and_then(Value::as_str) != Some("rail") {
+        apply_one(device, "ruSpan", Units(MAX_SPAN), tally);
+    }
 
     // Types we do not know draw as a plain device and are kept, but free text has
     // no business being one.

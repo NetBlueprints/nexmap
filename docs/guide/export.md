@@ -89,7 +89,7 @@ These are CSV files. They open in any spreadsheet.
 | **Power strips** | The load on every strip and UPS |
 | **Parts list** | What to order: one row for each make and model, each kind of module, and each kind and length of cable |
 
-A cell that a spreadsheet would run as a formula gets a quote mark in front, so that opening a list is safe.
+A cell that a spreadsheet would run as a formula gets a quote mark in front, so that opening a list is safe. So does a part of a cell after a semicolon, a tab or a line break, because some spreadsheets begin a new cell there. NexMap takes the marks away again when you import the list.
 
 ## For the gear
 
