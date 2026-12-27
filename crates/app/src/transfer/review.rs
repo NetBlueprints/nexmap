@@ -13,7 +13,7 @@ use nexmap_import::{
     Edit, Field, Format, Group, ImportError, Match, MatchedBy, Picture, Preview, Source, StencilChoice,
     TableKind, Target, Totals, is_picture, looks_like_compose, read, read_picture, read_text,
 };
-use nexmap_model::{DeviceType, Document, Id};
+use nexmap_model::{DeviceType, Document, Id, hidden};
 
 use super::save;
 use crate::editor::preview_picture;
@@ -220,6 +220,15 @@ impl Review {
     }
 }
 
+/// What the first rows hold, unless the column or the row says that it is a secret.
+fn samples_of(table: &nexmap_import::Table, field: Field) -> String {
+    let heading = table.column(field).and_then(|c| table.headings().get(c));
+    if heading.is_some_and(|h| nexmap_model::is_secret_name(h)) {
+        return "…".into();
+    }
+    table.samples(field).iter().map(|s| hidden(s)).collect::<Vec<_>>().join(", ")
+}
+
 fn controls(preview: &Preview, design: &Document) -> Controls {
     match &preview.source {
         Source::Graph(_) => Controls::None,
@@ -233,24 +242,24 @@ fn controls(preview: &Preview, design: &Document) -> Controls {
                     Column {
                         field,
                         column,
-                        sample: table.samples(field).join(", ").into(),
+                        sample: samples_of(table, field).into(),
                         missing: missing == Some(field),
                     }
                 })
                 .collect();
             let headings = table.headings().iter().enumerate().map(|(i, h)| {
-                if h.is_empty() { format!("Column {}", i + 1).into() } else { h.clone().into() }
+                if h.is_empty() { format!("Column {}", i + 1).into() } else { hidden(h).into() }
             });
             Controls::Table {
                 kind: table.kind(),
                 headings: headings.collect(),
                 columns,
-                unused: table.unused_columns().into_iter().map(str::to_owned).collect(),
+                unused: table.unused_columns().into_iter().map(hidden).collect(),
             }
         }
         Source::Drawing(drawing) => {
             let pages = drawing.pages().iter().enumerate().map(|(i, page)| PageCard {
-                name: page.name.clone().into(),
+                name: hidden(&page.name).into(),
                 on: drawing.chosen_pages.contains(&i),
                 shapes: page.shapes.len(),
                 links: page.link_count(),
@@ -262,12 +271,12 @@ fn controls(preview: &Preview, design: &Document) -> Controls {
                     name: if used.stencil.is_empty() {
                         "Plain shapes".into()
                     } else {
-                        used.stencil.clone().into()
+                        hidden(&used.stencil).into()
                     },
                     about: if used.example.is_empty() {
                         shapes
                     } else {
-                        format!("{shapes}, such as {}", used.example)
+                        format!("{shapes}, such as {}", hidden(&used.example))
                     }
                     .into(),
                     known: used.known,
@@ -308,7 +317,7 @@ fn controls(preview: &Preview, design: &Document) -> Controls {
                 }
                 Speaker {
                     key: device.key.clone(),
-                    name: device.name.clone().into(),
+                    name: hidden(&device.name).into(),
                     how,
                     candidates: ids.iter().filter_map(name).collect(),
                     found,
@@ -534,6 +543,93 @@ mod tests {
         assert_eq!(summary(&Totals::default()), "Nothing is ticked.");
         let totals = Totals { updates: 1, ..Default::default() };
         assert_eq!(summary(&totals), "Makes 1 change to what is there.");
+    }
+
+    /// Whatever is read, nothing that the window shows has a password in it, also where that
+    /// stands in a name. The things come in all the same.
+    #[test]
+    fn no_word_of_the_window_has_a_password_in_it() {
+        const MARK: &str = "Zebra99x";
+        let names = ["pw: Zebra99x", "admin / pw: Zebra99x", "NAS password: Zebra99x, attic"];
+        let [a, b, c] = names;
+        let drawio = format!(
+            r#"<mxfile><diagram name="{a}"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" value="{a}" vertex="1"/><mxCell id="2" value="{b}" vertex="1"/><mxCell id="3" value="{c}" edge="1" source="1" target="2"/><mxCell id="4" value="{c}" vertex="1"/></root></mxGraphModel></diagram></mxfile>"#
+        );
+        let graphml = format!(
+            r#"<graphml><graph><node id="{a}"/><node id="n"><data key="label">{b}</data></node><edge source="{a}" target="n"/><edge source="{a}" target="{c}"/></graph></graphml>"#
+        );
+        let nmap = format!(
+            r#"<nmaprun><host><status state="up"/><address addr="10.0.0.1" addrtype="ipv4"/><hostnames><hostname name="{a}"/></hostnames><os><osmatch name="{b}"/></os></host></nmaprun>"#
+        );
+        let list = |heads: &str| format!("{heads}\n{a}\t{b}\t{c}\nnas\t{c}\t{a}\n{b}\tnas\tx\n");
+        let topology = serde_json::json!({
+            "devices": [{ "name": a, "notes": b, "model": c }, { "name": b, "location": a }],
+            "links": [{ "source": a, "target": b, "name": c }, { "source": a, "target": c }],
+        });
+        let netbox = serde_json::json!({
+            "count": 2, "next": null, "previous": null,
+            "results": [
+                { "id": 1, "name": a, "device_type": { "model": b, "manufacturer": { "name": c } },
+                  "device_role": { "name": a }, "site": { "name": b }, "comments": c, "serial": a,
+                  "primary_ip": { "address": "10.0.0.1/24" } },
+                { "id": 2, "name": c, "device_type": { "model": a }, "site": { "name": c } }
+            ],
+        });
+        let output = format!(
+            "SW1#show interfaces status\nPort      Name               Status       Vlan       Duplex  Speed Type\n\
+             Gi1/0/1   {a}       connected    1          a-full  a-1000 10/100/1000BaseTX\n\
+             SW1#show vlan brief\nVLAN Name                             Status    Ports\n\
+             10   pw:Zebra99x                      active    Gi1/0/1\n"
+        );
+        let kinds: [(&str, String); 10] = [
+            ("draw.io", drawio),
+            ("GraphML", graphml),
+            ("Nmap", nmap),
+            ("devices", list("name\tmodel\tnotes")),
+            ("links", list("source\ttarget\tname")),
+            ("a column of them", format!("name\tpassword\nnas\t{MARK}\n{a}\t{MARK}\n")),
+            ("a table nobody knows", format!("box\twhere\tpassword\n{a}\t{b}\t{MARK}\n{c}\tx\t{MARK}\n")),
+            ("topology", topology.to_string()),
+            ("NetBox", netbox.to_string()),
+            ("output", output),
+        ];
+        for (kind, given) in kinds {
+            let mut design = Document::new("Test");
+            // One of them is there already, so that it can differ.
+            let own = nexmap_model::Device::new(DeviceType::Nas, 0., 0., "x".into());
+            design.devices.insert(nexmap_model::Device {
+                name: "nas".into(),
+                model: Some("old".into()),
+                ..own
+            });
+            let read = match digest(Input::Text(given), &design, None) {
+                Ok(read) => read,
+                Err(trouble) => {
+                    assert!(!trouble.why.contains(MARK), "{kind}: {}", trouble.why);
+                    panic!("{kind} is not read: {}", trouble.why);
+                }
+            };
+            let review = read.review;
+            let mut words: Vec<String> = review.sections.iter().map(ToString::to_string).collect();
+            for row in &review.rows {
+                words.extend([row.label.to_string(), row.to.to_string()]);
+                words.extend(row.from.iter().chain(&row.source).map(ToString::to_string));
+            }
+            words.extend(review.notes.iter().map(ToString::to_string));
+            words.extend(review.withheld.iter().map(|w| w.words.to_string()));
+            words.push(format!("{:?}", review.controls));
+            for word in &words {
+                assert!(!word.contains(MARK), "{kind} shows {word}");
+            }
+            assert!(!review.rows.is_empty() || ["links", "a table nobody knows"].contains(&kind), "{kind}");
+            if ["draw.io", "NetBox", "topology"].contains(&kind) {
+                assert!(!review.withheld.is_empty(), "{kind} says nothing of it");
+                assert_eq!(read.preview.totals().devices, if kind == "draw.io" { 3 } else { 2 }, "{kind}");
+                assert!(
+                    review.rows.iter().any(|r| review.sections[r.section] == "Links") || kind == "NetBox"
+                );
+            }
+        }
     }
 
     #[test]

@@ -208,7 +208,7 @@ impl Panel {
                         .text_color(tone.colour(cx))
                         .child(if p.line == 0 { "Text".to_owned() } else { format!("Line {}", p.line) }),
                 )
-                .child(div().min_w_0().child(p.message.clone()))
+                .child(div().min_w_0().child(nexmap_model::hidden(&p.message)))
         });
         let confirming = state.confirming && !losses.is_empty();
         let help = [

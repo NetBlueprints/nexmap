@@ -16,7 +16,7 @@ use gpui_kit::{
 use nexmap_art::Icon;
 pub use nexmap_import::looks_like_compose;
 use nexmap_import::{Compose, ComposePort, read_compose};
-use nexmap_model::{DeviceType, Document, Id, Protocol, Target, far_words};
+use nexmap_model::{DeviceType, Document, Id, Protocol, Target, far_words, hidden};
 use nexmap_running::plan::{Design, Is, Key, can_carry};
 
 use super::screen::symbol;
@@ -359,7 +359,7 @@ impl ComposeView {
                         Checkbox::new(("compose-take", i))
                             .checked(on || is_there)
                             .disabled(is_there)
-                            .accessibility_label(format!("Add {}", service.name))
+                            .accessibility_label(format!("Add {}", hidden(&service.name)))
                             .on_click(cx.listener(move |this, on: &bool, _, cx| {
                                 if *on {
                                     this.chosen.insert(i)
@@ -374,7 +374,7 @@ impl ComposeView {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(div().text_sm().truncate().child(service.name.clone()))
+                            .child(div().text_sm().truncate().child(hidden(&service.name)))
                             .child(div().text_xs().text_color(muted).truncate().child(about.join(" · "))),
                     )
                     .child(

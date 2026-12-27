@@ -316,6 +316,61 @@ fn a_note_that_holds_one_says_so_when_it_is_left(cx: &mut TestAppContext) {
 }
 
 /// What somebody pastes into a note of theirs goes in, all of it, and is only remarked on.
+/// A note on the drawing has the button beside the drawing, and says so as soon as it is left.
+#[gpui_kit::test]
+fn a_note_on_the_drawing_says_so_too(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, design());
+    let said = Rc::new(RefCell::new(Vec::new()));
+    let _heard = cx.update(|_, cx| {
+        let said = said.clone();
+        cx.subscribe(&bench.session, move |_, event: &editor::Event, _| {
+            if let editor::Event::Notice(notice) = event {
+                said.borrow_mut().push(notice.text.to_string());
+            }
+        })
+    });
+    type Way = (&'static str, fn(&mut VisualTestContext));
+    let ways: [Way; 3] = [
+        ("typed, and Escape", |cx| {
+            cx.simulate_input("password: hunter2");
+            cx.simulate_keystrokes("escape");
+        }),
+        ("typed, and a click beside it", |cx| {
+            cx.simulate_input("nas password: hunter2");
+            cx.simulate_click(gpui_kit::point(px(420.), px(700.)), Default::default());
+        }),
+        ("pasted", |cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string("Upstairs\nrouter pw hunter2\n".into()));
+            cx.simulate_keystrokes("secondary-v");
+            cx.simulate_keystrokes("escape");
+        }),
+    ];
+    for (way, write) in ways {
+        said.borrow_mut().clear();
+        let before: Vec<Id> =
+            bench.session.read_with(cx, |s, _| s.document().objects.ids().cloned().collect());
+        let at = gpui_kit::point(px(650.), px(300.));
+        cx.simulate_mouse_move(at, None, Default::default());
+        cx.simulate_keystrokes("t");
+        cx.simulate_click(at, Default::default());
+        settle(cx);
+        write(cx);
+        settle(cx);
+        assert!(said.borrow().iter().any(|t| t.contains("looks like a password")), "{way}: {said:?}");
+        let made = bench.session.read_with(cx, |s, _| {
+            s.document().objects.ids().find(|id| !before.contains(id)).cloned().expect("a note")
+        });
+        // Chosen again it still says so, beside the drawing.
+        bench.session.update(cx, |s, cx| s.select([made.clone()].into(), false, cx));
+        settle(cx);
+        assert!(cx.debug_bounds("secret-hint").is_some(), "{way}: nothing beside the note");
+        bench.session.update(cx, |s, cx| s.select(Default::default(), false, cx));
+        bench.edit(cx, |d| {
+            d.objects.remove(made.as_str());
+        });
+    }
+}
+
 #[gpui_kit::test]
 fn a_paste_into_a_note_is_never_cut(cx: &mut TestAppContext) {
     let (bench, cx) = open(cx, design());

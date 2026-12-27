@@ -109,6 +109,8 @@ pub struct ExportWindow {
     pub(super) help_field: Option<Entity<InputState>>,
     /// Where something in the design looks like a password.
     pub(super) secrets: Vec<SharedString>,
+    /// All of them are shown, and not only the first.
+    pub(super) all_secrets: bool,
     /// How many pages the Sheet has on each paper, as far as it is known.
     pub(super) sheet_pages: Vec<usize>,
     /// The last picture that was decoded, shown until the next one is.
@@ -201,6 +203,7 @@ impl ExportWindow {
             help: None,
             help_field: None,
             secrets: Vec::new(),
+            all_secrets: false,
             sheet_pages: Vec::new(),
             drawn: None,
             decoded: Vec::new(),

@@ -51,6 +51,29 @@ pub fn without(text: &str, found: &[Secret]) -> String {
     cut(text, found, false)
 }
 
+/// The text with a mark where each of these is, to be shown to somebody.
+pub fn hidden(text: &str) -> String {
+    // Most names are a few plain words, and there are many of them.
+    let signs = [':', '=', '@', '\t', '|', ';', '<', '$', '：'];
+    if !text.contains(signs) && !text.split_whitespace().any(|w| is_odd(w) || names::is_mixed(w)) {
+        return text.to_owned();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    let found = secrets(text, Care::Strict);
+    let mut cuts: Vec<Range<usize>> = found.into_iter().flat_map(|s| s.cuts).collect();
+    cuts.sort_by_key(|c| c.start);
+    for cut in cuts.into_iter().filter(|c| !c.is_empty()) {
+        if cut.start >= at {
+            out.push_str(&text[at..cut.start]);
+            out.push('…');
+        }
+        at = at.max(cut.end);
+    }
+    out.push_str(&text[at..]);
+    out
+}
+
 /// The same with an empty line for each that goes, so that the others keep their numbers.
 pub fn blanked(text: &str, found: &[Secret]) -> String {
     cut(text, found, true)
@@ -66,19 +89,26 @@ fn cut(text: &str, found: &[Secret], keep_lines: bool) -> String {
     for line in text.split('\n') {
         let end = at + line.len();
         let (mut left, mut from, mut any) = (String::new(), at, false);
+        // How much of it is more than space at the end.
+        let mut bare = 0;
         while let Some(next) = open.take().or_else(|| cuts.next_if(|c| c.start <= end)) {
             if next.end <= from && !next.is_empty() {
                 continue;
             }
             any = true;
-            left.push_str(&text[from..next.start.clamp(from, end)]);
+            let piece = &text[from..next.start.clamp(from, end)];
+            if !piece.trim_end().is_empty() {
+                bare = left.len() + piece.trim_end().len();
+            }
+            left.push_str(piece);
             from = next.end.clamp(from, end);
             // "nas: NAS, , 192.0.2.5" has one comma too many.
             let after = text[from..end].trim_start();
-            if left.trim_end().ends_with([',', ';', ':']) && after.starts_with([',', ';']) {
-                let left_len = left.trim_end().len();
-                left.truncate(left_len);
+            if left[..bare].ends_with([',', ';', ':']) && after.starts_with([',', ';']) {
+                left.truncate(bare);
                 left.push(' ');
+                from = end - after[1..].trim_start().len();
+            } else if bare == 0 && after.starts_with([',', ';']) {
                 from = end - after[1..].trim_start().len();
             }
             if next.end > end {
@@ -92,7 +122,8 @@ fn cut(text: &str, found: &[Secret], keep_lines: bool) -> String {
             out.push(line.to_owned());
             continue;
         }
-        let left = left.trim_end_matches(is_loose);
+        // What only led to it goes as well, and an end that was not touched stays.
+        let left = if from == end { left.trim_end_matches(is_loose) } else { left.as_str() };
         if names::has_words(left) {
             out.push(left.to_owned());
         } else if keep_lines {
@@ -130,6 +161,26 @@ fn is_sign_in(name: &str) -> bool {
         || name.split(['/', '+', '&']).any(|p| matches!(name_of(p), Some(Name::Strong | Name::Weak)))
 }
 
+fn is_mark(c: char) -> bool {
+    matches!(c, '"' | '\'' | '`' | ',' | ';' | '(' | ')' | '[' | ']' | '{' | '}' | '*' | '.')
+}
+
+/// Where a quote closes: at the first of its kind that has no stroke before it.
+fn closes(text: &str, quote: char) -> Option<usize> {
+    let mut escaped = false;
+    text.char_indices().find_map(|(at, c)| {
+        let here = c == quote && !escaped;
+        escaped = c == '\\' && !escaped;
+        here.then_some(at)
+    })
+}
+
+/// So many words are looked at from any one of them, and never the rest of the line. A time that
+/// grew with it for each would take minutes for a long one.
+const NEAR: usize = 40;
+/// The same for the end of a quote. One that is longer goes to the end of its line.
+const FAR: usize = 400;
+
 /// A word of a line, by its bytes in the text.
 #[derive(Clone, Copy)]
 struct Word<'a> {
@@ -140,9 +191,7 @@ struct Word<'a> {
 impl<'a> Word<'a> {
     /// Without marks around it.
     fn core(self) -> &'a str {
-        self.text.trim_matches(|c: char| {
-            matches!(c, '"' | '\'' | '`' | ',' | ';' | '(' | ')' | '[' | ']' | '{' | '}' | '*' | '.')
-        })
+        self.text.trim_matches(is_mark)
     }
 
     fn end(self) -> usize {
@@ -183,15 +232,13 @@ struct Reader<'a> {
     care: Care,
     found: Vec<Secret>,
     pending: Pending,
-    /// No key ends below this line.
-    no_end: bool,
 }
 
 const OPENINGS: [&str; 4] = ["|", ">", "|-", ">-"];
 
 impl<'a> Reader<'a> {
     fn new(text: &'a str, care: Care) -> Self {
-        Self { text, care, found: Vec::new(), pending: Pending::Nothing, no_end: false }
+        Self { text, care, found: Vec::new(), pending: Pending::Nothing }
     }
 
     fn is_strict(&self) -> bool {
@@ -227,7 +274,7 @@ impl<'a> Reader<'a> {
             Pending::Key { ends } => {
                 let last = line.contains("-----END");
                 // Without an end it takes what looks like a key, and nothing that people write.
-                if ends || last || names::is_key_data(plain) {
+                if !line.contains("-----BEGIN") && (ends || last || names::is_key_data(plain)) {
                     if !last {
                         self.pending = Pending::Key { ends };
                     }
@@ -297,11 +344,10 @@ impl<'a> Reader<'a> {
         if line.contains("-----BEGIN") && line.contains("PRIVATE KEY") {
             let start = at + line.find("-----BEGIN").unwrap_or_default();
             if !line.contains("-----END") {
-                // One that has no end is looked for once.
+                // Its end stands before the next one begins, or it has none.
                 let rest = &self.text[whole.end..];
-                let ends = !self.no_end && rest.contains("-----END");
-                self.no_end = !ends;
-                self.pending = Pending::Key { ends };
+                let rest = &rest[..rest.find("-----BEGIN").unwrap_or(rest.len())];
+                self.pending = Pending::Key { ends: rest.contains("-----END") };
             }
             return self.add(n, start..whole.end, "-----BEGIN PRIVATE KEY …");
         }
@@ -372,6 +418,7 @@ impl<'a> Reader<'a> {
         // A long line says more than a name, and so does one with a bracket.
         if name.contains(['(', '['])
             || name.len() > 80
+            || name.split_whitespace().skip(1).any(is_odd)
             || !(rest.is_empty() || OPENINGS.contains(&rest) || rest.starts_with(['|', '>']))
         {
             return false;
@@ -458,9 +505,18 @@ impl<'a> Reader<'a> {
             }
             if let Some(begins) = is_shape(word.core()) {
                 let start = self.start_of(&all[since..i], word.at, done);
-                self.add(n, start..word.end(), begins);
-                done = word.end();
-                i += 1;
+                // It goes whole, whatever signs are in it, up to a space or a quote.
+                let rest = &line[word.at - at..];
+                let from = rest.len() - rest.trim_start_matches(is_mark).len();
+                let long =
+                    rest[from..].find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '`' | '<'));
+                let to = word.at + long.map_or(rest.len(), |n| from + n);
+                let to = to.max(word.at + from + 1);
+                self.add(n, start..to, begins);
+                done = to;
+                while i < all.len() && all[i].at < to {
+                    i += 1;
+                }
                 since = i;
                 continue;
             }
@@ -513,6 +569,13 @@ impl<'a> Reader<'a> {
         if let Some(name) = word.text.trim_start_matches(['"', '\'', '[']).strip_prefix("--") {
             let (name, value) = name.split_once('=').map_or((name, None), |(n, v)| (n, Some(v)));
             let name = name.trim_matches(['"', '\'', ',']);
+            // `--from-literal=password=x` has a name within.
+            if let Some((own, value)) = value.and_then(|v| v.split_once('='))
+                && matches!(name_of(own), Some(Name::Strong | Name::Setting | Name::Weak))
+            {
+                let begins = format!("--{}={}=…", clip(name), clip(own));
+                return (!self.is_nothing(value)).then(|| Hit::word(word.at, word.end(), begins));
+            }
             let known = matches!(name_of(name), Some(Name::Strong | Name::Setting | Name::Weak))
                 || matches!(name, "requirepass" | "masterauth" | "password-command");
             if !known {
@@ -523,7 +586,7 @@ impl<'a> Reader<'a> {
                 Some(value) => (!self.is_nothing(value)).then(|| Hit::word(word.at, word.end(), begins)),
                 None => {
                     // In a list of a file each word has its quotes.
-                    let next = all[i + 1..].iter().find(|w| names::has_words(w.text))?;
+                    let next = all[i + 1..].iter().take(NEAR).find(|w| names::has_words(w.text))?;
                     (!next.core().starts_with("--") && !self.is_nothing(next.core()))
                         .then(|| Hit::word(word.at, next.end(), begins))
                 }
@@ -552,9 +615,14 @@ impl<'a> Reader<'a> {
                 && matches!(user.to_lowercase().as_str(), "admin" | "root" | "administrator")
                 && is_odd(value)
                 && !value.contains('/')
+                // A line of a list of accounts, where the x stands for it.
+                && !["x:", "*:", "!:"].iter().any(|p| value.starts_with(p))
             {
                 return Some(Hit::word(word.at, word.end(), format!("{}…", &word.core()[..=user.len()])));
             }
+        }
+        if let Some(hit) = self.paired(all, i).or_else(|| self.told(all, i, end)) {
+            return Some(hit);
         }
         if let Some(hit) = self.named(all, since, i, end) {
             return Some(hit);
@@ -570,6 +638,103 @@ impl<'a> Reader<'a> {
         is_harmless_value(value)
     }
 
+    /// `define('DB_PASSWORD', 'x')` and `key="ApiKey" value="x"`.
+    fn paired(&self, all: &[Word<'a>], i: usize) -> Option<Hit> {
+        let word = all[i];
+        let mut at = i + 1;
+        let mut next = all.get(at)?;
+        let secret = |name: &str| matches!(name_of(name), Some(Name::Strong | Name::Setting));
+        let (name, value) = if let Some((_, name)) = word.text.split_once("define(") {
+            // With a space after the bracket the name is the next word.
+            let name = if names::has_words(name) { name } else { next.text };
+            if name.as_ptr() == next.text.as_ptr() {
+                at += 1;
+                next = all.get(at)?;
+            }
+            (name, next.text)
+        } else {
+            let name = ["key=", "name="].iter().find_map(|k| word.core().strip_prefix(k))?;
+            (name, next.core().strip_prefix("value=").or_else(|| next.text.strip_prefix("value="))?)
+        };
+        let name = name.trim_matches(is_mark);
+        let quote = value.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+        if !secret(name) || self.is_nothing(value) {
+            return None;
+        }
+        let from = next.end() - (next.text.len() - next.text.find(quote)?) + 1;
+        let to = match closes(&next.text[from - next.at..], quote) {
+            Some(n) => from + n,
+            None => {
+                let later = all[at + 1..].iter().take(FAR);
+                later.filter_map(|w| Some(w.at + closes(w.text, quote)?)).next()?
+            }
+        };
+        Some(Hit { from, to, begins: format!("{}: …", clip(name)), goes_on: false })
+    }
+
+    /// "The password for the NAS upstairs is x."
+    fn told(&self, all: &[Word<'a>], i: usize, end: usize) -> Option<Hit> {
+        let is = |w: &Word, what: &[&str]| what.iter().any(|t| w.text.eq_ignore_ascii_case(t));
+        if !is(all.get(i + 1)?, &["for", "of", "für", "to", "voor", "de", "del", "di", "do", "da"])
+            || !matches!(name_of(all[i].core()), Some(Name::Strong | Name::Setting | Name::Weak))
+        {
+            return None;
+        }
+        let verb = all[i + 2..].iter().take(9).position(|w| is(w, &["is", "ist", "=", "est", "es", "è"]))?;
+        let at = i + 2 + verb + 1;
+        let between = &all[i + 2..at - 1];
+        if between.is_empty() || between.iter().any(|w| w.text.ends_with(['.', ':', ',', ';', '=', '?'])) {
+            return None;
+        }
+        let value = all.get(at)?;
+        if !is_odd(value.core()) || is_harmless_value(value.core()) {
+            return None;
+        }
+        let name = all[i..at - 1].iter().map(|w| clipped(w.text)).collect::<Vec<_>>().join(" ");
+        let (to, begins) = self.value_end(all, at, end, false, format!("{}: …", clip(&name)));
+        Some(Hit { from: all[i].at, to, begins, goes_on: false })
+    }
+
+    /// Where a value without quotes ends, that begins with the word at `first`. After a comma it
+    /// goes on, up to something that is known for what it is: nobody can tell "a1, b2" from a
+    /// password with a comma in it. `one` ends with its word, as in a command.
+    fn value_end(
+        &self,
+        all: &[Word<'a>],
+        first: usize,
+        end: usize,
+        one: bool,
+        begins: String,
+    ) -> (usize, String) {
+        let mut at = first;
+        let mut more = false;
+        while all[at].text.ends_with([',', ';']) {
+            let Some(next) = all.get(at + 1) else { return (end, tell_more(begins, more, true)) };
+            let joined = next.at == all[at].end();
+            if one && !joined {
+                return (all[at].end(), tell_more(begins, more, false));
+            }
+            if is_fact(&all[at + 1..]) {
+                // The comma stays with what is before it.
+                return (next.at, tell_more(begins, more, false));
+            }
+            more = true;
+            at += 1;
+            // Up to the next comma it is one thing.
+            while !all[at].text.ends_with([',', ';']) && at + 1 < all.len() {
+                if one && all[at + 1].at != all[at].end() {
+                    return (all[at].end(), tell_more(begins, more, false));
+                }
+                at += 1;
+            }
+        }
+        if one {
+            return (all[at].end(), tell_more(begins, more, false));
+        }
+        let more = more || at + 1 < all.len();
+        (end, tell_more(begins, more, true))
+    }
+
     /// "name: value", "NAME=value" and "a: b: value", in one word or over several.
     fn named(&self, all: &[Word<'a>], since: usize, i: usize, end: usize) -> Option<Hit> {
         let word = all[i];
@@ -582,7 +747,8 @@ impl<'a> Reader<'a> {
             return None;
         }
         // "Rotate the Wi-Fi password: in March"
-        if sign != '=' && all[since..i].iter().any(|w| names::is_about(w.core())) {
+        if sign != '=' && all[since.max(i.saturating_sub(NEAR))..i].iter().any(|w| names::is_about(w.core()))
+        {
             return None;
         }
         let head = text[..at].trim_matches(['"', '\'', '`', '*', '{', '(', '[', '-', '<']);
@@ -662,33 +828,28 @@ impl<'a> Reader<'a> {
             || !value.is_empty() && value.chars().any(|c| !matches!(c, '"' | '\'' | '*' | '`'))
         {
             let quote = value.chars().next().filter(|c| matches!(c, '"' | '\''));
-            let closes = quote.is_none_or(|q| value[1..].contains(q));
-            let rest = if closes { &[][..] } else { rest_words };
+            let closed = quote.is_none_or(|q| closes(&value[1..], q).is_some());
+            let rest = if closed { &[][..] } else { rest_words };
             if !self.is_value(value, rest, (name, head), setting, !rest_words.is_empty()) {
                 return None;
             }
-            let to = match (quote, closes) {
-                (Some(q), false) => match rest_words.iter().find(|w| w.text.contains(q)) {
-                    Some(w) => w.end(),
-                    None => end,
-                },
-                _ => word.end(),
-            };
             if value.ends_with('\\') && rest_words.is_empty() {
                 return Some(Hit { from: start, to: end, begins, goes_on: true });
             }
             // Behind a setting in a command the rest goes on. In any other line nothing after
             // it is trusted.
-            let sure =
-                in_command || is_param(inside) || quote.is_some() && closes || text.ends_with([',', ';']);
-            let to = if !sure {
-                end
-            } else if text.ends_with([',', ';']) {
-                to - 1
-            } else {
-                to
+            let (to, begins) = match (quote, closed) {
+                (Some(_), true) => {
+                    (word.end() - (text.len() - text.trim_end_matches([',', ';']).len()), begins)
+                }
+                (Some(q), false) => {
+                    let to = quoted_end(rest_words, q).unwrap_or(end);
+                    (to, tell_more(begins, to == end && rest_words.len() > 1, true))
+                }
+                // `a=x;b=y` has the next name after the sign, in the same word.
+                (None, _) if is_param(value) && !text.ends_with([',', ';']) => (word.end(), begins),
+                (None, _) => self.value_end(all, i, end, in_command, begins),
             };
-            let begins = tell_rest(begins, to == end && !rest_words.is_empty());
             return Some(Hit { from: start, to, begins, goes_on: false });
         }
         // The value is in the words after it.
@@ -698,7 +859,7 @@ impl<'a> Reader<'a> {
                 || head.eq_ignore_ascii_case("authorization")
                     && ["basic", "bearer", "token"].iter().any(|k| is_kind(k))
         };
-        let first = rest_words.iter().position(|w| !skip(w))?;
+        let first = rest_words.iter().take(NEAR).position(|w| !skip(w))?;
         let rest = &rest_words[first..];
         let value = rest.first()?.text;
         let quote = value.chars().next().filter(|c| matches!(c, '"' | '\''));
@@ -707,13 +868,16 @@ impl<'a> Reader<'a> {
         }
         // Where the value ends for sure, the rest of the line stays.
         let own = rest[0];
-        let to = match quote {
-            Some(q) if value[1..].contains(q) => own.end(),
-            Some(q) => rest[1..].iter().find(|w| w.text.contains(q)).map_or(end, |w| w.end()),
-            None if value.ends_with([',', ';']) => own.end() - 1,
-            None => end,
+        let (to, begins) = match quote {
+            Some(q) if closes(&value[1..], q).is_some() => {
+                (own.end() - (value.len() - value.trim_end_matches([',', ';']).len()), begins)
+            }
+            Some(q) => {
+                let to = quoted_end(&rest[1..], q).unwrap_or(end);
+                (to, tell_more(begins, to == end && rest.len() > 1, true))
+            }
+            None => self.value_end(all, i + 1 + first, end, false, begins),
         };
-        let begins = tell_rest(begins, rest.last().map_or(end, |w| w.end()) > own.end() && to == end);
         Some(Hit { from: start, to, begins, goes_on: false })
     }
 
@@ -805,13 +969,7 @@ impl<'a> Reader<'a> {
                 && !is_harmless_value(core)
             {
                 let begins = format!("{} …", clip(all[i].core()));
-                let last = all.last().is_none_or(|l| l.at == word.at);
-                let to = match (word.text.strip_suffix([',', ';']), config) {
-                    (Some(own), _) => word.at + own.len(),
-                    (None, true) => word.end(),
-                    _ => end,
-                };
-                let begins = tell_rest(begins, to == end && !last && !config);
+                let (to, begins) = self.value_end(all, i + 1 + n, end, config, begins);
                 return Some(Hit { from: all[i].at, to, begins, goes_on: false });
             }
             return None;
@@ -908,6 +1066,8 @@ fn keeps(line: &str) -> Option<String> {
         let Some(at) = cells.iter().take(3).position(|c| {
             c.split_whitespace().count() <= 6
                 && !c.contains([':', '='])
+                // "API key for weather, free tier" is a sentence.
+                && !(mark == ',' && c.contains(" for "))
                 && matches!(name_of(c), Some(Name::Strong | Name::Setting))
         }) else {
             continue;
@@ -917,7 +1077,9 @@ fn keeps(line: &str) -> Option<String> {
         let last = rest().next_back().filter(|c| mark != ',' && names::is_lone(c));
         let is_one = |c: &str| {
             let mut words = c.split_whitespace();
-            !says_where(c.split_whitespace().next().unwrap_or_default()) && words.any(is_odd)
+            !says_where(c.split_whitespace().next().unwrap_or_default())
+                && (mark != ',' || c.split_whitespace().nth(1).is_none())
+                && words.any(is_odd)
         };
         if rest().any(is_one) || last.is_some() {
             return Some(clip(cells[at]));
@@ -926,9 +1088,67 @@ fn keeps(line: &str) -> Option<String> {
     None
 }
 
-/// Where a value may go on, all of the line after it goes, and that is said.
-fn tell_rest(begins: String, more: bool) -> String {
-    if more { format!("{begins} (and the rest of the line)") } else { begins }
+/// Where a value may go on, what follows it goes too, and that is said.
+fn tell_more(begins: String, more: bool, all: bool) -> String {
+    match (more, all) {
+        (false, _) => begins,
+        (true, true) => format!("{begins} (and the rest of the line)"),
+        (true, false) => format!("{begins} (and what follows it)"),
+    }
+}
+
+/// The word with the end of a quote, not too far away.
+fn quoted_end(words: &[Word], quote: char) -> Option<usize> {
+    let ends = words.iter().take(FAR).find(|w| closes(w.text, quote).is_some())?;
+    Some(ends.end() - (ends.text.len() - ends.text.trim_end_matches([',', ';']).len()))
+}
+
+/// Whether what follows a comma is something that is known for what it is: an address, ports, a
+/// type, a link, or another name with its value.
+fn is_fact(rest: &[Word]) -> bool {
+    let Some(first) = rest.first() else { return false };
+    let own = first.text.trim_matches(is_mark);
+    let last = first.text.ends_with([',', ';']) || rest.len() == 1;
+    let is_name = |name: &str| {
+        name.chars().count() >= 2 && name.chars().all(|c| c.is_alphabetic() || matches!(c, '_' | '-'))
+    };
+    // An address, with or without its range or port, or that of a card.
+    let host = own.split(['/', '%']).next().unwrap_or_default();
+    let v4 = host.split(':').next().unwrap_or_default();
+    let card = |sign: char| {
+        let mut parts = host.split(sign);
+        host.len() == 17 && parts.all(|p| p.len() == 2 && p.chars().all(|c| c.is_ascii_hexdigit()))
+    };
+    if v4.parse::<std::net::Ipv4Addr>().is_ok()
+        || host.parse::<std::net::Ipv6Addr>().is_ok()
+        || card(':')
+        || card('-')
+        || own.starts_with("http://")
+        || own.starts_with("https://")
+        || matches!(own, "->" | "→" | "<->" | "to" | "vlan" | "VLAN" | "port" | "ports")
+    {
+        return true;
+    }
+    // "4x 1G", "24 ports", "443/tcp", "10G"
+    let digits = own.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.');
+    if digits.len() < own.len()
+        && (matches!(
+            digits,
+            "x" | "×" | "G" | "M" | "Gb" | "GbE" | "GB" | "TB" | "W" | "U" | "/tcp" | "/udp"
+        ) || digits.is_empty()
+            && rest.get(1).is_some_and(|w| matches!(w.core(), "ports" | "port" | "GB" | "TB" | "U" | "W")))
+    {
+        return true;
+    }
+    if let Some((name, value)) = own.split_once(['=', ':']) {
+        // `vers=3.0` and "room: attic"
+        return is_name(name) && (!value.is_empty() || rest.len() > 1);
+    }
+    let of = |text: &str| names::TYPES.iter().any(|t| t.eq_ignore_ascii_case(text));
+    of(own) && last
+        || rest.get(1).is_some_and(|w| {
+            of(&format!("{own} {}", w.core())) && (rest.len() == 2 || w.text.ends_with([',', ';']))
+        })
 }
 
 struct Hit {
@@ -964,6 +1184,8 @@ fn short_option(all: &[Word], i: usize) -> Option<Hit> {
         || option == "-a" && after("redis-cli")
     {
         next_is(|w| !w.is_empty())
+    } else if option == "-c" && before.iter().any(|w| w.starts_with("snmp")) {
+        next_is(|w| !w.is_empty() && !is_harmless_value(w))
     } else if option == "-u" && after("curl") {
         next_is(|w| w.contains(':'))
     } else if option == "-U" {
@@ -1076,10 +1298,19 @@ fn in_page(text: &str, care: Care) -> Vec<Secret> {
                     plain.push('=');
                 }
                 let reader = Reader::new(text, care);
-                for word in tag.split_whitespace() {
-                    let at = word.as_ptr() as usize - text.as_ptr() as usize;
-                    if let Some((cut, begins)) = reader.linked(Word { at, text: word }) {
+                let words: Vec<Word> = tag
+                    .split_whitespace()
+                    .map(|text_of| Word {
+                        at: text_of.as_ptr() as usize - text.as_ptr() as usize,
+                        text: text_of,
+                    })
+                    .collect();
+                for (n, word) in words.iter().enumerate() {
+                    if let Some((cut, begins)) = reader.linked(*word) {
                         found.push(Secret { line, cuts: vec![cut], begins });
+                    } else if let Some(hit) = reader.paired(&words, n) {
+                        let cut = hit.from..hit.to;
+                        found.push(Secret { line, cuts: vec![cut], begins: hit.begins });
                     }
                 }
                 rest = close + 1;

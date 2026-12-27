@@ -93,15 +93,30 @@ impl ExportWindow {
         }
         if !self.secrets.is_empty() {
             let choose = Self::pick(cx, |c, v| c.leave_secrets = Some(v));
-            let more = self.secrets.len().saturating_sub(SECRETS);
+            let shown = if self.all_secrets { self.secrets.len() } else { SECRETS };
+            let more = self.secrets.len().saturating_sub(shown);
             let own = div()
                 .debug_selector(|| "export-secrets".into())
                 .flex()
                 .flex_col()
                 .gap_1p5()
                 .child(remark(Tone::Warning, look_like(self.secrets.len()), cx))
-                .children(self.secrets.iter().take(SECRETS).map(|w| quiet(w.clone(), cx)))
-                .when(more > 0, |el| el.child(quiet(format!("And {more} more."), cx)))
+                .children(self.secrets.iter().take(shown).map(|w| quiet(w.clone(), cx)))
+                .when(more > 0, |el| {
+                    el.child(
+                        div().child(
+                            Button::new("export-all-secrets")
+                                .debug_selector(|| "export-all-secrets".into())
+                                .outline()
+                                .xsmall()
+                                .label(format!("Show {more} more"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.all_secrets = true;
+                                    cx.notify();
+                                })),
+                        ),
+                    )
+                })
                 .child(toggle(
                     "leave-secrets",
                     "Leave them out of this export",

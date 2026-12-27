@@ -18,7 +18,7 @@ use gpui_kit::{
 use nexmap_art::Icon;
 use nexmap_import::looks_like_compose;
 use nexmap_library::VersionReason;
-use nexmap_model::{Care, DeviceType, Secret, blanked, secrets};
+use nexmap_model::{Care, DeviceType, Secret, blanked, hidden, secrets};
 use nexmap_running::typed::{self, Told, What};
 
 use super::plan::symbol;
@@ -280,7 +280,13 @@ impl TypedView {
             guard(|| {
                 let before = document.clone();
                 let (clean, rows) = looked_through(&text, &kept);
-                let told = typed::enter(&mut document, &clean);
+                let mut told = typed::enter(&mut document, &clean);
+                // A line that is kept comes in as it is, and is shown without it.
+                for own in &mut told {
+                    own.name = hidden(&own.name);
+                    let words = own.said.iter_mut().chain(&mut own.unclear).chain(&mut own.kept);
+                    words.for_each(|w| *w = hidden(w));
+                }
                 Ok::<_, String>((told, document != before, rows))
             })
         });

@@ -456,6 +456,42 @@ fn a_plain_box_with_a_connector_on_it_is_a_device() {
 }
 
 #[test]
+fn a_password_in_a_drawing_is_in_no_word_of_the_preview() {
+    let mut v = Visio::default();
+    let line = Shape {
+        id: 3,
+        line: Some([1.3, 1., 3.7, 1.]),
+        text: Some("uplink password: Zebra99x"),
+        ..Shape::default()
+    };
+    let shapes = v.device(1, "Router", 1., 1., "pw: Zebra99x")
+        + &v.device(2, "Switch", 4., 1., "admin / pw: Zebra99x")
+        + &v.shape(line);
+    let (doc, preview) = import_file(&v.page(shapes, String::new()), "x.vsdx", &empty());
+    assert_eq!((doc.devices.len(), doc.links.len()), (2, 1), "the things come in");
+    for own in &preview.changes {
+        let words = format!("{} {} {:?} {} {:?}", own.section, own.label, own.from, own.to, own.source);
+        assert!(!words.contains("Zebra99x"), "{words}");
+    }
+    let told: Vec<&str> = preview.withheld.iter().map(|w| w.words.as_str()).collect();
+    assert!(told.len() >= 3 && !format!("{told:?}{:?}", preview.notes).contains("Zebra99x"), "{told:?}");
+    assert!(!nexmap_model::to_json(&doc).unwrap().contains("Zebra99x"));
+}
+
+#[test]
+fn a_folder_with_a_sign_in_in_it_is_named_and_left_out() {
+    let file = "services:\n  films:\n    image: jellyfin/jellyfin\n    volumes:\n      \
+        - robin:Zebra99x@nas.example:/films:/films\n      \
+        - type: bind\n        source: /srv/password=Zebra99x/data\n        target: /data\n      \
+        - /srv/music:/music\n";
+    let compose = nexmap_import::read_compose(file.as_bytes()).unwrap();
+    assert_eq!(compose.services[0].folders, ["/srv/music → /music"]);
+    let said = compose.left_out.join("\n");
+    assert!(!format!("{compose:?}").contains("Zebra99x"), "{compose:?}");
+    assert!(said.contains("nas.example") && said.contains("…:/data") && said.contains("films"), "{said}");
+}
+
+#[test]
 fn a_line_that_only_touches_devices_still_links_them() {
     let mut v = Visio::default();
     let line = |id, master, line| Shape { id, master, line: Some(line), ..Shape::default() };

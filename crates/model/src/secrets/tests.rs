@@ -360,3 +360,138 @@ fn every_text_of_the_model_is_known_to_what_looks_through_it() {
     }
     assert!(count > 60, "{count}");
 }
+
+/// Twice as long takes about twice as long, whatever is repeated, and five megabytes are nothing.
+#[test]
+fn the_time_grows_with_the_length_and_no_faster() {
+    let odd = [
+        "password for x:",
+        "password for x: ",
+        "password: 'a",
+        "password: 'a ",
+        "password: \"a\\\" ",
+        "password: a1, ",
+        "password: a1,",
+        "a: : = ",
+        "--token \" ",
+        "mot de passe de la ",
+        "key=\"ApiKey\" ",
+        "define('DB_PASSWORD', ",
+        "password for the nas ",
+        "-----BEGIN PRIVATE KEY\n",
+        "$argon2id$v=19$m=1,t=2,",
+        "https://a:b",
+        "a@b:c",
+        "x;y=",
+        "password: \\",
+    ];
+    for part in odd {
+        for care in [Care::Strict, Care::Plain] {
+            // Others work on the same computer, so the best of a few counts.
+            let best = |size: usize| (0..3).map(|_| time_of(part, size, care)).min().unwrap();
+            let (one, two) = (best(100_000), best(200_000));
+            assert!(two < one * 3 + Duration::from_millis(5), "{part:?} {care:?}: {one:?}, then {two:?}");
+        }
+    }
+    // Without optimising it is some thirty times slower than what people get.
+    std::thread::scope(|all| {
+        for parts in odd.chunks(odd.len().div_ceil(4)) {
+            all.spawn(move || {
+                for part in parts {
+                    let long = time_of(part, 5_000_000, Care::Strict);
+                    assert!(long < Duration::from_secs(90), "{part:?} took {long:?}");
+                }
+            });
+        }
+    });
+}
+
+fn time_of(part: &str, size: usize, care: Care) -> Duration {
+    let text = part.repeat(size / part.len() + 1);
+    let began = Instant::now();
+    let found = secrets(&text, care);
+    assert!(without(&text, &found).len() <= text.len());
+    began.elapsed()
+}
+
+/// No part of one comes in unmentioned: after a comma it goes on, up to a fact.
+#[test]
+fn after_a_comma_only_what_is_known_stays() {
+    for (text, stays) in [
+        ("password: Zq7mark, c3d4, 10.0.0.5", "10.0.0.5"),
+        ("nas: NAS, password: Zq7mark, second4711part, room: attic, 4x 1G", "nas: NAS, room: attic, 4x 1G"),
+        ("password: Zq7mark, printer", "printer"),
+        ("password: Zq7mark, 24 ports", "24 ports"),
+        ("password: Zq7mark, https://nas.example/", "https://nas.example/"),
+        ("password: Zq7mark, aa:bb:cc:00:11:22", "aa:bb:cc:00:11:22"),
+        ("password: Zq7mark, on the board", ""),
+        ("pw Zq7mark, with4711comma", ""),
+        ("password=Zq7mark,b2zebrafinch", ""),
+        ("password: \"Zq7\\\"zebrafinch\", printer", "printer"),
+        ("password: \"Zq7 \\\"zebrafinch 4711\", printer", "printer"),
+        ("DB_PASSWORD='Zq7mark', next one", "next one"),
+    ] {
+        let found = secrets(text, Care::Strict);
+        let left = without(text, &found);
+        assert!(!left.trim_start().starts_with(','), "{text} left {left:?}");
+        assert_eq!(left.trim_start(), stays, "{text}");
+        if text.contains("c3d4") || text.contains("board") {
+            assert!(found[0].begins.ends_with(')'), "it is said: {}", found[0].begins);
+        }
+    }
+    // Known forms go whole, whatever signs they have.
+    let hash = "$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHQ$Zq7mark";
+    for text in [hash.to_owned(), format!("hash {hash} of the NAS"), format!("hash: {hash}, 10.0.0.5")] {
+        let left = left(&text, Care::Strict);
+        assert!(!holds(&left) && !left.contains("t=3") && !left.contains("c29t"), "{text} left {left}");
+    }
+    assert_eq!(left(&format!("x {hash} y"), Care::Strict), "x  y");
+}
+
+#[test]
+fn a_few_common_kinds_more() {
+    for text in [
+        "Password for the printer upstairs is Zq7mark",
+        "The password for the guest Wi-Fi is Zq7mark.",
+        "Mot de passe de la box du salon : Zq7mark",
+        "Contraseña de la red: Zq7mark",
+        "办公室的密码：Zq7mark",
+        "define('DB_PASSWORD', 'Zq7mark');",
+        "define( \"AUTH_KEY\", \"Zq7 mark\" );",
+        "<add key=\"ApiKey\" value=\"Zq7mark\" />",
+        "key=\"ApiKey\" value=\"Zq7mark\"",
+        "AccountName=films;AccountKey=Zq7mark==;EndpointSuffix=example",
+        "kubectl create secret generic db --from-literal=password=Zq7mark",
+        "snmpwalk -v2c -c Zq7mark 192.0.2.1",
+        "rootpw Zq7mark",
+    ] {
+        let left = left(text, Care::Strict);
+        assert!(!holds(&left) && !left.contains("Zq7"), "{text} left {left:?}");
+    }
+    for text in [
+        "API key for weather, free tier, 1000 calls a day",
+        "admin:x:1000:1000:Admin:/home/admin:/bin/bash",
+        "root:x:0:0:root:/root:/bin/bash",
+        "snmpwalk -v2c -c public 192.0.2.1",
+        "The password for the NAS is in the safe",
+        "The password for the NAS: ask Robin, 192.0.2.4",
+    ] {
+        assert_eq!(secrets(text, Care::Strict), [], "{text}");
+    }
+}
+
+/// A key without an end takes its own lines, and stops where the next one begins.
+#[test]
+fn a_key_without_an_end_takes_no_lines_of_others() {
+    let text = real(
+        "--¦---BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEAZq7mark0\nUpstairsInTheOldHallway\n\
+         --¦---BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEAZq7mark1\n--¦---END RSA PRIVATE KEY-----\nnas: NAS",
+    );
+    assert_eq!(left(&text, Care::Strict), "UpstairsInTheOldHallway\nnas: NAS");
+}
+
+#[test]
+fn what_is_shown_has_a_mark_in_its_place() {
+    assert_eq!(hidden("nas, pw: Zq7mark"), "nas, …");
+    assert_eq!(hidden("NAS upstairs"), "NAS upstairs");
+}

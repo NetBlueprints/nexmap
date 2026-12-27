@@ -9,7 +9,7 @@ use nexmap_engine::fit::Plugged;
 use nexmap_engine::fit::check_link_among;
 use nexmap_model::{
     CanvasObject, Care, Device, DeviceType, Document, Face, Found, Id, Interface, Layer, Link, LinkMode,
-    MAX_COORD, PortRef, RackCable, Subnet, Vlan, clear, is_secret_name, secrets, secrets_in, without,
+    MAX_COORD, PortRef, RackCable, Subnet, Vlan, clear, hidden, is_secret_name, secrets, secrets_in, without,
 };
 use serde::{Deserialize, Serialize};
 
@@ -336,7 +336,17 @@ impl Preview {
         // They may repeat a word of the file.
         self.notes = plan.notes.into_lines();
         for note in &mut self.notes {
-            *note = without(note, &secrets(note, Care::Strict));
+            *note = hidden(note);
+        }
+        // Whatever stands in a name, nothing that is shown has it. The thing itself comes in.
+        for change in &mut self.changes {
+            for words in [&mut change.section, &mut change.label, &mut change.to]
+                .into_iter()
+                .chain(&mut change.from)
+                .chain(&mut change.source)
+            {
+                *words = hidden(words);
+            }
         }
         self.skipped = plan.skipped;
         self.missing_ports = plan.missing_ports;
@@ -352,7 +362,7 @@ impl Preview {
         };
         if let Source::Table(table) = &self.source {
             for title in table.secret_columns() {
-                add(COLUMNS_OF_SECRETS.to_owned(), format!("The column \"{}\"", tidy(title, 60)));
+                add(COLUMNS_OF_SECRETS.to_owned(), format!("The column \"{}\"", hidden(&tidy(title, 60))));
             }
         }
         self.rows_left_out.clear();
@@ -364,18 +374,19 @@ impl Preview {
                 if !kept_row.contains(&id) {
                     self.rows_left_out.insert(change.id.clone());
                 }
+                let name = hidden(&name);
                 add(id, format!("{at}{name}: …"));
+                change.source = None;
                 (change.label, change.to, change.from) = (name, "Looks like a password".into(), None);
                 continue;
             }
-            let clean = |text: &str| without(text, &secrets(text, Care::Strict));
+            let clean = |text: &str| hidden(text);
             let at = match change.id.strip_prefix("row|") {
                 Some(row) => format!("Row {row}"),
                 None => {
                     Some(clean(&change.label)).filter(|t| !t.is_empty()).unwrap_or(change.section.clone())
                 }
             };
-            let mut any = false;
             for (n, edit) in change.edits.iter().enumerate() {
                 let at = match edit {
                     Edit::AddPort { port, .. } => clean(&port.name),
@@ -386,7 +397,6 @@ impl Preview {
                     _ => at.clone(),
                 };
                 for found in found_in(edit) {
-                    any = true;
                     let line = if found.is_long {
                         format!(", line {}", found.secret.line + 1)
                     } else {
@@ -397,10 +407,6 @@ impl Preview {
                         format!("{at}, {}{line}: {}", found.field, found.secret.begins),
                     );
                 }
-            }
-            if any {
-                (change.label, change.to) = (clean(&change.label), clean(&change.to));
-                change.from = change.from.take().map(|t| clean(&t));
             }
         }
     }
@@ -534,7 +540,10 @@ fn keeps_one(edit: &Edit) -> Option<String> {
     // Together they are the row as somebody wrote it.
     let row = fields.into_iter().flatten().map(|t| t.replace(['\t', '\n'], " "));
     let row: Vec<String> = std::iter::once(name.clone()).chain(row).collect();
-    let is_one = is_secret_name(&name) && !secrets(&row.join("\t"), Care::Strict).is_empty();
+    // One with the password in the name itself is a thing all the same, and only loses that.
+    let is_one = is_secret_name(&name)
+        && secrets(&own.name, Care::Strict).is_empty()
+        && !secrets(&row.join("\t"), Care::Strict).is_empty();
     is_one.then_some(name)
 }
 

@@ -9,8 +9,8 @@ use nexmap_engine::{
     ip::Cidr,
 };
 use nexmap_model::{
-    Device, DeviceType, Document, Face, Id, Interface, Lifecycle, Link, LinkMode, PortRef, RackCable, Subnet,
-    Vlan, is_secret_name, read_cell,
+    Care, Device, DeviceType, Document, Face, Id, Interface, Lifecycle, Link, LinkMode, PortRef, RackCable,
+    Subnet, Vlan, is_secret_name, read_cell, secrets,
 };
 
 use crate::{
@@ -559,7 +559,9 @@ impl Table {
 
     /// What the first rows hold for a field, to show beside the column chooser.
     pub fn samples(&self, field: Field) -> Vec<String> {
-        let cells = self.rows.iter().filter_map(|row| match field {
+        // A row that is about a password shows none of it, whichever cell it is in.
+        let fine = |row: &&Vec<String>| secrets(&row.join("\t"), Care::Strict).is_empty();
+        let cells = self.rows.iter().filter(fine).filter_map(|row| match field {
             Field::Location => self.location(row),
             _ => self.cell(row, field).map(str::to_owned),
         });

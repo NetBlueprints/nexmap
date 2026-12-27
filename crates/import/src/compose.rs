@@ -10,7 +10,7 @@ use std::{
     rc::Rc,
 };
 
-use nexmap_model::{Care, Document, Id, Need, Protocol, Service, ServicePort, Target, secrets};
+use nexmap_model::{Care, Document, Id, Need, Protocol, Service, ServicePort, Target, hidden, secrets};
 use nexmap_services::{Kind, of_image};
 use saphyr_parser::{Event, Parser};
 
@@ -497,9 +497,14 @@ fn service(
 
     let mut folders: Vec<String> = Vec::new();
     for item in field("volumes").map(|n| n.items()).unwrap_or_default() {
-        if item.text().is_some_and(|t| !secrets(&by_name(&t), Care::Strict).is_empty()) {
-            left_out
-                .say(format!("A folder of {shown} is left out: there is what looks like a password in it."));
+        if let Some(place) = written(&item)
+            && (place.contains('@') || !secrets(&place, Care::Strict).is_empty())
+        {
+            left_out.say(format!(
+                "The folder {} of {shown} is left out: there is what looks like a sign-in or a password in it.",
+                known_part(&place)
+            ));
+            continue;
         }
         if let Some(folder) = folder(&item).filter(|f| !folders.contains(f))
             && folders.len() < MAX_COMPOSE_LIST
@@ -605,6 +610,29 @@ fn source(node: &Node) -> Option<String> {
         }
         None => node.get("source").and_then(|n| n.text()).map(|t| by_name(&t)),
     }
+}
+
+/// A volume as it is written, in one line.
+fn written(node: &Node) -> Option<String> {
+    match node.text() {
+        Some(text) => Some(by_name(&text)),
+        None => {
+            let one = |name: &str| node.get(name).and_then(|n| n.text()).map(|t| by_name(&t));
+            Some([one("source"), one("target")].into_iter().flatten().collect::<Vec<_>>().join(":"))
+        }
+    }
+}
+
+/// What may be said of one with a sign-in in it: without what is before the sign, or what looks
+/// like a password.
+fn known_part(place: &str) -> String {
+    let (whole, place) = (place, hidden(place));
+    if !place.contains(char::is_alphanumeric) {
+        // At least where it is seen.
+        return format!("…:{}", cut(&hidden(whole.rsplit(':').next().unwrap_or_default())));
+    }
+    let place = place.rsplit_once('@').map_or(place.clone(), |(_, host)| format!("…{host}"));
+    cut(&place)
 }
 
 /// Where something is kept, and where it is seen. Nothing for a source that is an address,

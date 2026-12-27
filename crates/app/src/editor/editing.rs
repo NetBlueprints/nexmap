@@ -138,7 +138,12 @@ impl Canvas {
                 let (blank, changed) = (writer.is_blank(), writer.is_changed() && keep);
                 let blocks = writer.blocks();
                 // With the button to take it out beside the drawing, where the note is chosen.
-                let count = if changed { crate::secrets::waiting(&writer.text(), cx).len() } else { 0 };
+                let text = writer.text();
+                // It is judged as it is left, and that has to come before anybody asks.
+                if changed {
+                    crate::secrets::left_field(&text, cx);
+                }
+                let count = if changed { crate::secrets::waiting(&text, cx).len() } else { 0 };
                 self.session.update(cx, |session, cx| {
                     // A note left empty was not wanted.
                     if (blank || !keep) && new || (blank && changed) {

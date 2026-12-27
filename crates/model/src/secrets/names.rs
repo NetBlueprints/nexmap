@@ -156,6 +156,39 @@ const HARMLESS: &[&str] = &[
     "lifetime",
 ];
 
+/// What a thing is called that stands in a list of devices.
+pub const TYPES: &[&str] = &[
+    "router",
+    "switch",
+    "firewall",
+    "server",
+    "nas",
+    "printer",
+    "camera",
+    "phone",
+    "laptop",
+    "desktop",
+    "workstation",
+    "modem",
+    "gateway",
+    "ups",
+    "pdu",
+    "access point",
+    "ap",
+    "tv",
+    "tablet",
+    "host",
+    "vm",
+    "container",
+    "patch panel",
+    "controller",
+    "storage",
+    "internet",
+    "cloud",
+    "open",
+    "closed",
+];
+
 /// Commands that say what the next word is.
 pub const KEYWORDS: &[&str] = &[
     "plain-text-password-value",
@@ -188,6 +221,7 @@ pub const KEYWORDS: &[&str] = &[
     "irreversible-cipher",
     "phrase",
     "aws",
+    "rootpw",
 ];
 /// What may stand between the two.
 pub const FILL: &[&str] = &[
@@ -240,6 +274,7 @@ const CONFIG: &[&str] = &[
     "wpa-psk",
     "wpa-passphrase",
     "encrypted-password",
+    "rootpw",
     "authentication-key",
     "user",
     "no",
@@ -358,8 +393,8 @@ pub fn name_of(name: &str) -> Option<Name> {
     // "Mot de passe wifi" and "Passwort Fritzbox": the word, and then what it is for.
     if let Some((word, at)) = ABROAD.iter().find_map(|w| Some((w, lower.find(w)?))) {
         let more = lower[at + word.len()..].split_whitespace().count();
-        let own = lower[..at].chars().next_back().is_none_or(|c| !c.is_alphanumeric());
-        return (own && more <= 3).then_some(if more == 0 { Name::Strong } else { Name::Weak });
+        let own = lower[..at].chars().next_back().is_none_or(|c| !c.is_alphanumeric() || is_other_script(c));
+        return (own && more <= 6).then_some(if more == 0 { Name::Strong } else { Name::Weak });
     }
     let spaced = name.contains(char::is_whitespace);
     let setting = !spaced
@@ -435,7 +470,7 @@ pub fn name_of(name: &str) -> Option<Name> {
             _ => Name::Strong,
         });
     }
-    if JOINED.contains(&last) {
+    if JOINED.contains(&last) || setting && last == "key" && before == "account" {
         return Some(Name::Setting);
     }
     if last == "pass"
@@ -482,9 +517,42 @@ pub fn name_of(name: &str) -> Option<Name> {
         return Some(Name::Weak);
     }
     // "Passwort Fritzbox" and "password router upstairs"
-    let speaks =
-        |w: &String| HARMLESS.contains(&w.as_str()) || is_about(w) || says_where(w) || w.ends_with("ed");
-    if spaced && (2..=4).contains(&all.len()) && !setting && !all.iter().skip(1).any(speaks) {
+    let article = |w: &str| {
+        matches!(
+            w,
+            "de" | "la"
+                | "le"
+                | "les"
+                | "el"
+                | "del"
+                | "du"
+                | "des"
+                | "der"
+                | "den"
+                | "dem"
+                | "die"
+                | "das"
+                | "für"
+                | "fur"
+                | "van"
+                | "het"
+                | "do"
+                | "da"
+                | "di"
+                | "per"
+                | "il"
+                | "pour"
+                | "para"
+        )
+    };
+    let speaks = |w: &String| {
+        !article(w)
+            && (HARMLESS.contains(&w.as_str())
+                || is_about(w)
+                || says_where(w)
+                || w.len() > 4 && w.ends_with("ed"))
+    };
+    if spaced && (2..=6).contains(&all.len()) && !setting && !all.iter().skip(1).any(speaks) {
         let first = all[0].as_str();
         if matches!(
             first,
@@ -495,6 +563,8 @@ pub fn name_of(name: &str) -> Option<Name> {
                 | "contraseña"
                 | "contrasena"
                 | "senha"
+                | "parola"
+                | "mdp"
                 | "lösenord"
                 | "hasło"
                 | "heslo"
@@ -663,7 +733,11 @@ pub fn is_other_script(c: char) -> bool {
 /// A line as the middle of a key has it.
 pub fn is_key_data(line: &str) -> bool {
     let of = |c: char| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '=');
-    line.len() >= 16 && line.chars().all(of)
+    // A long word that somebody wrote has no figures and capitals mixed.
+    let mixed = line.chars().any(|c| c.is_ascii_digit() || matches!(c, '+' | '/'))
+        && line.chars().any(|c| c.is_ascii_uppercase())
+        && line.chars().any(|c| c.is_ascii_lowercase());
+    line.len() >= 16 && (mixed || line.len() >= 48) && line.chars().all(of)
         || line.ends_with('=') && line.len() >= 4 && line.chars().all(of)
         || line.starts_with("Proc-Type:")
         || line.starts_with("DEK-Info:")
