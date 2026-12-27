@@ -110,7 +110,7 @@ pub struct Writer {
     focus: FocusHandle,
     /// Holds the text and its buttons, so going from one to the other is not leaving.
     frame: FocusHandle,
-    _leaving: Subscription,
+    _frame: [Subscription; 2],
 }
 
 impl EventEmitter<WriterEvent> for Writer {}
@@ -212,6 +212,7 @@ impl Writer {
             cx.emit(WriterEvent::Left);
             cx.notify();
         });
+        let coming = cx.on_focus_in(&frame, window, |this, _, cx| secrets::came_to(&this.prose.text(), cx));
         Self {
             opened: prose.clone(),
             prose,
@@ -230,7 +231,7 @@ impl Writer {
             ink: None,
             focus: cx.focus_handle().tab_stop(true),
             frame,
-            _leaving: leaving,
+            _frame: [leaving, coming],
         }
     }
 
@@ -1037,7 +1038,7 @@ impl Render for ProseField {
         let writer = self.writer.read(cx);
         let (frame, used) = (writer.frame().clone(), writer.is_in_use(window, cx));
         let (text, writer) = (writer.prose.text(), self.writer.downgrade());
-        let count = if used { 0 } else { secrets::waiting(&text, cx).len() };
+        let count = if used { 0 } else { secrets::showing(&text, cx).len() };
         let told = (count > 0).then(|| {
             secrets::line("take-out", count, cx, move |_, cx| {
                 let _ = writer.update(cx, |writer, cx| writer.take_out_secrets(cx));

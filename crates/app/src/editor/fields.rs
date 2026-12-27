@@ -814,7 +814,10 @@ impl FieldInput {
                 secrets::left_field(&self.input.value(cx), cx);
                 self.reload(true, window, cx);
             }
-            InputEvent::Focus => cx.notify(),
+            InputEvent::Focus => {
+                secrets::came_to(&self.input.value(cx), cx);
+                cx.notify();
+            }
         }
     }
 

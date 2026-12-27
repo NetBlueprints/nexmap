@@ -430,6 +430,12 @@ fn after_a_comma_only_what_is_known_stays() {
         ("password: \"Zq7\\\"zebrafinch\", printer", "printer"),
         ("password: \"Zq7 \\\"zebrafinch 4711\", printer", "printer"),
         ("DB_PASSWORD='Zq7mark', next one", "next one"),
+        ("DB_PASS=Zq7mark, c3d4", ""),
+        ("nas: NAS, DB_PASS=Zq7mark, c3d4zebrafinch, 10.0.0.5", "nas: NAS, 10.0.0.5"),
+        ("--password Zq7mark, c3d4zebrafinch", ""),
+        ("--password=Zq7mark, c3d4zebrafinch, 10.0.0.5", "10.0.0.5"),
+        ("user: joe, password: Zq7mark, 10.0.0.5", "user: joe, 10.0.0.5"),
+        ("login: joe / Zq7mark, 10.0.0.5", "10.0.0.5"),
     ] {
         let found = secrets(text, Care::Strict);
         let left = without(text, &found);

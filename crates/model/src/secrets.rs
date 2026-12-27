@@ -582,15 +582,23 @@ impl<'a> Reader<'a> {
                 return None;
             }
             let begins = format!("--{} …", clip(name));
-            return match value {
-                Some(value) => (!self.is_nothing(value)).then(|| Hit::word(word.at, word.end(), begins)),
+            let (at, own) = match value {
+                Some(value) => (i, value),
                 None => {
                     // In a list of a file each word has its quotes.
-                    let next = all[i + 1..].iter().take(NEAR).find(|w| names::has_words(w.text))?;
-                    (!next.core().starts_with("--") && !self.is_nothing(next.core()))
-                        .then(|| Hit::word(word.at, next.end(), begins))
+                    let at = i + 1 + all[i + 1..].iter().take(NEAR).position(|w| names::has_words(w.text))?;
+                    (at, all[at].text)
                 }
             };
+            let bare = own.trim_matches(is_mark);
+            if value.is_none() && bare.starts_with("--") || self.is_nothing(bare) {
+                return None;
+            }
+            // One in quotes ends with them.
+            let is_quoted = own.starts_with(['"', '\'']);
+            let (to, begins) =
+                if is_quoted { (all[at].end(), begins) } else { self.value_end(all, at, end, true, begins) };
+            return Some(Hit { from: word.at, to, begins, goes_on: false });
         }
         if self.is_strict() {
             if let Some(hit) = short_option(all, i) {
@@ -703,7 +711,7 @@ impl<'a> Reader<'a> {
         all: &[Word<'a>],
         first: usize,
         end: usize,
-        one: bool,
+        mut one: bool,
         begins: String,
     ) -> (usize, String) {
         let mut at = first;
@@ -711,9 +719,8 @@ impl<'a> Reader<'a> {
         while all[at].text.ends_with([',', ';']) {
             let Some(next) = all.get(at + 1) else { return (end, tell_more(begins, more, true)) };
             let joined = next.at == all[at].end();
-            if one && !joined {
-                return (all[at].end(), tell_more(begins, more, false));
-            }
+            // A command has no commas between its words, so this is a list.
+            one &= joined;
             if is_fact(&all[at + 1..]) {
                 // The comma stays with what is before it.
                 return (next.at, tell_more(begins, more, false));
@@ -793,9 +800,12 @@ impl<'a> Reader<'a> {
             )
             && let Some(at) = all[i + 1..].iter().take(4).position(|w| is_odd(w.core()))
             && at > 0
+            // "user: joe, password: x" says itself which is which.
+            && !all[i + 1..i + 1 + at].iter().any(|w| w.text.ends_with([':', '=']))
         {
             let begins = format!("{}: …", clip(head));
-            return Some(Hit { from: word.at, to: end.max(all[i + 1 + at].end()), begins, goes_on: false });
+            let (to, begins) = self.value_end(all, i + 1 + at, end, false, begins);
+            return Some(Hit { from: word.at, to, begins, goes_on: false });
         }
         // RouterOS calls a community by its name.
         if head == "name" && all[0].text == "/snmp" && self.is_strict() {

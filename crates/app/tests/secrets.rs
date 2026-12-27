@@ -371,6 +371,87 @@ fn a_note_on_the_drawing_says_so_too(cx: &mut TestAppContext) {
     }
 }
 
+/// Whichever way a note is left, it is said, and once it was seen and gone back to it is not.
+#[gpui_kit::test]
+fn every_way_out_of_a_note_says_so(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, design());
+    let other = bench.store.update(cx, |store, _| {
+        store.now(|l| {
+            Ok(l.create_project(Document::new("Other"), &NewProject::default())?.project.id().clone())
+        })
+    });
+    let other = other.unwrap();
+    cx.update(|window, _| window.activate_window());
+    settle(cx);
+    let choose = |cx: &mut VisualTestContext, id: Option<&Id>| {
+        let session = bench.shell.read_with(cx, |s, cx| s.project().unwrap().read(cx).session.clone());
+        session.update(cx, |s, cx| s.select(id.into_iter().cloned().collect(), false, cx));
+        settle(cx);
+    };
+    for way in ["panel", "Tab", "Ctrl+S", "library", "another project", "Escape", "closing"] {
+        let session = bench.shell.read_with(cx, |s, cx| s.project().unwrap().read(cx).session.clone());
+        let said = Rc::new(RefCell::new(0));
+        let _heard = cx.update(|_, cx| {
+            let said = said.clone();
+            cx.subscribe(&session, move |_, event: &editor::Event, _| {
+                if let editor::Event::Notice(notice) = event {
+                    *said.borrow_mut() += usize::from(notice.text.contains("looks like a password"));
+                }
+            })
+        });
+        let at = gpui_kit::point(px(650.), px(300.));
+        cx.simulate_mouse_move(at, None, Default::default());
+        cx.simulate_keystrokes("t");
+        cx.simulate_click(at, Default::default());
+        settle(cx);
+        cx.simulate_input(&format!("{} password: hunter2", way.replace(' ', "")));
+        settle(cx);
+        let ids: Vec<Id> = session.read_with(cx, |s, _| s.document().objects.ids().cloned().collect());
+        let note = ids.last().unwrap().clone();
+        match way {
+            "panel" => cx.simulate_click(gpui_kit::point(px(1330.), px(250.)), Default::default()),
+            "Tab" => cx.simulate_keystrokes("tab"),
+            "Ctrl+S" => cx.simulate_keystrokes("secondary-s"),
+            "library" => cx.simulate_keystrokes("secondary-shift-h"),
+            "another project" => {
+                let id = other.clone();
+                bench.shell.update_in(cx, |s, window, cx| s.open_project(id, Then::Show, window, cx));
+            }
+            "closing" => {
+                // Its window goes, and with it what this could look at.
+                cx.simulate_close();
+                assert_eq!(*said.borrow(), 1, "{way}: said once");
+                return;
+            }
+            _ => cx.simulate_keystrokes("escape"),
+        }
+        settle(cx);
+        settle(cx);
+        assert_eq!(*said.borrow(), 1, "{way}: said once");
+        if ["library", "another project"].contains(&way) {
+            let id = bench.project.clone();
+            bench.shell.update_in(cx, |s, window, cx| s.open_project(id, Then::Show, window, cx));
+            settle(cx);
+            settle(cx);
+        }
+        choose(cx, None);
+        choose(cx, Some(&note));
+        assert!(cx.debug_bounds("secret-hint").is_some(), "{way}: nothing beside the note");
+        // Gone back to and left again: it was seen.
+        click(cx, "writer-Text");
+        cx.simulate_keystrokes("escape");
+        settle(cx);
+        assert!(cx.debug_bounds("secret-hint").is_none(), "{way}: once is enough");
+        let session = bench.shell.read_with(cx, |s, cx| s.project().unwrap().read(cx).session.clone());
+        session.update(cx, |s, cx| {
+            s.edit("Clean", cx, |d| {
+                d.objects.remove(note.as_str());
+            })
+        });
+        settle(cx);
+    }
+}
+
 #[gpui_kit::test]
 fn a_paste_into_a_note_is_never_cut(cx: &mut TestAppContext) {
     let (bench, cx) = open(cx, design());
