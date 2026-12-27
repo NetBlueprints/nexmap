@@ -21,6 +21,6 @@ mod testing;
 
 pub use graph::Graph;
 pub use health::{HealthReport, PathRedundancy, analyze_health, path_redundancy};
-pub use issue::{Code, Issue, Severity};
+pub use issue::{Code, Issue, Key, Severity};
 pub use length::LengthUnit;
 pub use validate::validate;

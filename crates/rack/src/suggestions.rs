@@ -176,6 +176,67 @@ pub struct Suggestion {
     /// Where to look.
     pub rack: Option<Id>,
     pub objects: Vec<Id>,
+    /// How many things it speaks for, which can be more than it points at.
+    pub count: usize,
+}
+
+impl Suggestion {
+    /// Whether there is anything to do about it.
+    pub fn is_to_do(&self) -> bool {
+        self.severity != Severity::Good
+    }
+
+    /// Whether it is about this very thing, and not about whatever it is true of.
+    pub fn is_about(&self, id: &Id) -> bool {
+        self.id.contains(id.as_str())
+    }
+
+    /// What there is to do, in words that stay true while the number goes down: the title
+    /// without the number, and with the rack that it means.
+    pub fn lasting_title(&self, document: &Document) -> String {
+        let device = || self.objects.first().and_then(|id| document.devices.get(id.as_str()));
+        let title = match (self.title.strip_prefix("1 device "), device()) {
+            (Some(rest), Some(device)) => format!("{} {rest}", device.name),
+            _ => match self.title.split_once(' ') {
+                Some(("1", rest)) => format!("A {rest}"),
+                Some((number, rest)) if number.parse::<usize>().is_ok() => capital(rest),
+                _ => match self.title.strip_suffix(&plural(self.count, "unit")) {
+                    Some(rest) => format!("{rest}some units"),
+                    None => self.title.clone(),
+                },
+            },
+        };
+        let rack = self.rack.as_ref().filter(|rack| self.is_about(rack));
+        match rack.and_then(|rack| document.racks.get(rack.as_str())) {
+            Some(rack) if !title.contains(&rack.name) => format!("{}: {title}", rack.name),
+            _ => title,
+        }
+    }
+}
+
+fn capital(text: &str) -> String {
+    let mut letters = text.chars();
+    letters.next().map_or_else(String::new, |first| first.to_uppercase().chain(letters).collect())
+}
+
+/// Whether that a suggestion is not there means that there is nothing to do. Some have
+/// nothing to go by once a number they compare with has been taken away.
+pub fn is_settled(document: &Document, reports: &[RackReport], id: &str) -> bool {
+    let of = |report: &&RackReport| id.contains(report.rack.as_str());
+    if id.starts_with("pdu-") {
+        return reports.iter().find(of).is_none_or(|r| !r.power.strips.is_empty());
+    }
+    if id.starts_with("depth-") {
+        return reports.iter().find(of).is_none_or(|r| r.budget.depth_mm.is_some());
+    }
+    if let Some(unit) = id.strip_prefix("trip-").or_else(|| id.strip_prefix("overload-")) {
+        let rated = |unit_id: &Id, load: &Load| !unit.ends_with(unit_id.as_str()) || load.rated.is_some();
+        return reports.iter().all(|r| {
+            r.power.strips.iter().all(|s| rated(&s.strip, &s.load))
+                && r.power.ups.iter().all(|u| u.units.iter().all(|id| rated(id, &u.load)))
+        });
+    }
+    id != "runs-not-drawn" || !document.links.is_empty()
 }
 
 /// What the person is looking at.
@@ -199,7 +260,7 @@ impl List {
     ) -> &mut Suggestion {
         let (fix, rack, objects) = (None, None, Vec::new());
         let at = self.0.len();
-        self.0.push(Suggestion { id, severity, topic, title, detail, fix, rack, objects });
+        self.0.push(Suggestion { id, severity, topic, title, detail, fix, rack, objects, count: 1 });
         &mut self.0[at]
     }
 }
@@ -290,6 +351,7 @@ fn capacity(list: &mut List, fleet: &Fleet, report: &RackReport) {
         );
         let title = "Gear behind a wall cabinet".into();
         let s = list.add(Severity::Warn, Topic::Capacity, format!("wall-rear-{id}"), title, detail);
+        s.count = behind.len();
         (s.rack, s.objects) = (Some(id.clone()), behind);
     }
     if let Some(rack) = rack {
@@ -312,6 +374,7 @@ fn capacity(list: &mut List, fleet: &Fleet, report: &RackReport) {
             .into(),
             detail,
         );
+        s.count = budget.too_deep.len();
         (s.rack, s.objects) = (Some(id.clone()), budget.too_deep.clone());
     }
     if let Some((front, rear)) = budget.deep_pairs.first() {
@@ -340,6 +403,7 @@ fn capacity(list: &mut List, fleet: &Fleet, report: &RackReport) {
         let title = format!("Depth not checked for {}", plural(unknown.len(), "unit"));
         let s = list.add(Severity::Info, Topic::Inventory, format!("depth-unchecked-{id}"), title, detail);
         s.fix = (known > 0).then_some(Fix::FillDepths);
+        s.count = unknown.len();
         (s.rack, s.objects) = (Some(id.clone()), unknown.iter().map(|d| d.id.clone()).collect());
     }
 }
@@ -364,6 +428,7 @@ fn hanging(list: &mut List, fleet: &Fleet, rack: &Rack) {
     };
     let mut say = |key: &str, title: &str, detail: String, units: Vec<Id>| {
         let s = list.add(Severity::Warn, Topic::Capacity, format!("{key}-{id}"), title.into(), detail);
+        s.count = units.len();
         (s.rack, s.objects) = (Some(id.clone()), units);
     };
     let loose = some(&|_, s| s.fixing == Fixing::Rail || s.side == Side::Rear);
@@ -559,6 +624,7 @@ fn feeds(list: &mut List, fleet: &Fleet) {
             detail,
         );
         s.fix = Some(Fix::BalanceFeeds);
+        s.count = uneven.len();
         (s.rack, s.objects) = (Some((*worst).clone()), uneven.iter().map(|(id, _)| (*id).clone()).collect());
     }
     let single: Vec<Id> =
@@ -566,7 +632,8 @@ fn feeds(list: &mut List, fleet: &Fleet) {
     if !single.is_empty() {
         let title = format!("{} on one power feed", plural(single.len(), "device"));
         let detail = "They go dark if their feed fails.".into();
-        list.add(Severity::Warn, Topic::Power, "single-corded".into(), title, detail).objects = single;
+        let s = list.add(Severity::Warn, Topic::Power, "single-corded".into(), title, detail);
+        (s.count, s.objects) = (single.len(), single);
     }
 }
 
@@ -581,6 +648,7 @@ fn airflow(list: &mut List, fleet: &Fleet, report: &RackReport) {
     let name = rack_name(fleet, &report.rack);
     let detail = format!("The rest of {name} blows {way}, so hot air reaches the intake of its neighbours.");
     let s = list.add(Severity::Warn, Topic::Capacity, format!("airflow-{}", report.rack), title, detail);
+    s.count = odd.len();
     (s.rack, s.objects) = (Some(report.rack.clone()), odd.iter().map(|d| d.id.clone()).collect());
 }
 
@@ -617,6 +685,7 @@ fn cabling(list: &mut List, fleet: &Fleet, findings: &[Finding], comparison: &Co
         );
         let s =
             list.add(Info, Cabling, "unmanaged".into(), "Busy gear without a cable manager".into(), detail);
+        s.count = lanes.unmanaged.len();
         (s.rack, s.objects) = (rack_of(device), lanes.unmanaged.iter().map(|(id, _)| id.clone()).collect());
     }
 
@@ -626,8 +695,8 @@ fn cabling(list: &mut List, fleet: &Fleet, findings: &[Finding], comparison: &Co
     if !apart.is_empty() {
         let title = format!("{} between rooms without a length", plural(apart.len(), "cable"));
         let detail = "The drawing cannot tell how far apart the rooms are. Measure the way each cable takes, and type its length.";
-        list.add(Info, Cabling, "between-lengths".into(), title, detail.into()).objects =
-            apart.iter().map(|c| c.id.clone()).collect();
+        let s = list.add(Info, Cabling, "between-lengths".into(), title, detail.into());
+        (s.count, s.objects) = (apart.len(), apart.iter().map(|c| c.id.clone()).collect());
     }
     if !missing.is_empty() {
         let can = missing.iter().any(|c| lengths.between(&c.a_end.device_id, &c.b_end.device_id).is_some());
@@ -638,6 +707,7 @@ fn cabling(list: &mut List, fleet: &Fleet, findings: &[Finding], comparison: &Co
             "Rack the gear at both ends to estimate them."
         };
         let s = list.add(Info, Cabling, "missing-lengths".into(), title, detail.into());
+        s.count = missing.len();
         (s.fix, s.objects) =
             (can.then_some(Fix::FillLengths), missing.iter().map(|c| c.id.clone()).collect());
     }
@@ -653,13 +723,14 @@ fn cabling(list: &mut List, fleet: &Fleet, findings: &[Finding], comparison: &Co
             if cables.len() == 1 { "1 cable joins".into() } else { format!("{} cables join", cables.len()) }
         );
         let s = list.add(Error, Cabling, "cable-misfits".into(), title, first.message.clone());
+        s.count = cables.len();
         (s.fix, s.objects) = (Some(Fix::RemoveCables(cables.clone())), cables);
     }
 
     if let Some(first) = findings.first() {
         let title = format!("{} to review", plural(findings.len(), "cabling issue"));
-        list.add(Warn, Cabling, "cabling-issues".into(), title, first.message.clone()).objects =
-            first.objects.clone();
+        let s = list.add(Warn, Cabling, "cabling-issues".into(), title, first.message.clone());
+        (s.count, s.objects) = (findings.len(), first.objects.clone());
     }
 
     if let Some((link, _)) = comparison.not_cabled.first() {
@@ -675,8 +746,9 @@ fn cabling(list: &mut List, fleet: &Fleet, findings: &[Finding], comparison: &Co
         let detail = format!("{ends}the diagram joins them but no cable does. Patch it, or remove the link.");
         // The devices at its ends, since the racks show no links.
         let link = fleet.document.links.get(link.as_str());
-        list.add(Warn, Cabling, UNCABLED.into(), title, detail).objects =
-            link.map(|l| vec![l.source_id.clone(), l.target_id.clone()]).unwrap_or_default();
+        let s = list.add(Warn, Cabling, UNCABLED.into(), title, detail);
+        s.count = count;
+        s.objects = link.map(|l| vec![l.source_id.clone(), l.target_id.clone()]).unwrap_or_default();
     }
     if let Some(run) = comparison.not_drawn.first() {
         let title = format!("{} missing from the diagram", plural(comparison.not_drawn.len(), "cable run"));
@@ -687,8 +759,9 @@ fn cabling(list: &mut List, fleet: &Fleet, findings: &[Finding], comparison: &Co
         );
         // With nothing drawn at all there is no diagram to be wrong.
         if !fleet.document.links.is_empty() {
-            list.add(Info, Cabling, "runs-not-drawn".into(), title, detail).objects =
-                comparison.not_drawn.iter().flat_map(|c| c.cables.clone()).collect();
+            let s = list.add(Info, Cabling, "runs-not-drawn".into(), title, detail);
+            s.count = comparison.not_drawn.len();
+            s.objects = comparison.not_drawn.iter().flat_map(|c| c.cables.clone()).collect();
         }
     }
     if comparison.loose_cables > 0 {
@@ -699,7 +772,7 @@ fn cabling(list: &mut List, fleet: &Fleet, findings: &[Finding], comparison: &Co
         );
         let detail =
             "They are part of no complete run. Often the panel port is not wired through to its rear.".into();
-        list.add(Info, Cabling, LOOSE.into(), title, detail);
+        list.add(Info, Cabling, LOOSE.into(), title, detail).count = count;
     }
 }
 
@@ -730,6 +803,7 @@ fn noted(list: &mut List, fleet: &Fleet, notes: &[&Finding]) {
         let title = format!("{} {need} {what}", plural(cables.len(), "cable"));
         let id = format!("cable-between-{}", case.key());
         let s = list.add(Severity::Info, Topic::Cabling, id, title, first.message.clone());
+        s.count = cables.len();
         (s.fix, s.objects) = (Some(Fix::PutBetween { case, cables: cables.clone() }), cables);
     }
     for (code, key, one, many) in [
@@ -745,8 +819,8 @@ fn noted(list: &mut List, fleet: &Fleet, notes: &[&Finding]) {
         let found: Vec<&&Finding> = notes.iter().filter(|f| f.code == code).collect();
         let Some(first) = found.first() else { continue };
         let title = if found.len() == 1 { one.to_owned() } else { format!("{} {many}", found.len()) };
-        list.add(Severity::Info, Topic::Cabling, key.into(), title, first.message.clone()).objects =
-            found.iter().flat_map(|f| f.objects.clone()).collect();
+        let s = list.add(Severity::Info, Topic::Cabling, key.into(), title, first.message.clone());
+        (s.count, s.objects) = (found.len(), found.iter().flat_map(|f| f.objects.clone()).collect());
     }
 }
 
@@ -826,6 +900,32 @@ mod tests {
     }
     fn doc(gear: Vec<Device>) -> Document {
         document([rack("r1", 24)], gear, [])
+    }
+
+    #[test]
+    fn a_title_for_a_task_has_no_number_and_names_the_rack() {
+        let mut d = doc(vec![strip("pa", PowerFeed::A, 2, 6), server("s", 9, 100., PowerFeed::Both)]);
+        assert_eq!(find(&d, "pdu-missing-r1-B").unwrap().lasting_title(&d), "r1: No PDU on feed B");
+        d = doc(vec![server("s", 9, 100., PowerFeed::A)]);
+        let one = find(&d, "single-corded").unwrap();
+        assert_eq!((one.count, one.lasting_title(&d).as_str()), (1, "s on one power feed"));
+        d = doc(vec![server("s", 9, 100., PowerFeed::A), server("t", 5, 100., PowerFeed::A)]);
+        let two = find(&d, "single-corded").unwrap();
+        assert_eq!((two.count, two.lasting_title(&d).as_str()), (2, "Devices on one power feed"));
+    }
+
+    #[test]
+    fn a_suggestion_with_nothing_to_go_by_is_not_settled() {
+        let settled = |d: &Document, id: &str| is_settled(d, &analyse(d, Focus::default()).racks, id);
+        let with = doc(vec![strip("pa", PowerFeed::A, 2, 6), server("s", 9, 100., PowerFeed::Both)]);
+        assert!(settled(&with, "pdu-missing-r1-B"));
+        // Taking the last strip out does not put a second one in.
+        let without = doc(vec![server("s", 9, 100., PowerFeed::Both)]);
+        assert!(!settled(&without, "pdu-missing-r1-B"));
+        assert!(!settled(&without, "runs-not-drawn"));
+        assert!(settled(&without, "single-corded"));
+        assert!(settled(&doc(vec![rated("pa", PowerFeed::A)]), "trip-over-pa"));
+        assert!(!settled(&doc(vec![strip("pa", PowerFeed::A, 2, 6)]), "trip-over-pa"));
     }
 
     #[test]

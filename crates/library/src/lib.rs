@@ -27,6 +27,7 @@ mod tests;
 mod types;
 mod vault;
 mod versions;
+mod watch;
 
 pub use error::{Error, Result};
 pub use files::MAX_FILE_BYTES;
@@ -37,6 +38,7 @@ pub use session::{OpenProject, read_file, read_own_file};
 pub use shared::{Brought, Home};
 pub use types::*;
 pub use vault::{MIN_PASSWORD, marked};
+pub use watch::{Lost, Sight, Subject, Turn, Watch};
 
 use time::OffsetDateTime;
 
