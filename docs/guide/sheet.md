@@ -4,6 +4,8 @@ Press **Sheet** at the top, or run **See it as a sheet** (<kbd>Ctrl</kbd>+<kbd>S
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/sheet-dark.webp"><img src="images/sheet-light.webp" alt="A small lab as one sheet: five networks on top, the router, the switch with its ports, below each port what is plugged into it, the services of two machines with their addresses, and a list of addresses at the left"></picture>
 
+[<picture><source media="(prefers-color-scheme: dark)" srcset="images/film-a-whole-network-on-one-page-dark.webp"><img src="images/film-a-whole-network-on-one-page-light.webp" alt="Film, no sound: a list is typed and pasted, and becomes a sheet with ports, devices and services. The file server is clicked, and what stops without it turns red"></picture>](https://nexmap.xyz/docs/desktop/sheet/#film-a-whole-network-on-one-page)
+
 ## How to read it
 
 | Where | What is there |

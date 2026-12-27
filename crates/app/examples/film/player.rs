@@ -199,6 +199,12 @@ impl Player {
             });
         });
         player.rest(1., &mut None)?;
+        // What was stored has been read by now. A hint for the first time covers what a film shows.
+        player.cx.update(|cx| {
+            settings::change(cx, |s| {
+                s.tours.insert(nexmap_app::running::HINT.to_owned());
+            });
+        });
         Ok(player)
     }
 

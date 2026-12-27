@@ -1,0 +1,54 @@
+title A whole network on one page
+about Type a list, and it is a page for the door of the rack.
+after 13-tasks-that-finish-themselves
+
+off
+key escape
+key ctrl-s
+key ctrl-n
+wait 1
+click make-network
+wait 0.5
+click start-blank
+wait 5
+click part:0.6,0.3
+click to-lifelines
+wait 2
+click "Name"
+key ctrl-a
+type Harbour Street, upstairs
+key enter
+click running-faces
+wait 1
+copy gate 198.51.100.1: firewall, 1G/500M / core 198.51.100.2: switch, 8x 2.5G, 2x SFP+ 10G /   shop 192.0.2.30: workstation, vlan 20, 32 GB /   printer 192.0.2.40: printer, vlan 20 /   hall 198.51.100.3: access point, PoE, Wi-Fi Quay HOME /   dock-1 198.51.100.20: server, Proxmox, port SFP+1, 10G /     Caddy: open, 443/tcp /     Nextcloud: needs folders, open through Caddy /     Immich: needs folders, open through Caddy /     Vaultwarden: open through Caddy /   files 198.51.100.10: NAS, port SFP+2, 10G, 4x 12 TB disks /     folders: Samba
+on
+wait 0.3
+say Write down what there is, with a line for each thing.
+look part:0.5,0.5 1.25
+click sheet-type
+wait 0.3
+type HOME 20 192.0.2.0/24
+key enter
+type Internet > gate > core
+key enter
+say Or paste a list that you have. Further in is what hangs on it, or runs on it.
+key ctrl-v
+wait 1
+say Beside each line stands what it is. Nothing is added before you say so.
+wait 2.8
+key ctrl-enter
+wait 0.6
+check devices 8
+say That is your whole network on one page. It draws itself.
+look all
+wait 0.8
+say Click anything on it, and ask what stops without it.
+click part:0.84,0.7
+wait 0.5
+key w
+wait 1.4
+poster
+wait 1
+say Print it for the door of the rack, or keep it on your phone.
+key escape
+wait 1.4
