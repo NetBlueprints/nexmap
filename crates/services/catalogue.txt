@@ -263,6 +263,15 @@ is = vpn-server
 port = 51820/udp Tunnel
 runs = program
 
+[gluetun]
+name = Gluetun
+what = Sends the traffic of other containers through a VPN provider.
+also = vpn client, vpn container
+port = 8888/tcp Web proxy
+port = 8388/tcp Shadowsocks
+port = 8388/udp Shadowsocks
+runs = container
+
 [openvpn]
 name = OpenVPN
 what = Lets people in through an encrypted tunnel.
@@ -1071,6 +1080,12 @@ what = Backs up computers, servers and virtual machines to Synology storage.
 also = active backup, abb
 is = backup-server
 
+[hyper-backup]
+name = Hyper Backup
+what = Copies the folders of a Synology NAS to another place.
+also = synology backup, hyperbackup
+runs = role
+
 [time-machine]
 name = Time Machine
 what = Backs up Macs, here to a shared folder.
@@ -1230,6 +1245,13 @@ needs = jellyfin | plex | emby
 likes = sonarr
 likes = radarr
 likes = postgresql
+runs = container
+
+[flaresolverr]
+name = FlareSolverr
+what = Gets other programs past the checks some websites put in front.
+also = cloudflare solver
+port = 8191/tcp Requests from other programs
 runs = container
 
 [tautulli]
@@ -1493,6 +1515,13 @@ port = 9000/tcp Web pages
 likes = postgresql
 runs = container
 
+[tandoor]
+name = Tandoor Recipes
+what = Keeps recipes, plans meals and writes the shopping list.
+also = recipes, cookbook
+needs = postgresql
+runs = container
+
 [evcc]
 name = evcc
 what = Charges a car when the sun gives enough power.
@@ -1613,6 +1642,41 @@ what = Checks that services answer, and says when they do not.
 also = kuma, status page
 port = 3001/tcp Web pages
 runs = container
+
+[beszel]
+name = Beszel
+what = Shows how several machines and their containers are doing, in one place.
+also = server monitoring
+port = 8090/tcp Web pages
+runs = container
+
+[dozzle]
+name = Dozzle
+what = Shows what containers write to their logs, as it happens.
+also = docker logs, log viewer
+port = 8080/tcp Web pages
+runs = container
+
+[cadvisor]
+name = cAdvisor
+what = Measures what each container on a machine uses.
+also = container advisor, docker metrics
+port = 8080/tcp Web pages and figures
+runs = container
+
+[glances]
+name = Glances
+what = Shows what a machine is busy with.
+also = system monitor
+port = 61208/tcp Web pages
+runs = program
+
+[ntopng]
+name = ntopng
+what = Shows who talks to whom on the network, and how much.
+also = ntop, traffic analysis, netflow
+port = 3000/tcp Web pages
+runs = program
 
 [netdata]
 name = Netdata
@@ -2166,6 +2230,12 @@ needs = mysql | mariadb
 needs = web-server
 runs = program
 
+[trilium]
+name = Trilium Notes
+what = Keeps notes in a tree, for one person.
+also = triliumnext, notes, knowledge base
+port = 8080/tcp Web pages
+
 [wiki-js]
 name = Wiki.js
 what = Keeps knowledge in pages that everyone can edit.
@@ -2419,6 +2489,13 @@ name = Snort
 what = Looks into network traffic for attacks.
 also = ids, ips
 runs = program
+
+[pfblockerng]
+name = pfBlockerNG
+what = Blocks addresses and names from lists, on a pfSense firewall.
+also = pfblocker, dnsbl, geoip, ad blocker
+needs = pfsense
+runs = role
 
 [greenbone]
 name = Greenbone Community Edition
@@ -2785,6 +2862,17 @@ what = Microsoft's system for servers.
 also = microsoft server
 port = 3389/tcp Desktops
 
+[windows-desktop]
+name = Windows
+what = Microsoft's system for desks and laptops, also as a virtual machine.
+also = windows 11, windows 10, microsoft windows, win11, desktop
+port = 3389/tcp Desktops from elsewhere
+
+[linux-desktop]
+name = Linux desktop
+what = A computer to work at that runs Linux, also as a virtual machine.
+also = fedora, ubuntu desktop, mint, arch, desktop
+
 [linux-server]
 name = Linux server
 what = A server that runs Linux.
@@ -2856,6 +2944,12 @@ name = Karakeep
 what = Keeps links, notes and pictures, and sorts them.
 also = hoarder, bookmarks
 port = 3000/tcp Web pages
+runs = container
+
+[linkding]
+name = linkding
+what = Keeps bookmarks, with tags and a search.
+also = bookmarks, links
 runs = container
 
 [changedetection]

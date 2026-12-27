@@ -812,7 +812,7 @@ fn paint_wires(pen: &mut Pen, look: &Look, part: Option<&Part>, visible: &Rect, 
         let (ink, pattern) = match tag {
             // While a view is on, it replaces the colours people chose.
             Some(tag) => match tag.and_then(|t| t.marks.first()).filter(|_| coloured) {
-                Some(mark) => (Some(Ink::Hue(mark.style.hue)), pattern(mark.style.line)),
+                Some(mark) => (Some(Ink::from(mark.style)), pattern(mark.style.line)),
                 None => (None, u8::from(wire.dashed)),
             },
             None => (own, u8::from(wire.dashed)),
@@ -929,7 +929,7 @@ fn paint_wires(pen: &mut Pen, look: &Look, part: Option<&Part>, visible: &Rect, 
             let t = if wire.label.is_some() && place.is_some() { 0.3 } else { 0.5 };
             let mut at = pen.point(along(&wire.path, t));
             at.y -= size * 0.7;
-            let ink = if strong { paper.ink } else { paper.tint(Ink::Hue(mark.style.hue)) };
+            let ink = if strong { paper.ink } else { paper.tint(Ink::from(mark.style)) };
             pen.text(mark.text.clone().into(), at, Type { colour: ink, ..style }, cx);
         }
         if overlay.colour.is_none() {
@@ -998,11 +998,11 @@ fn arrow(pen: &mut Pen, tip: Point, behind: Point, width: f32, colour: Hsla) {
 /// The tinted plate behind a device in a coloured view, with a stripe a group.
 fn plate(pen: &mut Pen, tag: &Tag, area: Bounds<Pixels>, paper: Paper) {
     let Some(first) = tag.marks.first() else { return };
-    let ink = |hue: usize| paper.tint(Ink::Hue(hue));
+    let ink = |style: nexmap_plan::colour::GroupStyle| paper.tint(style.into());
     let area = area.dilate(px(2.));
-    pen.window.paint_quad(fill(area, ink(first.style.hue).opacity(0.14)).corner_radii(px(4.)));
+    pen.window.paint_quad(fill(area, ink(first.style).opacity(0.14)).corner_radii(px(4.)));
     let style = if first.style.line == LinePattern::Solid { BorderStyle::Solid } else { BorderStyle::Dashed };
-    pen.window.paint_quad(outline(area, ink(first.style.hue).opacity(0.75), style).corner_radii(px(4.)));
+    pen.window.paint_quad(outline(area, ink(first.style).opacity(0.75), style).corner_radii(px(4.)));
     if tag.marks.len() > 1 {
         let wide = area.size.width / tag.marks.len() as f32;
         for (i, mark) in tag.marks.iter().enumerate() {
@@ -1010,7 +1010,7 @@ fn plate(pen: &mut Pen, tag: &Tag, area: Bounds<Pixels>, paper: Paper) {
                 origin: point(area.left() + wide * i as f32, area.bottom() - px(3.)),
                 size: size(wide, px(3.)),
             };
-            pen.window.paint_quad(fill(stripe, ink(mark.style.hue)));
+            pen.window.paint_quad(fill(stripe, ink(mark.style)));
         }
     }
 }
@@ -1135,8 +1135,8 @@ fn words(
             [a, rest @ ..] => format!("{} +{}", a.text, rest.len()),
             [] => return,
         };
-        let hue = tag.marks.first().map_or(0, |m| m.style.hue);
-        pen.text(text.into(), at, Type { colour: paper.tint(Ink::Hue(hue)), ..small }, cx);
+        let ink = tag.marks.first().map_or(Ink::Hue(0), |m| m.style.into());
+        pen.text(text.into(), at, Type { colour: paper.tint(ink), ..small }, cx);
     } else if zoom >= DETAIL_SCALE
         && addresses
         && let Some(detail) = &node.detail

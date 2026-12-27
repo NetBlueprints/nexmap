@@ -53,6 +53,15 @@ impl Ink {
     }
 }
 
+impl From<nexmap_plan::colour::GroupStyle> for Ink {
+    fn from(style: nexmap_plan::colour::GroupStyle) -> Self {
+        match style.own {
+            Some([r, g, b]) => Self::Chosen(u32::from_be_bytes([r, g, b, 0xff])),
+            None => Self::Hue(style.hue),
+        }
+    }
+}
+
 /// The colour of a VLAN: its own, or a hue by where it comes in the VLAN list.
 pub fn vlan_ink(document: &Document, vlan: u16) -> Ink {
     let found = document.vlans.iter().enumerate().find(|(_, v)| v.vlan_id == i64::from(vlan));

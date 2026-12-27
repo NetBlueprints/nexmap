@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 
 use nexmap_model::*;
+use nexmap_rack::{gear::is_power_port, power::is_outlet};
 use nexmap_services::{Group, How, Kind, candidates, fills, find, new_service};
 
 use super::design::{Key, purpose};
@@ -331,6 +332,31 @@ pub fn part(document: &mut Document, owner: &Key, need: &Id, from: &Key) {
         n.any_of.retain(|t| *t != target);
         !n.any_of.is_empty()
     });
+}
+
+/// The outlets of a strip or a UPS that are written down, with what is in each.
+pub fn outlets(document: &Document, source: &Id) -> Vec<(Id, String, Option<Id>)> {
+    let Some(own) = document.devices.get(source.as_str()) else { return Vec::new() };
+    let taken = |port: &Id| {
+        let in_it = document.plugs.iter().find(|p| p.outlet_id.as_ref() == Some(port));
+        in_it.map(|p| p.device_id.clone())
+    };
+    let known = own.interfaces.iter().filter(|p| is_power_port(own, p) && is_outlet(own, p));
+    known.map(|p| (p.id.clone(), p.name.clone(), taken(&p.id))).collect()
+}
+
+/// Says which outlet a machine is in, once it is known what it is plugged into.
+pub fn plug_outlet(document: &mut Document, device: &Id, outlet: &Id) -> Result<(), &'static str> {
+    let own = document.plugs.iter().find(|p| {
+        let into = p.into_id.as_ref().and_then(|id| document.devices.get(id.as_str()));
+        p.device_id == *device && into.is_some_and(|d| d.interface(outlet.as_str()).is_some())
+    });
+    let Some(id) = own.map(|p| p.id.clone()) else { return Err("It is not plugged in there any more.") };
+    if document.plugs.iter().any(|p| p.id != id && p.outlet_id.as_ref() == Some(outlet)) {
+        return Err("Something else is in that outlet.");
+    }
+    document.plugs.update(id.as_str(), |p| p.outlet_id = Some(outlet.clone()));
+    Ok(())
 }
 
 /// Plugs a machine into a strip or a UPS, or into the wall.

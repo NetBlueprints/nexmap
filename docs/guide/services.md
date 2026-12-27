@@ -25,6 +25,12 @@ NexMap knows a few hundred services: the ports they usually answer on, and what 
 
 You can also drag a service from the library onto a machine. It can run on another service too: a container on Docker, Docker on a virtual machine, that on a host. If yours is not in the list, choose **Make it yourself** at the end, and give it a [picture of your own](#pictures-of-your-own).
 
+### Which outlet it is in
+
+Choose a machine and press **Plugged into** to say which UPS or power strip it is on. If the ports of that UPS are written down as outlets, NexMap asks which one. You can leave that open with <kbd>Esc</kbd>.
+
+A device with a link of the type `PoE` takes its power from the switch at the other end, and stops with it. Access points, cameras and telephones do so without being told.
+
 ### Where it runs
 
 Drag a service to another machine to move it. With the keyboard, **Move to another machine** is <kbd>M</kbd>. What runs on it goes along, and what it needs stays as it is.

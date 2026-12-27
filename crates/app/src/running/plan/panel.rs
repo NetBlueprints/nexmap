@@ -859,12 +859,10 @@ impl Plan {
             .child(runs_on)
             .children(self.list_for(&Purpose::RunsOn, window, cx))
             .child(
-                div()
-                    .flex()
-                    .gap_2()
-                    .child(self.text(Field::ServiceAddress, &id, window, cx))
-                    .child(self.text(Field::ServiceNetwork, &id, window, cx)),
+                // An address is often a name, and long. It has the line to itself.
+                self.text(Field::ServiceAddress, &id, window, cx),
             )
+            .child(self.text(Field::ServiceNetwork, &id, window, cx))
             .children(subnet)
             .children(ports)
             .child(div().flex().child(
@@ -1329,15 +1327,32 @@ impl Plan {
                 let mut seen = std::collections::HashSet::new();
                 from.into_iter().filter(|i| seen.insert(*i)).collect()
             };
-            let words: Vec<String> = from.iter().map(|i| self.design.things[*i].name.to_string()).collect();
+            let document = self.document(cx);
+            let words: Vec<String> = from
+                .iter()
+                .map(|i| {
+                    let into = self.design.things[*i].key.device();
+                    let plug =
+                        document.plugs.iter().find(|p| p.device_id == *id && p.into_id.as_ref() == into);
+                    let port = plug
+                        .and_then(|p| p.outlet_id.as_ref())
+                        .and_then(|outlet| document.devices.get(into?.as_str())?.interface(outlet.as_str()));
+                    let name = &self.design.things[*i].name;
+                    port.map_or_else(|| name.to_string(), |port| format!("{name}, {}", port.name))
+                })
+                .collect();
             let value: SharedString =
                 if words.is_empty() { "Its own battery".into() } else { words.join(", ").into() };
+            // Which outlet is asked in the same place, once it is known of what.
+            let outlet = self.picking.as_ref().map(|p| p.purpose.clone());
+            let outlet = outlet.filter(|p| matches!(p, Purpose::Outlet(device, _) if device == id));
             let open = self.is_open("power");
             let ups = matches!(own.is, Is::Power(Some(_)));
             let field = self.pressable("plan-into", "Plugged into", value, purpose.clone(), cx);
             all = all.child(self.section("power", "Power", cx).when(open, |el| {
                 el.child(field)
                     .children(self.list_for(&purpose, window, cx))
+                    .children(outlet.and_then(|purpose| self.list_for(&purpose, window, cx)))
                     .when(ups, |el| el.child(self.text(Field::Battery, id, window, cx)))
             }));
         }

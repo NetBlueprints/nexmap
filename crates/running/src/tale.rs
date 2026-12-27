@@ -347,12 +347,15 @@ pub fn advice(net: &Net, tale: &Tale) -> Option<Advice> {
         .filter(|(i, _)| net.runs_on(*i) > 0)?;
     // Only worth saying when it would have gone on.
     let tried = net.moved(device, ups);
+    // Without a word about what it draws, nobody can say how long.
+    let minutes = tried.minutes(ups, &tale.upset).map(f32::floor).filter(|m| *m >= 1.);
+    let lasts = match minutes {
+        Some(1.) => ", for one minute without power".to_owned(),
+        Some(minutes) => format!(", for {minutes} minutes without power"),
+        None => " for a while without power".into(),
+    };
     tried.solve(&tale.upset).up[device].then(|| Advice {
-        text: format!(
-            "{} is not on the UPS. There it would go on, for {} minutes without power.",
-            capital(&named(&node.name)),
-            tried.minutes(ups, &tale.upset).unwrap_or(0.).floor()
-        ),
+        text: format!("{} is not on the UPS. There it would go on{lasts}.", capital(&named(&node.name))),
         action: "Try it on the UPS",
         device,
         to: ups,

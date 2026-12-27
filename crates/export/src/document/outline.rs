@@ -424,6 +424,16 @@ fn addresses(document: &Document) -> Option<Section> {
             });
         }
     }
+    // What runs has addresses too. A name such as cloud.example.org is no address.
+    for s in document.services.iter() {
+        let Some((text, ip)) = s.address.as_deref().and_then(|a| Some((a, parse_host(a)?))) else { continue };
+        uses.push(Use {
+            text: strip_prefix(text.trim()).to_owned(),
+            ip: Some(ip),
+            device: s.name.clone(),
+            port: "Service".into(),
+        });
+    }
     if document.subnets.is_empty() && uses.is_empty() {
         return None;
     }

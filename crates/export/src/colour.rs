@@ -104,6 +104,14 @@ pub(crate) fn readable(colour: Rgb, ground: Rgb) -> Rgb {
     shades.into_iter().find(|shade| contrast(*shade, ground) >= 5.).unwrap_or(away)
 }
 
+/// A colour for lines and marks on a ground: moved away from it only as far as it takes to be
+/// seen there.
+pub(crate) fn seen(colour: Rgb, ground: Rgb) -> Rgb {
+    let away = if contrast([0; 3], ground) > contrast([0xff; 3], ground) { [0; 3] } else { [0xff; 3] };
+    let shades = (0..=20).map(|step| mix(colour, away, f64::from(step) / 20.));
+    shades.into_iter().find(|shade| contrast(*shade, ground) >= 2.4).unwrap_or(away)
+}
+
 /// A plain name for a cable's colour, for labels printed in black.
 pub fn name([r, g, b]: Rgb) -> &'static str {
     match [r, g, b] {

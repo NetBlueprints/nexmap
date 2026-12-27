@@ -4,6 +4,8 @@ use std::collections::HashMap;
 
 use nexmap_model::{Device, Document, Link};
 
+use crate::topology::carries_network;
+
 /// One end of a link, seen from the device it leaves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Edge {
@@ -15,7 +17,8 @@ pub struct Edge {
 
 /// Devices and links by position, which is their order in the document.
 ///
-/// Links from a device to itself, or to a device that is gone, are not edges.
+/// Links from a device to itself, or to a device that is gone, are not edges, and neither are those
+/// that no network goes over, such as a console.
 pub struct Graph<'a> {
     devices: Vec<&'a Device>,
     links: Vec<&'a Link>,
@@ -33,6 +36,7 @@ impl<'a> Graph<'a> {
             let ends = (index.get(l.source_id.as_str()), index.get(l.target_id.as_str()));
             if let (Some(&a), Some(&b)) = ends
                 && a != b
+                && carries_network(l)
             {
                 edges[a].push(Edge { to: b, link });
                 edges[b].push(Edge { to: a, link });

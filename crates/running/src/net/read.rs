@@ -2,7 +2,10 @@
 
 use std::collections::{HashMap, HashSet};
 
-use nexmap_model::{Device, DeviceType, Document, Id, Need, PortRef, PowerFeed, Target, TargetKind};
+use nexmap_engine::topology::{carries_network, carries_power};
+use nexmap_model::{
+    CableKind, Device, DeviceType, Document, Id, Need, PortRef, PowerFeed, Target, TargetKind,
+};
 use nexmap_rack::{
     Fleet,
     gear::{Feed, feed_of_source, is_pdu, is_power_port, is_rack_ups},
@@ -90,11 +93,11 @@ impl Net {
             }
         }
         // Access points, cameras and telephones take their power from the switch, over the
-        // cable.
+        // cable. So does whatever has a link that says so.
         let is_switch = |node: usize| {
             let id = self.nodes.get(node).and_then(|n| n.device.as_ref());
             id.and_then(|id| document.devices.get(id.as_str()))
-                .is_some_and(|d| d.device_type == DeviceType::Switch)
+                .is_some_and(|d| matches!(d.device_type, DeviceType::Switch | DeviceType::PoeInjector))
         };
         let takes = |node: usize| {
             let id = self.nodes.get(node).and_then(|n| n.device.as_ref());
@@ -102,10 +105,20 @@ impl Net {
                 matches!(d.device_type, DeviceType::AccessPoint | DeviceType::Camera | DeviceType::IpPhone)
             })
         };
+        let said: HashSet<&Id> = document.links.iter().filter(|l| carries_power(l)).map(|l| &l.id).collect();
+        let gives = |node: usize| {
+            let id = self.nodes.get(node).and_then(|n| n.device.as_ref());
+            id.and_then(|id| document.devices.get(id.as_str())).is_some_and(|d| {
+                use DeviceType::{Firewall, Router, Switch};
+                is_switch(node) || matches!(d.device_type, Switch | Router | Firewall)
+            })
+        };
         let mut over_cable = Vec::new();
         for wire in wires.iter().filter(|w| w.cable) {
             for (a, b) in [(wire.from, wire.to), (wire.to, wire.from)] {
-                if takes(b) && is_switch(a) && fed.insert(b) {
+                let says = wire.id.as_ref().is_some_and(|id| said.contains(id));
+                let feeds = (takes(b) && is_switch(a)) || (says && gives(a) && !gives(b));
+                if feeds && fed.insert(b) {
                     over_cable.push((a, b, wire.id.clone()));
                 }
             }
@@ -170,7 +183,7 @@ impl Net {
             out.push(Lead { from, to, power: false, cable, id: Some(id.clone()), supply: None });
         };
         let gives_power = |end: &PortRef| port(end).is_some_and(|(device, port)| is_power_port(device, port));
-        for cable in document.rack_cables.iter() {
+        for cable in document.rack_cables.iter().filter(|c| c.kind != Some(CableKind::Console)) {
             match [&cable.a_end, &cable.b_end].map(|e| self.of(&e.device_id)) {
                 [Some(a), Some(b)] => {
                     if !gives_power(&cable.a_end) && !gives_power(&cable.b_end) {
@@ -188,7 +201,7 @@ impl Net {
                 _ => {}
             }
         }
-        for link in document.links.iter() {
+        for link in document.links.iter().filter(|l| carries_network(l)) {
             let air = link.link_type.as_deref().is_some_and(|t| {
                 ["wi-fi", "wifi", "wireless", "802.11"].iter().any(|w| t.eq_ignore_ascii_case(w))
             });

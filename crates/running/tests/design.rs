@@ -441,3 +441,35 @@ fn an_empty_document_and_one_of_everything_do_no_harm() {
         assert!(net.solve(&Upset::default()).up.iter().all(|up| *up), "{kind}");
     }
 }
+
+#[test]
+fn nothing_of_the_network_goes_over_a_console() {
+    let mut made = Made::new();
+    let (host, screen) =
+        (made.device(DeviceType::Server, "Host", 50.), made.device(DeviceType::KvmSwitch, "Keys", 5.));
+    let needy = |made: &mut Made| made.service("Films", &[&on(&host)], &[&[&on(&screen)]]);
+    needy(&mut made);
+    made.link(&screen, &host);
+    let link = made.0.links.ids().next().cloned().unwrap();
+    for (words, joined) in
+        [("Ethernet", true), ("HDMI + USB console", false), ("Power over Ethernet", true), ("Serial", false)]
+    {
+        made.0.links.update(link.as_str(), |l| l.link_type = Some(words.into()));
+        let net = Net::new(&made.0);
+        assert_eq!(net.unclear.is_empty(), joined, "{words}");
+    }
+}
+
+#[test]
+fn what_is_fed_over_its_network_cable_goes_with_the_switch() {
+    let mut made = Made::new();
+    let switch = made.device(DeviceType::Switch, "Switch", 30.);
+    let radio = made.device(DeviceType::IotGateway, "Radio", 3.);
+    made.link(&switch, &radio);
+    let net = Net::new(&made.0);
+    assert!(stops(&net, &["Switch"]).iter().all(|n| n != "Radio"), "it is in the wall");
+    let link = made.0.links.ids().next().cloned().unwrap();
+    made.0.links.update(link.as_str(), |l| l.link_type = Some("PoE+".into()));
+    let net = Net::new(&made.0);
+    assert!(stops(&net, &["Switch"]).contains(&"Radio".to_owned()));
+}

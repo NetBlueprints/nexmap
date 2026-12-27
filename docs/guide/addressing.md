@@ -7,7 +7,7 @@ Write down the ranges your network uses. NexMap then hands out free addresses, s
 ## Add a subnet
 
 1. Open **IP plan** below the drawing.
-2. Choose **Add a subnet**.
+2. Choose **Add a subnet**. If you have [VLANs](vlans.md), it comes for the first one without a subnet, in the way the others are numbered: where VLAN 10 is `10.20.10.0/24`, VLAN 40 gets `10.20.40.0/24`. Change what does not fit.
 3. Type its **Range**, such as `10.20.10.0/24`. A name, gateway, VLAN and notes are optional.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/ipplan-dark.webp"><img src="images/ipplan-light.webp" alt="The IP plan: each subnet with its range, name, gateway, VLAN and a bar that shows how much of it is in use"></picture>

@@ -60,9 +60,18 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - **In exports**: the plan as a picture and as a PDF, a list of the services, and a part of the
   documentation. Without names, nothing says whose it is.
 - **Nothing goes silently**: deleting a machine says first which services go with it.
+- **Plugged into** asks for the outlet too, where a UPS or a power strip has them written down.
 
 ### Fixed
 
+- **A console, a screen cable or a USB cable is no way for the network.** A path went over it, and what
+  stops was worked out as if the network did.
+- **Colour by VLAN** uses the colours that the VLANs have in their list.
+- The IP plan, **Suggest** and the documentation count the addresses of virtual machines and other
+  services as in use.
+- A device with a link of the type PoE stops with the switch that feeds it.
+- **Add a subnet** offers one for the first VLAN that has none, numbered like the others.
+- The search for devices knows more words, such as fibre modem, coordinator, hypervisor and dock.
 - In an empty library, the third way to start no longer runs out of a window of usual size.
 - Moving about with hundreds of devices selected is two times as fast.
 

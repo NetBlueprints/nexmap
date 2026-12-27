@@ -669,9 +669,8 @@ impl Panel {
             Button::new(id).outline().small().icon(icon(Icon::Plus)).label("Add a subnet").on_click(
                 cx.listener(|this, _, _, cx| {
                     this.edit("Add subnet", cx, |document| {
-                        let range = address::next_free_subnet(document)
-                            .map_or_else(|| "10.0.0.0/24".to_owned(), |c| c.to_string());
-                        document.subnets.insert(Subnet::new(range));
+                        let made = address::next_subnet(document);
+                        document.subnets.insert(made.unwrap_or_else(|| Subnet::new("10.0.0.0/24")));
                     });
                 }),
             )
@@ -940,9 +939,7 @@ fn usage(document: &Document) -> HashMap<Id, SubnetUsage> {
         document.subnets.iter().filter_map(|s| Some((s, Cidr::parse(&s.cidr)?))).collect();
     let index: CidrIndex<&Id> = ranges.iter().map(|(s, c)| (*c, &s.id)).collect();
     let mut held: HashMap<&Id, Vec<IpAddr>> = HashMap::new();
-    let ports = document.devices.iter().flat_map(|d| d.interfaces.iter().filter_map(|i| i.ip.as_deref()));
-    let devices = document.devices.iter().filter_map(|d| d.management_ip.as_deref());
-    for ip in devices.chain(ports).filter_map(parse_host) {
+    for ip in address::used(document) {
         if let Some((_, id)) = index.best(ip) {
             held.entry(id).or_default().push(ip);
         }

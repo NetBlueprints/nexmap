@@ -95,6 +95,8 @@ pub struct GroupStyle {
     /// A position in [`LIGHT_COLOURS`] and [`DARK_COLOURS`].
     pub hue: usize,
     pub line: LinePattern,
+    /// The colour somebody gave it, in place of the hue.
+    pub own: Option<[u8; 3]>,
 }
 
 /// One line of the legend.
@@ -152,6 +154,8 @@ struct Found {
     /// Place in the legend; ties go by label.
     order: u128,
     hue: Option<usize>,
+    /// The colour somebody gave it.
+    own: Option<[u8; 3]>,
 }
 
 /// Groups by position, so membership is a list of small numbers.
@@ -204,12 +208,19 @@ pub fn colour_view(doc: &Document, by: ColourBy, previous: Option<&ColourView>) 
         .into_iter()
         .flat_map(|p| p.groups.iter().map(|g| (g.key.as_str(), g.style)))
         .collect();
-    keep.extend(
-        found
-            .iter()
-            .filter_map(|f| Some((f.key.as_str(), GroupStyle { hue: f.hue?, line: LinePattern::Solid }))),
-    );
-    let styles = assign_styles(&found.iter().map(|f| f.key.as_str()).collect::<Vec<_>>(), &keep);
+    keep.extend(found.iter().filter_map(|f| {
+        Some((f.key.as_str(), GroupStyle { hue: f.hue?, line: LinePattern::Solid, own: None }))
+    }));
+    let mut styles = assign_styles(&found.iter().map(|f| f.key.as_str()).collect::<Vec<_>>(), &keep);
+    let mut owned: HashMap<[u8; 3], usize> = HashMap::new();
+    found.iter().filter_map(|f| f.own).for_each(|own| *owned.entry(own).or_default() += 1);
+    for (style, f) in styles.iter_mut().zip(found) {
+        style.own = f.own;
+        // With a colour nobody else has it needs no line of its own.
+        if f.own.is_some_and(|own| owned.get(&own) == Some(&1)) {
+            style.line = LinePattern::Solid;
+        }
+    }
 
     let mut tags: HashMap<Vec<usize>, Arc<Tag>> = HashMap::new();
     let mut tag = |groups: &Vec<usize>| {
@@ -300,10 +311,10 @@ fn assign_styles(keys: &[&str], keep: &HashMap<&str, GroupStyle>) -> Vec<GroupSt
             }
             let least = used.iter().copied().min().unwrap_or(0);
             let start = hash(key) as usize % HUES;
-            let mut all = LINES
-                .into_iter()
-                .flat_map(|line| (0..HUES).map(move |i| GroupStyle { hue: (start + i) % HUES, line }));
-            let first = GroupStyle { hue: start, line: LinePattern::Solid };
+            let mut all = LINES.into_iter().flat_map(|line| {
+                (0..HUES).map(move |i| GroupStyle { hue: (start + i) % HUES, line, own: None })
+            });
+            let first = GroupStyle { hue: start, line: LinePattern::Solid, own: None };
             let style = all.find(|s| used[slot(*s)] == least).unwrap_or(first);
             used[slot(style)] += 1;
             style
@@ -311,12 +322,28 @@ fn assign_styles(keys: &[&str], keep: &HashMap<&str, GroupStyle>) -> Vec<GroupSt
         .collect()
 }
 
+/// `#rgb` or `#rrggbb`, as a colour in a file is written.
+fn read_colour(text: &str) -> Option<[u8; 3]> {
+    let hex = text.trim().strip_prefix('#')?;
+    let value = u32::from_str_radix(hex, 16).ok()?;
+    match hex.len() {
+        3 => Some([8, 4, 0].map(|shift| (value >> shift & 15) as u8 * 17)),
+        6 => Some([16, 8, 0].map(|shift| (value >> shift & 255) as u8)),
+        _ => None,
+    }
+}
+
+/// The hue or the colour of a VLAN, as every list and drawing shows it: its own, or a hue by
+/// where it comes in the list of VLANs.
+pub fn vlan_colour(doc: &Document, vlan: u16) -> (usize, Option<[u8; 3]>) {
+    let found = doc.vlans.iter().position(|v| v.vlan_id == i64::from(vlan));
+    let own = found.and_then(|i| read_colour(doc.vlans.at(i)?.color.as_deref()?));
+    (found.unwrap_or(usize::from(vlan)) % LIGHT_COLOURS.len(), own)
+}
+
 /// Which of the hues is most like a colour in a file. None for a grey, which is like none.
 fn nearest_hue(colour: &str) -> Option<usize> {
-    let read = |hex: &str| {
-        let value = u32::from_str_radix(hex.strip_prefix('#').filter(|d| d.len() == 6)?, 16).ok()?;
-        Some([16, 8, 0].map(|shift| f64::from(value >> shift & 255)))
-    };
+    let read = |hex: &str| Some(read_colour(hex)?.map(f64::from));
     let own = read(colour)?;
     let (most, least) = own.iter().fold((0f64, 255f64), |(m, l), c| (m.max(*c), l.min(*c)));
     if most - least < 24. {
@@ -373,6 +400,7 @@ fn by_cable(doc: &Document) -> Members {
             order: place as u128,
             // The common kinds always look the same: copper blue, fibre amber, and so on.
             hue: (place < LIGHT_COLOURS.len()).then_some(place),
+            own: None,
             ..Found::default()
         })]
     });
@@ -395,6 +423,7 @@ fn status_group(status: Option<&Lifecycle>) -> Option<Found> {
         label: status.into(),
         order,
         hue: Some(hue),
+        own: None,
         ..Found::default()
     })
 }
@@ -541,7 +570,8 @@ fn by_vlan(doc: &Document) -> Members {
                 detail: filled(names.get(&i64::from(v)).copied()),
                 short: Some(v.to_string()),
                 order: v.into(),
-                hue: None,
+                hue: known.contains(&v).then(|| vlan_colour(doc, v).0).filter(|_| known.len() <= 6),
+                own: vlan_colour(doc, v).1,
             })
         };
         sets.into_iter().map(|set| set.into_iter().map(&mut group).collect()).collect()
@@ -570,6 +600,7 @@ fn by_place(doc: &Document, top: bool) -> Members {
             label,
             // A place with a colour of its own keeps it, as near as these come to it.
             hue: l.color.as_deref().and_then(nearest_hue),
+            own: None,
             ..Found::default()
         }
     };
@@ -921,5 +952,20 @@ mod tests {
         for g in two.groups.iter().filter(|g| g.label != "A") {
             assert_eq!(one.groups.iter().find(|o| o.key == g.key).unwrap().style, g.style);
         }
+    }
+
+    #[test]
+    fn a_vlan_keeps_the_colour_somebody_gave_it() {
+        let mut doc = design("switch:a", "");
+        doc.devices.update("a", |d| {
+            d.interfaces = vec![port("p1", |p| p.vlan = Some(10)), port("p2", |p| p.vlan = Some(20))];
+        });
+        doc.vlans.insert(Vlan { color: Some("#e3b341".into()), ..Vlan::new(10, "Management") });
+        doc.vlans.insert(Vlan::new(20, "Home"));
+        let v = view(&doc, ColourBy::Vlan);
+        let style = |key: &str| v.groups.iter().find(|g| g.key == key).unwrap().style;
+        assert_eq!(style("vlan:10").own, Some([0xe3, 0xb3, 0x41]));
+        assert_eq!((style("vlan:20").own, style("vlan:20").hue), (None, 1), "its place in the list");
+        assert_eq!(vlan_colour(&doc, 10), (0, Some([0xe3, 0xb3, 0x41])));
     }
 }

@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use nexmap_model::{Device, DeviceType, Interface, RackAccessory, TopologyRole};
+use nexmap_model::{Device, DeviceType, Interface, Link, RackAccessory, TopologyRole};
 
 use crate::fit::{Connector, bare_connector};
 
@@ -87,6 +87,26 @@ impl Belongs {
     pub fn of(device: &Device) -> Self {
         Self::chosen(device).unwrap_or_else(|| Self::usual(device))
     }
+}
+
+/// Whether a link is one of the network, by what somebody wrote as its type. A console, a screen
+/// and its keys, or a power cord joins two devices as well, and nothing of the network goes that way.
+pub fn carries_network(link: &Link) -> bool {
+    let Some(text) = link.link_type.as_deref().map(str::to_lowercase) else { return true };
+    let mut words = text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty());
+    let is = |word: &str, all: &[&str]| all.contains(&word);
+    if words.clone().any(|w| is(w, &["ethernet", "lan", "network", "tethering", "uplink"])) {
+        return true;
+    }
+    !words.any(|w| {
+        is(w, &["console", "serial", "rollover", "hdmi", "displayport", "vga", "dvi", "kvm", "usb", "power"])
+    })
+}
+
+/// Whether a link also carries the power of the device at its end.
+pub fn carries_power(link: &Link) -> bool {
+    let text = link.link_type.as_deref().unwrap_or_default().to_lowercase();
+    text.split(|c: char| !c.is_alphanumeric()).any(|w| w == "poe") || text.contains("power over ethernet")
 }
 
 /// Whether the device is expected to have links in the network diagram.

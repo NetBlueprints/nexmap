@@ -378,3 +378,31 @@ fn a_line_that_nothing_hangs_on_is_there_and_can_be_joined() {
     assert_eq!(feeds.len(), 2);
     assert!([&line, &ups].iter().all(|k| feeds.contains(&design.at(k).unwrap())));
 }
+
+#[test]
+fn a_machine_can_be_said_to_be_in_one_outlet_of_a_ups() {
+    use nexmap_model::{Device, DeviceType, Interface};
+    use nexmap_running::plan::{outlets, plug, plug_outlet};
+    let mut document = Document::new("New");
+    let layer = document.layers.ids().next().cloned().unwrap_or_default();
+    let mut add = |kind, ports: &[&str]| {
+        let mut device = Device::new(kind, 0., 0., layer.clone());
+        let port = |n: &&str| Interface { kind: Some("C13".into()), ..Interface::new(*n) };
+        device.interfaces = ports.iter().map(port).collect();
+        let id = device.id.clone();
+        document.devices.insert(device);
+        id
+    };
+    let ups = add(DeviceType::Ups, &["Outlet 1", "Outlet 2"]);
+    let (one, two) = (add(DeviceType::Server, &[]), add(DeviceType::Nas, &[]));
+    let all = outlets(&document, &ups);
+    assert_eq!(all.len(), 2);
+    assert!(plug_outlet(&mut document, &one, &all[0].0).is_err(), "not plugged in yet");
+    for id in [&one, &two] {
+        plug(&mut document, id, Some(&ups)).unwrap();
+    }
+    plug_outlet(&mut document, &one, &all[0].0).unwrap();
+    assert!(plug_outlet(&mut document, &two, &all[0].0).is_err(), "it is taken");
+    plug_outlet(&mut document, &two, &all[1].0).unwrap();
+    assert_eq!(outlets(&document, &ups)[1].2.as_ref(), Some(&two));
+}

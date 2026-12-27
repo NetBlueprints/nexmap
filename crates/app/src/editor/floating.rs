@@ -654,7 +654,7 @@ impl Canvas {
         let members = if cables { "links" } else { "devices" };
         let counted = |g: &nexmap_plan::colour::Group| if cables { g.links } else { g.devices };
         for g in &view.groups {
-            let ink = Ink::Hue(g.style.hue).on(dark);
+            let ink = Ink::from(g.style).on(dark);
             let on = self.picks.contains(g.key.as_str());
             let label = match &g.detail {
                 Some(detail) => format!("{} {detail}", g.label),

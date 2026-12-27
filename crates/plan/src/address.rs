@@ -101,9 +101,11 @@ fn slots(doc: &Document) -> impl Iterator<Item = Slot<'_>> {
     })
 }
 
-/// Every address in use, on devices and ports.
-pub(crate) fn used(doc: &Document) -> impl Iterator<Item = IpAddr> {
-    slots(doc).filter_map(|slot| parse_host(slot.text))
+/// Every address in use: on devices, on ports, and of what runs on them. A virtual machine
+/// has an address like any other.
+pub fn used(doc: &Document) -> impl Iterator<Item = IpAddr> {
+    let services = doc.services.iter().filter_map(|s| parse_host(s.address.as_deref()?));
+    slots(doc).filter_map(|slot| parse_host(slot.text)).chain(services)
 }
 
 fn has_address(device: &Device) -> bool {
@@ -296,6 +298,38 @@ pub fn plan_segment(doc: &Document, selection: &HashSet<Id>) -> Option<AddressPl
     }
     let cidr = next_free_subnet(doc)?;
     Some(fill(cidr, &targets, HostAllocator::default()))
+}
+
+/// A subnet to add: for the first VLAN that has none, in the way the others were given out.
+/// Where VLAN 10 is 10.20.10.0/24, VLAN 40 is offered 10.20.40.0/24.
+pub fn next_subnet(doc: &Document) -> Option<Subnet> {
+    let have: HashSet<i64> = doc.subnets.iter().filter_map(|s| s.vlan_id).collect();
+    let vlan = doc.vlans.iter().find(|v| (1..=255).contains(&v.vlan_id) && !have.contains(&v.vlan_id));
+    let taken: Vec<Cidr> = ranges(doc).into_iter().map(|r| r.cidr).collect();
+    let alike = vlan.and_then(|vlan| {
+        // Those that carry the number of their VLAN in them, with the first two numbers they share.
+        let mut ways: Vec<[u8; 2]> = Vec::new();
+        for s in doc.subnets.iter() {
+            let Some((IpAddr::V4(net), 24)) = Cidr::parse(&s.cidr).map(|c| (c.network(), c.prefix())) else {
+                continue;
+            };
+            let [a, b, c, _] = net.octets();
+            if s.vlan_id == Some(i64::from(c)) {
+                ways.push([a, b]);
+            }
+        }
+        let first = ways.iter().copied().max_by_key(|w| ways.iter().filter(|o| *o == w).count())?;
+        let third = u8::try_from(vlan.vlan_id).ok()?;
+        let cidr = Cidr::new(Ipv4Addr::new(first[0], first[1], third, 0).into(), 24)?;
+        (!taken.iter().any(|t| t.overlaps(&cidr)) && !used(doc).any(|ip| cidr.contains(ip))).then_some(cidr)
+    });
+    let cidr = alike.or_else(|| next_free_subnet(doc))?;
+    let mut made = Subnet::new(cidr.to_string());
+    if let Some(vlan) = vlan {
+        made.vlan_id = Some(vlan.vlan_id);
+        made.name = Some(vlan.name.clone()).filter(|n| !n.trim().is_empty());
+    }
+    Some(made)
 }
 
 /// The lowest /24 in 10.0.0.0/8 that no subnet overlaps and no address is in.
@@ -837,5 +871,42 @@ mod tests {
         assert_eq!(doc.subnets.len(), 3);
         doc.subnets.retain(|_| false);
         assert!(plan_covering_subnets(&doc).is_empty());
+    }
+
+    #[test]
+    fn a_new_subnet_follows_the_way_the_others_were_given_out() {
+        let mut doc = Document::new("Lab");
+        for (vlan, name) in [(10, "Office"), (40, "Things"), (300, "Far")] {
+            doc.vlans.insert(nexmap_model::Vlan::new(vlan, name));
+        }
+        assert_eq!(next_subnet(&doc).map(|s| s.vlan_id), Some(Some(10)), "the first VLAN without one");
+        doc.subnets.insert(Subnet { vlan_id: Some(10), ..Subnet::new("10.20.10.0/24") });
+        let made = next_subnet(&doc).unwrap();
+        assert_eq!(
+            (made.cidr.as_str(), made.vlan_id, made.name.as_deref()),
+            ("10.20.40.0/24", Some(40), Some("Things"))
+        );
+        // What runs in a range keeps it from being given away.
+        doc.services.insert(nexmap_model::Service {
+            address: Some("10.20.40.2".into()),
+            ..nexmap_model::Service::new("Hub")
+        });
+        assert_ne!(next_subnet(&doc).unwrap().cidr, "10.20.40.0/24");
+    }
+
+    #[test]
+    fn an_address_of_a_service_is_not_given_out_again() {
+        let mut doc = Document::new("Lab");
+        doc.subnets.insert(Subnet::new("192.168.7.0/24"));
+        let layer = doc.layers.at(0).unwrap().id.clone();
+        let device = Device::new(DeviceType::Server, 0., 0., layer);
+        let id = device.id.clone();
+        doc.devices.insert(device);
+        let first = suggest_address(&doc, &id).unwrap();
+        doc.services.insert(nexmap_model::Service {
+            address: Some(first.to_string()),
+            ..nexmap_model::Service::new("Hub")
+        });
+        assert_ne!(suggest_address(&doc, &id), Some(first));
     }
 }

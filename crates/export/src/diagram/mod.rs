@@ -161,7 +161,9 @@ impl Look {
     }
 
     pub fn hue(&self, style: nexmap_plan::colour::GroupStyle) -> Rgb {
-        self.hues[style.hue % self.hues.len()]
+        // One that would vanish on the page is moved away from it.
+        let ground = self.paper.unwrap_or(colour::WHITE);
+        style.own.map_or(self.hues[style.hue % self.hues.len()], |own| colour::seen(own, ground))
     }
 }
 

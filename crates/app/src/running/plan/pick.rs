@@ -44,6 +44,8 @@ pub enum Purpose {
     Team(Id),
     /// What a machine is plugged into.
     Into(Id),
+    /// Which outlet of what it is plugged into: the machine, and the strip or the UPS.
+    Outlet(Id, Id),
     /// What a service is, in the catalogue.
     Kind(Id),
 }
@@ -63,6 +65,7 @@ impl Purpose {
             Self::At(_) => "What do they work at?",
             Self::Team(_) => "Which team are they in?",
             Self::Into(_) => "What is it plugged into?",
+            Self::Outlet(..) => "Which outlet?",
             Self::Kind(_) => "What is it?",
         }
     }
@@ -81,6 +84,8 @@ pub struct Picking {
 enum Choice {
     Thing(usize),
     Kind(&'static Kind),
+    /// An outlet, with its name and what is in it.
+    Outlet(Id, String, Option<String>),
     /// Somebody who is not in the design yet, by the name that was typed.
     Somebody(String),
 }
@@ -145,6 +150,20 @@ impl Plan {
             return search(&text, SHOWN).into_iter().map(Choice::Kind).collect();
         }
         let document = self.document(cx);
+        if let Purpose::Outlet(device, source) = &picking.purpose {
+            let name = |id: &Id| {
+                let own = document.devices.get(id.as_str());
+                own.map(|d| nexmap_engine::topology::display_name(d).to_owned())
+            };
+            // What is in one already is no answer, but the one it is in itself is.
+            let all = plan::outlets(document, source).into_iter();
+            let free = all.filter(|(_, _, has)| has.as_ref().is_none_or(|has| has == device));
+            let fits = free.filter(|(_, name, _)| name.to_lowercase().contains(&typed));
+            return fits
+                .take(SHOWN * 2)
+                .map(|(id, own, has)| Choice::Outlet(id, own, has.as_ref().and_then(name)))
+                .collect();
+        }
         let things = &self.design.things;
         let service = |id: &Id| document.services.get(id.as_str());
         let need = |owner: &Key, id: &Id| {
@@ -225,7 +244,7 @@ impl Plan {
                 Purpose::Into(id) => {
                     *key != Key::Device(id.clone()) && matches!(is, Is::Power(_) | Is::Strip(_))
                 }
-                Purpose::Kind(_) => false,
+                Purpose::Outlet(..) | Purpose::Kind(_) => false,
             }
         };
         let rank = |i: &usize| {
@@ -354,7 +373,25 @@ impl Plan {
                 Ok(())
             }),
             Purpose::Into(id) => {
-                self.change("Plug in", cx, |d| plan::plug(d, &id, key.as_ref().and_then(Key::device)))
+                let into = key.as_ref().and_then(Key::device).cloned();
+                // Chosen again, it may be for the outlet.
+                let same = into.is_some()
+                    && self.document(cx).plugs.iter().any(|p| p.device_id == id && p.into_id == into);
+                let done = same
+                    .then_some(())
+                    .or_else(|| self.change("Plug in", cx, |d| plan::plug(d, &id, into.as_ref())));
+                // One with outlets that are written down is asked about one of them, which nobody has to answer.
+                if let (Some(()), Some(into)) = (done, into)
+                    && !plan::outlets(self.document(cx), &into).is_empty()
+                {
+                    audio::play(Sound::Connect, cx);
+                    return self.pick(Purpose::Outlet(id, into), window, cx);
+                }
+                done
+            }
+            Purpose::Outlet(id, _) => {
+                let Choice::Outlet(outlet, ..) = choice else { return };
+                self.change("Plug in", cx, |d| plan::plug_outlet(d, &id, &outlet))
             }
         };
         if done.is_some() {
@@ -390,6 +427,11 @@ impl Plan {
                         kind.name.into(),
                         kind.group.label().into(),
                         super::screen::symbol(kind.slug, kind.group.slug(), 16., cx),
+                    ),
+                    Choice::Outlet(_, name, has) => (
+                        name.clone().into(),
+                        has.clone().unwrap_or_else(|| "free".into()).into(),
+                        div().child(icon(Icon::Power).size(px(14.))),
                     ),
                     Choice::Somebody(name) => (
                         format!("Add “{name}”").into(),

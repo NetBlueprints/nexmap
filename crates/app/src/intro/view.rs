@@ -128,9 +128,7 @@ fn making_words(making: Making) -> (&'static str, &'static str) {
         Making::Network => ("A network diagram", "What is connected to what"),
         Making::Racks => ("A rack design", "Gear in racks, with power and cables"),
         Making::Both => ("Both together", "One project, seen from two sides"),
-        Making::Services => {
-            (crate::running::name(), "What runs on the machines, and what stops without them")
-        }
+        Making::Services => (crate::running::name(), "What runs where, and what stops without it"),
     }
 }
 
@@ -534,13 +532,13 @@ impl Intro {
                 .border_color(rgb(0xffffff).alpha(if chosen { 0.55 } else { 0.1 }))
                 .when(chosen, |el| el.bg(rgb(0xffffff).alpha(0.06)))
                 .hover(|el| el.bg(rgb(0xffffff).alpha(0.05)))
-                .child(div().size(px(7.)).rounded_full().bg(if chosen {
+                .child(div().size(px(7.)).flex_none().rounded_full().bg(if chosen {
                     rgb(0x4d8dff)
                 } else {
                     rgb(0x3a3a3a)
                 }))
-                .child(div().font_weight(FontWeight::MEDIUM).child(title))
-                .child(div().ml_auto().text_sm().text_color(rgb(0x8a8a8a)).child(detail))
+                .child(div().flex_none().font_weight(FontWeight::MEDIUM).child(title))
+                .child(div().ml_auto().min_w_0().truncate().text_sm().text_color(rgb(0x8a8a8a)).child(detail))
                 // Pressing an answer is an answer.
                 .on_click(cx.listener(move |this, _, window, cx| {
                     choose(this, i);

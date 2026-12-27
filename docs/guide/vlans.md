@@ -46,7 +46,7 @@ Type the number in the **VLAN** column of the [IP plan](addressing.md). That tie
 
 ## See them on the drawing
 
-**Colour by**, then **VLAN**, colours devices and links. If something carries several VLANs, it gets the first one's colour, and a strip shows the others. See [Colour by what matters](views-and-colours.md#colour-by-what-matters).
+**Colour by**, then **VLAN**, colours devices and links, each VLAN in the colour it has in the list. If something carries several VLANs, it gets the first one's colour, and a strip shows the others. See [Colour by what matters](views-and-colours.md#colour-by-what-matters).
 
 ## What NexMap checks
 
