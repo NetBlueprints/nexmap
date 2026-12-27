@@ -5,6 +5,7 @@
 pub mod plan;
 pub mod rooms;
 pub mod sheet;
+mod typing;
 mod view;
 
 use gpui_kit::{
@@ -13,6 +14,7 @@ use gpui_kit::{
 };
 use nexmap_art::Icon;
 use nexmap_library::Side;
+pub use typing::{TypedIn, TypedView};
 pub use view::{RunningEvent, RunningView};
 
 use crate::{
@@ -49,6 +51,7 @@ actions!(
         ShowDrawn,
         OpenMenu,
         ReadCompose,
+        TypeIn,
         Find,
         Turn,
         JoinTool,

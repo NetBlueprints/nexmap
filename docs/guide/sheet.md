@@ -21,7 +21,7 @@ Press **Sheet** at the top, or run **See it as a sheet** (<kbd>Ctrl</kbd>+<kbd>S
 - Where a cable cannot go straight, words at both ends say where it goes.
 - Something that you have not written down is left out, or says in grey that it is not written down. NexMap does not guess.
 
-If the sheet lacks something, add it to the design. The first lines of the notes of a VLAN, a device or a service stand on it too, so write there what everybody may read.
+If the sheet lacks something, add it to the design. The details of a machine have its **System**, what is **Inside it** and its **Storage**, and those of a service from where it is reached. [Typing it as a list](typing.md) is the quickest. The first lines of the notes of a VLAN, a device or a service stand on it too, so write there what everybody may read.
 
 ## Small and large designs
 

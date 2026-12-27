@@ -19,6 +19,8 @@ use nexmap_model::{
     ServicePort,
 };
 
+use nexmap_running::typed;
+
 use super::session::{Event, Session};
 use crate::{
     theme::{MONO, Signal},
@@ -42,6 +44,13 @@ pub enum Field {
     Warranty,
     Place,
     Notes,
+    /// What a device is called in the network, and what it runs.
+    Hostname,
+    System,
+    /// What is inside it, a line for each, and what it keeps data on.
+    Inside,
+    Storage,
+    WifiNames,
     RackUnit,
     PortName(Id),
     PortSpeed(Id),
@@ -49,6 +58,7 @@ pub enum Field {
     PortAddress(Id),
     PortMedia(Id),
     PortNotes(Id),
+    PortTagged(Id),
     LinkName,
     LinkType,
     Bandwidth,
@@ -56,6 +66,8 @@ pub enum Field {
     NativeVlan,
     Lacp,
     Circuit,
+    SpeedDown,
+    SpeedUp,
     ZoneLabel,
     SubnetRange,
     SubnetName,
@@ -65,6 +77,8 @@ pub enum Field {
     VlanNumber,
     VlanName,
     VlanNotes,
+    /// What a network may reach.
+    VlanReach,
     /// Of a place in the tree. [`Self::Place`] is where a device says it is, in words.
     PlaceName,
     PlaceCode,
@@ -75,6 +89,8 @@ pub enum Field {
     Battery,
     ServiceName,
     ServiceAddress,
+    ServicePublicName,
+    ServiceSize,
     ServiceNetwork,
     ServicePort(Id),
     ServicePortName(Id),
@@ -134,6 +150,16 @@ fn read_port(text: &str) -> Option<PortRead> {
     sound.then_some((first, last, inside, protocol.filter(|p| *p != Protocol::Tcp)))
 }
 
+/// "20, 30-32"
+fn read_tags(text: &str) -> Option<Vec<u16>> {
+    if text.trim().is_empty() {
+        return Some(Vec::new());
+    }
+    let all = nexmap_plan::colour::parse_vlan_list(text, &Default::default());
+    let sound = text.chars().all(|c| c.is_ascii_digit() || matches!(c, ' ' | ',' | '-'));
+    (sound && !all.is_empty()).then(|| all.into_iter().collect())
+}
+
 fn filled(text: &str) -> Option<String> {
     let text = text.trim();
     (!text.is_empty()).then(|| text.to_owned())
@@ -172,6 +198,17 @@ impl Field {
             Self::NativeVlan => "Native VLAN",
             Self::Lacp => "Port channel",
             Self::Circuit => "Circuit",
+            Self::SpeedDown => "Speed down",
+            Self::SpeedUp => "Speed up",
+            Self::Hostname => "Name in the network",
+            Self::System => "System",
+            Self::Inside => "Inside it",
+            Self::Storage => "Storage",
+            Self::WifiNames => "Wi-Fi networks",
+            Self::PortTagged(_) => "Tagged VLANs",
+            Self::VlanReach => "May reach",
+            Self::ServicePublicName => "Name for people",
+            Self::ServiceSize => "Size",
             Self::SubnetRange => "Range",
             Self::SubnetName | Self::VlanName => "Name",
             Self::SubnetGateway => "Gateway",
@@ -209,6 +246,17 @@ impl Field {
             Self::PortMedia(_) => "RJ45, SFP+, LC",
             Self::ProjectName => "Untitled",
             Self::Battery => "Worked out from its size",
+            Self::SpeedDown => "1G",
+            Self::SpeedUp => "500M",
+            Self::Hostname => "vault.lan",
+            Self::System => "Debian 13",
+            Self::Inside => "14 cores\n32 GB DDR5\n2x 2 TB NVMe",
+            Self::Storage => "Volume 1, RAID 5, 33 TB",
+            Self::WifiNames => "Guests on VISITORS",
+            Self::PortTagged(_) => "20, 30",
+            Self::VlanReach => "SERVERS, internet",
+            Self::ServicePublicName => "photos.example.net",
+            Self::ServiceSize => "4 TB",
             Self::ServiceAddress => "That of its host",
             Self::ServiceNetwork => "Servers",
             Self::ServicePort(_) => "443, or 53/udp",
@@ -230,6 +278,9 @@ impl Field {
         matches!(
             self,
             Self::Notes
+                | Self::Inside
+                | Self::Storage
+                | Self::WifiNames
                 | Self::ProjectDescription
                 | Self::PlaceNotes
                 | Self::ServiceStart
@@ -243,6 +294,11 @@ impl Field {
         matches!(
             self,
             Self::Address
+                | Self::Hostname
+                | Self::PortTagged(_)
+                | Self::SpeedDown
+                | Self::SpeedUp
+                | Self::ServicePublicName
                 | Self::Serial
                 | Self::AssetTag
                 | Self::Warranty
@@ -280,6 +336,8 @@ impl Field {
         Some(match self {
             Self::ServiceName => service()?.name.clone(),
             Self::ServiceAddress => some(&service()?.address),
+            Self::ServicePublicName => some(&service()?.public_name),
+            Self::ServiceSize => some(&service()?.size),
             Self::ServiceNetwork => some(&service()?.network),
             Self::ServicePort(p) => port_words(port(p)?),
             Self::ServicePortName(p) => some(&port(p)?.name),
@@ -325,6 +383,14 @@ impl Field {
             Self::NativeVlan => some(&document.links.get(id)?.native_vlan),
             Self::Lacp => some(&document.links.get(id)?.lacp),
             Self::Circuit => some(&document.links.get(id)?.circuit_id),
+            Self::SpeedDown => some(&document.links.get(id)?.speed_down),
+            Self::SpeedUp => some(&document.links.get(id)?.speed_up),
+            Self::VlanReach => typed::reach_words(document, document.vlans.get(id)?.may_reach.as_ref()),
+            Self::WifiNames => typed::wifi_lines(document, document.devices.get(id)?),
+            Self::PortTagged(p) => {
+                let own = document.devices.get(id)?.interface(p.as_str())?;
+                own.tagged_vlans.iter().map(u16::to_string).collect::<Vec<_>>().join(", ")
+            }
             Self::PlaceName => document.locations.get(id)?.name.clone(),
             Self::PlaceCode => some(&document.locations.get(id)?.code),
             Self::PlaceNotes => some(&document.locations.get(id)?.notes),
@@ -345,6 +411,10 @@ impl Field {
                     Self::Role => some(&d.role),
                     Self::Address => some(&d.management_ip),
                     Self::Serial => some(&d.serial),
+                    Self::Hostname => some(&d.hostname),
+                    Self::System => some(&d.system),
+                    Self::Inside => typed::hardware_lines(d),
+                    Self::Storage => typed::pool_lines(d),
                     Self::AssetTag => some(&d.asset_tag),
                     Self::Owner => some(&d.owner),
                     Self::Warranty => some(&d.warranty_expiry),
@@ -411,6 +481,8 @@ impl Field {
             Self::ServiceName => service(document, id, "name", |s| s.name = text.to_owned()),
             Self::ServiceAddress => service(document, id, "address", |s| s.address = value),
             Self::ServiceNetwork => service(document, id, "network", |s| s.network = as_typed),
+            Self::ServicePublicName => service(document, id, "publicName", |s| s.public_name = value),
+            Self::ServiceSize => service(document, id, "size", |s| s.size = value),
             Self::ServicePort(p) => match read_port(text) {
                 Some((first, last, inside, protocol)) => service_port(document, id, p, |port| {
                     (port.port, port.to, port.inside, port.protocol) = (Some(first), last, inside, protocol);
@@ -511,6 +583,23 @@ impl Field {
             Self::Role => device(document, id, |d| d.role = value),
             Self::Address => device(document, id, |d| d.management_ip = value),
             Self::Serial => device(document, id, |d| d.serial = value),
+            Self::Hostname => device(document, id, |d| d.hostname = value),
+            Self::System => device(document, id, |d| d.system = value),
+            Self::Inside => device(document, id, |d| typed::set_hardware(d, text)),
+            Self::Storage => device(document, id, |d| typed::set_pools(d, text)),
+            Self::WifiNames => typed::set_wifi(document, id, text),
+            Self::VlanReach => {
+                if let Ok(reach) = typed::read_reach(document, text) {
+                    document.vlans.update(id, |v| v.may_reach = reach);
+                }
+            }
+            Self::SpeedDown => link(document, id, |l| l.speed_down = value),
+            Self::SpeedUp => link(document, id, |l| l.speed_up = value),
+            Self::PortTagged(p) => {
+                if let Some(all) = read_tags(text) {
+                    port(document, id, p, |i| i.tagged_vlans = all);
+                }
+            }
             Self::AssetTag => device(document, id, |d| d.asset_tag = value),
             Self::Owner => device(document, id, |d| d.owner = value),
             Self::Warranty => device(document, id, |d| d.warranty_expiry = value),
@@ -552,6 +641,12 @@ impl Field {
             Self::Battery => {
                 let good = text.parse::<f64>().is_ok_and(|wh| wh > 0. && wh <= 1e7);
                 (!good).then(|| "Write a number of watt-hours, such as 432. It is on its data sheet.".into())
+            }
+            Self::VlanReach => typed::read_reach(document, text)
+                .err()
+                .map(|name| format!("There is no network called {name}.")),
+            Self::PortTagged(_) => {
+                read_tags(text).is_none().then(|| "Write their numbers, such as 20, 30.".into())
             }
             Self::SubnetRange => text.parse::<Cidr>().err().map(|e| e.to_string()),
             Self::SubnetGateway => {

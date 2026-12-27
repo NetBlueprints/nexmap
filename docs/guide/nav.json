@@ -96,6 +96,11 @@
           "summary": "Say which services run where and what they need, and see what stops without them."
         },
         {
+          "file": "typing.md",
+          "title": "Type in what there is",
+          "summary": "Write down a whole network as a list, a line for each thing."
+        },
+        {
           "file": "sheet.md",
           "title": "The sheet: your whole design on one page",
           "summary": "Read, search and print the whole design as one page, and see on it what stops."

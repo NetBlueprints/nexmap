@@ -18,6 +18,7 @@ mod library;
 mod menus;
 mod moves;
 pub(crate) mod notes;
+pub mod offers;
 mod paint;
 mod panels;
 mod picker;

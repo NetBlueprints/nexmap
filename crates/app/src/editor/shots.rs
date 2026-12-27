@@ -170,6 +170,11 @@ pub fn shots() -> Vec<Shot> {
     shots.extend(tabbed("first-health", (1240., 780.), first_of_both, Tab::Health, |_, _, _| {}));
     shots.extend(bench("empty", FULL, || Document::new("Untitled"), |_, _, _| {}));
     shots.extend(bench("picture-locked", FULL, over_a_picture, |_, _, _| {}));
+    shots.extend(bench("machine", (1300., 1500.), noted, |b, _, cx| {
+        let id =
+            b.session().read(cx).document().devices.iter().find(|d| d.name == "ridge").map(|d| d.id.clone());
+        b.session().update(cx, |s, cx| s.select(id.into_iter().collect(), false, cx));
+    }));
     shots.extend(bench("device", FULL, || template("small-office"), |b, _, cx| select(b, 1, cx)));
     shots.extend(bench("looks", FULL, looks, |b, _, cx| {
         b.session().update(cx, |s, cx| s.select([Id::from("camera/dome")].into(), false, cx));
@@ -844,6 +849,17 @@ fn select(bench: &Workbench, count: usize, cx: &mut App) {
         let ids = session.document().devices.ids().skip(1).take(count).cloned().collect();
         session.select(ids, false, cx);
     });
+}
+
+/// A machine with much written down, and some of it only in its notes.
+fn noted() -> Document {
+    let mut document = nexmap_running::sizes::lab();
+    let id = document.devices.iter().find(|d| d.name == "ridge").map(|d| d.id.clone()).unwrap_or_default();
+    document.devices.update(id.as_str(), |d| {
+        d.system = None;
+        d.notes = Some("Proxmox VE 9\nMemory: 16 GB\nAsk Robin before a restart".into());
+    });
+    document
 }
 
 fn template(key: &str) -> Document {

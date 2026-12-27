@@ -688,6 +688,19 @@ impl SheetView {
                 )
             })
             .child(
+                Button::new("sheet-more")
+                    .debug_selector(|| "sheet-more".into())
+                    .outline()
+                    .small()
+                    .icon(icon(Icon::Keyboard))
+                    .accessibility_label("Type in what there is")
+                    .tooltip("Type in what there is")
+                    .when(roomy, |b| b.label("Type in"))
+                    .on_click(cx.listener(|_, _, window, cx| {
+                        window.dispatch_action(Box::new(act::TypeIn), cx);
+                    })),
+            )
+            .child(
                 Button::new("sheet-export")
                     .debug_selector(|| "sheet-export".into())
                     .outline()
@@ -1008,6 +1021,16 @@ impl SheetView {
                     div().text_sm().text_color(cx.theme().muted_foreground).child(
                         "The sheet draws itself from your devices, their links and what runs on them.",
                     ),
+                )
+                .child(
+                    Button::new("sheet-type")
+                        .debug_selector(|| "sheet-type".into())
+                        .primary()
+                        .small()
+                        .label("Type in what there is")
+                        .on_click(cx.listener(|_, _, window, cx| {
+                            window.dispatch_action(Box::new(act::TypeIn), cx);
+                        })),
                 )
                 .child(
                     Button::new("sheet-begin")

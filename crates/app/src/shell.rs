@@ -45,7 +45,7 @@ use crate::{
     project::{self, Kept, OldCopies, OriginalKept, Project, SaveState, StateChanged},
     rack::{Changes, PartsEditor, RackDesigner, RackEvent, ShowChange},
     running::{
-        Face, RunningEvent, RunningView,
+        Face, RunningEvent, RunningView, TypeIn, TypedIn, TypedView,
         plan::{ComposeAdded, ComposeView, looks_like_compose},
     },
     settings::{self, PROFILE},
@@ -1335,6 +1335,28 @@ impl Shell {
         self.cover(view, events, window, cx);
     }
 
+    /// A design as a list, typed. What was there stays.
+    pub fn type_in(&mut self, _: &TypeIn, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_busy(window, cx) || self.presentation().is_some() {
+            return;
+        }
+        let Stage::Design(design) = &self.stage else { return };
+        let session = design.session.clone();
+        session.update(cx, |session, cx| session.finish_typing(cx));
+        let view = cx.new(|cx| TypedView::new(session, window, cx));
+        let events = vec![
+            self.dismisses(&view, window, cx),
+            cx.subscribe_in(&view, window, |this, _, _: &TypedIn, window, cx| {
+                this.uncover(window, cx);
+                // From Lifelines it is seen at once as what it came to be.
+                if let Some(running) = this.running() {
+                    running.update(cx, |running, cx| running.go(Face::Sheet, None, window, cx));
+                }
+            }),
+        ];
+        self.cover(view, events, window, cx);
+    }
+
     /// Remembers the side on screen, for the next time the project opens.
     fn note_side(&self, cx: &mut Context<Self>) {
         let Stage::Design(design) = &self.stage else { return };
@@ -2276,6 +2298,7 @@ impl Render for Shell {
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .on_action(cx.listener(Self::save))
+            .on_action(cx.listener(Self::type_in))
             .on_action(cx.listener(|this, _: &GoHome, window, cx| this.go_home(window, cx)))
             .on_action(cx.listener(|this, _: &ShowHistory, window, cx| this.show_history(window, cx)))
             .on_action(cx.listener(|this, _: &CompareFile, window, cx| {

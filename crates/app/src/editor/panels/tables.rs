@@ -790,8 +790,13 @@ impl Panel {
     }
 
     pub(super) fn vlans(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        const COLUMNS: [Column; 4] =
-            [column("Number", 0.6), column("Name", 1.5), column("Used by", 1.), column("Notes", 2.)];
+        const COLUMNS: [Column; 5] = [
+            column("Number", 0.6),
+            column("Name", 1.3),
+            column("Used by", 0.9),
+            column("May reach", 1.6),
+            column("Notes", 1.6),
+        ];
         let document = self.session.read(cx).document().clone();
         let add = |cx: &mut Context<Self>| {
             Button::new("add-vlan").outline().small().icon(icon(Icon::Plus)).label("Add a VLAN").on_click(
@@ -882,6 +887,7 @@ impl Panel {
                         .into_any_element(),
                     field(Field::VlanName, window, cx),
                     div().text_xs().text_color(muted).child(used).into_any_element(),
+                    field(Field::VlanReach, window, cx),
                     field(Field::VlanNotes, window, cx),
                 ];
                 div()

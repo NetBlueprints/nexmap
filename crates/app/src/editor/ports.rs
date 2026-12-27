@@ -323,6 +323,7 @@ impl Inspector {
                 .child(self.field(Field::PortMedia(port.id.clone()), ids, window, cx))
                 .child(face)
                 .into_any_element(),
+            self.field(Field::PortTagged(port.id.clone()), ids, window, cx),
         ];
 
         let suggest = {

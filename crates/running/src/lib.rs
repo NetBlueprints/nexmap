@@ -16,4 +16,5 @@ pub mod scene;
 pub mod services;
 pub mod sizes;
 pub mod tale;
+pub mod typed;
 pub mod what_if;

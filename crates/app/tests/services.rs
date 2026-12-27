@@ -11,7 +11,7 @@ use gpui_kit::{
 use nexmap_app::{
     editor::{self, Session},
     home, rack,
-    running::{Face, plan::Plan},
+    running::{Face, TypeIn, plan::Plan},
     shell::{self, Shell, Side, Then},
     store::Store,
     transfer,
@@ -444,6 +444,44 @@ fn the_sheet_draws_itself_follows_the_design_and_says_what_stops(cx: &mut TestAp
     });
     settle(cx);
     assert_eq!(bench.picked(cx), ["Our photos"]);
+}
+
+/// A whole small lab, by the keyboard alone, with the step in and out of a list.
+#[gpui_kit::test]
+fn a_lab_is_typed_as_a_list(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, Document::new("Typed"));
+    bench.shell.update_in(cx, |s, window, cx| s.turn_to(Side::Services, window, cx));
+    settle(cx);
+    bench.shell.update_in(cx, |s, window, cx| s.type_in(&TypeIn, window, cx));
+    settle(cx);
+    for (line, then) in [
+        ("Internet > gate > core", "enter"),
+        ("gate 10.0.10.1: firewall", "enter"),
+        ("core: switch, 8x 2.5G", "enter tab"),
+        ("ridge 10.0.10.20: server, Proxmox", "enter tab"),
+        // As far in as the line before, without a key for it.
+        ("Caddy: open, 443/tcp", "enter"),
+        ("Immich: needs pictures, open through Caddy", "enter shift-tab"),
+        ("cellar: NAS", "enter tab"),
+        ("pictures: NFS", "secondary-enter"),
+    ] {
+        type_in(cx, line);
+        press(cx, then);
+    }
+    let made = bench.document(cx);
+    let names: Vec<&str> = made.devices.iter().map(|d| d.name.as_str()).collect();
+    assert_eq!(names, ["Internet", "gate", "core", "ridge", "cellar"]);
+    assert_eq!(made.links.len(), 4);
+    let core = made.devices.iter().find(|d| d.name == "core").unwrap();
+    let cellar = made.devices.iter().find(|d| d.name == "cellar").unwrap();
+    assert!(made.links.iter().any(|l| l.touches(&core.id) && l.touches(&cellar.id)));
+    let photos = find(&made, "Immich");
+    assert_eq!((photos.needs.len(), photos.through_id.clone()), (1, Some(find(&made, "Caddy").id.clone())));
+    // It is shown at once as a sheet, and is one step to take back.
+    let face = cx.update(|_, cx| bench.shell.read(cx).running().unwrap().read(cx).face());
+    assert_eq!(face, Face::Sheet);
+    press(cx, "secondary-z");
+    assert!(bench.document(cx).devices.is_empty());
 }
 
 /// It stayed empty until something else happened, as it learns how large it is only while it is

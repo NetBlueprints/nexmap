@@ -1,0 +1,409 @@
+//! The whole design typed as a list, with what was understood of each line beside it.
+
+use std::time::Duration;
+
+use gpui_kit::{
+    component::{
+        ActiveTheme as _, Disableable as _,
+        button::{Button, ButtonVariants as _},
+        input::{InputEvent, Position, Textarea, TextareaState},
+        scroll::ScrollableElement as _,
+    },
+    prelude::FluentBuilder as _,
+    *,
+};
+use nexmap_art::Icon;
+use nexmap_library::VersionReason;
+use nexmap_running::typed::{self, Told, What};
+
+use super::plan::symbol;
+use crate::{
+    assets::icon,
+    audio::{self, Sound},
+    editor::{Session, device_icon},
+    home::pieces::{icon_button, quiet},
+    overlay::{self, Dismissed},
+    theme::{MONO, Signal},
+    transfer::guard,
+    ui::{eyebrow, key_cap},
+};
+
+/// Something was added.
+pub struct TypedIn;
+
+pub struct TypedView {
+    session: Entity<Session>,
+    text: Entity<TextareaState>,
+    told: Vec<Told>,
+    /// How long the text was, to know when a line has just been ended.
+    length: usize,
+    focus: FocusHandle,
+    scroll: ScrollHandle,
+    looking: Task<()>,
+    _events: Subscription,
+}
+
+impl EventEmitter<Dismissed> for TypedView {}
+impl EventEmitter<TypedIn> for TypedView {}
+
+impl Focusable for TypedView {
+    /// One can begin to type as soon as it is there.
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.text.read(cx).focus_handle(cx)
+    }
+}
+
+const EXAMPLE: &str = "\
+HOME 20 10.0.20.0/24: reaches internet
+Internet > gate > core
+gate 10.0.10.1: firewall, OPNsense 26.7
+core: switch, 8x 2.5G, 2x SFP+ 10G
+  den 10.0.20.15: workstation, 32 GB
+  ridge 10.0.10.20: server, Proxmox
+    Caddy: open, 443/tcp
+    Immich: needs pictures, open through Caddy
+  cellar: NAS, 4x 12 TB disks
+    pictures: NFS";
+
+const STEP: &str = "  ";
+
+impl TypedView {
+    pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let text = cx.new(|cx| TextareaState::new(window, cx).placeholder(EXAMPLE));
+        let events = cx.subscribe_in(&text, window, |this, _, event: &InputEvent, window, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.go_on(window, cx);
+                this.look(cx);
+            }
+        });
+        text.update(cx, |text, cx| text.focus(window, cx));
+        Self {
+            session,
+            text,
+            told: Vec::new(),
+            length: 0,
+            focus: cx.focus_handle(),
+            scroll: ScrollHandle::new(),
+            looking: Task::ready(()),
+            _events: events,
+        }
+    }
+
+    pub fn set_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.text.update(cx, |input, cx| input.set_value(text.to_owned(), window, cx));
+        self.length = text.len();
+        self.look(cx);
+    }
+
+    pub fn told(&self) -> &[Told] {
+        &self.told
+    }
+
+    /// A new line begins as far in as the one before it.
+    fn go_on(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (value, at) = self.text.read_with(cx, |t, _| (t.value(), t.cursor()));
+        let ended = value.len() == self.length + 1 && value.get(..at).is_some_and(|t| t.ends_with('\n'));
+        self.length = value.len();
+        if !ended {
+            return;
+        }
+        let before = value[..at - 1].rsplit('\n').next().unwrap_or_default();
+        let inset: String = before.chars().take_while(|c| *c == ' ').collect();
+        if !inset.is_empty() {
+            self.length += inset.len();
+            self.text.update(cx, |t, cx| t.insert(inset, window, cx));
+        }
+    }
+
+    /// Tab at the begin of a line moves it in, and with Shift out again. Anywhere else it goes
+    /// on to the next button, as everywhere.
+    fn tab(&mut self, out: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let (value, at) = self.text.read_with(cx, |t, _| (t.value(), t.cursor()));
+        let Some(before) = value.get(..at) else { return false };
+        let start = before.rfind('\n').map_or(0, |i| i + 1);
+        if !before[start..].chars().all(|c| c == ' ') {
+            return false;
+        }
+        if !out {
+            self.text.update(cx, |t, cx| t.insert(STEP, window, cx));
+            return true;
+        }
+        if !value[start..].starts_with(STEP) {
+            return false;
+        }
+        let line = before.matches('\n').count() as u32;
+        let column = (at - start).saturating_sub(STEP.len()) as u32;
+        let text = format!("{}{}", &value[..start], &value[start + STEP.len()..]);
+        self.length = text.len();
+        self.text.update(cx, |t, cx| {
+            t.set_value(text, window, cx);
+            t.set_cursor_position(Position::new(line, column), window, cx);
+        });
+        self.look(cx);
+        true
+    }
+
+    fn look(&mut self, cx: &mut Context<Self>) {
+        let text = self.text.read(cx).value().to_string();
+        if text.trim().is_empty() {
+            (self.told, self.looking) = (Vec::new(), Task::ready(()));
+            return cx.notify();
+        }
+        let mut document = self.session.read(cx).document().clone();
+        // Not for each letter of somebody who types fast.
+        let wait = cx.background_executor().timer(Duration::from_millis(90));
+        let work = cx.background_spawn(async move {
+            wait.await;
+            guard(|| Ok::<_, String>(typed::enter(&mut document, &text)))
+        });
+        self.looking = cx.spawn(async move |this, cx| {
+            let told: Result<Vec<Told>, SharedString> = work.await;
+            let _ = this.update(cx, |this, cx| {
+                this.told = told.unwrap_or_default();
+                cx.notify();
+            });
+        });
+    }
+
+    /// Puts all of it into the design, as one step.
+    pub fn add(&mut self, cx: &mut Context<Self>) {
+        let text = self.text.read(cx).value().to_string();
+        if text.trim().is_empty() {
+            return;
+        }
+        let done = self.session.update(cx, |session, cx| {
+            session.edit_large(VersionReason::BeforeImport, "Type in a list", cx, |document| {
+                let blank = document.devices.is_empty();
+                drop(typed::enter(document, &text));
+                if blank {
+                    nexmap_plan::layout::auto_layout(document, None);
+                }
+            })
+        });
+        if done {
+            audio::play(Sound::Success, cx);
+            cx.emit(TypedIn);
+        } else {
+            cx.emit(Dismissed);
+        }
+    }
+
+    fn line(told: &Told, cx: &App) -> Div {
+        let muted = cx.theme().muted_foreground;
+        let warning = Signal::of(cx).warning;
+        let shown: AnyElement = match &told.what {
+            What::Device(kind) => icon(device_icon(kind)).size(px(18.)).into_any_element(),
+            What::Service(slug) => {
+                let known = nexmap_services::find(slug);
+                symbol(known.map_or("other", |k| k.slug), known.map_or("other", |k| k.group.slug()), 18., cx)
+                    .into_any_element()
+            }
+            What::Network => icon(Icon::Vlan).size(px(16.)).text_color(muted).into_any_element(),
+            What::Chain => icon(Icon::Connect).size(px(16.)).text_color(muted).into_any_element(),
+            What::Known => icon(Icon::Power).size(px(16.)).text_color(muted).into_any_element(),
+        };
+        let said = told.said.join(" · ");
+        div()
+            .flex()
+            .gap_2()
+            .py(px(3.))
+            .pl(px(told.depth.min(8) as f32 * 16.))
+            .child(
+                div().w(px(28.)).h(px(26.)).flex_none().flex().items_center().justify_center().child(shown),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .items_baseline()
+                            .child(div().text_sm().min_w_0().truncate().child(told.name.clone()))
+                            .when(!told.is_new, |el| {
+                                el.child(div().flex_none().text_xs().text_color(muted).child("there already"))
+                            }),
+                    )
+                    .when(!said.is_empty(), |el| {
+                        el.child(div().text_xs().line_height(px(16.)).text_color(muted).child(said))
+                    })
+                    .children(told.unclear.clone().map(|why| {
+                        div()
+                            .flex()
+                            .gap_1p5()
+                            .text_xs()
+                            .line_height(px(16.))
+                            .child(
+                                icon(Icon::Warning).size(px(13.)).flex_none().mt(px(1.5)).text_color(warning),
+                            )
+                            .child(why)
+                    })),
+            )
+    }
+}
+
+impl Render for TypedView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let border = cx.theme().border;
+        let new = self.told.iter().filter(|t| t.is_new).count();
+        let unclear = self.told.iter().filter(|t| t.unclear.is_some()).count();
+        let ready = !self.told.is_empty();
+        let wide = f32::from(window.viewport_size().width) >= 760.;
+        let head = div()
+            .flex_none()
+            .h(px(56.))
+            .pl_5()
+            .pr_3()
+            .flex()
+            .items_center()
+            .gap_3()
+            .border_b_1()
+            .border_color(border)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .id("typing-title")
+                            .role(Role::Heading)
+                            .aria_label("Type in what there is")
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Type in what there is"),
+                    )
+                    .child(
+                        quiet(
+                            "A line for each thing, and further in for what hangs on it or runs on it.",
+                            cx,
+                        )
+                        .truncate(),
+                    ),
+            )
+            .child(
+                icon_button("typing-close", Icon::Close, "Close")
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(Dismissed))),
+            );
+        let written = div()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .p_4()
+            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                let key = &event.keystroke;
+                let plain = !key.modifiers.control && !key.modifiers.alt && !key.modifiers.platform;
+                if key.key == "enter" && key.modifiers.secondary(cx) {
+                    cx.stop_propagation();
+                    this.add(cx);
+                } else if key.key == "tab" && plain && this.tab(key.modifiers.shift, window, cx) {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+            }))
+            .child(
+                Textarea::new(&self.text)
+                    .h(px(if wide { 420. } else { 200. }))
+                    .font_family(MONO)
+                    .text_xs()
+                    .aria_label("The list. Tab at the begin of a line moves it in."),
+            );
+        let rows: Vec<Div> = self.told.iter().take(400).map(|t| Self::line(t, cx)).collect();
+        let how = div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .children(
+                [
+                    ("After a colon", "Whatever is known, with commas: what it is, its address, 16 GB, 4x 12 TB disks, 8x 2.5G."),
+                    ("Further in", "Under a switch, what is plugged into it. Under a server, what runs on it. Under a UPS, what it feeds."),
+                    ("A > B > C", "Joined one to the next."),
+                    ("A network", "A name, its VLAN and its range. Then “reaches” and other networks, or the internet."),
+                    ("A service", "“needs” another one, “open” or “inside”, “open through” a proxy."),
+                ]
+                .map(|(what, words)| {
+                    div()
+                        .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(what))
+                        .child(quiet(words, cx))
+                }),
+            );
+        let seen = div()
+            .id("typing-told")
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .p_4()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .when(wide, |el| el.border_l_1())
+            .when(!wide, |el| el.border_t_1())
+            .border_color(border)
+            .child(eyebrow(if ready { "What that is" } else { "How it is read" }, cx))
+            .child(div().pt_2().when(ready, |el| el.children(rows)).when(!ready, |el| el.child(how)));
+        let first = self.told.iter().find_map(|t| Some((t.line + 1, t.unclear.clone()?)));
+        let words = match (ready, first) {
+            (false, _) => "Nothing is added before you say so.".to_owned(),
+            (_, None) => "Everything is understood.".into(),
+            (_, Some((line, why))) if unclear == 1 => format!("Line {line}: {why}"),
+            (_, Some((line, why))) => format!("Line {line}: {why} And {} more.", unclear - 1),
+        };
+        let card = overlay::card("typing", "Type in what there is", cx)
+            .w(px(if wide { 980. } else { 560. }))
+            .flex()
+            .flex_col()
+            .child(head)
+            .child(
+                div()
+                    .flex()
+                    .when(!wide, |el| el.flex_col())
+                    .min_h_0()
+                    .h(px(if wide { 460. } else { 420. }))
+                    .child(written)
+                    .child(
+                        div()
+                            .relative()
+                            .flex_1()
+                            .min_w_0()
+                            .min_h_0()
+                            .flex()
+                            .child(seen)
+                            .vertical_scrollbar(&self.scroll),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .px_5()
+                    .py_3()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .border_t_1()
+                    .border_color(border)
+                    .child(
+                        quiet(words.clone(), cx)
+                            .id("typing-words")
+                            .role(Role::Status)
+                            .aria_label(words)
+                            .flex_1(),
+                    )
+                    .children(
+                        Keystroke::parse_with_os("secondary-enter", cx.platform_info().os)
+                            .ok()
+                            .map(|k| key_cap(&k, cx)),
+                    )
+                    .child(
+                        Button::new("typing-add")
+                            .debug_selector(|| "typing-add".into())
+                            .primary()
+                            .disabled(!ready)
+                            .label(match new {
+                                0 => "Add".to_owned(),
+                                1 => "Add 1 new thing".into(),
+                                n => format!("Add {n} new things"),
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| this.add(cx))),
+                    ),
+            );
+        overlay::veil("typing-veil", card, &self.focus, cx)
+    }
+}

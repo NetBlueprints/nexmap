@@ -345,6 +345,7 @@ commands! {
         "Redo" Redo Nothing "again" => p::Redo;
         "Add a service" Plus Nothing "new insert docker container virtual machine program what runs" => p::AddService;
         "Add people" People Nothing "team person user who uses" => p::AddPeople;
+        "Type in what there is" Keyboard Nothing "list quick write outline lab network text enter all" => p::TypeIn;
         "Paste a Compose file" Import Nothing "docker compose yaml yml import containers" => p::ReadCompose;
         "What stops if\u{2026}?" StressTest Nothing "impact failure outage simulate break depends" => p::WhatStops;
         "Say that one thing needs another" Connect Nothing "join tool depends dependency connect" => p::JoinTool;

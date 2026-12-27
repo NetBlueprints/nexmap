@@ -13,6 +13,8 @@ You need not write down everything. What you leave open is listed under **Not wr
 > [!TIP]
 > If you never want to see this side, switch off **What runs on the machines** in the [settings](settings.md#canvas). Projects that have services keep it.
 
+If you know most of it already, the quickest way is a list: see [Type in what there is](typing.md).
+
 ## Add a service
 
 1. Choose a machine.
@@ -123,7 +125,9 @@ What stops is worked out as in the plan, from the same design. Only the furnitur
 
 The details of a service have a place for what is usually in one person's head:
 
-- **Address**, **Network** and **Port**. Without an address of its own, it has that of its host.
+- **Address**, **Network** and **Port**. Without an address of its own, it has that of its host. **Name for people** is what they type, if the address is a number.
+- **Reached from**: open to the internet, or only inside, and **Through** which proxy.
+- For a share, the storage it **Is on**, and its size.
 - **Looked after by**: who to ask.
 - **Its data**, **Kept on** and **Backed up by**. NexMap says when data is kept and nothing copies it.
 - **How to start it**, version, status and notes.

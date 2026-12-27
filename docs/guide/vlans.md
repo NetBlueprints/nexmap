@@ -7,6 +7,7 @@ A VLAN splits one physical network into separate ones, such as staff and guests 
 1. Open **VLANs** below the drawing.
 2. Choose **Add a VLAN**. It gets the next round number.
 3. Click the number or the name to change it. Notes are optional.
+4. Under **May reach**, you can say where its devices get to, such as `SERVERS, internet` or `nothing`. `THINGS (Home Assistant)` means only that. NexMap does not check it against your firewall. The [sheet](sheet.md) shows it, and works out who is let in.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/vlans-dark.webp"><img src="images/vlans-light.webp" alt="The VLANs panel: four VLANs with their colours, names, and how many links and ports use each"></picture>
 
@@ -34,7 +35,7 @@ You can select many links and change them together. With only devices selected, 
 
 ## Say which VLAN a port is on
 
-In a device's **Ports**, type the VLAN's number in the row. The port of a switch then decides which subnet an address for the device behind it comes from.
+In a device's **Ports**, type the VLAN's number in the row. If the port carries more, open its details and list them under **Tagged VLANs**. The port of a switch then decides which subnet an address for the device behind it comes from.
 
 ## Give a subnet its VLAN
 

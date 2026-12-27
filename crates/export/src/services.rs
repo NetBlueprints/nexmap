@@ -881,6 +881,22 @@ pub(crate) fn list(document: &Document) -> Vec<Vec<String>> {
         .collect()
 }
 
+/// From where each service is reached, where anybody has said so.
+pub(crate) fn reached(document: &Document) -> Vec<Vec<String>> {
+    let names = Names::new(document);
+    let rows = document.services.iter().filter(|s| s.reach.is_some() || s.public_name.is_some()).map(|s| {
+        let from = match &s.reach {
+            Some(nexmap_model::Reach::Open) => "The internet",
+            Some(nexmap_model::Reach::Inside) => "Only inside",
+            _ => "Not written down",
+        };
+        let through = s.through_id.as_ref().and_then(|id| document.services.get(id.as_str()));
+        let through = through.map(|t| names.name(t)).unwrap_or_default();
+        vec![names.name(s), s.public_name.clone().unwrap_or_default(), from.to_owned(), through]
+    });
+    rows.collect()
+}
+
 /// What somebody has to know to look after each service, where any of it is written down.
 pub(crate) fn care(document: &Document) -> Vec<Vec<String>> {
     let names = Names::new(document);

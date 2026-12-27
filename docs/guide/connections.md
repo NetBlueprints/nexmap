@@ -35,6 +35,8 @@ Click a link to select it. The inspector shows its details.
 | Details | **Native VLAN** | The VLAN that a trunk carries without a number. |
 | | **Port channel** | The same name on several links between two devices bundles them. |
 | | **Circuit** | The provider's number for the line. |
+| | **Speed down**, **Speed up** | Of a line from outside, if they differ. |
+| | **Power over the cable** | It feeds what is at its end, which stops with the switch. |
 
 ## Ports that need something in between
 

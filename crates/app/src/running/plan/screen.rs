@@ -580,6 +580,15 @@ impl Plan {
             })
             .child(
                 way(
+                    "plan-way-type",
+                    Icon::Keyboard,
+                    "Type in what there is",
+                    "The whole of it as a list, a line for each thing",
+                )
+                .on_click(cx.listener(|_, _, window, cx| window.dispatch_action(Box::new(act::TypeIn), cx))),
+            )
+            .child(
+                way(
                     "plan-way-compose",
                     Icon::Import,
                     "Paste a Compose file",
@@ -609,6 +618,7 @@ impl Plan {
 /// What can be done here that has no button of its own.
 fn more(menu: PopupMenu) -> PopupMenu {
     menu.min_w(px(240.))
+        .menu_with_icon("Type in what there is", icon(Icon::Keyboard), Box::new(act::TypeIn))
         .menu_with_icon("Paste a Compose file", icon(Icon::Import), Box::new(act::ReadCompose))
         .menu_with_icon("Add people", icon(Icon::People), Box::new(act::AddPeople))
         .menu_with_icon("Import", icon(Icon::Import), Box::new(crate::editor::Import))

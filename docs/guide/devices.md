@@ -42,6 +42,10 @@ Select it. The inspector shows what NexMap knows, in sections. Click a section's
 | | **Role** | What it is for, such as `core` or `guest`. [Rules](rules.md) go by it. |
 | Network | **Management address** | The address you reach it at. **Suggest** takes the next free one. |
 | Ports | | See [below](#ports). |
+| System and hardware | **Name in the network**, **System** | Such as `vault.lan` and Debian 13. |
+| | **Inside it** | A line for each thing: `32 GB DDR5`, `2x 2 TB NVMe`. |
+| | **Storage** | What it keeps data on: `Volume 1, RAID 5, 33 TB`. For servers and storage. |
+| | **Wi-Fi networks** | `Guests on VISITORS`, the name and its VLAN. For what gives Wi-Fi. |
 | Connections | | Its links. Click one to select it. |
 | Appearance | **Icon size**, **Name position** | How large it is drawn, and where its name stands. |
 | | **Layer**, **Locked in place** | See [Select, align and tidy](arranging.md). |
@@ -52,6 +56,8 @@ Select it. The inspector shows what NexMap knows, in sections. Click a section's
 | Description and notes | **Description**, **Notes** | Formatted text, and plain text. |
 
 At the top are two buttons, **Starter config** and **Labels**. Below them stand the findings about this device. Click one to go to the field it is about. **Rules** says which rules it breaks and which depend on it.
+
+If the notes plainly say something that has a field of its own, such as `16 GB`, the section offers it. **Keep** moves it there. Nothing is taken by itself.
 
 If something you type cannot be right, such as `10.0.0.300`, the field says what it expects.
 

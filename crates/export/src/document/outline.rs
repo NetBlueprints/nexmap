@@ -167,6 +167,7 @@ pub fn outline(document: &Document, stamp: impl Into<Stamp>) -> Outline {
             sections.extend(health(document, &points));
         }
         sections.extend(inventory(document));
+        sections.extend(inside(document));
         sections.extend(running(document));
         sections.extend(addresses(document));
         sections.extend(vlans(document));
@@ -369,6 +370,46 @@ fn inventory(document: &Document) -> Option<Section> {
     Some(section)
 }
 
+/// What each machine is made of, where anybody has written that down.
+fn inside(document: &Document) -> Option<Section> {
+    let joined =
+        |all: Vec<String>| all.into_iter().filter(|t| !t.trim().is_empty()).collect::<Vec<_>>().join("; ");
+    let net = |vlan: Option<i64>| {
+        let own = document.vlans.iter().find(|v| Some(v.vlan_id) == vlan);
+        own.map(|v| format!(" ({})", v.name))
+            .or_else(|| vlan.map(|v| format!(" (VLAN {v})")))
+            .unwrap_or_default()
+    };
+    let mut rows: Vec<Vec<String>> = document
+        .devices
+        .iter()
+        .map(|d| {
+            let pool = |p: &nexmap_model::Pool| {
+                let more = [filled(p.layout.as_deref()), filled(p.size.as_deref())];
+                std::iter::once(p.name.as_str())
+                    .chain(more.into_iter().flatten())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            vec![
+                display_name(d).to_owned(),
+                own(&d.hostname),
+                own(&d.system),
+                joined(d.hardware.iter().map(nexmap_model::Hardware::words).collect()),
+                joined(d.pools.iter().map(pool).collect()),
+                joined(d.wifi.iter().map(|w| format!("{}{}", w.name, net(w.vlan))).collect()),
+            ]
+        })
+        .filter(|r| r[1..].iter().any(|t| !t.is_empty()))
+        .collect();
+    if rows.is_empty() {
+        return None;
+    }
+    rows.sort_by(|a, b| natural(&a[0], &b[0]));
+    let titles = ["Device", "Name in the network", "System", "Inside it", "Storage", "Wi-Fi"];
+    Some(Section { table: Table::new(&titles, rows), ..Section::new("System and hardware") })
+}
+
 /// What runs on the machines, how to look after it, and what stops the most.
 fn running(document: &Document) -> Option<Section> {
     if document.services.is_empty() {
@@ -383,6 +424,14 @@ fn running(document: &Document) -> Option<Section> {
             intro: "Where the data is, how it is kept safe, and how to start the service again.".into(),
             table: Table::new(&["Service", "Data", "Backup", "How to start it", "Notes"], care),
             ..Section::new("Looking after it")
+        });
+    }
+    let reached = services::reached(document);
+    if !reached.is_empty() {
+        section.sections.push(Section {
+            intro: "From where each service can be reached, as far as anybody has said.".into(),
+            table: Table::new(&["Service", "Name for people", "Reached from", "Through"], reached),
+            ..Section::new("What can be reached")
         });
     }
     let people = services::people(document);
@@ -487,6 +536,7 @@ fn addresses(document: &Document) -> Option<Section> {
                             format!("{}%", (usage.fraction() * 100.).round()),
                         ]);
                     }
+                    None if s.cidr.trim().is_empty() => row.push("no range written down".into()),
                     None => row.push("not a valid subnet".into()),
                 }
                 row
@@ -494,6 +544,20 @@ fn addresses(document: &Document) -> Option<Section> {
             .collect();
         section.table =
             Table::new(&["Name", "Subnet", "Gateway", "VLAN", "Hosts", "Used", "Free", "Used %"], rows);
+    }
+    let words = |all: Option<&Vec<nexmap_model::MayReach>>| nexmap_running::typed::reach_words(document, all);
+    let vlans = document.vlans.iter().map(|v| (v.name.clone(), words(v.may_reach.as_ref())));
+    let others = document
+        .subnets
+        .iter()
+        .map(|s| (filled(s.name.as_deref()).unwrap_or(&s.cidr).to_owned(), words(s.may_reach.as_ref())));
+    let rules: Vec<Vec<String>> =
+        vlans.chain(others).filter(|r| !r.1.is_empty()).map(|(name, words)| vec![name, words]).collect();
+    if !rules.is_empty() {
+        section.sections.push(Section {
+            table: Table::new(&["Network", "May reach"], rules),
+            ..Section::new("What may reach what")
+        });
     }
     for ((s, _), list) in subnets.iter().zip(&inside).filter(|(_, l)| !l.is_empty()) {
         let title = match filled(s.name.as_deref()) {

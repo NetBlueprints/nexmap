@@ -258,6 +258,7 @@ These work where you say what runs on the machines.
 | Redo | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> or <kbd>Ctrl</kbd>+<kbd>Y</kbd> | <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> or <kbd>Cmd</kbd>+<kbd>Y</kbd> |
 | Add a service | <kbd>A</kbd> | <kbd>A</kbd> |
 | Add people | - | - |
+| Type in what there is | - | - |
 | Paste a Compose file | - | - |
 | What stops if…? | <kbd>W</kbd> | <kbd>W</kbd> |
 | Say that one thing needs another | <kbd>J</kbd> | <kbd>J</kbd> |

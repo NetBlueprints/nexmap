@@ -56,6 +56,12 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   devices as for a data hall: a small design gets large type, and a large one gets everything on
   the first page, with a card for each place or the racks in their rows, and then a page for each.
 - **Ask on the sheet what stops**, find a name or an address, and open what is counted.
+- **Type in what there is**: a whole network as a list, a line for each thing and further in for what
+  hangs on it or runs on it. What was understood stands beside it, and nothing is added before you say so.
+- **More to write down**, and all of it optional: what is inside a machine, its system and its storage, the
+  Wi-Fi names of an access point, what a network may reach, and from where a service is reached. The
+  sheet shows it, with what outsiders can reach.
+- If the notes of a device plainly say "16 GB" or name its system, NexMap offers to put it in its field.
 - **Print the sheet** on A3, A4 or Letter, or save it as a picture. It is in the documentation and the
   handoff package too.
 - **Its own short tour**, a way to start a project with it, and services and people in search.

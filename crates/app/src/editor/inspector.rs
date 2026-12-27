@@ -29,6 +29,7 @@ use super::{
     hardware::{HARDWARE, Hardware},
     ink::{CHOICES, Ink, vlan_ink},
     library::{art, described, look},
+    offers::offers,
     ports::port_path,
     rule_notes::RuleNotes,
     session::{Event, Session},
@@ -449,6 +450,7 @@ impl Inspector {
         ];
         out.push(self.section("Network", None, |_| network, cx));
         out.push(self.ports(device, window, cx));
+        out.push(self.made_of(device, window, cx));
         out.push(self.connections(device, &document, cx));
 
         let look = vec![
@@ -839,6 +841,30 @@ impl Inspector {
         choice("layer", "Layer", now, picks, cx, move |key, _, cx| {
             session.update(cx, |session, cx| session.move_to_layer(&Id::from(key.as_ref()), cx));
         })
+    }
+
+    /// What it runs, what is inside it, and whatever else a sheet says of a machine.
+    fn made_of(&self, device: &Device, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        use DeviceType::*;
+        let ids = std::slice::from_ref(&device.id);
+        let wifi = !device.wifi.is_empty()
+            || matches!(device.device_type, AccessPoint | WirelessController | Router | CellularRouter);
+        let storage = !device.pools.is_empty() || matches!(device.device_type, Nas | Storage | Server);
+        let mut all: Vec<AnyElement> = offers(&self.session, &device.id, cx).into_iter().collect();
+        all.push(
+            row()
+                .child(self.field(Field::Hostname, ids, window, cx))
+                .child(self.field(Field::System, ids, window, cx))
+                .into_any_element(),
+        );
+        all.push(self.field(Field::Inside, ids, window, cx));
+        if storage {
+            all.push(self.field(Field::Storage, ids, window, cx));
+        }
+        if wifi {
+            all.push(self.field(Field::WifiNames, ids, window, cx));
+        }
+        self.section("System and hardware", None, |_| all, cx)
     }
 
     fn lock_switch(&self, cx: &App) -> AnyElement {
@@ -1387,6 +1413,39 @@ impl Inspector {
                 .into_any_element(),
             self.field(Field::Circuit, ids, window, cx),
         ];
+        let document = self.session.read(cx).document().clone();
+        let outside =
+            |id: &Id| document.devices.get(id.as_str()).is_some_and(|d| d.device_type == DeviceType::Isp);
+        let mut more = more;
+        if outside(&link.source_id)
+            || outside(&link.target_id)
+            || link.speed_down.is_some()
+            || link.speed_up.is_some()
+        {
+            more.push(
+                row()
+                    .child(self.field(Field::SpeedDown, ids, window, cx))
+                    .child(self.field(Field::SpeedUp, ids, window, cx))
+                    .into_any_element(),
+            );
+        }
+        let (session, id) = (self.session.clone(), link.id.clone());
+        more.push(
+            Switch::new("link-poe")
+                .small()
+                .checked(nexmap_engine::topology::carries_power(link))
+                .label("Power over the cable")
+                .on_change(move |on, _, cx| {
+                    let on = *on;
+                    session.update(cx, |session, cx| {
+                        session.edit("Power over the cable", cx, |document| {
+                            document.links.update(id.as_str(), |l| l.poe = Some(on));
+                        })
+                    });
+                    audio::play(Sound::Toggle, cx);
+                })
+                .into_any_element(),
+        );
         out.push(self.section("Details", None, |_| more, cx));
         out
     }

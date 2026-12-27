@@ -11,7 +11,9 @@ use gpui_kit::{
     *,
 };
 use nexmap_art::Icon;
-use nexmap_model::{DeviceType, Id, Lifecycle, Person, Protocol, Service, ServicePort, Target};
+use nexmap_model::{
+    DeviceType, Id, Lifecycle, Person, Protocol, Reach, Running, Service, ServicePort, Target,
+};
 use nexmap_running::plan::{self, Ask, Is, Key, Need, advice};
 use nexmap_services::{Group, find};
 
@@ -25,6 +27,7 @@ use crate::{
     audio::{self, Sound},
     editor::{
         fields::{Field, Pick, choice, field},
+        offers::offers,
         sprites::Finish,
     },
     home::pieces::{dot, icon_button},
@@ -862,6 +865,9 @@ impl Plan {
                 // An address is often a name, and long. It has the line to itself.
                 self.text(Field::ServiceAddress, &id, window, cx),
             )
+            .child(self.text(Field::ServicePublicName, &id, window, cx))
+            .child(self.reached(own, cx))
+            .children(self.share(own, window, cx))
             .child(self.text(Field::ServiceNetwork, &id, window, cx))
             .children(subnet)
             .children(ports)
@@ -886,6 +892,95 @@ impl Plan {
                 window,
                 cx,
             ))
+    }
+
+    /// From where it is reached, and through what where that is from outside.
+    fn reached(&self, own: &Service, cx: &mut Context<Self>) -> Div {
+        let id = own.id.clone();
+        let picks = vec![
+            Pick::new("", "Not said"),
+            Pick::new("open", "Open to the internet"),
+            Pick::new("inside", "Only inside"),
+        ];
+        let now = own.reach.as_ref().map(|r| r.as_str().to_owned()).unwrap_or_default();
+        let (view, service) = (cx.entity().downgrade(), id.clone());
+        let from = choice("plan-reach", "Reached from", Some(now.into()), picks, cx, move |key, _, cx| {
+            let reach = (!key.is_empty()).then(|| Reach::from(key.as_ref()));
+            let _ = view.update(cx, |this, cx| {
+                this.change("Reached from", cx, |d| {
+                    // One that is the only way in for others already is most likely this one's too.
+                    let others = d.services.iter().filter(|s| s.id != service);
+                    let mut doors: Vec<Id> = others.filter_map(|s| s.through_id.clone()).collect();
+                    doors.dedup();
+                    let door = match doors.as_slice() {
+                        [one] if *one != service => Some(one.clone()),
+                        _ => None,
+                    };
+                    d.services.update(service.as_str(), |s| {
+                        s.through_id = match reach {
+                            Some(Reach::Open) => s.through_id.take().or(door),
+                            _ => None,
+                        };
+                        s.reach = reach;
+                    });
+                    Ok(())
+                });
+            });
+        });
+        let through = (own.reach == Some(Reach::Open)).then(|| {
+            let document = self.document(cx);
+            // Proxies and tunnels first, as it is nearly always one of them.
+            let is_door = |s: &Service| {
+                let group = s.kind.as_deref().and_then(find).map(|k| k.group);
+                matches!(group, Some(Group::Web | Group::Network))
+            };
+            let mut all: Vec<&Service> = document.services.iter().filter(|s| s.id != own.id).collect();
+            all.sort_by_key(|s| !is_door(s));
+            let named = all.into_iter().take(200).map(|s| Pick::new(s.id.to_string(), s.name.clone()));
+            let picks = std::iter::once(Pick::new("", "Nothing, it is open itself")).chain(named).collect();
+            let now = own.through_id.as_ref().map(ToString::to_string).unwrap_or_default();
+            let (view, service) = (cx.entity().downgrade(), id.clone());
+            choice("plan-through", "Through", Some(now.into()), picks, cx, move |key, _, cx| {
+                let through = (!key.is_empty()).then(|| Id::from(key.as_ref()));
+                let _ = view.update(cx, |this, cx| {
+                    this.change("Reached through", cx, |d| {
+                        d.services.update(service.as_str(), |s| s.through_id = through);
+                        Ok(())
+                    });
+                });
+            })
+        });
+        div().flex().gap_2().child(from).children(through)
+    }
+
+    /// Which storage of its machine a share is on, and how large it is.
+    fn share(&self, own: &Service, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
+        let is_share = matches!(own.kind.as_deref(), Some("nfs-server" | "samba" | "iscsi-target"));
+        if !is_share && own.pool_id.is_none() {
+            return None;
+        }
+        let id = own.id.clone();
+        let document = self.document(cx);
+        let machine = Running::new(document).machine(&own.id).map(|d| d.id.clone());
+        let pools = machine.as_ref().and_then(|m| Some(document.devices.get(m.as_str())?.pools.as_slice()));
+        let picks: Vec<Pick> = std::iter::once(Pick::new("", "Not said"))
+            .chain(pools.unwrap_or_default().iter().map(|p| Pick::new(p.id.to_string(), p.name.clone())))
+            .collect();
+        let on = (picks.len() > 1).then(|| {
+            let now = own.pool_id.as_ref().map(ToString::to_string).unwrap_or_default();
+            let (view, service) = (cx.entity().downgrade(), id.clone());
+            choice("plan-pool", "Is on", Some(now.into()), picks, cx, move |key, _, cx| {
+                let pool = (!key.is_empty()).then(|| Id::from(key.as_ref()));
+                let _ = view.update(cx, |this, cx| {
+                    this.change("Storage", cx, |d| {
+                        d.services.update(service.as_str(), |s| s.pool_id = pool);
+                        Ok(())
+                    });
+                });
+            })
+        });
+        let size = self.text(Field::ServiceSize, &id, window, cx);
+        Some(div().flex().gap_2().children(on).child(size))
     }
 
     /// A value that is chosen from a list.
@@ -1358,7 +1453,14 @@ impl Plan {
         }
         let open = self.is_open("device");
         all.child(self.section("device", "Where it is", cx).when(open, |el| {
-            el.child(self.text(Field::Address, id, window, cx))
+            el.children(offers(&self.session, id, cx))
+                .child(self.text(Field::Address, id, window, cx))
+                .when(machine, |el| {
+                    el.child(self.text(Field::Hostname, id, window, cx))
+                        .child(self.text(Field::System, id, window, cx))
+                        .child(self.text(Field::Inside, id, window, cx))
+                        .child(self.text(Field::Storage, id, window, cx))
+                })
                 .child(self.text(Field::Notes, id, window, cx))
                 .child(Self::quiet("The rest is known where it is drawn: on the diagram or in its rack.", cx))
         }))
