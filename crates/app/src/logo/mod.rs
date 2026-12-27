@@ -229,7 +229,8 @@ mod tests {
         let picture = kestrel().light.unwrap().href;
         let needle = &picture.as_bytes()[40..120];
         let mut found = Vec::new();
-        let mut folders = vec![folder.path().to_owned()];
+        // Some systems have two names for the folder of things that do not last.
+        let mut folders = vec![dunce::canonicalize(folder.path()).unwrap()];
         while let Some(next) = folders.pop() {
             for entry in std::fs::read_dir(next).unwrap() {
                 let path = entry.unwrap().path();

@@ -51,8 +51,9 @@ pub const MAX_SIDE: u32 = 16_384;
 pub const LONGEST: u32 = 2048;
 /// The most one picture takes in a design, in bytes before they are written as text.
 pub const MOST_KEPT: usize = 512 * 1024;
-/// A picture that takes longer than this is given up on.
-pub const PATIENCE: Duration = Duration::from_secs(10);
+/// A picture that takes longer than this is given up on. A build that is not optimised is many
+/// times slower.
+pub const PATIENCE: Duration = Duration::from_secs(if cfg!(debug_assertions) { 60 } else { 10 });
 
 /// Why a file cannot be used, in words for a person.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
