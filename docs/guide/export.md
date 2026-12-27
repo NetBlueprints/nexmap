@@ -94,6 +94,8 @@ If your design has [rules](rules.md), they follow with whether each is kept.
 
 One web page that anyone can open, pan, zoom and search, without NexMap and without a connection. Click a device to see its address, model and links. Serial numbers, notes and prices are not in it.
 
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/phone-dark.webp"><img src="images/phone-light.webp" alt="The page on a phone, three times: the top of the sheet, a search that finds a service and the machine it runs on, and a list where ten services are struck through because the file server is off"></picture>
+
 The page also has the [sheet](sheet.md) in one column, and shows it first on a phone. Find a name, an address or a port at the top. Tap anything, and then **What stops without it?** to see on the same page what goes with it. It all works without a connection. Without **Names and labels**, or if you export only a part, the sheet is left out.
 
 ### Documentation

@@ -69,7 +69,7 @@ body.read{grid-template:auto minmax(0,1fr)/minmax(0,1fr)}
 .card,.net{border:1px solid var(--edge);border-radius:6px;padding:10px 12px;margin:0 0 12px}
 #sheet .net{display:block;border-top:4px solid var(--edge);padding:8px 12px}
 .row{display:flex;gap:10px}
-.rule{display:grid;grid-template-columns:76px minmax(0,1fr);margin-top:4px}
+.rule{display:grid;grid-template-columns:86px minmax(0,1fr);margin-top:4px}
 .go{display:inline-block;margin:0 4px 3px 0;padding:0 6px;border-radius:3px;background:var(--wash)}
 summary{cursor:pointer;padding:7px 0;font-weight:600}
 summary .quiet{font-weight:400;float:right}
