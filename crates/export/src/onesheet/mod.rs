@@ -134,6 +134,30 @@ pub fn best_paper(document: &Document) -> Paper {
 }
 
 /// Whether there is anything to show.
+/// The device in whose notes stands what to do when something goes wrong, and whether anybody has
+/// written it yet.
+pub fn help(document: &Document) -> Option<(Id, bool)> {
+    let facts = Facts::read(document);
+    let (first, said) = lay::what_to_do(&facts);
+    let at = said.first().map(|(g, _)| *g).or(first)?;
+    Some((facts.gear[at].id.clone(), !said.is_empty()))
+}
+
+/// Writes it there, before what the notes say already.
+pub fn write_help(document: &mut Document, id: &Id, words: &str) {
+    let words: Vec<&str> = words.split_whitespace().collect();
+    if words.is_empty() {
+        return;
+    }
+    let line = format!("{} {}", lay::IF_WRONG, words.join(" "));
+    document.devices.update(id.as_str(), |d| {
+        d.notes = Some(match d.notes.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
+            Some(notes) => format!("{line}\n{notes}"),
+            None => line,
+        });
+    });
+}
+
 pub fn is_empty(document: &Document) -> bool {
     document.devices.is_empty() && document.services.is_empty()
 }

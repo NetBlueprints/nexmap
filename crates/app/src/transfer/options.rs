@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use gpui_kit::{
-    component::{ActiveTheme as _, Sizable as _, button::Button, input::Input},
+    component::{ActiveTheme as _, Disableable as _, Sizable as _, button::Button, input::Input},
     prelude::FluentBuilder as _,
     *,
 };
@@ -47,7 +47,31 @@ impl ExportWindow {
         if kind == Kind::Labels && self.choices.label.stock == StockPick::Own {
             self.ensure_own(window, cx);
         }
+        if kind == Kind::Sheet {
+            self.ensure_help(window, cx);
+        }
         let c = &self.choices;
+        // From the racks one gets the racks. Whoever wants it all is told where that is.
+        if matches!(kind, Kind::RackDrawing | Kind::InstallPacket)
+            && (self.design.is_drawn() || !self.design.services.is_empty())
+        {
+            let own = div()
+                .debug_selector(|| "export-racks-only".into())
+                .flex()
+                .flex_col()
+                .items_start()
+                .gap_1p5()
+                .child(quiet("Only the racks are in it. The Sheet has the network and what runs on it.", cx))
+                .child(
+                    Button::new("export-whole")
+                        .debug_selector(|| "export-whole".into())
+                        .outline()
+                        .small()
+                        .label("Take the whole design")
+                        .on_click(cx.listener(|this, _, _, cx| this.choose(Kind::Sheet, cx))),
+                );
+            out.push(field("What is in it", own, cx).into_any_element());
+        }
         if self.is_example {
             let words = "The addresses in it are those of the example, and not yours.";
             let own = div()
@@ -134,6 +158,9 @@ impl ExportWindow {
                 );
             }
             _ => {}
+        }
+        if kind == Kind::Sheet {
+            out.extend(self.render_help(cx));
         }
         if kind.reach() != Cut::Whole {
             out.push(self.render_reach(cx));
@@ -282,6 +309,36 @@ impl ExportWindow {
             _ => {}
         }
         out
+    }
+
+    /// What to do when something goes wrong, for whoever is there then.
+    fn render_help(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let ((id, written), input) = (self.help.as_ref()?, self.help_field.as_ref()?);
+        let device = self.design.devices.get(id.as_str())?;
+        let name = nexmap_engine::topology::display_name(device);
+        let own = if *written {
+            let words = format!("What to do, and whom to call, is on it. It stands in the notes of {name}.");
+            quiet(words, cx).debug_selector(|| "export-help-done".into())
+        } else {
+            div()
+                .debug_selector(|| "export-help".into())
+                .flex()
+                .flex_col()
+                .items_start()
+                .gap_1p5()
+                .child(quiet("What to do, and whom to call? It goes on the sheet.", cx))
+                .child(Input::new(input).small().aria_label("If something goes wrong"))
+                .child(
+                    Button::new("export-write-help")
+                        .debug_selector(|| "export-write-help".into())
+                        .outline()
+                        .small()
+                        .label("Write it on the sheet")
+                        .disabled(input.read(cx).value().trim().is_empty())
+                        .on_click(cx.listener(|this, _, _, cx| this.write_help(cx))),
+                )
+        };
+        Some(field("If something goes wrong", own, cx).into_any_element())
     }
 
     /// The switch for the logo, where there is one. What was chosen is remembered.

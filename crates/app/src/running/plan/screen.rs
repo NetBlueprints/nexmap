@@ -464,12 +464,6 @@ impl Plan {
         let count = |n: usize, one: &str, more: &str| format!("{n} {}", if n == 1 { one } else { more });
         let services = self.design.count(|i| *i == Is::Service);
         let hosts = self.design.count(|i| *i == Is::Host);
-        let machines = self
-            .design
-            .things
-            .iter()
-            .filter(|t| matches!(t.is, Is::Machine(_)) && t.key.device().is_some())
-            .count();
         let mark = |tone: Tone, text: SharedString| {
             div().flex().items_center().gap_1p5().child(dot(tone.colour(cx), 6.)).child(text)
         };
@@ -492,7 +486,7 @@ impl Plan {
                 "{} · {} · {}",
                 count(services, "service", "services"),
                 count(hosts, "host", "hosts"),
-                count(machines, "machine", "machines")
+                count(self.document(cx).devices.len(), "device", "devices")
             )))
     }
 

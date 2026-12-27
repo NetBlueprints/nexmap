@@ -45,6 +45,11 @@ use crate::{
 /// The most ports or devices listed at once.
 const LONGEST: usize = 200;
 
+/// The heading of a list, with how many it has and how many of them are shown.
+fn listed(name: &str, all: usize) -> String {
+    if all > LONGEST { format!("{name} · {LONGEST} of {all}") } else { format!("{name} · {all}") }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Target {
     #[default]
@@ -819,7 +824,7 @@ impl RackDesigner {
             )
             .child(self.render_notes(id, cx))
             .child(
-                section(format!("Gear · {}", gear.len()), cx)
+                section(listed("Gear", gear.len()), cx)
                     .when(gear.is_empty(), |el| {
                         el.child(
                             div()
@@ -1652,8 +1657,8 @@ impl RackDesigner {
                     .children(self.field(Field::Owner, "Owner", cx))
                     .children(self.field(Field::FirstTag, "Asset tags, counting from", cx)),
             )
-            .child(section("Selected", cx).child(div().flex().flex_col().mx(px(-8.)).children(
-                devices.into_iter().take(LONGEST).map(|d| {
+            .child(section(listed("Selected", devices.len()), cx).child(
+                div().flex().flex_col().mx(px(-8.)).children(devices.into_iter().take(LONGEST).map(|d| {
                     let id = d.id.clone();
                     row(key("rack-several", element_name(&d.id)), d.name.clone(), false, cx)
                         .child(div().flex_1().min_w_0().truncate().text_sm().child(d.name.clone()))
@@ -1665,8 +1670,8 @@ impl RackDesigner {
                                 .child(if d.ru.is_some() { Slot::of(&d).units() } else { "–".into() }),
                         )
                         .on_click(cx.listener(move |this, _, _, cx| this.reveal(&id, cx)))
-                }),
-            )))
+                })),
+            ))
             .child(
                 div()
                     .flex()

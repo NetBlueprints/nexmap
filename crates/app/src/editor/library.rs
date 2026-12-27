@@ -797,7 +797,11 @@ impl Render for Library {
                 palette = palette.child(self.tiles(&types, window, cx));
             }
             if !looks.is_empty() {
-                palette = palette.child(div().px_1().pt_2().child(eyebrow("Looks", cx)));
+                let title = match looks.len() {
+                    all if all > MOST_LOOKS => format!("Looks · {MOST_LOOKS} of {all}"),
+                    _ => "Looks".to_owned(),
+                };
+                palette = palette.child(div().px_1().pt_2().child(eyebrow(title, cx)));
                 let squares: Vec<AnyElement> = looks
                     .into_iter()
                     .take(MOST_LOOKS)

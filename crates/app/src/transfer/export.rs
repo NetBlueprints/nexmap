@@ -60,6 +60,8 @@ pub enum ExportEvent {
     },
     Copied(SharedString),
     Password,
+    /// Write what to do when something goes wrong in the notes of this device.
+    WriteHelp(Id, SharedString),
     /// Take the addresses of a template out of the design, and not only out of this file.
     TakeOutExamples,
     Close,
@@ -102,6 +104,9 @@ pub struct ExportWindow {
     view: Option<Result<View, SharedString>>,
     /// Its addresses are still those of the template that it began with.
     pub(super) is_example: bool,
+    /// Whose notes say what to do when something goes wrong, and whether they do.
+    pub(super) help: Option<(Id, bool)>,
+    pub(super) help_field: Option<Entity<InputState>>,
     /// Where something in the design looks like a password.
     pub(super) secrets: Vec<SharedString>,
     /// How many pages the Sheet has on each paper, as far as it is known.
@@ -193,6 +198,8 @@ impl ExportWindow {
             selected,
             view: None,
             is_example: false,
+            help: None,
+            help_field: None,
             secrets: Vec::new(),
             sheet_pages: Vec::new(),
             drawn: None,
@@ -225,12 +232,13 @@ impl ExportWindow {
         this.is_example = !templates::example_addresses(&this.design).0.is_empty();
         let design = this.design.clone();
         let found = cx.background_spawn(async move {
-            design.secrets(Care::Strict).iter().map(|p| p.to_string().into()).collect()
+            let help = nexmap_export::onesheet::help(&design);
+            (design.secrets(Care::Strict).iter().map(|p| p.to_string().into()).collect(), help)
         });
         cx.spawn(async move |this, cx| {
-            let found: Vec<SharedString> = found.await;
+            let (found, help): (Vec<SharedString>, _) = found.await;
             let _ = this.update(cx, |this, cx| {
-                this.secrets = found;
+                (this.secrets, this.help) = (found, help);
                 cx.notify();
             });
         })
@@ -493,6 +501,35 @@ impl ExportWindow {
         templates::take_out_examples(&mut self.design);
         self.is_example = false;
         cx.emit(ExportEvent::TakeOutExamples);
+        self.view = None;
+        self.refresh(cx);
+    }
+
+    /// A field for what to do when something goes wrong.
+    pub(super) fn ensure_help(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.help_field.is_some() {
+            return;
+        }
+        let field = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Restart the router. Then call Marie, 555 0100")
+        });
+        self._own.push(cx.subscribe(&field, |this, _, event: &InputEvent, cx| match event {
+            InputEvent::PressEnter { .. } => this.write_help(cx),
+            InputEvent::Change => cx.notify(),
+            _ => {}
+        }));
+        self.help_field = Some(field);
+    }
+
+    /// Writes it on the Sheet, here and in the design.
+    pub(super) fn write_help(&mut self, cx: &mut Context<Self>) {
+        let words = self.help_field.as_ref().map(|f| f.read(cx).value().trim().to_owned());
+        let (Some(words), Some((id, false))) = (words.filter(|w| !w.is_empty()), self.help.clone()) else {
+            return;
+        };
+        nexmap_export::onesheet::write_help(&mut self.design, &id, &words);
+        self.help = Some((id.clone(), true));
+        cx.emit(ExportEvent::WriteHelp(id, words.into()));
         self.view = None;
         self.refresh(cx);
     }

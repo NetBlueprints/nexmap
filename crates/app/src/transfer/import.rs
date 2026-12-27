@@ -712,7 +712,7 @@ impl ImportWindow {
         let typed = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| match event {
             InputEvent::Change => cx.notify(),
             InputEvent::PressEnter { .. } => {
-                if let Some((id, _)) = this.offers(cx).into_iter().next() {
+                if let Some((id, _)) = this.offers(cx).0.into_iter().next() {
                     this.settle_match(Target::Existing(id), window, cx);
                 }
             }
@@ -742,8 +742,9 @@ impl ImportWindow {
         );
     }
 
-    fn offers(&self, cx: &App) -> Vec<(Id, SharedString)> {
-        let Some(matching) = &self.matching else { return Vec::new() };
+    /// The devices of the design that fit what is typed, and how many there are.
+    fn offers(&self, cx: &App) -> (Vec<(Id, SharedString)>, usize) {
+        let Some(matching) = &self.matching else { return (Vec::new(), 0) };
         let typed = matching.input.read(cx).value().trim().to_lowercase();
         let named = self.design.devices.iter().filter_map(|d| {
             let name = nexmap_engine::topology::display_name(d);
@@ -752,7 +753,10 @@ impl ImportWindow {
                 || d.management_ip.as_deref().is_some_and(|ip| ip.starts_with(&typed));
             found.then(|| (d.id.clone(), SharedString::from(name.to_owned())))
         });
-        named.take(OFFERED).collect()
+        let mut named: Vec<_> = named.collect();
+        let all = named.len();
+        named.truncate(OFFERED);
+        (named, all)
     }
 
     /// Whether Escape was for something inside this window.
@@ -1321,6 +1325,8 @@ impl ImportWindow {
             )
             .child(quiet(speaker.how, cx).when(unclear, |el| el.text_color(Tone::Warning.colour(cx))))
             .children(looking.map(|matching| {
+                let (offered, all) = self.offers(cx);
+                let more = crate::ui::cut_short(offered.len(), all);
                 div()
                     .p_2()
                     .flex()
@@ -1330,7 +1336,7 @@ impl ImportWindow {
                     .border_1()
                     .border_color(theme.border)
                     .child(TextField::new(&matching.input).small().aria_label("Find a device"))
-                    .children(self.offers(cx).into_iter().map(|(id, name)| {
+                    .children(offered.into_iter().map(|(id, name)| {
                         div()
                             .id(key("offer", &id))
                             .role(Role::Button)
@@ -1349,6 +1355,7 @@ impl ImportWindow {
                                 this.settle_match(Target::Existing(id.clone()), window, cx);
                             }))
                     }))
+                    .children(more.map(|words| quiet(words, cx).px_2()))
             }))
     }
 

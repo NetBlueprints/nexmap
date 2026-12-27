@@ -286,6 +286,16 @@ impl Transfer {
                     );
                 }
                 ExportEvent::Password => this.password(window, cx),
+                ExportEvent::WriteHelp(id, words) => {
+                    let Some(place) = &this.place else { return };
+                    let (id, words) = (id.clone(), words.clone());
+                    place.session.update(cx, |s, cx| {
+                        s.edit("Write what to do", cx, |d| {
+                            nexmap_export::onesheet::write_help(d, &id, &words);
+                        })
+                    });
+                    audio::play(Sound::Success, cx);
+                }
                 ExportEvent::TakeOutExamples => {
                     let Some(place) = &this.place else { return };
                     place.session.update(cx, |s, cx| {

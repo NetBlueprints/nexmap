@@ -143,11 +143,19 @@ impl Plan {
     }
 
     fn choices(&self, cx: &App) -> Vec<Choice> {
-        let Some(picking) = &self.picking else { return Vec::new() };
+        self.offered(cx).0
+    }
+
+    /// The lines of the list, and how many there would be.
+    fn offered(&self, cx: &App) -> (Vec<Choice>, usize) {
+        let Some(picking) = &self.picking else { return (Vec::new(), 0) };
         let text = picking.typed.read(cx).value().trim().to_owned();
         let typed = text.to_lowercase();
         if let Purpose::Kind(_) = picking.purpose {
-            return search(&text, SHOWN).into_iter().map(Choice::Kind).collect();
+            let mut found = search(&text, usize::MAX);
+            let all = found.len();
+            found.truncate(SHOWN);
+            return (found.into_iter().map(Choice::Kind).collect(), all);
         }
         let document = self.document(cx);
         if let Purpose::Outlet(device, source) = &picking.purpose {
@@ -159,10 +167,11 @@ impl Plan {
             let all = plan::outlets(document, source).into_iter();
             let free = all.filter(|(_, _, has)| has.as_ref().is_none_or(|has| has == device));
             let fits = free.filter(|(_, name, _)| name.to_lowercase().contains(&typed));
-            return fits
-                .take(SHOWN * 2)
-                .map(|(id, own, has)| Choice::Outlet(id, own, has.as_ref().and_then(name)))
-                .collect();
+            let mut found: Vec<Choice> =
+                fits.map(|(id, own, has)| Choice::Outlet(id, own, has.as_ref().and_then(name))).collect();
+            let all = found.len();
+            found.truncate(SHOWN * 2);
+            return (found, all);
         }
         let things = &self.design.things;
         let service = |id: &Id| document.services.get(id.as_str());
@@ -268,13 +277,14 @@ impl Plan {
             .filter(|i| fits(*i))
             .collect();
         found.sort_by_cached_key(rank);
+        let all = found.len();
         let mut out: Vec<Choice> = found.into_iter().take(SHOWN).map(Choice::Thing).collect();
         let people = matches!(picking.purpose, Purpose::Keeper(_) | Purpose::UsedBy(_) | Purpose::Team(_));
         let known = document.people.iter().any(|p| p.name.trim().to_lowercase() == typed);
         if people && !typed.is_empty() && !known {
             out.push(Choice::Somebody(text));
         }
-        out
+        (out, all)
     }
 
     fn take(&mut self, choice: Choice, window: &mut Window, cx: &mut Context<Self>) {
@@ -402,7 +412,8 @@ impl Plan {
     /// The list, where it was asked for.
     pub(super) fn picker(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
         let picking = self.picking.as_ref()?;
-        let choices = self.choices(cx);
+        let (choices, all) = self.offered(cx);
+        let listed = choices.iter().filter(|c| !matches!(c, Choice::Somebody(_))).count();
         let theme = cx.theme();
         let (accent, muted, border) = (theme.accent, theme.muted_foreground, theme.border);
         let at = picking.at.min(choices.len().saturating_sub(1));
@@ -502,6 +513,15 @@ impl Plan {
                         .flex_col()
                         .when(!empty, |el| el.pt_1().border_t_1().border_color(border))
                         .children(rows)
+                        .children(crate::ui::cut_short(listed, all).map(|words| {
+                            div()
+                                .debug_selector(|| "plan-pick-more".into())
+                                .px_2()
+                                .py_1()
+                                .text_xs()
+                                .text_color(muted)
+                                .child(words)
+                        }))
                         .when(empty, |el| {
                             el.child(div().px_1().py_1().text_xs().text_color(muted).child(
                                 match (&picking.purpose, bare) {

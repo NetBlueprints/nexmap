@@ -30,6 +30,11 @@ pub fn eyebrow(text: impl Into<SharedString>, cx: &App) -> Div {
 }
 
 /// Names, numbers and dates that should line up.
+/// Beside a list that is cut short, so that nobody takes it for all there is.
+pub fn cut_short(shown: usize, all: usize) -> Option<String> {
+    (shown < all).then(|| format!("{shown} of {all}. Type more of the name to find the rest."))
+}
+
 pub fn figures(text: impl Into<SharedString>) -> Div {
     div().font_family(MONO).text_xs().child(text.into())
 }

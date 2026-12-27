@@ -197,6 +197,8 @@ pub struct Battery {
 #[derive(Clone, Debug)]
 pub struct Facts {
     pub design: Arc<Design>,
+    /// How many devices there are, counted as everywhere else.
+    pub devices: usize,
     pub nets: Vec<Net>,
     pub places: Vec<String>,
     /// For each place the one it is in at the top, such as a site.
@@ -592,6 +594,7 @@ impl Facts {
         }
         let mut facts = Self {
             design,
+            devices: document.devices.len(),
             nets,
             places,
             sites,

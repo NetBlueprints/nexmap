@@ -1032,6 +1032,55 @@ fn a_compose_file_can_be_dropped_on_the_field(cx: &mut TestAppContext) {
     assert_eq!(view.expect("the window").read_with(cx, |v, _| v.new_ones()), 16);
 }
 
+#[gpui_kit::test]
+fn what_to_do_can_be_written_where_the_sheet_is_exported(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, examples::home());
+    bench.shell.update_in(cx, |s, window, cx| s.turn_to(Side::Services, window, cx));
+    settle(cx);
+    bench.session(cx).update(cx, |s, cx| {
+        s.edit("Forget", cx, |d| {
+            for id in d.devices.ids().cloned().collect::<Vec<_>>() {
+                d.devices.update(id.as_str(), |d| d.notes = None);
+            }
+        })
+    });
+    press(cx, "secondary-shift-2");
+    settle(cx);
+    cx.update(|window, cx| window.dispatch_action(Box::new(nexmap_app::editor::Export), cx));
+    settle(cx);
+    settle(cx);
+    click(cx, "export-help");
+    cx.simulate_input("Call Marie, 555 0100");
+    press(cx, "enter");
+    assert!(bounds(cx, "export-help-done").is_some());
+    let notes: Vec<String> = bench.document(cx).devices.iter().filter_map(|d| d.notes.clone()).collect();
+    assert_eq!(notes, ["If something goes wrong: Call Marie, 555 0100"]);
+}
+
+#[gpui_kit::test]
+fn a_list_to_choose_from_says_when_it_is_cut_short(cx: &mut TestAppContext) {
+    let mut document = two_servers();
+    let layer = document.layers.at(0).unwrap().id.clone();
+    for i in 0..20 {
+        let device = Device::new(DeviceType::Server, 0., 0., layer.clone());
+        document.devices.insert(Device { name: format!("Box {i:02}"), ..device });
+    }
+    let service = nexmap_model::Service::new("Charts");
+    let id = service.id.clone();
+    document.services.insert(service);
+    let (bench, cx) = open(cx, document);
+    bench.shell.update_in(cx, |s, window, cx| s.turn_to(Side::Services, window, cx));
+    settle(cx);
+    bench.plan(cx).update(cx, |p, cx| p.reveal(&Key::Service(id), cx));
+    settle(cx);
+    press(cx, "m");
+    assert!(bounds(cx, "plan-pick-0").is_some(), "the list of machines");
+    assert!(bounds(cx, "plan-pick-more").is_some());
+    cx.simulate_input("Box 07");
+    settle(cx);
+    assert!(bounds(cx, "plan-pick-0").is_some() && bounds(cx, "plan-pick-more").is_none());
+}
+
 /// What is printed is not to look real when it is only the example.
 #[gpui_kit::test]
 fn the_addresses_of_an_example_are_offered_to_go_before_it_is_printed(cx: &mut TestAppContext) {

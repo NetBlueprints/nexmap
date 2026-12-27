@@ -282,6 +282,18 @@ fn escape_closes_the_import_window_whatever_it_shows(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn an_export_from_the_racks_says_that_it_is_only_them(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, racked());
+    bench.shell.update_in(cx, |s, window, cx| s.turn_to(Side::Racks, window, cx));
+    settle(cx);
+    press(cx, "secondary-e");
+    assert_eq!(bench.exporting(cx).read_with(cx, |v, _| v.choices().kind), Kind::RackDrawing);
+    click(cx, "export-whole");
+    assert_eq!(bench.exporting(cx).read_with(cx, |v, _| v.choices().kind), Kind::Sheet);
+    assert!(cx.debug_bounds("export-racks-only").is_none());
+}
+
+#[gpui_kit::test]
 fn a_name_without_its_ending_never_replaces_a_file_nobody_was_asked_about(cx: &mut TestAppContext) {
     let (bench, cx) = open(cx, office());
     fs::write(bench.out("Plan.svg"), "someone's own").unwrap();

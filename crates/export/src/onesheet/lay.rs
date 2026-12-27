@@ -420,9 +420,6 @@ impl<'a> Lay<'a> {
     /// What there is, in figures.
     pub fn counts(&self) -> Vec<(String, String)> {
         let f = self.f;
-        let is_way = |g: usize| f.ways.iter().any(|w| w.chain.first() == Some(&g));
-        let strip = |g: usize| matches!(f.gear[g].thing.map(|t| f.design.things[t].is), Some(Is::Strip(_)));
-        let machines = (0..f.gear.len()).filter(|g| !is_way(*g) && !strip(*g)).count();
         let services = f.design.count(|is| *is == Is::Service);
         let people = f.design.heads();
         let mut out = Vec::new();
@@ -436,7 +433,7 @@ impl<'a> Lay<'a> {
         if sites.len() > 1 {
             add(sites.len(), "site", "sites");
         }
-        add(machines, "device", "devices");
+        add(f.devices, "device", "devices");
         add(services, "service", "services");
         let open = (0..f.design.things.len()).filter(|t| self.is_open(*t) == Some(true)).count();
         add(open, "open to the internet", "open to the internet");
@@ -1250,19 +1247,7 @@ impl<'a> Lay<'a> {
 
     /// The things whose notes say what to do, the way in first, and what they say.
     fn what_to_do(&self) -> (Option<usize>, Vec<(usize, &'a str)>) {
-        let f = self.f;
-        let own = f.ways.iter().flat_map(|w| w.chain.iter().chain(&w.edges)).chain(f.bands.first());
-        let mut all: Vec<usize> = Vec::new();
-        for g in own.copied().chain(f.batteries.iter().map(|b| b.gear)) {
-            if !all.contains(&g) {
-                all.push(g);
-            }
-        }
-        let notes = |g: &usize| {
-            let g = *g;
-            f.gear[g].notes.iter().filter(|n| is_help(n)).map(move |n| (g, n.as_str()))
-        };
-        (all.first().copied(), all.iter().flat_map(notes).take(4).collect())
+        what_to_do(self.f)
     }
 
     /// What to do and whom to call, out of the notes of the way in and of the batteries. While
@@ -1277,8 +1262,8 @@ impl<'a> Lay<'a> {
         b.eyebrow(0., 9., "If something goes wrong", w);
         let mut y = 26.;
         for (g, note) in &said {
-            let words =
-                if said.len() > 1 { format!("{}: {note}", f.gear[*g].name) } else { (*note).to_owned() };
+            let note = note.strip_prefix(IF_WRONG).map_or(*note, str::trim);
+            let words = if said.len() > 1 { format!("{}: {note}", f.gear[*g].name) } else { note.to_owned() };
             y += b.lines((0., y), &words, w, 4, BODY, None) + 2.;
         }
         if said.is_empty() {
@@ -2438,6 +2423,26 @@ impl Lay<'_> {
         }
         y + 6.
     }
+}
+
+/// How a line begins that was written in the export window. There it says so, and among the notes of
+/// a device it would not be known for what it is without.
+pub const IF_WRONG: &str = "If something goes wrong:";
+
+/// The things whose notes say what to do, the way in first, and what they say.
+pub(super) fn what_to_do(f: &Facts) -> (Option<usize>, Vec<(usize, &str)>) {
+    let own = f.ways.iter().flat_map(|w| w.chain.iter().chain(&w.edges)).chain(f.bands.first());
+    let mut all: Vec<usize> = Vec::new();
+    for g in own.copied().chain(f.batteries.iter().map(|b| b.gear)) {
+        if !all.contains(&g) {
+            all.push(g);
+        }
+    }
+    let notes = |g: &usize| {
+        let g = *g;
+        f.gear[g].notes.iter().filter(|n| is_help(n)).map(move |n| (g, n.as_str()))
+    };
+    (all.first().copied(), all.iter().flat_map(notes).take(4).collect())
 }
 
 /// Whether a note says what to do, and not only what something is.

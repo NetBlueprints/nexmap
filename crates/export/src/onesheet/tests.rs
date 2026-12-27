@@ -544,6 +544,36 @@ fn what_to_do_stands_once_in_its_own_place() {
 }
 
 #[test]
+fn what_is_written_from_the_export_window_stands_on_the_sheet() {
+    use nexmap_model::DeviceType;
+    let kinds = [(DeviceType::Isp, "Internet"), (DeviceType::Router, "box"), (DeviceType::EndUser, "till")];
+    let mut document = joined(&kinds, &[("Internet", "box"), ("box", "till")]);
+    document.devices.update("Internet", |d| d.notes = Some("Contract 4711".into()));
+    let (id, written) = super::help(&document).expect("the way in");
+    assert!(!written);
+    super::write_help(&mut document, &id, "  ");
+    assert_eq!(super::help(&document), Some((id.clone(), false)), "nothing is not an answer");
+    // Words that would not be known for what they are among other notes.
+    super::write_help(&mut document, &id, "Marie knows");
+    assert_eq!(super::help(&document), Some((id.clone(), true)));
+    let notes = document.devices.get(id.as_str()).unwrap().notes.clone().unwrap();
+    assert_eq!(notes, "If something goes wrong: Marie knows\nContract 4711");
+    let words = written_on(&laid(&document, Paper::A4));
+    assert!(words.contains(&"Marie knows".to_owned()), "once, and without the heading twice: {words:?}");
+    // The count at the top is the one that stands everywhere else.
+    assert!(words.contains(&"3".to_owned()) && words.contains(&"devices".to_owned()), "{words:?}");
+}
+
+/// Every text on the first page.
+fn written_on(made: &Made) -> Vec<String> {
+    let texts = made.sheet.pages[0].marks.iter().filter_map(|m| match &m.shape {
+        Shape::Text { text, .. } => Some(text.to_string()),
+        _ => None,
+    });
+    texts.collect()
+}
+
+#[test]
 fn a_site_is_counted_once_however_many_rooms_it_has() {
     use nexmap_model::DeviceType::Switch;
     let mut document = joined(&[(Switch, "a"), (Switch, "b"), (Switch, "c")], &[("a", "b"), ("b", "c")]);
