@@ -511,3 +511,113 @@ fn the_library_shows_and_filters_rack_designs_as_such(cx: &mut TestAppContext) {
     let used = work(rack, fleet.gear_in(rack.id.as_str())).used;
     assert_eq!(racks.shape.unwrap().units, used as u32, "as the rack designer counts them");
 }
+
+// ---------- what is typed is kept ----------
+
+/// The one design in the library, as its file has it.
+fn in_the_file(bench: &Bench, cx: &mut VisualTestContext) -> Document {
+    settle(cx);
+    let designs = bench._folder.path().join("designs");
+    let file = std::fs::read_dir(designs)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.extension().is_some_and(|e| e == "nexmap"))
+        .expect("a design on the disk");
+    nexmap_library::read_file(&file, None).unwrap()
+}
+
+/// Opens the racks with the cursor in the name of a device.
+fn in_a_name(bench: &Bench, project: &Id, cx: &mut VisualTestContext) -> Id {
+    bench.go(project, Then::Show, cx);
+    let device = bench.document(cx).devices.iter().find(|d| d.rack_id.is_some()).unwrap().id.clone();
+    let racks = bench.racks(cx);
+    racks.update(cx, |racks, cx| racks.reveal(&device, cx));
+    settle(cx);
+    cx.update(|window, cx| racks.update(cx, |racks, cx| racks.enter_name(window, cx)));
+    settle(cx);
+    press(cx, "secondary-a");
+    device
+}
+
+fn name_in(document: &Document, device: &Id) -> String {
+    document.devices.get(device.as_str()).unwrap().name.clone()
+}
+
+#[gpui_kit::test]
+fn a_name_still_being_typed_in_the_racks_is_saved_with_the_rest(cx: &mut TestAppContext) {
+    let mut id = Id::default();
+    let (bench, cx) = open(cx, |l| id = add(l, server_room()));
+    let device = in_a_name(&bench, &id, cx);
+    cx.simulate_input("Core one");
+    press(cx, "secondary-s");
+    assert_eq!(name_in(&in_the_file(&bench, cx), &device), "Core one");
+    // The cursor stays where it was, to go on typing.
+    cx.simulate_input(" b");
+    press(cx, "secondary-s");
+    assert_eq!(name_in(&in_the_file(&bench, cx), &device), "Core one b");
+}
+
+#[gpui_kit::test]
+fn a_name_still_being_typed_in_the_racks_outlives_leaving_the_design(cx: &mut TestAppContext) {
+    let (mut id, mut other) = (Id::default(), Id::default());
+    let (bench, cx) = open(cx, |l| {
+        id = add(l, server_room());
+        other = add(l, office());
+    });
+    for way in ["library", "another design"] {
+        let device = in_a_name(&bench, &id, cx);
+        cx.simulate_input(way);
+        match way {
+            "library" => bench.home(cx),
+            _ => bench.go(&other, Then::Show, cx),
+        }
+        bench.go(&id, Then::Show, cx);
+        assert_eq!(name_in(&bench.document(cx), &device), way);
+    }
+}
+
+#[gpui_kit::test]
+fn a_name_in_the_racks_is_stored_after_a_pause_without_disturbing_the_typing(cx: &mut TestAppContext) {
+    let mut id = Id::default();
+    let (bench, cx) = open(cx, |l| id = add(l, server_room()));
+    let device = in_a_name(&bench, &id, cx);
+    // A space at the end is on its way to the next word.
+    cx.simulate_input("Core ");
+    cx.executor().advance_clock(Duration::from_secs(1));
+    settle(cx);
+    assert_eq!(name_in(&bench.document(cx), &device), "Core");
+    cx.simulate_input("two");
+    cx.executor().advance_clock(Duration::from_secs(1));
+    settle(cx);
+    assert_eq!(name_in(&bench.document(cx), &device), "Core two");
+}
+
+#[gpui_kit::test]
+fn a_name_still_being_typed_on_the_diagram_is_saved_with_the_rest(cx: &mut TestAppContext) {
+    let mut id = Id::default();
+    let (bench, cx) = open(cx, |l| id = add(l, office()));
+    bench.go(&id, Then::Show, cx);
+    let device = bench.document(cx).devices.ids().next().cloned().unwrap();
+    let diagram = bench.shell.read_with(cx, |shell, _| shell.diagram()).unwrap();
+    let canvas = diagram.read_with(cx, |diagram, _| diagram.canvas().clone());
+    cx.update(|window, cx| canvas.update(cx, |canvas, cx| canvas.edit_text(&device, window, cx)));
+    settle(cx);
+    cx.simulate_input("Edge");
+    press(cx, "secondary-s");
+    assert_eq!(name_in(&in_the_file(&bench, cx), &device), "Edge");
+}
+
+#[gpui_kit::test]
+fn the_name_of_a_rack_still_being_typed_is_saved_with_the_rest(cx: &mut TestAppContext) {
+    let mut id = Id::default();
+    let (bench, cx) = open(cx, |l| id = add(l, rooms::empty_room()));
+    bench.go(&id, Then::Show, cx);
+    let racks = bench.racks(cx);
+    cx.update(|window, cx| racks.update(cx, |racks, cx| racks.rename(window, cx)));
+    settle(cx);
+    assert!(racks.read_with(cx, |racks, _| racks.is_naming()), "the field stands over the name");
+    cx.simulate_input("Rack nine");
+    press(cx, "secondary-s");
+    let saved = in_the_file(&bench, cx);
+    assert!(saved.racks.iter().any(|rack| rack.name == "Rack nine"));
+}

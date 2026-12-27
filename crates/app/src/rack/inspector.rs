@@ -1,6 +1,6 @@
 //! Details of whatever is chosen: a rack, a device, several devices or a cable.
 
-use std::collections::HashSet;
+use std::{collections::HashSet, time::Duration};
 
 use gpui_kit::{
     component::{
@@ -89,6 +89,30 @@ pub enum Field {
     Lift,
     AreaName,
     AreaNote,
+}
+
+/// How long somebody has to stop typing before what they typed is stored.
+const PAUSE: Duration = Duration::from_millis(700);
+
+impl Field {
+    /// Whether half of it can stand in the design for a moment, as half a word can and half a
+    /// figure cannot.
+    fn is_words(self) -> bool {
+        matches!(
+            self,
+            Self::Name
+                | Self::Role
+                | Self::Vendor
+                | Self::Model
+                | Self::Owner
+                | Self::AssetTag
+                | Self::Serial
+                | Self::Notes
+                | Self::Label
+                | Self::AreaName
+                | Self::AreaNote
+        )
+    }
 }
 
 struct Entry {
@@ -306,10 +330,10 @@ impl RackDesigner {
                     let hint = hint.to_owned();
                     let input =
                         cx.new(|cx| InputState::new(window, cx).placeholder(hint).default_value(value));
-                    let events = cx.subscribe(&input, move |this, _, event: &InputEvent, cx| {
-                        if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
-                            this.keep_fields(cx);
-                        }
+                    let events = cx.subscribe(&input, move |this, _, event: &InputEvent, cx| match event {
+                        InputEvent::Blur | InputEvent::PressEnter { .. } => this.keep_fields(cx),
+                        InputEvent::Change if field.is_words() => this.keep_soon(cx),
+                        _ => {}
                     });
                     Entry { field, input, known, _events: events }
                 })
@@ -321,8 +345,13 @@ impl RackDesigner {
             let now = self.stored(&self.fields.target, self.fields.entries[i].field);
             let entry = &mut self.fields.entries[i];
             if entry.known != now {
+                // Somebody is still at it, and a space at the end is on its way to a next word.
+                let typing = entry.input.read(cx).focus_handle(cx).is_focused(window)
+                    && entry.input.read(cx).value().trim() == now.as_str();
                 entry.known = now.clone();
-                entry.input.update(cx, |input, cx| input.set_value(now, window, cx));
+                if !typing {
+                    entry.input.update(cx, |input, cx| input.set_value(now, window, cx));
+                }
             }
         }
     }
@@ -335,6 +364,13 @@ impl RackDesigner {
         }
     }
 
+    /// Puts the cursor in the name field on show. Used by tests.
+    pub fn enter_name(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(entry) = self.fields.entries.iter().find(|e| e.field == Field::Name) {
+            entry.input.update(cx, |input, cx| input.focus(window, cx));
+        }
+    }
+
     /// Types how high a rack hangs, and leaves the field. Used by tests.
     pub fn type_height(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(entry) = self.fields.entries.iter().find(|e| e.field == Field::Lift) {
@@ -342,6 +378,39 @@ impl RackDesigner {
             entry.input.update(cx, |input, cx| input.set_value(text, window, cx));
         }
         self.keep_fields(cx);
+    }
+
+    /// Stores what stands in the fields, before the design is saved or left.
+    pub fn keep_typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.renaming.is_some() {
+            self.finish_naming(true, window, cx);
+        }
+        self.keep_fields(cx);
+    }
+
+    /// Stores words after a pause in typing, so that nothing is lost if the app stops. What cannot
+    /// be stored is not spoken of before the field is left.
+    fn keep_soon(&mut self, cx: &mut Context<Self>) {
+        self.pausing = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(PAUSE).await;
+            let _ = this.update(cx, |this, cx| {
+                let target = this.fields.target.clone();
+                if matches!(target, Target::Several(_)) {
+                    return;
+                }
+                for i in 0..this.fields.entries.len() {
+                    let entry = &this.fields.entries[i];
+                    let (field, value) = (entry.field, entry.input.read(cx).value().to_string());
+                    if field.is_words()
+                        && value != entry.known
+                        && value.trim() != entry.known
+                        && this.store(&target, field, &value, cx).is_ok()
+                    {
+                        this.fields.entries[i].known = value;
+                    }
+                }
+            });
+        });
     }
 
     /// Stores what has been typed since the fields were filled in.

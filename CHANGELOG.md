@@ -74,6 +74,19 @@ Your whole network on one page, what runs on it, and what helps most.
 - In an empty library, the third way to start no longer runs out of a window of usual size.
 - Moving about with hundreds of devices selected is two times as fast.
 
+## 0.6.1
+
+What you type in the racks is kept, also when you save or close in the middle of it.
+
+### Fixed
+
+- **Text in the details of a rack or its gear could be lost.** A name, a serial number or a note was only stored
+  when you pressed Enter or clicked somewhere else. If you typed and then saved with the keyboard,
+  closed the window or opened another design, the last field was left out, without a word. Now it
+  goes with the rest, and names and notes are also stored whenever you stop typing for a moment.
+- The same went for a name typed on the diagram itself, for the name of a rack or a room typed where it stands,
+  and for a task being renamed in the library.
+
 ## 0.6.0
 
 Tasks that finish themselves, and your logo on what you hand over.

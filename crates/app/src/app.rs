@@ -362,6 +362,7 @@ impl Shell {
 
     /// Opens another project, keeping what is not saved in this one.
     fn leave_for(&mut self, id: Id, then: Then, window: &mut Window, cx: &mut Context<Self>) {
+        self.keep_typed(window, cx);
         self.keep(cx);
         self.open_project(id, then, window, cx);
     }

@@ -108,6 +108,15 @@ impl Canvas {
         }
     }
 
+    /// Stores a name or a note that is still being typed on the drawing, before the design is saved
+    /// or left.
+    pub fn keep_typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.editing.is_some() {
+            self.finish_editing(true, cx);
+            self.focus.focus(window, cx);
+        }
+    }
+
     /// Keeps what was typed, or puts the old text back.
     pub(super) fn finish_editing(&mut self, keep: bool, cx: &mut Context<Self>) {
         let Some(editing) = self.editing.take() else { return };
