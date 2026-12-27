@@ -58,6 +58,8 @@ A picture that goes beyond this is not shown. NexMap says so in its place and in
 | What | Limit |
 | --- | --- |
 | NexText | 5 MB |
+| One paste into a note | 200 KB. A longer one is refused, and nothing of it goes in. |
+| Name of a room, a rack or an organisation | 120 letters while you type. A longer one from a file stays whole. |
 | Parts list | 2,000 lines, 1 MB, and 100 of one item |
 | Parts in one split of a subnet | 1,024 |
 | Cables followed through panels | 32 ports in a run |

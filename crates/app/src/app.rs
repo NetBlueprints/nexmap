@@ -146,6 +146,11 @@ impl Shell {
         }
     }
 
+    /// Whether the drawing on screen has the keyboard.
+    pub fn drawing_has_keys(&self, window: &Window, cx: &App) -> bool {
+        self.design().is_some_and(|design| design.focus_handle(cx).is_focused(window))
+    }
+
     /// Questions and the opening come first; nothing opens over them.
     pub(crate) fn is_busy(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         matches!(self.stage, Stage::Starting | Stage::Intro { .. })

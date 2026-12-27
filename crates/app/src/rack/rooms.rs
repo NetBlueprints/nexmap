@@ -40,7 +40,7 @@ use crate::{
     assets::icon,
     audio::{self, Sound},
     theme::{MONO, Signal},
-    ui::Tone,
+    ui::{Tone, name_field},
 };
 
 /// More rooms than this are chosen from a list that can be searched, not from a menu.
@@ -941,7 +941,7 @@ impl RackDesigner {
     /// the stage.
     pub(super) fn start_naming(&mut self, what: Named, window: &mut Window, cx: &mut Context<Self>) {
         let value = self.name_of(&what);
-        let input = cx.new(|cx| InputState::new(window, cx).default_value(value));
+        let input = cx.new(|cx| name_field(InputState::new(window, cx).default_value(value)));
         let in_place = self.dialog.is_none() && self.naming_place(&what).is_some();
         let events = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| match event {
             InputEvent::PressEnter { .. } => this.finish_naming(true, window, cx),
@@ -972,7 +972,7 @@ impl RackDesigner {
             (None, Some(Dialog::Name(form))) => (form.what.clone(), form.input.clone(), true),
             _ => return,
         };
-        let text: String = input.read(cx).value().trim().chars().take(120).collect();
+        let text = input.read(cx).value().trim().to_owned();
         if keep && text.is_empty() && own {
             return self.refuse("Type a name first.", cx);
         }

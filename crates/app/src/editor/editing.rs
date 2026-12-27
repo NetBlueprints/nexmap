@@ -63,6 +63,9 @@ impl Canvas {
                 let heard = cx.subscribe_in(&writer, window, |this, _, event, window, cx| match event {
                     WriterEvent::Changed => cx.notify(),
                     WriterEvent::Left => this.finish_editing(true, cx),
+                    WriterEvent::TooMuch => {
+                        this.session.update(cx, |session, cx| session.say(super::writer::too_much(), cx));
+                    }
                     // Undo takes the words back. Losing them to one key would be worse.
                     WriterEvent::Escaped => {
                         this.finish_editing(true, cx);

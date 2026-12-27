@@ -85,6 +85,9 @@ fn build(
         transfer.update(cx, |transfer, cx| {
             transfer.attach(session, project, cx);
             set(transfer, window, cx);
+            if let Some(view) = transfer.export_window().cloned() {
+                view.update(cx, |view, cx| view.as_ones_own(cx));
+            }
         });
         cx.new(|_| Scene { under: under.into(), transfer }).into()
     }

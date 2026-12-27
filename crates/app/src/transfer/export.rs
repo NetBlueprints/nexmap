@@ -919,6 +919,12 @@ impl Render for ExportWindow {
 
 #[cfg(feature = "frames")]
 impl ExportWindow {
+    /// The designs of the pictures are made from the examples, and stand for somebody's own.
+    pub(super) fn as_ones_own(&mut self, cx: &mut Context<Self>) {
+        self.is_example = false;
+        cx.notify();
+    }
+
     /// Stands still where a long job is under way, for a picture of it.
     pub(super) fn pretend_making(&mut self, cx: &mut Context<Self>) {
         let progress = Arc::new(Progress::default());

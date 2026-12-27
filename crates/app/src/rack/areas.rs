@@ -42,7 +42,7 @@ use crate::{
     audio::{self, Sound},
     editor::Viewport,
     theme::MONO,
-    ui::{Tone, eyebrow},
+    ui::{Tone, eyebrow, name_field},
 };
 
 /// More places than this are found in the Places panel instead.
@@ -681,7 +681,7 @@ impl RackDesigner {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder("Server room"));
+        let name = cx.new(|cx| name_field(InputState::new(window, cx).placeholder("Server room")));
         let events = cx.subscribe_in(&name, window, |this, _, event: &InputEvent, window, cx| match event {
             InputEvent::PressEnter { .. } => this.make_area(window, cx),
             InputEvent::Change => cx.notify(),
@@ -725,7 +725,7 @@ impl RackDesigner {
     /// Makes the area the open form describes.
     pub fn make_area(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(Dialog::Area(form)) = &self.dialog else { return };
-        let name = form.name.read(cx).value().trim().chars().take(120).collect::<String>();
+        let name = form.name.read(cx).value().trim().to_owned();
         if name.is_empty() {
             return self.refuse("Give the room a name first, such as Server room.", cx);
         }

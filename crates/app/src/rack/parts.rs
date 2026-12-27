@@ -40,7 +40,7 @@ use crate::{
     editor::{Event, Session, Viewport},
     overlay::{self, Dismissed},
     theme::{MONO, Signal},
-    ui::{Tone, eyebrow},
+    ui::{Tone, eyebrow, name_field},
 };
 
 /// Pointer travel before a press becomes a drag.
@@ -868,8 +868,10 @@ impl PartsEditor {
                         Field::Count => "24",
                     };
                     let value = known.clone();
-                    let input =
-                        cx.new(|cx| InputState::new(window, cx).placeholder(hint).default_value(value));
+                    let input = cx.new(|cx| {
+                        let input = InputState::new(window, cx).placeholder(hint).default_value(value);
+                        if field == Field::Layout { name_field(input) } else { input }
+                    });
                     let events = cx.subscribe(&input, move |this, _, event: &InputEvent, cx| {
                         if field != Field::Layout
                             && matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. })
@@ -1091,7 +1093,7 @@ impl PartsEditor {
             return self.warn("Give the template a name first.", cx);
         }
         let Some(mut layout) = self.layout_of(&Source::This, cx) else { return };
-        layout.name = name.chars().take(120).collect();
+        layout.name = name;
         // Its ports are their own things in the template, apart from those of this device.
         let ids: std::collections::HashMap<Id, Id> =
             layout.interfaces.iter().map(|p| (p.id.clone(), Id::new())).collect();

@@ -452,6 +452,47 @@ fn every_way_out_of_a_note_says_so(cx: &mut TestAppContext) {
     }
 }
 
+/// A note takes all of a paste or none of it, and says so.
+#[gpui_kit::test]
+fn a_paste_too_long_for_a_note_is_refused_whole(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, design());
+    cx.update(|window, _| window.activate_window());
+    let said = Rc::new(RefCell::new(String::new()));
+    let _heard = cx.update(|_, cx| {
+        let said = said.clone();
+        cx.subscribe(&bench.session, move |_, event: &editor::Event, _| {
+            if let editor::Event::Notice(notice) = event {
+                *said.borrow_mut() = notice.text.to_string();
+            }
+        })
+    });
+    let at = gpui_kit::point(px(650.), px(300.));
+    for (lines, all) in [(2_000, true), (20_000, false)] {
+        cx.simulate_mouse_move(at, None, Default::default());
+        cx.simulate_keystrokes("t");
+        cx.simulate_click(at, Default::default());
+        settle(cx);
+        cx.simulate_input("Before ");
+        let long = "a line of words\n".repeat(lines);
+        cx.write_to_clipboard(ClipboardItem::new_string(long.clone()));
+        cx.simulate_keystrokes("secondary-v");
+        cx.simulate_input("after");
+        cx.simulate_keystrokes("escape");
+        settle(cx);
+        let text = bench.session.read_with(cx, |s, _| {
+            nexmap_model::to_json(s.document()).unwrap().matches("a line of words").count()
+        });
+        assert_eq!(text, if all { lines } else { 0 });
+        assert_eq!(said.borrow().contains("nothing was pasted"), !all);
+        assert!(
+            bench
+                .session
+                .read_with(cx, |s, _| nexmap_model::to_json(s.document()).unwrap().contains("Before"))
+        );
+        bench.edit(cx, |d| d.objects.retain(|_| false));
+    }
+}
+
 #[gpui_kit::test]
 fn a_paste_into_a_note_is_never_cut(cx: &mut TestAppContext) {
     let (bench, cx) = open(cx, design());
