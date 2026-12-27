@@ -90,6 +90,7 @@ impl Shell {
             parts: document.devices.iter().flat_map(|d| &d.parts).filter(|p| !p.is_empty()).count(),
             failed: diagram.failures(cx),
             findings: diagram.analysis().read(cx).issues.len(),
+            logo: document.has_logo(),
             tasks: design.tasks.as_ref().map_or(0, |tasks| tasks.read(cx).index().tasks.len()),
             checks_open: diagram.panel().read(cx).is_open(Tab::Checks),
             parts_open: self.front.over().is_some_and(|view| view.downcast::<PartsEditor>().is_ok()),
@@ -329,6 +330,29 @@ pub(super) fn put_right(shell: &mut Shell, window: &mut Window, cx: Cx) {
     if let Some(diagram) = shell.diagram() {
         diagram.read(cx).panel().clone().update(cx, |panel, cx| panel.fix_first(cx));
     }
+}
+
+/// Nothing chosen and nothing below, so that the inspector shows the project.
+pub(super) fn show_project(shell: &mut Shell, window: &mut Window, cx: Cx) {
+    close_checks(shell, window, cx);
+    shell.choose(None, cx);
+    if let Some(diagram) = shell.diagram() {
+        diagram.update(cx, |diagram, cx| diagram.show_task(None, cx));
+    }
+}
+
+/// Gives the sample the logo of an organisation that does not exist.
+pub(super) fn give_logo(shell: &mut Shell, _: &mut Window, cx: Cx) {
+    let Stage::Design(design) = &shell.stage else { return };
+    let session = design.session.downgrade();
+    let made = cx.background_spawn(async { crate::logo::example() });
+    cx.spawn(async move |_, cx| {
+        let logos = made.await;
+        let _ = session.update(cx, |session, cx| {
+            session.edit("Add a logo", cx, |document| document.set_logos(&logos));
+        });
+    })
+    .detach();
 }
 
 pub(super) fn close_checks(shell: &mut Shell, window: &mut Window, cx: Cx) {

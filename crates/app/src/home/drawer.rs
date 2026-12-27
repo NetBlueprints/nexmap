@@ -1081,6 +1081,7 @@ impl Drawer {
                 }));
             Some(watch::ask(&task.id, words, vec![done, keep], cx))
         });
+        let below = below.or_else(|| Some(watch::ask(&task.id, watch::says(&task)?, Vec::new(), cx)));
         let muted = cx.theme().muted_foreground;
         let spark = Signal::of(cx).spark;
         let late = !done && task.due.is_some_and(|d| d < clock.today);

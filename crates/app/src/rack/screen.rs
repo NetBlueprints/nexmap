@@ -25,6 +25,7 @@ use crate::{
     tour::{mark, marked},
     transfer::{SafeCopy, SetPassword},
     ui::{Tone, eyebrow},
+    watch,
 };
 
 /// Below this width there is room for one side panel at a time.
@@ -683,7 +684,8 @@ impl Render for RackDesigner {
                                         } else {
                                             self.render_stage(cx).into_any_element()
                                         })
-                                        .child(self.render_floating(window, cx)),
+                                        .child(self.render_floating(window, cx))
+                                        .children(watch::over_the_drawing(self.task_note.as_ref())),
                                 )
                             })
                             .children(self.render_schedule(wide, short, cx)),

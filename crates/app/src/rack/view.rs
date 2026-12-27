@@ -44,7 +44,7 @@ use crate::{
     audio::{self, Sound},
     editor::{Event, Session, Viewport},
     ui::Tone,
-    watch::Watcher,
+    watch::{Note, Watcher},
 };
 
 /// Something the rest of the app takes care of.
@@ -225,6 +225,8 @@ pub struct RackDesigner {
     thought_of: Option<u64>,
     /// The tasks that go with the design.
     pub(super) tasks: Option<Entity<Watcher>>,
+    /// The word about a task that was just made or done.
+    pub(super) task_note: Option<Entity<Note>>,
     thinking: Task<()>,
 
     pub(super) camera: Rc<RefCell<Camera>>,
@@ -377,6 +379,7 @@ impl RackDesigner {
             work: None,
             thought_of: None,
             tasks: None,
+            task_note: None,
             thinking: Task::ready(()),
             camera: Rc::new(RefCell::new(Camera {
                 view: Viewport::default(),
@@ -627,6 +630,7 @@ impl RackDesigner {
     /// Shows which suggestions are in a task, and the tasks of a device.
     pub fn follow_tasks(&mut self, tasks: Entity<Watcher>, cx: &mut Context<Self>) {
         self._events.push(cx.observe(&tasks, |_, _, cx| cx.notify()));
+        self.task_note = Some(cx.new(|cx| Note::new(&tasks, cx)));
         self.tasks = Some(tasks);
         cx.notify();
     }

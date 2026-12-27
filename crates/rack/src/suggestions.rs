@@ -176,6 +176,8 @@ pub struct Suggestion {
     /// Where to look.
     pub rack: Option<Id>,
     pub objects: Vec<Id>,
+    /// What to do about it, for a task. Empty where there is nothing to do.
+    pub to_do: String,
     /// How many things it speaks for, which can be more than it points at.
     pub count: usize,
 }
@@ -190,33 +192,32 @@ impl Suggestion {
     pub fn is_about(&self, id: &Id) -> bool {
         self.id.contains(id.as_str())
     }
-
-    /// What there is to do, in words that stay true while the number goes down: the title
-    /// without the number, and with the rack that it means.
-    pub fn lasting_title(&self, document: &Document) -> String {
-        let device = || self.objects.first().and_then(|id| document.devices.get(id.as_str()));
-        let title = match (self.title.strip_prefix("1 device "), device()) {
-            (Some(rest), Some(device)) => format!("{} {rest}", device.name),
-            _ => match self.title.split_once(' ') {
-                Some(("1", rest)) => format!("A {rest}"),
-                Some((number, rest)) if number.parse::<usize>().is_ok() => capital(rest),
-                _ => match self.title.strip_suffix(&plural(self.count, "unit")) {
-                    Some(rest) => format!("{rest}some units"),
-                    None => self.title.clone(),
-                },
-            },
-        };
-        let rack = self.rack.as_ref().filter(|rack| self.is_about(rack));
-        match rack.and_then(|rack| document.racks.get(rack.as_str())) {
-            Some(rack) if !title.contains(&rack.name) => format!("{}: {title}", rack.name),
-            _ => title,
-        }
-    }
 }
 
-fn capital(text: &str) -> String {
-    let mut letters = text.chars();
-    letters.next().map_or_else(String::new, |first| first.to_uppercase().chain(letters).collect())
+/// A name, cut where it is too long for a line. Names can come from files, and be any length.
+pub fn short(name: &str) -> String {
+    const MOST: usize = 32;
+    let name = name.trim();
+    if name.chars().count() <= MOST {
+        return name.to_owned();
+    }
+    let cut: String = name.chars().take(MOST - 1).collect();
+    // Between two words, unless that would leave too little.
+    let cut = match cut.rsplit_once(' ') {
+        Some((words, _)) if words.chars().count() >= MOST / 2 => words,
+        _ => cut.trim_end(),
+    };
+    format!("{}…", cut.trim_end_matches([',', '-', ' ']))
+}
+
+/// "SW-1", "SW-1 and SW-2", or how many when they are more.
+pub fn names(names: &[String], many: &str) -> String {
+    match names {
+        [] => "it".into(),
+        [one] => short(one),
+        [one, two] => format!("{} and {}", short(one), short(two)),
+        more => format!("{} {many}", more.len()),
+    }
 }
 
 /// Whether that a suggestion is not there means that there is nothing to do. Some have
@@ -257,10 +258,11 @@ impl List {
         id: String,
         title: String,
         detail: String,
+        to_do: String,
     ) -> &mut Suggestion {
         let (fix, rack, objects) = (None, None, Vec::new());
         let at = self.0.len();
-        self.0.push(Suggestion { id, severity, topic, title, detail, fix, rack, objects, count: 1 });
+        self.0.push(Suggestion { id, severity, topic, title, detail, fix, rack, objects, to_do, count: 1 });
         &mut self.0[at]
     }
 }
@@ -284,7 +286,14 @@ pub(crate) fn suggest(
     in_focus(&mut list, fleet, reports, focus);
     if list.0.is_empty() {
         let detail = "There is nothing to suggest right now.".into();
-        list.add(Severity::Good, Topic::Capacity, "clean".into(), "The racks look sound".into(), detail);
+        list.add(
+            Severity::Good,
+            Topic::Capacity,
+            "clean".into(),
+            "The racks look sound".into(),
+            detail,
+            String::new(),
+        );
     }
     list.0.sort_by(|a, b| a.severity.cmp(&b.severity).then_with(|| a.title.cmp(&b.title)));
     list.0
@@ -292,6 +301,16 @@ pub(crate) fn suggest(
 
 fn is_are(count: usize, one: &str) -> String {
     format!("{} {}", plural(count, one), if count == 1 { "is" } else { "are" })
+}
+
+/// What to call some units.
+fn called(fleet: &Fleet, units: &[Id], many: &str) -> String {
+    names(&units.iter().map(|id| fleet.name(id).to_owned()).collect::<Vec<_>>(), many)
+}
+
+/// "a cable", or how many.
+fn cables(count: usize) -> String {
+    if count == 1 { "a cable".into() } else { format!("{count} cables") }
 }
 
 fn rack_name<'a>(fleet: &Fleet<'a>, id: &Id) -> &'a str {
@@ -326,6 +345,7 @@ fn capacity(list: &mut List, fleet: &Fleet, report: &RackReport) {
             format!("{what}-cap-{id}"),
             format!("{name} is over its {what} cap"),
             detail,
+            format!("Bring {} under its {what} cap", short(name)),
         )
         .rack = Some(id.clone());
     }
@@ -335,7 +355,14 @@ fn capacity(list: &mut List, fleet: &Fleet, report: &RackReport) {
             budget.weight_kg
         );
         let title = "What the wall can hold is not known".into();
-        let s = list.add(Severity::Info, Topic::Inventory, format!("wall-weight-{id}"), title, detail);
+        let s = list.add(
+            Severity::Info,
+            Topic::Inventory,
+            format!("wall-weight-{id}"),
+            title,
+            detail,
+            format!("Find out how much weight the wall holds for {}", short(name)),
+        );
         s.rack = Some(id.clone());
     }
     let behind: Vec<Id> = fleet
@@ -350,7 +377,14 @@ fn capacity(list: &mut List, fleet: &Fleet, report: &RackReport) {
             plural(behind.len(), "unit")
         );
         let title = "Gear behind a wall cabinet".into();
-        let s = list.add(Severity::Warn, Topic::Capacity, format!("wall-rear-{id}"), title, detail);
+        let s = list.add(
+            Severity::Warn,
+            Topic::Capacity,
+            format!("wall-rear-{id}"),
+            title,
+            detail,
+            format!("Move {} from the rear of {}", called(fleet, &behind, "units"), short(name)),
+        );
         s.count = behind.len();
         (s.rack, s.objects) = (Some(id.clone()), behind);
     }
@@ -373,6 +407,11 @@ fn capacity(list: &mut List, fleet: &Fleet, report: &RackReport) {
             }
             .into(),
             detail,
+            format!(
+                "Find more depth for {} than {} has",
+                called(fleet, &budget.too_deep, "units"),
+                short(name)
+            ),
         );
         s.count = budget.too_deep.len();
         (s.rack, s.objects) = (Some(id.clone()), budget.too_deep.clone());
@@ -384,7 +423,18 @@ fn capacity(list: &mut List, fleet: &Fleet, report: &RackReport) {
             fleet.name(rear)
         );
         let title = "Front and rear gear too deep together".into();
-        let s = list.add(Severity::Warn, Topic::Capacity, format!("depth-pair-{id}"), title, detail);
+        let s = list.add(
+            Severity::Warn,
+            Topic::Capacity,
+            format!("depth-pair-{id}"),
+            title,
+            detail,
+            format!(
+                "Make room for {} and {} back to back",
+                short(fleet.name(front)),
+                short(fleet.name(rear))
+            ),
+        );
         s.rack = Some(id.clone());
         s.objects = budget.deep_pairs.iter().flat_map(|(a, b)| [a.clone(), b.clone()]).collect();
     }
@@ -401,7 +451,10 @@ fn capacity(list: &mut List, fleet: &Fleet, report: &RackReport) {
             format!("{name}: add a depth to check them against its {depth:.0} mm.")
         };
         let title = format!("Depth not checked for {}", plural(unknown.len(), "unit"));
-        let s = list.add(Severity::Info, Topic::Inventory, format!("depth-unchecked-{id}"), title, detail);
+        let units: Vec<Id> = unknown.iter().map(|d| d.id.clone()).collect();
+        let to_do = format!("Fill in the depth of {}", called(fleet, &units, "units"));
+        let s =
+            list.add(Severity::Info, Topic::Inventory, format!("depth-unchecked-{id}"), title, detail, to_do);
         s.fix = (known > 0).then_some(Fix::FillDepths);
         s.count = unknown.len();
         (s.rack, s.objects) = (Some(id.clone()), unknown.iter().map(|d| d.id.clone()).collect());
@@ -426,8 +479,8 @@ fn hanging(list: &mut List, fleet: &Fleet, rack: &Rack) {
         [one] => fleet.name(one).to_owned(),
         more => plural(more.len(), "unit"),
     };
-    let mut say = |key: &str, title: &str, detail: String, units: Vec<Id>| {
-        let s = list.add(Severity::Warn, Topic::Capacity, format!("{key}-{id}"), title.into(), detail);
+    let mut say = |key: &str, title: &str, detail: String, to_do: String, units: Vec<Id>| {
+        let s = list.add(Severity::Warn, Topic::Capacity, format!("{key}-{id}"), title.into(), detail, to_do);
         s.count = units.len();
         (s.rack, s.objects) = (Some(id.clone()), units);
     };
@@ -437,7 +490,13 @@ fn hanging(list: &mut List, fleet: &Fleet, rack: &Rack) {
             "{name} holds gear by its front and has no side rails, so {} would have nothing to hang on. Move it to the front.",
             who(&loose)
         );
-        say("bracket-loose", "Gear that a bracket cannot hold", detail, loose);
+        say(
+            "bracket-loose",
+            "Gear that a bracket cannot hold",
+            detail,
+            format!("Move {} to the front of {}", called(fleet, &loose, "units"), short(name)),
+            loose,
+        );
     }
     // Where it hangs is a guess until somebody has measured it.
     if rack.floor_mm.is_none_or(|mm| !mm.is_finite() || mm < 0.) {
@@ -450,13 +509,25 @@ fn hanging(list: &mut List, fleet: &Fleet, rack: &Rack) {
             "The ports in {name} face up, {} above the floor. Hang it lower, or turn it so that they face down.",
             millimetres(high)
         );
-        say("bracket-reach", "Ports nobody can see from the floor", detail, ports);
+        say(
+            "bracket-reach",
+            "Ports nobody can see from the floor",
+            detail,
+            format!("Hang {} lower, or turn it", short(name)),
+            ports,
+        );
     } else if facing == Facing::Down && low < NEAR_FLOOR_MM && !ports.is_empty() {
         let detail = format!(
             "The ports in {name} face down, {} above the floor. Hang it higher, or turn it so that they face up.",
             millimetres(low)
         );
-        say("bracket-reach", "Ports nobody can reach", detail, ports);
+        say(
+            "bracket-reach",
+            "Ports nobody can reach",
+            detail,
+            format!("Hang {} higher, or turn it", short(name)),
+            ports,
+        );
     }
     if facing.is_sideways() {
         return;
@@ -473,7 +544,7 @@ fn hanging(list: &mut List, fleet: &Fleet, rack: &Rack) {
             millimetres(high),
             who(&under)
         );
-        say("bracket-floor", "Gear reaches the floor", detail, under);
+        say("bracket-floor", "Gear reaches the floor", detail, format!("Hang {} higher", short(name)), under);
     }
     let down = if facing == Facing::Up { Airflow::FrontToRear } else { Airflow::RearToFront };
     let blows = some(&|d, s| {
@@ -487,7 +558,13 @@ fn hanging(list: &mut List, fleet: &Fleet, rack: &Rack) {
             who(&blows),
             millimetres(NEAR_FLOOR_MM)
         );
-        say("bracket-air", "Warm air blows at the floor", detail, blows);
+        say(
+            "bracket-air",
+            "Warm air blows at the floor",
+            detail,
+            format!("Hang {} clear of the floor, or turn it", short(name)),
+            blows,
+        );
     }
 }
 
@@ -498,7 +575,7 @@ fn power(list: &mut List, fleet: &Fleet, report: &RackReport) {
     for feed in Feed::BOTH.into_iter().filter(|_| !power.strips.is_empty()) {
         let coverage = power.coverage(feed);
         let cords = coverage.units.len();
-        let (key, title, detail) = if cords == 0 {
+        let (key, title, detail, to_do) = if cords == 0 {
             continue;
         } else if coverage.strips == 0 {
             let need = if cords == 1 { "needs" } else { "need" };
@@ -506,18 +583,29 @@ fn power(list: &mut List, fleet: &Fleet, report: &RackReport) {
                 "{name}: {} {need} a cord on feed {feed}, but none of its PDUs is on it.",
                 plural(cords, "unit")
             );
-            ("missing", format!("No PDU on feed {feed}"), detail)
+            (
+                "missing",
+                format!("No PDU on feed {feed}"),
+                detail,
+                format!("Add a PDU on feed {feed} to {}", short(name)),
+            )
         } else if cords > coverage.outlets {
             let detail = format!(
                 "{name}: {} on feed {feed} and {} for them.",
                 plural(cords, "cord"),
                 plural(coverage.outlets, "outlet")
             );
-            ("outlets", format!("Feed {feed} is short of outlets"), detail)
+            (
+                "outlets",
+                format!("Feed {feed} is short of outlets"),
+                detail,
+                format!("Add outlets on feed {feed} to {}", short(name)),
+            )
         } else {
             continue;
         };
-        let s = list.add(Severity::Warn, Topic::Power, format!("pdu-{key}-{id}-{feed}"), title, detail);
+        let s =
+            list.add(Severity::Warn, Topic::Power, format!("pdu-{key}-{id}-{feed}"), title, detail, to_do);
         // A bracket has room for one only among its units.
         let room = fleet.document.racks.get(id.as_str()).is_none_or(|r| {
             let level = gear("pdu-1u").map(|g| g.slot(1, g.span));
@@ -592,7 +680,12 @@ fn source(
             ),
         ),
     };
-    let s = list.add(severity, Topic::Power, format!("{verb}-{key}-{first}"), title, detail);
+    let to_do = match load.state() {
+        LoadState::FailsOnFailure => format!("Take load off {}, in case feed {other} fails", short(name)),
+        LoadState::High | LoadState::HighOnFailure => format!("Keep {} under 80%", short(name)),
+        _ => format!("Take load off {}", short(name)),
+    };
+    let s = list.add(severity, Topic::Power, format!("{verb}-{key}-{first}"), title, detail, to_do);
     (s.rack, s.objects) = (Some(rack.clone()), units.to_vec());
 }
 
@@ -622,6 +715,10 @@ fn feeds(list: &mut List, fleet: &Fleet, reports: &[RackReport]) {
             "power-imbalance".into(),
             "Uneven power feeds".into(),
             detail,
+            match uneven.len() {
+                1 => format!("Balance the power feeds of {}", short(rack_name(fleet, worst))),
+                n => format!("Balance the power feeds of {n} racks"),
+            },
         );
         s.fix = Some(Fix::BalanceFeeds);
         s.count = uneven.len();
@@ -638,18 +735,20 @@ fn feeds(list: &mut List, fleet: &Fleet, reports: &[RackReport]) {
     }
     if !single.is_empty() {
         let title = format!("{} on one power feed", plural(single.len(), "device"));
+        let to_do = format!("Give {} a second power feed", called(fleet, &single, "devices"));
         let detail = match single.len() {
             1 => "It goes dark if its feed fails.",
             _ => "They go dark if their feed fails.",
         };
-        let s = list.add(Severity::Warn, Topic::Power, "single-corded".into(), title, detail.into());
+        let s = list.add(Severity::Warn, Topic::Power, "single-corded".into(), title, detail.into(), to_do);
         (s.count, s.objects) = (single.len(), single);
     }
     if !few.is_empty() {
         let need = if few.len() == 1 { "needs" } else { "need" };
         let title = format!("{} {need} more than one feed gives", plural(few.len(), "device"));
+        let to_do = format!("Give {} enough supplies for one feed to fail", called(fleet, &few, "devices"));
         let detail = "Too few of its supplies are left if a feed fails.".into();
-        let s = list.add(Severity::Warn, Topic::Power, "few-supplies".into(), title, detail);
+        let s = list.add(Severity::Warn, Topic::Power, "few-supplies".into(), title, detail, to_do);
         (s.count, s.objects) = (few.len(), few);
     }
 }
@@ -664,7 +763,14 @@ fn airflow(list: &mut List, fleet: &Fleet, report: &RackReport) {
     let title = format!("{} {blow} the wrong way", plural(odd.len(), "device"));
     let name = rack_name(fleet, &report.rack);
     let detail = format!("The rest of {name} blows {way}, so hot air reaches the intake of its neighbours.");
-    let s = list.add(Severity::Warn, Topic::Capacity, format!("airflow-{}", report.rack), title, detail);
+    let s = list.add(
+        Severity::Warn,
+        Topic::Capacity,
+        format!("airflow-{}", report.rack),
+        title,
+        detail,
+        format!("Make the air in {} blow one way", short(name)),
+    );
     s.count = odd.len();
     (s.rack, s.objects) = (Some(report.rack.clone()), odd.iter().map(|d| d.id.clone()).collect());
 }
@@ -688,6 +794,7 @@ fn cabling(list: &mut List, fleet: &Fleet, findings: &[Finding], comparison: &Co
             format!("manager-full-{}", fill.manager),
             "Cable manager too full".into(),
             detail,
+            format!("Take cords out of {}", short(fleet.name(&fill.manager))),
         );
         (s.rack, s.objects) = (rack_of(&fill.manager), vec![fill.manager.clone()]);
     }
@@ -696,12 +803,20 @@ fn cabling(list: &mut List, fleet: &Fleet, findings: &[Finding], comparison: &Co
             0 => String::new(),
             n => format!(" The same goes for {n} more."),
         };
+        let busy: Vec<Id> = lanes.unmanaged.iter().map(|(id, _)| id.clone()).collect();
+        let to_do = format!("Add a cable manager near {}", called(fleet, &busy, "devices"));
         let detail = format!(
             "{} has {cords} cords and no cable manager within {MANAGER_REACH}U.{more}",
             fleet.name(device)
         );
-        let s =
-            list.add(Info, Cabling, "unmanaged".into(), "Busy gear without a cable manager".into(), detail);
+        let s = list.add(
+            Info,
+            Cabling,
+            "unmanaged".into(),
+            "Busy gear without a cable manager".into(),
+            detail,
+            to_do,
+        );
         s.count = lanes.unmanaged.len();
         (s.rack, s.objects) = (rack_of(device), lanes.unmanaged.iter().map(|(id, _)| id.clone()).collect());
     }
@@ -712,7 +827,14 @@ fn cabling(list: &mut List, fleet: &Fleet, findings: &[Finding], comparison: &Co
     if !apart.is_empty() {
         let title = format!("{} between rooms without a length", plural(apart.len(), "cable"));
         let detail = "The drawing cannot tell how far apart the rooms are. Measure the way each cable takes, and type its length.";
-        let s = list.add(Info, Cabling, "between-lengths".into(), title, detail.into());
+        let s = list.add(
+            Info,
+            Cabling,
+            "between-lengths".into(),
+            title,
+            detail.into(),
+            format!("Measure {} between rooms", cables(apart.len())),
+        );
         (s.count, s.objects) = (apart.len(), apart.iter().map(|c| c.id.clone()).collect());
     }
     if !missing.is_empty() {
@@ -723,7 +845,14 @@ fn cabling(list: &mut List, fleet: &Fleet, findings: &[Finding], comparison: &Co
         } else {
             "Rack the gear at both ends to estimate them."
         };
-        let s = list.add(Info, Cabling, "missing-lengths".into(), title, detail.into());
+        let s = list.add(
+            Info,
+            Cabling,
+            "missing-lengths".into(),
+            title,
+            detail.into(),
+            format!("Fill in the length of {}", cables(missing.len())),
+        );
         s.count = missing.len();
         (s.fix, s.objects) =
             (can.then_some(Fix::FillLengths), missing.iter().map(|c| c.id.clone()).collect());
@@ -734,19 +863,40 @@ fn cabling(list: &mut List, fleet: &Fleet, findings: &[Finding], comparison: &Co
         findings.into_iter().partition(|f| NOTES.contains(&f.code));
     noted(list, fleet, &notes);
     if let Some(first) = misfits.first() {
-        let cables: Vec<Id> = misfits.iter().flat_map(|f| f.objects.clone()).collect();
+        let wrong: Vec<Id> = misfits.iter().flat_map(|f| f.objects.clone()).collect();
         let title = format!(
             "{} ports that do not fit",
-            if cables.len() == 1 { "1 cable joins".into() } else { format!("{} cables join", cables.len()) }
+            if wrong.len() == 1 { "1 cable joins".into() } else { format!("{} cables join", wrong.len()) }
         );
-        let s = list.add(Error, Cabling, "cable-misfits".into(), title, first.message.clone());
-        s.count = cables.len();
-        (s.fix, s.objects) = (Some(Fix::RemoveCables(cables.clone())), cables);
+        let s = list.add(
+            Error,
+            Cabling,
+            "cable-misfits".into(),
+            title,
+            first.message.clone(),
+            format!("Find ports that fit for {}", cables(wrong.len())),
+        );
+        s.count = wrong.len();
+        (s.fix, s.objects) = (Some(Fix::RemoveCables(wrong.clone())), wrong);
     }
 
     if let Some(first) = findings.first() {
         let title = format!("{} to review", plural(findings.len(), "cabling issue"));
-        let s = list.add(Warn, Cabling, "cabling-issues".into(), title, first.message.clone());
+        let s = list.add(
+            Warn,
+            Cabling,
+            "cabling-issues".into(),
+            title,
+            first.message.clone(),
+            format!(
+                "Review {}",
+                if findings.len() == 1 {
+                    "a cabling issue".into()
+                } else {
+                    format!("{} cabling issues", findings.len())
+                }
+            ),
+        );
         (s.count, s.objects) = (findings.len(), first.objects.clone());
     }
 
@@ -763,7 +913,13 @@ fn cabling(list: &mut List, fleet: &Fleet, findings: &[Finding], comparison: &Co
         let detail = format!("{ends}the diagram joins them but no cable does. Patch it, or remove the link.");
         // The devices at its ends, since the racks show no links.
         let link = fleet.document.links.get(link.as_str());
-        let s = list.add(Warn, Cabling, UNCABLED.into(), title, detail);
+        let to_do = match link.filter(|_| count == 1) {
+            Some(l) => {
+                format!("Patch {} to {}", short(fleet.name(&l.source_id)), short(fleet.name(&l.target_id)))
+            }
+            None => format!("Patch {count} links of the diagram"),
+        };
+        let s = list.add(Warn, Cabling, UNCABLED.into(), title, detail, to_do);
         s.count = count;
         s.objects = link.map(|l| vec![l.source_id.clone(), l.target_id.clone()]).unwrap_or_default();
     }
@@ -776,7 +932,15 @@ fn cabling(list: &mut List, fleet: &Fleet, findings: &[Finding], comparison: &Co
         );
         // With nothing drawn at all there is no diagram to be wrong.
         if !fleet.document.links.is_empty() {
-            let s = list.add(Info, Cabling, "runs-not-drawn".into(), title, detail);
+            let to_do = match comparison.not_drawn.len() {
+                1 => format!(
+                    "Draw the link from {} to {}",
+                    short(fleet.name(&run.a.device_id)),
+                    short(fleet.name(&run.b.device_id))
+                ),
+                n => format!("Draw {n} cable runs on the diagram"),
+            };
+            let s = list.add(Info, Cabling, "runs-not-drawn".into(), title, detail, to_do);
             s.count = comparison.not_drawn.len();
             s.objects = comparison.not_drawn.iter().flat_map(|c| c.cables.clone()).collect();
         }
@@ -789,7 +953,15 @@ fn cabling(list: &mut List, fleet: &Fleet, findings: &[Finding], comparison: &Co
         );
         let detail =
             "They are part of no complete run. Often the panel port is not wired through to its rear.".into();
-        list.add(Info, Cabling, LOOSE.into(), title, detail).count = count;
+        list.add(
+            Info,
+            Cabling,
+            LOOSE.into(),
+            title,
+            detail,
+            format!("Connect both ends of {}", cables(count)),
+        )
+        .count = count;
     }
 }
 
@@ -807,8 +979,8 @@ fn noted(list: &mut List, fleet: &Fleet, notes: &[&Finding]) {
             }
         }
     }
-    for (case, cables, first) in cases {
-        let need = if cables.len() == 1 { "needs" } else { "need" };
+    for (case, wanting, first) in cases {
+        let need = if wanting.len() == 1 { "needs" } else { "need" };
         let what = match case {
             Case::CageJack => "a copper module",
             Case::JackFibre => "a media converter",
@@ -817,26 +989,53 @@ fn noted(list: &mut List, fleet: &Fleet, notes: &[&Finding]) {
             Case::FanOut => "a fan-out cord",
             _ => "other plugs",
         };
-        let title = format!("{} {need} {what}", plural(cables.len(), "cable"));
+        let title = format!("{} {need} {what}", plural(wanting.len(), "cable"));
         let id = format!("cable-between-{}", case.key());
-        let s = list.add(Severity::Info, Topic::Cabling, id, title, first.message.clone());
-        s.count = cables.len();
-        (s.fix, s.objects) = (Some(Fix::PutBetween { case, cables: cables.clone() }), cables);
+        let s = list.add(
+            Severity::Info,
+            Topic::Cabling,
+            id,
+            title,
+            first.message.clone(),
+            format!("Give {} {what}", cables(wanting.len())),
+        );
+        s.count = wanting.len();
+        (s.fix, s.objects) = (Some(Fix::PutBetween { case, cables: wanting.clone() }), wanting);
     }
-    for (code, key, one, many) in [
-        (TOO_LONG, "cable-reach", "1 cable is too long for its kind", "cables are too long for their kind"),
+    for (code, key, one, many, to_do) in [
+        (
+            TOO_LONG,
+            "cable-reach",
+            "1 cable is too long for its kind",
+            "cables are too long for their kind",
+            "Choose a kind that reaches far enough for",
+        ),
         (
             CAUTION,
             "cable-caution",
             "1 cable joins ports that do not speak",
             "cables join ports that do not speak",
+            "Check the ports at both ends of",
         ),
-        (AS_IS, "cable-as-is", "1 cable is connected as it is", "cables are connected as they are"),
+        (
+            AS_IS,
+            "cable-as-is",
+            "1 cable is connected as it is",
+            "cables are connected as they are",
+            "Decide what goes in between for",
+        ),
     ] {
         let found: Vec<&&Finding> = notes.iter().filter(|f| f.code == code).collect();
         let Some(first) = found.first() else { continue };
         let title = if found.len() == 1 { one.to_owned() } else { format!("{} {many}", found.len()) };
-        let s = list.add(Severity::Info, Topic::Cabling, key.into(), title, first.message.clone());
+        let s = list.add(
+            Severity::Info,
+            Topic::Cabling,
+            key.into(),
+            title,
+            first.message.clone(),
+            format!("{to_do} {}", cables(found.len())),
+        );
         (s.count, s.objects) = (found.len(), found.iter().flat_map(|f| f.objects.clone()).collect());
     }
 }
@@ -854,6 +1053,7 @@ fn in_focus(list: &mut List, fleet: &Fleet, reports: &[RackReport], focus: Focus
                 format!("asset-{}", device.id),
                 "No asset tag".into(),
                 detail,
+                format!("Give {} an asset tag", short(&device.name)),
             ));
         }
         if blank(&device.vendor) && blank(&device.model) {
@@ -864,6 +1064,7 @@ fn in_focus(list: &mut List, fleet: &Fleet, reports: &[RackReport], focus: Focus
                 format!("model-{}", device.id),
                 "No model set".into(),
                 detail,
+                format!("Give {} a maker and model", short(&device.name)),
             ));
         }
         let rack = device.rack_id.as_ref().and_then(|r| fleet.document.racks.get(r.as_str()));
@@ -878,6 +1079,7 @@ fn in_focus(list: &mut List, fleet: &Fleet, reports: &[RackReport], focus: Focus
                     format!("fit-{}", device.id),
                     title,
                     blocked.to_string(),
+                    format!("Move {} to where it fits", short(&device.name)),
                 );
                 about(s);
                 let free = space.nearest_free(&slot, slot.ru, Some(&device.id));
@@ -890,8 +1092,15 @@ fn in_focus(list: &mut List, fleet: &Fleet, reports: &[RackReport], focus: Focus
             let name = rack_name(fleet, &report.rack);
             let title = format!("{}U free in {name}", budget.free());
             let detail = format!("It is {} full.", percent(budget.fullness(), 1.));
-            list.add(Severity::Good, Topic::Capacity, format!("free-{}", report.rack), title, detail).rack =
-                Some(report.rack.clone());
+            list.add(
+                Severity::Good,
+                Topic::Capacity,
+                format!("free-{}", report.rack),
+                title,
+                detail,
+                String::new(),
+            )
+            .rack = Some(report.rack.clone());
         }
     }
 }
@@ -920,15 +1129,23 @@ mod tests {
     }
 
     #[test]
-    fn a_title_for_a_task_has_no_number_and_names_the_rack() {
+    fn every_suggestion_says_what_to_do_in_few_words() {
+        let to_do = |d: &Document, id: &str| find(d, id).unwrap().to_do;
         let mut d = doc(vec![strip("pa", PowerFeed::A, 2, 6), server("s", 9, 100., PowerFeed::Both)]);
-        assert_eq!(find(&d, "pdu-missing-r1-B").unwrap().lasting_title(&d), "r1: No PDU on feed B");
-        d = doc(vec![server("s", 9, 100., PowerFeed::A)]);
-        let one = find(&d, "single-corded").unwrap();
-        assert_eq!((one.count, one.lasting_title(&d).as_str()), (1, "s on one power feed"));
+        assert_eq!(to_do(&d, "pdu-missing-r1-B"), "Add a PDU on feed B to r1");
         d = doc(vec![server("s", 9, 100., PowerFeed::A), server("t", 5, 100., PowerFeed::A)]);
-        let two = find(&d, "single-corded").unwrap();
-        assert_eq!((two.count, two.lasting_title(&d).as_str()), (2, "Devices on one power feed"));
+        assert_eq!(to_do(&d, "single-corded"), "Give s and t a second power feed");
+        let long = "a name that somebody pasted from a list of parts and never cut".to_owned();
+        assert!(short(&long).chars().count() <= 32);
+        assert_eq!(names(&[long.clone(), long.clone(), long], "devices"), "3 devices");
+        // Whatever else there is to say about these, and it is the most there can be.
+        for d in [d, doc(vec![rated("pa", PowerFeed::A), server("s", 9, 2500., PowerFeed::Both)])] {
+            for s in suggestions(&d) {
+                let first = s.to_do.chars().next();
+                assert_eq!(first.is_some_and(char::is_uppercase), s.is_to_do(), "{}: {}", s.id, s.to_do);
+                assert!(s.to_do.chars().count() <= 90 && !s.to_do.ends_with('.'), "{}", s.to_do);
+            }
+        }
     }
 
     #[test]

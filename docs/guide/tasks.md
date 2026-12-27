@@ -21,19 +21,19 @@ Write down what is left to do, with each project. NexMap gathers the tasks of al
 
 ## Make a task of what NexMap finds
 
-Every finding can become a task: in **Checks**, **Health** and **Rules** below the drawing, and among the suggestions in the rack designer. Choose **Make a task** beside it. That is all. The task has its name, and knows which devices it is about.
+Every finding can become a task: in **Checks**, **Health** and **Rules** below the drawing, and among the suggestions in the rack designer. Choose **Make a task** beside it. That is all. The task says what to do, such as *Give ACC-1 and ACC-2 different addresses*, and what was found stands below it. Rename it if you like.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/checks-dark.webp"><img src="images/checks-light.webp" alt="The Checks panel. Two findings say In your tasks, the others offer Make a task. The tasks are in the inspector, and the devices they are about have a dot"></picture>
 
-A message at the top offers **Undo** and **Show**. The button then says **In your tasks**, and leads to the task.
+A few words at the top right of the drawing offer **Undo** and **Show**, for all the tasks you made in one go. The button then says **In your tasks**, and leads to the task.
 
-**For several alike**, right-click a finding and choose **One task for all 6 like this**. It counts down as you go: *4 of 6 left*. On the keyboard, <kbd>Shift</kbd>+<kbd>F10</kbd> opens that menu for the chosen line.
+**For several alike**, right-click a finding and choose **One task for all 6 like this**. *Connect 6 devices* counts down as you go: *4 of 6 left*. On the keyboard, <kbd>Shift</kbd>+<kbd>F10</kbd> opens that menu for the chosen line.
 
 ### NexMap ticks it for you
 
 An eye beside a task says that NexMap watches it. Put the design right, and the task is done by itself: *Done in the design, today at 14:20*. There is nothing to go back and tick.
 
-- **It waits for two seconds without a change**, or until you save. What is only half done does not count.
+- **It waits for two seconds without a change**, or until you save. What is only half done does not count, and nor does a pause while you hold something or have a menu open.
 - **If the fault comes back**, for example because you undo the change, the task opens again and NexMap says so once.
 - **You have the last word.** A task that you tick stays ticked, also while the fault is there. One that you open again stays open, until the fault has come and gone once more.
 - **If you delete the device**, NexMap does not guess. The task asks: *The device is gone. Is this still to do?* Choose **Done** or **Keep**. A rule that you switch off asks the same.

@@ -170,6 +170,14 @@ pub fn sign(
     )
 }
 
+/// What was wrong, in the words of the finding, for the line below what to do. Nothing once
+/// that is over, or when there is something to ask.
+pub fn says(task: &Task) -> Option<String> {
+    let watch = task.watch.as_ref()?;
+    let open = task.state != TaskState::Done && task.question().is_none();
+    (open && !watch.says.is_empty()).then(|| watch.says.clone())
+}
+
 /// The question about a task whose subject is gone.
 pub fn question(task: &Task) -> Option<String> {
     let why = match task.question()? {
@@ -228,6 +236,12 @@ pub fn list(watcher: Option<&Entity<Watcher>>, device: Option<&Id>, cx: &App) ->
                         .child(ticks)
                         .child(name)
                         .children(sign(task, None, &clock, cx)),
+                )
+                // In the panel of a device the finding itself is just above.
+                .children(
+                    says(task)
+                        .filter(|_| device.is_none())
+                        .map(|words| div().pl(px(26.)).text_color(muted).line_clamp(2).child(words)),
                 )
                 .children(question(task).map(|words| {
                     let (done, keep) = (task.clone(), task.clone());

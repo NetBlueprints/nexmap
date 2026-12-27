@@ -64,6 +64,9 @@ pub enum Lost {
 #[serde(rename_all = "camelCase")]
 pub struct Watch {
     pub subject: Subject,
+    /// What was wrong when the task was made, in the words of the finding.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub says: String,
     /// How many things were wrong when the task was made, and when NexMap looked last.
     #[serde(default)]
     pub of: u32,
@@ -104,10 +107,20 @@ pub enum Turn {
 }
 
 impl Watch {
-    pub fn new(subject: Subject, left: u32) -> Self {
+    pub fn new(subject: Subject, says: impl Into<String>, left: u32) -> Self {
         let of = left.max(1);
         let at = crate::now();
-        Self { subject, of, left: of, lost: None, done: false, by_hand: false, at, more: Map::new() }
+        Self {
+            subject,
+            says: says.into(),
+            of,
+            left: of,
+            lost: None,
+            done: false,
+            by_hand: false,
+            at,
+            more: Map::new(),
+        }
     }
 
     /// How this looks in the notes of a task.
@@ -222,7 +235,7 @@ mod tests {
             priority: Default::default(),
             due: None,
             object: None,
-            watch: Some(Watch::new(subject, left)),
+            watch: Some(Watch::new(subject, "Six devices have no name.", left)),
             created_at: 0,
             done_at: None,
         }

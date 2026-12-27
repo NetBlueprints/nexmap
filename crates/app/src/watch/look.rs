@@ -13,10 +13,15 @@ use nexmap_rack::{
     suggestions::{self, Suggestion},
 };
 
+use super::words;
+
 /// A task that has not been made yet: its name, what it is about, and what to watch.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Wish {
+    /// What to do.
     pub title: String,
+    /// What is wrong, in the words of the finding.
+    pub says: String,
     pub object: Option<Id>,
     pub subject: Subject,
     pub left: u32,
@@ -27,12 +32,17 @@ fn number(n: usize) -> u32 {
 }
 
 impl Wish {
+    pub fn watch(&self) -> Watch {
+        Watch::new(self.subject.clone(), self.says.clone(), self.left)
+    }
+
     /// A task to put one finding right.
     pub fn of(document: &Document, issue: &Issue) -> Self {
         let Key { code, objects, port, address } = Key::of(issue);
         let device = objects.iter().find(|id| document.devices.contains(id.as_str()));
         Self {
-            title: first_sentence(document, issue),
+            title: words::to_do(document, issue),
+            says: issue.message.clone(),
             object: device.or(objects.first()).cloned(),
             subject: Subject {
                 kind: Subject::FINDING.into(),
@@ -50,12 +60,24 @@ impl Wish {
     pub fn of_all(code: Code, count: usize) -> Self {
         let subject =
             Subject { kind: Subject::ALIKE.into(), code: code.as_str().into(), ..Subject::default() };
-        Self { title: code.several().into(), object: None, subject, left: number(count) }
+        Self {
+            title: words::to_do_all(code, count),
+            says: format!("{}.", code.several()),
+            object: None,
+            subject,
+            left: number(count),
+        }
     }
 
-    pub fn of_rule(broken: &Violation) -> Self {
+    pub fn of_rule(document: &Document, broken: &Violation) -> Self {
         let subject = Subject { kind: Subject::RULE.into(), code: broken.rule.clone(), ..Subject::default() };
-        Self { title: broken.label.clone(), object: None, subject, left: rule_left(broken) }
+        Self {
+            title: words::to_do_rule(document, broken),
+            says: format!("{}.", broken.label),
+            object: None,
+            subject,
+            left: rule_left(broken),
+        }
     }
 
     /// A task for a suggestion in the racks.
@@ -67,7 +89,8 @@ impl Wish {
         let mut devices = suggestion.objects.iter().filter(|id| document.devices.contains(id.as_str()));
         let device = devices.next().filter(|_| devices.next().is_none());
         Self {
-            title: suggestion.lasting_title(document),
+            title: suggestion.to_do.clone(),
+            says: format!("{}. {}", suggestion.title, suggestion.detail),
             object: device.cloned(),
             subject: Subject {
                 kind: Subject::RACKS.into(),
@@ -82,19 +105,6 @@ impl Wish {
 
 fn rule_left(broken: &Violation) -> u32 {
     number(broken.shortfall.unwrap_or(broken.objects.len()).max(1))
-}
-
-/// What a finding says first, without the advice after it. A full stop in the name of a
-/// device ends no sentence.
-fn first_sentence(document: &Document, issue: &Issue) -> String {
-    let text = issue.message.as_str();
-    let names = issue.objects.iter().filter_map(|id| Some(&document.devices.get(id.as_str())?.name));
-    let named: Vec<_> = names
-        .filter(|name| name.contains(". "))
-        .flat_map(|name| text.match_indices(name.as_str()).map(|(at, name)| at..at + name.len()))
-        .collect();
-    let end = text.match_indices(". ").map(|(at, _)| at).find(|at| !named.iter().any(|n| n.contains(at)));
-    end.map_or(text.trim_end_matches('.'), |end| &text[..end]).to_owned()
 }
 
 /// Where a task is found by what it watches.

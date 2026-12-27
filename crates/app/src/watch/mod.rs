@@ -5,9 +5,11 @@
 //! has been left alone for a moment and the answers are about the design as it is.
 
 mod look;
+mod note;
 #[cfg(test)]
 mod tests;
 mod view;
+mod words;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -15,12 +17,16 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gpui_kit::{App, Context, Entity, EventEmitter, Global, SharedString, Subscription, Task, WeakEntity};
+use gpui_kit::{
+    AnyWindowHandle, App, Context, Entity, EventEmitter, Global, IntoElement, KeyContext, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, SharedString, Styled as _, Subscription, Task, WeakEntity, Window, canvas,
+};
 pub use look::{Index, Seen, Wish};
 use look::{meant, meant_in_racks};
-use nexmap_library::{Error, Library, NewTask, Sight, Subject, Task as ToDo, TaskState, Turn, Watch};
+use nexmap_library::{Error, Library, NewTask, Sight, Subject, Task as ToDo, TaskState, Turn};
 use nexmap_model::Id;
-pub use view::{Offer, answer, ask, button, finding_menu, list, progress_words, question, sign};
+pub use note::{Note, over_the_drawing};
+pub use view::{Offer, answer, ask, button, finding_menu, list, progress_words, question, says, sign};
 
 use crate::{
     audio::{self, Sound},
@@ -46,8 +52,8 @@ pub enum News {
         task: Box<ToDo>,
         before: Option<Box<ToDo>>,
     },
-    /// The person wants to see one, and what it is about.
-    Show(Box<ToDo>),
+    /// The person wants to see one and what it is about, or the list of them.
+    Show(Option<Box<ToDo>>),
     /// The design has put these right, or has brought them back.
     Turned(Vec<(ToDo, Turn)>),
     Failed(SharedString),
@@ -140,6 +146,8 @@ pub struct Watcher {
     marked: Rc<HashSet<Id>>,
     reading: Task<()>,
     waiting: Option<Task<()>>,
+    /// Where the design is on screen, to see whether a menu is open there.
+    window: Option<AnyWindowHandle>,
     /// When the design was changed last.
     edited: Instant,
     /// Nothing is said about the design as it was when it was put back after a crash. It may
@@ -171,7 +179,7 @@ impl Watcher {
             cx.subscribe(project, |this, project, _: &StateChanged, cx| {
                 if *project.read(cx).state() == SaveState::Saved {
                     (this.unasked, this.at_once) = (None, true);
-                    this.look(cx);
+                    this.wait(Duration::ZERO, cx);
                 }
             }),
         ]);
@@ -197,7 +205,7 @@ impl Watcher {
                 // Lists show which findings have a task.
                 cx.notify();
                 if this.at_once {
-                    this.look(cx);
+                    this.wait(Duration::ZERO, cx);
                 }
             }),
             cx.subscribe(&session, |this, _, event, cx| {
@@ -217,6 +225,7 @@ impl Watcher {
             marked: Rc::default(),
             reading: Task::ready(()),
             waiting: None,
+            window: None,
             edited: cx.background_executor().now(),
             unasked: None,
             at_once: false,
@@ -237,6 +246,10 @@ impl Watcher {
                 }
             }
         }));
+    }
+
+    pub fn in_window(&mut self, window: &Window) {
+        self.window = Some(window.window_handle());
     }
 
     pub fn index(&self) -> &Rc<Index> {
@@ -305,15 +318,23 @@ impl Watcher {
             self.waiting = None;
             return;
         }
+        // Once saved it does not wait, whatever else comes in meanwhile.
+        let holds = if self.at_once { holds.min(AGAIN) } else { holds };
         self.waiting = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(holds).await;
-            let _ = this.update(cx, |this, cx| this.look(cx));
+            let window = this.read_with(cx, |this, _| this.window).ok().flatten();
+            // The keyboard is in a menu for as long as it is open.
+            let menu = window.and_then(|window| {
+                let is_menu = |context: &KeyContext| context.contains("PopupMenu");
+                window.update(cx, |_, window, _| window.context_stack().iter().any(is_menu)).ok()
+            });
+            let _ = this.update(cx, |this, cx| this.look(menu.unwrap_or(false), cx));
         }));
     }
 
     /// Ticks what has been put right and opens what is back, if the checks have an answer
     /// about the design as it is now. If not, it asks again.
-    fn look(&mut self, cx: &mut Context<Self>) {
+    fn look(&mut self, menu: bool, cx: &mut Context<Self>) {
         self.waiting = None;
         if !self.index.is_watching() {
             return;
@@ -322,6 +343,11 @@ impl Watcher {
         let revision = session.editor().revision();
         if self.unasked == Some(revision) {
             return;
+        }
+        if menu || is_pressed(cx) {
+            // Something is held or open, so nobody has left anything alone. The two seconds
+            // begin once it is over.
+            return self.wait(if self.at_once { AGAIN } else { HOLDS }, cx);
         }
         if session.is_typing() && !self.at_once && !self.held_long(cx) {
             return self.wait(HOLDS_TYPING - HOLDS, cx);
@@ -373,7 +399,8 @@ impl Watcher {
         meant_in_racks(words, device, &racks.analysis).map(|subject| {
             let left = 1;
             let title = words.to_owned();
-            let wish = Wish { title, object: Some(device.clone()), subject, left };
+            let says = format!("{name} is on one power feed.");
+            let wish = Wish { title, says, object: Some(device.clone()), subject, left };
             (format!("{name} is on one power feed."), wish)
         })
     }
@@ -387,10 +414,10 @@ impl Watcher {
 
     /// Makes a task, or opens the one there was before for the same thing.
     pub fn make(&mut self, wish: Wish, cx: &mut Context<Self>) {
-        let watch = Watch::new(wish.subject, wish.left);
+        let watch = wish.watch();
         let before = self.index.same_as(&watch.subject).cloned();
         if let Some(task) = before.as_ref().filter(|task| task.state != TaskState::Done) {
-            return cx.emit(News::Show(Box::new(task.clone())));
+            return cx.emit(News::Show(Some(Box::new(task.clone()))));
         }
         if std::mem::replace(&mut self.making, true) {
             return;
@@ -425,16 +452,16 @@ impl Watcher {
         .detach();
     }
 
-    /// Takes back what [`Self::make`] did.
-    pub fn unmake(&mut self, task: &ToDo, before: Option<&ToDo>, cx: &mut Context<Self>) {
+    /// Takes back what [`Self::make`] did: each task, and as it was before if there was one.
+    pub fn unmake(&mut self, made: Vec<(ToDo, Option<ToDo>)>, cx: &mut Context<Self>) {
         audio::play(Sound::Undo, cx);
-        self.do_quietly(
-            match before {
-                Some(before) => Change::alter(task, before.clone()),
-                None => Change::Remove(task.id.clone()),
-            },
-            cx,
-        );
+        for (task, before) in made {
+            let change = match before {
+                Some(before) => Change::alter(&task, before),
+                None => Change::Remove(task.id),
+            };
+            self.do_quietly(change, cx);
+        }
     }
 
     /// Ticks a task by hand, or opens it again.
@@ -461,7 +488,7 @@ impl Watcher {
     }
 
     pub fn show(&mut self, task: &ToDo, cx: &mut Context<Self>) {
-        cx.emit(News::Show(Box::new(task.clone())));
+        cx.emit(News::Show(Some(Box::new(task.clone()))));
     }
 
     /// Asks for all of a kind in one task.
@@ -479,6 +506,51 @@ pub fn kept(task: &ToDo) -> ToDo {
         watch.keep();
     }
     after
+}
+
+// ---------- whether the design is left alone ----------
+
+/// Whether a button of the mouse is down anywhere in the window.
+struct Pressed(bool);
+
+impl Global for Pressed {}
+
+fn is_pressed(cx: &App) -> bool {
+    cx.try_global::<Pressed>().is_some_and(|pressed| pressed.0) || cx.has_active_drag()
+}
+
+/// Notices presses wherever they are, for [`is_pressed`]. It takes no room and no
+/// clicks. The window has it on every screen that shows a design.
+pub fn hands() -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        |_, (), window, _| {
+            window.on_mouse_event(|_: &MouseDownEvent, phase, _, cx| {
+                if phase.capture() {
+                    press(true, cx);
+                }
+            });
+            window.on_mouse_event(|_: &MouseUpEvent, phase, _, cx| {
+                if phase.capture() {
+                    press(false, cx);
+                }
+            });
+            // The button may have been let go of outside the window.
+            window.on_mouse_event(|event: &MouseMoveEvent, phase, _, cx| {
+                if phase.capture() {
+                    press(event.pressed_button.is_some(), cx);
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_0()
+}
+
+fn press(pressed: bool, cx: &mut App) {
+    if cx.try_global::<Pressed>().is_some_and(|before| before.0) != pressed {
+        cx.set_global(Pressed(pressed));
+    }
 }
 
 // ---------- the dots on the drawing ----------

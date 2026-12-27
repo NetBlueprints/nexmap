@@ -6,7 +6,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 - **Tasks that finish themselves**: choose **Make a task** beside anything NexMap finds, in Checks,
   Health, Rules and the suggestions for the racks. When the design has put it right, the task is
-  ticked by itself. If the fault comes back, so does the task. What you tick or open yourself stays
+  ticked by itself. A task says what to do, such as "Give ACC-1 and ACC-2 different
+  addresses". If the fault comes back, so does the task. What you tick or open yourself stays
   as you left it.
 - **One task for all alike**, in the menu of a finding, counts down as you go: 4 of 6 left.
 - Devices with open tasks have a small dot, which **Views** turns off, and the inspector lists

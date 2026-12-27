@@ -250,10 +250,12 @@ impl RackDesigner {
     }
 
     /// Looks at what a task is about, or at the list of them.
-    pub fn show_task(&mut self, task: &Task, cx: &mut Context<Self>) {
+    pub fn show_task(&mut self, task: Option<&Task>, cx: &mut Context<Self>) {
         self.inspector_open = Some(true);
         self.tab = super::view::Tab::Checks;
-        if let Some(device) = task.object.clone().filter(|id| self.floor.device(id).is_some()) {
+        if let Some(device) =
+            task.and_then(|task| task.object.clone()).filter(|id| self.floor.device(id).is_some())
+        {
             self.reveal(&device, cx);
             self.tab = super::view::Tab::Details;
         }

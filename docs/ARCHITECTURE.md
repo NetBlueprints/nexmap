@@ -93,7 +93,8 @@ and have a crate of their own, `nexmap-picture`.
 have found for other reasons, once the answers are about the design as it is and it has been left
 alone for two seconds, or saved. A finding is known again by its `Key` in `nexmap-engine`, never by its words.
 "Not found" counts only where the check could have found it: see `Code::is_settled` and
-`suggestions::is_settled`. A new check says there when it stops early or has nothing to go by. What becomes of
+`suggestions::is_settled`. A new check says there when it stops early or has nothing to go by. What a task tells the person to do is in `watch/words.rs`, which does not compile
+while a code has no words, and `to_do` of a suggestion. What becomes of
 a task is decided in one place, `Task::seen` in `nexmap-library`, on the row as it is at that moment, so what a person has
 just said about it wins.
 

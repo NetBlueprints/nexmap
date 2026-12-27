@@ -42,6 +42,7 @@ use crate::{
     keys::EditLogo,
     logo::Followed,
     theme::{MONO, Signal},
+    tour::marked,
     ui::{Tone, eyebrow},
     watch::{self, Watcher},
     ways,
@@ -1735,14 +1736,15 @@ impl Inspector {
                     // A file from elsewhere can have any length of it.
                     el.child(div().w_full().text_xs().text_color(muted).line_clamp(2).child(organisation))
                 })
-                .child(
+                .child(marked(
+                    "tour-logo",
                     Button::new("edit-logo")
                         .debug_selector(|| "edit-logo".into())
                         .outline()
                         .small()
                         .label(if document.has_logo() { "Change the logo" } else { "Add a logo" })
                         .on_click(|_, window, cx| window.dispatch_action(Box::new(EditLogo), cx)),
-                )
+                ))
                 .into_any_element(),
         ];
         let figure = |name: &'static str, value: String, said: Option<Soundness>| {

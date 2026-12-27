@@ -138,7 +138,10 @@ fn a_task_is_made_at_one_press_and_ticked_when_the_design_has_put_it_right(cx: &
     bench.checks(cx);
     button(cx, "task-0");
     let task = bench.task(cx);
-    assert_eq!((task.title.as_str(), task.state), ("192.0.2.1 is used in 2 places", TaskState::ToDo));
+    assert_eq!(
+        (task.title.as_str(), task.state),
+        ("Give SW-1 and SW-2 different addresses", TaskState::ToDo)
+    );
     assert!(task.object.is_some() && task.watch.is_some());
     // The same button leads to it now, and makes no second one.
     button(cx, "task-0");
@@ -173,8 +176,7 @@ fn a_change_that_is_taken_back_at_once_ticks_nothing_and_a_save_does_not_wait(cx
 
     bench.give(cx, "SW-2", "192.0.2.2");
     cx.simulate_keystrokes("secondary-s");
-    settle(cx);
-    settle(cx);
+    pass(cx, 1);
     assert!(bench.task(cx).is_done_by_design(), "saved, so it is meant");
 }
 
@@ -240,7 +242,7 @@ fn one_task_can_be_for_all_that_are_alike(cx: &mut TestAppContext) {
     // The last of the menu.
     cx.simulate_keystrokes("up enter");
     let task = bench.task(cx);
-    assert_eq!((task.title.as_str(), task.left()), ("Devices have no links", Some((4, 4))));
+    assert_eq!((task.title.as_str(), task.left()), ("Connect 4 devices", Some((4, 4))));
     // It is in the panel of each of them too.
     let one = bench.session.read_with(cx, |s, _| s.document().devices.at(3).unwrap().id.clone());
     bench.session.update(cx, |s, cx| s.select([one].into(), false, cx));
@@ -272,7 +274,7 @@ fn a_deleted_device_leaves_a_question_that_undo_takes_back(cx: &mut TestAppConte
     // SW-1 has no links.
     button(cx, "task-1");
     let task = bench.task(cx);
-    assert_eq!(task.title, "SW-1 has no links");
+    assert_eq!(task.title, "Connect SW-1");
     bench.edit(cx, |d| d.devices.retain(|d| d.name != "SW-1"));
     pass(cx, 3);
     let asked = bench.task(cx);
@@ -325,7 +327,7 @@ fn a_suggestion_in_the_racks_is_followed_too(cx: &mut TestAppContext) {
     pass(cx, 1);
     button(cx, "rack-task-0");
     let task = bench.task(cx);
-    assert_eq!(task.title, "Core is over its power cap");
+    assert_eq!(task.title, "Bring Core under its power cap");
     bench.edit(cx, |d| {
         d.racks.update(at.as_str(), |r| r.max_watts = Some(3000.));
     });
@@ -390,6 +392,58 @@ fn work_that_came_back_after_a_crash_ticks_nothing_until_it_is_meant(cx: &mut Te
     assert_eq!(state(cx), TaskState::Done);
 }
 
+/// While something is held, nobody has left the design alone, however still it is.
+#[gpui_kit::test]
+fn a_held_button_and_an_open_menu_are_not_left_alone(cx: &mut TestAppContext) {
+    let (bench, cx) = open(office(), cx);
+    bench.checks(cx);
+    button(cx, "task-0");
+    let at = bounds(cx, "tour-stage").expect("the drawing").center();
+    bench.give(cx, "SW-2", "192.0.2.2");
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+    pass(cx, 12);
+    assert_eq!(bench.task(cx).state, TaskState::ToDo, "the button is still down");
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+    pass(cx, 1);
+    assert_eq!(bench.task(cx).state, TaskState::ToDo, "the two seconds begin now");
+    pass(cx, 4);
+    assert_eq!(bench.task(cx).state, TaskState::Done);
+
+    bench.session.update(cx, |s, cx| s.undo(cx));
+    let row = bounds(cx, "finding-1").expect("a finding").center();
+    cx.simulate_mouse_down(row, MouseButton::Right, Modifiers::default());
+    cx.simulate_mouse_up(row, MouseButton::Right, Modifiers::default());
+    pass(cx, 12);
+    assert_eq!(bench.task(cx).state, TaskState::Done, "a menu is open");
+    cx.simulate_keystrokes("escape");
+    pass(cx, 5);
+    assert_eq!(bench.task(cx).state, TaskState::ToDo);
+}
+
+#[gpui_kit::test]
+fn several_made_in_a_moment_are_one_word_with_one_undo_and_it_hides_no_list(cx: &mut TestAppContext) {
+    let (bench, cx) = open(office(), cx);
+    bench.checks(cx);
+    for row in ["task-0", "task-1", "task-2"] {
+        button(cx, row);
+    }
+    assert_eq!(bench.tasks(cx).len(), 3);
+    let note = bounds(cx, "task-note").expect("one word");
+    let (first, stage) = (bounds(cx, "finding-0").unwrap(), bounds(cx, "tour-stage").unwrap());
+    assert!(note.bottom() < first.top() && note.right() <= stage.right() && note.left() > stage.center().x);
+    button(cx, "task-undo");
+    assert_eq!(bench.tasks(cx).len(), 0);
+    assert!(bounds(cx, "task-note").is_none());
+    // After a while it is another word, and it goes by itself.
+    button(cx, "task-0");
+    pass(cx, 3);
+    button(cx, "task-1");
+    button(cx, "task-undo");
+    assert_eq!(bench.tasks(cx).len(), 1);
+    pass(cx, 9);
+    assert!(bounds(cx, "task-note").is_none());
+}
+
 /// How long things take with ten thousand tasks and two thousand devices. For a person to
 /// read: `cargo test --release -p nexmap-app --test tasks -- --ignored --nocapture`.
 #[gpui_kit::test]
@@ -446,7 +500,7 @@ fn how_long_it_takes_with_ten_thousand_tasks(cx: &mut TestAppContext) {
     let place = bench._folder.path().join("data").join("catalogue.sqlite");
     let one = nexmap_library::NewTask {
         title: wishes[0].title.clone(),
-        watch: Some(nexmap_library::Watch::new(wishes[0].subject.clone(), 1)),
+        watch: Some(wishes[0].watch()),
         ..Default::default()
     };
     let notes = bench.store.read_with(cx, |s, _| s.now(|l| l.add_task(&project, &one))).map(|_| ());
@@ -454,7 +508,7 @@ fn how_long_it_takes_with_ten_thousand_tasks(cx: &mut TestAppContext) {
     let mut db = rusqlite::Connection::open(place).unwrap();
     let tx = db.transaction().unwrap();
     for (n, wish) in wishes.iter().enumerate().skip(1) {
-        let watch = nexmap_library::Watch::new(wish.subject.clone(), 1);
+        let watch = wish.watch();
         tx.execute(
             "INSERT INTO tasks SELECT ?1, project_id, ?2, ?3, ?4, state, priority, due, position + ?5, created_at, done_at
              FROM tasks WHERE rowid = 1",

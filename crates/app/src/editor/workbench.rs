@@ -52,7 +52,7 @@ use crate::{
     theme::{MONO, Signal},
     tour::{mark, marked},
     ui::{Tone, eyebrow},
-    watch::{self, Watcher},
+    watch::{self, Note, Watcher},
 };
 
 /// Things that belong to the app rather than to the design. The shell acts on them.
@@ -138,6 +138,8 @@ pub struct Workbench {
     pub(super) by_site: Option<(Entity<BySite>, [Subscription; 2])>,
     /// What a tour would point at.
     pub(super) shown: std::cell::RefCell<super::touring::Shown>,
+    /// The word about a task that was just made or done.
+    note: Option<Entity<Note>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -231,6 +233,7 @@ impl Workbench {
             save_note: None,
             notice: None,
             review: None,
+            note: None,
             _subscriptions: subscriptions,
         }
     }
@@ -240,6 +243,7 @@ impl Workbench {
     pub(crate) fn follow_tasks(&mut self, tasks: &Entity<Watcher>, cx: &mut Context<Self>) {
         self.panel.update(cx, |panel, cx| panel.follow_tasks(tasks.clone(), cx));
         self.inspector.update(cx, |inspector, cx| inspector.follow_tasks(tasks.clone(), cx));
+        self.note = Some(cx.new(|cx| Note::new(tasks, cx)));
         self._subscriptions.push(cx.observe(tasks, |this, tasks, cx| {
             let marked = tasks.read(cx).marked().clone();
             this.canvas.update(cx, |canvas, cx| {
@@ -252,11 +256,12 @@ impl Workbench {
     }
 
     /// Looks at what a task is about, or at the list of them.
-    pub(crate) fn show_task(&mut self, task: &ToDo, cx: &mut Context<Self>) {
-        let subject = task.watch.iter().flat_map(|watch| &watch.subject.objects);
+    pub(crate) fn show_task(&mut self, task: Option<&ToDo>, cx: &mut Context<Self>) {
+        let subject =
+            task.and_then(|task| task.watch.as_ref()).into_iter().flat_map(|watch| &watch.subject.objects);
         let document = self.session.read(cx).document();
         let there = |id: &&Id| document.devices.contains(id.as_str()) || document.links.contains(id.as_str());
-        let about: Vec<Id> = match &task.object {
+        let about: Vec<Id> = match task.and_then(|task| task.object.as_ref()) {
             Some(object) if there(&object) => vec![object.clone()],
             _ => subject.filter(there).cloned().collect(),
         };
@@ -1285,6 +1290,7 @@ impl Render for Workbench {
                             }),
                     )
                     .children(self.toast(cx))
+                    .children(watch::over_the_drawing(self.note.as_ref()))
                     .children(self.finding.as_ref().map(|(picker, _)| {
                         deferred(
                             div()

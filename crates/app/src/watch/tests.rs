@@ -1,5 +1,5 @@
 use nexmap_engine::{Code, Issue, analyze_health, rules, validate};
-use nexmap_library::{Lost, Sight, Subject, Task, TaskState, Watch};
+use nexmap_library::{Lost, Sight, Subject, Task, TaskState};
 use nexmap_model::{Device, DeviceType, Document, Id, Link, Rack, Subnet};
 use nexmap_rack::suggestions::Focus;
 
@@ -15,6 +15,7 @@ fn device(document: &mut Document, name: &str, address: Option<&str>) -> Id {
 }
 
 fn task(id: usize, wish: Wish) -> Task {
+    let watch = Some(wish.watch());
     Task {
         id: format!("t{id}").into(),
         project: "p".into(),
@@ -24,7 +25,7 @@ fn task(id: usize, wish: Wish) -> Task {
         priority: Default::default(),
         due: None,
         object: wish.object,
-        watch: Some(Watch::new(wish.subject, wish.left)),
+        watch,
         created_at: 0,
         done_at: None,
     }
@@ -53,7 +54,10 @@ fn a_shared_address_is_put_right_only_when_nobody_shares_it() {
     let ids: Vec<Id> =
         ["SW-1", "SW-2", "SW-3"].iter().map(|n| device(&mut design, n, Some("192.0.2.1"))).collect();
     let wish = Wish::of(&design, &found(&design, Code::DuplicateIp));
-    assert_eq!(wish.title, "192.0.2.1 is used in 3 places");
+    assert_eq!(
+        (wish.title.as_str(), wish.says.as_str()),
+        ("Give 3 devices different addresses", "192.0.2.1 is used in 3 places.")
+    );
     let mut give = |id: &Id, address: &str| {
         design.devices.update(id.as_str(), |d| d.management_ip = Some(address.into()));
         sight(&design, &wish)
@@ -67,7 +71,7 @@ fn six_without_links_count_down() {
     let mut design = Document::new("Office");
     let ids: Vec<Id> = (0..6).map(|n| device(&mut design, &format!("SW-{n}"), None)).collect();
     let wish = Wish::of_all(Code::DisconnectedDevice, 6);
-    assert_eq!(wish.title, "Devices have no links");
+    assert_eq!((wish.title.as_str(), wish.says.as_str()), ("Connect 6 devices", "Devices have no links."));
     assert_eq!(sight(&design, &wish), Some(Sight::Left(6)));
     design.links.insert(Link::new(ids[0].clone(), ids[1].clone(), "l".into()));
     assert_eq!(sight(&design, &wish), Some(Sight::Left(4)));
@@ -82,7 +86,7 @@ fn a_deleted_device_is_a_question_and_the_last_device_says_nothing() {
     let mut design = Document::new("Office");
     let ids: Vec<Id> = (0..3).map(|n| device(&mut design, &format!("SW-{n}"), None)).collect();
     let wish = Wish::of(&design, &found(&design, Code::DisconnectedDevice));
-    assert_eq!((wish.title.as_str(), wish.object.as_ref()), ("SW-0 has no links", Some(&ids[0])));
+    assert_eq!((wish.title.as_str(), wish.object.as_ref()), ("Connect SW-0", Some(&ids[0])));
     let mut without = design.clone();
     without.devices.remove(ids[0].as_str());
     assert_eq!(sight(&without, &wish), Some(Sight::Lost(Lost::Gone)));
@@ -117,8 +121,8 @@ fn a_rule_that_is_off_is_not_kept() {
     let id = rule.id.clone();
     design.custom_rules.insert(rule);
     let broken = rules::evaluate(&design).remove(0);
-    let wish = Wish::of_rule(&broken);
-    assert_eq!((wish.title.as_str(), wish.left), (broken.label.as_str(), 3));
+    let wish = Wish::of_rule(&design, &broken);
+    assert_eq!((wish.title.as_str(), wish.left), ("Connect 3 devices to at least 1 “router”", 3));
     assert_eq!(sight(&design, &wish), Some(Sight::Left(3)));
     let mut off = design.clone();
     off.custom_rules.remove(id.as_str());
@@ -150,7 +154,7 @@ fn what_the_racks_say_waits_until_they_were_looked_at() {
     let wish = Wish::of_racks(&design, over);
     assert_eq!(
         (wish.title.as_str(), wish.subject.objects.as_slice()),
-        ("Core is over its power cap", &[at.clone()][..])
+        ("Bring Core under its power cap", &[at.clone()][..])
     );
     let seen = Seen { document: &design, issues: [&[], &[]], violations: &[], racks: None };
     let mut one = task(0, wish.clone());
@@ -161,7 +165,13 @@ fn what_the_racks_say_waits_until_they_were_looked_at() {
     // A second supply, for one of the devices that have only one.
     let subject = meant_in_racks("Second power supply for APP-1", &server, &racks).expect("it has one feed");
     assert_eq!(meant_in_racks("Dust it", &server, &racks), None);
-    let feed = Wish { title: "Second power supply".into(), object: Some(server.clone()), subject, left: 1 };
+    let feed = Wish {
+        title: "Second power supply".into(),
+        object: Some(server.clone()),
+        says: String::new(),
+        subject,
+        left: 1,
+    };
     assert_eq!(sight(&design, &feed), Some(Sight::Left(1)));
     design.devices.update(server.as_str(), |d| d.power_feed = Some(nexmap_model::PowerFeed::Both));
     assert_eq!(sight(&design, &feed), Some(Sight::Left(0)));
@@ -170,18 +180,6 @@ fn what_the_racks_say_waits_until_they_were_looked_at() {
     assert_eq!(sight(&design, &wish), Some(Sight::Left(0)));
     design.racks.remove(at.as_str());
     assert_eq!(sight(&design, &wish), Some(Sight::Lost(Lost::Gone)));
-}
-
-#[test]
-fn a_title_is_the_first_sentence_whatever_a_device_is_called() {
-    let mut design = Document::new("Office");
-    device(&mut design, "Bldg. 4. North", None);
-    device(&mut design, "SW-2", None);
-    let first = found(&design, Code::DisconnectedDevice);
-    assert_eq!(Wish::of(&design, &first).title, "Bldg. 4. North has no links");
-    let spof =
-        Issue { message: "SW-2 is a single point of failure. Losing it cuts off 5 devices.".into(), ..first };
-    assert_eq!(Wish::of(&design, &spof).title, "SW-2 is a single point of failure");
 }
 
 #[test]
@@ -212,7 +210,8 @@ fn the_newest_open_task_is_the_one_a_finding_leads_to() {
     assert_eq!(index.same_as(&own).unwrap().id, "t1".into(), "the task for all is another");
     // From a later version, and so like any other task.
     let odd = Subject { kind: "weather".into(), code: "rain".into(), ..Subject::default() };
-    let mut later = task(3, Wish { title: "x".into(), object: None, subject: odd, left: 1 });
+    let mut later =
+        task(3, Wish { title: "x".into(), object: None, says: String::new(), subject: odd, left: 1 });
     later.watch.as_mut().unwrap().left = 4;
     let index = Index::new(vec![later]);
     assert!(!index.is_watching());

@@ -342,6 +342,21 @@ pub static TASKS: Tour = Tour {
             ready: Some(run::open_checks),
             in_parts: false,
         },
+        Step {
+            at: &["tour-logo", "more"],
+            stands: Stands::Left,
+            title: "Put a logo on a project",
+            text: "It stands beside the project's name, and on what you export.",
+            try_it: Some(Try {
+                words: "Choose Add a logo for one of yours, or Show me for one we made up.",
+                if_full: None,
+                done: |was, now| now.logo && !was.logo,
+                act: run::give_logo,
+                reply: "There it is, at the top as well. Labels and safe copies stay without it.",
+            }),
+            ready: Some(run::show_project),
+            in_parts: false,
+        },
     ],
 };
 

@@ -731,12 +731,18 @@ fn watch_some(library: &mut Library, project: &Id) -> Result<(), Error> {
         ..address.clone()
     };
     let mut seen = Vec::new();
-    for (title, subject, of, sight) in [
-        ("Devices have no links", alike, 6, Sight::Left(4)),
-        ("AP-3 has no links", gone, 1, Sight::Lost(Lost::Gone)),
-        ("10.10.0.11 is used in 2 places", address, 1, Sight::Left(0)),
+    for (title, says, subject, of, sight) in [
+        ("Connect 6 devices", "Devices have no links.", alike, 6, Sight::Left(4)),
+        ("Connect AP-3", "AP-3 has no links.", gone, 1, Sight::Lost(Lost::Gone)),
+        (
+            "Give ACC-1 and ACC-2 different addresses",
+            "10.10.0.11 is used in 2 places.",
+            address,
+            1,
+            Sight::Left(0),
+        ),
     ] {
-        let watch = Some(Watch::new(subject, of));
+        let watch = Some(Watch::new(subject, says, of));
         let new = NewTask { title: title.into(), watch, ..Default::default() };
         seen.push((library.add_task(project, &new)?, sight));
     }

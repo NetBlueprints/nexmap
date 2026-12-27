@@ -43,6 +43,8 @@ pub struct Facts {
     /// What the checks have found, and the tasks there are.
     pub findings: usize,
     pub tasks: usize,
+    /// The project has a logo.
+    pub logo: bool,
     pub checks_open: bool,
     pub parts_open: bool,
     pub from_behind: bool,

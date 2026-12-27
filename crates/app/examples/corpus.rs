@@ -189,7 +189,7 @@ fn organise(l: &mut Library, project: &Id, tags: &[Id]) -> Done {
             objects: vec!["device-router".into()],
             ..Default::default()
         };
-        let watch = (n == 0).then(|| Watch::new(subject, 1));
+        let watch = (n == 0).then(|| Watch::new(subject, "Router has no links.", 1));
         l.add_task(
             project,
             &NewTask {

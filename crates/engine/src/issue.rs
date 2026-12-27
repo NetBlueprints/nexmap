@@ -120,6 +120,11 @@ impl Issue {
         Self { code, message: message.into(), objects, address: None, port: None }
     }
 
+    /// One with nothing but its code and what it is about, to see that every code has words.
+    pub fn bare(code: Code, objects: Vec<Id>) -> Self {
+        Self { code, message: String::new(), objects, address: None, port: None }
+    }
+
     pub(crate) fn at(self, port: Option<&Id>) -> Self {
         Self { port: port.cloned(), ..self }
     }

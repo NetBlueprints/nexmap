@@ -180,6 +180,9 @@ fn every_step_can_be_done_and_goes_on_by_itself(cx: &mut TestAppContext) {
         for (i, step) in tour.steps.iter().enumerate() {
             assert_eq!(bench.at(cx), Some(i), "{}", tour.key);
             if step.try_it.is_none() {
+                if i < last {
+                    click(cx, "tour-next");
+                }
                 continue;
             }
             let card = bench.card(cx).unwrap();

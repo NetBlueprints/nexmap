@@ -155,7 +155,8 @@ impl Panel {
                         let index = self.tasks.as_ref()?.read(cx).index().clone();
                         let button_id = ElementId::Name(format!("task-{id}").into());
                         let (about, made) = (broken.clone(), index.for_rule(&id));
-                        let wish = move |_: &App| Wish::of_rule(&about);
+                        let session = self.session.clone();
+                        let wish = move |cx: &App| Wish::of_rule(session.read(cx).document(), &about);
                         watch::button(self.tasks.as_ref(), button_id, &label, made, wish, cx)
                     }))
                     .children(broken.map(|_| {

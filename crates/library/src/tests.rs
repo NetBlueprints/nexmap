@@ -667,7 +667,11 @@ fn watched(library: &mut Library, project: &Id, title: &str) -> Id {
         address: Some("192.0.2.44".into()),
         ..Default::default()
     };
-    let new = NewTask { title: title.into(), watch: Some(Watch::new(subject, 1)), ..Default::default() };
+    let new = NewTask {
+        title: title.into(),
+        watch: Some(Watch::new(subject, "192.0.2.44 is used in 2 places.", 1)),
+        ..Default::default()
+    };
     library.add_task(project, &new).unwrap()
 }
 
