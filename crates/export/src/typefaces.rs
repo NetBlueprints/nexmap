@@ -283,7 +283,8 @@ mod tests {
                         Some(face) => has(&db, face, c),
                         None => Font::SansSemi.glyph(c).is_some(),
                     };
-                    let known = db.faces().any(|face| has(&db, face.id, c));
+                    let real = |face: &fontdb::FaceInfo| !is_last_resort(family(face));
+                    let known = db.faces().any(|face| real(face) && has(&db, face.id, c));
                     assert!(there || !known, "{c:?} of {text:?} in {piece:?}");
                 }
             }
