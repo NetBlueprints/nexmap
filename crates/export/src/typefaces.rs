@@ -134,8 +134,22 @@ fn set(text: &str, from_right: bool) -> String {
     shown.graphemes(true).rev().flat_map(|letter| letter.chars().map(turned)).collect()
 }
 
+/// Whether the letters of a family are coloured shapes laid over each other, as the emoji of
+/// Windows are. They have shades and cut-outs that plain outlines cannot show.
+pub(crate) fn in_shapes(family: &str) -> bool {
+    let db = fonts::database(false);
+    let face = db.faces().find(|face| self::family(face) == family).map(|face| face.id);
+    let tables = face.and_then(|id| {
+        db.with_face_data(id, |data, index| {
+            let face = ttf_parser::Face::parse(data, index).ok()?;
+            Some(face.tables().colr.is_some() || face.tables().svg.is_some())
+        })
+    });
+    tables.flatten().unwrap_or(false)
+}
+
 /// How wide a text comes out that is in one typeface.
-fn width(text: &Text) -> f64 {
+pub(crate) fn width(text: &Text) -> f64 {
     type Widths = HashMap<(Font, Option<Arc<str>>, String), f64>;
     static WIDTHS: OnceLock<Mutex<Widths>> = OnceLock::new();
     if text.family.is_none() {
