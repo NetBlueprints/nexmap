@@ -433,3 +433,16 @@ fn the_tour_of_the_racks_waits_for_the_hands_and_leaves_the_list_free(cx: &mut T
     let list = cx.debug_bounds("rack-unplaced").unwrap();
     assert!(!card.intersects(&list), "{card:?} covers {list:?}");
 }
+
+/// A screen of 1280 by 800 with a scale of 150%, less the bar of the desktop.
+#[gpui_kit::test]
+fn the_first_questions_fit_a_small_screen(cx: &mut TestAppContext) {
+    let (_, cx) = open_as(cx, true, |_| {});
+    cx.simulate_resize(size(px(853.), px(485.)));
+    settle(cx);
+    for question in 1..=2 {
+        let button = cx.debug_bounds("intro-next").unwrap();
+        assert!(button.bottom() < px(480.), "question {question}: {button:?}");
+        press(cx, "enter");
+    }
+}

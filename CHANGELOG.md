@@ -41,6 +41,7 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - On KDE, a window put beside another from full size was too low, with a gap under it.
 - In half of a screen with a scale of 150%, the racks had no **Export**, no **Save** and no **…**. They stay, and
   what there is no room for is in **…**.
+- On a small screen with a large scale, **Open my design** was below the edge of the first questions.
 
 ## 0.5.0
 
