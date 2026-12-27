@@ -595,7 +595,7 @@ impl Home {
             )))
             .children((!toast.stays).then_some(fuse))
             .comes(("toast", toast.id), motion::Beat::Open, |el, way| {
-                el.opacity(way.clear).mb(px(-6. * way.left))
+                motion::clear(el, way.clear).mb(px(-6. * way.left))
             });
         Some(
             div()

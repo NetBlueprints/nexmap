@@ -807,3 +807,28 @@ fn motion_is_turned_off_and_on_by_a_command_and_the_example_plays(cx: &mut TestA
     click(cx, "motion-example");
     assert!(asked(cx) > 6);
 }
+
+#[gpui_kit::test]
+fn what_is_closed_takes_no_press_while_it_still_fades(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, |_| {});
+    cx.update(|_, cx| settings::change(cx, |s| s.motion = settings::Motion::Full));
+    let session = bench.draw(office(), cx);
+    cx.executor().advance_clock(Duration::from_secs(2));
+    settle(cx);
+    let id = session.read_with(cx, |s, _| s.document().devices.at(2).unwrap().id.clone());
+    let at = bench.shell.read_with(cx, |shell, cx| {
+        shell.diagram().unwrap().read(cx).canvas().read(cx).position_of(&id).unwrap()
+    });
+    press(cx, "secondary-,");
+    cx.executor().advance_clock(Duration::from_secs(1));
+    settle(cx);
+    assert!(bounds(cx, "settings").unwrap().contains(&at), "the device is behind the window");
+    press(cx, "escape");
+    assert!(asked(cx) > 6, "its card is still fading");
+    cx.simulate_click(at, Modifiers::default());
+    settle(cx);
+    assert_eq!(session.read_with(cx, |s, _| s.selection().clone()), HashSet::from([id]));
+    cx.executor().advance_clock(Duration::from_secs(1));
+    settle(cx);
+    assert!(asked(cx) < 3);
+}

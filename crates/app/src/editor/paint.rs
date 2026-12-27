@@ -974,8 +974,10 @@ fn ring(pen: &mut Pen, node: &Node, look: &Look, paper: Paper) {
         return;
     }
     let area = pen.rect(node.tile);
-    pen.window.paint_quad(fill(area, line.opacity(wash)).corner_radii(px(4.)));
-    pen.window.paint_quad(outline(area, line, BorderStyle::Solid).corner_radii(px(4.)));
+    // One box, as there can be thousands of them.
+    pen.window.paint_quad(
+        fill(area, line.opacity(wash)).corner_radii(px(4.)).border_widths(px(1.)).border_color(line),
+    );
     if cursor && !chosen && look.marks.ring.is_none() {
         keyboard_ring(pen, area, paper);
     }

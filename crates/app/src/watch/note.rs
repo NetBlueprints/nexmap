@@ -236,7 +236,7 @@ impl Render for Note {
             .children(room)
             .children(buttons);
         if let Some(left) = left {
-            return card.opacity(left).into_any_element();
+            return motion::clear(card, left).into_any_element();
         }
         card.id("task-note")
             .debug_selector(|| "task-note".into())
@@ -267,7 +267,7 @@ impl Render for Note {
             }))
             // Below the tools, as if from them.
             .comes(("task-note-comes", self.card), Beat::Open, |el, way| {
-                el.opacity(way.clear).mt(px(-6. * way.left))
+                motion::clear(el, way.clear).mt(px(-6. * way.left))
             })
             .into_any_element()
     }

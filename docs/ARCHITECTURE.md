@@ -106,8 +106,10 @@ animation or asks for a frame.
    picture on its way with a design of its own that nothing else sees. Above 300 things nothing
    travels. In the racks `rack/slides.rs` does the same with gear. `examples/moving.rs` times it on
    2,000 devices.
-5. When nothing moves, no frame is asked for. A test counts them after every command.
-6. The setting is kept as the word `less` and `motionOff` beside it, so that a version that knows no
+5. What has closed is gone at once. Only its ground and an empty card fade, painted by `clears` at
+   the end of the window without anything that could take a press.
+6. When nothing moves, no frame is asked for. A test counts them after every command.
+7. The setting is kept as the word `less` and `motionOff` beside it, so that a version that knows no
    Off still moves less.
 
 **Tasks follow the checks, and never ask for one.** `crates/app/src/watch` reads what the checks

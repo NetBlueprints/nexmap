@@ -259,6 +259,19 @@ pub struct Way {
     pub left: f32,
 }
 
+/// As clear as this, 0 to 1. Its shadow comes last: a card that is still seen through would
+/// not hide it, and it would lie on the card as a grey slab.
+pub fn clear<E: Styled>(mut el: E, share: f32) -> E {
+    if share < 1.
+        && let Some(shadows) = &mut el.style().box_shadow
+    {
+        for shadow in shadows.iter_mut() {
+            shadow.color = shadow.color.opacity(share.powi(3));
+        }
+    }
+    el.opacity(share)
+}
+
 /// Something that comes into its place when it is first drawn.
 pub struct Comes<E> {
     id: ElementId,
@@ -293,7 +306,7 @@ pub trait MotionExt: IntoElement + Sized + 'static {
     where
         Self: Styled,
     {
-        self.comes(id, Beat::Open, move |el, way| el.opacity(way.clear).mt(px(from * way.left))).card()
+        self.comes(id, Beat::Open, move |el, way| clear(el, way.clear).mt(px(from * way.left))).card()
     }
 
     /// Shows how much of a time is left, or of a wait that nobody knows the end of. With less

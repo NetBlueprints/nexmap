@@ -45,8 +45,11 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   motion, the first start asks how much you want. What you chose before stays:
   **Allow** is now called **Full**, and **Reduce** is called **Subtle**.
 
+- **Tour of what's new**, and **Show me** in **What's new**, go through all this in a small sample.
+
 ### Fixed
 
+- Moving about with hundreds of devices selected is two times as fast.
 - Ctrl+Z in the library works while the details of a project are open.
 
 ## 0.5.1

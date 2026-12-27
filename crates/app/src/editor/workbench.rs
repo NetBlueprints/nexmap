@@ -1246,6 +1246,14 @@ fn shortcut(key: &str) -> String {
 
 impl Render for Workbench {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // It compares every field of everything that is selected. Of a crowd it is drawn again
+        // when something changes, and not whenever the pointer moves over the drawing.
+        const CROWD: usize = 40;
+        let crowded = self.session.read(cx).selection().len() > CROWD;
+        let inspector = match self.inspector.clone() {
+            view if crowded => view.cached(StyleRefinement::default().size_full()).into_any_element(),
+            view => view.into_any_element(),
+        };
         self.settle(window);
         let theme = cx.theme();
         let (page, ink, border) = (theme.background, theme.foreground, theme.border);
@@ -1461,7 +1469,7 @@ impl Render for Workbench {
                                 .h_full()
                                 .border_l_1()
                                 .border_color(border)
-                                .child(self.inspector.clone())
+                                .child(inspector)
                                 .child(self.handle(Side::Right, cx)),
                         )
                     }),
