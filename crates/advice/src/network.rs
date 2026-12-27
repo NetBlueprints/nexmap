@@ -20,7 +20,7 @@ use nexmap_rack::{
 };
 
 use crate::{
-    Change, Cost, Tried, Trouble,
+    Change, Cost, Tried, Trouble, natural,
     sums::{Out, Sums, is_theirs},
 };
 
@@ -238,7 +238,7 @@ impl<'s, 'a> Search<'s, 'a> {
             ));
         }
         // A device is easier to picture failing than a link, so it goes first among equals.
-        all.sort_by(|a, b| (b.0, a.1, a.2, a.3).cmp(&(a.0, b.1, b.2, b.3)));
+        all.sort_by(|a, b| (b.0, a.1, natural(a.2), a.3).cmp(&(a.0, b.1, natural(b.2), b.3)));
         all.truncate(MOST_TROUBLES);
         all.into_iter().map(|(.., trouble, weak)| (trouble, weak)).collect()
     }
@@ -276,7 +276,9 @@ impl<'s, 'a> Search<'s, 'a> {
             let beside: HashSet<usize> = sums.edges[weak].iter().map(|e| e.to).collect();
             let mut from: Vec<usize> =
                 part.iter().copied().filter(|i| beside.contains(i) && takes_two(self.kind(*i))).collect();
-            from.sort_by_key(|&i| (std::cmp::Reverse(sums.edges[i].len()), self.name(i), self.id(i)));
+            from.sort_by_key(|&i| {
+                (std::cmp::Reverse(sums.edges[i].len()), natural(self.name(i)), self.id(i))
+            });
             for &one in from.iter().take(2) {
                 let to = self.ends(one, weak, |i| !cut[i]);
                 to.into_iter().for_each(|to| self.link(one, to, weak, trouble));
@@ -306,7 +308,7 @@ impl<'s, 'a> Search<'s, 'a> {
             })
             .filter(|&i| self.are_near(one, i))
             .collect();
-        kin.sort_by_key(|&i| (self.far(one, i), sums.edges[i].len(), self.name(i), self.id(i)));
+        kin.sort_by_key(|&i| (self.far(one, i), sums.edges[i].len(), natural(self.name(i)), self.id(i)));
         to.extend(kin.into_iter().take(2));
         // Failing all that, a second cable the same way. It helps against nothing else.
         if ids.len() == 1 && comes_in_pairs(self.kind(one)) && lost.len() >= LEAST_KEPT {
@@ -353,7 +355,7 @@ impl<'s, 'a> Search<'s, 'a> {
                 let lower = self.hops[i] > self.hops[on];
                 // What hangs on other gear of the same kind is not of the same standing.
                 let standing = (unlike, named && lower, lower, named, !beside(i, on));
-                (standing, self.far(one, i), sums.edges[i].len(), self.name(i), i)
+                (standing, self.far(one, i), sums.edges[i].len(), natural(self.name(i)), i)
             })
             .collect();
         all.sort_unstable();

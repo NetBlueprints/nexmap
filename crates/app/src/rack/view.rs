@@ -5,6 +5,7 @@ use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     rc::Rc,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -288,7 +289,7 @@ pub struct RackDesigner {
     pub(super) failure: Option<(Feed, Instant)>,
     /// What would help most, and the change it shows on the racks.
     pub(crate) helps: Entity<Helps>,
-    pub(super) proposed: Option<Rc<Proposed>>,
+    pub(super) proposed: Option<Arc<Proposed>>,
     pub(super) lens: Lens,
     pub(super) names: bool,
     pub(super) cables: bool,

@@ -346,6 +346,11 @@ impl<'a> Sums<'a> {
         if !pays || !feeds_hold || after.len() >= before.len() || !after.is_subset(&before) {
             return None;
         }
+        // Where no way out is drawn, the larger piece goes on, and one device more can change
+        // which one that is. The quick sum cannot tell two pieces of one size apart.
+        if self.out == Out::Nowhere && self.is_worse_somewhere(&stress) {
+            return None;
+        }
         // In the order of the document, so that it is always the same.
         let saved: Vec<Id> = self
             .document
@@ -380,6 +385,30 @@ fn lost(stress: &StressTest, feeds: &[FeedLoss; 2], trouble: &Trouble) -> HashSe
         Trouble::Device(id) => stress.fail([id], &Target::AnyExit).isolated,
         Trouble::Links(ids) => stress.cut(&ids.iter().cloned().collect(), &Target::AnyExit).isolated,
         Trouble::Feed(feed) => feeds[*feed as usize].all(),
+    }
+}
+
+impl Sums<'_> {
+    /// Goes through every single failure that costs something with the stress test of a changed
+    /// design. A link to one device by itself costs that device, whatever else changes.
+    fn is_worse_somewhere(&self, then: &StressTest) -> bool {
+        let devices = self.devices.iter().filter(|d| !self.edges_of(d).is_empty());
+        let devices = devices.map(|d| Trouble::Device(d.id.clone()));
+        let links = self.base.links.iter().filter(|(_, loss)| loss.devices > 1);
+        let links = links.map(|(link, _)| Trouble::Links(self.cable(*link)));
+        let none = Default::default();
+        devices.chain(links).any(|trouble| {
+            let now = self.lost(&trouble);
+            let mut then = lost(then, &none, &trouble);
+            then.retain(|id| self.at(id).is_some());
+            then.len() > now.len() || self.weigh(&then) > self.weigh(&*now)
+        })
+    }
+
+    /// What a device is joined to, for one that more than one link goes to.
+    fn edges_of(&self, device: &Device) -> &[Edge] {
+        let edges = self.at(&device.id).map_or(&[][..], |i| &self.edges[i]);
+        if edges.len() > 1 { edges } else { &[] }
     }
 }
 

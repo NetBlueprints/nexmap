@@ -181,7 +181,7 @@ pub struct Canvas {
     pub(super) marks: Rc<RuleMarks>,
     pub(super) changed: Option<Rc<HashMap<Id, Hsla>>>,
     /// A change that is proposed, as it would look.
-    pub(super) proposed: Option<Rc<Proposed>>,
+    pub(super) proposed: Option<Arc<Proposed>>,
     pub(super) stress: Option<Stress>,
     /// The next device clicked answers a question instead of being selected.
     pub(super) asking: Option<SharedString>,
@@ -432,7 +432,7 @@ impl Canvas {
     }
 
     /// Shows a change as it would be, or no longer. With `bring`, it is moved into view.
-    pub fn propose(&mut self, proposed: Option<Rc<Proposed>>, bring: bool, cx: &mut Context<Self>) {
+    pub fn propose(&mut self, proposed: Option<Arc<Proposed>>, bring: bool, cx: &mut Context<Self>) {
         if let Some(shown) = proposed.as_ref().filter(|_| bring) {
             // Nobody can look at what is left out for now.
             let veil = self.session.read(cx).veil().clone();

@@ -64,7 +64,7 @@ pub struct Overlay {
     /// Things to ring, with the colour of their status: added, changed.
     pub changed: Option<Rc<HashMap<Id, Hsla>>>,
     /// A change that is proposed: what would be new, and what it would keep going.
-    pub proposed: Option<Rc<Proposed>>,
+    pub proposed: Option<Arc<Proposed>>,
 }
 
 pub struct Look {

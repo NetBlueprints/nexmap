@@ -337,20 +337,25 @@ fn what_is_promised_holds_in_every_ready_made_design() {
 
 #[test]
 fn what_is_promised_holds_in_random_designs() {
-    let mut dice = Dice(20);
     let mut seen = [0; 5];
     let mut lines = 0;
-    for case in 0..1500 {
-        let document = random(&mut dice, case);
-        lines += hold(&document, &format!("case {case}"));
-        for line in ask(&document).lines {
-            seen[match line.change {
-                Change::Link { .. } => 0,
-                Change::Twin(_) => 1,
-                Change::Cords { .. } => 2,
-                Change::Supply { .. } => 3,
-                Change::Strip { .. } => 4,
-            }] += 1;
+    // The last two found designs without a way out in which a second device made things worse.
+    let own = std::env::var("NEXMAP_SEED").ok().and_then(|seed| seed.parse().ok());
+    let runs = own.map_or(vec![(20, 1000), (77, 200), (1234, 1000)], |seed| vec![(seed, 1500)]);
+    for (seed, cases) in runs {
+        let mut dice = Dice(seed);
+        for case in 0..cases {
+            let document = random(&mut dice, case);
+            lines += hold(&document, &format!("seed {seed}, case {case}"));
+            for line in ask(&document).lines {
+                seen[match line.change {
+                    Change::Link { .. } => 0,
+                    Change::Twin(_) => 1,
+                    Change::Cords { .. } => 2,
+                    Change::Supply { .. } => 3,
+                    Change::Strip { .. } => 4,
+                }] += 1;
+            }
         }
     }
     assert!(seen.iter().all(|n| *n > 20), "every kind of change was tried: {seen:?} of {lines}");
@@ -630,6 +635,13 @@ fn two_thousand_devices_take_less_than_a_second() {
         }
         assert!(devices > 2000 || all.as_millis() < 1000, "{all:?}");
     }
+    // The same without a way out, where more has to be tried for real.
+    let mut inside = campus(2000);
+    inside.remove_devices(&["Provider", "FW-1"].map(Id::from).into());
+    let start = std::time::Instant::now();
+    let lines = look(&inside, Scope::Everything, &|| false, &mut |_| {}).unwrap().lines.len();
+    println!("{} devices and no way out: {:.0?}, {lines} lines", inside.devices.len(), start.elapsed());
+    assert!(start.elapsed().as_millis() < 1000);
     // A hall of 100 racks, with every spare supply on the wrong feed.
     let mut hall = Document::new("Hall");
     for r in 0..100 {

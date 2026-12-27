@@ -135,6 +135,9 @@ fn the_racks_have_the_same_for_their_power(cx: &mut TestAppContext) {
     assert!(shown(cx, "helps-list") && !shown(cx, "help-0"), "and says that nothing is left to do");
     click(cx, "helps-close");
     assert!(shown(cx, "rack-what-helps"));
+    click(cx, "rack-what-helps");
+    press(cx, "escape");
+    assert!(shown(cx, "rack-what-helps") && !shown(cx, "helps-list"));
 }
 
 #[gpui_kit::test]

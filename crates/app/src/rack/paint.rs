@@ -102,7 +102,7 @@ pub struct Look {
     pub traced: f32,
     pub ghosts: Vec<Ghost>,
     /// What a proposed change would keep going.
-    pub helped: Option<Rc<crate::helps::Proposed>>,
+    pub helped: Option<std::sync::Arc<crate::helps::Proposed>>,
     /// The height of what is being placed, with where it fits.
     pub lit: Option<(i32, Fixing, Rc<Lit>)>,
     pub failure: Option<(Feed, f32)>,

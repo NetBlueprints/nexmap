@@ -8,7 +8,6 @@
 
 use std::{
     collections::HashSet,
-    rc::Rc,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -82,15 +81,23 @@ impl Proposed {
 /// What is known so far, for the design as it was when it was asked.
 #[derive(Clone, Default)]
 struct Answer {
-    advice: Rc<Advice>,
-    shown: Vec<Rc<Proposed>>,
+    advice: Arc<Advice>,
+    shown: Arc<Vec<Arc<Proposed>>>,
+}
+
+impl Answer {
+    /// Every line is tried once more for how it looks, so this is work for another thread too.
+    fn of(document: &Document, advice: Advice) -> Self {
+        let shown = advice.lines.iter().map(|line| Arc::new(Proposed::of(document, line))).collect();
+        Self { advice: Arc::new(advice), shown: Arc::new(shown) }
+    }
 }
 
 /// What whoever has the list on screen has to do for it.
 pub enum HelpsEvent {
     /// Show this on the drawing, or nothing. `bring` when the person chose it, so that it has
     /// to be in view, and not when the pointer only passes over it.
-    Show { shown: Option<Rc<Proposed>>, bring: bool },
+    Show { shown: Option<Arc<Proposed>>, bring: bool },
     /// The list was closed.
     Closed,
 }
@@ -204,19 +211,19 @@ impl Helps {
         cx.emit(HelpsEvent::Show { shown: None, bring: false });
         let (document, scope, stop) =
             (self.session.read(cx).document().clone(), self.scope, self.stop.clone());
-        let (tell, mut told) = mpsc::unbounded::<(Advice, bool)>();
+        let (tell, mut told) = mpsc::unbounded::<(Answer, bool)>();
         let work = cx.background_spawn(async move {
             let stopped = || stop.load(Ordering::Relaxed);
-            let mut early = |advice| drop(tell.unbounded_send((advice, false)));
+            let mut early = |advice| drop(tell.unbounded_send((Answer::of(&document, advice), false)));
             if let Some(advice) = look(&document, scope, &stopped, &mut early) {
-                let _ = tell.unbounded_send((advice, true));
+                let _ = tell.unbounded_send((Answer::of(&document, advice), true));
             }
         });
         self.work = cx.spawn(async move |this, cx| {
             // Held on to, so that it goes when this does.
             let _work = work;
-            while let Some((advice, whole)) = told.next().await {
-                let heard = this.update(cx, |this, cx| this.hear(advice, whole, cx));
+            while let Some((answer, whole)) = told.next().await {
+                let heard = this.update(cx, |this, cx| this.hear(answer, whole, cx));
                 if heard.is_err() {
                     return;
                 }
@@ -225,15 +232,13 @@ impl Helps {
         cx.notify();
     }
 
-    fn hear(&mut self, advice: Advice, whole: bool, cx: &mut Context<Self>) {
+    fn hear(&mut self, answer: Answer, whole: bool, cx: &mut Context<Self>) {
         // What was chosen stays chosen when better lines come in before it.
         let chosen = self.answer.as_ref().filter(|_| self.fresh && self.picked).and_then(|a| {
             let line = a.advice.lines.get(self.chosen)?;
-            advice.lines.iter().position(|l| l.change == line.change)
+            answer.advice.lines.iter().position(|l| l.change == line.change)
         });
-        let document = self.session.read(cx).document();
-        let shown = advice.lines.iter().map(|line| Rc::new(Proposed::of(document, line))).collect();
-        self.answer = Some(Answer { advice: Rc::new(advice), shown });
+        self.answer = Some(answer);
         (self.looking, self.fresh) = (!whole, true);
         self.chosen = chosen.unwrap_or(0);
         self.show(whole, cx);
@@ -439,6 +444,8 @@ impl Render for Helps {
             .border_1()
             .border_color(transparent_black())
             .focus_visible(|el| el.border_color(ring))
+            // In the racks Escape has a meaning of its own, which comes first otherwise.
+            .on_action(cx.listener(|this, _: &crate::rack::Cancel, _, cx| this.close(cx)))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 match event.keystroke.key.as_str() {
                     "down" => this.choose(this.chosen + 1, cx),

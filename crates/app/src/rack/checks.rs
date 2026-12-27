@@ -1,6 +1,6 @@
 //! Health and what to do about it.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui_kit::{
     component::{
@@ -249,7 +249,7 @@ impl RackDesigner {
     }
 
     /// Shows a change on the racks as it would be, or no longer.
-    pub(super) fn propose(&mut self, proposed: Option<Rc<Proposed>>, bring: bool, cx: &mut Context<Self>) {
+    pub(super) fn propose(&mut self, proposed: Option<Arc<Proposed>>, bring: bool, cx: &mut Context<Self>) {
         if let Some(shown) = proposed.as_ref().filter(|_| bring)
             && let Some(rack) = shown.rack.clone()
         {

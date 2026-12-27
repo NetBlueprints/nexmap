@@ -151,13 +151,24 @@ pub(crate) struct Tried {
     pub name: String,
 }
 
+/// Puts "ACC-2" before "ACC-10".
+pub(crate) fn natural(name: &str) -> (usize, &str) {
+    (name.len(), name)
+}
+
 /// Puts what was tried in order, and tells the best few. Each is made on a copy of the design
 /// first and goes through the tests that people have in the app: what does not hold there, or
 /// breaks a rule that is kept, is not told.
 fn settle(sums: &sums::Sums, found: &[Tried], stop: &dyn Fn() -> bool) -> Option<Vec<Line>> {
     let mut order: Vec<&Tried> = found.iter().collect();
     order.sort_by(|a, b| {
-        (b.worth, a.cost, a.steps, &a.name, &a.kin).cmp(&(a.worth, b.cost, b.steps, &b.name, &b.kin))
+        (b.worth, a.cost, a.steps, natural(&a.name), &a.kin).cmp(&(
+            a.worth,
+            b.cost,
+            b.steps,
+            natural(&b.name),
+            &b.kin,
+        ))
     });
     let mut lines: Vec<Line> = Vec::new();
     let mut kin: HashSet<&str> = HashSet::new();
@@ -177,7 +188,7 @@ fn settle(sums: &sums::Sums, found: &[Tried], stop: &dyn Fn() -> bool) -> Option
             let alike = found.iter().filter(|t| t.kin == tried.kin);
             let mut others: Vec<&str> =
                 alike.filter(|t| t.name != tried.name).map(|t| t.name.as_str()).collect();
-            others.sort_unstable();
+            others.sort_unstable_by_key(|name| natural(name));
             others.dedup();
             if !others.is_empty() {
                 line.note = Some(words::and_alike(line.note.as_deref(), &others));
