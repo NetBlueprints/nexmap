@@ -2,6 +2,7 @@
 //! selection and undo as the flat views. This module lives inside the rack
 //! designer; [`Space`] is its state, and the designer hands the pointer over.
 
+mod cables;
 mod compass;
 mod ink;
 pub(crate) mod letters;

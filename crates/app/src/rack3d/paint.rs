@@ -11,7 +11,6 @@ use nexmap_engine::fit::{cable::Family, connector, fits, fits_directly};
 use nexmap_model::PortRef;
 use nexmap_rack::{
     Feed, Side,
-    cable_look::{Plug, form},
     faceplate::{Light, Material},
     joining::Mark,
     layout::UNIT_MM,
@@ -26,10 +25,11 @@ use nexmap_rack::{
 use super::{
     super::{
         floor::{Floor, Hit, Work},
-        kinds::{Shown, stripe_colour},
+        kinds::Shown,
         paint::Look,
         palette::{Palette, hex},
     },
+    cables::{Across, Bent, Spot, spots},
     ink::{Ink, P2},
     letters::{Pen, Stroke, write},
 };
@@ -65,24 +65,24 @@ struct Tag {
     ground: Option<Hsla>,
 }
 
-struct Artist<'a> {
+pub(super) struct Artist<'a> {
     scene: &'a Scene<'a>,
     /// The camera, as the rack being drawn has it. Racks are built upright, and for one that
     /// hangs another way it is the camera that is turned.
-    frame: Frame,
-    turn: Option<Turn>,
-    c: Palette,
-    ink: Ink,
+    pub(super) frame: Frame,
+    pub(super) turn: Option<Turn>,
+    pub(super) c: Palette,
+    pub(super) ink: Ink,
     failure: Option<(&'a FeedFailure, f32)>,
     /// How each kind of cable shows, by its place among the cables.
-    kinds: Rc<[(Family, Shown)]>,
+    pub(super) kinds: Rc<[(Family, Shown)]>,
     /// The colour of each cable, and how far along it the light has come if it
     /// is part of the lit run.
-    cords: Rc<[(Hsla, Option<f32>)]>,
-    busy: bool,
+    pub(super) cords: Rc<[(Hsla, Option<f32>)]>,
+    pub(super) busy: bool,
     /// Cables seen from too far off for their layers to show. They wait here
     /// until something else is drawn, and then go together.
-    waiting: Vec<&'a Line>,
+    pub(super) waiting: Vec<&'a Line>,
     tags: Vec<Tag>,
     // Kept to save making them again for every shape.
     looked: Vec<V3>,
@@ -90,15 +90,16 @@ struct Artist<'a> {
     flat: Vec<P2>,
     shapes: Vec<(u16, u32, u8)>,
     points: Vec<P2>,
-    sides: (Vec<P2>, Vec<P2>),
+    pub(super) line: Vec<Spot>,
+    pub(super) sides: (Bent, Bent),
 }
 
-fn shift(mut colour: Hsla, by: f32) -> Hsla {
+pub(super) fn shift(mut colour: Hsla, by: f32) -> Hsla {
     colour.l = (colour.l + by).clamp(0., 1.);
     colour
 }
 
-fn mix(a: Hsla, b: Hsla, t: f32) -> Hsla {
+pub(super) fn mix(a: Hsla, b: Hsla, t: f32) -> Hsla {
     a.blend(b.opacity(t))
 }
 
@@ -237,6 +238,7 @@ impl<'a> Artist<'a> {
             flat: Vec::new(),
             shapes: Vec::new(),
             points: Vec::new(),
+            line: Vec::new(),
             sides: Default::default(),
         }
     }
@@ -577,11 +579,11 @@ impl<'a> Artist<'a> {
             Thing::Sheet(_) => {}
             Thing::Cords(lines) => {
                 let first = lines.first().and_then(|l| l.points.first());
-                let far = first.is_none_or(|p| self.frame.scale_at(self.frame.look(*p).z) < 0.5);
+                let far = first.is_none_or(|p| self.frame.scale_at(self.frame.look(*p).z) < 1.);
                 match self.scene.look.cables {
                     false => {}
                     true if far => self.waiting.extend(lines),
-                    true => self.cables(lines.iter()),
+                    true => self.cables(lines.iter(), false),
                 }
             }
         }
@@ -1181,253 +1183,6 @@ impl<'a> Artist<'a> {
         self.words(self.c.muted, &[Word { text, at, across, down, size: small, most: 1e4, pen: Pen::Mono }]);
     }
 
-    // ---- cables ----------------------------------------------------------
-
-    /// Draws the cables that wait.
-    fn hang(&mut self) {
-        if !self.waiting.is_empty() {
-            let mut lines = std::mem::take(&mut self.waiting);
-            // Back together, now that nothing goes between them.
-            lines.sort_by(|a, b| (a.cord, a.plug).cmp(&(b.cord, b.plug)).then(a.from.total_cmp(&b.from)));
-            self.cables(lines.iter().copied());
-            lines.clear();
-            self.waiting = lines;
-        }
-    }
-
-    /// Draws cables that are not hidden by each other in any way that matters.
-    /// `lines` must have the pieces of one cable in a row to have them joined.
-    fn cables<'l>(&mut self, lines: impl ExactSizeIterator<Item = &'l Line>) {
-        let step = if self.scene.moving { 2.6 * self.scene.thrift } else { 1.8 };
-        // Points in the picture with half the width there, run after run.
-        let mut spots: Vec<(f32, f32, f32)> = Vec::with_capacity(lines.len() * 12);
-        let mut drawn: Vec<Run> = Vec::with_capacity(lines.len());
-        let mut last: Option<(&Line, V3)> = None;
-        for line in lines {
-            let own: f32 = line.points.windows(2).map(|p| (p[1] - p[0]).length()).sum();
-            // Goes on from the piece before when it starts where that one ended.
-            let joins = last.is_some_and(|(before, end)| {
-                before.cord == line.cord
-                    && !line.plug
-                    && !before.plug
-                    && line.points.first().is_some_and(|p| (*p - end).length() < 0.05)
-            });
-            last = line.points.last().map(|p| (line, *p));
-            let from = match drawn.last_mut() {
-                Some(run) if joins => {
-                    run.own += own;
-                    run.from
-                }
-                _ => {
-                    let from = spots.len();
-                    let run =
-                        Run { cord: line.cord, plug: line.plug, before: line.from, own, from, to: from };
-                    drawn.push(run);
-                    from
-                }
-            };
-            for (i, point) in line.points.iter().enumerate() {
-                let p = self.frame.look(*point);
-                if p.z < NEAR {
-                    continue;
-                }
-                let (x, y) = self.frame.place(p);
-                let half = line.radius * self.frame.scale_at(p.z);
-                if line.plug && half < 0.8 {
-                    break;
-                }
-                let spot = (x, y, half.max(0.55));
-                // Bends need fewer points when they are small.
-                let near = |l: &(f32, f32, f32)| (l.0 - x).hypot(l.1 - y) < step;
-                match spots.get(from..).and_then(<[_]>::last) {
-                    Some(l) if near(l) => {
-                        // The end has to be where it is, so it takes the place of
-                        // the point before.
-                        if i + 1 == line.points.len() && spots.len() > from + 1 {
-                            spots.pop();
-                            spots.push(spot);
-                        }
-                    }
-                    _ => spots.push(spot),
-                }
-            }
-            if let Some(run) = drawn.last_mut() {
-                run.to = spots.len();
-            }
-        }
-        let (w, h) = (self.frame.width + 40., self.frame.height + 40.);
-        drawn.retain(|run| {
-            let points = spots.get(run.from..run.to).unwrap_or_default();
-            points.len() > 1 && points.iter().any(|s| s.0 > -40. && s.1 > -40. && s.0 < w && s.1 < h)
-        });
-        let kinds = self.kinds.clone();
-        let kind =
-            |run: &Run| kinds.get(run.cord as usize).copied().unwrap_or((Family::Unknown, Shown::Full));
-        let cords = self.cords.clone();
-        let tone = |run: &Run| cords.get(run.cord as usize).copied();
-        let key = |run: &Run| {
-            tone(run).map_or(0, |(c, _)| {
-                ((c.h * 255.) as u32) << 16 | ((c.s * 255.) as u32) << 8 | (c.l * 255.) as u32
-            })
-        };
-        let (mut live, mut rest): (Vec<_>, Vec<_>) =
-            drawn.into_iter().partition(|r| tone(r).is_some_and(|(_, lit)| lit.is_some()));
-        rest.retain(|r| kind(r).1 != Shown::Hidden);
-        // One colour at a time, plugs over cables.
-        rest.sort_by_key(|r| (kind(r).1 as u8, key(r), kind(r).0, r.plug));
-        let mut group = rest.as_slice();
-        while let Some(first) = group.first() {
-            let own = key(first);
-            let what = kind(first);
-            let count = group.iter().take_while(|r| key(r) == own && kind(r) == what).count();
-            let (these, others) = group.split_at(count);
-            group = others;
-            let Some((colour, _)) = tone(first) else { continue };
-            if self.busy || what.1 == Shown::Faint {
-                let faint = mix(self.c.deep, colour, 0.3).opacity(0.45);
-                for run in these {
-                    self.tube(faint, spots.get(run.from..run.to).unwrap_or_default(), 0., 1., f32::INFINITY);
-                }
-                continue;
-            }
-            let least = if self.scene.moving { 1.2 } else { 0.9 };
-            let thick = these.iter().filter_map(|r| spots.get(r.from)).any(|s| s.2 > least);
-            if thick {
-                let edge = shift(colour, if self.c.dark { -0.2 } else { -0.17 });
-                for run in these {
-                    self.tube(edge, spots.get(run.from..run.to).unwrap_or_default(), 0., 1., f32::INFINITY);
-                }
-            }
-            for run in these {
-                let share = if run.plug {
-                    0.86
-                } else if thick {
-                    0.68
-                } else {
-                    1.
-                };
-                // The metal ends of some kinds are bare.
-                let bare = run.plug && matches!(form(what.0).plug, Plug::Metal | Plug::Flat | Plug::Round);
-                let colour = match run.plug {
-                    true if bare => self.c.material(Material::Cage),
-                    true => shift(colour, -0.07),
-                    false => colour,
-                };
-                self.tube(colour, spots.get(run.from..run.to).unwrap_or_default(), 0., share, f32::INFINITY);
-            }
-            // The lines along each that say what it is.
-            if thick && !self.scene.moving {
-                for stripe in form(what.0).stripes {
-                    let ink = stripe_colour(stripe, colour);
-                    for run in these.iter().filter(|r| !r.plug) {
-                        let run = spots.get(run.from..run.to).unwrap_or_default();
-                        if run.first().is_some_and(|s| s.2 * 2. * stripe.share as f32 > 0.7) {
-                            self.tube(ink, run, stripe.aside as f32, stripe.share as f32, f32::INFINITY);
-                        }
-                    }
-                }
-            }
-            // A thin line of light along the upper side of each.
-            if thick && !self.scene.moving {
-                let light = shift(colour, 0.16);
-                for run in these.iter().filter(|r| !r.plug) {
-                    let run = spots.get(run.from..run.to).unwrap_or_default();
-                    if run.first().is_some_and(|s| s.2 > 2.2) {
-                        self.tube(light, run, -0.34, 0.16, f32::INFINITY);
-                    }
-                }
-            }
-        }
-        live.sort_by_key(|r| (r.plug, r.cord));
-        for piece in live {
-            let Some((colour, Some(reach))) = tone(&piece) else { continue };
-            let run: Vec<_> = spots
-                .get(piece.from..piece.to)
-                .unwrap_or_default()
-                .iter()
-                .map(|s| (s.0, s.1, s.2.max(1.1)))
-                .collect();
-            let glow: Vec<_> = run.iter().map(|s| (s.0, s.1, s.2 + 3.2)).collect();
-            // The light has come this far along the piece.
-            let share = ((reach - piece.before) / piece.own.max(1.)).clamp(0., 1.);
-            let long: f32 = run.windows(2).map(|p| (p[1].0 - p[0].0).hypot(p[1].1 - p[0].1)).sum();
-            if share > 0. {
-                self.tube(mix(self.c.page, self.c.spark, 0.62), &glow, 0., 1., long * share + 0.01);
-            }
-            self.tube(shift(colour, if self.c.dark { -0.2 } else { -0.17 }), &run, 0., 1., f32::INFINITY);
-            self.tube(colour, &run, 0., 0.7, f32::INFINITY);
-        }
-    }
-
-    /// Fills a line that gets wider and narrower, as something round does in
-    /// perspective. `aside` moves it across its own width.
-    fn tube(&mut self, colour: Hsla, spots: &[(f32, f32, f32)], aside: f32, share: f32, most: f32) {
-        let lap = if share < 1. { 0.5 } else { 0.1 };
-        let count = spots.len();
-        if count < 2 {
-            return;
-        }
-        // Which way it goes at each point, from the points either side.
-        let along = |i: usize| {
-            let (a, b) = (spots[i.saturating_sub(1)], spots[(i + 1).min(count - 1)]);
-            let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-            let long = dx.hypot(dy).max(1e-4);
-            (dx / long, dy / long)
-        };
-        let mut gentle = true;
-        let mut way = along(0);
-        let (mut left, mut right) = std::mem::take(&mut self.sides);
-        left.clear();
-        right.clear();
-        let mut gone = 0.;
-        for i in 0..count {
-            let (mut x, mut y, half) = spots[i];
-            let next = along(i);
-            gentle &= way.0 * next.0 + way.1 * next.1 > 0.2;
-            way = next;
-            if i > 0 {
-                let before = spots[i - 1];
-                let step = (x - before.0).hypot(y - before.1);
-                if gone + step > most {
-                    let t = ((most - gone) / step.max(1e-4)).clamp(0., 1.);
-                    (x, y) = (before.0 + (x - before.0) * t, before.1 + (y - before.1) * t);
-                    gone = f32::INFINITY;
-                } else {
-                    gone += step;
-                }
-            }
-            // A little over its ends, so that pieces of one cable meet.
-            let over = if i == 0 {
-                -lap
-            } else if i == count - 1 {
-                lap
-            } else {
-                0.
-            };
-            let (x, y) = (x + way.0 * over, y + way.1 * over);
-            // Up is the lit side, whichever way the cable runs.
-            let up = if way.0 >= 0. { 1. } else { -1. };
-            let normal = (-way.1, way.0);
-            let (x, y) = (x + normal.0 * aside * half * up, y + normal.1 * aside * half * up);
-            let half = half * share;
-            left.push((x + normal.0 * half, y + normal.1 * half));
-            right.push((x - normal.0 * half, y - normal.1 * half));
-            if gone == f32::INFINITY {
-                break;
-            }
-        }
-        if gentle {
-            left.extend(right.iter().rev());
-            self.ink.fill(colour, &left);
-        } else {
-            // Sharp turns would fold a single outline over itself.
-            for i in 1..left.len() {
-                self.ink.fill(colour, &[left[i - 1], left[i], right[i], right[i - 1]]);
-            }
-        }
-        self.sides = (left, right);
-    }
-
     // ---- what the person is doing ----------------------------------------
 
     /// What is under the pointer or in the hand. It is in front of everything:
@@ -1627,36 +1382,23 @@ impl<'a> Artist<'a> {
         };
         let sag = (end.0 - start.0).abs().min(300.) * 0.18 + 14.;
         let by = ((start.0 + end.0) / 2., start.1.max(end.1) + sag);
-        let curve = |half: f32| -> Vec<(f32, f32, f32)> {
-            (0..=22)
+        let curve = |half: f32| -> Vec<Spot> {
+            let points: Vec<_> = (0..=22)
                 .map(|i| {
                     let t = i as f32 / 22.;
                     let mix =
                         |a: f32, b: f32, c: f32| (1. - t) * (1. - t) * a + 2. * t * (1. - t) * b + t * t * c;
                     (mix(start.0, by.0, end.0), mix(start.1, by.1, end.1), half)
                 })
-                .collect()
+                .collect();
+            spots(&points)
         };
-        self.tube(self.c.spark.opacity(0.3), &curve(3.6), 0., 1., f32::INFINITY);
-        self.tube(scene.look.wire_colour, &curve(1.6), 0., 1., f32::INFINITY);
+        self.tube(self.c.spark.opacity(0.3), curve(3.6).as_slice().into(), Across::At(0.), |_| 1., 0.);
+        self.tube(scene.look.wire_colour, curve(1.6).as_slice().into(), Across::At(0.), |_| 1., 0.);
         for at in [start, end] {
-            let dot: Vec<P2> =
-                CIRCLE.iter().map(|(x, y)| (at.0 + (x - 0.5) * 9., at.1 + (y - 0.5) * 9.)).collect();
-            self.ink.fill(self.c.spark, &dot);
+            self.round(self.c.spark, at, 4.5);
         }
     }
-}
-
-/// A stretch of one cable in the picture.
-struct Run {
-    cord: u32,
-    plug: bool,
-    /// How much of the cable comes before it, and how much this is.
-    before: f32,
-    own: f32,
-    /// Its points.
-    from: usize,
-    to: usize,
 }
 
 /// Something written on a surface.
@@ -1672,7 +1414,7 @@ struct Word {
 }
 
 /// Twelve points round a circle in a square of one.
-const CIRCLE: [(f32, f32); 12] = [
+pub(super) const CIRCLE: [(f32, f32); 12] = [
     (0.5, 0.),
     (0.75, 0.067),
     (0.933, 0.25),

@@ -13,6 +13,7 @@
 mod build;
 mod camera;
 mod order;
+mod plug;
 mod route;
 mod turn;
 
@@ -22,6 +23,7 @@ pub use build::{
 };
 pub use camera::{Camera, Frame, Gaps, MAX_PITCH, MIN_PITCH, NEAR, Outlook, clip_near};
 pub use order::{Box3, Order, Piece};
+pub use plug::{End, Plug, Seat, Skin, Slab};
 pub use route::{Cord, Line};
 pub use turn::Turn;
 

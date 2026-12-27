@@ -70,7 +70,7 @@ impl Ink {
             return;
         }
         // Far outside the window, shapes would only cost time.
-        let near = |low: f32, high: f32, size: f32| low > -400. && high < size + 400.;
+        let near = |low: f32, high: f32, size: f32| low > -80. && high < size + 80.;
         if near(low.0, high.0, w) && near(low.1, high.1, h) {
             self.draw(colour, points, area > 0.);
         } else {
@@ -88,6 +88,56 @@ impl Ink {
             }
             self.clipped = [a, b];
         }
+    }
+
+    /// Fills a shape with bent sides. Each step is where it goes to, and the point it bends
+    /// towards on its way.
+    pub fn bent(&mut self, colour: Hsla, steps: &[(P2, P2)]) {
+        let Some(&(_, first)) = steps.last() else { return };
+        let (w, h) = self.size;
+        let inside = |p: P2| p.0 > -80. && p.1 > -80. && p.0 < w + 80. && p.1 < h + 80.;
+        if !steps.iter().all(|(by, to)| inside(*by) && inside(*to)) {
+            // The part outside the window is cut off, which straight sides are enough for.
+            let mut from = first;
+            let mut points = Vec::with_capacity(steps.len() * 4);
+            for &(by, to) in steps {
+                points.extend(stretches(from, by, to));
+                from = to;
+            }
+            return self.fill(colour, &points);
+        }
+        let mut from = first;
+        let mut area = 0.;
+        for &(by, to) in steps {
+            area += from.0 * by.1 - by.0 * from.1 + by.0 * to.1 - to.0 * by.1;
+            from = to;
+        }
+        if !area.is_finite() || colour.a <= 0. {
+            return;
+        }
+        self.open(colour);
+        let origin = self.origin;
+        let at = |p: P2| point(px(p.0 + origin.0), px(p.1 + origin.1));
+        let Some((path, _)) = &mut self.open else { return };
+        path.move_to(at(first));
+        // Straight lines are quicker to paint.
+        let mut from = first;
+        let mut go = |by: P2, to: P2| {
+            if strays(from, by, to) < 0.8 {
+                path.line_to(at(to))
+            } else {
+                path.curve_to(at(to), at(by))
+            }
+            from = to;
+        };
+        if area > 0. {
+            steps.iter().for_each(|(by, to)| go(*by, *to));
+        } else {
+            for i in (0..steps.len()).rev() {
+                go(steps[i].0, if i == 0 { first } else { steps[i - 1].1 });
+            }
+        }
+        path.close();
     }
 
     fn draw(&mut self, colour: Hsla, points: &[P2], forward: bool) {
@@ -173,6 +223,23 @@ impl Contours {
     pub fn close(&mut self) {
         self.path.close();
     }
+}
+
+/// A point of a bend.
+pub fn along(from: P2, by: P2, to: P2, t: f32) -> P2 {
+    let mix = |a: P2, b: P2| (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+    mix(mix(from, by), mix(by, to))
+}
+
+/// Four times as far as a bend is from a straight line.
+fn strays(from: P2, by: P2, to: P2) -> f32 {
+    (from.0 - 2. * by.0 + to.0).hypot(from.1 - 2. * by.1 + to.1)
+}
+
+/// The ends of as many straight stretches as it takes to look like the bend.
+pub fn stretches(from: P2, by: P2, to: P2) -> impl Iterator<Item = P2> {
+    let count = (strays(from, by, to) * 2.).sqrt().ceil().clamp(1., 32.) as usize;
+    (1..=count).map(move |i| along(from, by, to, i as f32 / count as f32))
 }
 
 /// Keeps the part of a shape on one side of an upright or level line.

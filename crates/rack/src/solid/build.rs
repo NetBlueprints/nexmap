@@ -9,7 +9,7 @@ use std::{
 use nexmap_model::{Device, Document, Id, PortRef, PostType, Rack, Rect};
 
 use super::{
-    Box3, Frame, Order, Piece, Turn, V3,
+    Box3, Frame, Order, Piece, Seat, Turn, V3,
     route::{CABLE_ROOM, Cord, Line, Lines, TRAY_CROSSING, routes},
     v3,
 };
@@ -29,9 +29,10 @@ use crate::{
 /// How thick a layer of cables is.
 pub const CORD_LAYER_MM: f32 = 6.;
 
-/// From the gear's front to the front of the cabinet, and the same behind.
-const FRONT: f32 = 100.;
-const BEHIND: f32 = 95.;
+/// From the gear's front to the front of the cabinet, and the same behind. The cables and
+/// their rings have room behind its corners.
+const FRONT: f32 = 112.;
+const BEHIND: f32 = 112.;
 /// The height of the cabinet's roof and base.
 const CAP: f32 = 50.;
 const FOOT: f32 = 18.;
@@ -163,10 +164,7 @@ impl Piece for Thing {
 
     fn cuts(&self, axis: usize, at: f32) -> usize {
         match self {
-            Self::Cords(lines) => lines
-                .iter()
-                .map(|l| l.points.windows(2).filter(|p| (p[0].on(axis) < at) != (p[1].on(axis) < at)).count())
-                .sum(),
+            Self::Cords(lines) => lines.iter().map(|l| l.cuts(axis, at)).sum(),
             _ => {
                 let b = self.bounds();
                 usize::from(b.min.on(axis) < at && b.max.on(axis) > at)
@@ -276,6 +274,19 @@ fn mid(face: &Faceplate) -> Vec<Layer> {
 }
 
 impl Drawing {
+    /// Whether there is a port right under this one, and none right above. The latch of a
+    /// plug is on the side where nothing is in the way.
+    fn stands_on(&self, port: &Port) -> bool {
+        let r = port.rect;
+        let next_to = |above: bool| {
+            self.ports.iter().any(|p| {
+                let gap = if above { r.y - p.rect.y - p.rect.height } else { p.rect.y - r.y - r.height };
+                (p.rect.x - r.x).abs() < 2. && gap > -1. && gap < 5.
+            })
+        };
+        next_to(false) && !next_to(true)
+    }
+
     pub fn new(full: Faceplate, low: Faceplate) -> Self {
         let ports = full.ports.iter().flat_map(Port::parts);
         Self {
@@ -344,8 +355,7 @@ pub struct PortPlace {
     pub at: V3,
     /// 1 when it faces the front of the rack, -1 when it faces the rear.
     pub out: f32,
-    /// Half its smaller side.
-    pub reach: f32,
+    pub seat: Seat,
     pub side: Side,
     pub rack: usize,
     pub face: u32,
@@ -635,7 +645,9 @@ impl Room {
                     let Some(pieces) = pieces.get_mut(home) else { continue };
                     let mut line = line;
                     if let Some(turn) = room.racks.get(home).and_then(|r| r.turn) {
-                        line.points.iter_mut().for_each(|p| *p = turn.upright(*p));
+                        let points = line.points.iter_mut().chain(line.lead.iter_mut().flatten());
+                        points.for_each(|p| *p = turn.upright(*p));
+                        line.ways.iter_mut().for_each(|w| *w = turn.way_into(*w));
                     }
                     match pieces.last_mut() {
                         Some(Thing::Cords(lines)) => lines.push(line),
@@ -950,7 +962,12 @@ impl Room {
         Some(PortPlace {
             at: face.port(&at.iface_id)?,
             out: if face.side == Side::Front { 1. } else { -1. },
-            reach: drawn.rect.width.min(drawn.rect.height) as f32 / 2.,
+            seat: Seat {
+                socket: drawn.socket,
+                width: drawn.rect.width as f32 * face.across.length(),
+                height: drawn.rect.height as f32,
+                latch: if face.drawing.stands_on(drawn) { 1. } else { -1. },
+            },
             side: face.side,
             rack: unit.rack as usize,
             face: number,

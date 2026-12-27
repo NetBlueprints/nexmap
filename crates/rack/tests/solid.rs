@@ -212,12 +212,39 @@ fn cables_begin_and_end_at_their_ports() {
     let mut pieces = 0.;
     for thing in room.racks.iter().flat_map(|r| r.order.all()).chain(room.overhead.all()) {
         if let Thing::Cords(lines) = thing {
-            for line in lines.iter().filter(|l| !l.plug) {
+            for line in lines.iter().filter(|l| l.plug.is_none()) {
                 pieces += line.points.windows(2).map(|p| (p[1] - p[0]).length()).sum::<f32>();
             }
         }
     }
     assert!(pieces > whole * 0.9 && pieces < whole * 1.001, "{pieces} of {whole}");
+}
+
+/// A plug stands straight out of its port. Its cable goes on the same way where it comes out,
+/// and no other cable comes among the plugs.
+#[test]
+fn a_plug_stands_straight_out_of_its_port_and_its_cable_starts_at_its_end() {
+    let document = hall();
+    let room = Room::new(&document, None);
+    let things: Vec<&Thing> = room.racks.iter().flat_map(|r| r.order.all()).collect();
+    let lines =
+        || things.iter().filter_map(|t| if let Thing::Cords(l) = t { Some(l) } else { None }).flatten();
+    let plugs: Vec<_> = lines().filter_map(|l| Some((l, l.plug.as_ref()?))).collect();
+    assert_eq!(plugs.len(), room.cords.len() * 2);
+    for (line, plug) in plugs {
+        let cable = &document.rack_cables.at(line.cord as usize).unwrap();
+        let place = [&cable.a_end, &cable.b_end].map(|end| room.ports[end]);
+        let place = place.iter().find(|p| (p.at - line.points[0]).length() < 0.1).unwrap();
+        let end = line.points[1];
+        assert!((end - (place.at + v3(0., 0., place.out * plug.long))).length() < 0.01);
+        let near = |p: &V3| (*p - end).length() < 1.;
+        let start = lines().filter(|l| l.plug.is_none() && l.cord == line.cord).find_map(|l| {
+            let (first, last) = (l.points.first()?, l.points.last()?);
+            let next = if near(first) { l.points.get(1) } else { l.points.iter().rev().nth(1) };
+            (near(first) || near(last)).then(|| *next.unwrap() - end)
+        });
+        assert!(start.unwrap().unit().z * place.out > 0.999, "{start:?}");
+    }
 }
 
 #[test]
