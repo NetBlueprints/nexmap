@@ -107,7 +107,9 @@ impl Home {
                 what: format!("{} is a copy of {}.", name(&copy.path), name(&copy.original)).into(),
                 detail: "".into(),
                 verb: "Make it separate",
-                act: Box::new(move |this, window, cx| this.split_copy(path.clone(), &original, window, cx)),
+                act: Box::new(move |_, _, cx| {
+                    cx.emit(HomeEvent::Separate { path: path.clone(), original: original.clone() });
+                }),
                 also: None,
             });
         }

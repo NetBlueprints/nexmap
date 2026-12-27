@@ -50,6 +50,9 @@ Tasks that finish themselves, and your logo on what you hand over.
   once more, and again when you come back to the design. An export left it out until the next start.
 - The **Flatpak** said that a dropped file was gone when it may not read its folder. It now says so, with
   a button for the way that works.
+- **Opening a copy of a project you have** showed the library and no design. NexMap asks which of the two you
+  mean, and says if yours has unsaved work. A copy that becomes a project of its own opens at once, and gets
+  the name of its file.
 
 ## 0.5.1
 

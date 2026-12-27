@@ -613,7 +613,7 @@ impl Shell {
         let warned =
             cx.subscribe_in(&project, window, |_, _, _: &OldCopies, window, cx| old_copies(window, cx));
         let kept = cx.subscribe_in(&project, window, |_, _, OriginalKept(path), window, cx| {
-            window.push_notification(Notification::info(origin::kept(path)).autohide(false), cx);
+            tell_kept(origin::kept(path).into(), window, cx);
         });
         if let Some((diagram, store)) = self.diagram().zip(Store::global(cx)) {
             let analysis = diagram.read(cx).analysis().clone();
@@ -719,6 +719,9 @@ impl Shell {
                     this.uncover(window, cx);
                 }
             }
+            HomeEvent::Separate { path, original } => {
+                this.separate(path.clone(), original.clone(), None, window, cx);
+            }
             HomeEvent::Unclear(path) => this.join_if_ours(path.clone(), window, cx),
         });
         window.set_window_title("NexMap");
@@ -795,6 +798,7 @@ impl Shell {
                         let session = this.welcome(opened, side, store, window, cx);
                         match (then, earlier) {
                             (Then::Select(object), _) => this.show_object(object, window, cx),
+                            (Then::Say(words), _) => tell_kept(words, window, cx),
                             (_, Some(earlier)) => session.update(cx, |session, cx| {
                                 session.edit("Restore version", cx, |document| *document = earlier);
                             }),
@@ -815,6 +819,11 @@ impl Shell {
                             this.open_vouched(id.clone(), given.clone(), then.clone(), window, cx);
                         };
                         origin::ask(&path, ours, window, cx);
+                    }
+                    // It was locked, and only now does it say whose copy it is.
+                    Err(Error::Copy { path, project, .. }) => {
+                        this.stay();
+                        this.ask_copy(path, project, given, window, cx);
                     }
                     Err(error) => {
                         this.stay();
@@ -959,7 +968,76 @@ impl Shell {
                     };
                     origin::ask(&path, ours, window, cx);
                 }
-                Err(error @ Error::Copy { .. }) => found_copy(&error, window, cx),
+                Err(Error::Copy { path, project, .. }) => this.ask_copy(path, project, None, window, cx),
+                Err(error) => warn(error.to_string(), window, cx),
+            });
+        })
+        .detach();
+    }
+
+    /// A file that was to be opened is a copy of a project in the library: asks which of the two
+    /// is meant.
+    fn ask_copy(
+        &mut self,
+        path: PathBuf,
+        original: Id,
+        password: Option<Zeroizing<String>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(store) = Store::global(cx) else { return };
+        // The library does not tell of unsaved work that is open.
+        let here = self.project().filter(|p| *p.read(cx).id() == original);
+        let unsaved = here.is_some_and(|p| p.read(cx).session.read(cx).has_unsaved_changes());
+        let wanted = original.clone();
+        let found = store.update(cx, |store, cx| {
+            store.write(cx, move |l| {
+                let kept = l.drafts()?.iter().any(|draft| draft.project == wanted);
+                Ok((l.project(&wanted)?.name, kept))
+            })
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let found = found.await;
+            let _ = this.update_in(cx, |_, window, cx| match found {
+                Ok((name, kept)) => {
+                    let copy = Copied { path, original, name, unsaved: unsaved || kept, password };
+                    ask_which(Rc::new(copy), window, cx);
+                }
+                Err(error) => warn(error.to_string(), window, cx),
+            });
+        })
+        .detach();
+    }
+
+    /// Makes a copy of a project one of its own, named after its file, and opens it.
+    fn separate(
+        &mut self,
+        path: PathBuf,
+        original: Id,
+        password: Option<Zeroizing<String>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        forget_copy(window, cx);
+        let Some(store) = Store::global(cx) else { return };
+        let (file, given) = (path.clone(), password.clone());
+        let made = store.update(cx, |store, cx| {
+            store.write(cx, move |l| l.adopt_copy(&file, given.as_ref().map(|p| p.as_str())))
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let made = made.await;
+            let _ = this.update_in(cx, |this, window, cx| match made {
+                Ok((id, kept)) => {
+                    let then = kept.map_or(Then::Show, |path| Then::Say(origin::kept(&path).into()));
+                    this.try_open(id, password, then, window, cx);
+                }
+                Err(Error::PasswordNeeded | Error::Locked | Error::WrongPassword) => {
+                    let answer =
+                        move |this: &mut Self, given, window: &mut Window, cx: &mut Context<Self>| {
+                            this.separate(path.clone(), original.clone(), Some(given), window, cx);
+                        };
+                    ask_password(password.is_some(), answer, window, cx);
+                }
                 Err(error) => warn(error.to_string(), window, cx),
             });
         })
@@ -1638,6 +1716,8 @@ pub enum Then {
     Select(Id),
     /// Put an earlier version in place, as an edit.
     Restore(Id),
+    /// Say where its file as it was has been kept.
+    Say(SharedString),
 }
 
 /// Asks for the password of a protected file.
@@ -1779,6 +1859,11 @@ fn add(library: &mut Library, path: &Path, ours: bool) -> Result<Id, Error> {
     if ours { library.add_own_file(path) } else { library.add_file(path) }
 }
 
+/// Says where a file as it was has been kept.
+fn tell_kept(words: SharedString, window: &mut Window, cx: &mut App) {
+    window.push_notification(Notification::info(words).autohide(false), cx);
+}
+
 fn inform(text: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
     window.push_notification(Notification::info(text), cx);
 }
@@ -1800,8 +1885,81 @@ fn out_of_reach(window: &mut Window, cx: &mut Context<Shell>) {
 /// Names the notice of a file that is out of reach.
 struct OutOfReach;
 
-/// Says that a file is a copy of a project. The library lists it too, with a button that puts
-/// it right, so this goes by itself, and at once when something opens over it.
+/// A file that was to be opened, and the project it is a copy of.
+struct Copied {
+    path: PathBuf,
+    original: Id,
+    name: String,
+    /// The project has work that is not in its file.
+    unsaved: bool,
+    password: Option<Zeroizing<String>>,
+}
+
+/// Asks whether the project or its copy is to be opened.
+fn ask_which(copy: Rc<Copied>, window: &mut Window, cx: &mut Context<Shell>) {
+    forget_copy(window, cx);
+    let shell = cx.weak_entity();
+    let file = copy.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    window.open_dialog(cx, move |dialog, _, cx| {
+        let (have, own) = ((shell.clone(), copy.clone()), (shell.clone(), copy.clone()));
+        dialog
+            .title("Which one do you want to open?")
+            .w(px(480.))
+            .child(
+                div()
+                    .pt_2()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(format!("This is a copy of {}, which you already have.", copy.name))
+                    .when(copy.unsaved, |el| {
+                        el.child(div().debug_selector(|| "copy-unsaved".into()).child(format!(
+                            "{} has unsaved work. It stays with that project, and is not in this copy.",
+                            copy.name
+                        )))
+                    })
+                    .child(format!(
+                        "To work on both, open {file} as its own project. It gets the name of its file."
+                    )),
+            )
+            .footer(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .justify_end()
+                    .gap_2()
+                    .child(Button::new("copy-own").outline().label("Open this as its own project").on_click(
+                        move |_, window, cx| {
+                            window.close_dialog(cx);
+                            let (shell, copy) = &own;
+                            let _ = shell.update(cx, |shell, cx| {
+                                let (path, password) = (copy.path.clone(), copy.password.clone());
+                                shell.separate(path, copy.original.clone(), password, window, cx);
+                            });
+                        },
+                    ))
+                    .child(Button::new("copy-have").primary().label("Open the one I have").on_click(
+                        move |_, window, cx| {
+                            window.close_dialog(cx);
+                            let (shell, copy) = &have;
+                            let _ = shell.update(cx, |shell, cx| {
+                                let shown =
+                                    shell.project().is_some_and(|p| *p.read(cx).id() == copy.original);
+                                if !shown {
+                                    shell.open_project(copy.original.clone(), Then::Show, window, cx);
+                                }
+                            });
+                        },
+                    )),
+            )
+    });
+}
+
+/// Says that a file which joins the library beside another is a copy of a project. The library
+/// lists it too, with a button that puts it right, so this goes by itself, and at once when
+/// something opens over it.
 fn found_copy(error: &Error, window: &mut Window, cx: &mut App) {
     const STAY: Duration = Duration::from_secs(12);
     let said = Notification::warning(error.to_string()).id::<FoundCopy>().autohide(false);
@@ -2216,6 +2374,23 @@ pub fn shots() -> Vec<crate::frames::Shot> {
         600.,
         over(|window, cx| origin::ask(Path::new("Harbour office.nexmap"), |_, _, _| {}, window, cx)),
     ));
+    for (name, width, height) in [("shell-copy", 1440., 900.), ("shell-copy-small", 880., 600.)] {
+        shots.extend(Shot::both(
+            name,
+            width,
+            height,
+            over(|window, cx| {
+                let copy = Copied {
+                    path: "Harbour office (from Sam).nexmap".into(),
+                    original: Id::new(),
+                    name: "Harbour office".into(),
+                    unsaved: true,
+                    password: None,
+                };
+                ask_which(Rc::new(copy), window, cx);
+            }),
+        ));
+    }
     shots.extend(Shot::both(
         "shell-refused",
         880.,

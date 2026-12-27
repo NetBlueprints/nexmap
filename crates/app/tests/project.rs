@@ -1142,12 +1142,14 @@ async fn word_of_a_copied_file_goes_by_itself_and_never_covers_a_dialog(cx: &mut
     for over in [false, true] {
         window
             .update(cx, |_, window, cx| {
-                shell.update(cx, |shell, cx| shell.open_path(copy.clone(), window, cx));
+                // Beside another file, which is the one to be opened. It is not there, and that stays said.
+                let both = vec![copy.clone(), home.0.path().join("gone.nexmap")];
+                shell.update(cx, |shell, cx| shell.open_from_system(both, window, cx));
             })
             .unwrap();
         settle(&store, cx).await;
         settle(&store, cx).await;
-        assert_eq!(said(cx), 1);
+        let before = said(cx);
         if over {
             window
                 .update(cx, |_, window, cx| {
@@ -1161,7 +1163,7 @@ async fn word_of_a_copied_file_goes_by_itself_and_never_covers_a_dialog(cx: &mut
         cx.run_until_parked();
         cx.executor().advance_clock(Duration::from_secs(1));
         cx.run_until_parked();
-        assert_eq!(said(cx), 0, "over: {over}");
+        assert_eq!(said(cx), before - 1, "over: {over}");
     }
 }
 

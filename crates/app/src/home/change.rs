@@ -20,7 +20,6 @@ use crate::{
     audio::{self, Sound},
     logo::{How, LogoChanged},
     origin,
-    shell::forget_copy,
     ui::Tone,
 };
 
@@ -854,45 +853,6 @@ impl Home {
             });
         })
         .detach();
-    }
-
-    /// Makes a copied file a project of its own.
-    pub(super) fn split_copy(
-        &mut self,
-        path: PathBuf,
-        original: &Id,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        forget_copy(window, cx);
-        let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        let adopt = {
-            let name = name.clone();
-            move |this: &mut Self, password: Option<Zeroizing<String>>, cx: &mut Context<Self>| {
-                let path = path.clone();
-                this.change(
-                    Said::new("Now a project of its own", name.clone()).with(Sound::Success),
-                    |_| {},
-                    move |l| {
-                        let (_, original) = l.adopt_copy(&path, password.as_ref().map(|p| p.as_str()))?;
-                        Ok(Outcome::default().keeping(original))
-                    },
-                    cx,
-                );
-            }
-        };
-        if !self.data.project(original).is_some_and(|p| p.protected) {
-            return adopt(self, None, cx);
-        }
-        let ask = Ask {
-            title: format!("Separate {name}").into(),
-            hint: "This copy is protected. Enter its password to make it a project of its own.".into(),
-            label: "",
-            value: String::new(),
-            verb: "Make it separate",
-            password: true,
-        };
-        self.ask(ask, window, cx, move |this, answer, cx| adopt(this, answer.password, cx));
     }
 
     // ---------- folders and tags ----------

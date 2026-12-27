@@ -1,6 +1,7 @@
 //! One open project: opening, saving, drafts and its password.
 
 use std::{
+    collections::HashSet,
     fs,
     path::{Path, PathBuf},
     sync::Arc,
@@ -745,7 +746,8 @@ impl Library {
         Ok(made.project.id.clone())
     }
 
-    /// Makes a copy found by a scan into a separate project, by giving the file a new project id.
+    /// Makes a copy found by a scan into a separate project, by giving the file a new project id
+    /// and naming the project after the file, so that no two have one name.
     /// Also returns where the file as it was has been kept, as in `Saved::original`.
     pub fn adopt_copy(&mut self, path: &Path, password: Option<&str>) -> Result<(Id, Option<PathBuf>)> {
         // Through a link this could be a project's own file, which must keep its id.
@@ -766,6 +768,9 @@ impl Library {
         let Loaded { mut doc, stamp: before, lock, .. } = loaded;
         let project = Id::new();
         doc.project.id = project.clone();
+        if let Some(name) = path.file_stem().and_then(|stem| tidy_name(&stem.to_string_lossy())) {
+            doc.project.name = self.free_name(name)?;
+        }
         // A new salt too: it is how a protected file is told from its copies.
         let lock = match (lock, password) {
             (Some(_), Some(password)) => Some(Lock::renew(password)?),
@@ -784,6 +789,19 @@ impl Library {
         log_original(&tx, &project, original.as_deref())?;
         tx.commit()?;
         Ok((project, original))
+    }
+
+    /// The name, or the name with the first number that no project has yet.
+    fn free_name(&self, name: String) -> Result<String> {
+        let taken: HashSet<String> = self
+            .conn
+            .prepare_cached("SELECT name FROM projects WHERE known = 1")?
+            .query_map([], |row| row.get::<_, String>(0))?
+            .map(|name| name.map(|name| name.to_lowercase()))
+            .collect::<rusqlite::Result<_>>()?;
+        let numbered = (2..).map(|n| format!("{name} {n}"));
+        let free = |name: &String| !taken.contains(&name.to_lowercase());
+        Ok(std::iter::once(name.clone()).chain(numbered).find(free).unwrap_or(name))
     }
 
     // ---------- drafts ----------

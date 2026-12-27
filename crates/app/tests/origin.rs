@@ -9,7 +9,7 @@ use std::{
 };
 
 use gpui_kit::{
-    AppContext as _, Entity, TestAppContext, WindowHandle,
+    AppContext as _, Entity, TestAppContext, VisualTestContext, WindowHandle,
     component::{Root, WindowExt as _},
     test::TestWindowExt as _,
 };
@@ -18,7 +18,7 @@ use nexmap_app::{
     shell::Shell,
     store::Store,
 };
-use nexmap_library::{Error, Library, Places, ProjectFilter};
+use nexmap_library::{Error, Library, NewProject, Places, ProjectFilter};
 use nexmap_model::Document;
 use serde_json::{Value, json};
 
@@ -92,6 +92,16 @@ impl Home {
 
     async fn click(&self, button: &'static str, cx: &mut TestAppContext) {
         cx.update_window(self.window.into(), |_, window, cx| window.click(button, cx)).unwrap();
+        self.settle(cx).await;
+    }
+
+    /// Presses the button of the first thing to do in the library.
+    async fn click_step(&self, cx: &mut TestAppContext) {
+        cx.update_window(self.window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click(("step-go", 0usize), cx);
+        })
+        .unwrap();
         self.settle(cx).await;
     }
 
@@ -367,4 +377,83 @@ fn the_settings_of_every_released_version_are_read_whole() {
         }
     }
     assert!(stored >= 2 && files >= 1);
+}
+
+/// A project in the library, and a copy of its file from somebody else.
+async fn copied(cx: &mut TestAppContext, password: Option<&str>) -> (Home, PathBuf) {
+    let home = Home::start(cx, |dir| {
+        let (mut library, _) = Library::open(places(dir)).unwrap();
+        let new = NewProject { password, ..Default::default() };
+        let made = library.create_project(Document::new("Tasks office"), &new).unwrap();
+        // This version has run before, so nothing is new.
+        library.set_setting("updates", &json!({ "ran": env!("CARGO_PKG_VERSION") })).unwrap();
+        fs::create_dir(dir.join("mail")).unwrap();
+        fs::copy(made.project.path(), dir.join("mail/Tasks office (from Sam).nexmap")).unwrap();
+    })
+    .await;
+    let copy = home.dir.path().join("mail/Tasks office (from Sam).nexmap");
+    (home, copy)
+}
+
+fn tells_of_unsaved_work(home: &Home, cx: &mut TestAppContext) -> bool {
+    VisualTestContext::from_window(home.window.into(), cx).debug_bounds("copy-unsaved").is_some()
+}
+
+#[gpui_kit::test]
+async fn a_copy_asks_which_of_the_two_to_open(cx: &mut TestAppContext) {
+    let (home, copy) = copied(cx, None).await;
+    home.open(&copy, cx).await;
+    assert_eq!((home.said(cx), home.shown(cx)), ((0, true), None));
+    assert!(!tells_of_unsaved_work(&home, cx));
+    home.click("copy-have", cx).await;
+    assert_eq!((home.said(cx), home.shown(cx)), ((0, false), Some("Tasks office".into())));
+    assert_eq!(home.listed(cx), 1);
+
+    // Work that is only in this window is spoken of, and stays.
+    let session = home.shell.read_with(cx, |s, cx| s.project().unwrap().read(cx).session.clone());
+    session.update(cx, |s, cx| s.edit("Describe", cx, |d| d.project.description = "not saved".into()));
+    home.settle(cx).await;
+    home.open(&copy, cx).await;
+    assert!(home.said(cx).1, "asks again");
+    assert!(tells_of_unsaved_work(&home, cx));
+    home.click("copy-have", cx).await;
+    let still = home.shell.read_with(cx, |s, cx| s.project().unwrap().read(cx).session.clone());
+    assert!(still == session, "it was open already");
+
+    home.open(&copy, cx).await;
+    home.click("copy-own", cx).await;
+    assert_eq!(home.shown(cx).as_deref(), Some("Tasks office (from Sam)"));
+    assert_eq!((home.said(cx), home.listed(cx)), ((0, false), 2));
+    let store = home.store.as_ref().unwrap();
+    let drafts = store.read_with(cx, |store, _| store.now(|l| l.drafts()).unwrap());
+    assert_eq!(drafts.iter().map(|d| d.project_name.as_str()).collect::<Vec<_>>(), ["Tasks office"]);
+    // It is one of its own from now on.
+    home.open(&copy, cx).await;
+    assert!(!home.said(cx).1);
+}
+
+#[gpui_kit::test]
+async fn a_protected_copy_asks_for_its_password_once(cx: &mut TestAppContext) {
+    let (home, copy) = copied(cx, Some("an invented password")).await;
+    home.open(&copy, cx).await;
+    home.click("copy-own", cx).await;
+    assert_eq!((home.said(cx), home.shown(cx)), ((0, true), None));
+    cx.simulate_input(home.window.into(), "an invented password");
+    home.click("password-open", cx).await;
+    assert_eq!(home.said(cx), (0, false));
+    assert_eq!(home.shown(cx).as_deref(), Some("Tasks office (from Sam)"));
+}
+
+#[gpui_kit::test]
+async fn making_a_copy_separate_in_the_library_opens_it(cx: &mut TestAppContext) {
+    let (home, copy) = copied(cx, None).await;
+    home.open(&copy, cx).await;
+    cx.update_window(home.window.into(), |_, window, cx| window.close_dialog(cx)).unwrap();
+    home.settle(cx).await;
+    // It fades before it is gone.
+    cx.executor().advance_clock(std::time::Duration::from_secs(1));
+    home.settle(cx).await;
+    assert_eq!((home.said(cx), home.listed(cx)), ((0, false), 1));
+    home.click_step(cx).await;
+    assert_eq!(home.shown(cx).as_deref(), Some("Tasks office (from Sam)"));
 }
