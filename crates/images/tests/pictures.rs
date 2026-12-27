@@ -12,8 +12,8 @@ use std::{
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use image::{DynamicImage, ImageFormat, Rgba, RgbaImage};
 use nexmap_images::{
-    Cancel, ImageError, LONGEST, MAX_BYTES, MOST_KEPT, OpenPicture, Picture, Source, take_in, to_measure,
-    worker,
+    Cancel, ImageError, LONGEST, MAX_BYTES, MAX_SIDE, MOST_KEPT, OpenPicture, Picture, Source, take_in,
+    to_measure, worker,
 };
 
 const LIGHT: &[u8] = include_bytes!("pictures/kestrel-light.svg");
@@ -213,6 +213,48 @@ fn nothing_the_file_said_about_itself_comes_along() {
     let made = take(&with_exif(&jpeg, turned)).unwrap();
     assert_eq!((made.width, made.height), (480, 640));
     assert!(!inside(&made).windows(15).any(|w| w == b"HOME-OF-KESTREL"));
+}
+
+/// A bitmap as it is copied: a red bar on white, 24 bits, bottom line first.
+fn copied(width: u32, height: u32) -> Vec<u8> {
+    let mut out = b"BM".to_vec();
+    out.extend([0; 12]);
+    for n in [40, width, height, 1 | 24 << 16] {
+        out.extend(n.to_le_bytes());
+    }
+    out.resize(14 + 40, 0);
+    for line in 0..height {
+        for _ in 0..width {
+            out.extend(if line < height / 2 { [0, 0, 250] } else { [255; 3] });
+        }
+        out.resize(14 + 40 + ((width * 3).next_multiple_of(4) * (line + 1)) as usize, 0);
+    }
+    out
+}
+
+#[test]
+fn a_bitmap_is_taken_from_the_clipboard_and_not_as_a_file() {
+    let bytes = copied(301, 300);
+    let made = take(&bytes).unwrap();
+    assert!(inside(&made).starts_with(b"\x89PNG") || inside(&made).starts_with(b"RIFF"));
+    assert_eq!((made.width, made.height), (301, 300), "{:?}", made.notes);
+    // Larger than a file may be, as a copied screen is, but not too many pixels.
+    let screen = copied(3840, 2160);
+    assert!(screen.len() > 2 * MAX_BYTES);
+    assert_eq!(take(&screen).unwrap().width, LONGEST);
+
+    let file = std::env::temp_dir().join(format!("nexmap-{}.bmp", std::process::id()));
+    std::fs::write(&file, &bytes).unwrap();
+    let as_file = take_in(Source::File(file.clone()), &Cancel::default());
+    std::fs::remove_file(file).unwrap();
+    assert_eq!(as_file, Err(ImageError::OtherKind("BMP")));
+    // Eight bits, missing its end, and too wide by its header.
+    let mut few = bytes.clone();
+    few[28] = 8;
+    assert_eq!(take(&few), Err(ImageError::OtherKind("BMP")));
+    assert_eq!(take(&bytes[..9_000]), Err(ImageError::Damaged));
+    let wide = copied(MAX_SIDE + 1, 2);
+    assert_eq!(take(&wide), Err(ImageError::TooManyPixels { width: MAX_SIDE + 1, height: 2 }));
 }
 
 #[test]

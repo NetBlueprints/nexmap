@@ -116,6 +116,9 @@ pub fn no_dialog(error: &impl std::fmt::Display) -> String {
 /// wait for ever.
 pub fn read(path: &Path) -> Result<Vec<u8>, String> {
     let failed = |error: std::io::Error| match error.kind() {
+        ErrorKind::NotFound if crate::sandbox::hides(path) => {
+            format!("{} Choose a file.", crate::sandbox::HIDDEN)
+        }
         ErrorKind::NotFound => "That file is not there any more.".to_owned(),
         ErrorKind::PermissionDenied => "You do not have permission to read that file.".to_owned(),
         _ => format!("The file could not be read. {error}"),

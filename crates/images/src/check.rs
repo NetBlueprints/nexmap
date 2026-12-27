@@ -1,7 +1,12 @@
 //! What a file is, and whether it may be decoded, told from its first bytes and its header.
 //! Its name, and what it says it is, count for nothing.
 
+use nexmap_picture::bitmap::{self, Bitmap, NoBitmap};
+
 use crate::{ImageError, MAX_PIXELS, MAX_SIDE};
+
+/// Taken from the clipboard, where there may be nothing else, and not as a file.
+pub(crate) const BMP: &str = "BMP";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
@@ -31,13 +36,14 @@ impl Kind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Glance {
     Raster(Kind),
+    /// Copied from a program or the screen, on Windows.
+    Bitmap,
     Drawing,
 }
 
 /// Other files people try, by how they begin.
-const OTHERS: [(usize, &[u8], &str); 16] = [
+const OTHERS: [(usize, &[u8], &str); 15] = [
     (0, b"GIF8", "GIF"),
-    (0, b"BM", "BMP"),
     (0, b"II*\0", "TIFF"),
     (0, b"MM\0*", "TIFF"),
     (0, b"\0\0\x01\0", "Windows icon"),
@@ -59,6 +65,13 @@ pub(crate) fn glance(bytes: &[u8]) -> Result<Glance, ImageError> {
     if let Some(kind) = kind(bytes) {
         sides(size(bytes, kind).ok_or(ImageError::Damaged)?)?;
         return Ok(Glance::Raster(kind));
+    }
+    if bitmap::is_bitmap(bytes) {
+        return match Bitmap::read(bytes) {
+            Ok(bitmap) => sides((bitmap.width, bitmap.height)).map(|_| Glance::Bitmap),
+            Err(NoBitmap::OtherKind) => Err(ImageError::OtherKind(BMP)),
+            Err(NoBitmap::Damaged) => Err(ImageError::Damaged),
+        };
     }
     let other = OTHERS.iter().find(|(at, start, _)| bytes.get(*at..).is_some_and(|b| b.starts_with(start)));
     if let Some((.., name)) = other {

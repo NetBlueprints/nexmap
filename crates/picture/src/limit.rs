@@ -75,6 +75,33 @@ unsafe impl GlobalAlloc for Counted {
     }
 }
 
+/// Says that this process has started, where the system waits for that. Windows shows the busy
+/// pointer for some seconds after a program starts, until it takes its first message or has a
+/// window, which this one never has. Call it before anything that takes time.
+pub fn has_started() {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::{
+            System::Threading::GetCurrentThreadId,
+            UI::WindowsAndMessaging::{
+                GetMessageW, MSG, PM_NOREMOVE, PeekMessageW, PostThreadMessageW, WM_NULL,
+            },
+        };
+        let mut message = MSG::default();
+        let any = std::ptr::null_mut();
+        #[expect(unsafe_code, reason = "the messages of Windows have no other way in")]
+        // SAFETY: the message is made here and outlives the calls, and there is no window. The
+        // first call gives this thread a queue, without which nothing can be posted to it. The
+        // last one waits for a message, so it is made only when there is one.
+        unsafe {
+            PeekMessageW(&mut message, any, 0, 0, PM_NOREMOVE);
+            if PostThreadMessageW(GetCurrentThreadId(), WM_NULL, 0, 0) != 0 {
+                GetMessageW(&mut message, any, 0, 0);
+            }
+        }
+    }
+}
+
 /// Limits this process for good. What goes over ends it with [`OVER`].
 pub fn this_process(bytes: u64) {
     LIMIT.store(bytes as i64, Ordering::Relaxed);

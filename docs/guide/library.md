@@ -113,7 +113,14 @@ Projects are ordinary `.nexmap` files, usually in a folder called NexMap in your
 - Move or rename files as you like. NexMap knows a project by what is in it, and finds it again in the library folder. If not, choose **Find it**.
 - **Look for files again** (<kbd>F5</kbd>) reads the folder now.
 
-If two files hold the same project, because you copied one, NexMap asks. **Make it separate** turns the copy into a project of its own.
+### Two files of one project
+
+If you open a copy of a project you already have, such as one a colleague sent back, NexMap asks which of the two you mean:
+
+- **Open the one I have** opens the project in your library. Work you have not saved is still in it.
+- **Open this as its own project** opens the copy. It becomes a project of its own, named after its file, and you can work on both.
+
+<kbd>Esc</kbd> opens neither. A copy that NexMap finds in the library folder is listed under **Next up**, where **Make it separate** makes it a project of its own and opens it. To see how the two differ, use [Compare with a file](versions.md).
 
 To use another folder, see [You and your library](settings.md#you-and-your-library).
 

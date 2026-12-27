@@ -1,11 +1,23 @@
 //! Pictures embedded in a design, made into pixels when first shown and then kept.
 
-use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::Arc};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    rc::{Rc, Weak},
+    sync::Arc,
+    time::{Duration, SystemTime},
+};
 
-use gpui_kit::{App, AppContext as _, RenderImage, Window};
+use gpui_kit::{App, AppContext as _, AsyncWindowContext, RenderImage, Window};
 use image::{Frame, RgbaImage};
 use nexmap_model::{Document, Id, ObjectContent};
 use nexmap_picture::{PictureError, Pixels, Room, Use, to_draw};
+
+/// How often a picture whose reading was cut off is tried again while a design is open. One made
+/// to never end would otherwise keep the computer busy each time someone comes back.
+const TRIES: u8 = 3;
+/// How often to look whether the computer has slept.
+const GLANCE: Duration = Duration::from_secs(10);
 
 /// What there is to show for a picture.
 #[derive(Clone)]
@@ -30,6 +42,10 @@ pub struct Pictures {
     /// One at a time: it takes a thread that the rest of the app needs too, and one made to
     /// take long must not take them all.
     looking: bool,
+    /// How often each has been tried again.
+    tries: HashMap<Id, u8>,
+    /// Someone looks whether the computer sleeps.
+    watched: bool,
 }
 
 /// What to show for an object now. If it has to be looked at first, the window is drawn again
@@ -68,14 +84,65 @@ pub fn show(
                     Err(why) => known.shown = Shown::Refused(why),
                 }
             }
+            let watch = all.may_try_again() && !std::mem::replace(&mut all.watched, true);
             drop(all);
+            if watch {
+                let pictures = Rc::downgrade(&pictures);
+                cx.spawn(async move |cx| after_sleep(pictures, cx).await).detach();
+            }
             let _ = cx.update(|window, _| window.refresh());
         })
         .detach();
     Shown::Coming
 }
 
+/// Tries pictures again that were cut off, once the computer has slept. A window need not get
+/// the keyboard back then.
+async fn after_sleep(pictures: Weak<RefCell<Pictures>>, cx: &mut AsyncWindowContext) {
+    loop {
+        let before = SystemTime::now();
+        cx.background_executor().timer(GLANCE).await;
+        let Some(pictures) = pictures.upgrade() else { return };
+        let mut all = pictures.borrow_mut();
+        if !all.may_try_again() {
+            all.watched = false;
+            return;
+        }
+        let again = has_slept(before, SystemTime::now()) && all.try_again();
+        drop(all);
+        if again {
+            let _ = cx.update(|window, _| window.refresh());
+        }
+    }
+}
+
+/// The clock on the wall goes on while the computer sleeps, and the timer does not have to.
+fn has_slept(before: SystemTime, now: SystemTime) -> bool {
+    now.duration_since(before).is_ok_and(|passed| passed > GLANCE * 3)
+}
+
 impl Pictures {
+    fn cut_off(&self) -> impl Iterator<Item = &Id> {
+        let cut_off = |known: &Known| matches!(known.shown, Shown::Refused(PictureError::Unfinished));
+        let left = |id: &Id| self.tries.get(id).is_none_or(|tries| *tries < TRIES);
+        self.known.iter().filter(move |(id, known)| cut_off(known) && left(id)).map(|(id, _)| id)
+    }
+
+    fn may_try_again(&self) -> bool {
+        self.cut_off().next().is_some()
+    }
+
+    /// Forgets which pictures were refused only because reading them was cut off, so that they
+    /// are read again when next shown. Returns whether there were any.
+    pub fn try_again(&mut self) -> bool {
+        let cut_off: Vec<Id> = self.cut_off().cloned().collect();
+        for id in &cut_off {
+            self.known.remove(id);
+            *self.tries.entry(id.clone()).or_default() += 1;
+        }
+        !cut_off.is_empty()
+    }
+
     fn room(&self) -> Room {
         let mut room = Room::default();
         room.take(self.known.values().map(|known| known.pixels).sum());
@@ -132,4 +199,36 @@ fn image(Pixels { width, height, mut rgba }: Pixels) -> Option<RenderImage> {
 /// A picture that was just read, for a look before it is taken. It may take a while.
 pub fn preview(href: &str) -> Option<Arc<RenderImage>> {
     decode(href, nexmap_picture::MAX_PIXELS).ok().map(|(_, image)| image)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{GLANCE, Id, Known, PictureError, Pictures, Shown, SystemTime, TRIES, has_slept};
+
+    #[test]
+    fn only_what_was_cut_off_is_tried_again_and_not_for_ever() {
+        let mut all = Pictures::default();
+        let refuse = |all: &mut Pictures, id: &str, why| {
+            all.known.insert(Id::from(id), Known { length: 1, shown: Shown::Refused(why), pixels: 0 });
+        };
+        refuse(&mut all, "bad", PictureError::Damaged);
+        refuse(&mut all, "slow", PictureError::TooSlow);
+        assert!(!all.try_again());
+        for _ in 0..TRIES {
+            refuse(&mut all, "cut off", PictureError::Unfinished);
+            assert!(all.may_try_again() && all.try_again());
+            assert_eq!(all.refused(), 2, "the others stay refused");
+        }
+        refuse(&mut all, "cut off", PictureError::Unfinished);
+        assert!(!all.may_try_again() && !all.try_again());
+        assert_eq!(all.refused(), 3);
+    }
+
+    #[test]
+    fn a_sleep_is_told_from_a_slow_moment() {
+        let before = SystemTime::now();
+        assert!(!has_slept(before, before + GLANCE * 2));
+        assert!(has_slept(before, before + GLANCE * 4));
+        assert!(!has_slept(before + GLANCE * 4, before), "the clock was put back");
+    }
 }

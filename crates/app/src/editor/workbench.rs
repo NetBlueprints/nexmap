@@ -283,6 +283,11 @@ impl Workbench {
         self.show(Side::Right, true, cx);
     }
 
+    /// Reads pictures again whose reading was cut off.
+    pub fn retry_pictures(&mut self, cx: &mut Context<Self>) {
+        self.canvas.update(cx, |canvas, cx| canvas.retry_pictures(cx));
+    }
+
     /// Opens the looks of a type in the library.
     pub fn show_looks(&mut self, kind: DeviceType, window: &mut Window, cx: &mut Context<Self>) {
         self.library.update(cx, |library, cx| library.open_looks(Some(kind), window, cx));

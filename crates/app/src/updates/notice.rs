@@ -2,9 +2,8 @@
 
 use gpui_kit::{
     component::{
-        ActiveTheme as _, Sizable as _, WindowExt as _,
+        ActiveTheme as _, Sizable as _,
         button::{Button, ButtonVariants as _},
-        notification::Notification,
     },
     prelude::FluentBuilder as _,
     *,
@@ -20,7 +19,7 @@ use crate::{
     motion::{self, Beat, MotionExt as _},
     project::Project,
     report::{Facts, Report},
-    shell::Shell,
+    shell::{Shell, warn},
     store::Store,
     theme::{SANS, Signal},
     ui::Tone,
@@ -100,7 +99,7 @@ impl Shell {
                 let _ = this.update_in(cx, |_, window, cx| {
                     let words =
                         format!("Your latest changes could not be kept, so nothing was installed. {error}");
-                    window.push_notification(Notification::warning(words).autohide(false), cx);
+                    warn(words, window, cx);
                 });
                 return;
             }

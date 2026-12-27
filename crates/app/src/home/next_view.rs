@@ -161,7 +161,9 @@ impl Home {
                 });
             }
             Act::MarkLive => self.set_status(vec![project], Status::Live, cx),
-            Act::Separate(path) => self.split_copy(path.clone(), &project, window, cx),
+            Act::Separate(path) => {
+                cx.emit(HomeEvent::Separate { path: path.clone(), original: project });
+            }
         }
     }
 

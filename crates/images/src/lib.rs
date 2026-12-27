@@ -35,6 +35,7 @@ use std::{
 };
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use nexmap_picture::bitmap;
 use sha2::{Digest as _, Sha256};
 
 pub use image::{Frame, RgbaImage};
@@ -45,6 +46,8 @@ pub use tone::Rgb;
 pub const MAX_BYTES: usize = 10 * 1024 * 1024;
 /// Pixels in a picture before it is made smaller.
 pub const MAX_PIXELS: u64 = 50_000_000;
+/// The largest bitmap from the clipboard, in bytes. It is not packed, so its pixels say more.
+pub(crate) const MAX_BITMAP: usize = MAX_PIXELS as usize * 4 + 4096;
 /// The longest side before that.
 pub const MAX_SIDE: u32 = 16_384;
 /// The longest side a picture is kept at.
@@ -167,14 +170,24 @@ fn read(path: &Path) -> Result<Vec<u8>, ImageError> {
 /// Takes in a picture. It waits for that, up to [`PATIENCE`], so call it on another thread.
 pub fn take_in(source: Source, cancel: &Cancel) -> Result<Picture, ImageError> {
     let bytes = match source {
-        Source::File(path) => read(&path)?,
+        Source::File(path) => {
+            let bytes = read(&path)?;
+            if bytes.len() <= MAX_BYTES && bitmap::is_bitmap(&bytes) {
+                return Err(ImageError::OtherKind(check::BMP));
+            }
+            bytes
+        }
         Source::Bytes(bytes) => bytes,
     };
-    if bytes.len() > MAX_BYTES {
+    let bitmap = bitmap::is_bitmap(&bytes);
+    if !bitmap && bytes.len() > MAX_BYTES {
         return Err(ImageError::TooManyBytes);
     }
     // What is refused at a glance needs no process.
     check::glance(&bytes)?;
+    if bitmap && bytes.len() > MAX_BITMAP {
+        return Err(ImageError::TooManyBytes);
+    }
     let made = worker::make(bytes, cancel)?;
     // Whatever made it, only what would be read back out of a design goes into one.
     let id = id_of(&made.bytes);
@@ -208,6 +221,7 @@ pub(crate) fn make(bytes: &[u8]) -> Result<Made, ImageError> {
     let made = catch_unwind(AssertUnwindSafe(|| {
         let (picture, notes) = match check::glance(bytes)? {
             check::Glance::Raster(kind) => raster::read(bytes, kind)?,
+            check::Glance::Bitmap => raster::read_bitmap(bytes)?,
             check::Glance::Drawing => svg::draw(bytes)?,
         };
         let (kind, bytes, (width, height)) = anew::pack(&picture).ok_or(ImageError::Damaged)?;

@@ -1433,12 +1433,19 @@ impl Canvas {
         self.follow_to(&ids, cx);
     }
 
-    /// Puts a copied picture, such as a floor plan, under the drawing.
     /// How many pictures have turned out not to be fit to show. For tests.
     pub fn refused_pictures(&self) -> usize {
         self.pictures.borrow().refused()
     }
 
+    /// Reads pictures again whose reading was cut off, now that someone looks at them again.
+    pub(super) fn retry_pictures(&mut self, cx: &mut Context<Self>) {
+        if self.pictures.borrow_mut().try_again() {
+            cx.notify();
+        }
+    }
+
+    /// Puts a copied picture, such as a floor plan, under the drawing.
     fn paste_picture(&mut self, at: Point, cx: &mut Context<Self>) {
         let Some(item) = cx.read_from_clipboard() else { return };
         let picture = item.entries().iter().find_map(|e| match e {

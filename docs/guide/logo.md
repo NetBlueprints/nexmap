@@ -7,7 +7,7 @@ A project can carry the logo of the company it is for, or of yours. It then stan
 ## Add a logo
 
 1. Open the project and select nothing. In the inspector, under **Logo**, choose **Add a logo**. In the racks and on the diagram alike, **Logo…** is in the **…** menu at the top too, and under <kbd>Ctrl</kbd>+<kbd>K</kbd>.
-2. Under **For light backgrounds**, choose a file, drop one there, or paste a picture you copied. **Ctrl+V** stands over the place that a pasted one goes to: the first that is empty, and then the one you are at with the keyboard.
+2. Under **For light backgrounds**, choose a file, drop one there, or paste a picture you copied. **Ctrl+V** stands over the place that a pasted one goes to: the first that is empty, and then the one you are at with the keyboard. A screenshot can be pasted as well.
 3. If your logo has a version for dark backgrounds, put that under **For dark backgrounds**.
 4. If you like, type the name of the **Organisation**.
 

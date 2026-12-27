@@ -36,6 +36,7 @@ fn main() {
         return;
     }
     nexmap_images::worker::use_this_program();
+    nexmap_app::sandbox::look();
     // The version before this one may still be closing.
     if nexmap_update::install::begin(std::env::args_os()) {
         return;
@@ -57,8 +58,7 @@ fn main() {
     }
     let (asked, mut requests) = mpsc::unbounded::<Vec<PathBuf>>();
     // Linux and Windows name the file on the command line…
-    let named: Vec<PathBuf> =
-        std::env::args_os().skip(1).map(PathBuf::from).filter(|path| path.is_file()).collect();
+    let named = nexmap_app::shell::files_named(std::env::args_os().skip(1));
     if !named.is_empty() {
         let _ = asked.unbounded_send(named);
     }

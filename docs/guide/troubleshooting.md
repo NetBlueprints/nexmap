@@ -59,6 +59,8 @@ If a double-click opens another program, right-click the file and choose NexMap 
 
 **On Linux, no window for files opens at all**, neither to open nor to save. NexMap asks the system for it, and some systems have no such service. Install `xdg-desktop-portal` and the part of it for your desktop, such as `xdg-desktop-portal-gnome`, `xdg-desktop-portal-kde` or `xdg-desktop-portal-gtk`. Then sign out and in again.
 
+**NexMap may not read that folder** is what the Flatpak says when you drop a file from outside your Documents folder. Nothing is wrong with the file. Choose **Open a file**, or **Choose a file** for a logo: a file that you pick in the window of the system reaches the Flatpak from anywhere. To drop files too, put them in Documents first.
+
 ## A project is not in the library
 
 1. Choose **All projects**, and **Clear** any filter.

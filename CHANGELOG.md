@@ -135,6 +135,21 @@ Tasks that finish themselves, and your logo on what you hand over.
 ### Fixed
 
 - Ctrl+Z in the library works while the details of a project are open.
+- **A good floor plan stayed empty** when reading it was cut off, as with no memory left. NexMap reads it
+  once more, and again when you come back to the design. An export left it out until the next start.
+- The **Flatpak** said that a dropped file was gone when it may not read its folder. It now says so, with
+  a button for the way that works.
+- **Opening a copy of a project you have** showed the library and no design. NexMap asks which of the two you
+  mean, and says if yours has unsaved work. A copy that becomes a project of its own opens at once, and gets
+  the name of its file.
+- `nexmap` with the name of a file that is not there opened the library without a word. It says so now.
+- Warnings that were no longer true stayed, such as "open in another NexMap window" over the next project.
+  They go when you try again, open something else or go to the library.
+- Opening the file of the project on screen said that it was open in another window.
+- A wide logo was left off small labels, "as there is no room", when half of the label was empty. It now
+  stands where the label is free, and the words stay as large as they were.
+- On Windows, a screenshot can be pasted, as a logo and on the drawing. It was refused as "a BMP file".
+- On Windows, the pointer was busy for some seconds after a picture was opened or a logo chosen.
 
 ## 0.5.1
 

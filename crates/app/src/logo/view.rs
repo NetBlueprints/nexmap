@@ -25,7 +25,7 @@ use crate::{
     home::pieces::{focus_ring, icon_button, keys, quiet, tip},
     motion,
     overlay::{self, Dismissed},
-    pictures,
+    pictures, sandbox,
     store::Store,
     ui::{Tone, eyebrow},
 };
@@ -37,6 +37,11 @@ const MOST_OFFERED: usize = 50;
 /// What the exports have for a dark background.
 const DARK: u32 = 0x0f0f0f;
 const LIGHT: u32 = 0xffffff;
+
+/// A file that a closed-off NexMap may not read. The button that can is right above.
+pub(super) fn out_of_reach() -> SharedString {
+    format!("{} Choose a file.", sandbox::HIDDEN).into()
+}
 
 /// The step to undo for the name.
 const NAMED: &str = "Organisation of the logo";
@@ -138,7 +143,8 @@ fn files_named(text: &str) -> Vec<PathBuf> {
             true => url::Url::parse(line).ok()?.to_file_path().ok()?,
             false => Path::new(line).to_owned(),
         };
-        (path.is_absolute() && path.is_file()).then_some(path)
+        // One out of reach is taken too, so that this is said.
+        (path.is_absolute() && (path.is_file() || sandbox::hides(&path))).then_some(path)
     });
     named.collect::<Option<_>>().unwrap_or_default()
 }
@@ -340,6 +346,11 @@ impl LogoView {
         // What was said before was about something else.
         self.said = [None, None];
         for (side, path) in [side, side.other()].into_iter().zip(paths) {
+            if sandbox::hides(path) {
+                self.said[index(side)] = Some((Tone::Bad, out_of_reach()));
+                cx.notify();
+                continue;
+            }
             self.read_file(side, path.clone(), cx);
         }
     }
@@ -444,7 +455,7 @@ impl LogoView {
 
     /// Says this of a side, whatever happened. For pictures.
     #[cfg(feature = "frames")]
-    pub(super) fn pretend(&mut self, side: LogoSide, words: &'static str, cx: &mut Context<Self>) {
+    pub(super) fn pretend(&mut self, side: LogoSide, words: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.said[index(side)] = Some((Tone::Bad, words.into()));
         cx.notify();
     }

@@ -56,7 +56,7 @@ Zones do more than look good. A PDF can have [a page for each zone](export.md#pd
 
 A floor plan makes a good background.
 
-1. Choose **Import** and pick a PNG, JPG, WebP, GIF or SVG file. You can also copy a picture anywhere and paste it on the drawing with <kbd>Ctrl</kbd>+<kbd>V</kbd>.
+1. Choose **Import** and pick a PNG, JPG, WebP, GIF or SVG file. You can also copy a picture anywhere, or take a screenshot, and paste it on the drawing with <kbd>Ctrl</kbd>+<kbd>V</kbd>.
 2. When you import a file, choose how strong it shows: **Faint**, **Half**, **Strong** or **Solid**.
 3. Leave **Lock it in place** on. The picture then stays put while you draw over it.
 4. Choose **Add picture**.
@@ -67,4 +67,4 @@ NexMap keeps the picture inside the project, so that the file works on any compu
 
 A padlock in the corner of a picture means that it is locked. Dragging on it selects the devices over it, so you can draw as if it were paper. To change it, click it and choose **Unlock** beside it. Then drag the picture to move it, or its corners to resize it. A picture you paste is not locked. **Lock** it when it lies right.
 
-Where it says **This picture cannot be shown**, the picture is damaged or would take too much of your computer. This can happen in a project from somebody else. NexMap looks at pictures in a process of its own, so one that was made to do harm takes only that along. The picture stays in the file, and you can delete it like any other.
+Where it says **This picture cannot be shown**, the picture is damaged or would take too much of your computer. This can happen in a project from somebody else. NexMap looks at pictures in a process of its own, so one that was made to do harm takes only that along. The picture stays in the file, and you can delete it like any other. If a good picture was cut off, because the computer had no memory left, NexMap reads it once more, and again when you come back to the window.

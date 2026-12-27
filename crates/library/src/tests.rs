@@ -426,7 +426,16 @@ fn two_files_with_one_id_are_reported_and_can_be_parted() {
     let (parted, _) = library.adopt_copy(&copy, None).unwrap();
     assert_ne!(parted, id);
     assert_eq!(read_design(&copy).project.id, parted);
+    assert_eq!(library.project(&parted).unwrap().name, "Office copy");
     assert!(library.copies().unwrap().is_empty());
+    // One with the same file name, from another folder.
+    let mail = place.files().join("mail");
+    fs::create_dir(&mail).unwrap();
+    let same = mail.join("Office.nexmap");
+    fs::copy(&original, &same).unwrap();
+    assert!(matches!(library.add_file(&same), Err(Error::Copy { .. })));
+    let (third, _) = library.adopt_copy(&same, None).unwrap();
+    assert_eq!(library.project(&third).unwrap().name, "Office 2");
     assert!(library.rescan().unwrap().copies.is_empty());
     assert!(library.adopt_copy(&original, None).is_err());
 

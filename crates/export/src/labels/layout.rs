@@ -31,6 +31,8 @@ const QUIET: f64 = 4.;
 /// A denser code would not scan at the size of a label.
 const MOST_VERSION: i16 = 10;
 const SWATCH: f64 = 1.6;
+/// Lower than this nobody can tell what a logo is.
+const LEAST_LOGO: f64 = 2.2;
 /// Printers drift, so nothing is set right at the cut edge.
 const PAD: f64 = 1.6;
 
@@ -170,15 +172,79 @@ fn encode(text: &str) -> Option<QrCode> {
 fn logo_room(mark: &Mark, w: f64, h: f64) -> Option<((f64, f64), f64)> {
     let room = ((w * 0.26).min(24.), (h * 0.62).min(11.));
     let size = mark.fit(room.0, room.1);
-    // Smaller than this nobody can tell what it is.
-    (w - room.0 >= 22. && size.0 >= 4. && size.1 >= 2.2).then_some((room, size.0))
+    (w - room.0 >= 22. && size.0 >= 4. && size.1 >= LEAST_LOGO).then_some((room, size.0))
 }
 
-/// Sets a label beside the logo, where there is one and it has room.
-fn face(label: &Label, code: Option<usize>, (w, h): (f64, f64), edge: f64, logo: Option<&Mark>) -> Face {
+/// How large a wide logo could be on a face this large, the largest first. In its usual share it
+/// would be too low to read, and there is often more room beside the shorter lines.
+fn wide_sizes(mark: &Mark, w: f64, h: f64) -> impl Iterator<Item = (f64, f64)> {
+    let most = (w * 0.5).min(24.);
+    let sizes = [3.4, 3., 2.6, LEAST_LOGO].map(|tall| (mark.fit(f64::INFINITY, tall).0, tall));
+    sizes.into_iter().filter(move |(wide, tall)| *wide <= most && *tall <= h * 0.62)
+}
+
+/// Where a wide logo stands at the right of a face.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum At {
+    Middle,
+    Top,
+    Bottom,
+}
+
+/// How a logo stands on all labels of a job that have no room for it in its usual share.
+#[derive(Clone, Copy, Debug)]
+struct Wide {
+    size: (f64, f64),
+    /// Tried in turn: where most labels have room comes first.
+    places: [At; 3],
+}
+
+/// The top left corner of a logo of this size on a face whose text is set, if it is free there.
+fn free(face: &Face, (w, h): (f64, f64), edge: f64, (wide, tall): (f64, f64), at: At) -> Option<(f64, f64)> {
+    const GAP: f64 = 1.2;
+    let pad = edge.max(PAD.min(h * 0.1));
+    let x = w - PAD.min(w * 0.08) - wide;
+    let y = match at {
+        At::Middle => (h - tall) / 2.,
+        At::Top => pad,
+        At::Bottom => h - pad - tall,
+    };
+    let clear = |shape: &Shape| {
+        let (right, top, bottom) = match shape {
+            Shape::Text { x, y, size, bold, text } => {
+                (x + fonts::width(font(*bold), text, *size), y - size * 0.8, y + size * 0.25)
+            }
+            Shape::Swatch { x, y, h, .. } => (x + SWATCH, *y, y + h),
+            Shape::Qr { x, y, size, .. } => (x + size, *y, y + size),
+            Shape::Logo { x, y, room, .. } => (x + room.0, *y, y + room.1),
+        };
+        right + GAP <= x || bottom + GAP / 2. <= y || top - GAP / 2. >= y + tall
+    };
+    face.shapes.iter().all(clear).then_some((x, y))
+}
+
+/// Sets a label beside the logo, where there is one and it has room. `wide` is for a logo that has
+/// none in its usual share: it goes where the label is empty, and the text stays as it is.
+fn face(
+    label: &Label,
+    code: Option<usize>,
+    (w, h): (f64, f64),
+    edge: f64,
+    logo: Option<&Mark>,
+    wide: Option<Wide>,
+) -> Face {
     let Some(mark) = logo else { return face_alone(label, code, w, h, edge) };
     let Some((room, width)) = logo_room(mark, w, h) else {
-        return Face { no_logo: true, ..face_alone(label, code, w, h, edge) };
+        let mut out = face_alone(label, code, w, h, edge);
+        let place = wide.and_then(|wide| {
+            let at = wide.places.into_iter().find_map(|at| free(&out, (w, h), edge, wide.size, at))?;
+            Some((at, wide.size))
+        });
+        match place {
+            Some(((x, y), room)) => out.shapes.push(Shape::Logo { x, y, room, mark: mark.clone() }),
+            None => out.no_logo = true,
+        }
+        return out;
     };
     let pad = PAD.min(w * 0.08);
     let taken = width + pad;
@@ -186,6 +252,35 @@ fn face(label: &Label, code: Option<usize>, (w, h): (f64, f64), edge: f64, logo:
     let (x, y) = (w - pad - room.0, (h - room.1) / 2.);
     out.shapes.push(Shape::Logo { x, y, room, mark: mark.clone() });
     out
+}
+
+/// The largest size at which a wide logo still stands on as many labels as at the smallest, so
+/// that it is of one size on all of them, and as often as can be in one place.
+fn wide_logo(mark: &Mark, faces: &[(&Label, Option<usize>, f64, f64)], h: f64, edge: f64) -> Option<Wide> {
+    let without = faces.iter().filter(|(.., own)| *own >= 5. && logo_room(mark, *own, h).is_none());
+    let set: Vec<(Face, f64)> =
+        without.map(|(label, code, _, own)| (face_alone(label, *code, *own, h, edge), *own)).collect();
+    let widest = set.iter().map(|(_, own)| *own).fold(0., f64::max);
+    let mut best: Option<(usize, Wide)> = None;
+    for size in wide_sizes(mark, widest, h) {
+        let mut all = 0;
+        let mut each = [(At::Middle, 0), (At::Top, 0), (At::Bottom, 0)];
+        for (face, own) in &set {
+            let mut any = false;
+            for (at, count) in &mut each {
+                let is_free = free(face, (*own, h), edge, size, *at).is_some();
+                *count += usize::from(is_free);
+                any |= is_free;
+            }
+            all += usize::from(any);
+        }
+        // The first of equals stays, which is the middle, and the larger size.
+        each.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
+        if all > best.as_ref().map_or(0, |(most, _)| *most) {
+            best = Some((all, Wide { size, places: each.map(|(at, _)| at) }));
+        }
+    }
+    best.map(|(_, wide)| wide)
 }
 
 /// Sets a label on a face, its top left corner at 0, 0.
@@ -340,7 +435,7 @@ impl Job {
         };
         let (mut cut, mut without_code, mut without_logo) = (0, 0, 0);
         let logo = options.logo.as_ref();
-        let laid: Vec<Laid> = labels
+        let faces: Vec<(&Label, Option<usize>, f64, f64)> = labels
             .iter()
             .map(|label| {
                 let code = label.qr.as_deref().and_then(encode).map(|c| c.width());
@@ -353,6 +448,9 @@ impl Job {
                             face = (face / 0.74 + PAD).max(24.);
                             if logo_room(mark, face, height).is_none() {
                                 face = tape_length(label, code, height, edge);
+                                if let Some((wide, _)) = wide_sizes(mark, 48., height).next() {
+                                    face = (face + wide + PAD).max(wide * 2.);
+                                }
                             }
                         }
                         let face = face.clamp(SHORTEST_TAPE, LONGEST_TAPE);
@@ -361,10 +459,17 @@ impl Job {
                     (_, TapeLength::Millimetres(n)) => within(n, 8., 500., 60.),
                 };
                 let own = if flag { ((width - wrap) / 2.).max(0.) } else { width };
+                (label, code, width, own)
+            })
+            .collect();
+        let wide = logo.and_then(|mark| wide_logo(mark, &faces, height, edge));
+        let laid: Vec<Laid> = faces
+            .into_iter()
+            .map(|(label, code, width, own)| {
                 let face = if own < 5. {
                     Face { cut: true, no_code: label.qr.is_some(), ..Face::default() }
                 } else {
-                    face(label, code, (own, height), edge, logo)
+                    face(label, code, (own, height), edge, logo, wide)
                 };
                 cut += usize::from(face.cut);
                 without_code += usize::from(face.no_code);
@@ -581,6 +686,61 @@ mod tests {
                     assert!(right <= w + 0.01 && top >= -0.01 && bottom <= h + 0.01, "{w}×{h} {s:?}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_wide_logo_stands_beside_short_text_and_takes_nothing_from_it() {
+        let of_shape = |size| Mark::plain("data:image/png;base64,", size);
+        let logos = |job: &Job| -> Vec<(f64, f64)> {
+            let shapes = job.laid.iter().flat_map(|laid| &laid.shapes);
+            let fits = shapes.filter_map(|s| {
+                if let Shape::Logo { room, mark, .. } = s { Some(mark.fit(room.0, room.1)) } else { None }
+            });
+            fits.collect()
+        };
+        let short = |name: &str| Label { lines: vec![line("", name, ""), line("U", "28", "")], ..label() };
+        let names = ["FW-1", "CORE-1", "ACC-1", "SRV-1"].map(short);
+        let sheet = |labels: &[Label], logo: Option<Mark>| sheet_job(labels, 0, |o| o.logo = logo);
+        let words = |job: &Job| -> Vec<(String, f64)> {
+            let shapes = job.laid.iter().flat_map(|laid| &laid.shapes);
+            let words = shapes.filter_map(|s| {
+                if let Shape::Text { text, size, .. } = s { Some((text.clone(), *size)) } else { None }
+            });
+            words.collect()
+        };
+        for aspect in [2., 3.5, 5., 6.] {
+            let job = sheet(&names, Some(of_shape((100. * aspect, 100.))));
+            assert!(job.without_logo == 0, "{aspect}: {:?}", job.notes());
+            let all = logos(&job);
+            assert!(all.len() == 4 && all.iter().all(|one| *one == all[0]), "one size: {all:?}");
+            assert!(all[0].1 >= LEAST_LOGO - 1e-9 && all[0].0 <= 19.1, "{aspect}: {all:?}");
+        }
+        assert_eq!(words(&sheet(&names, Some(of_shape((600., 100.))))), words(&sheet(&names, None)));
+        // One that is full of text keeps that, and the others have the logo all the same.
+        let full = Label { lines: vec![line("", &"W".repeat(40), ""); 9], ..label() };
+        let coded = Label { qr: Some("HQ/28/SW01".into()), ..names[0].clone() };
+        let mixed = [names[0].clone(), full, label(), coded];
+        let job = sheet(&mixed, Some(of_shape((600., 100.))));
+        assert!(job.without_logo == 1 && logos(&job).len() == 3, "{:?}", job.notes());
+        assert_eq!(words(&job), words(&sheet(&mixed, None)));
+        for laid in &job.laid {
+            let Some((logo, others)) = laid.shapes.split_last() else { continue };
+            let Shape::Logo { x, y, room, .. } = logo else { continue };
+            assert!(*x >= 0. && x + room.0 <= laid.width && *y >= 0. && y + room.1 <= 21.2);
+            for other in others {
+                if let Shape::Qr { x: left, y: top, size, .. } = other {
+                    assert!(left + size < *x || top + size < *y || y + room.1 < *top, "over the code");
+                }
+            }
+        }
+        // A line is no logo.
+        assert_eq!(sheet(&names, Some(of_shape((3000., 100.)))).without_logo, 4);
+        // A tape grows by what it takes.
+        for tape in tapes().iter().filter(|tape| tape.width >= 9.) {
+            let with = |logo| Job::new(&names, JobOptions { logo, ..JobOptions::new(Stock::Tape(*tape)) });
+            let (plain, job) = (with(None), with(Some(of_shape((600., 100.)))));
+            assert!(job.without_logo == 0 && words(&job) == words(&plain), "{}", tape.id);
         }
     }
 

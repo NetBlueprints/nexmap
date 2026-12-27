@@ -2,10 +2,12 @@
 
 use std::{
     collections::HashSet,
+    ffi::OsString,
     fs,
     mem::take,
     path::{Path, PathBuf},
     rc::Rc,
+    sync::atomic::{AtomicUsize, Ordering},
     time::Duration,
 };
 
@@ -48,6 +50,7 @@ use crate::{
         Face, RunningEvent, RunningView, TypeIn, TypedIn, TypedView,
         plan::{ComposeAdded, ComposeView, looks_like_compose},
     },
+    sandbox,
     settings::{self, PROFILE},
     start::{self, Making},
     store::Store,
@@ -200,8 +203,9 @@ impl Shell {
             Ok((stored, left_out, made, kept))
         });
         cx.observe_window_appearance(window, |_, _, cx| settings::system_changed(cx)).detach();
-        cx.observe_window_activation(window, |_, window, cx| {
+        cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
+                this.look_again(cx);
                 settings::system_revisited(cx);
                 settings::revisited(cx);
             }
@@ -218,7 +222,7 @@ impl Shell {
                     settings::adopt(&stored, cx);
                     this.go_home(window, cx);
                     if settings::is_newer(&stored) {
-                        warn(NEWER_SETTINGS, window, cx);
+                        warn_of_all(NEWER_SETTINGS, window, cx);
                     }
                     if let Some((title, words)) = origin::left_out(&left_out) {
                         let said = Notification::info(words).title(title).autohide(false);
@@ -227,11 +231,11 @@ impl Shell {
                     updates::opened(true, cx);
                     if let Some(store) = Store::global(cx).filter(|store| store.read(cx).rebuilt) {
                         store.update(cx, |store, _| store.rebuilt = false);
-                        warn(REBUILT, window, cx);
+                        warn_of_all(REBUILT, window, cx);
                     }
                     if let Some(store) = Store::global(cx) {
                         for name in store.update(cx, |store, _| take(&mut store.two_drafts)) {
-                            warn(two_drafts(&name), window, cx);
+                            warn_of_all(two_drafts(&name), window, cx);
                         }
                     }
                     this.open_waiting(window, cx);
@@ -309,6 +313,8 @@ impl Shell {
                 let (first, _) = start::first(choices.making, choices.place, unit);
                 this.create_as(first, Some(choices.making), window, cx);
             } else {
+                // Whatever comes of the files, there is something behind them.
+                this.go_home(window, cx);
                 this.open_waiting(window, cx);
             }
         });
@@ -346,6 +352,7 @@ impl Shell {
         if !self.may_leave(window, cx, then) {
             return;
         }
+        forget_warnings(window, cx);
         let session = cx.new(|_| Session::new(document));
         self.enter(None, session, making.map(Making::side), window, cx);
         if let Stage::Design(design) = &mut self.stage {
@@ -393,6 +400,7 @@ impl Shell {
                         // takes those edits, and keeps them as it closes.
                         let project = Project::attach(opened, session.clone(), store, cx);
                         if this.session().as_ref() == Some(&session) {
+                            forget_warnings(window, cx);
                             this.give_file(project, window, cx);
                         }
                     }
@@ -477,6 +485,7 @@ impl Shell {
                 let filing = match done {
                     Ok(written) => {
                         session.update(cx, |session, cx| session.mark_saved(document, cx));
+                        forget_warnings(window, cx);
                         Filing::Loose { path, written }
                     }
                     Err(why) => {
@@ -548,6 +557,7 @@ impl Shell {
             project.update(cx, Project::keep);
         }
         self.leave_sample(window, cx);
+        forget_warnings(window, cx);
         let behind = std::mem::replace(&mut self.stage, Stage::Starting);
         let session = cx.new(|_| Session::new(document));
         self.enter(None, session, Some(side), window, cx);
@@ -632,7 +642,7 @@ impl Shell {
         let warned =
             cx.subscribe_in(&project, window, |_, _, _: &OldCopies, window, cx| old_copies(window, cx));
         let kept = cx.subscribe_in(&project, window, |_, _, OriginalKept(path), window, cx| {
-            window.push_notification(Notification::info(origin::kept(path)).autohide(false), cx);
+            tell_kept(origin::kept(path).into(), window, cx);
         });
         if let Some((diagram, store)) = self.diagram().zip(Store::global(cx)) {
             let analysis = diagram.read(cx).analysis().clone();
@@ -738,6 +748,9 @@ impl Shell {
                     this.uncover(window, cx);
                 }
             }
+            HomeEvent::Separate { path, original } => {
+                this.separate(path.clone(), original.clone(), None, window, cx);
+            }
             HomeEvent::Unclear(path) => this.join_if_ours(path.clone(), window, cx),
         });
         window.set_window_title("NexMap");
@@ -746,12 +759,14 @@ impl Shell {
         view.focus_handle(cx).focus(window, cx);
         self.stage = Stage::Home { view, _events: events };
         forget_trouble(window, cx);
+        forget_warnings(window, cx);
         self.put_away();
         self.transfer.update(cx, Transfer::detach);
         cx.notify();
     }
 
     pub fn open_project(&mut self, id: Id, then: Then, window: &mut Window, cx: &mut Context<Self>) {
+        forget_warnings(window, cx);
         self.try_open(id, None, then, window, cx);
     }
 
@@ -764,7 +779,9 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let Some(store) = Store::global(cx) else { return };
-        if self.opening.as_ref() == Some(&id) {
+        let here = self.project().is_some_and(|p| *p.read(cx).id() == id);
+        // It is on screen already, and would be said to be open in another window.
+        if self.opening.as_ref() == Some(&id) || (here && matches!(then, Then::Show)) {
             return;
         }
         let (wanted, next) = (id.clone(), then.clone());
@@ -814,6 +831,7 @@ impl Shell {
                         let session = this.welcome(opened, side, store, window, cx);
                         match (then, earlier) {
                             (Then::Select(object), _) => this.show_object(object, window, cx),
+                            (Then::Say(words), _) => tell_kept(words, window, cx),
                             (_, Some(earlier)) => session.update(cx, |session, cx| {
                                 session.edit("Restore version", cx, |document| *document = earlier);
                             }),
@@ -834,6 +852,11 @@ impl Shell {
                             this.open_vouched(id.clone(), given.clone(), then.clone(), window, cx);
                         };
                         origin::ask(&path, ours, window, cx);
+                    }
+                    // It was locked, and only now does it say whose copy it is.
+                    Err(Error::Copy { path, project, .. }) => {
+                        this.stay();
+                        this.ask_copy(path, project, given, window, cx);
                     }
                     Err(error) => {
                         this.stay();
@@ -868,6 +891,7 @@ impl Shell {
     }
 
     pub(crate) fn open_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        forget_warnings(window, cx);
         let chosen = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -902,12 +926,18 @@ impl Shell {
     }
 
     fn open_waiting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let mut paths = take(&mut self.waiting);
+        // One that is not there must not keep the others from being opened.
+        let (mut paths, gone): (Vec<_>, Vec<_>) =
+            take(&mut self.waiting).into_iter().partition(|p| p.exists());
+        if !(paths.is_empty() && gone.is_empty()) {
+            forget_warnings(window, cx);
+            tell_gone(&gone, window, cx);
+        }
         let Some(last) = paths.pop() else { return };
         for path in paths {
             self.join(path, false, None, window, cx);
         }
-        self.open_path(last, window, cx);
+        self.open_path_as(last, false, window, cx);
     }
 
     /// Adds a file to the library where it is, without opening it. `ours` is the person's
@@ -920,6 +950,9 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if sandbox::hides(&path) {
+            return out_of_reach(window, cx);
+        }
         let Some(store) = Store::global(cx) else { return };
         let added = store.update(cx, |store, cx| store.write(cx, move |l| add(l, &path, ours)));
         cx.spawn_in(window, async move |this, cx| {
@@ -949,10 +982,14 @@ impl Shell {
 
     /// Opens a file from anywhere on disk, adding it to the library where it is.
     pub fn open_path(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        forget_warnings(window, cx);
         self.open_path_as(path, false, window, cx);
     }
 
     fn open_path_as(&mut self, path: PathBuf, ours: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if sandbox::hides(&path) {
+            return out_of_reach(window, cx);
+        }
         let Some(store) = Store::global(cx) else {
             let why = Store::why_closed(cx).unwrap_or_default();
             return warn(format!("The project could not be opened. {why}"), window, cx);
@@ -964,7 +1001,7 @@ impl Shell {
         cx.spawn_in(window, async move |this, cx| {
             let added = added.await;
             let _ = this.update_in(cx, |this, window, cx| match added {
-                Ok(id) => this.open_project(id, Then::Show, window, cx),
+                Ok(id) => this.try_open(id, None, Then::Show, window, cx),
                 Err(Error::UnclearOrigin { path }) => {
                     let file = path.clone();
                     let ours = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
@@ -972,7 +1009,76 @@ impl Shell {
                     };
                     origin::ask(&path, ours, window, cx);
                 }
-                Err(error @ Error::Copy { .. }) => found_copy(&error, window, cx),
+                Err(Error::Copy { path, project, .. }) => this.ask_copy(path, project, None, window, cx),
+                Err(error) => warn(error.to_string(), window, cx),
+            });
+        })
+        .detach();
+    }
+
+    /// A file that was to be opened is a copy of a project in the library: asks which of the two
+    /// is meant.
+    fn ask_copy(
+        &mut self,
+        path: PathBuf,
+        original: Id,
+        password: Option<Zeroizing<String>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(store) = Store::global(cx) else { return };
+        // The library does not tell of unsaved work that is open.
+        let here = self.project().filter(|p| *p.read(cx).id() == original);
+        let unsaved = here.is_some_and(|p| p.read(cx).session.read(cx).has_unsaved_changes());
+        let wanted = original.clone();
+        let found = store.update(cx, |store, cx| {
+            store.write(cx, move |l| {
+                let kept = l.drafts()?.iter().any(|draft| draft.project == wanted);
+                Ok((l.project(&wanted)?.name, kept))
+            })
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let found = found.await;
+            let _ = this.update_in(cx, |_, window, cx| match found {
+                Ok((name, kept)) => {
+                    let copy = Copied { path, original, name, unsaved: unsaved || kept, password };
+                    ask_which(Rc::new(copy), window, cx);
+                }
+                Err(error) => warn(error.to_string(), window, cx),
+            });
+        })
+        .detach();
+    }
+
+    /// Makes a copy of a project one of its own, named after its file, and opens it.
+    fn separate(
+        &mut self,
+        path: PathBuf,
+        original: Id,
+        password: Option<Zeroizing<String>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        forget_copy(window, cx);
+        let Some(store) = Store::global(cx) else { return };
+        let (file, given) = (path.clone(), password.clone());
+        let made = store.update(cx, |store, cx| {
+            store.write(cx, move |l| l.adopt_copy(&file, given.as_ref().map(|p| p.as_str())))
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let made = made.await;
+            let _ = this.update_in(cx, |this, window, cx| match made {
+                Ok((id, kept)) => {
+                    let then = kept.map_or(Then::Show, |path| Then::Say(origin::kept(&path).into()));
+                    this.try_open(id, password, then, window, cx);
+                }
+                Err(Error::PasswordNeeded | Error::Locked | Error::WrongPassword) => {
+                    let answer =
+                        move |this: &mut Self, given, window: &mut Window, cx: &mut Context<Self>| {
+                            this.separate(path.clone(), original.clone(), Some(given), window, cx);
+                        };
+                    ask_password(password.is_some(), answer, window, cx);
+                }
                 Err(error) => warn(error.to_string(), window, cx),
             });
         })
@@ -1094,6 +1200,7 @@ impl Shell {
                             let made = made.await;
                             let _ = this.update_in(cx, |_, window, cx| match made {
                                 Ok(()) => {
+                                    forget_warnings(window, cx);
                                     let text = "Task added. You find it under Tasks in the project library.";
                                     window.push_notification(Notification::success(text), cx);
                                 }
@@ -1215,12 +1322,22 @@ impl Shell {
         cx.notify();
     }
 
+    /// The person is back at the window.
+    fn look_again(&mut self, cx: &mut Context<Self>) {
+        if let Stage::Design(design) = &self.stage {
+            design.diagram.update(cx, |diagram, cx| diagram.retry_pictures(cx));
+        }
+    }
+
     /// Shows the diagram or the racks of the open project.
     pub fn turn_to(&mut self, side: Side, window: &mut Window, cx: &mut Context<Self>) {
         let Stage::Design(design) = &mut self.stage else { return };
         design.showing = side;
         match side {
-            Side::Diagram => design.diagram.focus_handle(cx).focus(window, cx),
+            Side::Diagram => {
+                design.diagram.focus_handle(cx).focus(window, cx);
+                design.diagram.update(cx, |diagram, cx| diagram.retry_pictures(cx));
+            }
             Side::Services => {
                 design.with_services = true;
                 if design.running.is_none() {
@@ -1763,6 +1880,18 @@ impl Shell {
     }
 }
 
+/// The files named on the command line, also those that are not there, so that this can be said.
+/// What looks like an option is none.
+pub fn files_named(arguments: impl Iterator<Item = OsString>) -> Vec<PathBuf> {
+    let option = |path: &Path| path.as_os_str().as_encoded_bytes().starts_with(b"-");
+    arguments
+        .filter(|argument| !argument.is_empty())
+        .map(PathBuf::from)
+        .filter(|path| path.is_file() || (!path.exists() && !option(path)))
+        .map(|path| std::path::absolute(&path).unwrap_or(path))
+        .collect()
+}
+
 /// Whether a design has something with this id that a person can go to.
 pub(crate) fn holds(document: &Document, id: &Id) -> bool {
     let id = id.as_str();
@@ -1783,6 +1912,8 @@ pub enum Then {
     Select(Id),
     /// Put an earlier version in place, as an edit.
     Restore(Id),
+    /// Say where its file as it was has been kept.
+    Say(SharedString),
 }
 
 /// Asks for the password of a protected file.
@@ -1946,12 +2077,113 @@ fn add(library: &mut Library, path: &Path, ours: bool) -> Result<Id, Error> {
     if ours { library.add_own_file(path) } else { library.add_file(path) }
 }
 
+/// Says where a file as it was has been kept.
+fn tell_kept(words: SharedString, window: &mut Window, cx: &mut App) {
+    window.push_notification(Notification::info(words).autohide(false), cx);
+}
+
 fn inform(text: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
     window.push_notification(Notification::info(text), cx);
 }
 
-/// Says that a file is a copy of a project. The library lists it too, with a button that puts
-/// it right, so this goes by itself, and at once when something opens over it.
+/// Says which files are not there. Those out of reach have a word of their own.
+fn tell_gone(files: &[PathBuf], window: &mut Window, cx: &mut Context<Shell>) {
+    if files.iter().any(|path| sandbox::hides(path)) {
+        out_of_reach(window, cx);
+    }
+    for path in files.iter().filter(|path| !sandbox::hides(path)) {
+        warn(Error::FileMissing { path: path.clone() }.to_string(), window, cx);
+    }
+}
+
+/// Says that a closed-off NexMap may not read a file, with the button that can.
+fn out_of_reach(window: &mut Window, cx: &mut Context<Shell>) {
+    let shell = cx.weak_entity();
+    let words = format!("{} Open a file.", sandbox::HIDDEN);
+    let notice = Notification::warning(words).id::<OutOfReach>().autohide(false).action(move |_, _, _| {
+        let shell = shell.clone();
+        Button::new("reach-file").label("Open a file").on_click(move |_, window, cx| {
+            window.remove_notification::<OutOfReach>(cx);
+            let _ = shell.update(cx, |shell, cx| shell.open_file(window, cx));
+        })
+    });
+    window.push_notification(notice, cx);
+}
+
+/// Names the notice of a file that is out of reach.
+struct OutOfReach;
+
+/// A file that was to be opened, and the project it is a copy of.
+struct Copied {
+    path: PathBuf,
+    original: Id,
+    name: String,
+    /// The project has work that is not in its file.
+    unsaved: bool,
+    password: Option<Zeroizing<String>>,
+}
+
+/// Asks whether the project or its copy is to be opened.
+fn ask_which(copy: Rc<Copied>, window: &mut Window, cx: &mut Context<Shell>) {
+    forget_copy(window, cx);
+    let shell = cx.weak_entity();
+    let file = copy.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    window.open_dialog(cx, move |dialog, _, cx| {
+        let (have, own) = ((shell.clone(), copy.clone()), (shell.clone(), copy.clone()));
+        dialog
+            .title("Which one do you want to open?")
+            .w(px(480.))
+            .child(
+                div()
+                    .pt_2()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(format!("This is a copy of {}, which you already have.", copy.name))
+                    .when(copy.unsaved, |el| {
+                        el.child(div().debug_selector(|| "copy-unsaved".into()).child(format!(
+                            "{} has unsaved work. It stays with that project, and is not in this copy.",
+                            copy.name
+                        )))
+                    })
+                    .child(format!(
+                        "To work on both, open {file} as its own project. It gets the name of its file."
+                    )),
+            )
+            .footer(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .justify_end()
+                    .gap_2()
+                    .child(Button::new("copy-own").outline().label("Open this as its own project").on_click(
+                        move |_, window, cx| {
+                            window.close_dialog(cx);
+                            let (shell, copy) = &own;
+                            let _ = shell.update(cx, |shell, cx| {
+                                let (path, password) = (copy.path.clone(), copy.password.clone());
+                                shell.separate(path, copy.original.clone(), password, window, cx);
+                            });
+                        },
+                    ))
+                    .child(Button::new("copy-have").primary().label("Open the one I have").on_click(
+                        move |_, window, cx| {
+                            window.close_dialog(cx);
+                            let (shell, copy) = &have;
+                            let _ = shell.update(cx, |shell, cx| {
+                                shell.open_project(copy.original.clone(), Then::Show, window, cx);
+                            });
+                        },
+                    )),
+            )
+    });
+}
+
+/// Says that a file which joins the library beside another is a copy of a project. The library
+/// lists it too, with a button that puts it right, so this goes by itself, and at once when
+/// something opens over it.
 fn found_copy(error: &Error, window: &mut Window, cx: &mut App) {
     const STAY: Duration = Duration::from_secs(12);
     let said = Notification::warning(error.to_string()).id::<FoundCopy>().autohide(false);
@@ -1996,7 +2228,28 @@ fn forget_trouble(window: &mut Window, cx: &mut App) {
     }
 }
 
-fn warn(text: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
+/// Says what went wrong with what the person just did, or with the project they opened. It stays
+/// until they close it, or open or make something else. That forgets it as it begins, so that what
+/// is said on the way stays.
+pub(crate) fn warn(text: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let key = NEXT.fetch_add(1, Ordering::Relaxed);
+    window.push_notification(Notification::warning(text).id1::<Passing>(key).autohide(false), cx);
+}
+
+/// Names the notices of [`warn`].
+struct Passing;
+
+/// Takes away what is no longer about what the person does.
+fn forget_warnings(window: &mut Window, cx: &mut App) {
+    if window.root::<component::Root>().flatten().is_some() {
+        window.remove_notification::<Passing>(cx);
+        window.remove_notification::<OutOfReach>(cx);
+    }
+}
+
+/// Says something about all of NexMap. It stays until the person closes it, whatever they open.
+fn warn_of_all(text: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
     window.push_notification(Notification::warning(text).autohide(false), cx);
 }
 
@@ -2397,6 +2650,23 @@ pub fn shots() -> Vec<crate::frames::Shot> {
         600.,
         over(|window, cx| origin::ask(Path::new("Harbour office.nexmap"), |_, _, _| {}, window, cx)),
     ));
+    for (name, width, height) in [("shell-copy", 1440., 900.), ("shell-copy-small", 880., 600.)] {
+        shots.extend(Shot::both(
+            name,
+            width,
+            height,
+            over(|window, cx| {
+                let copy = Copied {
+                    path: "Harbour office (from Sam).nexmap".into(),
+                    original: Id::new(),
+                    name: "Harbour office".into(),
+                    unsaved: true,
+                    password: None,
+                };
+                ask_which(Rc::new(copy), window, cx);
+            }),
+        ));
+    }
     shots.extend(Shot::both(
         "shell-refused",
         880.,

@@ -59,6 +59,8 @@ pub enum HomeEvent {
     OpenAt { project: Id, object: Id },
     /// Open this project and put this earlier version in place, as an edit.
     Restore { project: Id, version: Id },
+    /// Make this copy of a project one of its own, and open it.
+    Separate { path: PathBuf, original: Id },
     /// Change the logo of this project, which is this now.
     Logo { project: Id, name: SharedString, logos: Logos },
     /// A change did not work. Why has been said.
