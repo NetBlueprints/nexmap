@@ -112,7 +112,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             let start = Instant::now();
-            session.update(&mut cx, |session, cx| change(session, cx));
+            session.update(&mut cx, change);
             let made = start.elapsed();
             let mut times = Vec::with_capacity(FRAMES);
             for _ in 0..FRAMES {
