@@ -2709,6 +2709,34 @@ UPS: 2 ports
         enter(&mut Document::new("Deep"), &deep);
     }
 
+    /// A list as a company has it, with titles that nothing here has a field for.
+    #[test]
+    fn the_titles_of_a_table_are_no_device() {
+        let list = "Name\tIP\tType\tPassword\tNotes\tSerial no\nnas\t192.0.2.5\tNAS\t\tupstairs\tA4417\ndoor cam\t192.0.2.6\tcamera\t\t\t";
+        let (d, told) = entered(list);
+        let names: Vec<&str> = d.devices.iter().map(|d| d.name.as_str()).collect();
+        assert_eq!(names, ["nas", "door cam"], "{told:?}");
+        let nas = d.devices.at(0).unwrap();
+        let notes = nas.notes.clone().unwrap_or_default();
+        assert!(notes.contains("Serial no A4417"), "{nas:?}");
+    }
+
+    /// What stands in quotes is one cell, with its commas, and two quotes are one.
+    #[test]
+    fn a_list_saved_from_a_spreadsheet_is_read_by_its_cells() {
+        let list = "Name,Type,IP,Notes\n\"Printer \"\"Hall, left\"\"\",printer,192.0.2.7,\"By the door, on the left\"\nfw,firewall,192.0.2.1,\n";
+        let (d, told) = entered(list);
+        let names: Vec<&str> = d.devices.iter().map(|d| d.name.as_str()).collect();
+        assert_eq!(names, ["Printer \"Hall, left\"", "fw"], "{told:?}");
+        let own = d.devices.at(0).unwrap();
+        assert_eq!(own.device_type, DeviceType::Printer);
+        assert_eq!(own.management_ip.as_deref(), Some("192.0.2.7"));
+        assert!(own.notes.as_deref().unwrap().contains("By the door, on the left"), "{own:?}");
+        assert!(d.services.is_empty());
+        let (d, _) = entered("\"Hall, left\": printer\nfw: firewall");
+        assert_eq!(d.devices.at(0).unwrap().name, "Hall, left");
+    }
+
     #[test]
     fn notes_that_plainly_say_it_are_offered_and_not_taken() {
         let mut d = Document::new("Notes");

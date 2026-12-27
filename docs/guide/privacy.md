@@ -68,7 +68,7 @@ Photographs you put in a design lose the note of where they were taken. [What ha
 Do not write passwords into a design. A project file is ordinary text, and it is copied, sent and printed.
 
 - **What you type yourself is never changed.** When you leave a field and a line in it looks like a password, NexMap says so under the field, once. **Take it out** removes it.
-- **What you paste or import is looked through first.** NexMap leaves out the lines it recognises, such as `password: …`, settings like `DB_PASSWORD=…`, private keys and sign-ins in links. It shows you which, each with a box to keep it. When you paste several lines into a note, **Put them back** has them all again.
+- **What you paste or import is looked through first.** NexMap leaves out the lines it recognises, such as `password: …`, settings like `DB_PASSWORD=…`, private keys, sign-ins in links, and a row that is called `Wi-Fi password` or the like. It shows you which, each with a box to keep it. When you paste several lines into a note, **Put them back** has them all again.
 - **Before you export**, it says how many lines look like passwords, and can [leave them out](export.md#lines-that-look-like-passwords).
 
 It cannot recognise every one. A password with nothing beside it that says so, such as `admin / …`, a number for a door or a few ordinary words, stays. Look a page over before you share it.

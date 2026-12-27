@@ -295,6 +295,11 @@ impl<'a> Reader<'a> {
         if self.is_strict() && self.heads(line) {
             return;
         }
+        if self.is_strict()
+            && let Some(name) = keeps(line)
+        {
+            return self.add(n, whole, format!("{name}: …"));
+        }
         if self.opens(n, whole.clone(), line, inset) {
             return;
         }
@@ -835,6 +840,35 @@ impl<'a> Reader<'a> {
         }
         None
     }
+}
+
+/// A row whose name says that it is a secret, with that in another column: "Wi-Fi password |
+/// x". The name comes back, and all of the row goes.
+fn keeps(line: &str) -> Option<String> {
+    for (mark, least) in [('\t', 2), ('|', 2), (';', 2), (',', 3)] {
+        if line.matches(mark).take(200).count() + 1 < least {
+            continue;
+        }
+        let cells: Vec<&str> = line.split(mark).map(str::trim).filter(|c| !c.is_empty()).take(60).collect();
+        let Some(at) = cells.iter().take(3).position(|c| {
+            c.split_whitespace().count() <= 6
+                && !c.contains([':', '='])
+                && matches!(name_of(c), Some(Name::Strong | Name::Setting))
+        }) else {
+            continue;
+        };
+        let rest = || cells.iter().enumerate().filter(|(i, _)| *i != at).map(|(_, c)| *c);
+        // A plain word is one where the last column holds it, as "other" stands before it.
+        let last = rest().next_back().filter(|c| mark != ',' && names::is_lone(c));
+        let is_one = |c: &str| {
+            let mut words = c.split_whitespace();
+            !says_where(c.split_whitespace().next().unwrap_or_default()) && words.any(is_odd)
+        };
+        if rest().any(is_one) || last.is_some() {
+            return Some(clip(cells[at]));
+        }
+    }
+    None
 }
 
 struct Hit {

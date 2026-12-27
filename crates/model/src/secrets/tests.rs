@@ -226,3 +226,37 @@ fn a_design_says_where_they_are_and_gives_a_copy_without() {
     let ordinary = with("Password: ask Robin");
     assert_eq!(ordinary.without_secrets(Care::Strict), ordinary);
 }
+
+/// How people really keep them: a name in one column, and the password in another.
+#[test]
+fn a_row_is_judged_as_a_whole() {
+    for row in [
+        "Wi-Fi password\tZq7mark",
+        "Wi-Fi password\tother\tzebrafinch",
+        "| Guest Wi-Fi password | upstairs | Zq7mark |",
+        "Admin password;fw;Zq7mark;changed in May",
+        "fw,Admin password,Zq7mark,since May",
+        "API key\tthe weather\tZq7mark",
+    ] {
+        let found = secrets(row, Care::Strict);
+        assert_eq!(found.len(), 1, "{row}");
+        assert_eq!(without(&format!("a\n{row}\nb"), &secrets(&format!("a\n{row}\nb"), Care::Strict)), "a\nb");
+        assert!(!holds(&found[0].begins) && found[0].begins.ends_with(": …"), "{}", found[0].begins);
+    }
+    for row in [
+        "Wi-Fi password\tin the safe",
+        "Wi-Fi password\tBitwarden",
+        "| Admin password | Robin |",
+        "Password policy;14 characters;every year",
+        "Password server\tvault-01\t192.0.2.4",
+        "Admin password, ask Robin, upstairs",
+        "Key cabinet\t2nd floor",
+    ] {
+        assert_eq!(secrets(row, Care::Strict), [], "{row}");
+    }
+    let mut own = with("Zq7mark");
+    own.devices.update("nas", |d| d.name = "Wi-Fi password".into());
+    let told: Vec<String> = own.secrets(Care::Plain).iter().map(ToString::to_string).collect();
+    assert_eq!(told, ["Wi-Fi password, notes: Wi-Fi password: …"]);
+    assert_eq!(own.without_secrets(Care::Plain).devices.get("nas").unwrap().notes.as_deref(), Some(""));
+}

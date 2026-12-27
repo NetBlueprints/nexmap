@@ -590,7 +590,7 @@ fn read_port(node: &Node) -> Option<ComposePort> {
 fn source(node: &Node) -> Option<String> {
     match node.text() {
         Some(text) => {
-            let text = filled(&text);
+            let text = by_name(&text);
             // `//server/share:/x` and `server:/share:/x` have more than one colon or none that counts.
             let parts = text
                 .trim_end_matches(":ro")
@@ -599,7 +599,7 @@ fn source(node: &Node) -> Option<String> {
                 .trim_end_matches(":Z");
             parts.rsplit_once(':').map(|(from, _)| from.to_owned())
         }
-        None => node.get("source").and_then(|n| n.text()).map(|t| filled(&t)),
+        None => node.get("source").and_then(|n| n.text()).map(|t| by_name(&t)),
     }
 }
 
@@ -608,7 +608,7 @@ fn source(node: &Node) -> Option<String> {
 fn folder(node: &Node) -> Option<String> {
     let (from, to) = match node.text() {
         Some(text) => {
-            let text = filled(&text);
+            let text = by_name(&text);
             // Nobody keeps anything in `PASS=x`, and a server may have its sign-in in front.
             if text.contains('@') || !secrets(&text, Care::Strict).is_empty() {
                 return None;
@@ -622,7 +622,7 @@ fn folder(node: &Node) -> Option<String> {
             (from, rest.split(':').next().unwrap_or_default().to_owned())
         }
         None => {
-            let one = |name: &str| node.get(name).and_then(|n| n.text()).map(|t| filled(&t));
+            let one = |name: &str| node.get(name).and_then(|n| n.text()).map(|t| by_name(&t));
             // What is only in memory is no data.
             if one("type").as_deref() == Some("tmpfs") {
                 return None;
@@ -638,9 +638,19 @@ fn folder(node: &Node) -> Option<String> {
     Some(if from.is_empty() { to } else { format!("{from} → {to}") })
 }
 
+/// A text with its variables by their names: `${DATA:-x}` is `${DATA}`. What a folder is
+/// called by default may be anything, a password too.
+fn by_name(text: &str) -> String {
+    put(text, false)
+}
+
 /// Puts the usual value in the place of a variable: `${PORT:-8080}` is 8080. One without
 /// stays as it is, and is then no number.
 fn filled(text: &str) -> String {
+    put(text, true)
+}
+
+fn put(text: &str, usual_values: bool) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(at) = rest.find('$') {
@@ -653,7 +663,7 @@ fn filled(text: &str) -> String {
             let usual = inside.split_once('-').map(|(name, usual)| (name.trim_end_matches(':'), usual));
             match usual.filter(|(name, _)| name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')) {
                 // One within another is beyond what is worth reading.
-                Some((_, usual)) if !usual.contains('$') => out.push_str(usual),
+                Some((_, usual)) if usual_values && !usual.contains('$') => out.push_str(usual),
                 _ => {
                     let name: String =
                         inside.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect();

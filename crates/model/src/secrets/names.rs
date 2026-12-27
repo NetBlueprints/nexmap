@@ -467,6 +467,10 @@ pub fn name_of(name: &str) -> Option<Name> {
 
 /// Whether a word is none that people say: letters and digits mixed, or signs in it.
 pub fn is_odd(word: &str) -> bool {
+    // Cells of a row that stand close together.
+    if word.contains(';') {
+        return word.split(';').any(is_odd);
+    }
     let word = word.trim_matches(['"', '\'', '`', ',', ';', '(', ')', '.', '*']);
     let count = word.chars().take(200).count();
     if count < 4 {
@@ -551,6 +555,16 @@ pub fn is_odd(word: &str) -> bool {
 /// Names of one word that are plain enough with a word after them that nobody says.
 pub fn is_plain_weak(name: &str) -> bool {
     matches!(name.to_lowercase().as_str(), "pass" | "authorization" | "cookie")
+}
+
+/// One word that says nothing about where a secret is or who has it.
+pub fn is_lone(value: &str) -> bool {
+    !value.contains(char::is_whitespace)
+        && value.chars().take(5).count() > 4
+        && value.chars().next().is_some_and(char::is_lowercase)
+        && !is_harmless_value(value)
+        && !is_keeper(value)
+        && !value.contains(['.', '/', ':'])
 }
 
 /// Capitals in the middle of a word, as nobody writes them.

@@ -43,6 +43,27 @@ fn is_plumbing(name: &str) -> bool {
     name == "id" || name == "icon" || name == "href" || name.ends_with("_id") || name.ends_with("Id")
 }
 
+/// Fields that a person writes anything in.
+fn is_free(name: &str) -> bool {
+    matches!(
+        name,
+        "notes"
+            | "description"
+            | "role"
+            | "model"
+            | "vendor"
+            | "serial"
+            | "asset_tag"
+            | "owner"
+            | "location"
+            | "hostname"
+            | "system"
+            | "address"
+            | "data"
+            | "backup"
+    )
+}
+
 /// What a field is called on screen.
 fn called(name: &str) -> String {
     match name {
@@ -116,11 +137,19 @@ fn pieces<'a>(value: &'a mut Value, parts: &mut Vec<&'a mut String>, whole: &mut
 /// Looks through one thing. `keep` is asked about each that is found, in order, and says
 /// whether it stays.
 fn look(value: &mut Value, care: Care, mut keep: impl FnMut(Found) -> bool) {
+    // "Wi-Fi password" with "x" in its notes.
+    let own_name = value.get("name").and_then(Value::as_str).unwrap_or_default();
+    let is_kept_here = is_secret_name(own_name);
+    let own_name: String = own_name.chars().take(60).collect();
     visit(value, ("", ""), &mut |(of, name), parts, whole| {
         let field = if of.is_empty() { called(name) } else { format!("{of}, {}", called(name)) };
         let is_long = whole.trim_end().contains('\n');
         let mut found = secrets(whole, care);
         // Something newer may keep it under a name of its own.
+        if found.is_empty() && is_kept_here && of.is_empty() && is_free(name) && names::is_odd(whole) {
+            let all = 0..whole.len();
+            found = vec![Secret { line: 0, cuts: Vec::from([all]), begins: format!("{own_name}: …") }];
+        }
         if found.is_empty() && is_secret_name(name) && names::is_odd(whole) {
             let begins = format!("{}: …", called(name));
             let all = 0..whole.len();

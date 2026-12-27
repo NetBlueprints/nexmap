@@ -415,3 +415,10 @@ secrets: { hunter2: {environment: X} }
     }
     assert_eq!(read_compose(many.as_bytes()).unwrap().services.len(), 2);
 }
+
+#[test]
+fn a_folder_goes_by_the_name_of_its_variable() {
+    let text = "services:\n  a:\n    image: redis\n    volumes:\n      - ${DATA:-hunter2}:/data\n      - ${ROOT:-/srv}/films:/films\n      - type: bind\n        source: ${BOX-hunter2}\n        target: /box\n";
+    let compose = read_compose(text.as_bytes()).unwrap();
+    assert_eq!(compose.services[0].folders, ["${DATA} → /data", "${ROOT}/films → /films", "${BOX} → /box"]);
+}

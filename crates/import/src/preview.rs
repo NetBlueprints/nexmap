@@ -9,7 +9,7 @@ use nexmap_engine::fit::Plugged;
 use nexmap_engine::fit::check_link_among;
 use nexmap_model::{
     CanvasObject, Care, Device, DeviceType, Document, Face, Found, Id, Interface, Layer, Link, LinkMode,
-    MAX_COORD, PortRef, RackCable, Subnet, Vlan, clear, secrets, secrets_in, without,
+    MAX_COORD, PortRef, RackCable, Subnet, Vlan, clear, is_secret_name, secrets, secrets_in, without,
 };
 use serde::{Deserialize, Serialize};
 
@@ -244,6 +244,8 @@ pub struct Preview {
     pub missing_ports: usize,
     /// What looks like a password in it.
     pub withheld: Vec<Withheld>,
+    /// Changes that are nothing but a password.
+    rows_left_out: HashSet<String>,
     /// The layer new objects go on. `None`, or a layer that is gone, means the
     /// first layer.
     pub layer: Option<Id>,
@@ -289,6 +291,7 @@ impl Preview {
             skipped: 0,
             missing_ports: 0,
             withheld: Vec::new(),
+            rows_left_out: HashSet::new(),
             layer: None,
             choices: HashMap::new(),
         };
@@ -337,6 +340,7 @@ impl Preview {
     /// Finds what looks like a password, and shows none of it.
     fn withhold(&mut self, plan: &mut Plan) {
         let kept: HashSet<String> = self.withheld.drain(..).filter(|w| w.keep).map(|w| w.id).collect();
+        let kept_row = kept.clone();
         let mut add = |id: String, words: String| {
             let keep = kept.contains(&id);
             self.withheld.push(Withheld { id, words, keep });
@@ -346,7 +350,19 @@ impl Preview {
                 add(COLUMNS_OF_SECRETS.to_owned(), format!("The column \"{}\"", tidy(title, 60)));
             }
         }
+        self.rows_left_out.clear();
         for change in &mut plan.changes {
+            // "Wi-Fi password" in one column and the password in another is all about that.
+            if let Some(name) = change.edits.iter().find_map(keeps_one) {
+                let id = format!("{}|row", change.id);
+                let at = change.id.strip_prefix("row|").map_or_else(String::new, |n| format!("Row {n}, "));
+                if !kept_row.contains(&id) {
+                    self.rows_left_out.insert(change.id.clone());
+                }
+                add(id, format!("{at}{name}: …"));
+                (change.label, change.to, change.from) = (name, "Looks like a password".into(), None);
+                continue;
+            }
             let clean = |text: &str| without(text, &secrets(text, Care::Strict));
             let at = match change.id.strip_prefix("row|") {
                 Some(row) => format!("Row {row}"),
@@ -400,7 +416,8 @@ impl Preview {
     /// The changes that would be applied: turned on, with all they need.
     pub fn chosen(&self) -> impl Iterator<Item = &Change> {
         let on: HashSet<&str> = self.changes.iter().filter(|c| c.on).map(|c| c.id.as_str()).collect();
-        self.changes.iter().filter(move |c| c.on && c.needs.iter().all(|n| on.contains(n.as_str())))
+        let chosen = self.changes.iter().filter(|c| !self.rows_left_out.contains(&c.id));
+        chosen.filter(move |c| c.on && c.needs.iter().all(|n| on.contains(n.as_str())))
     }
 
     pub fn totals(&self) -> Totals {
@@ -448,6 +465,8 @@ impl Preview {
                     cleared(edit, keep)
                 };
                 let own = change.edits.iter().enumerate();
+                // A row that is kept is kept as it is.
+                let suspect = suspect && !kept.contains(format!("{}|row", change.id).as_str());
                 own.map(|(n, edit)| match suspect.then(|| clear((n, edit))).flatten() {
                     Some(clean) => Cow::Owned(clean),
                     None => Cow::Borrowed(edit),
@@ -490,6 +509,28 @@ impl Preview {
         document.layers.insert(layer);
         id
     }
+}
+
+/// The name of something new that is a password by its name, with that in another field.
+fn keeps_one(edit: &Edit) -> Option<String> {
+    let Edit::AddDevice(own) = edit else { return None };
+    let name = tidy(&own.name, 60);
+    let fields = [
+        &own.notes,
+        &own.model,
+        &own.vendor,
+        &own.role,
+        &own.location,
+        &own.serial,
+        &own.asset_tag,
+        &own.owner,
+        &own.management_ip,
+    ];
+    // Together they are the row as somebody wrote it.
+    let row = fields.into_iter().flatten().map(|t| t.replace(['\t', '\n'], " "));
+    let row: Vec<String> = std::iter::once(name.clone()).chain(row).collect();
+    let is_one = is_secret_name(&name) && !secrets(&row.join("\t"), Care::Strict).is_empty();
+    is_one.then_some(name)
 }
 
 const COLUMNS_OF_SECRETS: &str = "columns";

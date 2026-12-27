@@ -592,3 +592,26 @@ fn a_list_as_a_company_has_it_is_read_in_a_moment_and_loses_nothing() {
     let (doc, _) = import_file(line.as_bytes(), "a.csv", &empty());
     assert!(began.elapsed().as_secs() < 20 && names(&doc) == ["sw-1"]);
 }
+
+#[test]
+fn a_row_that_is_a_password_stays_out_as_a_whole() {
+    let csv = "Name,Type,Notes\nsw-1,switch,up\nWi-Fi password,other,hunter2\nAdmin password,,sunflower\nPassword safe,server,on vault-01\n";
+    let mut preview = read(csv.as_bytes(), Some("a.csv"), &empty()).unwrap();
+    let told: Vec<&str> = preview.withheld.iter().map(|w| w.words.as_str()).collect();
+    assert_eq!(told, ["Row 2, Wi-Fi password: …", "Row 3, Admin password: …"]);
+    let made = |preview: &Preview| {
+        let mut doc = empty();
+        preview.apply(&mut doc);
+        assert_eq!(preview.totals().devices, doc.devices.len());
+        doc
+    };
+    assert_eq!(names(&made(&preview)), ["Password safe", "sw-1"]);
+    let shown: String = preview.changes.iter().map(|c| format!("{} {}\n", c.label, c.to)).collect();
+    assert!(!shown.contains("hunter2") && !shown.contains("sunflower"), "{shown}");
+    let id = preview.withheld[0].id.clone();
+    preview.keep(&id, true);
+    preview.refresh(&empty());
+    let doc = made(&preview);
+    assert_eq!(names(&doc), ["Password safe", "Wi-Fi password", "sw-1"]);
+    assert_eq!(named(&doc, "Wi-Fi password").notes.as_deref(), Some("hunter2"));
+}

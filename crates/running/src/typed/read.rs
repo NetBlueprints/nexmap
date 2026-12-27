@@ -132,6 +132,56 @@ fn is_name_column(key: &str) -> bool {
     matches!(key.trim().to_lowercase().as_str(), "name" | "device" | "host" | "machine" | "service" | "vm")
 }
 
+/// Titles of columns that lists of a company have, and that nothing here has a field for.
+fn is_other_column(key: &str) -> bool {
+    const TITLES: &[&str] = &[
+        "#",
+        "id",
+        "no",
+        "nr",
+        "tag",
+        "asset",
+        "asset tag",
+        "asset no",
+        "serial",
+        "serial no",
+        "serial number",
+        "s/n",
+        "location",
+        "place",
+        "site",
+        "building",
+        "floor",
+        "room",
+        "rack",
+        "owner",
+        "user",
+        "username",
+        "contact",
+        "status",
+        "state",
+        "url",
+        "link",
+        "website",
+        "mac",
+        "mac address",
+        "warranty",
+        "bought",
+        "purchased",
+        "price",
+        "cost",
+        "remarks",
+        "remark",
+        "info",
+        "comment",
+        "connected to",
+        "dept",
+        "department",
+    ];
+    let key = key.trim().to_lowercase();
+    TITLES.contains(&key.as_str()) || nexmap_model::is_secret_name(&key)
+}
+
 /// A value under its word.
 fn with_key(key: &str, value: &str) -> String {
     let bare = value.trim().trim_matches(['[', ']']);
@@ -169,6 +219,36 @@ fn unbulleted(line: &str) -> (usize, &str) {
 }
 
 /// The cells of a row, when a line is one: with tabs or bars in it, or with commas and no colon.
+/// `"Printer ""Hall, left""",192.0.2.7` as a spreadsheet saves it: what stands in quotes is one
+/// cell, and two quotes in it are one.
+fn quoted_cells(line: &str) -> Option<Vec<String>> {
+    let count = |mark: char| {
+        let mut inside = false;
+        line.chars()
+            .filter(|c| {
+                inside ^= *c == '"';
+                !inside && *c == mark
+            })
+            .count()
+    };
+    let mark = ['\t', ';', ','].into_iter().max_by_key(|m| count(*m)).filter(|m| count(*m) > 0)?;
+    let (mut out, mut cell, mut inside) = (Vec::new(), String::new(), false);
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' if inside && chars.peek() == Some(&'"') => {
+                chars.next();
+                cell.push('"');
+            }
+            '"' => inside = !inside,
+            c if c == mark && !inside => out.push(std::mem::take(&mut cell).trim().to_owned()),
+            c => cell.push(c),
+        }
+    }
+    out.push(cell.trim().to_owned());
+    Some(out)
+}
+
 fn cells(line: &str) -> Option<Vec<String>> {
     if let Some(inside) = line.trim().strip_prefix('|') {
         return Some(inside.trim_end_matches('|').split('|').map(|c| c.trim().to_owned()).collect());
@@ -236,13 +316,16 @@ pub fn lines(text: &str) -> Vec<Line> {
             continue;
         }
         let inside = plain.as_ref().map_or(inside, |p| p.text.as_str());
-        let row = if is_task { None } else { cells(inside) };
+        // In a list from a spreadsheet, and not in one that somebody types: `"A, B": switch`.
+        let is_saved = inside.contains('"') && !is_task && (columns.is_some() || inside.contains("\"\""));
+        let row = is_saved.then(|| quoted_cells(inside)).flatten();
+        let row = if is_task { None } else { row.or_else(|| cells(inside)) };
         if let Some(row) = &row {
             if row.iter().all(|c| c.chars().all(|c| matches!(c, '-' | ':' | '=' | ' '))) {
                 continue;
             }
-            let heads = row.len() > 1
-                && row.iter().all(|c| c.is_empty() || is_name_column(c) || key_word(c).is_some());
+            let known = |c: &String| is_name_column(c) || key_word(c).is_some();
+            let heads = row.len() > 1 && row.iter().all(|c| c.is_empty() || known(c) || is_other_column(c));
             if heads && row.iter().any(|c| is_name_column(c)) {
                 columns = Some(row.clone());
                 continue;
@@ -270,7 +353,11 @@ pub fn lines(text: &str) -> Vec<Line> {
         }
         open.push((own, true));
         let (mut quoted, mut tail) = (false, String::new());
-        let (names, said) = if let Some(rest) = inside.strip_prefix('"').filter(|r| r.contains('"')) {
+        let (names, said) = if let Some(row) = row.as_ref().filter(|_| is_saved) {
+            // A sign in such a name means nothing.
+            quoted = true;
+            of_row(row, columns.as_deref())
+        } else if let Some(rest) = inside.strip_prefix('"').filter(|r| r.contains('"')) {
             let (name, rest) = rest.split_once('"').unwrap_or((rest, ""));
             let (before, after) = match colon(rest) {
                 Some(i) => (&rest[..i], &rest[i + 1..]),
@@ -334,8 +421,19 @@ fn of_row(row: &[String], columns: Option<&[String]>) -> (Vec<String>, Vec<Strin
         taken.push(n);
     }
     for (n, cell) in others().filter(|(n, _)| !taken.contains(n)) {
-        let key = columns.and_then(|c| key_word(&c[n])).unwrap_or_default();
-        said.push(with_key(key, cell));
+        let title = columns.map(|c| c[n].trim()).unwrap_or_default();
+        // "4417" says nothing without its title.
+        if is_other_column(title) && key_word(title).is_none() {
+            let remark = matches!(title.to_lowercase().as_str(), "remarks" | "remark" | "info" | "comment");
+            let text = if remark { cell.clone() } else { format!("{title} {cell}") };
+            said.push(format!("note \"{}\"", text.replace('"', "'")));
+            continue;
+        }
+        let key = key_word(title).unwrap_or_default();
+        said.push(with_key(
+            key,
+            &if row.len() > 1 && columns.is_some() { cell.replace('"', "'") } else { cell.clone() },
+        ));
     }
     let names = split(&name.replace("->", ">"), &['>']);
     (names, said.into_iter().filter(|t| !t.is_empty()).collect())
