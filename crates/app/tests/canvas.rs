@@ -981,3 +981,43 @@ fn pictures_that_ask_for_too_much_do_no_harm_and_stay_in_the_design(cx: &mut Tes
     let kept = session_of(&bench, cx).read_with(cx, |s, _| s.document().objects.clone());
     assert_eq!(kept, document.objects);
 }
+
+/// Tidying and arranging leave no link behind a device, and show all of it clear of the tools.
+#[gpui_kit::test]
+fn tidying_takes_links_round_devices_and_shows_the_whole_design(cx: &mut TestAppContext) {
+    let mut document = design();
+    let layer = document.layers.at(0).unwrap().id.clone();
+    let far = Device::new(DeviceType::Router, 400., 0., layer.clone());
+    document.devices.insert(Device { id: "c".into(), ..far });
+    let link = Link::new("a".into(), "c".into(), layer);
+    document.links.insert(Link { id: "past-b".into(), ..link });
+    let (bench, cx) = bench(document, cx);
+    let session = session_of(&bench, cx);
+    let said = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let _heard = cx.update(|_, cx| {
+        let said = said.clone();
+        cx.subscribe(&session, move |_, event: &Event, _| {
+            if let Event::Notice(notice) = event {
+                said.borrow_mut().push(notice.text.to_string());
+            }
+        })
+    });
+    // Everything lines up, so only the link has to change.
+    cx.dispatch_action(nexmap_app::editor::TidyUp);
+    settle(cx);
+    let bends = session.read_with(cx, |s, _| s.document().links.get("past-b").unwrap().waypoints.clone());
+    assert!(bends.is_some_and(|bends| !bends.is_empty()), "the link still runs through b");
+    cx.dispatch_action(nexmap_app::editor::TidyUp);
+    settle(cx);
+    assert_eq!(*said.borrow(), ["It is lined up already."]);
+
+    let away = Viewport { offset: nexmap_model::Point { x: 5000., y: 5000. }, scale: 1. };
+    bench.read_with(cx, |b, _| b.canvas().clone()).update(cx, |c, cx| c.set_viewport(away, cx));
+    cx.dispatch_action(nexmap_app::editor::ArrangeInRows);
+    settle(cx);
+    let window = cx.update(|window, _| window.viewport_size());
+    for id in ["a", "b", "c"] {
+        let at = position(&bench, id, cx);
+        assert!(at.y > px(150.) && at.y < window.height && at.x < window.width, "{id} at {at:?}");
+    }
+}

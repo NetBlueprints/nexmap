@@ -1,11 +1,13 @@
 //! One score for a rack, out of 100, and what weighs on it most.
 
+use std::collections::BTreeMap;
+
 use nexmap_model::Device;
 
 use crate::{
     budget::RackBudget,
-    gear::plural,
-    power::{FeedBalance, RackPower, percent},
+    gear::{is_rack_ups, plural, positive},
+    power::{DarkReason, FeedBalance, RackPower, percent},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -51,6 +53,19 @@ pub struct PartScore {
     pub note: String,
 }
 
+impl PartScore {
+    /// From 0 to 100. Only a part without any fault has 100.
+    pub fn percent(&self) -> u8 {
+        whole(self.score)
+    }
+}
+
+/// Rounds a share to a percentage, and keeps 100 for what is whole.
+fn whole(share: f64) -> u8 {
+    let percent = (share.clamp(0., 1.) * 100.).round() as u8;
+    if share < 1. { percent.min(99) } else { percent }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Health {
     /// From 0 to 100.
@@ -59,6 +74,8 @@ pub struct Health {
     /// Gear without an asset tag or a model. Good to have on paper, and no risk to a rack, so
     /// it takes nothing off the score.
     pub untagged: usize,
+    /// What the power of this rack was not weighed against, because nobody has typed it.
+    pub unsure: Option<String>,
 }
 
 impl Health {
@@ -69,7 +86,10 @@ impl Health {
     /// The note of the weakest part.
     pub fn biggest_risk(&self) -> &str {
         if self.score >= 100 {
-            return "No risks. This rack is in good shape.";
+            return match self.unsure {
+                Some(_) => "No risks found. Not everything is known.",
+                None => "No risks. This rack is in good shape.",
+            };
         }
         self.parts.iter().min_by(|a, b| a.score.total_cmp(&b.score)).map_or("", |p| &p.note)
     }
@@ -90,8 +110,9 @@ impl Health {
             part(Part::Redundancy, redundancy(gear, power)),
             part(Part::Cabling, cabling(findings, cables, unmeasured)),
         ];
-        let score = (parts.iter().map(|p| p.score).sum::<f64>() / 3. * 100.).round() as u8;
-        Self { score, parts, untagged: untagged(gear) }
+        let faultless = parts.iter().all(|p| p.score >= 1.);
+        let score = if faultless { 1. } else { parts.iter().map(|p| p.score).sum::<f64>() / 3. };
+        Self { score: whole(score), parts, untagged: untagged(gear), unsure: unsure(gear, power) }
     }
 }
 
@@ -122,22 +143,15 @@ fn capacity(budget: &RackBudget) -> (f64, String) {
 }
 
 fn redundancy(gear: &[&Device], power: &RackPower) -> (f64, String) {
-    let balance = FeedBalance::of(gear.iter().copied());
-    let powered = balance.dual_corded + balance.single_corded;
-    let mut score = 1.;
-    let mut note = "Power redundancy looks good.".to_owned();
-    if powered > 0 {
-        let dual = balance.dual_corded as f64 / powered as f64;
-        let imbalance = balance.imbalance();
-        score = (dual * 0.7 + (1. - imbalance) * 0.3).clamp(0., 1.);
-        if balance.single_corded > 0 && dual < 0.5 {
-            note = format!("{} on one power feed.", plural(balance.single_corded, "device"));
-        } else if imbalance >= 0.25 {
-            note = format!("Feeds A and B are {} out of balance.", percent(imbalance, 1.));
-        } else if balance.single_corded > 0 {
-            note = format!("{} on one power feed.", plural(balance.single_corded, "device"));
-        }
+    let mut reasons: BTreeMap<DarkReason, usize> = BTreeMap::new();
+    for reason in power.at_risk().into_values() {
+        *reasons.entry(reason).or_default() += 1;
     }
+    let dark: usize = reasons.values().sum();
+    let imbalance = FeedBalance::of(gear.iter().copied()).imbalance();
+    let safe = 1. - dark as f64 / power.powered().max(1) as f64;
+    let score = (safe * 0.7 + (1. - imbalance) * 0.3).clamp(0., 1.);
+
     // Two cords are no help if what is left cannot carry the load.
     let ups = power.ups.iter().find(|u| u.load.gives_out());
     let strip = power.strips.iter().find(|s| s.load.gives_out());
@@ -151,9 +165,59 @@ fn redundancy(gear: &[&Device], power: &RackPower) -> (f64, String) {
         }
         (None, None) => None,
     };
-    match gives_out {
-        Some(note) => (f64::min(score, 0.3), note),
-        None => (score, note),
+    if let Some(note) = gives_out {
+        return (score.min(0.3), note);
+    }
+    // The most of a kind, and of two kinds with as many the one that comes first.
+    let most = reasons.iter().rev().max_by_key(|(_, count)| **count);
+    let note = match most {
+        Some((reason, &count)) => {
+            let who = plural(count, "device");
+            let (has, needs) = if count == 1 { ("has", "needs") } else { ("have", "need") };
+            match reason {
+                DarkReason::SingleCorded => format!("{who} on one power feed."),
+                DarkReason::TooFewSupplies => format!("{who} {needs} more supplies than one feed leaves."),
+                DarkReason::NoStrip => format!("{who} {has} no PDU on the other feed."),
+                DarkReason::NoOutlet => format!("{who} {has} no free outlet on the other feed."),
+                DarkReason::UpsOverload | DarkReason::StripTrips => {
+                    format!("{who} would overload the other feed.")
+                }
+                DarkReason::Unpowered => format!("{who} {has} no power now."),
+            }
+        }
+        None if imbalance >= 0.25 => format!("Feeds A and B are {} out of balance.", percent(imbalance, 1.)),
+        None => "Power redundancy looks good.".into(),
+    };
+    (score, note)
+}
+
+/// What cannot be said about the load after a failure. Only where the rest depends on it: gear
+/// goes on, on the strips and UPS units of the other feed.
+fn unsure(gear: &[&Device], power: &RackPower) -> Option<String> {
+    if power.powered() == 0 {
+        return None;
+    }
+    let strips = power.strips.iter().filter(|s| s.load.rated.is_none() && s.outlets_used > 0).count();
+    let ups = |d: &&&Device| is_rack_ups(d) && !power.ups.iter().any(|u| u.units.contains(&d.id));
+    let ups = gear.iter().filter(ups).count();
+    let sources = match (strips, ups) {
+        (0, 0) => None,
+        (n, 0) => Some(plural(n, "power strip")),
+        (0, n) => Some(plural(n, "UPS unit")),
+        (s, u) => Some(format!("{} and {}", plural(s, "power strip"), plural(u, "UPS unit"))),
+    };
+    if let Some(who) = sources {
+        let (has, holds) = if strips + ups == 1 { ("has", "it holds") } else { ("have", "they hold") };
+        return Some(format!("{who} {has} no rating, so nobody can say whether {holds} the load."));
+    }
+    if power.strips.is_empty() && power.ups.is_empty() {
+        return None;
+    }
+    let blank = gear.iter().filter(|d| power.cords_of(&d.id).next().is_some());
+    match blank.filter(|d| positive(d.watts).is_none()).count() {
+        0 => None,
+        1 => Some("1 device does not say what it draws, so the load is higher than it seems.".into()),
+        n => Some(format!("{n} devices do not say what they draw, so the load is higher than it seems.")),
     }
 }
 
@@ -269,5 +333,41 @@ mod tests {
         let server = Device { parts: vec![supply("1"), supply("2")], watts: None, ..healthy("a", 1) };
         let h = health(&r1(), &[server], (0, 0, 0));
         assert_eq!(h.biggest_risk(), "1 device on one power feed.");
+    }
+
+    #[test]
+    fn gear_that_says_nothing_about_its_power_is_on_one_feed_and_no_good_sign() {
+        let drawn: Vec<Device> = (1..=5).map(|u| racked(&format!("d{u}"), Switch, u, 1)).collect();
+        let h = health(&r1(), &drawn, (0, 0, 0));
+        assert_eq!((h.score, h.biggest_risk()), (77, "5 devices on one power feed."));
+        // A panel has no cord, so there is nothing to lose.
+        assert_eq!(health(&r1(), &[racked("p", PatchPanel, 1, 1)], (0, 0, 0)).score, 100);
+    }
+
+    #[test]
+    fn a_small_fault_among_many_devices_is_not_rounded_away() {
+        let mut gear: Vec<Device> = (1..=400).map(|u| healthy(&format!("d{u}"), u)).collect();
+        gear.push(Device { power_feed: None, watts: None, ..healthy("one", 401) });
+        let h = health(&rack("r1", 2000), &gear, (0, 0, 0));
+        assert_eq!((h.score, h.parts[1].percent()), (99, 99));
+        assert_eq!(h.biggest_risk(), "1 device on one power feed.");
+    }
+
+    #[test]
+    fn a_score_says_what_it_does_not_know() {
+        let sources = [strip("pa", PowerFeed::A, 2, 42), strip("pb", PowerFeed::B, 2, 42)];
+        let with = |gear: Device| [sources.to_vec(), vec![gear]].concat();
+        let h = health(&r1(), &with(healthy("s", 5)), (0, 0, 0));
+        assert_eq!((h.score, h.biggest_risk()), (100, "No risks found. Not everything is known."));
+        let words = "2 power strips have no rating, so nobody can say whether they hold the load.";
+        assert_eq!(h.unsure.as_deref(), Some(words));
+        let rated = |d: Device| Device { rated_amps: Some(16.), rated_volts: Some(230.), ..d };
+        let mut gear: Vec<Device> = sources.into_iter().map(rated).collect();
+        gear.push(healthy("s", 5));
+        assert_eq!(health(&r1(), &gear, (0, 0, 0)).unsure, None);
+        gear[2].watts = None;
+        let words = "1 device does not say what it draws, so the load is higher than it seems.";
+        assert_eq!(health(&r1(), &gear, (0, 0, 0)).unsure.as_deref(), Some(words));
+        assert_eq!(health(&r1(), &[racked("p", PatchPanel, 1, 1)], (0, 0, 0)).unsure, None);
     }
 }

@@ -95,6 +95,8 @@ pub struct ExportWindow {
     view: Option<Result<View, SharedString>>,
     /// The last picture that was decoded, shown until the next one is.
     drawn: Option<(Shown, Arc<RenderImage>)>,
+    /// The pictures that were decoded. They are kept for good unless they are let go of.
+    decoded: Vec<Arc<Image>>,
     /// Counts changes, so an answer to an old one is known.
     round: u64,
     /// Another page is wanted than the one a view is being made of.
@@ -102,6 +104,8 @@ pub struct ExportWindow {
     /// A view is being made. Changes meanwhile wait for it, so at most one runs.
     busy: bool,
     made: Made,
+    /// What the engine had to say that has been on screen. It is no reason to wait again.
+    told: HashSet<String>,
     /// Whether the project's file has a password. `None` when it has no file.
     pub(super) protected: Option<bool>,
     /// The device whose configuration is shown.
@@ -172,10 +176,12 @@ impl ExportWindow {
             selected,
             view: None,
             drawn: None,
+            decoded: Vec::new(),
             round: 0,
             turned: false,
             busy: false,
             made: Made::Nothing,
+            told: HashSet::new(),
             protected: None,
             config: start.device,
             sheet: Rc::default(),
@@ -188,6 +194,11 @@ impl ExportWindow {
             lines: UniformListScrollHandle::new(),
             _own: Vec::new(),
         };
+        cx.on_release(|this, cx| {
+            this.decoded.drain(..).for_each(|image| image.remove_asset(cx));
+            crate::memory::give_back(cx);
+        })
+        .detach();
         if let Some(project) = project {
             this.look_up(project, cx);
         }
@@ -243,6 +254,11 @@ impl ExportWindow {
 
     pub fn view(&self) -> Option<&View> {
         self.view.as_ref()?.as_ref().ok()
+    }
+
+    /// The picture on screen, decoded.
+    pub fn painted_now(&self) -> Option<&Arc<RenderImage>> {
+        self.drawn.as_ref().map(|(_, picture)| picture)
     }
 
     /// The finished file, when there is one.
@@ -312,6 +328,9 @@ impl ExportWindow {
                 }
                 this.busy = false;
                 let empty = matches!(view, Ok(View::Nothing(..)) | Err(_));
+                if let Ok(View::Pages { notes, .. }) = &view {
+                    this.told.extend(notes.iter().cloned());
+                }
                 this.view = Some(view);
                 // Asked for while the view was still being made.
                 let asked = matches!(this.made, Made::Making { .. } | Made::Ready(_));
@@ -366,7 +385,8 @@ impl ExportWindow {
                 match made {
                     Ok(file) => {
                         // Anything worth knowing is read before the save dialog hides it.
-                        let ask = asked && file.notes.is_empty();
+                        let ask = asked && file.notes.iter().all(|note| this.told.contains(note));
+                        this.told.extend(file.notes.iter().cloned());
                         this.made = Made::Ready(file);
                         if ask {
                             this.save(cx);
@@ -482,11 +502,15 @@ impl ExportWindow {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<(Shown, Arc<RenderImage>)> {
-        if self.drawn.as_ref().is_none_or(|(shown, _)| shown.image.id() != wanted.image.id())
-            && let Some(ready) = wanted.image.clone().use_render_image(window, cx)
-            && let Some((old, _)) = self.drawn.replace((wanted.clone(), ready))
-        {
-            old.image.remove_asset(cx);
+        let wants = |image: &Arc<Image>| image.id() == wanted.image.id();
+        if !self.drawn.as_ref().is_some_and(|(shown, _)| wants(&shown.image)) {
+            if !self.decoded.iter().any(wants) {
+                self.decoded.push(wanted.image.clone());
+            }
+            if let Some(ready) = wanted.image.clone().use_render_image(window, cx) {
+                self.drawn = Some((wanted.clone(), ready));
+                self.decoded.extract_if(.., |image| !wants(image)).for_each(|image| image.remove_asset(cx));
+            }
         }
         self.drawn.clone()
     }
@@ -667,7 +691,12 @@ impl ExportWindow {
                 (Tone::Warning, file.notes.clone(), format!("{}  ·  {}", file.file_name, facts.join("  ·  ")))
             }
             Made::Failed(why) => (Tone::Bad, vec![why.to_string()], "The file could not be made".to_owned()),
-            _ => return None,
+            _ => match &self.view {
+                Some(Ok(View::Pages { notes, pages, .. })) if !notes.is_empty() => {
+                    (Tone::Warning, notes.clone(), save::count(pages.len(), "page", "pages"))
+                }
+                _ => return None,
+            },
         };
         let said = lines.join(" ");
         Some(

@@ -13,6 +13,7 @@ pub mod history;
 pub mod home;
 pub mod intro;
 pub mod keys;
+mod memory;
 pub mod menus;
 pub mod origin;
 #[cfg(target_os = "linux")]

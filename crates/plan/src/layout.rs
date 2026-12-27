@@ -38,6 +38,12 @@ pub(crate) fn layer_locked(layer: Option<&Layer>) -> bool {
     layer.is_some_and(|l| l.locked)
 }
 
+/// Rows of a large design are broken here, so that it is about as wide as high.
+fn most_in_a_row(devices: usize) -> usize {
+    const LEAST: usize = 24;
+    devices.isqrt().max(LEAST)
+}
+
 /// Arranges devices afresh: the way in on top, a row per hop below it. With
 /// `only`, just those devices move, and the block stays where it was. Locked and
 /// hidden devices never move. Bends in links between moved devices are dropped,
@@ -57,7 +63,7 @@ pub fn auto_layout(doc: &mut Document, only: Option<&HashSet<Id>>) -> usize {
         .collect();
     let links = stacks_as_one(chosen.len(), &links);
     let nodes: Vec<LayoutNode> = chosen.iter().map(|d| LayoutNode::from(*d)).collect();
-    let mut places = layout_positions(&nodes, &links);
+    let mut places = layout_in_blocks(&nodes, &links, most_in_a_row(nodes.len()));
     if only.is_some()
         && let Some(was) = chosen.iter().map(|d| d.bounds()).reduce(|a, b| a.union(&b))
     {
@@ -153,6 +159,8 @@ pub fn tidy_up(doc: &mut Document, selection: &HashSet<Id>, covers: impl Fn(&Dev
 
 #[cfg(test)]
 mod tests {
+    use nexmap_model::DeviceType;
+
     use super::*;
     use crate::testing::*;
 
@@ -163,6 +171,27 @@ mod tests {
     fn at(doc: &Document, id: &str) -> (f64, f64) {
         let d = doc.devices.get(id).unwrap();
         (d.x, d.y)
+    }
+
+    #[test]
+    fn a_large_design_is_laid_out_about_as_wide_as_high() {
+        let mut tree = Document::new("tree");
+        add(&mut tree, DeviceType::Switch, "d0");
+        let mut loose = tree.clone();
+        for i in 1..2000 {
+            for doc in [&mut tree, &mut loose] {
+                add(doc, DeviceType::Switch, &format!("d{i}"));
+            }
+            // Forty under the first, and fifty under each of those.
+            let above = if i <= 40 { 0 } else { (i - 41) / 50 + 1 };
+            join(&mut tree, &format!("d{above}"), &format!("d{i}"));
+        }
+        for (what, mut doc) in [("tree", tree), ("loose", loose)] {
+            auto_layout(&mut doc, None);
+            let all = doc.devices.iter().map(Device::bounds).reduce(|a, b| a.union(&b)).unwrap();
+            let shape = all.width / all.height;
+            assert!((0.4..2.5).contains(&shape), "{what}: {} by {}", all.width, all.height);
+        }
     }
 
     #[test]

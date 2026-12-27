@@ -19,6 +19,7 @@ use super::{
 use crate::{
     audio::{self, Sound},
     origin,
+    shell::forget_copy,
     ui::Tone,
 };
 
@@ -832,6 +833,7 @@ impl Home {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        forget_copy(window, cx);
         let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let adopt = {
             let name = name.clone();

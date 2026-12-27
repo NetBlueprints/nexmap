@@ -26,6 +26,8 @@ const SLOW_FRAMES: u32 = 5;
 const RESTS: (f32, f32) = (18., 21.);
 /// How long the name stays when nothing is asked after it.
 const FAREWELL: f32 = 1.4;
+/// A window lower than this has a tighter question.
+const LOW: f32 = 620.;
 
 actions!(intro, [Advance, Back, Skip, Previous, Next]);
 
@@ -367,7 +369,9 @@ impl Intro {
         ease_out(ramp(self.since(self.question_at), delay, delay + 0.45))
     }
 
-    fn render_question(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_question(&self, height: f32, cx: &mut Context<Self>) -> impl IntoElement {
+        // A small screen with a large scale. The button has to be in sight.
+        let low = height < LOW;
         let arrival = self.question_arrival();
         let (title, hint) = match self.question {
             0 => ("What would you like to make?", "Each has a designer of its own. You can use both later."),
@@ -385,6 +389,7 @@ impl Intro {
                 .options(
                     title,
                     Making::ALL.map(|m| (making_words(m), self.choices.making == m)),
+                    low,
                     cx,
                     |this, i| this.choices.making = Making::ALL[i],
                 )
@@ -393,6 +398,7 @@ impl Intro {
                 .options(
                     title,
                     Place::ALL.map(|p| (p.words(self.choices.making), self.choices.place == p)),
+                    low,
                     cx,
                     |this, i| this.choices.place = Place::ALL[i],
                 )
@@ -416,10 +422,9 @@ impl Intro {
                     .relative()
                     .top(px(10. * (1. - arrival)))
                     .w(px(460.))
-                    .p_6()
                     .flex()
                     .flex_col()
-                    .gap_5()
+                    .map(|el| if low { el.px_5().py_3p5().gap_3() } else { el.p_6().gap_5() })
                     .bg(rgb(0x0a0a0a).alpha(0.94))
                     .border_1()
                     .border_color(rgb(0xffffff).alpha(0.12))
@@ -450,6 +455,7 @@ impl Intro {
                             .child(
                                 button::Button::new("intro-next")
                                     .map(button::ButtonVariants::primary)
+                                    .debug_selector(|| "intro-next".into())
                                     .label(if last { "Open my design" } else { "Continue" })
                                     .on_click(cx.listener(|this, _, window, cx| this.advance(window, cx))),
                             ),
@@ -461,44 +467,44 @@ impl Intro {
         &self,
         question: &'static str,
         options: [((&'static str, &'static str), bool); N],
+        low: bool,
         cx: &mut Context<Self>,
         choose: fn(&mut Self, usize),
     ) -> impl IntoElement {
         let group = div().id("intro-options").role(Role::RadioGroup).aria_label(question);
-        group.flex().flex_col().gap_1p5().children(options.into_iter().enumerate().map(
-            |(i, ((title, detail), chosen))| {
-                div()
-                    .id(("intro-option", i))
-                    .debug_selector(move || format!("intro-option-{i}"))
-                    .role(Role::RadioButton)
-                    .aria_label(format!("{title}. {detail}"))
-                    .aria_selected(chosen)
-                    .cursor_pointer()
-                    .px_3()
-                    .py_2p5()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .border_1()
-                    .rounded(px(4.))
-                    .border_color(rgb(0xffffff).alpha(if chosen { 0.55 } else { 0.1 }))
-                    .when(chosen, |el| el.bg(rgb(0xffffff).alpha(0.06)))
-                    .hover(|el| el.bg(rgb(0xffffff).alpha(0.05)))
-                    .child(div().size(px(7.)).rounded_full().bg(if chosen {
-                        rgb(0x4d8dff)
-                    } else {
-                        rgb(0x3a3a3a)
-                    }))
-                    .child(div().font_weight(FontWeight::MEDIUM).child(title))
-                    .child(div().ml_auto().text_sm().text_color(rgb(0x8a8a8a)).child(detail))
-                    // Pressing an answer is an answer.
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        choose(this, i);
-                        audio::play(Sound::Select, cx);
-                        this.advance(window, cx);
-                    }))
-            },
-        ))
+        let group = group.flex().flex_col().map(|el| if low { el.gap_1() } else { el.gap_1p5() });
+        group.children(options.into_iter().enumerate().map(|(i, ((title, detail), chosen))| {
+            div()
+                .id(("intro-option", i))
+                .debug_selector(move || format!("intro-option-{i}"))
+                .role(Role::RadioButton)
+                .aria_label(format!("{title}. {detail}"))
+                .aria_selected(chosen)
+                .cursor_pointer()
+                .px_3()
+                .map(|el| if low { el.py_1() } else { el.py_2p5() })
+                .flex()
+                .items_center()
+                .gap_3()
+                .border_1()
+                .rounded(px(4.))
+                .border_color(rgb(0xffffff).alpha(if chosen { 0.55 } else { 0.1 }))
+                .when(chosen, |el| el.bg(rgb(0xffffff).alpha(0.06)))
+                .hover(|el| el.bg(rgb(0xffffff).alpha(0.05)))
+                .child(div().size(px(7.)).rounded_full().bg(if chosen {
+                    rgb(0x4d8dff)
+                } else {
+                    rgb(0x3a3a3a)
+                }))
+                .child(div().font_weight(FontWeight::MEDIUM).child(title))
+                .child(div().ml_auto().text_sm().text_color(rgb(0x8a8a8a)).child(detail))
+                // Pressing an answer is an answer.
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    choose(this, i);
+                    audio::play(Sound::Select, cx);
+                    this.advance(window, cx);
+                }))
+        }))
     }
 }
 
@@ -593,7 +599,7 @@ impl Render for Intro {
                     .child(div().text_color(rgb(0xa1a1a1)).child("Draw your network. See it think.")),
             )
             .when(asking, |el| {
-                el.child(self.render_question(cx)).child(
+                el.child(self.render_question(f32::from(window.viewport_size().height), cx)).child(
                     div().absolute().bottom_6().right_6().opacity(self.question_arrival()).child(
                         button::Button::new("intro-skip")
                             .map(button::ButtonVariants::ghost)

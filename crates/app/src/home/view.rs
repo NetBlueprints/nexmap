@@ -34,9 +34,11 @@ use super::{
 use crate::{
     audio::{self, Sound},
     intro::Look,
+    overlay,
     palette::{Around, Choice, Palette, PaletteEvent, Recent, commands::Scope},
     rack::RackRow,
     settings,
+    shell::forget_copy,
     start::Making,
     store::{Changed, Store},
     theme::SANS,
@@ -655,6 +657,7 @@ impl Home {
 
     pub fn show_details(&mut self, id: Id, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
         let Some(project) = self.data.project(&id).cloned() else { return };
+        forget_copy(window, cx);
         self.palette = None;
         let home = cx.weak_entity();
         let before = self.drawer.take().map_or_else(|| window.focused(cx), |d| d.read(cx).before.clone());
@@ -681,6 +684,7 @@ impl Home {
         if self.dialog.is_some() {
             return;
         }
+        forget_copy(window, cx);
         if self.palette.is_none() {
             let before = window.focused(cx);
             let around = Around {
@@ -789,7 +793,7 @@ impl Home {
 
     /// Room for a page's contents, inside its margins.
     pub(super) fn room(window: &Window) -> f32 {
-        f32::from(window.viewport_size().width) - Self::rail_width(window) - 48.
+        f32::from(overlay::space(window).width) - Self::rail_width(window) - 48.
     }
 
     fn render_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {

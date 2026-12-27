@@ -1,5 +1,7 @@
 //! Turns a drawing into pixels, within limits every program can open.
 
+use std::rc::Rc;
+
 use nexmap_model::Rect;
 use nexmap_picture::Room;
 use resvg::{
@@ -12,7 +14,7 @@ use crate::{
     colour::WHITE,
     draw::Drawing,
     fonts::{self, Used},
-    progress, svg,
+    progress, svg, typefaces,
 };
 
 /// The longest side of a picture, in pixels.
@@ -91,6 +93,12 @@ pub(crate) fn render(drawing: &Drawing, scale: f64) -> Result<(Pixmap, Plan), Ex
     let side = |pixels: u32, units: f64| f64::from(pixels) / units.max(1.);
     let scale = [side(plan.width, width), side(plan.height, height)];
     crate::pictures::plain(&mut plain.items, drawing.view, scale);
+    if !used.covered() {
+        plain.items = typefaces::split_all(plain.items);
+        for symbol in plain.symbols.values_mut() {
+            *symbol = Rc::new(typefaces::split_all(symbol.to_vec()));
+        }
+    }
     let text = svg::write(&plain, svg::Fonts::Named);
     parts.next();
     let tree = usvg::Tree::from_str(&text, &options(used.covered())).map_err(|_| ExportError::Drawing)?;
@@ -156,6 +164,20 @@ pub(crate) fn decode(href: &str, width: f64, height: f64, room: &mut Room) -> Op
     }
     let solid = alpha.iter().all(|a| *a == 255);
     Some(Pixels { width: made.width, height: made.height, rgb, alpha: (!solid).then_some(alpha) })
+}
+
+impl Pixels {
+    pub fn of(pixels: &Pixmap) -> Self {
+        let mut rgb = Vec::with_capacity(pixels.pixels().len() * 3);
+        let mut alpha = Vec::with_capacity(pixels.pixels().len());
+        for p in pixels.pixels() {
+            let p = p.demultiply();
+            rgb.extend([p.red(), p.green(), p.blue()]);
+            alpha.push(p.alpha());
+        }
+        let solid = alpha.iter().all(|a| *a == 255);
+        Self { width: pixels.width(), height: pixels.height(), rgb, alpha: (!solid).then_some(alpha) }
+    }
 }
 
 #[cfg(test)]

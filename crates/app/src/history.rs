@@ -122,6 +122,11 @@ impl History {
         if let Some(store) = Store::global(cx) {
             events.push(cx.subscribe(&store, |this, _, _: &Changed, cx| this.read(cx)));
         }
+        cx.on_release(|this, cx| {
+            this.forget(cx);
+            crate::memory::give_back(cx);
+        })
+        .detach();
         let mut this = Self {
             project,
             versions: None,
@@ -177,6 +182,13 @@ impl History {
         self.versions().iter().find(|v| v.id == *chosen)
     }
 
+    /// Lets go of the picture that was decoded. It would be kept for good.
+    fn forget(&mut self, cx: &mut App) {
+        if let Some(Ok(Looked { shown: Some(shown), .. })) = &self.looked {
+            shown.image.clone().remove_asset(cx);
+        }
+    }
+
     /// Whether the chosen version has been read and can be used.
     pub fn is_ready(&self) -> bool {
         matches!(self.looked, Some(Ok(_)))
@@ -184,6 +196,7 @@ impl History {
 
     /// Looks at a version: draws it, and finds how it differs from the design now.
     pub fn choose(&mut self, version: Option<Id>, cx: &mut Context<Self>) {
+        self.forget(cx);
         (self.looked, self.asking, self.trouble) = (None, Asking::Nothing, None);
         self.chosen.clone_from(&version);
         cx.notify();
@@ -212,6 +225,7 @@ impl History {
                 }
             };
             let _ = this.update(cx, |this, cx| {
+                this.forget(cx);
                 this.looked = Some(looked);
                 cx.notify();
             });

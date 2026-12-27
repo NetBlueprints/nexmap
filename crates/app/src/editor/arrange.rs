@@ -16,7 +16,7 @@ use nexmap_plan::{
 };
 
 use super::{
-    review::Ask,
+    review::{Ask, route_round},
     scene::covers,
     session::{Event, Outcome, Session},
 };
@@ -146,15 +146,53 @@ impl Session {
 
     pub fn tidy(&mut self, cx: &mut Context<Self>) -> bool {
         let selection = self.to_tidy();
-        self.edit_or_say("Tidy up", "It is tidy already.", cx, |document| {
+        self.put_in_order("Tidy up", "lined up", &selection, cx, |document| {
             layout::tidy_up(document, &selection, covers);
         })
+    }
+
+    /// Moves devices, takes the links that then run through one round it, and says what is
+    /// still in the way. `chosen` are the devices it is about, or none for all of them.
+    fn put_in_order(
+        &mut self,
+        label: &str,
+        already: &str,
+        chosen: &HashSet<Id>,
+        cx: &mut Context<Self>,
+        order: impl FnOnce(&mut Document),
+    ) -> bool {
+        let mut stuck = 0;
+        let outcome = self.attempt(label, cx, |document| {
+            order(document);
+            let links: Vec<Id> = match chosen.len() {
+                0 | 1 => Vec::new(),
+                _ => {
+                    let own = |l: &&Link| chosen.contains(&l.source_id) || chosen.contains(&l.target_id);
+                    document.links.iter().filter(own).map(|l| l.id.clone()).collect()
+                }
+            };
+            if chosen.len() < 2 || !links.is_empty() {
+                stuck = route_round(document, &links).1;
+            }
+        });
+        let still = match stuck {
+            0 => None,
+            1 => Some("1 link still runs behind a device. Move them apart.".to_owned()),
+            n => Some(format!("{n} links still run behind a device. Move them apart.")),
+        };
+        match (outcome, still) {
+            (Outcome::Same, None) => self.remark(format!("It is {already} already."), cx),
+            (Outcome::Same, Some(still)) => self.remark(format!("It is {already} already. {still}"), cx),
+            (Outcome::Changed, Some(still)) => self.remark(still, cx),
+            _ => {}
+        }
+        outcome == Outcome::Changed
     }
 
     /// Lays the design out afresh: the way in on top and a row for each hop.
     pub fn lay_out(&mut self, cx: &mut Context<Self>) -> bool {
         let chosen = self.to_tidy();
-        self.edit_or_say("Arrange in rows", "It is in rows already.", cx, |document| {
+        self.put_in_order("Arrange in rows", "in rows", &chosen, cx, |document| {
             layout::auto_layout(document, (chosen.len() > 1).then_some(&chosen));
         })
     }

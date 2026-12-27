@@ -2,7 +2,9 @@
 
 use std::{fs, path::Path, time::Duration};
 
-use gpui_kit::{App, Bounds, Context, Global, Pixels, Size, Window, WindowBounds, point, px, size};
+use gpui_kit::{
+    App, Bounds, Context, Decorations, Global, Pixels, Size, Tiling, Window, WindowBounds, point, px, size,
+};
 use nexmap_library::Library;
 use serde_json::{Value, json};
 
@@ -209,6 +211,28 @@ impl Place {
     }
 }
 
+/// The edges the system has put the window along, as with the Windows key and an arrow.
+fn tiling(window: &Window) -> Option<Tiling> {
+    match window.window_decorations() {
+        Decorations::Client { tiling } if tiling.is_tiled() && !window.is_maximized() => Some(tiling),
+        _ => None,
+    }
+}
+
+/// The size of a window along some edges of a screen, of which `whole` is what a window can
+/// fill: half of it, or a quarter in a corner. On a side that is free it has its shadow. With
+/// every edge taken, nobody says how large its place is.
+fn share(whole: Size<Pixels>, tiling: Tiling, shadow: Pixels) -> Option<Size<Pixels>> {
+    let one = |whole: Pixels, low: bool, high: bool| match (low, high) {
+        (true, true) => whole,
+        (false, false) => whole + shadow * 2.,
+        _ => (whole / 2.).floor() + shadow,
+    };
+    let Tiling { top, left, right, bottom } = tiling;
+    let some = top != bottom || left != right;
+    some.then(|| size(one(whole.width, left, right), one(whole.height, top, bottom)))
+}
+
 /// How much of a screen the system may keep for itself without saying so, as Wayland does.
 const KEPT: (f32, f32) = (80., 48.);
 
@@ -268,9 +292,21 @@ pub fn read(library: &Library) -> Option<Place> {
 pub fn watch<T: 'static>(window: &mut Window, cx: &mut Context<T>) {
     if cfg!(target_os = "linux") {
         let mut filled = window.is_maximized();
+        let mut whole = filled.then(|| window.viewport_size());
         cx.observe_window_bounds(window, move |_, window, cx| {
             let fills = window.is_maximized() || window.is_fullscreen();
-            if std::mem::replace(&mut filled, fills) && !fills {
+            if window.is_maximized() {
+                whole = Some(window.viewport_size());
+            }
+            let freed = std::mem::replace(&mut filled, fills) && !fills;
+            if freed && let Some(tiling) = tiling(window) {
+                // Put beside another window straight from full size, it is given the size it
+                // had before that, and not the one of its place.
+                let inset = window.client_inset().unwrap_or_default();
+                let Some(size) = whole.and_then(|whole| share(whole, tiling, inset)) else { return };
+                // At once, before the system is shown the other.
+                window.resize(size);
+            } else if freed {
                 // Asked anew, because its scale is what may have changed.
                 let name = window.display(cx).and_then(|d| d.uuid().ok()).map(|id| id.to_string());
                 let all = screens(cx);
@@ -281,7 +317,7 @@ pub fn watch<T: 'static>(window: &mut Window, cx: &mut Context<T>) {
                 cx.spawn_in(window, async move |_, cx| {
                     cx.background_executor().timer(SETTLED).await;
                     let _ = cx.update(|window, _| {
-                        if !window.is_maximized() && !window.is_fullscreen() {
+                        if !window.is_maximized() && !window.is_fullscreen() && tiling(window).is_none() {
                             window.resize(size);
                         }
                     });
@@ -334,6 +370,17 @@ mod tests {
 
     fn place(bounds: Bounds<Pixels>, screen: &str) -> Place {
         Place { bounds, mode: Mode::Window, screen: Some(screen.into()) }
+    }
+
+    #[test]
+    fn a_window_beside_another_gets_the_size_of_its_place() {
+        let whole = size(px(1920.), px(1040.));
+        let edges = |top, left, right, bottom| Tiling { top, left, right, bottom };
+        let left = share(whole, edges(true, true, false, true), px(20.));
+        assert_eq!(left, Some(size(px(980.), px(1040.))));
+        let corner = share(whole, edges(true, false, true, false), px(20.));
+        assert_eq!(corner, Some(size(px(980.), px(540.))));
+        assert_eq!(share(whole, edges(true, true, true, true), px(20.)), None);
     }
 
     #[test]

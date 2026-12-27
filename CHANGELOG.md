@@ -13,6 +13,46 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   its place. Nothing could be read or changed that way.
 - A CSV file could still begin a formula inside a cell, in spreadsheets that split at semicolons.
 - Comparing designs with very many places inside each other took minutes.
+- In **All projects**, the last column of cards was cut off at the right on Linux.
+- The word about a file that is a copy of another stayed, and covered what was opened after it.
+- **A rack said "Health 100" and "No risks" while all its gear hung on one power feed**, when nobody had
+  typed what the gear draws. The score, its words and the suggestions now go by the same test as
+  **If a feed fails**. The score of such racks goes down. It also says when it cannot know, such as with
+  a power strip without a rating, and one fault among many devices is no longer rounded away.
+- The keys in the **…** menu were hidden behind its scrollbar.
+- Devices that were pasted or imported landed far off the drawing when the project had gear that is only in
+  a rack. They go under what is drawn.
+- Thousands of devices came in as a ribbon eight wide, and **Arrange in rows** put them in one endless row.
+  Both make a block about as wide as high.
+- **Tidy up** said "It is tidy already" while a link ran behind a device. It now takes such links round, as
+  **Arrange in rows** does too, and says so if one cannot get round. Both then show the whole drawing, clear
+  of the tools at the top.
+- "There is nothing to add", after pasting something that is no list, had a green tick.
+- With a full disk, NexMap said "disk I/O error" when it started. It now says that the disk is full, and
+  what to do.
+- The list of what to export said "Rack Rack 1".
+- **Make and save…** made the file and then waited for a second press when there was something to say about
+  it. The preview says it first, and one press is enough.
+- **From behind, a cable that goes to the front of the rack was drawn on the wrong side**, on the screen and on
+  paper. Left and right change places when you walk round a rack, as they did in 3D already.
+- **Names in several scripts came out as boxes** in pictures and PDFs, when a design had an emoji or another letter
+  that few fonts have. Each letter now has the font that suits it, Arabic and Hebrew stand in the right order,
+  and emoji are in the PDF as well.
+- In the tour, **Break something, safely** counted gear that is only in a rack as cut off already, in a design
+  one had just begun. The list of findings no longer closes before one can read it.
+- The tour of the racks came while one was still putting gear in, and covered the list it is taken from. It
+  waits until the hands are free, and leaves the list in sight.
+- In that tour, the score falls when one adds a switch as asked. The tour now says why.
+- On KDE, a window put beside another from full size was too low, with a gap under it.
+- In half of a screen with a scale of 150%, the racks had no **Export**, no **Save** and no **…**. They stay, and
+  what there is no room for is in **…**.
+- On a small screen with a large scale, **Open my design** was below the edge of the first questions.
+- **A red word about work that could not be kept** stayed when the disk had room again, and stood over the next
+  project with **Close and lose them**. It now goes when the work is safe, which NexMap tries again by
+  itself, and never crosses into another project. Leaving a design whose work is not safe asks first.
+- The previews of exports and earlier versions, and the pictures in a design, stayed in memory after they were
+  closed. On Linux, what NexMap has finished with now goes back to the system, which came to hundreds of
+  megabytes after some work on a large design.
 
 ## 0.5.0
 

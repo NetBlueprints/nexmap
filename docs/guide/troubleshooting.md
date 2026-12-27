@@ -72,6 +72,7 @@ Files from the web app, and those NexMap could not read, are left out. A message
 
 - *You do not have permission*: the folder or file is read-only. Save it somewhere else. The Flatpak sees only your Documents folder.
 - *There is not enough space*: make room and save again. The file from before is unchanged.
+- *Your latest changes are not protected against a crash*: they are only in this window, often because the disk is full. NexMap tries again every few seconds, and the message goes when they are safe. Until then it asks before you leave the design.
 - *The file has changed*: see [The file has changed](saving.md#the-file-has-changed).
 
 Your work is safe meanwhile, as long as the bottom left does not say otherwise.

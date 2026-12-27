@@ -149,7 +149,7 @@ pub static RACKS: Tour = Tour {
                 ),
                 done: |was, now| now.racked > was.racked,
                 act: run::mount_gear,
-                reply: "It fits.",
+                reply: "It fits. The score may fall: it has no cable and no second feed yet. Both come next.",
             }),
             ready: Some(run::open_rack_library),
             in_parts: false,

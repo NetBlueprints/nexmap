@@ -49,7 +49,11 @@ pub fn add_twins(doc: &mut Document, twins: &[TwinPlan]) -> Vec<Id> {
     let mut added = Vec::new();
     for plan in twins {
         let Some(original) = doc.devices.get(plan.device.as_str()).cloned() else { continue };
-        let place = free_place_beside(&original.bounds(), &boxes);
+        // Gear that is only in a rack has a twin that is not on the drawing either.
+        let place = match original.is_parked() {
+            true => original.bounds(),
+            false => free_place_beside(&original.bounds(), &boxes),
+        };
         let mut twin = Device::new(original.device_type.clone(), place.x, place.y, original.layer_id.clone());
         twin.width = original.width;
         twin.height = original.height;
@@ -179,6 +183,15 @@ mod tests {
         let boxes: Vec<Rect> =
             doc.devices.iter().filter(|d| added.contains(&d.id)).map(Device::bounds).collect();
         assert!(!boxes[0].intersects(&boxes[1]));
+    }
+
+    #[test]
+    fn the_twin_of_gear_that_is_only_in_a_rack_stays_off_the_drawing() {
+        let mut doc = design("firewall:FW switch:SW server:S", "FW-SW SW-S");
+        doc.devices.update("SW", |d| (d.x, d.y) = (-9999., -9999.));
+        let plan = plan_twin(&doc, &"SW".into()).unwrap();
+        let added = add_twins(&mut doc, &[plan]);
+        assert!(doc.devices.get(added[0].as_str()).unwrap().is_parked());
     }
 
     #[test]

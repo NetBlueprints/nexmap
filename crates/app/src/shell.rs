@@ -5,6 +5,7 @@ use std::{
     mem::take,
     path::{Path, PathBuf},
     rc::Rc,
+    time::Duration,
 };
 
 use gpui_kit::{
@@ -38,7 +39,7 @@ use crate::{
     intro::{Finished, Intro, Place},
     keys::{CompareFile, GoHome, Save, ShowHistory},
     origin,
-    project::{self, OldCopies, OriginalKept, Project, SaveState, StateChanged},
+    project::{self, Kept, OldCopies, OriginalKept, Project, SaveState, StateChanged},
     rack::{Changes, PartsEditor, RackDesigner, RackEvent, ShowChange},
     settings::{self, PROFILE},
     start::{self, Making},
@@ -479,8 +480,16 @@ impl Shell {
             project.update(cx, Project::keep);
         }
         let Stage::Design(design) = &self.stage else { return true };
-        if design.project.is_some() {
-            return true;
+        if let Some(project) = &design.project {
+            // It is only in this window. What was given up may go, and nothing after it.
+            let session = design.session.read(cx);
+            let lost = project.read(cx).is_unkept()
+                && session.has_unsaved_changes()
+                && design.given_up.as_deref() != Some(session.document());
+            if lost {
+                leave_anyway(then, window, cx);
+            }
+            return !lost;
         }
         if matches!(design.filing, Filing::Underway) {
             // It may yet turn out to be in no file.
@@ -575,11 +584,16 @@ impl Shell {
     fn give_file(&mut self, project: Entity<Project>, window: &mut Window, cx: &mut Context<Self>) {
         let followed = cx.subscribe_in(&project, window, |this, project, _: &StateChanged, window, cx| {
             match project.read(cx).state().clone() {
-                SaveState::Failed(reason) => warn(reason, window, cx),
+                SaveState::Failed(reason) => not_safe(reason, project.read(cx).is_unkept(), window, cx),
                 SaveState::Conflict(reason) => conflict(project, reason, window, cx),
-                _ => {}
+                SaveState::Saved => forget_trouble(window, cx),
+                SaveState::Unsaved | SaveState::Saving => {}
             }
             this.show_state(window, cx);
+        });
+        let safe = cx.subscribe_in(&project, window, |_, _, _: &Kept, window, cx| {
+            window.remove_notification::<NotKept>(cx);
+            window.remove_notification::<StillOpen>(cx);
         });
         let warned =
             cx.subscribe_in(&project, window, |_, _, _: &OldCopies, window, cx| old_copies(window, cx));
@@ -587,7 +601,7 @@ impl Shell {
             window.push_notification(Notification::info(origin::kept(path)).autohide(false), cx);
         });
         let Stage::Design(design) = &mut self.stage else { return };
-        design._events.extend([followed, warned, kept]);
+        design._events.extend([followed, safe, warned, kept]);
         design.project = Some(project.clone());
         self.note_side(cx);
         // The same design as before, so what is open over it stays.
@@ -668,6 +682,7 @@ impl Shell {
         // Without the keyboard no shortcut would work here until something was clicked.
         view.focus_handle(cx).focus(window, cx);
         self.stage = Stage::Home { view, _events: events };
+        forget_trouble(window, cx);
         self.put_away();
         self.transfer.update(cx, Transfer::detach);
         cx.notify();
@@ -853,6 +868,7 @@ impl Shell {
                     }
                 }
                 Err(Error::UnclearOrigin { path }) => this.join_if_ours(path, window, cx),
+                Err(error @ Error::Copy { .. }) => found_copy(&error, window, cx),
                 Err(error) => warn(error.to_string(), window, cx),
             });
         })
@@ -893,6 +909,7 @@ impl Shell {
                     };
                     origin::ask(&path, ours, window, cx);
                 }
+                Err(error @ Error::Copy { .. }) => found_copy(&error, window, cx),
                 Err(error) => warn(error.to_string(), window, cx),
             });
         })
@@ -1066,6 +1083,8 @@ impl Shell {
         ];
         let drawn = session.clone();
         self.transfer.update(cx, |transfer, cx| transfer.attach(drawn, None, cx));
+        // What was said about the design before is not about this one.
+        forget_trouble(window, cx);
         self.stage = Stage::Design(Design {
             project: None,
             session,
@@ -1661,6 +1680,52 @@ fn inform(text: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
     window.push_notification(Notification::info(text), cx);
 }
 
+/// Says that a file is a copy of a project. The library lists it too, with a button that puts
+/// it right, so this goes by itself, and at once when something opens over it.
+fn found_copy(error: &Error, window: &mut Window, cx: &mut App) {
+    const STAY: Duration = Duration::from_secs(12);
+    let said = Notification::warning(error.to_string()).id::<FoundCopy>().autohide(false);
+    window.push_notification(said, cx);
+    let gone = window.spawn(cx, async move |cx| {
+        cx.background_executor().timer(STAY).await;
+        let _ = cx.update(forget_copy);
+    });
+    gone.detach();
+}
+
+/// Names the notice of a copy.
+struct FoundCopy;
+
+/// Takes the notice of a copy away.
+pub(crate) fn forget_copy(window: &mut Window, cx: &mut App) {
+    // A window that is only being made has said nothing yet.
+    if window.root::<component::Root>().flatten().is_some() {
+        window.remove_notification::<FoundCopy>(cx);
+    }
+}
+
+/// Names of the notices about work that is not safe. Each goes when it is no longer true, and
+/// none of them outlives the design it is about.
+struct NotKept;
+struct NotSaved;
+struct Changed;
+struct StillOpen;
+
+/// Says that the work could not be kept, or could not be saved to its file.
+fn not_safe(reason: SharedString, unkept: bool, window: &mut Window, cx: &mut App) {
+    let said = Notification::warning(reason).autohide(false);
+    window.push_notification(if unkept { said.id::<NotKept>() } else { said.id::<NotSaved>() }, cx);
+}
+
+fn forget_trouble(window: &mut Window, cx: &mut App) {
+    if window.root::<component::Root>().flatten().is_some() {
+        window.remove_notification::<NotKept>(cx);
+        window.remove_notification::<NotSaved>(cx);
+        window.remove_notification::<Changed>(cx);
+        window.remove_notification::<StillOpen>(cx);
+    }
+}
+
 fn warn(text: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
     window.push_notification(Notification::warning(text).autohide(false), cx);
 }
@@ -1719,14 +1784,16 @@ fn old_copies(window: &mut Window, cx: &mut App) {
 fn conflict(project: &Entity<Project>, reason: SharedString, window: &mut Window, cx: &mut App) {
     let project = project.downgrade();
     let notice =
-        Notification::warning(reason).title("The file has changed").autohide(false).action(move |_, _, _| {
-            let project = project.clone();
-            Button::new("keep-mine").label("Save mine, keep the other in history").on_click(
-                move |_, _, cx| {
-                    let _ = project.update(cx, |project, cx| project.save(OnConflict::Replace, cx));
-                },
-            )
-        });
+        Notification::warning(reason).id::<Changed>().title("The file has changed").autohide(false).action(
+            move |_, _, _| {
+                let project = project.clone();
+                Button::new("keep-mine").label("Save mine, keep the other in history").on_click(
+                    move |_, _, cx| {
+                        let _ = project.update(cx, |project, cx| project.save(OnConflict::Replace, cx));
+                    },
+                )
+            },
+        );
     window.push_notification(notice, cx);
 }
 
@@ -1734,14 +1801,44 @@ fn conflict(project: &Entity<Project>, reason: SharedString, window: &mut Window
 /// for the person to decide.
 fn close_anyway(shell: WeakEntity<Shell>, error: Error, window: &mut Window, cx: &mut App) {
     let text = format!("Your latest changes could not be kept. {error}");
+    let close = move |window: &mut Window, cx: &mut App| {
+        let _ = shell.update(cx, |shell, cx| shell.leave(window, cx));
+    };
+    lose(text, "NexMap is still open", "Close and lose them", close, window, cx);
+}
+
+/// The same for leaving the design while NexMap stays open.
+fn leave_anyway(
+    then: impl Fn(&mut Shell, &mut Window, &mut Context<Shell>) + 'static,
+    window: &mut Window,
+    cx: &mut Context<Shell>,
+) {
+    let shell = cx.weak_entity();
+    let leave = move |window: &mut Window, cx: &mut App| {
+        let _ = shell.update(cx, |shell, cx| {
+            if let Stage::Design(design) = &mut shell.stage {
+                design.given_up = Some(Box::new(design.session.read(cx).document().clone()));
+            }
+            then(shell, window, cx);
+        });
+    };
+    let text = "Your latest changes could not be kept, so leaving would lose them. NexMap goes on trying.";
+    lose(text.into(), "This design is still open", "Leave and lose them", leave, window, cx);
+}
+
+fn lose(
+    text: String,
+    title: &'static str,
+    answer: &'static str,
+    go: impl Fn(&mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let go = Rc::new(go);
     let notice =
-        Notification::error(text).title("NexMap is still open").autohide(false).action(move |_, _, _| {
-            let shell = shell.clone();
-            Button::new("close-anyway").danger().label("Close and lose them").on_click(
-                move |_, window, cx| {
-                    let _ = shell.update(cx, |shell, cx| shell.leave(window, cx));
-                },
-            )
+        Notification::error(text).id::<StillOpen>().title(title).autohide(false).action(move |_, _, _| {
+            let go = go.clone();
+            Button::new("close-anyway").danger().label(answer).on_click(move |_, window, cx| go(window, cx))
         });
     window.push_notification(notice, cx);
 }

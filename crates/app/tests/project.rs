@@ -1127,3 +1127,104 @@ async fn a_window_takes_over_the_settings_of_another_when_it_is_used_again(cx: &
     let now = cx.update(|cx| settings::get(cx));
     assert!(now.spark == Spark::Teal && now.snap);
 }
+
+#[gpui_kit::test]
+async fn word_of_a_copied_file_goes_by_itself_and_never_covers_a_dialog(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let store = home.store(cx);
+    create(&store, cx).await;
+    settle(&store, cx).await;
+    let copy = home.0.path().join("Branch by mail.nexmap");
+    fs::copy(&home.files()[0], &copy).unwrap();
+    let (window, shell) = at_home(&store, cx).await;
+    let said =
+        |cx: &mut TestAppContext| window.update(cx, |_, window, cx| window.notifications(cx).len()).unwrap();
+    for over in [false, true] {
+        window
+            .update(cx, |_, window, cx| {
+                shell.update(cx, |shell, cx| shell.open_path(copy.clone(), window, cx));
+            })
+            .unwrap();
+        settle(&store, cx).await;
+        settle(&store, cx).await;
+        assert_eq!(said(cx), 1);
+        if over {
+            window
+                .update(cx, |_, window, cx| {
+                    shell.update(cx, |shell, cx| shell.open_settings(window, cx));
+                })
+                .unwrap();
+            cx.executor().advance_clock(Duration::from_secs(1));
+        } else {
+            cx.executor().advance_clock(Duration::from_secs(14));
+        }
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+        assert_eq!(said(cx), 0, "over: {over}");
+    }
+}
+
+/// The list of projects takes no more drafts, as with a full disk, until it is asked to again.
+fn full(home: &Home, full: bool) {
+    let list = rusqlite::Connection::open(home.0.path().join("data/catalogue.sqlite")).unwrap();
+    list.execute_batch(if full {
+        "CREATE TRIGGER no_room BEFORE INSERT ON drafts BEGIN SELECT RAISE(FAIL, 'database or disk is full'); END;"
+    } else {
+        "DROP TRIGGER no_room;"
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn a_word_about_unsafe_work_goes_when_it_is_safe_and_stays_with_its_project(cx: &mut TestAppContext) {
+    let home = Home::new();
+    let store = home.store(cx);
+    let (window, shell) = at_home(&store, cx).await;
+    let said =
+        |cx: &mut TestAppContext| window.update(cx, |_, window, cx| window.notifications(cx).len()).unwrap();
+    let quiet = |cx: &mut TestAppContext| {
+        // They fade before they are gone.
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+    };
+    window.update(cx, |_, w, cx| shell.update(cx, |s, cx| s.create(Document::new("First"), w, cx))).unwrap();
+    settle(&store, cx).await;
+    let p = shell.read_with(cx, |s, _| s.project().cloned()).unwrap();
+
+    full(&home, true);
+    rename(&p, "HOURS OF WORK", cx);
+    window.update(cx, |_, w, cx| shell.update(cx, |s, cx| s.close(w, cx))).unwrap();
+    settle(&store, cx).await;
+    settle(&store, cx).await;
+    assert!(window.update(cx, |_, _, _| ()).is_ok(), "closed, and the work is gone");
+    assert!(p.read_with(cx, |p, _| p.is_unkept()));
+    assert!(said(cx) >= 1);
+    // Nor does it leave for the library without asking.
+    window.update(cx, |_, w, cx| shell.update(cx, |s, cx| s.go_home(w, cx))).unwrap();
+    settle(&store, cx).await;
+    assert!(shell.read_with(cx, |s, _| s.is_open()), "left, and the work is gone");
+
+    // Room again. Nobody has to do anything for the work to be safe, and the word to go.
+    full(&home, false);
+    for _ in 0..3 {
+        cx.executor().advance_clock(Duration::from_secs(11));
+        settle(&store, cx).await;
+    }
+    quiet(cx);
+    assert!(!p.read_with(cx, |p, _| p.is_unkept()));
+    assert_eq!(said(cx), 0, "it says so still");
+    assert_eq!(draft_names(&store, cx).await, ["First"], "its draft is there");
+
+    // What was said of one project is not said over the next.
+    full(&home, true);
+    rename(&p, "MORE", cx);
+    p.update(cx, |p, cx| p.keep(cx));
+    settle(&store, cx).await;
+    assert!(said(cx) >= 1);
+    drop(p);
+    window.update(cx, |_, w, cx| shell.update(cx, |s, cx| s.show(Document::new("Next"), w, cx))).unwrap();
+    settle(&store, cx).await;
+    quiet(cx);
+    assert_eq!(said(cx), 0, "about a project that is not here");
+}

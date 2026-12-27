@@ -32,6 +32,7 @@ use super::{
 use crate::{
     assets::icon,
     audio::{self, Sound},
+    shell::forget_copy,
     theme::Signal,
     ui::{Tone, eyebrow},
 };
@@ -142,6 +143,7 @@ impl Home {
     }
 
     fn open_dialog(&mut self, dialog: Dialog, window: &mut Window, cx: &mut Context<Self>) {
+        forget_copy(window, cx);
         match &dialog.kind {
             Kind::Ask { label, input, password, .. } => {
                 let first = if label.is_empty() { password.as_ref().unwrap_or(input) } else { input };

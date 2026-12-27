@@ -204,6 +204,11 @@ impl Canvas {
             }
             cx.notify();
         });
+        cx.on_release(|this, cx| {
+            this.pictures.borrow_mut().clear(cx);
+            crate::memory::give_back(cx);
+        })
+        .detach();
         settings::observe(cx, |this, cx| {
             (this.minimap, this.grid_snap) = settings::with(cx, |s| (s.minimap, s.snap));
         });
@@ -1259,6 +1264,18 @@ impl Canvas {
         }
     }
 
+    /// Puts devices in order. When that is all of them, the view shows all of them, clear of
+    /// the tools at the top.
+    fn rearrange(&mut self, edit: fn(&mut Session, &mut Context<Session>) -> bool, cx: &mut Context<Self>) {
+        let whole = self.session.read(cx).selected_devices().count() < 2;
+        if self.session.update(cx, edit) {
+            audio::play(Sound::Place, cx);
+            if whole {
+                self.fit(cx);
+            }
+        }
+    }
+
     /// Deletes the selection. In the editor, the person first sees what rests on it.
     fn delete(&mut self, cx: &mut Context<Self>) {
         let ask = self.chrome;
@@ -1537,8 +1554,10 @@ impl Render for Canvas {
                     ToggleLock => edit(Session::toggle_lock, Sound::Toggle);
                     BringToFront => edit(|s, cx| s.restack(true, cx), Sound::Press);
                     SendToBack => edit(|s, cx| s.restack(false, cx), Sound::Press);
-                    TidyUp => edit(Session::tidy, Sound::Place);
-                    ArrangeInRows => edit(Session::lay_out, Sound::Place);
+                    TidyUp => |this: &mut Self, cx: &mut Context<Self>| this.rearrange(Session::tidy, cx);
+                    ArrangeInRows => |this: &mut Self, cx: &mut Context<Self>| {
+                        this.rearrange(Session::lay_out, cx);
+                    };
                     AlignLeft => edit(|s, cx| s.align(Edge::Left, cx), Sound::Snap);
                     AlignCentre => edit(|s, cx| s.align(Edge::Centre, cx), Sound::Snap);
                     AlignRight => edit(|s, cx| s.align(Edge::Right, cx), Sound::Snap);

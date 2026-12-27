@@ -23,6 +23,8 @@ use crate::{
 const QUIET: Duration = Duration::from_secs(1);
 /// …and at least this often while editing goes on without a pause.
 const LONGEST: Duration = Duration::from_secs(10);
+/// How long until it is tried again when the work could not be kept.
+const AGAIN: Duration = Duration::from_secs(10);
 /// How often an automatic version is kept while the design is being changed.
 const VERSION_EVERY: Duration = Duration::from_secs(10 * 60);
 
@@ -44,6 +46,9 @@ pub struct StateChanged;
 /// The project is protected now, but damaged catalogues from before may still hold
 /// some of it unprotected.
 pub struct OldCopies;
+
+/// Work that could not be kept is safe now.
+pub struct Kept;
 
 /// The file was in an older format, or was repaired to open. As it was, it is kept here.
 pub struct OriginalKept(pub PathBuf);
@@ -85,6 +90,8 @@ pub struct Project {
     pub recovered: bool,
     pub repairs: Option<String>,
     unkept_since: Option<Instant>,
+    /// The last try to keep the work where a crash cannot lose it came to nothing.
+    unkept: bool,
     keeping: Task<()>,
     last_version: Instant,
     /// The design as its file had it, until the first save here has kept it.
@@ -97,6 +104,7 @@ pub struct Project {
 impl EventEmitter<StateChanged> for Project {}
 impl EventEmitter<OldCopies> for Project {}
 impl EventEmitter<OriginalKept> for Project {}
+impl EventEmitter<Kept> for Project {}
 
 impl Project {
     /// Takes over a project opened with [`open`]. Work that was not saved last time
@@ -136,6 +144,7 @@ impl Project {
             recovered,
             repairs: opened.repairs,
             unkept_since: (unsaved && !recovered).then(Instant::now),
+            unkept: false,
             keeping: Task::ready(()),
             last_version: cx.background_executor().now(),
             opened: before,
@@ -201,6 +210,11 @@ impl Project {
         &self.id
     }
 
+    /// Whether the last changes are only in this window, and nowhere they are safe.
+    pub fn is_unkept(&self) -> bool {
+        self.unkept
+    }
+
     pub fn state(&self) -> &SaveState {
         &self.state
     }
@@ -229,7 +243,7 @@ impl Project {
 
     /// Stores the current design where a crash cannot lose it.
     pub fn keep(&mut self, cx: &mut Context<Self>) {
-        let kept = self.kept(cx);
+        let kept = self.keep_now(cx);
         cx.spawn(async move |this, cx| {
             if let Err(error) = kept.await {
                 let _ = this.update(cx, |this, cx| {
@@ -241,9 +255,29 @@ impl Project {
         .detach();
     }
 
-    /// Stores the current design, and says when it is safe.
+    /// Stores the current design, and says when it is safe. If it cannot be, it is tried again
+    /// after a while: the disk may have room by then.
     pub fn keep_now(&mut self, cx: &mut Context<Self>) -> Task<Result<(), Error>> {
-        self.kept(cx)
+        let kept = self.kept(cx);
+        cx.spawn(async move |this, cx| {
+            let kept = kept.await;
+            let _ = this.update(cx, |this, cx| {
+                let was = std::mem::replace(&mut this.unkept, kept.is_err());
+                if this.unkept {
+                    this.keeping = cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(AGAIN).await;
+                        let _ = this.update(cx, |this, cx| this.keep(cx));
+                    });
+                } else if was {
+                    if matches!(this.state, SaveState::Failed(_)) {
+                        let unsaved = this.session.read(cx).has_unsaved_changes();
+                        this.set_state(if unsaved { SaveState::Unsaved } else { SaveState::Saved }, cx);
+                    }
+                    cx.emit(Kept);
+                }
+            });
+            kept
+        })
     }
 
     fn kept(&mut self, cx: &App) -> Task<Result<(), Error>> {
