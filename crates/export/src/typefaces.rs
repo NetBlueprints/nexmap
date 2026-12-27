@@ -39,6 +39,11 @@ fn has(db: &fontdb::Database, face: fontdb::ID, c: char) -> bool {
     there.flatten().is_some()
 }
 
+/// A font that claims every letter there is and draws a box for each. macOS has one.
+fn is_last_resort(family: &str) -> bool {
+    family.to_lowercase().replace([' ', '.', '-'], "").starts_with("lastresort")
+}
+
 /// The typeface of the system that suits a letter best, found once for each letter.
 fn choose(c: char, font: Font) -> Option<fontdb::ID> {
     type Chosen = HashMap<(char, u16), Option<fontdb::ID>>;
@@ -53,6 +58,8 @@ fn choose(c: char, font: Font) -> Option<fontdb::ID> {
         let name = family(face);
         let plain = |word: &str| !name.contains(word);
         (
+            // Fonts whose name begins with a dot are for the system's own use.
+            name.starts_with('.'),
             // Neither a letter in the style of an emoji, nor the other way round.
             name.contains("Emoji") != is_emoji(c),
             face.style != fontdb::Style::Normal,
@@ -65,7 +72,10 @@ fn choose(c: char, font: Font) -> Option<fontdb::ID> {
             name.to_owned(),
         )
     };
-    let found = db.faces().filter(|face| has(&db, face.id, c)).min_by_key(|face| rank(face));
+    let found = db
+        .faces()
+        .filter(|face| !is_last_resort(family(face)) && has(&db, face.id, c))
+        .min_by_key(|face| rank(face));
     let found = found.map(|face| face.id);
     chosen.lock().unwrap_or_else(PoisonError::into_inner).insert((c, font.weight()), found);
     found
@@ -134,8 +144,22 @@ fn set(text: &str, from_right: bool) -> String {
     shown.graphemes(true).rev().flat_map(|letter| letter.chars().map(turned)).collect()
 }
 
+/// Whether the letters of a family are coloured shapes laid over each other, as the emoji of
+/// Windows are. They have shades and cut-outs that plain outlines cannot show.
+pub(crate) fn in_shapes(family: &str) -> bool {
+    let db = fonts::database(false);
+    let face = db.faces().find(|face| self::family(face) == family).map(|face| face.id);
+    let tables = face.and_then(|id| {
+        db.with_face_data(id, |data, index| {
+            let face = ttf_parser::Face::parse(data, index).ok()?;
+            Some(face.tables().colr.is_some() || face.tables().svg.is_some())
+        })
+    });
+    tables.flatten().unwrap_or(false)
+}
+
 /// How wide a text comes out that is in one typeface.
-fn width(text: &Text) -> f64 {
+pub(crate) fn width(text: &Text) -> f64 {
     type Widths = HashMap<(Font, Option<Arc<str>>, String), f64>;
     static WIDTHS: OnceLock<Mutex<Widths>> = OnceLock::new();
     if text.family.is_none() {
@@ -228,6 +252,14 @@ pub(crate) fn split_all(items: Vec<Item>) -> Vec<Item> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_font_of_boxes_is_never_chosen() {
+        for name in ["LastResort", ".LastResort", "Last Resort", "Last Resort High-Efficiency"] {
+            assert!(super::is_last_resort(name), "{name}");
+        }
+        assert!(!super::is_last_resort("Arial Hebrew"));
+    }
+
     use super::*;
 
     const MIXED: [&str; 7] = [
