@@ -280,6 +280,7 @@ impl Table {
                     kilowatts(list.watts),
                     list.weight_kg
                 ));
+                let priced = list.priced > 0;
                 let small = list.modules.iter().map(|(name, count)| (name.clone(), "Module", *count));
                 let cables = list.cables.iter().map(|c| {
                     let name = match c.length_ft {
@@ -294,7 +295,8 @@ impl Table {
                     .chain(cables)
                     .map(|(name, kind, count)| {
                         let none = || "–".to_owned();
-                        plain(vec![count.to_string(), name, kind.to_owned(), none(), none(), none()])
+                        let price = if priced { none() } else { String::new() };
+                        plain(vec![count.to_string(), name, kind.to_owned(), none(), none(), price])
                     })
                     .collect();
                 (
@@ -319,7 +321,11 @@ impl Table {
                                 } else {
                                     "–".into()
                                 },
-                                r.price_usd.map_or("–".into(), |p| format!("${p:.0}")),
+                                match r.price_usd {
+                                    Some(price) => format!("${price:.0}"),
+                                    None if priced => "–".into(),
+                                    None => String::new(),
+                                },
                             ])
                         })
                         .chain(small)
@@ -337,8 +343,8 @@ impl Table {
         if alone && table.columns.first().is_some_and(|c| c.name == "Rack") {
             table.leave_out(0);
         }
-        // Most racks have no modules, and many no managers. The room goes to the rest.
-        for name in ["Modules", "Runs through"] {
+        // Most racks have no modules, and many no managers or prices. The room goes to the rest.
+        for name in ["Modules", "Runs through", "Price"] {
             let at = table.columns.iter().position(|c| c.name == name);
             let blank = |i: usize| table.rows.iter().all(|r| r.cells.get(i).is_none_or(|c| c.is_empty()));
             if let Some(at) = at.filter(|i| !table.rows.is_empty() && blank(*i)) {

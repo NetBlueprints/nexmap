@@ -462,6 +462,24 @@ fn the_tour_of_the_racks_waits_for_the_hands_and_leaves_the_list_free(cx: &mut T
     assert!(!card.intersects(&list), "{card:?} covers {list:?}");
 }
 
+#[gpui_kit::test]
+fn no_tour_begins_over_a_window_in_use(cx: &mut TestAppContext) {
+    let (bench, cx) = open_as(cx, true, |_| {});
+    press(cx, "enter enter enter");
+    let row = rooms::room("home-lab").unwrap().document(Default::default());
+    cx.update(|window, cx| {
+        bench.shell.update(cx, |s, cx| s.create_as(row, Some(nexmap_app::start::Making::Racks), window, cx))
+    });
+    settle(cx);
+    cx.update(|window, cx| window.dispatch_action(Box::new(nexmap_app::rack::AddRack), cx));
+    settle(cx);
+    wait(cx, 5_000);
+    assert!(bench.card(cx).is_none(), "a rack is being chosen");
+    press(cx, "escape");
+    wait(cx, 1_000);
+    assert_eq!(bench.card(cx).unwrap().read_with(cx, |c, _| c.tour().key), RACKS.key);
+}
+
 /// A screen of 1280 by 800 with a scale of 150%, less the bar of the desktop.
 #[gpui_kit::test]
 fn the_first_questions_fit_a_small_screen(cx: &mut TestAppContext) {

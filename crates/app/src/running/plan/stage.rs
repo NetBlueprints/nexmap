@@ -10,6 +10,7 @@ use super::{
     view::{Plan, PlanEvent, Tool},
 };
 use crate::audio::{self, Sound};
+use crate::running::{Turned, turned};
 
 pub const MOST: f32 = 3.;
 pub const LEAST: f32 = 0.05;
@@ -99,6 +100,23 @@ impl Plan {
         self.eye = Eye { scale, at: (at.0 - on.0 * scale, at.1 - on.1 * scale) };
         (self.fits, self.near) = (false, None);
         cx.notify();
+    }
+
+    /// Goes closer, or moves, as on the diagram.
+    fn scroll(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
+        match turned(event, cx) {
+            Turned::Closer(by) => self.zoom(by, Some(self.local(event.position)), cx),
+            Turned::Along(dx, dy) => {
+                self.eye.at = (self.eye.at.0 + dx, self.eye.at.1 + dy);
+                (self.fits, self.near) = (false, None);
+                cx.notify();
+            }
+        }
+    }
+
+    /// How close the drawing is, in percent.
+    pub fn closeness(&self) -> SharedString {
+        format!("{:.0}%", self.eye.scale * 100.).into()
     }
 
     pub(super) fn fit(&mut self, cx: &mut Context<Self>) {
@@ -463,15 +481,7 @@ impl Plan {
                         }),
                     )
                     .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
-                        let by = event.delta.pixel_delta(px(20.));
-                        if event.modifiers.shift {
-                            let by = f32::from(by.x) + f32::from(by.y);
-                            this.eye.at.0 += by;
-                            (this.fits, this.near) = (false, None);
-                            return cx.notify();
-                        }
-                        let at = this.local(event.position);
-                        this.zoom((f32::from(by.y) * 0.004).exp(), Some(at), cx);
+                        this.scroll(event, cx);
                     }))
                     .on_drop(cx.listener(|this, carried: &Carried, window, cx| {
                         this.dropped(carried, window.mouse_position(), cx);
@@ -482,11 +492,17 @@ impl Plan {
                             {
                                 let this = this.clone();
                                 move |bounds, _, cx| {
-                                    this.update(cx, |this, _| {
+                                    let again = this.clone();
+                                    this.update(cx, |this, cx| {
                                         this.origin = bounds.origin;
                                         this.size = (bounds.size.width.into(), bounds.size.height.into());
                                         if this.fits {
+                                            let before = this.eye.scale;
                                             this.eye = this.fitted();
+                                            // How close it is stands in the corner, and that is drawn.
+                                            if before != this.eye.scale {
+                                                cx.defer(move |cx| again.update(cx, |_, cx| cx.notify()));
+                                            }
                                         }
                                         if std::mem::take(&mut this.follow) {
                                             this.bring_into_sight();

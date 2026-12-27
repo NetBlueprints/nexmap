@@ -481,7 +481,7 @@ impl Workbench {
         let text = |t: &Option<String>| t.clone().unwrap_or_default();
         let devices = document.devices.iter().map(|d| Choice {
             key: d.id.to_string().into(),
-            icon: art(&d.device_type).icon(),
+            icon: Some(art(&d.device_type).icon()),
             title: display_name(d).to_owned().into(),
             detail: text(&d.management_ip).into(),
             also: format!(
@@ -499,7 +499,7 @@ impl Workbench {
         let links = document.links.iter().filter_map(|l| {
             Some(Choice {
                 key: l.id.to_string().into(),
-                icon: Icon::Link,
+                icon: Some(Icon::Link),
                 title: l.name.clone().filter(|n| !n.is_empty())?.into(),
                 detail: text(&l.bandwidth).into(),
                 also: String::new(),

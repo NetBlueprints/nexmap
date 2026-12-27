@@ -304,6 +304,9 @@ pub fn power_sources(document: &Document, scope: RackScope) -> Export {
     file(document, &suffix(document, scope, "power strips"), text)
 }
 
+/// Where the price stands in that list.
+const PRICE: usize = 6;
+
 /// A parts list for ordering, one row for each make and model, with a total, and one for
 /// each kind of module and cable.
 pub fn bill_of_materials(document: &Document, scope: RackScope, unit: LengthUnit) -> Export {
@@ -336,8 +339,8 @@ pub fn bill_of_materials(document: &Document, scope: RackScope, unit: LengthUnit
         small(c.count, &c.name, "Cable", length)
     }));
     let total = match (materials.priced, materials.quantity) {
-        (p, q) if p == q && rows.len() == gear => "Total".to_owned(),
-        (p, q) if p == q => "Total without modules and cables".to_owned(),
+        (p, q) if (p == q || p == 0) && rows.len() == gear => "Total".to_owned(),
+        (p, q) if p == q || p == 0 => "Total without modules and cables".to_owned(),
         // A sum of some prices must not pass for the cost of everything.
         (p, q) => format!("Total ({p} of {q} units have a price)"),
     };
@@ -352,7 +355,14 @@ pub fn bill_of_materials(document: &Document, scope: RackScope, unit: LengthUnit
         String::new(),
     ]);
     let length = format!("length_{}", unit.short());
-    let titles = ["quantity", "vendor", "model", "type", "watts", "weight_kg", "price_usd", &length];
+    let mut titles = vec!["quantity", "vendor", "model", "type", "watts", "weight_kg", "price_usd", &length];
+    // Hardly any design has prices, and then an empty column only asks for them.
+    if materials.priced == 0 {
+        titles.remove(PRICE);
+        for row in &mut rows {
+            row.remove(PRICE);
+        }
+    }
     file(document, &suffix(document, scope, "bill of materials"), table(&titles, borrow(&rows)))
 }
 
@@ -421,6 +431,16 @@ mod tests {
         assert!(text(power_sources(&d, RackScope::All)).contains("16 A × 230 V"));
         let bom = text(bill_of_materials(&d, RackScope::All, LengthUnit::Metres));
         assert!(bom.lines().last().unwrap().contains("units have a price"), "{bom}");
+        assert!(bom.contains(",price_usd,"));
+        let ids: Vec<_> = d.devices.ids().cloned().collect();
+        let mut free = d.clone();
+        for id in ids {
+            free.devices.update(id.as_str(), |d| d.price_usd = None);
+        }
+        let bom = text(bill_of_materials(&free, RackScope::All, LengthUnit::Metres));
+        assert!(!bom.contains("price"), "a column nothing fills: {bom}");
+        let cells = |line: &str| line.split(',').count();
+        assert!(bom.lines().last().unwrap().contains("Total") && bom.lines().next().map(cells) == Some(7));
     }
 
     #[test]

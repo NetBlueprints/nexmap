@@ -979,6 +979,39 @@ fn a_compose_file_brought_to_import_goes_to_its_own_window(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
+fn the_wheel_does_the_same_over_the_plan_as_over_the_diagram(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, examples::home());
+    bench.shell.update_in(cx, |s, window, cx| s.turn_to(Side::Services, window, cx));
+    settle(cx);
+    let close = |cx: &mut VisualTestContext| {
+        let close = bench.plan(cx).read_with(cx, |p, _| p.closeness());
+        // What stands in the corner is always true.
+        assert!(bounds(cx, format!("plan-closeness-{close}").leak()).is_some(), "{close}");
+        close
+    };
+    let turn = |held: bool, cx: &mut VisualTestContext| {
+        let position = bounds(cx, "plan-stage").unwrap().center();
+        let delta = gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-60.)));
+        let modifiers = Modifiers { control: held, ..Modifiers::default() };
+        cx.simulate_event(gpui_kit::ScrollEvent { position, delta, modifiers, ..Default::default() });
+        settle(cx);
+    };
+    let name = bench.plan(cx).read_with(cx, |p, _| p.design().things[0].name.to_string());
+    let (all, before) = (close(cx), bench.at(cx, &name));
+    turn(false, cx);
+    assert_eq!(close(cx), all, "it moves");
+    assert_eq!(bench.at(cx, &name).y, before.y - px(60.));
+    turn(true, cx);
+    assert_ne!(close(cx), all, "with the key it zooms");
+    cx.update(|window, cx| window.click("plan-fit", cx));
+    settle(cx);
+    assert_eq!(close(cx), all);
+    cx.update(|_, cx| nexmap_app::settings::change(cx, |s| s.wheel = nexmap_app::settings::Wheel::Zooms));
+    turn(false, cx);
+    assert_ne!(close(cx), all, "as it was chosen");
+}
+
+#[gpui_kit::test]
 fn a_compose_file_can_be_dropped_on_the_field(cx: &mut TestAppContext) {
     let (bench, cx) = open(cx, lab(&[(DeviceType::Server, "dock", "192.0.2.10")]));
     bench.shell.update_in(cx, |s, window, cx| s.turn_to(Side::Services, window, cx));

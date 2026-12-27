@@ -9,7 +9,7 @@ mod typing;
 mod view;
 
 use gpui_kit::{
-    App, Div, InteractiveElement as _, IntoElement as _, ParentElement as _, Role, Stateful,
+    App, Div, InteractiveElement as _, IntoElement as _, ParentElement as _, Role, ScrollEvent, Stateful,
     StatefulInteractiveElement as _, Styled as _, Window, actions, px,
 };
 use nexmap_art::Icon;
@@ -23,7 +23,25 @@ use crate::{
     home::pieces::{segment, segments},
     keys,
     motion::Mark,
+    settings,
 };
+
+/// What turning the wheel over a view does, as it is chosen in Settings.
+enum Turned {
+    Closer(f32),
+    Along(f32, f32),
+}
+
+fn turned(event: &ScrollEvent, cx: &App) -> Turned {
+    let by = event.delta.pixel_delta(px(20.));
+    let (dx, dy) = (f32::from(by.x), f32::from(by.y));
+    let held = event.modifiers.secondary(cx) || event.modifiers.control;
+    settings::with(cx, |s| match () {
+        () if s.wheel_zooms(held) => Turned::Closer(s.zoom_factor(dy.into()) as f32),
+        () if event.modifiers.shift => Turned::Along(dx + dy, 0.),
+        () => Turned::Along(dx, dy),
+    })
+}
 
 /// What people call this side of a design. It is written in one place, with the names of the
 /// other sides, so that it can be changed at once. The guide takes it from here too.

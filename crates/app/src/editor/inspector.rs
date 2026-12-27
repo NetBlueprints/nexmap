@@ -28,7 +28,7 @@ use super::{
     fields::{self, Field, Pick, choice, icon_button},
     hardware::{HARDWARE, Hardware},
     ink::{CHOICES, Ink, vlan_ink},
-    library::{art, described, look},
+    library::{self, art, described, look},
     offers::offers,
     ports::port_path,
     rule_notes::RuleNotes,
@@ -595,8 +595,13 @@ impl Inspector {
     }
 
     fn type_choice(&self, ids: &[Id], cx: &App) -> Div {
-        let picks =
-            DeviceType::ALL.iter().map(|k| Pick::new(k.as_str().to_owned(), art(k).label())).collect();
+        let picks = library::device_types()
+            .map(|(kind, icon, name, also)| Pick {
+                icon: Some(icon),
+                also: also.into(),
+                ..Pick::new(kind.as_str().to_owned(), name)
+            })
+            .collect();
         self.device_choice(
             "type",
             "Type",

@@ -25,6 +25,7 @@ use super::{
     super::{self as act, Face, faces, plan::Pictures},
     paint::{self, Eye, Places, Scene},
 };
+use crate::running::{Turned, turned};
 use crate::{
     assets::icon,
     audio::{self, Sound},
@@ -364,15 +365,15 @@ impl SheetView {
         cx.notify();
     }
 
-    /// As the wheel does on any page: down it, or closer with the key for that.
+    /// Along the page or closer to it, as on the diagram.
     pub fn scroll(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
-        let by = event.delta.pixel_delta(px(20.));
-        let (dx, dy) = (f32::from(by.x), f32::from(by.y));
-        if event.modifiers.secondary(cx) || event.modifiers.control {
-            let p = event.position - self.origin;
-            return self.zoom((dy * 0.004).exp(), Some((p.x.into(), p.y.into())), cx);
+        match turned(event, cx) {
+            Turned::Closer(by) => {
+                let p = event.position - self.origin;
+                self.zoom(by, Some((p.x.into(), p.y.into())), cx);
+            }
+            Turned::Along(dx, dy) => self.move_by(dx, dy, cx),
         }
-        if event.modifiers.shift { self.move_by(dx + dy, 0., cx) } else { self.move_by(dx, dy, cx) }
     }
 
     fn go_to_page(&mut self, page: usize, cx: &mut Context<Self>) {

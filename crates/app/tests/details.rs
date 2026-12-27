@@ -225,6 +225,31 @@ fn formatting_is_given_with_the_buttons_and_the_keys(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_type_is_found_by_typing_part_of_its_name(cx: &mut TestAppContext) {
+    let (_, session, cx) = bench(noted(), cx);
+    select(&session, "sw", cx);
+    let kind = |cx: &mut VisualTestContext| {
+        session.read_with(cx, |s, _| s.document().devices.get("sw").unwrap().device_type.clone())
+    };
+    press_button(cx, "type");
+    cx.simulate_input("rou");
+    press(cx, "enter");
+    assert_eq!(kind(cx), DeviceType::Router);
+    // Escape leaves it as it is, and the list begins at what is chosen now.
+    press_button(cx, "type");
+    press(cx, "escape");
+    assert_eq!(kind(cx), DeviceType::Router);
+    press_button(cx, "type");
+    press(cx, "enter");
+    assert_eq!(kind(cx), DeviceType::Router);
+    // Another word for it does as well.
+    press_button(cx, "type");
+    cx.simulate_input("wifi");
+    press(cx, "enter");
+    assert_eq!(kind(cx), DeviceType::AccessPoint);
+}
+
+#[gpui_kit::test]
 fn a_description_is_kept_as_plain_safe_html(cx: &mut TestAppContext) {
     let mut document = noted();
     let hostile = "<p>Core <b>switch</b></p><img src=x onerror=alert(1)>";

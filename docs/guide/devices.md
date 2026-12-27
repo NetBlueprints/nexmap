@@ -36,7 +36,7 @@ Select it. The inspector shows what NexMap knows, in sections. Click a section's
 | Section | Field | What it is for |
 | --- | --- | --- |
 | Identity | **Name** | Shown under the device and in every list. |
-| | **Type**, **Look** | What it is, and how it is drawn. |
+| | **Type**, **Look** | What it is, and how it is drawn. Type part of the name, such as **rou**, to find a type. |
 | | **Hardware** | Models NexMap knows. Choosing one fills in the rest. |
 | | **Vendor**, **Model** | Who makes it. The vendor also decides the [starter configuration](device-configs.md). |
 | | **Role** | What it is for, such as `core` or `guest`. [Rules](rules.md) go by it. |

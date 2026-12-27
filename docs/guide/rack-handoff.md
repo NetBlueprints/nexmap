@@ -33,7 +33,7 @@ Choose **Schedules** at the bottom right, or one of these commands:
 
 **This rack**, **This room** and **All racks** decide how much is listed. In a project with a diagram, **Cords** and **Strips** stand for the two power lists. If there are cables of several kinds, **Every kind** picks one. Click a line to go to what it is about. The arrow at the right exports the list you see.
 
-A project from elsewhere may have prices for its gear. **Materials** adds them up, and says how many items have one. The app has no field to type a price.
+A project from elsewhere may have prices for its gear. **Materials** adds them up, and says how many items have one. The app has no field to type a price, and without one the list has no column for it.
 
 ## Drawings to print
 

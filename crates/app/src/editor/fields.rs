@@ -1,7 +1,10 @@
 //! One value of the design as something to read, check and type into. The
 //! inspector and the tables both use these, so a field behaves the same everywhere.
 
-use std::hash::{DefaultHasher, Hash, Hasher};
+use std::{
+    hash::{DefaultHasher, Hash, Hasher},
+    rc::Rc,
+};
 
 use gpui_kit::{
     component::{
@@ -21,7 +24,10 @@ use nexmap_model::{
 
 use nexmap_running::typed;
 
-use super::session::{Event, Session};
+use super::{
+    picker::{Choice, Picker, PickerEvent},
+    session::{Event, Session},
+};
 use crate::{
     secrets,
     theme::{MONO, Signal},
@@ -1001,13 +1007,19 @@ fn framed(
 pub struct Pick {
     pub key: SharedString,
     pub label: SharedString,
+    pub icon: Option<nexmap_art::Icon>,
+    /// Other words that find it in a long list.
+    pub also: SharedString,
 }
 
 impl Pick {
     pub fn new(key: impl Into<SharedString>, label: impl Into<SharedString>) -> Self {
-        Self { key: key.into(), label: label.into() }
+        Self { key: key.into(), label: label.into(), icon: None, also: "".into() }
     }
 }
+
+/// More choices than this are found by typing.
+const SHORT: usize = 12;
 
 /// A named button that opens a menu of choices. `now` is the key of the present
 /// choice, or `None` when several things differ.
@@ -1035,13 +1047,14 @@ pub fn chooser(
     now: Option<SharedString>,
     picks: Vec<Pick>,
     choose: impl Fn(&SharedString, &mut Window, &mut App) + Clone + 'static,
-) -> impl IntoElement {
+) -> AnyElement {
     let shown = match &now {
         None => "They differ".into(),
         Some(key) => picks.iter().find(|p| p.key == *key).map_or_else(|| key.clone(), |p| p.label.clone()),
     };
     let shown = if shown.is_empty() { "Not set".into() } else { shown };
-    Button::new(id)
+    let id = id.into();
+    let button = Button::new(id.clone())
         .outline()
         .small()
         .w_full()
@@ -1049,7 +1062,11 @@ pub fn chooser(
         .label(shown.clone())
         .dropdown_caret(true)
         .accessibility_label(format!("{label}: {shown}"))
-        .disabled(picks.is_empty())
+        .disabled(picks.is_empty());
+    if picks.len() > SHORT {
+        return LongChooser { id, button, now, picks, choose: Rc::new(choose) }.into_any_element();
+    }
+    button
         .dropdown_menu(move |menu, _, _| {
             let menu = menu.min_w(px(180.)).max_h(px(320.)).scrollable(picks.len() > 9);
             picks.iter().fold(menu, |menu, pick| {
@@ -1061,6 +1078,76 @@ pub fn chooser(
                 )
             })
         })
+        .into_any_element()
+}
+
+type Choose = Rc<dyn Fn(&SharedString, &mut Window, &mut App)>;
+
+/// The same button over a list to type in.
+#[derive(IntoElement)]
+struct LongChooser {
+    id: ElementId,
+    button: Button,
+    now: Option<SharedString>,
+    picks: Vec<Pick>,
+    choose: Choose,
+}
+
+impl RenderOnce for LongChooser {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Self { id, button, now, picks, choose } = self;
+        let open = window.use_keyed_state(id, cx, |_, _| None::<(Entity<Picker>, Subscription)>);
+        let list = open.read(cx).as_ref().map(|(picker, _)| {
+            deferred(
+                anchored()
+                    .anchor(Anchor::TopLeft)
+                    .snap_to_window_with_margin(px(8.))
+                    .child(div().pt(px(4.)).child(picker.clone())),
+            )
+            .with_priority(1)
+        });
+        div()
+            .relative()
+            .w_full()
+            .child(button.on_click(move |_, window, cx| {
+                let choices = picks
+                    .iter()
+                    .map(|pick| Choice {
+                        key: pick.key.clone(),
+                        icon: pick.icon,
+                        title: pick.label.clone(),
+                        detail: "".into(),
+                        also: pick.also.to_lowercase(),
+                        deep: false,
+                    })
+                    .collect();
+                let now = now.clone().unwrap_or_default();
+                let picker = cx.new(|cx| {
+                    Picker::new(choices, "Type to find it", "Nothing here is called that.", window, cx)
+                        .starting_at(&now)
+                });
+                let before = window.focused(cx);
+                picker.update(cx, |picker, cx| picker.focus(window, cx));
+                let (choose, shut) = (choose.clone(), open.downgrade());
+                let heard = window.subscribe(&picker, cx, move |_, event: &PickerEvent, window, cx| {
+                    if let Some(before) = &before {
+                        before.focus(window, cx);
+                    }
+                    let _ = shut.update(cx, |open, cx| {
+                        *open = None;
+                        cx.notify();
+                    });
+                    if let PickerEvent::Picked(key) = event {
+                        choose(key, window, cx);
+                    }
+                });
+                open.update(cx, |open, cx| {
+                    *open = Some((picker, heard));
+                    cx.notify();
+                });
+            }))
+            .child(div().absolute().top_full().left_0().children(list))
+    }
 }
 
 /// A small quiet icon button, with its name for the tooltip and screen readers.

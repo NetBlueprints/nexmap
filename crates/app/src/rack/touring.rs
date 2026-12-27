@@ -13,6 +13,16 @@ impl RackDesigner {
         self.placing.is_some() || !matches!(self.gesture, Gesture::None | Gesture::Press { .. })
     }
 
+    /// A question, a list or a menu of this side stands over the racks.
+    pub(crate) fn has_a_window(&self) -> bool {
+        self.dialog.is_some()
+            || self.popup.is_some()
+            || self.schedule.is_some()
+            || self.asking.is_some()
+            || self.renaming.is_some()
+            || self.writing.is_some()
+    }
+
     pub(crate) fn key_is_open(&self) -> bool {
         self.key_shows()
     }

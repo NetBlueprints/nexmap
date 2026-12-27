@@ -357,7 +357,7 @@ impl Panel {
             .iter()
             .map(|d| Choice {
                 key: d.id.to_string().into(),
-                icon: art(&d.device_type).icon(),
+                icon: Some(art(&d.device_type).icon()),
                 title: display_name(d).to_owned().into(),
                 detail: d.management_ip.clone().unwrap_or_default().into(),
                 deep: false,

@@ -39,6 +39,7 @@ use super::{
     super::{self as act, Face, faces},
     paint::{self, Eye, Kept, View},
 };
+use crate::running::{Turned, turned};
 use crate::{
     assets::icon,
     audio::{self, Sound},
@@ -187,11 +188,17 @@ impl Rooms {
         self.at
     }
 
-    /// Goes closer, as the wheel does.
+    /// Goes closer, or moves, as on the diagram.
     pub fn scroll(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
-        let by: f32 = event.delta.pixel_delta(px(20.)).y.into();
-        let at = self.local(event.position);
-        self.zoom((by * 0.004).exp(), Some(at), cx);
+        match turned(event, cx) {
+            Turned::Closer(by) => self.zoom(by, Some(self.local(event.position)), cx),
+            Turned::Along(dx, dy) => {
+                self.eye.at = (self.eye.at.0 + dx, self.eye.at.1 + dy);
+                (self.fits, self.near) = (false, None);
+                self.moved = Some(Instant::now());
+                cx.notify();
+            }
+        }
     }
 
     /// Reads the design again if it has changed. What was happening has not, then: with
@@ -676,11 +683,17 @@ impl Rooms {
                     {
                         let this = this.clone();
                         move |bounds, _, cx| {
-                            this.update(cx, |this, _| {
+                            let again = this.clone();
+                            this.update(cx, |this, cx| {
                                 this.origin = bounds.origin;
                                 this.size = (bounds.size.width.into(), bounds.size.height.into());
                                 if this.fits {
+                                    let before = this.eye.scale;
                                     this.eye = this.fitted();
+                                    // How close it is stands in the corner, and that is drawn already.
+                                    if before != this.eye.scale {
+                                        cx.defer(move |cx| again.update(cx, |_, cx| cx.notify()));
+                                    }
                                 }
                                 if this.eye.scale > 2.2
                                     && this.fine.is_none()

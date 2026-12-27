@@ -25,6 +25,9 @@ const PAUSE: Duration = Duration::from_millis(900);
 /// The same while gear waits to be put in the rack. Whoever is doing that comes first.
 const PLACING: Duration = Duration::from_secs(6);
 
+/// What has a use for the keyboard of its own.
+const DEEPER: [&str; 4] = ["Input", "PopupMenu", "Overlay", "Dialog"];
+
 /// The tour that is going on, or about to.
 #[derive(Default)]
 pub(crate) struct Touring {
@@ -48,7 +51,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Option<Entity<TourCard>> {
         super::turn(cx);
-        if self.front.touring.due && !self.is_covered() && !self.is_busy(window, cx) {
+        if self.front.touring.due && !self.is_in_use(window, cx) {
             self.front.touring.due = false;
             if let Some(tour) = self.tour_wanted(cx) {
                 motion::next_in(window, cx, |this, window, cx| this.begin_tour(tour, window, cx));
@@ -59,6 +62,19 @@ impl Shell {
         let aside = self.leaves_no_room(&card, facts, window, cx);
         card.update(cx, |card, cx| card.follow(facts, aside, cx));
         Some(card)
+    }
+
+    /// The person is in the middle of something: a window, a menu, a field being typed in.
+    fn is_in_use(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let stack = window.context_stack();
+        let typing = stack.iter().any(|c| DEEPER.iter().any(|name| c.contains(name)));
+        let in_racks = match &self.stage {
+            Stage::Design(design) if design.showing == Side::Racks => {
+                design.racks.as_ref().is_some_and(|racks| racks.read(cx).has_a_window())
+            }
+            _ => false,
+        };
+        typing || in_racks || self.is_covered() || self.is_busy(window, cx)
     }
 
     /// Something else is in front, or the person is carrying something past.
@@ -235,9 +251,8 @@ impl Shell {
         match (key.key.as_str(), mods.alt, mods.control || mods.shift || mods.platform) {
             ("enter", true, false) => card.update(cx, |card, cx| card.go(1, cx)),
             ("escape", false, false) => {
-                let deeper = ["Input", "PopupMenu", "Overlay", "Dialog"];
                 let stack = window.context_stack();
-                let in_use = stack.iter().any(|c| deeper.iter().any(|name| c.contains(name)));
+                let in_use = stack.iter().any(|c| DEEPER.iter().any(|name| c.contains(name)));
                 if in_use || self.facts(cx).asking {
                     return false;
                 }

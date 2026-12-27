@@ -306,7 +306,7 @@ impl Kind {
 pub fn choices() -> Vec<Choice> {
     let choice = |group: &'static str, kind: &DeviceType| Choice {
         key: kind.as_str().to_owned().into(),
-        icon: art(kind).icon(),
+        icon: Some(art(kind).icon()),
         title: art(kind).label().into(),
         detail: group.into(),
         also: also(kind).into(),
@@ -315,7 +315,7 @@ pub fn choices() -> Vec<Choice> {
     let kinds = GROUPS.iter().flat_map(|(group, kinds)| kinds.iter().map(|k| choice(group, k)));
     let looks = device_looks().map(|(kind, icon, title, also)| Choice {
         key: format!("{}/{}", kind.device_type.as_str(), kind.look.unwrap_or_default()).into(),
-        icon,
+        icon: Some(icon),
         title: title.into(),
         detail: "".into(),
         also,

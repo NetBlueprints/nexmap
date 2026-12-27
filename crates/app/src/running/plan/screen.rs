@@ -381,10 +381,11 @@ impl Plan {
                 )
                 .child(
                     div()
+                        .debug_selector(|| format!("plan-closeness-{}", self.closeness()))
                         .w(px(42.))
                         .flex()
                         .justify_center()
-                        .child(figures(format!("{:.0}%", self.eye.scale * 100.))),
+                        .child(figures(self.closeness())),
                 )
                 .child(
                     icon_button("plan-in", Icon::ZoomIn, "Larger")

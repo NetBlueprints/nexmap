@@ -12,6 +12,7 @@ use super::{
     paint::{self, Eye, Kept, Scene},
 };
 use crate::editor::sprites::Sprites;
+use crate::running::{Turned, turned};
 
 pub struct PlanSlide {
     design: Design,
@@ -51,15 +52,14 @@ impl PlanSlide {
 
     /// Goes closer, or moves, as the wheel does on the diagram.
     pub fn scroll(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
-        let by = event.delta.pixel_delta(px(20.));
-        if event.modifiers.secondary(cx) || event.modifiers.control {
-            let at: (f32, f32) = (event.position.x.into(), event.position.y.into());
-            let on = self.eye.back(at);
-            let scale = (self.eye.scale * (f32::from(by.y) * 0.004).exp()).clamp(0.05, 4.);
-            self.eye = Eye { scale, at: (at.0 - on.0 * scale, at.1 - on.1 * scale) };
-        } else {
-            self.eye.at.0 += f32::from(by.x);
-            self.eye.at.1 += f32::from(by.y);
+        match turned(event, cx) {
+            Turned::Closer(by) => {
+                let at: (f32, f32) = (event.position.x.into(), event.position.y.into());
+                let on = self.eye.back(at);
+                let scale = (self.eye.scale * by).clamp(0.05, 4.);
+                self.eye = Eye { scale, at: (at.0 - on.0 * scale, at.1 - on.1 * scale) };
+            }
+            Turned::Along(dx, dy) => self.eye.at = (self.eye.at.0 + dx, self.eye.at.1 + dy),
         }
         self.fits = false;
         cx.notify();

@@ -15,7 +15,7 @@ use crate::{assets::icon, theme::MONO};
 
 pub struct Choice {
     pub key: SharedString,
-    pub icon: Icon,
+    pub icon: Option<Icon>,
     pub title: SharedString,
     /// A quieter second part, such as an address.
     pub detail: SharedString,
@@ -80,6 +80,16 @@ impl Picker {
         };
         this.search(cx);
         this
+    }
+
+    /// Opens on what is chosen now, so that it is in sight.
+    pub fn starting_at(mut self, key: &str) -> Self {
+        let at = self.found.iter().position(|i| self.choices.get(*i).is_some_and(|c| c.key == key));
+        if let Some(at) = at {
+            self.at = at;
+            self.scroll.scroll_to_item(at, ScrollStrategy::Center);
+        }
+        self
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -191,7 +201,7 @@ impl Render for Picker {
                                             .aria_selected(here)
                                             .when(here, |el| el.bg(hover))
                                             .hover(|el| el.bg(hover))
-                                            .child(icon(choice.icon).small().text_color(muted))
+                                            .children(choice.icon.map(|i| icon(i).small().text_color(muted)))
                                             .child(div().truncate().child(choice.title.clone()))
                                             .child(
                                                 div()

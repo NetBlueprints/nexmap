@@ -43,7 +43,7 @@ Resetting this section also forgets which [looks](devices.md#choose-a-look) you 
 | **Zoom speed** | 25% to 300% | How far one turn of the wheel goes. |
 | **Reverse zoom** | On, off | Scrolling up zooms out. |
 
-If you use a mouse with a wheel, **Zooms** may suit you better.
+If you use a mouse with a wheel, **Zooms** may suit you better. It is the same on the diagram and in Lifelines.
 
 ## Sound and motion
 

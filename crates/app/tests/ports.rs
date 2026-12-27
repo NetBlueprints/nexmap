@@ -517,7 +517,7 @@ fn a_layout_is_used_saved_and_given_to_others(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_list_of_cables_says_their_kind_and_shows_one_kind(cx: &mut TestAppContext) {
     use nexmap_app::rack::Schedule;
-    let (_, view, cx) = open(design(), cx);
+    let (session, view, cx) = open(design(), cx);
     draw(&view, ("sw", 4), ("srv", 0), cx);
     draw(&view, ("sw", 0), ("srv", 4), cx);
     press(cx, "rack-way-go");
@@ -538,6 +538,17 @@ fn the_list_of_cables_says_their_kind_and_shows_one_kind(cx: &mut TestAppContext
     settle(cx);
     let bought = lines(cx);
     assert!(bought.iter().any(|l| l.starts_with("1, DAC") && l.contains("Cable")), "{bought:?}");
+    // No price is known, so there is no column that asks for one.
+    assert!(bought.iter().any(|l| l.ends_with("Cable, –, –") && !l.ends_with("–, –, –")), "{bought:?}");
+    session.update(cx, |s, cx| {
+        s.edit("Price", cx, |d| {
+            d.devices.update("sw", |d| d.price_usd = Some(90.));
+        })
+    });
+    settle(cx);
+    let bought = lines(cx);
+    assert!(bought.iter().any(|l| l.ends_with("Cable, –, –, –")), "{bought:?}");
+    assert!(bought.iter().any(|l| l.ends_with("$90")), "{bought:?}");
 }
 
 #[gpui_kit::test]
