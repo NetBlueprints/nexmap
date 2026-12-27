@@ -3,7 +3,7 @@
 
 use nexmap_engine::ip::Cidr;
 
-use super::plain::loosen;
+use super::{address, device_word, hardware, host_like, plain::loosen, service_word};
 
 /// Longer than anybody types.
 pub const MOST_LINES: usize = 4000;
@@ -23,6 +23,25 @@ pub struct Line {
     pub port: Option<String>,
     /// It is something to do, and nothing that is there.
     pub is_task: bool,
+    /// Its name is a word that could be said of the line above as well, as "wifi" and "storage".
+    pub is_word: bool,
+    /// It began with "name:", so what stands beside it is said of it.
+    pub is_keyed: bool,
+}
+
+/// A list in parts: its lines, and those that are neither a thing nor said of one, with what they
+/// are. Nothing that somebody typed goes without a trace.
+#[derive(Default)]
+pub struct List {
+    pub lines: Vec<Line>,
+    pub beside: Vec<Beside>,
+}
+
+pub struct Beside {
+    pub at: usize,
+    pub depth: usize,
+    pub text: String,
+    pub what: &'static str,
 }
 
 /// Without the quotation marks around all of it.
@@ -121,6 +140,27 @@ fn key_word(key: &str) -> Option<&'static str> {
         | "ssid" => "",
         _ => return None,
     })
+}
+
+/// Whether "key: value" below a thing says something of it. Many of these words are what people
+/// call things as well: "wifi: access point", "dns: Pi-hole", "storage: NAS". Then the value says
+/// what the thing is, and a property has the form of one.
+fn is_property(key: &str, value: &str) -> bool {
+    let first = value.split([',', ';']).next().unwrap_or_default();
+    let first = unquoted(first);
+    let is_thing = || device_word(&first).is_some() || service_word(&first).is_some();
+    match key.trim().to_lowercase().replace(['_', '-'], " ").as_str() {
+        "gateway" => address(&first).is_some(),
+        "ip" | "address" | "ip address" | "management ip" | "ipv4" => {
+            address(&first).is_some()
+                || matches!(first.to_lowercase().as_str(), "dhcp" | "dynamic" | "static")
+        }
+        "dns" | "dns name" | "domain" => host_like(&first) || address(&first).is_some(),
+        "storage" => !is_thing() && hardware(&first).is_some(),
+        "wifi" | "ssid" | "network" | "subnet" | "range" | "ports" | "port" | "switch port" | "speed"
+        | "memory" | "disk" | "disks" | "graphics" | "gpu" => !is_thing(),
+        _ => true,
+    }
 }
 
 /// Whether a line that begins with it would not be read as a thing of this name.
@@ -285,8 +325,16 @@ fn colon(text: &str) -> Option<usize> {
 }
 
 /// Splits a list into lines with their depth.
-pub fn lines(text: &str) -> Vec<Line> {
+pub fn lines(text: &str) -> List {
     let mut out: Vec<Line> = Vec::new();
+    let mut beside: Vec<Beside> = Vec::new();
+    // What has no word in it, such as a line of dashes, says nothing that could be lost.
+    let mut pass = |at: usize, depth: usize, text: &str, what: &'static str| {
+        let text = text.trim();
+        if text.chars().any(char::is_alphanumeric) {
+            beside.push(Beside { at, depth, text: text.to_owned(), what });
+        }
+    };
     // How far in the lines above are, and whether they are things rather than titles.
     let mut open: Vec<(usize, bool)> = Vec::new();
     let mut columns: Option<Vec<String>> = None;
@@ -297,6 +345,7 @@ pub fn lines(text: &str) -> Vec<Line> {
         let next = || text.lines().skip(at + 1).find(|l| !l.trim().is_empty());
         if bold.is_some_and(|b| !b.contains("**")) && next().is_some_and(|l| !l.starts_with([' ', '\t'])) {
             open.clear();
+            pass(at, 0, bold.unwrap_or_default(), "A title. It is not added.");
             continue;
         }
         let line = line.trim_end().replace("**", "").replace('`', "").replace(['\u{201c}', '\u{201d}'], "\"");
@@ -306,6 +355,7 @@ pub fn lines(text: &str) -> Vec<Line> {
         let (own, inside) = unbulleted(&line);
         if inside.is_empty() || inside.starts_with('#') {
             columns = columns.filter(|_| !inside.is_empty());
+            pass(at, open.iter().filter(|o| o.1 && o.0 < own).count(), inside, "A remark. It is not added.");
             continue;
         }
         let below = open.iter().any(|o| o.1 && o.0 < own);
@@ -313,6 +363,7 @@ pub fn lines(text: &str) -> Vec<Line> {
         let (port, is_task) = plain.as_ref().map_or((None, false), |p| (p.port.clone(), p.is_task));
         if port.is_some() && plain.as_ref().is_some_and(|p| p.text.is_empty()) {
             // Nothing is in it.
+            pass(at, open.iter().filter(|o| o.1 && o.0 < own).count(), inside, "Nothing is in it.");
             continue;
         }
         let inside = plain.as_ref().map_or(inside, |p| p.text.as_str());
@@ -328,6 +379,7 @@ pub fn lines(text: &str) -> Vec<Line> {
             let heads = row.len() > 1 && row.iter().all(|c| c.is_empty() || known(c) || is_other_column(c));
             if heads && row.iter().any(|c| is_name_column(c)) {
                 columns = Some(row.clone());
+                pass(at, 0, &row.join(", "), "The titles of the columns below.");
                 continue;
             }
         }
@@ -337,9 +389,11 @@ pub fn lines(text: &str) -> Vec<Line> {
         let depth = open.iter().filter(|o| o.1).count();
         let split_at = if row.is_none() && !inside.starts_with('"') { colon(inside) } else { None };
         // "ip: 10.0.0.5" below a thing is said of it.
-        if let (Some(i), Some(last)) = (split_at, out.last_mut().filter(|_| depth > 0)) {
+        // Of what it is further in than, and not of what stands beside it.
+        let of = out.iter().rposition(|l| l.depth < depth || l.is_keyed && l.depth == depth);
+        if let (Some(i), Some(last)) = (split_at, of.filter(|_| depth > 0).and_then(|n| out.get_mut(n))) {
             let (key, value) = (&inside[..i], inside[i + 1..].trim());
-            if let Some(word) = key_word(key).filter(|_| !value.is_empty()) {
+            if let Some(word) = key_word(key).filter(|_| !value.is_empty() && is_property(key, value)) {
                 last.said.extend(Some(with_key(word, value)).filter(|t| !t.is_empty()));
                 continue;
             }
@@ -349,6 +403,7 @@ pub fn lines(text: &str) -> Vec<Line> {
         let over = || next().is_some_and(|l| l.len() - l.trim_start().len() > own);
         if is_title(titled) && (titled.len() < inside.len() || over()) {
             open.push((own, false));
+            pass(at, depth, titled, "A title. It is not added.");
             continue;
         }
         open.push((own, true));
@@ -369,8 +424,18 @@ pub fn lines(text: &str) -> Vec<Line> {
             of_row(&row, columns.as_deref())
         } else {
             let (head, rest) = match split_at {
-                // "name: den" in a list of things with keys.
-                Some(i) if is_name_column(&inside[..i]) && i + 1 < inside.len() => (&inside[i + 1..], ""),
+                // "name: den" in a list of things with keys. "host: server" is one of that name.
+                Some(i)
+                    if is_name_column(&inside[..i])
+                        && i + 1 < inside.len()
+                        && !(matches!(
+                            inside[..i].trim().to_lowercase().as_str(),
+                            "host" | "machine" | "vm"
+                        ) && device_word(inside[i + 1..].split(',').next().unwrap_or_default())
+                            .is_some()) =>
+                {
+                    (&inside[i + 1..], "")
+                }
                 Some(i) => (&inside[..i], &inside[i + 1..]),
                 None => (inside, ""),
             };
@@ -385,11 +450,17 @@ pub fn lines(text: &str) -> Vec<Line> {
         let names: Vec<String> = names.into_iter().filter(|n| !n.is_empty()).collect();
         if names.is_empty() {
             open.pop();
+            pass(at, depth, inside, "It has no name, so it is not added.");
             continue;
         }
-        out.push(Line { at, depth, names, quoted, tail, said, port, is_task });
+        let is_word = depth > 0
+            && !quoted
+            && split_at
+                .is_some_and(|i| !inside[i + 1..].trim().is_empty() && key_word(&inside[..i]).is_some());
+        let is_keyed = split_at.is_some_and(|i| is_name_column(&inside[..i]));
+        out.push(Line { at, depth, names, quoted, tail, said, port, is_task, is_word, is_keyed });
     }
-    out
+    List { lines: out, beside }
 }
 
 /// The name in a row, and what the other cells say.

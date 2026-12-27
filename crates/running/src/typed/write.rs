@@ -102,7 +102,7 @@ impl<'a> Book<'a> {
     /// The first way to say something that is read again as just that.
     fn piece(&mut self, out: &mut Vec<String>, want: &Said, ways: &[String]) -> bool {
         let good = |t: &&String| {
-            let whole = read::lines(&format!("x: {t}"));
+            let whole = read::lines(&format!("x: {t}")).lines;
             let one = whole.first().is_some_and(|l| l.said.len() == 1 && l.said[0] == **t);
             one && understand(t, &self.nets) == *want
         };
