@@ -219,7 +219,7 @@ impl ExportWindow {
         }
         let design = this.design.clone();
         let found = cx.background_spawn(async move {
-            design.secrets(Care::Plain).iter().map(|p| p.to_string().into()).collect()
+            design.secrets(Care::Strict).iter().map(|p| p.to_string().into()).collect()
         });
         cx.spawn(async move |this, cx| {
             let found: Vec<SharedString> = found.await;

@@ -100,7 +100,7 @@ fn look_through(text: &str, written: &str, kept: &HashSet<String>) -> (String, V
         let keep = kept.contains(line);
         rows.push(Row {
             key: line.to_owned(),
-            words: format!("Line {}, {}", own.line + 1, own.begins).into(),
+            words: format!("Line {}, {}", own.line + 1, in_quotes(&own.begins)).into(),
             keep,
         });
         if !keep {
@@ -121,6 +121,11 @@ fn look_through(text: &str, written: &str, kept: &HashSet<String>) -> (String, V
     }
     out.push_str(&text[at..]);
     (out, rows)
+}
+
+/// Within quotes the rest goes up to the end of them, and not of the line.
+fn in_quotes(begins: &str) -> String {
+    begins.replace("the rest of the line", "the rest of this text")
 }
 
 impl Panel {
@@ -320,7 +325,7 @@ mod tests {
             "router r1 ip=192.0.2.1  look=dome\nswitch s1 notes=\"Hall, \" ip=192.0.2.2\nap a1 notes=\"password: old7mark\""
         );
         let words: Vec<&str> = rows.iter().map(|r| r.words.as_ref()).collect();
-        assert_eq!(words, ["Line 1, password=…", "Line 2, pw …"]);
+        assert_eq!(words, ["Line 1, password=…", "Line 2, pw … (and the rest of this text)"]);
         assert!(!nextext::parse(&left).has_errors());
         let line = text.lines().nth(1).unwrap();
         assert!(look(&[line]).0.contains("pw Zq7mark"));

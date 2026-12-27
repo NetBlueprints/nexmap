@@ -801,6 +801,52 @@ const PROJECT: &[(&str, Rule)] = &[
     ("units", TextOr("px")),
 ];
 
+/// All the tables above, by what they are of.
+const TABLES: &[(&str, &[(&str, Rule)])] = &[
+    ("layers", LAYER),
+    ("devices", DEVICE),
+    ("devices/hardware", HARDWARE),
+    ("devices/pools", POOL),
+    ("devices/wifi", WIFI),
+    ("mayReach", MAY_REACH),
+    ("devices/parts", PART),
+    ("portLayouts", PORT_LAYOUT),
+    ("devices/interfaces", INTERFACE),
+    ("links", LINK),
+    ("objects", OBJECT),
+    ("objects/text", TEXT),
+    ("objects/shape", SHAPE),
+    ("objects/image", IMAGE),
+    ("vlans", VLAN),
+    ("subnets", SUBNET),
+    ("racks", RACK),
+    ("rackCables", CABLE),
+    ("rackCables/end", PORT),
+    ("locations", LOCATION),
+    ("views", VIEW),
+    ("services", SERVICE),
+    ("services/needs", NEED),
+    ("services/ports", SERVICE_PORT),
+    ("people", PERSON),
+    ("plugs", PLUG),
+    ("customRules", RULE),
+    ("logo", LOGO),
+    ("project", PROJECT),
+];
+
+/// Whether a field names another object, and so holds no words of a person.
+pub(crate) fn is_reference(name: &str) -> bool {
+    matches!(name, "id" | "deviceId" | "ifaceId" | "hiddenLayers" | "keepers" | "teams")
+        || TABLES.iter().flat_map(|t| t.1).any(|(own, rule)| *own == name && matches!(rule, Reference))
+}
+
+/// Every field that holds text, by the table it is in. For tests that must not miss one.
+#[doc(hidden)]
+pub fn text_fields() -> Vec<(&'static str, &'static str)> {
+    let all = TABLES.iter().flat_map(|(table, rules)| rules.iter().map(move |r| (*table, r)));
+    all.filter(|(_, (_, rule))| matches!(rule, Text | TextOr(_))).map(|(t, (name, _))| (t, *name)).collect()
+}
+
 fn apply(fields: &mut Fields, rules: &[(&str, Rule)], tally: &mut Tally) {
     for (name, rule) in rules {
         apply_one(fields, name, *rule, tally);

@@ -46,10 +46,11 @@ fn bulk_is_looked_at_closely() {
     assert_eq!(passes, known);
     let all = samples("blocks");
     let passes: Vec<&str> = all.split("%%\n").filter(|b| holds(&left(b, Care::Strict))).collect();
-    // The first is the mark in a word before it, and a certificate is there to be shown.
-    assert_eq!(passes.len(), 3, "{passes:#?}");
-    assert!(passes[0].starts_with("data: Zq7mark") && passes[1].contains("CERTIFICATE"));
-    assert!(passes[2].contains("password <strong>zebrafinch"));
+    // A quote that is not closed ends with its line. Then the mark in a word before it, and a
+    // certificate, which is there to be shown.
+    assert_eq!(passes.len(), 4, "{passes:#?}");
+    assert!(passes[0].starts_with("password: \"first") && passes[1].starts_with("data: Zq7mark"));
+    assert!(passes[2].contains("CERTIFICATE") && passes[3].contains("password <strong>zebrafinch"));
 }
 
 #[test]
@@ -259,4 +260,103 @@ fn a_row_is_judged_as_a_whole() {
     let told: Vec<String> = own.secrets(Care::Plain).iter().map(ToString::to_string).collect();
     assert_eq!(told, ["Wi-Fi password, notes: Wi-Fi password: …"]);
     assert_eq!(own.without_secrets(Care::Plain).devices.get("nas").unwrap().notes.as_deref(), Some(""));
+}
+
+/// Kinds that a check by somebody else found missing, each written anew here.
+#[test]
+fn more_ways_to_write_one_down() {
+    for (text, keeps) in [
+        ("env:\n  - name: DB_PASSWORD\n    value: Zq7mark\n  - name: TZ\n    value: Europe", "TZ"),
+        ("Server=db1;User ID=shop;Password=Zq7mark;Database=shop", "Database=shop"),
+        ("//nas/media username=films,password=Zq7mark,vers=3.0", "vers=3.0"),
+        ("password=Zq7mark,username=films", "username=films"),
+        ("requirepass Zq7mark\nmaxmemory 2gb", "maxmemory 2gb"),
+        ("docker login reg.example -u films -p Zq7mark", "docker login reg.example -u films"),
+        ("alerts: https://chat.example/api/webhooks/11822/Zq7mark", "https://chat.example"),
+        ("https://api.telegram.example/bot11822:Zq7mark/sendMessage", "https://api.telegram.example"),
+        ("Passwort Fritzbox: Zq7mark", ""),
+        ("Mot de passe wifi: Zq7mark", ""),
+        ("passord: Zq7mark", ""),
+        ("비밀번호: Zq7mark", ""),
+        ("كلمة المرور: Zq7mark", ""),
+        ("| Password | Zq7mark |", ""),
+        ("| Host | nas |\n| Password | Zq7mark |\n| Room | attic |", "attic"),
+        ("vlan 30 guest-pw-Zq7mark", "vlan 30"),
+        ("printer_psk_Zq7mark", ""),
+    ] {
+        let left = left(text, Care::Strict);
+        assert!(!holds(&left) && left.contains(keeps), "{text:?} left {left:?}");
+    }
+    for text in [
+        "Password: LDAP",
+        "Rotate the Wi-Fi password: Q3/2026",
+        "パスワード: 金庫の中",
+        "密码：在保险箱里",
+        "비밀번호: 금고 안에",
+        "Password | Notes",
+        "guest-network-2",
+        "name: password",
+    ] {
+        assert_eq!(secrets(text, Care::Strict), [], "{text}");
+    }
+}
+
+/// The value goes, and what stands after it stays. Nothing on the lines below is touched.
+#[test]
+fn nothing_else_goes_with_it() {
+    let left = |t: &str| left(t, Care::Strict);
+    assert_eq!(left("nas: NAS, password: Zq7mark, 192.0.2.5, 4x 1G"), "nas: NAS, 192.0.2.5, 4x 1G");
+    assert_eq!(left("nas: NAS, pw Zq7mark, 192.0.2.5"), "nas: NAS, 192.0.2.5");
+    assert_eq!(left("ap: password: \"Zq7 mark\" upstairs"), "ap:  upstairs");
+    // Where it ends nobody can say, so the rest goes too, and that is told.
+    let found = secrets("nas: password: Zq7mark for guests", Care::Strict);
+    assert_eq!(found[0].begins, "password: … (and the rest of the line)");
+    let open = "nas: NAS, 192.0.2.5, password: \"Zq7mark\nprinter: printer\nfw: firewall";
+    assert_eq!(left(open), "nas: NAS, 192.0.2.5\nprinter: printer\nfw: firewall");
+    let key =
+        real("a\n--¦---BEGIN RSA PRIVATE KEY-----\nZq7mark0123456789abcdef\nQ0==\nnas: NAS\nfw: firewall");
+    assert_eq!(left(&key), "a\nnas: NAS\nfw: firewall");
+    let key = real("--¦---BEGIN RSA PRIVATE KEY-----\nZq7mark\n-----END RSA PRIVATE KEY-----\nnas: NAS");
+    assert_eq!(left(&key), "nas: NAS");
+}
+
+/// A new field with text in it fails here until somebody puts it where files are read, and with
+/// that among what is looked through before an export.
+#[test]
+fn every_text_of_the_model_is_known_to_what_looks_through_it() {
+    let source = include_str!("../types.rs");
+    let known: std::collections::HashSet<&str> = crate::text_fields().into_iter().map(|f| f.1).collect();
+    // Texts that no person writes, or that are looked through in another way.
+    let decided = [
+        "text",
+        "href",
+        "color",
+        "fill",
+        "stroke",
+        "appVersion",
+        "invariants",
+        "enforcedRules",
+        "joinChoices",
+        "fromRole",
+        "toRole",
+        "look",
+        "suggested",
+        "id",
+    ];
+    let mut count = 0;
+    for line in source.lines() {
+        let Some((name, kind)) = line.trim().strip_prefix("pub ").and_then(|l| l.split_once(": ")) else {
+            continue;
+        };
+        if !kind.contains("String") || name.contains(['(', ' ']) {
+            continue;
+        }
+        count += 1;
+        let mut words = name.trim_start_matches("r#").split('_');
+        let first = words.next().unwrap_or_default().to_owned();
+        let camel = words.fold(first, |out, w| out + &w[..1].to_uppercase() + &w[1..]);
+        let is_known = known.contains(camel.as_str()) || decided.contains(&camel.as_str());
+        assert!(is_known, "{name}: {kind} is text that load.rs does not name");
+    }
+    assert!(count > 60, "{count}");
 }

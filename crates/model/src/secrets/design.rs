@@ -6,7 +6,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 use super::{Care, Secret, is_secret_name, names, secrets, without};
-use crate::{Document, Entities, Entity};
+use crate::{Document, Entities, Entity, load::is_reference};
 
 /// Something in a field that looks like a password.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,11 +38,6 @@ impl fmt::Display for Place {
     }
 }
 
-/// Fields that hold no words of a person.
-fn is_plumbing(name: &str) -> bool {
-    name == "id" || name == "icon" || name == "href" || name.ends_with("_id") || name.ends_with("Id")
-}
-
 /// Fields that a person writes anything in.
 fn is_free(name: &str) -> bool {
     matches!(
@@ -53,6 +48,7 @@ fn is_free(name: &str) -> bool {
             | "model"
             | "vendor"
             | "serial"
+            | "assetTag"
             | "asset_tag"
             | "owner"
             | "location"
@@ -67,9 +63,22 @@ fn is_free(name: &str) -> bool {
 /// What a field is called on screen.
 fn called(name: &str) -> String {
     match name {
-        "description_html" | "blocks" => "notes".into(),
-        "management_ip" => "address".into(),
-        _ => name.replace(['_', '-'], " "),
+        "descriptionHtml" | "blocks" => "notes".into(),
+        "managementIp" => "address".into(),
+        _ => {
+            let mut out = String::new();
+            for c in name.chars() {
+                match c {
+                    c if c.is_uppercase() => {
+                        out.push(' ');
+                        out.extend(c.to_lowercase());
+                    }
+                    '_' | '-' => out.push(' '),
+                    c => out.push(c),
+                }
+            }
+            out
+        }
     }
 }
 
@@ -84,7 +93,8 @@ fn visit(
     match value {
         Value::String(text) => {
             // A picture is long, and is no text.
-            if !is_plumbing(name) && !(text.starts_with("data:image/") && !text.contains(char::is_whitespace))
+            if !is_reference(name)
+                && !(text.starts_with("data:image/") && !text.contains(char::is_whitespace))
             {
                 let whole = text.clone();
                 each((of, name), &mut [text], &whole);
@@ -164,7 +174,9 @@ fn look(value: &mut Value, care: Care, mut keep: impl FnMut(Found) -> bool) {
         }
         if let [only] = parts {
             // Whether tags or not, what is left is text as it was.
-            **only = without(whole, &found);
+            let left = without(whole, &found);
+            // A thing has a name, whatever else it loses.
+            **only = if name == "name" && !names::has_words(&left) { "Unnamed".into() } else { left };
             return;
         }
         // Each part of the line loses what falls into it.
@@ -270,6 +282,10 @@ impl Document {
             .map(|found| Place { of: "The project".into(), found })
             .collect();
         each!(sweep(self, care, &mut out));
+        // What a newer NexMap or somebody else has put into the file.
+        let rest = (&self.invariants, &self.interfaces, &*self.assets, &self.custom_fields, &self.other);
+        let rest = secrets_in(&rest, care).into_iter();
+        out.extend(rest.map(|found| Place { of: "Something else in the file".into(), found }));
         out
     }
 
@@ -280,6 +296,21 @@ impl Document {
             own.project = project;
         }
         each!(scrub(own, care));
+        if let Some(clean) = clear(&own.invariants, care, |_| false) {
+            own.invariants = clean;
+        }
+        if let Some(clean) = clear(&own.interfaces, care, |_| false) {
+            own.interfaces = clean;
+        }
+        if let Some(clean) = clear(&*own.assets, care, |_| false) {
+            own.assets = std::sync::Arc::new(clean);
+        }
+        if let Some(clean) = clear(&own.custom_fields, care, |_| false) {
+            own.custom_fields = clean;
+        }
+        if let Some(clean) = clear(&own.other, care, |_| false) {
+            own.other = clean;
+        }
         own
     }
 }

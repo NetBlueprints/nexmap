@@ -62,8 +62,6 @@ pub enum WriterEvent {
     /// The keyboard went elsewhere.
     Left,
     Escaped,
-    /// Lines of a paste look like passwords and were left out. A step back brings them in.
-    LeftOut,
 }
 
 /// Which formatting the text can keep.
@@ -111,7 +109,6 @@ pub struct Writer {
     pub ink: Option<Hsla>,
     focus: FocusHandle,
     /// Holds the text and its buttons, so going from one to the other is not leaving.
-    left_out: Option<secrets::Pasted>,
     frame: FocusHandle,
     _leaving: Subscription,
 }
@@ -211,7 +208,6 @@ impl Writer {
         let leaving = cx.on_focus_out(&frame, window, |this, _, _, cx| {
             this.typing = false;
             this.composing = None;
-            this.left_out = None;
             secrets::left_field(&this.prose.text(), cx);
             cx.emit(WriterEvent::Left);
             cx.notify();
@@ -233,7 +229,6 @@ impl Writer {
             size: px(13.),
             ink: None,
             focus: cx.focus_handle().tab_stop(true),
-            left_out: None,
             frame,
             _leaving: leaving,
         }
@@ -241,6 +236,10 @@ impl Writer {
 
     pub fn blocks(&self) -> Vec<Block> {
         self.prose.blocks()
+    }
+
+    pub fn text(&self) -> String {
+        self.prose.text()
     }
 
     pub fn is_blank(&self) -> bool {
@@ -473,23 +472,10 @@ impl Writer {
                 self.changed(cx);
             }
             None => {
-                let start = self.range().start;
+                secrets::pasted(cx);
                 self.put(self.range(), text, cx);
-                let whole = text.replace("\r\n", "\n");
-                self.left_out = secrets::look_through(&whole);
-                if let Some(own) = &self.left_out {
-                    let clean = own.clean.clone();
-                    self.typing = false;
-                    self.put(start..self.at.0, &clean, cx);
-                    cx.emit(WriterEvent::LeftOut);
-                }
             }
         }
-    }
-
-    /// The lines that the last paste did not bring in.
-    pub fn left_out(&self) -> Option<&secrets::Pasted> {
-        self.left_out.as_ref()
     }
 
     /// Takes out what looks like a password.
@@ -1001,7 +987,6 @@ impl ProseField {
                 this.reload(true, window, cx);
             }
             WriterEvent::Escaped => window.blur(cx),
-            WriterEvent::LeftOut => cx.notify(),
         });
         let edits = cx.subscribe_in(&session, window, |this, _, event, window, cx| {
             if matches!(event, Event::Edited) {
@@ -1051,22 +1036,11 @@ impl Render for ProseField {
             (cx.theme().input, cx.theme().ring, cx.theme().radius, cx.theme().background);
         let writer = self.writer.read(cx);
         let (frame, used) = (writer.frame().clone(), writer.is_in_use(window, cx));
-        let (text, left_out) = (writer.prose.text(), writer.left_out().cloned());
-        let (writer, again) = (self.writer.downgrade(), self.writer.downgrade());
-        let told = left_out.map(|own| {
-            secrets::pasted(&own, cx, move |_, cx| {
-                let _ = writer.update(cx, |writer, cx| {
-                    writer.left_out = None;
-                    writer.step(true, cx);
-                });
-            })
-        });
-        let told = told.or_else(|| {
-            let waits = !used && !secrets::waiting(&text, cx).is_empty();
-            waits.then(|| {
-                secrets::line("take-out", cx, move |_, cx| {
-                    let _ = again.update(cx, |writer, cx| writer.take_out_secrets(cx));
-                })
+        let (text, writer) = (writer.prose.text(), self.writer.downgrade());
+        let count = if used { 0 } else { secrets::waiting(&text, cx).len() };
+        let told = (count > 0).then(|| {
+            secrets::line("take-out", count, cx, move |_, cx| {
+                let _ = writer.update(cx, |writer, cx| writer.take_out_secrets(cx));
             })
         });
         let tools = self.writer.update(cx, |writer, cx| writer.tools(cx));

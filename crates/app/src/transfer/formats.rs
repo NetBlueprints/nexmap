@@ -685,7 +685,7 @@ fn racked(reach: &Reach) -> RackScope<'_> {
 
 /// Makes the finished file.
 pub fn make(whole: &Document, choices: &Choices) -> Result<Export, String> {
-    let clean = choices.leaves_secrets().then(|| whole.without_secrets(Care::Plain));
+    let clean = choices.leaves_secrets().then(|| whole.without_secrets(Care::Strict));
     let whole = clean.as_ref().unwrap_or(whole);
     let bare = choices.bare(whole);
     let design = bare.as_ref().unwrap_or(whole);
@@ -923,7 +923,7 @@ fn rack_page(design: &Document, choices: &Choices) -> Result<(Shown, Option<f32>
 
 /// Makes what is shown before the file is saved.
 pub fn view(whole: &Document, choices: &Choices) -> Result<View, String> {
-    let clean = choices.leaves_secrets().then(|| whole.without_secrets(Care::Plain));
+    let clean = choices.leaves_secrets().then(|| whole.without_secrets(Care::Strict));
     let whole = clean.as_ref().unwrap_or(whole);
     let bare = choices.bare(whole);
     let design = bare.as_ref().unwrap_or(whole);

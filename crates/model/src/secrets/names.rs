@@ -52,6 +52,32 @@ const PASSWORD: &[&str] = &[
     "phash",
     "p/w",
 ];
+/// Those of more than one word, or of scripts that have no capitals.
+const ABROAD: &[&str] = &[
+    "mot de passe",
+    "passord",
+    "jelszó",
+    "şifre",
+    "lozinka",
+    "slaptažodis",
+    "parool",
+    "κωδικός",
+    "סיסמה",
+    "كلمة المرور",
+    "كلمة السر",
+    "비밀번호",
+    "암호",
+    "パスワード",
+    "暗証番号",
+    "密码",
+    "密碼",
+    "口令",
+    "पासवर्ड",
+    "mật khẩu",
+    "kata sandi",
+    "palavra-passe",
+    "пароль",
+];
 /// Compact names of settings.
 const JOINED: &[&str] =
     &["privatekey", "presharedkey", "secretkey", "accesskey", "sharedkey", "sharedsecret"];
@@ -133,6 +159,8 @@ const HARMLESS: &[&str] = &[
 /// Commands that say what the next word is.
 pub const KEYWORDS: &[&str] = &[
     "plain-text-password-value",
+    "requirepass",
+    "masterauth",
     "password",
     "passwd",
     "pwd",
@@ -324,8 +352,14 @@ pub fn name_of(name: &str) -> Option<Name> {
         Some(at) if name.is_char_boundary(at) => &name[..at],
         _ => name,
     };
-    if matches!(lower.as_str(), "p/w" | "mot de passe") || lower.ends_with(" mot de passe") {
+    if lower == "p/w" {
         return Some(Name::Strong);
+    }
+    // "Mot de passe wifi" and "Passwort Fritzbox": the word, and then what it is for.
+    if let Some((word, at)) = ABROAD.iter().find_map(|w| Some((w, lower.find(w)?))) {
+        let more = lower[at + word.len()..].split_whitespace().count();
+        let own = lower[..at].chars().next_back().is_none_or(|c| !c.is_alphanumeric());
+        return (own && more <= 3).then_some(if more == 0 { Name::Strong } else { Name::Weak });
     }
     let spaced = name.contains(char::is_whitespace);
     let setting = !spaced
@@ -447,6 +481,30 @@ pub fn name_of(name: &str) -> Option<Name> {
     if matches!(last, "wpa" | "wpa2" | "wpa3" | "wep" | "luks" | "snmp" | "pin") && all.len() == 1 {
         return Some(Name::Weak);
     }
+    // "Passwort Fritzbox" and "password router upstairs"
+    let speaks =
+        |w: &String| HARMLESS.contains(&w.as_str()) || is_about(w) || says_where(w) || w.ends_with("ed");
+    if spaced && (2..=4).contains(&all.len()) && !setting && !all.iter().skip(1).any(speaks) {
+        let first = all[0].as_str();
+        if matches!(
+            first,
+            "password"
+                | "passwort"
+                | "kennwort"
+                | "wachtwoord"
+                | "contraseña"
+                | "contrasena"
+                | "senha"
+                | "lösenord"
+                | "hasło"
+                | "heslo"
+                | "pw"
+                | "pwd"
+                | "passwd"
+        ) {
+            return Some(Name::Weak);
+        }
+    }
     if matches!(last, "phrase" | "codes") && matches!(before, "seed" | "recovery" | "backup") {
         return Some(Name::Weak);
     }
@@ -474,6 +532,11 @@ pub fn is_odd(word: &str) -> bool {
     let word = word.trim_matches(['"', '\'', '`', ',', ';', '(', ')', '.', '*']);
     let count = word.chars().take(200).count();
     if count < 4 {
+        return false;
+    }
+    // "Q3/2026", "12/2025"
+    let bare = word.trim_start_matches(['Q', 'H', 'W']);
+    if word.contains('/') && bare.chars().all(|c| c.is_ascii_digit() || c == '/') {
         return false;
     }
     let digits = word.chars().filter(char::is_ascii_digit).count();
@@ -572,6 +635,38 @@ pub fn is_mixed(word: &str) -> bool {
     let letters = word.chars().all(char::is_alphabetic) && word.chars().take(60).count() > 5;
     let capitals = word.chars().filter(|c| c.is_uppercase()).count();
     letters && capitals > 1 && capitals < word.chars().count() && !is_keeper(word)
+}
+
+/// Words of a sentence about a password that somebody has to do something with.
+pub fn is_about(word: &str) -> bool {
+    matches!(
+        word.to_lowercase().as_str(),
+        "change"
+            | "changed"
+            | "rotate"
+            | "rotated"
+            | "renew"
+            | "reset"
+            | "forgot"
+            | "ask"
+            | "move"
+            | "set"
+            | "check"
+    )
+}
+
+/// Letters of a script where words have neither capitals nor, often, spaces.
+pub fn is_other_script(c: char) -> bool {
+    c.is_alphabetic() && !c.is_lowercase() && !c.is_uppercase()
+}
+
+/// A line as the middle of a key has it.
+pub fn is_key_data(line: &str) -> bool {
+    let of = |c: char| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '=');
+    line.len() >= 16 && line.chars().all(of)
+        || line.ends_with('=') && line.len() >= 4 && line.chars().all(of)
+        || line.starts_with("Proc-Type:")
+        || line.starts_with("DEK-Info:")
 }
 
 /// Programs that keep passwords.

@@ -23,7 +23,7 @@ use nexmap_running::typed;
 
 use super::session::{Event, Session};
 use crate::{
-    secrets::{self, Pasted},
+    secrets,
     theme::{MONO, Signal},
     ui::eyebrow,
 };
@@ -763,8 +763,6 @@ pub struct FieldInput {
     input: Entry,
     frame: Frame,
     differs: bool,
-    /// Lines of a paste that were left out, until the field is left.
-    pasted: Option<Pasted>,
     _subscriptions: [Subscription; 2],
 }
 
@@ -798,17 +796,7 @@ impl FieldInput {
                 this.reload(false, window, cx);
             }
         });
-        Self {
-            session,
-            field,
-            ids,
-            key,
-            input,
-            frame,
-            differs,
-            pasted: None,
-            _subscriptions: [typing, edits],
-        }
+        Self { session, field, ids, key, input, frame, differs, _subscriptions: [typing, edits] }
     }
 
     fn heard(&mut self, event: &InputEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -836,29 +824,6 @@ impl FieldInput {
         });
         self.input.set(text.to_owned(), window, cx);
         cx.notify();
-    }
-
-    /// Several lines are looked through before they go into a note.
-    fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Entry::Area(state) = &self.input else { return false };
-        let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) else { return false };
-        let Some(own) = secrets::look_through(&text) else { return false };
-        let clean = own.clean.clone();
-        state.update(cx, |state, cx| state.replace(clean, window, cx));
-        self.pasted = Some(own);
-        self.typed(window, cx);
-        true
-    }
-
-    /// Puts what a paste lost where it was, or at the end when that has changed since.
-    fn put_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(own) = self.pasted.take() else { return };
-        let now = self.input.value(cx).to_string();
-        let next = match now.find(&own.clean).filter(|_| !own.clean.is_empty()) {
-            Some(at) => format!("{}{}{}", &now[..at], own.whole, &now[at + own.clean.len()..]),
-            None => [now.trim_end(), &own.whole].join("\n").trim_start().to_owned(),
-        };
-        self.write("Put lines back", &next, window, cx);
     }
 
     fn is_focused(&self, window: &Window, cx: &App) -> bool {
@@ -922,17 +887,10 @@ impl Render for FieldInput {
         let told = if focused {
             None
         } else {
-            let own = this.clone();
             secrets::hint("take-out", &text, cx, move |text, window, cx| {
-                let _ = own.update(cx, |this, cx| this.write("Take out a password", &text, window, cx));
+                let _ = this.update(cx, |this, cx| this.write("Take out a password", &text, window, cx));
             })
         };
-        let told = told.or_else(|| {
-            let own = self.pasted.as_ref()?;
-            Some(secrets::pasted(own, cx, move |window, cx| {
-                let _ = this.update(cx, |this, cx| this.put_back(window, cx));
-            }))
-        });
         let bad = Signal::of(cx).bad;
         let (name, mono, bare) = (self.field.label(), self.field.mono(), self.frame == Frame::Bare);
         let input = match &self.input {
@@ -945,11 +903,8 @@ impl Render for FieldInput {
                 .into_any_element(),
             Entry::Area(state) => {
                 let area = Textarea::new(state).h(px(72.)).aria_label(name).text_sm();
-                let paste = cx.listener(|this, _: &keys_of::Paste, window, cx| {
-                    if this.paste(window, cx) {
-                        cx.stop_propagation();
-                    }
-                });
+                // It goes in as it is, and is looked at when the field is left.
+                let paste = cx.listener(|_, _: &keys_of::Paste, _, cx| secrets::pasted(cx));
                 div().capture_action(paste).child(area).into_any_element()
             }
         };

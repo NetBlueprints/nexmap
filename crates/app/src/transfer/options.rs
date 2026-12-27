@@ -66,7 +66,12 @@ impl ExportWindow {
                     cx,
                     choose,
                 ))
-                .child(quiet("Your project stays as it is. Not every password can be recognised.", cx));
+                .child(quiet("Your project stays as it is. Not every password can be recognised.", cx))
+                .when(kind == Kind::Package && matches!(c.sealed, Sealed::Protected(_)), |el| {
+                    let words =
+                        "The project file in the package has a password of its own. It goes along whole.";
+                    el.child(remark(Tone::Info, words, cx))
+                });
             out.push(field("Passwords", own, cx).into_any_element());
         }
         let page = kind == Kind::Pdf

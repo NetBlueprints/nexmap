@@ -24,7 +24,7 @@ pub use entities::{Entities, Entity, EntityMut};
 pub use factory::*;
 pub use history::{Editor, MergeKey};
 pub use id::Id;
-pub use load::{LoadError, Loaded, is_safe_colour, load, load_any, to_json};
+pub use load::{LoadError, Loaded, is_safe_colour, load, load_any, text_fields, to_json};
 pub use logo::{LogoSide, Logos};
 pub use looks::Look;
 pub use origin::{MADE_WITH, MADE_WITH_WEB, MadeHere, Origin};

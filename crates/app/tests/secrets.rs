@@ -315,22 +315,145 @@ fn a_note_that_holds_one_says_so_when_it_is_left(cx: &mut TestAppContext) {
     assert_eq!(note(cx), "Upstairs\npassword: hunter2");
 }
 
-/// Several lines from somewhere else are looked through, and one press has them all.
+/// What somebody pastes into a note of theirs goes in, all of it, and is only remarked on.
 #[gpui_kit::test]
-fn a_paste_into_a_note_leaves_them_out_until_they_are_put_back(cx: &mut TestAppContext) {
+fn a_paste_into_a_note_is_never_cut(cx: &mut TestAppContext) {
     let (bench, cx) = open(cx, design());
     let note = |cx: &mut VisualTestContext| {
         bench.session.read_with(cx, |s, _| s.document().project.description.clone())
     };
-    let text = "The stack\nDB_PASSWORD=hunter2\nruns on dock";
+    let text = "The stack\nDB_PASSWORD=hunter2\nredis-server --requirepass hunter3x\nruns on dock";
     cx.write_to_clipboard(ClipboardItem::new_string(text.into()));
+    cx.update(|window, _| window.activate_window());
+    settle(cx);
     click(cx, "field-Description");
     cx.simulate_keystrokes("secondary-v");
     settle(cx);
-    assert_eq!(note(cx), "The stack\nruns on dock");
-    assert!(cx.debug_bounds("secret-pasted").is_some());
-    click(cx, "secret-put-back");
     assert_eq!(note(cx), text);
+    assert!(cx.debug_bounds("secret-hint").is_none());
+    cx.simulate_input(", since May");
+    let text = format!("{text}, since May");
+    cx.simulate_click(gpui_kit::point(px(700.), px(300.)), Default::default());
+    settle(cx);
+    assert_eq!(note(cx), text);
+    click(cx, "secret-take-out");
+    assert_eq!(note(cx), "The stack\nredis-server\nruns on dock, since May");
+    cx.simulate_keystrokes("secondary-z");
+    settle(cx);
+    assert_eq!(note(cx), text, "one step, and nothing that was typed is lost");
+}
+
+/// Everything that a file holds, unpacked where it is packed.
+fn unpacked(bytes: &[u8]) -> Vec<u8> {
+    let mut out = bytes.to_vec();
+    if bytes.starts_with(b"PK") {
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        for i in 0..zip.len() {
+            let mut one = Vec::new();
+            std::io::Read::read_to_end(&mut zip.by_index(i).unwrap(), &mut one).unwrap();
+            out.extend(unpacked(&one));
+        }
+    }
+    out
+}
+
+/// A marked password in every text that a design can hold, by the lists that the model itself
+/// reads files with. No export has any of them, and one that is new is in it by itself.
+#[test]
+fn no_text_of_a_design_is_missed_by_an_export() {
+    let mut whole = serde_json::to_value(nexmap_running::sizes::lab()).unwrap();
+    let mut marks = 0;
+    let own = |list: &str| -> serde_json::Value {
+        let start =
+            json!({ "id": format!("new-{list}"), "name": "x", "x": 0, "y": 0, "width": 9, "height": 9 });
+        match list {
+            "objects" => {
+                json!({ "id": "o", "kind": "text", "x": 0, "y": 0, "width": 9, "height": 9, "blocks": [
+                { "kind": "paragraph", "spans": [{ "text": "Wi-Fi password: " }, { "text": "Zq7markB" }] },
+                { "kind": "code", "text": "DB_PASSWORD=Zq7markC" }] })
+            }
+            "rackCables" => json!({ "id": "c", "aEnd": { "deviceId": "a", "ifaceId": "1" },
+                "bEnd": { "deviceId": "b", "ifaceId": "2" }, "color": "#112233" }),
+            "customRules" => {
+                json!({ "id": "r", "kind": "min-links", "fromRole": "access", "toRole": "core" })
+            }
+            _ => start,
+        }
+    };
+    let mut fields: Vec<(&str, &str)> = nexmap_model::text_fields();
+    // What only names something else holds no words.
+    fields.retain(|(table, _)| *table != "rackCables/end");
+    let names: Vec<(&str, &str)> = fields.clone();
+    for (table, field) in fields {
+        marks += 1;
+        let value = json!(format!("password: Zq7mark{marks}x"));
+        let (list, inner) = table.split_once('/').unwrap_or((table, ""));
+        let list = match list {
+            "mayReach" => "vlans",
+            other => other,
+        };
+        if list == "project" || list == "logo" {
+            let project = whole["project"].as_object_mut().unwrap();
+            if list == "logo" {
+                project.insert("logo".into(), json!({ field: value }));
+            } else {
+                project.insert(field.into(), value);
+            }
+            continue;
+        }
+        let all = whole.as_object_mut().unwrap().entry(list).or_insert_with(|| json!([]));
+        if all.as_array().unwrap().is_empty() || list == "objects" {
+            all.as_array_mut().unwrap().push(own(list));
+        }
+        let at = if list == "objects" { all.as_array().unwrap().len() - 1 } else { 0 };
+        let entity = all.as_array_mut().unwrap()[at].as_object_mut().unwrap();
+        let inner = if table == "mayReach" { "mayReach" } else { inner };
+        match inner {
+            "" => drop(entity.insert(field.into(), value)),
+            "text" => drop(entity.insert(field.into(), value)),
+            "shape" => {
+                entity.insert("kind".into(), json!("shape"));
+                entity.insert("shape".into(), json!("rect"));
+                entity.insert(field.into(), value);
+            }
+            "image" => {}
+            inner => {
+                let parts = entity.entry(inner).or_insert_with(|| json!([])).as_array_mut().unwrap();
+                if parts.is_empty() {
+                    parts.push(json!({ "id": format!("p-{inner}"), "kind": "vlan", "name": "x", "port": 1 }));
+                }
+                parts[0].as_object_mut().unwrap().insert(field.into(), value);
+            }
+        }
+    }
+    // What a newer NexMap or somebody else has put there.
+    whole["assets"] = json!([{ "id": "x", "kind": "file", "name": "password: Zq7markD" }]);
+    whole["customFields"] = json!([{ "name": "x", "value": "password: Zq7markE" }]);
+    whole["someday"] = json!({ "notes": "password: Zq7markF" });
+    let loaded = nexmap_model::load(whole.to_string().as_bytes()).unwrap();
+    let text = nexmap_model::to_json(&loaded.document).unwrap();
+    let taken = |n: &usize| text.contains(&format!("Zq7mark{n}x"));
+    let missing: Vec<_> = (1..=marks).filter(|n| !taken(n)).map(|n| names[n - 1]).collect();
+    // Those are words of the program: it takes no others for them.
+    assert!(marks > 90 && missing == [("devices", "type")], "the model did not take {missing:?} of {marks}");
+    assert!(text.contains("Zq7markB") && text.contains("Zq7markC"));
+    let mut seen = 0;
+    for kind in Kind::all() {
+        for leaves in [true, false] {
+            let choices = Choices { kind, leave_secrets: Some(leaves), ..Choices::default() };
+            let Ok(made) = transfer::make_as(&loaded.document, &choices) else { continue };
+            let bytes = String::from_utf8_lossy(&unpacked(&made.bytes)).into_owned();
+            let at = bytes.find("Zq7mark").map(|i| {
+                let from = (0..=i).rev().find(|j| i - j >= 90 && bytes.is_char_boundary(*j)).unwrap_or(0);
+                bytes[from..i + 9].to_owned()
+            });
+            if leaves {
+                assert_eq!(at, None, "{kind:?}");
+            }
+            seen += usize::from(at.is_some());
+        }
+    }
+    assert!(seen >= 5, "and they are there when they are not left out");
 }
 
 /// What goes to others leaves them out, and says so. The project stays as it is.

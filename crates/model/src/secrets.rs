@@ -73,6 +73,14 @@ fn cut(text: &str, found: &[Secret], keep_lines: bool) -> String {
             any = true;
             left.push_str(&text[from..next.start.clamp(from, end)]);
             from = next.end.clamp(from, end);
+            // "nas: NAS, , 192.0.2.5" has one comma too many.
+            let after = text[from..end].trim_start();
+            if left.trim_end().ends_with([',', ';', ':']) && after.starts_with([',', ';']) {
+                let left_len = left.trim_end().len();
+                left.truncate(left_len);
+                left.push(' ');
+                from = end - after[1..].trim_start().len();
+            }
             if next.end > end {
                 open = Some(end + 1..next.end);
                 break;
@@ -145,8 +153,10 @@ impl<'a> Word<'a> {
 /// What a line has said that the next one may answer.
 enum Pending {
     Nothing,
-    /// The lines of a key, up to its end.
-    Key,
+    /// The lines of a key, and whether there is a line that ends it.
+    Key {
+        ends: bool,
+    },
     /// So many lines of a key.
     Lines(usize),
     /// Lines further in than this belong to the name above.
@@ -158,8 +168,8 @@ enum Pending {
     },
     /// `key: ADMIN_PASSWORD`, and `value:` is on the next line.
     Pair(String),
-    /// A quote that is not closed yet, or a line that goes on.
-    Quote(char),
+    /// The line goes on below, as the sign at its end says.
+    Goes,
     /// Rows under headings, of which these hold secrets.
     Table {
         mark: char,
@@ -173,13 +183,15 @@ struct Reader<'a> {
     care: Care,
     found: Vec<Secret>,
     pending: Pending,
+    /// No key ends below this line.
+    no_end: bool,
 }
 
 const OPENINGS: [&str; 4] = ["|", ">", "|-", ">-"];
 
 impl<'a> Reader<'a> {
     fn new(text: &'a str, care: Care) -> Self {
-        Self { text, care, found: Vec::new(), pending: Pending::Nothing }
+        Self { text, care, found: Vec::new(), pending: Pending::Nothing, no_end: false }
     }
 
     fn is_strict(&self) -> bool {
@@ -212,11 +224,15 @@ impl<'a> Reader<'a> {
         let inset = line.len() - line.trim_start().len();
         match std::mem::replace(&mut self.pending, Pending::Nothing) {
             Pending::Nothing => {}
-            Pending::Key => {
-                if !line.contains("-----END") {
-                    self.pending = Pending::Key;
+            Pending::Key { ends } => {
+                let last = line.contains("-----END");
+                // Without an end it takes what looks like a key, and nothing that people write.
+                if ends || last || names::is_key_data(plain) {
+                    if !last {
+                        self.pending = Pending::Key { ends };
+                    }
+                    return self.go_on(whole);
                 }
-                return self.go_on(whole);
             }
             Pending::Lines(left) => {
                 if left > 1 {
@@ -232,10 +248,9 @@ impl<'a> Reader<'a> {
                 return;
             }
             Pending::Inset(_) => {}
-            Pending::Quote(mark) => {
-                let ends = if mark == '\\' { !plain.ends_with('\\') } else { plain.contains(mark) };
-                if !ends {
-                    self.pending = Pending::Quote(mark);
+            Pending::Goes => {
+                if plain.ends_with('\\') {
+                    self.pending = Pending::Goes;
                 }
                 return self.go_on(whole);
             }
@@ -252,7 +267,8 @@ impl<'a> Reader<'a> {
                 }
             }
             Pending::Pair(name) => {
-                if let Some(value) = plain.trim_start_matches("- ").strip_prefix("value:")
+                if let Some(value) =
+                    plain.trim_start_matches("- ").trim_start_matches("\"").strip_prefix("value:")
                     && !is_harmless_value(value)
                 {
                     return self.add(n, whole, format!("{name}, value: …"));
@@ -281,7 +297,11 @@ impl<'a> Reader<'a> {
         if line.contains("-----BEGIN") && line.contains("PRIVATE KEY") {
             let start = at + line.find("-----BEGIN").unwrap_or_default();
             if !line.contains("-----END") {
-                self.pending = Pending::Key;
+                // One that has no end is looked for once.
+                let rest = &self.text[whole.end..];
+                let ends = !self.no_end && rest.contains("-----END");
+                self.no_end = !ends;
+                self.pending = Pending::Key { ends };
             }
             return self.add(n, start..whole.end, "-----BEGIN PRIVATE KEY …");
         }
@@ -292,13 +312,13 @@ impl<'a> Reader<'a> {
         if plain.starts_with("Private-MAC:") {
             return self.add(n, whole, "Private-MAC: …");
         }
-        if self.is_strict() && self.heads(line) {
-            return;
-        }
         if self.is_strict()
             && let Some(name) = keeps(line)
         {
             return self.add(n, whole, format!("{name}: …"));
+        }
+        if self.is_strict() && self.heads(line) {
+            return;
         }
         if self.opens(n, whole.clone(), line, inset) {
             return;
@@ -336,10 +356,12 @@ impl<'a> Reader<'a> {
     /// Whether the line only names a secret that is on the lines below.
     fn opens(&mut self, n: usize, whole: Range<usize>, line: &str, inset: usize) -> bool {
         let bare = line.trim().trim_start_matches(['-', '*', '•', '#', '>', ' ']).trim_end();
-        if let Some(name) = bare.strip_prefix("key:").map(str::trim)
+        let named = bare.strip_prefix("key:").map(|n| (n, true));
+        if let Some((name, any)) = named.or_else(|| bare.strip_prefix("name:").map(|n| (n, false)))
             && self.is_strict()
-            && matches!(name_of(name), Some(Name::Strong | Name::Setting))
+            && name_of(name).is_some_and(|n| n == Name::Setting || any && n == Name::Strong)
         {
+            let name = name.trim();
             self.pending = Pending::Pair(clip(name));
             return true;
         }
@@ -397,14 +419,18 @@ impl<'a> Reader<'a> {
     fn words(&mut self, n: usize, at: usize, line: &'a str) {
         let mut all: Vec<Word> = Vec::new();
         let mut from = None;
-        let mut comma = false;
+        let (mut comma, mut set) = (false, false);
         for (i, c) in line.char_indices().chain([(line.len(), ' ')]) {
             // {"user":"x","password":"y"} is one word to the eye only.
-            if let Some(start) = from.filter(|_| comma && matches!(c, '"' | '\'' | '{')) {
+            // So is `Server=x;Password=y;Database=z`.
+            let parts = matches!(c, '"' | '\'' | '{') || set && c.is_alphabetic();
+            if let Some(start) = from.filter(|_| comma && parts) {
                 all.push(Word { at: at + start, text: &line[start..i] });
                 from = Some(i);
+                set = false;
             }
             comma = matches!(c, ',' | ';');
+            set = !c.is_whitespace() && (set || c == '=');
             match (c.is_whitespace(), from) {
                 (false, None) => from = Some(i),
                 (true, Some(start)) => {
@@ -442,8 +468,8 @@ impl<'a> Reader<'a> {
                 Some(hit) => {
                     let start = hit.from.max(done);
                     self.add(n, start..hit.to, hit.begins);
-                    if let Some(mark) = hit.opens {
-                        self.pending = Pending::Quote(mark);
+                    if hit.goes_on {
+                        self.pending = Pending::Goes;
                     }
                     if hit.to >= end {
                         return;
@@ -507,13 +533,19 @@ impl<'a> Reader<'a> {
             if let Some(hit) = short_option(all, i) {
                 return Some(hit);
             }
-            // "pw-x", as in the name of a network
-            if let Some((name, value)) = word.core().split_once('-')
-                && matches!(name.to_lowercase().as_str(), "pw" | "pwd" | "pass" | "password" | "psk")
-                && is_odd(value)
-                && !value.contains('-')
-            {
-                return Some(Hit::word(word.at, word.end(), format!("{name}-…")));
+            // "guest-pw-x", as in the name of a network
+            let mut parts = word.core().split(['-', '_']);
+            let mut from = 0;
+            while let Some(part) = parts.next() {
+                from += part.len() + 1;
+                let names =
+                    matches!(part.to_lowercase().as_str(), "pw" | "pwd" | "pass" | "password" | "psk");
+                if names && parts.next().is_some_and(|v| is_odd(v) && !v.contains([':', '='])) {
+                    return Some(Hit::word(word.at, word.end(), format!("{}…", clip(&word.core()[..from]))));
+                }
+                if names {
+                    break;
+                }
             }
             // "admin:x" and "root/x"
             if let Some((user, value)) = word.core().split_once([':', '/'])
@@ -547,6 +579,10 @@ impl<'a> Reader<'a> {
         let after = at + sign.len_utf8();
         // "->" and "=>" part a name from its value as well.
         if at > 0 && text.len() > after && sign == ':' && text[after..].starts_with("//") {
+            return None;
+        }
+        // "Rotate the Wi-Fi password: in March"
+        if sign != '=' && all[since..i].iter().any(|w| names::is_about(w.core())) {
             return None;
         }
         let head = text[..at].trim_matches(['"', '\'', '`', '*', '{', '(', '[', '-', '<']);
@@ -593,7 +629,7 @@ impl<'a> Reader<'a> {
             && at > 0
         {
             let begins = format!("{}: …", clip(head));
-            return Some(Hit { from: word.at, to: end.max(all[i + 1 + at].end()), begins, opens: None });
+            return Some(Hit { from: word.at, to: end.max(all[i + 1 + at].end()), begins, goes_on: false });
         }
         // RouterOS calls a community by its name.
         if head == "name" && all[0].text == "/snmp" && self.is_strict() {
@@ -634,24 +670,26 @@ impl<'a> Reader<'a> {
             let to = match (quote, closes) {
                 (Some(q), false) => match rest_words.iter().find(|w| w.text.contains(q)) {
                     Some(w) => w.end(),
-                    None => {
-                        return Some(Hit {
-                            from: start,
-                            to: end,
-                            begins,
-                            opens: self.is_strict().then_some(q),
-                        });
-                    }
+                    None => end,
                 },
                 _ => word.end(),
             };
             if value.ends_with('\\') && rest_words.is_empty() {
-                return Some(Hit { from: start, to: end, begins, opens: Some('\\') });
+                return Some(Hit { from: start, to: end, begins, goes_on: true });
             }
             // Behind a setting in a command the rest goes on. In any other line nothing after
             // it is trusted.
-            let to = if in_command || is_param(inside) { to } else { end };
-            return Some(Hit { from: start, to, begins, opens: None });
+            let sure =
+                in_command || is_param(inside) || quote.is_some() && closes || text.ends_with([',', ';']);
+            let to = if !sure {
+                end
+            } else if text.ends_with([',', ';']) {
+                to - 1
+            } else {
+                to
+            };
+            let begins = tell_rest(begins, to == end && !rest_words.is_empty());
+            return Some(Hit { from: start, to, begins, goes_on: false });
         }
         // The value is in the words after it.
         let skip = |w: &Word| {
@@ -667,14 +705,16 @@ impl<'a> Reader<'a> {
         if !self.is_value(value, &rest[1..], (name, head), setting, rest.len() > 1) {
             return None;
         }
-        if let Some(q) = quote
-            && self.is_strict()
-            && !value[1..].contains(q)
-            && !rest[1..].iter().any(|w| w.text.contains(q))
-        {
-            return Some(Hit { from: start, to: end, begins, opens: Some(q) });
-        }
-        Some(Hit { from: start, to: end, begins, opens: None })
+        // Where the value ends for sure, the rest of the line stays.
+        let own = rest[0];
+        let to = match quote {
+            Some(q) if value[1..].contains(q) => own.end(),
+            Some(q) => rest[1..].iter().find(|w| w.text.contains(q)).map_or(end, |w| w.end()),
+            None if value.ends_with([',', ';']) => own.end() - 1,
+            None => end,
+        };
+        let begins = tell_rest(begins, rest.last().map_or(end, |w| w.end()) > own.end() && to == end);
+        Some(Hit { from: start, to, begins, goes_on: false })
     }
 
     /// Whether what follows a name is the secret, and not a word about it.
@@ -688,6 +728,10 @@ impl<'a> Reader<'a> {
     ) -> bool {
         let bare = first.trim_matches(['"', '\'', '`', ',', ';', '(', ')', '*', '.', '}', ']']);
         if is_harmless_value(first) || is_harmless_value(bare) || says_where(bare) && more {
+            return false;
+        }
+        // A word in a script without capitals and spaces says something, as 金庫の中 does.
+        if !bare.chars().any(|c| c.is_ascii_alphanumeric()) && bare.chars().any(names::is_other_script) {
             return false;
         }
         let parted = first.ends_with([',', ';'])
@@ -711,6 +755,7 @@ impl<'a> Reader<'a> {
                     || quoted
                     || !more && bare.chars().next().is_some_and(|c| !c.is_uppercase())
                     || !more
+                        && bare.chars().any(char::is_lowercase)
                         && bare.chars().skip(1).any(char::is_uppercase)
                         && !bare.contains('-')
                         && !names::is_keeper(bare)
@@ -741,7 +786,6 @@ impl<'a> Reader<'a> {
             return None;
         }
         // "Password for the NAS upstairs: x" has its colon later, and is read there.
-        let mut told = false;
         for (n, word) in all[i + 1..].iter().take(8).enumerate() {
             let core = word.core().trim_start_matches(['-', '–', '→', '/', '>']);
             let own = clipped(core).to_lowercase();
@@ -750,19 +794,25 @@ impl<'a> Reader<'a> {
                 || names::FILL.contains(&own.as_str())
                 || word.text.starts_with('(') && word.text.ends_with(')')
                 || matches!(own.trim_end_matches(':'), "is" | "ist" | "was" | "=" | "nas" | "128" | "256");
-            told |= matches!(own.as_str(), "is" | "ist") || word.text.starts_with(['-', '–', '→', '/']);
             if is_step {
                 continue;
             }
-            if word.text.ends_with(':') {
+            // One that says it better has its own turn.
+            if word.text.ends_with(':') || config && names::KEYWORDS.contains(&own.as_str()) {
                 return None;
             }
             if (is_odd(core) || names::is_mixed(core) || config && n < 6 && !names::is_config_word(&own))
                 && !is_harmless_value(core)
             {
                 let begins = format!("{} …", clip(all[i].core()));
-                let to = if config || all.len() <= i + n + 3 || told { end } else { word.end() };
-                return Some(Hit { from: all[i].at, to, begins, opens: None });
+                let last = all.last().is_none_or(|l| l.at == word.at);
+                let to = match (word.text.strip_suffix([',', ';']), config) {
+                    (Some(own), _) => word.at + own.len(),
+                    (None, true) => word.end(),
+                    _ => end,
+                };
+                let begins = tell_rest(begins, to == end && !last && !config);
+                return Some(Hit { from: all[i].at, to, begins, goes_on: false });
             }
             return None;
         }
@@ -817,7 +867,12 @@ impl<'a> Reader<'a> {
         if !has_scheme {
             return None;
         }
-        if tail.starts_with("hooks.sl") && tail.contains("/services/") {
+        // A webhook or a bot: whoever has the link may write there.
+        let is_hook = tail.starts_with("hooks.") && tail.contains("/services/")
+            || tail.contains("/webhooks/")
+            || tail.contains("webhook.") && tail.contains("/webhookb2/")
+            || tail[slash..].strip_prefix("/bot").is_some_and(|b| b.contains(':'));
+        if is_hook {
             return Some((
                 word.at + from + slash..word.at + from + tail.len(),
                 format!("{scheme}{}/…", &tail[..slash]),
@@ -871,17 +926,22 @@ fn keeps(line: &str) -> Option<String> {
     None
 }
 
+/// Where a value may go on, all of the line after it goes, and that is said.
+fn tell_rest(begins: String, more: bool) -> String {
+    if more { format!("{begins} (and the rest of the line)") } else { begins }
+}
+
 struct Hit {
     from: usize,
     to: usize,
     begins: String,
-    /// The value goes on below, up to this.
-    opens: Option<char>,
+    /// The value goes on below.
+    goes_on: bool,
 }
 
 impl Hit {
     fn word(from: usize, to: usize, begins: String) -> Self {
-        Self { from, to, begins, opens: None }
+        Self { from, to, begins, goes_on: false }
     }
 }
 
@@ -900,7 +960,9 @@ fn short_option(all: &[Word], i: usize) -> Option<Hit> {
         && (after("mysql") || after("mysqldump") || after("mariadb"))
     {
         Some(all[i].end())
-    } else if option == "-p" && after("sshpass") || option == "-a" && after("redis-cli") {
+    } else if option == "-p" && (after("sshpass") || before.contains(&"login"))
+        || option == "-a" && after("redis-cli")
+    {
         next_is(|w| !w.is_empty())
     } else if option == "-u" && after("curl") {
         next_is(|w| w.contains(':'))

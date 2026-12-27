@@ -17,9 +17,6 @@ use nexmap_model::{Care, Secret, left_out, secrets, without};
 
 use crate::{assets::icon, theme::MONO};
 
-/// Rows that are named one by one.
-const NAMED: usize = 40;
-
 /// Lines that somebody has left in a field, by their hashes. Nothing here can be read back.
 #[derive(Default)]
 struct Lines {
@@ -27,6 +24,8 @@ struct Lines {
     waits: HashSet<u64>,
     /// Told once, which is enough.
     told: HashSet<u64>,
+    /// They came with a paste, so a doubt counts as well.
+    pasted: HashSet<u64>,
 }
 
 impl Global for Lines {}
@@ -39,13 +38,18 @@ fn mark(text: &str, secret: &Secret) -> u64 {
 
 /// A field with this text was left. It is judged now, and never while somebody types.
 pub fn left_field(text: &str, cx: &mut App) {
-    let found = secrets(text, Care::Plain);
-    if found.is_empty() {
+    let has_pasted = cx.try_global::<Lines>().is_some_and(|l| !l.pasted.is_empty());
+    let mut all: HashSet<u64> = secrets(text, Care::Plain).iter().map(|own| mark(text, own)).collect();
+    if has_pasted {
+        let lines = cx.default_global::<Lines>();
+        let strict = secrets(text, Care::Strict).into_iter().map(|own| mark(text, &own));
+        all.extend(strict.filter(|own| lines.pasted.contains(own)));
+    }
+    if all.is_empty() {
         return;
     }
     let lines = cx.default_global::<Lines>();
-    for own in &found {
-        let own = mark(text, own);
+    for own in all {
         if lines.waits.remove(&own) {
             lines.told.insert(own);
         } else if !lines.told.contains(&own) {
@@ -57,9 +61,17 @@ pub fn left_field(text: &str, cx: &mut App) {
 /// What is to be told of this text.
 pub fn waiting(text: &str, cx: &App) -> Vec<Secret> {
     let Some(lines) = cx.try_global::<Lines>().filter(|l| !l.waits.is_empty()) else { return Vec::new() };
-    let mut found = secrets(text, Care::Plain);
+    let mut found = secrets(text, Care::Strict);
     found.retain(|own| lines.waits.contains(&mark(text, own)));
     found
+}
+
+/// "2 lines look like passwords. A project file is no safe place for them."
+pub fn remark(count: usize) -> String {
+    match count {
+        1 => "That looks like a password. A project file is no safe place for one.".into(),
+        n => format!("{n} lines look like passwords. A project file is no safe place for them."),
+    }
 }
 
 /// The quiet line under a field. `take` gets the text without what looks like a password.
@@ -73,16 +85,21 @@ pub fn hint(
     if found.is_empty() {
         return None;
     }
-    let text = text.to_owned();
-    Some(line(id, cx, move |window, cx| {
+    let (text, count) = (text.to_owned(), found.len());
+    Some(line(id, count, cx, move |window, cx| {
         // It may have changed since it was drawn.
         take(without(&text, &found), window, cx);
     }))
 }
 
 /// The same for text that is taken out in some other way.
-pub fn line(id: impl Into<ElementId>, cx: &App, take: impl Fn(&mut Window, &mut App) + 'static) -> Div {
-    const WORDS: &str = "That looks like a password. A project file is no safe place for one.";
+pub fn line(
+    id: impl Into<ElementId>,
+    count: usize,
+    cx: &App,
+    take: impl Fn(&mut Window, &mut App) + 'static,
+) -> Div {
+    let words = remark(count);
     div()
         .debug_selector(|| "secret-hint".into())
         .flex()
@@ -92,63 +109,28 @@ pub fn line(id: impl Into<ElementId>, cx: &App, take: impl Fn(&mut Window, &mut 
         .text_xs()
         .line_height(px(16.))
         .text_color(cx.theme().muted_foreground)
-        .child(div().id("secret-words").role(Role::Status).aria_label(WORDS).min_w_0().child(WORDS))
+        .child(div().id("secret-words").role(Role::Status).aria_label(words.clone()).min_w_0().child(words))
         .child(
             Button::new(id)
                 .debug_selector(|| "secret-take-out".into())
                 .outline()
                 .xsmall()
-                .label("Take it out")
+                .label(if count == 1 { "Take it out" } else { "Take them out" })
                 .on_click(move |_, window, cx| take(window, cx)),
         )
 }
 
-/// Several lines that were pasted into a note, and what of them was left out.
-#[derive(Clone, Debug)]
-pub struct Pasted {
-    pub whole: String,
-    pub clean: String,
-    /// "line 3: DB_PASSWORD=…"
-    pub words: Vec<SharedString>,
-}
-
-/// Looks through what is pasted. One line is as if it was typed, and stays.
-pub fn look_through(text: &str) -> Option<Pasted> {
-    let whole = text.replace("\r\n", "\n");
-    if !whole.trim_end().contains('\n') {
-        return None;
+/// Several lines were pasted into something of the person's own. All of them stay, and what
+/// looks like a password in them is told as soon as the field is left.
+pub fn pasted(cx: &mut App) {
+    let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) else { return };
+    let text = text.replace("\r\n", "\n");
+    if !text.trim_end().contains('\n') {
+        return;
     }
-    let found = secrets(&whole, Care::Strict);
-    if found.is_empty() {
-        return None;
-    }
-    let words = found.iter().map(|s| format!("line {}: {}", s.line + 1, s.begins).into()).collect();
-    Some(Pasted { clean: without(&whole, &found), whole, words })
-}
-
-/// What was left out of something pasted, and the way to have it all the same.
-pub fn pasted(own: &Pasted, cx: &App, put_back: impl Fn(&mut Window, &mut App) + 'static) -> Div {
-    let words = left_out(own.words.len());
-    div()
-        .debug_selector(|| "secret-pasted".into())
-        .flex()
-        .flex_col()
-        .items_start()
-        .gap_1()
-        .text_xs()
-        .line_height(px(16.))
-        .text_color(cx.theme().muted_foreground)
-        .child(div().id("secret-words").role(Role::Status).aria_label(words.clone()).child(words))
-        .children(own.words.iter().take(6).map(|w| div().font_family(MONO).child(w.clone())))
-        .when(own.words.len() > 6, |el| el.child(format!("And {} more.", own.words.len() - 6)))
-        .child(
-            Button::new("secret-put-back")
-                .debug_selector(|| "secret-put-back".into())
-                .outline()
-                .xsmall()
-                .label("Put them back")
-                .on_click(move |_, window, cx| put_back(window, cx)),
-        )
+    let found = secrets(&text, Care::Strict);
+    let marks: Vec<u64> = found.iter().map(|own| mark(&text, own)).collect();
+    cx.default_global::<Lines>().pasted.extend(marks);
 }
 
 /// One thing that is left out unless its box is ticked.
@@ -186,41 +168,19 @@ pub fn list(rows: &[Row], cx: &App, tick: impl Fn(&str, bool, &mut Window, &mut 
                 .line_height(px(16.))
                 .child(words),
         )
-        .children(rows.iter().take(NAMED).enumerate().map(|(n, row)| {
+        .when(rows.len() > 1, |el| {
+            let (tick, all) = (tick.clone(), out == 0);
+            let keys: Vec<String> = rows.iter().map(|r| r.key.clone()).collect();
+            el.child(
+                box_row("secret-all", format!("Keep all {}", rows.len()).into(), all, cx)
+                    .on_click(move |_, window, cx| keys.iter().for_each(|key| tick(key, !all, window, cx))),
+            )
+        })
+        .children(rows.iter().enumerate().map(|(n, row)| {
             let (tick, key, keep) = (tick.clone(), row.key.clone(), row.keep);
-            div()
-                .id(("secret-row", n))
-                .debug_selector(move || format!("secret-row-{n}"))
-                .role(Role::CheckBox)
-                .aria_label(format!("Keep {}", row.words))
-                .aria_toggled(if keep { Toggled::True } else { Toggled::False })
-                .tab_index(0)
-                .flex()
-                .items_start()
-                .gap_1p5()
-                .px_1()
-                .py(px(2.))
-                .rounded(px(3.))
-                .border_1()
-                .border_color(transparent_black())
-                .cursor_pointer()
-                .hover(|el| el.bg(theme.accent))
-                .focus_visible(|el| el.border_color(theme.ring))
-                .child(crate::ui::tick_box(keep, cx).mt(px(1.)))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .font_family(MONO)
-                        .text_size(px(11.))
-                        .line_height(px(16.))
-                        .child(row.words.clone()),
-                )
+            box_row(format!("secret-row-{n}"), row.words.clone(), keep, cx)
                 .on_click(move |_, window, cx| tick(&key, !keep, window, cx))
         }))
-        .when(rows.len() > NAMED, |el| {
-            el.child(div().text_xs().child(format!("And {} more.", rows.len() - NAMED)))
-        })
         .child(
             div()
                 .flex()
@@ -230,5 +190,32 @@ pub fn list(rows: &[Row], cx: &App, tick: impl Fn(&str, bool, &mut Window, &mut 
                 .text_color(theme.muted_foreground)
                 .child(icon(Icon::Info).size(px(13.)).flex_none().mt(px(1.5)))
                 .child("Tick a line to keep it."),
+        )
+}
+
+fn box_row(id: impl Into<SharedString>, words: SharedString, on: bool, cx: &App) -> Stateful<Div> {
+    let (id, theme) = (id.into(), cx.theme());
+    let name = id.clone();
+    div()
+        .id(ElementId::Name(id))
+        .debug_selector(move || name.to_string())
+        .role(Role::CheckBox)
+        .aria_label(format!("Keep {words}"))
+        .aria_toggled(if on { Toggled::True } else { Toggled::False })
+        .tab_index(0)
+        .flex()
+        .items_start()
+        .gap_1p5()
+        .px_1()
+        .py(px(2.))
+        .rounded(px(3.))
+        .border_1()
+        .border_color(transparent_black())
+        .cursor_pointer()
+        .hover(|el| el.bg(theme.accent))
+        .focus_visible(|el| el.border_color(theme.ring))
+        .child(crate::ui::tick_box(on, cx).mt(px(1.)))
+        .child(
+            div().flex_1().min_w_0().font_family(MONO).text_size(px(11.)).line_height(px(16.)).child(words),
         )
 }

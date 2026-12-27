@@ -497,6 +497,10 @@ fn service(
 
     let mut folders: Vec<String> = Vec::new();
     for item in field("volumes").map(|n| n.items()).unwrap_or_default() {
+        if item.text().is_some_and(|t| !secrets(&by_name(&t), Care::Strict).is_empty()) {
+            left_out
+                .say(format!("A folder of {shown} is left out: there is what looks like a password in it."));
+        }
         if let Some(folder) = folder(&item).filter(|f| !folders.contains(f))
             && folders.len() < MAX_COMPOSE_LIST
         {

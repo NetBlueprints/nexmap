@@ -7,7 +7,7 @@ use gpui_kit::{
     component::{
         ActiveTheme as _, Disableable as _,
         button::{Button, ButtonVariants as _},
-        input::{Input, InputEvent, InputState, Textarea, TextareaState},
+        input::{self as keys_of, Input, InputEvent, InputState, Textarea, TextareaState},
         menu::DropdownMenu as _,
         scroll::ScrollableElement as _,
     },
@@ -938,7 +938,11 @@ impl Drawer {
                                 .child(eyebrow("Notes", cx))
                                 .when(self.typed, |el| el.child(quiet("Saving\u{2026}", cx))),
                         )
-                        .child(Textarea::new(&self.notes).h(px(104.)).aria_label("Notes"))
+                        .child(
+                            div()
+                                .capture_action(|_: &keys_of::Paste, _, cx| secrets::pasted(cx))
+                                .child(Textarea::new(&self.notes).h(px(104.)).aria_label("Notes")),
+                        )
                         .children(self.notes_hint(window, cx)),
                 )
                 .child(self.render_milestones(&clock, window, cx))
