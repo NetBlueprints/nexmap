@@ -30,6 +30,9 @@ use crate::{
 /// Below this width there is room for one side panel at a time.
 pub(super) const WIDE: f32 = 1160.;
 
+/// Narrower than this, for the size of its text, the bar keeps only what is needed most.
+const NARROW: f32 = 760.;
+
 impl RackDesigner {
     fn panels(&self, width: f32) -> (bool, bool) {
         let wide = width >= WIDE;
@@ -52,23 +55,20 @@ impl RackDesigner {
         // Large text in a small window. Save must not go over the edge.
         let scale = crate::settings::with(cx, |s| s.text.scale());
         let tight = width / scale < 900.;
+        // Half of a common screen. What can be done without goes into the menu.
+        let narrow = width / scale < NARROW;
         let empty = self.is_bare();
         let (library, inspector) = self.panels(width);
         let this = cx.entity().downgrade();
         let (row, side, lens) = (this.clone(), this.clone(), this);
         let matches = self.found.len();
         let searching = !self.find.read(cx).value().trim().is_empty();
+        let finding = searching || self.find.read(cx).focus_handle(cx).is_focused(window);
         let place = match (searching, matches, self.found_at) {
             (false, ..) => String::new(),
             (_, 0, _) => "None".into(),
             (_, n, usize::MAX) => n.to_string(),
             (_, n, at) => format!("{}/{n}", at + 1),
-        };
-        let lens_name = |lens: Lens| match lens {
-            Lens::Material => "No colours",
-            Lens::Status => "By status",
-            Lens::Owner => "By owner",
-            Lens::Feed => "By power feed",
         };
         let undo = self.session.read(cx).editor().undo_label().is_some();
         let redo = self.session.read(cx).editor().redo_label().is_some();
@@ -115,126 +115,137 @@ impl RackDesigner {
                         tool("rack-library-toggle", Icon::SidebarLeft, "Gear library", library)
                             .debug_selector(|| "rack-library-toggle".into())
                             // Put away in a small window, it says where the gear is.
-                            .when(!library && (!tight || scale <= 1.), |b| b.label("Gear"))
+                            .when(!library && !narrow && (!tight || scale <= 1.), |b| b.label("Gear"))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.library_open = Some(!library);
                                 cx.notify();
                             })),
                     )
-                    .child(segments(
-                        "rack-view",
-                        "View",
-                        &[(Some(false), "Row"), (Some(true), "Single"), (None, "3D")],
-                        Some((!self.space.on).then_some(self.single)),
-                        cx,
-                        move |flat, _, cx| {
-                            let _ = row.update(cx, |this, cx| {
-                                this.show_in_3d(flat.is_none(), cx);
-                                if let Some(single) = flat {
-                                    this.show_single(single, cx);
-                                }
-                            });
-                        },
-                    ))
-                    .child(marked(
-                        "rack-side",
-                        segments(
-                            "rack-side",
-                            "Side",
-                            &[(Side::Front, "Front"), (Side::Rear, "Rear")],
-                            Some(self.side),
+                    // The field to search in takes their place.
+                    .when(!narrow || !finding, |el| {
+                        el.child(segments(
+                            "rack-view",
+                            "View",
+                            &[(Some(false), "Row"), (Some(true), "Single"), (None, "3D")],
+                            Some((!self.space.on).then_some(self.single)),
                             cx,
-                            move |to, _, cx| {
-                                let _ = side.update(cx, |this, cx| this.show_side(to, cx));
+                            move |flat, _, cx| {
+                                let _ = row.update(cx, |this, cx| {
+                                    this.show_in_3d(flat.is_none(), cx);
+                                    if let Some(single) = flat {
+                                        this.show_single(single, cx);
+                                    }
+                                });
                             },
-                        ),
-                    ))
-                    .child(
-                        Button::new("rack-lens")
-                            .ghost()
-                            .small()
-                            .icon(icon(Icon::ColourBy))
-                            .accessibility_label("Colour by")
-                            .tooltip("Colour the gear by status, owner or power feed")
-                            .when(roomy, |b| b.label(lens_name(self.lens)))
-                            .dropdown_menu(move |menu, _, _| {
-                                [Lens::Material, Lens::Status, Lens::Owner, Lens::Feed].into_iter().fold(
-                                    menu,
-                                    |menu, choice| {
-                                        let lens = lens.clone();
-                                        menu.item(PopupMenuItem::new(lens_name(choice)).on_click(
-                                            move |_, _, cx| {
-                                                let _ =
-                                                    lens.update(cx, |this, cx| this.colour_by(choice, cx));
-                                            },
-                                        ))
-                                    },
-                                )
-                            }),
-                    )
-                    .child(tool("rack-names", Icon::Tag, "Names", self.names).on_click(cx.listener(
-                        |this, _, _, cx| {
-                            this.names = !this.names;
-                            cx.notify();
-                        },
-                    )))
-                    .child(tool("rack-cables", Icon::Cable, "Cables", self.cables).on_click(cx.listener(
-                        |this, _, _, cx| {
-                            this.cables = !this.cables;
-                            cx.notify();
-                        },
-                    )))
-                    .child(div().w(px(1.)).h(px(20.)).mx_1().bg(border))
-                    .child(
-                        div()
-                            .flex_none()
-                            .when(!roomy, |el| el.hidden())
-                            .child(eyebrow("If a feed fails", cx)),
-                    )
-                    .child(marked(
-                        "rack-feeds",
-                        div().flex().gap_2().children(
-                            [(Feed::A, "rack-fail-a", "A"), (Feed::B, "rack-fail-b", "B")].map(
-                                |(feed, id, name)| {
-                                    let on = self.failed_feed() == Some(feed);
-                                    Button::new(id)
-                                        .small()
-                                        .map(|b| if on { b.danger() } else { b.outline() })
-                                        .label(if roomy { name.to_owned() } else { format!("Feed {name}") })
-                                        .toggled(on)
-                                        .accessibility_label(format!(
-                                            "Show what goes dark if feed {name} fails"
-                                        ))
-                                        .tooltip(format!("What goes dark if feed {name} fails"))
-                                        .on_click(
-                                            cx.listener(move |this, _, _, cx| this.fail_feed(Some(feed), cx)),
-                                        )
+                        ))
+                        .child(marked(
+                            "rack-side",
+                            segments(
+                                "rack-side",
+                                "Side",
+                                &[(Side::Front, "Front"), (Side::Rear, "Rear")],
+                                Some(self.side),
+                                cx,
+                                move |to, _, cx| {
+                                    let _ = side.update(cx, |this, cx| this.show_side(to, cx));
                                 },
                             ),
-                        ),
-                    ))
+                        ))
+                    })
+                    .when(!narrow, |el| {
+                        el.child(
+                            Button::new("rack-lens")
+                                .ghost()
+                                .small()
+                                .icon(icon(Icon::ColourBy))
+                                .accessibility_label("Colour by")
+                                .tooltip("Colour the gear by status, owner or power feed")
+                                .when(roomy, |b| b.label(lens_name(self.lens)))
+                                .dropdown_menu(move |menu, _, _| {
+                                    [Lens::Material, Lens::Status, Lens::Owner, Lens::Feed].into_iter().fold(
+                                        menu,
+                                        |menu, choice| {
+                                            let lens = lens.clone();
+                                            menu.item(PopupMenuItem::new(lens_name(choice)).on_click(
+                                                move |_, _, cx| {
+                                                    let _ = lens
+                                                        .update(cx, |this, cx| this.colour_by(choice, cx));
+                                                },
+                                            ))
+                                        },
+                                    )
+                                }),
+                        )
+                        .child(tool("rack-names", Icon::Tag, "Names", self.names).on_click(cx.listener(
+                            |this, _, _, cx| {
+                                this.names = !this.names;
+                                cx.notify();
+                            },
+                        )))
+                        .child(tool("rack-cables", Icon::Cable, "Cables", self.cables).on_click(cx.listener(
+                            |this, _, _, cx| {
+                                this.cables = !this.cables;
+                                cx.notify();
+                            },
+                        )))
+                        .child(div().w(px(1.)).h(px(20.)).mx_1().bg(border))
+                        .child(
+                            div()
+                                .flex_none()
+                                .when(!roomy, |el| el.hidden())
+                                .child(eyebrow("If a feed fails", cx)),
+                        )
+                        .child(marked(
+                            "rack-feeds",
+                            div().flex().gap_2().children(
+                                [(Feed::A, "rack-fail-a", "A"), (Feed::B, "rack-fail-b", "B")].map(
+                                    |(feed, id, name)| {
+                                        let on = self.failed_feed() == Some(feed);
+                                        Button::new(id)
+                                            .small()
+                                            .map(|b| if on { b.danger() } else { b.outline() })
+                                            .label(if roomy {
+                                                name.to_owned()
+                                            } else {
+                                                format!("Feed {name}")
+                                            })
+                                            .toggled(on)
+                                            .accessibility_label(format!(
+                                                "Show what goes dark if feed {name} fails"
+                                            ))
+                                            .tooltip(format!("What goes dark if feed {name} fails"))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.fail_feed(Some(feed), cx)
+                                            }))
+                                    },
+                                ),
+                            ),
+                        ))
+                    })
             })
             .child(div().flex_1())
             .when(!empty, |el| {
-                el.child(
-                    div()
-                        .w(px(if roomy { 210. } else { 150. }))
-                        .flex_shrink(1.)
-                        .min_w(px(if tight { 56. } else { 96. }))
-                        .child(
-                            Input::new(&self.find)
-                                .small()
-                                .aria_label("Find in the racks")
-                                .prefix(div().text_color(muted).child(icon(Icon::Search).xsmall()))
-                                .suffix(
-                                    div()
-                                        .font_family(MONO)
-                                        .text_size(px(10.5))
-                                        .text_color(muted)
-                                        .child(place),
-                                ),
-                        ),
-                )
+                el.when(!narrow || finding, |el| {
+                    el.child(
+                        div()
+                            .w(px(if roomy { 210. } else { 150. }))
+                            .flex_shrink(1.)
+                            .min_w(px(if tight { 56. } else { 96. }))
+                            .child(
+                                Input::new(&self.find)
+                                    .small()
+                                    .aria_label("Find in the racks")
+                                    .prefix(div().text_color(muted).child(icon(Icon::Search).xsmall()))
+                                    .suffix(
+                                        div()
+                                            .font_family(MONO)
+                                            .text_size(px(10.5))
+                                            .text_color(muted)
+                                            .child(place),
+                                    ),
+                            ),
+                    )
+                })
                 .when(roomy, |el| {
                     el.child(
                         tool("rack-undo", Icon::Undo, "Undo", false)
@@ -266,13 +277,23 @@ impl RackDesigner {
                     {
                         let focus = self.focus.clone();
                         let alone = self.alone;
-                        move |menu, _, _| more(menu.action_context(focus.clone()), empty, alone)
+                        let by_heart = (narrow && !empty).then_some((self.names, self.cables));
+                        let lens = (cx.entity().downgrade(), self.lens);
+                        move |menu, window, cx| {
+                            let menu = menu.action_context(focus.clone());
+                            let menu = match by_heart {
+                                Some(shown) => put_away(menu, shown, lens.clone(), window, cx),
+                                None => menu,
+                            };
+                            more(menu, empty, alone)
+                        }
                     },
                 ),
             ))
             .when(!empty, |el| {
                 el.child(
                     Button::new("rack-export")
+                        .debug_selector(|| "rack-export".into())
                         .outline()
                         .small()
                         .icon(icon(Icon::Export))
@@ -486,6 +507,41 @@ impl RackDesigner {
 }
 
 /// What the designer can do that has no button of its own.
+/// What a window as narrow as half a screen has in its menu, and not in the bar.
+fn put_away(
+    menu: PopupMenu,
+    (names, cables): (bool, bool),
+    (this, now): (WeakEntity<RackDesigner>, Lens),
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    use super::commands as c;
+    menu.menu_with_icon("Find in the racks", icon(Icon::Search), Box::new(c::Find))
+        .menu_with_check("Names", names, Box::new(c::ToggleNames))
+        .menu_with_check("Cables", cables, Box::new(c::ToggleCables))
+        .submenu("Colour by", window, cx, move |menu, _, _| {
+            [Lens::Material, Lens::Status, Lens::Owner, Lens::Feed].into_iter().fold(menu, |menu, choice| {
+                let this = this.clone();
+                let item = PopupMenuItem::new(lens_name(choice)).checked(choice == now);
+                menu.item(item.on_click(move |_, _, cx| {
+                    let _ = this.update(cx, |this, cx| this.colour_by(choice, cx));
+                }))
+            })
+        })
+        .menu_with_icon("If feed A fails", icon(Icon::Power), Box::new(c::FailA))
+        .menu_with_icon("If feed B fails", icon(Icon::Power), Box::new(c::FailB))
+        .separator()
+}
+
+fn lens_name(lens: Lens) -> &'static str {
+    match lens {
+        Lens::Material => "No colours",
+        Lens::Status => "By status",
+        Lens::Owner => "By owner",
+        Lens::Feed => "By power feed",
+    }
+}
+
 fn more(menu: PopupMenu, empty: bool, alone: bool) -> PopupMenu {
     use super::commands as c;
     let menu =

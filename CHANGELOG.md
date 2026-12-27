@@ -39,6 +39,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   waits until the hands are free, and leaves the list in sight.
 - In that tour, the score falls when one adds a switch as asked. The tour now says why.
 - On KDE, a window put beside another from full size was too low, with a gap under it.
+- In half of a screen with a scale of 150%, the racks had no **Export**, no **Save** and no **…**. They stay, and
+  what there is no room for is in **…**.
 
 ## 0.5.0
 
