@@ -27,6 +27,7 @@ use super::{
     data::{Kind, ago, day, due_words, grouped, in_words, overdue},
     dialog::{Answer, Ask, field},
     menu::{self, item},
+    next::{self, Next},
     pieces::{
         dot, focus_ring, framed, ghost, icon_button, key, mono, nothing, priority_tone, progress, quiet,
         status_badge, tag_colour, tick, tip,
@@ -47,6 +48,8 @@ use crate::{
 const PAUSE: Duration = Duration::from_millis(1500);
 const WIDTH: f32 = 512.;
 const RECENT: usize = 60;
+/// Things to do next that are named here.
+const NEXT: usize = 3;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tab {
@@ -84,6 +87,9 @@ pub struct Drawer {
     pub tab: Tab,
     pub before: Option<FocusHandle>,
     state: State,
+    /// What is next for this project, and for all as it was then: another says that the
+    /// library has been read again.
+    next: (Vec<next::Line>, Option<Arc<Next>>),
     /// The project's logo. `None` until its file has been read.
     logos: Option<Logos>,
     client: Entity<InputState>,
@@ -183,6 +189,7 @@ impl Drawer {
             tab,
             before,
             state: State::Waiting,
+            next: (Vec::new(), None),
             logos: None,
             client,
             notes,
@@ -615,6 +622,26 @@ impl Drawer {
             .children(action.map(|b| b.h(px(28.))))
     }
 
+    /// What is next for this project alone. Nothing where there is nothing to say, as there is
+    /// the rest of the page.
+    fn render_next(&mut self, cx: &mut Context<Self>) -> Option<Div> {
+        let home = self.home.upgrade()?;
+        let all = home.read(cx).data.next.clone();
+        if !self.next.1.as_ref().is_some_and(|before| Arc::ptr_eq(before, &all)) {
+            let home = home.read(cx);
+            self.next = (next::of_one(&home.data, &self.project.id, &home.clock), Some(all));
+        }
+        // What was just done or put away goes at once.
+        let data = home.read(cx).data.clone();
+        let lines = self.next.0.iter().filter(|line| next::is_still(line, &data));
+        let lines: Vec<_> = lines.take(NEXT).cloned().collect();
+        if lines.is_empty() {
+            return None;
+        }
+        let lines = next::lines(&lines, next::Place::Details, &self.home, cx);
+        Some(div().flex().flex_col().child(eyebrow("Next", cx)).child(div().id("next").children(lines)))
+    }
+
     /// The logo, and the way to change it.
     fn render_logo(&mut self, project: &Project, window: &mut Window, cx: &mut Context<Self>) -> Div {
         // Its file is not opened from here, and unsaved work would come back without the logo.
@@ -709,6 +736,7 @@ impl Drawer {
                 )
             }),
         ];
+        let next = self.render_next(cx);
         let status = {
             let (ids, home) = (vec![id.clone()], home.clone());
             Button::new("drawer-status")
@@ -825,6 +853,7 @@ impl Drawer {
             .flex_col()
             .gap_5()
             .children(notices.into_iter().flatten())
+            .children(next)
             .child(
                 div()
                     .h(px(208.))

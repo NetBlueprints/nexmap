@@ -9,8 +9,9 @@ use std::{
 
 use gpui_kit::*;
 use nexmap_library::{
-    Activity, ActivityKind, Counts, Error, Library, Lost, MatchKind, Mode, NewProject, NewTask, Places,
-    Priority, ProjectDetails, SearchHit, Sight, Status, Subject, TaskState, Version, VersionReason, Watch,
+    Activity, ActivityKind, Counts, Error, Fault, Faults, Library, Lost, MatchKind, Mode, NewProject,
+    NewTask, Places, Priority, ProjectDetails, SearchHit, Sight, Status, Subject, TaskState, Version,
+    VersionReason, Warranty, Watch,
 };
 use nexmap_model::{Device, DeviceType, Document, Id, Link};
 use time::{Date, Duration};
@@ -33,7 +34,7 @@ type Set = fn(&mut Home, &mut Window, &mut Context<Home>);
 pub fn shots() -> Vec<Shot> {
     let wide = (1440., 900.);
     let small = (880., 600.);
-    let list: [(&str, (f32, f32), Set); 39] = [
+    let list: [(&str, (f32, f32), Set); 40] = [
         ("home-overview", wide, |_, _, _| {}),
         ("home-overview-tall", (1440., 1240.), |_, _, _| {}),
         ("home-overview-protected", (1180., 800.), |home, _, _| {
@@ -49,13 +50,16 @@ pub fn shots() -> Vec<Shot> {
                 data.tasks.clear();
                 data.drafts.clear();
                 data.copies.clear();
+                data.milestones.clear();
                 for p in &mut data.projects {
                     let p = Arc::make_mut(p);
                     (p.missing, p.has_draft, p.due) = (false, false, None);
+                    (p.open_tasks, p.tasks) = (0, 0);
                     p.open_issues = p.open_issues.map(|_| 0);
                 }
             });
         }),
+        ("home-overview-next", (1240., 720.), |home, _, _| next(home)),
         ("home-overview-first", wide, |home, _, _| edit(home, |data| *data = Snapshot::default())),
         ("home-grid", wide, |home, window, cx| home.set_layout(Layout::Grid, window, cx)),
         ("home-logos", wide, |home, window, cx| {
@@ -245,11 +249,46 @@ fn edit(home: &mut Home, change: impl FnOnce(&mut Snapshot)) {
     let data = Rc::make_mut(&mut home.data);
     change(data);
     data.reindex();
+    data.plan(&home.clock);
     home.arrange();
 }
 
 fn find(home: &Home, name: &str) -> Id {
     home.data.projects.iter().find(|p| p.name == name).map(|p| p.id.clone()).unwrap_or_default()
+}
+
+/// A morning with a little of everything under Next up.
+fn next(home: &mut Home) {
+    let today = home.clock.today;
+    let ids = ["Harbour office", "Data hall 2", "Branch template"].map(|name| find(home, name));
+    edit(home, |data| {
+        data.tasks.retain(|t| t.due.is_none_or(|due| due == today) && t.watch.is_none());
+        data.milestones.clear();
+        for p in &mut data.projects {
+            let p = Arc::make_mut(p);
+            p.missing = false;
+            p.due = p.due.filter(|_| p.id == ids[0]);
+            if p.id == ids[0] {
+                let subject = Subject { kind: Subject::FINDING.into(), ..Subject::default() };
+                let to_do = "Give ACC-1 and ACC-2 different addresses".into();
+                p.ahead.faults = Faults {
+                    wrong: 1,
+                    first: vec![Fault { to_do, object: Some("d1".into()), subject }],
+                    parts: None,
+                };
+            } else if p.id == ids[1] {
+                p.ahead.warranties = vec![Warranty {
+                    ends: today + Duration::days(19),
+                    devices: 2,
+                    names: vec!["FW-1".into(), "UPS-A".into()],
+                    device: "d1".into(),
+                }];
+            } else if p.id == ids[2] {
+                p.name = "Depot".into();
+                (p.status, p.tasks, p.open_tasks) = (Status::Building, 7, 1);
+            }
+        }
+    });
 }
 
 /// Gives some projects a logo, one of them only for light. The last has a password, and
@@ -371,7 +410,8 @@ fn library() -> (Places, Snapshot) {
         root
     });
     let places = Places { data: root.join("data"), library: root.join("designs") };
-    let data = Library::open(places.clone()).and_then(|(mut library, _)| Snapshot::read(&mut library));
+    let data = Library::open(places.clone())
+        .and_then(|(mut library, _)| Snapshot::read(&mut library, &Clock::read()));
     let mut data = data.unwrap_or_default();
     age(&mut data);
     (places, data)

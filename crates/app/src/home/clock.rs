@@ -21,6 +21,15 @@ impl Clock {
         }
     }
 
+    /// Noon on a day of one's own choice, somewhere.
+    #[cfg(test)]
+    pub fn at_noon(today: Date) -> Self {
+        const EAST: i64 = 2;
+        let days = i64::from(today.to_julian_day() - 2_440_588);
+        let zone = TimeZone::fixed(jiff::tz::offset(EAST as i8));
+        Self { now: (days * 24 + 12 - EAST) * 3_600_000, today, zone }
+    }
+
     fn at(&self, millis: Millis) -> Option<ZonedDateTime> {
         Some(Timestamp::from_millisecond(millis).ok()?.to_zoned_datetime(self.zone.clone()))
     }

@@ -7,6 +7,7 @@ pub(crate) mod data;
 mod dialog;
 mod drawer;
 mod menu;
+mod next;
 mod overview;
 pub(crate) mod pieces;
 mod projects;

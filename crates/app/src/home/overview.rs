@@ -18,6 +18,7 @@ use nexmap_model::Id;
 use super::{
     data::{Filter, Need, When, ago, count, due_words, grouped, overdue},
     drawer::Tab,
+    next,
     pieces::{SERIES, bars, dot, framed, go, key, mono, nothing, panel, quiet, section, status_tone},
     view::{Home, HomeEvent, Page},
 };
@@ -29,92 +30,7 @@ use crate::{
     ui::{Tone, eyebrow},
 };
 
-/// Things to do that are named before the rest are only counted.
-const NEXT: usize = 4;
-
-type Act = Box<dyn Fn(&mut Home, &mut Window, &mut Context<Home>)>;
-
-struct Step {
-    tone: Tone,
-    what: SharedString,
-    detail: SharedString,
-    verb: &'static str,
-    act: Act,
-    /// A second way to deal with it.
-    also: Option<(&'static str, Act)>,
-}
-
 impl Home {
-    /// Everything waiting for the person, most pressing first.
-    fn steps(&self) -> Vec<Step> {
-        let mut steps = Vec::new();
-        for draft in &self.data.drafts {
-            let (open, discard) = (draft.project.clone(), draft.project.clone());
-            steps.push(Step {
-                tone: Tone::Bad,
-                what: format!("{} has unsaved work.", draft.project_name).into(),
-                detail: ago(draft.saved_at, &self.clock).into(),
-                verb: "Recover",
-                act: Box::new(move |_, _, cx| cx.emit(HomeEvent::Open(open.clone()))),
-                also: Some((
-                    "Throw away",
-                    Box::new(move |this, window, cx| this.confirm_discard(discard.clone(), window, cx)),
-                )),
-            });
-        }
-        for project in self.data.projects.iter().filter(|p| p.missing) {
-            let (find, trash) = (project.id.clone(), project.id.clone());
-            steps.push(Step {
-                tone: Tone::Bad,
-                what: format!("The file for {} is not where it was.", project.name).into(),
-                detail: "".into(),
-                verb: "Find it",
-                act: Box::new(move |this, _, cx| this.find_file(find.clone(), cx)),
-                also: Some(("Remove", Box::new(move |this, _, cx| this.trash(vec![trash.clone()], cx)))),
-            });
-        }
-        let mut due: Vec<_> = self
-            .data
-            .tasks
-            .iter()
-            .filter(|t| matches!(When::of(t, self.clock.today), When::Overdue | When::Today | When::Tomorrow))
-            .collect();
-        due.sort_by_key(|t| (t.due, std::cmp::Reverse(t.priority)));
-        for task in due {
-            let when = When::of(task, self.clock.today);
-            let name = self.data.project(&task.project).map_or("", |p| p.name.as_str());
-            let words = task.due.map(|d| due_words(d, self.clock.today)).unwrap_or_default();
-            let (show, done) = (task.project.clone(), task.clone());
-            steps.push(Step {
-                tone: match when {
-                    When::Overdue => Tone::Bad,
-                    When::Today => Tone::Warning,
-                    _ => Tone::Neutral,
-                },
-                what: task.title.clone().into(),
-                detail: format!("{name} \u{00b7} {words}").into(),
-                verb: "Show",
-                act: Box::new(move |this, window, cx| {
-                    this.show_details(show.clone(), Tab::Tasks, window, cx)
-                }),
-                also: Some(("Done", Box::new(move |this, _, cx| this.tick(&done, cx)))),
-            });
-        }
-        for copy in &self.data.copies {
-            let name = |p: &std::path::Path| p.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            let (path, original) = (copy.path.clone(), copy.project.clone());
-            steps.push(Step {
-                tone: Tone::Neutral,
-                what: format!("{} is a copy of {}.", name(&copy.path), name(&copy.original)).into(),
-                detail: "".into(),
-                verb: "Make it separate",
-                act: Box::new(move |this, window, cx| this.split_copy(path.clone(), &original, window, cx)),
-                also: None,
-            });
-        }
-        steps
-    }
-
     pub(super) fn render_overview(
         &mut self,
         window: &mut Window,
@@ -155,6 +71,7 @@ impl Home {
                 .aria_label(title)
                 .tab_index(0)
                 .flex_1()
+                .min_w_0()
                 .p_5()
                 .gap_3()
                 .hover(|s| s.border_color(cx.theme().muted_foreground.opacity(0.55)))
@@ -210,57 +127,45 @@ impl Home {
             .child(quiet("Files put in your library folder appear here by themselves.", cx))
     }
 
+    /// What next, or that nothing is waiting and what to go on with then.
     fn render_next(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let steps = self.steps();
-        let more = steps.len().saturating_sub(NEXT);
-        let clear = steps.is_empty();
-        let rows: Vec<_> = steps
-            .into_iter()
-            .take(NEXT)
-            .enumerate()
-            .map(|(i, step)| {
-                let Step { tone, what, detail, verb, act, also } = step;
-                div()
-                    .id(("step", i))
-                    .min_h(px(51.))
-                    .px_4()
-                    .py_2()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .border_t_1()
-                    .border_color(cx.theme().border)
-                    .child(mono((i + 1).to_string()).w(px(16.)).text_color(cx.theme().muted_foreground))
-                    .child(dot(tone.colour(cx), 6.))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .items_baseline()
-                            .gap_3()
-                            .child(div().min_w_0().truncate().child(what))
-                            .child(quiet(detail, cx).min_w_0().truncate()),
-                    )
-                    .when_some(also, |el, (label, act)| {
-                        el.child(
-                            Button::new(("also", i))
-                                .ghost()
-                                .h(px(30.))
-                                .px_2p5()
-                                .accessibility_label(label)
-                                .child(div().text_xs().child(label))
-                                .on_click(cx.listener(move |this, _, window, cx| act(this, window, cx))),
-                        )
-                    })
-                    .child(
-                        go(("step-go", i), verb)
-                            .on_click(cx.listener(move |this, _, window, cx| act(this, window, cx))),
-                    )
-            })
-            .collect();
+        let next = self.data.next.clone();
+        let is_clear = next.lines.is_empty();
         let signal = Signal::of(cx);
+        let lines = next::lines(&next.lines, next::Place::Overview, &cx.weak_entity(), cx);
+        let foot = |text: String, cx: &App| {
+            div()
+                .min_h(px(40.))
+                .px_4()
+                .flex()
+                .items_center()
+                .gap_2()
+                .border_t_1()
+                .border_color(cx.theme().border)
+                .child(quiet(text, cx).flex_1().min_w_0())
+        };
+        let small = |id: &'static str, label: &'static str| {
+            Button::new(id).ghost().h(px(28.)).accessibility_label(label).child(div().text_xs().child(label))
+        };
+        let away = next.away.len();
+        let words = match (next.more, away) {
+            (true, 0) => "More comes up as these are done.".to_owned(),
+            (true, away) => format!("More comes up as these are done. {away} put away until tomorrow."),
+            (false, away) => format!("{away} put away until tomorrow."),
+        };
+        let clear = is_clear.then(|| self.render_clear(away > 0, next.go_on.as_ref(), cx));
+        let back = (away > 0).then(|| {
+            small("next-back", "Bring back")
+                .on_click(cx.listener(|this, _, window, cx| this.bring_back(window, cx)))
+        });
+        let all = next.more.then(|| {
+            small("next-all", "See all tasks")
+                .on_click(cx.listener(|this, _, window, cx| this.show(Page::Tasks, window, cx)))
+        });
         panel(cx)
+            .id("next-up")
+            .role(gpui_kit::Role::List)
+            .aria_label("Next up")
             .child(
                 div()
                     .h(px(37.))
@@ -268,48 +173,62 @@ impl Home {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(dot(if clear { signal.good } else { signal.spark }, 8.))
+                    .child(dot(if is_clear { signal.good } else { signal.spark }, 8.))
                     .child(eyebrow("Next up", cx).text_color(cx.theme().foreground)),
             )
-            .children(rows)
-            .when(clear, |el| {
-                el.child(
+            .children(lines)
+            .children(clear)
+            .when(next.more || away > 0, |el| el.child(foot(words, cx).children(back).children(all)))
+    }
+
+    fn render_clear(
+        &self,
+        put_away: bool,
+        go_on: Option<&next::GoOn>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let words = if put_away {
+            ("That is all for today.", "The rest can wait.")
+        } else {
+            ("Nothing is waiting for you.", "Everything is saved, and nothing is due.")
+        };
+        let line = |glyph: AnyElement, what: SharedString, why: SharedString| {
+            div()
+                .min_h(px(56.))
+                .px_4()
+                .py_2()
+                .flex()
+                .items_center()
+                .gap_3()
+                .border_t_1()
+                .border_color(cx.theme().border)
+                .child(glyph)
+                .child(
                     div()
-                        .h(px(51.))
-                        .px_4()
-                        .flex()
-                        .items_center()
-                        .gap_3()
-                        .border_t_1()
-                        .border_color(cx.theme().border)
-                        .child(icon(Icon::Success).size(px(16.)).text_color(signal.good))
-                        .child("Nothing is waiting for you.")
-                        .child(quiet("No task is due, and every file is saved and in place.", cx)),
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().line_clamp(2).child(what))
+                        .child(quiet(why, cx).mt_0p5().line_clamp(2)),
                 )
-            })
-            .when(more > 0, |el| {
-                el.child(
-                    div()
-                        .h(px(40.))
-                        .px_4()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .border_t_1()
-                        .border_color(cx.theme().border)
-                        .child(quiet(format!("And {more} more."), cx))
-                        .child(
-                            Button::new("next-all")
-                                .ghost()
-                                .h(px(28.))
-                                .accessibility_label("See all tasks")
-                                .child(div().text_xs().child("See all tasks"))
-                                .on_click(
-                                    cx.listener(|this, _, window, cx| this.show(Page::Tasks, window, cx)),
-                                ),
-                        ),
+        };
+        let sign =
+            |glyph, colour| icon(glyph).size(px(18.)).text_color(colour).flex_none().into_any_element();
+        let good = Signal::of(cx).good;
+        div().child(line(sign(Icon::Success, good), words.0.into(), words.1.into())).children(go_on.map(
+            |last| {
+                let id = last.project.clone();
+                line(
+                    sign(Icon::Topology, cx.theme().muted_foreground),
+                    last.what.clone().into(),
+                    last.why.clone().into(),
                 )
-            })
+                .child(
+                    go("next-go-on", "Open")
+                        .accessibility_label(format!("Open: {}", last.what))
+                        .on_click(cx.listener(move |this, _, _, cx| this.open(&id, cx))),
+                )
+            },
+        ))
     }
 
     fn render_attention(&self, room: f32, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -422,7 +341,6 @@ impl Home {
                                         .text_lg()
                                         .truncate()
                                         .font_weight(FontWeight::SEMIBOLD)
-                                        .when(bad, |el| el.text_color(tone.colour(cx)))
                                         .child(value),
                                 )
                                 .child(quiet(detail, cx).when(matches!(need, Need::Overdue), |el| {

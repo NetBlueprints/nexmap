@@ -7,13 +7,16 @@ use std::{
 
 use nexmap_art::Icon;
 use nexmap_library::{
-    Activity, CopyFile, Counts, DraftInfo, Error, Folder, Library, Project, ProjectFilter, ProjectSort, Side,
-    Status, Tag, Task, TaskState,
+    Activity, CopyFile, Counts, DraftInfo, Error, Folder, Library, Milestone, Project, ProjectFilter,
+    ProjectSort, PutAway, Side, Status, Tag, Task, TaskState,
 };
 use nexmap_model::Id;
 use time::{Date, Duration, Month};
 
-use super::clock::Clock;
+use super::{
+    clock::Clock,
+    next::{self, Next},
+};
 
 /// Where the way this screen was left is kept.
 pub const PREFERENCES: &str = "home";
@@ -33,11 +36,17 @@ pub struct Snapshot {
     pub drafts: Vec<DraftInfo>,
     pub copies: Vec<CopyFile>,
     pub activity: Vec<Activity>,
+    /// Those with a date that are not reached.
+    pub milestones: Vec<Milestone>,
+    /// What was put away until tomorrow.
+    pub away: PutAway,
+    /// What to do next, worked out from all the rest.
+    pub next: Arc<Next>,
     index: HashMap<Id, usize>,
 }
 
 impl Snapshot {
-    pub fn read(library: &mut Library) -> Result<Self, Error> {
+    pub fn read(library: &mut Library, clock: &Clock) -> Result<Self, Error> {
         let projects: Vec<_> =
             library.projects(&ProjectFilter::default())?.into_iter().map(Arc::new).collect();
         let trashed = library.projects(&ProjectFilter { trashed: true, ..Default::default() })?;
@@ -66,11 +75,21 @@ impl Snapshot {
             drafts: library.drafts()?,
             copies: library.copies()?,
             activity: library.activity(None, 8)?,
+            milestones: library.open_milestones()?,
+            away: library.put_away(clock.today)?,
+            next: Arc::default(),
             index: HashMap::new(),
         };
         this.trashed.sort_by_key(|p| std::cmp::Reverse(p.trashed_at));
         this.reindex();
+        this.plan(clock);
         Ok(this)
+    }
+
+    /// Works out what is next. In a large library this takes some thousandths of a second, so
+    /// it is done with the reading, away from the screen.
+    pub fn plan(&mut self, clock: &Clock) {
+        self.next = Arc::new(next::of(self, clock));
     }
 
     pub fn reindex(&mut self) {

@@ -360,7 +360,8 @@ pub static TASKS: Tour = Tour {
     ],
 };
 
-/// What came with 0.7.0: where things come from and go, and how much of that one wants.
+/// What came with 0.7.0: where things come from and go, how much of that one wants, and what
+/// the library says is next.
 pub static MOTION: Tour = Tour {
     key: "news-0.7.0",
     name: "New in 0.7.0",
@@ -409,6 +410,15 @@ pub static MOTION: Tour = Tour {
                 act: run::tidy,
                 reply: "You saw which one went where. Undo lets them glide back.",
             }),
+            ready: Some(run::choose_nothing),
+            in_parts: false,
+        },
+        Step {
+            at: &["to-library"],
+            stands: Stands::Beside,
+            title: "The library says what is next",
+            text: "Its overview has the few things most worth doing, each with the reason and one button. Not now puts one away until tomorrow.",
+            try_it: None,
             ready: Some(run::choose_nothing),
             in_parts: false,
         },

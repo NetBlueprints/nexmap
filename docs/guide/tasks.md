@@ -64,7 +64,7 @@ Choose **Tasks** on the left of the library, or press <kbd>Ctrl</kbd>+<kbd>3</kb
 
 Tasks stand under when they are due: **Overdue**, **Today**, **Tomorrow**, **Next seven days**, **Later** and **No date**. More urgent ones come first. Click a task to open its project's details. The button at the top shows or hides finished tasks.
 
-What is overdue or due soon is also under **Next up** in the [overview](library.md#overview).
+The few that matter most now are under [**Next up**](library.md#next-up) in the overview, with the reason. You can tick them there.
 
 ## Milestones
 
@@ -74,7 +74,7 @@ Milestones are the few dates that matter for a project, such as *Design agreed* 
 2. Choose **Set a date**.
 3. Click its mark when it is reached.
 
-They show as stops along a line, so you see at a glance how far you are.
+They show as stops along a line, so you see at a glance how far you are. Within 30 days of one, [**Next up**](library.md#next-up) brings up what is still open in the project.
 
 A project has a due date of its own too, under **Due**. A project past that date counts as overdue, unless its status is **Live** or **Archived**.
 

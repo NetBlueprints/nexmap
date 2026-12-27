@@ -121,6 +121,17 @@ while a code has no words, and `to_do` of a suggestion. What becomes of
 a task is decided in one place, `Task::seen` in `nexmap-library`, on the row as it is at that moment, so what a person has
 just said about it wins.
 
+**What next opens nothing.** [`home/next.rs`](../crates/app/src/home/next.rs) works out **Next up** from the
+`Snapshot` of the library, in the background and as part of reading it.
+
+1. The order is `Step`, then a rank. It is in the guide, and changes there too. Nothing is random and
+   nothing depends on the hour, so the same library on the same day gives the same lines.
+2. What a design says about the days to come, its warranties and what the checks found wrong, is noted by
+   [`ahead.rs`](../crates/library/src/ahead.rs) when the file is read for another reason: a save, a scan or the count of
+   open issues. It carries the hash of its file. Whoever notes more there changes `COUNTED_BY` in `store.rs`.
+3. "Not now" is a row among the settings for one day, with ids and marks and no names. 0.5.0 leaves it alone.
+4. Of a locked project only what the list shows without the password may be in a line.
+
 **Pictures are read in another process.** Whatever looks further into a picture than its first
 bytes is in `work` in `nexmap-picture`, and `work` runs in a process: the app starts itself with
 `--read-pictures`, gives it bytes and gets pixels back. It stays for the next picture, for a

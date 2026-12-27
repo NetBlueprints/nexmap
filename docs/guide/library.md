@@ -10,9 +10,45 @@ The library is the first screen. It holds every project, with folders, tags, tas
 
 ## Overview
 
-**Next up** lists what is waiting for you: work that was not saved, files that are missing, and tasks that are due. Each has a button to deal with it. Below are figures about all your projects, the ones you opened last, and what has happened lately.
+The overview begins with [what is next](#next-up). Below are figures about all your projects, the ones you opened last, and what has happened lately.
 
 **Open issues** counts what [Checks](checking-your-design.md) finds in your designs, as they were last saved. It leaves out notes, which are often fine as they are. NexMap counts in the background, so just after an update it can say **Not known yet** for a moment. A [protected](passwords.md) project stays **Not known**: nothing about its design is kept outside its file.
+
+## Next up
+
+**Next up** answers *what now?* It has at most five lines, the most pressing first. Each says what to do, why, and has one button that does it or takes you there. A task or a milestone also has a circle in front, to tick it on the spot.
+
+- *Recover Harbour office. Work from Friday was not saved.*
+- *Give ACC-1 and ACC-2 different addresses. Harbour office is due on Tuesday.*
+- *Renew the warranties of FW-1 and UPS-A. Harbour office. They end on 14 Jan.*
+- *Set a date for Depot. 6 of 7 tasks are done.*
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/next-dark.webp"><img src="images/next-light.webp" alt="Next up with five lines: unsaved work to recover, a task for today, two devices that share an address in a project that is due, warranties that end, and a project that needs a date"></picture>
+
+**Not now** puts a line away until tomorrow. It is back sooner if something about it changes, such as its date. **Undo** takes that back, and **Bring back** below the list does so for all you put away today.
+
+When nothing is waiting, it says so, and offers the project you had open last.
+
+Right-click a line for everything you can do with its project. A project's [details](#a-projects-details) have the same for that project alone, under **Next**.
+
+### In what order
+
+The order is always this one. There is no score behind it.
+
+| | What | First among these |
+| --- | --- | --- |
+| 1 | **Work that could be lost**: unsaved work, and files that are not where they were | Unsaved work |
+| 2 | **Now**: tasks, milestones and projects that are due today or were due before, and tasks marked **Urgent** without a date | The more urgent, then the earlier date |
+| 3 | **What a date is waiting for**: tasks that are due within a week, and what is open in a project with a milestone or due date within 30 days. That is what [Checks](checking-your-design.md) found to be wrong, parts missing between two ports, and tasks | The nearest date, then the more urgent |
+| 4 | **Left alone for more than a week**: tasks you have **Started**, and projects with open tasks that are designed, reviewed or built. One at a time | Tasks |
+| 5 | **Warranties** that end within 30 days, from **Warranty ends** on a device | The nearest date |
+| 6 | **Loose ends**: a task that asks if it is still to do, a high priority without a date, a project whose tasks are all done, a copy of a project, a project that needs a date, a mistake in a project without one. One at a time | In this order |
+
+What is still equal goes by the project you opened last. One project has two lines at most while others have something too. Projects that are **Archived** come up only for work that could be lost, and the dates of a project that is **Live** no longer count.
+
+### What it goes by
+
+NexMap opens no file for this. It uses what the library knows from when each project was saved last. Of a [protected](passwords.md) project only unsaved work, a missing file and a due date come up, until you open it.
 
 ## All projects
 

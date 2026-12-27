@@ -5,8 +5,8 @@
 use std::{cell::RefCell, path::PathBuf, rc::Rc, time::Duration};
 
 use gpui_kit::{
-    AppContext as _, Bounds, Entity, Focusable as _, Modifiers, MouseButton, Pixels, Point, TestAppContext,
-    VisualTestContext, component::Root, point, px, size, test::TestWindowExt as _,
+    AppContext as _, Bounds, ElementId, Entity, Focusable as _, Modifiers, MouseButton, Pixels, Point,
+    TestAppContext, VisualTestContext, component::Root, point, px, size, test::TestWindowExt as _,
 };
 use nexmap_app::{
     home::{self, Home, HomeEvent, Layout, Page},
@@ -93,7 +93,8 @@ fn press(cx: &mut VisualTestContext, keys: &str) {
 }
 
 /// Presses one of gpui-kit's buttons, by its id.
-fn button(cx: &mut VisualTestContext, id: &'static str) {
+fn button(cx: &mut VisualTestContext, id: impl Into<ElementId>) {
+    let id = id.into();
     cx.update(|window, cx| window.click(id, cx));
     settle(cx);
 }
@@ -579,4 +580,57 @@ fn the_last_column_of_cards_is_whole_in_a_window_with_a_shadow(cx: &mut TestAppC
             assert!(right <= px(width - 2. * inset - 24.) + px(0.5), "{width} {inset} {right}");
         }
     }
+}
+
+/// A task that is due today, in a project of its own.
+fn due_today(library: &mut Library, name: &str, title: &str) -> Id {
+    let id = add(library, name);
+    let today: jiff::civil::Date = jiff::ZonedDateTime::now().date();
+    let due = time::Date::from_ordinal_date(today.year().into(), u16::try_from(today.day_of_year()).unwrap())
+        .unwrap();
+    library.add_task(&id, &NewTask { title: title.into(), due: Some(due), ..Default::default() }).unwrap();
+    id
+}
+
+#[gpui_kit::test]
+fn not_now_puts_a_line_away_for_today_and_undo_brings_it_back(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, |library| {
+        due_today(library, "Harbour office", "Order the firewall");
+        due_today(library, "Quay house", "Walk the site");
+    });
+    let shown = |cx: &mut VisualTestContext| (0..5).filter(|i| on_screen(cx, &format!("next-{i}"))).count();
+    assert_eq!(shown(cx), 2);
+    let enter = |cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes("enter");
+        cx.simulate_event(gpui_kit::KeyUpEvent { keystroke: gpui_kit::Keystroke::parse("enter").unwrap() });
+        settle(cx);
+    };
+    // By the keyboard alone, past the buttons at the top and the tick.
+    press(cx, "tab tab tab tab");
+    enter(cx);
+    assert_eq!(shown(cx), 1);
+    // The keyboard is on the same button of the line that has moved up.
+    enter(cx);
+    assert_eq!(shown(cx), 0);
+    press(cx, "secondary-z");
+    assert_eq!(shown(cx), 1);
+    button(cx, "next-back");
+    assert_eq!(shown(cx), 2);
+    // Nothing of it is about the tasks themselves.
+    let open = bench
+        .ask(cx, |l| Ok(l.projects(&ProjectFilter::default())?.iter().map(|p| p.open_tasks).sum::<u32>()));
+    assert_eq!(open, 2);
+}
+
+#[gpui_kit::test]
+fn a_line_is_done_where_it_stands_or_goes_to_where_it_can_be(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, |library| {
+        due_today(library, "Harbour office", "Order the firewall");
+    });
+    click(cx, "next-tick-0", Modifiers::default());
+    assert!(!on_screen(cx, "next-0"));
+    let left = bench.ask(cx, |l| Ok(l.projects(&ProjectFilter::default())?[0].open_tasks));
+    assert_eq!(left, 0);
+    button(cx, "next-go-on");
+    assert!(matches!(bench.heard.borrow().last(), Some(HomeEvent::Open(_))));
 }

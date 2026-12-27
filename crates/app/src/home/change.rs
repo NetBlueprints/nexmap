@@ -90,7 +90,7 @@ impl Outcome {
         Self { note: original.map(|path| origin::kept(&path)), ..self }
     }
 
-    fn undone_by(back: impl FnOnce(&mut Library) -> Result<(), Error> + Send + 'static) -> Self {
+    pub fn undone_by(back: impl FnOnce(&mut Library) -> Result<(), Error> + Send + 'static) -> Self {
         Self { back: Some(Back::Work(Box::new(back))), ..Self::default() }
     }
 }

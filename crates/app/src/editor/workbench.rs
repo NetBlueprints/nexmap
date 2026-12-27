@@ -760,7 +760,10 @@ impl Workbench {
             .bg(page)
             .border_b_1()
             .border_color(border)
-            .child(icon_button("home", Icon::ArrowLeft, "All projects").on_click(emit(WorkbenchEvent::Home)))
+            .child(marked(
+                "to-library",
+                icon_button("home", Icon::ArrowLeft, "All projects").on_click(emit(WorkbenchEvent::Home)),
+            ))
             .child(rule())
             .child(
                 div()

@@ -33,6 +33,16 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   you left it.
 - The preview of an install packet and of a rack drawing as PDF shows the page as it will be.
 
+- **Next up** in the library now answers "what now?". At most five lines over all your projects,
+  each with what to do, the reason, and one button: "Give ACC-1 and ACC-2 different addresses.
+  Harbour office is due on Tuesday." It knows about unsaved work, due dates, milestones, mistakes
+  that the checks found, projects left alone, and warranties that end. The order is plain and in
+  the guide.
+- **Not now** puts a line away until tomorrow, or until something about it changes. When nothing
+  is waiting, NexMap says so and offers the project you had open last.
+- A project's details have **Next** for that project alone.
+- The figures under **Needs attention** are no longer red.
+
 - **You see where things come from and go**, in a tenth to a third of a second. What you add
   settles into its place, what you delete fades, and Undo fades it in again or lets it glide back.
   A link that you draw shows which device it will join. Gear sits down on its rails, and shakes
@@ -49,6 +59,7 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ### Fixed
 
+- In an empty library, the third way to start no longer runs out of a window of usual size.
 - Moving about with hundreds of devices selected is two times as fast.
 - Ctrl+Z in the library works while the details of a project are open.
 

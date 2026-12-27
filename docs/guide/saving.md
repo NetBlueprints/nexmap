@@ -23,7 +23,7 @@ NexMap writes the whole new file beside the old one, and then swaps them in one 
 
 You need not save before you close NexMap or go back to the library. **Quit** (<kbd>Ctrl</kbd>+<kbd>Q</kbd>) and closing the window do the same: they wait until your work is stored. A second after your last change, and at least every ten seconds while you work, NexMap stores what you have in its own folder.
 
-If NexMap or the computer stops, open the project again. Your work is put back, and a message says so. **Undo** returns to the file as you last saved it. The library's overview lists such projects under **Next up**, with **Recover** and **Throw away**.
+If NexMap or the computer stops, open the project again. Your work is put back, and a message says so. **Undo** returns to the file as you last saved it. The library's overview lists such projects under [**Next up**](library.md#next-up), with **Recover**. To do without the work, right-click the project and choose **Throw away unsaved work**.
 
 If the file was changed elsewhere in the meantime, NexMap does not put your work over it. You find it among the project's [versions](versions.md), as *Unsaved work*.
 

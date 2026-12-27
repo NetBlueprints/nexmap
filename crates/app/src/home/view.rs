@@ -268,8 +268,11 @@ impl Home {
             // Coming back to the window tomorrow, "today" has moved on.
             cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() && !this.still {
-                    this.clock = Clock::read();
+                    let before = std::mem::replace(&mut this.clock, Clock::read());
                     this.arrange();
+                    if before.today != this.clock.today {
+                        this.reload(cx);
+                    }
                     cx.notify();
                 }
             }),
@@ -330,7 +333,7 @@ impl Home {
             return;
         }
         self.reading = true;
-        let read = store.read(cx).read(cx, Snapshot::read);
+        let read = store.read(cx).read(cx, |library| Snapshot::read(library, &Clock::read()));
         cx.spawn(async move |this, cx| {
             let read = read.await;
             let _ = this.update(cx, |this, cx| {
@@ -427,6 +430,13 @@ impl Home {
         }
         if self.filter.tag.as_ref().is_some_and(|t| self.data.tag(t).is_none()) {
             self.filter.tag = None;
+        }
+        let is_open = |line: &next::Line| next::is_still(line, &self.data);
+        if !self.data.next.lines.iter().all(is_open) {
+            let data = Rc::make_mut(&mut self.data);
+            let mut next = data.next.clone();
+            Arc::make_mut(&mut next).drop_done(data);
+            data.next = next;
         }
         self.shown = Rc::new(self.filter.apply(&self.data, self.clock.today));
         let mut columns: Vec<Vec<Arc<Project>>> = Status::ALL.iter().map(|_| Vec::new()).collect();
