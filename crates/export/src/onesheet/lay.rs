@@ -51,9 +51,13 @@ pub struct Lay<'a> {
     pub whole: HashSet<usize>,
     /// The overview has all the addresses.
     told: bool,
+    /// And what runs on no machine of the design.
+    elsewhere_told: bool,
     bands: HashSet<usize>,
     /// Batteries that stand in a frame already.
     pub placed: HashSet<usize>,
+    /// Kept free at the top right of the first page.
+    logo_room: f64,
 }
 
 /// Whether hosts with little on them stand beside each other.
@@ -114,8 +118,10 @@ impl<'a> Lay<'a> {
             used: HashMap::new(),
             whole: HashSet::new(),
             told: false,
+            elsewhere_told: false,
             bands: f.bands.iter().copied().collect(),
             placed: HashSet::new(),
+            logo_room: 0.,
         }
     }
 
@@ -876,7 +882,7 @@ impl<'a> Lay<'a> {
         let inner = w - 2. * MARGIN;
         let bottom = h - MARGIN - FOOT;
         let mut page = Block::sized(w, h);
-        page.put(self.head(inner, o, o.logo_room), MARGIN, MARGIN - 6.);
+        page.put(self.head(inner, o, self.logo_room), MARGIN, MARGIN - 6.);
         let mut y = MARGIN + 32.;
         let nets = self.nets(inner);
         if nets.h > 0. {
@@ -1139,7 +1145,8 @@ impl Lay<'_> {
             }
         }
         let last = out.last().map_or(0, |s| s.place);
-        out.extend(self.outside_blocks(w).into_iter().map(|block| Stand {
+        let outside = if self.elsewhere_told { Vec::new() } else { self.outside_blocks(w) };
+        out.extend(outside.into_iter().map(|block| Stand {
             place: last,
             block,
             hosts: Vec::new(),
@@ -1326,7 +1333,7 @@ impl Lay<'_> {
         let inner = w - 2. * MARGIN;
         let bottom = h - MARGIN - FOOT;
         let mut page = Block::sized(w, h);
-        page.put(self.head(inner, o, o.logo_room), MARGIN, MARGIN - 6.);
+        page.put(self.head(inner, o, self.logo_room), MARGIN, MARGIN - 6.);
         let mut y = MARGIN + 32.;
         let nets = self.nets(inner);
         if nets.h > 0. {
@@ -1402,6 +1409,15 @@ impl Lay<'_> {
             page.put(block, x, y);
             y += high + GAP;
         }
+        // What runs elsewhere goes here too, where there is room for it.
+        let outside = self.outside_blocks(main);
+        let need: f64 = outside.iter().map(|b| b.h + GAP).sum();
+        self.elsewhere_told = y + need + foot <= bottom;
+        for block in outside.into_iter().filter(|_| self.elsewhere_told) {
+            let high = block.h;
+            page.put(block, x, y);
+            y += high + GAP;
+        }
         let mut pages = vec![page];
         let mut y = y.max(left_end) + 6.;
         if !contents.is_empty() {
@@ -1450,8 +1466,8 @@ impl Lay<'_> {
 }
 
 /// Lays the whole Sheet out on paper of this size.
-pub fn lay(f: &Facts, paper: (f64, f64), o: &SheetOptions, tolls: &Tolls) -> Sheet {
-    let mut lay = Lay::new(f);
+pub fn lay(f: &Facts, paper: (f64, f64), o: &SheetOptions, tolls: &Tolls, logo: f64) -> Sheet {
+    let mut lay = Lay { logo_room: logo, ..Lay::new(f) };
     let mut found: Option<(Block, bool, f64)> = None;
     if f.gear.len() < 400 {
         let at = |lay: &mut Lay, scale: f64, way: (Pairs, Dense)| {

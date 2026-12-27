@@ -262,7 +262,11 @@ These work where you say what runs on the machines.
 | What stops if…? | <kbd>W</kbd> | <kbd>W</kbd> |
 | Say that one thing needs another | <kbd>J</kbd> | <kbd>J</kbd> |
 | By machine or by need | <kbd>N</kbd> | <kbd>N</kbd> |
-| See it as rooms | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>2</kbd> | <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>2</kbd> |
+| See it as a sheet | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>2</kbd> | <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>2</kbd> |
+| The next page of the sheet | <kbd>Page Down</kbd> | <kbd>Page Down</kbd> |
+| The page before, of the sheet | <kbd>Page Up</kbd> | <kbd>Page Up</kbd> |
+| Take what is chosen on the sheet | <kbd>Enter</kbd> | <kbd>Return</kbd> |
+| See it as rooms | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>3</kbd> | <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>3</kbd> |
 | See it as a plan | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>1</kbd> | <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>1</kbd> |
 | Unplug, or plug in again | <kbd>U</kbd> | <kbd>U</kbd> |
 | Find anything here | <kbd>Ctrl</kbd>+<kbd>F</kbd> | <kbd>Cmd</kbd>+<kbd>F</kbd> |

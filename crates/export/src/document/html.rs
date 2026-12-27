@@ -10,6 +10,7 @@ use crate::{
     diagram::{self, DiagramOptions},
     fonts::{Font, Used},
     names::line,
+    onesheet::{self, SheetOptions},
     svg::{self, Fonts, escape},
 };
 
@@ -172,6 +173,23 @@ pub(super) fn write(outline: &Outline, document: &Document, options: &DiagramOpt
         let ground = options.ground.or(Some(WHITE));
         (diagram::scene(document, &DiagramOptions { ground, ..options.clone() }).drawing, "Network diagram")
     };
+    // All of it on one page comes first, for whoever has never seen the design.
+    if !only_racks && options.labels && !document.devices.is_empty() {
+        let own = SheetOptions {
+            date: options.date.clone(),
+            logo: false,
+            addresses: options.addresses,
+            ground: options.ground.unwrap_or(WHITE),
+            ..SheetOptions::default()
+        };
+        let sheet = onesheet::first(document, &own);
+        sheet.each_text(&mut |t| used.add(t.font, &t.text));
+        let svg = svg::write(&sheet, Fonts::Named);
+        let _ = write!(
+            drawn,
+            "<figure class=\"diagram\" role=\"img\" aria-label=\"The whole design as a sheet\">{svg}</figure>"
+        );
+    }
     if document.devices.is_empty() && document.objects.is_empty() && !only_racks {
         // Nothing to show.
     } else {

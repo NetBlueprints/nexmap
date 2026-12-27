@@ -11,14 +11,14 @@ use gpui_kit::{
 use nexmap_app::{
     editor::{self, Session},
     home, rack,
-    running::plan::Plan,
+    running::{Face, plan::Plan},
     shell::{self, Shell, Side, Then},
     store::Store,
     transfer,
 };
 use nexmap_library::{Library, NewProject, Places};
 use nexmap_model::{Device, DeviceType, Document, Id, Service, Target};
-use nexmap_running::{examples, plan::Key};
+use nexmap_running::{examples, plan::Key, sizes};
 use serde_json::json;
 
 struct Bench {
@@ -381,6 +381,69 @@ fn a_service_is_copied_with_what_runs_on_it(cx: &mut TestAppContext) {
     };
     assert_eq!(machine("Films 2").as_deref(), Some("Study PC"));
     assert_eq!(bench.picked(cx), ["Docker 2"]);
+}
+
+#[gpui_kit::test]
+fn the_sheet_draws_itself_follows_the_design_and_says_what_stops(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, sizes::lab());
+    bench.shell.update_in(cx, |s, window, cx| s.turn_to(Side::Services, window, cx));
+    settle(cx);
+    press(cx, "secondary-shift-2");
+    settle(cx);
+    let sheet = cx.update(|_, cx| {
+        let shell = bench.shell.read(cx);
+        shell.running().and_then(|r| r.read(cx).sheet().cloned()).expect("the sheet is shown")
+    });
+    let ready = |cx: &mut VisualTestContext| {
+        cx.executor().advance_clock(Duration::from_secs(1));
+        settle(cx);
+        cx.update(|_, cx| sheet.read(cx).is_ready(cx))
+    };
+    assert!(ready(cx));
+    assert!(cx.update(|_, cx| !sheet.read(cx).sheet().pages.is_empty()));
+    let before = bench.document(cx);
+    // Without anything chosen W asks about what takes the most with it, and Escape puts it back.
+    press(cx, "w");
+    let stopped = cx.update(|_, cx| {
+        let sheet = sheet.read(cx);
+        let (stops, facts) = (sheet.asked().expect("a question"), sheet.facts().unwrap());
+        stops.words(facts)
+    });
+    assert_eq!(stopped.0, "Without ups");
+    assert!(stopped.1.contains("services stop"), "{stopped:?}");
+    press(cx, "escape");
+    assert!(cx.update(|_, cx| sheet.read(cx).asked().is_none()));
+    // The keyboard goes from one thing to the next, and finds one by its name.
+    press(cx, "down");
+    press(cx, "right");
+    assert!(cx.update(|_, cx| sheet.read(cx).picked().is_some()));
+    press(cx, "secondary-f");
+    type_in(cx, "Immich");
+    press(cx, "enter");
+    let key = cx.update(|_, cx| sheet.read(cx).picked().cloned()).expect("it was found");
+    assert_eq!(key.service(), Some(&find(&before, "Immich").id));
+    assert_eq!(bench.document(cx), before, "looking changes nothing");
+    // What is changed elsewhere comes in by itself.
+    let id = find(&before, "Immich").id.clone();
+    bench.session(cx).update(cx, |session, cx| {
+        session.edit("Rename", cx, |d| {
+            d.services.update(id.as_str(), |s| s.name = "Our photos".into());
+        });
+    });
+    assert!(ready(cx));
+    let named = cx.update(|_, cx| {
+        let design = &sheet.read(cx).facts().unwrap().design;
+        design.things.iter().any(|t| &*t.name == "Our photos")
+    });
+    assert!(named);
+    // What is chosen here is chosen in the plan.
+    press(cx, "escape");
+    bench.shell.update_in(cx, |shell, window, cx| {
+        let running = shell.running().unwrap();
+        running.update(cx, |r, cx| r.go(Face::Plan, Some(Key::Service(id.clone())), window, cx));
+    });
+    settle(cx);
+    assert_eq!(bench.picked(cx), ["Our photos"]);
 }
 
 #[gpui_kit::test]

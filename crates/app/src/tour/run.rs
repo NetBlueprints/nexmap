@@ -108,6 +108,7 @@ impl Shell {
             services: document.services.len(),
             asked: plan.is_some_and(|p| p.asked().is_some()),
             by_need: plan.is_some_and(|p| p.arranged() == nexmap_running::plan::Arranged::ByNeed),
+            on_sheet: design.running.as_ref().is_some_and(|r| r.read(cx).sheet().is_some()),
             in_rooms: design.running.as_ref().is_some_and(|r| r.read(cx).rooms().is_some()),
         }
     }
@@ -326,6 +327,13 @@ pub(super) fn go_to_rooms(shell: &mut Shell, window: &mut Window, cx: Cx) {
     on_plan(shell, cx, |plan, cx| plan.show_only(None, cx));
     if let Some(running) = shell.running() {
         running.update(cx, |running, cx| running.go_to_rooms(window, cx));
+    }
+}
+
+pub(super) fn go_to_sheet(shell: &mut Shell, window: &mut Window, cx: Cx) {
+    on_plan(shell, cx, |plan, cx| plan.show_only(None, cx));
+    if let Some(running) = shell.running() {
+        running.update(cx, |running, cx| running.go(crate::running::Face::Sheet, None, window, cx));
     }
 }
 

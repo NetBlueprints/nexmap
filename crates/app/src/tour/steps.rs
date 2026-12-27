@@ -261,6 +261,21 @@ const WHAT_RUNS: &[Step] = &[
     Step {
         at: &["running-faces"],
         stands: Stands::Beside,
+        title: "All of it on one sheet",
+        text: "For whoever has never seen it: what hangs on what, where it runs, and what stops.",
+        try_it: Some(Try {
+            words: "Press Sheet.",
+            if_full: None,
+            done: |was, now| now.on_sheet && !was.on_sheet,
+            act: run::go_to_sheet,
+            reply: "It draws itself and stays up to date. Export prints it.",
+        }),
+        ready: Some(run::back_to_plan),
+        in_parts: false,
+    },
+    Step {
+        at: &["running-faces"],
+        stands: Stands::Beside,
         title: "The same as rooms",
         text: "To show it to somebody who does not read plans.",
         try_it: Some(Try {
@@ -496,6 +511,15 @@ pub static MOTION: Tour = Tour {
                 act: run::delete_device,
                 reply: "It fades, and its links go with it. Undo, at the top, brings them back to their place.",
             }),
+            ready: Some(run::close_checks),
+            in_parts: false,
+        },
+        Step {
+            at: &["to-lifelines"],
+            stands: Stands::Beside,
+            title: "What is it all for? Lifelines",
+            text: "Write down what runs on your machines, and see what stops when one fails, and the whole design on one sheet. It has a short tour of its own.",
+            try_it: None,
             ready: Some(run::close_checks),
             in_parts: false,
         },

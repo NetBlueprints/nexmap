@@ -50,9 +50,17 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - **Rooms** shows the same design as a house, with its racks, its people and what runs on a shelf.
   The cat finds the power strip, a digger meets the fibre, and you see who notices. A way to
   prevent it can be tried and kept.
+- **Sheet** shows the whole design as one page that somebody understands who has never seen it.
+  The networks are on top, everything hangs under the port it is plugged into, each machine lists
+  what runs on it with its address, and the foot says what stops. It draws itself, for three
+  devices as for a data hall: a small design gets large type, and a large one gets everything on
+  the first page and then a page for each place.
+- **Ask on the sheet what stops**, find a name or an address, and open what is counted.
+- **Print the sheet** on A3, A4 or Letter, or save it as a picture. It is in the documentation and the
+  handoff package too.
 - **Its own short tour**, a way to start a project with it, and services and people in search.
-  A switch in the settings hides all of it. A presentation has a slide of the plan and of the
-  rooms.
+  A switch in the settings hides all of it. A presentation has a slide of the plan, of the
+  sheet and of the rooms.
 - **Paste a Docker Compose file**, and look at what it holds before anything is added.
   Passwords and settings in it are neither read nor kept.
 - Room for what is usually in one person's head: who looks after it, where its data is, how it

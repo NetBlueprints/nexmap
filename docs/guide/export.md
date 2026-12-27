@@ -53,6 +53,18 @@ What runs on your machines, once you have [written it down](services.md). It is 
 
 ## Document
 
+### Sheet
+
+The whole design on [one page](services.md#the-whole-design-as-a-sheet) that somebody understands who has never seen it: networks, ports, devices, what runs on them, and what stops. For the door of the rack, or for whoever comes after you.
+
+| Choice | Values |
+| --- | --- |
+| **File type** | PDF, PNG or SVG. A PDF has all pages in one file. If there are several, a picture shows the first. |
+| **Laid out for** | A3, A4 or Letter. The type stays as large, so a smaller paper takes more pages. |
+| **Background** | White or Dark, for a picture |
+
+It always has names and addresses. For someone who must not see them, use a [safe copy](passwords.md#save-a-safe-copy).
+
 ### PDF
 
 For printing or sending. Choose the **Paper** (A4, A3 or Letter), **Landscape** or **Portrait**, and the **Pages**:
@@ -84,7 +96,7 @@ One web page that anyone can open, pan, zoom and search, without NexMap and with
 
 ### Documentation
 
-The design as built: inventory, what runs here, addresses, ports, racks, rules and findings. As a web page, which also prints well, or as Markdown for a wiki.
+The design as built: the [sheet](#sheet) as a drawing, inventory, what runs here, addresses, ports, racks, rules and findings. As a web page, which also prints well, or as Markdown for a wiki.
 
 ### Install packet
 
@@ -119,7 +131,7 @@ A cell that a spreadsheet would run as a formula gets a quote mark in front, so 
 
 ### Handoff package
 
-Everything in one ZIP. A design that is only racks comes without the diagram and the links. Otherwise it is the project file, the diagram as SVG, PNG and PDF, the documentation, the lists, and a report of the checks. If something runs on your machines, it adds the plan as SVG and PDF and the list of services. For racks it adds the drawing, the install packet, the rack lists and a list of the [rooms](rack-areas.md). **Starter configs** can be left out.
+Everything in one ZIP. A design that is only racks comes without the diagram and the links. Otherwise it is the project file, the diagram as SVG, PNG and PDF, the [sheet](#sheet) as PDF, the documentation, the lists, and a report of the checks. If something runs on your machines, it adds the plan as SVG and PDF and the list of services. For racks it adds the drawing, the install packet, the rack lists and a list of the [rooms](rack-areas.md). **Starter configs** can be left out.
 
 > [!WARNING]
 > Anyone with the package can open everything in it. If your project has a password, only the project file in it stays protected.

@@ -242,7 +242,7 @@ fn the_keyboard_alone_picks_a_kind_and_saves_it(cx: &mut TestAppContext) {
     press(cx, "secondary-e");
     press(cx, "end");
     assert_eq!(bench.exporting(cx).read_with(cx, |v, _| v.choices().kind), Kind::SafeCopy);
-    press(cx, "home down down down down down down");
+    press(cx, "home down down down down down down down");
     assert_eq!(bench.exporting(cx).read_with(cx, |v, _| v.choices().kind), Kind::Inventory);
     press(cx, "secondary-enter");
     bench.answer(cx, "Gear.csv");

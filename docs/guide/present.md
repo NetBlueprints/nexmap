@@ -6,7 +6,7 @@ Show a design on the whole screen, one slide after another. Nothing can be chang
 
 ## Start
 
-Press <kbd>F5</kbd>, or choose **Present** in the menu with three dots. From the rack designer, it starts with the rack you are looking at, and from [Lifelines](services.md) with the plan or the rooms.
+Press <kbd>F5</kbd>, or choose **Present** in the menu with three dots. From the rack designer, it starts with the rack you are looking at, and from [Lifelines](services.md) with the plan, the sheet or the rooms.
 
 ## The slides
 
@@ -15,7 +15,7 @@ They come in this order:
 1. The whole diagram, as you have it: flat, in 3D or as a blueprint.
 2. Each of your [views](views-and-colours.md#keep-a-view), in the order you made them.
 3. Each rack.
-4. [What runs](services.md) on the machines, as a plan and then as rooms, if you have written it down.
+4. [What runs](services.md) on the machines, as a plan, as a sheet and then as rooms, if you have written it down.
 
 If the project has a [logo](logo.md), it stands at the bottom right.
 
@@ -31,7 +31,7 @@ So to prepare a talk, keep a view of each part you want to speak about, and give
 | See the other side of a rack | <kbd>F</kbd> |
 | Leave | <kbd>Esc</kbd> |
 
-Clickers for slides send the same keys, so they work. On the diagram, the plan and the rooms you can also scroll and zoom with the mouse to show something from close by. The arrows and **Leave** are in the bar at the bottom.
+Clickers for slides send the same keys, so they work. On the diagram, the plan, the sheet and the rooms you can also scroll and zoom with the mouse to show something from close by. The arrows and **Leave** are in the bar at the bottom.
 
 ## Prepare a good one
 

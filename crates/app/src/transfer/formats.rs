@@ -22,6 +22,7 @@ use nexmap_export::{
     file_name,
     labels::{self, CustomSheet, Fields, Job, JobOptions, LabelScope, Sheet, Stock, Style},
     logo::Mark,
+    onesheet::{self, SheetOptions},
     package::{self, PackageOptions},
     pages::{self, PageInfo, Pages, PdfOptions},
     racks::{self, ElevationOptions},
@@ -63,12 +64,14 @@ pub enum Kind {
     /// The plan of what runs, as a picture or a PDF.
     Plan,
     Services,
+    /// The whole design as one page, or a few.
+    Sheet,
 }
 
 /// Kinds by what a person is after.
 pub const GROUPS: [(&str, &[Kind]); 5] = [
     ("Picture", &[Kind::Diagram, Kind::RackDrawing, Kind::Plan]),
-    ("Document", &[Kind::Pdf, Kind::Viewer, Kind::Documentation, Kind::InstallPacket]),
+    ("Document", &[Kind::Sheet, Kind::Pdf, Kind::Viewer, Kind::Documentation, Kind::InstallPacket]),
     (
         "Data",
         &[
@@ -114,6 +117,7 @@ impl Kind {
             Self::SafeCopy => "Safe copy",
             Self::Plan => crate::running::name(),
             Self::Services => "Services",
+            Self::Sheet => "Sheet",
         }
     }
 
@@ -138,6 +142,9 @@ impl Kind {
             Self::Package => "Everything about the project in one ZIP.",
             Self::SafeCopy => "The same design without its identity, to share with a vendor or a forum.",
             Self::Plan => "What runs where, and what it needs, as a picture or for printing.",
+            Self::Sheet => {
+                "The whole design on one page, for somebody who has never seen it. A large one has more pages."
+            }
             Self::Services => "Every service with all that is written down about it, for a spreadsheet.",
         }
     }
@@ -164,6 +171,7 @@ impl Kind {
             Self::SafeCopy => Icon::Redact,
             Self::Plan => Icon::Isometric,
             Self::Services => Icon::Server,
+            Self::Sheet => Icon::Docs,
         }
     }
 
@@ -189,6 +197,7 @@ impl Kind {
             | Self::Package
             | Self::SafeCopy
             | Self::Plan
+            | Self::Sheet
             | Self::Services => Cut::Whole,
         }
     }
@@ -196,7 +205,11 @@ impl Kind {
     /// Whether it is offered for this design. What runs on the machines is a thing of its
     /// own, and stays out of the way of those who have written none of it down.
     pub fn is_for(self, design: &Document) -> bool {
-        !matches!(self, Self::Plan | Self::Services) || !design.services.is_empty()
+        match self {
+            Self::Plan | Self::Services => !design.services.is_empty(),
+            Self::Sheet => !onesheet::is_empty(design),
+            _ => true,
+        }
     }
 
     pub fn needs_racks(self) -> bool {
@@ -353,6 +366,8 @@ pub struct Choices {
     pub logo: bool,
     /// Which way round the plan of what runs is.
     pub arranged: Arranged,
+    /// The Sheet is laid out for its paper, and reads best on a large one.
+    pub sheet_paper: Paper,
 }
 
 impl Default for Choices {
@@ -403,6 +418,7 @@ impl Default for Choices {
             by_kind: None,
             logo: true,
             arranged: Arranged::ByMachine,
+            sheet_paper: Paper::A3,
         }
     }
 }
@@ -499,6 +515,16 @@ impl Choices {
         }
     }
 
+    fn sheet(&self) -> SheetOptions {
+        SheetOptions {
+            paper: self.sheet_paper,
+            ground: if self.ground == Ground::Dark { DARK } else { [255; 3] },
+            date: self.date.clone(),
+            author: self.author.clone(),
+            ..SheetOptions::default()
+        }
+    }
+
     fn stamp(&self) -> Stamp {
         Stamp { date: self.date.clone(), author: self.author.clone() }
     }
@@ -551,7 +577,8 @@ impl Choices {
             | Kind::Documentation
             | Kind::InstallPacket
             | Kind::Package
-            | Kind::Plan => design.has_logo(),
+            | Kind::Plan
+            | Kind::Sheet => design.has_logo(),
             _ => false,
         }
     }
@@ -582,6 +609,7 @@ impl Choices {
             Kind::InstallPacket if self.packet_png => true,
             Kind::RackDrawing | Kind::InstallPacket => design.racks.len() > 12,
             Kind::Plan => design.services.len() > 300,
+            Kind::Sheet => design.devices.len() + design.services.len() > 2000,
             Kind::Labels => design.rack_cables.len() > 1500,
             _ => false,
         }
@@ -691,6 +719,11 @@ pub fn make(whole: &Document, choices: &Choices) -> Result<Export, String> {
                 RackPicture::Pdf => services::pdf(design, &options),
             }
         }
+        Kind::Sheet => match choices.rack_picture {
+            RackPicture::Png => onesheet::png(design, &choices.sheet(), scale).map_err(words)?,
+            RackPicture::Svg => onesheet::svg(design, &choices.sheet()),
+            RackPicture::Pdf => onesheet::pdf(design, &choices.sheet()),
+        },
         Kind::Configs => config::all_configs(design, &choices.syntaxes).map_err(words)?,
         Kind::Labels => labels::pdf(design, &choices.job(design))
             .ok_or("There is nothing to label here. Pick another kind of label or another rack.")?,
@@ -917,6 +950,23 @@ pub fn view(whole: &Document, choices: &Choices) -> Result<View, String> {
                     "The first page. What is too small to read here has pages of its own, then a list."
                 } else {
                     "The first page. What is too small to read here has pages of its own."
+                }),
+            }
+        }
+        Kind::Sheet => {
+            let paged = choices.rack_picture == RackPicture::Pdf;
+            let options = choices.sheet();
+            // Paper is white, whatever was chosen for a picture.
+            let options = if paged { SheetOptions { ground: [255; 3], ..options } } else { options };
+            let (png, ratio, pages) =
+                onesheet::preview(design, &options, 0, PREVIEW).map_err(|e| e.to_string())?;
+            View::Picture {
+                shown: Shown::png(png).ok_or("The preview could not be drawn.")?,
+                paper: paged.then_some(ratio as f32),
+                caption: (pages > 1).then_some(if paged {
+                    "The first page: the whole of it. The parts have pages of their own."
+                } else {
+                    "The first page: the whole of it. A PDF has the others too."
                 }),
             }
         }

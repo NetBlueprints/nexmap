@@ -1105,7 +1105,10 @@ impl Lay<'_> {
         let f = self.f;
         let first = &f.gear[all[0]];
         let mut b = Block::sized(w, 0.);
-        b.card(rect(0., 0., w, 0.), None);
+        // Of what is counted together, the one with the most ways out stands for all: when it is
+        // cut off, so are the others.
+        let firm = all.iter().max_by_key(|g| f.gear[**g].wires.len()).and_then(|g| f.gear[*g].thing);
+        b.card(rect(0., 0., w, 0.), firm);
         let words = f.kinds(all.iter().copied());
         let one = f.gear[all[0]].thing.map(|t| f.design.things[t].is);
         let x = if let Some(Is::Machine(look)) = one {
@@ -1119,7 +1122,7 @@ impl Lay<'_> {
         let shown: Vec<&str> = words.split(", ").collect();
         let mut y = 18.;
         for line in shown.iter().take(3) {
-            b.text(x, y, line, w - x - 8., NAME, None);
+            b.text(x, y, line, w - x - 8., NAME, firm);
             y += 13.5;
         }
         if shown.len() > 3 {

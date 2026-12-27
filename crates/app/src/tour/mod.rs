@@ -65,6 +65,8 @@ pub struct Facts {
     pub asked: bool,
     pub by_need: bool,
     pub in_rooms: bool,
+    /// It is shown as a sheet.
+    pub on_sheet: bool,
 }
 
 /// Where the card stands.

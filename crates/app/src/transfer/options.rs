@@ -57,7 +57,7 @@ impl ExportWindow {
                         .into_any_element(),
                 );
             }
-            Kind::RackDrawing | Kind::Plan => {
+            Kind::RackDrawing | Kind::Plan | Kind::Sheet => {
                 let types = [(RackPicture::Pdf, "PDF"), (RackPicture::Png, "PNG"), (RackPicture::Svg, "SVG")];
                 let choose = Self::pick(cx, |c, v| c.rack_picture = v);
                 out.push(
@@ -101,6 +101,19 @@ impl ExportWindow {
         }
         if kind == Kind::Plan {
             self.plan_options(&mut out, cx);
+        }
+        if kind == Kind::Sheet {
+            let papers = [(Paper::A3, "A3"), (Paper::A4, "A4"), (Paper::Letter, "Letter")];
+            let choose = Self::pick(cx, |c, v| c.sheet_paper = v);
+            let own = segments("sheet-paper", "Laid out for", &papers, c.sheet_paper, cx, choose);
+            out.push(field("Laid out for", own, cx).into_any_element());
+            if c.rack_picture != RackPicture::Pdf {
+                let grounds = [(Ground::White, "White"), (Ground::Dark, "Dark")];
+                let now = if c.ground == Ground::Dark { Ground::Dark } else { Ground::White };
+                let choose = Self::pick(cx, |c, v| c.ground = v);
+                let own = segments("ground", "Background", &grounds, now, cx, choose);
+                out.push(field("Background", own, cx).into_any_element());
+            }
         }
         if kind == Kind::RackDrawing {
             out.push(
@@ -154,7 +167,8 @@ impl ExportWindow {
             );
         }
         let sized = (kind == Kind::Diagram && c.picture != Picture::Svg)
-            || (matches!(kind, Kind::RackDrawing | Kind::Plan) && c.rack_picture == RackPicture::Png)
+            || (matches!(kind, Kind::RackDrawing | Kind::Plan | Kind::Sheet)
+                && c.rack_picture == RackPicture::Png)
             || (kind == Kind::InstallPacket && c.packet_png)
             || kind == Kind::Package;
         if sized {

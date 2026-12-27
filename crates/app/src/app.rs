@@ -585,11 +585,12 @@ impl Shell {
             }
             Side::Services => design.running.as_ref().map(|r| match r.read(cx).rooms() {
                 Some(rooms) => Begin::Rooms(rooms.read(cx).at()),
+                None if r.read(cx).sheet().is_some() => Begin::Sheet,
                 None => Begin::Plan(r.read(cx).plan().read(cx).arranged()),
             }),
         };
         let begin = begin.unwrap_or_default();
-        let view = cx.new(|cx| Presentation::new(&document, projection, Some(seen), &begin, cx));
+        let view = cx.new(|cx| Presentation::new(&document, projection, Some(seen), &begin, window, cx));
         let left = cx.subscribe_in(&view, window, |this, _, _: &Left, window, cx| {
             this.stop_presenting(window, cx);
         });

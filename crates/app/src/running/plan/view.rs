@@ -24,6 +24,7 @@ use nexmap_running::{
 };
 use nexmap_services::{Kind, search};
 
+use super::super::Face;
 use super::{
     adding::Adding,
     own::Pictures,
@@ -44,8 +45,8 @@ pub enum PlanEvent {
     GoHome,
     Save,
     Export,
-    /// The same design is to be shown as rooms.
-    Rooms,
+    /// The same design in another view.
+    Go(Face),
     /// Look at a Compose file before it is taken in, on this if on anything.
     Compose(Option<Target>),
     /// Show a machine where it is drawn.

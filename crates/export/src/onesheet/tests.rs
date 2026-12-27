@@ -23,6 +23,7 @@ fn draw_every_size() {
 }
 
 fn draw_to(document: &Document, folder: &str, name: &str) {
+    std::fs::write(format!("{folder}/{name}.nexmap"), nexmap_model::to_json(document).unwrap()).unwrap();
     for (paper, word) in [(Paper::A3, "a3"), (Paper::A4, "a4")] {
         let began = std::time::Instant::now();
         let options = SheetOptions { paper, date: "2026-12-27".into(), ..Default::default() };
@@ -293,6 +294,9 @@ fn a_hall_of_eight_hundred_is_laid_out_at_once() {
     let sheet = Sheet::new(&facts, &SheetOptions::default(), &tolls);
     let took = began.elapsed();
     println!("read {read:?}, all {took:?}, {} pages", sheet.pages.len());
+    let weighing = std::time::Instant::now();
+    let count = stops::weigh(&facts).all.len();
+    println!("weighed {count} in {:?}", weighing.elapsed());
     // A tenth of a second as it is shipped. Without optimising it is some twenty times slower.
     let most = if cfg!(debug_assertions) { 4000 } else { 100 };
     assert!(took.as_millis() < most, "{took:?}");

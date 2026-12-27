@@ -12,6 +12,7 @@ use crate::{
     diagram::{self, DiagramOptions, Scope},
     document::{self, is_only_racks},
     names::{self, line, plural},
+    onesheet::{self, SheetOptions},
     pages::{self, Pages, PdfOptions},
     progress, racks,
     services::{self, PlanOptions},
@@ -153,6 +154,16 @@ pub fn handoff(document: &Document, options: &PackageOptions) -> Result<Export, 
     }
     if has_diagram {
         add("links.csv", csv::links(document, &Scope::Whole));
+    }
+    if diagram.labels && !crate::document::is_only_racks(document) && !document.devices.is_empty() {
+        // On paper as large as it is laid out for, whatever the rest is printed on.
+        let sheet = SheetOptions {
+            addresses: diagram.addresses,
+            date: diagram.date.clone(),
+            author: diagram.author.clone(),
+            ..SheetOptions::default()
+        };
+        add("sheet.pdf", onesheet::pdf(document, &sheet));
     }
     if !document.services.is_empty() {
         let plan = PlanOptions {

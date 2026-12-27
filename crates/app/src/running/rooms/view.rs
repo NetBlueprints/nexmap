@@ -36,7 +36,7 @@ use nexmap_running::{
 };
 
 use super::{
-    super::{self as act, faces},
+    super::{self as act, Face, faces},
     paint::{self, Eye, Kept, View},
 };
 use crate::{
@@ -57,6 +57,8 @@ pub enum RoomsEvent {
     Export,
     /// To the plan, and to something in it.
     Plan(Option<Key>),
+    /// The same design as a sheet.
+    Sheet,
 }
 
 /// How large the drawing is, from the whole of it to a close look at a port.
@@ -832,10 +834,17 @@ impl Rooms {
                 div()
                     .relative()
                     .flex_none()
-                    .child(
-                        faces(false, tight, &self.face_mark, cx)
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(RoomsEvent::Plan(None)))),
-                    )
+                    .child({
+                        let this = cx.entity().downgrade();
+                        faces(Face::Rooms, tight, &self.face_mark, cx, move |face, _, cx| {
+                            let _ = this.update(cx, |_, cx| {
+                                cx.emit(match face {
+                                    Face::Sheet => RoomsEvent::Sheet,
+                                    _ => RoomsEvent::Plan(None),
+                                });
+                            });
+                        })
+                    })
                     .child(crate::tour::mark("running-faces")),
             )
             .when(names.len() > 1, |el| {
@@ -1290,6 +1299,7 @@ impl Render for Rooms {
             .on_action(cx.listener(|this, _: &act::Up, _, cx| this.step(true, cx)))
             .on_action(cx.listener(|this, _: &act::Unplug, _, cx| this.pull(this.hover, cx)))
             .on_action(cx.listener(|_, _: &act::ToPlan, _, cx| cx.emit(RoomsEvent::Plan(None))))
+            .on_action(cx.listener(|_, _: &act::ToSheet, _, cx| cx.emit(RoomsEvent::Sheet)))
             .child(header)
             .child(
                 div()

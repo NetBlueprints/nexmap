@@ -23,5 +23,7 @@ mod view;
 
 pub use compose::{ComposeAdded, ComposeView, looks_like_compose};
 pub use menu::confirm;
+pub use own::Pictures;
+pub use screen::afloat;
 pub use slide::PlanSlide;
 pub use view::{Plan, PlanEvent};

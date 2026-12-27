@@ -18,7 +18,7 @@ person has agreed.
 | `nexmap-images` | The pipeline for pictures that people bring: taken in, drawn anew, read back | picture |
 | `nexmap-picture` | Floor plans and other pictures on the canvas, made safe to keep and to draw | nothing of ours |
 | `nexmap-import` | Reading other formats and command output | model, engine, picture, services |
-| `nexmap-export` | SVG, PDF, images, documents, CSV, device configs, labels | model, engine, plan, rack, art, images, picture, running, services |
+| `nexmap-export` | SVG, PDF, images, documents, the Sheet, CSV, device configs, labels | model, engine, plan, rack, art, images, picture, running, services |
 | `nexmap-library` | Projects on disk: catalogue, search, tasks, versions, recovery, encryption | model |
 | `nexmap-art` | Icons, device models and illustrations, all drawn as geometry | nothing of ours |
 | `nexmap-running` | What runs on the machines: the plan of it, changing it, and what stops when something fails. A design as a place: rooms, gear and people | model, plan, rack, art, services |
@@ -163,6 +163,15 @@ the tests hold it against every ready-made design and 2,200 random ones. A line 
 `Promise`: who goes on when what fails. The watched tasks hold it against each later design (`Subject::HOLDS`), so
 they go by the effect and never by the link or device that was proposed. It never proposes what the
 tests cannot see, such as a UPS, or what nobody knows, such as a second supply that is not written down.
+
+**One sheet for the screen and for paper.** `nexmap_export::onesheet` lays a design out as marks
+that carry a meaning and no colour. The app paints them, and PDF, SVG and pictures are drawn from the
+same ones, so what is on the paper is what was on the screen. Asking what stops changes how marks are
+painted and never where they are, so nothing moves. The type is never smaller than 6 points: what
+does not fit is counted or gets a page of its own. `Facts` says what is known, and what nobody has
+written down is left out or said to be missing. `nexmap_running::sizes` has designs from three devices
+to a data hall, and tests hold every one to it: no words over each other, no cable over a card,
+everything on some page, no jump when one device is added.
 
 **What is live is documented.** Everything people meet in the app is in the user guide,
 [docs/guide](guide). Tests in `crates/app/src/guide.rs` read the app's own lists and fail

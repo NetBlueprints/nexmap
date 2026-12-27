@@ -34,12 +34,13 @@ fn talk() -> Document {
 
 pub fn shots() -> Vec<Shot> {
     let at = |step: usize| {
-        move |_: &mut Window, cx: &mut App| -> AnyView {
+        move |window: &mut Window, cx: &mut App| -> AnyView {
             cx.set_reduce_motion(true);
             let document = talk();
             cx.new(|cx| {
                 let seen = Some((1000., 700.));
-                let mut show = Presentation::new(&document, Projection::Flat, seen, &Begin::Diagram, cx);
+                let mut show =
+                    Presentation::new(&document, Projection::Flat, seen, &Begin::Diagram, window, cx);
                 show.go_to(step, cx);
                 show
             })
@@ -53,12 +54,13 @@ pub fn shots() -> Vec<Shot> {
     shots.extend(Shot::both("present-small", 880., 600., at(0)));
     shots.extend(Shot::both("present-small-rack", 880., 600., at(3)));
     let runs = |begin: Begin| {
-        move |_: &mut Window, cx: &mut App| -> AnyView {
+        move |window: &mut Window, cx: &mut App| -> AnyView {
             cx.set_reduce_motion(true);
             let document = nexmap_running::examples::office();
-            cx.new(|cx| Presentation::new(&document, Projection::Flat, None, &begin, cx)).into()
+            cx.new(|cx| Presentation::new(&document, Projection::Flat, None, &begin, window, cx)).into()
         }
     };
+    shots.extend(Shot::both("present-sheet", 1600., 900., runs(Begin::Sheet)));
     let plan = Begin::Plan(nexmap_running::plan::Arranged::ByMachine);
     shots.extend(Shot::both("present-plan", 1600., 900., runs(plan.clone())));
     shots.extend(Shot::both("present-plan-small", 880., 600., runs(plan)));

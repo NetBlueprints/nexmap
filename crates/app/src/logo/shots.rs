@@ -96,7 +96,7 @@ pub fn shots() -> Vec<Shot> {
         cx.new(|cx| Shell::over(with_logo(nexmap_plan::practice::design()), window, cx)).into()
     };
     shots.extend(Shot::both("logo-editor", wide.0, wide.1, editor));
-    let present = |_: &mut Window, cx: &mut App| -> AnyView {
+    let present = |window: &mut Window, cx: &mut App| -> AnyView {
         cx.set_reduce_motion(true);
         let design = with_logo(nexmap_plan::practice::design());
         cx.new(|cx| {
@@ -105,6 +105,7 @@ pub fn shots() -> Vec<Shot> {
                 Projection::Flat,
                 Some((1000., 700.)),
                 &crate::present::Begin::Diagram,
+                window,
                 cx,
             )
         })

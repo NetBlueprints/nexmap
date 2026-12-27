@@ -349,6 +349,10 @@ commands! {
         "What stops if\u{2026}?" StressTest Nothing "impact failure outage simulate break depends" => p::WhatStops;
         "Say that one thing needs another" Connect Nothing "join tool depends dependency connect" => p::JoinTool;
         "By machine or by need" Blueprint Nothing "arrange arrangement turn layout" => p::Turn;
+        "See it as a sheet" Docs Nothing "one page whole overview handover poster print document view" => p::ToSheet;
+        "The next page of the sheet" ArrowRight Keyboard "forward" => p::NextPage;
+        "The page before, of the sheet" ArrowLeft Keyboard "back" => p::PreviousPage;
+        "Take what is chosen on the sheet" Check Keyboard "open enter" => p::Enter;
         "See it as rooms" Isometric Nothing "playful place house office cat accident view" => p::ToRooms;
         "See it as a plan" Blueprint Nothing "professional document view back" => p::ToPlan;
         "Unplug, or plug in again" Power Keyboard "rooms pull cable cord" => p::Unplug;

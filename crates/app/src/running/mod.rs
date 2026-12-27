@@ -1,14 +1,15 @@
 //! What runs on the machines of a design, who uses it, and what stops when something fails.
-//! It has two views of the same: [`plan`], for those who build and document it, and
-//! [`rooms`], which shows it as a place.
+//! It has three views of the same: [`plan`], for those who build and document it, [`sheet`], the
+//! whole of it for whoever has never seen it, and [`rooms`], which shows it as a place.
 
 pub mod plan;
 pub mod rooms;
+pub mod sheet;
 mod view;
 
 use gpui_kit::{
     App, Div, InteractiveElement as _, IntoElement as _, ParentElement as _, Role, Stateful,
-    StatefulInteractiveElement as _, Styled as _, actions, px,
+    StatefulInteractiveElement as _, Styled as _, Window, actions, px,
 };
 use nexmap_art::Icon;
 use nexmap_library::Side;
@@ -52,7 +53,11 @@ actions!(
         Turn,
         JoinTool,
         ToPlan,
+        ToSheet,
         ToRooms,
+        NextPage,
+        PreviousPage,
+        Enter,
         Unplug,
         ToggleLibrary,
         TogglePanel,
@@ -63,8 +68,9 @@ actions!(
     ]
 );
 
-/// Where the keys of Plan work, and those of Rooms.
+/// Where the keys of each view work.
 pub const PLAN: &str = "Plan";
+pub const SHEET: &str = "Sheet";
 pub const ROOMS: &str = "Rooms";
 
 /// Sets up the keys. Call once, at start-up.
@@ -107,7 +113,39 @@ pub fn init(cx: &mut App) {
         [
             ("escape", Box::new(PutBack)),
             ("secondary-f", Box::new(Find)),
-            ("secondary-shift-2", Box::new(ToRooms)),
+            ("secondary-shift-2", Box::new(ToSheet)),
+            ("secondary-shift-3", Box::new(ToRooms)),
+        ],
+    );
+    keys::bind(
+        cx,
+        "Sheet && !Input",
+        [
+            ("f", Box::new(Fit)),
+            ("+", Box::new(ZoomIn)),
+            ("=", Box::new(ZoomIn)),
+            ("-", Box::new(ZoomOut)),
+            ("w", Box::new(WhatStops)),
+            ("enter", Box::new(Enter)),
+            ("pagedown", Box::new(NextPage)),
+            ("pageup", Box::new(PreviousPage)),
+            ("up", Box::new(Up)),
+            ("down", Box::new(Down)),
+            ("left", Box::new(Left)),
+            ("right", Box::new(Right)),
+            ("secondary-z", Box::new(Undo)),
+            ("secondary-shift-z", Box::new(Redo)),
+            ("secondary-y", Box::new(Redo)),
+        ],
+    );
+    keys::bind(
+        cx,
+        SHEET,
+        [
+            ("escape", Box::new(PutBack)),
+            ("secondary-f", Box::new(Find)),
+            ("secondary-shift-1", Box::new(ToPlan)),
+            ("secondary-shift-3", Box::new(ToRooms)),
         ],
     );
     keys::bind(
@@ -120,6 +158,7 @@ pub fn init(cx: &mut App) {
             ("=", Box::new(ZoomIn)),
             ("-", Box::new(ZoomOut)),
             ("secondary-shift-1", Box::new(ToPlan)),
+            ("secondary-shift-2", Box::new(ToSheet)),
             ("secondary-z", Box::new(Undo)),
             ("secondary-shift-z", Box::new(Redo)),
             ("secondary-y", Box::new(Redo)),
@@ -132,20 +171,61 @@ pub fn init(cx: &mut App) {
     );
 }
 
-/// The two views of a design, one press apart.
-pub fn faces(plan: bool, tight: bool, mark: &Mark, cx: &App) -> Stateful<Div> {
-    segments(mark, cx).id("running-faces").role(Role::RadioGroup).aria_label("View").children(
-        [("Plan", Icon::Blueprint, true), ("Rooms", Icon::Isometric, false)].map(|(label, glyph, own)| {
-            let part = segment(format!("running-face-{label}"), label, own == plan, mark, cx)
+/// One of the views of a design.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Face {
+    #[default]
+    Plan,
+    Sheet,
+    Rooms,
+}
+
+impl Face {
+    pub const ALL: [Self; 3] = [Self::Plan, Self::Sheet, Self::Rooms];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Plan => "Plan",
+            Self::Sheet => "Sheet",
+            Self::Rooms => "Rooms",
+        }
+    }
+
+    fn icon(self) -> Icon {
+        match self {
+            Self::Plan => Icon::Blueprint,
+            Self::Sheet => Icon::Docs,
+            Self::Rooms => Icon::Isometric,
+        }
+    }
+}
+
+/// The views of a design, one press apart.
+pub fn faces(
+    own: Face,
+    tight: bool,
+    mark: &Mark,
+    cx: &App,
+    go: impl Fn(Face, &mut Window, &mut App) + Clone + 'static,
+) -> Stateful<Div> {
+    segments(mark, cx).id("running-faces").role(Role::RadioGroup).aria_label("View").children(Face::ALL.map(
+        |face| {
+            let go = go.clone();
+            let part = segment(format!("running-face-{}", face.name()), face.name(), own == face, mark, cx)
                 .tab_index(0)
                 .px_2p5()
-                .child(icon(glyph).size(px(13.)));
-            if tight { part } else { part.child(label) }.into_any_element()
-        }),
-    )
+                .child(icon(face.icon()).size(px(13.)))
+                .on_click(move |_, window, cx| {
+                    if face != own {
+                        go(face, window, cx);
+                    }
+                });
+            if tight { part } else { part.child(face.name()) }.into_any_element()
+        },
+    ))
 }
 
 #[cfg(feature = "frames")]
 pub fn shots() -> Vec<crate::frames::Shot> {
-    plan::shots::shots().into_iter().chain(rooms::shots()).collect()
+    plan::shots::shots().into_iter().chain(sheet::shots()).chain(rooms::shots()).collect()
 }

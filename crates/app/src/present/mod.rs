@@ -27,7 +27,7 @@ use crate::{
     keys,
     logo::Followed,
     rack::Racks,
-    running::{plan::PlanSlide, rooms::Rooms},
+    running::{plan::PlanSlide, rooms::Rooms, sheet::SheetView},
     theme::{MONO, SANS, Signal},
     ui::eyebrow,
 };
@@ -68,6 +68,8 @@ pub enum Step {
     View(Id),
     /// A rack, by its place in the row.
     Rack(usize),
+    /// All of it on one sheet.
+    Sheet,
     /// What runs on the machines.
     Plan(Arranged),
     /// The same as rooms, a few at a time.
@@ -80,6 +82,7 @@ pub enum Begin {
     #[default]
     Diagram,
     Rack(Id),
+    Sheet,
     Plan(Arranged),
     Rooms(usize),
 }
@@ -101,6 +104,8 @@ pub struct Presentation {
     racks: Racks,
     /// Where something runs on the machines.
     plan: Option<Entity<PlanSlide>>,
+    /// Where there is anything to put on it.
+    sheet: Option<Entity<SheetView>>,
     rooms: Option<Entity<Rooms>>,
     side: Side,
     logo: Followed,
@@ -123,6 +128,7 @@ impl Presentation {
         projection: Projection,
         seen: Option<(f64, f64)>,
         begin: &Begin,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let racks = Racks::new(document);
@@ -150,6 +156,12 @@ impl Presentation {
         // A design of its own, so nothing done here can reach the real one.
         let session = cx.new(|_| Session::new(document.clone()));
         let canvas = cx.new(|cx| Canvas::new(session.clone(), cx));
+        // For those who use what runs on the machines, all of it on one sheet as well.
+        let sheet = runs.then(|| cx.new(|cx| SheetView::to_show(session.clone(), window, cx)));
+        if sheet.is_some() {
+            steps.push(Step::Sheet);
+            names.push("The whole design".into());
+        }
         let (mut plan, mut rooms) = (None, None);
         if runs {
             // As it is on the screen now, or else by machine.
@@ -168,6 +180,7 @@ impl Presentation {
         let first = match begin {
             Begin::Diagram => None,
             Begin::Rack(id) => racks.ids().iter().position(|r| r == id).map(Step::Rack),
+            Begin::Sheet => Some(Step::Sheet),
             Begin::Plan(way) => Some(Step::Plan(*way)),
             Begin::Rooms(i) => Some(Step::Rooms(*i)),
         };
@@ -183,6 +196,7 @@ impl Presentation {
             canvas,
             racks,
             plan,
+            sheet,
             rooms,
             side: Side::Front,
             logo: Followed::default(),
@@ -276,6 +290,7 @@ impl Presentation {
             Some(Step::View(_)) => "View",
             Some(Step::Rack(_)) if self.side == Side::Rear => "Rack, rear",
             Some(Step::Rack(_)) => "Rack, front",
+            Some(Step::Sheet) => "Sheet",
             Some(Step::Plan(_)) => crate::running::name(),
             Some(Step::Rooms(_)) => "Rooms",
             _ => "Diagram",
@@ -374,12 +389,13 @@ impl Render for Presentation {
         );
         let picture = match self.step() {
             Some(Step::Rack(i)) => self.racks.picture(*i, self.side).into_any_element(),
+            Some(Step::Sheet) => div().size_full().flex().children(self.sheet.clone()).into_any_element(),
             Some(Step::Plan(_)) => div().size_full().children(self.plan.clone()).into_any_element(),
             Some(Step::Rooms(_)) => div().size_full().flex().children(self.rooms.clone()).into_any_element(),
             _ => self.canvas.clone().into_any_element(),
         };
         let canvas = self.canvas.clone();
-        let (plan, rooms) = (self.plan.clone(), self.rooms.clone());
+        let (plan, rooms, sheet) = (self.plan.clone(), self.rooms.clone(), self.sheet.clone());
         let step = self.step().cloned();
         KitScale(
             div()
@@ -421,6 +437,11 @@ impl Render for Presentation {
                                 }))
                                 .on_scroll(move |event: &ScrollEvent, _, cx| match step {
                                     Some(Step::Rack(_)) => {}
+                                    Some(Step::Sheet) => {
+                                        if let Some(sheet) = &sheet {
+                                            sheet.update(cx, |sheet, cx| sheet.scroll(event, cx));
+                                        }
+                                    }
                                     Some(Step::Plan(_)) => {
                                         if let Some(plan) = &plan {
                                             plan.update(cx, |plan, cx| plan.scroll(event, cx));

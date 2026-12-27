@@ -249,15 +249,26 @@ impl Stops {
         let mut parts = Vec::new();
         if now + later + on > 0 {
             let verb = if now == 1 { "service stops" } else { "services stop" };
-            let mut line = format!("{now} {verb}");
+            let mut line = if now + later == 0 { "No service stops".into() } else { format!("{now} {verb}") };
             if later > 0 {
                 line += &format!(" at once and {later} later");
             }
             parts.push(format!("{line}, {on} {} on.", if on == 1 { "goes" } else { "go" }));
         }
-        if !self.cut.is_empty() {
-            parts.push(format!("{} cut off.", plural_as(self.cut.len(), "device is", "devices are")));
-        }
+        let stops = |g: &&super::read::Gear| {
+            g.thing.is_some_and(|t| !self.ask.is_broken(t) && self.ask.end(t) <= self.ask.minute)
+        };
+        let gone = f.gear.iter().filter(stops).count();
+        let cut = plural_as(self.cut.len(), "device is", "devices are");
+        parts.extend(match (gone, self.cut.len()) {
+            (0, 0) => None,
+            (0, _) => Some(format!("{cut} cut off.")),
+            (n, 0) => Some(format!("{} with it.", plural_as(n, "device stops", "devices stop"))),
+            (n, _) => {
+                let first = plural_as(n, "device stops", "devices stop");
+                Some(format!("{first} with it, and {} cut off.", plural_as(self.cut.len(), "is", "are")))
+            }
+        });
         let back: Vec<String> =
             self.ask.back(design).into_iter().filter(|i| !self.ask.is_broken(*i)).map(name).collect();
         if !back.is_empty() {

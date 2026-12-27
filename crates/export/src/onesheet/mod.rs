@@ -15,7 +15,8 @@ pub mod read;
 pub mod stops;
 
 use nexmap_art::Rgb;
-use nexmap_model::{Document, Rect};
+use nexmap_engine::ip::parse_host;
+use nexmap_model::{Document, Id, Rect, Service};
 
 pub use self::{
     draw::Colours,
@@ -43,13 +44,22 @@ pub struct SheetOptions {
     pub date: String,
     /// Empty when nobody is to be named.
     pub author: String,
-    /// Room kept free at the top right for the logo.
-    logo_room: f64,
+    /// With the logo of the project, where it has one.
+    pub logo: bool,
+    /// With the addresses of everything.
+    pub addresses: bool,
 }
 
 impl Default for SheetOptions {
     fn default() -> Self {
-        Self { paper: Paper::A3, ground: WHITE, date: names::today(), author: String::new(), logo_room: 0. }
+        Self {
+            paper: Paper::A3,
+            ground: WHITE,
+            date: names::today(),
+            author: String::new(),
+            logo: true,
+            addresses: true,
+        }
     }
 }
 
@@ -79,9 +89,8 @@ impl Sheet {
     pub fn new(f: &Facts, options: &SheetOptions, tolls: &Tolls) -> Self {
         let (w, h) = Page { paper: options.paper, landscape: true }.size();
         let document = f.design.document.as_ref();
-        let logo = document.is_some_and(Document::has_logo);
-        let options = SheetOptions { logo_room: if logo { LOGO.0 + 16. } else { 0. }, ..options.clone() };
-        lay::lay(f, (w / POINTS, h / POINTS), &options, tolls)
+        let logo = options.logo && document.is_some_and(Document::has_logo);
+        lay::lay(f, (w / POINTS, h / POINTS), options, tolls, if logo { LOGO.0 + 16. } else { 0. })
     }
 }
 
@@ -124,8 +133,28 @@ struct Made {
     options: SheetOptions,
 }
 
+/// The design without the address of anything. Names in the network stay, as they are names.
+fn unaddressed(document: &Document) -> Document {
+    let mut out = document.clone();
+    let devices: Vec<Id> = out.devices.ids().cloned().collect();
+    for id in devices {
+        out.devices.update(id.as_str(), |d| {
+            d.management_ip = None;
+            d.interfaces.iter_mut().for_each(|p| p.ip = None);
+        });
+    }
+    let numbered = |s: &Service| s.address.as_deref().is_some_and(|a| parse_host(a).is_some());
+    let services: Vec<Id> = out.services.iter().filter(|s| numbered(s)).map(|s| s.id.clone()).collect();
+    for id in services {
+        out.services.update(id.as_str(), |s| s.address = None);
+    }
+    out.subnets.retain(|_| false);
+    out
+}
+
 fn made(document: &Document, options: &SheetOptions) -> Made {
-    let facts = Facts::read(document);
+    let bare = (!options.addresses).then(|| unaddressed(document));
+    let facts = Facts::read(bare.as_ref().unwrap_or(document));
     let sheet = Sheet::new(&facts, options, &stops::weigh(&facts));
     Made { facts, sheet, options: options.clone() }
 }
@@ -134,7 +163,7 @@ impl Made {
     fn pages(&self, document: &Document, ground: Rgb, stops: Option<&Stops>, most: usize) -> Vec<Drawing> {
         let colours = Colours::on(&self.facts, ground);
         let pictures = own_pictures(document, ground);
-        let logo = Logo::of(document, Some(ground));
+        let logo = if self.options.logo { Logo::of(document, Some(ground)) } else { None };
         let draw = |(n, page): (usize, &PageOf)| {
             let mut made = draw::drawing(&self.facts, &self.sheet, page, &colours, stops, &pictures);
             if let Some(logo) = logo.as_ref().filter(|_| n == 0) {
@@ -177,9 +206,15 @@ fn stem(document: &Document) -> String {
     format!("{} sheet", document.project.name)
 }
 
-/// The first page as a drawing, for what puts it into something else.
+/// The first page as a drawing no higher than what is on it, for what puts it into something
+/// else.
 pub fn first(document: &Document, options: &SheetOptions) -> Drawing {
-    made(document, options).pages(document, options.ground, None, 1).pop().unwrap_or_default()
+    let made = made(document, options);
+    let mut page = made.pages(document, options.ground, None, 1).pop().unwrap_or_default();
+    if let Some(own) = made.sheet.pages.first() {
+        page.view.height = page.view.height.min(own.used + lay::MARGIN * own.scale);
+    }
+    page
 }
 
 pub fn svg(document: &Document, options: &SheetOptions) -> Export {

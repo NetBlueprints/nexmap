@@ -45,7 +45,7 @@ use crate::{
     project::{self, Kept, OldCopies, OriginalKept, Project, SaveState, StateChanged},
     rack::{Changes, PartsEditor, RackDesigner, RackEvent, ShowChange},
     running::{
-        RunningEvent, RunningView,
+        Face, RunningEvent, RunningView,
         plan::{ComposeAdded, ComposeView, looks_like_compose},
     },
     settings::{self, PROFILE},
@@ -1630,8 +1630,11 @@ impl Shell {
             return transfer::from_racks(racks.close_up().cloned(), racks.open_schedule());
         }
         if let (Side::Services, Some(running)) = (design.showing, &design.running) {
-            let arranged = running.read(cx).plan().read(cx).arranged();
-            return Start { kind: Some(transfer::Kind::Plan), arranged, ..Start::default() };
+            let running = running.read(cx);
+            let arranged = running.plan().read(cx).arranged();
+            let kind =
+                if running.face() == Face::Sheet { transfer::Kind::Sheet } else { transfer::Kind::Plan };
+            return Start { kind: Some(kind), arranged, ..Start::default() };
         }
         let diagram = design.diagram.read(cx);
         let canvas = diagram.canvas().read(cx);
@@ -2145,6 +2148,8 @@ impl Shell {
                     .cursor_pointer()
                     .hover(|el| el.bg(cx.theme().muted).text_color(cx.theme().foreground))
                     .focus_visible(|el| el.border_color(cx.theme().ring))
+                    .relative()
+                    .when(other == Side::Services, |el| el.child(crate::tour::mark("to-lifelines")))
                     .child(icon(Icon::Plus).size(px(11.)))
                     .child(words)
                     .tooltip(move |window, cx| component::tooltip::Tooltip::new(says).build(window, cx))
@@ -2237,6 +2242,8 @@ impl Shell {
                         })
                         .hover(|el| el.text_color(theme.foreground))
                         .focus_visible(|el| el.border_color(theme.ring))
+                        .relative()
+                        .when(side == Side::Services, |el| el.child(crate::tour::mark("to-lifelines")))
                         .child(icon(glyph(side)).size(px(13.)))
                         .child(words)
                         .on_click(cx.listener(move |this, _, window, cx| this.turn_to(side, window, cx)))

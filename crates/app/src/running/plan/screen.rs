@@ -17,7 +17,7 @@ use nexmap_running::{
 };
 
 use super::{
-    super::{self as act, faces},
+    super::{self as act, Face, faces},
     view::{Plan, PlanEvent, Tool},
 };
 use crate::{
@@ -106,10 +106,12 @@ impl Plan {
                 div()
                     .relative()
                     .flex_none()
-                    .child(
-                        faces(true, tight, &self.face_mark, cx)
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(PlanEvent::Rooms))),
-                    )
+                    .child({
+                        let this = cx.entity().downgrade();
+                        faces(Face::Plan, tight, &self.face_mark, cx, move |face, _, cx| {
+                            let _ = this.update(cx, |_, cx| cx.emit(PlanEvent::Go(face)));
+                        })
+                    })
                     .child(mark("running-faces")),
             )
             .child(line())
@@ -711,7 +713,8 @@ impl Render for Plan {
                 this.tool = if this.tool == Tool::Join { Tool::Select } else { Tool::Join };
                 cx.notify();
             }))
-            .on_action(cx.listener(|_, _: &act::ToRooms, _, cx| cx.emit(PlanEvent::Rooms)))
+            .on_action(cx.listener(|_, _: &act::ToRooms, _, cx| cx.emit(PlanEvent::Go(Face::Rooms))))
+            .on_action(cx.listener(|_, _: &act::ToSheet, _, cx| cx.emit(PlanEvent::Go(Face::Sheet))))
             .on_action(cx.listener(|this, _: &act::ToggleLibrary, window, cx| {
                 let (library, _) = this.sides(f32::from(window.viewport_size().width));
                 this.show_library(!library, cx);
