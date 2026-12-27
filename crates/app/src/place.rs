@@ -2,7 +2,9 @@
 
 use std::{fs, path::Path, time::Duration};
 
-use gpui_kit::{App, Bounds, Context, Global, Pixels, Size, Window, WindowBounds, point, px, size};
+use gpui_kit::{
+    App, Bounds, Context, Decorations, Global, Pixels, Size, Window, WindowBounds, point, px, size,
+};
 use nexmap_library::Library;
 use serde_json::{Value, json};
 
@@ -209,6 +211,12 @@ impl Place {
     }
 }
 
+/// Whether the system has put the window along edges of the screen, as with the Windows key
+/// and an arrow.
+fn is_tiled(window: &Window) -> bool {
+    matches!(window.window_decorations(), Decorations::Client { tiling } if tiling.is_tiled())
+}
+
 /// How much of a screen the system may keep for itself without saying so, as Wayland does.
 const KEPT: (f32, f32) = (80., 48.);
 
@@ -270,7 +278,8 @@ pub fn watch<T: 'static>(window: &mut Window, cx: &mut Context<T>) {
         let mut filled = window.is_maximized();
         cx.observe_window_bounds(window, move |_, window, cx| {
             let fills = window.is_maximized() || window.is_fullscreen();
-            if std::mem::replace(&mut filled, fills) && !fills {
+            // Beside another window it has the size of its share, and is to keep that.
+            if std::mem::replace(&mut filled, fills) && !fills && !is_tiled(window) {
                 // Asked anew, because its scale is what may have changed.
                 let name = window.display(cx).and_then(|d| d.uuid().ok()).map(|id| id.to_string());
                 let all = screens(cx);
@@ -281,7 +290,7 @@ pub fn watch<T: 'static>(window: &mut Window, cx: &mut Context<T>) {
                 cx.spawn_in(window, async move |_, cx| {
                     cx.background_executor().timer(SETTLED).await;
                     let _ = cx.update(|window, _| {
-                        if !window.is_maximized() && !window.is_fullscreen() {
+                        if !window.is_maximized() && !window.is_fullscreen() && !is_tiled(window) {
                             window.resize(size);
                         }
                     });

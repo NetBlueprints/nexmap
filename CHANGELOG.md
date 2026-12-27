@@ -38,6 +38,7 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - The tour of the racks came while one was still putting gear in, and covered the list it is taken from. It
   waits until the hands are free, and leaves the list in sight.
 - In that tour, the score falls when one adds a switch as asked. The tour now says why.
+- On KDE, a window put beside another from full size was too low, with a gap under it.
 
 ## 0.5.0
 
