@@ -1,0 +1,299 @@
+#![allow(clippy::unwrap_used)]
+
+use super::*;
+
+#[test]
+#[ignore = "draws the design in SHEET_OF to the folder in PAGES_TO"]
+fn draw_the_sheet() {
+    let (Ok(from), Ok(folder)) = (std::env::var("SHEET_OF"), std::env::var("PAGES_TO")) else { return };
+    let document = nexmap_model::load(&std::fs::read(&from).unwrap()).unwrap().document;
+    draw_to(&document, &folder, std::path::Path::new(&from).file_stem().unwrap().to_str().unwrap());
+}
+
+#[test]
+#[ignore = "draws designs of every size to the folder in PAGES_TO"]
+fn draw_every_size() {
+    let Ok(folder) = std::env::var("PAGES_TO") else { return };
+    let only = std::env::var("ONLY").unwrap_or_default();
+    for (name, make) in nexmap_running::sizes::ALL {
+        if name.contains(&only) {
+            draw_to(&make(), &folder, name);
+        }
+    }
+}
+
+fn draw_to(document: &Document, folder: &str, name: &str) {
+    for (paper, word) in [(Paper::A3, "a3"), (Paper::A4, "a4")] {
+        let began = std::time::Instant::now();
+        let options = SheetOptions { paper, date: "2026-12-27".into(), ..Default::default() };
+        let made = made(document, &options);
+        println!(
+            "{name} {word}: {} pages, {:?}, {:?}",
+            made.sheet.pages.len(),
+            made.sheet.pages.iter().map(|p| p.scale).collect::<Vec<_>>(),
+            began.elapsed()
+        );
+        for (ground, mode) in [(WHITE, "light"), ([14, 14, 14], "dark")] {
+            if word == "a4" && mode == "dark" {
+                continue;
+            }
+            let pages = made.pages(document, ground, None, 40);
+            for (n, page) in pages.iter().enumerate() {
+                let (bytes, _) = raster::png(page, 2.).unwrap();
+                std::fs::write(format!("{folder}/{name}-{word}-{mode}-{}.png", n + 1), bytes).unwrap();
+            }
+        }
+    }
+}
+
+const PAPERS: [Paper; 2] = [Paper::A3, Paper::A4];
+
+fn laid(document: &Document, paper: Paper) -> Made {
+    let options = SheetOptions { paper, date: "2026-12-27".into(), ..Default::default() };
+    super::made(document, &options)
+}
+
+fn room_of(shape: &Shape) -> Option<Rect> {
+    let Shape::Text { at, size, font, anchor, text, tracking, .. } = shape else { return None };
+    let wide = crate::fonts::width(*font, text, *size) + tracking * text.chars().count() as f64;
+    let x = match anchor {
+        Anchor::Start => at.x,
+        Anchor::Middle => at.x - wide / 2.,
+        Anchor::End => at.x - wide,
+    };
+    // As high as a small letter, which is what would touch another.
+    Some(Rect { x, y: at.y - size * 0.52, width: wide, height: size * 0.52 })
+}
+
+fn meet(a: &Rect, b: &Rect, by: f64) -> bool {
+    a.x + a.width > b.x + by
+        && b.x + b.width > a.x + by
+        && a.y + a.height > b.y + by
+        && b.y + b.height > a.y + by
+}
+
+#[test]
+fn no_words_lie_on_others_and_none_leave_the_page_in_any_size() {
+    let mut faults = Vec::new();
+    for (name, make) in nexmap_running::sizes::ALL {
+        for paper in PAPERS {
+            let made = laid(&make(), paper);
+            for (n, page) in made.sheet.pages.iter().enumerate() {
+                let (w, h) = (made.sheet.size.0 / page.scale, made.sheet.size.1 / page.scale);
+                let mut all: Vec<(Rect, &str)> = page
+                    .marks
+                    .iter()
+                    .filter_map(|m| match &m.shape {
+                        Shape::Text { text, .. } => Some((room_of(&m.shape)?, text.as_str())),
+                        _ => None,
+                    })
+                    .collect();
+                for (room, text) in &all {
+                    let whole =
+                        room.x >= 0. && room.x + room.width <= w && room.y >= 0. && room.y + room.height <= h;
+                    if !whole {
+                        faults.push(format!("{name} {paper:?} page {}: “{text}” leaves the page", n + 1));
+                    }
+                }
+                all.sort_by(|a, b| a.0.y.total_cmp(&b.0.y));
+                for (i, (a, first)) in all.iter().enumerate() {
+                    for (b, second) in all[i + 1..].iter().take_while(|(b, _)| b.y < a.y + a.height) {
+                        if meet(a, b, 0.8) {
+                            faults.push(format!("{name} {paper:?} page {}: “{first}” and “{second}”", n + 1));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(faults.is_empty(), "{} faults:\n{}", faults.len(), faults[..faults.len().min(60)].join("\n"));
+}
+
+#[test]
+fn no_cable_crosses_a_card_or_a_word() {
+    let mut faults = Vec::new();
+    for (name, make) in nexmap_running::sizes::ALL {
+        for paper in PAPERS {
+            let made = laid(&make(), paper);
+            for (n, page) in made.sheet.pages.iter().enumerate() {
+                // What stands upright, is thin, and is no bar beside services.
+                let cables: Vec<Rect> = page
+                    .marks
+                    .iter()
+                    .filter_map(|m| match &m.shape {
+                        Shape::Rect {
+                            rect,
+                            fill: Some(Tone::Net(_) | Tone::Cable),
+                            radius,
+                            edge: None,
+                            ..
+                        } if *radius == 0. && rect.height > 20. && rect.width != 3. => Some(*rect),
+                        _ => None,
+                    })
+                    .collect();
+                for mark in &page.marks {
+                    let (room, what) = match &mark.shape {
+                        Shape::Rect { rect, edge: Some(_), dashed: false, .. } if rect.width > 60. => {
+                            (*rect, "a card")
+                        }
+                        Shape::Text { text, .. } => (room_of(&mark.shape).unwrap(), text.as_str()),
+                        _ => continue,
+                    };
+                    if let Some(cable) = cables.iter().find(|c| meet(c, &room, 1.5)) {
+                        faults.push(format!(
+                            "{name} {paper:?} page {}: {what} at {:.0} {:.0}, cable at {:.0}",
+                            n + 1,
+                            room.x,
+                            room.y,
+                            cable.x
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(faults.is_empty(), "{} faults:\n{}", faults.len(), faults[..faults.len().min(40)].join("\n"));
+}
+
+#[test]
+fn everything_is_somewhere_and_the_least_type_is_six_points() {
+    for (name, make) in nexmap_running::sizes::ALL {
+        let document = make();
+        for paper in PAPERS {
+            let made = laid(&document, paper);
+            let mut there = std::collections::HashSet::new();
+            for page in &made.sheet.pages {
+                for spot in &page.spots {
+                    match spot.what {
+                        What::Thing(t) => drop(there.insert(t)),
+                        What::Group(g) => there.extend(made.sheet.groups[g].iter().copied()),
+                        What::Page(p) => assert!(p < made.sheet.pages.len(), "{name}: page {p}"),
+                    }
+                }
+                for mark in &page.marks {
+                    if let Shape::Text { size, text, .. } = &mark.shape {
+                        assert!(size * page.scale * POINTS >= 5.99, "{name}: {text} is {size}");
+                    }
+                }
+            }
+            let design = &made.facts.design;
+            let missing: Vec<&str> = made
+                .facts
+                .gear
+                .iter()
+                .filter_map(|g| g.thing)
+                .chain(
+                    (0..design.things.len())
+                        .filter(|t| design.things[*t].is == nexmap_running::plan::Is::Service),
+                )
+                .filter(|t| {
+                    !there.contains(t) && !matches!(design.things[*t].is, nexmap_running::plan::Is::Strip(_))
+                })
+                .map(|t| &*design.things[t].name)
+                .collect();
+            assert!(
+                missing.is_empty(),
+                "{name} {paper:?}: {} are nowhere: {:?}",
+                missing.len(),
+                &missing[..missing.len().min(8)]
+            );
+        }
+    }
+}
+
+#[test]
+fn the_same_design_gives_the_same_sheet() {
+    for (name, make) in nexmap_running::sizes::ALL {
+        let document = make();
+        let [a, b] = [0, 1].map(|_| laid(&document, Paper::A3).sheet);
+        assert!(format!("{:?}", a.pages) == format!("{:?}", b.pages), "{name}");
+    }
+}
+
+#[test]
+fn a_small_design_is_not_told_what_it_does_not_have() {
+    let made = laid(&nexmap_running::sizes::three_devices(), Paper::A3);
+    assert_eq!(made.sheet.pages.len(), 1);
+    assert!(made.sheet.pages[0].scale >= 2., "large type");
+    let said: Vec<String> = made.sheet.pages[0]
+        .marks
+        .iter()
+        .filter_map(
+            |m| if let Shape::Text { text, .. } = &m.shape { Some(text.to_lowercase()) } else { None },
+        )
+        .collect();
+    for word in ["vlan", "power", "services", "one colour", "runs on", "ups"] {
+        assert!(!said.iter().any(|t| t.contains(word)), "{word} in {said:?}");
+    }
+}
+
+#[test]
+fn an_empty_design_and_one_of_nothing_but_services_do_no_harm() {
+    for paper in PAPERS {
+        assert_eq!(laid(&Document::new("Empty"), paper).sheet.pages.len(), 1);
+    }
+    let mut document = Document::new("Only services");
+    for name in ["Films", "Photos"] {
+        document.services.insert(nexmap_model::Service::new(name));
+    }
+    let pdf = pdf(&document, &SheetOptions::default());
+    assert!(pdf.bytes.starts_with(b"%PDF") && pdf.file_name == "Only services sheet.pdf");
+}
+
+/// Where each card is, by the name of what it is about.
+fn cards(made: &Made) -> std::collections::HashMap<String, (f64, f64)> {
+    let mut out = std::collections::HashMap::new();
+    let page = &made.sheet.pages[0];
+    for spot in page.spots.iter().filter(|s| !s.asks) {
+        if let What::Thing(t) = spot.what {
+            let name = made.facts.design.things[t].name.to_string();
+            out.entry(name).or_insert((spot.at.x * page.scale, spot.at.y * page.scale));
+        }
+    }
+    out
+}
+
+#[test]
+fn one_more_device_does_not_make_the_page_jump() {
+    let mut jumps = Vec::new();
+    for (name, make) in nexmap_running::sizes::ALL.into_iter().take(8) {
+        let mut document = make();
+        let before = laid(&document, Paper::A3);
+        let to = before.facts.bands.last().map(|b| before.facts.gear[*b].id.clone()).unwrap();
+        let layer = document.layers.ids().next().cloned().unwrap();
+        let own = nexmap_model::Device {
+            name: "One more".into(),
+            ..nexmap_model::Device::new(nexmap_model::DeviceType::EndUser, 0., 0., layer.clone())
+        };
+        let id = own.id.clone();
+        document.devices.insert(own);
+        document.links.insert(nexmap_model::Link::new(to, id, layer));
+        let after = laid(&document, Paper::A3);
+        let (a, b) = (cards(&before), cards(&after));
+        let moved: Vec<f64> =
+            a.iter().filter_map(|(n, p)| Some((b.get(n)?.0 - p.0).hypot(b.get(n)?.1 - p.1))).collect();
+        let far = moved.iter().filter(|d| **d > 180.).count();
+        let pages = after.sheet.pages.len().abs_diff(before.sheet.pages.len());
+        if far * 4 > moved.len() || pages > 1 {
+            jumps.push(format!("{name}: {far} of {} moved far, {pages} more pages", moved.len()));
+        }
+    }
+    assert!(jumps.is_empty(), "{jumps:?}");
+}
+
+#[test]
+fn a_hall_of_eight_hundred_is_laid_out_at_once() {
+    let document = nexmap_running::sizes::data_hall();
+    assert!(document.devices.len() >= 800 && document.services.len() == 600);
+    let design = std::sync::Arc::new(nexmap_running::plan::Design::new(&document));
+    let tolls = Tolls::default();
+    let began = std::time::Instant::now();
+    let facts = Facts::of(&document, design);
+    let read = began.elapsed();
+    let sheet = Sheet::new(&facts, &SheetOptions::default(), &tolls);
+    let took = began.elapsed();
+    println!("read {read:?}, all {took:?}, {} pages", sheet.pages.len());
+    // A tenth of a second as it is shipped. Without optimising it is some twenty times slower.
+    let most = if cfg!(debug_assertions) { 4000 } else { 100 };
+    assert!(took.as_millis() < most, "{took:?}");
+}

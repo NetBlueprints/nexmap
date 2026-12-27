@@ -14,5 +14,6 @@ pub mod rack;
 pub mod samples;
 pub mod scene;
 pub mod services;
+pub mod sizes;
 pub mod tale;
 pub mod what_if;

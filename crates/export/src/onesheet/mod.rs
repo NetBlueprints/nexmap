@@ -1,0 +1,238 @@
+//! The Sheet: a whole design as one page that somebody understands who has never seen it.
+//! Everything hangs under the port it is plugged into, with the networks on top and what
+//! stops at the foot. It draws itself from what is written down, and the same design always
+//! gives the same sheet.
+//!
+//! [`read`] says what there is, [`lay`] puts it on pages as marks without colours, and
+//! [`draw`] and the app give them theirs.
+
+mod band;
+pub mod draw;
+mod lay;
+mod machine;
+pub mod marks;
+pub mod read;
+pub mod stops;
+
+use nexmap_art::Rgb;
+use nexmap_model::{Document, Rect};
+
+pub use self::{
+    draw::Colours,
+    marks::{Mark, Part, Shape, Spot, Tone, What},
+    read::Facts,
+    stops::{State, Stops, Tolls},
+};
+use crate::{
+    Export, ExportError,
+    colour::WHITE,
+    draw::{Affine, Anchor, Drawing, Item, Unit},
+    logo::Mark as Logo,
+    names, pdf, raster,
+    services::own_pictures,
+    sheet::{Page, Paper},
+    svg::{self, Fonts},
+};
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SheetOptions {
+    pub paper: Paper,
+    /// Behind it. Paper is always white.
+    pub ground: Rgb,
+    /// `YYYY-MM-DD`.
+    pub date: String,
+    /// Empty when nobody is to be named.
+    pub author: String,
+    /// Room kept free at the top right for the logo.
+    logo_room: f64,
+}
+
+impl Default for SheetOptions {
+    fn default() -> Self {
+        Self { paper: Paper::A3, ground: WHITE, date: names::today(), author: String::new(), logo_room: 0. }
+    }
+}
+
+/// One page: its marks, what can be pointed at, and how much larger they are to be drawn.
+#[derive(Clone, Debug)]
+pub struct PageOf {
+    pub marks: Vec<Mark>,
+    pub spots: Vec<Spot>,
+    pub scale: f64,
+    /// How far down anything is on it, but for the line at its foot.
+    pub used: f64,
+}
+
+/// The pages, all of one size.
+#[derive(Clone, Debug, Default)]
+pub struct Sheet {
+    pub pages: Vec<PageOf>,
+    /// What is counted together, for [`What::Group`].
+    pub groups: Vec<Vec<usize>>,
+    pub size: (f64, f64),
+}
+
+/// Points to a unit of the Sheet: its least type is six points high.
+const POINTS: f64 = 0.707;
+
+impl Sheet {
+    pub fn new(f: &Facts, options: &SheetOptions, tolls: &Tolls) -> Self {
+        let (w, h) = Page { paper: options.paper, landscape: true }.size();
+        let document = f.design.document.as_ref();
+        let logo = document.is_some_and(Document::has_logo);
+        let options = SheetOptions { logo_room: if logo { LOGO.0 + 16. } else { 0. }, ..options.clone() };
+        lay::lay(f, (w / POINTS, h / POINTS), &options, tolls)
+    }
+}
+
+/// The most of the head that a logo takes.
+const LOGO: (f64, f64) = (110., 26.);
+
+/// "27 December 2026"
+fn day(date: &str) -> String {
+    const MONTHS: [&str; 12] = [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ];
+    let mut parts = date.split('-');
+    let (year, month, day) = (parts.next(), parts.next(), parts.next());
+    let made = || {
+        let month = MONTHS.get(month?.parse::<usize>().ok()?.checked_sub(1)?)?;
+        Some(format!("{} {month} {}", day?.parse::<u8>().ok()?, year?))
+    };
+    made().unwrap_or_else(|| names::short(date, 20))
+}
+
+/// Whether there is anything to show.
+pub fn is_empty(document: &Document) -> bool {
+    document.devices.is_empty() && document.services.is_empty()
+}
+
+struct Made {
+    facts: Facts,
+    sheet: Sheet,
+    options: SheetOptions,
+}
+
+fn made(document: &Document, options: &SheetOptions) -> Made {
+    let facts = Facts::read(document);
+    let sheet = Sheet::new(&facts, options, &stops::weigh(&facts));
+    Made { facts, sheet, options: options.clone() }
+}
+
+impl Made {
+    fn pages(&self, document: &Document, ground: Rgb, stops: Option<&Stops>, most: usize) -> Vec<Drawing> {
+        let colours = Colours::on(&self.facts, ground);
+        let pictures = own_pictures(document, ground);
+        let logo = Logo::of(document, Some(ground));
+        let draw = |(n, page): (usize, &PageOf)| {
+            let mut made = draw::drawing(&self.facts, &self.sheet, page, &colours, stops, &pictures);
+            if let Some(logo) = logo.as_ref().filter(|_| n == 0) {
+                let k = page.scale;
+                let w = self.sheet.size.0;
+                let room = Rect {
+                    x: w - (lay::MARGIN + LOGO.0) * k,
+                    y: (lay::MARGIN - 7.) * k,
+                    width: LOGO.0 * k,
+                    height: LOGO.1 * k,
+                };
+                made.items.extend(logo.draw(room, Anchor::End));
+            }
+            made
+        };
+        self.sheet.pages.iter().enumerate().take(most).map(draw).collect()
+    }
+
+    /// The same in points, for paper.
+    fn on_paper(&self, document: &Document, most: usize) -> Vec<Drawing> {
+        let (width, height) = Page { paper: self.options.paper, landscape: true }.size();
+        let turn = |page: Drawing| Drawing {
+            unit: Unit::Point,
+            view: Rect { x: 0., y: 0., width, height },
+            items: vec![Item::placed(Affine::place(0., 0., POINTS), None, page.items)],
+            ..page
+        };
+        self.pages(document, WHITE, None, most).into_iter().map(turn).collect()
+    }
+
+    fn notes(&self) -> Vec<String> {
+        match self.sheet.pages.len() {
+            0 | 1 => Vec::new(),
+            n => vec![format!("This picture is the first of {n} pages. Save a PDF to have them all.")],
+        }
+    }
+}
+
+fn stem(document: &Document) -> String {
+    format!("{} sheet", document.project.name)
+}
+
+/// The first page as a drawing, for what puts it into something else.
+pub fn first(document: &Document, options: &SheetOptions) -> Drawing {
+    made(document, options).pages(document, options.ground, None, 1).pop().unwrap_or_default()
+}
+
+pub fn svg(document: &Document, options: &SheetOptions) -> Export {
+    let made = made(document, options);
+    let page = made.pages(document, options.ground, None, 1).pop().unwrap_or_default();
+    Export {
+        file_name: names::file_name(&stem(document), "svg"),
+        media_type: "image/svg+xml",
+        bytes: svg::write(&page, Fonts::Embedded).into_bytes(),
+        notes: made.notes(),
+    }
+}
+
+/// The first page as a PNG, `scale` pixels to a unit.
+pub fn png(document: &Document, options: &SheetOptions, scale: f64) -> Result<Export, ExportError> {
+    let made = made(document, options);
+    let page = made.pages(document, options.ground, None, 1).pop().unwrap_or_default();
+    let (bytes, plan) = raster::png(&page, scale)?;
+    Ok(Export {
+        file_name: names::file_name(&stem(document), "png"),
+        media_type: "image/png",
+        bytes,
+        notes: made.notes().into_iter().chain(plan.note(scale)).collect(),
+    })
+}
+
+/// All pages, in type of at least six points.
+pub fn pdf(document: &Document, options: &SheetOptions) -> Export {
+    let title = stem(document);
+    let pages = made(document, options).on_paper(document, usize::MAX);
+    Export {
+        file_name: names::file_name(&title, "pdf"),
+        media_type: "application/pdf",
+        bytes: pdf::write(&pages, &pdf::Meta { title: &title, true_size: true }),
+        notes: Vec::new(),
+    }
+}
+
+/// A page as a picture of `pixels` along its longer side, its share of width to height, and
+/// how many pages there are.
+pub fn preview(
+    document: &Document,
+    options: &SheetOptions,
+    page: usize,
+    pixels: f64,
+) -> Result<(Vec<u8>, f64, usize), ExportError> {
+    let made = made(document, options);
+    let count = made.sheet.pages.len();
+    let shown = made.pages(document, options.ground, None, page + 1).pop().ok_or(ExportError::Drawing)?;
+    let (width, height) = (shown.view.width, shown.view.height);
+    let (picture, _) = raster::png(&shown, pixels / width.max(height).max(1.))?;
+    Ok((picture, width / height, count))
+}
+
+#[cfg(test)]
+mod tests;

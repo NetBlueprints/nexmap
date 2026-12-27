@@ -1,0 +1,794 @@
+//! What the Sheet has to say, read from the design: the networks, the way in, what hangs on
+//! which port, and what runs where. Nothing here is guessed. What nobody has written down is
+//! not there, or is empty.
+
+use std::{
+    collections::{HashMap, HashSet, VecDeque},
+    net::IpAddr,
+    sync::Arc,
+};
+
+use nexmap_art::{Look, Rgb};
+use nexmap_engine::{
+    iface::{is_virtual, normalize_speed},
+    ip::{Cidr, CidrIndex, parse_host},
+    topology::{carries_network, carries_power, display_name},
+};
+use nexmap_model::{Device, DeviceType, Document, Id, Location, PortRef};
+use nexmap_plan::colour::{ColourBy, Tag, colour_view, vlan_colour};
+use nexmap_rack::{gear::is_power_port, trace::Wiring};
+use nexmap_running::{
+    plan::{Design, Is, Key},
+    scene::look_of,
+};
+
+use crate::names;
+
+/// One network: a VLAN with its ranges, or a range that is in none.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Net {
+    /// Its name, and its number or range where it has none.
+    pub name: String,
+    /// "VLAN 10", or nothing.
+    pub number: String,
+    pub range: String,
+    pub note: String,
+    /// The place of its colour among those of the app, or the colour somebody gave it.
+    pub hue: usize,
+    pub own: Option<Rgb>,
+}
+
+/// A port as it is drawn.
+#[derive(Clone, Debug)]
+pub struct Port {
+    pub name: String,
+    /// Networks that are written on the port itself.
+    pub nets: Vec<usize>,
+    /// It takes a module.
+    pub cage: bool,
+}
+
+/// A connection of the network between two pieces of gear.
+#[derive(Clone, Debug)]
+pub struct Wire {
+    /// The gear at both ends, and which of its ports.
+    pub ends: [(usize, Option<usize>); 2],
+    /// "2.5G", when it is written down or both ports say it.
+    pub speed: Option<String>,
+    pub nets: Vec<usize>,
+    /// Over the air.
+    pub air: bool,
+    /// Feeds what is at its end.
+    pub power: bool,
+    /// Several of these are one.
+    pub bond: bool,
+    /// What it is called or what kind it is, where that says more than that it is a cable.
+    pub words: String,
+}
+
+impl Wire {
+    pub fn far(&self, from: usize) -> (usize, Option<usize>) {
+        if self.ends[0].0 == from { self.ends[1] } else { self.ends[0] }
+    }
+
+    pub fn near(&self, from: usize) -> Option<usize> {
+        if self.ends[0].0 == from { self.ends[0].1 } else { self.ends[1].1 }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Gear {
+    pub id: Id,
+    pub thing: Option<usize>,
+    pub name: String,
+    /// What it is, in somebody's words or ours.
+    pub role: String,
+    pub kind: DeviceType,
+    pub look: Look,
+    pub address: String,
+    /// Who made it, and which one it is.
+    pub made: String,
+    /// The first lines that somebody wrote about it.
+    pub notes: Vec<String>,
+    /// Where it stands, by its number in [`Facts::places`].
+    pub place: usize,
+    pub nets: Vec<usize>,
+    pub ports: Vec<Port>,
+    pub wires: Vec<usize>,
+    /// What it hangs on: that piece of gear, and all the wires to it.
+    pub up: Option<(usize, Vec<usize>)>,
+    /// What hangs on it, in the order of its ports.
+    pub down: Vec<usize>,
+    /// How many services run on it, however deep.
+    pub services: usize,
+}
+
+impl Gear {
+    /// Passes the network on.
+    pub fn is_net(&self) -> bool {
+        use DeviceType::*;
+        matches!(
+            self.kind,
+            Router
+                | Switch
+                | Firewall
+                | SdwanEdge
+                | CellularRouter
+                | Olt
+                | Dslam
+                | LoadBalancer
+                | WebFirewall
+                | IntrusionDetection
+                | PoeInjector
+                | VpnGateway
+        )
+    }
+
+    /// Has so much in it that it gets a frame of its own.
+    pub fn is_big(&self) -> bool {
+        self.services >= 3 && !self.is_net()
+    }
+}
+
+/// One way in from outside.
+#[derive(Clone, Debug)]
+pub struct Way {
+    /// The line, and what stands between it and the first gear of one's own.
+    pub chain: Vec<usize>,
+    /// The first gear that passes the network on.
+    pub edges: Vec<usize>,
+}
+
+/// A battery, and what is on it.
+#[derive(Clone, Debug)]
+pub struct Battery {
+    pub gear: usize,
+    /// What is plugged into it, and into which outlet where that is written down.
+    pub feeds: Vec<(usize, String)>,
+    /// How many minutes it lasts, when anything says what it carries.
+    pub minutes: Option<f32>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Facts {
+    pub design: Arc<Design>,
+    pub nets: Vec<Net>,
+    pub places: Vec<String>,
+    /// For each place the one it is in at the top, such as a site.
+    pub sites: Vec<String>,
+    pub gear: Vec<Gear>,
+    pub wires: Vec<Wire>,
+    pub ways: Vec<Way>,
+    pub batteries: Vec<Battery>,
+    /// What passes the network on and has something on it, each before what hangs on it.
+    pub bands: Vec<usize>,
+    /// Not joined to anything that passes the network on.
+    pub loose: Vec<usize>,
+    /// Which network an address is in.
+    index: Vec<(Cidr, usize)>,
+    by_id: HashMap<Id, usize>,
+}
+
+fn lower(text: &str) -> String {
+    // Not "nAS": only a word in small letters loses its capital.
+    let mut chars = text.chars();
+    match (chars.next(), chars.next()) {
+        (Some(a), Some(b)) if b.is_lowercase() => a.to_lowercase().chain([b]).chain(chars).collect(),
+        _ => text.to_owned(),
+    }
+}
+
+fn role(device: &Device) -> String {
+    let own = names::short(device.role.as_deref().unwrap_or_default(), 60);
+    if !own.trim().is_empty() {
+        return own;
+    }
+    many(&device.device_type, 1).trim_start_matches("1 ").to_owned()
+}
+
+/// What a kind is called when there are several.
+pub fn many(kind: &DeviceType, count: usize) -> String {
+    use DeviceType::*;
+    let (one, more) = match kind {
+        Router => ("router", "routers"),
+        Switch => ("switch", "switches"),
+        Firewall => ("firewall", "firewalls"),
+        AccessPoint => ("access point", "access points"),
+        Server => ("server", "servers"),
+        Storage => ("storage", "storage"),
+        EndUser => ("computer", "computers"),
+        Laptop => ("laptop", "laptops"),
+        Printer => ("printer", "printers"),
+        Camera => ("camera", "cameras"),
+        IpPhone => ("telephone", "telephones"),
+        Mobile => ("phone", "phones"),
+        Nas => ("NAS", "NAS"),
+        Ups => ("UPS", "UPS"),
+        Tv => ("television", "televisions"),
+        Iot => ("smart device", "smart devices"),
+        Sensor => ("sensor", "sensors"),
+        Vm => ("virtual machine", "virtual machines"),
+        PointOfSale => ("till", "tills"),
+        VideoRecorder => ("recorder", "recorders"),
+        Generic | Other(_) => ("device", "devices"),
+        _ => {
+            let kind = nexmap_art::Device::from_slug(kind.as_str()).map_or(kind.label(), |k| k.label());
+            let name = lower(kind);
+            let ends = name.ends_with('s') || name.ends_with('x') || name.ends_with("ch");
+            let many = if ends { format!("{name}es") } else { format!("{name}s") };
+            return format!("{count} {}", if count == 1 { name } else { many });
+        }
+    };
+    format!("{count} {}", if count == 1 { one } else { more })
+}
+
+/// How fast in megabits, for the width of a line.
+pub fn megabits(speed: &str) -> f64 {
+    let (number, unit) = speed.split_at(speed.len().saturating_sub(1));
+    let number: f64 = number.parse().unwrap_or(0.);
+    if unit == "G" { number * 1000. } else { number }
+}
+
+/// Passes the line on to the first gear of one's own, and does nothing else.
+fn is_between(kind: &DeviceType) -> bool {
+    matches!(kind, DeviceType::Modem | DeviceType::Ont | DeviceType::MediaConverter)
+}
+
+fn is_air(text: Option<&str>) -> bool {
+    text.is_some_and(|t| {
+        let t = t.to_lowercase();
+        ["wi-fi", "wifi", "wireless", "802.11", "wlan"].iter().any(|w| t.contains(w))
+    })
+}
+
+struct Nets {
+    all: Vec<Net>,
+    /// By the number of their VLAN.
+    by_vlan: HashMap<u16, usize>,
+    index: Vec<(Cidr, usize)>,
+}
+
+fn nets(document: &Document) -> Nets {
+    let mut all: Vec<Net> = Vec::new();
+    let mut by_vlan = HashMap::new();
+    let first = |text: Option<&str>| {
+        names::short(text.unwrap_or_default().lines().next().unwrap_or_default().trim(), 160)
+    };
+    let mut vlans: Vec<_> = document.vlans.iter().collect();
+    vlans.sort_by_key(|v| v.vlan_id);
+    for vlan in vlans {
+        let Ok(number) = u16::try_from(vlan.vlan_id) else { continue };
+        let (hue, own) = vlan_colour(document, number);
+        let name = names::short(vlan.name.trim(), 60);
+        by_vlan.entry(number).or_insert(all.len());
+        all.push(Net {
+            number: format!("VLAN {number}"),
+            name: if name.is_empty() { format!("VLAN {number}") } else { name },
+            range: String::new(),
+            note: first(vlan.notes.as_deref()),
+            hue,
+            own,
+        });
+    }
+    let mut index = Vec::new();
+    for subnet in document.subnets.iter() {
+        let range = names::short(subnet.cidr.trim(), 60);
+        let vlan = subnet.vlan_id.and_then(|v| by_vlan.get(&u16::try_from(v).ok()?).copied());
+        let at = match vlan.and_then(|i| Some((i, all.get_mut(i)?))) {
+            Some((i, net)) => {
+                if !net.range.is_empty() {
+                    net.range += ", ";
+                }
+                net.range += &range;
+                if net.note.is_empty() {
+                    net.note = first(subnet.notes.as_deref());
+                }
+                i
+            }
+            None => {
+                let name = names::short(subnet.name.as_deref().unwrap_or_default().trim(), 60);
+                let number = subnet.vlan_id.map(|v| format!("VLAN {v}")).unwrap_or_default();
+                all.push(Net {
+                    name: if name.is_empty() { range.clone() } else { name },
+                    number,
+                    range: range.clone(),
+                    note: first(subnet.notes.as_deref()),
+                    hue: all.len(),
+                    own: None,
+                });
+                all.len() - 1
+            }
+        };
+        if let Some(cidr) = Cidr::parse(&subnet.cidr) {
+            index.push((cidr, at));
+        }
+    }
+    Nets { all, by_vlan, index }
+}
+
+impl Facts {
+    pub fn read(document: &Document) -> Self {
+        Self::of(document, Arc::new(Design::new(document)))
+    }
+
+    /// The same, where the design has been worked out already.
+    pub fn of(document: &Document, design: Arc<Design>) -> Self {
+        let Nets { all: nets, by_vlan, index } = nets(document);
+        let ranges: CidrIndex<usize> = index.iter().copied().collect();
+        let in_range = |text: &str| -> Option<usize> { Some(*ranges.best(parse_host(text)?)?.1) };
+        let view = colour_view(document, ColourBy::Vlan, None);
+        let tagged = |tag: Option<&Arc<Tag>>| -> Vec<usize> {
+            let marks = tag.into_iter().flat_map(|t| &t.marks);
+            let number = |key: &str| key.strip_prefix("vlan:")?.parse::<u16>().ok();
+            marks.filter_map(|m| by_vlan.get(&number(&m.key)?).copied()).collect()
+        };
+
+        let mut places: Vec<String> = Vec::new();
+        let mut sites: Vec<String> = Vec::new();
+        let mut known: HashMap<Id, usize> = HashMap::new();
+        let mut place_of = |device: &Device| -> usize {
+            let rack = device.rack_id.as_ref().and_then(|id| document.racks.get(id.as_str()));
+            let id = device.location_id.as_ref().or(rack.and_then(|r| r.location_id.as_ref()));
+            let place = id.and_then(|id| document.locations.get(id.as_str()));
+            if let Some(place) = place {
+                if let Some(at) = known.get(&place.id) {
+                    return *at;
+                }
+                let way = way_up(document, place);
+                let site = way.last().map(|l| names::short(l.name.trim(), 60)).unwrap_or_default();
+                let words: Vec<String> = way
+                    .iter()
+                    .rev()
+                    .map(|l| names::short(l.name.trim(), 40))
+                    .filter(|n| !n.is_empty())
+                    .collect();
+                places.push(words.join(", "));
+                sites.push(site);
+                known.insert(place.id.clone(), places.len() - 1);
+                return places.len() - 1;
+            }
+            let written = [device.location.as_deref(), rack.and_then(|r| r.site.as_deref())];
+            let text =
+                written.into_iter().flatten().map(str::trim).find(|t| !t.is_empty()).unwrap_or_default();
+            let text = names::short(text, 60);
+            match places.iter().position(|p| *p == text) {
+                Some(at) => at,
+                None => {
+                    places.push(text.clone());
+                    sites.push(text);
+                    places.len() - 1
+                }
+            }
+        };
+
+        let mut gear: Vec<Gear> = Vec::new();
+        let mut by_id: HashMap<Id, usize> = HashMap::new();
+        let mut port_at: HashMap<(usize, &str), usize> = HashMap::new();
+        for device in document.devices.iter() {
+            let thing = design.at(&Key::Device(device.id.clone()));
+            if thing.is_none() || device.device_type == DeviceType::PatchPanel {
+                continue;
+            }
+            let at = gear.len();
+            by_id.insert(device.id.clone(), at);
+            let mut ports = Vec::new();
+            for port in device.interfaces.iter() {
+                if is_power_port(device, port) || is_virtual(&port.name) || no_socket(port) {
+                    continue;
+                }
+                port_at.insert((at, port.id.as_str()), ports.len());
+                let connector = nexmap_engine::fit::connector(device, port);
+                use nexmap_engine::fit::Connector;
+                ports.push(Port {
+                    name: names::short(port.name.trim(), 24),
+                    nets: port.vlan.and_then(|v| by_vlan.get(&v).copied()).into_iter().collect(),
+                    cage: matches!(
+                        connector,
+                        Connector::Cage(_) | Connector::WideCage(_) | Connector::Fibre(_)
+                    ),
+                });
+            }
+            let mut own = tagged(view.devices.get(&device.id));
+            let address = thing.map(|t| design.things[t].address.to_string()).unwrap_or_default();
+            if own.is_empty() {
+                own.extend(in_range(&address));
+            }
+            let made: Vec<&str> = [device.vendor.as_deref(), device.model.as_deref()]
+                .into_iter()
+                .flatten()
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .collect();
+            let notes = device.notes.as_deref().unwrap_or_default().lines().map(str::trim);
+            gear.push(Gear {
+                thing,
+                name: names::short(display_name(device), 80),
+                role: role(device),
+                look: look_of(device),
+                address: names::short(&address, 60),
+                made: names::short(&made.join(" "), 80),
+                notes: notes.filter(|l| !l.is_empty()).take(2).map(|l| names::short(l, 120)).collect(),
+                place: place_of(device),
+                nets: own,
+                ports,
+                wires: Vec::new(),
+                up: None,
+                down: Vec::new(),
+                services: 0,
+                kind: device.device_type.clone(),
+                id: device.id.clone(),
+            });
+        }
+        for thing in (0..design.things.len()).filter(|i| design.things[*i].is == Is::Service) {
+            let machine = design.things[design.machine(thing)].key.device();
+            if let Some(own) = machine.and_then(|id| by_id.get(id)).and_then(|i| gear.get_mut(*i)) {
+                own.services += 1;
+            }
+        }
+
+        let wires = wires(document, &gear, &by_id, &port_at, &|id| tagged(view.links.get(id)));
+        for (i, wire) in wires.iter().enumerate() {
+            for (at, _) in wire.ends {
+                gear[at].wires.push(i);
+            }
+        }
+        let mut facts = Self {
+            design,
+            nets,
+            places,
+            sites,
+            gear,
+            wires,
+            ways: Vec::new(),
+            batteries: Vec::new(),
+            bands: Vec::new(),
+            loose: Vec::new(),
+            index,
+            by_id,
+        };
+        facts.one_site();
+        facts.find_ways();
+        facts.hang();
+        facts.find_batteries(document);
+        facts
+    }
+
+    /// Where everything is at one site, its name in front of every place says nothing.
+    fn one_site(&mut self) {
+        let mut named = self.sites.iter().filter(|s| !s.is_empty());
+        let Some(first) = named.next().cloned() else { return };
+        if named.any(|s| *s != first) {
+            return;
+        }
+        let begin = format!("{first}, ");
+        for place in &mut self.places {
+            if let Some(rest) = place.strip_prefix(&begin) {
+                *place = rest.to_owned();
+            }
+        }
+    }
+
+    /// "38 computers, 12 cameras", the most first.
+    pub fn kinds(&self, all: impl IntoIterator<Item = usize>) -> String {
+        let mut counts: Vec<(DeviceType, usize)> = Vec::new();
+        for g in all {
+            let kind = &self.gear[g].kind;
+            match counts.iter_mut().find(|c| c.0 == *kind) {
+                Some(c) => c.1 += 1,
+                None => counts.push((kind.clone(), 1)),
+            }
+        }
+        counts.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.as_str().cmp(b.0.as_str())));
+        counts.iter().map(|(kind, n)| many(kind, *n)).collect::<Vec<_>>().join(", ")
+    }
+
+    pub fn at(&self, id: &Id) -> Option<usize> {
+        self.by_id.get(id).copied()
+    }
+
+    /// The network that an address is in.
+    pub fn net_of(&self, address: &str) -> Option<usize> {
+        let ip: IpAddr = parse_host(address)?;
+        let held = self.index.iter().filter(|(cidr, _)| cidr.contains(ip));
+        held.max_by_key(|(cidr, _)| cidr.prefix()).map(|(_, net)| *net)
+    }
+
+    /// Follows each line from outside to the first gear of one's own.
+    fn find_ways(&mut self) {
+        let has_line = self.gear.iter().any(|g| g.kind == DeviceType::Isp);
+        let is_line = |g: &Gear| match g.kind {
+            DeviceType::Isp => true,
+            // Some draw the internet as a cloud, and nothing else.
+            DeviceType::Cloud => !has_line,
+            _ => false,
+        };
+        let mut passed: HashSet<usize> = HashSet::new();
+        for line in (0..self.gear.len()).filter(|i| is_line(&self.gear[*i])).collect::<Vec<_>>() {
+            let mut chain = vec![line];
+            passed.insert(line);
+            let edges = loop {
+                let at = chain[chain.len() - 1];
+                let mut next: Vec<usize> = Vec::new();
+                for wire in &self.gear[at].wires {
+                    let far = self.wires[*wire].far(at).0;
+                    if !passed.contains(&far) && !next.contains(&far) {
+                        next.push(far);
+                    }
+                }
+                match next.as_slice() {
+                    [one] if is_between(&self.gear[*one].kind) && self.gear[*one].wires.len() <= 2 => {
+                        passed.insert(*one);
+                        chain.push(*one);
+                    }
+                    _ => break next,
+                }
+            };
+            self.ways.push(Way { chain, edges });
+        }
+    }
+
+    /// Hangs everything on what it is plugged into, from the way in outward.
+    fn hang(&mut self) {
+        let outside: HashSet<usize> = self.ways.iter().flat_map(|w| w.chain.iter().copied()).collect();
+        let count = self.gear.len();
+        let mut seen: HashSet<usize> = outside.clone();
+        let mut next: VecDeque<usize> = VecDeque::new();
+        for edge in self.ways.iter().flat_map(|w| w.edges.clone()) {
+            if (self.gear[edge].is_net() || self.gear[edge].wires.len() > 2) && seen.insert(edge) {
+                next.push_back(edge);
+            }
+        }
+        let rank = |g: &Gear| match g.kind {
+            DeviceType::Firewall => 0,
+            DeviceType::Router => 1,
+            DeviceType::Switch => 2,
+            _ if g.is_net() => 3,
+            _ => 4,
+        };
+        // Whatever the ways in do not lead to begins at its own firewall, router or busiest switch.
+        let mut starts: Vec<usize> = (0..count).filter(|i| self.gear[*i].wires.len() > 1).collect();
+        starts.sort_by_key(|i| (rank(&self.gear[*i]), std::cmp::Reverse(self.gear[*i].wires.len()), *i));
+        let mut starts = starts.into_iter();
+        loop {
+            while let Some(at) = next.pop_front() {
+                // What only ends a line has nothing on it.
+                for far in self.beside(at) {
+                    if seen.insert(far) {
+                        let joined = self.gear[far].wires.iter().copied();
+                        let to: Vec<usize> = joined.filter(|w| self.wires[*w].far(far).0 == at).collect();
+                        self.gear[far].up = Some((at, to));
+                        self.gear[at].down.push(far);
+                        if self.gear[far].wires.len() > 1 {
+                            next.push_back(far);
+                        }
+                    }
+                }
+            }
+            match starts.find(|i| !seen.contains(i)) {
+                Some(start) => {
+                    seen.insert(start);
+                    next.push_back(start);
+                }
+                None => break,
+            }
+        }
+        // Each before what hangs on it, and all of that before the next.
+        let tops: Vec<usize> =
+            (0..count).filter(|i| self.gear[*i].up.is_none() && !outside.contains(i)).collect();
+        let first: Vec<usize> = self.ways.iter().flat_map(|w| w.edges.clone()).collect();
+        let mut order: Vec<usize> = first.into_iter().filter(|e| tops.contains(e)).collect();
+        order.extend(tops.into_iter().filter(|t| !self.gear[*t].down.is_empty()));
+        let mut stack: Vec<usize> = order.into_iter().rev().collect();
+        let mut done = HashSet::new();
+        while let Some(at) = stack.pop() {
+            if !done.insert(at) {
+                continue;
+            }
+            let own = &self.gear[at];
+            let holds = own.down.iter().any(|d| !self.is_client(*d));
+            if holds || (own.is_net() && own.up.is_none()) {
+                self.bands.push(at);
+            }
+            stack.extend(own.down.iter().rev());
+        }
+        let power =
+            |g: &Gear| matches!(g.thing.map(|t| self.design.things[t].is), Some(Is::Power(_) | Is::Strip(_)));
+        let bands: HashSet<usize> = self.bands.iter().copied().collect();
+        self.loose = (0..count)
+            .filter(|i| {
+                let own = &self.gear[*i];
+                own.up.is_none() && !bands.contains(i) && !outside.contains(i) && !power(own)
+            })
+            .collect();
+    }
+
+    /// Joined over the air to an access point, which lists it.
+    pub fn is_client(&self, at: usize) -> bool {
+        let own = &self.gear[at];
+        own.up.as_ref().is_some_and(|(up, wires)| {
+            !self.gear[*up].is_net() && wires.iter().all(|w| self.wires[*w].air) && own.down.is_empty()
+        })
+    }
+
+    /// What is joined to a piece of gear: by its ports first, then what says no port.
+    fn beside(&self, at: usize) -> Vec<usize> {
+        let mut found: Vec<((usize, u8, usize), usize)> = Vec::new();
+        for (n, wire) in self.gear[at].wires.iter().enumerate() {
+            let wire = &self.wires[*wire];
+            let far = wire.far(at).0;
+            let rank = (wire.near(at).unwrap_or(usize::MAX), u8::from(wire.air), n);
+            match found.iter_mut().find(|f| f.1 == far) {
+                Some(known) => known.0 = known.0.min(rank),
+                None => found.push((rank, far)),
+            }
+        }
+        found.sort_unstable();
+        found.into_iter().map(|f| f.1).collect()
+    }
+
+    fn find_batteries(&mut self, document: &Document) {
+        let net = &self.design.net;
+        for (at, own) in self.gear.iter().enumerate() {
+            let Some(thing) = own.thing else { continue };
+            let Is::Power(lasts) = self.design.things[thing].is else { continue };
+            let Some(node) = self.design.node(thing) else { continue };
+            let mut feeds: Vec<(usize, String)> = Vec::new();
+            let mut seen = HashSet::from([node]);
+            let mut next = vec![node];
+            while let Some(from) = next.pop() {
+                for lead in net.leads.iter().filter(|l| l.power && l.from == from) {
+                    if !seen.insert(lead.to) {
+                        continue;
+                    }
+                    let device = net.nodes[lead.to].device.as_ref();
+                    let Some(to) = device.and_then(|id| self.by_id.get(id)).copied() else { continue };
+                    // A strip only gives on what it gets.
+                    if matches!(self.gear[to].thing.map(|t| self.design.things[t].is), Some(Is::Strip(_))) {
+                        next.push(lead.to);
+                        continue;
+                    }
+                    let plug = document
+                        .plugs
+                        .iter()
+                        .find(|p| p.device_id == self.gear[to].id && p.into_id.as_ref() == Some(&own.id));
+                    let outlet = plug
+                        .and_then(|p| p.outlet_id.as_ref())
+                        .and_then(|o| document.devices.get(own.id.as_str())?.interface(o.as_str()));
+                    feeds.push((to, outlet.map(|p| names::short(p.name.trim(), 24)).unwrap_or_default()));
+                }
+            }
+            feeds.sort_by_key(|(to, _)| *to);
+            let minutes = lasts.filter(|m| m.is_finite() && *m >= 1.);
+            self.batteries.push(Battery { gear: at, feeds, minutes });
+        }
+    }
+}
+
+/// A place and those it is in, the nearest first.
+fn way_up<'a>(document: &'a Document, place: &'a Location) -> Vec<&'a Location> {
+    let mut out = vec![place];
+    while let Some(up) =
+        out[out.len() - 1].parent_id.as_ref().and_then(|id| document.locations.get(id.as_str()))
+        && !out.iter().any(|l| l.id == up.id)
+    {
+        out.push(up);
+    }
+    out
+}
+
+/// A port that has no socket to draw: an antenna, or one for a screen or a keyboard.
+fn no_socket(port: &nexmap_model::Interface) -> bool {
+    let text = port.kind.as_deref().unwrap_or_default().to_lowercase();
+    is_air(port.kind.as_deref())
+        || ["usb", "hdmi", "displayport", "console", "serial"].iter().any(|w| text.contains(w))
+}
+
+type Tagged<'a> = &'a dyn Fn(&Id) -> Vec<usize>;
+
+fn wires(
+    document: &Document,
+    gear: &[Gear],
+    by_id: &HashMap<Id, usize>,
+    port_at: &HashMap<(usize, &str), usize>,
+    tagged: Tagged,
+) -> Vec<Wire> {
+    let wiring = Wiring::new(document);
+    let end = |device: &Id, port: Option<&Id>| -> Option<(usize, Option<usize>)> {
+        if let Some(at) = by_id.get(device) {
+            return Some((*at, port.and_then(|p| port_at.get(&(*at, p.as_str())).copied())));
+        }
+        // Into a panel, and out of it wherever that leads.
+        let start = PortRef { device_id: device.clone(), iface_id: port?.clone() };
+        let partner = document.devices.get(device.as_str())?.interface(port?.as_str())?.through_to.clone();
+        let behind = partner.map(|p| PortRef { device_id: device.clone(), iface_id: p });
+        let far =
+            [Some(start), behind].into_iter().flatten().find_map(|s| wiring.trace(&s).far_end().cloned())?;
+        let at = *by_id.get(&far.device_id)?;
+        Some((at, port_at.get(&(at, far.iface_id.as_str())).copied()))
+    };
+    let port = |(at, port): (usize, Option<usize>)| port.and_then(|p| gear[at].ports.get(p));
+    let speed_of = |device: &Id, port: Option<&Id>| {
+        let own = document.devices.get(device.as_str())?.interface(port?.as_str())?;
+        normalize_speed(own.speed.as_deref()?)
+    };
+    let slower = |a: Option<String>, b: Option<String>| match (a, b) {
+        (Some(a), Some(b)) => Some(if megabits(&a) <= megabits(&b) { a } else { b }),
+        _ => None,
+    };
+    let mut out: Vec<Wire> = Vec::new();
+    for link in document.links.iter().filter(|l| carries_network(l)) {
+        let ends = [
+            end(&link.source_id, link.source_iface_id.as_ref()),
+            end(&link.target_id, link.target_iface_id.as_ref()),
+        ];
+        let [Some(a), Some(b)] = ends else { continue };
+        if a.0 == b.0 {
+            continue;
+        }
+        let mut nets = tagged(&link.id);
+        if nets.is_empty() {
+            nets = [a, b].into_iter().filter_map(port).flat_map(|p| p.nets.clone()).take(1).collect();
+        }
+        let speed = link.bandwidth.as_deref().and_then(normalize_speed).or_else(|| {
+            slower(
+                speed_of(&link.source_id, link.source_iface_id.as_ref()),
+                speed_of(&link.target_id, link.target_iface_id.as_ref()),
+            )
+        });
+        let kind = link.link_type.as_deref().unwrap_or_default().trim();
+        let plain =
+            ["ethernet", "copper", "fibre", "fiber", "link"].iter().any(|w| kind.eq_ignore_ascii_case(w));
+        let name = link.name.as_deref().unwrap_or_default().trim();
+        let words = if !name.is_empty() {
+            name
+        } else if plain {
+            ""
+        } else {
+            kind
+        };
+        out.push(Wire {
+            ends: [a, b],
+            speed,
+            nets,
+            air: is_air(link.link_type.as_deref()),
+            power: carries_power(link),
+            bond: link.lacp.as_deref().is_some_and(|t| !t.trim().is_empty()),
+            words: names::short(words, 60),
+        });
+    }
+    for circuit in wiring.circuits().into_iter().filter(|c| c.carries.is_network()) {
+        let ends = [&circuit.a, &circuit.b].map(|e| end(&e.device_id, Some(&e.iface_id)));
+        let [Some(a), Some(b)] = ends else { continue };
+        if a.0 == b.0 {
+            continue;
+        }
+        let turned = [b, a];
+        // The diagram may have the same cable already, with its ports or without.
+        if out.iter().any(|w| w.ends == [a, b] || w.ends == turned) {
+            continue;
+        }
+        let bare = |w: &&mut Wire| {
+            let same = [w.ends[0].0, w.ends[1].0];
+            w.ends.iter().any(|e| e.1.is_none()) && (same == [a.0, b.0] || same == [b.0, a.0])
+        };
+        if let Some(wire) = out.iter_mut().find(bare) {
+            wire.ends = if wire.ends[0].0 == a.0 { [a, b] } else { turned };
+            continue;
+        }
+        let nets = [a, b].into_iter().filter_map(port).flat_map(|p| p.nets.clone()).take(1).collect();
+        let speed = slower(
+            speed_of(&circuit.a.device_id, Some(&circuit.a.iface_id)),
+            speed_of(&circuit.b.device_id, Some(&circuit.b.iface_id)),
+        );
+        out.push(Wire {
+            ends: [a, b],
+            speed,
+            nets,
+            air: false,
+            power: false,
+            bond: false,
+            words: String::new(),
+        });
+    }
+    out
+}

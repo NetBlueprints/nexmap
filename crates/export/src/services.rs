@@ -80,10 +80,48 @@ struct Pen<'a> {
 }
 
 /// A picture of somebody's own, ready to be put on a page.
-struct Own {
+pub(crate) struct Own {
     href: Rc<str>,
     size: (f64, f64),
     plate: Option<Rgb>,
+}
+
+impl Own {
+    /// The picture whole, on a plate of this side.
+    pub(crate) fn items(&self, x: f64, y: f64, side: f64, page: Rgb, edge: Rgb) -> Vec<Item> {
+        let plate = Paint::fill(self.plate.unwrap_or(page)).edge(edge, 0.8);
+        let fit = side * 0.8 / self.size.0.max(self.size.1).max(1.);
+        let (w, h) = (self.size.0 * fit, self.size.1 * fit);
+        let at = Affine([w, 0., 0., h, x + (side - w) / 2., y + (side - h) / 2.]);
+        vec![
+            Item::rect(x, y, side, side, side * 0.2, plate),
+            Item::Image { at, href: self.href.clone(), opacity: 1. },
+        ]
+    }
+}
+
+/// The symbol of a service: its lines, and the light in it.
+pub(crate) fn glyph(
+    slug: &str,
+    group: &str,
+    (x, y, side): (f64, f64, f64),
+    ink: Rgb,
+    page: Rgb,
+    light: Rgb,
+) -> Item {
+    let glyph = symbol(slug, group).glyph();
+    let mut items = Vec::new();
+    for path in &glyph.tint {
+        items.push(Item::Path { segs: segs(&path.cmds), paint: Paint::fill(mix(page, ink, 0.13)) });
+    }
+    for path in &glyph.line {
+        items.push(Item::Path { segs: segs(&path.cmds), paint: Paint::line(ink, 1.75) });
+    }
+    for dot in &glyph.node {
+        let [cx, cy] = dot.center.map(f64::from);
+        items.push(Item::dot(pt(cx, cy), f64::from(dot.r), Paint::fill(light)));
+    }
+    Item::placed(Affine::place(x, y, side / 24.), None, items)
 }
 
 fn pt(x: f64, y: f64) -> Point {
@@ -93,7 +131,7 @@ fn pt(x: f64, y: f64) -> Point {
 /// The most pixels of a service's picture on paper: it is as large as a symbol.
 const PIXELS: u32 = 160;
 
-fn own_pictures(document: &Document, ground: Rgb) -> BTreeMap<Id, Option<Own>> {
+pub(crate) fn own_pictures(document: &Document, ground: Rgb) -> BTreeMap<Id, Option<Own>> {
     let read = |picture: &Picture| {
         let open = OpenPicture::read(picture.id.as_str(), &picture.href)?;
         let (w, h) = (f64::from(open.width()), f64::from(open.height()));
@@ -128,42 +166,15 @@ impl Pen<'_> {
         // Somebody's own picture may say who they are, so it goes with the names.
         let picture = own.picture.as_ref().filter(|_| self.names);
         if let Some(Some(picture)) = picture.and_then(|id| self.pictures.get(id)) {
-            let plate = picture.plate.unwrap_or(self.page);
-            self.items.push(Item::rect(
-                x,
-                y,
-                side,
-                side,
-                side * 0.2,
-                Paint::fill(plate).edge(self.edge, 0.8),
-            ));
-            let fit = side * 0.8 / picture.size.0.max(picture.size.1).max(1.);
-            let (w, h) = (picture.size.0 * fit, picture.size.1 * fit);
-            let at = Affine([w, 0., 0., h, x + (side - w) / 2., y + (side - h) / 2.]);
-            self.items.push(Item::Image { at, href: picture.href.clone(), opacity: 1. });
+            let made = picture.items(x, y, side, self.page, self.edge);
+            self.items.extend(made);
             return;
         }
         self.glyph(own.slug, own.group, x, y, side);
     }
 
     fn glyph(&mut self, slug: &str, group: &str, x: f64, y: f64, side: f64) {
-        let glyph = symbol(slug, group).glyph();
-        let k = side / 24.;
-        let mut items = Vec::new();
-        for path in &glyph.tint {
-            items.push(Item::Path {
-                segs: segs(&path.cmds),
-                paint: Paint::fill(mix(self.page, self.ink, 0.13)),
-            });
-        }
-        for path in &glyph.line {
-            items.push(Item::Path { segs: segs(&path.cmds), paint: Paint::line(self.ink, 1.75) });
-        }
-        for dot in &glyph.node {
-            let [cx, cy] = dot.center.map(f64::from);
-            items.push(Item::dot(pt(cx, cy), f64::from(dot.r), Paint::fill(self.spark)));
-        }
-        self.items.push(Item::placed(Affine::place(x, y, k), None, items));
+        self.items.push(glyph(slug, group, (x, y, side), self.ink, self.page, self.spark));
     }
 
     fn model(&mut self, look: Look, x: f64, y: f64, side: f64) {
@@ -487,7 +498,7 @@ fn arc(
 }
 
 /// A device's model as shapes, in the light or the dark.
-fn model_items(look: Look, theme: Theme) -> Vec<Item> {
+pub(crate) fn model_items(look: Look, theme: Theme) -> Vec<Item> {
     let polys = &model(look, Detail::High).polys;
     let one = |poly: &nexmap_art::Poly| {
         let points: Vec<Point> = poly.points.iter().map(|p| pt(p[0].into(), p[1].into())).collect();

@@ -10,6 +10,7 @@ use nexmap_model::Document;
 
 use crate::{Export, Stamp, diagram::DiagramOptions, names};
 
+pub(crate) use outline::natural;
 pub use outline::{Outline, Section, Table, outline};
 
 /// Whether a design is racks alone. Without a diagram there is nothing to say of links,

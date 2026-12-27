@@ -1,0 +1,276 @@
+//! What stops, on the Sheet: worked out as everywhere else, by the services and what they need
+//! and by the way the network goes, and said in a line.
+
+use std::{
+    collections::HashSet,
+    sync::{Arc, atomic::AtomicBool},
+};
+
+use nexmap_model::Id;
+use nexmap_plan::blast::{StressTest, Target};
+use nexmap_running::plan::{Ask, Is, Key, Weights};
+
+use super::read::Facts;
+use crate::names::{few, plural, plural_as};
+
+/// What goes with one piece of gear.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Toll {
+    pub thing: usize,
+    pub services: usize,
+    /// Devices that lose their way out or each other.
+    pub cut: usize,
+    /// Which, by the names of some.
+    pub words: String,
+    /// Those that are cut off.
+    gone: Vec<usize>,
+}
+
+impl Toll {
+    pub fn count_words(&self) -> String {
+        if self.services > 0 { format!("{} stop", self.services) } else { format!("{} cut off", self.cut) }
+    }
+
+    pub fn share(&self, of: &Tolls) -> f64 {
+        let part = |n: usize, all: usize| if all == 0 { 0. } else { (n as f64 / all as f64).min(1.) };
+        if self.services > 0 { part(self.services, of.services) } else { part(self.cut, of.devices) }
+    }
+}
+
+/// What takes the most with it, the worst first.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Tolls {
+    pub all: Vec<Toll>,
+    services: usize,
+    devices: usize,
+}
+
+impl Tolls {
+    /// Asks about all the gear that anything could hang on. `weights` spares asking again what
+    /// is known already.
+    pub fn new(f: &Facts, weights: Option<&Weights>) -> Self {
+        let design = &f.design;
+        let own = weights.map(|w| w.all.clone());
+        let known = own.unwrap_or_else(|| {
+            let gear = f.gear.iter().filter(|g| {
+                g.services > 0 || f.batteries.iter().any(|b| f.gear[b.gear].id == g.id) || !g.down.is_empty()
+            });
+            let things = gear.filter_map(|g| g.thing);
+            let count = |thing: usize| {
+                let ask = Ask::new(design, &[design.things[thing].key.clone()])?;
+                let (now, later, _) = ask.count(design);
+                Some((thing, now + later, 0))
+            };
+            things.filter_map(count).collect()
+        });
+        let mut out =
+            Self { all: Vec::new(), services: design.count(|is| *is == Is::Service), devices: f.gear.len() };
+        let test = design.document.as_ref().map(StressTest::new);
+        let lines: HashSet<usize> = f.ways.iter().flat_map(|w| w.chain.clone()).collect();
+        for (i, own) in f.gear.iter().enumerate() {
+            let Some(thing) = own.thing.filter(|_| !lines.contains(&i)) else { continue };
+            let services = known.iter().find(|w| w.0 == thing).map_or(0, |w| w.1);
+            let mut gone: Vec<usize> = test
+                .as_ref()
+                .filter(|_| !own.down.is_empty())
+                .map(|t| cut_off(t, &own.id).iter().filter_map(|id| f.at(id)).collect())
+                .unwrap_or_default();
+            gone.sort_unstable();
+            // What takes one thing with it says little. One of three is much, though.
+            let many = services > 1 || gone.len() > 1;
+            if many || (services == 1 && out.services < 6) {
+                out.all.push(Toll { thing, services, cut: gone.len(), words: String::new(), gone });
+            }
+        }
+        let share: Vec<f64> = out.all.iter().map(|t| t.share(&out)).collect();
+        let mut order: Vec<usize> = (0..out.all.len()).collect();
+        let runs = |i: usize| out.all[i].services > 0;
+        order.sort_by(|a, b| runs(*b).cmp(&runs(*a)).then(share[*b].total_cmp(&share[*a])).then(a.cmp(b)));
+        let mut all: Vec<Toll> = order.into_iter().map(|i| out.all[i].clone()).collect();
+        for toll in all.iter_mut().take(8) {
+            toll.words = words_of(f, toll);
+        }
+        out.all = all;
+        out
+    }
+}
+
+fn cut_off(test: &StressTest, id: &Id) -> HashSet<Id> {
+    test.fail([id], &Target::default()).isolated
+}
+
+fn words_of(f: &Facts, toll: &Toll) -> String {
+    let design = &f.design;
+    let cut = match toll.cut {
+        0 => String::new(),
+        1 => "1 device is cut off".to_owned(),
+        n => format!("{n} devices are cut off"),
+    };
+    if toll.services == 0 {
+        return f.kinds(toll.gone.iter().copied());
+    }
+    let Some(ask) = Ask::new(design, &[design.things[toll.thing].key.clone()]) else { return cut };
+    // Those that most others need are named first.
+    let mut lost: Vec<usize> = (0..design.things.len())
+        .filter(|i| design.things[*i].is == Is::Service && !ask.is_broken(*i) && ask.end(*i).is_finite())
+        .collect();
+    lost.sort_by_key(|i| (std::cmp::Reverse(design.users(*i).len()), *i));
+    let names: Vec<String> = lost.iter().map(|i| design.things[*i].name.to_string()).collect();
+    let mut out = few(&names, 4);
+    if !cut.is_empty() {
+        out += &format!(". {cut}");
+    }
+    out
+}
+
+/// What a power cut does to what is on a battery, as far as the design says.
+pub fn cut_words(f: &Facts, battery: usize) -> String {
+    let design = &f.design;
+    let own = &f.batteries[battery];
+    let Some(ask) = Ask::new(design, &[Key::Mains]) else { return String::new() };
+    let name = |g: &usize| f.gear[*g].name.clone();
+    let on: Vec<usize> = own
+        .feeds
+        .iter()
+        .map(|(g, _)| *g)
+        .filter(|g| f.gear[*g].thing.is_some_and(|t| ask.end(t) > 0.))
+        .collect();
+    if on.is_empty() {
+        return String::new();
+    }
+    // What they are reached through, up to the way in.
+    let mut through: Vec<usize> = Vec::new();
+    for g in &on {
+        let mut at = *g;
+        while let Some((up, _)) = &f.gear[at].up {
+            if !through.contains(up) {
+                through.push(*up);
+            }
+            at = *up;
+        }
+    }
+    let dark = |g: &usize| f.gear[*g].thing.is_some_and(|t| ask.end(t) <= 0.) && !on.contains(g);
+    let gone: Vec<usize> = through.into_iter().filter(dark).collect();
+    let lasts = match own.minutes {
+        Some(m) if m >= 90. => format!(" for about {:.0} hours", m / 60.),
+        Some(m) => format!(" for about {}", plural(m as usize, "minute")),
+        None => String::new(),
+    };
+    let some = |all: &[usize]| list(&all.iter().map(name).collect::<Vec<_>>(), 4);
+    let mut out =
+        format!("In a power cut {} {} on{lasts}", some(&on), if on.len() == 1 { "goes" } else { "go" });
+    if gone.is_empty() {
+        out += ".";
+    } else {
+        // Reached by whoever stands beside them, but not by the rest of the network.
+        let first = f.gear[on[0]].up.as_ref().map(|u| u.0);
+        out += &format!(
+            ", but {} {} as far as is written down.",
+            some(&gone),
+            if gone.len() == 1 { "is in the wall" } else { "are in the wall" }
+        );
+        if first.is_some_and(|f| gone.contains(&f)) {
+            out += &format!(" Then nobody reaches {}.", if on.len() == 1 { "it" } else { "them" });
+        }
+    }
+    if own.minutes.is_none() {
+        out += " How long it lasts is not written down.";
+    }
+    out
+}
+
+/// "A, B and C", or "A, B and 7 more"
+fn list(words: &[String], most: usize) -> String {
+    match words {
+        [some @ .., last] if words.len() <= most && !some.is_empty() => {
+            format!("{} and {last}", some.join(", "))
+        }
+        _ => few(words, most),
+    }
+}
+
+/// How something is while others are gone.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum State {
+    On,
+    /// Asked about.
+    Broken,
+    /// Stopped with it.
+    Off,
+    /// Stops after so many minutes.
+    Later(f32),
+    /// Runs, and has no way to the rest.
+    Cut,
+}
+
+/// The question what stops, and its answer.
+#[derive(Clone, Debug)]
+pub struct Stops {
+    pub ask: Ask,
+    cut: HashSet<usize>,
+}
+
+impl Stops {
+    /// `None` when none of it is there any more.
+    pub fn new(f: &Facts, broken: &[Key]) -> Option<Self> {
+        let design = &f.design;
+        let ask = Ask::new(design, broken)?;
+        // What stops with it passes nothing on either.
+        let gone: Vec<&Id> = f
+            .gear
+            .iter()
+            .filter(|g| g.thing.is_some_and(|t| ask.is_broken(t) || ask.end(t) <= 0.))
+            .map(|g| &g.id)
+            .collect();
+        let test = design.document.as_ref().filter(|_| !gone.is_empty()).map(StressTest::new);
+        let isolated = test.map(|t| t.fail(gone, &Target::default()).isolated).unwrap_or_default();
+        let cut = isolated.iter().filter_map(|id| f.gear[f.at(id)?].thing).collect();
+        Some(Self { ask, cut })
+    }
+
+    pub fn state(&self, thing: usize) -> State {
+        if self.ask.is_broken(thing) {
+            return State::Broken;
+        }
+        match self.ask.end(thing) {
+            end if end <= self.ask.minute => State::Off,
+            end if end.is_finite() => State::Later(end),
+            _ if self.cut.contains(&thing) => State::Cut,
+            _ => State::On,
+        }
+    }
+
+    /// "Without vault", and what follows from it.
+    pub fn words(&self, f: &Facts) -> (String, String) {
+        let design = &f.design;
+        let name = |i: usize| design.things[i].name.to_string();
+        let names: Vec<String> = self.ask.at.iter().map(|i| name(*i)).collect();
+        let (now, later, on) = self.ask.count(design);
+        let mut parts = Vec::new();
+        if now + later + on > 0 {
+            let verb = if now == 1 { "service stops" } else { "services stop" };
+            let mut line = format!("{now} {verb}");
+            if later > 0 {
+                line += &format!(" at once and {later} later");
+            }
+            parts.push(format!("{line}, {on} {} on.", if on == 1 { "goes" } else { "go" }));
+        }
+        if !self.cut.is_empty() {
+            parts.push(format!("{} cut off.", plural_as(self.cut.len(), "device is", "devices are")));
+        }
+        let back: Vec<String> =
+            self.ask.back(design).into_iter().filter(|i| !self.ask.is_broken(*i)).map(name).collect();
+        if !back.is_empty() {
+            parts.push(format!("Afterwards start with {}.", list(&[names[..1].to_vec(), back].concat(), 4)));
+        }
+        if parts.is_empty() {
+            parts.push("Nothing else stops, as far as is written down.".into());
+        }
+        (format!("Without {}", list(&names, 3)), parts.join(" "))
+    }
+}
+
+/// Asks about every thing, for the foot of the Sheet.
+pub fn weigh(f: &Facts) -> Tolls {
+    Tolls::new(f, Weights::new(&f.design, &Arc::new(AtomicBool::new(false))).as_ref())
+}

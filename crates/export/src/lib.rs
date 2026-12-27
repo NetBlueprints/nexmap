@@ -19,6 +19,7 @@ pub mod fonts;
 pub mod labels;
 pub mod logo;
 mod names;
+pub mod onesheet;
 pub mod package;
 pub mod pages;
 mod pdf;
