@@ -35,7 +35,7 @@ use super::{
 };
 use crate::{
     audio::{self, Sound},
-    settings,
+    settings, watch,
 };
 
 /// Pointer travel, in pixels, before a press becomes a drag.
@@ -174,6 +174,8 @@ pub struct Canvas {
     pub(super) picked: Option<Rc<Matches>>,
     pub(super) route: Option<Rc<Reach>>,
     pub(super) marks: Rc<RuleMarks>,
+    /// Devices with tasks that are not done.
+    pub(super) tasked: Rc<HashSet<Id>>,
     pub(super) changed: Option<Rc<HashMap<Id, Hsla>>>,
     pub(super) stress: Option<Stress>,
     /// The next device clicked answers a question instead of being selected.
@@ -241,6 +243,7 @@ impl Canvas {
             picked: None,
             route: None,
             marks: Rc::default(),
+            tasked: Rc::default(),
             changed: None,
             stress: None,
             asking: None,
@@ -1352,6 +1355,8 @@ impl Canvas {
                 stress: None,
                 route: self.route.clone(),
                 marks: self.marks.clone(),
+                // Notes to oneself, which are not for whoever is shown the design.
+                tasked: if self.chrome && watch::has_dots(cx) { self.tasked.clone() } else { Rc::default() },
                 changed: self.changed.clone(),
             },
             blueprint: self.blueprint,
@@ -1387,8 +1392,9 @@ impl Canvas {
             let chosen = if session.selection().contains(&d.id) { ", selected" } else { "" };
             let broken = if self.marks.broken.contains(&d.id) { ", breaks a rule" } else { "" };
             let holds = if self.marks.holds.contains_key(&d.id) { ", a rule depends on it" } else { "" };
+            let tasks = if self.tasked.contains(&d.id) { ", has tasks" } else { "" };
             return format!(
-                "{}, {}, {links} {}{broken}{holds}{chosen}",
+                "{}, {}, {links} {}{broken}{holds}{tasks}{chosen}",
                 nexmap_engine::topology::display_name(d),
                 described(d),
                 if links == 1 { "link" } else { "links" }

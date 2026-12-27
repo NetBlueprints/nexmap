@@ -1,0 +1,492 @@
+//! Tasks that finish themselves, made and followed with real key and pointer events over a
+//! library on disk.
+
+#![allow(clippy::unwrap_used)]
+
+use std::{cell::RefCell, rc::Rc, time::Duration};
+
+use gpui_kit::{
+    AppContext as _, Bounds, Entity, Modifiers, MouseButton, Pixels, TestAppContext, VisualTestContext,
+    component::Root, px, size, test::TestWindowExt as _,
+};
+use nexmap_app::{
+    editor::{self, Session, Tab},
+    home, keys, rack,
+    shell::{self, Shell, Side},
+    store::Store,
+    watch,
+};
+use nexmap_library::{ActivityKind, Library, Places, Task, TaskState};
+use nexmap_model::{Device, DeviceType, Document, Id, Link, Rack};
+use serde_json::json;
+
+struct Bench {
+    shell: Entity<Shell>,
+    store: Entity<Store>,
+    session: Entity<Session>,
+    project: Id,
+    _folder: tempfile::TempDir,
+}
+
+fn settle(cx: &mut VisualTestContext) {
+    cx.run_until_parked();
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+}
+
+/// Leaves everything alone for some seconds.
+fn pass(cx: &mut VisualTestContext, seconds: u64) {
+    settle(cx);
+    for _ in 0..seconds * 4 {
+        cx.executor().advance_clock(Duration::from_millis(250));
+        cx.run_until_parked();
+    }
+    settle(cx);
+}
+
+fn button(cx: &mut VisualTestContext, id: &str) {
+    let id: &'static str = Box::leak(id.to_owned().into_boxed_str());
+    cx.update(|window, cx| window.click(id, cx));
+    settle(cx);
+}
+
+fn bounds(cx: &mut VisualTestContext, name: &str) -> Option<Bounds<Pixels>> {
+    cx.debug_bounds(Box::leak(name.to_owned().into_boxed_str()))
+}
+
+/// Opens the app on a design that has just become a project.
+fn open(document: Document, cx: &mut TestAppContext) -> (Bench, &mut VisualTestContext) {
+    let folder = tempfile::tempdir().unwrap();
+    let places = Places { data: folder.path().join("data"), library: folder.path().join("designs") };
+    let (mut library, _) = Library::open(places.clone()).unwrap();
+    library.set_setting("profile", &json!({ "look": "dark", "name": "Robin", "place": "office" })).unwrap();
+    drop(library);
+    let store = cx.update(|cx| {
+        gpui_kit::init(cx);
+        nexmap_app::theme::init(gpui_kit::component::ThemeMode::Dark, cx);
+        editor::init(cx);
+        home::init(cx);
+        rack::init(cx);
+        shell::init(cx);
+        Store::init(places, cx).unwrap()
+    });
+    let slot = Rc::new(RefCell::new(None));
+    let inside = slot.clone();
+    let (_, cx) = cx.add_window_view(move |window, cx| {
+        let shell = cx.new(|cx| Shell::start(window, cx));
+        *inside.borrow_mut() = Some(shell.clone());
+        Root::new(shell, window, cx)
+    });
+    cx.simulate_resize(size(px(1440.), px(900.)));
+    let shell = slot.borrow().clone().unwrap();
+    settle(cx);
+    settle(cx);
+    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.create(document, window, cx)));
+    settle(cx);
+    settle(cx);
+    let project = shell.read_with(cx, |shell, _| shell.project().cloned()).expect("an open project");
+    let (project, session) = project.read_with(cx, |p, _| (p.id().clone(), p.session.clone()));
+    (Bench { shell, store, session, project, _folder: folder }, cx)
+}
+
+/// Two switches with one address, and nothing joined.
+fn office() -> Document {
+    let mut document = Document::new("Office");
+    let layer = document.layers.at(0).unwrap().id.clone();
+    for (n, name) in ["SW-1", "SW-2"].into_iter().enumerate() {
+        let mut device = Device::new(DeviceType::Switch, 200. * n as f64, 0., layer.clone());
+        (device.name, device.management_ip) = (name.into(), Some("192.0.2.1".into()));
+        document.devices.insert(device);
+    }
+    document
+}
+
+impl Bench {
+    fn tasks(&self, cx: &mut VisualTestContext) -> Vec<Task> {
+        settle(cx);
+        self.store.read_with(cx, |store, _| store.now(|l| l.tasks(&self.project))).unwrap()
+    }
+
+    fn task(&self, cx: &mut VisualTestContext) -> Task {
+        let mut tasks = self.tasks(cx);
+        assert_eq!(tasks.len(), 1, "{tasks:?}");
+        tasks.remove(0)
+    }
+
+    fn edit(&self, cx: &mut VisualTestContext, edit: impl FnOnce(&mut Document)) {
+        assert!(self.session.update(cx, |s, cx| s.edit("Change", cx, edit)));
+        settle(cx);
+    }
+
+    fn give(&self, cx: &mut VisualTestContext, name: &str, address: &str) {
+        self.edit(cx, |d| {
+            let id = d.devices.iter().find(|d| d.name == name).unwrap().id.clone();
+            d.devices.update(id.as_str(), |d| d.management_ip = Some(address.into()));
+        });
+    }
+
+    fn checks(&self, cx: &mut VisualTestContext) {
+        let diagram = self.shell.read_with(cx, |shell, _| shell.diagram()).unwrap();
+        diagram.update(cx, |diagram, cx| diagram.open_tab(Tab::Checks, cx));
+        settle(cx);
+    }
+}
+
+#[gpui_kit::test]
+fn a_task_is_made_at_one_press_and_ticked_when_the_design_has_put_it_right(cx: &mut TestAppContext) {
+    let (bench, cx) = open(office(), cx);
+    bench.checks(cx);
+    button(cx, "task-0");
+    let task = bench.task(cx);
+    assert_eq!((task.title.as_str(), task.state), ("192.0.2.1 is used in 2 places", TaskState::ToDo));
+    assert!(task.object.is_some() && task.watch.is_some());
+    // The same button leads to it now, and makes no second one.
+    button(cx, "task-0");
+    assert_eq!(bench.tasks(cx).len(), 1);
+
+    bench.give(cx, "SW-2", "192.0.2.2");
+    pass(cx, 1);
+    assert_eq!(bench.task(cx).state, TaskState::ToDo, "it has to hold for a moment");
+    pass(cx, 3);
+    assert!(bench.task(cx).is_done_by_design());
+
+    // Undo brings the fault back, and the task with it.
+    bench.session.update(cx, |s, cx| s.undo(cx));
+    pass(cx, 3);
+    assert_eq!(bench.task(cx).state, TaskState::ToDo);
+    let said = bench.store.read_with(cx, |s, _| s.now(|l| l.activity(Some(&bench.project), 9))).unwrap();
+    let kinds: Vec<_> = said.iter().map(|a| a.kind).take(3).collect();
+    assert_eq!(kinds, [ActivityKind::TaskBack, ActivityKind::TaskDone, ActivityKind::TaskAdded]);
+}
+
+#[gpui_kit::test]
+fn a_change_that_is_taken_back_at_once_ticks_nothing_and_a_save_does_not_wait(cx: &mut TestAppContext) {
+    let (bench, cx) = open(office(), cx);
+    bench.checks(cx);
+    button(cx, "task-0");
+    bench.give(cx, "SW-2", "192.0.2.2");
+    pass(cx, 1);
+    bench.session.update(cx, |s, cx| s.undo(cx));
+    pass(cx, 5);
+    assert_eq!(bench.task(cx).state, TaskState::ToDo);
+    assert_eq!(bench.task(cx).done_at, None);
+
+    bench.give(cx, "SW-2", "192.0.2.2");
+    cx.simulate_keystrokes("secondary-s");
+    settle(cx);
+    settle(cx);
+    assert!(bench.task(cx).is_done_by_design(), "saved, so it is meant");
+}
+
+#[gpui_kit::test]
+fn a_field_that_is_being_typed_in_waits_longer(cx: &mut TestAppContext) {
+    let (bench, cx) = open(office(), cx);
+    bench.checks(cx);
+    button(cx, "task-0");
+    let second = bench.session.read_with(cx, |s, _| s.document().devices.at(1).unwrap().id.clone());
+    bench.session.update(cx, |s, cx| {
+        s.type_in("address", "Address", cx, |d| {
+            d.devices.update(second.as_str(), |d| d.management_ip = Some("192.0.2.".into()));
+        })
+    });
+    pass(cx, 3);
+    assert_eq!(bench.task(cx).state, TaskState::ToDo, "half an address is no answer");
+    pass(cx, 5);
+    assert!(bench.task(cx).is_done_by_design());
+}
+
+#[gpui_kit::test]
+fn a_person_has_the_last_word(cx: &mut TestAppContext) {
+    let (bench, cx) = open(office(), cx);
+    bench.checks(cx);
+    button(cx, "task-0");
+    let first = bench.session.read_with(cx, |s, _| s.document().devices.at(0).unwrap().id.clone());
+    bench.session.update(cx, |s, cx| s.select([first].into(), false, cx));
+    settle(cx);
+    // Ticked in the panel of the device, with the fault still there.
+    let id = bench.task(cx).id;
+    let tick = bounds(cx, &format!("panel-tick-{id}")).expect("its tasks are listed").center();
+    cx.simulate_click(tick, Modifiers::default());
+    assert_eq!(bench.task(cx).state, TaskState::Done);
+    pass(cx, 4);
+    let task = bench.task(cx);
+    assert!(task.state == TaskState::Done && !task.is_done_by_design());
+    bench.give(cx, "SW-2", "192.0.2.2");
+    pass(cx, 4);
+    bench.give(cx, "SW-2", "192.0.2.1");
+    pass(cx, 4);
+    assert_eq!(bench.task(cx).state, TaskState::Done, "it was closed by hand");
+    // Made again, it is the same task and it is watched again.
+    button(cx, "task-0");
+    let task = bench.task(cx);
+    assert_eq!((task.id, task.state), (id, TaskState::ToDo));
+}
+
+#[gpui_kit::test]
+fn one_task_can_be_for_all_that_are_alike(cx: &mut TestAppContext) {
+    let mut design = office();
+    let layer = design.layers.at(0).unwrap().id.clone();
+    for n in 3..5 {
+        let mut device = Device::new(DeviceType::Switch, 200. * f64::from(n), 0., layer.clone());
+        device.name = format!("SW-{n}");
+        design.devices.insert(device);
+    }
+    let (bench, cx) = open(design, cx);
+    bench.checks(cx);
+    let row = bounds(cx, "finding-1").expect("a device without links").center();
+    cx.simulate_mouse_down(row, MouseButton::Right, Modifiers::default());
+    cx.simulate_mouse_up(row, MouseButton::Right, Modifiers::default());
+    settle(cx);
+    // The last of the menu.
+    cx.simulate_keystrokes("up enter");
+    let task = bench.task(cx);
+    assert_eq!((task.title.as_str(), task.left()), ("Devices have no links", Some((4, 4))));
+    // It is in the panel of each of them too.
+    let one = bench.session.read_with(cx, |s, _| s.document().devices.at(3).unwrap().id.clone());
+    bench.session.update(cx, |s, cx| s.select([one].into(), false, cx));
+    settle(cx);
+    assert!(bounds(cx, &format!("panel-tick-{}", task.id)).is_some());
+    let link = |d: &mut Document, a: usize, b: usize| {
+        let ends = [a, b].map(|n| d.devices.at(n).unwrap().id.clone());
+        let [a, b] = ends;
+        d.links.insert(Link::new(a, b, layer.clone()));
+    };
+    bench.edit(cx, |d| link(d, 0, 1));
+    pass(cx, 3);
+    assert_eq!(bench.task(cx).left(), Some((2, 4)));
+    bench.edit(cx, |d| link(d, 2, 3));
+    pass(cx, 3);
+    assert!(bench.task(cx).is_done_by_design());
+}
+
+#[gpui_kit::test]
+fn a_deleted_device_leaves_a_question_that_undo_takes_back(cx: &mut TestAppContext) {
+    let (bench, cx) = open(office(), cx);
+    bench.edit(cx, |d| {
+        let layer = d.layers.at(0).unwrap().id.clone();
+        let mut spare = Device::new(DeviceType::Switch, 400., 0., layer);
+        spare.name = "SW-3".into();
+        d.devices.insert(spare);
+    });
+    bench.checks(cx);
+    // SW-1 has no links.
+    button(cx, "task-1");
+    let task = bench.task(cx);
+    assert_eq!(task.title, "SW-1 has no links");
+    bench.edit(cx, |d| d.devices.retain(|d| d.name != "SW-1"));
+    pass(cx, 3);
+    let asked = bench.task(cx);
+    assert_eq!(asked.state, TaskState::ToDo);
+    assert_eq!(watch::question(&asked).as_deref(), Some("The device is gone. Is this still to do?"));
+    bench.session.update(cx, |s, cx| s.undo(cx));
+    pass(cx, 3);
+    assert_eq!(watch::question(&bench.task(cx)), None);
+    // Gone again, and it stays on the list because the person says so.
+    bench.session.update(cx, |s, cx| s.redo(cx));
+    pass(cx, 3);
+    bench.session.update(cx, |s, cx| s.select(Default::default(), false, cx));
+    settle(cx);
+    button(cx, &format!("task-keep-{}", task.id));
+    pass(cx, 3);
+    let kept = bench.task(cx);
+    assert_eq!((kept.state, watch::question(&kept)), (TaskState::ToDo, None));
+}
+
+#[gpui_kit::test]
+fn undo_in_the_message_takes_the_task_away(cx: &mut TestAppContext) {
+    let (bench, cx) = open(office(), cx);
+    bench.checks(cx);
+    button(cx, "task-0");
+    assert_eq!(bench.tasks(cx).len(), 1);
+    pass(cx, 1);
+    button(cx, "task-undo");
+    assert_eq!(bench.tasks(cx).len(), 0);
+    pass(cx, 1);
+    button(cx, "task-0");
+    assert_eq!(bench.tasks(cx).len(), 1);
+}
+
+#[gpui_kit::test]
+fn a_suggestion_in_the_racks_is_followed_too(cx: &mut TestAppContext) {
+    let mut design = office();
+    let rack = Rack { max_watts: Some(100.), ..Rack::new("Core", 24) };
+    let at = rack.id.clone();
+    design.racks.insert(rack);
+    for (n, id) in design.devices.ids().cloned().collect::<Vec<_>>().into_iter().enumerate() {
+        design.devices.update(id.as_str(), |d| {
+            (d.rack_id, d.ru, d.watts) = (Some(at.clone()), Some(3 + n as i32), Some(600.));
+        });
+    }
+    let (bench, cx) = open(design, cx);
+    cx.update(|window, cx| bench.shell.update(cx, |shell, cx| shell.turn_to(Side::Racks, window, cx)));
+    settle(cx);
+    let tab = bounds(cx, "rack-inspector-tab-Suggestions").expect("the suggestions").center();
+    cx.simulate_click(tab, Modifiers::default());
+    pass(cx, 1);
+    button(cx, "rack-task-0");
+    let task = bench.task(cx);
+    assert_eq!(task.title, "Core is over its power cap");
+    bench.edit(cx, |d| {
+        d.racks.update(at.as_str(), |r| r.max_watts = Some(3000.));
+    });
+    pass(cx, 4);
+    assert!(bench.task(cx).is_done_by_design());
+}
+
+#[gpui_kit::test]
+fn typed_words_that_are_certainly_about_a_finding_can_be_watched(cx: &mut TestAppContext) {
+    let (bench, cx) = open(office(), cx);
+    let first = bench.session.read_with(cx, |s, _| s.document().devices.at(0).unwrap().id.clone());
+    bench.session.update(cx, |s, cx| s.select([first].into(), false, cx));
+    pass(cx, 1);
+    cx.dispatch_action(editor::AddTask);
+    settle(cx);
+    cx.simulate_input("Give it another address");
+    pass(cx, 1);
+    button(cx, "task-watch");
+    button(cx, "task-add");
+    let task = bench.task(cx);
+    assert!(task.title == "Give it another address" && task.watch.is_some());
+    bench.give(cx, "SW-1", "192.0.2.7");
+    pass(cx, 3);
+    assert!(bench.task(cx).is_done_by_design());
+
+    // Never without a press.
+    cx.dispatch_action(editor::AddTask);
+    settle(cx);
+    cx.simulate_input("Connect it");
+    pass(cx, 1);
+    button(cx, "task-add");
+    assert_eq!(bench.tasks(cx)[1].watch, None);
+}
+
+#[gpui_kit::test]
+fn work_that_came_back_after_a_crash_ticks_nothing_until_it_is_meant(cx: &mut TestAppContext) {
+    let (bench, cx) = open(office(), cx);
+    bench.checks(cx);
+    button(cx, "task-0");
+    cx.simulate_keystrokes("secondary-s");
+    pass(cx, 1);
+    // Left before anything could be looked at, with work that was not saved.
+    bench.give(cx, "SW-2", "192.0.2.2");
+    let Bench { shell, store, project, session, _folder } = bench;
+    drop(session);
+    cx.dispatch_action(keys::GoHome);
+    pass(cx, 1);
+    let state = |cx: &mut VisualTestContext| {
+        settle(cx);
+        store.read_with(cx, |store, _| store.now(|l| l.tasks(&project))).unwrap().remove(0).state
+    };
+    assert_eq!(state(cx), TaskState::ToDo);
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| shell.open_project(project.clone(), shell::Then::Show, window, cx))
+    });
+    pass(cx, 5);
+    let open = shell.read_with(cx, |shell, _| shell.project().cloned()).expect("it is open");
+    assert!(open.read_with(cx, |p, _| p.recovered));
+    assert_eq!(state(cx), TaskState::ToDo, "nobody has said yet that this is what they want");
+    cx.simulate_keystrokes("secondary-s");
+    pass(cx, 1);
+    assert_eq!(state(cx), TaskState::Done);
+}
+
+/// How long things take with ten thousand tasks and two thousand devices. For a person to
+/// read: `cargo test --release -p nexmap-app --test tasks -- --ignored --nocapture`.
+#[gpui_kit::test]
+#[ignore = "a measurement"]
+fn how_long_it_takes_with_ten_thousand_tasks(cx: &mut TestAppContext) {
+    use std::time::Instant;
+    let mut design = Document::new("Large");
+    let layer = design.layers.at(0).unwrap().id.clone();
+    for n in 0..2000 {
+        let mut device = Device::new(
+            DeviceType::Switch,
+            f64::from(n % 50) * 120.,
+            f64::from(n / 50) * 120.,
+            layer.clone(),
+        );
+        (device.name, device.management_ip) =
+            (format!("SW-{n}"), Some(format!("10.0.{}.{}", n / 250, n / 2 % 125)));
+        design.devices.insert(device);
+    }
+    let (bench, cx) = open(design, cx);
+    bench.checks(cx);
+    let first = bench.session.read_with(cx, |s, _| s.document().devices.at(0).unwrap().id.clone());
+    let mut n = 0;
+    let mut measure = |what: &str, cx: &mut VisualTestContext| {
+        pass(cx, 4);
+        let typed = Instant::now();
+        for _ in 0..50 {
+            n += 1;
+            bench.session.update(cx, |s, cx| {
+                s.type_in("name", "Name", cx, |d| {
+                    d.devices.update(first.as_str(), |d| d.name = format!("SW-A{n}"));
+                })
+            });
+        }
+        let typed = typed.elapsed() / 50;
+        settle(cx);
+        let drawn = Instant::now();
+        for _ in 0..50 {
+            cx.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+            });
+        }
+        eprintln!("{what}: a letter {typed:.1?}, a frame {:.1?}", drawn.elapsed() / 50);
+    };
+    measure("no tasks", cx);
+    let session = bench.session.clone();
+    let issues = session.read_with(cx, |s, _| nexmap_engine::validate(s.document()));
+    let wishes: Vec<_> = session.read_with(cx, |s, _| {
+        (0..10_000).map(|n| watch::Wish::of(s.document(), &issues[n % issues.len()])).collect()
+    });
+    let project = bench.project.clone();
+    // Straight into the table: adding each by itself takes minutes, and nobody does that.
+    let place = bench._folder.path().join("data").join("catalogue.sqlite");
+    let one = nexmap_library::NewTask {
+        title: wishes[0].title.clone(),
+        watch: Some(nexmap_library::Watch::new(wishes[0].subject.clone(), 1)),
+        ..Default::default()
+    };
+    let notes = bench.store.read_with(cx, |s, _| s.now(|l| l.add_task(&project, &one))).map(|_| ());
+    notes.unwrap();
+    let mut db = rusqlite::Connection::open(place).unwrap();
+    let tx = db.transaction().unwrap();
+    for (n, wish) in wishes.iter().enumerate().skip(1) {
+        let watch = nexmap_library::Watch::new(wish.subject.clone(), 1);
+        tx.execute(
+            "INSERT INTO tasks SELECT ?1, project_id, ?2, ?3, ?4, state, priority, due, position + ?5, created_at, done_at
+             FROM tasks WHERE rowid = 1",
+            rusqlite::params![
+                format!("t{n}"),
+                wish.title,
+                watch.stored(),
+                wish.object.as_ref().map(Id::as_str),
+                n as i64
+            ],
+        )
+        .unwrap();
+    }
+    tx.commit().unwrap();
+    drop(bench.store.update(cx, |s, cx| s.write(cx, |_| Ok(()))));
+    assert_eq!(bench.tasks(cx).len(), 10_000);
+    measure("ten thousand tasks", cx);
+    let read = Instant::now();
+    bench.store.read_with(cx, |s, _| s.now(|l| l.tasks(&bench.project))).unwrap();
+    eprintln!("reading them all, aside: {:.1?}", read.elapsed());
+    // Every address becomes its own, so half of the tasks are done at once.
+    bench.edit(cx, |d| {
+        for (n, id) in d.devices.ids().cloned().collect::<Vec<_>>().into_iter().enumerate() {
+            d.devices
+                .update(id.as_str(), |d| d.management_ip = Some(format!("10.1.{}.{}", n / 250, n % 250 + 1)));
+        }
+    });
+    let turned = Instant::now();
+    pass(cx, 3);
+    let done = bench.tasks(cx).iter().filter(|t| t.is_done_by_design()).count();
+    eprintln!(
+        "{done} ticked at once, all of it with the checks and four seconds of frames: {:.1?}",
+        turned.elapsed()
+    );
+}

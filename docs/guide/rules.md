@@ -92,6 +92,8 @@ NexMap says what it leaves alone, and why. It never makes a repair that would br
 
 **-** and **+** change the number a rule asks for. The cross removes the rule. **Not checked** means that a rule is half written, or comes from a newer version.
 
+**Make a task** beside a broken rule puts it on the list of the project, and [NexMap ticks it](tasks.md#make-a-task-of-what-nexmap-finds) once the rule is kept.
+
 ## Enforce a rule
 
 Switch on **Enforce** to be held to it. NexMap then takes back any edit that would break the rule, and tells you which rule it was. If you mean it, choose **Make it anyway** in that message. The command is **Make the change a rule took back**. It makes the change and stops enforcing the rule, as one step.

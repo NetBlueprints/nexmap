@@ -110,6 +110,11 @@ impl Watch {
         Self { subject, of, left: of, lost: None, done: false, by_hand: false, at, more: Map::new() }
     }
 
+    /// How this looks in the notes of a task.
+    pub fn stored(&self) -> String {
+        join("", Some(self))
+    }
+
     /// Lets the task stand as it is, until what it is about has been seen again.
     pub fn keep(&mut self) {
         self.by_hand = true;

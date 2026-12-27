@@ -59,6 +59,8 @@ pub struct Overlay {
     pub stress: Option<Stress>,
     pub route: Option<Rc<Reach>>,
     pub marks: Rc<RuleMarks>,
+    /// Devices with tasks that are not done.
+    pub tasked: Rc<HashSet<Id>>,
     /// Things to ring, with the colour of their status: added, changed.
     pub changed: Option<Rc<HashMap<Id, Hsla>>>,
 }
@@ -512,6 +514,7 @@ pub fn paint(
     }
     if named && look.overlay.stress.is_none() {
         rule_marks(&mut pen, look, &visible, paper, &faint);
+        task_marks(&mut pen, look, &visible, paper, &faint);
     }
 
     for card in scene.cards.iter().filter(|c| !c.picture) {
@@ -1000,6 +1003,26 @@ fn rule_marks(pen: &mut Pen, look: &Look, visible: &Rect, paper: Paper, faint: &
         pen.shape(edge, paper.page);
         pen.shape(diamonds, paper.warning);
         pen.shape(bars, paper.page);
+    }
+}
+
+/// A dot in the lower right corner of the devices that have tasks. It is round, where the
+/// signs of the rules have corners.
+fn task_marks(pen: &mut Pen, look: &Look, visible: &Rect, paper: Paper, faint: &dyn Fn(&Id) -> f32) {
+    let tasked = &look.overlay.tasked;
+    // From so far away they would only be noise.
+    if tasked.is_empty() || pen.view.scale < 0.2 {
+        return;
+    }
+    let unit = px((1.15 * pen.view.scale).clamp(0.8, 1.5) as f32);
+    let marked = look.scene.nodes.iter().filter(|n| tasked.contains(&n.id));
+    for node in marked.filter(|n| n.tile.intersects(visible) && faint(&n.id) < 0.5) {
+        let area = pen.rect(node.tile);
+        let c = point(area.right() - unit * 5., area.bottom() - unit * 5.);
+        for (r, colour) in [(unit * 6., paper.page), (unit * 4.2, paper.spark)] {
+            let dot = Bounds { origin: point(c.x - r, c.y - r), size: size(r * 2., r * 2.) };
+            pen.window.paint_quad(fill(dot, colour).corner_radii(r));
+        }
     }
 }
 

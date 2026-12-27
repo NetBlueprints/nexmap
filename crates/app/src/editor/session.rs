@@ -523,6 +523,11 @@ impl Session {
         self.after_change(changed, cx)
     }
 
+    /// Whether somebody is in the middle of a field.
+    pub fn is_typing(&self) -> bool {
+        self.typing.is_some()
+    }
+
     /// Ends a run of typing. Enforced rules are checked now rather than at each
     /// letter, so a name can be cleared before a new one is typed.
     pub fn finish_typing(&mut self, cx: &mut Context<Self>) {

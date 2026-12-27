@@ -40,6 +40,7 @@ mod workbench;
 mod writer;
 
 pub use actions::*;
+pub(crate) use analysis::Analysis;
 pub use canvas::{Canvas, CanvasEvent};
 #[cfg(test)]
 pub(crate) use hardware::HARDWARE;

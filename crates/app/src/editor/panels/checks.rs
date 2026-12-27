@@ -1,23 +1,29 @@
 //! What NexMap found wrong, and how well the design would cope with a failure.
 
-use std::ops::Range;
+use std::{ops::Range, rc::Rc};
 
 use gpui_kit::{
-    component::{ActiveTheme as _, Selectable as _, Sizable as _, button::Button},
+    component::{
+        ActiveTheme as _, Selectable as _, Sizable as _,
+        button::Button,
+        menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem},
+    },
     prelude::FluentBuilder as _,
     *,
 };
-use nexmap_art::Scene;
+use nexmap_art::{Icon, Scene};
 use nexmap_engine::{Code, Issue, Severity, topology::display_name};
 use nexmap_model::Id;
 use nexmap_plan::resilience;
 
 use super::{Panel, PanelEvent, Slot, Tab, bar, nothing};
 use crate::{
+    assets::icon,
     audio::{self, Sound},
     editor::{analysis::Soundness, fields::Field, fixes, inspector::tone_of, review::Ask, spots::spot},
     theme::MONO,
     ui::{Tone, badge, eyebrow},
+    watch::{self, Wish},
 };
 
 #[derive(Default)]
@@ -115,6 +121,54 @@ impl Panel {
         }
     }
 
+    /// For the tour: what its steps ask for, done for the person.
+    pub(crate) fn make_task_of_first(&mut self, cx: &mut Context<Self>) {
+        let issues = self.analysis.read(cx).issues.clone();
+        if let (Some(issue), Some(tasks)) = (issues.first(), self.tasks.clone()) {
+            let wish = Wish::of(self.session.read(cx).document(), issue);
+            tasks.update(cx, |tasks, cx| tasks.make(wish, cx));
+        }
+    }
+
+    pub(crate) fn fix_first(&mut self, cx: &mut Context<Self>) {
+        let analysis = self.analysis.read(cx);
+        let first = analysis.issues.first().cloned().zip(analysis.fixes.first().copied().flatten());
+        if let Some((issue, label)) = first {
+            self.fix(&issue, label, cx);
+        }
+    }
+
+    /// The menu of the finding that is marked in the list.
+    fn finding_menu(
+        menu: PopupMenu,
+        panel: &WeakEntity<Self>,
+        listed: &(Rc<Vec<Issue>>, Rc<Vec<usize>>),
+        cx: &App,
+    ) -> PopupMenu {
+        let Some(this) = panel.upgrade() else { return menu };
+        let state = this.read(cx);
+        let Some(at) = listed.1.get(state.checks.at).copied() else { return menu };
+        let Some(issue) = listed.0.get(at).cloned() else { return menu };
+        let fix = state.analysis.read(cx).fixes.get(at).copied().flatten();
+        let alike = listed.0.iter().filter(|other| other.code == issue.code).count();
+        let (go, mend) = (this.clone(), this.clone());
+        let (one, two) = (issue.clone(), issue.clone());
+        let menu = menu
+            .min_w(px(210.))
+            .when(!issue.objects.is_empty(), |menu| {
+                menu.item(PopupMenuItem::new("Go to it").icon(icon(Icon::Focus)).on_click(move |_, _, cx| {
+                    go.update(cx, |this, cx| this.go_to_finding(&one, cx));
+                }))
+            })
+            .when_some(fix, |menu, label| {
+                menu.item(PopupMenuItem::new(label).icon(icon(Icon::Check)).on_click(move |_, _, cx| {
+                    mend.update(cx, |this, cx| this.fix(&two, label, cx));
+                }))
+            });
+        let document = state.session.read(cx).document();
+        watch::finding_menu(menu, state.tasks.as_ref(), document, &issue, alike, cx)
+    }
+
     pub(super) fn checks(&mut self, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let analysis = self.analysis.read(cx);
         let (issues, fixes, ready) = (analysis.issues.clone(), analysis.fixes.clone(), analysis.ready);
@@ -165,7 +219,7 @@ impl Panel {
                 )
             });
         let only = self.checks.only;
-        let shown: std::rc::Rc<Vec<usize>> = std::rc::Rc::new(
+        let shown: Rc<Vec<usize>> = Rc::new(
             issues
                 .iter()
                 .enumerate()
@@ -179,10 +233,13 @@ impl Panel {
         let (hover, edge, ring, muted) =
             (theme.table_hover, theme.border.opacity(0.7), theme.ring, theme.muted_foreground);
         let (rows, keys) = ((issues.clone(), shown.clone()), (issues, shown));
+        let (listed, panel) = (keys.clone(), cx.weak_entity());
         let list = uniform_list(
             "issues",
             total,
             cx.processor(move |this, range: Range<usize>, _, cx| {
+                let tasks = this.tasks.clone();
+                let index = tasks.as_ref().map(|tasks| tasks.read(cx).index().clone());
                 range
                     .filter_map(|i| {
                         let place = *rows.1.get(i)?;
@@ -195,6 +252,13 @@ impl Panel {
                         };
                         let fix = fixes.get(place).copied().flatten();
                         let (go, mend) = (issue.clone(), issue.clone());
+                        let task = {
+                            let (session, about) = (this.session.clone(), issue.clone());
+                            let made = index.as_ref().and_then(|index| index.for_issue(&issue));
+                            let id = ElementId::Name(format!("task-{i}").into());
+                            let wish = move |cx: &App| Wish::of(session.read(cx).document(), &about);
+                            watch::button(tasks.as_ref(), id, &issue.message, made, wish, cx)
+                        };
                         Some(
                             div()
                                 .id(i)
@@ -243,10 +307,21 @@ impl Panel {
                                             this.fix(&mend, label, cx);
                                         }))
                                 }))
+                                .children(
+                                    task.map(|b| b.relative().child(crate::tour::mark(format!("task-{i}")))),
+                                )
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.checks.at = i;
                                     this.go_to_finding(&go, cx);
-                                })),
+                                }))
+                                // The menu of the list is about the row that is marked.
+                                .on_mouse_down(
+                                    MouseButton::Right,
+                                    cx.listener(move |this, _, _, cx| {
+                                        this.checks.at = i;
+                                        cx.notify();
+                                    }),
+                                ),
                         )
                     })
                     .collect()
@@ -290,7 +365,8 @@ impl Panel {
                     .when(total == 0, |el| {
                         el.child(div().p_4().text_sm().text_color(muted).child("None of these."))
                     })
-                    .child(list),
+                    .child(list)
+                    .context_menu(move |menu, _, cx| Self::finding_menu(menu, &panel, &listed, cx)),
             )
             .into_any_element()
     }
@@ -358,6 +434,7 @@ impl Panel {
             .child(fact("Links with no backup", health.critical_links.len()))
             .child(fact("Separate pieces", health.segments));
 
+        let index = self.tasks.as_ref().map(|tasks| tasks.read(cx).index().clone());
         let risks: Vec<AnyElement> = health
             .issues
             .iter()
@@ -393,6 +470,17 @@ impl Panel {
                             .bg(tone_of(issue.severity()).colour(cx)),
                     )
                     .child(div().flex_1().min_w_0().text_sm().child(issue.message.clone()))
+                    .children(watch::button(
+                        self.tasks.as_ref(),
+                        ElementId::Name(format!("risk-task-{i}").into()),
+                        &issue.message,
+                        index.as_ref().and_then(|index| index.for_issue(issue)),
+                        {
+                            let (session, about) = (self.session.clone(), issue.clone());
+                            move |cx: &App| Wish::of(session.read(cx).document(), &about)
+                        },
+                        cx,
+                    ))
                     .children(backup.map(|id| {
                         Button::new(ElementId::Name(format!("twin-{i}").into()))
                             .outline()

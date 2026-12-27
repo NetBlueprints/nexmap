@@ -92,6 +92,8 @@ impl Shell {
             // A card that goes in an empty bay takes the place of a blank, so blanks do not count.
             parts: document.devices.iter().flat_map(|d| &d.parts).filter(|p| !p.is_empty()).count(),
             failed: diagram.failures(cx),
+            findings: diagram.analysis().read(cx).issues.len(),
+            tasks: design.tasks.as_ref().map_or(0, |tasks| tasks.read(cx).index().tasks.len()),
             checks_open: diagram.panel().read(cx).is_open(Tab::Checks),
             parts_open: self.front.over().is_some_and(|view| view.downcast::<PartsEditor>().is_ok()),
             from_behind: racks.is_some_and(|r| r.side() == Face::Rear),
@@ -289,6 +291,20 @@ fn linked(document: &nexmap_model::Document, a: &Id, b: &Id) -> bool {
 pub(super) fn open_checks(shell: &mut Shell, _: &mut Window, cx: Cx) {
     if let Some(diagram) = shell.diagram() {
         diagram.update(cx, |diagram, cx| diagram.open_tab(Tab::Checks, cx));
+    }
+}
+
+pub(super) fn make_task(shell: &mut Shell, window: &mut Window, cx: Cx) {
+    open_checks(shell, window, cx);
+    if let Some(diagram) = shell.diagram() {
+        diagram.read(cx).panel().clone().update(cx, |panel, cx| panel.make_task_of_first(cx));
+    }
+}
+
+pub(super) fn put_right(shell: &mut Shell, window: &mut Window, cx: Cx) {
+    open_checks(shell, window, cx);
+    if let Some(diagram) = shell.diagram() {
+        diagram.read(cx).panel().clone().update(cx, |panel, cx| panel.fix_first(cx));
     }
 }
 

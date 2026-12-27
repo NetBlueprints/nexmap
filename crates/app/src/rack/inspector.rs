@@ -39,6 +39,7 @@ use crate::{
     audio::{self, Sound},
     theme::MONO,
     ui::{Tone, eyebrow},
+    watch,
 };
 
 /// The most ports or devices listed at once.
@@ -832,6 +833,10 @@ impl RackDesigner {
         let about = if mounted { slot.describe() } else { "Not in a rack".into() };
         let glyph = Icon::from_slug(device.device_type.as_str()).unwrap_or(Icon::Generic);
         let mut page = div().flex().flex_col().child(self.title(glyph, device.name.clone(), about, cx));
+        let tasks = watch::list(self.tasks.as_ref(), Some(id), cx);
+        if !tasks.is_empty() {
+            page = page.child(section("Tasks", cx).children(tasks));
+        }
         page = page.child(
             section("Device", cx)
                 .children(self.field(Field::Name, "Name", cx))

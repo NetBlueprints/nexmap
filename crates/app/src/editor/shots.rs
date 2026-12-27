@@ -13,7 +13,10 @@ use nexmap_plan::{
 };
 
 use super::{Canvas, Event, Plane, Session, Tab, Workbench, review::Ask, spots::Spot};
-use crate::frames::Shot;
+use crate::{
+    frames::Shot,
+    watch::{Watcher, Wish},
+};
 
 /// A picture of the whole editor, set up by `prepare`.
 fn bench(
@@ -214,8 +217,8 @@ pub fn shots() -> Vec<Shot> {
     ] {
         shots.extend(tabbed(name, FULL, || template("redundant-office"), tab, |_, _, _| {}));
     }
-    shots.extend(tabbed("checks", FULL, untidy, Tab::Checks, |_, _, _| {}));
-    shots.extend(tabbed("checks-small", SMALL, untidy, Tab::Checks, |_, _, _| {}));
+    shots.extend(tabbed("checks", FULL, untidy, Tab::Checks, |b, _, cx| with_tasks(b, &[0, 2], cx)));
+    shots.extend(tabbed("checks-small", SMALL, untidy, Tab::Checks, |b, _, cx| with_tasks(b, &[0, 2], cx)));
     shots.extend(tabbed("rules", FULL, ruled, Tab::Rules, |_, _, _| {}));
     shots.extend(tabbed("rules-small", SMALL, ruled, Tab::Rules, |_, _, _| {}));
     // The badges, and what the inspector says about the core switch.
@@ -428,10 +431,37 @@ fn tabbed(
         let bench = cx.new(|cx| Workbench::new(session, window, cx));
         bench.update(cx, |bench, cx| {
             bench.open_tab(tab, cx);
+            // As in any project: there is a task to be made of each finding.
+            let (session, analysis) = (bench.session().clone(), bench.analysis().clone());
+            let tasks = cx.new(|cx| Watcher::sample(session, analysis, cx));
+            bench.follow_tasks(&tasks, cx);
             prepare(bench, window, cx);
         });
         bench.into()
     })
+}
+
+/// Makes tasks of some of the findings, once they are in.
+fn with_tasks(bench: &mut Workbench, which: &'static [usize], cx: &mut Context<Workbench>) {
+    let (session, analysis) = (bench.session().clone(), bench.analysis().clone());
+    let tasks = cx.new(|cx| Watcher::sample(session.clone(), analysis.clone(), cx));
+    bench.follow_tasks(&tasks, cx);
+    cx.spawn(async move |_, cx| {
+        while !analysis.read_with(cx, |analysis, _| analysis.ready) {
+            cx.background_executor().timer(std::time::Duration::from_millis(50)).await;
+        }
+        for at in which {
+            let wish = cx.update(|cx| {
+                let issue = analysis.read(cx).issues.get(*at).cloned()?;
+                Some(Wish::of(session.read(cx).document(), &issue))
+            });
+            if let Some(wish) = wish {
+                tasks.update(cx, |tasks, cx| tasks.make(wish, cx));
+                cx.background_executor().timer(std::time::Duration::from_millis(20)).await;
+            }
+        }
+    })
+    .detach();
 }
 
 /// A design over a picture that is locked in place.

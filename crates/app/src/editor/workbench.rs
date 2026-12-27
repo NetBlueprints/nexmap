@@ -7,6 +7,7 @@ use gpui_kit::{
         ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _,
         button::{Button, ButtonVariants as _},
         menu::{DropdownMenu as _, PopupMenuItem},
+        switch::Switch,
     },
     prelude::FluentBuilder as _,
     *,
@@ -18,7 +19,7 @@ use nexmap_engine::{
     topology::display_name,
 };
 use nexmap_export::config::is_configurable;
-use nexmap_library::VersionReason;
+use nexmap_library::{Task as ToDo, VersionReason};
 use nexmap_model::{Camera, CustomRule, DeviceType, Document, Id, Point, View};
 use nexmap_plan::{
     colour::ColourBy,
@@ -51,6 +52,7 @@ use crate::{
     theme::{MONO, Signal},
     tour::{mark, marked},
     ui::{Tone, eyebrow},
+    watch::{self, Watcher},
 };
 
 /// Things that belong to the app rather than to the design. The shell acts on them.
@@ -230,6 +232,38 @@ impl Workbench {
         }
     }
 
+    /// Shows the tasks that go with the design: at the findings, on the drawing and in the
+    /// panel of a device.
+    pub(crate) fn follow_tasks(&mut self, tasks: &Entity<Watcher>, cx: &mut Context<Self>) {
+        self.panel.update(cx, |panel, cx| panel.follow_tasks(tasks.clone(), cx));
+        self.inspector.update(cx, |inspector, cx| inspector.follow_tasks(tasks.clone(), cx));
+        self._subscriptions.push(cx.observe(tasks, |this, tasks, cx| {
+            let marked = tasks.read(cx).marked().clone();
+            this.canvas.update(cx, |canvas, cx| {
+                if !Rc::ptr_eq(&canvas.tasked, &marked) {
+                    canvas.tasked = marked;
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
+    /// Looks at what a task is about, or at the list of them.
+    pub(crate) fn show_task(&mut self, task: &ToDo, cx: &mut Context<Self>) {
+        let subject = task.watch.iter().flat_map(|watch| &watch.subject.objects);
+        let document = self.session.read(cx).document();
+        let there = |id: &&Id| document.devices.contains(id.as_str()) || document.links.contains(id.as_str());
+        let about: Vec<Id> = match &task.object {
+            Some(object) if there(&object) => vec![object.clone()],
+            _ => subject.filter(there).cloned().collect(),
+        };
+        self.session.update(cx, |session, cx| match about.is_empty() {
+            true => session.select(Default::default(), false, cx),
+            false => session.reveal(about, cx),
+        });
+        self.show(Side::Right, true, cx);
+    }
+
     /// Opens the looks of a type in the library.
     pub fn show_looks(&mut self, kind: DeviceType, window: &mut Window, cx: &mut Context<Self>) {
         self.library.update(cx, |library, cx| library.open_looks(Some(kind), window, cx));
@@ -248,7 +282,7 @@ impl Workbench {
         &self.canvas
     }
 
-    pub(super) fn analysis(&self) -> &Entity<Analysis> {
+    pub(crate) fn analysis(&self) -> &Entity<Analysis> {
         &self.analysis
     }
 
@@ -974,6 +1008,18 @@ impl Workbench {
                     .icon(icon(Icon::Plus))
                     .label("Keep this view")
                     .on_click(cx.listener(|this, _, _, cx| this.save_view(cx))),
+            )
+            .child(
+                div().pt_1p5().mt_1().px_1().border_t_1().border_color(cx.theme().border).child(
+                    Switch::new("task-dots")
+                        .small()
+                        .checked(watch::has_dots(cx))
+                        .label("Dots on devices with tasks")
+                        .on_change(|on, _, cx| {
+                            watch::set_dots(*on, cx);
+                            audio::play(Sound::Toggle, cx);
+                        }),
+                ),
             );
         deferred(anchored().snap_to_window_with_margin(px(8.)).child(div().pt(px(4.)).child(list)))
             .into_any_element()

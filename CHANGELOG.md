@@ -4,6 +4,15 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- **Tasks that finish themselves**: choose **Make a task** beside anything NexMap finds, in Checks,
+  Health, Rules and the suggestions for the racks. When the design has put it right, the task is
+  ticked by itself. If the fault comes back, so does the task. What you tick or open yourself stays
+  as you left it.
+- **One task for all alike**, in the menu of a finding, counts down as you go: 4 of 6 left.
+- Devices with open tasks have a small dot, which **Views** turns off, and the inspector lists
+  their tasks. The library shows how far each task is.
+- A task that you type about a device can be watched too, when it is certainly about something
+  that NexMap has found.
 - **Put a logo on a project**: a picture for light backgrounds and one for dark, or only one of
   them, and the name of the organisation. Choose a file, drop it or paste it. PNG, JPG, WebP
   and SVG. **Logo…** is in the **…** menu of both designers. It stands on PDFs, rack drawings, install packets, pictures, blueprints, interactive

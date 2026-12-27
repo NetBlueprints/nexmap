@@ -10,7 +10,7 @@ use std::{
 
 use gpui_kit::{
     component::{
-        ActiveTheme as _, TitleBar, WindowExt as _,
+        ActiveTheme as _, Sizable as _, TitleBar, WindowExt as _,
         button::{Button, ButtonVariants as _},
         input::{Input, InputState},
         notification::Notification,
@@ -22,7 +22,8 @@ use nexmap_art::Icon;
 use nexmap_engine::topology::display_name;
 pub use nexmap_library::Side;
 use nexmap_library::{
-    Error, Library, NewProject, NewTask, OnConflict, Opened, Shape, VersionReason, read_file, read_own_file,
+    Error, Library, NewProject, NewTask, OnConflict, Opened, Shape, Task as ToDo, Turn, VersionReason, Watch,
+    read_file, read_own_file,
 };
 use nexmap_model::{Document, Id};
 use nexmap_plan::templates;
@@ -48,6 +49,7 @@ use crate::{
     transfer::{self, Drawn, Input as Incoming, SafeCopy, SetPassword, Start, Transfer, TransferEvent},
     ui::Tone,
     updates,
+    watch::{News, Offer, Watcher},
 };
 
 /// Sets up shortcuts that work everywhere. Call once, at start-up.
@@ -80,6 +82,8 @@ pub(crate) struct Design {
     pub diagram: Entity<Workbench>,
     /// Made when first shown.
     pub racks: Option<Entity<RackDesigner>>,
+    /// The tasks that go with the design, once it is a project of the library.
+    pub tasks: Option<Box<Entity<Watcher>>>,
     pub showing: Side,
     filing: Filing,
     /// The design as it was when the person chose to leave without keeping it. Anything
@@ -519,6 +523,9 @@ impl Shell {
         self.enter(None, session, Some(side), window, cx);
         if let Stage::Design(design) = &mut self.stage {
             (design.behind, design.filing) = (Some(Box::new(behind)), Filing::Sample);
+            let (session, analysis) = (design.session.clone(), design.diagram.read(cx).analysis().clone());
+            let tasks = cx.new(|cx| Watcher::sample(session, analysis, cx));
+            self.follow_tasks(tasks, window, cx);
         }
         self.show_state(window, cx);
     }
@@ -592,6 +599,11 @@ impl Shell {
         let kept = cx.subscribe_in(&project, window, |_, _, OriginalKept(path), window, cx| {
             window.push_notification(Notification::info(origin::kept(path)).autohide(false), cx);
         });
+        if let Some((diagram, store)) = self.diagram().zip(Store::global(cx)) {
+            let analysis = diagram.read(cx).analysis().clone();
+            let tasks = cx.new(|cx| Watcher::new(&project, analysis, store, cx));
+            self.follow_tasks(tasks, window, cx);
+        }
         let Stage::Design(design) = &mut self.stage else { return };
         design._events.extend([followed, warned, kept]);
         design.project = Some(project.clone());
@@ -600,6 +612,20 @@ impl Shell {
         self.transfer.update(cx, |transfer, cx| transfer.join(project, cx));
         self.show_state(window, cx);
         cx.notify();
+    }
+
+    /// Has the design on screen and its tasks know of each other.
+    fn follow_tasks(&mut self, tasks: Entity<Watcher>, window: &mut Window, cx: &mut Context<Self>) {
+        let told = cx.subscribe_in(&tasks, window, |this, tasks, news: &News, window, cx| {
+            this.tell_tasks(tasks, news, window, cx);
+        });
+        let Stage::Design(design) = &mut self.stage else { return };
+        design._events.push(told);
+        design.diagram.update(cx, |diagram, cx| diagram.follow_tasks(&tasks, cx));
+        if let Some(racks) = &design.racks {
+            join_tasks(racks, &tasks, cx);
+        }
+        design.tasks = Some(Box::new(tasks));
     }
 
     /// Closes the window once the last edits have reached the disk.
@@ -655,6 +681,7 @@ impl Shell {
         if let Some(project) = self.project() {
             project.update(cx, Project::keep);
         }
+        forget_task(window, cx);
         let view = cx.new(|cx| Home::new(window, cx));
         let events = cx.subscribe_in(&view, window, |this, _, event: &HomeEvent, window, cx| match event {
             HomeEvent::Open(id) => this.open_project(id.clone(), Then::Show, window, cx),
@@ -965,6 +992,81 @@ impl Shell {
         self.enter(None, session, None, window, cx);
     }
 
+    /// Shows what a task is about on the side that is showing.
+    fn show_task(&mut self, task: &ToDo, cx: &mut Context<Self>) {
+        let Stage::Design(design) = &self.stage else { return };
+        match (design.showing, &design.racks) {
+            (Side::Racks, Some(racks)) => racks.update(cx, |racks, cx| racks.show_task(task, cx)),
+            _ => design.diagram.update(cx, |diagram, cx| diagram.show_task(task, cx)),
+        }
+    }
+
+    /// Says what has become of tasks, in as few words as will do.
+    fn tell_tasks(
+        &mut self,
+        tasks: &Entity<Watcher>,
+        news: &News,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match news {
+            News::Show(task) => self.show_task(task, cx),
+            News::Failed(why) => warn(why.clone(), window, cx),
+            News::Made { task, before } => {
+                let (task, before) = (task.clone(), before.clone());
+                let (tasks, shell) = (tasks.downgrade(), cx.weak_entity());
+                let said = Notification::success(task.title.clone())
+                    .title(if before.is_some() { "The task is open again" } else { "Task made" })
+                    .id::<TaskMade>()
+                    // Clear of the list of findings, where the next press may be.
+                    .placement(Anchor::TopCenter)
+                    .content(move |_, _, cx| {
+                        let (undo, tasks) = ((task.clone(), before.clone()), tasks.clone());
+                        let (shown, shell) = (task.clone(), shell.clone());
+                        let undo = Button::new("task-undo").outline().xsmall().label("Undo").on_click(
+                            cx.listener(move |notice, _, window, cx| {
+                                notice.dismiss(window, cx);
+                                let _ = tasks
+                                    .update(cx, |tasks, cx| tasks.unmake(&undo.0, undo.1.as_deref(), cx));
+                            }),
+                        );
+                        let show = Button::new("task-show").outline().xsmall().label("Show").on_click(
+                            cx.listener(move |notice, _, window, cx| {
+                                notice.dismiss(window, cx);
+                                let _ = shell.update(cx, |shell, cx| shell.show_task(&shown, cx));
+                            }),
+                        );
+                        div().pt_2().flex().gap_2().child(undo).child(show).into_any_element()
+                    });
+                window.push_notification(said, cx);
+            }
+            News::Turned(turned) => {
+                let of =
+                    |turn: Turn| turned.iter().filter(move |(_, t)| *t == turn).map(|(task, _)| &task.title);
+                let done: Vec<_> = of(Turn::Done).collect();
+                let back: Vec<_> = of(Turn::Back).collect();
+                let said = match done.as_slice() {
+                    [] => None,
+                    [one] => Some((*one).clone()),
+                    more => Some(format!("{} tasks are done in the design.", more.len())),
+                };
+                if let Some(said) = said {
+                    let said = Notification::success(said).title("Done in the design");
+                    window.push_notification(said.placement(Anchor::TopCenter), cx);
+                }
+                let said = match back.as_slice() {
+                    [] => None,
+                    [one] => Some((*one).clone()),
+                    more => Some(format!("What {} tasks are about is back.", more.len())),
+                };
+                if let Some(said) = said {
+                    let said = Notification::info(said).title("Open again");
+                    window.push_notification(said.placement(Anchor::TopCenter), cx);
+                }
+            }
+        }
+    }
+
     /// Asks for a task about a device, and puts it with the project's others.
     fn add_task(&mut self, device: &Id, window: &mut Window, cx: &mut Context<Self>) {
         let Stage::Design(design) = &self.stage else { return };
@@ -981,16 +1083,20 @@ impl Shell {
         let (device, shell) = (device.clone(), cx.weak_entity());
         let input = cx.new(|cx| InputState::new(window, cx).placeholder("What is there to do?"));
         input.update(cx, |input, cx| input.focus(window, cx));
+        let tasks = design.tasks.as_ref().map(|tasks| tasks.downgrade());
+        let offer = tasks.map(|tasks| cx.new(|cx| Offer::new(&input, tasks, device.clone(), cx)));
         window.open_dialog(cx, move |dialog, _, _| {
             let add = {
-                let (input, store) = (input.clone(), store.clone());
+                let (input, store, offer) = (input.clone(), store.clone(), offer.clone());
                 let (project, device, shell) = (project.clone(), device.clone(), shell.clone());
                 move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
                     let title = input.read(cx).value().trim().to_owned();
                     if title.is_empty() {
                         return false;
                     }
-                    let new = NewTask { title, object: Some(device.clone()), ..Default::default() };
+                    let wish = offer.as_ref().and_then(|offer| offer.read(cx).taken().cloned());
+                    let watch = wish.map(|wish| Watch::new(wish.subject, wish.left));
+                    let new = NewTask { title, object: Some(device.clone()), watch, ..Default::default() };
                     let project = project.clone();
                     let made = store.update(cx, |store, cx| {
                         store.write(cx, move |l| l.add_task(&project, &new).map(drop))
@@ -1017,6 +1123,7 @@ impl Shell {
                 .title(format!("Add a task about {name}"))
                 .w(px(440.))
                 .child(div().pt_2().child(Input::new(&input).aria_label("What is there to do?")))
+                .children(offer.clone())
                 .footer(
                     div()
                         .flex()
@@ -1089,6 +1196,7 @@ impl Shell {
             diagram,
             joined: false,
             racks: None,
+            tasks: None,
             showing: Side::Diagram,
             filing: Filing::default(),
             given_up: None,
@@ -1143,6 +1251,9 @@ impl Shell {
                                 }
                             },
                         ));
+                        if let Some(tasks) = &design.tasks {
+                            join_tasks(&racks, tasks, cx);
+                        }
                         design.racks.insert(racks).clone()
                     }
                 };
@@ -1669,6 +1780,15 @@ fn title(project: &Entity<Project>, window: &mut Window, cx: &App) {
     window.set_window_edited(unsaved);
 }
 
+/// Has the racks and the tasks of a design know of each other.
+fn join_tasks(racks: &Entity<RackDesigner>, tasks: &Entity<Watcher>, cx: &mut App) {
+    racks.update(cx, |designer, cx| designer.follow_tasks(tasks.clone(), cx));
+    tasks.update(cx, |tasks, cx| tasks.follow_racks(racks, cx));
+}
+
+/// Names the notice of a new task, so that the next takes its place.
+struct TaskMade;
+
 /// Adds a file to the library, on the person's word that it is a desktop project if
 /// `ours`.
 fn add(library: &mut Library, path: &Path, ours: bool) -> Result<Id, Error> {
@@ -1700,6 +1820,13 @@ pub(crate) fn forget_copy(window: &mut Window, cx: &mut App) {
     // A window that is only being made has said nothing yet.
     if window.root::<component::Root>().flatten().is_some() {
         window.remove_notification::<FoundCopy>(cx);
+    }
+}
+
+/// Takes the notice of a new task away, whose buttons are about the design that was open.
+fn forget_task(window: &mut Window, cx: &mut App) {
+    if window.root::<component::Root>().flatten().is_some() {
+        window.remove_notification::<TaskMade>(cx);
     }
 }
 

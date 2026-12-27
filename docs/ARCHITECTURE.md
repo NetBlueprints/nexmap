@@ -89,6 +89,14 @@ A new thing with a picture refers to it by id, and adds itself to `pictures_show
 `crates/model/src/pictures.rs`. Floor plans on the canvas are older, are kept as drawings,
 and have a crate of their own, `nexmap-picture`.
 
+**Tasks follow the checks, and never ask for one.** `crates/app/src/watch` reads what the checks
+have found for other reasons, once the answers are about the design as it is and it has been left
+alone for two seconds, or saved. A finding is known again by its `Key` in `nexmap-engine`, never by its words.
+"Not found" counts only where the check could have found it: see `Code::is_settled` and
+`suggestions::is_settled`. A new check says there when it stops early or has nothing to go by. What becomes of
+a task is decided in one place, `Task::seen` in `nexmap-library`, on the row as it is at that moment, so what a person has
+just said about it wins.
+
 **What is live is documented.** Everything people meet in the app is in the user guide,
 [docs/guide](guide). Tests in `crates/app/src/guide.rs` read the app's own lists and fail
 when something is missing.

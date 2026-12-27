@@ -44,6 +44,7 @@ use crate::{
     audio::{self, Sound},
     editor::{Event, Session, Viewport},
     ui::Tone,
+    watch::Watcher,
 };
 
 /// Something the rest of the app takes care of.
@@ -220,6 +221,10 @@ pub struct RackDesigner {
     pub(super) save_note: Option<(Tone, SharedString)>,
     pub(super) floor: Rc<Floor>,
     pub(super) work: Option<Rc<Work>>,
+    /// The state of the design that was worked out last.
+    thought_of: Option<u64>,
+    /// The tasks that go with the design.
+    pub(super) tasks: Option<Entity<Watcher>>,
     thinking: Task<()>,
 
     pub(super) camera: Rc<RefCell<Camera>>,
@@ -368,6 +373,8 @@ impl RackDesigner {
             session,
             floor,
             work: None,
+            thought_of: None,
+            tasks: None,
             thinking: Task::ready(()),
             camera: Rc::new(RefCell::new(Camera {
                 view: Viewport::default(),
@@ -582,7 +589,9 @@ impl RackDesigner {
     /// Works out the analysis, the cable paths and any open list on another
     /// thread. A newer change replaces an older one still being worked on.
     pub(super) fn think(&mut self, cx: &mut Context<Self>) {
-        let document = self.document().clone();
+        let editor = self.session.read(cx).editor();
+        let (document, about) = (editor.document().clone(), editor.revision());
+        self.thought_of = None;
         let rack = self.rack.clone();
         let (schedule, unit, only) = (self.schedule, self.unit, self.listed);
         let (scope, shown) = (self.scope(), self.closed_now());
@@ -595,10 +604,28 @@ impl RackDesigner {
             let (work, table) = work.await;
             let _ = this.update(cx, |this, cx| {
                 this.work = Some(Rc::new(work));
+                this.thought_of = Some(about);
                 this.table = table.map(Rc::new);
                 cx.notify();
             });
         });
+    }
+
+    /// The state of the design that everything here is about. `None` while it is worked out.
+    pub fn thought_of(&self) -> Option<u64> {
+        self.thought_of
+    }
+
+    /// What was worked out about one state of the design, if that is the latest.
+    pub fn found_at(&self, revision: u64) -> Option<Rc<Work>> {
+        self.work.clone().filter(|_| self.thought_of == Some(revision))
+    }
+
+    /// Shows which suggestions are in a task, and the tasks of a device.
+    pub fn follow_tasks(&mut self, tasks: Entity<Watcher>, cx: &mut Context<Self>) {
+        self._events.push(cx.observe(&tasks, |_, _, cx| cx.notify()));
+        self.tasks = Some(tasks);
+        cx.notify();
     }
 
     /// What the lists cover.

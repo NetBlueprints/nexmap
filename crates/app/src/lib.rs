@@ -35,4 +35,5 @@ pub mod tour;
 pub mod transfer;
 pub mod ui;
 pub mod updates;
+pub mod watch;
 mod ways;
