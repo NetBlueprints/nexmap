@@ -41,6 +41,8 @@ An eye beside a task says that NexMap watches it. Put the design right, and the 
 
 NexMap looks only at the project that is open. In the library you see how far each task was then. Rest the pointer on the eye to see when NexMap looked last.
 
+[<picture><source media="(prefers-color-scheme: dark)" srcset="images/film-tasks-that-finish-themselves-dark.webp"><img src="images/film-tasks-that-finish-themselves-light.webp" alt="Film, no sound: a task is made of an address that two devices share. The address is put right, and the task is ticked by itself"></picture>](https://nexmap.xyz/docs/desktop/tasks/#film-tasks-that-finish-themselves)
+
 ### See them in the design
 
 - A device with open tasks has a small dot at its lower right corner. Turn the dots off with **Dots on devices with tasks**, under **Views** at the top.

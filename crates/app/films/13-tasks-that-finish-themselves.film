@@ -1,0 +1,46 @@
+title Tasks that finish themselves
+about Make a task of anything NexMap finds. It is ticked once the design is right.
+after 12-ten-keys
+
+# Somebody has typed an address that was taken.
+off
+key escape
+key ctrl-0
+click part:0.7,0.3
+click device:Printer
+click "Management address"
+key ctrl-a
+type 192.0.2.3
+key enter
+click part:0.7,0.3
+key ctrl-s
+click issues
+wait 6
+check tasks 0
+on
+wait 0.4
+say Whatever NexMap finds can become a task. It takes one press.
+look part:0.5,0.75 1.5
+click task-0
+check tasks 1
+say It says what to do, and the devices it is about have a dot.
+look part:0.655,0.36 1.45
+wait 1.2
+poster
+say Now put it right in the design.
+look part:0.5,0.75 1.5
+click fix-0
+say Nobody has to tick anything. NexMap sees that it is done.
+look part:0.655,0.36 1.45
+wait 2
+check tasks 0
+say If the fault comes back, so does the task.
+key ctrl-z
+wait 2.4
+check tasks 1
+say Right again, and done again.
+key ctrl-shift-z
+wait 2.6
+check tasks 0
+look all
+wait 0.6

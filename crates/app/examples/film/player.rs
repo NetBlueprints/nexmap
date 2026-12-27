@@ -642,6 +642,10 @@ impl Player {
                 devices().flat_map(|d| d.interfaces.iter()).filter(|p| p.module.is_some()).count()
             }
             Count::Parts => devices().map(|d| d.parts.len()).sum(),
+            Count::Tasks => {
+                let shell = self.shell.clone();
+                self.cx.update(|cx| shell.read(cx).open_tasks(cx))
+            }
             Count::Failed => {
                 let shell = self.shell.clone();
                 self.cx.update(|cx| shell.read(cx).diagram().map_or(0, |d| d.read(cx).failures(cx)))

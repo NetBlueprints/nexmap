@@ -1015,6 +1015,14 @@ impl Shell {
         }
     }
 
+    /// How many tasks of the open project are not done.
+    pub fn open_tasks(&self, cx: &App) -> usize {
+        match &self.stage {
+            Stage::Design(Design { tasks: Some(tasks), .. }) => tasks.read(cx).index().open().len(),
+            _ => 0,
+        }
+    }
+
     /// What the tasks ask of the window.
     fn tell_tasks(&mut self, news: &News, window: &mut Window, cx: &mut Context<Self>) {
         match news {
