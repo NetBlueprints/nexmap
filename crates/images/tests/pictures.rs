@@ -360,7 +360,9 @@ fn drawings_made_to_never_end_are_refused_in_time() {
     let _ = take(sky);
     let thin = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="-1e38 0 1e38 1e-30"><rect width="5" height="5"/></svg>"#;
     let _ = take(thin);
-    assert!(began.elapsed() < Duration::from_secs(60), "{:?}", began.elapsed());
+    // Only one of them has to be given up on.
+    let most = nexmap_images::PATIENCE + Duration::from_secs(50);
+    assert!(began.elapsed() < most, "{:?}", began.elapsed());
 }
 
 /// Random bytes, and sound files with a few bytes changed. The same every run.
