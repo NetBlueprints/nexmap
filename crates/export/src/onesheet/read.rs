@@ -526,7 +526,10 @@ impl Facts {
             gear.push(Gear {
                 thing,
                 name: names::short(display_name(device), 80),
-                role: role(device),
+                // "NAS, a NAS" says nothing.
+                role: Some(role(device))
+                    .filter(|r| !r.eq_ignore_ascii_case(display_name(device).trim()))
+                    .unwrap_or_default(),
                 look: look_of(device),
                 address: names::short(&address, 60),
                 made: names::short(&made.join(" "), 80),
@@ -729,6 +732,19 @@ impl Facts {
         }
         counts.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.as_str().cmp(b.0.as_str())));
         counts.iter().map(|(kind, n)| many(kind, *n)).collect::<Vec<_>>().join(", ")
+    }
+
+    /// "Desk, Laptop and Printer" of a few, and otherwise of how many kinds they are.
+    pub fn those(&self, all: &[usize]) -> String {
+        match all {
+            [] => String::new(),
+            [one] => self.gear[*one].name.clone(),
+            [some @ .., last] if all.len() <= 4 => {
+                let some: Vec<&str> = some.iter().map(|g| self.gear[*g].name.as_str()).collect();
+                format!("{} and {}", some.join(", "), self.gear[*last].name)
+            }
+            _ => self.kinds(all.iter().copied()),
+        }
     }
 
     pub fn at(&self, id: &Id) -> Option<usize> {

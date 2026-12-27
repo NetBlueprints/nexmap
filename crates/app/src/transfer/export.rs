@@ -171,6 +171,7 @@ impl ExportWindow {
             addresses: addresses::shown(cx),
             ..Choices::default()
         };
+        choices.sheet_paper = nexmap_export::onesheet::best_paper(&design);
         if let Some(rack) = start.rack {
             choices.reach = Reach::Rack(rack);
         } else if let Some(area) = start.area {

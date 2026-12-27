@@ -725,7 +725,8 @@ impl Lay<'_> {
             // Only where it stands somewhere else than what it hangs on.
             let there = own.up.as_ref().is_none_or(|(up, _)| f.gear[*up].place != own.place);
             let place = if there && self.led != Some(host) { self.place_of(host) } else { String::new() };
-            let role = if place.is_empty() { own.role.clone() } else { format!("{}, {place}", own.role) };
+            let said = [own.role.as_str(), &place].into_iter().filter(|t| !t.is_empty());
+            let role = said.collect::<Vec<_>>().join(", ");
             x += b.text(x, 18., &format!("{role}{again}"), 220., QUIET, None) + 12.;
             let hangs = self.hangs(host);
             let from = if hangs.is_empty() || part.unwrap_or(0) > 0 || self.led == Some(host) {
@@ -880,7 +881,9 @@ impl Lay<'_> {
             .chain(own.notes.iter().map(String::as_str))
             .filter(|t| !t.is_empty())
             .collect();
-        b.text(x, y, &words.join(" \u{b7} "), room - used - 10., QUIET, None);
+        let said = b.text(x, y, &words.join(" \u{b7} "), room - used - 10., QUIET, None);
+        let (x, used) = if said > 0. { (x + said + 10., used + said + 10.) } else { (x, used) };
+        self.air(b, own, x, y, room - used - 10.);
     }
 
     /// The ports of one stretch.
@@ -960,8 +963,7 @@ impl Lay<'_> {
         let wires = own.up.as_ref().map(|u| u.1.as_slice()).unwrap_or_default();
         y += 10.;
         y += b.lines((8., y), &own.name, room, 6, NAME, me) - 1.;
-        if own.role.to_lowercase() != own.name.to_lowercase() {
-            b.text(8., y, &own.role, room, QUIET, None);
+        if b.text(8., y, &own.role, room, QUIET, None) > 0. {
             y += 12.5;
         }
         if b.text(8., y, &own.address, room, CODE, None) > 0. {
@@ -1114,8 +1116,9 @@ impl Lay<'_> {
         }
         let mut y = 55.;
         y += b.lines((8., y), &own.name, w - 16., 2, NAME, me) - 1.;
-        b.text(8., y, &own.role, w - 16., QUIET, None);
-        y += 12.5;
+        if b.text(8., y, &own.role, w - 16., QUIET, None) > 0. {
+            y += 12.5;
+        }
         if b.text(8., y, &own.address, w - 16., CODE, None) > 0. {
             y += 12.5;
         }
@@ -1204,7 +1207,7 @@ impl Lay<'_> {
             y += rows as f64 * 14.;
         } else {
             let names: Vec<&str> = own.iter().map(|g| f.gear[*g].name.as_str()).collect();
-            y += b.lines((8., y), &names.join(", "), w - 16., 2, QUIET, None);
+            y += b.lines((8., y), &runs(&names).join(", "), w - 16., 2, QUIET, None);
         }
         // Joined to something else as well, all of them alike.
         let others = |g: usize| -> Vec<usize> {
@@ -1231,4 +1234,52 @@ impl Lay<'_> {
         b.spot(rect(0., 0., w, b.h), What::Group(group), words);
         b
     }
+}
+
+/// Names that only count on are said by the first and the last: "Desk 1 to 12".
+fn runs(names: &[&str]) -> Vec<String> {
+    // What stands before the last number, the number, and what stands after it.
+    fn split(name: &str) -> Option<(&str, &str, &str)> {
+        let end = name.rfind(|c: char| c.is_ascii_digit())? + 1;
+        let start = name[..end]
+            .rfind(|c: char| !c.is_ascii_digit())
+            .map_or(0, |i| i + name[i..].chars().next().map_or(1, char::len_utf8));
+        Some((&name[..start], &name[start..end], &name[end..]))
+    }
+    let next = |a: &str, b: &str| -> bool {
+        let (Some(a), Some(b)) = (split(a), split(b)) else { return false };
+        let number = |t: &str| t.parse::<u64>().ok();
+        let padded = |t: &str| t.len() > 1 && t.starts_with('0');
+        a.0 == b.0
+            && a.2 == b.2
+            && number(a.1).and_then(|n| n.checked_add(1)).is_some_and(|n| Some(n) == number(b.1))
+            && (a.1.len() == b.1.len() || !padded(a.1))
+    };
+    let mut out = Vec::new();
+    let mut from = 0;
+    while from < names.len() {
+        let mut to = from;
+        while to + 1 < names.len() && next(names[to], names[to + 1]) {
+            to += 1;
+        }
+        match split(names[to]).filter(|_| to - from >= 2) {
+            Some((_, last, "")) => out.push(format!("{} to {last}", names[from])),
+            Some(_) => out.push(format!("{} to {}", names[from], names[to])),
+            None => out.extend(names[from..=to].iter().map(|n| (*n).to_owned())),
+        }
+        from = to + 1;
+    }
+    out
+}
+
+#[test]
+fn names_that_count_on_are_said_by_the_first_and_the_last() {
+    let said = |names: &[&str]| runs(names).join(", ");
+    assert_eq!(said(&["Desk 1", "Desk 2", "Desk 3", "Till"]), "Desk 1 to 3, Till");
+    assert_eq!(said(&["A09-a", "A10-a", "A11-a"]), "A09-a to A11-a");
+    assert_eq!(said(&["Desk 1", "Desk 2", "Desk 4"]), "Desk 1, Desk 2, Desk 4");
+    assert_eq!(
+        said(&["\u{e9}1\u{e9}", "\u{e9}2\u{e9}", "7", "99999999999999999999"]),
+        "\u{e9}1\u{e9}, \u{e9}2\u{e9}, 7, 99999999999999999999"
+    );
 }

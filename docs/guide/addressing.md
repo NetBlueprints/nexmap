@@ -14,6 +14,8 @@ Write down the ranges your network uses. NexMap then hands out free addresses, s
 
 **In use** counts the addresses on devices and ports. An address counts in the smallest range that holds it. The cross at the end of a row removes the subnet. Devices keep their addresses.
 
+A network without a VLAN, such as that of a VPN, says under **May reach** what its devices get to, as in `SERVERS, internet` or `nothing`. One with a VLAN says it under [VLANs](vlans.md). If you know only its name, leave the range empty.
+
 ## Hand out addresses
 
 | Command | What it does |

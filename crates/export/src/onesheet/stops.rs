@@ -172,7 +172,13 @@ impl Tolls {
             self.wide.push(made(pair.name.clone(), pair.things.clone(), count, words));
         }
         // Of places and racks the worst, unless one is nearly everything.
+        // Nor what one thing in it does by itself.
+        let alone = |part: &super::read::Part, count: (usize, usize)| {
+            let own = things(part);
+            self.all.iter().any(|t| own.contains(&t.thing) && t.services >= count.0 && t.cut >= count.1)
+        };
         let all = f.parts.iter().zip(&self.parts).enumerate();
+        let all = all.filter(|(_, (p, c))| !alone(p, **c));
         let some =
             all.filter(|(_, (p, c))| p.gear.len() > 1 && p.gear.len() * 2 < f.gear.len() && c.0 + c.1 > 0);
         if let Some((at, (part, count))) = some.max_by_key(|(i, (_, c))| (c.0, c.1, std::cmp::Reverse(*i))) {
@@ -204,7 +210,12 @@ fn words_of(f: &Facts, toll: &Toll) -> String {
         n => format!("{n} devices are cut off"),
     };
     if toll.services == 0 {
-        return f.kinds(toll.gone.iter().copied());
+        // All that there is needs no list.
+        let lines: HashSet<usize> = f.ways.iter().flat_map(|w| w.chain.iter().copied()).collect();
+        if toll.gone.len() > 4 && toll.gone.len() + 1 + lines.len() >= f.gear.len() {
+            return "Everything else here.".into();
+        }
+        return f.those(&toll.gone);
     }
     let Some(ask) = Ask::new(design, &[design.things[toll.thing].key.clone()]) else { return cut };
     // Those that most others need are named first.
@@ -368,11 +379,27 @@ impl Stops {
                 Some(format!("{first} with it, and {} cut off.", plural_as(self.cut.len(), "is", "are")))
             }
         });
-        let back: Vec<String> =
-            self.ask.back(design).into_iter().filter(|i| !self.ask.is_broken(*i)).map(name).collect();
-        if !back.is_empty() {
-            let first = if self.called.is_some() { &names[..0] } else { &names[..1] };
-            parts.push(format!("Afterwards start with {}.", list(&[first.to_vec(), back].concat(), 4)));
+        // Only what others wait for. The rest comes back by itself, or in any order.
+        let back: Vec<usize> =
+            self.ask.back(design).into_iter().filter(|i| !self.ask.is_broken(*i)).collect();
+        let waits = |i: &usize| {
+            let below =
+                |j: &usize| *j != *i && (design.users(*i).contains(j) || design.above(*j).contains(i));
+            back.iter().any(below)
+        };
+        let mut order = if self.called.is_some()
+            || back.is_empty()
+            || self.ask.at.iter().any(|i| design.things[*i].key == Key::Internet)
+        {
+            Vec::new()
+        } else {
+            names[..1].to_vec()
+        };
+        order.extend(back.iter().filter(|i| waits(i)).map(|i| name(*i)));
+        order.truncate(5);
+        // Of one thing there is no order.
+        if order.len() > 1 || self.called.is_none() && !order.is_empty() {
+            parts.push(format!("Afterwards start with {}.", order.join(", then ")));
         }
         if parts.is_empty() {
             parts.push("Nothing else stops, as far as is written down.".into());

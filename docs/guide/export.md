@@ -60,7 +60,7 @@ The whole design on [one page](sheet.md) that somebody understands who has never
 | Choice | Values |
 | --- | --- |
 | **File type** | PDF, PNG or SVG. A PDF has all pages in one file. If there are several, a picture shows the first. |
-| **Laid out for** | A3, A4 or Letter, with the number of pages that each takes. The type stays as large, so a smaller paper takes more. |
+| **Laid out for** | A3, A4 or Letter, with the number of pages that each takes. The type stays as large, so a smaller paper takes more. It begins with A4 if one page of it is enough. |
 | **Background** | White or Dark, for a picture |
 
 It always has names and addresses. For someone who must not see them, use a [safe copy](passwords.md#save-a-safe-copy).

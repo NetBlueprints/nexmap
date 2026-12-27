@@ -13,7 +13,7 @@ Press **Sheet** at the top, or run **See it as a sheet** (<kbd>Ctrl</kbd>+<kbd>S
 | In the middle | The router, then the switches with their ports. Each device hangs under the port it is plugged into. |
 | Inside a machine | What runs on it, by network and by kind, with name, address and what it needs. Then its processor, memory and disks, and the shares on its storage with who uses them. |
 | Below the machines | The UPS, what is plugged into it, and what a power cut would do |
-| At the foot | **If it stops**: what takes the most with it. If nothing takes much by itself, it says which pair, rack or feed does. |
+| At the foot | **If it stops**: what takes the most with it. "Cut off" means that it has no way to the internet or the rest any more. If nothing takes much by itself, it says which pair, rack or feed does. |
 
 - The colour of a cable is its network. Stripes mean that several share it, and a thicker cable is faster.
 - **open** beside a service means that it is reached from the internet, and **inside** that only those inside can.
@@ -46,4 +46,4 @@ To change something, press **Change it in the plan**. The sheet follows at once.
 
 ## On paper
 
-**Export** offers the sheet first when you come from here: as PDF, PNG or SVG, laid out for A3, A4 or Letter. See [Export](export.md#sheet). It is made for A3. The smallest type on it is 6 points, which is as small as on a map. On A4 it has the same type and more pages.
+**Export** offers the sheet first when you come from here: as PDF, PNG or SVG, laid out for A3, A4 or Letter. See [Export](export.md#sheet). It is made for A3, and a home usually fits on A4. NexMap then chooses A4 for you. The smallest type on it is 6 points, which is as small as on a map. On A4 it has the same type and more pages.

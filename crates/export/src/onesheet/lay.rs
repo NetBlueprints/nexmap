@@ -22,7 +22,7 @@ pub const MARGIN: f64 = 24.;
 const FOOT: f64 = 18.;
 const GAP: f64 = 14.;
 /// How much larger than the least a page may be drawn, the largest first.
-const SCALES: [f64; 12] = [2.6, 2.4, 2.2, 2., 1.85, 1.7, 1.55, 1.42, 1.3, 1.2, 1.1, 1.];
+const SCALES: [f64; 14] = [3.2, 2.9, 2.6, 2.4, 2.2, 2., 1.85, 1.7, 1.55, 1.42, 1.3, 1.2, 1.1, 1.];
 /// Pages of one design. Past that, more of them help nobody.
 const MOST_PAGES: usize = 160;
 const LINE: f64 = 13.8;
@@ -656,7 +656,10 @@ impl<'a> Lay<'a> {
                 let me = own.thing;
                 b.mark(Shape::Model { look: own.look, at: pt(0., y), side: 46. }, me);
                 let used = b.text(56., y + 18., &own.name, w - 60., NAME, me);
-                let role = if own.role.eq_ignore_ascii_case(&own.name) { "" } else { &own.role };
+                // "Internet, an internet provider" says it twice.
+                let said = own.name.to_lowercase().contains("internet")
+                    && own.role.to_lowercase().contains("internet");
+                let role = if said { "" } else { &own.role };
                 let last = i + 1 == steps;
                 let room = if last { w - 76. - used } else { w - 62. - used };
                 let role = b.text(56. + used + 6., y + 18., role, room, QUIET, None);
@@ -770,7 +773,7 @@ impl<'a> Lay<'a> {
         }
         if widths.len() > 1 {
             let words: Vec<&str> = widths.iter().map(|w| w.1).collect();
-            row(&mut b, &mut y, &format!("How fast: {}", words.join(", ")), &|b, y| {
+            row(&mut b, &mut y, &format!("Thicker is faster: {}", words.join(", ")), &|b, y| {
                 let mut x = 0.;
                 for (wide, _) in &widths {
                     b.fill(rect(x, y - 6., *wide, 12.), 0., Tone::Cable, None);
@@ -779,7 +782,7 @@ impl<'a> Lay<'a> {
             });
         }
         if hung.iter().any(|w| w.air) {
-            row(&mut b, &mut y, "Over the air", &|b, y| {
+            row(&mut b, &mut y, "Dashes: over the air", &|b, y| {
                 b.line(pt(2., y - 7.), pt(2., y + 7.), 1.6, Tone::Cable, true, None);
             });
         }
@@ -1111,6 +1114,9 @@ impl<'a> Lay<'a> {
         let has_left = !f.ways.is_empty() || !all.is_empty();
         let left = if !has_left {
             0.
+        } else if w < 700. {
+            // In the largest type every bit of width counts.
+            196.
         } else if w < 1000. {
             236.
         } else {
@@ -1357,7 +1363,7 @@ const NAMED: f64 = 24.;
 /// Between two summaries.
 const APART: f64 = 10.;
 /// How large a page of a large design may get.
-const LARGER: std::ops::Range<usize> = 3..11;
+const LARGER: std::ops::Range<usize> = 5..13;
 
 impl Lay<'_> {
     /// Everything that the overview does not show whole, a place at a time.

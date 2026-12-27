@@ -269,6 +269,46 @@ fn a_small_design_is_not_told_what_it_does_not_have() {
     }
 }
 
+/// The router of a home stood there twice: once by itself, and once with all that hangs on it.
+#[test]
+fn each_thing_stands_once_among_what_stops() {
+    for (name, make) in nexmap_running::sizes::ALL {
+        let made = laid(&make(), Paper::A3);
+        let single = made.tolls.all.iter().map(|t| made.facts.design.things[t.thing].name.to_string());
+        let all: Vec<String> = single.take(8).chain(made.tolls.wide.iter().map(|w| w.name.clone())).collect();
+        let names: std::collections::HashSet<&String> = all.iter().collect();
+        assert_eq!(names.len(), all.len(), "{name}: {all:?}");
+    }
+    let home = laid(&nexmap_running::sizes::home(), Paper::A3);
+    let words: Vec<&str> = home.tolls.all.iter().map(|t| t.words.as_str()).collect();
+    assert_eq!(words, ["Family files, Films, Photos", "Everything else here.", "Television and Console"]);
+}
+
+#[test]
+fn only_what_others_wait_for_is_named_to_start_with() {
+    let made = laid(&nexmap_running::sizes::lab(), Paper::A3);
+    let design = &made.facts.design;
+    let answer = |name: &str| {
+        let key = design.things.iter().find(|t| *t.name == *name).unwrap().key.clone();
+        Stops::new(&made.facts, &[key]).unwrap().words(&made.facts).1
+    };
+    let ups = answer("ups");
+    assert!(
+        ups.ends_with("Afterwards start with ups, then ridge, then cellar, then Home hub, then CT 200."),
+        "{ups}"
+    );
+    assert!(!answer("cellar").contains("more"), "{}", answer("cellar"));
+}
+
+#[test]
+fn a_home_is_asked_for_on_the_paper_that_people_have() {
+    use nexmap_running::sizes;
+    assert_eq!(
+        [sizes::three_devices(), sizes::home(), sizes::lab()].map(|d| best_paper(&d)),
+        [Paper::A4, Paper::A4, Paper::A3]
+    );
+}
+
 #[test]
 fn an_empty_design_and_one_of_nothing_but_services_do_no_harm() {
     for paper in PAPERS {

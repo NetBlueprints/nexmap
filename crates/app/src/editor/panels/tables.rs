@@ -656,13 +656,14 @@ impl Panel {
     }
 
     pub(super) fn ip_plan(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        const COLUMNS: [Column; 6] = [
+        const COLUMNS: [Column; 7] = [
             column("Range", 1.2),
-            column("Name", 1.2),
+            column("Name", 1.1),
             column("Gateway", 1.1),
             column("VLAN", 0.5),
-            column("In use", 1.4),
-            column("Notes", 1.4),
+            column("In use", 1.2),
+            column("May reach", 1.3),
+            column("Notes", 1.3),
         ];
         let document = self.session.read(cx).document().clone();
         let add = |id: &'static str, cx: &mut Context<Self>| {
@@ -737,12 +738,24 @@ impl Panel {
                         .into_any_element()
                 });
                 let gone = s.id.clone();
+                // One with a VLAN says it there, for all its ranges at once.
+                let vlan = s.vlan_id.and_then(|n| document.vlans.iter().find(|v| v.vlan_id == n));
+                let reach = match vlan {
+                    Some(vlan) => div()
+                        .text_xs()
+                        .text_color(muted)
+                        .truncate()
+                        .child(nexmap_running::typed::reach_words(&document, vlan.may_reach.as_ref()))
+                        .into_any_element(),
+                    None => field(Field::SubnetReach, window, cx),
+                };
                 let cells = [
                     field(Field::SubnetRange, window, cx),
                     field(Field::SubnetName, window, cx),
                     field(Field::SubnetGateway, window, cx),
                     field(Field::SubnetVlan, window, cx),
                     used.unwrap_or_else(|| div().into_any_element()),
+                    reach,
                     field(Field::SubnetNotes, window, cx),
                 ];
                 div()

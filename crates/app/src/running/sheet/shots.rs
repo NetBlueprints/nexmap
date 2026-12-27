@@ -1,6 +1,9 @@
 //! Pictures of the Sheet: every size of design, in light and dark.
 
-use gpui_kit::{AnyView, App, AppContext as _, Context, Window};
+use gpui_kit::{
+    AnyView, App, AppContext as _, Context, Window,
+    component::{ActiveTheme as _, Theme},
+};
 use nexmap_export::sheet::Paper;
 use nexmap_model::Document;
 use nexmap_running::{plan::Key, sizes};
@@ -23,6 +26,12 @@ fn shown(
     then: Then,
 ) -> impl Fn(&mut Window, &mut App) -> AnyView + Clone {
     move |window, cx| {
+        // The first change of the settings brings their own look with it.
+        let mode = cx.theme().mode;
+        settings::change(cx, |s| {
+            s.tours.insert(super::view::HINT.to_owned());
+        });
+        Theme::change(mode, Some(window), cx);
         let shell = cx.new(|cx| Shell::over(make(), window, cx));
         shell.update(cx, |shell, cx| shell.turn_to(Side::Services, window, cx));
         if let Some(running) = shell.read(cx).running() {
@@ -36,6 +45,13 @@ fn shown(
         }
         shell.into()
     }
+}
+
+/// As somebody sees it who has never pressed anything on it.
+fn new(cx: &mut Context<SheetView>) {
+    settings::change(cx, |s| {
+        s.tours.remove(super::view::HINT);
+    });
 }
 
 fn key(sheet: &SheetView, name: &str) -> Option<Key> {
@@ -60,7 +76,7 @@ pub fn shots() -> Vec<Shot> {
         out.extend(Shot::both(&format!("sheet-{name}"), 1440., 900., shown(make, Paper::A3, |_, _| {})));
     }
     let lab = sizes::lab as fn() -> Document;
-    let more: [Pictured; 8] = [
+    let more: [Pictured; 11] = [
         ("large", lab, (1920., 1200.), Paper::A3, |_, _| {}),
         ("chosen", lab, (1440., 900.), Paper::A3, |s, cx| choose(s, "Immich", cx)),
         ("stops", lab, (1440., 900.), Paper::A3, |s, cx| without(s, "cellar", cx)),
@@ -68,6 +84,9 @@ pub fn shots() -> Vec<Shot> {
         ("counted", sizes::office, (1440., 900.), Paper::A3, |s, cx| s.choose_first_group(cx)),
         ("small", lab, (1024., 640.), Paper::A4, |_, _| {}),
         ("small-stops", lab, (880., 600.), Paper::A4, |s, cx| without(s, "cellar", cx)),
+        ("first-1", sizes::three_devices, (1280., 800.), Paper::A3, |_, cx| new(cx)),
+        ("first-2", sizes::home, (1280., 800.), Paper::A3, |_, cx| new(cx)),
+        ("first-3", sizes::small_office, (1280., 800.), Paper::A3, |_, cx| new(cx)),
         ("empty", || Document::new("New"), (1440., 900.), Paper::A3, |_, _| {}),
     ];
     for (name, make, (w, h), paper, then) in more {

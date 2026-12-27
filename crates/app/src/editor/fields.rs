@@ -74,6 +74,7 @@ pub enum Field {
     SubnetGateway,
     SubnetVlan,
     SubnetNotes,
+    SubnetReach,
     VlanNumber,
     VlanName,
     VlanNotes,
@@ -206,7 +207,7 @@ impl Field {
             Self::Storage => "Storage",
             Self::WifiNames => "Wi-Fi networks",
             Self::PortTagged(_) => "Tagged VLANs",
-            Self::VlanReach => "May reach",
+            Self::VlanReach | Self::SubnetReach => "May reach",
             Self::ServicePublicName => "Name for people",
             Self::ServiceSize => "Size",
             Self::SubnetRange => "Range",
@@ -254,7 +255,7 @@ impl Field {
             Self::Storage => "Volume 1, RAID 5, 33 TB",
             Self::WifiNames => "Guests on VISITORS",
             Self::PortTagged(_) => "20, 30",
-            Self::VlanReach => "SERVERS, internet",
+            Self::VlanReach | Self::SubnetReach => "SERVERS, internet",
             Self::ServicePublicName => "photos.example.net",
             Self::ServiceSize => "4 TB",
             Self::ServiceAddress => "That of its host",
@@ -385,6 +386,7 @@ impl Field {
             Self::Circuit => some(&document.links.get(id)?.circuit_id),
             Self::SpeedDown => some(&document.links.get(id)?.speed_down),
             Self::SpeedUp => some(&document.links.get(id)?.speed_up),
+            Self::SubnetReach => typed::reach_words(document, document.subnets.get(id)?.may_reach.as_ref()),
             Self::VlanReach => typed::reach_words(document, document.vlans.get(id)?.may_reach.as_ref()),
             Self::WifiNames => typed::wifi_lines(document, document.devices.get(id)?),
             Self::PortTagged(p) => {
@@ -588,6 +590,11 @@ impl Field {
             Self::Inside => device(document, id, |d| typed::set_hardware(d, text)),
             Self::Storage => device(document, id, |d| typed::set_pools(d, text)),
             Self::WifiNames => typed::set_wifi(document, id, text),
+            Self::SubnetReach => {
+                if let Ok(reach) = typed::read_reach(document, text) {
+                    document.subnets.update(id, |s| s.may_reach = reach);
+                }
+            }
             Self::VlanReach => {
                 if let Ok(reach) = typed::read_reach(document, text) {
                     document.vlans.update(id, |v| v.may_reach = reach);
@@ -620,6 +627,15 @@ impl Field {
         let text = text.trim();
         if text.is_empty() {
             return match self {
+                // A line or a VPN of which only the name is known.
+                Self::SubnetRange
+                    if document
+                        .subnets
+                        .get(id.as_str())
+                        .is_some_and(|s| s.vlan_id.is_none() && s.name.is_some()) =>
+                {
+                    None
+                }
                 Self::SubnetRange => Some("Write a range, such as 10.0.0.0/24.".into()),
                 Self::VlanNumber => Some("Write a number from 1 to 4094.".into()),
                 Self::PlaceName => Some("Give this place a name.".into()),
@@ -642,7 +658,7 @@ impl Field {
                 let good = text.parse::<f64>().is_ok_and(|wh| wh > 0. && wh <= 1e7);
                 (!good).then(|| "Write a number of watt-hours, such as 432. It is on its data sheet.".into())
             }
-            Self::VlanReach => typed::read_reach(document, text)
+            Self::VlanReach | Self::SubnetReach => typed::read_reach(document, text)
                 .err()
                 .map(|name| format!("There is no network called {name}.")),
             Self::PortTagged(_) => {
@@ -1108,5 +1124,26 @@ mod tests {
         let wrong = |text: &str| Field::Warranty.complaint(&document, &Id::new(), text).is_some();
         assert!(!wrong("2027-03-31") && !wrong(""));
         assert!(wrong("31/03/2027") && wrong("2027-13-01") && wrong("2027-3-1") && wrong("ééééé"));
+    }
+
+    /// A VPN has no VLAN to say it for. A line of its own has only a name.
+    #[test]
+    fn a_network_without_a_vlan_says_what_it_may_reach() {
+        let mut d = Document::new("VPN");
+        d.vlans.insert(nexmap_model::Vlan::new(30, "SERVERS"));
+        let vpn =
+            nexmap_model::Subnet { name: Some("VPN".into()), ..nexmap_model::Subnet::new("10.9.0.0/24") };
+        let id = vpn.id.clone();
+        d.subnets.insert(vpn);
+        let mut made = d;
+        let reach = |d: &Document| d.subnets.get(id.as_str()).unwrap().may_reach.clone();
+        assert!(Field::SubnetReach.complaint(&made, &id, "SERVERS, nowhere").is_some());
+        assert!(Field::SubnetReach.complaint(&made, &id, "SERVERS (only DNS), internet").is_none());
+        Field::SubnetReach.write(&mut made, &id, "SERVERS (only DNS), internet");
+        assert_eq!(reach(&made).map(|r| r.len()), Some(2));
+        assert_eq!(Field::SubnetReach.read(&made, &id).as_deref(), Some("SERVERS (DNS), internet"));
+        Field::SubnetReach.write(&mut made, &id, "");
+        assert_eq!(reach(&made), None);
+        assert!(Field::SubnetRange.complaint(&made, &id, "").is_none(), "only its name is known");
     }
 }

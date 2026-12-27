@@ -123,6 +123,16 @@ fn day(date: &str) -> String {
     made().unwrap_or_else(|| names::short(date, 20))
 }
 
+/// The paper that a design is asked for on at first: A4 for one that fits on a page of it, as
+/// most people have, and otherwise A3.
+pub fn best_paper(document: &Document) -> Paper {
+    let fits = document.devices.len() <= 40
+        && document.services.len() <= 40
+        && made(document, &SheetOptions { paper: Paper::A4, ..SheetOptions::default() }).sheet.pages.len()
+            == 1;
+    if fits { Paper::A4 } else { Paper::A3 }
+}
+
 /// Whether there is anything to show.
 pub fn is_empty(document: &Document) -> bool {
     document.devices.is_empty() && document.services.is_empty()

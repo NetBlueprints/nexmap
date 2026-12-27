@@ -796,13 +796,22 @@ impl Lay<'_> {
         let rest = own.notes.iter().skip(usize::from(noted.is_some())).take(1).cloned();
         let words: Vec<String> =
             std::iter::once(own.made.clone()).filter(|m| !m.is_empty()).chain(rest).collect();
-        b.text(x, y, &words.join(" \u{b7} "), room, QUIET, None);
+        let used = b.text(x, y, &words.join(" \u{b7} "), room, QUIET, None);
+        self.air(b, own, if used > 0. { x + used + 8. } else { x }, y, room - used - 8.);
+    }
+
+    /// What the Wi-Fi is called that a router gives.
+    pub fn air(&self, b: &mut Block, own: &super::read::Gear, x: f64, y: f64, room: f64) {
+        if let [first, rest @ ..] = own.wifi.as_slice() {
+            let more = rest.iter().map(|w| format!(", {}", w.0)).collect::<String>();
+            b.text(x, y, &format!("Wi-Fi: {}{more}", first.0), room, BODY, None);
+        }
     }
 
     pub fn say_gear(&self, gear: Option<usize>, thing: usize) -> String {
         let Some(own) = gear.map(|g| &self.f.gear[g]) else { return self.say(thing) };
-        let mut words = format!("{}, {}", self.name(thing), own.role);
-        for more in [&own.address, &own.made] {
+        let mut words = self.name(thing);
+        for more in [&own.role, &own.address, &own.made] {
             if !more.is_empty() {
                 words += &format!(", {more}");
             }

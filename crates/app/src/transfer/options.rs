@@ -111,6 +111,12 @@ impl ExportWindow {
             let counts: Vec<String> = SHEET_PAPERS.iter().zip(&self.sheet_pages).map(words).collect();
             let own = div().flex().flex_col().gap_1p5().child(own);
             let own = own.when(!counts.is_empty(), |el| el.child(quiet(counts.join(", "), cx)));
+            // A3 is for a printer that few have at home.
+            let at_home =
+                SHEET_PAPERS.iter().zip(&self.sheet_pages).any(|((p, _), n)| *p == Paper::A4 && *n == 1);
+            let own = own.when(at_home && c.sheet_paper == Paper::A3, |el| {
+                el.child(quiet("It fits on A4, which most printers take.", cx))
+            });
             out.push(field("Laid out for", own, cx).into_any_element());
             if c.rack_picture != RackPicture::Pdf {
                 let grounds = [(Ground::White, "White"), (Ground::Dark, "Dark")];

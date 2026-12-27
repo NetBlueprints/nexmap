@@ -493,7 +493,7 @@ impl Page<'_> {
             for (name, net) in &g.wifi {
                 let _ = write!(
                     self.out,
-                    "<li><span class=\"dot\" style=\"background:{}\"></span>{} <span class=\"quiet end\">{}</span></li>",
+                    "<li><span class=\"dot\" style=\"background:{}\"></span>Wi-Fi {} <span class=\"quiet end\">{}</span></li>",
                     net.map_or("var(--cable)".to_owned(), |n| format!("var(--n{n})")),
                     e(name),
                     e(net.map_or("", |n| &self.f.nets[n].name)),

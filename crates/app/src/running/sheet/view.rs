@@ -30,6 +30,7 @@ use crate::{
     editor::{Event, Session, sprites::Sprites},
     home::pieces::{dot, icon_button},
     motion::Mark,
+    settings,
     theme::{MONO, Signal},
     ui::{Tone, eyebrow, figures},
 };
@@ -55,6 +56,8 @@ struct Made {
 
 /// Room round the pages.
 const ROUND: f32 = 18.;
+/// What the hint is called among the tours, once it has been seen.
+pub const HINT: &str = "sheet-hint";
 const LEAST: f32 = 0.15;
 const MOST: f32 = 4.;
 /// A narrower window gets the pages of smaller paper, on which the type is as large.
@@ -411,6 +414,56 @@ impl SheetView {
 
     // ---- choosing and asking --------------------------------------------------------------
 
+    /// Whoever has pressed something once knows that it can be pressed.
+    pub fn know(cx: &mut Context<Self>) {
+        if !settings::with(cx, |s| s.tours.contains(HINT)) {
+            settings::change(cx, |s| {
+                s.tours.insert(HINT.to_owned());
+            });
+        }
+    }
+
+    /// The first time, what a page on a screen can do that one on paper cannot.
+    fn hint(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
+        let wide = f32::from(window.viewport_size().width) >= 900.;
+        let known = settings::with(cx, |s| s.tours.contains(HINT));
+        let busy = self.key.is_some() || self.stops.is_some() || self.at.is_some();
+        (wide && !known && !busy).then(|| {
+            let words = "Click anything to see what it needs and what stops without it. What is missing here is not written down yet.";
+            div().absolute().left(px(14.)).bottom(px(14.)).w(px(268.)).child(
+                super::super::plan::afloat(cx)
+                    .id("sheet-hint")
+                    .role(Role::Note)
+                    .aria_label(words)
+                    .flex()
+                    .items_start()
+                    .gap_1()
+                    .pl_3()
+                    .pr_1()
+                    .py_2()
+                    .child(
+                        div().flex_1().min_w_0().flex().flex_col().items_start().gap_2().text_sm().child(words).child(
+                        Button::new("sheet-hint-type")
+                            .outline()
+                            .small()
+                            .label("Type it in")
+                            .on_click(cx.listener(|_, _, window, cx| {
+                                Self::know(cx);
+                                window.dispatch_action(Box::new(act::TypeIn), cx);
+                            })),
+                    ))
+                    .child(
+                        crate::home::pieces::icon_button("sheet-hint-close", Icon::Close, "Close").on_click(
+                            cx.listener(|_, _, _, cx| {
+                                Self::know(cx);
+                                cx.notify();
+                            }),
+                        ),
+                    ),
+            )
+        })
+    }
+
     fn choose(&mut self, at: Option<(usize, usize)>, cx: &mut Context<Self>) {
         self.at = at;
         self.key = at.and_then(|at| match self.spot(at)?.what {
@@ -421,6 +474,7 @@ impl SheetView {
     }
 
     fn take_spot(&mut self, at: (usize, usize), cx: &mut Context<Self>) {
+        Self::know(cx);
         let Some((what, asks)) = self.spot(at).map(|s| (s.what, s.asks)) else { return };
         audio::play(Sound::Select, cx);
         match what {
@@ -1164,7 +1218,10 @@ impl SheetView {
                     ),
             )
             .when(!self.alone && !empty && ready, |el| {
-                el.children(self.verdict(cx)).children(self.card(cx)).child(self.corner(cx))
+                el.children(self.verdict(cx))
+                    .children(self.card(cx))
+                    .children(self.hint(window, cx))
+                    .child(self.corner(cx))
             })
             .when(!self.alone && empty, |el| el.child(self.nothing(cx)))
     }
