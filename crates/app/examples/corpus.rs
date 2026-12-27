@@ -182,6 +182,14 @@ fn organise(l: &mut Library, project: &Id, tags: &[Id]) -> Done {
     };
     l.set_details(project, &details)?;
     for (n, state) in TaskState::ALL.iter().enumerate() {
+        // The first is ticked by NexMap once the design has put it right.
+        let subject = Subject {
+            kind: Subject::FINDING.into(),
+            code: "orphaned-device".into(),
+            objects: vec!["device-router".into()],
+            ..Default::default()
+        };
+        let watch = (n == 0).then(|| Watch::new(subject, "Router has no links.", 1));
         l.add_task(
             project,
             &NewTask {
@@ -191,6 +199,7 @@ fn organise(l: &mut Library, project: &Id, tags: &[Id]) -> Done {
                 priority: Priority::ALL.get(n + 1).copied().unwrap_or_default(),
                 due: Some(date!(2027 - 02 - 01)),
                 object: Some("device-router".into()),
+                watch,
             },
         )?;
     }

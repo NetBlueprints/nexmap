@@ -50,7 +50,26 @@ If you use a mouse with a wheel, **Zooms** may suit you better.
 | --- | --- | --- |
 | **Sounds** | On, off | Small sounds when things connect, land or fail. **Turn sound on or off** is a command too. |
 | **Volume** | 0% to 100% | Let go of the slider to hear it. |
-| **Motion** | Follow my system, Reduce, Allow | Reduced, things appear in place instead of moving there. |
+| **Motion** | Follow my system, Full, Subtle, Off | How much moves on its way. The small example beside it shows the difference: press it to see it again. **Turn motion on or off** is a command too. |
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/settingsmotion-dark.webp"><img src="images/settingsmotion-light.webp" alt="The Sound and motion section: Motion with a small example of two joined devices, and the choices Follow my system, Full, Subtle and Off"></picture>
+
+Some of what you will see with **Full**:
+
+- A device you add settles into its place, and one you delete fades. **Undo** and **Tidy up** let devices glide with their links. More than 300 at once are simply there.
+- While you draw a link, a ring closes round the device it will join. A [path](health-and-tests.md) is followed from its start to its end.
+- Gear sits down on its rails and its ears light up. Gear with no room shakes once, and the reason is there in words.
+- The mark slides to the tab or the choice you take, ticks are drawn, and dialogs come from nearby. The word about a [task](tasks.md) comes and goes the same way, and the dots of its devices fade in and out.
+- A figure that changes in front of you, such as **Soundness** or the power of a rack, counts to its new value.
+
+Motion shows where something came from or went. It never makes you wait: what you do counts at once, also while something is still moving, and only the picture follows.
+
+| Motion | What you see |
+| --- | --- |
+| **Follow my system** | **Full**, or **Subtle** if your computer asks apps to reduce motion. On a computer without a graphics card it is **Subtle** too. |
+| **Full** | Things come from nearby and glide to a new place, in less than a third of a second. |
+| **Subtle** | Only fades and colours. Nothing changes its place on the way, and the view jumps. |
+| **Off** | Everything is simply there. Nothing fades, the text cursor does not blink, and where NexMap is busy it says so in words. |
 
 ## You and your library
 

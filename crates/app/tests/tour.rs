@@ -180,6 +180,9 @@ fn every_step_can_be_done_and_goes_on_by_itself(cx: &mut TestAppContext) {
         for (i, step) in tour.steps.iter().enumerate() {
             assert_eq!(bench.at(cx), Some(i), "{}", tour.key);
             if step.try_it.is_none() {
+                if i < last {
+                    click(cx, "tour-next");
+                }
                 continue;
             }
             let card = bench.card(cx).unwrap();
@@ -191,6 +194,11 @@ fn every_step_can_be_done_and_goes_on_by_itself(cx: &mut TestAppContext) {
             if step.at == ["issues"] {
                 assert_eq!(bench.at(cx), Some(i), "the list is there to be read");
                 click(cx, "tour-next");
+            }
+            if tour.key == "news-0.7.0" && i == last {
+                // It opened the settings, which are in front for as long as they are wanted.
+                assert!(shown(cx, "motion-example") && !shown(cx, "tour-card"));
+                press(cx, "escape");
             }
             if i == last {
                 assert_eq!(bench.at(cx), Some(i), "the last one waits for the person");
@@ -221,7 +229,8 @@ fn any_part_of_the_list_does_for_the_step_that_asks_for_one(cx: &mut TestAppCont
 #[gpui_kit::test]
 fn someone_new_is_shown_round_once(cx: &mut TestAppContext) {
     let (bench, cx) = open_as(cx, true, |_| {});
-    press(cx, "enter enter");
+    // The third is how much may move, as motion is reduced here.
+    press(cx, "enter enter enter");
     assert!(bench.card(cx).is_none(), "the design comes first");
     wait(cx, 1_000);
     assert_eq!(bench.card(cx).unwrap().read_with(cx, |c, _| c.tour().key), DIAGRAM.key);
@@ -269,7 +278,8 @@ fn a_file_from_elsewhere_opens_without_a_tour(cx: &mut TestAppContext) {
     std::fs::write(&path, nexmap_model::to_json(&templates::build("small-office").unwrap()).unwrap())
         .unwrap();
     cx.update(|window, cx| bench.shell.update(cx, |s, cx| s.open_from_system(vec![path], window, cx)));
-    press(cx, "enter enter");
+    // The third is how much may move, as motion is reduced here.
+    press(cx, "enter enter enter");
     settle(cx);
     wait(cx, 3_000);
     assert!(bench.shell.read_with(cx, |s, _| s.is_open()) && bench.card(cx).is_none());
@@ -343,7 +353,7 @@ fn the_sample_has_ports_that_do_not_go_together_and_several_kinds_of_cable() {
         nexmap_rack::joining::marks(&sample).into_values().map(|m| m.colour).collect();
     assert!(kinds.len() >= 3, "{kinds:?}");
     assert!(std::ptr::eq(tour::for_version("0.5.1").unwrap(), &NEWS));
-    assert!(std::ptr::eq(tour::for_version("0.6.0").unwrap(), tour::LATEST));
+    assert_eq!(tour::for_version("0.7.0").unwrap().key, "news-0.7.0");
 }
 
 #[gpui_kit::test]
@@ -399,7 +409,7 @@ fn gear_that_waited_for_a_place_counts_and_a_full_rack_is_no_dead_end(cx: &mut T
 #[gpui_kit::test]
 fn the_tour_of_the_racks_waits_for_the_hands_and_leaves_the_list_free(cx: &mut TestAppContext) {
     let (bench, cx) = open_as(cx, true, |_| {});
-    press(cx, "enter enter");
+    press(cx, "enter enter enter");
     let mut document = rooms::room("home-lab").unwrap().document(Default::default());
     let layer = document.layers.at(0).unwrap().id.clone();
     for i in 0..5 {

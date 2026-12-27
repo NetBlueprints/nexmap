@@ -363,7 +363,7 @@ impl Shell {
         self.open_settings_at(Section::Appearance, window, cx);
     }
 
-    fn open_settings_at(
+    pub(crate) fn open_settings_at(
         &mut self,
         section: Section,
         window: &mut Window,
@@ -714,6 +714,16 @@ impl Shell {
             .on_action(cx.listener(|_, _: &ToggleSound, window, cx| {
                 settings::change(cx, |s| s.sound = !s.sound);
                 let words = if settings::with(cx, |s| s.sound) { "Sound is on." } else { "Sound is off." };
+                window.push_notification(Notification::info(words), cx);
+            }))
+            .on_action(cx.listener(|_, _: &ToggleMotion, window, cx| {
+                use settings::Motion::{Off, System};
+                settings::change(cx, |s| s.motion = if s.motion == Off { System } else { Off });
+                let words = if settings::with(cx, |s| s.motion) == Off {
+                    "Motion is off."
+                } else {
+                    "Motion follows your system again."
+                };
                 window.push_notification(Notification::info(words), cx);
             }))
             .on_action(cx.listener(|_, _: &ToggleFullScreen, window, _| window.toggle_fullscreen()))

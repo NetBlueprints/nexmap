@@ -90,6 +90,38 @@ A new thing with a picture refers to it by id, and adds itself to `pictures_show
 `crates/model/src/pictures.rs`. Floor plans on the canvas are older, are kept as drawings,
 and have a crate of their own, `nexmap-picture`.
 
+**One place for motion.** [`motion.rs`](../crates/app/src/motion.rs) decides what moves, how
+long it takes and when a frame is asked for. A test fails when any other file makes an
+animation or asks for a frame.
+
+1. There are three levels. Full is all of it. Subtle fades, and nothing changes its place: it is
+   what the system's wish for less motion gives, and drawing without a graphics card. Off is
+   nothing at all, not even a blinking cursor, and a wait says so in words.
+2. A `Beat` names what moves, and has its time and the least level it plays at. A `Run` is a beat
+   since a moment. Where it does not play it is over at once, so changing the setting ends what
+   is under way.
+3. The document has changed before anything moves, and only the picture follows. Pointing, saving,
+   exporting and undoing never see anything on its way. Input counts at once. A new way begins
+   where the thing is seen, not where the last one began.
+4. On the diagram, `editor/moves.rs` compares the designs before and after an edit, and draws the
+   picture on its way with a design of its own that nothing else sees. Above 300 things nothing
+   travels. In the racks `rack/slides.rs` does the same with gear. `examples/moving.rs` times it on
+   2,000 devices.
+5. What has closed is gone at once. Only its ground and an empty card fade, painted by `clears` at
+   the end of the window without anything that could take a press.
+6. When nothing moves, no frame is asked for. A test counts them after every command.
+7. The setting is kept as the word `less` and `motionOff` beside it, so that a version that knows no
+   Off still moves less.
+
+**Tasks follow the checks, and never ask for one.** `crates/app/src/watch` reads what the checks
+have found for other reasons, once the answers are about the design as it is and it has been left
+alone for two seconds, or saved. A finding is known again by its `Key` in `nexmap-engine`, never by its words.
+"Not found" counts only where the check could have found it: see `Code::is_settled` and
+`suggestions::is_settled`. A new check says there when it stops early or has nothing to go by. What a task tells the person to do is in `watch/words.rs`, which does not compile
+while a code has no words, and `to_do` of a suggestion. What becomes of
+a task is decided in one place, `Task::seen` in `nexmap-library`, on the row as it is at that moment, so what a person has
+just said about it wins.
+
 **Pictures are read in another process.** Whatever looks further into a picture than its first
 bytes is in `work` in `nexmap-picture`, and `work` runs in a process: the app starts itself with
 `--read-pictures`, gives it bytes and gets pixels back. It stays for the next picture, for a

@@ -17,6 +17,7 @@ pub mod keys;
 pub mod logo;
 mod memory;
 pub mod menus;
+pub mod motion;
 pub mod origin;
 #[cfg(target_os = "linux")]
 mod outputs;
@@ -37,4 +38,5 @@ pub mod tour;
 pub mod transfer;
 pub mod ui;
 pub mod updates;
+pub mod watch;
 mod ways;

@@ -8,7 +8,9 @@ use gpui_kit::{
     *,
 };
 use nexmap_app::{
-    audio, editor, home, place, rack,
+    audio, editor, home,
+    motion::next_frame,
+    place, rack,
     report::{crash, unopened},
     settings,
     shell::{self, Shell},
@@ -145,7 +147,7 @@ fn main() {
         let opened = open_window(options, cx, |window, cx| {
             updates::watch(window, cx);
             // The first of these comes just before a frame is drawn, and the second after it.
-            window.on_next_frame(|window, _| window.on_next_frame(|_, _| unopened::drawn()));
+            next_frame(window, |window, _| next_frame(window, |_, _| unopened::drawn()));
             cx.new(|cx| {
                 place::watch(window, cx);
                 cx.spawn_in(window, async move |shell: WeakEntity<Shell>, cx| {

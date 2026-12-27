@@ -1,6 +1,6 @@
 # Films
 
-Twelve short films show NexMap at work. Each is under a minute, has no sound, and teaches one thing. The keys that are pressed stand at the bottom right.
+Thirteen short films show NexMap at work. Each is under a minute, has no sound, and teaches one thing. The keys that are pressed stand at the bottom right.
 
 They follow one invented office, Harbour Street, from an empty page to a rack with cables and labels. Watch them in order, or pick what you need. Each stands on the page of this guide that explains the rest, with every step in words and pictures below it. On a Mac, press <kbd>Cmd</kbd> where a film says Ctrl.
 
@@ -24,6 +24,7 @@ They follow one invented office, Harbour Street, from an empty page to a rack wi
 10. [Pull the plug.](https://nexmap.xyz/docs/desktop/rack-power/#film-pull-the-plug) See what goes dark when a power feed fails, and give it a second supply.
 11. [Labels, and the list of cables.](https://nexmap.xyz/docs/desktop/rack-labels/#film-labels-and-lists) What goes where, what to buy, and a label for each end of every cable.
 12. [Ten keys worth knowing.](https://nexmap.xyz/docs/desktop/network-designer/#film-ten-keys) One after the other, on a real design.
+13. [Tasks that finish themselves.](https://nexmap.xyz/docs/desktop/tasks/#film-tasks-that-finish-themselves) Make a task of what NexMap finds, and never tick it.
 
 Nothing plays by itself. Press a film to begin, and <kbd>Space</kbd> to stop it. The films are on nexmap.xyz and come from no other place.
 

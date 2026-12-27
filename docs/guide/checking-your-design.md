@@ -2,7 +2,7 @@
 
 NexMap checks your design as you work: addresses, subnets, VLANs, links, ports, places and racks. It is advice. Nothing stops you from saving or exporting a design with errors in it.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="images/checks-dark.webp"><img src="images/checks-light.webp" alt="The Checks panel: errors and warnings, each with a button that puts it right"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/checks-dark.webp"><img src="images/checks-light.webp" alt="The Checks panel: errors and warnings, each with a button that puts it right, and one that makes a task of it"></picture>
 
 ## See what was found
 
@@ -39,6 +39,10 @@ Many findings have a button.
 Each is one step to undo.
 
 [<picture><source media="(prefers-color-scheme: dark)" srcset="images/film-find-a-mistake-dark.webp"><img src="images/film-find-a-mistake-light.webp" alt="Film, no sound: one address on two devices is found and put right with a button, and a gateway is filled in"></picture>](https://nexmap.xyz/docs/desktop/checking-your-design/#film-find-a-mistake)
+
+## Do it later
+
+**Make a task** beside a finding puts it on the list of the project. NexMap ticks the task by itself once the design is right. See [Make a task of what NexMap finds](tasks.md#make-a-task-of-what-nexmap-finds).
 
 ## Fix many at once
 

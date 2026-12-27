@@ -642,9 +642,8 @@ fn tasks_keep_their_order_state_and_link() {
     let due = library.due_tasks(date!(2027 - 01 - 15)).unwrap();
     assert_eq!(due.iter().map(|t| &t.id).collect::<Vec<_>>(), [&c]);
 
-    let mut task = tasks[0].clone();
-    task.state = TaskState::Done;
-    library.update_task(&task).unwrap();
+    let task = tasks[0].clone();
+    library.change_task(&task, &Task { state: TaskState::Done, ..task.clone() }).unwrap();
     assert!(library.tasks(&project).unwrap()[0].done_at.is_some());
     let listed = library.project(&project).unwrap();
     assert_eq!((listed.open_tasks, listed.tasks), (2, 3));
@@ -657,6 +656,94 @@ fn tasks_keep_their_order_state_and_link() {
     library.update_milestone(&milestone).unwrap();
     assert_eq!(library.milestones(&project).unwrap(), [milestone]);
     library.delete_milestone(&project, &id).unwrap();
+}
+
+/// A task about a fault that is still there.
+fn watched(library: &mut Library, project: &Id, title: &str) -> Id {
+    let subject = Subject {
+        kind: Subject::FINDING.into(),
+        code: "duplicate-ip".into(),
+        objects: vec!["heron-device".into()],
+        address: Some("192.0.2.44".into()),
+        ..Default::default()
+    };
+    let new = NewTask {
+        title: title.into(),
+        watch: Some(Watch::new(subject, "192.0.2.44 is used in 2 places.", 1)),
+        ..Default::default()
+    };
+    library.add_task(project, &new).unwrap()
+}
+
+#[test]
+fn a_watched_task_follows_what_was_seen_and_says_so_in_the_history() {
+    let place = Place::new();
+    let mut library = place.open();
+    let project = create(&mut library, "Office").project.id().clone();
+    let task = watched(&mut library, &project, "An address is used twice");
+    let other =
+        library.add_task(&project, &NewTask { title: "By hand".into(), ..Default::default() }).unwrap();
+    let seen = |left| [(task.clone(), Sight::Left(left)), (other.clone(), Sight::Left(left))];
+    assert!(library.see_tasks(&project, &seen(1)).unwrap().is_empty());
+    let turned = library.see_tasks(&project, &seen(0)).unwrap();
+    assert_eq!(turned.iter().map(|(t, turn)| (&t.id, *turn)).collect::<Vec<_>>(), [(&task, Turn::Done)]);
+    let tasks = library.tasks(&project).unwrap();
+    assert!(tasks[0].is_done_by_design() && tasks[0].done_at.is_some());
+    assert_eq!(tasks[1].state, TaskState::ToDo, "nobody watches the other");
+    assert!(library.see_tasks(&project, &seen(0)).unwrap().is_empty());
+    assert_eq!(library.see_tasks(&project, &seen(1)).unwrap()[0].1, Turn::Back);
+    let said: Vec<_> =
+        library.activity(Some(&project), 10).unwrap().into_iter().map(|a| (a.kind, a.detail)).collect();
+    assert_eq!(said[0], (ActivityKind::TaskBack, "An address is used twice".to_owned()));
+    assert_eq!(said[1], (ActivityKind::TaskDone, "An address is used twice, done in the design".to_owned()));
+    // One that is gone is no reason to miss the rest.
+    library.delete_task(&project, &other).unwrap();
+    assert_eq!(library.see_tasks(&project, &seen(0)).unwrap().len(), 1);
+}
+
+#[test]
+fn a_change_to_a_task_leaves_what_has_become_of_it_since() {
+    let place = Place::new();
+    let mut library = place.open();
+    let project = create(&mut library, "Office").project.id().clone();
+    let id = watched(&mut library, &project, "An address is used twice");
+    let shown = library.tasks(&project).unwrap().remove(0);
+    library.see_tasks(&project, &[(id.clone(), Sight::Left(0))]).unwrap();
+    // The screen still had it open when it was renamed, and the name is taken back later.
+    let named = Task { title: "Sort out the addresses".into(), ..shown.clone() };
+    library.change_task(&shown, &named).unwrap();
+    let now = library.tasks(&project).unwrap().remove(0);
+    assert_eq!((now.title.as_str(), now.state), ("Sort out the addresses", TaskState::Done));
+    library.change_task(&named, &shown).unwrap();
+    assert!(library.tasks(&project).unwrap()[0].is_done_by_design());
+    // A person opens it again, and it stays so.
+    let done = library.tasks(&project).unwrap().remove(0);
+    library.change_task(&done, &Task { state: TaskState::ToDo, ..done.clone() }).unwrap();
+    assert!(library.see_tasks(&project, &[(id, Sight::Left(0))]).unwrap().is_empty());
+    assert_eq!(library.tasks(&project).unwrap()[0].state, TaskState::ToDo);
+}
+
+#[test]
+fn what_a_task_watches_is_not_found_by_a_search_and_is_sealed_with_the_rest() {
+    let place = Place::new();
+    let mut library = place.open();
+    let Opened { mut project, document, .. } = create(&mut library, "Office");
+    let id = project.id().clone();
+    let task = watched(&mut library, &id, "kingfisher");
+    let watch = library.tasks(&id).unwrap()[0].watch.clone();
+    for words in ["duplicate", "192.0.2.44", "nexmap", "watched"] {
+        assert!(library.search(words, 5).unwrap().iter().all(|hit| hit.kind != MatchKind::Task), "{words}");
+    }
+    assert_eq!(library.search("kingfisher", 5).unwrap().len(), 1);
+    assert!(place.app_data_holds("nexmap-watch:"));
+    let _ = library.set_password(&mut project, &document, Some(PASSWORD)).unwrap();
+    assert!(!place.app_data_holds("nexmap-watch:"));
+    assert_eq!(library.tasks(&id).unwrap()[0].watch, watch);
+    assert_eq!(library.see_tasks(&id, &[(task, Sight::Left(0))]).unwrap().len(), 1);
+    assert!(!place.app_data_holds("nexmap-watch:"));
+    let _ = library.set_password(&mut project, &document, Some("another horse")).unwrap();
+    let _ = library.set_password(&mut project, &document, None).unwrap();
+    assert!(library.tasks(&id).unwrap()[0].is_done_by_design());
 }
 
 #[test]

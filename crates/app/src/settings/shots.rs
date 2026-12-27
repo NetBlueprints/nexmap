@@ -15,7 +15,7 @@ pub fn shots() -> Vec<Shot> {
             super::change(cx, |s| {
                 s.look = look;
                 s.name = "Robin".into();
-                s.motion = Motion::Less;
+                s.motion = Motion::System;
                 if unusual {
                     (s.spark, s.density, s.text) = (Spark::Orange, Density::Compact, TextSize::Large);
                     s.keys.insert("canvas::TidyUp".into(), "ctrl-shift-t".into());

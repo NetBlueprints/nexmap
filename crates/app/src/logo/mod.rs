@@ -134,6 +134,17 @@ pub(crate) fn look(
     None
 }
 
+/// The logo of an organisation that does not exist, for a sample.
+pub(crate) fn example() -> Logos {
+    const LIGHT: &[u8] = include_bytes!("../../assets/example-logo-light.svg");
+    const DARK: &[u8] = include_bytes!("../../assets/example-logo-dark.svg");
+    let take = |bytes: &[u8]| {
+        let source = nexmap_images::Source::Bytes(bytes.to_vec());
+        pictures::take(source, &Default::default()).ok().map(|(picture, _)| picture)
+    };
+    Logos { light: take(LIGHT), dark: take(DARK), organisation: "Kestrel Harbour Works".into() }
+}
+
 /// What the interface says for a logo.
 pub(crate) fn spoken(logos: &Logos) -> SharedString {
     match logos.organisation.trim() {

@@ -26,6 +26,7 @@ use crate::{
     home::pieces::{mono, quiet, segment, segments},
     intro::Look,
     keys::{CheckForUpdates, ShowNews},
+    motion::{Beat, Mark, MotionExt as _},
     overlay::{self, Dismissed},
     palette::commands::{Command, Scope},
     store::Store,
@@ -141,7 +142,7 @@ static LINES: [Line; 29] = {
         line(Pointer, What::ZoomWay, "Reverse zoom", "Scrolling up zooms out.", "direction invert natural"),
         line(Sound, What::Sound, "Sounds", "Small sounds when things connect, land or fail.", "mute audio effects silence"),
         line(Sound, What::Volume, "Volume", "", "loud quiet audio"),
-        line(Sound, What::Motion, "Motion", "Reduced, things appear in place instead of moving there.", "reduce animation accessibility system"),
+        line(Sound, What::Motion, "Motion", "Subtle has fades and colours, and nothing changes its place on the way. Off has none of it, and no blinking.", "reduce animation animations effects blinking accessibility system full subtle off"),
         line(Library, What::Name, "Your name", "Shown on this computer, and on the blueprints, PDFs, documentation and install packets you export. It is never sent anywhere.", "person author"),
         line(Library, What::Folder, "Library folder", "New projects are saved here. Choosing another moves no files.", "location path place directory"),
         line(Library, What::File, "Settings file", "Take your settings to another computer. Your name and the library folder stay here.", "export import backup save read move"),
@@ -187,6 +188,8 @@ pub struct SettingsView {
     recording: Option<Recording>,
     /// The kind of cable whose colour is being chosen.
     colouring: Option<&'static str>,
+    /// How often the example of motion was played.
+    played: usize,
     focus: FocusHandle,
     scroll: ScrollHandle,
     _events: Vec<Subscription>,
@@ -254,6 +257,7 @@ impl SettingsView {
             before: None,
             recording: None,
             colouring: None,
+            played: 0,
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
             _events: events,
@@ -585,10 +589,11 @@ impl SettingsView {
         set: fn(&mut Settings, T),
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let mark = Mark::new("mark");
         let options: Vec<_> = all
             .into_iter()
             .map(|(value, word, shown)| {
-                segment(format!("{id}-{word}"), shown, value == now, cx)
+                segment(format!("{id}-{word}"), shown, value == now, &mark, cx)
                     .px_2p5()
                     .child(shown)
                     .on_click(cx.listener(move |_, _, _, cx| {
@@ -598,12 +603,53 @@ impl SettingsView {
                     .into_any_element()
             })
             .collect();
-        segments(cx)
+        segments(&mark, cx)
             .id(id)
             .role(gpui_kit::Role::RadioGroup)
             .aria_label(label)
             .children(options)
             .into_any_element()
+    }
+
+    /// A device that is joined to another, as it goes with the choice that is on. It plays
+    /// when that changes, and when it is pressed.
+    fn render_example(&self, motion: Motion, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        const APART: f32 = 34.;
+        let (ink, spark, border) = (cx.theme().muted_foreground, cx.theme().ring, cx.theme().border);
+        let device = |colour: Hsla| div().absolute().top(px(8.)).size(px(12.)).rounded(px(3.)).bg(colour);
+        let id = |part: &str| SharedString::from(format!("{part}-{}-{}", motion.word(), self.played));
+        div()
+            .id("motion-example")
+            .debug_selector(|| "motion-example".into())
+            .role(gpui_kit::Role::Button)
+            .aria_label("Play the example")
+            .tab_index(0)
+            .cursor_pointer()
+            .relative()
+            .flex_none()
+            .w(px(78.))
+            .h(px(30.))
+            .border_1()
+            .border_color(border)
+            .rounded(cx.theme().radius)
+            .hover(|s| s.border_color(ink))
+            .focus_visible(|s| s.border_color(spark))
+            .tooltip(crate::home::pieces::tip("Play the example"))
+            .child(device(ink).left(px(9.)))
+            .child(div().absolute().left(px(21.)).top(px(13.)).h(px(2.)).w(px(APART)).bg(spark).comes(
+                id("example-link"),
+                Beat::Example,
+                |el, way| el.w(px(APART * (1. - way.left))).opacity(way.clear),
+            ))
+            .child(device(spark).left(px(21. + APART)).comes(
+                id("example-device"),
+                Beat::Example,
+                |el, way| el.left(px(21. + APART * (1. - way.left))).opacity(way.clear),
+            ))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.played += 1;
+                cx.notify();
+            }))
     }
 
     fn toggle(
@@ -753,7 +799,14 @@ impl SettingsView {
             }
             What::Motion => {
                 let all = Motion::ALL.iter().map(|m| (*m, m.word(), m.label()));
-                self.choices("motion", label, all, now.motion, |s, v| s.motion = v, cx)
+                let choices = self.choices("motion", label, all, now.motion, |s, v| s.motion = v, cx);
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(self.render_example(now.motion, cx))
+                    .child(choices)
+                    .into_any_element()
             }
             What::File => div()
                 .flex()

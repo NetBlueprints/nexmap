@@ -15,6 +15,7 @@ pub fn shots() -> Vec<Shot> {
         ("intro-7-name", Moment::Scene(3.4), full),
         ("intro-8-making", Moment::Question(0), full),
         ("intro-9-place", Moment::Question(1), full),
+        ("intro-9-motion", Moment::Question(2), full),
         ("intro-10-place-small", Moment::Question(1), (880., 600.)),
     ];
     moments

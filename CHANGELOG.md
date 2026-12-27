@@ -11,6 +11,35 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   that you have. Point at a line to see it on the drawing, and choose **Add it** to do it in one step.
 - It marks what costs nothing, such as a second power supply that only has to go in the other
   feed. It says so when nothing would help, and that one router is normal at home.
+- **You see where things come from and go**, in a tenth to a third of a second. What you add
+  settles into its place, what you delete fades, and Undo fades it in again or lets it glide back.
+  A link that you draw shows which device it will join. Gear sits down on its rails, and shakes
+  once when there is no room. The mark slides from one tab or choice to the next, and dialogs
+  come from nearby. A path that you check is followed from end to end, and figures count to their
+  new value. What you do counts at once, also in the middle of it.
+- **Choose how much moves** under **Settings**, **Sound and motion**: **Follow my system**, **Full**,
+  **Subtle**, which only fades, or **Off**, where nothing fades, moves or blinks. A small example
+  shows the difference, and **Turn motion on or off** is a command. If your computer asks for less
+  motion, the first start asks how much you want. What you chose before stays:
+  **Allow** is now called **Full**, and **Reduce** is called **Subtle**.
+- **Tour of what's new**, and **Show me** in **What's new**, go through both in a small sample.
+
+### Fixed
+
+- Moving about with hundreds of devices selected is two times as fast.
+
+## 0.6.0
+
+- **Tasks that finish themselves**: choose **Make a task** beside anything NexMap finds, in Checks,
+  Health, Rules and the suggestions for the racks. When the design has put it right, the task is
+  ticked by itself. A task says what to do, such as "Give ACC-1 and ACC-2 different
+  addresses". If the fault comes back, so does the task. What you tick or open yourself stays
+  as you left it.
+- **One task for all alike**, in the menu of a finding, counts down as you go: 4 of 6 left.
+- Devices with open tasks have a small dot, which **Views** turns off, and the inspector lists
+  their tasks. The library shows how far each task is.
+- A task that you type about a device can be watched too, when it is certainly about something
+  that NexMap has found.
 - **Put a logo on a project**: a picture for light backgrounds and one for dark, or only one of
   them, and the name of the organisation. Choose a file, drop it or paste it. PNG, JPG, WebP
   and SVG. **Logo…** is in the **…** menu of both designers. It stands on PDFs, rack drawings,

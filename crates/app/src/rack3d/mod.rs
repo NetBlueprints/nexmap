@@ -32,11 +32,11 @@ use super::{
 };
 use crate::{
     audio::{self, Sound},
+    motion::Motion,
     ui::Tone,
 };
 
 /// How long the camera takes from one view to another.
-const GLIDE: f32 = 0.62;
 /// How long after the last movement everything is drawn in full again.
 const REST: Duration = Duration::from_millis(130);
 /// Turn for each pixel the pointer moves.
@@ -299,7 +299,7 @@ impl RackDesigner {
         eye.to = to;
         eye.fits = fits;
         eye.from =
-            (!cx.reduce_motion() && eye.size.0 > 0.).then(|| (eye.now, cx.background_executor().now()));
+            (Motion::of(cx).moves() && eye.size.0 > 0.).then(|| (eye.now, cx.background_executor().now()));
         eye.moved = None;
         drop(eye);
         self.space.sliding = false;
@@ -313,7 +313,7 @@ impl RackDesigner {
         if self.space.on {
             let mut eye = self.space.eye.borrow_mut();
             if eye.fits {
-                eye.from = (!cx.reduce_motion() && eye.size.0 > 0.)
+                eye.from = (Motion::of(cx).moves() && eye.size.0 > 0.)
                     .then(|| (eye.now, cx.background_executor().now()));
             }
         } else if self.camera.borrow().auto {

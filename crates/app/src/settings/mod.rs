@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use gpui_kit::{
     App, BorrowAppContext as _, Global, Pixels, WindowAppearance,
-    base::{ReduceMotionPreference, apply_system_reduce_motion, set_reduce_motion_preference},
+    base::apply_system_reduce_motion,
     component::{Theme, ThemeMode},
     rgb,
 };
@@ -23,7 +23,7 @@ pub use values::*;
 pub(crate) use view::every_setting;
 pub use view::{SettingsEvent, SettingsView};
 
-use crate::{audio, intro::Look, store::Store};
+use crate::{audio, intro::Look, motion, store::Store};
 
 /// Where the settings are kept in the library.
 pub const SETTINGS: &str = "settings";
@@ -163,14 +163,7 @@ fn set(settings: Settings, cx: &mut App) {
         keymap::apply(&settings.keys, cx);
     }
     if first || before.motion != settings.motion {
-        // The kit reads and follows the system. Setting its flag directly would let a
-        // late answer, as Linux gives, take the place of what the person chose.
-        let preference = match settings.motion {
-            Motion::System => ReduceMotionPreference::System,
-            Motion::Less => ReduceMotionPreference::Reduce,
-            Motion::Full => ReduceMotionPreference::Allow,
-        };
-        set_reduce_motion_preference(preference, cx);
+        motion::apply(cx);
     }
     audio::with(cx, |player| {
         player.set_muted(!settings.sound);

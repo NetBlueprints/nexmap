@@ -28,17 +28,19 @@ use super::{
     dialog::{Answer, Ask, field},
     menu::{self, item},
     pieces::{
-        arrive, dot, focus_ring, framed, ghost, icon_button, key, mono, nothing, priority_tone, progress,
-        quiet, status_badge, tag_colour, tick, tip,
+        dot, focus_ring, framed, ghost, icon_button, key, mono, nothing, priority_tone, progress, quiet,
+        status_badge, tag_colour, tick, tip,
     },
     view::{DragLabel, Home, HomeEvent},
 };
 use crate::{
     assets::icon,
     logo,
+    motion::{Beat, Mark, MarkLook, MotionExt as _, dims},
     store::{Changed, Store},
     theme::Signal,
     ui::{Tone, badge, eyebrow},
+    watch,
 };
 
 /// Notes are kept this long after the last key, and whenever the field is left.
@@ -552,6 +554,7 @@ impl Drawer {
             ("tab-versions", "Versions", Tab::Versions, versions),
             ("tab-activity", "Activity", Tab::Activity, 0),
         ];
+        let mark = Mark::new("mark");
         div()
             .id("tabs")
             .role(gpui_kit::Role::TabList)
@@ -562,6 +565,7 @@ impl Drawer {
             .gap_5()
             .border_b_1()
             .border_color(cx.theme().border)
+            .child(mark.under(MarkLook::line(cx.theme().foreground)))
             .children(tabs.map(|(id, label, tab, n)| {
                 let here = self.tab == tab;
                 div()
@@ -584,17 +588,7 @@ impl Drawer {
                     .hover(|s| s.text_color(cx.theme().foreground))
                     .child(label)
                     .when(n > 0, |el| el.child(mono(grouped(n)).text_color(cx.theme().muted_foreground)))
-                    .when(here, |el| {
-                        el.child(
-                            div()
-                                .absolute()
-                                .left_0()
-                                .right_0()
-                                .bottom(px(-1.))
-                                .h(px(2.))
-                                .bg(cx.theme().foreground),
-                        )
-                    })
+                    .children(here.then(|| mark.here(id).left_0().right_0().bottom(px(-1.)).h(px(2.))))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.tab = tab;
                         this.scroll.set_offset(point(px(0.), px(0.)));
@@ -1058,6 +1052,29 @@ impl Drawer {
 
     fn render_task(&self, task: Task, clock: &Clock, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let done = task.state == TaskState::Done;
+        // When it was done has a line of its own, or it would leave no room for the name.
+        let by_design = done.then(|| watch::progress_words(&task, clock)).flatten();
+        let sign = watch::sign(&task, self.project.opened_at, clock, cx).filter(|_| by_design.is_none());
+        let below = by_design.map(|words| watch::ask(&task.id, words, Vec::new(), cx));
+        let below = below.or_else(|| {
+            let words = watch::question(&task)?;
+            let (yes, no) = (task.clone(), task.clone());
+            let done =
+                watch::answer("done", &task.id, "Done").on_click(cx.listener(move |this, _, window, cx| {
+                    let task = yes.clone();
+                    this.tell(window, cx, move |home, _, cx| home.tick(&task, cx));
+                }));
+            let keep =
+                watch::answer("keep", &task.id, "Keep").on_click(cx.listener(move |this, _, window, cx| {
+                    let task = no.clone();
+                    this.tell(window, cx, move |home, _, cx| {
+                        let after = watch::kept(&task);
+                        home.save_task(Said::quietly("Task kept"), task, after, cx);
+                    });
+                }));
+            Some(watch::ask(&task.id, words, vec![done, keep], cx))
+        });
+        let below = below.or_else(|| Some(watch::ask(&task.id, watch::says(&task)?, Vec::new(), cx)));
         let muted = cx.theme().muted_foreground;
         let spark = Signal::of(cx).spark;
         let late = !done && task.due.is_some_and(|d| d < clock.today);
@@ -1100,7 +1117,7 @@ impl Drawer {
                     )
             }
         };
-        div()
+        let row = div()
             .id(key("task", &id))
             .debug_selector(|| format!("task-{title}"))
             .group(group.clone())
@@ -1148,6 +1165,7 @@ impl Drawer {
                     )
                     .into_any_element(),
             })
+            .children(sign)
             .when_some(task.object.clone(), |el, object| {
                 let name = self.details().and_then(|d| d.about.get(&object).cloned());
                 let (project, home) = (task.project.clone(), self.home.clone());
@@ -1192,7 +1210,8 @@ impl Drawer {
             .child(
                 icon_button(key("task-more", &id), Icon::More, "More")
                     .dropdown_menu_with_anchor(Anchor::TopRight, more),
-            )
+            );
+        div().flex().flex_col().child(row).children(below.map(|line| line.pl(px(38.)).pb_2()))
     }
 
     fn render_versions(&self, project: &Project, cx: &mut Context<Self>) -> AnyElement {
@@ -1473,11 +1492,9 @@ impl Render for Drawer {
                             })),
                     ),
             )
-            .with_animation(
-                "drawer-arrives",
-                Animation::new(Duration::from_millis(320)).with_easing(arrive),
-                move |el, t| el.right(px(-48. * (1. - t))).opacity(t),
-            );
+            // It comes from the side of the window that it belongs to.
+            .comes("drawer-arrives", Beat::Open, |el, way| el.right(px(-8. * way.left)).opacity(way.clear))
+            .card();
         let home = self.home.clone();
         div()
             .track_focus(&self.focus)
@@ -1485,7 +1502,7 @@ impl Render for Drawer {
             .absolute()
             .inset_0()
             .occlude()
-            .bg(cx.theme().overlay)
+            .child(dims("drawer-dims", cx))
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                 let home = home.clone();
                 window.defer(cx, move |window, cx| {

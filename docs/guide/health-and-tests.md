@@ -57,6 +57,8 @@ Some of the [ready-made designs](examples.md) show the range: **Three-tier appli
 > [!TIP]
 > A low score is not always bad. A home network with one router will have single points of failure, and that is fine. The score helps to compare two designs, and to see whether a change made things better.
 
+**Make a task** beside a risk puts it on the list of the project, and [NexMap ticks it](tasks.md#make-a-task-of-what-nexmap-finds) once it is gone.
+
 ### If one cable fails, can these still talk?
 
 At the right of Health, choose two devices. NexMap counts the paths between them that share no link.

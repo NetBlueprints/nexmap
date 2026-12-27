@@ -31,6 +31,7 @@ use super::{
 };
 use crate::{
     assets::icon,
+    motion::Motion,
     theme::{MONO, Signal},
     tour::marked,
     ui::{Tone, eyebrow},
@@ -159,7 +160,10 @@ impl Canvas {
                     .selected(self.blueprint)
                     .toggled(self.blueprint),
             )
-            .child(self.act("tidy", Icon::Tidy, "Tidy up", Box::new(TidyUp)).disabled(testing))
+            .child(marked(
+                "tidy",
+                self.act("tidy", Icon::Tidy, "Tidy up", Box::new(TidyUp)).disabled(testing),
+            ))
             .when(!self.session.read(cx).document().locations.is_empty(), |el| {
                 el.child(self.act("sites", Icon::Location, "Overview of sites", Box::new(ShowSites)))
             })
@@ -532,12 +536,12 @@ impl Canvas {
                             let this = this.clone();
                             move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
                                 let _ = this.update(cx, |this, cx| {
-                                    let still = cx.reduce_motion();
+                                    let motion = Motion::of(cx);
                                     if let Some(stress) = &mut this.stress {
                                         stress.set_target(
                                             target.clone(),
                                             &this.scene,
-                                            still,
+                                            motion,
                                             cx.background_executor().now(),
                                         );
                                     }
@@ -566,9 +570,9 @@ impl Canvas {
             )
             .child(Button::new("restore").ghost().small().label("Restore all").disabled(untouched).on_click(
                 cx.listener(|this, _, _, cx| {
-                    let still = cx.reduce_motion();
+                    let motion = Motion::of(cx);
                     if let Some(stress) = &mut this.stress {
-                        stress.reset(&this.scene, still, cx.background_executor().now());
+                        stress.reset(&this.scene, motion, cx.background_executor().now());
                         crate::audio::play(crate::audio::Sound::Recover, cx);
                     }
                     cx.notify();

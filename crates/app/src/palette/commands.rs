@@ -128,9 +128,10 @@ commands! {
         "Read settings from a file" Settings Nothing "import preferences" => k::ReadSettings;
         "Change between light and dark" ThemeDark Nothing "theme mode appearance" => k::ToggleTheme;
         "Turn sound on or off" Sound Nothing "mute volume audio" => k::ToggleSound;
+        "Turn motion on or off" Play Nothing "animations animation effects moving fade reduce calm still accessibility" => k::ToggleMotion;
         "Full screen" Maximise Nothing "window" => k::ToggleFullScreen;
         "Take the tour" Star Nothing "learn tutorial help first steps welcome show me around onboarding" => k::TakeTour;
-        "Tour of what's new" Star Nothing "learn tutorial help changes version what helps most" => k::TourNews;
+        "Tour of what's new" Star Nothing "learn tutorial help changes version motion animations what helps most" => k::TourNews;
         "Read the guide" External Nothing "manual documentation help how to browser website" => k::ReadGuide;
         "Keyboard shortcuts" Keyboard Nothing "keys help cheat sheet hotkeys" => k::ShowShortcuts;
         "Glossary" Docs Nothing "help words meaning terms dictionary" => k::ShowGlossary;

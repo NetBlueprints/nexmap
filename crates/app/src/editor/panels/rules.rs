@@ -27,6 +27,7 @@ use crate::{
         review::Ask,
     },
     ui::{Tone, badge, eyebrow},
+    watch::{self, Wish},
 };
 
 pub struct State {
@@ -150,6 +151,14 @@ impl Panel {
                                 })),
                         )
                     })
+                    .children(broken.and_then(|broken| {
+                        let index = self.tasks.as_ref()?.read(cx).index().clone();
+                        let button_id = ElementId::Name(format!("task-{id}").into());
+                        let (about, made) = (broken.clone(), index.for_rule(&id));
+                        let session = self.session.clone();
+                        let wish = move |cx: &App| Wish::of_rule(session.read(cx).document(), &about);
+                        watch::button(self.tasks.as_ref(), button_id, &label, made, wish, cx)
+                    }))
                     .children(broken.map(|_| {
                         let ask = Ask::Rule(id.clone());
                         Button::new(ElementId::Name(format!("fix-{id}").into()))

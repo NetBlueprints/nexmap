@@ -2,7 +2,7 @@
 
 use gpui_kit::{
     component::{
-        ActiveTheme as _, Disableable as _,
+        ActiveTheme as _,
         button::{Button, ButtonVariants as _},
         checkbox::Checkbox,
         input::{Input, InputEvent, InputState},
@@ -21,6 +21,7 @@ use super::{
 use crate::{
     assets::icon,
     audio::{self, Sound},
+    motion,
     project::Project,
     store::Store,
     ui::Tone,
@@ -291,10 +292,7 @@ impl Render for PasswordWindow {
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(PasswordEvent::Close))),
             )
             .children(verb.map(|verb| {
-                let button = Button::new("password-submit")
-                    .label(verb)
-                    .loading(self.busy)
-                    .disabled(self.busy)
+                let button = motion::at_work(Button::new("password-submit"), verb, self.busy, cx)
                     .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx)));
                 if self.page == Page::Remove {
                     button.danger().bg(rgb(0xe11d48)).text_color(rgb(0xffffff))

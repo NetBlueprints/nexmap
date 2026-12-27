@@ -36,6 +36,7 @@ actions!(
         CheckForUpdates,
         ReportProblem,
         ToggleSound,
+        ToggleMotion,
         ToggleTheme,
         ToggleFullScreen,
         Minimise,

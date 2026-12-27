@@ -6,6 +6,8 @@ use std::{
 use gpui_kit::{App, DevicePixels, RenderImage, SvgRenderer, SvgSize, Window, size};
 use nexmap_art::{Detail, Line, Look, Material, Theme, VIEW, model, model_svg};
 
+use crate::motion;
+
 /// Widths, in physical pixels, that models are drawn at. A model is shown from
 /// the next size up, so it is only ever scaled down, and slightly.
 const SIZES: [u32; 11] = [16, 24, 32, 48, 64, 96, 128, 192, 256, 384, 512];
@@ -72,7 +74,7 @@ impl Sprites {
             return Some(image.clone());
         }
         // A frame is wanted until the drawing is back.
-        window.request_animation_frame();
+        motion::once_more(window);
         if self.asked.insert(key) {
             let (inbox, finish, renderer) = (self.inbox.clone(), self.finish, cx.svg_renderer());
             cx.background_executor()

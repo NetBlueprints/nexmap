@@ -26,6 +26,7 @@ use crate::{
     search::{self, Item},
     sides,
     vault::{Envelope, Keyring},
+    watch,
 };
 
 /// Largest cover picture, in bytes.
@@ -992,6 +993,7 @@ pub(crate) fn index_details(conn: &Connection, project: &Id) -> Result<()> {
         let mut rows = tasks.query([key])?;
         while let Some(r) = rows.next()? {
             if let (Some(title), Some(notes)) = (text(r.get(1)?), text(r.get(2)?)) {
+                let (notes, _) = watch::split(notes);
                 items.push(Item::new(MatchKind::Task, Some(&id(r, 0)?), &title, notes.lines()));
             }
         }

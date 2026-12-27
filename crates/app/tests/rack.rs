@@ -1020,3 +1020,53 @@ fn the_bar_follows_the_window_at_once(cx: &mut TestAppContext) {
     let save = cx.debug_bounds("rack-save").unwrap().right();
     assert!(save <= px(880.), "{save}");
 }
+
+/// How many frames are asked for without any time going by. A movement never stops then.
+fn asked(cx: &mut VisualTestContext) -> usize {
+    for n in 0..12 {
+        cx.run_until_parked();
+        if cx.update(|window, cx| window.simulate_next_frame(cx)) == 0 {
+            return n;
+        }
+    }
+    12
+}
+
+#[gpui_kit::test]
+fn gear_can_be_taken_up_again_while_it_is_still_sliding(cx: &mut TestAppContext) {
+    let (session, view, _, cx) = open(design(), cx);
+    cx.update(|_, cx| cx.set_reduce_motion(false));
+    let (from, to) = (unit(&view, "r1", 5, cx), unit(&view, "r1", 8, cx));
+    drag(cx, from, to);
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+    settle(cx);
+    // It is there from the first moment, and only its picture is on the way.
+    assert_eq!(slot(&session, "srv", cx), ("r1".into(), 8));
+    assert!(asked(cx) >= 12, "its picture slides");
+    let next = unit(&view, "r1", 2, cx);
+    drag(cx, to, next);
+    drop_at(cx, next);
+    assert_eq!(slot(&session, "srv", cx), ("r1".into(), 2));
+    cx.executor().advance_clock(std::time::Duration::from_secs(1));
+    settle(cx);
+    assert!(asked(cx) < 3, "and then it rests");
+}
+
+#[gpui_kit::test]
+fn a_refusal_shakes_once_and_is_said_in_words(cx: &mut TestAppContext) {
+    let mut document = Document::new("Test");
+    document.racks.insert(Rack { id: "r1".into(), ..Rack::new("r1", 4) });
+    device(&mut document, "sw", "sw-24", "r1", 2);
+    let (_, view, _, cx) = open(document, cx);
+    cx.update(|_, cx| cx.set_reduce_motion(false));
+    view.update(cx, |v, cx| v.pick_gear("server-4u", cx));
+    let at = unit(&view, "r1", 3, cx);
+    cx.simulate_mouse_move(at, None, Modifiers::default());
+    cx.simulate_click(at, Modifiers::default());
+    assert!(asked(cx) >= 12);
+    let words = view.read_with(cx, |v, _| v.notice_words()).unwrap_or_default();
+    assert!(!words.is_empty());
+    cx.executor().advance_clock(std::time::Duration::from_millis(400));
+    settle(cx);
+    assert!(asked(cx) < 3);
+}

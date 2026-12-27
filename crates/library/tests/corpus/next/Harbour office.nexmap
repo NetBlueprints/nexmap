@@ -2,7 +2,7 @@
   "schemaVersion": 11,
   "minReader": 8,
   "madeWith": "nexmap-desktop",
-  "appVersion": "0.5.0",
+  "appVersion": "0.5.1",
   "project": {
     "id": "project-harbour-office",
     "name": "Harbour office",

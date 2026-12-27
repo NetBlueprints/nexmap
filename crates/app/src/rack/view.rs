@@ -40,12 +40,15 @@ use super::{
     paint::{Ghost, Lit, Traced},
     rooms::{Later, Renaming},
     schedules::Table,
+    slides::Slides,
 };
 use crate::{
     audio::{self, Sound},
     editor::{Event, Session, Viewport},
     helps::{Helps, HelpsEvent, Proposed},
+    motion::Motion,
     ui::Tone,
+    watch::{Note, Watcher},
 };
 
 /// Something the rest of the app takes care of.
@@ -222,6 +225,12 @@ pub struct RackDesigner {
     pub(super) save_note: Option<(Tone, SharedString)>,
     pub(super) floor: Rc<Floor>,
     pub(super) work: Option<Rc<Work>>,
+    /// The state of the design that was worked out last.
+    thought_of: Option<u64>,
+    /// The tasks that go with the design.
+    pub(super) tasks: Option<Entity<Watcher>>,
+    /// The word about a task that was just made or done.
+    pub(super) task_note: Option<Entity<Note>>,
     thinking: Task<()>,
 
     pub(super) camera: Rc<RefCell<Camera>>,
@@ -290,6 +299,8 @@ pub struct RackDesigner {
     /// What would help most, and the change it shows on the racks.
     pub(crate) helps: Entity<Helps>,
     pub(super) proposed: Option<Arc<Proposed>>,
+    /// Gear on the last bit of its way.
+    pub(super) slides: Slides,
     pub(super) lens: Lens,
     pub(super) names: bool,
     pub(super) cables: bool,
@@ -386,6 +397,9 @@ impl RackDesigner {
             session,
             floor,
             work: None,
+            thought_of: None,
+            tasks: None,
+            task_note: None,
             thinking: Task::ready(()),
             camera: Rc::new(RefCell::new(Camera {
                 view: Viewport::default(),
@@ -433,6 +447,7 @@ impl RackDesigner {
             failure: None,
             helps,
             proposed: None,
+            slides: Slides::default(),
             lens: Lens::Material,
             names: true,
             cables: true,
@@ -521,7 +536,11 @@ impl RackDesigner {
         let before = self.floor.racks.clone();
         let areas: Vec<_> = self.floor.row.areas.iter().map(|a| a.place.clone()).collect();
         self.shown = self.keep_shown(&areas, self.session.read(cx).document());
-        self.floor = Rc::new(self.arrange(cx));
+        let floor = Rc::new(self.arrange(cx));
+        if !self.space.on {
+            self.slides.follow(&self.floor, &floor, self.side, cx.background_executor().now());
+        }
+        self.floor = floor;
         let there = |id: &Id| self.floor.document.racks.contains(id.as_str());
         self.picked.retain(there);
         self.faces.borrow_mut().tidy(&self.floor.document);
@@ -603,7 +622,9 @@ impl RackDesigner {
     /// Works out the analysis, the cable paths and any open list on another
     /// thread. A newer change replaces an older one still being worked on.
     pub(super) fn think(&mut self, cx: &mut Context<Self>) {
-        let document = self.document().clone();
+        let editor = self.session.read(cx).editor();
+        let (document, about) = (editor.document().clone(), editor.revision());
+        self.thought_of = None;
         let rack = self.rack.clone();
         let (schedule, unit, only) = (self.schedule, self.unit, self.listed);
         let (scope, shown) = (self.scope(), self.closed_now());
@@ -616,10 +637,29 @@ impl RackDesigner {
             let (work, table) = work.await;
             let _ = this.update(cx, |this, cx| {
                 this.work = Some(Rc::new(work));
+                this.thought_of = Some(about);
                 this.table = table.map(Rc::new);
                 cx.notify();
             });
         });
+    }
+
+    /// The state of the design that everything here is about. `None` while it is worked out.
+    pub fn thought_of(&self) -> Option<u64> {
+        self.thought_of
+    }
+
+    /// What was worked out about one state of the design, if that is the latest.
+    pub fn found_at(&self, revision: u64) -> Option<Rc<Work>> {
+        self.work.clone().filter(|_| self.thought_of == Some(revision))
+    }
+
+    /// Shows which suggestions are in a task, and the tasks of a device.
+    pub fn follow_tasks(&mut self, tasks: Entity<Watcher>, cx: &mut Context<Self>) {
+        self._events.push(cx.observe(&tasks, |_, _, cx| cx.notify()));
+        self.task_note = Some(cx.new(|cx| Note::new(&tasks, cx)));
+        self.tasks = Some(tasks);
+        cx.notify();
     }
 
     /// What the lists cover.
@@ -861,7 +901,7 @@ impl RackDesigner {
         let mut camera = self.camera.borrow_mut();
         camera.auto = true;
         camera.glide = None;
-        if !cx.reduce_motion() && camera.bounds.size.width > px(0.) {
+        if Motion::of(cx).moves() && camera.bounds.size.width > px(0.) {
             let view = camera.view;
             camera.glide = Some((view, view, cx.background_executor().now()));
         }
@@ -1138,10 +1178,12 @@ impl RackDesigner {
         let Some(ghost) = placing.ghosts.first().cloned() else { return false };
         if !ghost.fits {
             let why = ghost.reason.clone().unwrap_or_else(|| ghost.label.clone());
+            self.slides.refuse(placing.ghosts, cx.background_executor().now());
             self.refuse(why, cx);
             return false;
         }
         let Some(rack) = self.floor.racks.get(ghost.rack).cloned() else { return false };
+        self.slides.put_down = true;
         let done = match &placing.what {
             What::Gear(gear) => self.attempt(&format!("Add {}", gear.label.to_lowercase()), cx, |d| {
                 mount_new(d, gear, rack.as_str(), &ghost.slot)
@@ -1152,6 +1194,7 @@ impl RackDesigner {
                     d.rack_id.as_ref() == Some(&rack) && Slot::of(d) == ghost.slot && d.ru.is_some()
                 });
                 if same {
+                    self.slides.put_down = false;
                     return false;
                 }
                 self.attempt("Move", cx, |d| {
@@ -1159,7 +1202,10 @@ impl RackDesigner {
                 })
             }
         };
-        let Some(id) = done else { return false };
+        let Some(id) = done else {
+            self.slides.put_down = false;
+            return false;
+        };
         audio::play(Sound::Place, cx);
         if matches!(placing.what, What::Gear(_)) {
             self.edited(cx);

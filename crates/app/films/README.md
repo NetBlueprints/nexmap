@@ -19,6 +19,8 @@ This makes every film in dark and in light. For one of them, `--only 1-first-net
 | `--stills 0.5` | A picture for each half second, and no film |
 | `--draft` | A quick MP4 only |
 | `--names` | What there is to point at where the film ends |
+| `--as-it-is` | Nothing sudden is made softer than the app shows it, to judge its motion |
+| `--motion subtle` | Another choice for motion than Full: `subtle` or `off` |
 | `--keep` | The frames without loss too, to try encoders on |
 
 For each film there are `NAME-dark` and `NAME-light` as `.mp4` (H.264), `.webm` (AV1) and `.webp` (the still picture), a picture for each step, `NAME-dark.cover.webp` for the guide on GitHub, and `NAME.vtt` and `NAME.json` with its words. The number at the front of a script only puts it in order.
@@ -47,7 +49,7 @@ A line is one step. `#` begins a note.
 | `copy TEXT` | Puts text on the clipboard, as if it was copied elsewhere. ` / ` begins a new line. |
 | `wait 0.5` | Seconds |
 | `poster` | This moment is the still picture |
-| `check links 5` | Stops when there are not so many `devices`, `links`, `subnets`, `addresses`, `racks`, `racked` devices, `cables`, `modules`, `parts` or `failed` devices |
+| `check links 5` | Stops when there are not so many `devices`, `links`, `subnets`, `addresses`, `racks`, `racked` devices, `cables`, `modules`, `parts`, `failed` devices or open `tasks` |
 
 A target is one of these. Add ` + 0,40` to any of them for so many pixels to the right and down.
 

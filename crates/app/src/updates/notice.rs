@@ -1,7 +1,5 @@
 //! What the main window says about new versions, and what it does when asked to.
 
-use std::time::Duration;
-
 use gpui_kit::{
     component::{
         ActiveTheme as _, Sizable as _, WindowExt as _,
@@ -17,8 +15,9 @@ use nexmap_update::DOWNLOADS;
 use super::{Notice, UpdatesEvent, UpdatesView, WhatsNew, WhatsNewEvent, existing, of};
 use crate::{
     help::HelpPage,
-    home::pieces::{KitScale, arrive, dot, framed, icon_button, quiet},
+    home::pieces::{KitScale, dot, framed, icon_button, quiet},
     keys::CheckForUpdates,
+    motion::{self, Beat, MotionExt as _},
     project::Project,
     report::{Facts, Report},
     shell::Shell,
@@ -307,11 +306,9 @@ impl Shell {
                     .child(quiet(text, cx).mt_1().line_height(relative(1.5)))
                     .child(div().mt_3().flex().items_center().gap_2().children(actions)),
             )
-            .with_animation(
-                "notice-arrives",
-                Animation::new(Duration::from_millis(320)).with_easing(arrive),
-                |el, t| el.opacity(t).mt(px(10. * (1. - t))),
-            );
+            .comes("notice-arrives", Beat::Open, |el, way| {
+                motion::clear(el, way.clear).mt(px(6. * way.left))
+            });
         Some(
             div()
                 .absolute()

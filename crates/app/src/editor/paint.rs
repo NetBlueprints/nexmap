@@ -25,6 +25,7 @@ use nexmap_plan::{
 use super::{
     analysis::RuleMarks,
     ink::Ink,
+    moves::Marks,
     notes,
     pictures::{self, Pictures, Shown},
     scene::{LABEL_HEIGHT, LETTER, Node, Plane, Scene, Wire, Zone, along, widen},
@@ -61,6 +62,8 @@ pub struct Overlay {
     pub stress: Option<Stress>,
     pub route: Option<Rc<Reach>>,
     pub marks: Rc<RuleMarks>,
+    /// Devices with tasks that are not done.
+    pub tasked: Rc<HashSet<Id>>,
     /// Things to ring, with the colour of their status: added, changed.
     pub changed: Option<Rc<HashMap<Id, Hsla>>>,
     /// A change that is proposed: what would be new, and what it would keep going.
@@ -87,6 +90,54 @@ pub struct Look {
     pub editing: Option<Id>,
     pub overlay: Overlay,
     pub blueprint: bool,
+    /// On their way in, and drawn over this by [`paint_layer`].
+    pub hidden: Rc<HashSet<Id>>,
+    /// Links on their way from the first device to the second, and how much of them there is.
+    pub grows: Option<(Rc<HashSet<Id>>, f32)>,
+    /// How much of the drawing is veiled.
+    pub veiled: f32,
+    pub marks: Marks,
+}
+
+impl Look {
+    /// How much of a link of the path that is shown has been followed, 0 to 1.
+    fn followed(&self, place: usize, links: usize) -> f32 {
+        (links as f32 - self.marks.ahead - place as f32).clamp(0., 1.)
+    }
+
+    /// How much a device is dimmed, for what it is that the drawing says now.
+    fn faint(&self, id: &Id) -> f32 {
+        let overlay = &self.overlay;
+        if let Some(stress) = &overlay.stress {
+            return stress.dark.get(id).copied().unwrap_or(0.) * 0.66;
+        }
+        if let Some(route) = &overlay.route
+            && !route.hops.is_empty()
+        {
+            return if self.hop(route, id).is_some() { 0. } else { 0.62 };
+        }
+        if let Some(shown) = &overlay.proposed {
+            let lit = shown.saved.contains(id) || shown.about.contains(id);
+            return if lit || shown.links.iter().any(|(a, b)| a == id || b == id) { 0. } else { 0.62 };
+        }
+        if let Some(picked) = &overlay.picked {
+            return if picked.devices.contains(id) { 0. } else { 0.78 };
+        }
+        0.
+    }
+
+    /// The place of a device on the path, once it has been reached.
+    fn hop(&self, route: &Reach, id: &Id) -> Option<usize> {
+        let at = route.hops.iter().position(|h| h.device == *id)?;
+        (at == 0 || self.followed(at - 1, route.links.len()) >= 1.).then_some(at)
+    }
+}
+
+/// Part of a drawing by itself, over the rest.
+pub struct Part {
+    pub only: Rc<HashSet<Id>>,
+    /// The size of devices, where 1 is their own.
+    pub scale: f32,
 }
 
 /// The colours of the page being drawn on.
@@ -432,31 +483,14 @@ pub fn paint(
             padlock(&mut pen, area.inset(px(6.)), px(16.), paper.muted, cx);
         }
     }
-    for zone in scene.zones.iter().filter(|z| widen(z.area, 4.).intersects(&visible)) {
+    let here = |id: &Id| !look.hidden.contains(id);
+    for zone in scene.zones.iter().filter(|z| widen(z.area, 4.).intersects(&visible) && here(&z.id)) {
         paint_zone(&mut pen, zone, look, paper, cx);
     }
 
-    let faint = |id: &Id| -> f32 {
-        let overlay = &look.overlay;
-        if let Some(stress) = &overlay.stress {
-            return stress.dark.get(id).copied().unwrap_or(0.) * 0.66;
-        }
-        if let Some(route) = &overlay.route
-            && !route.hops.is_empty()
-        {
-            return if route.hops.iter().any(|h| h.device == *id) { 0. } else { 0.62 };
-        }
-        if let Some(shown) = &overlay.proposed {
-            let lit = shown.saved.contains(id) || shown.about.contains(id);
-            return if lit || shown.links.iter().any(|(a, b)| a == id || b == id) { 0. } else { 0.62 };
-        }
-        if let Some(picked) = &overlay.picked {
-            return if picked.devices.contains(id) { 0. } else { 0.78 };
-        }
-        0.
-    };
+    let faint = |id: &Id| look.faint(id);
 
-    paint_wires(&mut pen, look, &visible, paper, cx);
+    paint_wires(&mut pen, look, None, &visible, paper, cx);
 
     if let Some(shown) = &look.overlay.proposed {
         paint_proposed(&mut pen, shown, scene, sprites, paper, cx);
@@ -490,7 +524,7 @@ pub fn paint(
             .nodes
             .iter()
             .filter(on_screen)
-            .filter(|n| !marked(n))
+            .filter(|n| !marked(n) && here(&n.id))
             .map(|n| (n.art, pen.rect(n.tile)))
             .collect();
         let window = &mut *pen.window;
@@ -505,41 +539,18 @@ pub fn paint(
             }
         });
     }
-    for node in scene.nodes.iter().filter(on_screen).filter(|n| !together || marked(n)) {
-        let area = pen.rect(node.tile);
-        let chosen = look.selection.contains(&node.id);
-        let tag = look.overlay.colour.as_ref().and_then(|c| c.devices.get(&node.id));
-        if let Some(tag) = tag {
-            plate(&mut pen, tag, area, paper);
-        }
-        if look.overlay.proposed.as_ref().is_some_and(|p| p.saved.contains(&node.id)) {
-            let around = area.dilate(px(3.));
-            pen.window.paint_quad(fill(around, paper.good.opacity(0.14)).corner_radii(px(5.)));
-            pen.window.paint_quad(outline(around, paper.good, BorderStyle::Solid).corner_radii(px(5.)));
-        }
-        ring(&mut pen, node, look, paper);
-        match sprites.get(node.art, area.size.width.into(), pen.window, cx) {
-            Some(image) => {
-                let _ = pen.window.paint_image(area, area, Corners::default(), image, 0, false);
-            }
-            None => pen.window.paint_quad(fill(area.inset(area.size.width * 0.2), paper.muted)),
-        }
-        let veil = faint(&node.id);
-        if veil > 0. {
-            pen.window.paint_quad(fill(area.dilate(px(1.)), paper.page.opacity(veil)));
-        }
-        if named {
-            words(&mut pen, node, area, tag, look, paper, 1. - veil * 0.7, cx);
-        }
-        marks(&mut pen, node, area, chosen, look, paper, cx);
+    for node in scene.nodes.iter().filter(on_screen).filter(|n| (!together || marked(n)) && here(&n.id)) {
+        paint_node(&mut pen, node, 1., look, sprites, paper, cx);
     }
     if named && look.overlay.stress.is_none() {
         rule_marks(&mut pen, look, &visible, paper, &faint);
+        task_marks(&mut pen, look, &visible, paper, &faint);
     }
 
     for card in scene.cards.iter().filter(|c| !c.picture) {
         if let Some(object) = look.document.objects.get(card.id.as_str())
             && (card.points_at.is_some() || card.area.intersects(&visible))
+            && here(&card.id)
         {
             let chosen = look.selection.contains(&card.id);
             paint_note(
@@ -554,8 +565,25 @@ pub fn paint(
         }
     }
 
+    if let Some(ring) = look.marks.ring.filter(|_| look.cursor.is_some() && scene.plane == Plane::Flat) {
+        let ring = pen.rect(ring);
+        keyboard_ring(&mut pen, ring, paper);
+    }
+    if let Some((id, clear, left)) = &look.marks.joins
+        && let Some(node) = scene.node(id)
+    {
+        // Says which device the link will hold on to when the button is let go.
+        let area = pen.rect(node.tile).dilate(px(3. + 8. * left));
+        let line = paper.spark.opacity(*clear);
+        pen.window.paint_quad(fill(area, line.opacity(0.1)).corner_radii(px(7.)));
+        pen.window
+            .paint_quad(outline(area, line, BorderStyle::Solid).corner_radii(px(7.)).border_widths(px(2.)));
+    }
     if paper.blueprint {
         sheet(&mut pen, look, paper, cx);
+    }
+    if look.veiled > 0. {
+        pen.window.paint_layer(|window| window.paint_quad(fill(bounds, paper.page.opacity(look.veiled))));
     }
     for guide in &look.guides {
         paint_guide(&mut pen, scene.plane, guide, paper.spark);
@@ -579,6 +607,82 @@ pub fn paint(
         pen.polygon(&look.lasso, paper.spark.opacity(0.08));
         pen.line(&look.lasso, 1.5, Dash::Dashed, paper.spark);
     }
+}
+
+/// Draws a few things of a design by themselves, as they come or go. The element around it
+/// says how clearly.
+pub fn paint_layer(
+    look: &Look,
+    part: &Part,
+    sprites: &mut Sprites,
+    bounds: Bounds<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let paper = Paper::of(look.blueprint, cx);
+    let scene = &*look.scene;
+    let visible = look.viewport.visible(bounds.size.width.into(), bounds.size.height.into());
+    let mut pen = Pen { bounds, view: look.viewport, window };
+    for zone in scene.zones.iter().filter(|z| part.only.contains(&z.id)) {
+        paint_zone(&mut pen, zone, look, paper, cx);
+    }
+    paint_wires(&mut pen, look, Some(part), &visible, paper, cx);
+    // The devices at the other ends too, or the links would lie over them until all is there.
+    let ends: HashSet<usize> =
+        scene.wires.iter().filter(|w| part.only.contains(&w.id)).flat_map(|w| [w.from, w.to]).collect();
+    for (i, node) in scene.nodes.iter().enumerate().filter(|(_, n)| n.covers().intersects(&visible)) {
+        let own = part.only.contains(&node.id);
+        if own || ends.contains(&i) {
+            paint_node(&mut pen, node, if own { part.scale } else { 1. }, look, sprites, paper, cx);
+        }
+    }
+    for card in scene.cards.iter().filter(|c| part.only.contains(&c.id)) {
+        if let Some(object) = look.document.objects.get(card.id.as_str()) {
+            let (chosen, editing) =
+                (look.selection.contains(&card.id), look.editing.as_ref() == Some(&card.id));
+            paint_note(&mut pen, card, &object.content, chosen, editing, paper, cx);
+        }
+    }
+}
+
+/// A device with its ring, its name and its signs.
+fn paint_node(
+    pen: &mut Pen,
+    node: &Node,
+    scale: f32,
+    look: &Look,
+    sprites: &mut Sprites,
+    paper: Paper,
+    cx: &mut App,
+) {
+    let area = pen.rect(node.tile);
+    let chosen = look.selection.contains(&node.id);
+    let tag = look.overlay.colour.as_ref().and_then(|c| c.devices.get(&node.id));
+    if let Some(tag) = tag {
+        plate(pen, tag, area, paper);
+    }
+    if look.overlay.proposed.as_ref().is_some_and(|p| p.saved.contains(&node.id)) {
+        let around = area.dilate(px(3.));
+        pen.window.paint_quad(fill(around, paper.good.opacity(0.14)).corner_radii(px(5.)));
+        pen.window.paint_quad(outline(around, paper.good, BorderStyle::Solid).corner_radii(px(5.)));
+    }
+    ring(pen, node, look, paper);
+    let model = area.inset(area.size.width * ((1. - scale) / 2.));
+    // The picture for its full size, so that nothing has to be drawn on the way there.
+    match sprites.get(node.art, area.size.width.into(), pen.window, cx) {
+        Some(image) => {
+            let _ = pen.window.paint_image(model, model, Corners::default(), image, 0, false);
+        }
+        None => pen.window.paint_quad(fill(model.inset(area.size.width * 0.2), paper.muted)),
+    }
+    let veil = look.faint(&node.id);
+    if veil > 0. {
+        pen.window.paint_quad(fill(area.dilate(px(1.)), paper.page.opacity(veil)));
+    }
+    if pen.view.scale >= NAME_SCALE {
+        words(pen, node, area, tag, look, paper, 1. - veil * 0.7, cx);
+    }
+    marks(pen, node, area, chosen, look, paper, cx);
 }
 
 /// What a proposed change would add, in dashes: it is not there yet. The devices are drawn over
@@ -629,17 +733,41 @@ fn paint_proposed(
     }
 }
 
-fn paint_wires(pen: &mut Pen, look: &Look, visible: &Rect, paper: Paper, cx: &mut App) {
+/// The first part of a path, as long as this share of it.
+pub fn first_part(path: &[Point], share: f64) -> Vec<Point> {
+    let length = |p: &[Point]| (p[0].x - p[1].x).hypot(p[0].y - p[1].y);
+    let mut left = path.windows(2).map(length).sum::<f64>() * share.clamp(0., 1.);
+    let mut out: Vec<Point> = path.first().copied().into_iter().collect();
+    for leg in path.windows(2) {
+        let long = length(leg);
+        if left < long {
+            let t = left / long;
+            out.push(Point {
+                x: leg[0].x + (leg[1].x - leg[0].x) * t,
+                y: leg[0].y + (leg[1].y - leg[0].y) * t,
+            });
+            break;
+        }
+        out.push(leg[1]);
+        left -= long;
+    }
+    out
+}
+
+/// Draws the links: those that are not hidden, or, for a part, only its own.
+fn paint_wires(pen: &mut Pen, look: &Look, part: Option<&Part>, visible: &Rect, paper: Paper, cx: &mut App) {
     let (scene, overlay) = (&*look.scene, &look.overlay);
     let zoom = look.viewport.scale;
     let thick = (zoom as f32).clamp(0.6, 2.);
-    let route: HashSet<&Id> = overlay.route.iter().flat_map(|r| &r.links).collect();
+    let route: HashMap<&Id, usize> =
+        overlay.route.iter().flat_map(|r| &r.links).enumerate().map(|(i, id)| (id, i)).collect();
     let layer = |wire: &Wire| {
         if look.selection.contains(&wire.id) {
             return Layer::Chosen;
         }
         if !route.is_empty() {
-            return if route.contains(&wire.id) { Layer::Route } else { Layer::Faint };
+            let followed = route.get(&wire.id).is_some_and(|at| look.followed(*at, route.len()) >= 1.);
+            return if followed { Layer::Route } else { Layer::Faint };
         }
         if let Some(stress) = &overlay.stress {
             return match () {
@@ -654,7 +782,17 @@ fn paint_wires(pen: &mut Pen, look: &Look, visible: &Rect, paper: Paper, cx: &mu
         if look.hovered.as_ref() == Some(&wire.id) { Layer::Hovered } else { Layer::Plain }
     };
 
-    let drawn = || scene.wires.iter().enumerate().filter(|(_, w)| w.area.intersects(visible));
+    let here = |id: &Id| part.map_or_else(|| !look.hidden.contains(id), |part| part.only.contains(id));
+    let drawn = || scene.wires.iter().enumerate().filter(|(_, w)| w.area.intersects(visible) && here(&w.id));
+    if let Some((ids, share)) = &look.grows {
+        // Its colours and names come with the whole of it.
+        for wire in scene.wires.iter().filter(|w| ids.contains(&w.id)) {
+            let ink = if look.selection.contains(&wire.id) { paper.spark } else { paper.muted };
+            let ink = wire.ink.map_or(ink, |own| paper.tint(own));
+            let path = first_part(&wire.path, (*share).into());
+            pen.line(&path, wire.width as f32 * thick + 0.6, Dash::Solid, ink);
+        }
+    }
     let mut strokes: BTreeMap<Stroke, Vec<&[Point]>> = BTreeMap::new();
     let mut heads = Vec::new();
     for (_, wire) in drawn() {
@@ -722,6 +860,23 @@ fn paint_wires(pen: &mut Pen, look: &Look, visible: &Rect, paper: Paper, cx: &mu
     }
     for ((tip, behind), stroke) in heads {
         arrow(pen, tip, behind, stroke.width as f32 / 100., colour(&stroke));
+    }
+    if look.marks.ahead > 0.
+        && let Some(path) = &overlay.route
+    {
+        // The link that is being followed now, from the device it was reached from.
+        for (_, wire) in drawn() {
+            let Some(at) = route.get(&wire.id).copied() else { continue };
+            let share = look.followed(at, route.len());
+            if share > 0. && share < 1. {
+                let mut line = wire.path.clone();
+                if path.hops.get(at).is_some_and(|h| scene.nodes[wire.from].id != h.device) {
+                    line.reverse();
+                }
+                let line = first_part(&line, share.into());
+                pen.line(&line, wire.width as f32 * thick + 1.2, Dash::Solid, paper.spark);
+            }
+        }
     }
 
     if zoom < LABEL_SCALE {
@@ -861,8 +1016,12 @@ fn ring(pen: &mut Pen, node: &Node, look: &Look, paper: Paper) {
     if !(chosen || hovered || cursor || changed.is_some()) {
         return;
     }
+    let clear = match &look.marks.fresh {
+        Some((ids, clear)) if chosen && ids.contains(&node.id) => *clear,
+        _ => 1.,
+    };
     let (line, wash) = match (chosen, changed) {
-        (true, _) => (paper.spark, 0.1),
+        (true, _) => (paper.spark.opacity(clear), 0.1),
         (_, Some(colour)) => (colour, 0.08),
         _ => (paper.muted.opacity(0.5), 0.),
     };
@@ -880,12 +1039,18 @@ fn ring(pen: &mut Pen, node: &Node, look: &Look, paper: Paper) {
         return;
     }
     let area = pen.rect(node.tile);
-    pen.window.paint_quad(fill(area, line.opacity(wash)).corner_radii(px(4.)));
-    pen.window.paint_quad(outline(area, line, BorderStyle::Solid).corner_radii(px(4.)));
-    if cursor && !chosen {
-        pen.window
-            .paint_quad(outline(area.dilate(px(3.)), paper.spark, BorderStyle::Dashed).corner_radii(px(6.)));
+    // One box, as there can be thousands of them.
+    pen.window.paint_quad(
+        fill(area, line.opacity(wash)).corner_radii(px(4.)).border_widths(px(1.)).border_color(line),
+    );
+    if cursor && !chosen && look.marks.ring.is_none() {
+        keyboard_ring(pen, area, paper);
     }
+}
+
+fn keyboard_ring(pen: &mut Pen, area: Bounds<Pixels>, paper: Paper) {
+    pen.window
+        .paint_quad(outline(area.dilate(px(3.)), paper.spark, BorderStyle::Dashed).corner_radii(px(6.)));
 }
 
 /// Says in the place of a picture that it is there and cannot be shown.
@@ -1015,7 +1180,7 @@ fn marks(
         }
     }
     if let Some(route) = &look.overlay.route
-        && let Some(hop) = route.hops.iter().position(|h| h.device == node.id)
+        && let Some(hop) = look.hop(route, &node.id)
     {
         let side = px(18.);
         let badge =
@@ -1049,7 +1214,12 @@ fn rule_marks(pen: &mut Pen, look: &Look, visible: &Rect, paper: Paper, faint: &
         (PathBuilder::fill(), PathBuilder::fill(), PathBuilder::stroke(unit * 1.6));
     let mut columns = PathBuilder::stroke(unit * 1.2);
     let (mut broken, mut held) = (false, false);
-    for node in look.scene.nodes.iter().filter(|n| n.tile.intersects(visible) && faint(&n.id) < 0.5) {
+    for node in look
+        .scene
+        .nodes
+        .iter()
+        .filter(|n| n.tile.intersects(visible) && faint(&n.id) < 0.5 && !look.hidden.contains(&n.id))
+    {
         let area = pen.rect(node.tile);
         if marks.broken.contains(&node.id) && !on_path(&node.id) {
             broken = true;
@@ -1092,6 +1262,31 @@ fn rule_marks(pen: &mut Pen, look: &Look, visible: &Rect, paper: Paper, faint: &
         pen.shape(edge, paper.page);
         pen.shape(diamonds, paper.warning);
         pen.shape(bars, paper.page);
+    }
+}
+
+/// A dot in the lower right corner of the devices that have tasks. It is round, where the
+/// signs of the rules have corners.
+fn task_marks(pen: &mut Pen, look: &Look, visible: &Rect, paper: Paper, faint: &dyn Fn(&Id) -> f32) {
+    let tasked = &look.overlay.tasked;
+    // From so far away they would only be noise.
+    let on_the_way = &look.marks.dots;
+    if tasked.is_empty() && on_the_way.is_empty() || pen.view.scale < 0.2 {
+        return;
+    }
+    let unit = px((1.15 * pen.view.scale).clamp(0.8, 1.5) as f32);
+    let marked = look.scene.nodes.iter().filter_map(|n| {
+        let clear = on_the_way.iter().find(|(id, _)| *id == n.id).map(|(_, clear)| *clear);
+        let clear = clear.or_else(|| tasked.contains(&n.id).then_some(1.))?;
+        (!look.hidden.contains(&n.id)).then_some((n, clear))
+    });
+    for (node, clear) in marked.filter(|(n, _)| n.tile.intersects(visible) && faint(&n.id) < 0.5) {
+        let area = pen.rect(node.tile);
+        let c = point(area.right() - unit * 5., area.bottom() - unit * 5.);
+        for (r, colour) in [(unit * 6., paper.page), (unit * 4.2, paper.spark)] {
+            let dot = Bounds { origin: point(c.x - r, c.y - r), size: size(r * 2., r * 2.) };
+            pen.window.paint_quad(fill(dot, colour.opacity(clear)).corner_radii(r));
+        }
     }
 }
 

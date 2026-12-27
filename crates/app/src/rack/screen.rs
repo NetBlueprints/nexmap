@@ -21,10 +21,12 @@ use super::{
 use crate::{
     assets::icon,
     keys::{self, AddRackGear},
+    motion::{Mark, MarkLook},
     theme::MONO,
     tour::{mark, marked},
     transfer::{SafeCopy, SetPassword},
     ui::{Tone, eyebrow},
+    watch,
 };
 
 /// Below this width there is room for one side panel at a time.
@@ -342,6 +344,8 @@ impl RackDesigner {
         if areas.is_empty() {
             tabs.extend((0..racks.len()).map(Ok));
         }
+        // One mark can only be under one of them.
+        let (mark, several) = (Mark::new("mark"), self.picked.len() > 1);
         div()
             .flex()
             .flex_none()
@@ -383,10 +387,14 @@ impl RackDesigner {
                             .text_xs()
                             .font_weight(FontWeight::MEDIUM)
                             .border_b_2()
-                            .border_color(if on { ink } else { gpui_kit::transparent_black() })
+                            .border_color(if on && several { ink } else { gpui_kit::transparent_black() })
                             .text_color(if on { ink } else { muted })
                             .hover(|el| el.text_color(ink))
                             .focus_visible(|el| el.border_color(spark))
+                            .children((on && !several).then(|| {
+                                // Over the edge that others have when several are chosen.
+                                mark.here(&id).left_0().right_0().top_auto().bottom(px(-2.)).h(px(2.))
+                            }))
                             .child(name)
                             .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                                 let held = event.modifiers();
@@ -400,7 +408,9 @@ impl RackDesigner {
                                 }
                             }));
                         Some(tab.into_any_element())
-                    })),
+                    }))
+                    // The last of them, as the list scrolls to a tab by its number.
+                    .child(mark.under(MarkLook::line(ink))),
             )
             .child(
                 tool("rack-add", Icon::Plus, "Add a rack", false)
@@ -683,7 +693,8 @@ impl Render for RackDesigner {
                                         } else {
                                             self.render_stage(cx).into_any_element()
                                         })
-                                        .child(self.render_floating(window, cx)),
+                                        .child(self.render_floating(window, cx))
+                                        .children(watch::over_the_drawing(self.task_note.as_ref())),
                                 )
                             })
                             .children(self.render_schedule(wide, short, cx)),

@@ -72,6 +72,8 @@ pub enum Count {
     Modules,
     Parts,
     Failed,
+    /// Tasks that are not done.
+    Tasks,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -241,6 +243,7 @@ fn step(word: &str, rest: &str) -> Result<Step, String> {
                 "modules" => Count::Modules,
                 "parts" => Count::Parts,
                 "failed" => Count::Failed,
+                "tasks" => Count::Tasks,
                 other => return Err(format!("nothing is known about {other}")),
             };
             Step::Check(what, count.parse().map_err(|_| format!("{count} is not a number"))?)

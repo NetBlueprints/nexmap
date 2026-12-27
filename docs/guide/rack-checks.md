@@ -80,6 +80,8 @@ NexMap says the last three only when you have typed how high the bracket hangs. 
 - Cable managers that are too full, and busy gear with none near.
 - Gear that blows air the other way from its neighbours.
 
+**Make a task** under a suggestion puts it on the list of the project, and [NexMap ticks it](tasks.md#make-a-task-of-what-nexmap-finds) when the racks are right.
+
 ## Compare the diagram with the cabling
 
 The diagram says what should be joined. The cables say what is. Choose **Drawn against patched** in the menu with three dots, or **Diagram** in the lists.

@@ -51,6 +51,7 @@ use crate::{
     audio::{self, Sound},
     editor::{Event, Session},
     keys,
+    motion::{self, Beat, MotionExt as _},
     project::Project,
     rack::Schedule,
     store::Store,
@@ -726,14 +727,9 @@ impl Transfer {
                     el.child(div().absolute().left_0().right_0().bottom_0().child(bits::filling(share, cx)))
                 },
             );
-        if cx.reduce_motion() {
-            return body.into_any_element();
-        }
-        body.with_animation(
-            ("transfer-card-arrives", id),
-            Animation::new(Duration::from_millis(320)).with_easing(|t| 1. - (1. - t).powi(4)),
-            |el, t| el.opacity(t).mb(px(-8. * (1. - t))),
-        )
+        body.comes(("transfer-card-arrives", id), Beat::Open, |el, way| {
+            motion::clear(el, way.clear).mb(px(-6. * way.left))
+        })
         .into_any_element()
     }
 }

@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use nexmap_model::{Document, Id, PortRef, Rack};
+use nexmap_model::{Device, DeviceType, Document, Id, Link, PortRef, Rack, Subnet};
 use nexmap_plan::templates;
 use nexmap_rack::{
     Side as Face,
@@ -297,9 +297,74 @@ pub static NEWS: Tour = Tour {
 };
 
 /// What came with 0.6.0.
-pub static HELPS: Tour = Tour {
+pub static TASKS: Tour = Tour {
     key: "news-0.6.0",
     name: "New in 0.6.0",
+    side: Side::Diagram,
+    sample: tasks_sample,
+    steps: &[
+        Step {
+            at: &["task-0", "finding-0"],
+            stands: Stands::Beside,
+            title: "Make a task of what NexMap finds",
+            text: "This is a sample to play with, so nothing here touches your own designs.",
+            try_it: Some(Try {
+                words: "Choose Make a task beside the first line.",
+                if_full: None,
+                done: |was, now| now.tasks > was.tasks,
+                act: run::make_task,
+                reply: "It has its name already. The two devices it is about got a dot.",
+            }),
+            ready: Some(run::open_checks),
+            in_parts: false,
+        },
+        Step {
+            at: &["finding-0"],
+            stands: Stands::Beside,
+            title: "Put it right in the design",
+            text: "There is no need to go back to the list and tick anything.",
+            try_it: Some(Try {
+                words: "Choose Resolve beside the first line.",
+                if_full: None,
+                done: |was, now| now.findings < was.findings,
+                act: run::put_right,
+                reply: "Wait a moment, and the task is ticked by itself. If the fault comes back, so does the task.",
+            }),
+            ready: Some(run::open_checks),
+            in_parts: false,
+        },
+        Step {
+            at: &["finding-0"],
+            stands: Stands::Beside,
+            title: "Several alike can be one task",
+            text: "Right-click a line and choose one task for all like it. It counts down as you go.",
+            try_it: None,
+            ready: Some(run::open_checks),
+            in_parts: false,
+        },
+        Step {
+            at: &["tour-logo", "more"],
+            stands: Stands::Left,
+            title: "Put a logo on a project",
+            text: "It stands beside the project's name, and on what you export.",
+            try_it: Some(Try {
+                words: "Choose Add a logo for one of yours, or Show me for one we made up.",
+                if_full: None,
+                done: |was, now| now.logo && !was.logo,
+                act: run::give_logo,
+                reply: "There it is, at the top as well. Labels and safe copies stay without it.",
+            }),
+            ready: Some(run::show_project),
+            in_parts: false,
+        },
+    ],
+};
+
+/// What came with 0.7.0: what helps most, where things come from and go, and how much of that
+/// one wants.
+pub static MOTION: Tour = Tour {
+    key: "news-0.7.0",
+    name: "New in 0.7.0",
     side: Side::Diagram,
     sample: || sample(Some(crate::helps::sample())),
     steps: &[
@@ -333,20 +398,95 @@ pub static HELPS: Tour = Tour {
             ready: Some(run::ask_what_helps),
             in_parts: false,
         },
+        Step {
+            at: &["tour-device"],
+            stands: Stands::Beside,
+            title: "See where things go",
+            text: "What you add settles into its place, and what you delete fades.",
+            try_it: Some(Try {
+                words: "Click this device and press Delete.",
+                if_full: None,
+                done: |was, now| now.devices < was.devices,
+                act: run::delete_device,
+                reply: "It fades, and its links go with it.",
+            }),
+            ready: Some(run::close_checks),
+            in_parts: false,
+        },
+        Step {
+            at: &["undo"],
+            stands: Stands::Beside,
+            title: "Undo shows what it brings back",
+            text: "What was gone comes at its place, so there is no need to look for it.",
+            try_it: Some(Try {
+                words: "Choose Undo.",
+                if_full: None,
+                done: |was, now| now.devices > was.devices,
+                act: run::undo,
+                reply: "There it is again, with its links. What was moved glides back.",
+            }),
+            ready: None,
+            in_parts: false,
+        },
+        Step {
+            at: &["more"],
+            stands: Stands::Left,
+            title: "How much moves is up to you",
+            text: "Full, only fades with Subtle, or nothing at all with Off.",
+            try_it: Some(Try {
+                words: "Choose Show me to open the setting. The example beside it plays when you press it.",
+                if_full: None,
+                done: |_, now| now.settings_open,
+                act: run::open_motion,
+                reply: "It is under Settings, Sound and motion, whenever you want it.",
+            }),
+            ready: None,
+            in_parts: false,
+        },
     ],
 };
 
 /// The tour of what the newest version brought.
-pub static LATEST: &Tour = &HELPS;
+pub static LATEST: &Tour = &MOTION;
 
 /// Every tour there is.
-pub fn all() -> [&'static Tour; 4] {
-    [&DIAGRAM, &RACKS, &NEWS, &HELPS]
+pub fn all() -> [&'static Tour; 5] {
+    [&DIAGRAM, &RACKS, &NEWS, &TASKS, &MOTION]
 }
 
 /// The tour of what a version brought, if it has one. Fixes in between change nothing.
 pub fn for_version(version: &str) -> Option<&'static Tour> {
-    [("0.5.", &NEWS), ("0.6.", &HELPS)].into_iter().find(|(its, _)| version.starts_with(its)).map(|(_, t)| t)
+    [("0.5.", &NEWS), ("0.6.", &TASKS), ("0.7.", &MOTION)]
+        .into_iter()
+        .find(|(its, _)| version.starts_with(its))
+        .map(|(_, t)| t)
+}
+
+/// A small network where two switches have one address, and three things are not joined.
+fn tasks_sample() -> Document {
+    let mut document = Document::new(SAMPLE);
+    let Some(layer) = document.layers.at(0).map(|l| l.id.clone()) else { return document };
+    let mut add = |kind, name: &str, x, y, address: Option<&str>| {
+        let mut device = Device::new(kind, x, y, layer.clone());
+        (device.name, device.management_ip) = (name.into(), address.map(str::to_owned));
+        let id = device.id.clone();
+        document.devices.insert(device);
+        id
+    };
+    use DeviceType::{Camera, Firewall, Switch};
+    let firewall = add(Firewall, "FW-1", 240., 0., Some("10.10.0.1"));
+    let core = add(Switch, "CORE-1", 240., 140., Some("10.10.0.2"));
+    let one = add(Switch, "ACC-1", 100., 280., Some("10.10.0.11"));
+    let two = add(Switch, "ACC-2", 380., 280., Some("10.10.0.11"));
+    for (n, x) in [(1, 560.), (2, 700.), (3, 840.)] {
+        add(Camera, &format!("CAM-{n}"), x, 280., None);
+    }
+    for (a, b) in [(&firewall, &core), (&core, &one), (&core, &two)] {
+        document.links.insert(Link::new(a.clone(), b.clone(), layer.clone()));
+    }
+    // With this there is a free address to give.
+    document.subnets.insert(Subnet { gateway: Some("10.10.0.1".into()), ..Subnet::new("10.10.0.0/24") });
+    document
 }
 
 const SAMPLE: &str = "A sample to try";

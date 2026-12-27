@@ -13,8 +13,9 @@ use nexmap_rack::{
 use super::{DIAGRAM, Facts, RACKS, Tour, TourCard, TourEvent, unlike_ports};
 use crate::{
     editor::Tab,
+    motion,
     rack::{PartsEditor, RackDesigner},
-    settings,
+    settings::{self, Section, SettingsView},
     shell::{Design, Shell, Side, Stage},
 };
 
@@ -49,7 +50,7 @@ impl Shell {
         if self.front.touring.due && !self.is_covered() && !self.is_busy(window, cx) {
             self.front.touring.due = false;
             if let Some(tour) = self.tour_wanted(cx) {
-                cx.on_next_frame(window, |this, window, cx| this.begin_tour(tour, window, cx));
+                motion::next_in(window, cx, |this, window, cx| this.begin_tour(tour, window, cx));
             }
         }
         let card = self.front.touring.card.clone()?;
@@ -89,10 +90,14 @@ impl Shell {
             // A card that goes in an empty bay takes the place of a blank, so blanks do not count.
             parts: document.devices.iter().flat_map(|d| &d.parts).filter(|p| !p.is_empty()).count(),
             failed: diagram.failures(cx),
+            findings: diagram.analysis().read(cx).issues.len(),
+            logo: document.has_logo(),
+            tasks: design.tasks.as_ref().map_or(0, |tasks| tasks.read(cx).index().tasks.len()),
             checks_open: diagram.panel().read(cx).is_open(Tab::Checks),
             helps_open: diagram.panel().read(cx).helps.read(cx).is_open(),
             helped: diagram.panel().read(cx).helps.read(cx).made(),
             parts_open: self.front.over().is_some_and(|view| view.downcast::<PartsEditor>().is_ok()),
+            settings_open: self.front.over().is_some_and(|view| view.downcast::<SettingsView>().is_ok()),
             from_behind: racks.is_some_and(|r| r.side() == Face::Rear),
             feed_failed: racks.is_some_and(|r| r.failed_feed().is_some()),
             key_open: racks.is_some_and(|r| r.key_is_open()),
@@ -276,6 +281,23 @@ pub(super) fn choose_device(shell: &mut Shell, _: &mut Window, cx: Cx) {
     shell.choose(id, cx);
 }
 
+pub(super) fn delete_device(shell: &mut Shell, window: &mut Window, cx: Cx) {
+    choose_device(shell, window, cx);
+    if let Stage::Design(design) = &shell.stage {
+        design.session.update(cx, |s, cx| s.delete_selection(cx));
+    }
+}
+
+pub(super) fn undo(shell: &mut Shell, _: &mut Window, cx: Cx) {
+    if let Stage::Design(design) = &shell.stage {
+        design.session.update(cx, |s, cx| s.undo(cx));
+    }
+}
+
+pub(super) fn open_motion(shell: &mut Shell, window: &mut Window, cx: Cx) {
+    shell.open_settings_at(Section::Sound, window, cx);
+}
+
 pub(super) fn open_library(shell: &mut Shell, window: &mut Window, cx: Cx) {
     leave_test(shell, window, cx);
     if let Some(diagram) = shell.diagram() {
@@ -339,6 +361,43 @@ pub(super) fn do_what_helps(shell: &mut Shell, window: &mut Window, cx: Cx) {
             helps.add(0, cx);
         });
     }
+}
+
+pub(super) fn make_task(shell: &mut Shell, window: &mut Window, cx: Cx) {
+    open_checks(shell, window, cx);
+    if let Some(diagram) = shell.diagram() {
+        diagram.read(cx).panel().clone().update(cx, |panel, cx| panel.make_task_of_first(cx));
+    }
+}
+
+pub(super) fn put_right(shell: &mut Shell, window: &mut Window, cx: Cx) {
+    open_checks(shell, window, cx);
+    if let Some(diagram) = shell.diagram() {
+        diagram.read(cx).panel().clone().update(cx, |panel, cx| panel.fix_first(cx));
+    }
+}
+
+/// Nothing chosen and nothing below, so that the inspector shows the project.
+pub(super) fn show_project(shell: &mut Shell, window: &mut Window, cx: Cx) {
+    close_checks(shell, window, cx);
+    shell.choose(None, cx);
+    if let Some(diagram) = shell.diagram() {
+        diagram.update(cx, |diagram, cx| diagram.show_task(None, cx));
+    }
+}
+
+/// Gives the sample the logo of an organisation that does not exist.
+pub(super) fn give_logo(shell: &mut Shell, _: &mut Window, cx: Cx) {
+    let Stage::Design(design) = &shell.stage else { return };
+    let session = design.session.downgrade();
+    let made = cx.background_spawn(async { crate::logo::example() });
+    cx.spawn(async move |_, cx| {
+        let logos = made.await;
+        let _ = session.update(cx, |session, cx| {
+            session.edit("Add a logo", cx, |document| document.set_logos(&logos));
+        });
+    })
+    .detach();
 }
 
 pub(super) fn close_checks(shell: &mut Shell, window: &mut Window, cx: Cx) {

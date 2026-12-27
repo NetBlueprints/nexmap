@@ -31,7 +31,9 @@ use super::{
 use crate::{
     assets::icon,
     audio::{self, Sound},
-    logo, settings,
+    logo,
+    motion::{Mark, MarkLook},
+    settings,
     store::Store,
     theme::Signal,
     ui::{Tone, eyebrow},
@@ -536,6 +538,7 @@ impl ExportWindow {
         let theme = cx.theme();
         let spark = Signal::of(cx).spark;
         let ring = self.rail.is_focused(window) && window.last_input_was_keyboard();
+        let mark = Mark::new("mark");
         let row = |kind: Kind| {
             let on = kind == self.choices.kind;
             div()
@@ -559,18 +562,9 @@ impl ExportWindow {
                 .when(on, |el| el.bg(theme.muted).font_weight(FontWeight::MEDIUM))
                 .when(!on, |el| el.text_color(theme.muted_foreground))
                 .hover(|el| el.bg(theme.muted).text_color(theme.foreground))
-                .when(on, |el| {
-                    el.child(
-                        div()
-                            .absolute()
-                            .left(px(-8.))
-                            .top(px(5.))
-                            .bottom(px(5.))
-                            .w(px(2.))
-                            .rounded(px(1.))
-                            .bg(spark),
-                    )
-                })
+                .children(
+                    on.then(|| mark.here(kind.name()).left(px(-8.)).top(px(5.)).bottom(px(5.)).w(px(2.))),
+                )
                 .child(icon(kind.icon()).size(px(15.)))
                 .child(div().min_w_0().truncate().child(kind.name()))
                 .on_click(cx.listener(move |this, _, window, cx| {
@@ -620,6 +614,7 @@ impl ExportWindow {
                         this.step(by, cx);
                         cx.stop_propagation();
                     }))
+                    .child(mark.under(MarkLook { corners: px(1.), ..MarkLook::line(spark) }))
                     .children(groups),
             )
             .child(

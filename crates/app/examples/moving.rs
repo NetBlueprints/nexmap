@@ -1,7 +1,9 @@
 //! Times the diagram while things move: a design of 2,000 devices and 4,000 links, seen
 //! whole and from close by. Each case makes one change and then draws the frames after it.
 //!
-//! `cargo run -p nexmap-app --profile film --features frames --example moving`
+//! `cargo run -p nexmap-app --profile film --features frames --example moving -- [off] [selected]`
+//!
+//! A word picks the cases with it in their name.
 
 use std::{
     collections::HashSet,
@@ -13,6 +15,7 @@ use gpui_kit::{component::ThemeMode, platform::current_headless_renderer, *};
 use nexmap_app::{
     assets::Assets,
     editor::{self, Session, Viewport, Workbench},
+    settings::{self, Motion},
     theme,
 };
 use nexmap_model::{Device, DeviceType, Document, Id, Link, Point as Place};
@@ -70,8 +73,10 @@ const CASES: [(&str, Change); 8] = [
 ];
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let motion = if std::env::args().any(|a| a == "off") { Motion::Off } else { Motion::Full };
+    let word = std::env::args().skip(1).find(|a| a != "off").unwrap_or_default();
     for (seen, close) in [("whole", false), ("close by", true)] {
-        for (name, change) in CASES {
+        for (name, change) in CASES.into_iter().filter(|(name, _)| name.contains(&word)) {
             let text = Arc::new(gpui_renderer_wgpu::CosmicTextSystem::new(theme::SANS));
             let mut cx = HeadlessAppContext::with_platform(text, Arc::new(Assets), current_headless_renderer);
             cx.allow_parking();
@@ -79,6 +84,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 init(cx);
                 theme::init(ThemeMode::Dark, cx);
                 editor::init(cx);
+                settings::change(cx, |s| s.motion = motion);
             });
             let session = cx.new(|_| Session::new(design()));
             let mut bench = None;

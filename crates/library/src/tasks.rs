@@ -3,15 +3,16 @@
 use std::collections::HashMap;
 
 use nexmap_model::Id;
-use rusqlite::{Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 use time::Date;
 
 use crate::{
-    ActivityKind, Error, Library, Milestone, Millis, NewTask, Priority, Result, Task, TaskState,
+    ActivityKind, Error, Library, Milestone, Millis, NewTask, Priority, Result, Sight, Task, TaskState, Turn,
     design::tidy_name,
     library::{check_notes, date, date_text, entry, found, id, index_details, log},
     now,
     seal::Sealer,
+    watch,
 };
 
 /// Tasks a project may hold.
@@ -28,10 +29,12 @@ fn read_task(r: &Row, sealer: &Sealer) -> rusqlite::Result<Option<Task>> {
     else {
         return Ok(None);
     };
+    let (notes, watch) = watch::split(notes);
     Ok(Some(Task {
         project: id(r, 1)?,
         title,
         notes,
+        watch,
         state: TaskState::from_word(&r.get::<_, String>(4)?),
         priority: Priority::from_word(&r.get::<_, String>(5)?),
         due: date(r, 6)?,
@@ -40,6 +43,55 @@ fn read_task(r: &Row, sealer: &Sealer) -> rusqlite::Result<Option<Task>> {
         done_at: r.get(9)?,
         id: task,
     }))
+}
+
+fn one_task(conn: &Connection, sealer: &Sealer, project: &Id, task: &Id) -> Result<Option<Task>> {
+    let sql = format!("SELECT {TASK} FROM tasks WHERE id = ?1 AND project_id = ?2");
+    let found = conn
+        .prepare_cached(&sql)?
+        .query_row([task.as_str(), project.as_str()], |r| read_task(r, sealer))
+        .optional()?;
+    Ok(found.flatten())
+}
+
+/// Writes a task, and notes in the project's history when it is done. `turn` is what the
+/// design has made of it.
+fn store_task(conn: &Connection, sealer: &Sealer, task: &Task, turn: Option<Turn>) -> Result<()> {
+    let title = tidy_name(&task.title).ok_or(Error::NameNeeded)?;
+    let notes = watch::join(&task.notes, task.watch.as_ref());
+    check_notes(&notes)?;
+    let key = task.id.as_str();
+    let done = task.state == TaskState::Done;
+    let newly_done: bool = conn
+        .prepare_cached("SELECT count(*) FROM tasks WHERE id = ?1 AND state != 'done'")?
+        .query_row([key], |r| r.get(0))?
+        && done;
+    let n = conn
+        .prepare_cached(
+            "UPDATE tasks SET title = ?3, notes = ?4, object_id = ?5, state = ?6, priority = ?7, due = ?8,
+                 done_at = iif(?6 = 'done', ifnull(done_at, ?9), NULL)
+             WHERE id = ?1 AND project_id = ?2",
+        )?
+        .execute(params![
+            key,
+            task.project.as_str(),
+            sealer.text_in("tasks.title", key, &title)?,
+            sealer.text_in("tasks.notes", key, &notes)?,
+            sealer.optional_in("tasks.object_id", key, task.object.as_ref().map(Id::as_str))?,
+            task.state.word(),
+            task.priority.word(),
+            task.due.map(date_text),
+            now(),
+        ])?;
+    found(n, "task")?;
+    match turn {
+        Some(Turn::Done) => {
+            log(conn, &task.project, ActivityKind::TaskDone, &format!("{title}, done in the design"))
+        }
+        Some(Turn::Back) => log(conn, &task.project, ActivityKind::TaskBack, &title),
+        None if newly_done => log(conn, &task.project, ActivityKind::TaskDone, &title),
+        None => Ok(()),
+    }
 }
 
 impl Library {
@@ -96,7 +148,8 @@ impl Library {
     /// Adds a task with an id it had before, so that whatever knew it still does.
     pub fn add_task_as(&mut self, task: &Id, project: &Id, new: &NewTask) -> Result<()> {
         let title = tidy_name(&new.title).ok_or(Error::NameNeeded)?;
-        check_notes(&new.notes)?;
+        let notes = watch::join(&new.notes, new.watch.as_ref());
+        check_notes(&notes)?;
         let sealer = self.unlocked(project)?;
         let key = task.as_str();
         let tx = self.write()?;
@@ -116,7 +169,7 @@ impl Library {
                 key,
                 project.as_str(),
                 sealer.text_in("tasks.title", key, &title)?,
-                sealer.text_in("tasks.notes", key, &new.notes)?,
+                sealer.text_in("tasks.notes", key, &notes)?,
                 sealer.optional_in("tasks.object_id", key, new.object.as_ref().map(Id::as_str))?,
                 new.state.word(),
                 new.priority.word(),
@@ -130,40 +183,42 @@ impl Library {
         Ok(tx.commit()?)
     }
 
-    /// Saves a changed task. The times are kept by the library.
-    pub fn update_task(&mut self, task: &Task) -> Result<()> {
-        let title = tidy_name(&task.title).ok_or(Error::NameNeeded)?;
-        check_notes(&task.notes)?;
-        let sealer = self.unlocked(&task.project)?;
-        let key = task.id.as_str();
-        let done = task.state == TaskState::Done;
+    /// Makes the change from one form of a task to another, and leaves whatever else has
+    /// become of it since. The times are kept by the library.
+    pub fn change_task(&mut self, before: &Task, after: &Task) -> Result<()> {
+        let sealer = self.unlocked(&after.project)?;
         let tx = self.write()?;
-        let newly_done: bool =
-            tx.query_row("SELECT count(*) FROM tasks WHERE id = ?1 AND state != 'done'", [key], |r| {
-                r.get(0)
-            })? && done;
-        let n = tx.execute(
-            "UPDATE tasks SET title = ?3, notes = ?4, object_id = ?5, state = ?6, priority = ?7, due = ?8,
-                 done_at = iif(?6 = 'done', ifnull(done_at, ?9), NULL)
-             WHERE id = ?1 AND project_id = ?2",
-            params![
-                key,
-                task.project.as_str(),
-                sealer.text_in("tasks.title", key, &title)?,
-                sealer.text_in("tasks.notes", key, &task.notes)?,
-                sealer.optional_in("tasks.object_id", key, task.object.as_ref().map(Id::as_str))?,
-                task.state.word(),
-                task.priority.word(),
-                task.due.map(date_text),
-                now(),
-            ],
-        )?;
-        found(n, "task")?;
-        if newly_done {
-            log(&tx, &task.project, ActivityKind::TaskDone, &title)?;
+        let mut task = one_task(&tx, &sealer, &after.project, &after.id)?.ok_or(Error::NotFound("task"))?;
+        macro_rules! take {
+            ($($field:ident)+) => {$(
+                if before.$field != after.$field {
+                    task.$field = after.$field.clone();
+                }
+            )+};
         }
-        index_details(&tx, &task.project)?;
+        take!(title notes state priority due object watch);
+        store_task(&tx, &sealer, &task, None)?;
+        // Nothing else of it can be searched for.
+        if before.title != after.title || before.notes != after.notes {
+            index_details(&tx, &task.project)?;
+        }
         Ok(tx.commit()?)
+    }
+
+    /// Brings watched tasks up to date with what was seen of what they are about. Each is
+    /// read first, so what a person has just said about it counts. Returns those that were
+    /// ticked or opened again.
+    pub fn see_tasks(&mut self, project: &Id, seen: &[(Id, Sight)]) -> Result<Vec<(Task, Turn)>> {
+        let sealer = self.unlocked(project)?;
+        let tx = self.write()?;
+        let mut turned = Vec::new();
+        for (id, sight) in seen {
+            let Some(task) = one_task(&tx, &sealer, project, id)? else { continue };
+            let Some((task, turn)) = task.seen(*sight, now()) else { continue };
+            store_task(&tx, &sealer, &task, turn)?;
+            turned.extend(turn.map(|turn| (task, turn)));
+        }
+        Ok(tx.commit().map(|()| turned)?)
     }
 
     pub fn delete_task(&mut self, project: &Id, task: &Id) -> Result<()> {

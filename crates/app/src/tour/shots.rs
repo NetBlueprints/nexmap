@@ -1,6 +1,6 @@
 use gpui_kit::{AnyView, App, AppContext as _, Window, component::ThemeMode};
 
-use super::{DIAGRAM, HELPS, NEWS, RACKS, Tour};
+use super::{DIAGRAM, MOTION, NEWS, RACKS, TASKS, Tour};
 use crate::{
     frames::Shot,
     settings::{self, TextSize},
@@ -32,7 +32,7 @@ fn at(
                     card.update(cx, |card, cx| card.go(1, cx));
                     let act = card.read(cx).step().and_then(|s| s.try_it.as_ref()).map(|t| t.act);
                     if let Some(act) = act.filter(|_| done && turn) {
-                        window.on_next_frame(move |window, cx| {
+                        crate::motion::next_frame(window, move |window, cx| {
                             later.update(cx, |shell, cx| act(shell, window, cx));
                         });
                     }
@@ -46,7 +46,9 @@ fn at(
 pub fn shots() -> Vec<Shot> {
     let (full, small) = ((1280., 820.), (880., 600.));
     let mut shots = Vec::new();
-    for (name, tour) in [("diagram", &DIAGRAM), ("racks", &RACKS), ("news", &NEWS), ("helps", &HELPS)] {
+    for (name, tour) in
+        [("diagram", &DIAGRAM), ("racks", &RACKS), ("news", &NEWS), ("tasks", &TASKS), ("motion", &MOTION)]
+    {
         for step in 0..tour.steps.len() {
             let name = format!("tour-{name}-{}", step + 1);
             shots.extend(Shot::both(&name, full.0, full.1, at(tour, step, false, TextSize::Normal)));

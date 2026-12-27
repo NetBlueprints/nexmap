@@ -2,6 +2,8 @@
 
 This page lists what [Checks](checking-your-design.md) and Health can say, what it means and what to do. In the messages, NexMap fills in the names from your design.
 
+Any of these can become [a task that NexMap ticks](tasks.md#make-a-task-of-what-nexmap-finds) once it is put right. Choose **Make a task** beside it.
+
 ## Addresses
 
 ### An address is used twice

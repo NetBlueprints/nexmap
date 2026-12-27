@@ -148,6 +148,7 @@ fn read_only(path: &Path) -> Connection {
 
 #[test]
 fn the_catalogue_of_every_version_opens_with_all_it_held() {
+    let mut watched = 0;
     for version in versions() {
         let at = version.display();
         let old = read_only(&version.join("catalogue.sqlite"));
@@ -193,6 +194,12 @@ fn the_catalogue_of_every_version_opens_with_all_it_held() {
             let tasks = library.tasks(&listed.id).unwrap();
             assert_eq!(tasks.iter().map(|t| t.state).collect::<Vec<_>>(), TaskState::ALL);
             assert!(tasks.iter().all(|t| t.object.as_ref().is_some_and(|o| o.as_str() == "device-router")));
+            assert!(tasks.iter().all(|t| t.notes == "Before the visit"), "{at}: nothing else is in them");
+            // Since 0.6.0.
+            if let Some(watch) = &tasks[0].watch {
+                assert_eq!((watch.subject.code.as_str(), watch.left), ("orphaned-device", 1));
+                watched += 1;
+            }
             assert_eq!(library.milestones(&listed.id).unwrap()[0].title, "Handover");
             let kept = library.versions(&listed.id).unwrap();
             let agreed = kept.iter().find(|v| v.name.as_deref() == Some("Agreed")).unwrap();
@@ -203,6 +210,7 @@ fn the_catalogue_of_every_version_opens_with_all_it_held() {
             assert_eq!(agreed.project.description, "Everything a design can hold");
         }
     }
+    assert!(watched > 1, "a sample of the newest form has a watched task, with and without a password");
 }
 
 /// Versions before the mark let the web app's projects in, and kept its number.

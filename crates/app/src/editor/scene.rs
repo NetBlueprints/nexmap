@@ -372,6 +372,11 @@ impl Scene {
         (self.zones, self.cards) = (zones, cards);
     }
 
+    /// The design it was made from.
+    pub fn document(&self) -> &Document {
+        &self.document
+    }
+
     pub fn is_empty(&self) -> bool {
         self.nodes.is_empty() && self.zones.is_empty() && self.cards.is_empty()
     }

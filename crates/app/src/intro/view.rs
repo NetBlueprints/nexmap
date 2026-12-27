@@ -11,6 +11,8 @@ use super::{
 };
 use crate::{
     audio::{self, Sound},
+    motion::{self, Motion},
+    settings::Motion as Wish,
     start::Making,
     theme::{MONO, SANS},
     ui::draws_without_a_card,
@@ -36,6 +38,8 @@ actions!(intro, [Advance, Back, Skip, Previous, Next]);
 pub struct Choices {
     pub making: Making,
     pub place: Place,
+    /// Only asked where the system wants less of it.
+    pub motion: Wish,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -110,7 +114,13 @@ impl Look {
     const ALL: [Self; 3] = [Self::Light, Self::Dark, Self::System];
 }
 
-const QUESTIONS: usize = 2;
+/// How much may move, as the opening words it. The system has asked for less, and that is the
+/// first answer.
+const MOTION: [(Wish, &str, &str); 3] = [
+    (Wish::System, "Only fades", "As your computer asks. Nothing travels"),
+    (Wish::Off, "None at all", "Nothing fades, moves or blinks"),
+    (Wish::Full, "All of it", "Things glide to where they go, for a moment"),
+];
 
 /// What to make, as the opening words it.
 fn making_words(making: Making) -> (&'static str, &'static str) {
@@ -148,6 +158,8 @@ pub struct Intro {
     slow_frames: u32,
     /// Nothing moves: the person wants it so, or it would only stutter.
     still: bool,
+    /// Whether to ask how much may move.
+    asks_motion: bool,
     /// Seen again by someone who knows it. Nothing is asked at the end.
     again: bool,
     asked: Option<Instant>,
@@ -189,6 +201,7 @@ impl Intro {
             drawn: None,
             slow_frames: 0,
             still: false,
+            asks_motion: motion::is_asked_by_system(cx),
             again: false,
             asked: None,
             question: 0,
@@ -198,7 +211,7 @@ impl Intro {
             frozen: None,
             finished: false,
         };
-        if cx.reduce_motion() || draws_without_a_card(window) {
+        if !Motion::of(cx).moves() || draws_without_a_card(window) {
             this.rest(window, cx);
         }
         this
@@ -227,6 +240,7 @@ impl Intro {
         let mut this = Self::new(window, cx);
         if let Moment::Question(question) = moment {
             this.question = question;
+            this.asks_motion |= question == 2;
         }
         this.frozen = Some(moment);
         this
@@ -278,6 +292,8 @@ impl Intro {
     }
 
     fn ask(&mut self, question: usize, window: &mut Window, cx: &mut Context<Self>) {
+        // On Linux the system may have said so only a moment after the start.
+        self.asks_motion |= motion::is_asked_by_system(cx);
         self.question = question;
         self.now = cx.background_executor().now();
         self.question_at = if self.still { self.long_ago() } else { self.now };
@@ -300,9 +316,13 @@ impl Intro {
         true
     }
 
+    fn questions(&self) -> usize {
+        if self.asks_motion { 3 } else { 2 }
+    }
+
     fn advance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.hurry(window, cx) {
-        } else if self.question + 1 < QUESTIONS {
+        } else if self.question + 1 < self.questions() {
             self.ask(self.question + 1, window, cx);
         } else {
             self.finish(cx);
@@ -334,6 +354,9 @@ impl Intro {
         if self.question == 0 {
             let at = Making::ALL.iter().position(|m| *m == self.choices.making);
             self.choices.making = Making::ALL[beside(at, Making::ALL.len())];
+        } else if self.question == 2 {
+            let at = MOTION.iter().position(|(m, ..)| *m == self.choices.motion);
+            self.choices.motion = MOTION[beside(at, MOTION.len())].0;
         } else {
             let at = Place::ALL.iter().position(|p| *p == self.choices.place);
             self.choices.place = Place::ALL[beside(at, Place::ALL.len())];
@@ -375,6 +398,10 @@ impl Intro {
         let arrival = self.question_arrival();
         let (title, hint) = match self.question {
             0 => ("What would you like to make?", "Each has a designer of its own. You can use both later."),
+            2 => (
+                "How much may move?",
+                "Your computer asks for less motion. You can change this in the settings.",
+            ),
             _ => (
                 match self.choices.making {
                     Making::Network => "What will you map first?",
@@ -394,6 +421,15 @@ impl Intro {
                     |this, i| this.choices.making = Making::ALL[i],
                 )
                 .into_any_element(),
+            2 => self
+                .options(
+                    title,
+                    MOTION.map(|(m, name, detail)| ((name, detail), self.choices.motion == m)),
+                    low,
+                    cx,
+                    |this, i| this.choices.motion = MOTION[i].0,
+                )
+                .into_any_element(),
             _ => self
                 .options(
                     title,
@@ -404,7 +440,7 @@ impl Intro {
                 )
                 .into_any_element(),
         };
-        let last = self.question + 1 == QUESTIONS;
+        let (count, last) = (self.questions(), self.question + 1 == self.questions());
 
         div()
             .id("intro-question")
@@ -434,7 +470,7 @@ impl Intro {
                             .flex()
                             .flex_col()
                             .gap_1p5()
-                            .child(eyebrow(format!("Welcome · {} of {QUESTIONS}", self.question + 1)))
+                            .child(eyebrow(format!("Welcome · {} of {count}", self.question + 1)))
                             .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).child(title))
                             .child(div().text_sm().text_color(rgb(0xa1a1a1)).child(hint)),
                     )
@@ -522,19 +558,19 @@ impl Render for Intro {
         self.now = cx.background_executor().now();
         if self.frozen.is_none() && !self.still {
             // On Linux the system says that it wants less motion a moment after the start.
-            if self.step() || cx.reduce_motion() {
+            if self.step() || !Motion::of(cx).moves() {
                 self.rest(window, cx);
             }
             self.play_cues(cx);
             let over = self.at >= beat::DONE + if self.again { FAREWELL } else { 0. };
             if over && self.asked.is_none() && !self.finished {
-                cx.on_next_frame(window, |this, window, cx| {
+                motion::next_in(window, cx, |this, window, cx| {
                     this.hurry(window, cx);
                 });
             }
             // What asks for no frame costs nothing, so the last ones say so.
             if !self.still && self.frame().traffic > 0. {
-                window.request_animation_frame();
+                motion::go_on(window);
             }
         }
 
@@ -619,7 +655,7 @@ mod tests {
 
     use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 
-    use super::{Choices, Intro, Making, Place};
+    use super::{Choices, Intro, Making, Place, Wish};
 
     fn open(cx: &mut TestAppContext, still: bool) -> (Entity<Intro>, &mut VisualTestContext) {
         cx.update(|cx| {
@@ -668,8 +704,17 @@ mod tests {
     fn the_arrow_keys_choose_and_going_back_keeps_the_answer(cx: &mut TestAppContext) {
         let (intro, cx) = open(cx, true);
         cx.simulate_keystrokes("down enter down down down down down down alt-left enter");
-        let chosen = Choices { making: Making::Racks, place: Place::Learning };
+        let chosen = Choices { making: Making::Racks, place: Place::Learning, ..Default::default() };
         assert_eq!(intro.read_with(cx, |i, _| (i.choices(), i.question())), (chosen, Some(1)));
+    }
+
+    #[gpui_kit::test]
+    fn how_much_may_move_is_asked_only_where_the_system_wants_less(cx: &mut TestAppContext) {
+        let (intro, cx) = open(cx, true);
+        cx.simulate_keystrokes("enter enter");
+        assert_eq!(intro.read_with(cx, |i, _| (i.question(), i.finished)), (Some(2), false));
+        cx.simulate_keystrokes("down enter");
+        assert!(intro.read_with(cx, |i, _| i.finished && i.choices().motion == Wish::Off));
     }
 
     #[gpui_kit::test]

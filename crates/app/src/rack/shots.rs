@@ -187,6 +187,11 @@ pub fn shots() -> Vec<Shot> {
     add("checks", 1440., 900., site, |this, _, cx| {
         this.show_single(true, cx);
         this.tab = Tab::Checks;
+        // As in any project: there is a task to be made of each.
+        let session = this.session.clone();
+        let analysis = cx.new(|cx| crate::editor::Analysis::new(session.clone(), cx));
+        let tasks = cx.new(|cx| crate::watch::Watcher::sample(session, analysis, cx));
+        this.follow_tasks(tasks, cx);
     });
     add("owners", 1440., 900., site, |this, _, cx| this.colour_by(Lens::Owner, cx));
     add("schedule", 1440., 900., site, |this, _, cx| {

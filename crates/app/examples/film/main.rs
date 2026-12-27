@@ -9,6 +9,8 @@
 //! - `--draft`: only a quick MP4
 //! - `--keep`: the frames as they were drawn too, in a very large file, to try encoders on
 //! - `--scripts <folder>`: scripts from somewhere else than `crates/app/films`
+//! - `--as-it-is`: nothing sudden is made softer than the app shows it, to judge its motion
+//! - `--motion subtle`: with another choice for motion than Full, `off` or `subtle`
 //! - `--names`: no film, only what a script could point at where it ends
 
 mod picture;
@@ -30,7 +32,7 @@ use gpui_kit::{
     AnyWindowHandle, HeadlessAppContext, component::ThemeMode, platform::current_headless_renderer,
 };
 use image::RgbaImage;
-use nexmap_app::{assets::Assets, theme};
+use nexmap_app::{assets::Assets, settings::Motion, theme};
 
 use self::{
     picture::{Painter, Shown},
@@ -51,6 +53,8 @@ struct Wanted {
     draft: bool,
     keep: bool,
     names: bool,
+    as_it_is: bool,
+    motion: Motion,
     scripts: PathBuf,
 }
 
@@ -66,6 +70,8 @@ fn wanted() -> Result<Wanted, Error> {
         draft: false,
         keep: false,
         names: false,
+        as_it_is: false,
+        motion: Motion::Full,
         scripts: Path::new(env!("CARGO_MANIFEST_DIR")).join("films"),
     };
     while let Some(option) = args.next() {
@@ -80,6 +86,14 @@ fn wanted() -> Result<Wanted, Error> {
             "--keep" => wanted.keep = true,
             "--scripts" => wanted.scripts = value()?.into(),
             "--names" => wanted.names = true,
+            "--as-it-is" => wanted.as_it_is = true,
+            "--motion" => {
+                wanted.motion = match &*value()? {
+                    "off" => Motion::Off,
+                    "subtle" => Motion::Subtle,
+                    _ => Motion::Full,
+                };
+            }
             other => return Err(format!("there is no option {other}").into()),
         }
     }
@@ -129,6 +143,7 @@ fn make(film: &Film, films: &[Film], look: ThemeMode, wanted: &Wanted) -> Result
     // As sharp as the film when it is this many times as close.
     let scale = SIZE.0 as f32 * 2.4 / WINDOW.0;
     let mut player = Player::new(look, text, Arc::new(Assets), current_headless_renderer, scale)?;
+    player.set_motion(wanted.motion);
     for earlier in before(film, films)? {
         player.play(earlier, None)?;
     }
@@ -140,6 +155,7 @@ fn make(film: &Film, films: &[Film], look: ThemeMode, wanted: &Wanted) -> Result
     }
 
     let mut reel = Reel::new(&wanted.folder, &name, look.is_dark(), wanted.stills)?;
+    reel.as_it_is = wanted.as_it_is;
     let made = {
         let mut viewer = |cx: &mut HeadlessAppContext, window: AnyWindowHandle, moment: Moment| {
             reel.add(cx.capture_screenshot(window)?, moment)
@@ -212,6 +228,7 @@ struct Reel {
     changed: f32,
     /// What goes as something else comes, and since which frame.
     going: Option<(Arc<RgbaImage>, usize)>,
+    as_it_is: bool,
     count: usize,
     raw: Option<PathBuf>,
 }
@@ -251,7 +268,17 @@ impl Reel {
             }
             sink.finish().map_err(|e| e.to_string())
         });
-        Ok(Self { painters, writer, last: None, waiting: None, changed: 0., going: None, count: 0, raw })
+        Ok(Self {
+            painters,
+            writer,
+            last: None,
+            waiting: None,
+            changed: 0.,
+            going: None,
+            as_it_is: false,
+            count: 0,
+            raw,
+        })
     }
 
     fn add(&mut self, picture: RgbaImage, moment: Moment) -> Result<(), Error> {
@@ -278,7 +305,7 @@ impl Reel {
         // What moves by itself changes as much from each frame to the next. A list that gets
         // shorter with each letter would only be a blur, unless much of it goes at once.
         let least = if moment.typing { 3. } else { SUDDEN };
-        let alone = changed > 2.5 * self.changed && changed > 2.5 * next;
+        let alone = !self.as_it_is && changed > 2.5 * self.changed && changed > 2.5 * next;
         self.changed = changed;
         if let Some(before) = before.filter(|_| changed > least && alone) {
             // Something may be coming already. It goes on from what is seen of that.

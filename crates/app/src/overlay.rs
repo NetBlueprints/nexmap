@@ -1,8 +1,6 @@
 //! What opens over the whole window: the palette, the settings, help and the
 //! outline. The shell holds one at a time and gives the keyboard back afterwards.
 
-use std::time::Duration;
-
 use gpui_kit::{
     base::FocusTrapElement as _,
     component::{
@@ -17,8 +15,9 @@ use nexmap_art::Icon;
 
 use crate::{
     assets::icon,
-    home::pieces::{KitScale, arrive, icon_button},
+    home::pieces::{KitScale, icon_button},
     keys,
+    motion::{MotionExt as _, dims},
     theme::SANS,
     ui::eyebrow,
 };
@@ -161,11 +160,7 @@ pub fn veil<T: EventEmitter<Dismissed>>(
     focus: &FocusHandle,
     cx: &mut Context<T>,
 ) -> AnyElement {
-    let card = card.with_animation(
-        "over-arrives",
-        Animation::new(Duration::from_millis(280)).with_easing(arrive),
-        |el, t| el.opacity(t).mt(px(8. * (1. - t))),
-    );
+    let card = card.opens("over-arrives", 6.);
     KitScale(
         div()
             .track_focus(focus)
@@ -178,10 +173,10 @@ pub fn veil<T: EventEmitter<Dismissed>>(
             .flex()
             .items_center()
             .justify_center()
-            .bg(cx.theme().overlay)
             .text_color(cx.theme().foreground)
             .font_family(SANS)
             .text_sm()
+            .child(dims("over-dims", cx))
             .child(card)
             .focus_trap(name, focus)
             .into_any_element(),

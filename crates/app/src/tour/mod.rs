@@ -18,7 +18,7 @@ pub use marks::{found, mark, mark_at, marked, names, turn};
 pub(crate) use run::Touring;
 #[cfg(feature = "frames")]
 pub use shots::shots;
-pub use steps::{DIAGRAM, HELPS, LATEST, NEWS, RACKS, all, for_version, news_sample, unlike_ports};
+pub use steps::{DIAGRAM, LATEST, MOTION, NEWS, RACKS, TASKS, all, for_version, news_sample, unlike_ports};
 
 use gpui_kit::{Context, Window};
 use nexmap_model::Document;
@@ -40,11 +40,17 @@ pub struct Facts {
     pub parts: usize,
     /// Devices switched off in a stress test.
     pub failed: usize,
+    /// What the checks have found, and the tasks there are.
+    pub findings: usize,
+    pub tasks: usize,
+    /// The project has a logo.
+    pub logo: bool,
     pub checks_open: bool,
     /// The list of what helps most is open, and how much of it has been done.
     pub helps_open: bool,
     pub helped: usize,
     pub parts_open: bool,
+    pub settings_open: bool,
     pub from_behind: bool,
     pub feed_failed: bool,
     pub key_open: bool,
