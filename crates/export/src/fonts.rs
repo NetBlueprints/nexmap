@@ -166,6 +166,8 @@ pub(crate) fn database(plain: bool) -> Arc<fontdb::Database> {
         ALL.get_or_init(|| {
             let mut db = own();
             db.load_system_fonts();
+            #[cfg(test)]
+            db.load_font_data(include_bytes!("../tests/fonts/coloured-shapes.ttf").to_vec());
             Arc::new(db)
         })
         .clone()

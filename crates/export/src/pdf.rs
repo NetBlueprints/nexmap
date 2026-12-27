@@ -34,6 +34,7 @@ pub(crate) struct Meta<'a> {
 /// Radius of a circle to the length of its Bézier handles.
 const ROUND: f64 = 0.552_284_8;
 
+#[derive(Default)]
 struct Writer {
     /// The glyphs used of each face, and the letter each stands for.
     glyphs: BTreeMap<Font, BTreeMap<u16, char>>,
@@ -45,12 +46,7 @@ struct Writer {
 
 /// Page after page of drawings.
 pub(crate) fn write(pages: &[Drawing], meta: &Meta) -> Vec<u8> {
-    let mut writer = Writer {
-        glyphs: BTreeMap::new(),
-        fades: BTreeSet::new(),
-        images: HashMap::new(),
-        room: Room::default(),
-    };
+    let mut writer = Writer::default();
     let mut symbols: BTreeMap<&str, Vec<u8>> = BTreeMap::new();
     let mut parts = progress::stage(pages.len());
     let contents: Vec<Vec<u8>> = pages
@@ -392,20 +388,58 @@ impl Writer {
     /// system's fonts. The words are noted beside it, which some readers use for
     /// searching and copying.
     fn outlined(&mut self, c: &mut Content, t: &Text) {
+        let (coloured, plain): (Vec<_>, Vec<_>) = typefaces::split(t)
+            .into_iter()
+            .partition(|part| part.family.as_deref().is_some_and(typefaces::in_shapes));
+        c.begin_marked_content_with_properties(Name(b"Span")).properties().actual_text(TextStr(&t.text));
+        self.outlines(c, t, plain);
+        coloured.iter().for_each(|part| self.coloured(c, part));
+        c.end_marked_content();
+    }
+
+    fn outlines(&mut self, c: &mut Content, t: &Text, parts: Vec<Text>) {
         let size = crate::draw::Drawing {
             view: Rect { x: t.at.x - 1., y: t.at.y - 1., width: 2., height: 2. },
-            items: typefaces::split(t).into_iter().map(Item::Text).collect(),
+            items: parts.into_iter().map(Item::Text).collect(),
             ..Drawing::default()
         };
         let source = svg::write(&size, svg::Fonts::Named);
         let Ok(tree) = usvg::Tree::from_str(&source, &raster::options(false)) else { return };
-        c.begin_marked_content_with_properties(Name(b"Span")).properties().actual_text(TextStr(&t.text));
         c.save_state();
         // The reader moves the view's corner to 0,0.
         c.transform([1., 0., 0., 1., (t.at.x - 1.) as f32, (t.at.y - 1.) as f32]);
         self.shapes(c, tree.root(), Transform::identity());
         c.restore_state();
-        c.end_marked_content();
+    }
+
+    /// Letters made of coloured shapes, as a picture that is sharp on paper too.
+    fn coloured(&mut self, c: &mut Content, t: &Text) {
+        const PIXELS: f64 = 144.;
+        // Some reach over their line.
+        let (above, below, beside) = (1.2 * t.size, 0.5 * t.size, 0.2 * t.size);
+        let area = Rect {
+            x: t.at.x - beside,
+            y: t.at.y - above,
+            width: typefaces::width(t) + 2. * beside,
+            height: above + below,
+        };
+        let n = self.images.len();
+        let family = t.family.as_deref().unwrap_or_default();
+        let key = format!("coloured {family} {} {:?} {:?} {}", t.size, t.colour, t.halo, t.text);
+        let (n, pixels) = self.images.entry(key).or_insert_with(|| {
+            let alone = Drawing { view: area, items: vec![Item::Text(t.clone())], ..Drawing::default() };
+            let made = raster::render(&alone, PIXELS / t.size.max(1e-3)).ok();
+            (n, made.map(|(pixels, _)| raster::Pixels::of(&pixels)))
+        });
+        if pixels.is_none() {
+            return;
+        }
+        let name = image_name(*n);
+        let [x, y, w, h] = [area.x, area.y, area.width, area.height].map(|n| n as f32);
+        c.save_state();
+        c.transform([w, 0., 0., -h, x, y + h]);
+        c.x_object(Name(name.as_bytes()));
+        c.restore_state();
     }
 
     fn shapes(&mut self, c: &mut Content, group: &usvg::Group, place: Transform) {
@@ -546,6 +580,41 @@ mod tests {
         let pdf = labels::pdf(&d, &job).unwrap().bytes;
         assert!(has(&pdf, "/PrintScaling /None") && !has(&pdf, "/Image"));
         assert!(has(&pdf, "/MediaBox [0 0 595.2756 841.8898]") || has(&pdf, "/MediaBox [0 0 595.27"));
+    }
+
+    /// Emoji on Windows are such letters. As outlines they came out black, and as large as a page.
+    #[test]
+    fn letters_of_coloured_shapes_are_pictures_in_their_place() {
+        let page = |text: &str| {
+            let mut page = Drawing {
+                unit: Unit::Point,
+                view: Rect { x: 0., y: 0., width: 200., height: 100. },
+                ..Drawing::default()
+            };
+            page.text(Text::new(50., 50., 10., text));
+            page
+        };
+        for (letter, left, right) in
+            [("\u{10fff0}", [230, 26, 26], [230, 26, 26]), ("\u{10fff1}", [230, 26, 26], [26, 51, 230])]
+        {
+            let mut writer = Writer::default();
+            let mut content = Content::new();
+            let t = Text::new(50., 50., 10., format!("sw {letter}"));
+            writer.text(&mut content, &t);
+            assert_eq!(writer.images.len(), 1);
+            let pixels = writer.images.values().next().unwrap().1.as_ref().unwrap();
+            assert!(pixels.height > 200, "sharp enough for paper: {}", pixels.height);
+            // The letter begins a fifth of its size from the left and stands on its line.
+            let at = |across: f64| {
+                let n =
+                    (pixels.height / 2 * pixels.width) as usize + (f64::from(pixels.width) * across) as usize;
+                <[u8; 3]>::try_from(&pixels.rgb[n * 3..n * 3 + 3]).unwrap()
+            };
+            let near = |a: [u8; 3], b: [u8; 3]| a.iter().zip(b).all(|(a, b)| a.abs_diff(b) < 25);
+            assert!(near(at(0.17), left) && near(at(0.83), right), "{:?} {:?}", at(0.17), at(0.83));
+            let pdf = write(&[page(&t.text)], &Meta { title: "a", true_size: false });
+            assert!(has(&pdf, "/Subtype /Image"));
+        }
     }
 
     #[test]
