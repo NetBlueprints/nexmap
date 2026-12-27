@@ -237,7 +237,10 @@ fn what_is_new_and_the_question_are_shown_once(cx: &mut TestAppContext) {
     let stored = {
         let (bench, cx) = open(cx, folder.path(), false, None, archive());
         assert!(bounds(cx, "whats-new").is_some() && bounds(cx, "notice").is_none());
-        click(cx, "whats-new-fixed");
+        // A version of fixes alone has no tabs.
+        if bounds(cx, "whats-new-fixed").is_some() {
+            click(cx, "whats-new-fixed");
+        }
         button(cx, "whats-new-all");
         assert!(bounds(cx, "help").is_some() && bounds(cx, "whats-new").is_none());
         settle(cx);

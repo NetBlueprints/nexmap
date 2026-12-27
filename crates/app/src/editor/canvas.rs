@@ -212,7 +212,6 @@ impl Canvas {
         settings::observe(cx, |this, cx| {
             (this.minimap, this.grid_snap) = settings::with(cx, |s| (s.minimap, s.snap));
         });
-        cx.on_release(|this, cx| this.pictures.borrow_mut().clear(cx)).detach();
         let (minimap, grid_snap) = settings::with(cx, |s| (s.minimap, s.snap));
         let scene = Rc::new(Scene::new(session.read(cx).document(), Plane::Flat));
         Self {
