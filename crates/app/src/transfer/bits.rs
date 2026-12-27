@@ -232,6 +232,21 @@ pub fn toggle(
         )
 }
 
+/// A switch that is off and cannot be used now.
+pub fn resting(id: &'static str, name: &'static str, cx: &App) -> impl IntoElement {
+    div()
+        .debug_selector(|| id.into())
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_3()
+        .min_h(px(24.))
+        .text_sm()
+        .text_color(cx.theme().muted_foreground)
+        .child(name)
+        .child(Switch::new(id).small().checked(false).disabled(true).accessibility_label(name))
+}
+
 /// A button that opens a menu of choices.
 pub fn menu<T: Clone + PartialEq + 'static>(
     id: impl Into<ElementId>,

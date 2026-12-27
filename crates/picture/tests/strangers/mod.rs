@@ -1,10 +1,26 @@
-//! Pictures from strangers: made to give something away, or to never end.
-#![allow(clippy::unwrap_used)]
+//! Pictures from strangers: made to give something away, or to never end. The same is tried in
+//! this process and in one that is there for it.
+
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use image::{DynamicImage, ImageFormat, RgbImage};
-use nexmap_picture::{MAX_PIXELS, PictureError, Pixels, Room, Use, look, read, to_draw};
+use nexmap_picture::{MAX_PIXELS, Picture, PictureError, Pixels, Room, Use};
 
-fn svg(inner: &str) -> String {
+pub fn read(bytes: &[u8]) -> Result<Picture, PictureError> {
+    crate::begin();
+    nexmap_picture::read(bytes)
+}
+
+pub fn look(bytes: &[u8]) -> Result<bool, PictureError> {
+    crate::begin();
+    nexmap_picture::look(bytes)
+}
+
+pub fn to_draw(bytes: &[u8], wanted: Use, most: u64) -> Result<Pixels, PictureError> {
+    crate::begin();
+    nexmap_picture::to_draw(bytes, wanted, most)
+}
+
+pub fn svg(inner: &str) -> String {
     format!(
         r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="400" height="200">{inner}</svg>"#
     )
@@ -17,7 +33,7 @@ fn shown(bytes: &[u8]) -> Result<Pixels, PictureError> {
     to_draw(bytes, Use::Screen, MAX_PIXELS)
 }
 
-fn sample(name: &str) -> Vec<u8> {
+pub fn sample(name: &str) -> Vec<u8> {
     std::fs::read(format!("{}/tests/pictures/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()
 }
 
@@ -60,7 +76,7 @@ fn a_photograph_inside_an_svg_loses_its_place_too() {
 }
 
 /// A PNG of nothing, `side` pixels each way, a few kilobytes long.
-fn vast(side: u32) -> Vec<u8> {
+pub fn vast(side: u32) -> Vec<u8> {
     use std::io::Write;
     let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
     let mut chunk = |kind: &[u8], data: &[u8]| {

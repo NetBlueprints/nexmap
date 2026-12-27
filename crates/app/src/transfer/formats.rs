@@ -298,6 +298,8 @@ pub struct Choices {
     pub projection: Drawn,
     pub colour_by: Option<ColourBy>,
     pub labels: bool,
+    /// The address of each device under its name. Off while names are.
+    pub addresses: bool,
     pub risks: bool,
     pub paper: Paper,
     pub landscape: bool,
@@ -342,6 +344,7 @@ impl Default for Choices {
             projection: Drawn::Flat,
             colour_by: None,
             labels: true,
+            addresses: false,
             risks: false,
             paper: Paper::A4,
             landscape: true,
@@ -436,6 +439,7 @@ impl Choices {
         DiagramOptions {
             scope: self.drawn_scope(design),
             labels: self.labels,
+            addresses: self.addresses,
             colour_by: self.colour_by,
             risks: self.risks,
             ground: match self.ground {

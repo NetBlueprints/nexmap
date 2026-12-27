@@ -156,7 +156,7 @@ and in the racks, and how many rack units are used. All but the side is worked o
 file, and again whenever the file is not the one it was worked out from. So versions that do
 not know these rows, 0.3.0 and before, lose nothing by them and need no new step. Another row, `logo`, holds the logo for new
 projects under `usual`, with its pictures, and whether exports have the logo, `onExports`. Versions that do not know
-it leave it alone.
+it leave it alone. So does the row `export`, with `addresses`: whether exports show the address of each device.
 What NexMap watches for a task is in the `notes` of the task, after a person's own: a line that
 says so, and one with `nexmap-watch:` and JSON in base64. It is neither a column nor a table, because 0.5.0 uses the
 same catalogue. That version refuses a newer form, cannot merge a table with more columns, and

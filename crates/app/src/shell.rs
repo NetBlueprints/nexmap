@@ -175,13 +175,13 @@ impl Shell {
             let report = library.rescan().unwrap_or_default();
             let stored = settings::read(library)?;
             let made = library.setting(start::LAST)?;
-            let logo = library.setting(logo::KEPT)?;
+            let kept = [library.setting(logo::KEPT)?, library.setting(transfer::addresses::KEPT)?];
             // The opening has no room to say it, so the first start after it does.
             let left_out = match stored.1 {
                 Some(_) => origin::not_told(library, &report).unwrap_or_default(),
                 None => Vec::new(),
             };
-            Ok((stored, left_out, made, logo))
+            Ok((stored, left_out, made, kept))
         });
         cx.observe_window_appearance(window, |_, _, cx| settings::system_changed(cx)).detach();
         cx.observe_window_activation(window, |_, window, cx| {
@@ -194,10 +194,11 @@ impl Shell {
         cx.spawn_in(window, async move |this, cx| {
             let found = found.await;
             let _ = this.update_in(cx, |this, window, cx| match found {
-                Ok((stored, left_out, made, logo)) if stored.1.is_some() => {
+                Ok((stored, left_out, made, [logo, exports])) if stored.1.is_some() => {
                     this.ready = true;
                     start::adopt(made.as_ref(), cx);
                     logo::adopt(logo.as_ref(), cx);
+                    transfer::addresses::adopt(exports.as_ref(), cx);
                     settings::adopt(&stored, cx);
                     this.go_home(window, cx);
                     if settings::is_newer(&stored) {

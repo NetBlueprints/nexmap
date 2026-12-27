@@ -38,6 +38,8 @@ pub struct DiagramOptions {
     pub scope: Scope,
     /// Names, ports, speeds and VLANs.
     pub labels: bool,
+    /// The address of each device under its name. Without names there are none.
+    pub addresses: bool,
     /// Mark groups in colour, with a legend.
     pub colour_by: Option<ColourBy>,
     /// Mark single points of failure, links without a backup and links that disagree.
@@ -62,6 +64,7 @@ impl Default for DiagramOptions {
         Self {
             scope: Scope::Whole,
             labels: true,
+            addresses: false,
             colour_by: None,
             risks: false,
             ground: Some(colour::WHITE),
@@ -77,6 +80,10 @@ const PADDING: f64 = 40.;
 /// Size of a device's name.
 pub(crate) const NAME_SIZE: f64 = 11.5;
 const LONGEST_NAME: usize = 28;
+/// Size of an address under a name, against it as on the screen.
+const ADDRESS_SIZE: f64 = NAME_SIZE * 0.84;
+/// Any IPv6 address fits.
+const LONGEST_ADDRESS: usize = 40;
 
 /// The colours of one drawing.
 pub(crate) struct Look {
@@ -195,9 +202,11 @@ pub(crate) struct Placed<'a> {
     side: f64,
     /// The box around what is actually drawn.
     pub bounds: Rect,
-    /// The box around its name, when names are drawn.
+    /// The box around its name and address, when names are drawn.
     pub name: Option<Rect>,
     name_text: String,
+    /// Empty when it is not drawn, or there is none.
+    address: String,
     pub tag: Option<Rc<Tag>>,
     pub single_point: bool,
 }
@@ -222,7 +231,7 @@ fn raised(device: &Device) -> Option<f64> {
 }
 
 impl<'a> Placed<'a> {
-    fn new(device: &'a Device, floor: Floor, labels: bool, gap: f64) -> Self {
+    fn new(device: &'a Device, floor: Floor, options: &DiagramOptions, gap: f64) -> Self {
         let kind = Kind::from_slug(device.device_type.as_str()).unwrap_or(Kind::Generic);
         let art = Art::named(kind, device.look.as_deref());
         let body = device.bounds();
@@ -242,18 +251,26 @@ impl<'a> Placed<'a> {
             height: inner.height * side,
         };
         let name_text = names::short(&device.name, LONGEST_NAME);
-        let width = fonts::width(Font::SansSemi, &name_text, NAME_SIZE);
-        let name = (labels && !name_text.is_empty()).then(|| Rect {
+        let address = device.management_ip.as_deref().filter(|_| options.labels && options.addresses);
+        let address = names::short(address.unwrap_or_default(), LONGEST_ADDRESS);
+        let width = fonts::width(Font::SansSemi, &name_text, NAME_SIZE).max(fonts::width(
+            Font::Mono,
+            &address,
+            ADDRESS_SIZE,
+        ));
+        let under = if address.is_empty() { 0. } else { ADDRESS_SIZE * 1.35 };
+        let height = NAME_SIZE * 1.35 + under;
+        let name = (options.labels && !(name_text.is_empty() && address.is_empty())).then(|| Rect {
             x: bounds.center().x - width / 2. - 3.,
             // Above the device when it is raised, as on the canvas.
             y: match raised(device) {
-                Some(up) => bounds.y - up - NAME_SIZE * 1.35,
+                Some(up) => bounds.y - up - height,
                 None => bounds.y + bounds.height + gap,
             },
             width: width + 6.,
-            height: NAME_SIZE * 1.35,
+            height,
         });
-        Self { device, art, corner, side, bounds, name, name_text, tag: None, single_point: false }
+        Self { device, art, corner, side, bounds, name, name_text, address, tag: None, single_point: false }
     }
 
     fn draw(&self, look: &Look) -> Item {
@@ -298,14 +315,20 @@ impl<'a> Placed<'a> {
                 let stem = Rect { x: r.center().x - 0.4, y: foot, width: 0.8, height: b.y + 4. - foot };
                 items.push(Item::Rect { rect: stem, radius: 0., paint: Paint::tint(look.muted, 0.6) });
             }
-            let mut text = Text::new(r.center().x, r.y + NAME_SIZE, NAME_SIZE, self.name_text.clone())
-                .font(Font::SansSemi)
-                .colour(look.ink)
-                .anchor(Anchor::Middle);
-            if let Some(paper) = look.paper {
-                text = text.halo(paper, 3.5);
-            }
-            items.push(Item::Text(text));
+            let mut line = |y: f64, size: f64, words: &str, font: Font, colour: Rgb| {
+                if words.is_empty() {
+                    return;
+                }
+                let mut text =
+                    Text::new(r.center().x, y, size, words).font(font).colour(colour).anchor(Anchor::Middle);
+                if let Some(paper) = look.paper {
+                    text = text.halo(paper, 3.5);
+                }
+                items.push(Item::Text(text));
+            };
+            line(r.y + NAME_SIZE, NAME_SIZE, &self.name_text, Font::SansSemi, look.ink);
+            let under = r.y + NAME_SIZE * 1.35 + ADDRESS_SIZE;
+            line(under, ADDRESS_SIZE, &self.address, Font::Mono, look.muted);
         }
         Item::group(Some(self.device.id.as_str().to_owned()), items)
     }
@@ -417,8 +440,7 @@ fn compose<'a>(document: &'a Document, options: &DiagramOptions, with_logo: bool
         (_, true) => 9.,
         _ => 3.,
     };
-    let mut placed: Vec<Placed> =
-        devices.iter().map(|d| Placed::new(d, floor, options.labels, gap)).collect();
+    let mut placed: Vec<Placed> = devices.iter().map(|d| Placed::new(d, floor, options, gap)).collect();
     if let Some(view) = &view {
         // One shared tag per group stays shared here.
         let mut tags: HashMap<*const Tag, Rc<Tag>> = HashMap::new();
