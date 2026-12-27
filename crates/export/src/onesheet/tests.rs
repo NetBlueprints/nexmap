@@ -382,3 +382,110 @@ fn a_hall_of_eight_hundred_is_laid_out_at_once() {
     let most = if cfg!(debug_assertions) { 4000 } else { 100 };
     assert!(took.as_millis() < most, "{took:?}");
 }
+
+fn joined(kinds: &[(nexmap_model::DeviceType, &str)], links: &[(&str, &str)]) -> Document {
+    let mut d = Document::new("Joined");
+    let layer = d.layers.at(0).unwrap().id.clone();
+    for (kind, name) in kinds {
+        let own = nexmap_model::Device {
+            name: (*name).into(),
+            id: (*name).into(),
+            ..nexmap_model::Device::new(kind.clone(), 0., 0., layer.clone())
+        };
+        d.devices.insert(own);
+    }
+    for (a, b) in links {
+        d.links.insert(nexmap_model::Link::new((*a).into(), (*b).into(), layer.clone()));
+    }
+    d
+}
+
+/// Two buildings without a line to the internet: a firewall on the core, and floors of which
+/// one has more plugged into it than the core.
+fn two_buildings(with_wall: bool) -> Document {
+    use nexmap_model::DeviceType::{EndUser, Firewall, Switch};
+    let mut names: Vec<(nexmap_model::DeviceType, String)> =
+        ["core", "floor-1", "floor-2", "hall"].map(|n| (Switch, n.to_owned())).to_vec();
+    let mut links: Vec<(String, String)> =
+        ["floor-1", "floor-2", "hall"].map(|n| ("core".to_owned(), n.to_owned())).to_vec();
+    if with_wall {
+        names.push((Firewall, "wall".into()));
+        links.push(("core".into(), "wall".into()));
+    }
+    for (on, count) in [("core", 3), ("floor-1", 4), ("floor-2", 9), ("hall", 5)] {
+        for n in 0..count {
+            names.push((EndUser, format!("{on}-pc-{n}")));
+            links.push((on.into(), format!("{on}-pc-{n}")));
+        }
+    }
+    let names: Vec<_> = names.iter().map(|(k, n)| (k.clone(), n.as_str())).collect();
+    let links: Vec<_> = links.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+    joined(&names, &links)
+}
+
+/// Whoever asks how much hangs on a device gets the same number everywhere.
+#[test]
+fn one_number_for_one_device() {
+    use nexmap_plan::blast::{StressTest, Target};
+    let shop = {
+        use nexmap_model::DeviceType::{AccessPoint, Camera, EndUser, Generic, Mobile, PointOfSale, Printer};
+        joined(
+            &[
+                (Generic, "box"),
+                (PointOfSale, "till"),
+                (EndUser, "office"),
+                (EndUser, "back"),
+                (Printer, "printer"),
+                (Camera, "camera"),
+                (AccessPoint, "wifi"),
+                (Mobile, "phone"),
+            ],
+            &[
+                ("box", "till"),
+                ("box", "office"),
+                ("box", "back"),
+                ("box", "printer"),
+                ("box", "camera"),
+                ("box", "wifi"),
+                ("wifi", "phone"),
+            ],
+        )
+    };
+    let mut designs: Vec<(String, Document)> =
+        nexmap_running::sizes::ALL.iter().map(|(n, make)| ((*n).to_owned(), make())).collect();
+    designs.push(("with a firewall".into(), two_buildings(true)));
+    designs.push(("without".into(), two_buildings(false)));
+    designs.push(("shop".into(), shop.clone()));
+    for (name, document) in designs {
+        let made = laid(&document, Paper::A3);
+        let test = StressTest::new(&document);
+        let points: std::collections::HashMap<_, _> = nexmap_engine::health::single_points(&document)
+            .into_iter()
+            .map(|p| (p.device, p.isolates))
+            .collect();
+        for toll in &made.tolls.all {
+            let id = made.facts.design.things[toll.thing].key.device().unwrap();
+            let lost = test.fail([id], &Target::default()).isolated.len();
+            assert_eq!(toll.cut, lost, "{name}: the sheet and the stress test");
+            assert_eq!(points.get(id).copied().unwrap_or(0), lost, "{name}: Health and the stress test");
+            // And the card that is called by it.
+            for (part, count) in made.facts.parts.iter().zip(&made.tolls.parts) {
+                if part.head.is_some_and(|h| made.facts.gear[h].id == *id) {
+                    assert_eq!((toll.services, toll.cut), *count, "{name}: the card of {}", part.name);
+                }
+            }
+        }
+    }
+    let made = laid(&shop, Paper::A4);
+    assert_eq!((made.tolls.all[0].cut, made.tolls.all[0].words.as_str()), (7, "Everything else here."));
+}
+
+#[test]
+fn without_a_line_outside_it_begins_at_the_firewall_or_the_core() {
+    let first = |d: &Document| {
+        let made = laid(d, Paper::A3);
+        made.facts.bands.iter().take(2).map(|b| made.facts.gear[*b].name.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(first(&two_buildings(true)), ["wall", "core"]);
+    assert_eq!(first(&two_buildings(false))[0], "core");
+}

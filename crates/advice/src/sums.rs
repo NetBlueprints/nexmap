@@ -380,7 +380,10 @@ impl<'a> Sums<'a> {
             .filter(|id| tried.only.as_ref().is_none_or(|only| only.contains(*id)))
             .cloned()
             .collect();
-        if saved.is_empty() {
+        // A feed is for what stays on by it, and not only for what then still finds a way.
+        let lit =
+            |feed: &nexmap_rack::Feed| saved.iter().any(|id| self.feeds[*feed as usize].dark.contains(id));
+        if saved.is_empty() || matches!(&tried.trouble, Trouble::Feed(feed) if !lit(feed)) {
             return None;
         }
         let mut line = Line {

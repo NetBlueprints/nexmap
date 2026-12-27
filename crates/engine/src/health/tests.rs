@@ -265,6 +265,7 @@ fn single_points_match_failing_each_device_in_turn() {
             pieces.retain(|size| *size > 0);
             match pieces.iter().max().copied().unwrap_or(0) {
                 1 if pieces.len() > 1 => pieces.len(),
+                most if most * 2 < pieces.iter().sum() => pieces.iter().sum::<usize>(),
                 most => pieces.iter().sum::<usize>() - most,
             }
         };

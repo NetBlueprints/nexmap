@@ -1,0 +1,26 @@
+# homelab notes (update this)
+
+fw = OPNsense on a little N100 box, 192.168.1.1, wan is the fibre modem from isp
+switch: 8 port, TP-Link TL-SG108E  192.168.1.2
+  p1 fw
+  p2 server (trunk)
+  p3 nas
+  p4 AP upstairs
+  p5 desktop
+  p6 tv?? 
+  p7 - 
+  p8 broken led but works
+
+vlans
+ 10 home   192.168.10.0/24
+ 20 iot 192.168.20.0/24   (tv, cameras, the lamp hub)
+ 30 lab - 192.168.30.0/24
+
+server "dock"  ryzen 5600, 64gb, proxmox -> docker vm    192.168.30.10
+nas "vault" synology ds920+ 4x8tb   192.168.30.20   nfs shares media + backups
+AP unifi u6 lite 192.168.10.3
+desktop 192.168.10.50
+UPS apc 700 : dock, vault, fw (switch is NOT on it, todo)
+
+wg vpn 51820
+todo - move db off the nas, renew cert, buy 2.5g switch

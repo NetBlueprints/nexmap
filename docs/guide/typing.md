@@ -61,6 +61,20 @@ A word that NexMap does not know is said beside its line and kept, mostly as a n
 
 A list from a note or a chat, or rows from a table, can be pasted as they are. Bullets, numbers, ticks, tabs, semicolons and capitals do no harm. A table may have a row of titles, such as `Name`, `IP`, `Type` and `VLAN`. NexMap reads its own kind of list and no other format, so look at the right side before you press **Add**.
 
+Notes of your own are read as well, as far as they are plain:
+
+| In a note | What it is |
+| --- | --- |
+| `Office computer`, `Router from the phone company` | A computer, a router. The word for it may be in the name. |
+| `server "dock"  ryzen 5600, 64gb` | A server called dock, with what is inside it |
+| `fw = OPNsense on a little box, 192.0.2.1` | A firewall called fw |
+| `p3 nas` under a switch | The NAS there is, in port 3 |
+| `UPS apc 700 : dock, fw` | A UPS that feeds the two |
+| `nfs shares media + backups` | Two shares of that machine |
+| `todo - renew the certificate` | Something to do, which is not added |
+
+A phone is on Wi-Fi, and so is what stands under an access point.
+
 ## Take it out again
 
 **Typed list** in the [export](export.md) is your design as a text file, with the same words. Change it and type it in again: what is there stays, and what you wrote is added. A line that you take out removes nothing. What the list has no words for, such as racks and places, is not in it. Its last line says how many details are left out.

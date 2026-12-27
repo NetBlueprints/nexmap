@@ -15,7 +15,7 @@ use gpui_kit::{
 use nexmap_art::Icon;
 use nexmap_import::looks_like_compose;
 use nexmap_library::VersionReason;
-use nexmap_model::{blank_secrets, left_out};
+use nexmap_model::{DeviceType, blank_secrets, left_out};
 use nexmap_running::typed::{self, Told, What};
 
 use super::plan::symbol;
@@ -56,6 +56,8 @@ pub struct TypedView {
     session: Entity<Session>,
     text: Entity<TextareaState>,
     told: Vec<Told>,
+    /// Adding it would change something.
+    changes: bool,
     /// How long the text was, to know when a line has just been ended.
     length: usize,
     focus: FocusHandle,
@@ -117,6 +119,7 @@ impl TypedView {
             session,
             text,
             told: Vec::new(),
+            changes: false,
             length: 0,
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
@@ -251,12 +254,16 @@ impl TypedView {
         let wait = cx.background_executor().timer(Duration::from_millis(90));
         let work = cx.background_spawn(async move {
             wait.await;
-            guard(|| Ok::<_, String>(typed::enter(&mut document, &text)))
+            guard(|| {
+                let before = document.clone();
+                let told = typed::enter(&mut document, &text);
+                Ok::<_, String>((told, document != before))
+            })
         });
         self.looking = cx.spawn(async move |this, cx| {
-            let told: Result<Vec<Told>, SharedString> = work.await;
+            let told: Result<(Vec<Told>, bool), SharedString> = work.await;
             let _ = this.update(cx, |this, cx| {
-                this.told = told.unwrap_or_default();
+                (this.told, this.changes) = told.unwrap_or_default();
                 cx.notify();
             });
         });
@@ -299,6 +306,7 @@ impl TypedView {
             What::Network => icon(Icon::Vlan).size(px(16.)).text_color(muted).into_any_element(),
             What::Chain => icon(Icon::Connect).size(px(16.)).text_color(muted).into_any_element(),
             What::Known => icon(Icon::Power).size(px(16.)).text_color(muted).into_any_element(),
+            What::Todo => icon(Icon::Tasks).size(px(16.)).text_color(muted).into_any_element(),
         };
         let said = told.said.join(" · ");
         div()
@@ -502,7 +510,14 @@ impl Render for TypedView {
         let still = |t: &&Told| self.writing != Some(t.line);
         let first = self.told.iter().filter(still).find_map(|t| Some((t.line + 1, t.unclear.clone()?)));
         let kept = self.told.iter().filter(|t| !t.kept.is_empty()).count();
+        // A recipe, a letter, or names that say nothing.
+        let is_strange = self.told.len() > 2
+            && self.told.iter().all(|t| t.what == What::Device(DeviceType::Generic) && t.unclear.is_some());
         let words = match (ready, first) {
+            _ if is_strange => {
+                "Nothing in this looks like a network yet. Each line would be a device that nobody knows."
+                    .to_owned()
+            }
             (false, _) => {
                 "Nothing is added before you say so. Tab moves a line in. Esc and then Tab leaves the field."
                     .to_owned()
@@ -513,7 +528,10 @@ impl Render for TypedView {
             }
             (_, None) if self.secrets > 0 => left_out(self.secrets),
             _ if self.again => "This is what you typed last time. It is not added yet.".into(),
-            (_, None) if new == 0 => "All of this is there already.".into(),
+            (_, None) if new == 0 && !self.changes => "All of this is there already.".into(),
+            (_, None) if new == 0 => {
+                "All of them are there already, and get what you wrote about them.".into()
+            }
             (_, None) if kept == 1 => "Understood. 1 line has words that are kept as they are.".into(),
             (_, None) if kept > 1 => {
                 format!("Understood. {kept} lines have words that are kept as they are.")
@@ -571,8 +589,9 @@ impl Render for TypedView {
                         Button::new("typing-add")
                             .debug_selector(|| "typing-add".into())
                             .primary()
-                            .disabled(!ready)
+                            .disabled(!ready || new == 0 && !self.changes)
                             .label(match new {
+                                0 if self.changes => "Change them".to_owned(),
                                 0 => "Add".to_owned(),
                                 1 => "Add 1 new thing".into(),
                                 n => format!("Add {n} new things"),

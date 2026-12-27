@@ -153,7 +153,12 @@ impl Tolls {
             part.gear.iter().filter_map(|g| f.gear[*g].thing).collect()
         };
         if f.parts.len() > 1 {
-            self.parts = f.parts.iter().map(|p| ask(&things(p))).collect();
+            // What is called by one thing is said of that thing, with the same numbers as at the foot.
+            let of = |p: &super::read::Part| match p.head.and_then(|g| f.gear[g].thing) {
+                Some(head) => ask(&[head]),
+                None => ask(&things(p)),
+            };
+            self.parts = f.parts.iter().map(of).collect();
         }
         if self.all.len() >= 5 {
             return;

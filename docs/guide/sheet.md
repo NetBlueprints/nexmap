@@ -21,6 +21,7 @@ Press **Sheet** at the top, or run **See it as a sheet** (<kbd>Ctrl</kbd>+<kbd>S
 - **open** beside a service means that it is reached from the internet, and **inside** that only those inside can.
 - `.200` is the end of an address. The start stands above it.
 - Where a cable cannot go straight, words at both ends say where it goes.
+- Without a line to the internet the sheet begins at your firewall or router, and else at the switch that most goes through. **Add it** beside the page draws the line.
 - Something that you have not written down is left out, or says in grey that it is not written down. NexMap does not guess.
 
 If the sheet lacks something, add it to the design. The details of a machine have its **System**, what is **Inside it** and its **Storage**, and those of a service from where it is reached. [Typing it as a list](typing.md) is the quickest. The first lines of the notes of a VLAN, a device or a service stand on it too, so write there what everybody may read.

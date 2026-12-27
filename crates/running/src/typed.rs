@@ -23,11 +23,13 @@ use nexmap_engine::{
 use nexmap_model::*;
 use nexmap_services as known;
 
+mod plain;
 mod read;
 mod write;
 
 pub use write::write;
 
+use plain::kind_in;
 use read::{Line, lines, names_in, unquoted};
 
 /// What a line came to be.
@@ -41,6 +43,8 @@ pub enum What {
     Chain,
     /// Something that is in the list for what is plugged into it or joined to it.
     Known,
+    /// Something to do. It is told and not added.
+    Todo,
 }
 
 /// What was understood of one line.
@@ -106,6 +110,10 @@ enum Said {
     Online,
     Dhcp,
     Wired,
+    /// Who made it, and which one it is.
+    Made(String, String),
+    /// Folders that it shares, by the kind of the share.
+    Shares(&'static str, Vec<String>),
 }
 
 /// Small letters and digits only.
@@ -121,9 +129,12 @@ fn device_word(text: &str) -> Option<DeviceType> {
         (&["ont", "fibremodem", "fibermodem", "fibrebox", "fiberbox"], Ont),
         (&["modem", "cablemodem", "dslmodem"], Modem),
         (&["router", "wifirouter", "gateway"], Router),
-        (&["firewall", "routerfirewall", "routerandfirewall", "utm"], Firewall),
-        (&["switch", "coreswitch", "poeswitch", "managedswitch"], Switch),
-        (&["accesspoint", "ap", "wifiaccesspoint", "wirelessaccesspoint"], AccessPoint),
+        (&["firewall", "routerfirewall", "routerandfirewall", "utm", "fw"], Firewall),
+        (&["switch", "coreswitch", "poeswitch", "managedswitch", "sw"], Switch),
+        (
+            &["accesspoint", "ap", "wifiaccesspoint", "wirelessaccesspoint", "wifi", "wlan", "wifipoint"],
+            AccessPoint,
+        ),
         (&["server", "host", "hypervisor", "minipc", "homeserver", "blade"], Server),
         (&["nas", "networkstorage", "synology", "qnap"], Nas),
         (&["computer", "workstation", "desktop", "pc", "desktoppc", "mac", "tower"], EndUser),
@@ -217,10 +228,7 @@ fn hardware(text: &str) -> Option<Said> {
     let (count, rest) = counted(text);
     let size = size_in(rest);
     // What is left without the size.
-    let name = |size: &str| -> String {
-        let bare = rest.replace(size, "").replace(&size.replace(' ', ""), "");
-        bare.split_whitespace().collect::<Vec<_>>().join(" ").trim_matches(['·', '-', ' ']).to_owned()
-    };
+    let name = |size: &str| -> String { without(rest, size) };
     let safe =
         ["raid", "shr", "zfs", "mirror", "mirrored", "raidz", "raidz1", "raidz2", "btrfs", "jbod", "pool"];
     let disks = ["ssd", "hdd", "nvme", "sata", "disk", "disks", "m2", "sas"];
@@ -324,10 +332,17 @@ fn speed(text: &str) -> Option<String> {
     let bare = text.replace(' ', "");
     let digits = bare.chars().take_while(|c| c.is_ascii_digit() || *c == '.').count();
     let unit = bare[digits..].to_ascii_lowercase();
+    // "64gb" is memory, and "10gb" is how fast a cable is.
+    let is_memory =
+        unit == "gb" && !["1", "2.5", "5", "10", "25", "40", "50", "100"].contains(&&bare[..digits]);
     let known = ["g", "m", "gb", "mb", "gbps", "mbps", "gbit", "mbit", "gbit/s", "mbit/s", "gbe"];
-    (digits > 0 && known.contains(&unit.as_str()) && !text.contains(" GB") && !bare.ends_with("GB"))
-        .then(|| normalize_speed(&bare))
-        .flatten()
+    (digits > 0
+        && !is_memory
+        && known.contains(&unit.as_str())
+        && !text.contains(" GB")
+        && !bare.ends_with("GB"))
+    .then(|| normalize_speed(&bare))
+    .flatten()
 }
 
 fn address(text: &str) -> Option<String> {
@@ -468,6 +483,12 @@ fn understand(text: &str, nets: &HashMap<String, i64>) -> Said {
     if let Some(kind) = service_word(text) {
         return Said::Kind(kind.slug);
     }
+    if plain::is_made(text)
+        && let Some((maker, model)) = text.split_once(' ')
+        && hardware(model).is_none()
+    {
+        return Said::Made(maker.to_owned(), model.trim().to_owned());
+    }
     if let Some(found) = hardware(text) {
         return found;
     }
@@ -536,6 +557,21 @@ fn with_a_word(text: &str) -> Option<Said> {
         };
         return Some(Said::NamedPool(name, filled(&layout), size));
     }
+    for (word, slug) in [("nfs", "nfs-server"), ("smb", "samba"), ("samba", "samba"), ("", "")] {
+        let shares = [format!("{word} shares").trim().to_owned(), format!("shares {word}").trim().to_owned()];
+        if let Some(rest) = after(text, &[&shares[0], &shares[1]]).filter(|r| !r.is_empty()) {
+            return Some(Said::Shares(slug, names_in(rest).iter().map(|n| unquoted(n)).collect()));
+        }
+    }
+    // "700VA" is what a battery is rated for.
+    let rated = bare.replace(' ', "");
+    if rated
+        .strip_suffix("kva")
+        .or(rated.strip_suffix("va"))
+        .is_some_and(|n| !n.is_empty() && n.parse::<f64>().is_ok())
+    {
+        return Some(Said::Note(text.trim().to_owned()));
+    }
     let one = |words: &[&str], make: fn(String) -> Said| of(words).map(make);
     one(&["system", "os"], Said::System)
         .or_else(|| one(&["role", "for"], Said::Role))
@@ -553,7 +589,12 @@ fn with_a_word(text: &str) -> Option<Said> {
 
 /// The rest of a text without the size in it.
 fn without(text: &str, size: &str) -> String {
-    let bare = text.replacen(size, "", 1).replacen(&size.replace(' ', ""), "", 1);
+    // "64gb" as well as "64 GB".
+    let cut = |text: &str, what: &str| match text.to_ascii_lowercase().find(&what.to_ascii_lowercase()) {
+        Some(at) if !what.is_empty() => format!("{}{}", &text[..at], &text[at + what.len()..]),
+        _ => text.to_owned(),
+    };
+    let bare = cut(&cut(text, size), &size.replace(' ', ""));
     bare.split_whitespace().collect::<Vec<_>>().join(" ").trim_matches(['·', '-', ' ', ',']).to_owned()
 }
 
@@ -658,6 +699,8 @@ struct Writer<'a> {
     fresh: HashSet<Id>,
     /// Devices that this list made, wherever in it.
     made: HashSet<Id>,
+    /// What a battery feeds, where that is only a name among other words.
+    fed: Vec<(usize, Id, String)>,
 }
 
 /// Puts a list into a design, and tells for each line what it understood. The same list gives
@@ -676,6 +719,7 @@ pub fn enter(document: &mut Document, text: &str) -> Vec<Told> {
         plugs: Vec::new(),
         fresh: HashSet::new(),
         made: HashSet::new(),
+        fed: Vec::new(),
     };
     // A list from somewhere else may hold what is nobody's business.
     let (text, _) = blank_secrets(text);
@@ -687,13 +731,35 @@ pub fn enter(document: &mut Document, text: &str) -> Vec<Told> {
             done.insert(line.at);
         }
     }
-    let mut above: Vec<Option<Is>> = Vec::new();
-    for line in all.iter().filter(|l| !done.contains(&l.at)) {
-        above.truncate(line.depth);
-        above.resize(line.depth, None);
-        let on = above.iter().rev().flatten().next().cloned();
-        let made = writer.line(line, on);
-        above.push(made);
+    let all: Vec<&Line> = all.iter().filter(|l| !done.contains(&l.at)).collect();
+    let mut above: Vec<usize> = Vec::new();
+    let under: Vec<Option<usize>> = all
+        .iter()
+        .enumerate()
+        .map(|(i, line)| {
+            while above.last().is_some_and(|a| all[*a].depth >= line.depth) {
+                above.pop();
+            }
+            let over = above.last().copied();
+            above.push(i);
+            over
+        })
+        .collect();
+    // "p3 nas" speaks of a thing that may come further down, so ports are filled last.
+    let mut late = vec![false; all.len()];
+    for i in 0..all.len() {
+        late[i] = all[i].port.is_some() || under[i].is_some_and(|u| late[u]);
+    }
+    let mut made: Vec<Option<Is>> = vec![None; all.len()];
+    for turn in [false, true] {
+        for i in (0..all.len()).filter(|i| late[*i] == turn) {
+            // Below something that is nothing by itself it belongs to what is above that.
+            let mut over = under[i];
+            while let Some(at) = over.filter(|at| made[*at].is_none()) {
+                over = under[at];
+            }
+            made[i] = writer.line(all[i], over.and_then(|at| made[at].clone()));
+        }
     }
     writer.finish();
     writer.told.sort_by_key(|t| t.line);
@@ -886,6 +952,11 @@ impl Writer<'_> {
     /// One line, on what it is under.
     fn line(&mut self, line: &Line, on: Option<Is>) -> Option<Is> {
         let in_chain = self.in_chain;
+        if line.is_task {
+            let words = "Something to do. It is not added here. Make a task of it.";
+            self.say(line, What::Todo, &line.names.join(" > "), false, vec![words.into()]);
+            return None;
+        }
         if line.names.len() > 1 {
             return self.chain(line, on);
         }
@@ -906,8 +977,46 @@ impl Writer<'_> {
             words.pop();
         }
         let name = if line.quoted { line.names[0].clone() } else { words.join(" ") };
-        for text in &line.said {
+        if let Some(port) = &line.port {
+            if let Some(Is::Device(over)) = &on
+                && self.is_remark(&name, line)
+            {
+                let over = over.clone();
+                return self.port_note(line, &over, port, &name);
+            }
+            said.push(Said::AtPort(port.clone()));
+        }
+        let is_known = |t: &str| !matches!(understand(t, &self.nets), Said::Words(_));
+        let runs = |t: &str| matches!(understand(t, &self.nets), Said::System(_) | Said::Kind(_));
+        let pieces: Vec<String> = line.said.iter().flat_map(|t| plain::parts(t, &is_known, &runs)).collect();
+        // What stands after a battery is what it feeds.
+        let named: Vec<Option<DeviceType>> = pieces
+            .iter()
+            .map(|t| if let Said::Device(k, _) = understand(t, &self.nets) { Some(k) } else { None })
+            .collect();
+        let is_battery = named.contains(&Some(DeviceType::Ups)) || kind_in(&name) == Some(DeviceType::Ups);
+        let mut feeds: Vec<String> = Vec::new();
+        for text in &pieces {
             let own = understand(text, &self.nets);
+            let is_name = match &own {
+                Said::Words(_) | Said::Kind(_) => true,
+                Said::Device(kind, _) => *kind != DeviceType::Ups,
+                _ => false,
+            };
+            if is_battery && is_name {
+                feeds.push(text.clone());
+                continue;
+            }
+            // "Shop Wi-Fi: wifi" is what gives it, and "Printer: wifi" is what uses it.
+            let own = match own {
+                Said::Air
+                    if named.iter().all(Option::is_none)
+                        && kind_in(&name).is_none_or(|k| k == DeviceType::AccessPoint) =>
+                {
+                    Said::Device(DeviceType::AccessPoint, text.clone())
+                }
+                own => own,
+            };
             // Names after the first belong to what it needs.
             match (said.last_mut(), &own) {
                 (Some(Said::Needs(all)), Said::Words(_) | Said::Kind(_) | Said::Device(..)) => {
@@ -935,8 +1044,15 @@ impl Writer<'_> {
         let address =
             said.iter().find_map(|s| if let Said::Address(a) = s { Some(a.as_str()) } else { None });
         let parent = if let Some(Is::Device(id)) = &on { Some(id) } else { None };
-        if let Some(id) = self.device_like(&name, parent, address) {
-            return Some(self.device(line, Some(id), &name, None, said, on));
+        let found = self.device_like(&name, parent, address).or_else(|| self.the_only(&name, line));
+        if let Some(id) = found {
+            let own = self.device(line, Some(id), &name, None, said, on);
+            self.feed(line, &own, feeds);
+            return Some(own);
+        }
+        // A service that is there already, typed at the left edge, is that one.
+        if on.is_none() && kind.is_none() && self.service_named(&name, None).is_some() {
+            return Some(self.service(line, &name, said, on));
         }
         let service =
             said.iter().find_map(|s| if let Said::Kind(slug) = s { known::find(slug) } else { None });
@@ -947,11 +1063,25 @@ impl Writer<'_> {
                 // and joins the rest.
                 use DeviceType::*;
                 let host = matches!(self.kind_of(id), Some(Server | Nas | Storage | EndUser | Laptop | Vm));
-                !in_chain && (host || kind.is_none() && (service.is_some() || service_word(&name).is_some()))
+                !in_chain
+                    && (host
+                        || kind.is_none()
+                            && device_word(&name).is_none()
+                            && (service.is_some() || service_word(&name).is_some()))
             }
             _ => false,
         };
-        let by_name = device_word(&name);
+        let by_name = device_word(&name).or_else(|| if carries { None } else { kind_in(&name) });
+        // What runs somewhere, and nobody has said where.
+        let is_program = |k: &&known::Kind| k.group != known::Group::Network && !is_platform(k);
+        if on.is_none()
+            && !in_chain
+            && kind.is_none()
+            && by_name.is_none()
+            && service_word(&name).filter(is_program).is_some()
+        {
+            return Some(self.service(line, &name, said, on));
+        }
         if kind.is_none()
             && carries
             && (by_name.is_none() || service_word(&name).is_some() || service.is_some())
@@ -960,8 +1090,71 @@ impl Writer<'_> {
         }
         // A firewall that is called by what it runs.
         let system = service_word(&name).filter(|k| k.group == known::Group::Network);
-        let guess = kind.or(by_name).or_else(|| system.map(|_| DeviceType::Firewall));
-        Some(self.device(line, None, &name, guess, said, on))
+        let walls = |s: &Said| matches!(s, Said::Kind(slug) if known::find(slug).is_some_and(|k| k.group == known::Group::Network));
+        let made = said
+            .iter()
+            .find_map(|s| if let Said::Made(maker, _) = s { Some(maker.to_lowercase()) } else { None });
+        let made = made.and_then(|m| match m.as_str() {
+            "synology" | "qnap" => Some(DeviceType::Nas),
+            "apc" | "eaton" | "cyberpower" => Some(DeviceType::Ups),
+            _ => None,
+        });
+        let wall = system.is_some() || on.is_none() && said.iter().any(walls);
+        let guess = kind.or(by_name).or_else(|| wall.then_some(DeviceType::Firewall)).or(made);
+        let own = self.device(line, None, &name, guess, said, on);
+        self.feed(line, &own, feeds);
+        Some(own)
+    }
+
+    /// What is in a port and is nothing that could be plugged in: "p8 broken led but works".
+    fn is_remark(&self, name: &str, line: &Line) -> bool {
+        name.split_whitespace().count() > 1
+            && self.device_named(name).is_none()
+            && kind_in(name).is_none()
+            && service_word(name).is_none()
+            && line.said.iter().all(|t| matches!(understand(t, &self.nets), Said::Words(_) | Said::Note(_)))
+    }
+
+    fn port_note(&mut self, line: &Line, over: &Id, port: &str, words: &str) -> Option<Is> {
+        let at = self.say(line, What::Known, &format!("Port {port}"), false, Vec::new());
+        let text = format!("Port {port}: {words}");
+        self.document.devices.update(over.as_str(), |d| {
+            match d.interfaces.iter_mut().find(|p| p.name == port) {
+                Some(own) => own.notes = Some(words.to_owned()),
+                None => add_note(&mut d.notes, text),
+            }
+        });
+        self.told[at].kept.push(format!("“{words}” is kept as a note."));
+        None
+    }
+
+    /// "p3 nas" is the one there is, whatever it is called.
+    fn the_only(&mut self, name: &str, line: &Line) -> Option<Id> {
+        line.port.as_ref()?;
+        let kind = kind_in(name)?;
+        let all: Vec<(Id, String)> = self
+            .document
+            .devices
+            .iter()
+            .filter(|d| d.device_type == kind)
+            .map(|d| (d.id.clone(), d.name.clone()))
+            .collect();
+        let [(id, called)] = all.as_slice() else { return None };
+        // "AP upstairs" says more than "AP".
+        let is_bare = device_word(called) == Some(kind.clone()) && !called.contains(' ');
+        if is_bare && name.contains(' ') {
+            self.document.devices.update(id.as_str(), |d| d.name = name.to_owned());
+        } else if !is_bare && device_word(name) != Some(kind) {
+            return None;
+        }
+        Some(id.clone())
+    }
+
+    fn feed(&mut self, line: &Line, ups: &Is, feeds: Vec<String>) {
+        let at = self.told.iter().rposition(|t| t.line == line.at);
+        if let (Is::Device(ups), Some(at)) = (ups, at) {
+            self.fed.extend(feeds.into_iter().map(|name| (at, ups.clone(), name)));
+        }
     }
 
     fn kind_of(&self, id: &Id) -> Option<DeviceType> {
@@ -980,6 +1173,8 @@ impl Writer<'_> {
                 names: vec![name.clone()],
                 quoted: false,
                 tail: String::new(),
+                port: line.port.clone().filter(|_| n == 0),
+                is_task: false,
                 // What the line says is of the last.
                 said: if n + 1 == line.names.len() { line.said.clone() } else { Vec::new() },
             };
@@ -1076,6 +1271,12 @@ impl Writer<'_> {
             );
             if on_the_wire {
                 wire.push(own);
+                continue;
+            }
+            if let Said::Shares(slug, names) = &own {
+                for name in names {
+                    self.share(at, &id, slug, name);
+                }
                 continue;
             }
             if let Said::Also(_) = own {
@@ -1242,6 +1443,10 @@ impl Writer<'_> {
                 out.push(text.clone());
                 add_note(&mut d.notes, text);
             }
+            Said::Made(maker, model) => {
+                out.push(format!("{maker} {model}"));
+                (d.vendor, d.model) = (Some(maker), Some(model));
+            }
             Said::Dhcp => out.push("its address by DHCP".into()),
             Said::Wired => out.push("by cable".into()),
             Said::NamedPool(name, layout, size) => {
@@ -1274,6 +1479,18 @@ impl Writer<'_> {
         out
     }
 
+    /// A folder that a machine shares, as a service of it.
+    fn share(&mut self, at: usize, on: &Id, slug: &str, name: &str) {
+        let there =
+            Running::new(self.document).all_on(on).into_iter().any(|(_, s)| plain(&s.name) == plain(name));
+        if !there {
+            let kind = Some(slug.to_owned()).filter(|k| !k.is_empty());
+            let made = Service { kind, runs_on: vec![Target::device(on.clone())], ..Service::new(name) };
+            self.document.services.insert(made);
+        }
+        self.told[at].said.push(format!("shares {name}"));
+    }
+
     /// Joins a device to what it is under, once.
     fn join(&mut self, at: usize, from: &Id, to: &Id, said: Vec<Said>) {
         let name =
@@ -1288,6 +1505,27 @@ impl Writer<'_> {
             id
         });
         let mut words = vec![format!("on {}", name(self.document, from))];
+        // A phone has no socket for a cable, and what hangs on an access point is on its Wi-Fi.
+        let kinds = (self.kind_of(from), self.kind_of(to));
+        let mut said = said;
+        if is_new
+            && !said.iter().any(|s| matches!(s, Said::Air | Said::Speed(_) | Said::AtPort(_) | Said::Poe))
+            && (kinds.1 == Some(DeviceType::Mobile)
+                || kinds.0 == Some(DeviceType::AccessPoint)
+                    && matches!(
+                        kinds.1,
+                        Some(
+                            DeviceType::Laptop
+                                | DeviceType::EndUser
+                                | DeviceType::Tv
+                                | DeviceType::Iot
+                                | DeviceType::Printer
+                                | DeviceType::Camera
+                        )
+                    ))
+        {
+            said.push(Said::Air);
+        }
         // Its ports are given out at the end, when all of them are written down.
         let wanted = said.iter().find_map(|s| if let Said::AtPort(p) = s { Some(p.clone()) } else { None });
         let own = said.iter().find_map(|s| if let Said::OwnPort(p) = s { Some(p.clone()) } else { None });
@@ -1423,6 +1661,15 @@ impl Writer<'_> {
         let host = target.as_ref().and_then(|t| t.id.clone()).map(Is::Service);
         let found = self.service_named(name, host.as_ref().or(on.as_ref()));
         let found = found.or_else(|| on.as_ref().and_then(|on| self.service_named(name, Some(on))));
+        // However deep it is on this machine, or wherever when nobody says a machine.
+        let found = found.or_else(|| match &on {
+            Some(Is::Device(id)) => {
+                let all = Running::new(self.document).all_on(id).into_iter().map(|(_, s)| s);
+                all.into_iter().find(|s| plain(&s.name) == plain(name)).map(|s| s.id.clone())
+            }
+            None => self.service_named(name, None),
+            _ => None,
+        });
         let is_new = found.is_none();
         let id = found.unwrap_or_else(|| {
             let made = match kind {
@@ -1515,6 +1762,30 @@ impl Writer<'_> {
         out
     }
 
+    /// "Internet" and "Router" one below the other are joined, when there is one of each.
+    fn join_outside(&mut self) {
+        let of = |s: &Self, kinds: &[DeviceType]| -> Vec<Id> {
+            let all = s.document.devices.iter().filter(|d| kinds.contains(&d.device_type));
+            all.map(|d| d.id.clone()).collect()
+        };
+        let lines = of(self, &[DeviceType::Isp]);
+        let mut edge = of(self, &[DeviceType::Ont, DeviceType::Modem]);
+        if edge.is_empty() {
+            edge = of(self, &[DeviceType::Firewall, DeviceType::Router]);
+        }
+        let ([line], [edge]) = (lines.as_slice(), edge.as_slice()) else { return };
+        let ours = self.made.contains(line) || self.made.contains(edge);
+        if !ours || self.document.links.iter().any(|l| l.touches(line)) {
+            return;
+        }
+        self.document.links.insert(Link::new(line.clone(), edge.clone(), self.layer.clone()));
+        let name = self.document.devices.get(line.as_str()).map(|d| d.name.clone()).unwrap_or_default();
+        let to = self.document.devices.get(edge.as_str()).map(|d| d.name.clone()).unwrap_or_default();
+        if let Some(told) = self.told.iter_mut().find(|t| t.name == to && matches!(t.what, What::Device(_))) {
+            told.said.push(format!("on {name}"));
+        }
+    }
+
     /// What refers to other lines, now that all of them are there.
     fn finish(&mut self) {
         // "A > B > C" does not say what they are.
@@ -1533,7 +1804,20 @@ impl Writer<'_> {
                 );
             }
         }
+        self.join_outside();
         self.give_ports();
+        for (at, ups, name) in std::mem::take(&mut self.fed) {
+            if let Some(id) = self.device_named(&name).filter(|id| *id != ups) {
+                self.told[at].said.push(format!("feeds {name}"));
+                if !self.document.plugs.iter().any(|p| p.device_id == id && p.into_id.as_ref() == Some(&ups))
+                {
+                    self.document.plugs.insert(Plug::new(id, Some(ups)));
+                }
+            } else {
+                self.told[at].kept.push(format!("“{name}” is kept as a note."));
+                self.document.devices.update(ups.as_str(), |d| add_note(&mut d.notes, name));
+            }
+        }
         for (at, ups, name, outlet) in std::mem::take(&mut self.plugs) {
             let Some(id) = self.device_named(&name) else {
                 self.unclear(at, format!("There is no device called {name}."));
@@ -2154,6 +2438,167 @@ UPS: 2 ports
             }
         }
         assert!(faults.is_empty(), "{}", faults.join("\n"));
+    }
+
+    /// Notes of a home as somebody has them, and what each line is.
+    const NOTES: &str = include_str!("typed/samples/notes.txt");
+    const SHOP: &str = include_str!("typed/samples/shop.txt");
+    const LAB: &str = include_str!("typed/samples/lab.txt");
+
+    fn name_of(d: &Document, id: &Id) -> String {
+        d.devices.get(id.as_str()).map(|d| d.name.clone()).unwrap_or_default()
+    }
+
+    /// "switch-fw", for each link.
+    fn pairs(d: &Document) -> Vec<String> {
+        let mut out: Vec<String> = d
+            .links
+            .iter()
+            .map(|l| {
+                let mut two = [name_of(d, &l.source_id), name_of(d, &l.target_id)];
+                two.sort();
+                two.join("-")
+            })
+            .collect();
+        out.sort();
+        out
+    }
+
+    /// How many lines say that something is not clear or not known.
+    fn doubts(told: &[Told]) -> usize {
+        told.iter().filter(|t| t.unclear.is_some()).count()
+    }
+
+    #[test]
+    fn notes_of_a_home_come_out_right() {
+        let (d, told) = entered(NOTES);
+        assert_eq!((told.len(), doubts(&told)), (19, 0), "{told:#?}");
+        assert_eq!(
+            d.vlans.iter().map(|v| (v.vlan_id, v.name.as_str())).collect::<Vec<_>>(),
+            [(10, "home"), (20, "iot"), (30, "lab")]
+        );
+        let kinds: Vec<(&str, &str, Option<&str>)> = d
+            .devices
+            .iter()
+            .map(|d| (d.name.as_str(), d.device_type.as_str(), d.management_ip.as_deref()))
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                ("fw", "firewall", Some("192.168.1.1")),
+                ("switch", "switch", Some("192.168.1.2")),
+                ("dock", "server", Some("192.168.30.10")),
+                ("vault", "nas", Some("192.168.30.20")),
+                ("AP upstairs", "access-point", Some("192.168.10.3")),
+                ("desktop", "end-user", Some("192.168.10.50")),
+                ("UPS", "ups", None),
+                ("tv", "tv", None),
+            ]
+        );
+        assert_eq!(
+            pairs(&d),
+            ["AP upstairs-switch", "desktop-switch", "dock-switch", "fw-switch", "switch-tv", "switch-vault"]
+        );
+        // Each in the port that the notes say.
+        let switch = device(&d, "switch");
+        let port = |name: &str| {
+            let to =
+                d.links.iter().find(|l| l.touches(&switch.id) && l.touches(&device(&d, name).id)).unwrap();
+            let near = if to.source_id == switch.id { &to.source_iface_id } else { &to.target_iface_id };
+            switch.interface(near.as_ref().unwrap().as_str()).unwrap().name.clone()
+        };
+        assert_eq!(
+            ["fw", "dock", "vault", "AP upstairs", "desktop", "tv"].map(port),
+            ["1", "2", "3", "4", "5", "6"]
+        );
+        assert_eq!(switch.interfaces[7].notes.as_deref(), Some("broken led but works"));
+        let dock = device(&d, "dock");
+        assert_eq!(dock.hardware.iter().map(Hardware::words).collect::<Vec<_>>(), ["ryzen 5600", "64 GB"]);
+        assert_eq!(service(&d, "Proxmox VE").runs_on[0].device_id(), Some(&dock.id));
+        let vault = device(&d, "vault");
+        assert_eq!((vault.vendor.as_deref(), vault.model.as_deref()), (Some("synology"), Some("ds920+")));
+        assert_eq!(vault.hardware[0].words(), "4 \u{d7} 8 TB");
+        assert_eq!(service(&d, "media").kind.as_deref(), Some("nfs-server"));
+        assert_eq!(service(&d, "backups").runs_on[0].device_id(), Some(&vault.id));
+        let mut fed: Vec<String> = d.plugs.iter().map(|p| name_of(&d, &p.device_id)).collect();
+        fed.sort();
+        assert_eq!(fed, ["dock", "fw", "vault"]);
+        assert_eq!(device(&d, "UPS").notes.as_deref(), Some("switch is NOT on it, todo"));
+        assert_eq!(service(&d, "WireGuard").ports[0].port, Some(51820));
+        assert_eq!(device(&d, "fw").system.as_deref(), Some("OPNsense"));
+        // What is to do is no thing, and is told.
+        assert_eq!(told.last().unwrap().what, What::Todo);
+    }
+
+    #[test]
+    fn a_shop_typed_as_it_comes_to_mind_comes_out_right() {
+        let (d, told) = entered(SHOP);
+        assert_eq!(doubts(&told), 0, "{told:#?}");
+        let kinds: Vec<(&str, &str)> =
+            d.devices.iter().map(|d| (d.name.as_str(), d.device_type.as_str())).collect();
+        assert_eq!(
+            kinds,
+            [
+                ("Internet", "isp"),
+                ("Router from the phone company", "router"),
+                ("Till", "pos"),
+                ("Office computer", "end-user"),
+                ("Back room computer", "end-user"),
+                ("Printer", "printer"),
+                ("Camera", "camera"),
+                ("Wi-Fi", "access-point"),
+                ("my phone", "mobile"),
+            ]
+        );
+        assert_eq!(d.links.len(), 8, "the line to the internet as well: {:?}", pairs(&d));
+        let phone = device(&d, "my phone");
+        let air = d.links.iter().find(|l| l.touches(&phone.id)).unwrap();
+        assert_eq!(air.link_type.as_deref(), Some("Wi-Fi"));
+    }
+
+    #[test]
+    fn a_lab_typed_without_a_word_about_its_words_comes_out_right() {
+        let (d, told) = entered(LAB);
+        assert_eq!(doubts(&told), 0, "{told:#?}");
+        assert_eq!(device(&d, "apc").device_type, DeviceType::Ups);
+        assert_eq!(d.plugs.len(), 3);
+        assert_eq!(device(&d, "desktop").device_type, DeviceType::EndUser);
+        assert!(pairs(&d).contains(&"desktop-switch".to_owned()));
+        assert_eq!(device(&d, "dock").hardware[1].words(), "64 GB");
+        assert_eq!(device(&d, "upstairs").model.as_deref(), Some("u6 lite"));
+        assert!(d.links.iter().all(|l| l.bandwidth.is_none()), "memory is no speed");
+    }
+
+    #[test]
+    fn a_service_that_is_there_gets_what_a_line_at_the_edge_says() {
+        let (mut d, _) = entered("dock: server, proxmox\n  jellyfin\nvault: nas\n  media: NFS");
+        let (devices, services) = (d.devices.len(), d.services.len());
+        let told = enter(&mut d, "jellyfin: needs media");
+        assert_eq!((d.devices.len(), d.services.len()), (devices, services), "{told:?}");
+        assert_eq!(service(&d, "Jellyfin").needs.len(), 1);
+        let told = enter(&mut d, "dock\n  jellyfin: needs media");
+        assert_eq!((d.services.len(), service(&d, "Jellyfin").needs.len()), (services, 1), "{told:?}");
+        // One that is not there is something that runs, and no box.
+        let (d, _) = entered("sonarr: needs media");
+        assert_eq!((d.devices.len(), d.services.len()), (0, 1));
+    }
+
+    #[test]
+    fn a_name_says_what_a_thing_is() {
+        let kind = |t: &str| plain::kind_in(t).map(|k| k.as_str().to_owned()).unwrap_or_default();
+        for (name, want) in [
+            ("Office computer", "end-user"),
+            ("Router from the phone company", "router"),
+            ("my phone", "mobile"),
+            ("Printer 2", "printer"),
+            ("Router hall", "router"),
+            ("Kitchen access point", "access-point"),
+            ("Phone company box", ""),
+            ("Lentil soup", ""),
+            ("Ring Marie about Saturday", ""),
+        ] {
+            assert_eq!(kind(name), want, "{name}");
+        }
     }
 
     /// The same few machines, the way one or another writes them down.

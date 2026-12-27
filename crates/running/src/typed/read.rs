@@ -3,6 +3,8 @@
 
 use nexmap_engine::ip::Cidr;
 
+use super::plain::loosen;
+
 /// Longer than anybody types.
 const MOST_LINES: usize = 4000;
 const MOST_CHARS: usize = 400_000;
@@ -17,6 +19,10 @@ pub struct Line {
     /// What stands between such a name and the colon.
     pub tail: String,
     pub said: Vec<String>,
+    /// The port of the thing above that it is in, where a line begins with it.
+    pub port: Option<String>,
+    /// It is something to do, and nothing that is there.
+    pub is_task: bool,
 }
 
 /// Without the quotation marks around all of it.
@@ -222,7 +228,15 @@ pub fn lines(text: &str) -> Vec<Line> {
             columns = columns.filter(|_| !inside.is_empty());
             continue;
         }
-        let row = cells(inside);
+        let below = open.iter().any(|o| o.1 && o.0 < own);
+        let plain = if columns.is_some() { None } else { Some(loosen(inside, below)) };
+        let (port, is_task) = plain.as_ref().map_or((None, false), |p| (p.port.clone(), p.is_task));
+        if port.is_some() && plain.as_ref().is_some_and(|p| p.text.is_empty()) {
+            // Nothing is in it.
+            continue;
+        }
+        let inside = plain.as_ref().map_or(inside, |p| p.text.as_str());
+        let row = if is_task { None } else { cells(inside) };
         if let Some(row) = &row {
             if row.iter().all(|c| c.chars().all(|c| matches!(c, '-' | ':' | '=' | ' '))) {
                 continue;
@@ -247,7 +261,10 @@ pub fn lines(text: &str) -> Vec<Line> {
                 continue;
             }
         }
-        if split_at.is_some_and(|i| i + 1 == inside.len()) && is_title(&inside[..inside.len() - 1]) {
+        let titled = split_at.filter(|i| i + 1 == inside.len()).map_or(inside, |i| &inside[..i]);
+        // Without a colon only when it stands over something.
+        let over = || next().is_some_and(|l| l.len() - l.trim_start().len() > own);
+        if is_title(titled) && (titled.len() < inside.len() || over()) {
             open.push((own, false));
             continue;
         }
@@ -287,7 +304,7 @@ pub fn lines(text: &str) -> Vec<Line> {
             open.pop();
             continue;
         }
-        out.push(Line { at, depth, names, quoted, tail, said });
+        out.push(Line { at, depth, names, quoted, tail, said, port, is_task });
     }
     out
 }

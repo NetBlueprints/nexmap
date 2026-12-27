@@ -849,3 +849,37 @@ fn the_keyboard_can_leave_the_list(cx: &mut TestAppContext) {
         settle(cx);
     }
 }
+
+/// A network without a line outside is shown from its core, and the line is one press away.
+#[gpui_kit::test]
+fn the_sheet_says_that_no_internet_is_drawn(cx: &mut TestAppContext) {
+    use DeviceType::{EndUser, Printer, Switch};
+    let mut design = lab(&[(Switch, "core", ""), (EndUser, "desk", ""), (Printer, "printer", "")]);
+    let ids: Vec<Id> = design.devices.ids().cloned().collect();
+    let layer = design.layers.at(0).unwrap().id.clone();
+    for far in &ids[1..] {
+        design.links.insert(nexmap_model::Link::new(ids[0].clone(), far.clone(), layer.clone()));
+    }
+    let (bench, cx) = open(cx, design);
+    cx.update(|_, cx| {
+        nexmap_app::settings::change(cx, |s| {
+            s.tours.insert(nexmap_app::running::HINT.into());
+        });
+    });
+    bench.shell.update_in(cx, |s, window, cx| s.turn_to(Side::Services, window, cx));
+    settle(cx);
+    bench.shell.update_in(cx, |shell, window, cx| {
+        let running = shell.running().unwrap();
+        running.update(cx, |r, cx| r.go(Face::Sheet, None, window, cx));
+    });
+    settle(cx);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    settle(cx);
+    click(cx, "sheet-slip-do");
+    let made = bench.document(cx);
+    let line = made.devices.iter().find(|d| d.device_type == DeviceType::Isp).expect("the line");
+    assert!(made.links.iter().any(|l| l.touches(&line.id) && l.touches(&ids[0])), "on the core");
+    cx.executor().advance_clock(Duration::from_secs(1));
+    settle(cx);
+    assert!(bounds(cx, "sheet-slip-do").is_none());
+}

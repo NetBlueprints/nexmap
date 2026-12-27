@@ -1,0 +1,20 @@
+HOME 10 192.168.10.0/24: reaches internet
+IOT 20 192.168.20.0/24
+LAB 30 192.168.30.0/24: reaches internet, HOME
+Internet > fw > switch
+fw 192.168.1.1: firewall, OPNsense
+  wireguard: open, 51820/udp
+switch 192.168.1.2: switch, 8x 1G, TP-Link TL-SG108E
+  dock 192.168.30.10: server, ryzen 5600, 64gb, proxmox
+  vault 192.168.30.20: nas, synology ds920+, 4x 8 TB disks
+    media: NFS
+    photos: NFS
+    backups: NFS
+  upstairs 192.168.10.3: ap, unifi u6 lite
+    phone: phone
+  desktop 192.168.10.50
+  tv: tv, IOT
+apc: ups 700VA
+  dock
+  vault
+  fw

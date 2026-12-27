@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use nexmap_model::*;
 use nexmap_services as known;
 
-use super::{Said, device_word, host_like, is_platform, read, service_word, understand};
+use super::{Said, device_word, host_like, is_platform, plain::loosen, read, service_word, understand};
 
 struct Book<'a> {
     d: &'a Document,
@@ -61,6 +61,7 @@ fn name(text: &str) -> String {
         || [" and ", " or ", " - ", " – ", " — ", "->", "**"].iter().any(|w| text.contains(w))
         || text.to_lowercase().split(' ').any(|w| w == "vlan")
         || read::has_a_meaning(&text)
+        || is_loose(&text)
         || host_like(last)
         || super::address(last).is_some();
     if odd { format!("\"{text}\"") } else { text }
@@ -71,6 +72,12 @@ fn net_name(text: &str) -> String {
     let own = name(text);
     let numbered = text.split_whitespace().any(|w| w.parse::<i64>().is_ok());
     if numbered && !own.starts_with('"') { format!("\"{own}\"") } else { own }
+}
+
+/// Whether a name would be read as more than that, as "p3 nas" or "AP unifi".
+fn is_loose(text: &str) -> bool {
+    let own = loosen(text, true);
+    own.port.is_some() || own.is_task || own.text != text
 }
 
 fn quoted(text: &str) -> String {

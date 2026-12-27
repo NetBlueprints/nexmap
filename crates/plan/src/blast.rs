@@ -235,7 +235,7 @@ impl StressTest {
     }
 
     /// Where to measure from when there is no way out to measure to: the largest piece left
-    /// of each part. One device on its own is no network. Single points of failure are
+    /// of each part, if it is half of what is still up. One device on its own is no network. Single points of failure are
     /// defined the same way, in `nexmap_engine::health`.
     fn larger_pieces(
         &self,
@@ -263,8 +263,11 @@ impl StressTest {
         let mut hub = vec![false; self.ids.len()];
         self.exits.iter().for_each(|&i| hub[i] = true);
         let mut from = Vec::new();
-        for (piece, &size) in largest.iter().zip(sizes) {
-            if size < 2 || (piece.len() == 1 && size > 2) {
+        let mut standing = vec![0; sizes.len()];
+        (0..self.ids.len()).filter(|&i| !down[i]).for_each(|i| standing[parts[i]] += 1);
+        for ((piece, &size), up) in largest.iter().zip(sizes).zip(standing) {
+            // Whoever is still up. No half of them left together is no network any more.
+            if size < 2 || (piece.len() == 1 && size > 2) || piece.len() * 2 < up {
                 continue;
             }
             let hubs = piece.iter().copied().filter(|&i| hub[i]);

@@ -17,7 +17,7 @@ use nexmap_export::{
     onesheet::{self, Facts, Sheet, SheetOptions, Spot, State, Stops, Tolls, What},
     sheet::Paper,
 };
-use nexmap_model::{Document, Id};
+use nexmap_model::{Device, DeviceType, Document, Id, Link};
 use nexmap_running::plan::{Design, Key, kind_name};
 
 use super::{
@@ -83,6 +83,8 @@ pub struct SheetView {
     hover: Option<What>,
     /// The page and the place on it that is chosen, and what that is.
     at: Option<(usize, usize)>,
+    /// What was said beside the page and has been closed.
+    closed: HashSet<&'static str>,
     key: Option<Key>,
     pub(super) stops: Option<Stops>,
     find: Entity<InputState>,
@@ -145,6 +147,7 @@ impl SheetView {
             origin: Point::default(),
             hover: None,
             at: None,
+            closed: HashSet::new(),
             key: None,
             stops: None,
             find,
@@ -423,45 +426,98 @@ impl SheetView {
         }
     }
 
-    /// The first time, what a page on a screen can do that one on paper cannot.
-    fn hint(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
+    /// One thing that is worth saying beside the page, at a time: the first time what a page on
+    /// a screen can do that one on paper cannot, and then what the design lacks.
+    fn slip(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
         let wide = f32::from(window.viewport_size().width) >= 900.;
         let known = settings::with(cx, |s| s.tours.contains(HINT));
         let busy = self.key.is_some() || self.stops.is_some() || self.at.is_some();
-        (wide && !known && !busy).then(|| {
+        if !wide || busy {
+            return None;
+        }
+        type Act = fn(&mut SheetView, &mut Window, &mut Context<SheetView>);
+        let (id, words, label, act): (&'static str, SharedString, &'static str, Act) = if !known {
             let words = "Click anything to see what it needs and what stops without it. What is missing here is not written down yet.";
-            div().absolute().left(px(14.)).bottom(px(14.)).w(px(268.)).child(
-                super::super::plan::afloat(cx)
-                    .id("sheet-hint")
-                    .role(Role::Note)
-                    .aria_label(words)
+            ("sheet-hint", words.into(), "Type it in", |_, window, cx| {
+                window.dispatch_action(Box::new(act::TypeIn), cx);
+            })
+        } else if self.lacks_internet() && !self.closed.contains("sheet-internet") {
+            ("sheet-internet", "No internet is drawn.".into(), "Add it", |this, _, cx| this.add_internet(cx))
+        } else {
+            return None;
+        };
+        let button: &'static str = match id {
+            "sheet-hint" => "sheet-hint-type",
+            _ => "sheet-slip-do",
+        };
+        let slip = super::super::plan::afloat(cx)
+            .id(id)
+            .role(Role::Note)
+            .aria_label(words.clone())
+            .flex()
+            .items_start()
+            .gap_1()
+            .pl_3()
+            .pr_1()
+            .py_2()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
                     .flex()
+                    .flex_col()
                     .items_start()
-                    .gap_1()
-                    .pl_3()
-                    .pr_1()
-                    .py_2()
+                    .gap_2()
+                    .text_sm()
+                    .child(words)
                     .child(
-                        div().flex_1().min_w_0().flex().flex_col().items_start().gap_2().text_sm().child(words).child(
-                        Button::new("sheet-hint-type")
+                        Button::new(button)
+                            .debug_selector(move || button.into())
                             .outline()
                             .small()
-                            .label("Type it in")
-                            .on_click(cx.listener(|_, _, window, cx| {
-                                Self::know(cx);
-                                window.dispatch_action(Box::new(act::TypeIn), cx);
+                            .label(label)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.close_slip(id, cx);
+                                act(this, window, cx);
                             })),
-                    ))
-                    .child(
-                        crate::home::pieces::icon_button("sheet-hint-close", Icon::Close, "Close").on_click(
-                            cx.listener(|_, _, _, cx| {
-                                Self::know(cx);
-                                cx.notify();
-                            }),
-                        ),
                     ),
             )
-        })
+            .child(
+                icon_button("sheet-hint-close", Icon::Close, "Close")
+                    .on_click(cx.listener(move |this, _, _, cx| this.close_slip(id, cx))),
+            );
+        Some(div().absolute().left(px(14.)).bottom(px(14.)).w(px(268.)).child(slip))
+    }
+
+    fn close_slip(&mut self, id: &'static str, cx: &mut Context<Self>) {
+        if id == "sheet-hint" {
+            Self::know(cx);
+        } else {
+            self.closed.insert(id);
+        }
+        cx.notify();
+    }
+
+    /// There is a network, and nothing says how it gets out.
+    fn lacks_internet(&self) -> bool {
+        self.made.facts.as_ref().is_some_and(|f| f.ways.is_empty() && !f.bands.is_empty())
+    }
+
+    /// Puts the line to the internet on what the page begins with.
+    fn add_internet(&mut self, cx: &mut Context<Self>) {
+        let first = self.made.facts.as_ref().and_then(|f| Some(f.gear[*f.bands.first()?].id.clone()));
+        let Some(first) = first else { return };
+        self.session.update(cx, |session, cx| {
+            session.edit("Add the internet", cx, |document| {
+                let Some(on) = document.devices.get(first.as_str()) else { return };
+                let (x, y, layer) = (on.x, on.y - 150., on.layer_id.clone());
+                let line =
+                    Device { name: "Internet".into(), ..Device::new(DeviceType::Isp, x, y, layer.clone()) };
+                document.links.insert(Link::new(line.id.clone(), first.clone(), layer));
+                document.devices.insert(line);
+            });
+        });
+        audio::play(Sound::Success, cx);
     }
 
     fn choose(&mut self, at: Option<(usize, usize)>, cx: &mut Context<Self>) {
@@ -1222,7 +1278,7 @@ impl SheetView {
             .when(!self.alone && !empty && ready, |el| {
                 el.children(self.verdict(cx))
                     .children(self.card(cx))
-                    .children(self.hint(window, cx))
+                    .children(self.slip(window, cx))
                     .child(self.corner(cx))
             })
             .when(!self.alone && empty, |el| el.child(self.nothing(cx)))

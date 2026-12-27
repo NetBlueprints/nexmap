@@ -17,7 +17,10 @@ use nexmap_engine::{
 use nexmap_model::{
     Device, DeviceType, Document, HardwareKind, Id, Link, Location, MayReach, PortRef, ReachKind,
 };
-use nexmap_plan::colour::{ColourBy, Tag, colour_view, vlan_colour};
+use nexmap_plan::{
+    blast::StressTest,
+    colour::{ColourBy, Tag, colour_view, vlan_colour},
+};
 use nexmap_rack::{gear::is_power_port, trace::Wiring};
 use nexmap_running::{
     plan::{Design, Is, Key},
@@ -163,6 +166,8 @@ pub struct Part {
     pub gear: Vec<usize>,
     /// A place or one thing, and not several.
     pub is_one: bool,
+    /// The one thing that it is called by, with what hangs on it.
+    pub head: Option<usize>,
     /// The rack that all of it is in, and how many units high that is.
     pub rack: Option<(Id, i32)>,
 }
@@ -602,6 +607,7 @@ impl Facts {
         for i in (0..self.gear.len()).filter(own) {
             by[self.gear[i].place].push(i);
         }
+        let mut heads = false;
         let named = by.iter().enumerate().filter(|(p, all)| !all.is_empty() && !self.places[*p].is_empty());
         let mut parts: Vec<(String, Vec<usize>)> = Vec::new();
         if named.count() >= 3 {
@@ -611,6 +617,7 @@ impl Facts {
             }
         } else {
             // What hangs on each host, and each machine with much in it.
+            heads = true;
             let bands: HashSet<usize> = self.bands.iter().copied().collect();
             let mut rest: Vec<usize> = Vec::new();
             for i in self.bands.iter().copied().chain((0..self.gear.len()).filter(own)) {
@@ -639,7 +646,8 @@ impl Facts {
                 let first = rack_of(&gear[0]).filter(|r| gear.iter().all(|g| rack_of(g).as_ref() == Some(r)));
                 let rack =
                     first.and_then(|id| Some((id.clone(), document.racks.get(id.as_str())?.ru_height)));
-                Part { is_one: name != REST, name, gear, rack }
+                let head = gear.first().copied().filter(|_| heads && name != REST);
+                Part { is_one: name != REST, head, name, gear, rack }
             })
             .collect();
     }
@@ -810,9 +818,30 @@ impl Facts {
             _ if g.is_net() => 3,
             _ => 4,
         };
-        // Whatever the ways in do not lead to begins at its own firewall, router or busiest switch.
-        let mut starts: Vec<usize> = (0..count).filter(|i| self.gear[*i].wires.len() > 1).collect();
-        starts.sort_by_key(|i| (rank(&self.gear[*i]), std::cmp::Reverse(self.gear[*i].wires.len()), *i));
+        // Whatever the ways in do not lead to begins at its own firewall or router, also when
+        // that has one cable only, and else at what the most goes through. That is the core,
+        // and not whichever switch has the most plugged into it.
+        let (mut edge, mut takes) = (vec![false; count], vec![0; count]);
+        if let Some(document) = &self.design.document {
+            for id in StressTest::new(document).exits() {
+                if let Some(at) = self.by_id.get(id) {
+                    edge[*at] = rank(&self.gear[*at]) < 2;
+                }
+            }
+            for point in nexmap_engine::health::single_points(document) {
+                if let Some(at) = self.by_id.get(&point.device) {
+                    takes[*at] = point.isolates;
+                }
+            }
+        }
+        let mut starts: Vec<usize> =
+            (0..count).filter(|i| self.gear[*i].wires.len() > usize::from(!edge[*i])).collect();
+        starts.sort_by_key(|i| {
+            let own = &self.gear[*i];
+            let first = if edge[*i] { rank(own) } else { 2 };
+            let most = std::cmp::Reverse((takes[*i], own.wires.len()));
+            (first, most, rank(own), *i)
+        });
         let mut starts = starts.into_iter();
         loop {
             while let Some(at) = next.pop_front() {

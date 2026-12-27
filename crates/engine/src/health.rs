@@ -145,7 +145,9 @@ pub struct SinglePoint {
 /// of failure: the score, the rule, the stress test and planned backups all go by it.
 ///
 /// Cut off is losing every way out, so a provider beyond the edge is not cut off by losing
-/// the edge. In a design that draws no way out, it is losing the larger part of the network.
+/// the edge. In a design that draws no way out, it is losing the larger part of the network, or
+/// what all of it went through: a router with a till, a printer and a camera on it takes all
+/// three with it, and also an access point with its phone.
 /// Providers and clouds are not listed: see [`is_outside`].
 pub fn single_points(document: &Document) -> Vec<SinglePoint> {
     single_points_in(&Graph::new(document))
@@ -428,8 +430,9 @@ fn find_cuts(edges: &[Vec<Edge>], weights: &[usize], starts: impl IntoIterator<I
             let below_goes_on =
                 below.devices > rest.devices || below.devices == rest.devices && its_first == first;
             let left = if below_goes_on { below } else { rest };
-            // One device on its own is no network, so then all have lost it.
-            let alone = left.devices == 1 && others.devices > 1;
+            // What everything went through is gone when no half of it holds together. One
+            // device on its own is no network either. Then all have lost it.
+            let alone = others.devices > 1 && (left.devices == 1 || left.devices * 2 < others.devices);
             cuts.breaks_off[device] = if alone { others } else { others.less(left) };
         }
         // Nothing is cut off from the starting point by itself.
