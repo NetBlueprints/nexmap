@@ -1142,8 +1142,8 @@ async fn word_of_a_copied_file_goes_by_itself_and_never_covers_a_dialog(cx: &mut
     for over in [false, true] {
         window
             .update(cx, |_, window, cx| {
-                // Beside another file, which is the one to be opened. It is not there, and that stays said.
-                let both = vec![copy.clone(), home.0.path().join("gone.nexmap")];
+                // Beside the project itself, which is the one to be opened.
+                let both = vec![copy.clone(), home.files()[0].clone()];
                 shell.update(cx, |shell, cx| shell.open_from_system(both, window, cx));
             })
             .unwrap();

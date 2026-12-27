@@ -15,7 +15,7 @@ use gpui_kit::{
 };
 use nexmap_app::{
     settings::{self, FileProblem, Settings},
-    shell::Shell,
+    shell::{Shell, files_named},
     store::Store,
 };
 use nexmap_library::{Error, Library, NewProject, Places, ProjectFilter};
@@ -427,9 +427,9 @@ async fn a_copy_asks_which_of_the_two_to_open(cx: &mut TestAppContext) {
     let store = home.store.as_ref().unwrap();
     let drafts = store.read_with(cx, |store, _| store.now(|l| l.drafts()).unwrap());
     assert_eq!(drafts.iter().map(|d| d.project_name.as_str()).collect::<Vec<_>>(), ["Tasks office"]);
-    // It is one of its own from now on.
+    // It is one of its own from now on, and open here already.
     home.open(&copy, cx).await;
-    assert!(!home.said(cx).1);
+    assert_eq!(home.said(cx), (0, false));
 }
 
 #[gpui_kit::test]
@@ -456,4 +456,49 @@ async fn making_a_copy_separate_in_the_library_opens_it(cx: &mut TestAppContext)
     assert_eq!((home.said(cx), home.listed(cx)), ((0, false), 1));
     home.click_step(cx).await;
     assert_eq!(home.shown(cx).as_deref(), Some("Tasks office (from Sam)"));
+}
+
+#[gpui_kit::test]
+async fn a_file_that_is_not_there_is_said_and_forgotten_with_the_next(cx: &mut TestAppContext) {
+    let (home, copy) = copied(cx, None).await;
+    let gone = home.dir.path().join("gone.nexmap");
+    let calm = async |cx: &mut TestAppContext| {
+        cx.executor().advance_clock(std::time::Duration::from_secs(1));
+        home.settle(cx).await;
+    };
+    for _ in 0..2 {
+        home.open(&gone, cx).await;
+        calm(cx).await;
+        assert_eq!(home.said(cx), (1, false), "once, however often it is tried");
+    }
+    // Another one opens, and that word goes.
+    let own = home.put("own.nexmap", &file("Own", Some("nexmap-desktop"), "0.6.0"));
+    home.open(&own, cx).await;
+    calm(cx).await;
+    assert_eq!((home.said(cx), home.shown(cx).as_deref()), ((0, false), Some("Own")));
+    // Of several, the last that is there opens, and what is wrong with the others stays said.
+    let web = home.put("web.nexmap", &json!({ "madeWith": "somewhere else" }));
+    home.window
+        .update(cx, |_, w, cx| {
+            let files = vec![web.clone(), own.clone(), gone.clone()];
+            home.shell.update(cx, |s, cx| s.open_from_system(files, w, cx))
+        })
+        .unwrap();
+    home.settle(cx).await;
+    calm(cx).await;
+    assert_eq!((home.said(cx), home.shown(cx).as_deref()), ((2, false), Some("Own")));
+    home.window.update(cx, |_, w, cx| home.shell.update(cx, |s, cx| s.go_home(w, cx))).unwrap();
+    calm(cx).await;
+    assert_eq!(home.said(cx), (0, false));
+    drop(copy);
+}
+
+#[test]
+fn the_command_line_names_files_whether_they_are_there_or_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let (here, gone) = (dir.path().join("here.nexmap"), dir.path().join("gone.nexmap"));
+    fs::write(&here, "").unwrap();
+    let named = |all: &[&Path]| files_named(all.iter().map(|p| p.as_os_str().to_owned()));
+    assert_eq!(named(&[&here, &gone, Path::new("--quiet"), Path::new(""), dir.path()]), [here, gone]);
+    assert!(named(&[Path::new("gone.nexmap")])[0].is_absolute());
 }
