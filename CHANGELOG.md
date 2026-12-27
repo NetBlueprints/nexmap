@@ -42,6 +42,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - In half of a screen with a scale of 150%, the racks had no **Export**, no **Save** and no **…**. They stay, and
   what there is no room for is in **…**.
 - On a small screen with a large scale, **Open my design** was below the edge of the first questions.
+- **A red word about work that could not be kept** stayed when the disk had room again, and stood over the next
+  project with **Close and lose them**. It now goes when the work is safe, which NexMap tries again by
+  itself, and never crosses into another project. Leaving a design whose work is not safe asks first.
 
 ## 0.5.0
 
