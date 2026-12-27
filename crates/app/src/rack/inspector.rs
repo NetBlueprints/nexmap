@@ -1310,7 +1310,16 @@ impl RackDesigner {
                 [one] => PowerFeed::from(*one),
                 _ => PowerFeed::Both,
             };
-            out = out.child(self.feed_choice(vec![device.id.clone()], Some(feed), !source, cx));
+            // Nobody has said it yet, and what hangs on a battery is not to be guessed.
+            let unsaid = nexmap_rack::gear::is_rack_ups(device) && device.power_feed.is_none();
+            let now = (!unsaid).then_some(feed);
+            out = out.child(self.feed_choice(vec![device.id.clone()], now, !source, cx));
+            if unsaid {
+                out = out.child(crate::home::pieces::quiet(
+                    "Choose the feed that it carries. Until then nothing counts as being on it.",
+                    cx,
+                ));
+            }
         }
         if is_pdu(device) {
             out = out.child(

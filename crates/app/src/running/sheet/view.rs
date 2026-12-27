@@ -461,14 +461,10 @@ impl SheetView {
             return None;
         }
         type Act = fn(&mut SheetView, &mut Window, &mut Context<SheetView>);
-        let (id, words, label, act): (&'static str, SharedString, &'static str, Act) = if !known {
-            let words = "Click anything to see what it needs and what stops without it. What is missing here is not written down yet.";
-            ("sheet-hint", words.into(), "Type it in", |_, window, cx| {
-                window.dispatch_action(Box::new(act::TypeIn), cx);
-            })
-        } else if self.lacks_internet() && !self.closed.contains("sheet-internet") {
-            ("sheet-internet", "No internet is drawn.".into(), "Add it", |this, _, cx| this.add_internet(cx))
-        } else if self.has_example() && !self.closed.contains("sheet-example") {
+        let (id, words, label, act): (&'static str, SharedString, &'static str, Act) = if self.has_example()
+            && !self.closed.contains("sheet-example")
+        {
+            // Before anything else, as it is about to be printed as if it were true.
             let words = "The addresses here are those of the example, and not yours.";
             ("sheet-example", words.into(), "Take the example's addresses out", |this, _, cx| {
                 this.session.update(cx, |s, cx| {
@@ -476,6 +472,13 @@ impl SheetView {
                 });
                 audio::play(Sound::Success, cx);
             })
+        } else if !known {
+            let words = "Click anything to see what it needs and what stops without it. What is missing here is not written down yet.";
+            ("sheet-hint", words.into(), "Type it in", |_, window, cx| {
+                window.dispatch_action(Box::new(act::TypeIn), cx);
+            })
+        } else if self.lacks_internet() && !self.closed.contains("sheet-internet") {
+            ("sheet-internet", "No internet is drawn.".into(), "Add it", |this, _, cx| this.add_internet(cx))
         } else {
             return None;
         };

@@ -851,3 +851,37 @@ fn what_is_closed_takes_no_press_while_it_still_fades(cx: &mut TestAppContext) {
     settle(cx);
     assert!(asked(cx) < 3);
 }
+
+/// A healthy file of another program is not damaged. What can be imported is offered to be.
+#[gpui_kit::test]
+fn a_file_that_is_no_project_says_what_it_is(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, |_| {});
+    let folder = tempfile::tempdir().unwrap();
+    let drawing = r#"<mxfile><diagram name="p"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="2" value="core" vertex="1" parent="1"/><mxCell id="3" value="desk" vertex="1" parent="1"/><mxCell id="4" edge="1" source="2" target="3" parent="1"/></root></mxGraphModel></diagram></mxfile>"#;
+    let file = |name: &str, bytes: &[u8]| {
+        let path = folder.path().join(name);
+        std::fs::write(&path, bytes).unwrap();
+        path
+    };
+    use nexmap_import::{FileKind, file_kind};
+    assert_eq!(file_kind(drawing.as_bytes(), "a.drawio"), FileKind::Importable("a draw.io diagram"));
+    assert_eq!(file_kind(b"%PDF-1.7 x", "a.pdf"), FileKind::Other(Some("a PDF")));
+    assert_eq!(file_kind(b"Dear Robin, call me.", "a.txt"), FileKind::Other(Some("a text")));
+    assert_eq!(file_kind(b"{\"schemaVersion\": 13, \"dev", "a.nexmap"), FileKind::Other(None));
+
+    let path = file("office.drawio", drawing.as_bytes());
+    bench.shell.update_in(cx, |s, window, cx| s.open_path(path, window, cx));
+    for _ in 0..4 {
+        settle(cx);
+    }
+    // The notice slides in.
+    for _ in 0..8 {
+        cx.executor().advance_clock(Duration::from_millis(200));
+        settle(cx);
+    }
+    click(cx, "import-instead");
+    for _ in 0..4 {
+        settle(cx);
+    }
+    assert!(cx.debug_bounds("import-list").is_some(), "what it would add is shown first");
+}

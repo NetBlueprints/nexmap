@@ -209,6 +209,13 @@ impl ComposeView {
         self.read(async move { Ok(text.into_bytes()) }, cx);
     }
 
+    fn dropped(&mut self, paths: &ExternalPaths, _: &mut Window, cx: &mut Context<Self>) {
+        cx.stop_propagation();
+        if let Some(path) = paths.paths().first() {
+            self.read_file(path.clone(), cx);
+        }
+    }
+
     /// Reads a file somebody chose or dropped.
     pub fn read_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -504,11 +511,31 @@ impl Render for ComposeView {
                     )
                     .when(self.file.is_none(), |el| {
                         el.child(
-                            Textarea::new(&self.text)
-                                .h(px(if list.is_some() { 120. } else { 190. }))
-                                .font_family(MONO)
-                                .text_xs()
-                                .aria_label("The text of the Compose file"),
+                            div()
+                                .debug_selector(|| "compose-text".into())
+                                .relative()
+                                .child(
+                                    Textarea::new(&self.text)
+                                        .h(px(if list.is_some() { 120. } else { 190. }))
+                                        .font_family(MONO)
+                                        .text_xs()
+                                        .aria_label("The text of the Compose file"),
+                                )
+                                // The field has a use of its own for the mouse, so a file that is
+                                // held over it lands on this.
+                                .when(cx.has_active_drag(), |el| {
+                                    el.child(
+                                        div()
+                                            .debug_selector(|| "compose-drop".into())
+                                            .absolute()
+                                            .inset_0()
+                                            .occlude()
+                                            .drag_over::<ExternalPaths>(|el, _, _, cx| {
+                                                el.border_1().border_color(cx.theme().ring)
+                                            })
+                                            .on_drop(cx.listener(Self::dropped)),
+                                    )
+                                }),
                         )
                     }),
             )
@@ -550,12 +577,7 @@ impl Render for ComposeView {
             .w(px(580.))
             .flex()
             .flex_col()
-            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
-                cx.stop_propagation();
-                if let Some(path) = paths.paths().first() {
-                    this.read_file(path.clone(), cx);
-                }
-            }))
+            .on_drop(cx.listener(Self::dropped))
             .child(head)
             .child(
                 div()

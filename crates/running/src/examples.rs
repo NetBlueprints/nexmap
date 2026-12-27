@@ -204,7 +204,13 @@ pub fn office() -> Document {
     }
     // One strip on the UPS, and every cord in it.
     for id in m.m.d.devices.ids().cloned().collect::<Vec<_>>() {
-        if m.m.d.devices.get(id.as_str()).is_some_and(|d| d.rack_id.is_some() && d.power_feed.is_some()) {
+        let is_ups = |d: &Device| d.device_type == DeviceType::Ups;
+        if m.m
+            .d
+            .devices
+            .get(id.as_str())
+            .is_some_and(|d| d.rack_id.is_some() && (d.power_feed.is_some() || is_ups(d)))
+        {
             m.m.d.devices.update(id.as_str(), |d| d.power_feed = Some(PowerFeed::A));
         }
     }

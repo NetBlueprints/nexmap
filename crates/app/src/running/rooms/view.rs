@@ -795,7 +795,8 @@ impl Rooms {
         } else {
             (Tone::Good, "Saved".into())
         });
-        let on = settings::with(cx, |s| s.room_sounds);
+        let (all, own) = settings::with(cx, |s| (s.sound, s.room_sounds));
+        let on = all && own;
         let names: Vec<SharedString> = self.blocks.iter().map(|b| b.name.clone().into()).collect();
         let this = cx.entity();
         let here = self.at;
@@ -891,10 +892,14 @@ impl Rooms {
                 let (glyph, label) = if on {
                     (Icon::Sound, "Sounds in the rooms are on")
                 } else {
-                    (Icon::Mute, "Sounds in the rooms are off")
+                    (Icon::Mute, if all { "Sounds in the rooms are off" } else { "All sounds are off" })
                 };
                 icon_button("rooms-sound", glyph, label).on_click(cx.listener(|_, _, _, cx| {
-                    settings::change(cx, |s| s.room_sounds = !s.room_sounds);
+                    settings::change(cx, |s| {
+                        // Where all sounds are off, turning these on needs those on too.
+                        s.room_sounds = !(s.sound && s.room_sounds);
+                        s.sound |= s.room_sounds;
+                    });
                     audio::play(Sound::Toggle, cx);
                     cx.notify();
                 }))

@@ -283,6 +283,17 @@ impl Transfer {
                     );
                 }
                 ExportEvent::Password => this.password(window, cx),
+                ExportEvent::TakeOutExamples => {
+                    let Some(place) = &this.place else { return };
+                    place.session.update(cx, |s, cx| {
+                        s.edit(
+                            "Take the example's addresses out",
+                            cx,
+                            nexmap_plan::templates::take_out_examples,
+                        )
+                    });
+                    audio::play(Sound::Success, cx);
+                }
                 ExportEvent::Close => {
                     let job = view.update(cx, |view, _| view.leave());
                     this.close(window, cx);

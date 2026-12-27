@@ -14,7 +14,7 @@ Press **Sheet** at the top, or run **See it as a sheet** (<kbd>Ctrl</kbd>+<kbd>S
 | At the left | What comes from outside, what outsiders can reach, a list to find an address in, and a key |
 | In the middle | The router, then the switches with their ports. Each device hangs under the port it is plugged into. |
 | Inside a machine | What runs on it, by network and by kind, with name, address and what it needs. Then its processor, memory and disks, and the shares on its storage with who uses them. |
-| Below the machines | The UPS, what is plugged into it, and what a power cut would do |
+| Below the machines | The UPS, what is plugged into it as far as somebody has said so, and what a power cut would do |
 | At the foot | **If it stops**: what takes the most with it. "Cut off" means that it has no way to the internet or the rest any more. If nothing takes much by itself, it says which pair, rack or feed does. |
 
 - The colour of a cable is its network. Stripes mean that several share it, and a thicker cable is faster.
@@ -32,7 +32,7 @@ At the left the sheet says **If something goes wrong**: what the notes of your r
 
 ## A design from a template
 
-Some templates come with example addresses. **Take the example's addresses out**, beside the page, removes them in one step, so that nobody prints addresses that are not yours. What you have changed yourself stays.
+Some templates come with example addresses. **Take the example's addresses out**, beside the page and in the export window, removes them from the design in one step, so that nobody prints addresses that are not yours. What you have changed yourself stays.
 
 ## Small and large designs
 

@@ -1006,6 +1006,7 @@ impl Shell {
         if let Some(project) = self.project() {
             project.update(cx, Project::keep);
         }
+        let looked_at = path.clone();
         let added = store.update(cx, |store, cx| store.write(cx, move |l| add(l, &path, ours)));
         cx.spawn_in(window, async move |this, cx| {
             let added = added.await;
@@ -1019,10 +1020,67 @@ impl Shell {
                     origin::ask(&path, ours, window, cx);
                 }
                 Err(Error::Copy { path, project, .. }) => this.ask_copy(path, project, None, window, cx),
+                Err(Error::BadProject(why)) => this.no_project(looked_at, why, window, cx),
                 Err(error) => warn(error.to_string(), window, cx),
             });
         })
         .detach();
+    }
+
+    /// A file that was to be opened is no project. Says what it is, and offers to import what can
+    /// be imported. `why` is for one that is a project, and broken.
+    fn no_project(&mut self, path: PathBuf, why: String, window: &mut Window, cx: &mut Context<Self>) {
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let (file, named) = (path.clone(), name.clone());
+        let looked = cx.background_spawn(async move {
+            transfer::read_bytes(&file).ok().map(|bytes| nexmap_import::file_kind(&bytes, &named))
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let kind = looked.await;
+            let _ = this.update_in(cx, |_, window, cx| {
+                use nexmap_import::FileKind::{Importable, Other};
+                let is_ours = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("nexmap"));
+                match kind {
+                    Some(Importable(what)) => {
+                        let shell = cx.weak_entity();
+                        let words = format!("{name} is {what}, and no project of NexMap. It can be imported.");
+                        let notice = Notification::info(words).id::<NoProject>().autohide(false);
+                        let notice = notice.action(move |_, _, _| {
+                            let (shell, path) = (shell.clone(), path.clone());
+                            Button::new("import-instead")
+                                .debug_selector(|| "import-instead".into())
+                                .label("Import it into a new project")
+                                .on_click(move |_, window, cx| {
+                                    window.remove_notification::<NoProject>(cx);
+                                    let _ = shell.update(cx, |shell, cx| {
+                                        shell.import_as_new(path.clone(), window, cx);
+                                    });
+                                })
+                        });
+                        window.push_notification(notice, cx);
+                    }
+                    Some(Other(Some(what))) if !is_ours => warn(
+                        format!(
+                            "{name} is {what}. NexMap opens its own projects, which end in .nexmap. It can import \
+                             tables from Excel and CSV, Visio and draw.io drawings, scans, and pictures."
+                        ),
+                        window,
+                        cx,
+                    ),
+                    _ => warn(why, window, cx),
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Begins an empty project, and shows what the file would bring into it.
+    fn import_as_new(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.create(Document::new("Untitled"), window, cx);
+        if matches!(self.stage, Stage::Design(_)) {
+            let transfer = self.transfer.clone();
+            transfer.update(cx, |t, cx| t.import(Some(Incoming::File(path)), window, cx));
+        }
     }
 
     /// A file that was to be opened is a copy of a project in the library: asks which of the two
@@ -2168,6 +2226,9 @@ fn out_of_reach(window: &mut Window, cx: &mut Context<Shell>) {
 
 /// Names the notice of a file that is out of reach.
 struct OutOfReach;
+
+/// Names the notice of a file that is no project.
+struct NoProject;
 
 /// A file that was to be opened, and the project it is a copy of.
 struct Copied {

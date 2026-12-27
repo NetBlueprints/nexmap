@@ -117,6 +117,51 @@ pub fn read_picture(bytes: &[u8]) -> Result<Picture, ImportError> {
     Ok(nexmap_picture::read(bytes)?)
 }
 
+/// What a file is that is no project, as far as its contents say.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FileKind {
+    /// It can be imported. "a draw.io diagram"
+    Importable(&'static str),
+    /// NexMap has no use for it. "a PDF", or nothing when nobody can say.
+    Other(Option<&'static str>),
+}
+
+/// Looks at the beginning of a file, and reads it only where that says too little.
+pub fn file_kind(bytes: &[u8], file_name: &str) -> FileKind {
+    if is_picture(bytes) {
+        return FileKind::Importable("a picture");
+    }
+    if let Ok(preview) = read(bytes, Some(file_name), &Document::new("")) {
+        return FileKind::Importable(match preview.format {
+            Format::Table => "a table",
+            Format::Visio => "a Visio drawing",
+            Format::DrawIo => "a draw.io diagram",
+            Format::GraphMl => "a GraphML file",
+            Format::Nmap => "an Nmap scan",
+            Format::NetBox => "an export of NetBox",
+            Format::Topology => "a list of devices",
+            Format::CommandOutput => "what a switch or router has answered",
+        });
+    }
+    let text = String::from_utf8_lossy(&bytes[..bytes.len().min(4096)]);
+    if looks_like_compose(&String::from_utf8_lossy(&bytes[..bytes.len().min(limits::MAX_COMPOSE_BYTES)])) {
+        return FileKind::Other(Some("a Compose file"));
+    }
+    let extension = file_name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+    FileKind::Other(match () {
+        () if bytes.starts_with(b"%PDF") => Some("a PDF"),
+        () if bytes.starts_with(&[0xd0, 0xcf, 0x11, 0xe0]) => Some("an older Office file"),
+        () if matches!(extension.as_str(), "docx" | "odt") => Some("a text document"),
+        () if matches!(extension.as_str(), "pptx" | "odp") => Some("a presentation"),
+        () if bytes.starts_with(b"PK") || bytes.starts_with(&[0x1f, 0x8b]) => Some("a packed file"),
+        () if bytes.starts_with(b"\x7fELF") || bytes.starts_with(b"MZ") => Some("a program"),
+        () if bytes.is_empty() => Some("an empty file"),
+        () if text.trim_start().starts_with('<') => Some("a web page or an XML file"),
+        () if !text.contains(['\0', '\u{fffd}']) && !text.trim_start().starts_with('{') => Some("a text"),
+        () => None,
+    })
+}
+
 fn check_size(bytes: usize) -> Result<(), ImportError> {
     if bytes > limits::MAX_INPUT_BYTES {
         return Err(ImportError::TooLarge { megabytes: bytes.div_ceil(1024 * 1024) });

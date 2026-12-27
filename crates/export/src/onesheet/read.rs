@@ -889,6 +889,8 @@ impl Facts {
                 None => break,
             }
         }
+        // A server that is joined to the line itself is joined to something.
+        let on_line: HashSet<usize> = self.ways.iter().flat_map(|w| w.edges.iter().copied()).collect();
         // Each before what hangs on it, and all of that before the next.
         let tops: Vec<usize> =
             (0..count).filter(|i| self.gear[*i].up.is_none() && !outside.contains(i)).collect();
@@ -903,7 +905,7 @@ impl Facts {
             }
             let own = &self.gear[at];
             let holds = own.down.iter().any(|d| !self.is_client(*d));
-            if holds || (own.is_net() && own.up.is_none()) {
+            if holds || own.up.is_none() && (own.is_net() || on_line.contains(&at)) {
                 self.bands.push(at);
             }
             stack.extend(own.down.iter().rev());

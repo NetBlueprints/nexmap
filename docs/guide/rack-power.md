@@ -47,6 +47,8 @@ NexMap then shows **Load now**, **If the other feed fails** and how many **Outle
 
 ## UPS units
 
+In the details of a UPS, choose the **Power feed** that it carries. Until you do, nothing counts as being on it, neither in Lifelines nor on the sheet: that it stands in the same rack does not say so.
+
 A UPS has an **Output, W**: how much it can supply. That is a number in watts, and not the VA on the front. Several UPS units on one feed share its load. If they cannot carry it, everything on that feed goes dark.
 
 ## What the words mean

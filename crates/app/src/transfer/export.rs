@@ -20,7 +20,7 @@ use nexmap_export::{
 };
 use nexmap_library::{Shape, Side};
 use nexmap_model::{Care, Document, Id};
-use nexmap_plan::colour::ColourBy;
+use nexmap_plan::{colour::ColourBy, templates};
 use nexmap_running::plan::Arranged;
 
 use super::{
@@ -60,6 +60,8 @@ pub enum ExportEvent {
     },
     Copied(SharedString),
     Password,
+    /// Take the addresses of a template out of the design, and not only out of this file.
+    TakeOutExamples,
     Close,
 }
 
@@ -98,6 +100,8 @@ pub struct ExportWindow {
     /// Devices among what is selected.
     pub(super) selected: usize,
     view: Option<Result<View, SharedString>>,
+    /// Its addresses are still those of the template that it began with.
+    pub(super) is_example: bool,
     /// Where something in the design looks like a password.
     pub(super) secrets: Vec<SharedString>,
     /// How many pages the Sheet has on each paper, as far as it is known.
@@ -188,6 +192,7 @@ impl ExportWindow {
             areas,
             selected,
             view: None,
+            is_example: false,
             secrets: Vec::new(),
             sheet_pages: Vec::new(),
             drawn: None,
@@ -217,6 +222,7 @@ impl ExportWindow {
         if let Some(project) = project {
             this.look_up(project, cx);
         }
+        this.is_example = !templates::example_addresses(&this.design).0.is_empty();
         let design = this.design.clone();
         let found = cx.background_spawn(async move {
             design.secrets(Care::Strict).iter().map(|p| p.to_string().into()).collect()
@@ -480,6 +486,15 @@ impl ExportWindow {
             }
             _ => None,
         }
+    }
+
+    /// Takes the example's addresses out, here and in the design.
+    pub fn take_out_examples(&mut self, cx: &mut Context<Self>) {
+        templates::take_out_examples(&mut self.design);
+        self.is_example = false;
+        cx.emit(ExportEvent::TakeOutExamples);
+        self.view = None;
+        self.refresh(cx);
     }
 
     fn is_empty(&self) -> bool {

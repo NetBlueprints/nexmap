@@ -452,3 +452,31 @@ fn nothing_comes_back_before_what_it_needs() {
     let words = circle.unwrap();
     assert!(words.starts_with("sign-in and database need each other"), "{words}");
 }
+
+/// That a battery stands in the same rack says nothing of what is plugged into it.
+#[test]
+fn a_battery_in_a_rack_carries_what_somebody_says_it_does() {
+    let mut document = Document::new("Rack");
+    let layer = document.layers.at(0).unwrap().id.clone();
+    let rack = Rack::new("R1", 24);
+    let rack_id = rack.id.clone();
+    document.racks.insert(rack);
+    for (n, (kind, name)) in
+        [(DeviceType::Ups, "battery"), (DeviceType::Switch, "switch")].into_iter().enumerate()
+    {
+        let own = Device { id: name.into(), name: name.into(), ..Device::new(kind, 0., 0., layer.clone()) };
+        let (rack_id, ru) = (Some(rack_id.clone()), Some(1 + 3 * n as i32));
+        document.devices.insert(Device { rack_id, ru, watts: Some(40.), ..own });
+    }
+    let lasts = |document: &Document| {
+        let design = Design::new(document);
+        Ask::new(&design, &[Key::Mains]).unwrap().end(at(&design, "switch"))
+    };
+    assert_eq!(lasts(&document), 0., "nobody has said that it is on it");
+    for name in ["battery", "switch"] {
+        document.devices.update(name, |d| d.power_feed = Some(PowerFeed::A));
+    }
+    assert!(lasts(&document) > 5., "{}", lasts(&document));
+    document.devices.update("battery", |d| d.power_feed = Some(PowerFeed::B));
+    assert_eq!(lasts(&document), 0.);
+}

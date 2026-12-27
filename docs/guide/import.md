@@ -42,7 +42,7 @@ Lines that look like passwords are left out and named, each with a box to keep i
 | Topology JSON | `.json` | Devices with their ports, and links |
 | Picture | PNG, JPG, WebP, GIF, SVG | [A picture under the drawing](notes-and-zones.md#put-a-picture-under-the-drawing) |
 
-A `.nexmap` project is opened, not imported. An older `.xls` workbook has to be saved as CSV first.
+A `.nexmap` project is opened, not imported. If you open a file of another kind as a project, NexMap says what it is and offers to import it into a new one. An older `.xls` workbook has to be saved as CSV first.
 
 ### Visio
 

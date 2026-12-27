@@ -67,6 +67,8 @@ pub struct Facts {
     pub in_rooms: bool,
     /// The window for typing in a list is open.
     pub typing_open: bool,
+    /// It was open since the step began, and is closed again.
+    pub typed: bool,
     /// It is shown as a sheet.
     pub on_sheet: bool,
 }

@@ -10,7 +10,9 @@ use gpui_kit::{
     size,
 };
 use nexmap_app::{
-    editor, home, rack, settings,
+    editor, home, rack,
+    running::TypedView,
+    settings,
     shell::{self, Shell, Side, Then},
     store::Store,
     tour::{self, DIAGRAM, PORTS, RACKS, Tour, TourCard},
@@ -188,13 +190,23 @@ fn every_step_can_be_done_and_goes_on_by_itself(cx: &mut TestAppContext) {
             let card = bench.card(cx).unwrap();
             assert!(!card.read_with(cx, |card, _| card.is_done()), "{} step {}", tour.key, i + 1);
             click(cx, "tour-act");
+            if step.at == ["sheet-more"] {
+                // The window with the list is in front for as long as it is wanted. What one types
+                // is for the list, the tour does not go on behind it, and Escape closes it.
+                wait(cx, 9_000);
+                assert!(shown(cx, "typing-example") && !shown(cx, "tour-card"));
+                assert_eq!(bench.at(cx), Some(i));
+                assert!(!card.read_with(cx, |card, _| card.is_done()));
+                cx.simulate_input("v");
+                settle(cx);
+                let view = bench.shell.read_with(cx, |s, _| s.on_top::<TypedView>()).expect("the list");
+                assert_eq!(view.read_with(cx, |v, cx| v.text(cx)), "v");
+                view.update_in(cx, |v, window, cx| v.set_text("", window, cx));
+                press(cx, "escape");
+                assert!(!shown(cx, "typing-example"));
+            }
             assert!(card.read_with(cx, |card, _| card.is_done()), "{} step {}", tour.key, i + 1);
             assert_eq!(bench.at(cx), Some(i), "there is time to see what came of it");
-            if step.at == ["sheet-more"] {
-                // The window with the list is in front for as long as it is wanted.
-                assert!(shown(cx, "typing-example") && !shown(cx, "tour-card"));
-                press(cx, "escape");
-            }
             wait(cx, 5_000);
             if step.at == ["issues"] {
                 assert_eq!(bench.at(cx), Some(i), "the list is there to be read");

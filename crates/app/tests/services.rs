@@ -947,3 +947,50 @@ fn containers_go_to_the_only_docker_there_is(cx: &mut TestAppContext) {
     let on = view.read_with(cx, |v, _| v.place().map(|p| p.cloned())).flatten().expect("it is chosen");
     assert_eq!(on.id.as_ref(), Some(&find(&bench.document(cx), "Docker").id));
 }
+
+/// The words say "or drop the file", so it may land on the field under them.
+#[gpui_kit::test]
+fn a_compose_file_can_be_dropped_on_the_field(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, lab(&[(DeviceType::Server, "dock", "192.0.2.10")]));
+    bench.shell.update_in(cx, |s, window, cx| s.turn_to(Side::Services, window, cx));
+    settle(cx);
+    bench.shell.update_in(cx, |s, window, cx| s.open_compose(None, None, window, cx));
+    settle(cx);
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("stack.yml");
+    std::fs::write(&file, STACK).unwrap();
+    let at = bounds(cx, "compose-text").expect("the field").center();
+    let paths = gpui_kit::ExternalPaths([file].into_iter().collect());
+    cx.simulate_event(gpui_kit::FileDropEvent::Entered { position: at, paths });
+    settle(cx);
+    cx.simulate_event(gpui_kit::FileDropEvent::Submit { position: at });
+    settle(cx);
+    settle(cx);
+    let view = bench.shell.read_with(cx, |s, _| s.on_top::<nexmap_app::running::plan::ComposeView>());
+    assert_eq!(view.expect("the window").read_with(cx, |v, _| v.new_ones()), 16);
+}
+
+/// What is printed is not to look real when it is only the example.
+#[gpui_kit::test]
+fn the_addresses_of_an_example_are_offered_to_go_before_it_is_printed(cx: &mut TestAppContext) {
+    let design = nexmap_plan::templates::build("small-office").unwrap();
+    let count = |d: &Document| d.devices.iter().filter(|d| d.management_ip.is_some()).count();
+    assert!(count(&design) > 3);
+    let (bench, cx) = open(cx, design);
+    bench.shell.update_in(cx, |s, window, cx| s.turn_to(Side::Services, window, cx));
+    settle(cx);
+    press(cx, "secondary-shift-2");
+    settle(cx);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    settle(cx);
+    assert!(bounds(cx, "sheet-slip-do").is_some(), "said first, also to who has never seen a sheet");
+    cx.update(|window, cx| window.dispatch_action(Box::new(nexmap_app::editor::Export), cx));
+    settle(cx);
+    settle(cx);
+    click(cx, "export-take-out");
+    assert_eq!(count(&bench.document(cx)), 0);
+    assert!(bounds(cx, "export-example").is_none());
+    press(cx, "escape");
+    press(cx, "secondary-z");
+    assert!(count(&bench.document(cx)) > 3, "one step to take back");
+}

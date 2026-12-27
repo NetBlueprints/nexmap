@@ -48,6 +48,8 @@ pub struct TourCard {
     before: Option<Facts>,
     now: Facts,
     done: bool,
+    /// The window for typing in a list was open during this step.
+    typing: bool,
     /// It is over a design that will be thrown away.
     sample: bool,
     /// Something else has the person's attention, or their hands are full.
@@ -75,6 +77,7 @@ impl TourCard {
             before: None,
             now: Facts::default(),
             done: false,
+            typing: false,
             sample,
             aside: false,
             stood: None,
@@ -106,7 +109,9 @@ impl TourCard {
 
     /// Takes in how things are, before a frame is drawn. The step that is done says so for a
     /// moment, and then the next one comes.
-    pub(super) fn follow(&mut self, now: Facts, aside: bool, cx: &mut Context<Self>) {
+    pub(super) fn follow(&mut self, mut now: Facts, aside: bool, cx: &mut Context<Self>) {
+        self.typing |= now.typing_open;
+        now.typed = self.typing && !now.typing_open;
         (self.now, self.aside) = (now, aside);
         let before = *self.before.get_or_insert(now);
         let trying = self.step().and_then(|s| s.try_it.as_ref());
@@ -134,6 +139,7 @@ impl TourCard {
         }
         if to != self.at {
             (self.at, self.before, self.done, self.stood) = (to, None, false, None);
+            self.typing = false;
             cx.emit(TourEvent::Began);
             cx.notify();
         }

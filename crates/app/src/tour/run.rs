@@ -109,6 +109,7 @@ impl Shell {
             asked: plan.is_some_and(|p| p.asked().is_some()),
             by_need: plan.is_some_and(|p| p.arranged() == nexmap_running::plan::Arranged::ByNeed),
             typing_open: self.front.over().is_some_and(|view| view.downcast::<TypedView>().is_ok()),
+            typed: false,
             on_sheet: design.running.as_ref().is_some_and(|r| r.read(cx).sheet().is_some()),
             in_rooms: design.running.as_ref().is_some_and(|r| r.read(cx).rooms().is_some()),
         }

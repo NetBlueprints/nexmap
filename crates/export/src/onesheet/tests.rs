@@ -554,3 +554,15 @@ fn a_site_is_counted_once_however_many_rooms_it_has() {
     let sites: std::collections::HashSet<_> = made.facts.sites.iter().filter(|s| !s.is_empty()).collect();
     assert_eq!(sites.len(), 2);
 }
+
+#[test]
+fn a_server_on_the_line_itself_is_joined_to_something() {
+    use nexmap_model::DeviceType::{Isp, Server};
+    let document = joined(&[(Isp, "Internet"), (Server, "one"), (Server, "two")], &[("Internet", "one")]);
+    let made = laid(&document, Paper::A4);
+    let names = |all: &[usize]| all.iter().map(|g| made.facts.gear[*g].name.clone()).collect::<Vec<_>>();
+    assert_eq!(
+        (names(&made.facts.bands), names(&made.facts.loose)),
+        (vec!["one".into()], vec!["two".into()])
+    );
+}

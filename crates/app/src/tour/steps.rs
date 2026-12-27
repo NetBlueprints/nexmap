@@ -507,9 +507,9 @@ pub static MOTION: Tour = Tour {
             try_it: Some(Try {
                 words: "Press Type in, and then Try the example.",
                 if_full: None,
-                done: |_, now| now.typing_open,
+                done: |_, now| now.typed,
                 act: run::open_typing,
-                reply: "Beside each line stands what it is. Nothing is added before you say so.",
+                reply: "What you typed and did not add is there the next time.",
             }),
             ready: Some(run::go_to_sheet),
             in_parts: false,

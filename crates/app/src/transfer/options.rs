@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use gpui_kit::{
-    component::{ActiveTheme as _, Sizable as _, input::Input},
+    component::{ActiveTheme as _, Sizable as _, button::Button, input::Input},
     prelude::FluentBuilder as _,
     *,
 };
@@ -48,6 +48,25 @@ impl ExportWindow {
             self.ensure_own(window, cx);
         }
         let c = &self.choices;
+        if self.is_example {
+            let words = "The addresses in it are those of the example, and not yours.";
+            let own = div()
+                .debug_selector(|| "export-example".into())
+                .flex()
+                .flex_col()
+                .items_start()
+                .gap_1p5()
+                .child(remark(Tone::Warning, words, cx).w_full())
+                .child(
+                    Button::new("export-take-out")
+                        .debug_selector(|| "export-take-out".into())
+                        .outline()
+                        .small()
+                        .label("Take them out of the design")
+                        .on_click(cx.listener(|this, _, _, cx| this.take_out_examples(cx))),
+                );
+            out.push(field("Addresses", own, cx).into_any_element());
+        }
         if !self.secrets.is_empty() {
             let choose = Self::pick(cx, |c, v| c.leave_secrets = Some(v));
             let more = self.secrets.len().saturating_sub(SECRETS);
