@@ -7,6 +7,7 @@
 
 mod design;
 mod names;
+mod quiet;
 
 use std::ops::Range;
 
@@ -35,6 +36,13 @@ pub struct Secret {
 
 /// Finds what looks like a secret, in the order of the text.
 pub fn secrets(text: &str, care: Care) -> Vec<Secret> {
+    if quiet::says_nothing(text) {
+        return Vec::new();
+    }
+    search(text, care)
+}
+
+fn search(text: &str, care: Care) -> Vec<Secret> {
     if has_tags(text) {
         return in_page(text, care);
     }
@@ -55,7 +63,9 @@ pub fn without(text: &str, found: &[Secret]) -> String {
 pub fn hidden(text: &str) -> String {
     // Most names are a few plain words, and there are many of them.
     let signs = [':', '=', '@', '\t', '|', ';', '<', '$', '：'];
-    if !text.contains(signs) && !text.split_whitespace().any(|w| is_odd(w) || names::is_mixed(w)) {
+    if quiet::says_nothing(text)
+        || !text.contains(signs) && !text.split_whitespace().any(|w| is_odd(w) || names::is_mixed(w))
+    {
         return text.to_owned();
     }
     let mut out = String::with_capacity(text.len());
@@ -944,10 +954,12 @@ impl<'a> Reader<'a> {
         let core = clipped(all[i].core()).trim_end_matches([':', '=', '-']);
         let lower = core.to_lowercase();
         let before = i.checked_sub(1).map(|b| clipped(all[b].core()).to_lowercase()).unwrap_or_default();
-        let own = name_of(&lower);
         // "RSA token 300123456" is a thing that somebody has.
-        let kind = name_of(&format!("{before} {lower}"));
-        let first = names::KEYWORDS.contains(&lower.as_str()) && (kind != Some(Name::Weak) || own == kind)
+        let is_thing = || {
+            let kind = name_of(&format!("{before} {lower}"));
+            kind == Some(Name::Weak) && name_of(&lower) != kind
+        };
+        let first = names::KEYWORDS.contains(&lower.as_str()) && !is_thing()
             || lower == "key" && (config || indented && i == 0 || names::is_key_kind(&before))
             || lower == "community" && before.starts_with("snmp")
             || config
@@ -955,7 +967,7 @@ impl<'a> Reader<'a> {
                     lower.as_str(),
                     "md5" | "sha" | "sha1" | "aes" | "priv" | "auth" | "phash" | "2c"
                 )
-            || lower.contains(['-', '_']) && matches!(own, Some(Name::Strong | Name::Setting));
+            || lower.contains(['-', '_']) && matches!(name_of(&lower), Some(Name::Strong | Name::Setting));
         if !first || all[i].text.ends_with([',', ';', '.', ':', '=']) {
             return None;
         }

@@ -8,7 +8,7 @@ fn real(text: &str) -> String {
     text.replace('¦', "")
 }
 
-fn samples(name: &str) -> String {
+pub(super) fn samples(name: &str) -> String {
     let at = format!("{}/tests/secrets/{name}.txt", env!("CARGO_MANIFEST_DIR"));
     real(&std::fs::read_to_string(at).unwrap())
 }

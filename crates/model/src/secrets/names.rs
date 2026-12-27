@@ -370,8 +370,66 @@ fn words(name: &str) -> Vec<String> {
     out
 }
 
+/// Whether a text may announce something: each name and each command that does has one of these in
+/// it, by its first three letters. Few names have, and there are many of them. Of letters that
+/// are not in ASCII it says nothing.
+pub fn may_announce(name: &str) -> bool {
+    let mut last = [0; 3];
+    for c in name.bytes() {
+        last = [last[1], last[2], c.to_ascii_lowercase()];
+        let known = matches!(
+            &last,
+            b"adg"
+                | b"aut"
+                | b"aws"
+                | b"bas"
+                | b"bea"
+                | b"cip"
+                | b"cla"
+                | b"cod"
+                | b"com"
+                | b"con"
+                | b"coo"
+                | b"cre"
+                | b"has"
+                | b"hes"
+                | b"kat"
+                | b"ken"
+                | b"key"
+                | b"loz"
+                | b"luk"
+                | b"mdp"
+                | b"p/w"
+                | b"par"
+                | b"pas"
+                | b"phr"
+                | b"pin"
+                | b"psk"
+                | b"psw"
+                | b"sal"
+                | b"sec"
+                | b"sen"
+                | b"snm"
+                | b"tex"
+                | b"tok"
+                | b"wac"
+                | b"wep"
+                | b"wpa"
+                | b"zug"
+        );
+        if known || last[1..] == *b"pw" {
+            return true;
+        }
+    }
+    false
+}
+
 /// What a name announces, if it announces a secret.
 pub fn name_of(name: &str) -> Option<Name> {
+    if name.is_ascii() && !may_announce(name) { None } else { judge(name) }
+}
+
+fn judge(name: &str) -> Option<Name> {
     let name = name.trim().trim_matches(['"', '\'', '`', '*', '[', '{', '(', '<', '-', '•', '#']);
     if name.is_empty() || name.len() > 400 {
         return None;
@@ -893,4 +951,44 @@ pub fn is_shape(word: &str) -> Option<&'static str> {
         return Some("a token, …");
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The quick answer is never another one than the slow one.
+    #[test]
+    fn a_quick_no_is_a_no() {
+        assert!(KEYWORDS.iter().all(|w| !w.is_ascii() || may_announce(w)));
+        let lists = [PASSWORD, ABROAD, JOINED, KEYS, LOOSE_KEYS, HARMLESS, KEYWORDS, FILL, CONFIG];
+        let mut parts: Vec<&str> = lists.into_iter().flatten().copied().collect();
+        parts.extend(["authorization", "cookie", "account", "community", "wpa", "wep", "luks", "snmp"]);
+        parts.extend(["pin", "phrase", "codes", "seed", "recovery", "backup", "auth", "salt", "base"]);
+        parts.extend(["hash", "schl\u{fc}ssel", "core", "Gi1/0/12", "host", "7", "p", "w", "X", "Key", "PW"]);
+        let signs = ["", " ", "_", "-", ".", "/", " for ", " of ", "(", "2"];
+        let (mut seen, mut turn) = (0, 0);
+        let mut check = |name: &str| {
+            assert_eq!(name_of(name), judge(name), "{name}");
+            seen += usize::from(name_of(name).is_some());
+        };
+        for a in &parts {
+            check(a);
+            check(&a.to_uppercase());
+            for b in &parts {
+                turn += 1;
+                check(&format!("{a}{}{b}", signs[turn % signs.len()]));
+            }
+        }
+        // Two and three letters of any kind.
+        let all = "abcdefghijklmnopqrstuvwxyzPWKEY/_- 2";
+        for a in all.chars() {
+            for b in all.chars() {
+                for c in all.chars() {
+                    check(&String::from_iter([a, b, c]));
+                }
+            }
+        }
+        assert!(seen > 3_000, "{seen}");
+    }
 }
