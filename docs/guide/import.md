@@ -58,7 +58,7 @@ Not read: colours, shapes' own looks, macros and embedded objects. Older `.vsd` 
 
 ### draw.io
 
-Every page's shapes become devices, and all pages are joined in one drawing. Connectors that are not attached at both ends are left out. If NexMap finds no shapes, the file is probably compressed. In draw.io, turn off **File**, **Properties**, **Compressed**, and save it again.
+Every page's shapes become devices, and stand as they do in draw.io, only with room for their names. A frame that holds other shapes becomes a zone. All pages are joined in one drawing, one below the other. Connectors that are not attached at both ends are left out. If NexMap finds no shapes, the file is probably compressed. In draw.io, turn off **File**, **Properties**, **Compressed**, and save it again.
 
 ### Nmap
 

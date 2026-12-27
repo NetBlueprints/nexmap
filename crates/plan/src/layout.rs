@@ -157,6 +157,49 @@ pub fn tidy_up(doc: &mut Document, selection: &HashSet<Id>, covers: impl Fn(&Dev
     moves.len()
 }
 
+/// How often links cross, when rows would leave less than half of it. Tidying keeps the places
+/// somebody chose, so it cannot help there. Too large a design is not looked at.
+pub fn tangled(doc: &Document) -> Option<usize> {
+    const WORTH_A_WORD: usize = 4;
+    const MOST_LINKS: usize = 600;
+    if doc.links.len() > MOST_LINKS {
+        return None;
+    }
+    let now = crossings(doc);
+    if now < WORTH_A_WORD {
+        return None;
+    }
+    let mut rows = doc.clone();
+    auto_layout(&mut rows, None);
+    (crossings(&rows) * 2 < now).then_some(now)
+}
+
+/// How many pairs of links cross on their way from the middle of one device to the next.
+fn crossings(doc: &Document) -> usize {
+    let middle = |id: &Id| {
+        let device = doc.devices.get(id.as_str()).filter(|d| is_shown(doc, d))?;
+        let b = device.bounds();
+        Some((b.x + b.width / 2., b.y + b.height / 2.))
+    };
+    let lines: Vec<_> = doc
+        .links
+        .iter()
+        .filter_map(|l| Some(([&l.source_id, &l.target_id], middle(&l.source_id)?, middle(&l.target_id)?)))
+        .collect();
+    let side =
+        |a: (f64, f64), b: (f64, f64), p: (f64, f64)| (b.0 - a.0) * (p.1 - a.1) - (b.1 - a.1) * (p.0 - a.0);
+    let mut found = 0;
+    for (i, (ends, a, b)) in lines.iter().enumerate() {
+        for (others, c, d) in lines.iter().skip(i + 1) {
+            // Two that meet at a device do not cross there.
+            let apart = !ends.iter().any(|end| others.contains(end));
+            let cross = side(*a, *b, *c) * side(*a, *b, *d) < 0. && side(*c, *d, *a) * side(*c, *d, *b) < 0.;
+            found += usize::from(apart && cross);
+        }
+    }
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use nexmap_model::DeviceType;
@@ -192,6 +235,22 @@ mod tests {
             let shape = all.width / all.height;
             assert!((0.4..2.5).contains(&shape), "{what}: {} by {}", all.width, all.height);
         }
+    }
+
+    #[test]
+    fn a_tangle_is_told_from_a_drawing_in_order() {
+        let gear = "switch:S switch:T server:A server:B server:C server:D server:E server:F";
+        let mut doc = design(gear, "S-A S-B S-C T-D T-E T-F S-T");
+        auto_layout(&mut doc, None);
+        assert_eq!(tangled(&doc), None, "rows are no tangle");
+        // The servers of one switch stand under the other.
+        for (i, id) in ["S", "T"].iter().enumerate() {
+            place(&mut doc, id, 200. + 500. * i as f64, 0.);
+        }
+        for (i, id) in ["D", "E", "F", "A", "B", "C"].iter().enumerate() {
+            place(&mut doc, id, 150. * i as f64, 300.);
+        }
+        assert_eq!(tangled(&doc), Some(9));
     }
 
     #[test]

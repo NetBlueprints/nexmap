@@ -92,6 +92,61 @@ fn drawio_pages_reuse_ids_without_being_mixed_up() {
 }
 
 #[test]
+fn drawio_shapes_stay_where_they_stand() {
+    let shape = |id: &str, name: &str, parent: &str, x: i32, y: i32| {
+        format!(
+            r#"<mxCell id="{id}" value="{name}" vertex="1" parent="{parent}"><mxGeometry x="{x}" y="{y}" width="60" height="60" as="geometry"/></mxCell>"#
+        )
+    };
+    let page = |name: &str, cells: String| {
+        format!(
+            r#"<diagram name="{name}"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>{cells}</root></mxGraphModel></diagram>"#
+        )
+    };
+    let hall = r#"<mxCell id="h" value="Hall" vertex="1" parent="1"><mxGeometry x="400" y="200" width="400" height="200" as="geometry"/></mxCell>"#;
+    let first = page(
+        "Ground",
+        [
+            shape("a", "Router", "1", 300, 0),
+            shape("b", "Switch", "1", 300, 120),
+            hall.to_owned(),
+            shape("c", "Printer", "h", 20, 40),
+            shape("d", "Camera", "h", 300, 40),
+            r#"<mxCell id="e" edge="1" source="a" target="b"/>"#.to_owned(),
+        ]
+        .concat(),
+    );
+    let second = page("Attic", shape("a", "Bridge", "1", 0, 0) + &shape("b", "Mast", "1", 240, 0));
+    let (doc, preview) = import(&format!("<mxfile>{first}{second}</mxfile>"), &empty());
+    assert_eq!(names(&doc), ["Bridge", "Camera", "Mast", "Printer", "Router", "Switch"]);
+    let at = |name: &str| (named(&doc, name).x, named(&doc, name).y);
+    let from = |a: &str, b: &str| (at(b).0 - at(a).0, at(b).1 - at(a).1);
+    assert_eq!(from("Router", "Switch"), (0., 120.));
+    // What is in a group is measured from the group.
+    assert_eq!(from("Router", "Printer"), (120., 240.));
+    assert_eq!(from("Printer", "Camera"), (280., 0.));
+    assert!(at("Bridge").1 > at("Printer").1 + 100., "the next page is below the first");
+    // The frame is a zone round what it holds, and no device.
+    assert!(preview.changes.iter().any(|c| c.label == "Zone: Hall"));
+    let zone = doc.objects.iter().next().unwrap().bounds();
+    for name in ["Printer", "Camera"] {
+        let device = named(&doc, name).bounds();
+        assert!(zone.x < device.x && zone.x + zone.width > device.x + device.width, "{name}");
+        assert!(zone.y < device.y && zone.y + zone.height > device.y + device.height, "{name}");
+    }
+
+    // Groups that hold each other, and places that are none, do no harm.
+    let odd = page(
+        "Odd",
+        shape("a", "One", "b", 0, 0)
+            + &shape("b", "Two", "a", 9, 9)
+            + &shape("c", "Far", "1", 1, 1).replace("x=\"1\"", "x=\"1e300\""),
+    );
+    let (doc, _) = import(&format!("<mxfile>{odd}</mxfile>"), &empty());
+    assert!(doc.devices.iter().all(|d| d.x.is_finite() && d.x.abs() < 10_000.));
+}
+
+#[test]
 fn compressed_drawio_pages_are_named_and_the_rest_is_read() {
     let old = r#"<diagram name="Old">eJzLSM3JyQcABiwCFQ==</diagram>"#;
     let (doc, preview) = import(&format!("<mxfile>{PAGE_A}{old}</mxfile>"), &empty());

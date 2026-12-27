@@ -146,9 +146,19 @@ impl Session {
 
     pub fn tidy(&mut self, cx: &mut Context<Self>) -> bool {
         let selection = self.to_tidy();
-        self.put_in_order("Tidy up", "lined up", &selection, cx, |document| {
+        let changed = self.put_in_order("Tidy up", "lined up", &selection, cx, |document| {
             layout::tidy_up(document, &selection, covers);
-        })
+        });
+        // It keeps the places somebody chose, so a tangle stays one. What helps has another name.
+        if selection.len() < 2
+            && let Some(times) = layout::tangled(self.document())
+        {
+            self.remark(
+                format!("Links still cross {times} times. Arrange in rows lays the drawing out afresh."),
+                cx,
+            );
+        }
+        changed
     }
 
     /// Moves devices, takes the links that then run through one round it, and says what is

@@ -1014,6 +1014,47 @@ fn pictures_that_ask_for_too_much_do_no_harm_and_stay_in_the_design(cx: &mut Tes
     assert_eq!(kept, document.objects);
 }
 
+#[gpui_kit::test]
+fn tidying_a_tangle_names_what_helps(cx: &mut TestAppContext) {
+    let mut document = Document::new("Tangle");
+    let layer = document.layers.at(0).unwrap().id.clone();
+    let mut add = |id: &str, x: f64, y: f64| {
+        let device = Device::new(DeviceType::Switch, x, y, layer.clone());
+        document.devices.insert(Device { id: id.into(), ..device });
+    };
+    add("left", 200., 0.);
+    add("right", 700., 0.);
+    for (i, id) in ["r1", "r2", "r3", "l1", "l2", "l3"].iter().enumerate() {
+        add(id, 150. * i as f64, 300.);
+    }
+    for i in 1..=3 {
+        for (up, down) in [("left", "l"), ("right", "r")] {
+            let link = Link::new(up.into(), format!("{down}{i}").as_str().into(), layer.clone());
+            document.links.insert(link);
+        }
+    }
+    let (bench, cx) = bench(document, cx);
+    let session = session_of(&bench, cx);
+    let said = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
+    let _heard = cx.update(|_, cx| {
+        let said = said.clone();
+        cx.subscribe(&session, move |_, event: &Event, _| {
+            if let Event::Notice(notice) = event {
+                *said.borrow_mut() = notice.text.to_string();
+            }
+        })
+    });
+    cx.dispatch_action(nexmap_app::editor::TidyUp);
+    settle(cx);
+    assert!(said.borrow().contains("cross 9 times. Arrange in rows"), "{}", said.borrow());
+    said.borrow_mut().clear();
+    cx.dispatch_action(nexmap_app::editor::ArrangeInRows);
+    settle(cx);
+    cx.dispatch_action(nexmap_app::editor::TidyUp);
+    settle(cx);
+    assert!(!said.borrow().contains("cross"), "{}", said.borrow());
+}
+
 /// Tidying and arranging leave no link behind a device, and show all of it clear of the tools.
 #[gpui_kit::test]
 fn tidying_takes_links_round_devices_and_shows_the_whole_design(cx: &mut TestAppContext) {

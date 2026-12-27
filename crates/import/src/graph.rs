@@ -2,15 +2,16 @@
 
 use std::collections::{HashMap, HashSet};
 
-use nexmap_model::{Device, DeviceType, Id, Link};
+use nexmap_model::{CanvasObject, Device, DeviceType, Id, Link, ObjectContent, Rect, ShapeKind};
 
 use crate::{
     ImportError,
     csv::too_many_devices,
     kinds::{fit_look, type_from_label, type_from_stencil},
     limits,
-    preview::{Change, Plan, grid, new_device, next_grid_row},
+    preview::{Change, ORIGIN, Plan, grid, grid_from, new_device, next_grid_row},
     text::{Notes, count, pattern, short},
+    visio::{ROOM, object_change, pixels, tightest},
     xml::{self, Node, Visit},
 };
 
@@ -27,9 +28,18 @@ pub struct Graph {
     cut_links: usize,
     /// The next place in the grid new devices are laid out in.
     slot: usize,
+    /// Frames drawn round devices.
+    zones: Vec<(String, Rect)>,
+    /// The file says where things stand.
+    placed: bool,
 }
 
 impl Graph {
+    /// Whether the devices stand where the file has them.
+    pub(crate) fn has_places(&self) -> bool {
+        self.placed
+    }
+
     pub fn devices(&self) -> &[Device] {
         &self.devices
     }
@@ -83,6 +93,14 @@ impl Graph {
         let device_id = |i: usize| format!("device|{i}");
         for (i, device) in self.devices.iter().enumerate() {
             plan.changes.push(Change::device(device_id(i), device.clone()));
+        }
+        for (i, (name, bounds)) in self.zones.iter().enumerate() {
+            let mut zone = CanvasObject::shape(*bounds, ShapeKind::Rect, Id::from(""));
+            zone.z = Some(-10.);
+            if let ObjectContent::Shape { label, .. } = &mut zone.content {
+                *label = short(name);
+            }
+            plan.changes.push(object_change(format!("zone|{i}"), format!("Zone: {name}"), zone));
         }
         for (i, (from, to, link)) in self.links.iter().enumerate() {
             let (Some(a), Some(b)) = (self.devices.get(*from), self.devices.get(*to)) else { continue };
@@ -162,7 +180,7 @@ const COMPRESSED: &str = "If the file is compressed, open it in draw.io, turn of
 /// Pages number their shapes separately, so a connector only ever finds shapes
 /// on its own page.
 pub(crate) fn read_drawio(text: &str) -> Result<Graph, ImportError> {
-    let skip = ["mxGeometry", "Array", "mxPoint"];
+    let skip = ["Array", "mxPoint"];
     let root = xml::parse(text, |n| if skip.contains(&&*n.name) { Visit::Skip } else { Visit::Keep })?;
     if !matches!(&*root.name, "mxfile" | "mxGraphModel" | "diagram") {
         return Err(ImportError::WrongKind { expected: "a draw.io diagram" });
@@ -246,6 +264,79 @@ fn stencil_name(style: &str) -> Option<String> {
     Some(name.replace(['_', '-'], " "))
 }
 
+/// Where the shapes of a page stand. What is in a group is measured from the group.
+struct Places<'a>(HashMap<&'a str, (Option<&'a str>, Rect)>);
+
+impl<'a> Places<'a> {
+    fn new(cells: &[Cell<'a>]) -> Self {
+        let place = |cell: &Cell<'a>| {
+            let geometry = cell.node.child("mxGeometry")?;
+            // Left out means nought. Anything that is no number means the shape has no place.
+            let number = |name: &str| match geometry.attr(name) {
+                None => Some(0.),
+                Some(text) => text.parse::<f64>().ok().filter(|v| v.abs() <= FARTHEST),
+            };
+            let bounds =
+                Rect { x: number("x")?, y: number("y")?, width: number("width")?, height: number("height")? };
+            Some((cell.id?, (cell.node.attr("parent"), bounds)))
+        };
+        Self(cells.iter().filter(|c| c.node.attr("vertex") == Some("1")).filter_map(place).collect())
+    }
+
+    fn of(&self, id: &str) -> Option<Rect> {
+        let (mut parent, mut bounds) = *self.0.get(id)?;
+        // Nobody nests this deep; a file whose groups hold each other would never end.
+        for _ in 0..DEEPEST {
+            let Some((next, around)) = parent.and_then(|p| self.0.get(p)) else { break };
+            (bounds.x, bounds.y) = (bounds.x + around.x, bounds.y + around.y);
+            parent = *next;
+        }
+        Some(bounds)
+    }
+}
+
+const DEEPEST: usize = 30;
+const FARTHEST: f64 = 1e6;
+
+/// Puts what a page brought in where the page has it, and says how far down it reaches.
+/// Without a place for each there is no knowing, and the grid stays.
+fn keep_places(
+    devices: &mut [Device],
+    at: &[Option<Rect>],
+    zones: &mut Vec<(String, Rect)>,
+    top: f64,
+) -> Option<f64> {
+    let at: Vec<Rect> = at.iter().copied().collect::<Option<_>>()?;
+    let middles: Vec<(f64, f64)> = at.iter().map(|b| (b.x + b.width / 2., b.y + b.height / 2.)).collect();
+    // All on one spot is a file without places too.
+    let first = middles.first()?;
+    if at.len() > 1 && middles.iter().all(|m| m == first) {
+        return None;
+    }
+    let scale =
+        tightest(middles.get(..1_500).unwrap_or(&middles)).map_or(1., |gap| (ROOM / gap).clamp(0.5, 3.));
+    let corners = middles.iter().copied().chain(zones.iter().map(|(_, z)| (z.x, z.y)));
+    let (left, above) = corners.fold((f64::INFINITY, f64::INFINITY), |(x, y), at| (x.min(at.0), y.min(at.1)));
+    let across = |x: f64| ORIGIN + (x - left) * scale;
+    let down = |y: f64| top + (y - above) * scale;
+    let mut bottom = top;
+    for (device, (x, y)) in devices.iter_mut().zip(middles) {
+        device.x = pixels(across(x) - device.width / 2.);
+        device.y = pixels(down(y) - device.height / 2.);
+        bottom = bottom.max(device.y + device.height);
+    }
+    for (_, zone) in zones {
+        *zone = Rect {
+            x: pixels(across(zone.x) - ROOM / 4.),
+            y: pixels(down(zone.y) - ROOM / 4.),
+            width: pixels((zone.width * scale + ROOM / 2.).max(24.)),
+            height: pixels((zone.height * scale + ROOM / 2.).max(20.)),
+        };
+        bottom = bottom.max(zone.y + zone.height);
+    }
+    Some(bottom)
+}
+
 /// Reads one page and returns how many connectors reach nothing.
 fn read_page(cells: &[Cell<'_>], graph: &mut Graph) -> usize {
     let is = |cell: &Cell<'_>, what: &str| cell.node.attr(what) == Some("1");
@@ -253,8 +344,29 @@ fn read_page(cells: &[Cell<'_>], graph: &mut Graph) -> usize {
     // The text on a connector is a shape of its own that belongs to the connector.
     let mut edge_labels: HashMap<&str, &str> = HashMap::new();
     let mut places: HashMap<&str, usize> = HashMap::new();
+    let standing = Places::new(cells);
+    let joined: HashSet<&str> = cells
+        .iter()
+        .filter(|c| is(c, "edge"))
+        .flat_map(|c| [c.node.attr("source"), c.node.attr("target")])
+        .flatten()
+        .collect();
+    let holding: HashSet<&str> =
+        cells.iter().filter(|c| is(c, "vertex")).filter_map(|c| c.node.attr("parent")).collect();
+    let mut zones: Vec<(String, Rect)> = Vec::new();
+    let mut at: Vec<Option<Rect>> = Vec::new();
     graph.slot = next_grid_row(graph.slot);
+    let (began, top) = (graph.devices.len(), grid(graph.slot).1);
     for cell in cells.iter().filter(|c| is(c, "vertex")) {
+        // What only holds other shapes is a frame round them.
+        if let Some(id) = cell.id.filter(|id| holding.contains(id) && !joined.contains(id)) {
+            if let (Some(label), Some(bounds)) = (&cell.label, standing.of(id))
+                && graph.zones.len() + zones.len() < limits::MAX_DRAWING_NOTES
+            {
+                zones.push((label.clone(), bounds));
+            }
+            continue;
+        }
         if let Some(edge) = cell.node.attr("parent").and_then(|p| edges.get(p)) {
             if let Some(label) = &cell.label {
                 edge_labels.entry(edge).or_insert(label);
@@ -269,11 +381,17 @@ fn read_page(cells: &[Cell<'_>], graph: &mut Graph) -> usize {
             device.device_type = kind;
         }
         fit_look(&mut device, &stencil);
-        if let Some(place) = graph.add_device(device)
-            && let Some(id) = cell.id
-        {
+        let Some(place) = graph.add_device(device) else { continue };
+        at.push(cell.id.and_then(|id| standing.of(id)));
+        if let Some(id) = cell.id {
             places.insert(id, place);
         }
+    }
+    let page = graph.devices.get_mut(began..).unwrap_or_default();
+    if let Some(bottom) = keep_places(page, &at, &mut zones, top) {
+        graph.placed = true;
+        graph.slot = grid_from(bottom);
+        graph.zones.append(&mut zones);
     }
     let mut loose = 0;
     for cell in cells.iter().filter(|c| is(c, "edge")) {

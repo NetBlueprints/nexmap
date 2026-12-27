@@ -316,7 +316,12 @@ impl Preview {
             Source::Output(output) => output.plan(document),
         };
         // A drawing that is read has places of its own.
-        if !matches!(self.source, Source::Drawing(_)) {
+        let has_places = match &self.source {
+            Source::Drawing(_) => true,
+            Source::Graph(graph) => graph.has_places(),
+            _ => false,
+        };
+        if !has_places {
             widen(&mut plan.changes);
         }
         place(&mut plan.changes, document);
@@ -812,6 +817,11 @@ pub(crate) fn grid(index: usize) -> (f64, f64) {
 /// The same, starting at a given row.
 pub(crate) fn grid_in_row(row: usize, index: usize) -> (f64, f64) {
     (ORIGIN + (index % COLUMNS) as f64 * STEP, ORIGIN + (row + index / COLUMNS) as f64 * STEP)
+}
+
+/// The first index of the grid that is clear below `bottom`.
+pub(crate) fn grid_from(bottom: f64) -> usize {
+    ((bottom + GAP - ORIGIN) / STEP).ceil().max(0.) as usize * COLUMNS
 }
 
 /// How many grid rows `count` devices take.

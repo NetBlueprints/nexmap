@@ -950,6 +950,35 @@ fn containers_go_to_the_only_docker_there_is(cx: &mut TestAppContext) {
 
 /// The words say "or drop the file", so it may land on the field under them.
 #[gpui_kit::test]
+fn a_compose_file_brought_to_import_goes_to_its_own_window(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, two_servers());
+    bench.shell.update_in(cx, |s, window, cx| s.turn_to(Side::Services, window, cx));
+    settle(cx);
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("docker-compose.yml");
+    std::fs::write(&file, COMPOSE).unwrap();
+    let transfer = bench.shell.read_with(cx, |s, _| s.transfer().clone());
+    transfer.update_in(cx, |t, window, cx| {
+        t.import(Some(nexmap_app::transfer::Input::File(file.clone())), window, cx);
+    });
+    settle(cx);
+    assert!(!transfer.read_with(cx, |t, _| t.is_open()), "the import window makes room");
+    assert!(cx.debug_bounds("compose-add").is_some(), "and the right one shows what is in it");
+    press(cx, "escape");
+    // With another file waiting its turn nothing is lost: it says what it is.
+    let table = folder.path().join("gear.csv");
+    std::fs::write(&table, "name,type\nEast,switch\n").unwrap();
+    transfer.update_in(cx, |t, window, cx| {
+        let files = [file, table].map(nexmap_app::transfer::Input::File);
+        t.import_all(files.into(), window, cx);
+    });
+    settle(cx);
+    let view = transfer.read_with(cx, |t, _| t.import_window().cloned()).unwrap();
+    let why = view.read_with(cx, |v, _| v.trouble()).unwrap();
+    assert!(why.contains("Docker Compose file"), "{why}");
+}
+
+#[gpui_kit::test]
 fn a_compose_file_can_be_dropped_on_the_field(cx: &mut TestAppContext) {
     let (bench, cx) = open(cx, lab(&[(DeviceType::Server, "dock", "192.0.2.10")]));
     bench.shell.update_in(cx, |s, window, cx| s.turn_to(Side::Services, window, cx));

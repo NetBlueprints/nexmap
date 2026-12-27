@@ -137,7 +137,7 @@ The details of a service have a place for what is usually in one person's head:
 
 ## Read a Docker Compose file
 
-Run **Paste a Compose file**, or choose **Compose file** in the library, and paste the text, choose the file or drop it.
+Run **Paste a Compose file**, or choose **Compose file** in the library, and paste the text, choose the file or drop it. **Import** takes it too, and opens the same window.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/servicescompose-dark.webp"><img src="images/servicescompose-light.webp" alt="A Compose file was read: four services with their ports and needs, each with a box to tick, and the machine they run on"></picture>
 

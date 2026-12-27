@@ -11,7 +11,7 @@ use gpui_kit::{RenderImage, SharedString};
 use nexmap_engine::topology::display_name;
 use nexmap_import::{
     Edit, Field, Format, Group, ImportError, Match, MatchedBy, Picture, Preview, Source, StencilChoice,
-    TableKind, Target, Totals, is_picture, read, read_picture, read_text,
+    TableKind, Target, Totals, is_picture, looks_like_compose, read, read_picture, read_text,
 };
 use nexmap_model::{DeviceType, Document, Id};
 
@@ -33,6 +33,14 @@ pub struct Trouble {
     pub why: SharedString,
     /// It is a project of ours, to be opened instead.
     pub project: bool,
+    /// It is a Docker Compose file. Its services belong in Lifelines, and this is its text.
+    pub compose: Option<String>,
+}
+
+impl Trouble {
+    pub fn new(why: impl Into<SharedString>) -> Self {
+        Self { why: why.into(), project: false, compose: None }
+    }
 }
 
 /// One line of the list.
@@ -330,7 +338,20 @@ pub enum Found {
 }
 
 fn known(error: ImportError) -> Trouble {
-    Trouble { project: error == ImportError::IsProject, why: error.to_string().into() }
+    Trouble { project: error == ImportError::IsProject, ..Trouble::new(error.to_string()) }
+}
+
+/// The same, once it is looked at whether the text is a Compose file.
+fn known_of(text: &[u8]) -> impl FnOnce(ImportError) -> Trouble {
+    move |error| match str::from_utf8(text) {
+        Ok(text) if looks_like_compose(text) => Trouble {
+            compose: Some(text.to_owned()),
+            ..Trouble::new(
+                "This is a Docker Compose file. Its services go into Lifelines, so import it on its own.",
+            )
+        },
+        _ => known(error),
+    }
 }
 
 /// Reads a file or text, whatever it holds.
@@ -338,14 +359,14 @@ pub fn look(input: Input, design: &Document, selected: Option<Id>) -> Result<Fou
     let Input::File(path) = input else {
         return digest(input, design, selected).map(|read| Found::Changes(Box::new(read)));
     };
-    let bytes = save::read(&path).map_err(|why| Trouble { why: why.into(), project: false })?;
+    let bytes = save::read(&path).map_err(Trouble::new)?;
     if is_picture(&bytes) {
         let picture = read_picture(&bytes).map_err(known)?;
         let shown = preview_picture(&picture.href);
         return Ok(Found::Picture(picture, shown));
     }
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
-    settle(read(&bytes, name.as_deref(), design).map_err(known)?, design, selected)
+    settle(read(&bytes, name.as_deref(), design).map_err(known_of(&bytes))?, design, selected)
         .map(|read| Found::Changes(Box::new(read)))
 }
 
@@ -354,9 +375,9 @@ pub fn look(input: Input, design: &Document, selected: Option<Id>) -> Result<Fou
 pub fn digest(input: Input, design: &Document, selected: Option<Id>) -> Result<Read, Trouble> {
     let preview = match input {
         Input::File(path) => {
-            let bytes = save::read(&path).map_err(|why| Trouble { why: why.into(), project: false })?;
+            let bytes = save::read(&path).map_err(Trouble::new)?;
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
-            read(&bytes, name.as_deref(), design).map_err(known)?
+            read(&bytes, name.as_deref(), design).map_err(known_of(&bytes))?
         }
         Input::Text(text) => match read_text(&text, design) {
             // Rows whose headings say nothing to the engine are still rows. The
@@ -366,7 +387,7 @@ pub fn digest(input: Input, design: &Document, selected: Option<Id>) -> Result<R
             }
             read => read,
         }
-        .map_err(known)?,
+        .map_err(known_of(text.as_bytes()))?,
     };
     settle(preview, design, selected)
 }

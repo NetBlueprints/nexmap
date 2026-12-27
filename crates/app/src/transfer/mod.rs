@@ -40,6 +40,7 @@ pub use formats::{Choices, Drawn, Kind, Picture, Reach, StockPick, View};
 pub(crate) use formats::{Shown, preview};
 pub use import::{ImportEvent, ImportWindow};
 pub use password::{PasswordEvent, PasswordWindow};
+use review::Trouble;
 pub use review::{Controls, Input, Review};
 pub(crate) use save::no_dialog;
 pub(crate) use save::{guard, read as read_bytes, with_ending, write as write_file};
@@ -87,6 +88,8 @@ const MOST_CARDS: usize = 3;
 /// What this asks of the shell.
 pub enum TransferEvent {
     OpenProject(PathBuf),
+    /// A Docker Compose file came where lists and drawings do.
+    Compose(String),
 }
 
 enum Open {
@@ -385,6 +388,10 @@ impl Transfer {
                     this.close(window, cx);
                     cx.emit(TransferEvent::OpenProject(path.clone()));
                 }
+                ImportEvent::Compose(text) => {
+                    this.close(window, cx);
+                    cx.emit(TransferEvent::Compose(text.clone()));
+                }
             });
         self.show(Open::Import(view.clone()), heard, window, cx);
         self.count_later(cx);
@@ -422,6 +429,9 @@ impl Transfer {
                     }
                 }
                 Ok(Ok(_)) => {}
+                Ok(Err(Trouble { compose: Some(text), .. })) if !this.is_open() => {
+                    cx.emit(TransferEvent::Compose(text));
+                }
                 Ok(Err(_)) | Err(_) => session.update(cx, |session, cx| {
                     session.remark(
                         "That text is not a table or command output, so there is nothing to add.",

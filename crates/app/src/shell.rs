@@ -2165,6 +2165,12 @@ pub(crate) fn transfers(window: &mut Window, cx: &mut Context<Shell>) -> Entity<
     let transfer = cx.new(|_| Transfer::new());
     cx.subscribe_in(&transfer, window, |this, _, event: &TransferEvent, window, cx| match event {
         TransferEvent::OpenProject(path) => this.open_path(path.clone(), window, cx),
+        TransferEvent::Compose(text) => {
+            this.open_compose(None, None, window, cx);
+            if let Some(view) = this.on_top::<ComposeView>() {
+                view.update(cx, |view, cx| view.set_text(text.clone(), window, cx));
+            }
+        }
     })
     .detach();
     transfer

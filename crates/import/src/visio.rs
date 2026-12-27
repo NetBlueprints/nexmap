@@ -597,13 +597,18 @@ fn shape(place: usize, drawn: &Drawn, role: ShapeRole, kind: DeviceType, known: 
 
 /// Icons are a fixed size on our canvas, so the space between them decides the
 /// scale, not the drawing's own.
-const ROOM: f64 = 120.;
+pub(crate) const ROOM: f64 = 120.;
 const PAGE_GAP: f64 = 160.;
 
 /// Pixels per inch that gives neighbouring devices room without scattering them.
 fn scale_for(shapes: &[&Shape]) -> f64 {
     let points: Vec<Point> =
         shapes.iter().filter(|s| s.role == ShapeRole::Device).take(1_500).map(|s| (s.x, s.y)).collect();
+    tightest(&points).map_or(100., |gap| (ROOM / gap).clamp(40., 320.))
+}
+
+/// How close neighbours stand to each other.
+pub(crate) fn tightest(points: &[Point]) -> Option<f64> {
     let mut nearest: Vec<f64> = points
         .iter()
         .filter_map(|a| {
@@ -613,10 +618,10 @@ fn scale_for(shapes: &[&Shape]) -> f64 {
         .collect();
     nearest.sort_by(f64::total_cmp);
     // The tightest tenth may overlap a little rather than blow up the whole drawing.
-    nearest.get(nearest.len() / 10).map_or(100., |gap| (ROOM / gap).clamp(40., 320.))
+    nearest.get(nearest.len() / 10).copied()
 }
 
-fn pixels(value: f64) -> f64 {
+pub(crate) fn pixels(value: f64) -> f64 {
     value.round().clamp(-MAX_COORD, MAX_COORD)
 }
 
@@ -786,6 +791,6 @@ impl Drawing {
     }
 }
 
-fn object_change(id: String, label: String, object: CanvasObject) -> Change {
+pub(crate) fn object_change(id: String, label: String, object: CanvasObject) -> Change {
     Change::new(id, Group::New, "Zones and notes", label, String::new(), Edit::AddObject(Box::new(object)))
 }

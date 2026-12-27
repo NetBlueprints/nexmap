@@ -59,6 +59,8 @@ pub enum ImportEvent {
     More(Vec<PathBuf>),
     /// The file is a project. Open it instead.
     OpenProject(PathBuf),
+    /// The text is a Docker Compose file, which has a window of its own.
+    Compose(String),
 }
 
 enum Step {
@@ -156,7 +158,9 @@ impl EventEmitter<ImportEvent> for ImportWindow {}
 impl Focusable for ImportWindow {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         match self.step {
-            Step::Review => self.list_focus.clone(),
+            // Without a line there is no list, and what is not there hears no key.
+            Step::Review if !self.lines.is_empty() && self.asking.is_none() => self.list_focus.clone(),
+            Step::Review => self.focus.clone(),
             Step::Picture(_) => self.focus.clone(),
             _ => self.first.clone(),
         }
@@ -256,8 +260,7 @@ impl ImportWindow {
         let (design, selected, round) = (self.design.clone(), self.selected(cx), self.round);
         let read = cx.background_spawn(async move {
             // A fault while reading is trouble like any other.
-            guard(|| Ok(look(input, &design, selected)))
-                .unwrap_or_else(|why| Err(Trouble { why, project: false }))
+            guard(|| Ok(look(input, &design, selected))).unwrap_or_else(|why| Err(Trouble::new(why)))
         });
         cx.spawn_in(window, async move |this, cx| {
             let read = read.await;
@@ -283,13 +286,17 @@ impl ImportWindow {
                     self.name = "Pasted text".into();
                 }
                 self.look_at(review);
-                self.list_focus.focus(window, cx);
+                self.focus_handle(cx).focus(window, cx);
                 audio::play(Sound::Open, cx);
             }
             Ok(Found::Picture(picture, image)) => {
                 self.step = Step::Picture(Placing { picture, image, strength: 100, locked: true });
                 self.focus.focus(window, cx);
                 audio::play(Sound::Open, cx);
+            }
+            // With more files to come, these are not dropped for it.
+            Err(Trouble { compose: Some(text), .. }) if self.later == 0 => {
+                cx.emit(ImportEvent::Compose(text));
             }
             Err(trouble) => {
                 self.step = Step::Failed(trouble);
@@ -429,7 +436,7 @@ impl ImportWindow {
                         this.look_at(review);
                         this.work(cx);
                     }
-                    Err(why) => this.step = Step::Failed(Trouble { why, project: false }),
+                    Err(why) => this.step = Step::Failed(Trouble::new(why)),
                 }
                 cx.notify();
             });
@@ -644,7 +651,7 @@ impl ImportWindow {
                             this.preview = Some(preview);
                         }
                     }
-                    Err(why) => this.step = Step::Failed(Trouble { why, project: false }),
+                    Err(why) => this.step = Step::Failed(Trouble::new(why)),
                 }
                 cx.notify();
             });

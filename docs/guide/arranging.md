@@ -35,7 +35,7 @@ Select two or more things. In the inspector, the bar beside them or the right-cl
 
 | Command | What it does |
 | --- | --- |
-| **Tidy up** (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>L</kbd>) | Straightens what you have, moving things as little as it can, and takes links round the devices they run behind. Then it shows the whole drawing. With several things selected, it tidies only those. |
+| **Tidy up** (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>L</kbd>) | Straightens what you have, moving things as little as it can, and takes links round the devices they run behind. Then it shows the whole drawing. If links still cross a lot, it says so: **Arrange in rows** helps there. With several things selected, it tidies only those. |
 | **Tidy by site** | [Puts each site by itself](#tidy-a-large-network-by-site), with the links between them in the room between. |
 | **Arrange in rows** | Lays the whole drawing out afresh, with the way in on top and a row for each step away from it. |
 | **Route links round devices** | [Bends links](connections.md#keep-links-clear-of-devices) that run behind devices. |

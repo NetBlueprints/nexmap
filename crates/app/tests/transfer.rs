@@ -265,6 +265,23 @@ fn escape_closes_and_gives_the_keyboard_back_to_the_canvas(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
+fn escape_closes_the_import_window_whatever_it_shows(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, office());
+    // Rows to tick, columns nobody has matched yet, and a table that holds nothing new.
+    let unmatched = CSV.replace("Hostname", "Label on the box");
+    for (table, rows) in [(CSV, true), (&unmatched, false), ("vlan_id,name\n", false)] {
+        copy(cx, table);
+        press(cx, "secondary-i");
+        press(cx, "secondary-v");
+        let view = bench.importing(cx);
+        let shown = view.read_with(cx, |v, _| v.review().map(|r| !r.rows.is_empty()));
+        assert_eq!(shown, Some(rows), "{table}");
+        press(cx, "escape");
+        assert!(!bench.is_open(cx), "{table}");
+    }
+}
+
+#[gpui_kit::test]
 fn a_name_without_its_ending_never_replaces_a_file_nobody_was_asked_about(cx: &mut TestAppContext) {
     let (bench, cx) = open(cx, office());
     fs::write(bench.out("Plan.svg"), "someone's own").unwrap();
