@@ -25,7 +25,7 @@ use crate::{
     audio::{self, Sound},
     home::pieces::{focus_ring, icon_button, keys, quiet, tip},
     overlay::{self, Dismissed},
-    pictures,
+    pictures, sandbox,
     store::Store,
     ui::{Tone, eyebrow},
 };
@@ -37,6 +37,11 @@ const MOST_OFFERED: usize = 50;
 /// What the exports have for a dark background.
 const DARK: u32 = 0x0f0f0f;
 const LIGHT: u32 = 0xffffff;
+
+/// A file that a closed-off NexMap may not read, with the button that can.
+fn out_of_reach() -> SharedString {
+    format!("{} Choose a file.", sandbox::HIDDEN).into()
+}
 
 /// The step to undo for the name.
 const NAMED: &str = "Organisation of the logo";
@@ -340,6 +345,11 @@ impl LogoView {
         // What was said before was about something else.
         self.said = [None, None];
         for (side, path) in [side, side.other()].into_iter().zip(paths) {
+            if sandbox::hides(path) {
+                self.said[index(side)] = Some((Tone::Bad, out_of_reach()));
+                cx.notify();
+                continue;
+            }
             self.read_file(side, path.clone(), cx);
         }
     }
@@ -617,21 +627,38 @@ impl LogoView {
     }
 
     /// What there is to say about the pictures. Room for two lines is kept.
-    fn render_said(&self, cx: &App) -> Div {
+    fn render_said(&self, cx: &mut Context<Self>) -> Div {
         let said = LogoSide::ALL.into_iter().filter_map(|side| {
             let (tone, said) = self.said[index(side)].clone()?;
-            Some((side, tone, SharedString::from(format!("{}: {said}", words(side)))))
+            let way = said == out_of_reach();
+            Some((side, tone, SharedString::from(format!("{}: {said}", words(side))), way))
         });
         let said: Vec<AnyElement> = said
-            .map(|(side, tone, words)| {
-                div()
+            .map(|(side, tone, words, way)| {
+                let line = div()
                     .id(("logo-said", index(side)))
                     .role(if tone == Tone::Bad { Role::Alert } else { Role::Note })
                     .aria_label(words.clone())
                     .text_xs()
                     .line_height(px(17.))
                     .text_color(tone.colour(cx))
-                    .child(words)
+                    .child(words);
+                if !way {
+                    return line.into_any_element();
+                }
+                let choose = Button::new(("logo-reach", index(side)))
+                    .debug_selector(|| "logo-reach".into())
+                    .outline()
+                    .xsmall()
+                    .label("Choose a file")
+                    .on_click(cx.listener(move |this, _, _, cx| this.choose(side, cx)));
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(line)
+                    .child(choose)
                     .into_any_element()
             })
             .collect();

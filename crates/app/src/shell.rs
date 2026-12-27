@@ -43,6 +43,7 @@ use crate::{
     origin,
     project::{self, Kept, OldCopies, OriginalKept, Project, SaveState, StateChanged},
     rack::{Changes, PartsEditor, RackDesigner, RackEvent, ShowChange},
+    sandbox,
     settings::{self, PROFILE},
     start::{self, Making},
     store::Store,
@@ -900,6 +901,9 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if sandbox::hides(&path) {
+            return out_of_reach(window, cx);
+        }
         let Some(store) = Store::global(cx) else { return };
         let added = store.update(cx, |store, cx| store.write(cx, move |l| add(l, &path, ours)));
         cx.spawn_in(window, async move |this, cx| {
@@ -933,6 +937,9 @@ impl Shell {
     }
 
     fn open_path_as(&mut self, path: PathBuf, ours: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if sandbox::hides(&path) {
+            return out_of_reach(window, cx);
+        }
         let Some(store) = Store::global(cx) else {
             let why = Store::why_closed(cx).unwrap_or_default();
             return warn(format!("The project could not be opened. {why}"), window, cx);
@@ -1776,6 +1783,23 @@ fn inform(text: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
     window.push_notification(Notification::info(text), cx);
 }
 
+/// Says that a closed-off NexMap may not read a file, with the button that can.
+fn out_of_reach(window: &mut Window, cx: &mut Context<Shell>) {
+    let shell = cx.weak_entity();
+    let words = format!("{} Open a file.", sandbox::HIDDEN);
+    let notice = Notification::warning(words).id::<OutOfReach>().autohide(false).action(move |_, _, _| {
+        let shell = shell.clone();
+        Button::new("reach-file").label("Open a file").on_click(move |_, window, cx| {
+            window.remove_notification::<OutOfReach>(cx);
+            let _ = shell.update(cx, |shell, cx| shell.open_file(window, cx));
+        })
+    });
+    window.push_notification(notice, cx);
+}
+
+/// Names the notice of a file that is out of reach.
+struct OutOfReach;
+
 /// Says that a file is a copy of a project. The library lists it too, with a button that puts
 /// it right, so this goes by itself, and at once when something opens over it.
 fn found_copy(error: &Error, window: &mut Window, cx: &mut App) {
@@ -1819,6 +1843,7 @@ fn forget_trouble(window: &mut Window, cx: &mut App) {
         window.remove_notification::<NotSaved>(cx);
         window.remove_notification::<Changed>(cx);
         window.remove_notification::<StillOpen>(cx);
+        window.remove_notification::<OutOfReach>(cx);
     }
 }
 

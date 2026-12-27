@@ -34,6 +34,7 @@ fn main() {
         return;
     }
     nexmap_images::worker::use_this_program();
+    nexmap_app::sandbox::look();
     // The version before this one may still be closing.
     if nexmap_update::install::begin(std::env::args_os()) {
         return;

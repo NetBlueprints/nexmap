@@ -48,6 +48,8 @@ Tasks that finish themselves, and your logo on what you hand over.
 - Ctrl+Z in the library works while the details of a project are open.
 - **A good floor plan stayed empty** when reading it was cut off, as with no memory left. NexMap reads it
   once more, and again when you come back to the design. An export left it out until the next start.
+- The **Flatpak** said that a dropped file was gone when it may not read its folder. It now says so, with
+  a button for the way that works.
 
 ## 0.5.1
 
