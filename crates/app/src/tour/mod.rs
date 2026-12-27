@@ -65,6 +65,8 @@ pub struct Facts {
     pub asked: bool,
     pub by_need: bool,
     pub in_rooms: bool,
+    /// The window for typing in a list is open.
+    pub typing_open: bool,
     /// It is shown as a sheet.
     pub on_sheet: bool,
 }

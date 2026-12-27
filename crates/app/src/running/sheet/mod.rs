@@ -8,4 +8,4 @@ mod view;
 
 #[cfg(feature = "frames")]
 pub use shots::shots;
-pub use view::{SheetEvent, SheetView};
+pub use view::{HINT, SheetEvent, SheetView};

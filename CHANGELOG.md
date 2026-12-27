@@ -58,6 +58,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - **Ask on the sheet what stops**, find a name or an address, and open what is counted.
 - **Type in what there is**: a whole network as a list, a line for each thing and further in for what
   hangs on it or runs on it. What was understood stands beside it, and nothing is added before you say so.
+  Try the example, or paste a list or a table from your notes: bullets, tabs, commas and capitals do no harm.
+  A word that NexMap does not know is said and kept.
+- **Typed list** under **Export** gives the design back in the same words, to change and to type in again.
 - **More to write down**, and all of it optional: what is inside a machine, its system and its storage, the
   Wi-Fi names of an access point, what a network may reach, and from where a service is reached. The
   sheet shows it, with what outsiders can reach.

@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use gpui_kit::{
     component::{
-        ActiveTheme as _, Disableable as _,
+        ActiveTheme as _, Disableable as _, Sizable as _,
         button::{Button, ButtonVariants as _},
         input::{InputEvent, Position, Textarea, TextareaState},
         scroll::ScrollableElement as _,
@@ -40,6 +40,9 @@ pub struct TypedView {
     focus: FocusHandle,
     scroll: ScrollHandle,
     looking: Task<()>,
+    /// The line that somebody is writing, of which nothing is said until they stop.
+    writing: Option<usize>,
+    pausing: Task<()>,
     _events: Subscription,
 }
 
@@ -73,6 +76,7 @@ impl TypedView {
         let events = cx.subscribe_in(&text, window, |this, _, event: &InputEvent, window, cx| {
             if matches!(event, InputEvent::Change) {
                 this.go_on(window, cx);
+                this.pause(cx);
                 this.look(cx);
             }
         });
@@ -85,6 +89,8 @@ impl TypedView {
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
             looking: Task::ready(()),
+            writing: None,
+            pausing: Task::ready(()),
             _events: events,
         }
     }
@@ -95,8 +101,29 @@ impl TypedView {
         self.look(cx);
     }
 
+    /// Something to change is easier than an empty page.
+    fn begin_with(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_text(text, window, cx);
+        self.text.update(cx, |t, cx| t.focus(window, cx));
+    }
+
     pub fn told(&self) -> &[Told] {
         &self.told
+    }
+
+    /// Half a word is no mistake.
+    fn pause(&mut self, cx: &mut Context<Self>) {
+        self.writing = self.text.read_with(cx, |t, _| {
+            let value = t.value();
+            Some(value.get(..t.cursor())?.matches('\n').count())
+        });
+        self.pausing = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(1100)).await;
+            let _ = this.update(cx, |this, cx| {
+                this.writing = None;
+                cx.notify();
+            });
+        });
     }
 
     /// A new line begins as far in as the one before it.
@@ -188,7 +215,7 @@ impl TypedView {
         }
     }
 
-    fn line(told: &Told, cx: &App) -> Div {
+    fn line(told: &Told, writing: bool, cx: &App) -> Div {
         let muted = cx.theme().muted_foreground;
         let warning = Signal::of(cx).warning;
         let shown: AnyElement = match &told.what {
@@ -228,7 +255,7 @@ impl TypedView {
                     .when(!said.is_empty(), |el| {
                         el.child(div().text_xs().line_height(px(16.)).text_color(muted).child(said))
                     })
-                    .children(told.unclear.clone().map(|why| {
+                    .children(told.unclear.clone().filter(|_| !writing).map(|why| {
                         div()
                             .flex()
                             .gap_1p5()
@@ -238,6 +265,16 @@ impl TypedView {
                                 icon(Icon::Warning).size(px(13.)).flex_none().mt(px(1.5)).text_color(warning),
                             )
                             .child(why)
+                    }))
+                    .children(told.kept.iter().filter(|_| !writing).map(|words| {
+                        div()
+                            .flex()
+                            .gap_1p5()
+                            .text_xs()
+                            .line_height(px(16.))
+                            .text_color(muted)
+                            .child(icon(Icon::Note).size(px(13.)).flex_none().mt(px(1.5)))
+                            .child(words.clone())
                     })),
             )
     }
@@ -247,7 +284,8 @@ impl Render for TypedView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let border = cx.theme().border;
         let new = self.told.iter().filter(|t| t.is_new).count();
-        let unclear = self.told.iter().filter(|t| t.unclear.is_some()).count();
+        let unclear =
+            self.told.iter().filter(|t| t.unclear.is_some() && self.writing != Some(t.line)).count();
         let ready = !self.told.is_empty();
         let wide = f32::from(window.viewport_size().width) >= 760.;
         let head = div()
@@ -307,11 +345,40 @@ impl Render for TypedView {
                     .text_xs()
                     .aria_label("The list. Tab at the begin of a line moves it in."),
             );
-        let rows: Vec<Div> = self.told.iter().take(400).map(|t| Self::line(t, cx)).collect();
+        let rows: Vec<Div> =
+            self.told.iter().take(400).map(|t| Self::line(t, self.writing == Some(t.line), cx)).collect();
+        let is_there = !self.session.read(cx).document().devices.is_empty();
+        let begin = div()
+            .flex()
+            .flex_wrap()
+            .gap_2()
+            .child(
+                Button::new("typing-example")
+                    .debug_selector(|| "typing-example".into())
+                    .outline()
+                    .small()
+                    .label("Try the example")
+                    .on_click(cx.listener(|this, _, window, cx| this.begin_with(EXAMPLE, window, cx))),
+            )
+            .when(is_there, |el| {
+                el.child(
+                    Button::new("typing-there")
+                        .debug_selector(|| "typing-there".into())
+                        .outline()
+                        .small()
+                        .label("Begin with what is there")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            let list = typed::write(this.session.read(cx).document());
+                            this.begin_with(&list, window, cx);
+                        })),
+                )
+            });
         let how = div()
             .flex()
             .flex_col()
             .gap_3()
+            .child(begin)
+            .child(quiet("Type, or paste a list or a table that you have. Bullets, tabs, commas and capitals do no harm.", cx))
             .children(
                 [
                     ("After a colon", "Whatever is known, with commas: what it is, its address, 16 GB, 4x 12 TB disks, 8x 2.5G."),
@@ -339,9 +406,16 @@ impl Render for TypedView {
             .border_color(border)
             .child(eyebrow(if ready { "What that is" } else { "How it is read" }, cx))
             .child(div().pt_2().when(ready, |el| el.children(rows)).when(!ready, |el| el.child(how)));
-        let first = self.told.iter().find_map(|t| Some((t.line + 1, t.unclear.clone()?)));
+        let still = |t: &&Told| self.writing != Some(t.line);
+        let first = self.told.iter().filter(still).find_map(|t| Some((t.line + 1, t.unclear.clone()?)));
+        let kept = self.told.iter().filter(|t| !t.kept.is_empty()).count();
         let words = match (ready, first) {
             (false, _) => "Nothing is added before you say so.".to_owned(),
+            (_, None) if new == 0 => "All of this is there already.".into(),
+            (_, None) if kept == 1 => "Understood. 1 line has words that are kept as they are.".into(),
+            (_, None) if kept > 1 => {
+                format!("Understood. {kept} lines have words that are kept as they are.")
+            }
             (_, None) => "Everything is understood.".into(),
             (_, Some((line, why))) if unclear == 1 => format!("Line {line}: {why}"),
             (_, Some((line, why))) => format!("Line {line}: {why} And {} more.", unclear - 1),

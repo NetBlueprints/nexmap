@@ -66,6 +66,8 @@ pub enum Kind {
     Services,
     /// The whole design as one page, or a few.
     Sheet,
+    /// The list that can be typed in again.
+    TypedList,
 }
 
 /// Kinds by what a person is after.
@@ -84,6 +86,7 @@ pub const GROUPS: [(&str, &[Kind]); 5] = [
             Kind::PowerStrips,
             Kind::PartsList,
             Kind::Services,
+            Kind::TypedList,
         ],
     ),
     ("For the gear", &[Kind::Configs, Kind::Labels]),
@@ -118,6 +121,7 @@ impl Kind {
             Self::Plan => crate::running::name(),
             Self::Services => "Services",
             Self::Sheet => "Sheet",
+            Self::TypedList => "Typed list",
         }
     }
 
@@ -146,6 +150,7 @@ impl Kind {
                 "The whole design on one page, for somebody who has never seen it. A large one has more pages."
             }
             Self::Services => "Every service with all that is written down about it, for a spreadsheet.",
+            Self::TypedList => "The whole network as a list to read, to change and to type in again.",
         }
     }
 
@@ -172,6 +177,7 @@ impl Kind {
             Self::Plan => Icon::Isometric,
             Self::Services => Icon::Server,
             Self::Sheet => Icon::Docs,
+            Self::TypedList => Icon::Keyboard,
         }
     }
 
@@ -198,6 +204,7 @@ impl Kind {
             | Self::SafeCopy
             | Self::Plan
             | Self::Sheet
+            | Self::TypedList
             | Self::Services => Cut::Whole,
         }
     }
@@ -207,7 +214,7 @@ impl Kind {
     pub fn is_for(self, design: &Document) -> bool {
         match self {
             Self::Plan | Self::Services => !design.services.is_empty(),
-            Self::Sheet => !onesheet::is_empty(design),
+            Self::Sheet | Self::TypedList => !onesheet::is_empty(design),
             _ => true,
         }
     }
@@ -711,6 +718,12 @@ pub fn make(whole: &Document, choices: &Choices) -> Result<Export, String> {
         Kind::PowerStrips => csv::power_sources(design, scope),
         Kind::PartsList => csv::bill_of_materials(design, scope, choices.unit),
         Kind::Services => services::table(design),
+        Kind::TypedList => Export {
+            file_name: file_name(&format!("{} list", design.project.name), "txt"),
+            media_type: "text/plain",
+            bytes: nexmap_running::typed::write(design).into_bytes(),
+            notes: Vec::new(),
+        },
         Kind::Plan => {
             let options = choices.plan();
             match choices.rack_picture {
@@ -999,6 +1012,16 @@ pub fn view(whole: &Document, choices: &Choices) -> Result<View, String> {
         Kind::Documentation if choices.markdown => {
             let text = document::markdown(design, choices.stamp());
             let text = String::from_utf8_lossy(&text.bytes).into_owned();
+            View::Text(Arc::new(text.lines().map(|l| SharedString::from(l.to_owned())).collect()))
+        }
+        Kind::TypedList => {
+            let text = nexmap_running::typed::write(design);
+            if text.is_empty() {
+                return Ok(View::Nothing(
+                    "Nothing to list".into(),
+                    "There is nothing in this design yet.".into(),
+                ));
+            }
             View::Text(Arc::new(text.lines().map(|l| SharedString::from(l.to_owned())).collect()))
         }
         Kind::Documentation => View::Document {

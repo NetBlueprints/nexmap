@@ -192,27 +192,46 @@ pub fn shots() -> Vec<Shot> {
     }
     out.extend(Shot::both("plan-29-compose", WIDE.0, WIDE.1, compose));
     out.extend(Shot::both("plan-31-typed", WIDE.0, WIDE.1, typed));
+    let first = typing(nexmap_running::sizes::home, "");
+    out.extend(Shot::both("plan-31-typed-first", 1280., 800., first));
+    let pasted = "**My network**\n- Router (192.168.8.1): router, by the stairs\n  - Desk 192.168.8.20: PC, 16 GB, wired\n  - Printer: printer, wifi\n  - Closet: swich, 5 ports\n    - NAS, 192.168.8.10, synology, 2x 8 TB\n";
+    out.extend(Shot::both(
+        "plan-31-typed-pasted",
+        1280.,
+        800.,
+        typing(|| nexmap_model::Document::new("Typed"), pasted),
+    ));
     out.extend(Shot::both("plan-31-typed-small", 680., 640., typed));
     out.extend(Shot::both("plan-30-symbols", 1440., 2050., |_, cx| cx.new(|_| Symbols).into()));
     out
 }
 
+/// The window for typing in a list, over a design, with this in it.
+fn typing(
+    make: fn() -> nexmap_model::Document,
+    text: &'static str,
+) -> impl Fn(&mut Window, &mut App) -> AnyView + Clone {
+    move |window, cx| {
+        let shell = cx.new(|cx| Shell::over(make(), window, cx));
+        shell.update(cx, |shell, cx| shell.turn_to(Side::Services, window, cx));
+        let later = shell.clone();
+        window.defer(cx, move |window, cx| {
+            let Some(session) = later.read(cx).running().map(|r| r.read(cx).plan().read(cx).session.clone())
+            else {
+                return;
+            };
+            let view = cx.new(|cx| crate::running::TypedView::new(session, window, cx));
+            view.update(cx, |view, cx| view.set_text(text, window, cx));
+            later.update(cx, |shell, cx| shell.put_over(view, window, cx));
+        });
+        shell.into()
+    }
+}
+
 /// A lab typed as a list.
 fn typed(window: &mut Window, cx: &mut App) -> AnyView {
     const TEXT: &str = "HOME 20 10.0.20.0/24: reaches SERVERS, internet\nSERVERS 30 10.0.30.0/24: reaches internet\n\nInternet > gate > core\ngate 10.0.10.1: firewall, OPNsense 26.7, 1G/500M\ncore: switch, 8x 2.5G, 2x SFP+ 10G\n  den 10.0.20.15: workstation, vlan 20, 32 GB\n  hall: access point, PoE, Wi-Fi Home HOME\n  ridge 10.0.10.20: server, Proxmox, port SFP+1, 10G\n    Caddy 10.0.30.2: open, 443/tcp\n    Immich 10.0.30.14: needs pictures, open through Caddy\n    Grafana: needs figures\n  cellar 10.0.30.5: NAS, 4x 12 TB disks\n    pictures: NFS";
-    let shell = cx.new(|cx| Shell::over(nexmap_model::Document::new("Typed"), window, cx));
-    shell.update(cx, |shell, cx| shell.turn_to(Side::Services, window, cx));
-    let later = shell.clone();
-    window.defer(cx, move |window, cx| {
-        let Some(session) = later.read(cx).running().map(|r| r.read(cx).plan().read(cx).session.clone())
-        else {
-            return;
-        };
-        let view = cx.new(|cx| crate::running::TypedView::new(session, window, cx));
-        view.update(cx, |view, cx| view.set_text(TEXT, window, cx));
-        later.update(cx, |shell, cx| shell.put_over(view, window, cx));
-    });
-    shell.into()
+    typing(|| nexmap_model::Document::new("Typed"), TEXT)(window, cx)
 }
 
 /// A Compose file with a password in it, looked at.

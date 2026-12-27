@@ -1,0 +1,325 @@
+//! Takes a list apart: lines, how far in they are, a name, and what is said of it. It takes
+//! what people write anyway, with bullets, tabs or a table, and what they paste from a note.
+
+use nexmap_engine::ip::Cidr;
+
+/// Longer than anybody types.
+const MOST_LINES: usize = 4000;
+const MOST_CHARS: usize = 400_000;
+
+pub struct Line {
+    pub at: usize,
+    pub depth: usize,
+    /// Several when they are joined with ">".
+    pub names: Vec<String>,
+    /// The name stood between quotation marks, so nothing in it is anything else.
+    pub quoted: bool,
+    /// What stands between such a name and the colon.
+    pub tail: String,
+    pub said: Vec<String>,
+}
+
+/// Without the quotation marks around all of it.
+pub fn unquoted(text: &str) -> String {
+    let text = text.trim();
+    let bare = text.strip_prefix('"').and_then(|t| t.strip_suffix('"'));
+    bare.filter(|t| !t.contains('"')).unwrap_or(text).to_owned()
+}
+
+/// Splits at these, but not between quotation marks.
+fn split(text: &str, at: &[char]) -> Vec<String> {
+    let mut out = vec![String::new()];
+    // One mark by itself, as for inches, begins nothing.
+    let mut marks = text.matches('"').count() / 2 * 2;
+    let mut inside = false;
+    for c in text.chars() {
+        if c == '"' && marks > 0 {
+            inside = !inside;
+            marks -= 1;
+        }
+        if !inside && at.contains(&c) {
+            out.push(String::new());
+        } else if let Some(last) = out.last_mut() {
+            last.push(c);
+        }
+    }
+    out.into_iter().map(|t| t.trim().to_owned()).filter(|t| !t.is_empty()).collect()
+}
+
+/// Splits at a word, but not between quotation marks.
+fn split_word(text: &str, word: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut from = 0;
+    for (at, _) in text.match_indices(word) {
+        if at >= from && text[from..at].matches('"').count().is_multiple_of(2) {
+            out.push(text[from..at].trim().to_owned());
+            from = at + word.len();
+        }
+    }
+    out.push(text[from..].trim().to_owned());
+    out.into_iter().filter(|t| !t.is_empty()).collect()
+}
+
+/// "A, B and C", each still between its quotation marks.
+pub fn names_in(text: &str) -> Vec<String> {
+    split(text, &[',', ';', '+']).iter().flat_map(|t| split_word(t, " and ")).collect()
+}
+
+/// "A or B"
+pub fn either(text: &str) -> Vec<String> {
+    split_word(text, " or ").iter().map(|t| unquoted(t)).collect()
+}
+
+/// Whether a line ends in a colon and is only the title of those below it.
+fn is_title(name: &str) -> bool {
+    const TITLES: &[&str] = &[
+        "devices",
+        "hosts",
+        "machines",
+        "servers",
+        "services",
+        "networks",
+        "vlans",
+        "subnets",
+        "containers",
+        "vms",
+        "virtual machines",
+        "ports",
+        "apps",
+    ];
+    TITLES.contains(&name.to_lowercase().as_str())
+}
+
+/// The word that a column or a "key: value" stands for, with nothing for one that says itself
+/// what it is.
+fn key_word(key: &str) -> Option<&'static str> {
+    Some(match key.trim().to_lowercase().replace(['_', '-'], " ").as_str() {
+        "ip" | "address" | "ip address" | "management ip" | "ipv4" => "address",
+        "hostname" | "fqdn" | "dns" | "dns name" | "domain" => "hostname",
+        "os" | "system" | "operating system" => "system",
+        "role" | "purpose" | "function" => "role",
+        "vendor" | "maker" | "manufacturer" | "make" => "maker",
+        "model" => "model",
+        "notes" | "note" | "comment" | "comments" | "description" => "note",
+        "vlan" | "vlans" | "vlan id" => "vlan",
+        "port" | "switch port" => "port",
+        "needs" | "depends on" | "requires" => "needs",
+        "reaches" | "may reach" => "reaches",
+        "ram" | "memory" => "memory",
+        "cpu" | "processor" => "cpu",
+        "disk" | "disks" | "storage" => "disk",
+        "gpu" | "graphics" => "gpu",
+        "gateway" => "gateway",
+        "size" => "size",
+        "type" | "kind" | "what" | "speed" | "ports" | "range" | "subnet" | "cidr" | "network" | "wifi"
+        | "ssid" => "",
+        _ => return None,
+    })
+}
+
+/// Whether a line that begins with it would not be read as a thing of this name.
+pub fn has_a_meaning(name: &str) -> bool {
+    is_title(name) || is_name_column(name) || key_word(name).is_some()
+}
+
+fn is_name_column(key: &str) -> bool {
+    matches!(key.trim().to_lowercase().as_str(), "name" | "device" | "host" | "machine" | "service" | "vm")
+}
+
+/// A value under its word.
+fn with_key(key: &str, value: &str) -> String {
+    let bare = value.trim().trim_matches(['[', ']']);
+    let bare = unquoted(bare.trim_matches('\''));
+    match key {
+        "" => bare,
+        // Those that need no word say more by themselves, as "16 GB DDR5".
+        _ if bare.is_empty() || matches!(bare.as_str(), "-" | "n/a" | "none") => String::new(),
+        "needs" | "reaches" => format!("{key} {bare}"),
+        _ if bare.contains(',') => format!("{key} \"{bare}\""),
+        _ => format!("{key} {bare}"),
+    }
+}
+
+/// Without what only makes a list look like one, and how far in the rest is.
+fn unbulleted(line: &str) -> (usize, &str) {
+    let mut rest = line.trim_start();
+    let own = line.len() - rest.len();
+    for _ in 0..3 {
+        let bare = rest.trim_start_matches(['-', '*', '+', '•', '–', '—', '·', '◦', '▪', '└', '├', '─', '│']);
+        // "-5" and "*.example.net" are no bullets.
+        if bare.len() < rest.len() && (bare.is_empty() || bare.starts_with(char::is_whitespace)) {
+            rest = bare.trim_start();
+        }
+        let digits = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+        let numbered = (1..=3).contains(&(rest.len() - digits.len()));
+        if let Some(after) = digits.strip_prefix(['.', ')']).filter(|a| numbered && a.starts_with(' ')) {
+            rest = after.trim_start();
+        }
+        for tick in ["[ ]", "[x]", "[X]"] {
+            rest = rest.strip_prefix(tick).unwrap_or(rest).trim_start();
+        }
+    }
+    (own, rest.trim())
+}
+
+/// The cells of a row, when a line is one: with tabs or bars in it, or with commas and no colon.
+fn cells(line: &str) -> Option<Vec<String>> {
+    if let Some(inside) = line.trim().strip_prefix('|') {
+        return Some(inside.trim_end_matches('|').split('|').map(|c| c.trim().to_owned()).collect());
+    }
+    if line.contains('\t') {
+        return Some(line.split('\t').map(|c| c.trim().to_owned()).collect());
+    }
+    if colon(line).is_some() || line.starts_with('"') {
+        return None;
+    }
+    for apart in [",", ";", " - ", " – ", " — ", "  "] {
+        if line.contains(apart) {
+            return Some(line.split(apart).map(|c| c.trim().to_owned()).collect());
+        }
+    }
+    None
+}
+
+/// Where the name ends: a colon with a space after it, or one without after a plain word.
+fn colon(text: &str) -> Option<usize> {
+    let spaced = text
+        .char_indices()
+        .find(|(i, c)| *c == ':' && text[i + 1..].chars().next().is_none_or(char::is_whitespace));
+    spaced.map(|(i, _)| i).or_else(|| {
+        let at = text.find(':')?;
+        let (head, rest) = (&text[..at], &text[at + 1..]);
+        // Neither an address, nor a link, nor a port.
+        let word = head.chars().any(char::is_alphabetic)
+            && (!rest.contains(':') || head.chars().any(|c| c.is_alphabetic() && !c.is_ascii_hexdigit()))
+            && !head.contains([',', '.', '/'])
+            && !rest.starts_with(['/', ':']);
+        word.then_some(at)
+    })
+}
+
+/// Splits a list into lines with their depth.
+pub fn lines(text: &str) -> Vec<Line> {
+    let mut out: Vec<Line> = Vec::new();
+    // How far in the lines above are, and whether they are things rather than titles.
+    let mut open: Vec<(usize, bool)> = Vec::new();
+    let mut columns: Option<Vec<String>> = None;
+    let text: String = text.chars().take(MOST_CHARS).collect();
+    for (at, line) in text.lines().enumerate().take(MOST_LINES) {
+        // A line that is all in bold is the title of those below it, unless they are further in.
+        let bold = line.strip_prefix("**").and_then(|l| l.trim_end_matches([':', ' ']).strip_suffix("**"));
+        let next = || text.lines().skip(at + 1).find(|l| !l.trim().is_empty());
+        if bold.is_some_and(|b| !b.contains("**")) && next().is_some_and(|l| !l.starts_with([' ', '\t'])) {
+            open.clear();
+            continue;
+        }
+        let line = line.trim_end().replace("**", "").replace('`', "").replace(['\u{201c}', '\u{201d}'], "\"");
+        // Tabs before it are steps in, and tabs in it are columns.
+        let front = line.len() - line.trim_start().len();
+        let line = format!("{}{}", line[..front].replace('\t', "    "), &line[front..]);
+        let (own, inside) = unbulleted(&line);
+        if inside.is_empty() || inside.starts_with('#') {
+            columns = columns.filter(|_| !inside.is_empty());
+            continue;
+        }
+        let row = cells(inside);
+        if let Some(row) = &row {
+            if row.iter().all(|c| c.chars().all(|c| matches!(c, '-' | ':' | '=' | ' '))) {
+                continue;
+            }
+            let heads = row.len() > 1
+                && row.iter().all(|c| c.is_empty() || is_name_column(c) || key_word(c).is_some());
+            if heads && row.iter().any(|c| is_name_column(c)) {
+                columns = Some(row.clone());
+                continue;
+            }
+        }
+        while open.last().is_some_and(|o| o.0 >= own) {
+            open.pop();
+        }
+        let depth = open.iter().filter(|o| o.1).count();
+        let split_at = if row.is_none() && !inside.starts_with('"') { colon(inside) } else { None };
+        // "ip: 10.0.0.5" below a thing is said of it.
+        if let (Some(i), Some(last)) = (split_at, out.last_mut().filter(|_| depth > 0)) {
+            let (key, value) = (&inside[..i], inside[i + 1..].trim());
+            if let Some(word) = key_word(key).filter(|_| !value.is_empty()) {
+                last.said.extend(Some(with_key(word, value)).filter(|t| !t.is_empty()));
+                continue;
+            }
+        }
+        if split_at.is_some_and(|i| i + 1 == inside.len()) && is_title(&inside[..inside.len() - 1]) {
+            open.push((own, false));
+            continue;
+        }
+        open.push((own, true));
+        let (mut quoted, mut tail) = (false, String::new());
+        let (names, said) = if let Some(rest) = inside.strip_prefix('"').filter(|r| r.contains('"')) {
+            let (name, rest) = rest.split_once('"').unwrap_or((rest, ""));
+            let (before, after) = match colon(rest) {
+                Some(i) => (&rest[..i], &rest[i + 1..]),
+                None => rest.split_once(',').unwrap_or((rest, "")),
+            };
+            (quoted, tail) = (true, before.trim().to_owned());
+            (vec![name.trim().to_owned()], split(after, &[',', ';']))
+        } else if let Some(row) = row {
+            of_row(&row, columns.as_deref())
+        } else {
+            let (head, rest) = match split_at {
+                // "name: den" in a list of things with keys.
+                Some(i) if is_name_column(&inside[..i]) && i + 1 < inside.len() => (&inside[i + 1..], ""),
+                Some(i) => (&inside[..i], &inside[i + 1..]),
+                None => (inside, ""),
+            };
+            // "den (10.0.0.5)"
+            let (head, more) = match head.trim().strip_suffix(')').and_then(|h| h.rsplit_once('(')) {
+                Some((name, more)) if !name.trim().is_empty() => (name, more),
+                _ => (head, ""),
+            };
+            let names = split(&head.replace("->", ">").replace('\u{2192}', ">"), &['>']);
+            (names, [split(more, &[',', ';']), split(rest, &[',', ';'])].concat())
+        };
+        let names: Vec<String> = names
+            .into_iter()
+            .map(|n| n.chars().take(120).collect::<String>())
+            .filter(|n| !n.is_empty())
+            .collect();
+        if names.is_empty() {
+            open.pop();
+            continue;
+        }
+        out.push(Line { at, depth, names, quoted, tail, said });
+    }
+    out
+}
+
+/// The name in a row, and what the other cells say.
+fn of_row(row: &[String], columns: Option<&[String]>) -> (Vec<String>, Vec<String>) {
+    let columns = columns.filter(|c| c.len() >= row.len());
+    let named = columns.and_then(|c| c.iter().position(|c| is_name_column(c))).unwrap_or(0);
+    let mut name = row.get(named).cloned().unwrap_or_default();
+    let mut said = Vec::new();
+    let others = || row.iter().enumerate().filter(|(n, c)| *n != named && !c.is_empty());
+    // A network has its number and its range beside its name.
+    let range =
+        others().find(|(_, c)| Cidr::parse(c).is_some_and(|r| c.contains('/') && r.to_string() == **c));
+    let number = |c: &str| {
+        let bare = c.to_lowercase();
+        bare.trim_start_matches("vlan").trim().parse::<u16>().ok().filter(|n| (1..=4094).contains(n))
+    };
+    let mut taken = Vec::new();
+    if let Some((n, range)) = range {
+        let vlan = others().find_map(|(n, c)| Some((n, number(c)?)));
+        if let Some((n, vlan)) = vlan {
+            name += &format!(" {vlan}");
+            taken.push(n);
+        }
+        name += &format!(" {range}");
+        taken.push(n);
+    }
+    for (n, cell) in others().filter(|(n, _)| !taken.contains(n)) {
+        let key = columns.and_then(|c| key_word(&c[n])).unwrap_or_default();
+        said.push(with_key(key, cell));
+    }
+    let names = split(&name.replace("->", ">"), &['>']);
+    (names, said.into_iter().filter(|t| !t.is_empty()).collect())
+}

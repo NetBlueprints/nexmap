@@ -124,6 +124,10 @@ These are CSV files. They open in any spreadsheet.
 | **Services** | Every service with its machine, address, ports, needs, backup and all else that is [written down](services.md#what-the-next-person-has-to-know) |
 | **Parts list** | What to order: one row for each make and model, each kind of module, and each kind and length of cable |
 
+### Typed list
+
+The whole network as a text file, a line for each thing. Read it, change it, and [type it in again](typing.md#take-it-out-again).
+
 A cell that a spreadsheet would run as a formula gets a quote mark in front, so that opening a list is safe. So does a part of a cell after a semicolon, a tab or a line break, because some spreadsheets begin a new cell there. NexMap takes the marks away again when you import the list.
 
 ## For the gear

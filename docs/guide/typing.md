@@ -8,6 +8,8 @@ The quickest way to write down a whole network: a list with a line for each thin
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/typing-dark.webp"><img src="images/typing-light.webp" alt="A small lab as a list at the left: networks, a firewall, a switch and what hangs on it. At the right, what each line came to be, and one line that needs a word more"></picture>
 
+Never done it? **Try the example** puts a small network into the field, for you to change. **Begin with what is there** writes your design as such a list.
+
 It is one step for **Undo**. If something is in the design already, a line with its name adds to it, and is no second one. So you can type the names first and the rest another day.
 
 ## An example
@@ -45,12 +47,31 @@ UPS
 | A device | What it is: `switch`, `server`, `NAS`, `access point`. Its address, its name in the network, its system. |
 | What is inside it | `16 GB`, `14 cores`, `2x 2 TB NVMe`, `RAID 5 33 TB` |
 | Its ports | `8x 2.5G`, `2x SFP+ 10G`, `24 ports` |
-| Its cable | `10G`, `vlan 20`, `trunk`, `PoE`, `port 3`. Without a port, it takes the next free one. |
+| Its cable | `10G`, `vlan 20`, `trunk`, `PoE`, `port 3`, or `over Wi-Fi`. Without a port, it takes the next free one. |
 | Its Wi-Fi | `Wi-Fi Guests VISITORS`, the name and the network |
 | The line from outside | `1G/500M`, down and up |
 | A service | What it is, if its name does not say so. `needs pictures`, `443/tcp`, its address and its name for people. |
 | From where it is reached | `open`, `open through Caddy`, or `inside` |
 
-A line that NexMap does not understand is told, and what it says goes to the notes. It guesses nothing. A service from the [catalogue](services.md#add-a-service) gets only the ports and needs that you type.
+A word that NexMap does not know is said beside its line and kept, mostly as a note. If it looks like a slip, such as `swich`, NexMap asks whether you meant `switch`. It guesses nothing. A service from the [catalogue](services.md#add-a-service) gets only the ports and needs that you type.
+
+## Paste what you have
+
+A list from a note or a chat, or rows from a table, can be pasted as they are. Bullets, numbers, ticks, tabs, semicolons and capitals do no harm. A table may have a row of titles, such as `Name`, `IP`, `Type` and `VLAN`. NexMap reads its own kind of list and no other format, so look at the right side before you press **Add**.
+
+## Take it out again
+
+**Typed list** in the [export](export.md) is your design as a text file, with the same words. Change it and type it in again: what is there stays, and what you wrote is added. A line that you take out removes nothing. What the list has no words for, such as racks and places, is not in it. Its last line says how many details are left out.
+
+A few words help where a plain one would be read as something else:
+
+| Write | For |
+| --- | --- |
+| `"Shop, upstairs": switch` | A name with a comma, a colon or `>` in it |
+| `service` | Something that runs, under a device where it would be plugged in |
+| `online` | Something that runs on the internet |
+| `role`, `maker`, `model`, `system`, `note` | What follows is just that, as in `role media box` |
+| `also on core-2` | Joined to a second device as well |
+| `needs dns-1 or dns-2` | Either of the two will do |
 
 For the devices alone, and to change or remove them as text, there is [NexText](nextext.md).

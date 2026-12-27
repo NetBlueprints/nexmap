@@ -10,12 +10,12 @@ use nexmap_rack::{
     placement::{Slot, mount_new, unplaced},
 };
 
-use super::{DIAGRAM, Facts, RACKS, SERVICES, Tour, TourCard, TourEvent, unlike_ports};
+use super::{DIAGRAM, Facts, MOTION, RACKS, SERVICES, Tour, TourCard, TourEvent, unlike_ports};
 use crate::{
     editor::Tab,
     motion,
     rack::{PartsEditor, RackDesigner},
-    running::plan::Plan,
+    running::{HINT, TypeIn, TypedView, plan::Plan},
     settings::{self, Section, SettingsView},
     shell::{Design, Shell, Side, Stage},
 };
@@ -108,6 +108,7 @@ impl Shell {
             services: document.services.len(),
             asked: plan.is_some_and(|p| p.asked().is_some()),
             by_need: plan.is_some_and(|p| p.arranged() == nexmap_running::plan::Arranged::ByNeed),
+            typing_open: self.front.over().is_some_and(|view| view.downcast::<TypedView>().is_ok()),
             on_sheet: design.running.as_ref().is_some_and(|r| r.read(cx).sheet().is_some()),
             in_rooms: design.running.as_ref().is_some_and(|r| r.read(cx).rooms().is_some()),
         }
@@ -179,6 +180,12 @@ impl Shell {
         if !settings::with(cx, |s| s.tours.contains(tour.key)) {
             settings::change(cx, |s| {
                 s.tours.insert(tour.key.to_owned());
+            });
+        }
+        if [SERVICES.key, MOTION.key].contains(&tour.key) {
+            // Both say themselves that a sheet can be clicked.
+            settings::change(cx, |s| {
+                s.tours.insert(HINT.to_owned());
             });
         }
         let card = cx.new(|cx| TourCard::new(tour, sample, cx));
@@ -332,9 +339,27 @@ pub(super) fn go_to_rooms(shell: &mut Shell, window: &mut Window, cx: Cx) {
 
 pub(super) fn go_to_sheet(shell: &mut Shell, window: &mut Window, cx: Cx) {
     on_plan(shell, cx, |plan, cx| plan.show_only(None, cx));
+    if shell.showing() != Some(Side::Services) {
+        shell.turn_to(Side::Services, window, cx);
+    }
     if let Some(running) = shell.running() {
         running.update(cx, |running, cx| running.go(crate::running::Face::Sheet, None, window, cx));
     }
+}
+
+/// Turns to what runs, by machine.
+pub(super) fn open_lifelines(shell: &mut Shell, window: &mut Window, cx: Cx) {
+    close_checks(shell, window, cx);
+    shell.turn_to(Side::Services, window, cx);
+    back_to_plan(shell, window, cx);
+}
+
+pub(super) fn open_typing(shell: &mut Shell, window: &mut Window, cx: Cx) {
+    shell.type_in(&TypeIn, window, cx);
+}
+
+pub(super) fn back_to_diagram(shell: &mut Shell, window: &mut Window, cx: Cx) {
+    shell.turn_to(Side::Diagram, window, cx);
 }
 
 pub(super) fn back_to_plan(shell: &mut Shell, window: &mut Window, cx: Cx) {
@@ -347,13 +372,6 @@ pub(super) fn back_to_plan(shell: &mut Shell, window: &mut Window, cx: Cx) {
 pub(super) fn choose_device(shell: &mut Shell, _: &mut Window, cx: Cx) {
     let id = shell.diagram().and_then(|d| d.read(cx).device_to_show(cx));
     shell.choose(id, cx);
-}
-
-pub(super) fn delete_device(shell: &mut Shell, window: &mut Window, cx: Cx) {
-    choose_device(shell, window, cx);
-    if let Stage::Design(design) = &shell.stage {
-        design.session.update(cx, |s, cx| s.delete_selection(cx));
-    }
 }
 
 pub(super) fn open_motion(shell: &mut Shell, window: &mut Window, cx: Cx) {
@@ -411,17 +429,6 @@ pub(super) fn open_health(shell: &mut Shell, window: &mut Window, cx: Cx) {
 pub(super) fn ask_what_helps(shell: &mut Shell, window: &mut Window, cx: Cx) {
     if let Some(diagram) = shell.diagram() {
         diagram.update(cx, |diagram, cx| diagram.ask_what_helps(window, cx));
-    }
-}
-
-/// Does the first thing on the list.
-pub(super) fn do_what_helps(shell: &mut Shell, window: &mut Window, cx: Cx) {
-    ask_what_helps(shell, window, cx);
-    if let Some(diagram) = shell.diagram() {
-        let helps = diagram.read(cx).panel().read(cx).helps.clone();
-        helps.update(cx, |helps, cx| {
-            helps.add(0, cx);
-        });
     }
 }
 

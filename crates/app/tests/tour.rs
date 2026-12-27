@@ -190,6 +190,11 @@ fn every_step_can_be_done_and_goes_on_by_itself(cx: &mut TestAppContext) {
             click(cx, "tour-act");
             assert!(card.read_with(cx, |card, _| card.is_done()), "{} step {}", tour.key, i + 1);
             assert_eq!(bench.at(cx), Some(i), "there is time to see what came of it");
+            if step.at == ["sheet-more"] {
+                // The window with the list is in front for as long as it is wanted.
+                assert!(shown(cx, "typing-example") && !shown(cx, "tour-card"));
+                press(cx, "escape");
+            }
             wait(cx, 5_000);
             if step.at == ["issues"] {
                 assert_eq!(bench.at(cx), Some(i), "the list is there to be read");

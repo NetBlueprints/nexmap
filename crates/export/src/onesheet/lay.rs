@@ -609,7 +609,14 @@ impl<'a> Lay<'a> {
         let doors: Vec<usize> = doors.iter().map(|d| d.0).collect();
         let left = of(None).filter(|t| !doors.contains(t)).count();
         if left > 0 {
-            b.text(0., y, &format!("Of {left} others it is not written down."), w, QUIET, None);
+            b.text(
+                0.,
+                y,
+                &format!("Of {} it is not written down.", names::plural_as(left, "other", "others")),
+                w,
+                QUIET,
+                None,
+            );
             y += 13.;
         }
         b.h = y - 6.;

@@ -742,17 +742,19 @@ impl SheetView {
                 )
             })
             .child(
-                Button::new("sheet-more")
-                    .debug_selector(|| "sheet-more".into())
-                    .outline()
-                    .small()
-                    .icon(icon(Icon::Keyboard))
-                    .accessibility_label("Type in what there is")
-                    .tooltip("Type in what there is")
-                    .when(roomy, |b| b.label("Type in"))
-                    .on_click(cx.listener(|_, _, window, cx| {
-                        window.dispatch_action(Box::new(act::TypeIn), cx);
-                    })),
+                div().relative().flex_none().child(crate::tour::mark("sheet-more")).child(
+                    Button::new("sheet-more")
+                        .debug_selector(|| "sheet-more".into())
+                        .outline()
+                        .small()
+                        .icon(icon(Icon::Keyboard))
+                        .accessibility_label("Type in what there is")
+                        .tooltip("Type in what there is")
+                        .when(roomy, |b| b.label("Type in"))
+                        .on_click(cx.listener(|_, _, window, cx| {
+                            window.dispatch_action(Box::new(act::TypeIn), cx);
+                        })),
+                ),
             )
             .child(
                 Button::new("sheet-export")

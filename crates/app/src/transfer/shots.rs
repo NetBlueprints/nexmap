@@ -190,6 +190,7 @@ pub fn shots() -> Vec<Shot> {
     let runs = nexmap_running::examples::office as fn() -> Document;
     add("sheet", WIDE, runs, Plain, |t, w, cx| open(Kind::Sheet, t, w, cx));
     add("services", WIDE, runs, Plain, |t, w, cx| open(Kind::Plan, t, w, cx));
+    add("typed-list", WIDE, runs, Plain, |t, w, cx| open(Kind::TypedList, t, w, cx));
     add("services-list", WIDE, runs, Plain, |t, w, cx| open(Kind::Services, t, w, cx));
     add("services-document", WIDE, runs, Plain, |t, w, cx| open(Kind::Documentation, t, w, cx));
     add("devices", WIDE, harbour, Plain, |t, w, cx| open(Kind::Inventory, t, w, cx));

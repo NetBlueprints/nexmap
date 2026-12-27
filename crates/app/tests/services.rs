@@ -646,3 +646,28 @@ fn whoever_does_not_want_it_does_not_see_it(cx: &mut TestAppContext) {
     settle(cx);
     assert!(bounds(cx, "side-services").is_some());
 }
+
+/// Who has never used it presses the example into the field. What is there already comes out
+/// as a list, and typed in again it changes nothing.
+#[gpui_kit::test]
+fn the_list_can_begin_with_an_example_or_with_what_is_there(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, Document::new("Typed"));
+    bench.shell.update_in(cx, |s, window, cx| s.turn_to(Side::Services, window, cx));
+    settle(cx);
+    bench.shell.update_in(cx, |s, window, cx| s.type_in(&TypeIn, window, cx));
+    settle(cx);
+    assert!(cx.debug_bounds("typing-there").is_none(), "there is nothing yet");
+    click(cx, "typing-example");
+    press(cx, "secondary-enter");
+    let made = bench.document(cx);
+    assert_eq!((made.devices.len(), made.services.len()), (6, 4));
+    let list = nexmap_running::typed::write(&made);
+    bench.shell.update_in(cx, |s, window, cx| s.type_in(&TypeIn, window, cx));
+    settle(cx);
+    click(cx, "typing-there");
+    press(cx, "secondary-enter");
+    settle(cx);
+    let again = bench.document(cx);
+    assert!(again.devices == made.devices && again.services == made.services && again.links == made.links);
+    assert_eq!(nexmap_running::typed::write(&again), list);
+}
