@@ -40,5 +40,62 @@ li li{border:0;padding:2px 0}
 .met{background:var(--good)}.broken{background:var(--bad)}
 .why{color:var(--muted)}
 .hint{color:var(--muted)}
-@media (max-width:760px){body{grid-template:auto minmax(0,1fr) minmax(0,42vh)/minmax(0,1fr)}aside{width:auto;border-left:0;border-top:1px solid var(--edge)}.count{display:none}input{width:130px}}
-@media print{body{display:block}header input,.tools,aside{display:none}}
+nav{display:flex}
+nav button{border-radius:0}
+nav button:first-child{border-radius:4px 0 0 4px}
+nav button:last-child{border-radius:0 4px 4px 0;border-left:0}
+nav button[aria-pressed=true]{background:var(--ink);color:var(--page);border-color:var(--ink)}
+#sheet{--cable:#8a8a8a;display:none;grid-column:1/-1;overflow:auto;padding:16px max(16px,calc(50% - 780px)) 96px;outline:0;color:var(--ink)}
+.columns{columns:380px 4;column-gap:22px}
+.keep{break-inside:avoid}
+.read #sheet{display:block}
+body.read{grid-template:auto minmax(0,1fr)/minmax(0,1fr)}
+.read #stage,.read aside{display:none}
+#sheet .net,#sheet .thing,.way{break-inside:avoid}
+#sheet section.card,#sheet details{break-inside:auto}
+#sheet h3{break-after:avoid;margin:20px 0 8px}
+#sheet .big{font:600 24px/1.25 Geist,system-ui,sans-serif;margin:0}
+#sheet p{margin:4px 0}
+.quiet{color:var(--muted)}
+.name{font-weight:600;overflow-wrap:anywhere}
+.large{font-size:16px}
+.end{margin-left:auto;text-align:right;white-space:nowrap}
+.pic{flex:none;display:inline-block;width:22px;height:22px;background:center/contain no-repeat}
+#sheet .thing{display:flex;gap:10px;align-items:flex-start;padding:5px 4px;border-radius:4px}
+#sheet .thing[role=button]{cursor:pointer}
+#sheet .thing[role=button]:hover{background:var(--wash)}
+.words{min-width:0;flex:1}
+.words>span{display:block}
+.card,.net{border:1px solid var(--edge);border-radius:6px;padding:10px 12px;margin:0 0 12px}
+#sheet .net{display:block;border-top:4px solid var(--edge);padding:8px 12px}
+.row{display:flex;gap:10px}
+.rule{display:grid;grid-template-columns:76px minmax(0,1fr);margin-top:4px}
+.go{display:inline-block;margin:0 4px 3px 0;padding:0 6px;border-radius:3px;background:var(--wash)}
+summary{cursor:pointer;padding:7px 0;font-weight:600}
+summary .quiet{font-weight:400;float:right}
+.ports,.tolls,.plain{margin:0}
+#sheet .ports li{align-items:center;border-radius:0}
+.ports .port{flex:0 0 46px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ports .free .port{flex-basis:auto}
+.ports .free{display:flex;gap:10px;padding:5px 4px}
+.cable{flex:0 0 34px}
+.part{border-left:3px solid;padding-left:9px;margin:12px 0}
+#sheet .part .thing{padding:4px 0}
+em{font:500 10.5px/1.5 "Geist Mono",ui-monospace,monospace;font-style:normal;border:1px solid var(--edge);border-radius:3px;padding:0 5px;color:var(--muted);white-space:nowrap}
+em.open{background:var(--spark);border-color:var(--spark);color:var(--page)}
+#sheet .tolls li{display:flex;flex-wrap:wrap;gap:4px 10px;padding:6px 4px}
+.bar{flex:0 0 100%;height:3px;background:var(--wash);border-radius:2px}
+.bar i{display:block;height:3px;background:var(--bad);border-radius:2px}
+#sheet dl{margin:0 0 6px}
+#sheet dl div{grid-template-columns:86px minmax(0,1fr)}
+.dot{margin-top:7px}
+#sheet .off .name{color:var(--bad);text-decoration:line-through}
+#sheet .cut .name,#sheet .gone .name{color:var(--bad)}
+#sheet .picked{outline:2px solid var(--spark)}
+#bar{position:fixed;left:50%;bottom:12px;transform:translateX(-50%);display:flex;gap:10px;align-items:center;width:min(620px,calc(100% - 24px));padding:10px 12px;border:1px solid var(--edge);border-radius:8px;background:var(--page);color:var(--ink);box-shadow:0 6px 24px #0003}
+#bar[hidden],#bar button[hidden]{display:none}
+#bar.asked{border-color:var(--bad)}
+#said{flex:1;min-width:0;max-height:30vh;overflow:auto}
+#bar button{flex:none;min-height:36px}
+@media (max-width:760px){body{grid-template:auto minmax(0,1fr) minmax(0,42vh)/minmax(0,1fr)}aside{width:auto;border-left:0;border-top:1px solid var(--edge)}.count{display:none}header{flex-wrap:wrap;gap:8px 12px;padding:10px 14px}input{width:100%;font-size:16px;padding:8px 12px}nav button{min-height:36px}#sheet .columns{columns:auto}#sheet{padding:14px 14px 110px;font-size:15px}#sheet .thing{padding-top:8px;padding-bottom:8px}#bar{flex-wrap:wrap}#said{flex-basis:100%}.read h1{font-size:19px}#sheet .big{display:none}}
+@media print{body{display:block}header input,header nav,.tools,aside,#bar{display:none}}

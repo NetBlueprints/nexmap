@@ -373,8 +373,11 @@ mod tests {
             assert_eq!(text.matches("<img ").count(), 2);
             assert!(text.contains("prefers-color-scheme:dark){.logo .on-dark{display:block}"));
             assert!(!text.contains("<Harbour>") && text.contains("Kestrel &lt;Harbour&gt; Works"));
-            // As pixels, never as code.
-            assert!(!text.contains("image/svg"));
+            // As pixels, never as code. Only our own drawings are lines, and none of them is an <img>.
+            for logo in text.split("<img ").skip(1) {
+                let logo = logo.split('>').next().unwrap();
+                assert!(logo.contains("data:image/png") && !logo.contains("svg"), "{logo:.80}");
+            }
         }
         let text = |d: &Document| String::from_utf8(document::markdown(d, "2026-03-14").bytes).unwrap();
         assert!(text(&d).contains("Kestrel &lt;Harbour&gt; Works"));

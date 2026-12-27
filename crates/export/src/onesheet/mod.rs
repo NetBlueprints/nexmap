@@ -11,6 +11,7 @@ pub mod draw;
 mod lay;
 mod machine;
 pub mod marks;
+pub(crate) mod phone;
 pub mod read;
 pub mod stops;
 
@@ -242,6 +243,8 @@ pub fn png(document: &Document, options: &SheetOptions, scale: f64) -> Result<Ex
         notes: made.notes().into_iter().chain(plan.note(scale)).collect(),
     })
 }
+
+pub(crate) use phone::column;
 
 /// All pages, in type of at least six points.
 pub fn pdf(document: &Document, options: &SheetOptions) -> Export {

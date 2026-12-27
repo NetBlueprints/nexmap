@@ -123,6 +123,109 @@
     b.addEventListener('click', function () { show(id, true); });
   });
 
+  // The Sheet beside the drawing, where the page has one.
+  var sheet = document.getElementById('sheet');
+  var reading = false;
+  var things = sheet ? Array.prototype.slice.call(sheet.querySelectorAll('.thing')) : [];
+  var folds = sheet ? Array.prototype.slice.call(sheet.querySelectorAll('details')) : [];
+  var bar = document.getElementById('bar');
+  var said = document.getElementById('said');
+  var ask = document.getElementById('ask');
+  var back = document.getElementById('back');
+  var picked = null;
+  var folded = null;
+  function each(name, on) {
+    things.forEach(function (n) { n.classList.toggle(name, on ? on(n) : false); });
+  }
+  function answer(id) { return sheet.querySelector('#answers [data-of="' + Number(id) + '"]'); }
+  function calm() {
+    ['off', 'cut', 'gone'].forEach(function (name) { each(name); });
+    bar.classList.remove('asked');
+  }
+  function pick(id) {
+    calm();
+    picked = id;
+    each('picked', function (n) { return id !== null && n.getAttribute('data-t') === id; });
+    bar.hidden = id === null;
+    if (id === null) return;
+    var own = things.filter(function (n) { return n.getAttribute('data-t') === id; })[0];
+    var number = (own.getAttribute('data-find') || '').split(' ')[0];
+    var found = answer(id);
+    said.textContent = own.getAttribute('data-name') + (number ? '  ' + number : '') + (found ? '' : '. Nothing else stops without it, as far as is written down.');
+    ask.hidden = !found;
+    back.hidden = true;
+  }
+  function stops(id) {
+    var found = answer(id);
+    if (!found) return;
+    var list = function (name) { return (found.getAttribute(name) || '').split(' ').filter(Boolean); };
+    var off = list('data-off');
+    var cut = list('data-cut');
+    calm();
+    each('off', function (n) { return off.indexOf(n.getAttribute('data-t')) >= 0; });
+    each('cut', function (n) { return cut.indexOf(n.getAttribute('data-t')) >= 0; });
+    each('gone', function (n) { return n.getAttribute('data-t') === id; });
+    said.textContent = found.textContent;
+    bar.classList.add('asked');
+    bar.hidden = false;
+    ask.hidden = true;
+    back.hidden = false;
+  }
+  function read(on) {
+    reading = on;
+    document.body.classList.toggle('read', on);
+    document.getElementById('to-sheet').setAttribute('aria-pressed', String(on));
+    document.getElementById('to-drawing').setAttribute('aria-pressed', String(!on));
+    if (!on) { pick(null); draw(); }
+    find();
+  }
+  function choose(n) {
+    var id = n.getAttribute('data-t');
+    if (id === null) return;
+    var asks = n.hasAttribute('data-asks') || bar.classList.contains('asked');
+    pick(id);
+    if (asks) stops(id);
+  }
+  function sift(words) {
+    var none = true;
+    if (words && !folded) folded = folds.map(function (f) { return f.open; });
+    things.forEach(function (n) {
+      var text = (n.textContent + ' ' + (n.getAttribute('data-find') || '')).toLowerCase();
+      var out = !!words && text.indexOf(words) < 0;
+      n.hidden = out;
+      n.style.display = out ? 'none' : '';
+      if (!out) none = false;
+    });
+    // Whatever is left empty goes, and what is folded opens while something is looked for.
+    folds.forEach(function (f, i) { f.open = words ? true : folded ? folded[i] : f.open; });
+    if (!words) folded = null;
+    Array.prototype.forEach.call(sheet.querySelectorAll('section.card,.part,details,h3,.tolls,.plain,.way,.top'), function (n) {
+      var empty = false;
+      if (words && n.tagName === 'H3') empty = true;
+      else if (words) empty = !Array.prototype.some.call(n.querySelectorAll('.thing'), function (t) { return !t.hidden; });
+      n.style.display = empty ? 'none' : '';
+      // What is found in a machine says which machine it is in.
+      var head = words && !empty && n.tagName === 'SECTION' && n.firstElementChild;
+      if (head) { head.hidden = false; head.style.display = ''; }
+    });
+    Array.prototype.forEach.call(sheet.querySelectorAll('.free'), function (n) { n.style.display = words ? 'none' : ''; });
+    document.getElementById('none').hidden = !words || !none;
+    if (words) sheet.scrollTop = 0;
+  }
+  if (sheet) {
+    document.getElementById('to-sheet').addEventListener('click', function () { read(true); });
+    document.getElementById('to-drawing').addEventListener('click', function () { read(false); });
+    sheet.addEventListener('click', function (e) {
+      var n = e.target.closest('.thing[data-t]');
+      if (n) choose(n);
+    });
+    sheet.addEventListener('keydown', function (e) {
+      if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.thing[data-t]')) { e.preventDefault(); choose(e.target); }
+    });
+    ask.addEventListener('click', function () { stops(picked); });
+    back.addEventListener('click', function () { pick(null); });
+  }
+
   var search = document.getElementById('search');
   function hits() {
     var words = search.value.trim().toLowerCase();
@@ -130,14 +233,21 @@
     return pages.filter(function (p) { return p.querySelector('.own').textContent.toLowerCase().indexOf(words) >= 0; })
       .map(function (p) { return p.getAttribute('data-for'); });
   }
-  search.addEventListener('input', function () {
+  function find() {
+    if (reading) { sift(search.value.trim().toLowerCase()); return; }
     var found = hits();
     clear();
     if (!found) return;
     svg.classList.add('dim');
     mark(function (n) { return found.indexOf(n.getAttribute('data-id')) >= 0; });
-  });
+  }
+  search.addEventListener('input', find);
   document.addEventListener('keydown', function (e) {
+    if (reading) {
+      if (e.key === 'Escape') { if (search.value) { search.value = ''; find(); } else pick(null); }
+      else if (e.key === '/' && e.target !== search) { e.preventDefault(); search.focus(); }
+      return;
+    }
     if (e.target === search) {
       if (e.key === 'Enter') { var found = hits(); if (found && found[0]) show(found[0], true); }
       if (e.key === 'Escape') { search.value = ''; clear(); search.blur(); }
@@ -154,4 +264,6 @@
     else if (e.key === '/') { e.preventDefault(); search.focus(); }
     else if (e.key === 'Escape') show(null, false);
   });
+  // On a phone one reads. A drawing is for a wide window.
+  if (sheet && window.innerWidth < 760) read(true);
 })();

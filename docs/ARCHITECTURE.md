@@ -172,6 +172,8 @@ does not fit is counted or gets a page of its own. `Facts` says what is known, a
 written down is left out or said to be missing. `nexmap_running::sizes` has designs from three devices
 to a data hall, and tests hold every one to it: no words over each other, no cable over a card,
 everything on some page, no jump when one device is added.
+The interactive page has the same facts in one column, written by `onesheet/phone.rs`. It cannot work
+anything out, so what stops without each thing is in it as a list.
 
 **What is live is documented.** Everything people meet in the app is in the user guide,
 [docs/guide](guide). Tests in `crates/app/src/guide.rs` read the app's own lists and fail

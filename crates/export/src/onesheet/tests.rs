@@ -23,6 +23,8 @@ fn draw_every_size() {
 }
 
 fn draw_to(document: &Document, folder: &str, name: &str) {
+    let page = crate::viewer::html(document, &crate::diagram::DiagramOptions::default());
+    std::fs::write(format!("{folder}/{name}.html"), page.bytes).unwrap();
     std::fs::write(format!("{folder}/{name}.nexmap"), nexmap_model::to_json(document).unwrap()).unwrap();
     for (paper, word) in [(Paper::A3, "a3"), (Paper::A4, "a4")] {
         let began = std::time::Instant::now();

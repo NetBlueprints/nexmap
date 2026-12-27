@@ -415,7 +415,7 @@ impl<'a> Lay<'a> {
     }
 
     /// What there is, in figures.
-    fn counts(&self) -> Vec<(String, String)> {
+    pub fn counts(&self) -> Vec<(String, String)> {
         let f = self.f;
         let is_way = |g: usize| f.ways.iter().any(|w| w.chain.first() == Some(&g));
         let strip = |g: usize| matches!(f.gear[g].thing.map(|t| f.design.things[t].is), Some(Is::Strip(_)));
@@ -617,7 +617,7 @@ impl<'a> Lay<'a> {
     }
 
     /// The service that lets others in to this one.
-    fn door_of(&self, thing: usize) -> Option<usize> {
+    pub fn door_of(&self, thing: usize) -> Option<usize> {
         let design = &self.f.design;
         let services = &design.document.as_ref()?.services;
         let own = services.get(design.things[thing].key.service()?.as_str())?;
@@ -625,7 +625,7 @@ impl<'a> Lay<'a> {
     }
 
     /// "443/tcp"
-    fn ports_of(&self, thing: usize) -> String {
+    pub fn ports_of(&self, thing: usize) -> String {
         let design = &self.f.design;
         let document = design.document.as_ref();
         let own = document.and_then(|d| d.services.get(design.things[thing].key.service()?.as_str()));

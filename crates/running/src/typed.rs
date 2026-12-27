@@ -491,6 +491,8 @@ struct Writer<'a> {
     in_chain: bool,
     /// What is said of others, for when all of them are there.
     later: Vec<(usize, Is, Said)>,
+    /// By line, the links that were made or named, from where, and at which port there.
+    ends: Vec<(usize, Id, Id, Option<String>)>,
     /// By line, what is plugged into a UPS by name, and into which outlet.
     plugs: Vec<(usize, Id, String, Option<String>)>,
 }
@@ -507,6 +509,7 @@ pub fn enter(document: &mut Document, text: &str) -> Vec<Told> {
         told: Vec::new(),
         in_chain: false,
         later: Vec::new(),
+        ends: Vec::new(),
         plugs: Vec::new(),
     };
     let all = lines(text);
@@ -875,6 +878,12 @@ impl Writer<'_> {
                 out.push(text.clone());
                 d.hostname = Some(text);
             }
+            // Makers that say what it is as well.
+            Said::Device(kind, text) if matches!(plain(&text).as_str(), "synology" | "qnap") => {
+                d.device_type = kind;
+                d.vendor = Some(text.clone());
+                out.push(text);
+            }
             Said::Device(kind, text) => {
                 d.device_type = kind;
                 if plain(&text) != plain(d.device_type.label())
@@ -956,21 +965,15 @@ impl Writer<'_> {
         let there =
             self.document.links.iter().find(|l| l.touches(from) && l.touches(to)).map(|l| l.id.clone());
         let id = there.unwrap_or_else(|| {
-            let mut link = Link::new(from.clone(), to.clone(), self.layer.clone());
-            let wanted =
-                said.iter().find_map(|s| if let Said::AtPort(p) = s { Some(p.as_str()) } else { None });
-            link.source_iface_id = self.free_port(from, wanted);
-            link.target_iface_id = self.free_port(to, None);
+            let link = Link::new(from.clone(), to.clone(), self.layer.clone());
             let id = link.id.clone();
             self.document.links.insert(link);
             id
         });
         let mut words = vec![format!("on {}", name(self.document, from))];
-        let port = self.document.links.get(id.as_str()).and_then(|l| {
-            let port = if l.source_id == *from { &l.source_iface_id } else { &l.target_iface_id };
-            Some(self.document.devices.get(from.as_str())?.interface(port.as_ref()?.as_str())?.name.clone())
-        });
-        words.extend(port.map(|p| format!("port {p}")));
+        // Its ports are given out at the end, when all of them are written down.
+        let wanted = said.iter().find_map(|s| if let Said::AtPort(p) = s { Some(p.clone()) } else { None });
+        self.ends.push((at, id.clone(), from.clone(), wanted));
         let mut line = None;
         self.document.links.update(id.as_str(), |l| {
             for own in said {
@@ -1003,6 +1006,38 @@ impl Writer<'_> {
             let outside = outside.and_then(|d| self.document.links.iter().find(|l| l.touches(&d.id)));
             let id = outside.map_or(id, |l| l.id.clone());
             self.document.links.update(id.as_str(), |l| (l.speed_down, l.speed_up) = (Some(down), Some(up)));
+        }
+    }
+
+    /// Gives each link its ports: first those that somebody named, then the next that are free.
+    fn give_ports(&mut self) {
+        let ends = std::mem::take(&mut self.ends);
+        for named in [true, false] {
+            for (at, id, from, wanted) in ends.iter().filter(|e| e.3.is_some() == named) {
+                let Some(link) = self.document.links.get(id.as_str()).cloned() else { continue };
+                let turned = link.source_id != *from;
+                let far = if turned { &link.source_id } else { &link.target_id };
+                let (near_now, far_now) = match turned {
+                    true => (link.target_iface_id.clone(), link.source_iface_id.clone()),
+                    false => (link.source_iface_id.clone(), link.target_iface_id.clone()),
+                };
+                let asked = wanted.as_deref().and_then(|w| self.free_port(from, Some(w)));
+                if let (Some(wanted), None) = (wanted, &asked) {
+                    self.unclear(*at, format!("There is no port called {wanted} above it."));
+                }
+                let near = asked.or(near_now).or_else(|| self.free_port(from, None));
+                let far = far_now.or_else(|| self.free_port(far, None));
+                let name = near.as_ref().and_then(|p| {
+                    Some(self.document.devices.get(from.as_str())?.interface(p.as_str())?.name.clone())
+                });
+                if let Some(name) = name {
+                    self.told[*at].said.push(format!("port {name}"));
+                }
+                let (source, target) = if turned { (far, near) } else { (near, far) };
+                self.document.links.update(id.as_str(), |l| {
+                    (l.source_iface_id, l.target_iface_id) = (source, target);
+                });
+            }
         }
     }
 
@@ -1122,6 +1157,7 @@ impl Writer<'_> {
 
     /// What refers to other lines, now that all of them are there.
     fn finish(&mut self) {
+        self.give_ports();
         for (at, ups, name, outlet) in std::mem::take(&mut self.plugs) {
             let Some(id) = self.device_named(&name) else {
                 self.unclear(at, format!("There is no device called {name}."));
@@ -1634,6 +1670,11 @@ UPS: 2 ports
         let list = "Internet > gate > core\ngate 10.0.10.1: firewall\ncore: switch, 8x 2.5G\n  ridge: server, Proxmox\n    Caddy: open\n  cellar: NAS\n    pictures: NFS";
         let (d, told) = entered(list);
         assert_eq!(d.links.len(), 4, "{told:#?}");
+        // The way up was joined first, before the switch had any ports.
+        let (gate, core) = (device(&d, "gate"), device(&d, "core"));
+        let up = d.links.iter().find(|l| l.touches(&gate.id) && l.touches(&core.id)).unwrap();
+        let port = core.interface(up.target_iface_id.as_ref().unwrap().as_str()).unwrap();
+        assert_eq!(port.name, "1");
     }
 
     #[test]

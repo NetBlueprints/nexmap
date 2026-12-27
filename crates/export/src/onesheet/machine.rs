@@ -119,7 +119,7 @@ pub fn chip(b: &mut Block, x: f64, y: f64, open: bool) {
 
 impl Lay<'_> {
     /// Every service on something, however deep.
-    fn services_on(&self, thing: usize) -> Vec<usize> {
+    pub fn services_on(&self, thing: usize) -> Vec<usize> {
         let design = &self.f.design;
         let mut out = Vec::new();
         let mut seen = HashSet::from([thing]);
@@ -270,7 +270,7 @@ impl Lay<'_> {
     }
 
     /// What a service needs, in words: not what is only a suggestion of ours.
-    fn needs(&self, thing: usize) -> String {
+    pub fn needs(&self, thing: usize) -> String {
         let design = &self.f.design;
         let own = &design.things[thing];
         let mut all: Vec<(usize, String)> = Vec::new();
@@ -294,7 +294,7 @@ impl Lay<'_> {
     }
 
     /// What is known of a service besides its name.
-    fn detail(&self, thing: usize) -> String {
+    pub fn detail(&self, thing: usize) -> String {
         let design = &self.f.design;
         let own = &design.things[thing];
         let written = self.written(thing);
@@ -341,7 +341,7 @@ impl Lay<'_> {
     }
 
     /// What stands at the end of the first line of a service, and how much room that takes.
-    fn end_of(&self, thing: usize, end: &str) -> (String, f64) {
+    pub fn end_of(&self, thing: usize, end: &str) -> (String, f64) {
         let own = &self.f.design.things[thing];
         let size = || self.written(thing).and_then(|s| s.size.as_deref()).map(|s| names::short(s.trim(), 20));
         let end = match end {

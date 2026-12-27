@@ -14,6 +14,7 @@ use sha2::{Digest as _, Sha256};
 use crate::{
     Export,
     colour::WHITE,
+    diagram::Scope,
     diagram::{self, DiagramOptions},
     fonts::{Font, Used},
     names::{self, filled, line, plural},
@@ -139,12 +140,30 @@ pub fn html(document: &Document, options: &DiagramOptions) -> Export {
     side.push_str("<p id=\"hint\" class=\"hint\">Click a device to see its details and links.</p>");
     rules_panel(document, &mut side);
 
+    // The same in one column, for a phone and for whoever wants to read rather than look.
+    let whole = options.labels && options.scope == Scope::Whole && !crate::onesheet::is_empty(document);
+    let sheet = whole.then(|| crate::onesheet::column(document));
     let title = line(&document.project.name, 200);
     let title = if title.is_empty() { "Network diagram".to_owned() } else { title };
     let (logo, logo_style) = crate::logo::page(document, 26);
+    let find = if sheet.is_some() { "Find a name, address or port" } else { "Find a device" };
+    let views = if sheet.is_some() {
+        "<nav aria-label=\"View\"><button id=\"to-sheet\" type=\"button\" aria-pressed=\"false\">Sheet</button>\
+         <button id=\"to-drawing\" type=\"button\" aria-pressed=\"true\">Drawing</button></nav>"
+    } else {
+        ""
+    };
+    let column = sheet.as_ref().map_or(String::new(), |s| {
+        format!(
+            "<div id=\"sheet\" tabindex=\"-1\"><div class=\"columns\">{}</div><p id=\"none\" class=\"quiet\" hidden>Nothing here is called that.</p></div>\
+             <div id=\"bar\" role=\"status\" hidden><div id=\"said\"></div><button id=\"ask\" type=\"button\">What stops without it?</button>\
+             <button id=\"back\" type=\"button\">Put it back</button></div>",
+            s.html
+        )
+    });
     let page = format!(
-        "<header>{logo}<h1>{}</h1><span class=\"count\">{}</span><span class=\"gap\"></span>\
-         <input id=\"search\" type=\"search\" placeholder=\"Find a device\" aria-label=\"Find a device\"></header>\
+        "<header>{logo}<h1>{}</h1><span class=\"count\">{}</span>{views}<span class=\"gap\"></span>\
+         <input id=\"search\" type=\"search\" placeholder=\"{find}\" aria-label=\"{find}\"></header>{column}\
          <main id=\"stage\">{}<div class=\"tools\">\
          <button id=\"out\" type=\"button\" aria-label=\"Zoom out\">−</button>\
          <button id=\"in\" type=\"button\" aria-label=\"Zoom in\">+</button>\
@@ -155,11 +174,12 @@ pub fn html(document: &Document, options: &DiagramOptions) -> Export {
     );
     let mut used = Used::default();
     drawing.each_text(&mut |t| used.add(t.font, &t.text));
-    let words = format!("{title}{side}Find a device0123456789−+Fit");
+    let words = format!("{title}{side}{page}0123456789−+Fit→·");
     for font in [Font::Sans, Font::SansSemi, Font::Mono, Font::MonoMedium] {
         used.add(font, &words);
         used.add(font, &words.to_uppercase());
     }
+    let sheet_style = sheet.map(|s| s.css).unwrap_or_default();
     let hash = base64::engine::general_purpose::STANDARD.encode(Sha256::digest(SCRIPT.as_bytes()));
     let [r, g, b] = drawing.ground.unwrap_or(WHITE);
     let html = format!(
@@ -167,7 +187,7 @@ pub fn html(document: &Document, options: &DiagramOptions) -> Export {
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
          <meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'sha256-{hash}'; \
          style-src 'unsafe-inline'; font-src data:; img-src data:; base-uri 'none'; form-action 'none'\">\
-         <title>{}</title><style>{}{STYLE}{logo_style}#stage{{background:#{r:02x}{g:02x}{b:02x}}}</style></head>\
+         <title>{}</title><style>{}{STYLE}{sheet_style}{logo_style}#stage{{background:#{r:02x}{g:02x}{b:02x}}}</style></head>\
          <body>{page}<script>{SCRIPT}</script></body></html>\n",
         e(&title),
         used.css(),
@@ -201,6 +221,31 @@ mod tests {
         assert!(!SCRIPT.contains("</script") && !SCRIPT.contains("innerHTML") && !SCRIPT.contains("eval"));
         let rest = page.replace("http://www.w3.org/2000/svg", "");
         assert!(!rest.contains("http:") && !rest.contains("https:"));
+    }
+
+    #[test]
+    fn the_sheet_is_in_it_with_what_stops_and_without_notes() {
+        let mut d = nexmap_running::sizes::lab();
+        let id = d.devices.iter().find(|x| x.name == "cellar").map(|x| x.id.clone()).unwrap();
+        d.devices.update(id.as_str(), |x| x.notes = Some("spare key under the mat".into()));
+        let page = text(&d);
+        assert!(page.contains("id=\"sheet\"") && !page.contains("under the mat"));
+        for words in ["films.lab.example", "RAID-Z1", "What outsiders can reach", "THINGS (Home Assistant)"] {
+            assert!(page.contains(words), "{words}");
+        }
+        // Without the store ten services stop, and the page says which.
+        let answer =
+            page.split("<b>Without cellar</b>").next().unwrap().rsplit("<p data-of=").next().unwrap();
+        let off = answer.split("data-off=\"").nth(1).unwrap().split('"').next().unwrap();
+        assert!(off.split(' ').count() >= 10, "{off}");
+        // Nothing says a name where names are left out, or only a part is drawn.
+        for options in [
+            DiagramOptions { labels: false, ..Default::default() },
+            DiagramOptions { scope: Scope::Only([id].into()), ..Default::default() },
+        ] {
+            let page = String::from_utf8(html(&d, &options).bytes).unwrap();
+            assert!(!page.contains("id=\"sheet\"") && !page.contains("films.lab.example"));
+        }
     }
 
     #[test]

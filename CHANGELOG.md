@@ -62,6 +62,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   Wi-Fi names of an access point, what a network may reach, and from where a service is reached. The
   sheet shows it, with what outsiders can reach.
 - If the notes of a device plainly say "16 GB" or name its system, NexMap offers to put it in its field.
+- **The interactive page has the sheet too**, in one column for a phone, with search and with what stops.
+  It is still one file that needs no connection.
 - **Print the sheet** on A3, A4 or Letter, or save it as a picture. It is in the documentation and the
   handoff package too.
 - **Its own short tour**, a way to start a project with it, and services and people in search.

@@ -94,6 +94,8 @@ If your design has [rules](rules.md), they follow with whether each is kept.
 
 One web page that anyone can open, pan, zoom and search, without NexMap and without a connection. Click a device to see its address, model and links. Serial numbers, notes and prices are not in it.
 
+The page also has the [sheet](sheet.md) in one column, and shows it first on a phone. Find a name, an address or a port at the top. Tap anything, and then **What stops without it?** to see on the same page what goes with it. It all works without a connection. Without **Names and labels**, or if you export only a part, the sheet is left out.
+
 ### Documentation
 
 The design as built: the [sheet](#sheet) as a drawing, inventory, what runs here, addresses, ports, racks, rules and findings. As a web page, which also prints well, or as Markdown for a wiki.
