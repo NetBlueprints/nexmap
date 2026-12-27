@@ -4,7 +4,9 @@ use std::collections::HashSet;
 
 use gpui_kit::{AnyView, App, AppContext as _, Context, Entity, Window, component::ThemeMode, point, px};
 use nexmap_engine::LengthUnit;
-use nexmap_model::{Device, DeviceType, Document, Id, Lifecycle, Link, PortRef, PowerFeed, RackCable};
+use nexmap_model::{
+    CableKind, Device, DeviceType, Document, Id, Lifecycle, Link, PortRef, PowerFeed, RackCable,
+};
 use nexmap_rack::{
     Feed, Side,
     cabling::{connect, fill_lengths},
@@ -23,7 +25,7 @@ pub(super) type Set = fn(&mut RackDesigner, &mut Window, &mut Context<RackDesign
 
 pub(super) fn build(
     document: fn() -> Document,
-    set: Set,
+    set: impl Fn(&mut RackDesigner, &mut Window, &mut Context<RackDesigner>) + Copy + 'static,
 ) -> impl Fn(&mut Window, &mut App) -> AnyView + Clone {
     move |window, cx| {
         // A picture shows where a movement ends.
@@ -899,6 +901,60 @@ pub(super) fn every_gear() -> Document {
         let _ = mount_new(&mut document, gear, &format!("g{rack}"), &gear.slot(top - span + 1, span));
         top -= span;
     }
+    document
+}
+
+/// One rack with every kind of plug side by side, in ports that are free and taken.
+pub(super) fn every_plug() -> Document {
+    let mut document = Document::new("Plugs");
+    let (Some(kind), Some(gear)) = (rack_kind("std-42u"), gear("sw-24")) else { return document };
+    let rack = kind.rack("Rack 1");
+    let id = rack.id.clone();
+    document.racks.insert(rack);
+    let all = [
+        ("RJ45", CableKind::Cat6),
+        ("LC", CableKind::Om4),
+        ("SFP+", CableKind::Dac),
+        ("QSFP28", CableKind::Dac),
+        ("C14", CableKind::Power),
+        ("SFP28", CableKind::Aoc),
+        ("QSFP28", CableKind::Breakout),
+        ("Stack", CableKind::Stacking),
+        ("BNC", CableKind::Coax),
+        ("USB", CableKind::Usb),
+        ("RJ11", CableKind::Phone),
+        ("RJ45 console", CableKind::Console),
+    ];
+    let mut far = Vec::new();
+    for (row, start) in [36, 14].into_iter().enumerate() {
+        for (i, (port, kind)) in all.iter().enumerate() {
+            let slot = Slot { depth_mm: gear.depth_mm, ..Slot::new(start - i as i32, 1) };
+            let Ok(unit) = mount_new(&mut document, gear, id.as_str(), &slot) else { continue };
+            document.devices.update(unit.as_str(), |d| {
+                d.name = format!("{} {}", nexmap_engine::fit::cable::name(kind), row + 1);
+                // No more of the large ones than there is room for.
+                d.interfaces.truncate(if matches!(*port, "C14" | "Stack") { 10 } else { 24 });
+                d.interfaces.iter_mut().for_each(|p| p.kind = Some((*port).into()));
+            });
+            let Some(device) = document.devices.get(unit.as_str()) else { continue };
+            let ports: Vec<PortRef> = [1, 2, 3, 6, 8, 9]
+                .iter()
+                .filter_map(|n| device.interfaces.get(*n))
+                .map(|p| PortRef { device_id: unit.clone(), iface_id: p.id.clone() })
+                .collect();
+            if row == 0 {
+                far.push(ports);
+                continue;
+            }
+            for (a, b) in far.get(i).into_iter().flatten().zip(ports) {
+                let mut cable = RackCable::new(a.clone(), b, "#2563eb");
+                cable.kind = Some(kind.clone());
+                document.rack_cables.insert(cable);
+            }
+        }
+    }
+    let cables: Vec<Id> = document.rack_cables.ids().cloned().collect();
+    colour_by_kind(&mut document, &cables, &usual_colours());
     document
 }
 

@@ -10,8 +10,8 @@ use nexmap_rack::{
 use super::super::{
     floor::Hit,
     shots::{
-        Set, bracket_hall, brackets, build, coloured, company, every_gear, full, full_of_parts, named,
-        only_a_room, select, shop, site, warehouse, with_spare,
+        Set, bracket_hall, brackets, build, coloured, company, every_gear, every_plug, full, full_of_parts,
+        named, only_a_room, select, shop, site, warehouse, with_spare,
     },
     view::{Lens, RackDesigner},
 };
@@ -171,6 +171,22 @@ pub fn shots() -> Vec<Shot> {
         row(this, cx);
         this.refit(cx);
     });
+    // Plugs from close by: among ordinary gear, and one of every kind.
+    let angles = [("a", 0.05, 0.05), ("b", 0.5, 0.2), ("c", 1.0, 0.1), ("d", -0.9, 0.35), ("e", 0.3, 0.8)];
+    let designs: [(_, fn() -> Document, _); 3] = [
+        ("plug", full_of_parts, (300., 1560., 0.)),
+        ("plugs", every_plug, (280., 1500., 0.)),
+        ("plugs-low", every_plug, (280., 1240., 0.)),
+    ];
+    for (name, document, at) in designs {
+        for (angle, yaw, pitch) in angles {
+            let set = move |this: &mut RackDesigner, _: &mut Window, cx: &mut Context<RackDesigner>| {
+                row(this, cx);
+                aim(this, at, yaw, pitch, 620.);
+            };
+            shots.extend(Shot::both(&format!("rack3d-{name}-{angle}"), 1440., 900., build(document, set)));
+        }
+    }
     shots
 }
 

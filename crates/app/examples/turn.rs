@@ -2,7 +2,7 @@
 //! full racks, 800 cables. Then the same with twenty full vertical brackets, and with gear
 //! that is made of parts.
 //!
-//! `cargo run -p nexmap-app --release --features frames --example turn`
+//! `cargo run -p nexmap-app --release --features frames --example turn -- [views]`
 
 use std::{
     sync::Arc,
@@ -32,7 +32,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "flat-all-parts",
         "flat-near-parts",
     ];
-    for view in views {
+    let wanted: Vec<String> = std::env::args().skip(1).collect();
+    for view in views.into_iter().filter(|v| wanted.is_empty() || wanted.iter().any(|w| w == v)) {
         let text = Arc::new(gpui_renderer_wgpu::CosmicTextSystem::new(theme::SANS));
         let mut cx = HeadlessAppContext::with_platform(text, Arc::new(Assets), current_headless_renderer);
         cx.allow_parking();
