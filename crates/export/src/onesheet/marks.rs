@@ -24,6 +24,8 @@ pub enum Tone {
     /// A cable of which nobody has said what goes over it.
     Cable,
     Bad,
+    /// The colour of the app.
+    Spark,
     /// The colour of a network, by its place in [`super::read::Facts::nets`].
     Net(usize),
 }

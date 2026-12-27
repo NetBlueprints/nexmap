@@ -132,7 +132,8 @@ pub fn serialise(doc: &Document) -> String {
     });
     section("Links", links.collect());
 
-    let subnets = doc.subnets.iter().map(|s| {
+    // One without a range is known by its name alone, which NexText has no word for.
+    let subnets = doc.subnets.iter().filter(|s| !s.cidr.trim().is_empty()).map(|s| {
         let mut line = format!("subnet {}", quote(&s.cidr));
         attribute(&mut line, "name", s.name.as_deref());
         attribute(&mut line, "gateway", s.gateway.as_deref());

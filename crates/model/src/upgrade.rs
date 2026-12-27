@@ -29,6 +29,9 @@ pub(crate) const STEPS: [fn(&mut Fields); SCHEMA_VERSION as usize - 1] = [
     |_| {},
     // A design may hold services, people and plugs. None of them has to.
     |_| {},
+    // A device may say what is inside it, a network what it may reach, and a service from where
+    // it is reached. None of them has to.
+    |_| {},
 ];
 
 /// Brings a file of format `from` up to the present one.
@@ -204,6 +207,12 @@ mod tests {
     fn to_format_12_nothing_changes() {
         let file = json!({"devices": [{"id": "d", "parts": [{"id": "s"}]}], "joinChoices": {"a": "b"}});
         assert_eq!(step(11, file.clone()), file);
+    }
+
+    #[test]
+    fn to_format_13_nothing_changes() {
+        let file = json!({"services": [{"id": "s", "address": "a.example"}], "vlans": [{"id": "v"}]});
+        assert_eq!(step(12, file.clone()), file);
     }
 
     #[test]

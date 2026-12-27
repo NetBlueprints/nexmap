@@ -93,6 +93,7 @@ impl Colours {
             Tone::Edge => self.edge,
             Tone::Cable => self.cable,
             Tone::Bad => self.bad,
+            Tone::Spark => self.spark,
             Tone::Net(i) => self.nets.get(i).copied().unwrap_or(self.cable),
         }
     }

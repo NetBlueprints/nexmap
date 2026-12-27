@@ -11,7 +11,7 @@ are stored in it, and nothing is ever fetched.
 
 | Field | Holds |
 | --- | --- |
-| `schemaVersion` | The format, a whole number: 12, or 11, 10, 9 or 8 for a design with nothing in it that came later. |
+| `schemaVersion` | The format, a whole number: 13, or 12, 11, 10, 9 or 8 for a design with nothing in it that came later. |
 | `minReader` | Optional. The oldest format whose readers may open and save this file. |
 | `madeWith` | Which app made it: `"nexmap-desktop"`. |
 | `appVersion` | The version that saved it last. |
@@ -27,7 +27,7 @@ are stored in it, and nothing is ever fetched.
 
 Every object has an `id` that is text and never changes. Things refer to each other by it,
 never by name. The whole list of fields is in
-[`crates/model/tests/shape/12.txt`](../crates/model/tests/shape/12.txt), and their meaning in
+[`crates/model/tests/shape/13.txt`](../crates/model/tests/shape/13.txt), and their meaning in
 [`types.rs`](../crates/model/src/types.rs).
 
 A project with a password is an envelope around that object, encrypted:
@@ -54,6 +54,7 @@ A project with a password is an envelope around that object, encrypted:
 | 10 | On a device `parts`, each with an `id`, a `kind`, a place on one side in millimetres, and for a supply its `watts`, `feed` and `hotSwap`; and `redundancy`. On a port `partId`, which part it belongs to, and `module`, what is plugged into it. On a cable `kind` and `asIs`, and on a link `asIs`: somebody chose to join two ports without what belongs in between. On the design `portLayouts` and `joinChoices`. All may be absent. |
 | 11 | On the project `logo`: `light` and `dark`, each the id of a picture in `assets`, and `organisation`. All may be absent. |
 | 12 | `services`, `people` and `plugs`, and `batteryWh` on a UPS. All may be absent. |
+| 13 | On a device `hostname`, `system`, `hardware`, `pools` and `wifi`. On a port `taggedVlans`. On a link `poe`, `speedDown` and `speedUp`. On a VLAN and a subnet `mayReach`. On a service `publicName`, `reach`, `throughId`, `poolId` and `size`. A subnet whose `cidr` is empty. All may be absent. |
 
 The id of a picture is `sha256-` and the hash of its bytes in hexadecimal. A picture whose hash is another is not shown. Whatever
 shows a picture refers to its id, and is named in `pictures_shown` in [`pictures.rs`](../crates/model/src/pictures.rs):
@@ -73,9 +74,24 @@ Of format 12:
 - `suggested` marks what NexMap filled in and nobody has confirmed: on a need or a port `true`, and on a service
   the names of its fields.
 
-A design is written in the lowest format that holds it: 8 to 12. 0.1.0 and 0.2.0 refuse
+Of format 13:
+
+- `hardware` is what is inside a machine and has no place on its front or back. What has one is in `parts`.
+  `kind` is one of a few words, and one that a version does not know is kept. `count` absent means one, and `size` is of each.
+- A share is a **service** on its machine, of the kind it is served with, so that what uses it needs it and stops
+  without it. `poolId` says which of the machine's `pools` it is on.
+- `address` of a service stays what it was: whatever people wrote. Where it is a number, `publicName` has the
+  name. `reach` is `open` or `inside`, and `throughId` the service that lets others in. Absent means that nobody
+  has said, and nothing writes what was worked out.
+- `mayReach` empty means that a network reaches nothing. Absent means that nobody has said. Who is let **in** is
+  never stored, as it follows from the others. `only` narrows one line to something in it, in words.
+- `poe` says whether a link feeds what is at its end. Absent, its `linkType` tells, as in every version before.
+- A subnet without a range has a name, as a VPN may have. Versions up to 0.6.0 keep it, and say in the checks that
+  its range is not valid.
+
+A design is written in the lowest format that holds it: 8 to 13. 0.1.0 and 0.2.0 refuse
 every format above 8, and go on opening a design that has nothing newer. 0.3.0 to 0.5.0 open
-a file of format 12 and keep all of it, but show nothing of its services. 0.3.0 to 0.4.0 open
+a file of format 12 and keep all of it, but show nothing of its services. 0.3.0 to 0.6.0 do the same with a file of format 13. 0.3.0 to 0.4.0 open
 a file of format 10 and keep all of it, but show a device's ports without its parts, and
 count a cord for each feed and not for each supply. 0.3.0 to 0.5.0 open a file of format 11 and keep
 all of it, but do not show the logo. `format_of` in [`load.rs`](../crates/model/src/load.rs)

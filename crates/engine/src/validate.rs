@@ -232,6 +232,9 @@ fn check_subnets(document: &Document, issues: &mut Vec<Issue>) -> CidrIndex<()> 
                 );
                 issues.push(Issue::new(Code::Ipv6Subnet, message, [&subnet.id]));
             }
+            // A line or a VPN may have a name and no range.
+            None if subnet.cidr.trim().is_empty()
+                && subnet.name.as_deref().is_some_and(|n| !n.trim().is_empty()) => {}
             None => {
                 let message = format!("“{}” is not a valid range. Write it like 10.0.0.0/24.", subnet.cidr);
                 issues.push(Issue::new(Code::InvalidSubnet, message, [&subnet.id]));

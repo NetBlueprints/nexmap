@@ -3296,6 +3296,10 @@
           "notes": "Patched through",
           "module": "10gbase-sr",
           "partId": "layout-part-ports",
+          "taggedVlans": [
+            20,
+            30
+          ],
           "fromElsewhere": {
             "of": "port",
             "deep": [

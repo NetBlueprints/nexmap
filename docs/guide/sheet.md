@@ -8,14 +8,15 @@ Press **Sheet** at the top, or run **See it as a sheet** (<kbd>Ctrl</kbd>+<kbd>S
 
 | Where | What is there |
 | --- | --- |
-| On top | The networks, each with its colour, number and addresses |
-| At the left | What comes from outside, a list to find an address in, and a key |
+| On top | The networks, each with its colour, number and addresses, what it may reach and who is let in |
+| At the left | What comes from outside, what outsiders can reach, a list to find an address in, and a key |
 | In the middle | The router, then the switches with their ports. Each device hangs under the port it is plugged into. |
-| Inside a machine | What runs on it, by network and by kind, with name, address and what it needs |
+| Inside a machine | What runs on it, by network and by kind, with name, address and what it needs. Then its processor, memory and disks, and the shares on its storage with who uses them. |
 | Below the machines | The UPS, what is plugged into it, and what a power cut would do |
 | At the foot | **If it stops**: what takes the most with it. If nothing takes much by itself, it says which pair, rack or feed does. |
 
 - The colour of a cable is its network. Stripes mean that several share it, and a thicker cable is faster.
+- **open** beside a service means that it is reached from the internet, and **inside** that only those inside can.
 - `.200` is the end of an address. The start stands above it.
 - Where a cable cannot go straight, words at both ends say where it goes.
 - Something that you have not written down is left out, or says in grey that it is not written down. NexMap does not guess.

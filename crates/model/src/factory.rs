@@ -7,7 +7,7 @@ use crate::*;
 
 /// The newest `.nexmap` format this build reads, and the one it writes for a design that
 /// has something of it. docs/FORMAT.md says when to raise it, and what else that takes.
-pub const SCHEMA_VERSION: u32 = 12;
+pub const SCHEMA_VERSION: u32 = 13;
 /// The format of every other design, so that older versions can go on opening it.
 pub const PLAIN_VERSION: u32 = 8;
 /// The oldest format whose readers may open and save what this build writes, without
@@ -199,6 +199,11 @@ impl Device {
             group_id: None,
             parts: Vec::new(),
             redundancy: None,
+            hostname: None,
+            system: None,
+            hardware: Vec::new(),
+            pools: Vec::new(),
+            wifi: Vec::new(),
             interfaces: Vec::new(),
             other: Map::new(),
         }
@@ -225,11 +230,62 @@ impl DevicePart {
     }
 }
 
+impl Hardware {
+    pub fn new(kind: HardwareKind, name: impl Into<String>) -> Self {
+        let (count, size, notes) = (None, None, None);
+        Self { id: Id::new(), kind, name: name.into(), count, size, notes, other: Map::new() }
+    }
+}
+
+impl Hardware {
+    /// "4 × WD Red Plus, 12 TB"
+    pub fn words(&self) -> String {
+        let mut words = match self.count.filter(|n| *n > 1) {
+            Some(n) if self.name.trim().is_empty() => n.to_string(),
+            Some(n) => format!("{n} \u{d7} {}", self.name.trim()),
+            None => self.name.trim().to_owned(),
+        };
+        if let Some(size) = self.size.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            words = match (words.is_empty(), self.name.trim().is_empty()) {
+                (true, _) => size.to_owned(),
+                (_, true) => format!("{words} \u{d7} {size}"),
+                _ => format!("{words}, {size}"),
+            };
+        }
+        words
+    }
+}
+
+impl Pool {
+    pub fn new(name: impl Into<String>) -> Self {
+        let (layout, size, notes) = (None, None, None);
+        Self { id: Id::new(), name: name.into(), layout, size, notes, other: Map::new() }
+    }
+}
+
+impl Wifi {
+    pub fn new(name: impl Into<String>, vlan: Option<i64>) -> Self {
+        Self { id: Id::new(), name: name.into(), vlan, guests: None, notes: None, other: Map::new() }
+    }
+}
+
+impl MayReach {
+    pub fn new(kind: ReachKind, to_id: Option<Id>) -> Self {
+        Self { id: Id::new(), kind, to_id, only: None, other: Map::new() }
+    }
+}
+
 impl PortLayout {
     /// The ports and parts of a device, without what belongs to that one: addresses, notes
     /// and VLANs.
     pub fn of(device: &Device, name: impl Into<String>) -> Self {
-        let bare = |port: &Interface| Interface { ip: None, notes: None, vlan: None, ..port.clone() };
+        let bare = |port: &Interface| Interface {
+            ip: None,
+            notes: None,
+            vlan: None,
+            tagged_vlans: Vec::new(),
+            ..port.clone()
+        };
         Self {
             id: Id::new(),
             name: name.into(),
@@ -272,6 +328,9 @@ impl Link {
             native_vlan: None,
             lacp: None,
             circuit_id: None,
+            poe: None,
+            speed_down: None,
+            speed_up: None,
             as_is: None,
             other: Map::new(),
         }
@@ -341,6 +400,7 @@ pub fn is_embedded_image(href: &str) -> bool {
 impl Vlan {
     pub fn new(vlan_id: i64, name: impl Into<String>) -> Self {
         Self {
+            may_reach: None,
             id: Id::new(),
             vlan_id,
             name: name.into(),
@@ -355,6 +415,7 @@ impl Vlan {
 impl Subnet {
     pub fn new(cidr: impl Into<String>) -> Self {
         Self {
+            may_reach: None,
             id: Id::new(),
             cidr: cidr.into(),
             name: None,
@@ -512,6 +573,11 @@ impl ServicePort {
 impl Service {
     pub fn new(name: impl Into<String>) -> Self {
         Self {
+            public_name: None,
+            reach: None,
+            through_id: None,
+            pool_id: None,
+            size: None,
             id: Id::new(),
             name: name.into(),
             kind: None,

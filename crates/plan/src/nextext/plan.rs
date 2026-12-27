@@ -161,8 +161,9 @@ pub fn plan(doc: &Document, parsed: &Parsed) -> NexTextPlan {
     let gone: HashSet<Id> = removed.iter().map(|d| d.id.clone()).collect();
     plan.running = doc.goes_with(&gone, &HashSet::new()).words(doc);
 
-    // Subnets by range and VLANs by number. Either may be there twice.
-    let mut pool = Pool::new(doc.subnets.iter(), |s| s.cidr.clone());
+    // Subnets by range and VLANs by number. Either may be there twice. A network without a
+    // range is not in the text, and stays.
+    let mut pool = Pool::new(doc.subnets.iter().filter(|s| !s.cidr.trim().is_empty()), |s| s.cidr.clone());
     let mut found = vec![None; parsed.subnets.len()];
     pool.claim(
         &mut found,

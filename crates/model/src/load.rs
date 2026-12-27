@@ -202,7 +202,28 @@ fn format_of(document: &Document) -> u32 {
             || d.redundancy.is_some()
             || d.interfaces.iter().any(|p| p.module.is_some() || p.part_id.is_some())
     };
-    if !document.services.is_empty()
+    let has_more = |d: &Device| {
+        d.hostname.is_some()
+            || d.system.is_some()
+            || !(d.hardware.is_empty() && d.pools.is_empty() && d.wifi.is_empty())
+            || d.interfaces.iter().any(|p| !p.tagged_vlans.is_empty())
+    };
+    let is_reached = |s: &Service| {
+        s.public_name.is_some()
+            || s.reach.is_some()
+            || s.through_id.is_some()
+            || s.pool_id.is_some()
+            || s.size.is_some()
+    };
+    let has_speeds = |l: &Link| l.poe.is_some() || l.speed_down.is_some() || l.speed_up.is_some();
+    if document.devices.iter().any(has_more)
+        || document.links.iter().any(has_speeds)
+        || document.vlans.iter().any(|v| v.may_reach.is_some())
+        || document.subnets.iter().any(|s| s.may_reach.is_some())
+        || document.services.iter().any(is_reached)
+    {
+        13
+    } else if !document.services.is_empty()
         || !document.people.is_empty()
         || !document.plugs.is_empty()
         || document.devices.iter().any(|d| d.battery_wh.is_some())
@@ -587,7 +608,21 @@ const DEVICE: &[(&str, Rule)] = &[
     ("z", ANY),
     ("groupId", Reference),
     ("redundancy", Text),
+    ("hostname", Text),
+    ("system", Text),
 ];
+
+const HARDWARE: &[(&str, Rule)] = &[
+    ("kind", TextOr("other")),
+    ("name", TextOr("")),
+    ("count", Integer(1, u32::MAX as i64)),
+    ("size", Text),
+    ("notes", Text),
+];
+const POOL: &[(&str, Rule)] = &[("name", TextOr("")), ("layout", Text), ("size", Text), ("notes", Text)];
+const WIFI: &[(&str, Rule)] =
+    &[("name", TextOr("")), ("vlan", Integer(i64::MIN, i64::MAX)), ("guests", Flag), ("notes", Text)];
+const MAY_REACH: &[(&str, Rule)] = &[("toId", Reference), ("only", Text)];
 
 const PART: &[(&str, Rule)] = &[
     ("kind", TextOr("ports")),
@@ -643,6 +678,9 @@ const LINK: &[(&str, Rule)] = &[
     ("nativeVlan", Text),
     ("lacp", Text),
     ("circuitId", Text),
+    ("poe", Flag),
+    ("speedDown", Text),
+    ("speedUp", Text),
     ("asIs", Flag),
 ];
 
@@ -710,6 +748,11 @@ const SERVICE: &[(&str, Rule)] = &[
     ("pictureId", Reference),
     ("deviceId", Reference),
     ("address", Text),
+    ("publicName", Text),
+    ("reach", Text),
+    ("throughId", Reference),
+    ("poolId", Reference),
+    ("size", Text),
     ("network", Text),
     ("subnetId", Reference),
     ("data", Text),
@@ -1048,8 +1091,8 @@ fn read_document(root: &mut Fields, version: u32, tally: &mut Tally) -> Document
         devices,
         links,
         objects,
-        vlans: read_list(root, "vlans", ("VLAN", "VLANs"), VLAN, tally, keep),
-        subnets: read_list(root, "subnets", ("subnet", "subnets"), SUBNET, tally, keep),
+        vlans: read_list(root, "vlans", ("VLAN", "VLANs"), VLAN, tally, fix_reach),
+        subnets: read_list(root, "subnets", ("subnet", "subnets"), SUBNET, tally, fix_reach),
         racks: read_list(root, "racks", ("rack", "racks"), RACK, tally, |rack, tally| {
             let height = rack.get("ruHeight").and_then(Value::as_i64).unwrap_or(1);
             let limited = height.clamp(1, Rack::MAX_UNITS.into());
@@ -1203,8 +1246,35 @@ fn fix_device(device: &mut Fields, tally: &mut Tally) {
         device.insert("type".into(), "generic".into());
         tally.values += 1;
     }
+    for (list, words, rules) in [
+        ("hardware", ("thing inside a device", "things inside devices"), HARDWARE),
+        ("pools", ("storage pool", "storage pools"), POOL),
+        ("wifi", ("Wi-Fi network", "Wi-Fi networks"), WIFI),
+    ] {
+        let mut seen = HashSet::new();
+        fix_objects(device, list, words, tally, |item, tally| {
+            apply(item, rules, tally);
+            fix_id(item, &mut seen, tally);
+            true
+        });
+    }
 
     fix_ports(device, tally);
+}
+
+/// What a network may reach. An empty list says something, so it stays.
+fn fix_reach(network: &mut Fields, tally: &mut Tally) -> bool {
+    if network.get("mayReach").is_some_and(|v| !v.is_array()) {
+        tally.values += usize::from(network.get("mayReach").is_some_and(|v| !v.is_null()));
+        network.shift_remove("mayReach");
+    }
+    let mut seen = HashSet::new();
+    fix_objects(network, "mayReach", ("rule of a network", "rules of networks"), tally, |own, tally| {
+        apply(own, MAY_REACH, tally);
+        fix_id(own, &mut seen, tally);
+        own.get("kind").is_some_and(Value::is_string)
+    });
+    true
 }
 
 /// The ports and the parts of a device, or of a layout.
@@ -1231,11 +1301,24 @@ fn fix_ports(device: &mut Fields, tally: &mut Tally) {
             continue;
         };
         apply(&mut port, INTERFACE, tally);
+        fix_tags(&mut port, tally);
         // Repeated port ids are left alone: which port a link means is unknowable.
         fix_id(&mut port, &mut HashSet::new(), tally);
         kept.push(Value::Object(port));
     }
     device.insert("interfaces".into(), kept.into());
+}
+
+/// The VLANs of a port that carry a tag.
+fn fix_tags(port: &mut Fields, tally: &mut Tally) {
+    if !port.contains_key("taggedVlans") {
+        return;
+    }
+    let read = |v: &Value| v.as_u64().and_then(|n| u16::try_from(n).ok());
+    let all = take_list(port, "taggedVlans", tally);
+    let kept: Vec<u16> = all.iter().filter_map(read).collect();
+    tally.values += all.len() - kept.len();
+    port.insert("taggedVlans".into(), kept.into());
 }
 
 /// A list of words or ids, without what is neither.

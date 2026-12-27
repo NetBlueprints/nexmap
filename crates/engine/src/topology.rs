@@ -105,6 +105,9 @@ pub fn carries_network(link: &Link) -> bool {
 
 /// Whether a link also carries the power of the device at its end.
 pub fn carries_power(link: &Link) -> bool {
+    if let Some(said) = link.poe {
+        return said;
+    }
     let text = link.link_type.as_deref().unwrap_or_default().to_lowercase();
     text.split(|c: char| !c.is_alphanumeric()).any(|w| w == "poe") || text.contains("power over ethernet")
 }

@@ -130,7 +130,7 @@ fn write(to: &Path) -> Done {
     l.save_copy(&sealed.project, &first, &files.join("Quarry copy.nexmap"), false)?;
     drop(sealed);
 
-    let old = l.create_project(small("Old depot"), &NewProject::default())?;
+    let old = l.create_project(before_13(small("Old depot")), &NewProject::default())?;
     let id = old.project.id().clone();
     drop(old);
     l.trash_project(&id)?;
@@ -168,6 +168,33 @@ fn small(name: &str) -> Document {
     let few: Vec<Id> = document.devices.ids().take(3).cloned().collect();
     document.devices.retain(|d| few.contains(&d.id));
     document.links.retain(|l| few.contains(&l.source_id) && few.contains(&l.target_id));
+    document
+}
+
+/// Without what came with format 13, so that there is a sample of format 12 as well.
+fn before_13(mut document: Document) -> Document {
+    let ids = |all: Vec<&Id>| all.into_iter().cloned().collect::<Vec<Id>>();
+    for id in ids(document.devices.ids().collect()) {
+        document.devices.update(id.as_str(), |d| {
+            (d.hostname, d.system) = (None, None);
+            (d.hardware, d.pools, d.wifi) = (Vec::new(), Vec::new(), Vec::new());
+            d.interfaces.iter_mut().for_each(|p| p.tagged_vlans.clear());
+        });
+    }
+    for id in ids(document.links.ids().collect()) {
+        document.links.update(id.as_str(), |l| (l.poe, l.speed_down, l.speed_up) = (None, None, None));
+    }
+    for id in ids(document.vlans.ids().collect()) {
+        document.vlans.update(id.as_str(), |v| v.may_reach = None);
+    }
+    for id in ids(document.subnets.ids().collect()) {
+        document.subnets.update(id.as_str(), |s| s.may_reach = None);
+    }
+    for id in ids(document.services.ids().collect()) {
+        document.services.update(id.as_str(), |s| {
+            (s.public_name, s.reach, s.through_id, s.pool_id, s.size) = (None, None, None, None, None);
+        });
+    }
     document
 }
 

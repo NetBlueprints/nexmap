@@ -87,6 +87,7 @@ impl Clipboard {
                 port.through_to = port.through_to.as_ref().and_then(|id| new_ids.get(id.as_str()).cloned());
             }
             copy.management_ip = None;
+            copy.hostname = None;
             copy.rack_id = None;
             copy.ru = None;
             copy.side = None;

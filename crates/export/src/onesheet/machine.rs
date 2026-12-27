@@ -3,17 +3,18 @@
 use std::collections::HashSet;
 
 use nexmap_engine::ip::parse_host;
+use nexmap_model::{Reach, Service};
 use nexmap_running::plan::{Is, Key, kind_name};
 use nexmap_services::{Group, find};
 
 use super::{
     lay::Lay,
-    marks::{BIG, BODY, Block, CODE, DIM, NAME, QUIET, Shape, Tone, What, pt, rect},
+    marks::{BIG, BODY, Block, CODE, DIM, NAME, QUIET, SMALL, Shape, Style, Tone, What, broken, pt, rect},
 };
 use crate::names;
 
 /// The least room a column of services has, and what is between two.
-pub const COLUMN: f64 = 184.;
+pub const COLUMN: f64 = 168.;
 const GAP: f64 = 16.;
 const PAD: f64 = 14.;
 const HEAD: f64 = 70.;
@@ -32,7 +33,23 @@ pub struct Section {
     /// The host it stands for.
     pub host: Option<usize>,
     pub net: Option<usize>,
+    /// Disks that the shares under it are on.
+    pub pool: bool,
     pub entries: Vec<Entry>,
+}
+
+/// A service that gives folders to others.
+fn is_share(slug: &str) -> bool {
+    matches!(slug, "nfs-server" | "samba" | "iscsi-target")
+}
+
+/// How others reach a share.
+fn share_word(slug: &str) -> &'static str {
+    match slug {
+        "nfs-server" => "NFS",
+        "samba" => "SMB",
+        _ => "iSCSI",
+    }
 }
 
 /// One line of a column.
@@ -46,6 +63,58 @@ enum Line {
 /// Boxes round others that say little themselves: what is in them is shown, with their address.
 fn is_wrapper(slug: &str) -> bool {
     matches!(slug, "container" | "docker" | "podman" | "kubernetes" | "k3s" | "portainer")
+}
+
+const SIDE: f64 = 128.;
+const OPEN: &str = "open";
+const INSIDE: &str = "inside";
+
+/// What is inside a machine, laid out.
+#[derive(Default)]
+struct Inside {
+    /// It stands to the left of what runs there.
+    beside: bool,
+    cw: f64,
+    high: f64,
+    /// Where each stands, what it is, and which, in lines.
+    all: Vec<(f64, f64, String, Vec<String>)>,
+}
+
+impl Inside {
+    /// The room it takes from the width.
+    fn taken(&self) -> f64 {
+        if self.beside { SIDE + 20. } else { 0. }
+    }
+
+    /// How high it is with something so high beside it or above it.
+    fn with(&self, tall: f64) -> f64 {
+        match (self.all.is_empty(), self.beside) {
+            (true, _) => tall,
+            (_, true) => tall.max(self.high),
+            _ if tall > 0. => tall + 12. + self.high,
+            _ => self.high,
+        }
+    }
+}
+
+pub fn chip_width(text: &str) -> f64 {
+    SMALL.width(text) + 10.
+}
+
+/// From where something is reached: on the colour of the app where anybody can, and in a
+/// frame where only those inside can.
+pub fn chip(b: &mut Block, x: f64, y: f64, open: bool) {
+    let text = if open { OPEN } else { INSIDE };
+    let shape = Shape::Rect {
+        rect: rect(x, y - 9.5, chip_width(text), 12.5),
+        radius: 3.,
+        fill: open.then_some(Tone::Spark),
+        edge: (!open).then_some((Tone::Edge, 1.)),
+        dashed: false,
+    };
+    b.mark(shape, None);
+    let tone = if open { Tone::Page } else { Tone::Muted };
+    b.text(x + 5., y, text, 60., SMALL.tone(tone), None);
 }
 
 impl Lay<'_> {
@@ -121,6 +190,7 @@ impl Lay<'_> {
                             right: begin.unwrap_or_default(),
                             host: None,
                             net: Some(net),
+                            pool: false,
                             entries,
                         });
                     }
@@ -132,6 +202,7 @@ impl Lay<'_> {
                 right: own.address.to_string(),
                 host: Some(*child),
                 net,
+                pool: false,
                 entries: inside.into_iter().map(|thing| Entry { thing, end: String::new() }).collect(),
             });
         }
@@ -147,13 +218,55 @@ impl Lay<'_> {
             }
         }
         let mut out = Vec::new();
+        // Shares stand under the disks that they are on.
+        let gear = design.things[machine].key.device().and_then(|id| self.f.at(id));
+        for (id, name, more) in gear.map(|g| self.f.gear[g].pools.as_slice()).unwrap_or_default() {
+            let is_on = |e: &Entry| self.written(e.thing).is_some_and(|s| s.pool_id.as_ref() == Some(id));
+            let (here, rest): (Vec<Entry>, Vec<Entry>) = direct.into_iter().partition(is_on);
+            direct = rest;
+            let title = if more.is_empty() { name.clone() } else { format!("{name} \u{b7} {more}") };
+            let right = String::new();
+            out.push(Section { title, right, host: None, net: None, pool: true, entries: here });
+        }
         if !direct.is_empty() {
             let title = String::new();
-            out.push(Section { title, right: String::new(), host: None, net: None, entries: direct });
+            let right = String::new();
+            out.push(Section { title, right, host: None, net: None, pool: false, entries: direct });
         }
         out.extend(hosts);
         out.extend(nets);
         out
+    }
+
+    /// A service as it is written down.
+    fn written(&self, thing: usize) -> Option<&Service> {
+        let design = &self.f.design;
+        design.document.as_ref()?.services.get(design.things[thing].key.service()?.as_str())
+    }
+
+    /// Who may reach it: `true` for anybody outside, `false` for those inside alone.
+    pub fn is_open(&self, thing: usize) -> Option<bool> {
+        match self.written(thing)?.reach.as_ref()? {
+            Reach::Open => Some(true),
+            Reach::Inside => Some(false),
+            Reach::Other(_) => None,
+        }
+    }
+
+    /// Who uses a share, in words.
+    fn used_by(&self, thing: usize) -> String {
+        let design = &self.f.design;
+        let mut names: Vec<String> = Vec::new();
+        for user in design.users(thing) {
+            let name = names::short(&design.things[*user].name, 40);
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        match names.is_empty() {
+            true => "nobody has said who uses it".into(),
+            false => format!("used by {}", names.join(", ")),
+        }
     }
 
     /// What a service needs, in words: not what is only a suggestion of ours.
@@ -161,7 +274,12 @@ impl Lay<'_> {
         let design = &self.f.design;
         let own = &design.things[thing];
         let mut all: Vec<(usize, String)> = Vec::new();
+        // What it is reached through is told once for all, beside the marks.
+        let told = |n: &usize| self.is_open(thing).is_some() && self.doors.contains(n);
         for need in own.needs.iter().filter(|n| !n.suggested && !n.optional && !n.any.is_empty()) {
+            if need.any.iter().all(told) {
+                continue;
+            }
             let name = |i: &usize| match design.things[*i].key {
                 Key::Internet => "the internet".to_owned(),
                 _ => names::short(&design.things[*i].name, 40),
@@ -179,6 +297,17 @@ impl Lay<'_> {
     fn detail(&self, thing: usize) -> String {
         let design = &self.f.design;
         let own = &design.things[thing];
+        let written = self.written(thing);
+        if let Some(name) =
+            written.and_then(|s| s.public_name.as_deref()).map(str::trim).filter(|n| !n.is_empty())
+        {
+            return names::short(name, 80);
+        }
+        if is_share(own.slug)
+            && (!design.users(thing).is_empty() || written.is_some_and(|s| s.pool_id.is_some()))
+        {
+            return self.used_by(thing);
+        }
         if !own.address.is_empty() && parse_host(&own.address).is_none() {
             return names::short(&own.address, 80);
         }
@@ -214,14 +343,65 @@ impl Lay<'_> {
     /// What stands at the end of the first line of a service, and how much room that takes.
     fn end_of(&self, thing: usize, end: &str) -> (String, f64) {
         let own = &self.f.design.things[thing];
-        let end = if end.is_empty() { own.port.to_string() } else { end.to_owned() };
+        let size = || self.written(thing).and_then(|s| s.size.as_deref()).map(|s| names::short(s.trim(), 20));
+        let end = match end {
+            "" if own.port.is_empty() => size().unwrap_or_default(),
+            "" => own.port.to_string(),
+            end => end.to_owned(),
+        };
         let taken = if end.is_empty() { 0. } else { DIM.width(&end) + 6. };
         (end, taken)
     }
 
+    /// What stands beside a name: from where it is reached, or how a share is.
+    fn mark_width(&self, thing: usize) -> f64 {
+        let slug = self.f.design.things[thing].slug;
+        match self.is_open(thing) {
+            Some(open) => chip_width(if open { OPEN } else { INSIDE }) + 6.,
+            None if is_share(slug) => QUIET.width(share_word(slug)) + 5.,
+            None => 0.,
+        }
+    }
+
+    fn mark_beside(&self, b: &mut Block, thing: usize, x: f64, y: f64) {
+        let slug = self.f.design.things[thing].slug;
+        match self.is_open(thing) {
+            Some(open) => chip(b, x + 6., y, open),
+            None if is_share(slug) => drop(b.text(x + 5., y, share_word(slug), 40., QUIET, Some(thing))),
+            None => {}
+        }
+    }
+
+    /// The line that the mark is at the end of, where the name leaves it no room: that of the
+    /// detail, that of the needs, or one of its own.
+    fn mark_line(&self, thing: usize, w: f64) -> usize {
+        let room = w - 27. - self.mark_width(thing);
+        let detail = self.detail(thing);
+        let mono = detail.contains('.') && !detail.contains(' ');
+        let fits = |text: &str, mono: bool| if mono { DIM } else { QUIET }.width(text) <= room;
+        let needs = self.needs(thing);
+        let told = usize::from(!detail.is_empty());
+        if fits(&detail, mono) {
+            0
+        } else if !needs.is_empty() && !self.short && fits(&format!("\u{2192} needs {needs}"), false) {
+            told
+        } else {
+            told + usize::from(!needs.is_empty() && !self.short)
+        }
+    }
+
+    /// Whether the mark stands below, where the name leaves it no room.
+    fn is_marked_below(&self, thing: usize, end: &str, w: f64) -> bool {
+        let mark = self.mark_width(thing);
+        let left = w - 27. - self.end_of(thing, end).1 - NAME.width(&self.name(thing));
+        !self.tight && self.is_open(thing).is_some() && left >= 0. && left < mark
+    }
+
     /// Whether a name takes a second line rather than being cut.
     fn is_long(&self, thing: usize, end: &str, w: f64) -> bool {
-        !self.tight && NAME.width(&self.name(thing)) > w - 27. - self.end_of(thing, end).1
+        !self.tight
+            && NAME.width(&self.name(thing)) > w - 27. - self.end_of(thing, end).1 - self.mark_width(thing)
+            && !self.is_marked_below(thing, end, w)
     }
 
     /// How high a service is in so much room.
@@ -231,6 +411,9 @@ impl Lay<'_> {
         }
         let long = if self.is_long(thing, end, w) { 13.5 } else { 0. };
         let more = usize::from(!self.detail(thing).is_empty()) + usize::from(!self.needs(thing).is_empty());
+        let more = if self.short { more.min(1) } else { more };
+        let more =
+            if self.is_marked_below(thing, end, w) { more.max(self.mark_line(thing, w) + 1) } else { more };
         23. + long + more as f64 * 12.
     }
 
@@ -250,22 +433,35 @@ impl Lay<'_> {
         let end = end.as_str();
         if self.tight {
             self.symbol(&mut b, thing, 0., 1., 14.);
-            b.text(20., 12., &name, w - 20. - taken, BODY.tone(Tone::Ink), me);
+            let marks = self.mark_width(thing);
+            let used = b.text(20., 12., &name, w - 20. - taken - marks, BODY.tone(Tone::Ink), me);
             let last = b.marks.len() - 1;
             b.marks[last].part = super::marks::Part::Name;
+            self.mark_beside(&mut b, thing, 20. + used, 12.);
             b.text_end(w, 11.5, end, taken, DIM, me);
         } else {
             self.symbol(&mut b, thing, 0., 2., 20.);
-            b.lines((27., 13.), &name, w - 27. - taken, 2, NAME, me);
+            let below = self.is_marked_below(thing, end, w);
+            let mark = if below { 0. } else { self.mark_width(thing) };
+            let room = w - 27. - taken - mark;
+            b.lines((27., 13.), &name, room, 2, NAME, me);
+            let first = NAME.width(broken(&name, room, 2, NAME).first().map_or("", |l| l.trim_end()));
+            if !below {
+                self.mark_beside(&mut b, thing, 27. + first, 13.);
+            }
             b.text_end(w, 13., end, taken, DIM, me);
             let mut y = if long { 38.5 } else { 25. };
             let detail = self.detail(thing);
             let mono = detail.contains('.') && !detail.contains(' ');
+            if below {
+                let at = y + self.mark_line(thing, w) as f64 * 12.;
+                self.mark_beside(&mut b, thing, w - self.mark_width(thing), at);
+            }
             if b.text(27., y, &detail, w - 27., if mono { DIM } else { QUIET }, me) > 0. {
                 y += 12.;
             }
             let needs = self.needs(thing);
-            if !needs.is_empty() {
+            if !needs.is_empty() && !(self.short && y > 30. + if long { 13.5 } else { 0. }) {
                 b.text(27., y, &format!("\u{2192} needs {needs}"), w - 27., QUIET, me);
             }
         }
@@ -279,6 +475,8 @@ impl Lay<'_> {
                 let own = &sections[*i];
                 if own.title.is_empty() {
                     0.
+                } else if own.pool {
+                    22.
                 } else if own.host.is_some() && own.net.is_some() {
                     32.
                 } else {
@@ -381,11 +579,48 @@ impl Lay<'_> {
         columns as f64 * (COLUMN + GAP) - GAP + 2. * PAD
     }
 
+    /// What is inside a machine, beside what runs on it where that is wide, and below it where
+    /// it is not. Each has its place, and the whole is so high.
+    fn inside(&self, thing: usize, w: f64, sections: &[Section], lines: &[Line]) -> Inside {
+        let below = self.inside_at(thing, w, false);
+        if below.all.is_empty() || Self::columns_in(w) < 3 {
+            return below;
+        }
+        // On whichever side it makes the card lower.
+        let beside = self.inside_at(thing, w, true);
+        let high = |i: &Inside| i.with(self.split(sections, lines, w - i.taken()).1);
+        if high(&beside) <= high(&below) + 4. { beside } else { below }
+    }
+
+    fn inside_at(&self, thing: usize, w: f64, beside: bool) -> Inside {
+        let gear = self.f.design.things[thing].key.device().and_then(|id| self.f.at(id));
+        let all = gear.map(|g| self.f.gear[g].inside.as_slice()).unwrap_or_default();
+        let across = if beside {
+            1
+        } else {
+            ((w - 2. * PAD + GAP) / (100. + GAP)).floor().clamp(1., all.len().max(1) as f64) as usize
+        };
+        let cw = if beside { SIDE } else { (w - 2. * PAD + GAP) / across as f64 - GAP };
+        let mut ends = vec![0f64; across];
+        let mut out = Vec::new();
+        for (what, which) in all {
+            let at = (0..across).min_by(|a, b| ends[*a].total_cmp(&ends[*b])).unwrap_or(0);
+            let lines = broken(which, cw, 3, BODY);
+            let high = 18. + lines.len() as f64 * BODY.step();
+            out.push((at as f64 * (cw + GAP), ends[at], what.clone(), lines));
+            ends[at] += high;
+        }
+        let high = ends.into_iter().fold(0., f64::max);
+        Inside { beside, cw, high, all: out }
+    }
+
     /// How high the card of a machine is when it is so wide.
     pub fn machine_height(&self, thing: usize, w: f64) -> f64 {
         let sections = self.sections(thing);
         let lines = self.list(&sections);
-        HEAD + 14. + self.split(&sections, &lines, w).1 + 12.
+        let inside = self.inside(thing, w, &sections, &lines);
+        let tall = self.split(&sections, &lines, w - inside.taken()).1;
+        HEAD + 14. + inside.with(tall) + 12.
     }
 
     /// A machine with everything in it, over as many cards as it takes at `most` high,
@@ -400,11 +635,18 @@ impl Lay<'_> {
         let sections = self.sections(thing);
         let mut lines = self.list(&sections);
         let mut out = Vec::new();
+        let inside = self.inside(thing, w, &sections, &lines);
         while !lines.is_empty() || out.is_empty() {
             // As much of it as a card holds.
             let mut take = lines.len();
             let room = if out.is_empty() { first } else { most } - HEAD - 26.;
-            while take > 1 && self.split(&sections, &lines[..take], w).1 > room {
+            // What is inside it stands on its first card alone.
+            let (sw, room) = match out.is_empty() {
+                true if inside.beside => (w - inside.taken(), room),
+                true => (w, room - inside.with(0.)),
+                false => (w, room),
+            };
+            while take > 1 && self.split(&sections, &lines[..take], sw).1 > room {
                 take = (take * 9 / 10).min(take - 1);
             }
             // A heading goes with what is under it.
@@ -412,7 +654,8 @@ impl Lay<'_> {
                 take -= 1;
             }
             let rest = lines.split_off(take);
-            out.push(self.machine_card(gear, thing, w, &sections, &lines, !out.is_empty()));
+            let own = if out.is_empty() { Some(&inside) } else { None };
+            out.push(self.machine_card(gear, thing, w, &sections, &lines, own));
             lines = rest;
         }
         out
@@ -425,12 +668,15 @@ impl Lay<'_> {
         w: f64,
         sections: &[Section],
         lines: &[Line],
-        again: bool,
+        inside: Option<&Inside>,
     ) -> Block {
-        let (columns, tall) = self.split(sections, lines, w);
+        let none = Inside::default();
+        let (again, inside) = (inside.is_none(), inside.unwrap_or(&none));
+        let from = inside.taken();
+        let (columns, tall) = self.split(sections, lines, w - from);
         // As wide as they were measured, also when fewer of them are filled.
-        let count = columns.len().max(Self::columns_in(w));
-        let h = HEAD + 14. + tall + 12.;
+        let count = columns.len().max(Self::columns_in(w - from));
+        let h = HEAD + 14. + inside.with(tall) + 12.;
         let mut b = Block::sized(w, h);
         let me = Some(thing);
         b.card(rect(0., 0., w, h), me);
@@ -447,9 +693,18 @@ impl Lay<'_> {
         b.text(x + used + 7., 30., role.trim_start_matches(", "), room - used - 7., QUIET, None);
         self.known(&mut b, gear, x, 45., room);
         b.spot(rect(0., 0., w, HEAD), What::Thing(thing), self.say_gear(gear, thing));
-        let cw = ((w - 2. * PAD + GAP) / count as f64 - GAP).min(300.);
+        let top = HEAD + 14. + if inside.beside { 0. } else { tall + if tall > 0. { 12. } else { 0. } };
+        for (x, y, what, lines) in &inside.all {
+            let (x, y) = (PAD + x, top + y);
+            b.rule(x, y, inside.cw);
+            b.text(x, y + 10., what, inside.cw, SMALL, None);
+            for (n, line) in lines.iter().enumerate() {
+                b.text(x, y + 22. + n as f64 * BODY.step(), line, inside.cw, BODY, None);
+            }
+        }
+        let cw = ((w - from - 2. * PAD + GAP) / count as f64 - GAP).min(300.);
         for (c, column) in columns.iter().enumerate() {
-            let x = PAD + c as f64 * (cw + GAP);
+            let x = PAD + from + c as f64 * (cw + GAP);
             let mut y = HEAD + 14.;
             // The bar of a network runs beside all that is in it.
             let mut bar: Option<(usize, f64)> = None;
@@ -465,13 +720,29 @@ impl Lay<'_> {
                 let inset = if sections[section].net.is_some() { 9. } else { 0. };
                 let high = self.height_of(sections, &lines[*i], cw);
                 match &lines[*i] {
+                    Line::Head(s) if sections[*s].pool => {
+                        b.eyebrow(x, y + 10., &sections[*s].title, cw);
+                        b.rule(x, y + 16., cw);
+                    }
                     Line::Head(s) if high > 0. => {
                         let own = &sections[*s];
                         let taken = CODE.width(&own.right) + 8.;
-                        b.text(x + inset, y + 11., &own.title, cw - inset - taken, NAME, own.host);
-                        b.text_end(x + cw, y + 11., &own.right, taken, CODE, None);
+                        // A long name has the line to itself, and the address goes under it.
+                        let long = own.host.is_some()
+                            && own.net.is_some()
+                            && NAME.width(&own.title) > cw - inset - taken;
+                        let room = if long { cw - inset } else { cw - inset - taken };
+                        b.text(x + inset, y + 11., &own.title, room, NAME, own.host);
+                        b.text_end(x + cw, y + if long { 23. } else { 11. }, &own.right, taken, CODE, None);
                         if let (Some(host), Some(net)) = (own.host, own.net) {
-                            b.text(x + inset, y + 23., &self.f.nets[net].name, cw - inset, QUIET, None);
+                            b.text(
+                                x + inset,
+                                y + 23.,
+                                &self.f.nets[net].name,
+                                cw - inset - if long { taken } else { 0. },
+                                QUIET,
+                                None,
+                            );
                             b.spot(rect(x, y, cw, high), What::Thing(host), self.say(host));
                         } else if let Some(host) = own.host {
                             b.spot(rect(x, y, cw, high), What::Thing(host), self.say(host));
@@ -506,7 +777,8 @@ impl Lay<'_> {
         let mut y = y;
         // A note that is a name in the network belongs to the address.
         let is_host = |n: &&String| n.contains('.') && !n.contains(' ');
-        let host = own.notes.first().filter(is_host);
+        let noted = own.notes.first().filter(is_host).filter(|_| own.host.is_empty());
+        let host = Some(&own.host).filter(|h| !h.is_empty()).or(noted);
         let used = b.text(x, y, &own.address, room, CODE, None);
         if let Some(host) = host {
             let after = if used > 0. { used + 7. } else { 0. };
@@ -521,7 +793,7 @@ impl Lay<'_> {
         if used > 0. || host.is_some() {
             y += 13.;
         }
-        let rest = own.notes.iter().skip(usize::from(host.is_some())).take(1).cloned();
+        let rest = own.notes.iter().skip(usize::from(noted.is_some())).take(1).cloned();
         let words: Vec<String> =
             std::iter::once(own.made.clone()).filter(|m| !m.is_empty()).chain(rest).collect();
         b.text(x, y, &words.join(" \u{b7} "), room, QUIET, None);
@@ -559,6 +831,24 @@ impl Lay<'_> {
         let mut b = Block::sized(w, 0.);
         let used = b.eyebrow(0., 9., title, w);
         b.text(used + 10., 9., quiet, w - used - 10., QUIET, None);
+        if all.len() <= 4 && quiet.is_empty() {
+            // A few are told in the line of the title.
+            let mut x = used + 16.;
+            for own in &all {
+                self.symbol(&mut b, *own, x, 0., 14.);
+                let style = Style { part: super::marks::Part::Name, ..BODY };
+                let name = b.text(x + 19., 11., &self.name(*own), w - x - 20., style, Some(*own));
+                let detail = b.text(x + 25. + name, 11., &self.detail(*own), w - x - name - 30., QUIET, None);
+                b.spot(rect(x, -2., name + detail + 28., 17.), What::Thing(*own), self.say(*own));
+                x += name + detail + 48.;
+            }
+            if x < w {
+                b.h = 16.;
+                return Some(b);
+            }
+            b = Block::sized(w, 0.);
+            b.eyebrow(0., 9., title, w);
+        }
         let columns = (((w + GAP) / (COLUMN + GAP)).floor() as usize).max(1);
         let cw = (w + GAP) / columns as f64 - GAP;
         let mut y = 18.;

@@ -360,6 +360,24 @@ impl<'a> Side<'a> {
         }
     }
 
+    fn service(&self, id: &Id) -> Option<String> {
+        self.doc.services.get(id.as_str()).map(|s| or(&s.name, "(unnamed)"))
+    }
+
+    fn pool(&self, id: &Id) -> Option<String> {
+        let all = self.doc.devices.iter().flat_map(|d| &d.pools);
+        all.into_iter().find(|p| p.id == *id).map(|p| or(&p.name, "(unnamed)"))
+    }
+
+    /// A VLAN or a subnet by its name.
+    fn network(&self, id: &Id) -> Option<String> {
+        let vlan = self.doc.vlans.get(id.as_str()).map(|v| or(&v.name, &format!("VLAN {}", v.vlan_id)));
+        vlan.or_else(|| {
+            let subnet = self.doc.subnets.get(id.as_str())?;
+            Some(or(subnet.name.as_deref().unwrap_or_default(), &subnet.cidr))
+        })
+    }
+
     fn device_name(&self, id: &Id) -> String {
         match self.doc.devices.get(id.as_str()) {
             Some(d) => or(&d.name, "(unnamed)"),
@@ -583,6 +601,11 @@ fn compare_devices(f: &mut Fields, b: &Device, a: &Device, (old, new): Sides) {
     let (was, is) = (old.place(&b.location_id, &b.location), new.place(&a.location_id, &a.location));
     f.shown("location", "Location", was, is);
     f.opt("managementIp", "Management IP", &b.management_ip, &a.management_ip);
+    f.opt("hostname", "Name in the network", &b.hostname, &a.hostname);
+    f.opt("system", "System", &b.system, &a.system);
+    f.text("hardware", "Inside it", &inside_of(b), &inside_of(a));
+    f.text("pools", "Storage", &pools_of(b), &pools_of(a));
+    f.text("wifi", "Wi-Fi", &wifi_of(b), &wifi_of(a));
     // Absent means active, and feed A, by the format's own rules.
     let status = |d: &Device| d.status.clone().unwrap_or(Lifecycle::Active);
     f.value("status", "Status", Some(status(b)), Some(status(a)));
@@ -611,6 +634,53 @@ fn compare_devices(f: &mut Fields, b: &Device, a: &Device, (old, new): Sides) {
     compare_ports(f, &b.interfaces, &a.interfaces);
 }
 
+fn joined<T>(all: &[T], one: impl Fn(&T) -> String) -> String {
+    all.iter().map(one).collect::<Vec<_>>().join("; ")
+}
+
+fn inside_of(device: &Device) -> String {
+    joined(&device.hardware, Hardware::words)
+}
+
+fn pools_of(device: &Device) -> String {
+    let words = |p: &Pool| {
+        let more =
+            [p.layout.as_deref(), p.size.as_deref()].into_iter().flatten().filter(|t| !t.trim().is_empty());
+        std::iter::once(p.name.as_str()).chain(more).collect::<Vec<_>>().join(", ")
+    };
+    joined(&device.pools, words)
+}
+
+fn wifi_of(device: &Device) -> String {
+    joined(&device.wifi, |w| match w.vlan {
+        Some(vlan) => format!("{} on VLAN {vlan}", w.name),
+        None => w.name.clone(),
+    })
+}
+
+/// What a network may reach, in words. `None` when nobody has said.
+fn reach_of(all: &Option<Vec<MayReach>>, side: &Side) -> Option<String> {
+    let all = all.as_ref()?;
+    if all.is_empty() {
+        return Some("nothing".into());
+    }
+    let one = |own: &MayReach| {
+        let name = match &own.kind {
+            ReachKind::Internet => "the internet".to_owned(),
+            _ => own
+                .to_id
+                .as_ref()
+                .and_then(|id| side.network(id))
+                .unwrap_or_else(|| "something that is gone".into()),
+        };
+        match own.only.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+            Some(only) => format!("{name} ({only})"),
+            None => name,
+        }
+    };
+    Some(all.iter().map(one).collect::<Vec<_>>().join(", "))
+}
+
 fn compare_services(f: &mut Fields, b: &Service, a: &Service, (old, new): Sides) {
     f.text("name", "Name", &b.name, &a.name);
     f.opt("kind", "Kind", &b.kind, &a.kind);
@@ -618,6 +688,14 @@ fn compare_services(f: &mut Fields, b: &Service, a: &Service, (old, new): Sides)
     f.shown("needs", "Needs", old.needs(&b.needs), new.needs(&a.needs));
     f.text("ports", "Ports", &ports_of(b), &ports_of(a));
     f.opt("address", "Address", &b.address, &a.address);
+    f.opt("publicName", "Name for people", &b.public_name, &a.public_name);
+    f.value("reach", "Reached from", b.reach.as_ref(), a.reach.as_ref());
+    let through =
+        |s: &Service, side: &Side| s.through_id.iter().filter_map(|id| side.service(id)).collect::<String>();
+    f.text("through", "Reached through", &through(b, old), &through(a, new));
+    let pool = |s: &Service, side: &Side| s.pool_id.iter().filter_map(|id| side.pool(id)).collect::<String>();
+    f.text("pool", "Is on", &pool(b, old), &pool(a, new));
+    f.opt("size", "Size", &b.size, &a.size);
     f.opt("network", "Network", &b.network, &a.network);
     f.shown("keepers", "Looked after by", old.names_of(&b.keepers), new.names_of(&a.keepers));
     f.opt("data", "Data", &b.data, &a.data);
@@ -732,6 +810,8 @@ fn compare_ports(f: &mut Fields, before: &[Interface], after: &[Interface]) {
         f.opt("speed", "Speed", &b.speed, &a.speed);
         f.opt("module", "Module", &module(b), &module(a));
         f.value("vlan", "VLAN", b.vlan, a.vlan);
+        let tags = |p: &Interface| p.tagged_vlans.iter().map(u16::to_string).collect::<Vec<_>>().join(", ");
+        f.text("taggedVlans", "Tagged VLANs", &tags(b), &tags(a));
         f.opt("ip", "IP", &b.ip, &a.ip);
         f.notes(&b.notes, &a.notes);
         f.0.into_iter().for_each(|change| add(a, change));
@@ -762,22 +842,28 @@ fn compare_links(f: &mut Fields, b: &Link, a: &Link, (old, new): Sides) {
     f.opt("nativeVlan", "Native VLAN", &b.native_vlan, &a.native_vlan);
     f.opt("lacp", "LACP", &b.lacp, &a.lacp);
     f.opt("circuitId", "Circuit ID", &b.circuit_id, &a.circuit_id);
+    let feeds = |l: &Link| l.poe.map(|p| if p { "yes" } else { "no" });
+    f.value("poe", "Power over the cable", feeds(b), feeds(a));
+    f.opt("speedDown", "Speed down", &b.speed_down, &a.speed_down);
+    f.opt("speedUp", "Speed up", &b.speed_up, &a.speed_up);
     f.opt("name", "Name", &b.name, &a.name);
 }
 
-fn compare_subnets(f: &mut Fields, b: &Subnet, a: &Subnet, _: Sides) {
+fn compare_subnets(f: &mut Fields, b: &Subnet, a: &Subnet, (old, new): Sides) {
     f.opt("name", "Name", &b.name, &a.name);
     f.text("cidr", "Range", &b.cidr, &a.cidr);
     f.opt("gateway", "Gateway", &b.gateway, &a.gateway);
     f.value("vlanId", "VLAN", b.vlan_id, a.vlan_id);
     f.opt("zone", "Zone", &b.zone, &a.zone);
+    f.opt("mayReach", "May reach", &reach_of(&b.may_reach, old), &reach_of(&a.may_reach, new));
     f.notes(&b.notes, &a.notes);
 }
 
-fn compare_vlans(f: &mut Fields, b: &Vlan, a: &Vlan, _: Sides) {
+fn compare_vlans(f: &mut Fields, b: &Vlan, a: &Vlan, (old, new): Sides) {
     f.value("vlanId", "VLAN ID", Some(b.vlan_id), Some(a.vlan_id));
     f.text("name", "Name", &b.name, &a.name);
     f.opt("zone", "Zone", &b.zone, &a.zone);
+    f.opt("mayReach", "May reach", &reach_of(&b.may_reach, old), &reach_of(&a.may_reach, new));
     f.notes(&b.notes, &a.notes);
 }
 

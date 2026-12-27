@@ -288,6 +288,21 @@ vocabulary! {
     }
 }
 vocabulary! { Protocol { Tcp = "tcp", Udp = "udp" } }
+vocabulary! {
+    /// What a thing inside a machine is.
+    HardwareKind {
+        Processor = "cpu", Memory = "memory", Disk = "disk", Graphics = "gpu", Network = "network",
+        Board = "board",
+    }
+}
+vocabulary! {
+    /// From where a service can be reached.
+    Reach { Open = "open", Inside = "inside" }
+}
+vocabulary! {
+    /// What a network may reach.
+    ReachKind { Internet = "internet", Vlan = "vlan", Subnet = "subnet" }
+}
 vocabulary! { PersonKind { Person = "person", Team = "team" } }
 vocabulary! { Mark { Bold = "bold", Italic = "italic", Code = "code" } }
 vocabulary! { Align { Left = "left", Center = "center", Right = "right" } }
@@ -378,6 +393,9 @@ pub struct Interface {
     /// The part of the device it belongs to. Since format 10.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part_id: Option<Id>,
+    /// The VLANs that go through it with their tags, besides the one it is in. Since format 13.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tagged_vlans: Vec<u16>,
     #[serde(flatten)]
     pub other: Other,
 }
@@ -427,6 +445,81 @@ impl DevicePart {
     pub fn is_empty(&self) -> bool {
         self.empty == Some(true)
     }
+}
+
+/// A processor, memory, a disk or anything else inside a machine. Since format 13.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Hardware {
+    pub id: Id,
+    pub kind: HardwareKind,
+    /// Which one it is, in somebody's words.
+    #[serde(default)]
+    pub name: String,
+    /// How many there are. Absent means one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count: Option<u32>,
+    /// How much each holds, such as `12 TB`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
+    #[serde(flatten)]
+    pub other: Other,
+}
+
+/// Disks that are used as one, for services that keep data on them. Since format 13.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Pool {
+    pub id: Id,
+    pub name: String,
+    /// How it stands the loss of a disk, such as `RAID 5` or `mirror`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout: Option<String>,
+    /// How much fits on it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
+    #[serde(flatten)]
+    pub other: Other,
+}
+
+/// A Wi-Fi network. Since format 13.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Wifi {
+    pub id: Id,
+    /// The name that is shown to who looks for one.
+    pub name: String,
+    /// The number of the VLAN that who joins it is in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vlan: Option<i64>,
+    /// Those on it do not see each other.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guests: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
+    #[serde(flatten)]
+    pub other: Other,
+}
+
+/// One thing that a network may reach. Since format 13.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MayReach {
+    pub id: Id,
+    pub kind: ReachKind,
+    /// The VLAN or the subnet. The internet has none, and one that is not in the design is
+    /// passed over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_id: Option<Id>,
+    /// Not all of it, but only this, in somebody's words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only: Option<String>,
+    #[serde(flatten)]
+    pub other: Other,
 }
 
 /// The ports and parts of a device, kept under a name to give to others. Since format 10.
@@ -561,6 +654,21 @@ pub struct Device {
     /// How many supplies it can lose. Since format 10.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub redundancy: Option<Redundancy>,
+    /// What it is called in the network, such as `vault.lan`. Since format 13.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hostname: Option<String>,
+    /// What it runs, with the version, such as `OPNsense 26.7`. Since format 13.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system: Option<String>,
+    /// What is inside it and has no place on its front or back. Since format 13.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hardware: Vec<Hardware>,
+    /// Where it keeps data. Since format 13.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pools: Vec<Pool>,
+    /// The Wi-Fi networks it gives. Since format 13.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wifi: Vec<Wifi>,
     #[serde(default)]
     pub interfaces: Vec<Interface>,
     #[serde(flatten)]
@@ -665,6 +773,15 @@ pub struct Link {
     pub lacp: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub circuit_id: Option<String>,
+    /// It gives power to what is at its other end. Since format 13.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub poe: Option<bool>,
+    /// How fast a line from outside brings, and how fast it takes, where the two differ. Since
+    /// format 13.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed_down: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed_up: Option<String>,
     /// Somebody chose to join two ports that take something in between without it. Since
     /// format 10.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -945,6 +1062,9 @@ pub struct Vlan {
     pub zone: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notes: Option<String>,
+    /// What it may reach. Empty means nothing, and absent that nobody has said. Since format 13.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub may_reach: Option<Vec<MayReach>>,
     #[serde(flatten)]
     pub other: Other,
 }
@@ -953,6 +1073,7 @@ pub struct Vlan {
 #[serde(rename_all = "camelCase")]
 pub struct Subnet {
     pub id: Id,
+    /// Empty for a network of which only the name is known, as of a line or a VPN.
     pub cidr: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
@@ -964,6 +1085,9 @@ pub struct Subnet {
     pub zone: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notes: Option<String>,
+    /// What it may reach. Empty means nothing, and absent that nobody has said. Since format 13.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub may_reach: Option<Vec<MayReach>>,
     #[serde(flatten)]
     pub other: Other,
 }
@@ -1175,6 +1299,21 @@ pub struct Service {
     /// How people reach it: a name, an address or a link.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub address: Option<String>,
+    /// The name people type, where `address` is a number. Since format 13.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public_name: Option<String>,
+    /// From where it can be reached. Absent means that nobody has said. Since format 13.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reach: Option<Reach>,
+    /// The service that lets others in to it, such as a proxy. Since format 13.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub through_id: Option<Id>,
+    /// The pool of its machine that a share or a store of data is on, and how large it is.
+    /// Since format 13.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pool_id: Option<Id>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<String>,
     /// The network it is in, in somebody's words.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub network: Option<String>,

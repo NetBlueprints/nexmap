@@ -14,7 +14,9 @@ use nexmap_engine::{
     ip::{Cidr, CidrIndex, parse_host},
     topology::{carries_network, carries_power, display_name},
 };
-use nexmap_model::{Device, DeviceType, Document, Id, Location, PortRef};
+use nexmap_model::{
+    Device, DeviceType, Document, HardwareKind, Id, Link, Location, MayReach, PortRef, ReachKind,
+};
 use nexmap_plan::colour::{ColourBy, Tag, colour_view, vlan_colour};
 use nexmap_rack::{gear::is_power_port, trace::Wiring};
 use nexmap_running::{
@@ -33,6 +35,10 @@ pub struct Net {
     pub number: String,
     pub range: String,
     pub note: String,
+    /// What it may reach, by name. `None` when nobody has said, and empty for nothing.
+    pub may: Option<Vec<String>>,
+    /// Who may reach it. `None` when that is not known of all the others.
+    pub let_in: Option<Vec<String>>,
     /// The place of its colour among those of the app, or the colour somebody gave it.
     pub hue: usize,
     pub own: Option<Rgb>,
@@ -86,6 +92,14 @@ pub struct Gear {
     pub kind: DeviceType,
     pub look: Look,
     pub address: String,
+    /// What it is called in the network.
+    pub host: String,
+    /// What is inside it: what that is, and which.
+    pub inside: Vec<(String, String)>,
+    /// What it keeps data on, by its id: the name, and how large and how safe it is.
+    pub pools: Vec<(Id, String, String)>,
+    /// The Wi-Fi networks it gives, and which network each leads to.
+    pub wifi: Vec<(String, Option<usize>)>,
     /// Who made it, and which one it is.
     pub made: String,
     /// The first lines that somebody wrote about it.
@@ -126,7 +140,7 @@ impl Gear {
 
     /// Has so much in it that it gets a frame of its own.
     pub fn is_big(&self) -> bool {
-        self.services >= 3 && !self.is_net()
+        (self.services >= 3 || !self.pools.is_empty()) && !self.is_net()
     }
 }
 
@@ -137,6 +151,8 @@ pub struct Way {
     pub chain: Vec<usize>,
     /// The first gear that passes the network on.
     pub edges: Vec<usize>,
+    /// How fast it is each way, where the two differ.
+    pub speed: String,
 }
 
 /// What belongs together when a design is told a part at a time: what stands in a place, or where
@@ -279,6 +295,8 @@ struct Nets {
 fn nets(document: &Document) -> Nets {
     let mut all: Vec<Net> = Vec::new();
     let mut by_vlan = HashMap::new();
+    let mut by_id: HashMap<Id, usize> = HashMap::new();
+    let mut rules: Vec<(usize, Option<&Vec<MayReach>>)> = Vec::new();
     let first = |text: Option<&str>| {
         names::short(text.unwrap_or_default().lines().next().unwrap_or_default().trim(), 160)
     };
@@ -294,9 +312,13 @@ fn nets(document: &Document) -> Nets {
             name: if name.is_empty() { format!("VLAN {number}") } else { name },
             range: String::new(),
             note: first(vlan.notes.as_deref()),
+            may: None,
+            let_in: None,
             hue,
             own,
         });
+        by_id.insert(vlan.id.clone(), all.len() - 1);
+        rules.push((all.len() - 1, vlan.may_reach.as_ref()));
     }
     let mut index = Vec::new();
     for subnet in document.subnets.iter() {
@@ -321,17 +343,65 @@ fn nets(document: &Document) -> Nets {
                     number,
                     range: range.clone(),
                     note: first(subnet.notes.as_deref()),
+                    may: None,
+                    let_in: None,
                     hue: all.len(),
                     own: None,
                 });
                 all.len() - 1
             }
         };
+        by_id.insert(subnet.id.clone(), at);
+        rules.push((at, subnet.may_reach.as_ref()));
         if let Some(cidr) = Cidr::parse(&subnet.cidr) {
             index.push((cidr, at));
         }
     }
+    who_reaches_whom(&mut all, &by_id, &rules);
     Nets { all, by_vlan, index }
+}
+
+type Rules<'a> = [(usize, Option<&'a Vec<MayReach>>)];
+
+/// Says for each network what it may reach, and from that who may reach it.
+fn who_reaches_whom(all: &mut [Net], by_id: &HashMap<Id, usize>, rules: &Rules) {
+    if rules.iter().all(|r| r.1.is_none()) {
+        return;
+    }
+    let mut reached: Vec<Vec<String>> = vec![Vec::new(); all.len()];
+    for (from, said) in rules {
+        let Some(said) = said else { continue };
+        let mut out: Vec<String> = Vec::new();
+        let mut outside = Vec::new();
+        for own in said.iter() {
+            let only =
+                own.only.as_deref().map(str::trim).filter(|t| !t.is_empty()).map(|t| names::short(t, 60));
+            if own.kind == ReachKind::Internet {
+                outside.push(only.map_or("Internet".to_owned(), |o| format!("Internet ({o})")));
+                continue;
+            }
+            let Some(to) = own.to_id.as_ref().and_then(|id| by_id.get(id)).copied() else { continue };
+            if to == *from {
+                continue;
+            }
+            let name = all[to].name.clone();
+            out.push(only.as_ref().map_or(name.clone(), |o| format!("{name} ({o})")));
+            let who = all[*from].name.clone();
+            let who = only.map_or(who.clone(), |o| format!("{who} ({o})"));
+            if !reached[to].contains(&who) {
+                reached[to].push(who);
+            }
+        }
+        out.append(&mut outside);
+        all[*from].may.get_or_insert_default().extend(out);
+    }
+    // Who is let in is known when all the others have said where they go.
+    let said: Vec<bool> = all.iter().map(|n| n.may.is_some()).collect();
+    for (i, net) in all.iter_mut().enumerate() {
+        let known = said.iter().enumerate().all(|(k, s)| k == i || *s);
+        let own = std::mem::take(&mut reached[i]);
+        net.let_in = (known || !own.is_empty()).then_some(own);
+    }
 }
 
 impl Facts {
@@ -409,7 +479,13 @@ impl Facts {
                 use nexmap_engine::fit::Connector;
                 ports.push(Port {
                     name: names::short(port.name.trim(), 24),
-                    nets: port.vlan.and_then(|v| by_vlan.get(&v).copied()).into_iter().collect(),
+                    nets: {
+                        let numbers = port.vlan.into_iter().chain(port.tagged_vlans.iter().copied());
+                        let mut all: Vec<usize> = numbers.filter_map(|v| by_vlan.get(&v).copied()).collect();
+                        all.sort_unstable();
+                        all.dedup();
+                        all
+                    },
                     cage: matches!(
                         connector,
                         Connector::Cage(_) | Connector::WideCage(_) | Connector::Fibre(_)
@@ -427,7 +503,26 @@ impl Facts {
                 .map(str::trim)
                 .filter(|t| !t.is_empty())
                 .collect();
+            let some = |text: &Option<String>| names::short(text.as_deref().unwrap_or_default().trim(), 100);
+            let system = some(&device.system);
+            // What has a field of its own is not said again from the notes.
+            let host = some(&device.hostname);
             let notes = device.notes.as_deref().unwrap_or_default().lines().map(str::trim);
+            let notes = notes.filter(|l| *l != host && *l != system);
+            let notes = std::iter::once(system.as_str()).chain(notes);
+            let inside = device
+                .hardware
+                .iter()
+                .map(|h| (part_word(&h.kind).to_owned(), names::short(&h.words(), 120)));
+            let pools = device.pools.iter().map(|p| {
+                let more = [some(&p.layout), some(&p.size)];
+                let more: Vec<String> = more.into_iter().filter(|t| !t.is_empty()).collect();
+                (p.id.clone(), names::short(p.name.trim(), 60), more.join(", "))
+            });
+            let wifi = device.wifi.iter().map(|w| {
+                let net = w.vlan.and_then(|v| by_vlan.get(&u16::try_from(v).ok()?).copied());
+                (names::short(w.name.trim(), 60), net)
+            });
             gear.push(Gear {
                 thing,
                 name: names::short(display_name(device), 80),
@@ -435,6 +530,10 @@ impl Facts {
                 look: look_of(device),
                 address: names::short(&address, 60),
                 made: names::short(&made.join(" "), 80),
+                inside: inside.filter(|h| !h.1.is_empty()).collect(),
+                pools: pools.collect(),
+                wifi: wifi.collect(),
+                host: host.clone(),
                 notes: notes.filter(|l| !l.is_empty()).take(2).map(|l| names::short(l, 120)).collect(),
                 place: place_of(device),
                 nets: own,
@@ -479,6 +578,11 @@ impl Facts {
         };
         facts.one_site();
         facts.find_ways();
+        for way in &mut facts.ways {
+            let id = &facts.gear[way.chain[0]].id;
+            let speeds = document.links.iter().filter(|l| l.touches(id));
+            way.speed = speeds.map(speed_words).find(|t| !t.is_empty()).unwrap_or_default();
+        }
         facts.hang();
         facts.find_batteries(document);
         facts.find_parts(document);
@@ -668,7 +772,7 @@ impl Facts {
                     _ => break next,
                 }
             };
-            self.ways.push(Way { chain, edges });
+            self.ways.push(Way { chain, edges, speed: String::new() });
         }
     }
 
@@ -821,6 +925,29 @@ fn way_up<'a>(document: &'a Document, place: &'a Location) -> Vec<&'a Location> 
     out
 }
 
+/// "1G down, 500M up"
+fn speed_words(link: &Link) -> String {
+    let some = |text: &Option<String>, way: &str| {
+        let text = names::short(text.as_deref().unwrap_or_default().trim(), 30);
+        (!text.is_empty()).then(|| format!("{text} {way}"))
+    };
+    let both = [some(&link.speed_down, "down"), some(&link.speed_up, "up")];
+    both.into_iter().flatten().collect::<Vec<_>>().join(", ")
+}
+
+/// What a thing inside a machine is called.
+pub fn part_word(kind: &HardwareKind) -> &str {
+    match kind {
+        HardwareKind::Processor => "Processor",
+        HardwareKind::Memory => "Memory",
+        HardwareKind::Disk => "Disk",
+        HardwareKind::Graphics => "Graphics",
+        HardwareKind::Network => "Network",
+        HardwareKind::Board => "Board",
+        HardwareKind::Other(_) => "Also",
+    }
+}
+
 /// A port that has no socket to draw: an antenna, or one for a screen or a keyboard.
 fn no_socket(port: &nexmap_model::Interface) -> bool {
     let text = port.kind.as_deref().unwrap_or_default().to_lowercase();
@@ -872,7 +999,12 @@ fn wires(
         }
         let mut nets = tagged(&link.id);
         if nets.is_empty() {
-            nets = [a, b].into_iter().filter_map(port).flat_map(|p| p.nets.clone()).take(1).collect();
+            nets = [a, b]
+                .into_iter()
+                .filter_map(port)
+                .find(|p| !p.nets.is_empty())
+                .map(|p| p.nets.clone())
+                .unwrap_or_default();
         }
         let speed = link.bandwidth.as_deref().and_then(normalize_speed).or_else(|| {
             slower(
@@ -920,7 +1052,8 @@ fn wires(
             wire.ends = if wire.ends[0].0 == a.0 { [a, b] } else { turned };
             continue;
         }
-        let nets = [a, b].into_iter().filter_map(port).flat_map(|p| p.nets.clone()).take(1).collect();
+        let nets = [a, b].into_iter().filter_map(port).find(|p| !p.nets.is_empty());
+        let nets = nets.map(|p| p.nets.clone()).unwrap_or_default();
         let speed = slower(
             speed_of(&circuit.a.device_id, Some(&circuit.a.iface_id)),
             speed_of(&circuit.b.device_id, Some(&circuit.b.iface_id)),

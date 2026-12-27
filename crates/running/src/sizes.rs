@@ -130,6 +130,53 @@ impl Making {
         });
     }
 
+    /// What it is called in the network, and what it runs.
+    fn known(&mut self, id: &Id, hostname: &str, system: &str) {
+        let some = |t: &str| Some(t.to_owned()).filter(|t| !t.is_empty());
+        self.with(id, |d| (d.hostname, d.system) = (some(hostname), some(system)));
+    }
+
+    fn inside(&mut self, id: &Id, all: &[(HardwareKind, u32, &str, &str)]) {
+        self.with(id, |d| {
+            d.hardware.extend(all.iter().map(|(kind, count, name, size)| Hardware {
+                count: Some(*count).filter(|n| *n > 1),
+                size: Some((*size).to_owned()).filter(|s| !s.is_empty()),
+                ..Hardware::new(kind.clone(), *name)
+            }));
+        });
+    }
+
+    fn pool(&mut self, id: &Id, name: &str, layout: &str, size: &str) -> Id {
+        let pool = Pool { layout: Some(layout.into()), size: Some(size.into()), ..Pool::new(name) };
+        let made = pool.id.clone();
+        self.with(id, |d| d.pools.push(pool));
+        made
+    }
+
+    fn wifi(&mut self, id: &Id, all: &[(&str, i64)]) {
+        self.with(id, |d| d.wifi.extend(all.iter().map(|(name, vlan)| Wifi::new(*name, Some(*vlan)))));
+    }
+
+    /// What a network may reach: other VLANs, some of them only in part, and the internet.
+    fn may(&mut self, vlan: i64, all: &[(i64, &str)], internet: bool) {
+        let of = |n: i64| self.doc.vlans.iter().find(|v| v.vlan_id == n).map(|v| v.id.clone());
+        let mut out: Vec<MayReach> = Vec::new();
+        for (to, only) in all {
+            let only = Some((*only).to_owned()).filter(|o| !o.is_empty());
+            out.push(MayReach { only, ..MayReach::new(ReachKind::Vlan, of(*to)) });
+        }
+        out.extend(internet.then(|| MayReach::new(ReachKind::Internet, None)));
+        if let Some(id) = of(vlan) {
+            self.doc.vlans.update(id.as_str(), |v| v.may_reach = Some(out));
+        }
+    }
+
+    fn serve(&mut self, service: &Target, change: impl FnOnce(&mut Service)) {
+        if let Some(id) = service.service_id() {
+            self.doc.services.update(id.as_str(), change);
+        }
+    }
+
     fn plug(&mut self, device: &Id, into: &Id, outlet: &str) {
         let outlet_id = self.port(into, outlet);
         self.doc.plugs.insert(Plug { outlet_id, ..Plug::new(device.clone(), Some(into.clone())) });
@@ -187,6 +234,7 @@ pub fn home() -> Document {
     m.ports(&ont, "LAN", 1, "RJ45", "1G");
     let router = m.device(Router, "Router", "192.168.8.1");
     m.made(&router, "", "", "Wi-Fi router", "In the hall cupboard");
+    m.with(&router, |d| d.wifi.push(Wifi::new("Fern", None)));
     m.ports(&router, "WAN", 1, "RJ45", "1G");
     m.ports(&router, "", 4, "RJ45", "1G");
     m.cable((&line, ""), (&ont, ""), "", "");
@@ -279,16 +327,25 @@ pub fn lab() -> Document {
     m.net(10, "MGMT", "10.40.10.0/24", "Switch, Wi-Fi and hosts");
     m.net(20, "HOME", "10.40.20.0/24", "Our own devices");
     m.net(30, "SERVERS", "10.40.30.0/24", "What we run for ourselves");
-    m.net(40, "THINGS", "10.40.40.0/24", "Lamps and sensors, no internet");
-    m.net(50, "GUESTS", "10.40.50.0/24", "Only to the internet");
+    m.net(40, "THINGS", "10.40.40.0/24", "Lamps and sensors");
+    m.net(50, "GUESTS", "10.40.50.0/24", "Visitors");
+    m.may(10, &[], true);
+    m.may(20, &[(10, ""), (30, ""), (40, "")], true);
+    m.may(30, &[(40, "Home Assistant")], true);
+    m.may(40, &[], false);
+    m.may(50, &[], true);
     let attic = m.place("Attic", LocationKind::Room, None);
     let line = m.device(Isp, "Internet", "");
     m.made(&line, "", "", "", "Fibre, address changes");
     let ont = m.device(Ont, "Fibre box", "");
     m.ports(&ont, "LAN", 1, "RJ45", "2.5G");
-    m.cable((&line, ""), (&ont, ""), "1G", "");
+    let id = m.cable((&line, ""), (&ont, ""), "1G", "");
+    m.change(&id, |l| (l.speed_down, l.speed_up) = (Some("1G".into()), Some("500M".into())));
     let wall = m.device(Firewall, "gate", "10.40.10.1");
-    m.made(&wall, "", "", "router and firewall", "gate.lab.example\nOPNsense 26.7");
+    m.made(&wall, "", "", "router and firewall", "");
+    m.known(&wall, "gate.lab.example", "OPNsense 26.7");
+    use HardwareKind::{Disk, Graphics, Memory, Network, Processor};
+    m.inside(&wall, &[(Processor, 1, "4 cores", ""), (Memory, 1, "", "16 GB"), (Disk, 1, "", "256 GB")]);
     for name in ["WAN", "LAN 1", "LAN 2", "OPT"] {
         m.ports(&wall, name, 1, "RJ45", "2.5G");
     }
@@ -303,7 +360,9 @@ pub fn lab() -> Document {
         m.change(&id, |l| l.lacp = Some("LACP".into()));
     }
     let desk = m.device(EndUser, "study", "10.40.20.15");
-    m.made(&desk, "", "", "workstation", "Fedora");
+    m.made(&desk, "", "", "workstation", "");
+    m.known(&desk, "study.lab.example", "Fedora 43");
+    m.inside(&desk, &[(Processor, 1, "8 cores", ""), (Memory, 1, "", "32 GB")]);
     m.cable((&switch, "3"), (&desk, ""), "2.5G", "20");
     let dock = m.device(Laptop, "work laptop", "");
     m.cable((&switch, "4"), (&dock, ""), "1G", "20");
@@ -314,12 +373,27 @@ pub fn lab() -> Document {
     let wifi = m.device(AccessPoint, "landing-ap", "10.40.10.3");
     let id = m.cable((&switch, "6"), (&wifi, ""), "2.5G", "10, 20, 40, 50");
     m.change(&id, |l| l.link_type = Some("PoE+".into()));
+    m.wifi(&wifi, &[("Attic", 20), ("Attic things", 40), ("Attic guests", 50)]);
     let host = m.device(Server, "ridge", "10.40.10.20");
-    m.made(&host, "", "Small server, 64 GB", "host", "ridge.lab.example\nProxmox VE 9");
+    m.made(&host, "", "Small server", "host", "");
+    m.known(&host, "ridge.lab.example", "Proxmox VE 9");
+    m.inside(
+        &host,
+        &[
+            (Processor, 1, "14 cores, 20 threads", ""),
+            (Memory, 2, "DDR5", "32 GB"),
+            (Graphics, 1, "In the processor, for films", ""),
+            (Network, 2, "SFP+", "10G"),
+            (Disk, 2, "NVMe, mirrored", "2 TB"),
+        ],
+    );
     m.ports(&host, "SFP+", 1, "SFP+", "10G");
     m.cable((&switch, "SFP+1"), (&host, "SFP+"), "10G", "10, 20, 30, 40");
     let store = m.device(Nas, "cellar", "10.40.30.5");
-    m.made(&store, "", "Four disks, one may fail", "NAS", "cellar.lab.example");
+    m.made(&store, "", "", "NAS", "");
+    m.known(&store, "cellar.lab.example", "TrueNAS 25.10");
+    m.inside(&store, &[(Processor, 1, "4 cores", ""), (Memory, 1, "ECC", "32 GB"), (Disk, 4, "", "12 TB")]);
+    let pool = m.pool(&store, "Tank", "RAID-Z1", "33 TB");
     m.ports(&store, "SFP+", 1, "SFP+", "10G");
     m.cable((&switch, "SFP+2"), (&store, "SFP+"), "10G", "30");
     let ups = m.device(Ups, "ups", "");
@@ -337,7 +411,10 @@ pub fn lab() -> Document {
     let nas = m.service("System", "truenas", &on(&store), &[]);
     let films = m.service("films", "nfs-server", &nas, &[]);
     let pictures = m.service("pictures", "nfs-server", &nas, &[]);
-    m.service("papers", "samba", &nas, &[]);
+    let papers = m.service("papers", "samba", &nas, &[]);
+    for share in [&films, &pictures, &papers] {
+        m.serve(share, |s| s.pool_id = Some(pool.clone()));
+    }
     let away = m.service("Copies elsewhere", "backblaze-b2", &Target::internet(), &[]);
     let copies = m.service("Nightly copies", "restic", &nas, &[&away]);
     m.says(&copies, "", "Every night at two");
@@ -356,12 +433,25 @@ pub fn lab() -> Document {
     let edge = box_(&mut m, 200);
     let proxy = m.service("Caddy", "caddy", &edge, &[]);
     m.says(&proxy, "", "Every name comes in here");
+    m.serve(&proxy, |s| {
+        s.reach = Some(Reach::Open);
+        s.ports.push(ServicePort::new(443, Protocol::Tcp));
+    });
+    let door = proxy.service_id().cloned();
+    let reached = |m: &mut Making, service: &Target, open: bool| {
+        m.serve(service, |s| {
+            s.reach = Some(if open { Reach::Open } else { Reach::Inside });
+            s.through_id = door.clone().filter(|_| open);
+        });
+    };
     let sign = m.service("Sign-in", "authelia", &edge, &[&proxy]);
     m.says(&sign, "in.lab.example", "");
+    reached(&mut m, &sign, true);
     let base = box_(&mut m, 202);
     let figures = m.service("InfluxDB", "influxdb", &base, &[]);
     let charts = m.service("Grafana", "grafana", &base, &[&proxy, &figures]);
     m.says(&charts, "charts.lab.example", "");
+    reached(&mut m, &charts, true);
     let all: [(&str, &str, &str, Option<&Target>); 13] = [
         ("Jellyfin", "jellyfin", "films", Some(&films)),
         ("Sonarr", "sonarr", "series", Some(&films)),
@@ -370,7 +460,7 @@ pub fn lab() -> Document {
         ("Immich", "immich", "photos", Some(&pictures)),
         ("Nextcloud", "nextcloud", "cloud", None),
         ("Vaultwarden", "vaultwarden", "keys", None),
-        ("Paperless-ngx", "paperless-ngx", "papers", None),
+        ("Paperless-ngx", "paperless-ngx", "scans", Some(&papers)),
         ("Mealie", "mealie", "kitchen", None),
         ("Forgejo", "forgejo", "code", None),
         ("Uptime Kuma", "uptime-kuma", "status", None),
@@ -382,6 +472,7 @@ pub fn lab() -> Document {
         let needs: Vec<&Target> = std::iter::once(&proxy).chain(more).collect();
         let made = m.service(name, kind, &own, &needs);
         m.says(&made, &format!("{host}.lab.example"), "");
+        reached(&mut m, &made, !matches!(kind, "sonarr" | "radarr" | "paperless-ngx" | "mealie"));
     }
     let desk = m.service("CT 101", "container", &pve, &[]);
     m.says(&desk, "10.40.10.6", "");

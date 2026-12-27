@@ -34,6 +34,8 @@ pub struct Lay<'a> {
     pub groups: Vec<Vec<usize>>,
     /// Services take a line each.
     pub tight: bool,
+    /// Each says one thing beside its name, and not two.
+    pub short: bool,
     /// Only what a whole design needs to be understood.
     pub brief: bool,
     pub places_differ: bool,
@@ -59,6 +61,8 @@ pub struct Lay<'a> {
     pub spread: bool,
     /// What is counted together is named one by one, with its address.
     pub roomy: bool,
+    /// Services that let others in from outside.
+    pub doors: HashSet<usize>,
     /// Batteries that stand in a frame already.
     pub placed: HashSet<usize>,
     /// Kept free at the top right of the first page.
@@ -124,6 +128,7 @@ impl<'a> Lay<'a> {
             f,
             groups: Vec::new(),
             tight: false,
+            short: false,
             brief: false,
             places_differ: used.len() > 1,
             page_of: HashMap::new(),
@@ -136,6 +141,7 @@ impl<'a> Lay<'a> {
             told: false,
             elsewhere_told: false,
             bands: f.bands.iter().copied().collect(),
+            doors: doors(f),
             spread: false,
             roomy: false,
             placed: HashSet::new(),
@@ -195,6 +201,21 @@ impl<'a> Lay<'a> {
                     full[i] = true;
                 } else {
                     heights[i] = lower;
+                }
+            }
+            // Two or three are tried every way, as what one gives up another may use better.
+            if (2..=3).contains(&row.len()) {
+                let all: Vec<Vec<f64>> =
+                    (0..row.len()).map(|i| (1..=7).map(|c| height(i, c)).collect()).collect();
+                let mut best = (heights.iter().copied().fold(0., f64::max), columns.iter().sum::<usize>());
+                for n in 0..7usize.pow(row.len() as u32) {
+                    let own: Vec<usize> = (0..row.len()).map(|i| n / 7usize.pow(i as u32) % 7 + 1).collect();
+                    let tall = own.iter().zip(&all).map(|(c, h)| h[c - 1]).fold(0., f64::max);
+                    let many = own.iter().sum::<usize>();
+                    // Only for a card that is clearly lower, or as low with less.
+                    if wide(&own) <= room && (tall < best.0 - 14. || tall <= best.0 && many < best.1) {
+                        (best, columns) = ((tall, many), own);
+                    }
                 }
             }
             let spare = (room - wide(&columns)).max(0.);
@@ -414,6 +435,8 @@ impl<'a> Lay<'a> {
         }
         add(machines, "device", "devices");
         add(services, "service", "services");
+        let open = (0..f.design.things.len()).filter(|t| self.is_open(*t) == Some(true)).count();
+        add(open, "open to the internet", "open to the internet");
         add(people as usize, "person", "people");
         let fed: HashSet<usize> = f.batteries.iter().flat_map(|b| b.feeds.iter().map(|f| f.0)).collect();
         add(fed.len(), "is on a UPS", "are on a UPS");
@@ -450,9 +473,12 @@ impl<'a> Lay<'a> {
         let most = ((w + APART) / (176. + APART)).floor().max(1.) as usize;
         let columns = if count <= most { count } else { most.min(count.div_ceil(2).max(2)) };
         let cw = (w + APART) / columns as f64 - APART;
-        let notes = f.nets.iter().any(|n| !n.note.is_empty());
+        let rules = f.nets.iter().any(|n| n.may.is_some());
+        // Where the networks say what they may reach, their notes mostly say it again.
+        let notes = !rules && f.nets.iter().any(|n| !n.note.is_empty());
         let ranges = f.nets.iter().any(|n| !n.range.is_empty() && n.range != n.name);
-        let h = 27. + if ranges { 14. } else { 0. } + if notes { 13. } else { 0. };
+        let h =
+            27. + if ranges { 14. } else { 0. } + if notes { 13. } else { 0. } + if rules { 31. } else { 0. };
         for (i, net) in f.nets.iter().enumerate() {
             let (x, y) = ((i % columns) as f64 * (cw + APART), (i / columns) as f64 * (h + APART));
             b.card(rect(x, y, cw, h), None);
@@ -467,10 +493,148 @@ impl<'a> Lay<'a> {
                 b.text(x + 10., at, range, cw - 20., CODE, None);
                 at += 13.;
             }
-            b.text(x + 10., at, &net.note, cw - 20., QUIET, None);
+            if notes {
+                b.text(x + 10., at, &net.note, cw - 20., QUIET, None);
+            }
+            if rules {
+                at += 2.;
+                let none = "nobody";
+                self.names_beside(&mut b, "may reach", &net.may, "nothing", (x + 10., at, cw - 20.));
+                self.names_beside(&mut b, "let in", &net.let_in, none, (x + 10., at + 15., cw - 20.));
+            }
         }
         b.h = count.div_ceil(columns) as f64 * (h + APART) - APART;
         b
+    }
+
+    /// What a network may reach, each name on a ground of its own, as many as go.
+    fn names_beside(
+        &self,
+        b: &mut Block,
+        title: &str,
+        names: &Option<Vec<String>>,
+        none: &str,
+        (x, y, w): (f64, f64, f64),
+    ) {
+        b.text(x, y, title, 54., QUIET, None);
+        let end = x + w;
+        let mut x = x + 54.;
+        let Some(names) = names else {
+            b.text(x, y, "not written down", end - x, QUIET, None);
+            return;
+        };
+        if names.is_empty() {
+            b.text(x + 3., y, none, end - x, BODY, None);
+        }
+        for (n, name) in names.iter().enumerate() {
+            let wide = BODY.width(name) + 8.;
+            let left = names.len() - n;
+            let after = if left > 1 { 22. } else { 0. };
+            if x + wide + after > end && n > 0 {
+                b.text(x, y, &format!("+{left}"), 22., QUIET, None);
+                break;
+            }
+            let wide = wide.min(end - x - after);
+            b.fill(rect(x, y - 9.5, wide, 12.5), 3., Tone::Wash, None);
+            b.text(x + 4., y, name, wide - 6., BODY, None);
+            x += wide + 4.;
+        }
+    }
+
+    /// What somebody outside can reach, where anybody has said so.
+    fn outsiders(&self, w: f64) -> Block {
+        let f = self.f;
+        let design = &f.design;
+        let mut b = Block::sized(w, 0.);
+        let all: Vec<usize> = (0..design.things.len())
+            .filter(|t| design.things[*t].is == Is::Service && design.things[*t].folded.is_none())
+            .collect();
+        let of = |open: Option<bool>| all.iter().copied().filter(move |t| self.is_open(*t) == open);
+        let open: Vec<usize> = of(Some(true)).collect();
+        let inside = of(Some(false)).count();
+        if open.is_empty() && inside == 0 {
+            return b;
+        }
+        b.eyebrow(0., 9., "What outsiders can reach", w);
+        let mut y = 26.;
+        // Those that let others in, with what is behind each.
+        let mut doors: Vec<(usize, Vec<usize>)> = Vec::new();
+        let mut alone: Vec<usize> = Vec::new();
+        for t in &open {
+            match self.door_of(*t) {
+                Some(door) => match doors.iter_mut().find(|d| d.0 == door) {
+                    Some(d) => d.1.push(*t),
+                    None => doors.push((door, vec![*t])),
+                },
+                None => alone.push(*t),
+            }
+        }
+        let named = |t: usize| {
+            let on = design.above(t).first().map(|h| names::short(&design.things[*h].name, 40));
+            let ports = self.ports_of(t);
+            let begin = if ports.is_empty() { String::new() } else { format!("{ports} to ") };
+            format!("{begin}{}{}", self.name(t), on.map(|o| format!(", {o}")).unwrap_or_default())
+        };
+        for (door, behind) in doors.iter().take(3) {
+            y += b.lines((0., y), &named(*door), w, 2, NAME, Some(*door)) - 0.5;
+            let count = behind.iter().filter(|t| *t != door).count();
+            if count > 0 {
+                let words = format!("and from there {} marked", names::plural(count, "service"));
+                let used = b.text(0., y, &words, w - 40., QUIET, None);
+                super::machine::chip(&mut b, used + 5., y, true);
+                y += 13.5;
+            }
+        }
+        // A door is told with what is behind it.
+        alone.retain(|t| doors.iter().all(|d| d.0 != *t));
+        for t in alone.iter().take(4) {
+            y += b.lines((0., y), &named(*t), w, 2, NAME, Some(*t)) - 0.5;
+        }
+        let more = doors.len().saturating_sub(3) + alone.len().saturating_sub(4);
+        if more > 0 {
+            b.text(0., y, &format!("and {more} more"), w, QUIET, None);
+            y += 13.;
+        }
+        if open.is_empty() {
+            b.text(0., y, "Nothing, as far as is written down.", w, BODY, None);
+            y += 13.;
+        }
+        if inside > 0 {
+            let used = b.text(0., y, "Marked", w, QUIET, None);
+            super::machine::chip(&mut b, used + 5., y, false);
+            let used = used + 5. + super::machine::chip_width("inside") + 5.;
+            b.text(used, y, "only from inside", w - used, QUIET, None);
+            y += 13.;
+        }
+        let doors: Vec<usize> = doors.iter().map(|d| d.0).collect();
+        let left = of(None).filter(|t| !doors.contains(t)).count();
+        if left > 0 {
+            b.text(0., y, &format!("Of {left} others it is not written down."), w, QUIET, None);
+            y += 13.;
+        }
+        b.h = y - 6.;
+        b
+    }
+
+    /// The service that lets others in to this one.
+    fn door_of(&self, thing: usize) -> Option<usize> {
+        let design = &self.f.design;
+        let services = &design.document.as_ref()?.services;
+        let own = services.get(design.things[thing].key.service()?.as_str())?;
+        design.at(&Key::Service(own.through_id.clone()?))
+    }
+
+    /// "443/tcp"
+    fn ports_of(&self, thing: usize) -> String {
+        let design = &self.f.design;
+        let document = design.document.as_ref();
+        let own = document.and_then(|d| d.services.get(design.things[thing].key.service()?.as_str()));
+        let one = |p: &nexmap_model::ServicePort| {
+            let protocol = p.protocol.as_ref().map_or("tcp", |p| p.as_str());
+            Some(format!("{}/{}", p.port?, names::short(protocol, 8)))
+        };
+        let all: Vec<String> = own.iter().flat_map(|s| &s.ports).filter_map(one).take(3).collect();
+        all.join(", ")
     }
 
     /// The way in: each line, and what stands between it and the first gear of one's own. The
@@ -496,7 +660,8 @@ impl<'a> Lay<'a> {
                 let last = i + 1 == steps;
                 let room = if last { w - 76. - used } else { w - 62. - used };
                 let role = b.text(56. + used + 6., y + 18., role, room, QUIET, None);
-                let told: Vec<&str> = [own.made.as_str(), own.address.as_str()]
+                let speed = if i == 0 { way.speed.as_str() } else { "" };
+                let told: Vec<&str> = [own.made.as_str(), own.address.as_str(), speed]
                     .into_iter()
                     .chain(own.notes.iter().map(String::as_str))
                     .filter(|t| !t.is_empty())
@@ -617,6 +782,14 @@ impl<'a> Lay<'a> {
             row(&mut b, &mut y, "Over the air", &|b, y| {
                 b.line(pt(2., y - 7.), pt(2., y + 7.), 1.6, Tone::Cable, true, None);
             });
+        }
+        if (0..f.design.things.len()).any(|t| self.is_open(t) == Some(true)) {
+            row(&mut b, &mut y, "Reached from the internet", &|b, y| {
+                super::machine::chip(b, 0., y + 3., true)
+            });
+        }
+        if (0..f.design.things.len()).any(|t| self.is_open(t) == Some(false)) {
+            row(&mut b, &mut y, "Only from inside", &|b, y| super::machine::chip(b, 0., y + 3., false));
         }
         let ended = (0..f.gear.len()).filter(|g| f.gear[*g].is_big()).find_map(|g| {
             let sections = self.sections(f.gear[g].thing?);
@@ -943,6 +1116,7 @@ impl<'a> Lay<'a> {
         } else {
             266.
         };
+        let outsiders = self.outsiders(left);
         let gap = if has_left { 18. } else { 0. };
         let (x, main) = (MARGIN + left + gap, inner - left - gap);
         let top = y;
@@ -984,6 +1158,15 @@ impl<'a> Lay<'a> {
                 let way = self.way_in(left, beside, gap);
                 let h = way.h;
                 page.put(way, MARGIN, y - 2.);
+                y += h + 10.;
+            }
+            if outsiders.h > 0. {
+                if y > top {
+                    page.rule(MARGIN, y - 4., left);
+                    y += 8.;
+                }
+                let h = outsiders.h;
+                page.put(outsiders, MARGIN, y - 2.);
                 y += h + 10.;
             }
             let read = if legend.h > 0. { legend.h + 22. } else { 0. };
@@ -1050,6 +1233,12 @@ impl<'a> Lay<'a> {
         out
     }
 
+    fn address_columns(w: f64) -> (usize, f64) {
+        const APART: f64 = 26.;
+        let columns = (((w + APART) / (250. + APART)).floor() as usize).max(1);
+        (columns, (w + APART) / columns as f64 - APART)
+    }
+
     /// A page of addresses, in as many columns as go.
     fn address_pages(&self, (w, h): (f64, f64), o: &SheetOptions) -> Vec<Block> {
         let all = self.addresses();
@@ -1057,8 +1246,7 @@ impl<'a> Lay<'a> {
         let top = MARGIN + 44.;
         let rows = ((h - top - MARGIN - FOOT) / LINE).floor().max(1.) as usize;
         const APART: f64 = 26.;
-        let columns = (((inner + APART) / (250. + APART)).floor() as usize).max(1);
-        let cw = (inner + APART) / columns as f64 - APART;
+        let (columns, cw) = Self::address_columns(inner);
         let mut out = Vec::new();
         for page in all.chunks(rows * columns) {
             let mut b = Block::sized(w, h);
@@ -1091,6 +1279,12 @@ impl<'a> Lay<'a> {
         }
         b.rule(MARGIN, MARGIN + 24., w);
     }
+}
+
+fn doors(f: &Facts) -> HashSet<usize> {
+    let services = f.design.document.iter().flat_map(|d| d.services.iter());
+    let through = services.filter_map(|s| s.through_id.clone());
+    through.filter_map(|id| f.design.at(&Key::Service(id))).collect()
 }
 
 fn plain(s: Style) -> Style {
@@ -1380,12 +1574,20 @@ impl Lay<'_> {
             let first = self.overview((w, h), o, tolls, (&tiles, index));
             let mut sources = Vec::new();
             let drafts = self.drafts(inner, room, first.pages.len(), &mut sources);
-            let list = if self.told { Vec::new() } else { self.address_pages((w, h), o) };
+            let mut list = if self.told { Vec::new() } else { self.address_pages((w, h), o) };
+            // On the last page, where that has room for all of them.
+            let (columns, cw) = Self::address_columns(inner);
+            let all = self.addresses();
+            let high = 34. + all.len().div_ceil(columns) as f64 * LINE;
+            let joined = list.len() == 1 && drafts.last().is_some_and(|d| d.used + high <= room);
+            if joined {
+                list.clear();
+            }
             let titles = self.titles(&drafts);
             let before = (std::mem::take(&mut tiles), index, shown);
             shown = (first.pages.len(), drafts.len());
             tiles = self.tiles_of(&drafts, &titles, shown.0);
-            index = (!list.is_empty()).then_some(shown.0 + drafts.len());
+            index = (joined || !list.is_empty()).then_some(shown.0 + drafts.len() - usize::from(joined));
             self.page_of.clear();
             self.page_of.extend(self.whole.iter().map(|h| (*h, 0)));
             for (n, draft) in drafts.iter().enumerate() {
@@ -1396,7 +1598,19 @@ impl Lay<'_> {
             }
             // Where a page has room to spare, its type grows.
             let mut out: Vec<(Block, f64)> = Vec::new();
-            for (draft, title) in drafts.into_iter().zip(&titles) {
+            let last = drafts.len();
+            for (n, (draft, title)) in drafts.into_iter().zip(&titles).enumerate() {
+                if joined && n + 1 == last {
+                    let y = TOP + draft.used + 8.;
+                    let mut page = self.page_of_stands(draft.stands, title, (w, h), o);
+                    let y = y.max(page.marks.iter().map(|m| m.shape.bottom()).fold(0., f64::max) + 14.);
+                    page.eyebrow(MARGIN, y + 9., "Find an address", inner);
+                    for (c, some) in all.chunks(all.len().div_ceil(columns)).enumerate() {
+                        self.index_lines(&mut page, some, MARGIN + c as f64 * (cw + 26.), y + 18., cw);
+                    }
+                    out.push((page, 1.));
+                    continue;
+                }
                 let mut scales = SCALES[..LARGER.end].iter().filter(|_| draft.used < room * 0.8);
                 let found = scales.find_map(|s| {
                     let page = (w / s - 2. * MARGIN, h / s - MARGIN - FOOT - TOP);
@@ -1996,6 +2210,13 @@ impl Lay<'_> {
             let way = self.way_in(left, beside, gap);
             left_end = top + way.h + 12.;
             page.put(way, MARGIN, top - 2.);
+            let outsiders = self.outsiders(left);
+            if outsiders.h > 0. && left_end + outsiders.h < bottom {
+                let high = outsiders.h;
+                page.rule(MARGIN, left_end - 4., left);
+                page.put(outsiders, MARGIN, left_end + 6.);
+                left_end += high + 18.;
+            }
             let legend = self.legend(left);
             if legend.h > 0. && left_end + legend.h < bottom {
                 let high = legend.h;
@@ -2146,14 +2367,15 @@ pub fn lay(f: &Facts, paper: (f64, f64), o: &SheetOptions, tolls: &Tolls, logo: 
         // With all that is known of each service, or with a line for it, before there is more
         // than one page.
         let mut way = (Pairs::No, Dense::Each);
-        for (tight, pairs, from) in [
-            (false, Pairs::No, Dense::Each),
-            (false, Pairs::Whole, Dense::Each),
-            (false, Pairs::Tight, Dense::Each),
-            (true, Pairs::Tight, Dense::Each),
-            (true, Pairs::Tight, Dense::Kind),
+        for (short, tight, pairs, from) in [
+            (false, false, Pairs::No, Dense::Each),
+            (false, false, Pairs::Whole, Dense::Each),
+            (false, false, Pairs::Tight, Dense::Each),
+            (true, false, Pairs::Tight, Dense::Each),
+            (true, true, Pairs::Tight, Dense::Each),
+            (true, true, Pairs::Tight, Dense::Kind),
         ] {
-            (lay.tight, way) = (tight, (pairs, from));
+            (lay.short, lay.tight, way) = (short, tight, (pairs, from));
             found = at(&mut lay, 1., way);
             if found.is_some() {
                 break;
@@ -2162,7 +2384,7 @@ pub fn lay(f: &Facts, paper: (f64, f64), o: &SheetOptions, tolls: &Tolls, logo: 
         if let Some((_, whole, _)) = found {
             // As large as it goes with as much on it as in the least type.
             let least = lay.used.clone();
-            let full = !lay.tight && way.0 != Pairs::Tight;
+            let full = !lay.short && way.0 != Pairs::Tight;
             let ways = if full { vec![(Pairs::No, way.1), (Pairs::Whole, way.1)] } else { vec![] };
             let larger = SCALES[..SCALES.len() - 1].iter().find_map(|scale| {
                 ways.iter().find_map(|way| {
@@ -2205,7 +2427,7 @@ pub fn lay(f: &Facts, paper: (f64, f64), o: &SheetOptions, tolls: &Tolls, logo: 
             }
         }
         None => {
-            lay.tight = false;
+            (lay.short, lay.tight) = (false, false);
             pages = lay.several(paper, o, tolls);
         }
     }

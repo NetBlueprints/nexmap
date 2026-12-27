@@ -49,6 +49,7 @@ fn port(device: &str, n: usize) -> Interface {
         notes: text("Patched through"),
         module: text("10gbase-sr"),
         part_id: Some(id(format!("{device}-part-ports"))),
+        tagged_vlans: vec![20, 30],
         other: unknown("port"),
     }
 }
@@ -103,6 +104,11 @@ fn service(name: &str, runs_on: Vec<Target>, status: Lifecycle) -> Service {
             })
             .collect(),
         address: text("https://host.example.net"),
+        public_name: text("host.example.com"),
+        reach: turn(Reach::ALL, name.len()),
+        through_id: Some(id("service-host")),
+        pool_id: Some(id("device-server-pool")),
+        size: text("2 TB"),
         network: text("Behind the proxy"),
         subnet_id: Some(id("subnet-192.0.2.0/24")),
         keepers: vec![id("person-team")],
@@ -119,6 +125,21 @@ fn service(name: &str, runs_on: Vec<Target>, status: Lifecycle) -> Service {
         order: Some(2.),
         other: unknown("service"),
     }
+}
+
+fn may_reach(of: &str) -> Option<Vec<MayReach>> {
+    let one = |kind: &ReachKind| MayReach {
+        id: id(format!("{of}-may-{kind}")),
+        kind: kind.clone(),
+        to_id: match kind {
+            ReachKind::Vlan => Some(id("vlan-20")),
+            ReachKind::Subnet => Some(id("subnet-192.0.2.0/24")),
+            _ => None,
+        },
+        only: text("Printing"),
+        other: unknown("may reach"),
+    };
+    Some(ReachKind::ALL.iter().map(one).collect())
 }
 
 fn part(device: &str, n: usize, kind: &PartKind) -> DevicePart {
@@ -193,6 +214,36 @@ fn device(n: usize, device_type: DeviceType) -> Device {
         group_id: Some(id("group-1")),
         parts: PartKind::ALL.iter().enumerate().map(|(n, kind)| part(&name, n, kind)).collect(),
         redundancy: turn(Redundancy::ALL, n),
+        hostname: text("kestrel.example.net"),
+        system: text("KestrelOS 4.2"),
+        hardware: HardwareKind::ALL
+            .iter()
+            .map(|kind| Hardware {
+                id: id(format!("{name}-{kind}")),
+                kind: kind.clone(),
+                name: "K-9000".to_owned(),
+                count: Some(2),
+                size: text("48 GB"),
+                notes: text("Two slots are free"),
+                other: unknown("hardware"),
+            })
+            .collect(),
+        pools: vec![Pool {
+            id: id(format!("{name}-pool")),
+            name: "Volume 1".to_owned(),
+            layout: text("RAID 5"),
+            size: text("33 TB"),
+            notes: text("One disk may fail"),
+            other: unknown("pool"),
+        }],
+        wifi: vec![Wifi {
+            id: id(format!("{name}-wifi")),
+            name: "Harbour guests".to_owned(),
+            vlan: Some(20),
+            guests: Some(true),
+            notes: text("Changes every month"),
+            other: unknown("wifi"),
+        }],
         interfaces: vec![port(&name, 0), port(&name, 1)],
         other: unknown("device"),
     }
@@ -226,6 +277,9 @@ fn link(n: usize, from: &Device, to: &Device) -> Link {
         native_vlan: text("10"),
         lacp: text("active"),
         circuit_id: text("CIRCUIT-0042"),
+        poe: Some(true),
+        speed_down: text("1G"),
+        speed_up: text("500M"),
         as_is: Some(true),
         other: unknown("link"),
     }
@@ -343,6 +397,7 @@ pub fn maximal(name: &str) -> Document {
             color: text("#a78bfa"),
             zone: text("trusted"),
             notes: text("Every floor"),
+            may_reach: may_reach(name),
             other: unknown("vlan"),
         })
         .into_iter()
@@ -356,6 +411,7 @@ pub fn maximal(name: &str) -> Document {
             vlan_id: Some(10),
             zone: text("trusted"),
             notes: text("Leased by DHCP"),
+            may_reach: may_reach(cidr),
             other: unknown("subnet"),
         })
         .into_iter()

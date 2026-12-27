@@ -270,6 +270,7 @@ pub fn redact(doc: &Document, options: RedactOptions) -> Redacted {
                 // Only one of our own, and never somebody's words.
                 module: p.module.as_deref().and_then(Module::find).map(|m| m.key.to_owned()),
                 part_id: part(&p.part_id),
+                tagged_vlans: p.tagged_vlans.clone(),
                 other: Other::new(),
             })
             .collect();
@@ -277,6 +278,18 @@ pub fn redact(doc: &Document, options: RedactOptions) -> Redacted {
             let text = text.as_deref().filter(|_| options.keep_hardware)?.trim();
             (!text.is_empty()).then(|| text.chars().take(80).collect())
         };
+        // What is inside goes with the makers. The rest of what a machine says about itself is
+        // names, and what a network may reach is nobody else's business.
+        let inside = d.hardware.iter().filter(|_| options.keep_hardware).filter_map(|h| {
+            Some(Hardware {
+                count: h.count,
+                size: hardware(&h.size),
+                ..Hardware::new(
+                    known(&h.kind, HardwareKind::ALL)?,
+                    hardware(&Some(h.name.clone())).unwrap_or_default(),
+                )
+            })
+        });
         out.devices.insert(Device {
             id: ids.add(&d.id),
             name,
@@ -330,6 +343,7 @@ pub fn redact(doc: &Document, options: RedactOptions) -> Redacted {
                 })
                 .collect(),
             redundancy: d.redundancy.as_ref().and_then(|v| known(v, Redundancy::ALL)),
+            hardware: inside.collect(),
             interfaces,
             ..Device::new(device_type, d.x, d.y, layer(&ids, &d.layer_id))
         });
@@ -361,6 +375,9 @@ pub fn redact(doc: &Document, options: RedactOptions) -> Redacted {
             vlan: keep(&l.vlan, is_vlan_list),
             native_vlan: keep(&l.native_vlan, is_vlan_list),
             lacp: keep(&l.lacp, is_channel),
+            poe: l.poe,
+            speed_down: keep(&l.speed_down, is_speed),
+            speed_up: keep(&l.speed_up, is_speed),
             as_is: l.as_is,
             ..Link::new(source, target, layer(&ids, &l.layer_id))
         });
@@ -565,7 +582,10 @@ mod tests {
             "fill": "~f", "rackId": "~rack", "ru": 3, "mount": "~m", "side": "~s", "bay": "~b",
             "rackAccessory": "~ra", "topologyRole": "~tr", "airflow": "~a", "powerFeed": "~pf",
             "status": "~st", "serial": "~sn", "assetTag": "~at", "owner": "~o",
-            "warrantyExpiry": "~2031", "groupId": "~g",
+            "warrantyExpiry": "~2031", "groupId": "~g", "hostname": "~h", "system": "~s",
+            "hardware": [{ "id": "~hw", "kind": "~cpu", "name": "~cpu", "size": "~s", "notes": "~n" }],
+            "pools": [{ "id": "~pool", "name": "~pool", "layout": "~l", "size": "~s", "notes": "~n" }],
+            "wifi": [{ "id": "~w", "name": "~wifi", "vlan": 10, "notes": "~n" }],
             "interfaces": [
                 { "id": "~if1", "name": "Gi0/1", "kind": "~k", "speed": "~10G", "vlan": 10,
                     "side": "~s", "throughTo": "~if2", "ip": "10.20.30.4/24", "notes": "~n" },
@@ -579,7 +599,8 @@ mod tests {
         "sourceIfaceId": "~if1", "targetIfaceId": "~if3", "sourceInterface": "~p",
         "targetInterface": "~p", "linkType": "~t", "bandwidth": "10G", "mode": "~m",
         "layerId": "~layer", "arrow": "~a", "style": "~s", "color": "~c", "routing": "~r",
-        "vlan": "~10,20", "nativeVlan": "~1", "lacp": "~po", "circuitId": "~c" }],
+        "vlan": "~10,20", "nativeVlan": "~1", "lacp": "~po", "circuitId": "~c", "poe": true,
+        "speedDown": "~1G", "speedUp": "~1G" }],
     "objects": [
         { "id": "~n", "kind": "text", "x": 0, "y": 0, "width": 9, "height": 9, "layerId": "~layer",
             "blocks": [{ "kind": "paragraph", "spans": [{ "text": "~note" }] }] },
@@ -592,7 +613,7 @@ mod tests {
             "layerId": "~layer", "href": "~data:image/png;base64," }
     ],
     "vlans": [{ "id": "~v", "vlanId": 10, "name": "~v", "color": "~c", "zone": "~z",
-        "notes": "~n" }],
+        "notes": "~n", "mayReach": [{ "id": "~m", "kind": "~vlan", "toId": "~v", "only": "~o" }] }],
     "subnets": [
         { "id": "~s", "cidr": "10.20.30.0/24", "name": "~s", "gateway": "10.20.30.1", "vlanId": 10,
             "zone": "~z", "notes": "~n" },

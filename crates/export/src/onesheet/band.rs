@@ -712,6 +712,8 @@ impl Lay<'_> {
                 b.text_end(w - 12., 18., &self.place_of(host), w * 0.3, QUIET, None);
             }
             self.known(&mut b, Some(host), 92., 50., room);
+            let inside: Vec<&str> = own.inside.iter().map(|h| h.1.as_str()).collect();
+            b.text(92., 76., &inside.join(" \u{b7} "), room, BODY, None);
             y = head;
             if !services.is_empty() {
                 y = y.max(self.beside_head(&mut b, &services, 92. + room + 16., w - 12.) + 8.);
@@ -803,6 +805,10 @@ impl Lay<'_> {
         let used = b.text(96., line, &own.name, room, BIG, thing);
         b.text(96. + used + 7., line, &own.role, room - used - 7., QUIET, None);
         self.known(&mut b, Some(host), 96., line + 16., room);
+        if !low {
+            let inside: Vec<&str> = own.inside.iter().map(|h| h.1.as_str()).collect();
+            b.text(96., line + 44., &inside.join(" \u{b7} "), room, BODY, None);
+        }
         let left = 96. + room + 14.;
         for port in 0..count {
             let x = left + (port as f64 + 0.5) * step;
@@ -867,6 +873,8 @@ impl Lay<'_> {
         let own = &self.f.gear[gear];
         let used = b.text(x, y, &own.address, room, CODE, None);
         let x = if used > 0. { x + used + 10. } else { x };
+        let host = b.text(x, y, &own.host, room - used - 10., DIM, None);
+        let (x, used) = if host > 0. { (x + host + 10., used + host + 10.) } else { (x, used) };
         let words: Vec<&str> = [own.made.as_str()]
             .into_iter()
             .chain(own.notes.iter().map(String::as_str))
@@ -951,7 +959,7 @@ impl Lay<'_> {
         // The networks it is in, where its cable does not say.
         let wires = own.up.as_ref().map(|u| u.1.as_slice()).unwrap_or_default();
         y += 10.;
-        y += b.lines((8., y), &own.name, room, 5, NAME, me) - 1.;
+        y += b.lines((8., y), &own.name, room, 6, NAME, me) - 1.;
         if own.role.to_lowercase() != own.name.to_lowercase() {
             b.text(8., y, &own.role, room, QUIET, None);
             y += 12.5;
@@ -959,12 +967,35 @@ impl Lay<'_> {
         if b.text(8., y, &own.address, room, CODE, None) > 0. {
             y += 12.5;
         }
+        if b.text(8., y, &own.host, room, DIM, None) > 0. {
+            y += 12.5;
+        }
+        // What is inside it, as short as it goes.
+        if !own.inside.is_empty() {
+            let words: Vec<&str> = own.inside.iter().map(|h| h.1.as_str()).collect();
+            y += b.lines((8., y), &words.join(" \u{b7} "), room, 3, QUIET, None);
+        }
+        for (name, net) in own.wifi.iter().take(5) {
+            let net_name = net.map(|n| f.nets[n].name.as_str()).unwrap_or_default();
+            b.mark(
+                Shape::Dot { at: pt(11., y - 3.5), r: 3., tone: net.map_or(Tone::Cable, Tone::Net) },
+                None,
+            );
+            let wide =
+                if net_name.eq_ignore_ascii_case(name) { 0. } else { QUIET.width(net_name).min(room * 0.45) };
+            b.text(18., y, name, room - 14. - wide, BODY, None);
+            if wide > 0. {
+                b.text_end(w - 8., y, net_name, wide + 2., QUIET, None);
+            }
+            y += 13.;
+        }
         for (n, note) in own.notes.iter().enumerate() {
             let mono = note.contains('.') && !note.contains(' ');
             let most = if n == 0 { 2 } else { 1 };
             y += b.lines((8., y), note, room, most, if mono { DIM } else { QUIET }, None);
         }
-        if !own.made.is_empty() && !own.name.contains(&own.made) {
+        // "Kestrel K-9" says no more than a name "K-9" does.
+        if !own.made.is_empty() && !own.name.contains(&own.made) && !own.made.ends_with(&own.name) {
             y += b.lines((8., y), &own.made, room, 2, QUIET, None);
         }
         if wires.iter().any(|w| f.wires[*w].power) {

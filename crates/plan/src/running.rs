@@ -70,7 +70,8 @@ impl ServiceClip {
             copy.id = new_ids.get(&original.id).cloned().unwrap_or_default();
             copy.name = next_free_name(&original.name, &mut taken);
             // These belong to the one it was.
-            (copy.address, copy.device_id) = (None, None);
+            (copy.address, copy.public_name, copy.device_id) = (None, None, None);
+            let through = copy.through_id.take().map(|id| new_ids.get(&id).cloned().unwrap_or(id));
             copy.picture_id = original.picture_id.clone().filter(own);
             copy.suggested.retain(|field| field != "address");
             let follow = |targets: &mut Vec<Target>| {
@@ -90,6 +91,11 @@ impl ServiceClip {
                 Some(to) if chosen && !inside => copy.runs_on = vec![to.clone()],
                 _ => follow(&mut copy.runs_on),
             }
+            // Another copy of the proxy, or the one that is in the design.
+            let is_there = |id: &Id| doc.services.contains(id.as_str()) || new_ids.values().any(|n| n == id);
+            copy.through_id = through.filter(is_there);
+            let has_pool = |id: &Id| doc.devices.iter().any(|d| d.pools.iter().any(|p| p.id == *id));
+            copy.pool_id = copy.pool_id.filter(has_pool);
             follow(&mut copy.data_on);
             follow(&mut copy.backup_to);
             copy.needs.retain_mut(|need| {
