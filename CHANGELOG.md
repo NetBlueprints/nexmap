@@ -17,9 +17,16 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   pixels go into the project: no notes, places or scripts.
 - The preview of an install packet and of a rack drawing as PDF shows the page as it will be.
 
+- **You see where things come from and go**, in a tenth to a third of a second. What you add
+  settles into its place, what you delete fades, and Undo fades it in again or lets it glide back.
+  A link that you draw shows which device it will join. Gear sits down on its rails, and shakes
+  once when there is no room. The mark slides from one tab or choice to the next, and dialogs
+  come from nearby. A path that you check is followed from end to end, and figures count to their
+  new value. What you do counts at once, also in the middle of it.
 - **Choose how much moves** under **Settings**, **Sound and motion**: **Follow my system**, **Full**,
   **Subtle**, which only fades, or **Off**, where nothing fades, moves or blinks. A small example
-  shows the difference, and **Turn motion on or off** is a command. What you chose before stays:
+  shows the difference, and **Turn motion on or off** is a command. If your computer asks for less
+  motion, the first start asks how much you want. What you chose before stays:
   **Allow** is now called **Full**, and **Reduce** is called **Subtle**.
 
 ### Fixed

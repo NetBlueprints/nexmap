@@ -911,3 +911,35 @@ fn links_straight_up_and_across_show_at_every_zoom(cx: &mut TestAppContext) {
         }
     }
 }
+
+#[gpui_kit::test]
+fn a_device_can_be_pressed_and_dragged_while_undo_still_brings_it_back(cx: &mut TestAppContext) {
+    let (bench, cx) = bench(design(), cx);
+    let session = session_of(&bench, cx);
+    session.update(cx, |s, cx| {
+        s.edit("Move", cx, |d| {
+            d.devices.update("a", |d| d.y = 150.);
+        })
+    });
+    settle(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(false));
+    session.update(cx, |s, cx| s.undo(cx));
+    cx.run_until_parked();
+    let asked = cx.update(|window, cx| window.simulate_next_frame(cx));
+    assert!(asked > 0, "its picture is on the way");
+    let y = |session: &Entity<Session>, cx: &mut VisualTestContext| {
+        session.read_with(cx, |s, _| s.document().devices.get("a").unwrap().y)
+    };
+    assert_eq!(y(&session, cx), 0., "and the design is not");
+    let at = position(&bench, "a", cx);
+    drag(cx, at, point(at.x, at.y - px(120.)));
+    cx.simulate_mouse_up(point(at.x, at.y - px(120.)), MouseButton::Left, Modifiers::default());
+    settle(cx);
+    assert_eq!(selected(&session, cx), HashSet::from(["a".into()]));
+    assert!(y(&session, cx) < -20.);
+    // In the middle of a glide, saving would see the design as it is.
+    session.update(cx, |s, cx| s.undo(cx));
+    cx.executor().advance_clock(std::time::Duration::from_millis(60));
+    settle(cx);
+    assert_eq!(y(&session, cx), 0.);
+}

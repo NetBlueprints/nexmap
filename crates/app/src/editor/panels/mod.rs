@@ -36,7 +36,11 @@ use super::{
     session::{Event, Session},
     spots::Spot,
 };
-use crate::{assets::icon, theme::MONO};
+use crate::{
+    assets::icon,
+    motion::{Mark, MarkLook},
+    theme::MONO,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
@@ -230,7 +234,7 @@ impl Panel {
         let route = self.analysis.read(cx).path.clone().filter(|_| self.is_open(Tab::Path));
         self.canvas.update(cx, |canvas, cx| {
             if canvas.route.as_ref().map(Rc::as_ptr) != route.as_ref().map(Rc::as_ptr) {
-                canvas.route = route;
+                canvas.show_route(route, cx);
                 cx.notify();
             }
         });
@@ -409,6 +413,7 @@ impl Panel {
         // A design without racks has nothing to say about them until someone asks.
         let racks = !self.session.read(cx).document().racks.is_empty() || self.tab == Tab::Racks;
         let shown = Tab::ALL.into_iter().filter(|tab| *tab != Tab::Racks || racks);
+        let mark = Mark::new("mark");
         let tabs = shown.map(|tab| {
             let on = self.is_open(tab);
             let count = self.count(tab, cx).map(|(n, worst)| {
@@ -436,7 +441,7 @@ impl Panel {
                 .border_color(transparent_black())
                 .hover(|el| el.text_color(ink))
                 .focus_visible(|el| el.border_color(ring))
-                .when(on, |el| el.child(div().absolute().top(px(-1.)).left_0().right_0().h(px(2.)).bg(ink)))
+                .children(on.then(|| mark.here(tab.label()).top(px(-1.)).left_0().right_0().h(px(2.))))
                 .child(tab.label())
                 .children(count)
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -465,6 +470,7 @@ impl Panel {
                     .min_w_0()
                     .h_full()
                     .overflow_x_scroll()
+                    .child(mark.under(MarkLook::line(ink)))
                     .children(tabs.collect::<Vec<_>>()),
             )
             .when(filters, |el| {

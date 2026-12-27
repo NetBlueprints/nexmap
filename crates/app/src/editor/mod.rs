@@ -16,6 +16,7 @@ mod inspector;
 mod lesson;
 mod library;
 mod menus;
+mod moves;
 pub(crate) mod notes;
 mod paint;
 mod panels;

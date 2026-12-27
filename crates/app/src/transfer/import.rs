@@ -32,7 +32,9 @@ use crate::{
     assets::icon,
     audio::{self, Sound},
     editor::{self, Event, Notice, Session},
-    motion, settings,
+    motion,
+    motion::{Mark, MarkLook},
+    settings,
     theme::Signal,
     ui::{Tone, eyebrow},
     ways,
@@ -1327,6 +1329,8 @@ impl ImportWindow {
             (Show::Only(Group::Changed), "Changed", review.count(Group::Changed)),
             (Show::Only(Group::Conflict), "Conflicts", review.count(Group::Conflict)),
         ];
+        let mark = Mark::new("mark");
+        let look = MarkLook { corners: px(4.), ..MarkLook::line(theme.muted) };
         let tabs = groups.into_iter().map(|(show, name, many)| {
             let on = self.show == show;
             div()
@@ -1347,9 +1351,10 @@ impl ImportWindow {
                 .cursor_pointer()
                 .text_sm()
                 .text_color(if on { theme.foreground } else { theme.muted_foreground })
-                .when(on, |el| el.bg(theme.muted).font_weight(FontWeight::MEDIUM))
+                .when(on, |el| el.font_weight(FontWeight::MEDIUM))
                 .hover(|el| el.text_color(theme.foreground))
                 .focus_visible(|el| el.border_color(theme.ring))
+                .children(on.then(|| mark.here(name)))
                 .child(name)
                 .child(mono(many.to_string()).text_color(theme.muted_foreground))
                 .on_click(cx.listener(move |this, _, _, cx| this.show_only(show, cx)))
@@ -1372,7 +1377,15 @@ impl ImportWindow {
             .px_3()
             .border_b_1()
             .border_color(theme.border)
-            .child(div().id("import-groups").role(Role::TabList).flex().gap_1().children(tabs))
+            .child(
+                div()
+                    .id("import-groups")
+                    .role(Role::TabList)
+                    .flex()
+                    .gap_1()
+                    .child(mark.under(look))
+                    .children(tabs),
+            )
             .child(div().flex_1())
             .child(
                 Button::new("import-all")

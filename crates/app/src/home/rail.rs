@@ -17,7 +17,7 @@ use super::{
     },
     view::{DragLabel, Dragged, DraggedFolder, Home, Load, Page},
 };
-use crate::{assets::icon, intro::Look, theme::Signal, ui::eyebrow};
+use crate::{assets::icon, intro::Look, motion::Mark, theme::Signal, ui::eyebrow};
 
 /// What a tag's colour is called, in the order of the kit's series.
 const COLOURS: [&str; 8] = ["Blue", "Orange", "Green", "Amber", "Pink", "Forest", "Violet", "Red"];
@@ -523,6 +523,7 @@ impl Home {
     }
 
     fn render_looks(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let mark = Mark::new("mark");
         let looks = [
             ("look-light", Icon::ThemeLight, "Light", Look::Light),
             ("look-dark", Icon::ThemeDark, "Dark", Look::Dark),
@@ -537,13 +538,13 @@ impl Home {
             .border_t_1()
             .border_color(cx.theme().sidebar_border)
             .child(
-                super::pieces::segments(cx)
+                super::pieces::segments(&mark, cx)
                     .flex_1()
                     .id("looks")
                     .role(gpui_kit::Role::RadioGroup)
                     .aria_label("Theme")
                     .children(looks.map(|(id, glyph, label, look)| {
-                        segment(id, label, self.look == look, cx)
+                        segment(id, label, self.look == look, &mark, cx)
                             .flex_1()
                             .child(icon(glyph).size(px(14.)))
                             .tooltip(tip(label))

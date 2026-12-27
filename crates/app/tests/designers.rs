@@ -289,9 +289,10 @@ fn an_empty_library_offers_both_designers(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_first_start_asks_too(cx: &mut TestAppContext) {
     let (bench, cx) = open_as(cx, false, |_| {});
-    // Motion is reduced, so the questions are there at once: what, and where. A press on an
-    // answer goes on.
+    // Motion is reduced, so the questions are there at once: what, where, and how much may
+    // move. A press on an answer goes on.
     click(cx, "intro-option-1");
+    button(cx, "intro-next");
     button(cx, "intro-next");
     assert_eq!(bench.showing(cx), Some(Side::Racks));
     let made = bench.document(cx);

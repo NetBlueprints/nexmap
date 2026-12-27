@@ -13,7 +13,7 @@ use nexmap_model::Id;
 
 use crate::{
     assets::icon,
-    motion::{Beat, MotionExt as _},
+    motion::{Beat, Mark, MarkLook, MotionExt as _, ticks},
     theme::{MONO, Signal},
     ui::{Tone, eyebrow},
 };
@@ -208,10 +208,15 @@ pub fn tick(id: SharedString, title: &str, done: bool, cx: &App) -> Stateful<Div
         .rounded_full()
         .border_1()
         .border_color(if done { good } else { ink.opacity(0.7) })
-        .when(done, |el| el.bg(good).text_color(cx.theme().popover))
-        .when(!done, |el| el.text_color(good.opacity(0.)).hover(|s| s.border_color(good).text_color(good)))
+        .when(done, |el| el.bg(good))
+        .when(!done, |el| {
+            // What a press would do shows under the pointer.
+            el.text_color(good.opacity(0.))
+                .hover(|s| s.border_color(good).text_color(good))
+                .child(icon(Icon::Check).size(px(12.)).absolute())
+        })
         .focus_visible(|s| focus_ring(s, cx))
-        .child(icon(Icon::Check).size(px(12.)))
+        .child(ticks("tick", done, cx.theme().popover, 12.))
 }
 
 /// The square tick that selects a project.
@@ -223,17 +228,19 @@ pub fn select_box(on: bool, cx: &App) -> Div {
         .justify_center()
         .rounded(px(3.))
         .border_1()
-        .when(on, |el| {
-            el.bg(cx.theme().primary)
-                .border_color(cx.theme().primary)
-                .text_color(cx.theme().primary_foreground)
-                .child(icon(Icon::Check).size(px(12.)))
-        })
+        .when(on, |el| el.bg(cx.theme().primary).border_color(cx.theme().primary))
         .when(!on, |el| el.bg(cx.theme().popover).border_color(cx.theme().input))
+        .child(ticks("tick", on, cx.theme().primary_foreground, 12.))
 }
 
-/// A row of choices where one is always chosen.
-pub fn segments(cx: &App) -> Div {
+/// The ground of the choice that is on.
+fn chosen_look(cx: &App) -> MarkLook {
+    let ground = if cx.theme().is_dark() { rgb(0x333333).into() } else { cx.theme().popover };
+    MarkLook { ground, edge: cx.theme().border, corners: px(3.) }
+}
+
+/// A row of choices where one is always chosen. The mark goes to each [`segment`] too.
+pub fn segments(mark: &Mark, cx: &App) -> Div {
     div()
         .flex()
         .flex_none()
@@ -242,6 +249,7 @@ pub fn segments(cx: &App) -> Div {
         .border_1()
         .border_color(cx.theme().border)
         .bg(cx.theme().muted)
+        .child(mark.under(chosen_look(cx)))
 }
 
 /// One of the choices in [`segments`].
@@ -249,10 +257,12 @@ pub fn segment(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
     chosen: bool,
+    mark: &Mark,
     cx: &App,
 ) -> Stateful<Div> {
     let id = id.into();
     let selector = id.to_string();
+    let here = chosen.then(|| mark.here(&id));
     div()
         .id(id)
         .debug_selector(move || selector)
@@ -272,14 +282,13 @@ pub fn segment(
         .font_weight(FontWeight::MEDIUM)
         .map(|el| {
             if chosen {
-                el.bg(if cx.theme().is_dark() { rgb(0x333333).into() } else { cx.theme().popover })
-                    .border_color(cx.theme().border)
-                    .text_color(cx.theme().foreground)
+                el.text_color(cx.theme().foreground)
             } else {
                 el.text_color(cx.theme().muted_foreground).hover(|s| s.text_color(cx.theme().foreground))
             }
         })
         .focus_visible(|s| focus_ring(s, cx))
+        .children(here)
 }
 
 /// A long list with a scrollbar over its edge.

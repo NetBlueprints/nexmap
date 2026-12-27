@@ -39,6 +39,7 @@ use super::{
     paint::{Ghost, Lit, Traced},
     rooms::{Later, Renaming},
     schedules::Table,
+    slides::Slides,
 };
 use crate::{
     audio::{self, Sound},
@@ -284,6 +285,8 @@ pub struct RackDesigner {
     pub(super) asking: Option<super::between::Asking>,
     pub(super) trace: Option<(Rc<Traced>, Readout, Instant)>,
     pub(super) failure: Option<(Feed, Instant)>,
+    /// Gear on the last bit of its way.
+    pub(super) slides: Slides,
     pub(super) lens: Lens,
     pub(super) names: bool,
     pub(super) cables: bool,
@@ -413,6 +416,7 @@ impl RackDesigner {
             asking: None,
             trace: None,
             failure: None,
+            slides: Slides::default(),
             lens: Lens::Material,
             names: true,
             cables: true,
@@ -501,7 +505,11 @@ impl RackDesigner {
         let before = self.floor.racks.clone();
         let areas: Vec<_> = self.floor.row.areas.iter().map(|a| a.place.clone()).collect();
         self.shown = self.keep_shown(&areas, self.session.read(cx).document());
-        self.floor = Rc::new(self.arrange(cx));
+        let floor = Rc::new(self.arrange(cx));
+        if !self.space.on {
+            self.slides.follow(&self.floor, &floor, self.side, cx.background_executor().now());
+        }
+        self.floor = floor;
         let there = |id: &Id| self.floor.document.racks.contains(id.as_str());
         self.picked.retain(there);
         self.faces.borrow_mut().tidy(&self.floor.document);
@@ -1118,10 +1126,12 @@ impl RackDesigner {
         let Some(ghost) = placing.ghosts.first().cloned() else { return false };
         if !ghost.fits {
             let why = ghost.reason.clone().unwrap_or_else(|| ghost.label.clone());
+            self.slides.refuse(placing.ghosts, cx.background_executor().now());
             self.refuse(why, cx);
             return false;
         }
         let Some(rack) = self.floor.racks.get(ghost.rack).cloned() else { return false };
+        self.slides.put_down = true;
         let done = match &placing.what {
             What::Gear(gear) => self.attempt(&format!("Add {}", gear.label.to_lowercase()), cx, |d| {
                 mount_new(d, gear, rack.as_str(), &ghost.slot)
@@ -1132,6 +1142,7 @@ impl RackDesigner {
                     d.rack_id.as_ref() == Some(&rack) && Slot::of(d) == ghost.slot && d.ru.is_some()
                 });
                 if same {
+                    self.slides.put_down = false;
                     return false;
                 }
                 self.attempt("Move", cx, |d| {
@@ -1139,7 +1150,10 @@ impl RackDesigner {
                 })
             }
         };
-        let Some(id) = done else { return false };
+        let Some(id) = done else {
+            self.slides.put_down = false;
+            return false;
+        };
         audio::play(Sound::Place, cx);
         if matches!(placing.what, What::Gear(_)) {
             self.edited(cx);

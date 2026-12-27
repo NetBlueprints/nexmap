@@ -15,6 +15,7 @@ use nexmap_update::notes::Block;
 use super::{News, draw_news, news_since, of};
 use crate::{
     home::pieces::{icon_button, mark_tile, mono, segment, segments},
+    motion::Mark,
     overlay::{self, Dismissed},
     tour::{self, Tour},
 };
@@ -80,20 +81,21 @@ impl WhatsNew {
         }
     }
 
-    fn render_tabs(&self, cx: &mut Context<Self>) -> Option<Div> {
+    fn render_tabs(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         if self.parts.iter().any(Vec::is_empty) {
             return None;
         }
+        let mark = Mark::new("mark");
         let tab = |at: usize, id: &'static str, name: &str, cx: &mut Context<Self>| {
             let items = self.parts[at].iter().flat_map(|n| &n.blocks);
             let count = items.filter(|b| matches!(b, Block::Item(_))).count();
-            segment(id, format!("{name}, {count}"), self.at == at, cx)
+            segment(id, format!("{name}, {count}"), self.at == at, &mark, cx)
                 .px_3()
                 .child(name.to_owned())
                 .child(div().opacity(0.6).child(count.to_string()))
                 .on_click(cx.listener(move |this, _, _, cx| this.choose(at, cx)))
         };
-        Some(segments(cx).child(tab(0, "whats-new-new", "New", cx)).child(tab(
+        Some(segments(&mark, cx).id("whats-new-tabs").child(tab(0, "whats-new-new", "New", cx)).child(tab(
             1,
             "whats-new-fixed",
             "Fixed",

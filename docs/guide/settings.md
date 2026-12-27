@@ -52,6 +52,14 @@ If you use a mouse with a wheel, **Zooms** may suit you better.
 | **Volume** | 0% to 100% | Let go of the slider to hear it. |
 | **Motion** | Follow my system, Full, Subtle, Off | How much moves on its way. The small example beside it shows the difference: press it to see it again. **Turn motion on or off** is a command too. |
 
+Some of what you will see with **Full**:
+
+- A device you add settles into its place, and one you delete fades. **Undo** and **Tidy up** let devices glide with their links. More than 300 at once are simply there.
+- While you draw a link, a ring closes round the device it will join. A [path](health-and-tests.md) is followed from its start to its end.
+- Gear sits down on its rails and its ears light up. Gear with no room shakes once, and the reason is there in words.
+- The mark slides to the tab or the choice you take, ticks are drawn, and dialogs come from nearby.
+- A figure that changes in front of you, such as **Soundness** or the power of a rack, counts to its new value.
+
 Motion shows where something came from or went. It never makes you wait: what you do counts at once, also while something is still moving, and only the picture follows.
 
 | Motion | What you see |

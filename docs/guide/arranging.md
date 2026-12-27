@@ -94,6 +94,6 @@ New things go on the first layer that is shown and not locked. A design always h
 
 ## Undo
 
-**Undo** is <kbd>Ctrl</kbd>+<kbd>Z</kbd>. **Redo** is <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> or <kbd>Ctrl</kbd>+<kbd>Y</kbd>. Everything you change in a design can be undone, up to 500 steps, also after you save. For anything older, see [Versions](versions.md).
+**Undo** is <kbd>Ctrl</kbd>+<kbd>Z</kbd>. **Redo** is <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> or <kbd>Ctrl</kbd>+<kbd>Y</kbd>. Everything you change in a design can be undone, up to 500 steps, also after you save. For anything older, see [Versions](versions.md). What comes back fades in at its place, and what was moved glides back, so you see what **Undo** did. [Motion](settings.md#sound-and-motion) in the settings has less of that, or none.
 
 Moving the view, zooming and colouring change nothing in the design, so there is nothing to undo.

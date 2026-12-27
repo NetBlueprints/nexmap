@@ -217,7 +217,8 @@ fn any_part_of_the_list_does_for_the_step_that_asks_for_one(cx: &mut TestAppCont
 #[gpui_kit::test]
 fn someone_new_is_shown_round_once(cx: &mut TestAppContext) {
     let (bench, cx) = open_as(cx, true, |_| {});
-    press(cx, "enter enter");
+    // The third is how much may move, as motion is reduced here.
+    press(cx, "enter enter enter");
     assert!(bench.card(cx).is_none(), "the design comes first");
     wait(cx, 1_000);
     assert_eq!(bench.card(cx).unwrap().read_with(cx, |c, _| c.tour().key), DIAGRAM.key);
@@ -265,7 +266,8 @@ fn a_file_from_elsewhere_opens_without_a_tour(cx: &mut TestAppContext) {
     std::fs::write(&path, nexmap_model::to_json(&templates::build("small-office").unwrap()).unwrap())
         .unwrap();
     cx.update(|window, cx| bench.shell.update(cx, |s, cx| s.open_from_system(vec![path], window, cx)));
-    press(cx, "enter enter");
+    // The third is how much may move, as motion is reduced here.
+    press(cx, "enter enter enter");
     settle(cx);
     wait(cx, 3_000);
     assert!(bench.shell.read_with(cx, |s, _| s.is_open()) && bench.card(cx).is_none());

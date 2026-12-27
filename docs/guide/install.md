@@ -102,6 +102,6 @@ Click an answer, or choose it with the arrow keys and press <kbd>Enter</kbd>. Th
 
 A moment later a [short tour](help.md#take-the-tour) begins. It never gets in the way, and <kbd>Esc</kbd> ends it.
 
-The opening makes no sound. If your computer asks for less motion, or has no graphics card, the first question is there at once. NexMap is light or dark as your computer is. You can change that in [Settings](settings.md), give the name that goes on your exports, and see the opening again.
+The opening makes no sound. If your computer asks for less motion, or has no graphics card, the first question is there at once. If it asks for less motion, the last question is how much may move. NexMap is light or dark as your computer is. You can change that in [Settings](settings.md), give the name that goes on your exports, and see the opening again.
 
 Next: [Make your first project](getting-started.md).

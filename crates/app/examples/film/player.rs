@@ -202,6 +202,12 @@ impl Player {
         Ok(player)
     }
 
+    /// How much moves in the app. It is all of it, unless said otherwise.
+    #[allow(dead_code)]
+    pub fn set_motion(&mut self, motion: settings::Motion) {
+        self.cx.update(|cx| settings::change(cx, |s| s.motion = motion));
+    }
+
     /// Plays a film. Without a viewer it goes by at once, and only what it does is left.
     pub fn play(&mut self, film: &Film, mut viewer: Option<&mut Viewer>) -> Result<Made, Error> {
         self.made = Made::default();

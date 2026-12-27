@@ -258,7 +258,12 @@ impl Shell {
         let events = cx.subscribe_in(&intro, window, |this, _, Finished(choices), window, cx| {
             // The look follows the system and there is no name until the person says so in
             // the settings.
-            settings::change(cx, |s| s.tours.clear());
+            settings::change(cx, |s| {
+                s.tours.clear();
+                if choices.motion != settings::Motion::System {
+                    s.motion = choices.motion;
+                }
+            });
             if let Some(store) = Store::global(cx) {
                 let (name, look) = settings::with(cx, |s| (s.name.clone(), s.look.word()));
                 let profile = json!({

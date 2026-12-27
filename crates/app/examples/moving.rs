@@ -1,7 +1,7 @@
 //! Times the diagram while things move: a design of 2,000 devices and 4,000 links, seen
 //! whole and from close by. Each case makes one change and then draws the frames after it.
 //!
-//! `cargo run -p nexmap-app --profile film --features frames --example moving`
+//! `cargo run -p nexmap-app --profile film --features frames --example moving -- [off]`
 
 use std::{
     collections::HashSet,
@@ -13,6 +13,7 @@ use gpui_kit::{component::ThemeMode, platform::current_headless_renderer, *};
 use nexmap_app::{
     assets::Assets,
     editor::{self, Session, Viewport, Workbench},
+    settings::{self, Motion},
     theme,
 };
 use nexmap_model::{Device, DeviceType, Document, Id, Link, Point as Place};
@@ -70,6 +71,7 @@ const CASES: [(&str, Change); 8] = [
 ];
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let motion = if std::env::args().any(|a| a == "off") { Motion::Off } else { Motion::Full };
     for (seen, close) in [("whole", false), ("close by", true)] {
         for (name, change) in CASES {
             let text = Arc::new(gpui_renderer_wgpu::CosmicTextSystem::new(theme::SANS));
@@ -79,6 +81,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 init(cx);
                 theme::init(ThemeMode::Dark, cx);
                 editor::init(cx);
+                settings::change(cx, |s| s.motion = motion);
             });
             let session = cx.new(|_| Session::new(design()));
             let mut bench = None;
@@ -112,7 +115,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             let start = Instant::now();
-            session.update(&mut cx, |session, cx| change(session, cx));
+            session.update(&mut cx, change);
             let made = start.elapsed();
             let mut times = Vec::with_capacity(FRAMES);
             for _ in 0..FRAMES {

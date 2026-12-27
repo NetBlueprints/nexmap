@@ -29,6 +29,7 @@ use super::{
 };
 use crate::{
     assets::icon,
+    motion::Mark,
     theme::Signal,
     ui::{Tone, eyebrow},
 };
@@ -193,6 +194,7 @@ impl Home {
                     )
                 })
             });
+        let mark = Mark::new("mark");
         let layouts = [
             ("layout-grid", Icon::Grid, "Covers", Layout::Grid),
             ("layout-table", Icon::Table, "Table", Layout::Table),
@@ -230,15 +232,21 @@ impl Home {
             })
             .child(div().flex_1())
             .child(by_order)
-            .child(segments(cx).id("layouts").role(gpui_kit::Role::RadioGroup).aria_label("Layout").children(
-                layouts.map(|(id, glyph, label, layout)| {
-                    segment(id, label, self.layout == layout, cx)
-                        .w(px(32.))
-                        .child(icon(glyph).size(px(15.)))
-                        .tooltip(tip(label))
-                        .on_click(cx.listener(move |this, _, window, cx| this.set_layout(layout, window, cx)))
-                }),
-            ))
+            .child(
+                segments(&mark, cx)
+                    .id("layouts")
+                    .role(gpui_kit::Role::RadioGroup)
+                    .aria_label("Layout")
+                    .children(layouts.map(|(id, glyph, label, layout)| {
+                        segment(id, label, self.layout == layout, &mark, cx)
+                            .w(px(32.))
+                            .child(icon(glyph).size(px(15.)))
+                            .tooltip(tip(label))
+                            .on_click(
+                                cx.listener(move |this, _, window, cx| this.set_layout(layout, window, cx)),
+                            )
+                    })),
+            )
     }
 
     pub(super) fn clear_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {

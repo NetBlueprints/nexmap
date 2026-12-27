@@ -36,7 +36,7 @@ use super::{
 use crate::{
     assets::icon,
     logo,
-    motion::{Beat, MotionExt as _, dims},
+    motion::{Beat, Mark, MarkLook, MotionExt as _, dims},
     store::{Changed, Store},
     theme::Signal,
     ui::{Tone, badge, eyebrow},
@@ -553,6 +553,7 @@ impl Drawer {
             ("tab-versions", "Versions", Tab::Versions, versions),
             ("tab-activity", "Activity", Tab::Activity, 0),
         ];
+        let mark = Mark::new("mark");
         div()
             .id("tabs")
             .role(gpui_kit::Role::TabList)
@@ -563,6 +564,7 @@ impl Drawer {
             .gap_5()
             .border_b_1()
             .border_color(cx.theme().border)
+            .child(mark.under(MarkLook::line(cx.theme().foreground)))
             .children(tabs.map(|(id, label, tab, n)| {
                 let here = self.tab == tab;
                 div()
@@ -585,17 +587,7 @@ impl Drawer {
                     .hover(|s| s.text_color(cx.theme().foreground))
                     .child(label)
                     .when(n > 0, |el| el.child(mono(grouped(n)).text_color(cx.theme().muted_foreground)))
-                    .when(here, |el| {
-                        el.child(
-                            div()
-                                .absolute()
-                                .left_0()
-                                .right_0()
-                                .bottom(px(-1.))
-                                .h(px(2.))
-                                .bg(cx.theme().foreground),
-                        )
-                    })
+                    .children(here.then(|| mark.here(id).left_0().right_0().bottom(px(-1.)).h(px(2.))))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.tab = tab;
                         this.scroll.set_offset(point(px(0.), px(0.)));

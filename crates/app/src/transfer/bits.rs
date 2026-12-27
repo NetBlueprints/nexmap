@@ -18,7 +18,7 @@ use nexmap_art::{Icon, Scene, Theme as Ink, scene_svg};
 
 use crate::{
     assets::icon,
-    motion::{MotionExt as _, dims},
+    motion::{Mark, MarkLook, MotionExt as _, dims},
     overlay,
     theme::{MONO, Signal},
     ui::{Tone, eyebrow},
@@ -165,6 +165,8 @@ pub fn segments<T: Copy + PartialEq + 'static>(
     choose: impl Fn(T, &mut Window, &mut App) + Clone + 'static,
 ) -> Stateful<Div> {
     let theme = cx.theme();
+    let mark = Mark::new("mark");
+    let look = MarkLook { ground: theme.background, edge: theme.border, corners: px(3.) };
     div()
         .id(id)
         .role(Role::RadioGroup)
@@ -174,6 +176,7 @@ pub fn segments<T: Copy + PartialEq + 'static>(
         .gap(px(2.))
         .rounded(px(4.))
         .bg(theme.muted)
+        .child(mark.under(look))
         .children(options.iter().map(|&(value, text)| {
             let (on, choose) = (chosen == value, choose.clone());
             let selector = format!("{id}-{text}");
@@ -198,9 +201,9 @@ pub fn segments<T: Copy + PartialEq + 'static>(
                 .whitespace_nowrap()
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(if on { theme.foreground } else { theme.muted_foreground })
-                .when(on, |el| el.bg(theme.background).border_color(theme.border))
                 .hover(|el| el.text_color(theme.foreground))
                 .focus_visible(|el| el.border_color(theme.ring))
+                .children(on.then(|| mark.here(text)))
                 .child(text)
                 .on_click(move |_, window, cx| choose(value, window, cx))
         }))

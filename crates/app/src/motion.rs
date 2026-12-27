@@ -136,6 +136,11 @@ impl Motion {
         Self(Level::Off)
     }
 
+    #[cfg(test)]
+    pub fn at(level: Level) -> Self {
+        Self(level)
+    }
+
     pub fn level(self) -> Level {
         self.0
     }
@@ -364,6 +369,122 @@ impl<E: IntoElement + 'static> Element for Comes<E> {
     }
 }
 
+/// A figure that says so when it changes: it counts to its new value and glows once. One that
+/// is first seen is simply there, so only what happens in front of somebody shows.
+pub struct Figure {
+    id: ElementId,
+    text: SharedString,
+    draw: Box<dyn Fn(SharedString, f32) -> AnyElement>,
+}
+
+/// `draw` is given the text for now and how bright its glow is, 0 to 1.
+pub fn figure(
+    id: impl Into<ElementId>,
+    text: impl Into<SharedString>,
+    draw: impl Fn(SharedString, f32) -> AnyElement + 'static,
+) -> Figure {
+    Figure { id: id.into(), text: text.into(), draw: Box::new(draw) }
+}
+
+#[derive(Clone)]
+struct Counting {
+    text: SharedString,
+    /// What it was, and since when it is something else.
+    from: Option<(SharedString, Instant)>,
+}
+
+/// The number that a text begins with, how many places it has, and what follows it.
+fn number(text: &str) -> Option<(f64, usize, &str)> {
+    let end = text.find(|c: char| !c.is_ascii_digit() && c != '.').unwrap_or(text.len());
+    let (digits, rest) = text.split_at(end);
+    // Thousands that are set apart would have to be put together again.
+    if rest.starts_with([',', '\u{202f}', '\u{a0}']) {
+        return None;
+    }
+    let places = digits.split_once('.').map_or(0, |(_, after)| after.len());
+    Some((digits.parse().ok()?, places, rest))
+}
+
+/// A text on its way from one number to another. Words are there at once.
+fn counted(from: &str, to: &str, way: f32) -> String {
+    match (number(from), number(to)) {
+        (Some((a, ..)), Some((b, places, rest))) if way < 1. => {
+            format!("{:.places$}{rest}", between(a, b, way))
+        }
+        _ => to.to_owned(),
+    }
+}
+
+impl Element for Figure {
+    type RequestLayoutState = AnyElement;
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        Some(self.id.clone())
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, AnyElement) {
+        let (now, motion) = (cx.background_executor().now(), Motion::of(cx));
+        let text = self.text.clone();
+        let from = id.and_then(|id| {
+            window.with_element_state(id, |held: Option<Counting>, _| {
+                let held = match held {
+                    Some(held) if held.text == text => held,
+                    Some(held) => Counting { from: Some((held.text, now)), text },
+                    None => Counting { from: None, text },
+                };
+                (held.from.clone(), held)
+            })
+        });
+        let (mut text, mut glow) = (self.text.clone(), 0.);
+        if let Some((from, since)) = from {
+            let (count, light) = (Run::new(Beat::Count, since), Run::new(Beat::Light, since));
+            glow = 1. - light.way(now, motion);
+            text = counted(&from, &text, count.way(now, motion)).into();
+            if !count.is_over(now, motion) || !light.is_over(now, motion) {
+                go_on(window);
+            }
+        }
+        let mut element = (self.draw)(text, glow);
+        (element.request_layout(window, cx), element)
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        element: &mut AnyElement,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        element.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        element: &mut AnyElement,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        element.paint(window, cx);
+    }
+}
+
 /// The dimmed ground behind something that opened over the window. The first child of what
 /// covers it.
 pub fn dims(id: impl Into<ElementId>, cx: &App) -> impl IntoElement {
@@ -434,11 +555,12 @@ impl Mark {
     /// Goes into the one that is chosen, whose place it finds out. `key` tells it from the
     /// others of its row.
     pub fn here(&self, key: impl std::hash::Hash) -> Canvas<()> {
+        // As large as the choice with its edge, unless it is told otherwise.
         use std::hash::{DefaultHasher, Hasher as _};
         let mut hasher = DefaultHasher::new();
         key.hash(&mut hasher);
         let (key, place) = (hasher.finish(), self.place.clone());
-        canvas(move |bounds, _, _| place.set(Some((key, bounds))), |_, (), _, _| {}).absolute()
+        canvas(move |bounds, _, _| place.set(Some((key, bounds))), |_, (), _, _| {}).absolute().inset(px(-1.))
     }
 
     /// Draws the mark, below everything else in the row.
@@ -482,6 +604,65 @@ impl Mark {
     }
 }
 
+/// The tick in a box, drawn from its beginning to its end when it is set. One that is there
+/// already when the box is first seen is simply there.
+pub fn ticks(id: impl Into<ElementId>, on: bool, colour: Hsla, side: f32) -> impl IntoElement {
+    let id = id.into();
+    canvas(
+        |_, _, _| (),
+        move |bounds, (), window, cx| {
+            let (now, motion) = (cx.background_executor().now(), Motion::of(cx));
+            let run = window.with_global_id(id, |id, window| {
+                window.with_element_state(id, |held: Option<(bool, Option<Run>)>, _| {
+                    let held = match held {
+                        Some((was, run)) if was == on => (on, run),
+                        Some(_) if on => (on, Some(Run::new(Beat::Tick, now))),
+                        _ => (on, None),
+                    };
+                    (held.1, held)
+                })
+            });
+            if !on {
+                return;
+            }
+            let share = run.map_or(1., |run| run.at(now, motion));
+            if share < 1. {
+                go_on(window);
+            }
+            // The app's own sign for it, on its grid of 24.
+            const SIGN: [(f32, f32); 3] = [(4.5, 12.5), (9.5, 17.5), (19.5, 6.5)];
+            let at = |(x, y): (f32, f32)| {
+                bounds.origin + point(bounds.size.width * (x / 24.), bounds.size.height * (y / 24.))
+            };
+            let long = |i: usize| (SIGN[i].0 - SIGN[i + 1].0).hypot(SIGN[i].1 - SIGN[i + 1].1);
+            // Where nothing may move, it fades.
+            let (mut left, clear) =
+                if motion.moves() { ((long(0) + long(1)) * share, 1.) } else { (f32::MAX, share) };
+            let style = StrokeOptions {
+                line_width: side / 24. * 1.9,
+                line_join: LineJoin::Round,
+                line_cap: LineCap::Round,
+                ..Default::default()
+            };
+            let mut line = PathBuilder::stroke(px(style.line_width)).with_style(PathStyle::Stroke(style));
+            line.move_to(at(SIGN[0]));
+            for i in 0..2 {
+                let part = (left / long(i)).clamp(0., 1.);
+                let mix = |a: f32, b: f32| a + (b - a) * part;
+                line.line_to(at((mix(SIGN[i].0, SIGN[i + 1].0), mix(SIGN[i].1, SIGN[i + 1].1))));
+                left -= long(i);
+                if left <= 0. {
+                    break;
+                }
+            }
+            if let Ok(line) = line.build() {
+                window.paint_path(line, colour.opacity(clear));
+            }
+        },
+    )
+    .size(px(side))
+}
+
 impl Slide {
     fn shown(&self, now: Instant, motion: Motion) -> Bounds<Pixels> {
         let way = self.run.way(now, motion);
@@ -515,6 +696,12 @@ pub fn waits(words: Option<&'static str>, cx: &App) -> Option<AnyElement> {
         return Some(Spinner::new().into_any_element());
     }
     words.map(|words| crate::home::pieces::quiet(words, cx).into_any_element())
+}
+
+/// Whether the system, and nobody else, asks for less motion.
+pub fn is_asked_by_system(cx: &App) -> bool {
+    let without = cx.try_global::<NoCard>().is_some_and(|known| known.0);
+    settings::with(cx, |s| s.motion) == Wish::System && cx.reduce_motion() && !without
 }
 
 /// A button that is at work on what it was pressed for.
@@ -583,8 +770,8 @@ mod tests {
     };
 
     use super::{
-        Beat, Duration, Instant, Level, Motion, MotionExt as _, Run, Slide, Wish, come, dims, follow, leave,
-        settings, settle, waits,
+        Beat, Duration, Instant, Level, Motion, MotionExt as _, Run, Slide, Wish, come, counted, dims,
+        follow, leave, settings, settle, waits,
     };
 
     /// What starts a movement or asks for a frame, in gpui and in the kit.
@@ -686,6 +873,18 @@ mod tests {
         let asked = cx.update(|window, cx| window.simulate_next_frame(cx));
         cx.run_until_parked();
         asked
+    }
+
+    #[test]
+    fn a_figure_counts_and_words_are_there_at_once() {
+        assert_eq!(counted("60", "80", 0.5), "70");
+        assert_eq!(counted("4 / 12U", "8 / 12U", 0.25), "5 / 12U");
+        assert_eq!(counted("0.50 kW", "1.25 kW", 1.), "1.25 kW");
+        assert_eq!(counted("0.50 kW", "1.50 kW", 0.5), "1.00 kW");
+        assert_eq!(counted("None", "80", 0.5), "80");
+        assert_eq!(counted("80", "Not yet", 0.1), "Not yet");
+        assert_eq!(counted("9,000", "9,500", 0.1), "9,500");
+        assert_eq!(counted("", "3", 0.), "3");
     }
 
     #[gpui_kit::test]

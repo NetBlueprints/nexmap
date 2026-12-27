@@ -1747,13 +1747,16 @@ impl Inspector {
                         .items_baseline()
                         .gap_1p5()
                         .when_some(said, |el, said| el.text_color(said.tone.colour(cx)))
-                        .child(
+                        .child(motion::figure(name, value, move |text, glow| {
                             div()
                                 .text_size(px(18.))
                                 .line_height(px(24.))
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .child(value),
-                        )
+                                .rounded(px(3.))
+                                .bg(ring.opacity(0.28 * glow))
+                                .child(text)
+                                .into_any_element()
+                        }))
                         .when_some(said.filter(|said| !said.early), |el, said| {
                             el.child(div().min_w_0().truncate().text_xs().child(said.word))
                         }),

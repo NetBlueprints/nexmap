@@ -102,8 +102,12 @@ animation or asks for a frame.
 3. The document has changed before anything moves, and only the picture follows. Pointing, saving,
    exporting and undoing never see anything on its way. Input counts at once. A new way begins
    where the thing is seen, not where the last one began.
-4. When nothing moves, no frame is asked for. A test counts them after every command.
-5. The setting is kept as the word `less` and `motionOff` beside it, so that a version that knows no
+4. On the diagram, `editor/moves.rs` compares the designs before and after an edit, and draws the
+   picture on its way with a design of its own that nothing else sees. Above 300 things nothing
+   travels. In the racks `rack/slides.rs` does the same with gear. `examples/moving.rs` times it on
+   2,000 devices.
+5. When nothing moves, no frame is asked for. A test counts them after every command.
+6. The setting is kept as the word `less` and `motionOff` beside it, so that a version that knows no
    Off still moves less.
 
 **What is live is documented.** Everything people meet in the app is in the user guide,

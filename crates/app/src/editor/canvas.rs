@@ -24,7 +24,8 @@ use super::{
     arrange::{Direction, Edge},
     editing::Editing,
     library::{Kind, described},
-    paint::{Look, Overlay, paint},
+    moves::{Edit, Marks, Moves, Signs},
+    paint::{Look, Overlay, Part, paint, paint_layer},
     picker::Picker,
     pictures::Pictures,
     scene::{Plane, Scene, encloses, widen},
@@ -160,6 +161,11 @@ pub struct Canvas {
     /// An area that fills the window exactly, as a saved view does, until the view moves.
     filled: Option<Rect>,
     glide: Option<(Viewport, Viewport, Instant)>,
+    /// What is drawn on its way to where it already is.
+    moves: Moves,
+    signs: Signs,
+    /// A link was just drawn from one device to another.
+    drew_link: bool,
     pub(super) focus: FocusHandle,
     pub(super) plane: Plane,
     pub(super) blueprint: bool,
@@ -198,6 +204,10 @@ impl Canvas {
                 Event::Reveal(ids) => this.reveal(ids, cx),
                 Event::Edited => this.after_edit(cx),
                 Event::Veiled => this.veiled(cx),
+                Event::SelectionChanged => {
+                    let now = cx.background_executor().now();
+                    this.signs.select(this.session.read(cx).selection(), now);
+                }
                 _ => {}
             }
             cx.notify();
@@ -229,6 +239,9 @@ impl Canvas {
             guides: Vec::new(),
             filled: None,
             glide: None,
+            moves: Moves::default(),
+            signs: Signs::default(),
+            drew_link: false,
             focus: cx.focus_handle().tab_stop(true),
             plane: Plane::Flat,
             blueprint: false,
@@ -251,7 +264,7 @@ impl Canvas {
     }
 
     fn after_edit(&mut self, cx: &mut Context<Self>) {
-        self.renew_scene(cx);
+        self.renew_and_follow(cx);
         if let Some(stress) = &mut self.stress {
             stress.renew(self.session.read(cx).document(), &self.scene, cx.background_executor().now());
         }
@@ -278,6 +291,26 @@ impl Canvas {
         }
     }
 
+    /// Works the drawing out again after an edit, and sends what is seen after it. What is
+    /// in the hand is there already.
+    fn renew_and_follow(&mut self, cx: &App) {
+        let (motion, by_hand) = (Motion::of(cx), std::mem::take(&mut self.drew_link));
+        let known = self.made_for.is_some_and(|(_, plane)| plane == self.plane);
+        if !known || self.covered || !self.at_rest() || motion == Motion::still() {
+            self.moves.settle();
+            return self.renew_scene(cx);
+        }
+        let before = self.scene.document().clone();
+        let after = self.session.read(cx).document().clone();
+        // Only then is the drawing made afresh, and the one from before still whole.
+        let counts = |d: &nexmap_model::Document| (d.devices.len(), d.links.len(), d.objects.len());
+        let old = (counts(&before) != counts(&after)).then(|| self.scene.clone());
+        self.renew_scene(cx);
+        let edit =
+            Edit { before: &before, after: &after, old, scene: &self.scene, veil: &self.veil, by_hand };
+        self.moves.follow(edit, cx.background_executor().now(), motion);
+    }
+
     pub(super) fn renew_scene(&mut self, cx: &App) {
         let session = self.session.read(cx);
         let wanted = (session.editor().revision(), self.plane);
@@ -293,6 +326,13 @@ impl Canvas {
         }
         self.veil = veil;
         self.made_for = Some(wanted);
+    }
+
+    /// Shows the way from one device to another, or no longer.
+    pub(super) fn show_route(&mut self, route: Option<Rc<Reach>>, cx: &mut Context<Self>) {
+        self.route = route;
+        self.signs.trace(cx.background_executor().now());
+        cx.notify();
     }
 
     /// Nothing is being dragged or drawn.
@@ -497,6 +537,7 @@ impl Canvas {
         }
         let middle = self.middle();
         self.finish_editing(true, cx);
+        self.moves.settle();
         self.plane = plane;
         self.renew_scene(cx);
         let (at, centre) = (plane.project(middle), self.centre());
@@ -599,6 +640,8 @@ impl Canvas {
         self.finish_editing(true, cx);
         self.popup = None;
         self.glide = None;
+        // A press is on what is there, and not on what is still on its way.
+        self.moves.settle();
         self.renew_scene(cx);
         self.focus.focus(window, cx);
         // What the press opens may take the keyboard, and must be left to keep it.
@@ -760,9 +803,12 @@ impl Canvas {
                     cx.notify();
                 }
             }
-            Gesture::Connect { to, .. } => {
+            Gesture::Connect { from, to } => {
                 *to = point;
+                let from = from.clone();
                 self.hovered = self.device_at(at);
+                let other = self.hovered.as_ref().filter(|id| **id != from);
+                self.signs.join(other, cx.background_executor().now());
                 cx.notify();
             }
             Gesture::Zone { to, .. } => {
@@ -843,6 +889,7 @@ impl Canvas {
 
     fn release(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
         self.guides.clear();
+        self.signs.join(None, cx.background_executor().now());
         match std::mem::take(&mut self.gesture) {
             Gesture::Move(_) => {
                 // Labels were only carried along. Now each finds its place again.
@@ -879,6 +926,7 @@ impl Canvas {
                 let linked = target
                     .is_some_and(|to| self.session.update(cx, |session, cx| session.connect(&from, &to, cx)));
                 if linked {
+                    self.drew_link = true;
                     audio::play(Sound::Connect, cx);
                 }
             }
@@ -1079,6 +1127,7 @@ impl Canvas {
     /// Ends every movement at once, for a still picture.
     #[cfg(feature = "frames")]
     pub fn settle(&mut self, _: &App) {
+        self.moves.settle();
         if let Some(stress) = &mut self.stress {
             stress.settle();
         }
@@ -1127,6 +1176,7 @@ impl Canvas {
     /// Escape undoes the most recent intention: the gesture, the tool, then the selection.
     fn cancel(&mut self, cx: &mut Context<Self>) {
         self.guides.clear();
+        self.signs.join(None, cx.background_executor().now());
         match std::mem::take(&mut self.gesture) {
             Gesture::Move(held) => self.session.update(cx, |session, cx| {
                 session.drag_to(&held.origins, &held.bends, 0., 0., cx);
@@ -1201,6 +1251,8 @@ impl Canvas {
         };
         match next.map(|i| order[i].id.clone()) {
             Some(id) => {
+                let from = self.cursor.as_ref().and_then(|id| self.scene.node(id)).map(|n| n.tile);
+                self.signs.step(from, cx.background_executor().now());
                 self.cursor = Some(id.clone());
                 self.reveal(&[id], cx);
                 cx.notify();
@@ -1355,6 +1407,10 @@ impl Canvas {
                 changed: self.changed.clone(),
             },
             blueprint: self.blueprint,
+            hidden: Rc::default(),
+            grows: None,
+            veiled: 0.,
+            marks: Marks::default(),
         }
     }
 
@@ -1455,10 +1511,60 @@ impl Render for Canvas {
                 motion::go_on(window);
             }
         }
+        let covered = self.covered;
+        let document = look.document.clone();
+        let frame = self.moves.frame(&document, &self.scene, now, motion);
+        let ring = self.cursor.as_ref().and_then(|id| self.scene.node(id)).map(|n| n.tile);
+        let links = self.route.as_ref().map_or(0, |r| r.links.len());
+        let (marks, signing) = self.signs.frame(ring, links, now, motion);
+        if frame.moving || signing {
+            motion::go_on(window);
+        }
+        look.marks = marks;
+        let layers: Vec<(Look, Part, f32)> = frame
+            .layers
+            .into_iter()
+            .map(|layer| {
+                let part = Part { only: layer.only, scale: layer.scale };
+                (
+                    Look {
+                        document: layer.document,
+                        scene: layer.scene,
+                        marks: look.marks.clone(),
+                        ..self.look(focused, cx)
+                    },
+                    part,
+                    layer.clear,
+                )
+            })
+            .collect();
+        (look.hidden, look.grows, look.veiled) = (frame.hidden, frame.grows, frame.veiled);
+        if let Some(scene) = frame.scene {
+            look.scene = scene;
+        }
+        // The view is only sure once the room is known, and what is drawn over must have the same.
+        let view = Rc::new(Cell::new(self.viewport));
+        let layers = layers.into_iter().map(|(mut look, part, clear)| {
+            let (view, sprites) = (view.clone(), self.sprites.clone());
+            let layer = canvas(
+                move |_, _, _| {
+                    look.viewport = view.get();
+                    look
+                },
+                move |bounds, look, window, cx| {
+                    if !covered {
+                        window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                            paint_layer(&look, &part, &mut sprites.borrow_mut(), bounds, window, cx);
+                        });
+                    }
+                },
+            );
+            div().absolute().inset_0().opacity(clear).child(layer.size_full())
+        });
+        let layers: Vec<_> = layers.collect();
         let known = self.bounds.clone();
         let (sprites, pictures) = (self.sprites.clone(), self.pictures.clone());
         let this = cx.weak_entity();
-        let covered = self.covered;
 
         let surface = div()
             .id("canvas")
@@ -1668,6 +1774,7 @@ impl Render for Canvas {
                                 });
                             }
                         }
+                        view.set(look.viewport);
                         look
                     },
                     move |bounds, look, window, cx| {
@@ -1696,7 +1803,8 @@ impl Render for Canvas {
             .size_full()
             .overflow_hidden()
             .child(surface)
-            .children(self.grips(cx))
+            .children(layers)
+            .when(!self.moves.is_gliding(), |el| el.children(self.grips(cx)))
             .when(self.chrome && !covered && self.scene.is_empty() && self.at_rest(), |el| {
                 el.child(self.welcome(cx))
             })

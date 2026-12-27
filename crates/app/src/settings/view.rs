@@ -26,7 +26,7 @@ use crate::{
     home::pieces::{mono, quiet, segment, segments},
     intro::Look,
     keys::{CheckForUpdates, ShowNews},
-    motion::{Beat, MotionExt as _},
+    motion::{Beat, Mark, MotionExt as _},
     overlay::{self, Dismissed},
     palette::commands::{Command, Scope},
     store::Store,
@@ -589,10 +589,11 @@ impl SettingsView {
         set: fn(&mut Settings, T),
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let mark = Mark::new("mark");
         let options: Vec<_> = all
             .into_iter()
             .map(|(value, word, shown)| {
-                segment(format!("{id}-{word}"), shown, value == now, cx)
+                segment(format!("{id}-{word}"), shown, value == now, &mark, cx)
                     .px_2p5()
                     .child(shown)
                     .on_click(cx.listener(move |_, _, _, cx| {
@@ -602,7 +603,7 @@ impl SettingsView {
                     .into_any_element()
             })
             .collect();
-        segments(cx)
+        segments(&mark, cx)
             .id(id)
             .role(gpui_kit::Role::RadioGroup)
             .aria_label(label)

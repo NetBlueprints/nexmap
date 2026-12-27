@@ -212,6 +212,8 @@ impl RackDesigner {
     pub(super) fn press(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.focus.focus(window, cx);
         self.pointer = event.position;
+        // A press is on what is there, and not on what is still on its way.
+        self.slides.settle();
         self.popup = None;
         self.right = (event.button == MouseButton::Right && !self.space_held).then_some(event.position);
         let (local, at) = (self.local(event.position), self.on_floor(event.position));
@@ -703,6 +705,11 @@ impl RackDesigner {
                 (span, fixing, p.lit.clone())
             }),
             failure: self.failure.map(|(feed, at)| (feed, motion::come(since(at, Beat::Light)))),
+            sliding: if self.space.on {
+                Default::default()
+            } else {
+                self.slides.frame(camera.view.scale, now, motion)
+            },
             tints: Rc::new(self.tints(cx).0),
             wire,
             holding,
@@ -838,7 +845,7 @@ impl RackDesigner {
                                 None => target,
                             };
                         }
-                        let moving = look.traced < 1. || look.failure.is_some_and(|(_, t)| t < 1.);
+                        let moving = look.sliding.moving || look.traced < 1. || look.failure.is_some_and(|(_, t)| t < 1.);
                         if moving {
                             motion::go_on(window);
                         }

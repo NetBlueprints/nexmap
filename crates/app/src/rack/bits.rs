@@ -12,6 +12,7 @@ use nexmap_art::Icon;
 
 use crate::{
     assets::icon,
+    motion::{self, Mark, MarkLook},
     theme::{MONO, Signal},
     tour::mark,
     ui::{Tone, eyebrow},
@@ -47,6 +48,8 @@ pub fn segments<T: Copy + PartialEq + 'static>(
     choose: impl Fn(T, &mut Window, &mut App) + Clone + 'static,
 ) -> Stateful<Div> {
     let theme = cx.theme();
+    let slider = Mark::new("mark");
+    let look = MarkLook { ground: theme.background, edge: theme.border, corners: px(3.) };
     let spark = Signal::of(cx).spark;
     div()
         .id(id)
@@ -58,6 +61,7 @@ pub fn segments<T: Copy + PartialEq + 'static>(
         .gap(px(2.))
         .rounded(px(4.))
         .bg(theme.muted)
+        .child(slider.under(look))
         .children(options.iter().map(|&(value, text)| {
             let on = chosen == Some(value);
             let choose = choose.clone();
@@ -83,9 +87,9 @@ pub fn segments<T: Copy + PartialEq + 'static>(
                 .whitespace_nowrap()
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(if on { theme.foreground } else { theme.muted_foreground })
-                .when(on, |el| el.bg(theme.background).border_color(theme.border))
                 .hover(|el| el.text_color(theme.foreground))
                 .focus_visible(|el| el.border_color(spark))
+                .children(on.then(|| slider.here(text)))
                 .child(text)
                 .on_click(move |_, window, cx| choose(value, window, cx))
         }))
@@ -127,6 +131,7 @@ pub fn meter(
 ) -> Stateful<Div> {
     let value = value.into();
     let colour = if tone == Tone::Neutral { cx.theme().foreground } else { tone.colour(cx) };
+    let ring = cx.theme().ring;
     div()
         .id(name)
         .role(Role::Meter)
@@ -140,7 +145,10 @@ pub fn meter(
                 .justify_between()
                 .text_xs()
                 .child(div().text_color(cx.theme().muted_foreground).child(name))
-                .child(div().font_family(MONO).child(value)),
+                .child(motion::figure("value", value, move |text, glow| {
+                    let ground = ring.opacity(0.28 * glow);
+                    div().font_family(MONO).rounded(px(3.)).bg(ground).child(text).into_any_element()
+                })),
         )
         .child(div().h(px(4.)).w_full().rounded(px(2.)).bg(cx.theme().muted).child(
             div().h_full().rounded(px(2.)).bg(colour).w(relative(share.unwrap_or(0.).clamp(0., 1.) as f32)),

@@ -34,6 +34,7 @@ use super::{
     kinds::{self, Kinds, Marks, Shown, UNKNOWN},
     notes,
     palette::{Palette, hex},
+    slides::Sliding,
     zones,
 };
 use crate::{
@@ -104,6 +105,7 @@ pub struct Look {
     /// The height of what is being placed, with where it fits.
     pub lit: Option<(i32, Fixing, Rc<Lit>)>,
     pub failure: Option<(Feed, f32)>,
+    pub sliding: Sliding,
     pub tints: Rc<HashMap<Id, Hsla>>,
     /// A cable being drawn, and whether it may end where it is.
     pub wire: Option<(Point, Point, bool)>,
@@ -702,7 +704,7 @@ fn gear(
     });
     for id in floor.gear.get(index).into_iter().flatten() {
         let Some(device) = floor.document.devices.get_shared(id.as_str()) else { continue };
-        let Some(place) = floor.seen_at(index, device, look.side) else { continue };
+        let Some(place) = look.place_of(floor, index, device) else { continue };
         if !place.intersects(visible) {
             continue;
         }
@@ -745,6 +747,14 @@ fn gear(
             let style = Style { weight: FontWeight::MEDIUM, most, ..style(size, c.ink) };
             pen.text(&device.name, at, style);
         }
+        if look.sliding.ears > 0. && look.sliding.beside.contains_key(id) {
+            // The screws take hold at both sides.
+            let wide = body.size.width * 0.034;
+            for x in [body.left(), body.right() - wide] {
+                let ear = Bounds { origin: point(x, body.top()), size: size(wide, body.size.height) };
+                pen.quad(ear, c.spark.opacity(0.8 * look.sliding.ears));
+            }
+        }
         if let Some(tint) = look.tints.get(id) {
             pen.quad(body, tint.opacity(0.16));
             let band =
@@ -752,6 +762,9 @@ fn gear(
             pen.quad(band, *tint);
         }
         if let Some((failure, t)) = &failure {
+            // The feed first, and then what hangs on it.
+            let first = failure.dead_sources.contains(id);
+            let t = &(if first { t * 2. } else { t * 2. - 1. }).clamp(0., 1.);
             if failure.dark.contains_key(id) {
                 pen.quad(body, c.page.opacity(0.66 * t));
                 pen.ring(body, c.bad.opacity(0.85 * t), 1.);
@@ -1311,7 +1324,7 @@ fn labels(
     let beside = look.only.is_some() && look.names && unit >= 9.;
     let mut free_from = f32::NEG_INFINITY;
     for device in floor.top_down(index) {
-        let Some(at) = floor.seen_at(index, device, look.side) else { continue };
+        let Some(at) = look.place_of(floor, index, device) else { continue };
         if !at.intersects(visible) {
             continue;
         }
@@ -1459,9 +1472,11 @@ fn on_plate(
 /// What the pointer is doing: ghosts, a cable in hand, a box, a lit port.
 fn overlay(pen: &mut Pen, floor: &Floor, look: &Look, c: &Palette) {
     zones::paint_drop(pen, floor, look, c);
-    for ghost in &look.ghosts {
+    let refused = look.sliding.refused.iter().flat_map(|(ghosts, aside)| ghosts.iter().map(|g| (g, *aside)));
+    for (ghost, aside) in look.ghosts.iter().map(|g| (g, 0.)).chain(refused) {
         let Some(area) = floor.slot_at(ghost.rack, &ghost.slot) else { continue };
-        let area = pen.crisp(area);
+        let mut area = pen.crisp(area);
+        area.origin.x += px(aside);
         let colour = if ghost.fits { c.spark } else { c.bad };
         pen.quad(area, c.page.opacity(0.55));
         pen.quad(area, colour.opacity(0.22));
@@ -1804,6 +1819,13 @@ pub fn bench(
 
 impl Look {
     /// Whether a rack is on the stage.
+    /// Where gear is drawn: at its place, or on the last bit of the way there.
+    fn place_of(&self, floor: &Floor, index: usize, device: &nexmap_model::Device) -> Option<Rect> {
+        let place = floor.seen_at(index, device, self.side)?;
+        let (x, y) = self.sliding.beside.get(&device.id).copied().unwrap_or_default();
+        Some(Rect { x: place.x + x, y: place.y + y, ..place })
+    }
+
     pub fn shows(&self, floor: &Floor, rack: usize) -> bool {
         shows(floor, self.only, self.zone, rack)
     }
@@ -1837,6 +1859,7 @@ impl Look {
             ghosts: Vec::new(),
             lit: None,
             failure: None,
+            sliding: Sliding::default(),
             tints: Rc::default(),
             wire: None,
             holding: None,
