@@ -38,6 +38,8 @@ const START: Duration = Duration::from_secs(10);
 const IDLE: Duration = Duration::from_secs(60);
 /// And when a picture takes longer than anybody waits: whoever asked may be gone.
 const ENDLESS: Duration = Duration::from_secs(60);
+/// Before a picture is tried once more, so that whatever stopped it can pass.
+const PAUSE: Duration = Duration::from_millis(400);
 /// How many are kept for the next picture.
 const KEPT: usize = 2;
 /// How many there may be at once. A library full of logos asks for all of them together.
@@ -88,7 +90,24 @@ enum Answer {
 pub(crate) fn run(ask: &Ask, bytes: &[u8]) -> Option<Result<Done, PictureError>> {
     let program = PROGRAM.get()?;
     let _turn = Turn::take();
-    run_with(program, ask, bytes, aside::PATIENCE)
+    run_twice(program, ask, bytes, aside::PATIENCE)
+}
+
+/// Tries once more when a process ended or gave no answer, which need not be the picture's fault.
+fn run_twice(
+    program: &PathBuf,
+    ask: &Ask,
+    bytes: &[u8],
+    patience: Duration,
+) -> Option<Result<Done, PictureError>> {
+    let unfinished = Err(PictureError::Unfinished);
+    let done = run_with(program, ask, bytes, patience)?;
+    if done != unfinished {
+        return Some(done);
+    }
+    thread::sleep(PAUSE);
+    // Never on a thread after this: it may be the picture after all, and would take the app along.
+    Some(run_with(program, ask, bytes, patience).unwrap_or(unfinished))
 }
 
 /// Waits until there are few enough at work, and makes room for the next when it goes.
@@ -137,10 +156,10 @@ fn run_with(
                 }
                 return Some(done);
             }
-            Answer::Slow => return Some(Err(PictureError::TooSlow)),
+            Answer::Slow => return Some(Err(PictureError::Unfinished)),
             Answer::Died => {
                 let over = worker.ended() == Some(limit::OVER);
-                return Some(Err(if over { PictureError::TooHeavy } else { PictureError::Damaged }));
+                return Some(Err(if over { PictureError::TooHeavy } else { PictureError::Unfinished }));
             }
             Answer::Never if waits => {}
             Answer::Never => {
@@ -431,5 +450,31 @@ fn serve() {
             break;
         }
         now(false);
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::{fs, os::unix::fs::PermissionsExt as _};
+
+    use super::*;
+
+    #[test]
+    fn a_process_that_gives_no_answer_is_tried_twice_and_ended() {
+        let folder = std::env::temp_dir().join(format!("nexmap-picture-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let (program, says) = (folder.join("never"), folder.join("runs"));
+        // Its greeting, and that it has begun.
+        let text = format!(
+            "#!/bin/sh\necho $$ >> '{}'\nprintf 'nxpics\\001\\n\\265'\nexec sleep 600\n",
+            says.display()
+        );
+        fs::write(&program, text).unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+        let done = run_twice(&program, &Ask::Look, b"picture", Duration::from_millis(300));
+        assert!(matches!(done, Some(Err(PictureError::Unfinished))));
+        let runs = fs::read_to_string(&says).unwrap();
+        assert_eq!(runs.lines().count(), 2);
+        let _ = fs::remove_dir_all(&folder);
     }
 }

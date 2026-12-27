@@ -42,7 +42,7 @@ pub(crate) fn checked(href: &str) -> Option<Rc<str>> {
             Ok(false) => Verdict::Fine,
             Ok(true) => Verdict::Moves,
             // Another time there may be more time for it.
-            Err(PictureError::TooSlow) => return Verdict::No,
+            Err(PictureError::TooSlow | PictureError::Unfinished) => return Verdict::No,
             Err(_) => Verdict::No,
         };
         if let Ok(mut known) = KNOWN.lock() {

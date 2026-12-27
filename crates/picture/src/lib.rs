@@ -64,6 +64,10 @@ pub enum PictureError {
         "This picture asks for more memory than there is for it. Save it smaller, or as a PNG, and use that."
     )]
     TooHeavy,
+    /// The process that read it ended or gave no answer, twice. That need not be the picture's
+    /// fault, as when the computer has no memory left or has slept.
+    #[error("The picture could not be read to its end. Try it again, or save it as a PNG and use that.")]
+    Unfinished,
 }
 
 /// The longest side a picture is kept at. A floor plan is still sharp at this size.

@@ -184,8 +184,9 @@ impl Shell {
             Ok((stored, left_out, made, kept))
         });
         cx.observe_window_appearance(window, |_, _, cx| settings::system_changed(cx)).detach();
-        cx.observe_window_activation(window, |_, window, cx| {
+        cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
+                this.look_again(cx);
                 settings::system_revisited(cx);
                 settings::revisited(cx);
             }
@@ -1183,12 +1184,22 @@ impl Shell {
         cx.notify();
     }
 
+    /// The person is back at the window.
+    fn look_again(&mut self, cx: &mut Context<Self>) {
+        if let Stage::Design(design) = &self.stage {
+            design.diagram.update(cx, |diagram, cx| diagram.retry_pictures(cx));
+        }
+    }
+
     /// Shows the diagram or the racks of the open project.
     pub fn turn_to(&mut self, side: Side, window: &mut Window, cx: &mut Context<Self>) {
         let Stage::Design(design) = &mut self.stage else { return };
         design.showing = side;
         match side {
-            Side::Diagram => design.diagram.focus_handle(cx).focus(window, cx),
+            Side::Diagram => {
+                design.diagram.focus_handle(cx).focus(window, cx);
+                design.diagram.update(cx, |diagram, cx| diagram.retry_pictures(cx));
+            }
             Side::Racks => {
                 let session = design.session.clone();
                 let racks = match &design.racks {
