@@ -6,7 +6,7 @@ use std::{cell::RefCell, collections::HashSet, rc::Rc, time::Duration};
 
 use gpui_kit::{
     AppContext as _, Bounds, ClipboardItem, Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext,
-    VisualTestContext, component::Root, point, px, size,
+    VisualTestContext, component::Root, point, px, size, test::TestWindowExt as _,
 };
 use nexmap_app::{
     editor::{self, Session},
@@ -670,4 +670,182 @@ fn the_list_can_begin_with_an_example_or_with_what_is_there(cx: &mut TestAppCont
     let again = bench.document(cx);
     assert!(again.devices == made.devices && again.services == made.services && again.links == made.links);
     assert_eq!(nexmap_running::typed::write(&again), list);
+}
+
+const STACK: &str = include_str!("../../import/tests/first/stack.yml");
+
+fn lab(names: &[(DeviceType, &str, &str)]) -> Document {
+    let mut document = Document::new("Lab");
+    let layer = document.layers.at(0).unwrap().id.clone();
+    for (n, (kind, name, address)) in names.iter().enumerate() {
+        document.devices.insert(Device {
+            name: (*name).into(),
+            management_ip: Some((*address).into()),
+            ..Device::new(kind.clone(), 200. * n as f64, 0., layer.clone())
+        });
+    }
+    document
+}
+
+/// Opens the window for a Compose file with this copied before.
+fn compose(
+    cx: &mut TestAppContext,
+    design: Document,
+) -> (Bench, Entity<nexmap_app::running::plan::ComposeView>, &mut VisualTestContext) {
+    let (bench, cx) = open(cx, design);
+    bench.shell.update_in(cx, |s, window, cx| s.turn_to(Side::Services, window, cx));
+    settle(cx);
+    let view = again(&bench, cx);
+    (bench, view, cx)
+}
+
+fn again(bench: &Bench, cx: &mut VisualTestContext) -> Entity<nexmap_app::running::plan::ComposeView> {
+    cx.write_to_clipboard(ClipboardItem::new_string(STACK.into()));
+    bench.shell.update_in(cx, |s, window, cx| s.open_compose(None, None, window, cx));
+    settle(cx);
+    settle(cx);
+    bench
+        .shell
+        .read_with(cx, |s, _| s.on_top::<nexmap_app::running::plan::ComposeView>())
+        .expect("the window")
+}
+
+#[gpui_kit::test]
+fn containers_go_to_a_server_and_never_to_a_firewall(cx: &mut TestAppContext) {
+    use DeviceType::{Firewall, Server, Switch};
+    let named = |view: &Entity<nexmap_app::running::plan::ComposeView>,
+                 bench: &Bench,
+                 cx: &mut VisualTestContext| {
+        let on = view.read_with(cx, |v, _| v.place().map(|p| p.cloned()));
+        on.map(|t| {
+            t.map(|t| bench.document(cx).devices.get(t.device_id().unwrap().as_str()).unwrap().name.clone())
+        })
+    };
+    let gate = [(Firewall, "fw", "192.0.2.1"), (Switch, "core", "192.0.2.2")];
+    // The file names the machine in its first line.
+    let several = [&gate[..], &[(Server, "attic", "192.0.2.9"), (Server, "dock", "192.0.2.10")]].concat();
+    let (bench, view, cx) = compose(cx, lab(&several));
+    assert_eq!(named(&view, &bench, cx), Some(Some("dock".into())));
+    click(cx, "compose-add");
+    let made = bench.document(cx);
+    let dock = made.devices.iter().find(|d| d.name == "dock").unwrap();
+    assert_eq!(made.services.len(), 16);
+    assert!(made.services.iter().all(|s| s.runs_on[0].device_id() == Some(&dock.id)));
+    // The same file again, and nothing is doubled.
+    let view = again(&bench, cx);
+    assert_eq!(view.read_with(cx, |v, _| v.new_ones()), 0);
+    click(cx, "compose-add");
+    assert!(bench.document(cx) == made);
+}
+
+#[gpui_kit::test]
+fn the_only_server_is_taken(cx: &mut TestAppContext) {
+    use DeviceType::{Firewall, Server};
+    let one = [(Firewall, "fw", "192.0.2.1"), (Server, "attic", "192.0.2.9")];
+    let (_, view, cx) = compose(cx, lab(&one));
+    assert!(matches!(view.read_with(cx, |v, _| v.place().map(|p| p.is_some())), Some(true)));
+}
+
+#[gpui_kit::test]
+fn between_two_servers_somebody_is_asked(cx: &mut TestAppContext) {
+    use DeviceType::{Firewall, Server};
+    let two =
+        [(Firewall, "fw", "192.0.2.1"), (Server, "attic", "192.0.2.9"), (Server, "cellar", "192.0.2.10")];
+    let (bench, view, cx) = compose(cx, lab(&two));
+    assert!(view.read_with(cx, |v, _| v.place().is_none()), "it is asked");
+    click(cx, "compose-add");
+    assert!(bench.document(cx).services.is_empty(), "and nothing is added before");
+}
+
+#[gpui_kit::test]
+fn a_firewall_alone_is_no_place_for_them(cx: &mut TestAppContext) {
+    let (_, view, cx) = compose(cx, lab(&[(DeviceType::Firewall, "fw", "192.0.2.1")]));
+    assert!(view.read_with(cx, |v, _| v.place().is_none()));
+}
+
+#[gpui_kit::test]
+fn what_stops_says_at_least_while_the_file_server_is_missing(cx: &mut TestAppContext) {
+    let (bench, _, cx) = compose(cx, lab(&[(DeviceType::Server, "dock", "192.0.2.10")]));
+    click(cx, "compose-add");
+    let document = bench.document(cx);
+    let issues = nexmap_engine::validate(&document);
+    let said = issues.iter().find(|i| i.code == nexmap_engine::Code::FoldersElsewhere).expect("a finding");
+    assert!(
+        said.message.starts_with("6 services use folders on 192.168.30.20, which is not in this design."),
+        "{}",
+        said.message
+    );
+    let facts = nexmap_running::plan::Design::new(&document);
+    assert!(facts.missing().unwrap().contains("192.168.30.20"));
+    // With the server there, all six hang on it.
+    let layer = document.layers.at(0).unwrap().id.clone();
+    let vault = Device {
+        name: "vault".into(),
+        management_ip: Some("192.168.30.20".into()),
+        ..Device::new(DeviceType::Nas, 0., 200., layer)
+    };
+    let id = vault.id.clone();
+    bench.session(cx).update(cx, |s, cx| s.edit("Add", cx, |d| drop(d.devices.insert(vault))));
+    let document = bench.document(cx);
+    let design = nexmap_running::plan::Design::new(&document);
+    assert_eq!(design.missing(), None);
+    let ask = nexmap_running::plan::Ask::new(&design, &[Key::Device(id)]).unwrap();
+    let needs: Vec<_> = document.services.iter().map(|s| (&s.name, &s.needs)).collect();
+    assert_eq!(ask.count(&design).0, 6, "{:?} {needs:?}", ask.ends);
+}
+
+/// Closing the window loses nothing, and leaving the project asks.
+#[gpui_kit::test]
+fn a_list_that_was_not_added_is_there_the_next_time(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, Document::new("Typed"));
+    let list = |bench: &Bench, cx: &mut VisualTestContext| {
+        bench.shell.update_in(cx, |s, window, cx| s.type_in(&TypeIn, window, cx));
+        settle(cx);
+        bench.shell.read_with(cx, |s, _| s.on_top::<nexmap_app::running::TypedView>()).expect("the window")
+    };
+    let text = |view: &Entity<nexmap_app::running::TypedView>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, cx| v.text(cx))
+    };
+    let _view = list(&bench, cx);
+    type_in(cx, "core: switch");
+    press(cx, "enter tab");
+    type_in(cx, "den: computer");
+    // In the middle of a line Tab moves it in as well.
+    press(cx, "tab");
+    press(cx, "escape");
+    assert!(bounds(cx, "typing-add").is_some(), "the first time Escape lets go of Tab");
+    press(cx, "escape");
+    assert!(bounds(cx, "typing-add").is_none());
+    let view = list(&bench, cx);
+    assert_eq!(text(&view, cx), "core: switch\n    den: computer");
+    press(cx, "escape escape");
+    bench.shell.update_in(cx, |s, window, cx| s.go_home(window, cx));
+    settle(cx);
+    assert!(bench.shell.read_with(cx, |s, _| s.project().is_some()), "it asks before it goes");
+    cx.update(|window, cx| window.click("close-anyway", cx));
+    settle(cx);
+    assert!(bench.shell.read_with(cx, |s, _| s.project().is_none()));
+}
+
+/// Nobody is held in the field: Shift and Tab goes back, Ctrl and Tab goes on, and so does
+/// Tab after Escape.
+#[gpui_kit::test]
+fn the_keyboard_can_leave_the_list(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, Document::new("Typed"));
+    for keys in ["shift-tab", "ctrl-tab", "escape tab"] {
+        bench.shell.update_in(cx, |s, window, cx| s.type_in(&TypeIn, window, cx));
+        settle(cx);
+        press(cx, "secondary-a backspace");
+        type_in(cx, "core: switch");
+        press(cx, keys);
+        type_in(cx, "zzz");
+        let view = bench.shell.read_with(cx, |s, _| s.on_top::<nexmap_app::running::TypedView>()).unwrap();
+        assert_eq!(view.read_with(cx, |v, cx| v.text(cx)), "core: switch", "{keys} leaves the field");
+        // Whatever has the keyboard now, Escape closes it.
+        press(cx, "escape");
+        if bounds(cx, "typing-add").is_some() {
+            press(cx, "escape");
+        }
+        settle(cx);
+    }
 }

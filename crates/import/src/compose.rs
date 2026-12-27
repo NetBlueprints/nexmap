@@ -4,7 +4,11 @@
 //! Passwords and keys live in such files, so the parts that hold them are thrown away as
 //! they are met, before anything looks at them. What is read is only what is named here.
 
-use std::{cell::Cell, collections::HashSet, rc::Rc};
+use std::{
+    cell::Cell,
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
 
 use nexmap_model::{Document, Id, Need, Protocol, Service, ServicePort, Target};
 use nexmap_services::{Kind, of_image};
@@ -36,6 +40,15 @@ pub struct ComposeNeed {
     pub optional: bool,
 }
 
+/// A folder that a service uses and that another machine shares.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct FarFolder {
+    /// The address or the name of that machine.
+    pub host: String,
+    /// The last part of the way to it, as "media".
+    pub share: String,
+}
+
 /// One service of the file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ComposeService {
@@ -50,6 +63,8 @@ pub struct ComposeService {
     pub needs: Vec<ComposeNeed>,
     /// Folders and volumes, as "/srv/films → /films".
     pub folders: Vec<String>,
+    /// Those that are on another machine.
+    pub far: Vec<FarFolder>,
     pub networks: Vec<String>,
 }
 
@@ -61,6 +76,8 @@ pub struct Compose {
     pub services: Vec<ComposeService>,
     /// What was left out, and why, to be shown.
     pub left_out: Vec<String>,
+    /// Its remarks and names, in which a machine may be named.
+    words: Vec<String>,
 }
 
 /// A value of the file. Aliases share theirs, so that a file that repeats itself a billion
@@ -93,14 +110,174 @@ const SECRET: [&str; 15] = [
     "annotations",
 ];
 
-/// Whether a text is worth reading as a Compose file.
+/// Whether a text is a Compose file or a part of one, also with other words before it or with
+/// its lines moved about.
 pub fn looks_like_compose(text: &str) -> bool {
-    let lines = text.lines().take(5_000);
-    lines.into_iter().any(|l| {
-        l.strip_prefix("services:").is_some_and(|rest| {
-            rest.trim_start().is_empty() || rest.trim_start().starts_with(['#', '{', '&'])
-        })
-    })
+    let (mut titled, mut images, mut others) = (false, 0, 0);
+    for line in text.lines().take(5_000) {
+        let Some((key, value)) = key_of(line) else { continue };
+        let empty = value.is_empty() || value.starts_with(['#', '{', '&']);
+        titled |= key == "services" && empty;
+        images += usize::from(matches!(key, "image" | "build") && !value.is_empty());
+        others += usize::from(matches!(
+            key,
+            "ports"
+                | "volumes"
+                | "environment"
+                | "depends_on"
+                | "restart"
+                | "networks"
+                | "container_name"
+                | "command"
+        ));
+    }
+    titled && (images > 0 || others > 0) || images > 1 || images > 0 && others > 0
+}
+
+/// The key of a line of YAML, and what stands after it.
+fn key_of(line: &str) -> Option<(&str, &str)> {
+    let line = line.trim().trim_start_matches("- ").trim_start();
+    let (key, value) = line.split_once(':')?;
+    let key = key.trim().trim_matches(['"', '\'']);
+    let sound = !key.is_empty() && key.chars().all(|c| c.is_ascii_alphanumeric() || "_-.<".contains(c));
+    (sound && (value.is_empty() || value.starts_with(char::is_whitespace))).then_some((key, value.trim()))
+}
+
+/// The same file with every line where it belongs, when it cannot be read as it is: a part
+/// of one, one with words before it, or one whose spaces were lost on the way.
+fn mended(text: &str) -> Option<String> {
+    const LISTS: [&str; 5] = ["ports", "expose", "volumes", "depends_on", "links"];
+    const ONES: [&str; 8] = ["image", "network_mode", "o", "device", "type", "source", "target", "published"];
+    const OTHERS: [&str; 34] = [
+        "environment",
+        "env_file",
+        "restart",
+        "container_name",
+        "command",
+        "entrypoint",
+        "labels",
+        "networks",
+        "healthcheck",
+        "cap_add",
+        "cap_drop",
+        "devices",
+        "driver",
+        "driver_opts",
+        "deploy",
+        "build",
+        "privileged",
+        "user",
+        "hostname",
+        "logging",
+        "security_opt",
+        "sysctls",
+        "tmpfs",
+        "dns",
+        "extra_hosts",
+        "secrets",
+        "configs",
+        "profiles",
+        "init",
+        "tty",
+        "stdin_open",
+        "working_dir",
+        "shm_size",
+        "<<",
+    ];
+    /// A name with the lists and the single values under it.
+    type Found<'a> = (&'a str, Vec<(&'a str, Vec<&'a str>)>);
+    let mut found: Vec<Found> = Vec::new();
+    // The list that lines with a dash belong to. `None` under what is left out.
+    let mut list: Option<&str> = None;
+    let clean = |t: &str| !t.contains('"') && !t.contains('\n');
+    let all: Vec<&str> = text.lines().take(20_000).collect();
+    for (at, line) in all.iter().enumerate() {
+        let bare = line.trim();
+        if bare.is_empty() || bare.starts_with('#') {
+            continue;
+        }
+        if let Some(item) = bare.strip_prefix('-') {
+            let item = item.split(" #").next().unwrap_or_default().trim().trim_matches(['"', '\'']);
+            if let (Some(list), Some((_, fields))) = (list, found.last_mut())
+                && clean(item)
+                && let Some((_, items)) = fields.iter_mut().rev().find(|f| f.0 == list)
+            {
+                items.push(item);
+            }
+            continue;
+        }
+        let Some((key, value)) = key_of(bare) else { continue };
+        let value = value.split(" #").next().unwrap_or_default().trim();
+        if ONES.contains(&key) {
+            list = None;
+            if let Some((_, fields)) = found.last_mut() {
+                let value = value.trim_matches(['"', '\'']);
+                if clean(value) && !value.is_empty() {
+                    fields.push((key, vec![value]));
+                }
+            }
+        } else if key == "volumes" && value.is_empty() && !line.starts_with([' ', '\t']) {
+            // The list at the end, of which each has a name of its own.
+            list = None;
+        } else if LISTS.contains(&key) {
+            list = Some(key);
+            if let Some((_, fields)) = found.last_mut() {
+                let inline =
+                    value.trim_matches(['[', ']']).split(',').map(|t| t.trim().trim_matches(['"', '\'']));
+                fields.push((key, inline.filter(|t| !t.is_empty() && clean(t)).collect()));
+            }
+        } else if OTHERS.contains(&key)
+            || key.starts_with("x-")
+            || matches!(key, "services" | "version" | "name")
+        {
+            list = None;
+        } else if (value.is_empty() || value.starts_with('&'))
+            && all[at + 1..].iter().find(|l| !l.trim().is_empty()).and_then(|l| key_of(l)).is_some_and(
+                |(next, _)| {
+                    ONES.contains(&next) && next != "type"
+                        || LISTS.contains(&next)
+                        || OTHERS.contains(&next) && !(next == "restart" && list == Some("depends_on"))
+                },
+            )
+        {
+            list = None;
+            found.push((key, Vec::new()));
+        } else if let (Some("depends_on"), Some((_, fields))) = (list, found.last_mut())
+            && value.is_empty()
+            && let Some((_, items)) = fields.last_mut()
+        {
+            items.push(key);
+        }
+    }
+    let has = |own: &Found, key: &str| own.1.iter().any(|f| f.0 == key);
+    let mut out = String::from("services:\n");
+    for own in found.iter().filter(|f| has(f, "image")) {
+        out += &format!("  {}:\n", own.0);
+        for (key, items) in &own.1 {
+            match items.as_slice() {
+                [one] if matches!(*key, "image" | "network_mode") => {
+                    out += &format!("    {key}: \"{one}\"\n")
+                }
+                items if LISTS.contains(key) => {
+                    let items: Vec<String> =
+                        items.iter().map(|t| format!("\"{}\"", t.replace('\\', "\\\\"))).collect();
+                    out += &format!("    {key}: [{}]\n", items.join(", "));
+                }
+                _ => {}
+            }
+        }
+    }
+    if out.lines().count() < 2 {
+        return None;
+    }
+    out += "volumes:\n";
+    for own in found.iter().filter(|f| has(f, "device") || has(f, "o")) {
+        out += &format!("  {}:\n    driver_opts:\n", own.0);
+        for (key, items) in own.1.iter().filter(|(k, _)| matches!(*k, "o" | "device" | "type")) {
+            out += &format!("      {key}: \"{}\"\n", items.first().copied().unwrap_or_default());
+        }
+    }
+    Some(out)
 }
 
 /// Reads a Compose file, or pasted text.
@@ -113,16 +290,32 @@ pub fn read_compose(bytes: &[u8]) -> Result<Compose, ImportError> {
     if text.trim().is_empty() {
         return Err(ImportError::Empty);
     }
-    let root = parse(text)?;
-    let Some(listed) = root.get("services") else { return Err(ImportError::NoServices) };
-    let listed = listed.entries();
-    if listed.is_empty() {
-        return Err(ImportError::NoServices);
-    }
+    type Whole = (Node, Vec<(Rc<str>, Node)>);
+    let whole = |text: &str| -> Result<Whole, ImportError> {
+        let root = parse(text)?;
+        let listed = root.get("services").map(|n| n.entries()).unwrap_or_default();
+        let sound = listed.iter().any(|(_, n)| matches!(n, Node::Map(_)));
+        if sound { Ok((root, listed)) } else { Err(ImportError::NoServices) }
+    };
+    let mut is_mended = false;
+    let (root, listed) = whole(text).or_else(|why| {
+        // What is too deep or too much stays that, however it is read.
+        let may = matches!(why, ImportError::BadYaml { .. } | ImportError::NoServices);
+        let again = mended(text).filter(|_| may && looks_like_compose(text)).and_then(|t| whole(&t).ok());
+        is_mended = again.is_some();
+        again.ok_or(why)
+    })?;
     if listed.len() > MAX_COMPOSE_SERVICES {
         return Err(ImportError::TooManyServices { limit: MAX_COMPOSE_SERVICES });
     }
     let mut left_out = LeftOut::default();
+    if is_mended {
+        left_out.say(
+            "It is not a whole file, or its spaces are off. It was read line by line, so look it over."
+                .into(),
+        );
+    }
+    let shares = shares(&root);
     for field in ["include", "extends"] {
         if root.get(field).is_some() {
             left_out.say(format!("\"{field}\" names other files, which NexMap does not read."));
@@ -130,11 +323,18 @@ pub fn read_compose(bytes: &[u8]) -> Result<Compose, ImportError> {
     }
     let keys: Vec<&str> = listed.iter().map(|(name, _)| &**name).collect();
     let services: Vec<ComposeService> =
-        listed.iter().map(|(name, node)| service(name, node, &keys, &mut left_out)).collect();
+        listed.iter().map(|(name, node)| service(name, node, &keys, &shares, &mut left_out)).collect();
     Ok(Compose {
         name: root.get("name").and_then(|n| n.text()).map(|n| cut(&filled(&n))).filter(|n| !n.is_empty()),
         services,
         left_out: left_out.lines,
+        words: text
+            .lines()
+            .filter_map(|l| l.split_once('#'))
+            .map(|(_, words)| words.chars().take(300).collect::<String>().to_lowercase())
+            .chain(root.get("name").and_then(|n| n.text()).map(|n| n.to_lowercase()))
+            .take(200)
+            .collect(),
     })
 }
 
@@ -155,7 +355,84 @@ fn cut(text: &str) -> String {
     text.trim().chars().filter(|c| !c.is_control()).take(MAX_NAME).collect()
 }
 
-fn service(name: &str, node: &Node, keys: &[&str], left_out: &mut LeftOut) -> ComposeService {
+/// The volumes of the file that are on another machine, by their names, and the folder there.
+struct Shares {
+    by_name: HashMap<String, (FarFolder, String)>,
+}
+
+/// `//server/share` or `server:/share`
+fn far_folder(host: &str, path: &str) -> Option<FarFolder> {
+    let host = host.trim().trim_matches(['[', ']']);
+    let sound = !host.is_empty()
+        && host.len() < 254
+        && host.chars().all(|c| c.is_ascii_alphanumeric() || ".-_:".contains(c));
+    let share = path.trim_end_matches('/').rsplit('/').next().unwrap_or_default();
+    sound.then(|| FarFolder { host: cut(host), share: cut(share) })
+}
+
+/// `//name:password@server/share` as its server and its way.
+fn from_path(text: &str) -> Option<(String, String)> {
+    let text = text.replace('\\', "/");
+    let text = text.strip_prefix("smb:").or_else(|| text.strip_prefix("cifs:")).unwrap_or(&text);
+    if let Some(rest) = text.strip_prefix("//") {
+        let (host, path) = rest.split_once('/')?;
+        return Some((host.rsplit('@').next().unwrap_or_default().to_owned(), format!("/{path}")));
+    }
+    let (host, path) = text.split_once(":/")?;
+    // `C:/data` is no server.
+    (host.len() > 1 && !host.starts_with(['.', '/', '~'])).then(|| (host.to_owned(), format!("/{path}")))
+}
+
+fn shares(root: &Node) -> Shares {
+    let mut by_name = HashMap::new();
+    for (name, node) in root.get("volumes").map(|n| n.entries()).unwrap_or_default() {
+        let Some(opts) = node.get("driver_opts") else { continue };
+        let one = |key: &str| opts.get(key).and_then(|n| n.text()).map(|t| filled(&t)).unwrap_or_default();
+        let device = one("device");
+        let path = device.strip_prefix(':').map(str::to_owned);
+        let (own, path) = match (path, from_path(&device)) {
+            (Some(path), _) => (None, path),
+            (None, Some((host, path))) => (Some(host), path),
+            _ => (None, device.clone()),
+        };
+        // Where both are said, the address is the one that is asked.
+        let host = Some(address_in(&one("o"))).filter(|h| !h.is_empty()).or(own);
+        if let Some(folder) = host.and_then(|h| far_folder(&h, &path)) {
+            by_name.insert(name.to_string(), (folder, path.trim_end_matches('/').to_owned()));
+        }
+    }
+    Shares { by_name }
+}
+
+impl Shares {
+    /// The machine that a volume or a folder of a service is on, if that is another one.
+    fn of(&self, from: &str) -> Option<FarFolder> {
+        if let Some((folder, _)) = self.by_name.get(from) {
+            return Some(folder.clone());
+        }
+        if let Some((host, path)) = from_path(from) {
+            return far_folder(&host, &path);
+        }
+        // A folder below one that a volume names is on the same machine.
+        let within = |path: &str| path.len() > 1 && (from == path || from.starts_with(&format!("{path}/")));
+        self.by_name.values().find(|(_, path)| within(path)).map(|(folder, path)| FarFolder {
+            share: if from == path {
+                folder.share.clone()
+            } else {
+                cut(from.rsplit('/').next().unwrap_or_default())
+            },
+            ..folder.clone()
+        })
+    }
+}
+
+fn service(
+    name: &str,
+    node: &Node,
+    keys: &[&str],
+    shares: &Shares,
+    left_out: &mut LeftOut,
+) -> ComposeService {
     let shown = cut(name);
     let field = |field: &str| node.get(field);
     let (image, version) = field("image").and_then(|n| n.text()).map_or((None, None), |i| image(&filled(&i)));
@@ -226,6 +503,14 @@ fn service(name: &str, node: &Node, keys: &[&str], left_out: &mut LeftOut) -> Co
             folders.push(folder);
         }
     }
+    let mut far: Vec<FarFolder> = Vec::new();
+    for item in field("volumes").map(|n| n.items()).unwrap_or_default() {
+        if let Some(folder) = source(&item).and_then(|from| shares.of(&from))
+            && !far.contains(&folder)
+        {
+            far.push(folder);
+        }
+    }
     let mut networks: Vec<String> = Vec::new();
     if let Some(node) = field("networks") {
         let named = node.entries().into_iter().map(|(name, _)| name);
@@ -240,6 +525,7 @@ fn service(name: &str, node: &Node, keys: &[&str], left_out: &mut LeftOut) -> Co
         ports,
         needs,
         folders,
+        far,
         networks,
     }
 }
@@ -298,6 +584,23 @@ fn read_port(node: &Node) -> Option<ComposePort> {
     };
     let protocol = Protocol::from(one("protocol").unwrap_or_else(|| "tcp".into()).to_ascii_lowercase());
     Protocol::ALL.contains(&protocol).then_some(ComposePort { outside, inside: Some(inside), protocol })
+}
+
+/// The place on the outside of a volume, as it is written.
+fn source(node: &Node) -> Option<String> {
+    match node.text() {
+        Some(text) => {
+            let text = filled(&text);
+            // `//server/share:/x` and `server:/share:/x` have more than one colon or none that counts.
+            let parts = text
+                .trim_end_matches(":ro")
+                .trim_end_matches(":rw")
+                .trim_end_matches(":z")
+                .trim_end_matches(":Z");
+            parts.rsplit_once(':').map(|(from, _)| from.to_owned())
+        }
+        None => node.get("source").and_then(|n| n.text()).map(|t| filled(&t)),
+    }
 }
 
 /// Where something is kept, and where it is seen. Nothing for a source that is an address,
@@ -436,12 +739,26 @@ struct Open {
     anchor: usize,
     /// Whether what is in it is dropped.
     secret: bool,
+    /// Whether it says where a volume is and how it is opened.
+    options: bool,
     what: Holds,
 }
 
 enum Holds {
     List(Vec<Node>),
     Map(Vec<(Rc<str>, Node)>, Option<Rc<str>>),
+}
+
+/// Of the options of a mount only the address: a name and a password may stand beside it.
+fn address_in(options: &str) -> String {
+    let address = options.split(',').find_map(|o| o.trim().strip_prefix("addr="));
+    address.unwrap_or_default().trim().to_owned()
+}
+
+/// `//name:password@server/share` without the name and the password.
+fn at_server(text: &str) -> Option<String> {
+    let (host, path) = from_path(text)?;
+    Some(format!("//{host}{path}"))
 }
 
 /// The first document of a file.
@@ -457,21 +774,44 @@ fn parse(text: &str) -> Result<Node, ImportError> {
         let secret = open.last().is_some_and(|o| {
             o.secret || matches!(&o.what, Holds::Map(_, Some(key)) if SECRET.contains(&&**key))
         });
+        // Of a volume, where it is stays, and with whose password it is opened goes.
+        let in_options = open.last().is_some_and(|o| o.options);
+        let option = open.last().and_then(|o| match &o.what {
+            Holds::Map(_, key) if o.options => Some(key.as_deref().unwrap_or_default().to_owned()),
+            _ => None,
+        });
+        let secret = secret || in_options;
         let (anchor, node) = match event {
             Event::Alias(id) => (0, anchors.get(id).cloned().unwrap_or(Node::Nothing)),
             Event::Scalar(text, _, anchor, _) => {
-                let node = if secret { Node::Nothing } else { Node::Text(Rc::from(&*text)) };
-                (anchor, node)
+                let kept = match option.as_deref() {
+                    Some("o") => Some(format!("addr={}", address_in(&text))),
+                    // The next key.
+                    Some("" | "type") => Some(text.to_string()),
+                    Some("device") => {
+                        at_server(&text).or_else(|| Some(text.to_string()).filter(|t| !t.contains('@')))
+                    }
+                    _ => (!secret).then(|| text.to_string()),
+                };
+                (anchor, kept.map_or(Node::Nothing, |t| Node::Text(Rc::from(t))))
             }
             Event::SequenceStart(..) | Event::MappingStart(..) if open.len() >= MAX_YAML_DEPTH => {
                 return Err(ImportError::TooDeep { limit: MAX_YAML_DEPTH });
             }
             Event::SequenceStart(anchor, _) => {
-                open.push(Open { anchor, secret, what: Holds::List(Vec::new()) });
+                open.push(Open { anchor, secret, options: false, what: Holds::List(Vec::new()) });
                 continue;
             }
             Event::MappingStart(anchor, _) => {
-                open.push(Open { anchor, secret, what: Holds::Map(Vec::new(), None) });
+                let options = open.last().is_some_and(|o| {
+                    !o.secret && matches!(&o.what, Holds::Map(_, Some(key)) if &**key == "driver_opts")
+                });
+                open.push(Open {
+                    anchor,
+                    secret: secret && !options,
+                    options,
+                    what: Holds::Map(Vec::new(), None),
+                });
                 continue;
             }
             Event::SequenceEnd | Event::MappingEnd => match open.pop() {
@@ -512,11 +852,16 @@ impl Compose {
     /// Adds services of the file to a design, on a device or on a service such as Docker.
     /// `chosen` are their places in [`Self::services`]. What the image is taken for is marked
     /// as a suggestion. Returns their ids.
+    ///
+    /// One that is there already is not added again. It gets the ports and the needs that it
+    /// does not have.
     pub fn apply(&self, document: &mut Document, chosen: &HashSet<usize>, on: Option<&Target>) -> Vec<Id> {
         let on = on.filter(|t| document.has(t));
-        let ids: Vec<Id> = self.services.iter().map(|_| Id::new()).collect();
+        let there = self.there(document);
+        let ids: Vec<Id> = there.iter().map(|t| t.clone().unwrap_or_else(Id::new)).collect();
+        let is_in = |i: usize| chosen.contains(&i) || there[i].is_some();
         let mut out = Vec::new();
-        for (i, from) in self.services.iter().enumerate().filter(|(i, _)| chosen.contains(i)) {
+        for (i, from) in self.services.iter().enumerate().filter(|(i, _)| is_in(*i)) {
             let port = |p: &ComposePort| {
                 let number = p.outside.map(|o| o.0).or(p.inside).unwrap_or(1);
                 let kind = from.kind.iter().flat_map(|k| &k.ports);
@@ -532,7 +877,7 @@ impl Compose {
                 }
             };
             let need = |n: &ComposeNeed| {
-                let target = ids.get(n.on).filter(|_| chosen.contains(&n.on)).cloned();
+                let target = ids.get(n.on).filter(|_| is_in(n.on)).cloned();
                 let other = self.services.get(n.on);
                 let kind = other.and_then(|s| s.kind).map(|k| k.slug.to_owned());
                 // Of one that nobody chose, its name is all there is to say.
@@ -550,16 +895,103 @@ impl Compose {
                 suggested: from.kind.map(|_| "kind".to_owned()).into_iter().collect(),
                 runs_on: on.cloned().into_iter().collect(),
                 ports: from.ports.iter().map(port).collect(),
-                needs: from.needs.iter().map(need).collect(),
+                needs: from.needs.iter().map(need).chain(far_needs(document, &from.far)).collect(),
                 data: some(&from.folders),
                 network: some(&from.networks),
                 image: from.image.clone(),
                 version: from.version.clone(),
                 ..Service::new(from.name.clone())
             };
-            out.push(made.id.clone());
-            document.services.insert(made);
+            if there[i].is_none() {
+                out.push(made.id.clone());
+                document.services.insert(made);
+                continue;
+            }
+            document.services.update(ids[i].as_str(), |own| {
+                if own.ports.is_empty() {
+                    own.ports = made.ports;
+                }
+                for need in made.needs {
+                    let same = |n: &Need| match need.any_of.first() {
+                        Some(target) => {
+                            n.any_of.iter().any(|t| (&t.kind, &t.id) == (&target.kind, &target.id))
+                        }
+                        None => n.any_of.is_empty() && (&n.role, &n.notes) == (&need.role, &need.notes),
+                    };
+                    if !own.needs.iter().any(same) {
+                        own.needs.push(need);
+                    }
+                }
+                own.data = own.data.take().or(made.data);
+                own.image = own.image.take().or(made.image);
+                own.version = own.version.take().or(made.version);
+            });
         }
         out
     }
+
+    /// For each service the one of the design that it is, if it has been added before.
+    pub fn there(&self, document: &Document) -> Vec<Option<Id>> {
+        let plain = |t: &str| t.trim().to_lowercase().replace(['-', '_', ' '], "");
+        let mut taken: HashSet<Id> = HashSet::new();
+        let one = |from: &ComposeService| {
+            let alike = |s: &&Service| {
+                let kinds = (s.kind.as_deref(), from.kind.map(|k| k.slug));
+                let images = (s.image.as_deref(), from.image.as_deref());
+                !taken.contains(&s.id)
+                    && plain(&s.name) == plain(&from.name)
+                    && !matches!(kinds, (Some(a), Some(b)) if a != b)
+                    && !matches!(images, (Some(a), Some(b)) if a != b)
+            };
+            let found = document.services.iter().find(alike).map(|s| s.id.clone());
+            taken.extend(found.clone());
+            found
+        };
+        self.services.iter().map(one).collect()
+    }
+
+    /// The machine that the file itself names, in a remark or as its project.
+    pub fn names_machine(&self, name: &str) -> bool {
+        let own = name.trim().to_lowercase();
+        let is_word = |words: &String| {
+            words.split(|c: char| !(c.is_alphanumeric() || matches!(c, '-' | '_' | '.'))).any(|w| w == own)
+        };
+        own.len() > 1 && self.words.iter().any(is_word)
+    }
+
+    /// Other machines whose folders are used and that are not in the design, each with how
+    /// many services use them.
+    pub fn far_missing(&self, document: &Document) -> Vec<(String, usize)> {
+        let mut out: Vec<(String, usize)> = Vec::new();
+        for service in &self.services {
+            let hosts: HashSet<&str> = service.far.iter().map(|f| f.host.as_str()).collect();
+            for host in hosts.into_iter().filter(|h| document.device_at(h).is_none()) {
+                match out.iter_mut().find(|o| o.0 == host) {
+                    Some(own) => own.1 += 1,
+                    None => out.push((host.to_owned(), 1)),
+                }
+            }
+        }
+        out.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        out
+    }
+}
+
+/// What a service needs of other machines: each share, or the machine by its address while it
+/// is not in the design.
+fn far_needs(document: &Document, far: &[FarFolder]) -> Vec<Need> {
+    let mut out = Vec::new();
+    let mut hosts: Vec<&str> = Vec::new();
+    for folder in far {
+        match document.device_at(&folder.host) {
+            Some(device) => out.push(Need::new([document.share_on(&device.id, &folder.share)])),
+            None if hosts.contains(&folder.host.as_str()) => {}
+            None => {
+                hosts.push(&folder.host);
+                let shares = far.iter().filter(|f| f.host == folder.host).map(|f| f.share.as_str());
+                out.push(Need::far(&folder.host, &shares.collect::<Vec<_>>()));
+            }
+        }
+    }
+    out
 }

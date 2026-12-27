@@ -62,6 +62,8 @@ codes! {
     AccessWithSeveralVlans = "access-multi-vlan", Warning, "Access links carry several VLANs";
 
     MissingEndpoint = "missing-endpoint", Error, "Links have a loose end";
+    /// Services keep data on a machine that is known by its address only.
+    FoldersElsewhere = "folders-elsewhere", Warning, "Services use folders on machines that are not here";
     UnnamedDevice = "device-no-name", Warning, "Devices have no name";
     DuplicateName = "duplicate-name", Warning, "Devices share a name";
     DisconnectedDevice = "orphaned-device", Info, "Devices have no links";

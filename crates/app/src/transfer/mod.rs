@@ -46,6 +46,11 @@ pub(crate) use save::{guard, read as read_bytes, with_ending, write as write_fil
 #[cfg(feature = "frames")]
 pub use shots::shots;
 
+/// Makes one kind of file with the usual choices.
+pub fn make(design: &Document, kind: Kind) -> Result<Export, String> {
+    formats::make(design, &formats::Choices { kind, ..Default::default() })
+}
+
 use crate::{
     assets::icon,
     audio::{self, Sound},

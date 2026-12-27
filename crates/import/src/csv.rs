@@ -10,7 +10,7 @@ use nexmap_engine::{
 };
 use nexmap_model::{
     Device, DeviceType, Document, Face, Id, Interface, Lifecycle, Link, LinkMode, PortRef, RackCable, Subnet,
-    Vlan, read_cell,
+    Vlan, is_secret_name, read_cell,
 };
 
 use crate::{
@@ -380,6 +380,13 @@ impl Table {
             return Err(ImportError::NoHeadings);
         }
         let headings: Vec<String> = cells.remove(0).iter().map(|h| tidy(h, limits::MAX_NAME)).collect();
+        // What stands under "Password" is let go at once, whatever it is matched to.
+        let secret: Vec<usize> = (0..headings.len()).filter(|i| is_secret_name(&headings[*i])).collect();
+        for (_, cell) in
+            cells.iter_mut().flat_map(|r| r.iter_mut().enumerate()).filter(|(i, _)| secret.contains(i))
+        {
+            cell.clear();
+        }
         let cut = cells.len() > limits::MAX_ROWS;
         cells.truncate(limits::MAX_ROWS);
         // Exports put a quote mark before what a spreadsheet would take for a formula.

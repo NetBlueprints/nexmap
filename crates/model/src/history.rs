@@ -37,6 +37,8 @@ pub struct Editor {
     /// Counts every change, including undo and redo. Use it as a cache key.
     revision: u64,
     saved: Document,
+    /// Lines that looked like secrets and were not kept, until somebody is told.
+    left_out: usize,
 }
 
 impl Editor {
@@ -48,6 +50,7 @@ impl Editor {
             redo: Vec::new(),
             merging: None,
             revision: 0,
+            left_out: 0,
         }
     }
 
@@ -97,7 +100,12 @@ impl Editor {
         self.commit(label, key, next)
     }
 
-    fn commit(&mut self, label: String, key: Option<MergeKey>, next: Document) -> bool {
+    fn commit(&mut self, label: String, key: Option<MergeKey>, mut next: Document) -> bool {
+        // All that is ever saved, copied or exported comes through here.
+        self.left_out += next.leave_out_secrets(Some(&self.document));
+        if !next.devices.same(&self.document.devices) || !next.services.same(&self.document.services) {
+            next.join_far();
+        }
         if next == self.document {
             return false;
         }
@@ -123,6 +131,11 @@ impl Editor {
         self.merging = key.map(|key| (key, now));
         self.revision += 1;
         true
+    }
+
+    /// How many lines were left out for looking like a password since this was last asked.
+    pub fn take_left_out(&mut self) -> usize {
+        std::mem::take(&mut self.left_out)
     }
 
     /// Ends a run of merged edits, for example when the mouse button is released.

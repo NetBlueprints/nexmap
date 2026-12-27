@@ -91,6 +91,8 @@ enum Goal {
     Device(usize),
     Service(usize),
     Outside,
+    /// There, and nobody has drawn how it is reached. It has to work, and no more is known.
+    Apart(usize),
 }
 
 #[derive(Clone, Debug)]
@@ -375,7 +377,7 @@ impl Net {
                 self.leaning[*host].push(own);
             }
             for goal in self.wants[own].iter().flat_map(|w| &w.any) {
-                if let Goal::Device(n) | Goal::Service(n) = goal {
+                if let Goal::Device(n) | Goal::Service(n) | Goal::Apart(n) = goal {
                     self.leaning[*n].push(own);
                 }
             }
@@ -423,6 +425,7 @@ impl Net {
     fn is_met(&self, own: usize, goal: Goal, state: &State, reach: &Reach) -> bool {
         let root = |n: usize| reach.root.get(n).copied().unwrap_or(Root::Unknown);
         match goal {
+            Goal::Apart(n) => state.on(n),
             Goal::Device(n) => state.on(n) && reach.joined(root(own), Root::Device(n)),
             // With its machine gone, the service goes first, and is what is missed.
             Goal::Service(n) => state.on(n) && reach.joined(root(own), root(n)),
@@ -473,7 +476,7 @@ impl Net {
             return Ok(());
         }
         Err(want.any.iter().find(|g| !met(g)).and_then(|goal| match goal {
-            Goal::Device(n) | Goal::Service(n) => Some(*n),
+            Goal::Device(n) | Goal::Service(n) | Goal::Apart(n) => Some(*n),
             Goal::Outside => self.lines.first().copied(),
         }))
     }

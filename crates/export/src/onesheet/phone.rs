@@ -369,6 +369,9 @@ impl Page<'_> {
         }
         self.out.push_str("<div class=\"keep\">");
         self.title("If it stops");
+        if let Some(why) = &tolls.missing {
+            let _ = write!(self.out, "<p class=\"quiet\">At least that. {}</p>", e(why));
+        }
         self.out.push_str("<ul class=\"tolls\">");
         let bar = |share: f64| {
             format!(

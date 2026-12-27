@@ -2049,11 +2049,16 @@ impl Plan {
             })
             .collect();
         let with = if ask.at.len() == 1 { "it" } else { "them" };
-        let said = match gone {
-            0 => "Nothing else stops.".to_owned(),
-            1 => format!("One service stops with {with}."),
-            n => format!("{n} services stop with {with}."),
+        let missing = design.missing();
+        let said = match (gone, &missing) {
+            (0, None) => "Nothing else stops.".to_owned(),
+            (0, Some(_)) => "Nothing else stops, as far as is written down.".to_owned(),
+            (1, None) => format!("One service stops with {with}."),
+            (1, Some(_)) => format!("At least one service stops with {with}."),
+            (n, None) => format!("{n} services stop with {with}."),
+            (n, Some(_)) => format!("At least {n} services stop with {with}."),
         };
+        let said = missing.map_or(said.clone(), |why| format!("{said} {why}"));
         let who = match noticing {
             _ if people.is_empty() => "Nobody in this design uses anything yet.".to_owned(),
             0 => "Nobody notices.".into(),

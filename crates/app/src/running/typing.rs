@@ -1,19 +1,21 @@
 //! The whole design typed as a list, with what was understood of each line beside it.
 
-use std::time::Duration;
+use std::{collections::HashMap, time::Duration};
 
 use gpui_kit::{
     component::{
         ActiveTheme as _, Disableable as _, Sizable as _,
         button::{Button, ButtonVariants as _},
-        input::{InputEvent, Position, Textarea, TextareaState},
+        input::{self as keys_of, InputEvent, Position, Textarea, TextareaState},
         scroll::ScrollableElement as _,
     },
     prelude::FluentBuilder as _,
     *,
 };
 use nexmap_art::Icon;
+use nexmap_import::looks_like_compose;
 use nexmap_library::VersionReason;
+use nexmap_model::{blank_secrets, left_out};
 use nexmap_running::typed::{self, Told, What};
 
 use super::plan::symbol;
@@ -31,6 +33,25 @@ use crate::{
 /// Something was added.
 pub struct TypedIn;
 
+/// It turned out to be a Compose file, which has a window of its own.
+pub struct IsCompose(pub String);
+
+/// What was typed and not added, by the design it is for. It is never written to a file, as
+/// nobody has looked it over yet.
+#[derive(Default)]
+struct Unfinished(HashMap<EntityId, String>);
+
+impl Global for Unfinished {}
+
+/// Whether there is a list for this design that has not been added.
+pub fn is_unfinished(session: &Entity<Session>, cx: &App) -> bool {
+    cx.try_global::<Unfinished>().is_some_and(|u| u.0.contains_key(&session.entity_id()))
+}
+
+pub fn forget_unfinished(session: &Entity<Session>, cx: &mut App) {
+    cx.default_global::<Unfinished>().0.remove(&session.entity_id());
+}
+
 pub struct TypedView {
     session: Entity<Session>,
     text: Entity<TextareaState>,
@@ -43,11 +64,18 @@ pub struct TypedView {
     /// The line that somebody is writing, of which nothing is said until they stop.
     writing: Option<usize>,
     pausing: Task<()>,
+    /// Tab goes on to the next button, as Escape was pressed.
+    leaves: bool,
+    /// Lines that look like passwords, which are not taken.
+    secrets: usize,
+    /// It was here from the last time.
+    again: bool,
     _events: Subscription,
 }
 
 impl EventEmitter<Dismissed> for TypedView {}
 impl EventEmitter<TypedIn> for TypedView {}
+impl EventEmitter<IsCompose> for TypedView {}
 
 impl Focusable for TypedView {
     /// One can begin to type as soon as it is there.
@@ -75,13 +103,17 @@ impl TypedView {
         let text = cx.new(|cx| TextareaState::new(window, cx).placeholder(EXAMPLE));
         let events = cx.subscribe_in(&text, window, |this, _, event: &InputEvent, window, cx| {
             if matches!(event, InputEvent::Change) {
+                (this.leaves, this.again) = (false, false);
+                if this.is_compose(cx) {
+                    return;
+                }
                 this.go_on(window, cx);
                 this.pause(cx);
                 this.look(cx);
             }
         });
         text.update(cx, |text, cx| text.focus(window, cx));
-        Self {
+        let mut this = Self {
             session,
             text,
             told: Vec::new(),
@@ -91,8 +123,17 @@ impl TypedView {
             looking: Task::ready(()),
             writing: None,
             pausing: Task::ready(()),
+            leaves: false,
+            secrets: 0,
+            again: false,
             _events: events,
+        };
+        let before = cx.try_global::<Unfinished>().and_then(|u| u.0.get(&this.session.entity_id()).cloned());
+        if let Some(text) = before {
+            this.set_text(&text, window, cx);
+            this.again = true;
         }
+        this
     }
 
     pub fn set_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -107,8 +148,24 @@ impl TypedView {
         self.text.update(cx, |t, cx| t.focus(window, cx));
     }
 
+    pub fn text(&self, cx: &App) -> String {
+        self.text.read(cx).value().to_string()
+    }
+
     pub fn told(&self) -> &[Told] {
         &self.told
+    }
+
+    /// A Compose file is read by what knows how, which keeps no passwords.
+    fn is_compose(&mut self, cx: &mut Context<Self>) -> bool {
+        let text = self.text.read(cx).value().to_string();
+        let is_one = looks_like_compose(&text);
+        if is_one {
+            // Not even for the next time.
+            forget_unfinished(&self.session, cx);
+            cx.emit(IsCompose(text));
+        }
+        is_one
     }
 
     /// Half a word is no mistake.
@@ -142,21 +199,31 @@ impl TypedView {
         }
     }
 
-    /// Tab at the begin of a line moves it in, and with Shift out again. Anywhere else it goes
-    /// on to the next button, as everywhere.
+    /// Tab moves a line in, and Shift takes it out again. Where nothing is left to take, and
+    /// once Escape was pressed, it goes on to the next button, as everywhere.
     fn tab(&mut self, out: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let (value, at) = self.text.read_with(cx, |t, _| (t.value(), t.cursor()));
         let Some(before) = value.get(..at) else { return false };
         let start = before.rfind('\n').map_or(0, |i| i + 1);
-        if !before[start..].chars().all(|c| c == ' ') {
+        let in_front = before[start..].chars().all(|c| c == ' ');
+        if self.leaves || out && !(in_front && value[start..].starts_with(STEP)) {
             return false;
         }
-        if !out {
+        if !out && in_front {
             self.text.update(cx, |t, cx| t.insert(STEP, window, cx));
             return true;
         }
-        if !value[start..].starts_with(STEP) {
-            return false;
+        if !out {
+            let line = before.matches('\n').count() as u32;
+            let column = (at - start + STEP.len()) as u32;
+            let text = format!("{}{STEP}{}", &value[..start], &value[start..]);
+            self.length = text.len();
+            self.text.update(cx, |t, cx| {
+                t.set_value(text, window, cx);
+                t.set_cursor_position(Position::new(line, column), window, cx);
+            });
+            self.look(cx);
+            return true;
         }
         let line = before.matches('\n').count() as u32;
         let column = (at - start).saturating_sub(STEP.len()) as u32;
@@ -172,10 +239,13 @@ impl TypedView {
 
     fn look(&mut self, cx: &mut Context<Self>) {
         let text = self.text.read(cx).value().to_string();
+        self.secrets = blank_secrets(&text).1;
         if text.trim().is_empty() {
+            forget_unfinished(&self.session, cx);
             (self.told, self.looking) = (Vec::new(), Task::ready(()));
             return cx.notify();
         }
+        cx.default_global::<Unfinished>().0.insert(self.session.entity_id(), text.clone());
         let mut document = self.session.read(cx).document().clone();
         // Not for each letter of somebody who types fast.
         let wait = cx.background_executor().timer(Duration::from_millis(90));
@@ -207,6 +277,7 @@ impl TypedView {
                 }
             })
         });
+        forget_unfinished(&self.session, cx);
         if done {
             audio::play(Sound::Success, cx);
             cx.emit(TypedIn);
@@ -329,13 +400,33 @@ impl Render for TypedView {
             .p_4()
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 let key = &event.keystroke;
-                let plain = !key.modifiers.control && !key.modifiers.alt && !key.modifiers.platform;
                 if key.key == "enter" && key.modifiers.secondary(cx) {
                     cx.stop_propagation();
                     this.add(cx);
-                } else if key.key == "tab" && plain && this.tab(key.modifiers.shift, window, cx) {
+                } else if key.key == "tab" && key.modifiers.control {
                     window.prevent_default();
                     cx.stop_propagation();
+                    if key.modifiers.shift { window.focus_prev(cx) } else { window.focus_next(cx) }
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &keys_of::IndentInline, window, cx| {
+                cx.stop_propagation();
+                if !this.tab(false, window, cx) {
+                    window.focus_next(cx);
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &keys_of::OutdentInline, window, cx| {
+                cx.stop_propagation();
+                if !this.tab(true, window, cx) {
+                    window.focus_prev(cx);
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &overlay::Close, _, cx| {
+                // The first time it lets go of Tab, and the second it closes.
+                if !this.leaves && !this.text.read(cx).value().trim().is_empty() {
+                    this.leaves = true;
+                    cx.stop_propagation();
+                    cx.notify();
                 }
             }))
             .child(
@@ -343,7 +434,9 @@ impl Render for TypedView {
                     .h(px(if wide { 420. } else { 200. }))
                     .font_family(MONO)
                     .text_xs()
-                    .aria_label("The list. Tab at the begin of a line moves it in."),
+                    .aria_label(
+                        "The list. Tab moves a line in. Escape, and then Tab goes to the next button.",
+                    ),
             );
         let rows: Vec<Div> =
             self.told.iter().take(400).map(|t| Self::line(t, self.writing == Some(t.line), cx)).collect();
@@ -410,7 +503,16 @@ impl Render for TypedView {
         let first = self.told.iter().filter(still).find_map(|t| Some((t.line + 1, t.unclear.clone()?)));
         let kept = self.told.iter().filter(|t| !t.kept.is_empty()).count();
         let words = match (ready, first) {
-            (false, _) => "Nothing is added before you say so.".to_owned(),
+            (false, _) => {
+                "Nothing is added before you say so. Tab moves a line in. Esc and then Tab leaves the field."
+                    .to_owned()
+            }
+            _ if self.leaves => {
+                "Tab goes to the next button now, and Esc closes. What you typed stays for the next time."
+                    .into()
+            }
+            (_, None) if self.secrets > 0 => left_out(self.secrets),
+            _ if self.again => "This is what you typed last time. It is not added yet.".into(),
             (_, None) if new == 0 => "All of this is there already.".into(),
             (_, None) if kept == 1 => "Understood. 1 line has words that are kept as they are.".into(),
             (_, None) if kept > 1 => {

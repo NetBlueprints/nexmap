@@ -8,7 +8,7 @@ use std::{
 
 use nexmap_art::{Device as Art, Look};
 use nexmap_engine::topology::display_name;
-use nexmap_model::{Device, Document, Id, Running, Service, Target, TargetKind};
+use nexmap_model::{Device, Document, Id, Running, Service, Target, TargetKind, far_words};
 use nexmap_plan::sites::{Level, NO_PLACE, split_where};
 use nexmap_services::{Group, find};
 
@@ -688,6 +688,12 @@ impl Design {
             services.filter(|(_, t)| self.written(t).is_some_and(|s| want(t, s))).map(|(i, _)| i).collect()
         };
         let nowhere = self.at(&Key::Nowhere);
+        let far = self.document.iter().flat_map(Document::far_missing).map(|(host, ids)| Gap {
+            words: far_words(&host, ids.len()),
+            which: ids.iter().filter_map(|id| self.at(&Key::Service(id.clone()))).collect(),
+        });
+        let far: Vec<Gap> = far.collect();
+        let is_far = |i: &usize| far.iter().any(|g| g.which.contains(i));
         let all: [(&str, &str, Vec<usize>); 5] = [
             ("have no machine", "One has no machine", which(&|t, _| nowhere.is_some() && t.on == nowhere)),
             (
@@ -715,6 +721,31 @@ impl Design {
             words: if which.len() == 1 { one.to_owned() } else { format!("{} {many}", which.len()) },
             which,
         };
-        all.into_iter().filter(|(.., which)| !which.is_empty()).map(word).collect()
+        let mut all: Vec<Gap> = all.into_iter().map(word).collect();
+        // Said once, by the machine that is missing.
+        all[1].which.retain(|i| !is_far(i));
+        if all[1].which.len() == 1 {
+            all[1].words = "One needs something that is not here".into();
+        } else {
+            all[1].words = format!("{} need something that is not here", all[1].which.len());
+        }
+        all.retain(|g| !g.which.is_empty());
+        far.into_iter().chain(all).collect()
+    }
+
+    /// Why all that is said of what stops is too low: something that is known to be needed is
+    /// not in the design. `None` when nothing is known to be missing.
+    pub fn missing(&self) -> Option<String> {
+        let far = self.document.iter().flat_map(Document::far_missing);
+        let far: Vec<String> = far.map(|(host, ids)| far_words(&host, ids.len())).collect();
+        if !far.is_empty() {
+            return Some(far.join(" "));
+        }
+        let open = |t: &&Thing| t.needs.iter().any(|n| !n.optional && !n.suggested && n.any.is_empty());
+        match self.things.iter().filter(|t| t.is == Is::Service).filter(open).count() {
+            0 => None,
+            1 => Some("1 service needs something that is not in this design.".into()),
+            n => Some(format!("{n} services need something that is not in this design.")),
+        }
     }
 }

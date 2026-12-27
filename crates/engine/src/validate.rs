@@ -10,7 +10,8 @@ use std::{
 };
 
 use nexmap_model::{
-    Device, DeviceType, Document, Id, Link, LinkMode, LocationKind, Mount, PortRef, Rack, Subnet,
+    Device, DeviceType, Document, Id, Link, LinkMode, LocationKind, Mount, PortRef, Rack, Running, Subnet,
+    far_words,
 };
 
 use crate::{
@@ -43,6 +44,7 @@ pub fn validate(document: &Document) -> Vec<Issue> {
     check_links(document, &devices, &mut issues);
     check_names(document, &mut issues);
     check_connections(document, &mut issues);
+    check_folders(document, &mut issues);
     issues.sort_by_key(|issue| Reverse(issue.severity()));
     issues
 }
@@ -357,6 +359,25 @@ fn check_addresses(document: &Document, plan: &CidrIndex<()>, issues: &mut Vec<I
         // Two ports of one device are next to each other here.
         ids.dedup();
         issues.push(Issue { address: Some(address), ..Issue::new(Code::DuplicateIp, message, ids) });
+    }
+}
+
+/// Folders on machines that nobody has added. All that is said of what stops is too low then.
+fn check_folders(document: &Document, issues: &mut Vec<Issue>) {
+    let missing = document.far_missing();
+    if missing.is_empty() {
+        return;
+    }
+    let running = Running::new(document);
+    for (host, services) in missing {
+        let mut on: Vec<&Id> = services.iter().filter_map(|s| Some(&running.machine(s)?.id)).collect();
+        on.sort();
+        on.dedup();
+        let message = format!(
+            "{} What stops without it is more than NexMap can say.",
+            far_words(&host, services.len())
+        );
+        issues.push(Issue::new(Code::FoldersElsewhere, message, on));
     }
 }
 

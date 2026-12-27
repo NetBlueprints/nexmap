@@ -436,6 +436,7 @@ fn heading(code: Code) -> &'static str {
         Code::DuplicateName => "Devices share a name",
         Code::DisconnectedDevice => "A device has no links",
         Code::CabledNotDrawn => "Cabled in the rack, not drawn",
+        Code::FoldersElsewhere => "Services use folders on a machine that is not here",
         Code::MissingPort => "A link uses a port that is gone",
         Code::OverloadedPort => "Several links use one port",
         Code::PortMisfit => "Two ports do not fit",

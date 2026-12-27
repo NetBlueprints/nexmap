@@ -133,7 +133,7 @@ The details of a service have a place for what is usually in one person's head:
 - **How to start it**, version, status and notes.
 
 > [!WARNING]
-> Do not write passwords here. Anyone who gets the project can read them, and a password manager keeps them better.
+> Do not write passwords here. Anyone who gets the project can read them, and a password manager keeps them better. What looks like a password, a token or a private key is left out wherever you type, paste or import it, and NexMap says so.
 
 ## Read a Docker Compose file
 
@@ -141,7 +141,11 @@ Run **Paste a Compose file**, or choose **Compose file** in the library, and pas
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/servicescompose-dark.webp"><img src="images/servicescompose-light.webp" alt="A Compose file was read: four services with their ports and needs, each with a box to tick, and the machine they run on"></picture>
 
-NexMap shows what it found before anything is added. Untick what you do not want, and say what they run on. Passwords, keys and other settings in the file are neither read nor kept.
+NexMap shows what it found before anything is added. Untick what you do not want, and say what they run on. If there is one server, or the file names one in its remarks, it is chosen. Passwords, keys and other settings in the file are neither read nor kept.
+
+- **Folders on a file server** become needs. If a volume is on `192.0.2.20`, the service needs the share of that name on the device with that address. If there is no such device, NexMap says so and joins them once you add it.
+- **The same file again** doubles nothing. What is new in it is added.
+- A part of a file is enough, also with other words before it or with its spaces gone. Pasted into [Type in what there is](typing.md), it opens here.
 
 ## Pictures of your own
 

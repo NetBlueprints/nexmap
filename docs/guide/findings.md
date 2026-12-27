@@ -84,6 +84,10 @@ Any of these can become [a task that NexMap ticks](tasks.md#make-a-task-of-what-
 
 *Link "Uplink" is not connected to a device at its second end.* Error. This comes from files made elsewhere. Choose **Remove link**, and draw it again if you need it.
 
+### Services use folders on a machine that is not here
+
+*5 services use folders on 192.0.2.20, which is not in this design. What stops without it is more than NexMap can say.* Warning. A [Compose file](services.md#read-a-docker-compose-file) said where their folders are. Add the device with that address, and the services are joined to it by themselves. Until then every answer about what stops begins with "At least".
+
 ### A link uses a port that is gone
 
 *A link uses a port that was removed from SW-1.* Warning. Choose another port for the link, or **Unassign port**.

@@ -47,7 +47,8 @@ use crate::{
     project::{self, Kept, OldCopies, OriginalKept, Project, SaveState, StateChanged},
     rack::{Changes, PartsEditor, RackDesigner, RackEvent, ShowChange},
     running::{
-        Face, RunningEvent, RunningView, TypeIn, TypedIn, TypedView,
+        Face, IsCompose, RunningEvent, RunningView, TypeIn, TypedIn, TypedView, forget_unfinished,
+        is_unfinished,
         plan::{ComposeAdded, ComposeView, looks_like_compose},
     },
     sandbox,
@@ -340,11 +341,12 @@ impl Shell {
     /// Makes a project that opens as what the person set out to make.
     pub fn create_as(
         &mut self,
-        document: Document,
+        mut document: Document,
         making: Option<Making>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        document.leave_out_secrets(None);
         let again = document.clone();
         let then = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
             this.create_as(again.clone(), making, window, cx);
@@ -520,6 +522,10 @@ impl Shell {
             project.update(cx, Project::keep);
         }
         let Stage::Design(design) = &self.stage else { return true };
+        if is_unfinished(&design.session, cx) {
+            leave_list(then, window, cx);
+            return false;
+        }
         if let Some(project) = &design.project {
             // It is only in this window. What was given up may go, and nothing after it.
             let session = design.session.read(cx);
@@ -1432,6 +1438,7 @@ impl Shell {
         let session = design.session.clone();
         session.update(cx, |session, cx| session.finish_typing(cx));
         let view = cx.new(|cx| ComposeView::new(session, on, window, cx));
+        self.show_compose(&view, window, cx);
         let pasted = cx.read_from_clipboard().and_then(|c| c.text()).filter(|t| looks_like_compose(t));
         view.update(cx, |view, cx| match (file, pasted) {
             (Some(file), _) => view.read_file(file, cx),
@@ -1439,9 +1446,17 @@ impl Shell {
             (None, Some(text)) => view.set_text(text, window, cx),
             _ => {}
         });
+    }
+
+    /// What is open over the window, if it is one of these.
+    pub fn on_top<V: Render>(&self) -> Option<Entity<V>> {
+        self.front.over()?.downcast::<V>().ok()
+    }
+
+    fn show_compose(&mut self, view: &Entity<ComposeView>, window: &mut Window, cx: &mut Context<Self>) {
         let events = vec![
-            self.dismisses(&view, window, cx),
-            cx.subscribe_in(&view, window, |this, _, ComposeAdded(made), window, cx| {
+            self.dismisses(view, window, cx),
+            cx.subscribe_in(view, window, |this, _, ComposeAdded(made), window, cx| {
                 this.uncover(window, cx);
                 this.turn_to(Side::Services, window, cx);
                 if let Some(running) = this.running() {
@@ -1449,7 +1464,7 @@ impl Shell {
                 }
             }),
         ];
-        self.cover(view, events, window, cx);
+        self.cover(view.clone(), events, window, cx);
     }
 
     /// A design as a list, typed. What was there stays.
@@ -1460,9 +1475,19 @@ impl Shell {
         let Stage::Design(design) = &self.stage else { return };
         let session = design.session.clone();
         session.update(cx, |session, cx| session.finish_typing(cx));
+        let compose_for = session.clone();
         let view = cx.new(|cx| TypedView::new(session, window, cx));
         let events = vec![
             self.dismisses(&view, window, cx),
+            cx.subscribe_in(&view, window, move |this, _, IsCompose(text), window, cx| {
+                let view = cx.new(|cx| ComposeView::new(compose_for.clone(), None, window, cx));
+                view.update(cx, |view, cx| {
+                    view.moved();
+                    view.set_text(text.clone(), window, cx);
+                });
+                this.uncover(window, cx);
+                this.show_compose(&view, window, cx);
+            }),
             cx.subscribe_in(&view, window, |this, _, _: &TypedIn, window, cx| {
                 this.uncover(window, cx);
                 // From Lifelines it is seen at once as what it came to be.
@@ -2347,6 +2372,26 @@ fn leave_anyway(
     };
     let text = "Your latest changes could not be kept, so leaving would lose them. NexMap goes on trying.";
     lose(text.into(), "This design is still open", "Leave and lose them", leave, window, cx);
+}
+
+/// Of a list that was typed and not added, which is kept nowhere.
+fn leave_list(
+    then: impl Fn(&mut Shell, &mut Window, &mut Context<Shell>) + 'static,
+    window: &mut Window,
+    cx: &mut Context<Shell>,
+) {
+    let shell = cx.weak_entity();
+    let leave = move |window: &mut Window, cx: &mut App| {
+        let _ = shell.update(cx, |shell, cx| {
+            if let Stage::Design(design) = &shell.stage {
+                forget_unfinished(&design.session, cx);
+            }
+            then(shell, window, cx);
+        });
+    };
+    let text =
+        "You typed a list and did not add it. Type in what there is still has it, and leaving would lose it.";
+    lose(text.into(), "A list is not added yet", "Leave and lose it", leave, window, cx);
 }
 
 fn lose(

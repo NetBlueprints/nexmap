@@ -67,6 +67,8 @@ pub struct Tolls {
     pub parts: Vec<(usize, usize)>,
     /// The most services that any one thing takes.
     pub most: usize,
+    /// Why all of it is too low, when something is known to be missing.
+    pub missing: Option<String>,
     services: usize,
     devices: usize,
 }
@@ -90,6 +92,7 @@ impl Tolls {
         let mut out = Self {
             services: design.count(|is| *is == Is::Service),
             devices: f.gear.len(),
+            missing: design.missing(),
             most: known.iter().map(|w| w.1).max().unwrap_or(0),
             ..Self::default()
         };
@@ -359,7 +362,13 @@ impl Stops {
         let mut parts = Vec::new();
         if now + later + on > 0 {
             let verb = if now == 1 { "service stops" } else { "services stop" };
-            let mut line = if now + later == 0 { "No service stops".into() } else { format!("{now} {verb}") };
+            let missing = design.missing().is_some();
+            let mut line = match (now + later, missing) {
+                (0, false) => "No service stops".into(),
+                (0, true) => "No service stops, as far as is written down".into(),
+                (_, true) => format!("At least {now} {verb}"),
+                _ => format!("{now} {verb}"),
+            };
             if later > 0 {
                 line += &format!(" at once and {later} later");
             }
@@ -401,6 +410,7 @@ impl Stops {
         if order.len() > 1 || self.called.is_none() && !order.is_empty() {
             parts.push(format!("Afterwards start with {}.", order.join(", then ")));
         }
+        parts.extend(design.missing());
         if parts.is_empty() {
             parts.push("Nothing else stops, as far as is written down.".into());
         }

@@ -320,6 +320,10 @@ impl Plan {
         if later > 0 {
             text = format!("{now} stopped · {later} will stop · {on} go on");
         }
+        // Something is known to be missing, so it may well be more.
+        if self.design.missing().is_some() {
+            text = format!("At least {text}");
+        }
         let off = match more {
             0 => format!("Without {name}"),
             n => format!("Without {name} and {n} more"),

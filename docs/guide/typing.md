@@ -3,12 +3,14 @@
 The quickest way to write down a whole network: a list with a line for each thing. NexMap shows beside it what it understood, and adds nothing before you say so. It is made for the [sheet](sheet.md), and works for the diagram just as well.
 
 1. In [Lifelines](services.md), press **Type in** above the sheet, or run **Type in what there is** from **Search and commands**.
-2. Type. <kbd>Enter</kbd> begins the next line as far in as the last. <kbd>Tab</kbd> moves it in, and <kbd>Shift</kbd>+<kbd>Tab</kbd> out again.
+2. Type. <kbd>Enter</kbd> begins the next line as far in as the last. <kbd>Tab</kbd> moves it in, and <kbd>Shift</kbd>+<kbd>Tab</kbd> out again. To leave the field with the keyboard, press <kbd>Esc</kbd> and then <kbd>Tab</kbd>, or <kbd>Ctrl</kbd>+<kbd>Tab</kbd>.
 3. Press <kbd>Ctrl</kbd>+<kbd>Enter</kbd>, or **Add**. On a Mac it is <kbd>Cmd</kbd>+<kbd>Enter</kbd>.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/typing-dark.webp"><img src="images/typing-light.webp" alt="A small lab as a list at the left: networks, a firewall, a switch and what hangs on it. At the right, what each line came to be, and one line that needs a word more"></picture>
 
 Never done it? **Try the example** puts a small network into the field, for you to change. **Begin with what is there** writes your design as such a list.
+
+Close the window at any time. What you typed is there when you come back, until you close NexMap. It is in no file before you add it. Anything that looks like a password is left out, and a [Compose file](services.md#read-a-docker-compose-file) opens in its own window.
 
 It is one step for **Undo**. If something is in the design already, a line with its name adds to it, and is no second one. So you can type the names first and the rest another day.
 

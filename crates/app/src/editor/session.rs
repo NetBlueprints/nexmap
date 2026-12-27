@@ -124,6 +124,8 @@ pub struct Session {
     pub tool: Tool,
     /// Numbers each drag, so two never share an undo step.
     gesture: u64,
+    /// The run of typing in which it was said that something looks like a password.
+    told_left_out: Option<u64>,
     typing: Option<Typing>,
     refused: Option<Refused>,
     /// The design as it was before each large change, until the project keeps it.
@@ -147,6 +149,7 @@ impl Session {
             selection: HashSet::new(),
             tool: Tool::default(),
             gesture: 0,
+            told_left_out: None,
             typing: None,
             refused: None,
             earlier: Vec::new(),
@@ -563,6 +566,12 @@ impl Session {
     }
 
     fn after_change(&mut self, changed: bool, cx: &mut Context<Self>) -> bool {
+        let left = self.editor.take_left_out();
+        // Once for a run of typing, and not at each letter of it.
+        if left > 0 && self.told_left_out != Some(self.gesture) {
+            self.told_left_out = self.typing.is_some().then_some(self.gesture);
+            self.remark(nexmap_model::left_out(left), cx);
+        }
         if changed {
             self.refused = None;
             if self.hides_rack_gear {

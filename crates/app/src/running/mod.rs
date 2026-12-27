@@ -15,7 +15,7 @@ use gpui_kit::{
 use nexmap_art::Icon;
 use nexmap_library::Side;
 pub use sheet::HINT;
-pub use typing::{TypedIn, TypedView};
+pub use typing::{IsCompose, TypedIn, TypedView, forget_unfinished, is_unfinished};
 pub use view::{RunningEvent, RunningView};
 
 use crate::{

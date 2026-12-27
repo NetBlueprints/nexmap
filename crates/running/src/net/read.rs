@@ -274,7 +274,7 @@ impl Net {
             let Some(own) = self.of_service(&service.id) else { continue };
             for target in &service.runs_on {
                 match self.goal(target) {
-                    Some(Goal::Device(n) | Goal::Service(n)) => self.hosts[own].push(n),
+                    Some(Goal::Device(n) | Goal::Service(n) | Goal::Apart(n)) => self.hosts[own].push(n),
                     Some(Goal::Outside) => self.outside[own] = true,
                     None => {}
                 }
@@ -385,9 +385,19 @@ impl Net {
         for (own, needs) in needs {
             let mut wants = std::mem::take(&mut self.wants[own]);
             for (want, need) in wants.iter_mut().zip(needs) {
-                want.any.retain(|goal| self.is_met(own, *goal, &state, &reach));
-                if want.any.is_empty() {
+                let met: Vec<Goal> =
+                    want.any.iter().copied().filter(|goal| self.is_met(own, *goal, &state, &reach)).collect();
+                if met.is_empty() {
                     unclear.push((own, need.id.clone()));
+                    // The way there is not drawn. It stops all the same when what it needs is gone.
+                    for goal in &mut want.any {
+                        if let Goal::Device(n) | Goal::Service(n) = *goal {
+                            *goal = Goal::Apart(n);
+                        }
+                    }
+                    want.any.retain(|goal| matches!(goal, Goal::Apart(n) if state.on(*n)));
+                } else {
+                    want.any = met;
                 }
                 want.least = want.least.min(want.any.len());
             }

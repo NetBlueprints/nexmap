@@ -677,7 +677,9 @@ pub fn enter(document: &mut Document, text: &str) -> Vec<Told> {
         fresh: HashSet::new(),
         made: HashSet::new(),
     };
-    let all = lines(text);
+    // A list from somewhere else may hold what is nobody's business.
+    let (text, _) = blank_secrets(text);
+    let all = lines(&text);
     // Networks first, as the other lines name them.
     let mut done: HashSet<usize> = HashSet::new();
     for line in &all {

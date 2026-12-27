@@ -860,6 +860,11 @@ impl<'a> Lay<'a> {
             };
             b.text(used + 10., 9., words, w - used - 10., BODY, None);
         }
+        if let Some(why) = &tolls.missing
+            && !tolls.all.is_empty()
+        {
+            b.text(used + 10., 9., &format!("At least that. {why}"), w - used - 10., BODY, None);
+        }
         const APART: f64 = 14.;
         let cw = ((w + APART) / shown.len() as f64 - APART).min(420.);
         for (n, foot) in shown.into_iter().enumerate() {

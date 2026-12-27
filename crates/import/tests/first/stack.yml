@@ -1,0 +1,96 @@
+version: "3.8"
+# dock main stack - leave alone before nine
+x-common: &common
+  restart: unless-stopped
+  environment: &env
+    TZ: Europe/London
+    PUID: 1000
+
+services:
+  traefik:
+    <<: *common
+    image: traefik:v3.1
+    ports: ["80:80", "443:443", "8080:8080"]
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+  pihole:
+    image: pihole/pihole:latest
+    ports:
+      - "53:53/udp"
+      - "53:53/tcp"
+      - "8053:80"
+    environment:
+      WEBPASSWORD: hunter2-pihole1
+  jellyfin:
+    <<: *common
+    image: jellyfin/jellyfin
+    ports: ["8096:8096"]
+    volumes: ["media:/media:ro", "/opt/jellyfin:/config"]
+  sonarr:
+    <<: *common
+    image: lscr.io/linuxserver/sonarr
+    ports: ["8989:8989"]
+    volumes: ["media:/media"]
+    depends_on: [prowlarr, qbit]
+  radarr:
+    <<: *common
+    image: lscr.io/linuxserver/radarr
+    ports: ["7878:7878"]
+    volumes: ["media:/media"]
+    depends_on: [prowlarr, qbit]
+  prowlarr:
+    image: lscr.io/linuxserver/prowlarr
+    ports: ["9696:9696"]
+  qbit:
+    image: lscr.io/linuxserver/qbittorrent
+    network_mode: "service:gluetun"
+    volumes: ["media:/media"]
+  gluetun:
+    image: qmcgaw/gluetun
+    cap_add: [NET_ADMIN]
+    ports: ["8081:8080"]
+  nextcloud:
+    image: nextcloud:29
+    ports: ["8082:80"]
+    depends_on: [postgres, redis]
+    volumes: ["nextcloud:/var/www/html"]
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_PASSWORD: hunter2-postgres1
+    volumes: ["pg:/var/lib/postgresql/data"]
+  redis:
+    image: redis:7-alpine
+  immich:
+    image: ghcr.io/immich-app/immich-server:release
+    ports: ["2283:2283"]
+    depends_on: [postgres, redis]
+    volumes: ["photos:/usr/src/app/upload"]
+  homeassistant:
+    image: ghcr.io/home-assistant/home-assistant:stable
+    network_mode: host
+  grafana:
+    image: grafana/grafana
+    ports: ["3000:3000"]
+    depends_on: [prometheus]
+  prometheus:
+    image: prom/prometheus
+    ports: ["9090:9090"]
+  vaultwarden:
+    image: vaultwarden/server
+    ports: ["8222:80"]
+
+volumes:
+  media:
+    driver_opts:
+      type: nfs
+      o: addr=192.168.30.20,rw
+      device: ":/volume1/media"
+  photos:
+    driver_opts:
+      type: nfs
+      o: addr=192.168.30.20,rw
+      device: ":/volume1/photos"
+  nextcloud:
+    driver_opts: {type: nfs, o: "addr=192.168.30.20,rw", device: ":/volume1/nextcloud"}
+  pg:

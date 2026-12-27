@@ -262,7 +262,9 @@ fn what_the_design_does_not_say_is_not_taken_for_a_fault() {
     let net = m.net();
     assert!(net.solve(&Upset::default()).up.iter().all(|up| *up));
     assert_eq!(stops(&net, &["Desk"]), ["Sam"]);
-    assert_eq!(stops(&net, &["Somewhere"]), ["Web"]);
+    // How Sam gets to Web is not drawn. Without Web he stops all the same.
+    assert_eq!(stops(&net, &["Somewhere"]), ["Web", "Sam"]);
+    assert_eq!(stops(&net, &["Store"]), ["Web", "Sam"]);
     // Web and the store, Web and what is gone, Sam and Web, Sam and the outside.
     assert_eq!(net.unclear.len(), 4);
 }

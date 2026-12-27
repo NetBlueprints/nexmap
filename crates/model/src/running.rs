@@ -419,3 +419,100 @@ impl Document {
         }
     }
 }
+
+/// What stands in the notes of a need for a machine that is not in the design yet.
+const FAR: &str = "Folders on ";
+
+impl Need {
+    /// For folders of a machine that is known by its address and is not in the design.
+    pub fn far(host: &str, shares: &[&str]) -> Self {
+        let shares: Vec<&str> = shares.iter().copied().filter(|s| !s.is_empty()).collect();
+        let more = if shares.is_empty() { String::new() } else { format!(": {}", shares.join(", ")) };
+        Self { role: Some("nfs-server".into()), notes: Some(format!("{FAR}{host}{more}")), ..Self::new([]) }
+    }
+
+    /// The address of that machine and its folders, while nothing fills the need.
+    pub fn far_host(&self) -> Option<(&str, Vec<&str>)> {
+        let words = self.notes.as_deref().filter(|_| self.any_of.is_empty())?.strip_prefix(FAR)?;
+        let (host, shares) = words.split_once(": ").unwrap_or((words, ""));
+        Some((host, shares.split(", ").filter(|s| !s.is_empty()).collect()))
+    }
+}
+
+impl Document {
+    /// The device with this address, or that is called this in the network.
+    pub fn device_at(&self, host: &str) -> Option<&Device> {
+        let host = host.trim();
+        let bare = |a: &str| a.split('/').next().unwrap_or_default().trim().to_owned();
+        let has = |a: &Option<String>| a.as_deref().is_some_and(|a| bare(a) == host);
+        let by_address = |d: &&Device| has(&d.management_ip) || d.interfaces.iter().any(|p| has(&p.ip));
+        let short = host.split('.').next().unwrap_or(host);
+        let by_name = |d: &&Device| {
+            let named = |n: &str| n.trim().eq_ignore_ascii_case(host) || n.trim().eq_ignore_ascii_case(short);
+            named(&d.name) || d.hostname.as_deref().is_some_and(named)
+        };
+        let numbered = host.chars().all(|c| c.is_ascii_digit() || c == '.') || host.contains(':');
+        self.devices
+            .iter()
+            .find(by_address)
+            .or_else(|| self.devices.iter().filter(|_| !numbered).find(by_name))
+    }
+
+    /// The share of this name on a device, or the device itself when none is written down.
+    pub fn share_on(&self, device: &Id, share: &str) -> Target {
+        let running = Running::new(self);
+        let own = share.trim().to_lowercase();
+        let named =
+            |s: &&Service| !own.is_empty() && s.name.trim().trim_start_matches('/').to_lowercase() == own;
+        let found = running.all_on(device).into_iter().map(|(_, s)| s).find(named);
+        found.map_or_else(|| Target::device(device.clone()), |s| Target::service(s.id.clone()))
+    }
+
+    /// Fills the needs of machines that have been added since.
+    pub fn join_far(&mut self) {
+        let mut found: Vec<(Id, Id, Vec<Target>)> = Vec::new();
+        for service in self.services.iter() {
+            for need in &service.needs {
+                let Some((host, shares)) = need.far_host() else { continue };
+                let Some(device) = self.device_at(host) else { continue };
+                let mut all: Vec<Target> = shares.iter().map(|s| self.share_on(&device.id, s)).collect();
+                if all.is_empty() {
+                    all.push(Target::device(device.id.clone()));
+                }
+                found.push((service.id.clone(), need.id.clone(), all));
+            }
+        }
+        for (service, need, all) in found {
+            self.services.update(service.as_str(), |s| {
+                s.needs.retain(|n| n.id != need);
+                for target in all {
+                    if !s.needs.iter().any(|n| n.any_of.contains(&target)) {
+                        s.needs.push(Need::new([target]));
+                    }
+                }
+            });
+        }
+    }
+
+    /// "5 services use folders on 192.168.30.20, which is not in this design.", for each such
+    /// machine. Whatever is said of what stops is too low while there is one.
+    pub fn far_missing(&self) -> Vec<(String, Vec<Id>)> {
+        let mut out: Vec<(String, Vec<Id>)> = Vec::new();
+        for service in self.services.iter() {
+            for (host, _) in service.needs.iter().filter_map(Need::far_host) {
+                match out.iter_mut().find(|o| o.0 == host) {
+                    Some(own) => own.1.push(service.id.clone()),
+                    None => out.push((host.to_owned(), vec![service.id.clone()])),
+                }
+            }
+        }
+        out.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then_with(|| a.0.cmp(&b.0)));
+        out
+    }
+}
+
+/// "5 services use folders on 192.168.30.20, which is not in this design."
+pub fn far_words(host: &str, services: usize) -> String {
+    let use_ = if services == 1 { "1 service uses".to_owned() } else { format!("{services} services use") };
+    format!("{use_} folders on {host}, which is not in this design.")
+}

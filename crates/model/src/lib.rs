@@ -14,6 +14,7 @@ mod looks;
 mod origin;
 mod pictures;
 mod running;
+mod secrets;
 mod types;
 mod upgrade;
 
@@ -28,5 +29,6 @@ pub use logo::{LogoSide, Logos};
 pub use looks::Look;
 pub use origin::{MADE_WITH, MADE_WITH_WEB, MadeHere, Origin};
 pub use pictures::{MOST_PICTURES, Picture, TooManyPictures};
-pub use running::{GoesWith, Loose, LooseEnd, Running};
+pub use running::{GoesWith, Loose, LooseEnd, Running, far_words};
+pub use secrets::{blank_secrets, is_secret_name, left_out, without_secrets};
 pub use types::*;

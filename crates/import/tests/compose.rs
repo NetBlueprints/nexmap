@@ -225,3 +225,145 @@ fn no_damage_makes_it_panic() {
         }
     }
 }
+
+/// A stack as somebody has it, with folders on a file server.
+const STACK: &str = include_str!("first/stack.yml");
+
+fn device(kind: DeviceType, name: &str, address: &str, doc: &mut Document) -> Id {
+    let layer = doc.layers.at(0).unwrap().id.clone();
+    let own =
+        Device { name: name.into(), management_ip: Some(address.into()), ..Device::new(kind, 0., 0., layer) };
+    let id = own.id.clone();
+    doc.devices.insert(own);
+    id
+}
+
+fn share(name: &str, on: &Id, doc: &mut Document) -> Id {
+    let own = Service { runs_on: vec![Target::device(on.clone())], ..Service::new(name) };
+    let id = own.id.clone();
+    doc.services.insert(own);
+    id
+}
+
+fn needs(doc: &Document, name: &str) -> Vec<String> {
+    let own = doc.services.iter().find(|s| s.name == name).unwrap_or_else(|| panic!("no {name}"));
+    let word = |t: &Target| match (t.service_id(), t.device_id()) {
+        (Some(s), _) => doc.services.get(s.as_str()).unwrap().name.clone(),
+        (_, Some(d)) => doc.devices.get(d.as_str()).unwrap().name.clone(),
+        _ => "internet".into(),
+    };
+    own.needs
+        .iter()
+        .map(|n| n.any_of.first().map_or_else(|| n.notes.clone().unwrap_or_default(), word))
+        .collect()
+}
+
+#[test]
+fn folders_on_a_file_server_are_needs() {
+    let compose = read_compose(STACK.as_bytes()).unwrap();
+    assert_eq!(compose.services.len(), 16);
+    assert!(compose.names_machine("dock") && !compose.names_machine("atlas"));
+    // The server is there, with one of its shares.
+    let mut doc = Document::new("Lab");
+    let vault = device(DeviceType::Nas, "vault", "192.168.30.20/24", &mut doc);
+    share("media", &vault, &mut doc);
+    assert!(compose.far_missing(&doc).is_empty());
+    drop(compose.apply(&mut doc, &all(&compose), None));
+    assert_eq!(needs(&doc, "jellyfin"), ["media"]);
+    assert_eq!(needs(&doc, "sonarr"), ["prowlarr", "qbit", "media"]);
+    assert_eq!(needs(&doc, "immich"), ["postgres", "redis", "vault"]);
+    assert_eq!(needs(&doc, "vaultwarden"), [""; 0]);
+}
+
+#[test]
+fn a_server_that_is_missing_is_said_and_joined_when_it_comes() {
+    let compose = read_compose(STACK.as_bytes()).unwrap();
+    let doc = Document::new("Lab");
+    assert_eq!(compose.far_missing(&doc), [("192.168.30.20".to_owned(), 6)]);
+    let mut editor = Editor::new(doc);
+    editor.edit("Import", |d| drop(compose.apply(d, &all(&compose), None)));
+    let missing = editor.document().far_missing();
+    assert_eq!((missing.len(), missing[0].1.len()), (1, 6));
+    assert_eq!(needs(editor.document(), "jellyfin"), ["Folders on 192.168.30.20: media"]);
+    // Whichever way it is added, all six hang on it.
+    editor.edit("Add", |d| {
+        let vault = device(DeviceType::Nas, "vault", "192.168.30.20", d);
+        share("photos", &vault, d);
+    });
+    let doc = editor.document();
+    assert!(doc.far_missing().is_empty());
+    assert_eq!(
+        (needs(doc, "jellyfin"), needs(doc, "immich")),
+        (vec!["vault".into()], vec!["postgres".into(), "redis".into(), "photos".into()])
+    );
+}
+
+#[test]
+fn every_way_to_write_a_folder_elsewhere_is_known() {
+    let text = "services:\n  a:\n    image: x\n    volumes: ['//nas1/films:/films']\n  b:\n    image: x\n    volumes:\n      - type: bind\n        source: //robin:hunter2@nas2/files/box\n        target: /box\n  c:\n    image: x\n    volumes: ['share:/x', '/mnt/films/old:/old', '/srv/own:/own']\n  d:\n    image: x\n    volumes: [far:/x]\nvolumes:\n  share: { driver_opts: { type: cifs, device: '//192.0.2.9/share', o: 'username=x,password=hunter2,addr=192.0.2.9' } }\n  far: { driver_opts: { type: nfs, device: 'nas3:/data/far', o: 'rw' } }\n  films: { driver_opts: { type: nfs, device: ':/mnt/films', o: 'addr=192.0.2.7,nolock' } }\n";
+    let compose = read_compose(text.as_bytes()).unwrap();
+    let far: Vec<Vec<(&str, &str)>> = compose
+        .services
+        .iter()
+        .map(|s| s.far.iter().map(|f| (f.host.as_str(), f.share.as_str())).collect())
+        .collect();
+    assert_eq!(
+        far,
+        [
+            vec![("nas1", "films")],
+            vec![("nas2", "box")],
+            vec![("192.0.2.9", "share"), ("192.0.2.7", "old")],
+            vec![("nas3", "far")]
+        ]
+    );
+    assert!(!format!("{compose:?}").contains("hunter2"));
+}
+
+#[test]
+fn the_same_file_again_doubles_nothing() {
+    let compose = read_compose(STACK.as_bytes()).unwrap();
+    let mut doc = Document::new("Lab");
+    assert_eq!(compose.apply(&mut doc, &all(&compose), None).len(), 16);
+    let first = doc.clone();
+    assert_eq!(compose.there(&doc).iter().flatten().count(), 16);
+    assert!(compose.apply(&mut doc, &all(&compose), None).is_empty());
+    assert!(doc == first);
+}
+
+/// As it comes out of a chat, a mail or a terminal.
+#[test]
+fn a_file_that_is_not_whole_is_still_one() {
+    let part = STACK.split("services:\n").nth(1).unwrap().split("\nvolumes:").next().unwrap();
+    let flat: String = STACK.lines().map(|l| format!("{}\n", l.trim_start())).collect();
+    let odd: String = STACK
+        .lines()
+        .enumerate()
+        .map(|(n, l)| format!("{}{l}\n", if n % 7 == 3 { " " } else { "" }))
+        .collect();
+    let quoted: String = STACK.lines().map(|l| format!("    {l}\n")).collect();
+    for (way, text) in [
+        ("words before it", format!("here is my stack, hope it helps\n\n{STACK}")),
+        ("a part", part.to_owned()),
+        ("one block", "  jellyfin:\n    image: jellyfin/jellyfin\n    ports: [\"8096:8096\"]\n".into()),
+        ("no spaces", flat),
+        ("odd spaces", odd),
+        ("all further in", quoted),
+    ] {
+        assert!(looks_like_compose(&text), "{way}");
+        let compose = read_compose(text.as_bytes()).unwrap_or_else(|e| panic!("{way}: {e}"));
+        assert!(
+            compose.services.iter().any(|s| s.name == "jellyfin" && !s.ports.is_empty()),
+            "{way}: {compose:?}"
+        );
+        assert!(way == "one block" || compose.services.len() == 16, "{way}: {}", compose.services.len());
+        assert!(!format!("{compose:?}").contains("hunter2"), "{way}");
+    }
+    for text in [
+        "services:\n  - DNS\n",
+        "image: a picture of the cat",
+        "HOME 20 10.0.0.0/24\ncore: switch\n  den: server",
+        "Ports: 24\nVolumes: 3",
+    ] {
+        assert!(!looks_like_compose(text), "{text}");
+    }
+}
