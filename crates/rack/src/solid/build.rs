@@ -382,6 +382,9 @@ pub struct RackSolid {
     /// The left edge of a unit's faceplate, from the left of the cabinet.
     pub panel: f32,
     pub height: i32,
+    /// What hides everything behind it, as it is built.
+    pub fronts: Vec<Cover>,
+    pub sides: Vec<Cover>,
     pub order: Order<Thing>,
     /// Its units in [`Room::units`].
     pub units: std::ops::Range<u32>,
@@ -413,6 +416,30 @@ impl RackSolid {
     /// The camera that sees it as it is built.
     pub fn frame(&self, frame: &Frame) -> Frame {
         self.turn.map_or(*frame, |t| t.frame(frame))
+    }
+}
+
+/// A flat part of a rack that nobody sees through: the fronts of gear without a gap between
+/// them, or a side panel.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cover {
+    pub axis: usize,
+    pub area: Box3,
+}
+
+impl Cover {
+    /// Whether it hides a point from the eye, and whatever is as close to it as `near`.
+    /// What lies between two points that it hides is hidden too.
+    pub fn hides(&self, eye: V3, point: V3, near: f32) -> bool {
+        let at = self.area.min.on(self.axis);
+        let (from, to) = (eye.on(self.axis), point.on(self.axis));
+        if (from - at) * (to - at) >= 0. {
+            return false;
+        }
+        let met = eye.lerp(point, (at - from) / (to - from));
+        (0..3)
+            .filter(|a| *a != self.axis)
+            .all(|a| met.on(a) > self.area.min.on(a) + near && met.on(a) < self.area.max.on(a) - near)
     }
 }
 
@@ -823,6 +850,8 @@ impl Room {
             open: plan.open,
             panel: plan.panel,
             height: height_of(plan.rack),
+            fronts: fronts(&units),
+            sides: things.iter().filter_map(side_cover).collect(),
             order: Order::default(),
             units: first..first + units.len() as u32,
         });
@@ -1072,6 +1101,32 @@ impl Room {
             }
         };
         Some(box3(x, (top - r.height as f32, top), z))
+    }
+}
+
+/// The runs of gear without a gap, as planes just behind their faceplates.
+fn fronts(units: &[Unit]) -> Vec<Cover> {
+    const BEHIND_PLATE: f32 = -LIFT - 1.;
+    let mut out: Vec<Cover> = Vec::new();
+    let full = units.iter().filter(|u| u.slot.width == Width::Full && u.slot.fixing == Fixing::Rack);
+    for b in full.map(|u| u.body).filter(|b| b.min.z < BEHIND_PLATE && b.max.z > BEHIND_PLATE) {
+        let area = box3((b.min.x, b.max.x), (b.min.y, b.max.y), (BEHIND_PLATE, BEHIND_PLATE));
+        match out.last_mut() {
+            Some(last) if (area.min.y - last.area.max.y).abs() < 2. => last.area = last.area.with(&area),
+            _ => out.push(Cover { axis: 2, area }),
+        }
+    }
+    out
+}
+
+fn side_cover(thing: &Thing) -> Option<Cover> {
+    match thing {
+        Thing::Block(b) if b.stuff == Stuff::Panel => {
+            let x = b.bounds.middle().x;
+            let area = Box3 { min: b.bounds.min.with(0, x), max: b.bounds.max.with(0, x) };
+            Some(Cover { axis: 0, area })
+        }
+        _ => None,
     }
 }
 

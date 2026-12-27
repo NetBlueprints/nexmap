@@ -120,10 +120,10 @@ impl Ink {
         let at = |p: P2| point(px(p.0 + origin.0), px(p.1 + origin.1));
         let Some((path, _)) = &mut self.open else { return };
         path.move_to(at(first));
-        // Straight lines are quicker to paint.
+        // Straight lines are quicker to paint, and half a pixel off nobody sees.
         let mut from = first;
         let mut go = |by: P2, to: P2| {
-            if strays(from, by, to) < 0.8 {
+            if strays(from, by, to) < 2. {
                 path.line_to(at(to))
             } else {
                 path.curve_to(at(to), at(by))

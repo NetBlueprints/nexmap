@@ -196,6 +196,31 @@ fn cables_are_drawn_before_what_hides_them_and_after_what_they_hide() {
     assert!(checked > 5000, "only {checked}");
 }
 
+/// What a front or a side is said to hide must be behind something, or a cable would go missing.
+#[test]
+fn covers_hide_only_what_is_behind_gear_or_a_side_panel() {
+    let room = Room::new(&hall(), None);
+    let mut dice = Dice(11);
+    let mut hidden = 0;
+    for eye in eyes(&mut dice, &room, 24) {
+        for rack in &room.racks {
+            let things = rack.order.all();
+            for cord in room.cords.iter().step_by(3) {
+                for point in cord.points.iter().step_by(2) {
+                    if !rack.fronts.iter().chain(&rack.sides).any(|c| c.hides(eye, *point, 0.)) {
+                        continue;
+                    }
+                    hidden += 1;
+                    let to = *point - eye;
+                    let before = |t: &&Thing| met(t, eye, to.unit()).is_some_and(|at| at < to.length());
+                    assert!(things.iter().any(before), "eye {eye:?} sees {point:?}");
+                }
+            }
+        }
+    }
+    assert!(hidden > 1000, "only {hidden}");
+}
+
 #[test]
 fn cables_begin_and_end_at_their_ports() {
     let document = hall();

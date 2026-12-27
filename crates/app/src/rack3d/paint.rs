@@ -17,8 +17,8 @@ use nexmap_rack::{
     placement::Fixing,
     power::{FeedFailure, kilowatts},
     solid::{
-        Art, Block, Box3, Drawing, Face, Flank, Frame, Line, NEAR, RackSolid, Room, Sheet, Stuff, Thing,
-        Turn, Unit, V3, clip_near, v3,
+        Art, Block, Box3, Cover, Drawing, Face, Flank, Frame, Line, Loose, NEAR, RackSolid, Room, Sheet,
+        Stuff, Thing, Turn, Unit, V3, clip_near, v3,
     },
 };
 
@@ -84,6 +84,9 @@ pub(super) struct Artist<'a> {
     /// until something else is drawn, and then go together.
     pub(super) waiting: Vec<&'a Line>,
     tags: Vec<Tag>,
+    /// What may hide cables from the eye: so many fronts, and then side panels.
+    pub(super) covers: Vec<Cover>,
+    pub(super) fronts: usize,
     // Kept to save making them again for every shape.
     looked: Vec<V3>,
     cut: Vec<V3>,
@@ -116,6 +119,9 @@ const MATERIALS: [Material; 25] = {
         Screen, ScreenInk, Button, Accent, Bristle, Plastic, Jack, Cage, Coupler, Outlet, Contact, PortBlock,
     ]
 };
+
+/// Pixels to a millimetre from which cables that lie over each other are drawn layer by layer.
+const LAYERED: f32 = 1.;
 
 /// Keys for shapes on a face above every step of its drawing.
 const LIGHTS: u16 = 1000;
@@ -233,6 +239,8 @@ impl<'a> Artist<'a> {
             kinds: Rc::default(),
             waiting: Vec::new(),
             tags: Vec::new(),
+            covers: Vec::new(),
+            fronts: 0,
             looked: Vec::new(),
             cut: Vec::new(),
             flat: Vec::new(),
@@ -276,7 +284,16 @@ impl<'a> Artist<'a> {
                 continue;
             }
             self.within(rack, |me| {
-                rack.order.back_to_front(me.frame.eye, &mut |thing| me.thing(thing, index));
+                me.cover(index);
+                let (frame, cables) = (me.frame, scene.look.cables);
+                // From farther off the layers of a bundle do not show.
+                let loose = |b: &Box3| match () {
+                    _ if !cables || !frame.may_see(&b.grown(60.)) => Loose::Nothing,
+                    _ if frame.nearest_scale(b) < LAYERED => Loose::Whole,
+                    _ => Loose::Layers,
+                };
+                rack.order.visit(me.frame.eye, &loose, &mut |thing| me.thing(thing, index));
+                me.covers.clear();
                 me.hang();
                 me.marks(index);
             });
@@ -286,6 +303,36 @@ impl<'a> Artist<'a> {
             self.overhead();
         }
         self.hang();
+    }
+
+    /// Finds what stands between the eye and the inside of a rack: the fronts of the racks from
+    /// here to there, and its own sides.
+    fn cover(&mut self, index: usize) {
+        self.covers.clear();
+        let scene = self.scene;
+        let Some(rack) = scene.room.racks.get(index) else { return };
+        if rack.turn.is_none() {
+            let (from, to) = (self.frame.eye.x.min(rack.own.min.x), self.frame.eye.x.max(rack.own.max.x));
+            let between = scene.room.racks.iter().enumerate().filter(|(i, r)| {
+                r.turn.is_none()
+                    && r.own.max.x > from
+                    && r.own.min.x < to
+                    && scene.look.shows(scene.floor, *i)
+            });
+            self.covers.extend(between.flat_map(|(_, r)| r.fronts.iter().copied()));
+        } else {
+            self.covers.extend(rack.fronts.iter().copied());
+        }
+        // The nearest to the rack hide the most of it.
+        let middle = rack.own.middle().x;
+        self.covers.sort_by(|a, b| {
+            let off = |c: &Cover| (c.area.middle().x - middle).abs();
+            off(a).total_cmp(&off(b))
+        });
+        self.fronts = self.covers.len();
+        if scene.panels {
+            self.covers.extend(rack.sides.iter().copied());
+        }
     }
 
     /// Draws something of one rack in the directions it is built in.
@@ -579,7 +626,7 @@ impl<'a> Artist<'a> {
             Thing::Sheet(_) => {}
             Thing::Cords(lines) => {
                 let first = lines.first().and_then(|l| l.points.first());
-                let far = first.is_none_or(|p| self.frame.scale_at(self.frame.look(*p).z) < 1.);
+                let far = first.is_none_or(|p| self.frame.scale_at(self.frame.look(*p).z) < LAYERED);
                 match self.scene.look.cables {
                     false => {}
                     true if far => self.waiting.extend(lines),
@@ -632,7 +679,7 @@ impl<'a> Artist<'a> {
             {
                 return;
             }
-            _ => self.hang(),
+            _ => {}
         }
         let eye = self.frame.eye;
         let middle = self.scene.room.racks.get(rack).map_or(0., |r| r.own.middle().x);
@@ -662,6 +709,8 @@ impl<'a> Artist<'a> {
                 }
                 _ => colour,
             };
+            // Only what shows can cover a cable.
+            self.hang();
             self.shape(colour, &corners);
             if let Some(place) = seen.iter_mut().find(|s| s.is_none()) {
                 *place = Some(corners);

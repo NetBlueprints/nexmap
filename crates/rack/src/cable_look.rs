@@ -94,7 +94,7 @@ pub fn beside(points: &[Point], by: f64) -> Vec<Point> {
     let normal = |a: Point, b: Point| {
         let (dx, dy) = (b.x - a.x, b.y - a.y);
         let long = dx.hypot(dy);
-        (long > 1e-9).then(|| (-dy / long, dx / long))
+        (long > 1e-9).then_some((-dy / long, dx / long))
     };
     let mut last = (0., 0.);
     (0..points.len())

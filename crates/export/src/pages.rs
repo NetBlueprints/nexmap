@@ -188,7 +188,7 @@ fn by_view<'a>(document: &Document, devices: &[&'a Device]) -> Parts<'a> {
         .map(|v| {
             let c = v.camera?;
             let fine = [c.tx, c.ty, c.scale].iter().all(|n| n.is_finite()) && c.scale > 0.;
-            fine.then(|| Rect {
+            fine.then_some(Rect {
                 x: -c.tx / c.scale,
                 y: -c.ty / c.scale,
                 width: WINDOW.0 / c.scale,

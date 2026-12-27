@@ -32,7 +32,7 @@ const LAYERS: usize = 6;
 const LANES: usize = 7;
 /// How tightly a cable turns.
 const BEND: f32 = 34.;
-const STEPS: usize = 3;
+const STEPS: usize = 2;
 
 /// How far the cables and what holds them stand out from the gear.
 pub(super) const CABLE_ROOM: f32 = 80.;
@@ -113,16 +113,27 @@ impl Line {
             let long = (b - a).length();
             let under = a.on(axis) < at;
             if under != (b.on(axis) < at) {
-                let t = (at - a.on(axis)) / (b.on(axis) - a.on(axis));
                 // On the bend, and not on the straight line between two of its points.
-                let bulge = (ways[0] - ways[1]) * (long * t * (1. - t) * 0.5);
-                let cut = (a.lerp(b, t) + bulge).with(axis, at);
+                let bulge = (ways[0] - ways[1]) * (long / (ways[0] + ways[1]).length().max(1.));
+                let on = |t: f32| a.lerp(b, t) + bulge * (t * (1. - t));
+                let near = far / long.max(1e-3);
+                let mut t = (at - a.on(axis)) / (b.on(axis) - a.on(axis));
+                for _ in 0..3 {
+                    let steep = b.on(axis) - a.on(axis) + bulge.on(axis) * (1. - 2. * t);
+                    if steep.abs() > long * 0.05 {
+                        t = (t - (on(t).on(axis) - at) / steep).clamp(0., 1.);
+                    }
+                }
+                let cut = on(t).with(axis, at);
                 let way = ways[0].lerp(ways[1], t).unit();
                 own.0.push(cut);
                 own.1.push(way);
-                let on = walk(cut, self.points[i + 1..].iter(), far);
-                let done = piece(std::mem::replace(&mut own, (vec![cut], vec![way])), from, [lead, Some(on)]);
-                lead = Some(walk(cut, self.points[..=i].iter().rev(), far));
+                let beyond =
+                    if t + near < 1. { on(t + near) } else { walk(cut, self.points[i + 1..].iter(), far) };
+                let done =
+                    piece(std::mem::replace(&mut own, (vec![cut], vec![way])), from, [lead, Some(beyond)]);
+                let back = self.points[..=i].iter().rev();
+                lead = Some(if t > near { on(t - near) } else { walk(cut, back, far) });
                 if under {
                     below.push(done)
                 } else {
@@ -478,7 +489,7 @@ mod tests {
         let (bent, ways) =
             rounded(&[v3(0., 0., 0.), v3(100., 0., 0.), v3(100., 0., 0.), v3(100., 100., 0.)], [0.; 2]);
         assert_eq!((bent[0], bent[bent.len() - 1]), (v3(0., 0., 0.), v3(100., 100., 0.)));
-        assert!(bent.len() > 5 && bent.iter().all(|p| (*p - v3(100., 0., 0.)).length() > 10.));
+        assert!(bent.len() == 3 + STEPS && bent.iter().all(|p| (*p - v3(100., 0., 0.)).length() > 10.));
         assert!(ways.len() == bent.len() && ways.iter().all(|w| (w.length() - 1.).abs() < 1e-3));
         assert!(rounded(&[], [0.; 2]).0.is_empty());
         assert_eq!(rounded(&[v3(1., 1., 1.); 3], [0.; 2]).0.len(), 2);

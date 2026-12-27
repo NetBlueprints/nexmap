@@ -14,7 +14,7 @@ use nexmap_rack::{
 
 use super::{
     super::kinds::{Shown, stripe_colour},
-    ink::{P2, along, stretches},
+    ink::{Ink, P2, along, stretches},
     paint::{Artist, CIRCLE, mix, shift},
 };
 
@@ -61,9 +61,14 @@ impl Spot {
             return false;
         }
         let middle = beside(a.at, straight, 0.5);
-        let there = along(a.at, bend.unwrap_or(middle), b.at, u / (u + v).max(1e-3));
+        let (by, t) = (bend.unwrap_or(middle), u / (u + v).max(1e-3));
+        let there = along(a.at, by, b.at, t);
         let off = (there.0 - self.at.0, there.1 - self.at.1);
+        // Where it goes a little another way it ends up far off on a long stretch.
+        let on = |a: P2, b: P2| (b.0 - a.0) * (1. - t) + (b.1 - a.1) * t;
+        let way = unit((on((a.at.0, by.0), (by.0, b.at.0)), on((a.at.1, by.1), (by.1, b.at.1))));
         cross(self.way, off).abs() < if self.half < 1. { 0.35 } else { 0.2 }
+            && cross(self.way, way).abs() * u.max(v) < 1.5
             && (a.half + b.half - 2. * self.half).abs() < 0.3
     }
 }
@@ -113,6 +118,9 @@ struct Tail<'l> {
     way: V3,
     /// It is too close to the point before to be one of its own.
     skipped: bool,
+    /// Part of a run. Otherwise it is hidden, by the same as what comes before it.
+    open: bool,
+    cover: Option<usize>,
 }
 
 /// Adds a point to those from a place on, without the ones that it makes needless.
@@ -154,7 +162,7 @@ impl Stretch<'_> {
             _ => self.spots.last_chunk::<3>()?,
         };
         let way = |a: &Spot, b: &Spot| unit((b.at.0 - a.at.0, b.at.1 - a.at.1));
-        let (was, way) = (way(a, b), way(b, c));
+        let (was, way) = if end == 0 { (way(a, b), b.way) } else { (b.way, way(b, c)) };
         (self.lead[end] && was.0 * way.0 + was.1 * way.1 < 0.94).then_some((b.at, (was, way)))
     }
 }
@@ -231,6 +239,10 @@ impl<'a> Artist<'a> {
             let mut thin: ([V3; 2], [V3; 2]);
             if let (Some(plug), [from, to], [way, _]) = (&line.plug, points, ways) {
                 if plug.reach * self.frame.scale_at(self.frame.look(*from).z) >= THIN {
+                    let cover = self.hidden_by(*from, plug.wide + 2.);
+                    if cover.is_some() && cover == self.hidden_by(*to, plug.wide + 2.) {
+                        continue;
+                    }
                     let away = (self.frame.eye - *from).dot(*to - *from) < 0.;
                     plugs[usize::from(away)].push((line, plug));
                     continue;
@@ -252,40 +264,57 @@ impl<'a> Artist<'a> {
             });
             if !joins {
                 self.end(&mut drawn, &mut spots, last.take());
-                let from = spots.len();
-                spots.extend(self.lead(line, 0));
-                let lead = [spots.len() > from, false];
-                let (cord, before) = (line.cord, line.from);
-                drawn.push(Run {
-                    cord,
-                    before,
-                    own: 0.,
-                    from,
-                    to: from,
-                    lead,
-                    far: None,
-                    layer: f32::INFINITY,
-                });
             }
-            let Some(run) = drawn.last_mut() else { continue };
-            run.own += own;
-            let from = run.from + usize::from(run.lead[0]);
             for (point, way) in points.iter().zip(ways) {
-                run.layer = run.layer.min((self.frame.eye.z - point.z).abs());
                 let looked = self.frame.look(*point);
                 if looked.z < NEAR {
                     continue;
                 }
+                let cover = if lit { None } else { self.hidden_by(*point, line.radius * 1.5 + 2.) };
+                let mut tail =
+                    Tail { line, at: *point, looked, way: *way, skipped: true, open: false, cover };
+                // Between two places that one thing hides nothing is seen of it.
+                if cover.is_some() && last.as_ref().is_some_and(|before| before.cover == cover) {
+                    self.end(&mut drawn, &mut spots, last.take());
+                    last = Some(tail);
+                    continue;
+                }
+                if !last.as_ref().is_some_and(|before| before.open) {
+                    let from = spots.len();
+                    match &last {
+                        // It comes out from behind something.
+                        Some(hidden) => spots.push(self.spot(hidden.line, hidden.looked, hidden.way)),
+                        None => spots.extend(self.lead(line, 0)),
+                    }
+                    let lead = [last.is_none() && spots.len() > from, false];
+                    let (cord, before, layer) = (line.cord, line.from, f32::INFINITY);
+                    drawn.push(Run { cord, before, own: 0., from, to: from, lead, far: None, layer });
+                }
+                let Some(run) = drawn.last_mut() else { continue };
+                run.layer = run.layer.min((self.frame.eye.z - point.z).abs());
+                let from = run.from + usize::from(run.lead[0]);
                 // Bends need fewer points when they are small.
                 let step = if line.radius * self.frame.scale_at(looked.z) < 1. { 3. } else { 1.8 };
                 let at = self.frame.place(looked);
                 let before = spots.get(from..).and_then(<[_]>::last);
-                let skip = before.is_some_and(|l| (l.at.0 - at.0).hypot(l.at.1 - at.1) < step);
-                last = Some(Tail { line, at: *point, looked, way: *way, skipped: skip });
-                if !skip {
+                tail.skipped = before.is_some_and(|l| (l.at.0 - at.0).hypot(l.at.1 - at.1) < step);
+                tail.open = true;
+                if !tail.skipped {
+                    // A straight stretch starts where the bend before it ends, however small
+                    // that is, or it would bend as well.
+                    if let Some(before) = last.as_ref().filter(|b| b.open && b.skipped)
+                        && (*point - before.at).length() > 40.
+                    {
+                        add(&mut spots, from, self.spot(before.line, before.looked, before.way));
+                    }
                     add(&mut spots, from, self.spot(line, looked, *way));
                 }
+                last = Some(tail);
             }
+            let Some(run) = drawn.last_mut().filter(|_| last.as_ref().is_some_and(|tail| tail.open)) else {
+                continue;
+            };
+            run.own += own;
             if let [first, .., last] = points[..]
                 && !whole
             {
@@ -309,18 +338,28 @@ impl<'a> Artist<'a> {
         self.plugs(before);
     }
 
+    /// What hides a point of a cable that is so thick.
+    fn hidden_by(&self, point: V3, near: f32) -> Option<usize> {
+        // The fronts are all in one plane, and most points are on this side of it.
+        let eye = self.frame.eye;
+        let behind = self.covers.first().is_some_and(|c| {
+            let at = c.area.min.z;
+            c.axis == 2 && (eye.z - at) * (point.z - at) < 0.
+        });
+        let from = if behind { 0 } else { self.fronts };
+        let hiding = self.covers.get(from..)?.iter().position(|c| c.hides(eye, point, near));
+        hiding.map(|i| i + from)
+    }
+
     /// Ends the last run where its cable was seen last.
     fn end(&self, drawn: &mut [Run], spots: &mut Vec<Spot>, tail: Option<Tail>) {
-        let (Some(run), Some(tail)) = (drawn.last_mut(), tail) else { return };
+        let (Some(run), Some(tail)) = (drawn.last_mut(), tail.filter(|t| t.open)) else { return };
         let from = run.from + usize::from(run.lead[0]);
         if tail.skipped {
-            // The end has to be where it is, so it takes the place of the point before.
-            if spots.len() > from + 1 {
-                spots.pop();
-            }
             add(spots, from, self.spot(tail.line, tail.looked, tail.way));
         }
-        let end = self.lead(tail.line, 1);
+        let whole = tail.line.points.last().is_some_and(|p| (*p - tail.at).length() < 0.5);
+        let end = self.lead(tail.line, 1).filter(|_| whole);
         run.lead[1] = end.is_some();
         spots.extend(end);
         run.to = spots.len();
@@ -516,7 +555,7 @@ impl<'a> Artist<'a> {
             let half = spot.half * share(spot.half);
             let at = beside(beside(spot.at, way, over), normal, offset(way, spot.half));
             let now = [at, beside(at, normal, half), beside(at, normal, -half)];
-            let ahead = |a: P2, b: P2| (b.0 - a.0) * way.0 + (b.1 - a.1) * way.1 > 0.;
+            let ahead = |a: P2, b: P2, way: P2| (b.0 - a.0) * way.0 + (b.1 - a.1) * way.1 > 0.;
             let Some((before, was)) = last else {
                 last = Some((spot, now));
                 line.push(Spot { at, half, way });
@@ -526,12 +565,10 @@ impl<'a> Artist<'a> {
             };
             // On the inner side of a tight bend a line beside the middle would run back over
             // itself. It waits there until the cable has come round.
-            if offset(way, 1.) != 0. && i + 1 < count && !ahead(was[0], at) {
+            if offset(way, 1.) != 0. && i + 1 < count && !ahead(was[0], at, way) {
                 continue;
             }
             let turn = before.way.0 * way.0 + before.way.1 * way.1;
-            // In a thin line nobody sees a fold.
-            gentle &= half < 1.2 || turn > -0.2 && ahead(was[1], now[1]) && ahead(was[2], now[2]);
             let by = before.bend(spot).map(|by| {
                 let way = unit((before.way.0 + way.0, before.way.1 + way.1));
                 let (normal, half) = ((-way.1, way.0), (before.half + spot.half) / 2.);
@@ -540,6 +577,9 @@ impl<'a> Artist<'a> {
                 [0., half, -half].map(|h| beside(by, normal, (aside + h) * more))
             });
             let by = by.unwrap_or_else(|| [0, 1, 2].map(|k| along(was[k], was[k], now[k], 0.7)));
+            // Neither side may run back over itself. In a thin line nobody sees that.
+            let on = |k: usize| ahead(was[k], by[k], before.way) && ahead(by[k], now[k], way);
+            gentle &= half < 1.2 || turn > -0.2 && on(1) && on(2);
             line.push(Spot { at, half, way });
             left.push((by[1], now[1]));
             right.push((by[2], now[2]));
@@ -628,6 +668,7 @@ impl<'a> Artist<'a> {
             };
             plugs.sort_by(|a, b| away(b.0).total_cmp(&away(a.0)));
         }
+        let mut painted = Painted::default();
         for (line, plug) in plugs {
             let Some((colour, lit)) = self.cords.get(line.cord as usize).copied() else { continue };
             let faint = lit.is_none() && (self.busy || self.kind(line.cord).1 == Shown::Faint);
@@ -645,22 +686,25 @@ impl<'a> Artist<'a> {
             if run.iter().all(out) {
                 continue;
             }
+            painted.next(run.iter().map(|s| s.at), half * 1.5 + 3.);
             if let Some(reach) = lit {
+                painted.paint(&mut self.ink);
                 self.glow(run.as_slice().into(), (reach - line.from) / plug.long);
             }
             let coat = if faint { Coat::Flat(self.faint(colour)) } else { Coat::Own };
             if faint || half <= SMALL {
                 let colour = if let Coat::Flat(faint) = coat { faint } else { colour };
-                self.silhouette(line, plug, colour);
+                self.silhouette(line, plug, colour, &mut painted);
             } else {
-                self.plug(line, plug, colour, coat, half);
+                self.plug(line, plug, colour, coat, half, &mut painted);
             }
         }
+        painted.paint(&mut self.ink);
     }
 
     /// The shape of a plug as a whole, in one colour. Its sides are where they are when it is
     /// drawn in full.
-    fn silhouette(&mut self, line: &Line, plug: &Plug, colour: Hsla) {
+    fn silhouette(&self, line: &Line, plug: &Plug, colour: Hsla, painted: &mut Painted) {
         let way = (line.points[1] - line.points[0]) * (1. / plug.long);
         let ends = plug.outline.map(|e| {
             let middle = line.points[0] + way * e.out;
@@ -671,12 +715,12 @@ impl<'a> Artist<'a> {
             points[..8].copy_from_slice(&pair[0]);
             points[8..].copy_from_slice(&pair[1]);
             let hull = round_about(&mut points);
-            self.ink.fill(colour, &hull);
+            painted.fill(colour, &hull);
         }
     }
 
     /// One plug, slab after slab. `half` is about half its width in the picture.
-    fn plug(&mut self, line: &Line, plug: &Plug, colour: Hsla, coat: Coat, half: f32) {
+    fn plug(&self, line: &Line, plug: &Plug, colour: Hsla, coat: Coat, half: f32, painted: &mut Painted) {
         let socket = line.points[0];
         let out = (line.points[1] - socket).unit().z;
         // Its parts come out of the one colour as it gets larger.
@@ -705,7 +749,7 @@ impl<'a> Artist<'a> {
             };
             let skin =
                 if detail < 1. && matches!(coat, Coat::Own) { mix(colour, skin, detail) } else { skin };
-            self.slab(slab, socket, out, skin, detail);
+            self.slab(slab, socket, out, skin, detail, painted);
         }
         if detail > 0. && eye.z * out > plug.long {
             // Where the cable comes out of it.
@@ -715,19 +759,26 @@ impl<'a> Artist<'a> {
                     let across = v3(x - 0.5, y - 0.5, 0.) * (2. * r);
                     self.frame.place(self.frame.look(line.points[1] + across))
                 });
-                self.ink.fill(colour, &ring);
+                painted.step();
+                painted.fill(colour, &ring);
             }
         }
     }
 
-    fn slab(&mut self, slab: &Slab, socket: V3, out: f32, skin: Hsla, detail: f32) {
-        let ring = |e: &End| corners(e).map(|(x, y)| socket + v3(slab.at.0 + x, slab.at.1 + y, e.out * out));
-        let (near, far) = (ring(&slab.from), ring(&slab.to));
+    fn slab(&self, slab: &Slab, socket: V3, out: f32, skin: Hsla, detail: f32, painted: &mut Painted) {
         let eye = self.frame.eye;
+        // Corners cut off by less than a pixel are as good as whole.
+        let plain = slab.from.cut.max(slab.to.cut) * self.frame.scale_at(self.frame.look(socket).z) < 0.8;
+        let count = if plain { 4 } else { 8 };
+        let ring = |e: &End| {
+            let around = if plain { square(e) } else { corners(e) };
+            around.map(|(x, y)| socket + v3(slab.at.0 + x, slab.at.1 + y, e.out * out))
+        };
+        let (near, far) = (ring(&slab.from), ring(&slab.to));
         let axis = socket + v3(slab.at.0, slab.at.1, slab.from.out * out);
         let mut faces: [Option<V3>; 8] = [None; 8];
-        for (i, face) in faces.iter_mut().enumerate() {
-            let next = (i + 1) % 8;
+        for (i, face) in faces.iter_mut().enumerate().take(count) {
+            let next = (i + 1) % count;
             // From corner to corner across it: a side that has come to a point has no edge.
             let normal = (far[next] - near[i]).cross(far[i] - near[next]);
             let normal =
@@ -737,34 +788,36 @@ impl<'a> Artist<'a> {
         let cap = (eye.z - far[0].z) * out > 0.;
         let place = |p: V3| self.frame.place(self.frame.look(p));
         let (near, far) = (near.map(place), far.map(place));
+        painted.step();
         let edged = grown(detail, 0.35, 1.);
         if edged > 0. {
             // The dark edge that cables have too: along whatever is seen against something else.
             let scale = self.frame.scale_at(self.frame.look(axis).z);
             let wide = (scale * 0.8).min(2.6) * edged;
             let edge = self.edge(skin);
-            for i in 0..8 {
-                let (before, next) = ((i + 7) % 8, (i + 1) % 8);
+            for i in 0..count {
+                let (before, next) = ((i + count - 1) % count, (i + 1) % count);
                 if faces[before].is_some() != faces[i].is_some() {
-                    self.ink.line(edge, near[i], far[i], wide);
+                    painted.line(edge, near[i], far[i], wide);
                 }
                 if faces[i].is_some() {
-                    self.ink.line(edge, near[i], near[next], wide);
+                    painted.line(edge, near[i], near[next], wide);
                 }
                 if faces[i].is_some() != cap {
-                    self.ink.line(edge, far[i], far[next], wide);
+                    painted.line(edge, far[i], far[next], wide);
                 }
             }
         }
+        painted.step();
         for (i, face) in faces.iter().enumerate() {
             let Some(normal) = face else { continue };
-            let next = (i + 1) % 8;
+            let next = (i + 1) % count;
             let colour = self.shaded(skin, *normal, detail);
-            self.ink.fill(colour, &[near[i], near[next], far[next], far[i]]);
+            painted.fill(colour, &[near[i], near[next], far[next], far[i]]);
         }
         if cap {
             let colour = self.shaded(skin, v3(0., 0., out), detail);
-            self.ink.fill(colour, &far);
+            painted.fill(colour, &far[..count]);
         }
     }
 
@@ -783,6 +836,74 @@ impl<'a> Artist<'a> {
         // In steps, so that plugs that stand alike are one colour.
         let light = ((on(0) + on(1) + on(2)) * detail * 100.).round() / 100.;
         shift(colour, light)
+    }
+}
+
+/// Shapes of plugs that wait to be drawn. Those that do not touch need no order among them,
+/// so all that are at the same step go together, colour by colour.
+#[derive(Default)]
+struct Painted {
+    points: Vec<P2>,
+    /// The step, the colour, and its points.
+    shapes: Vec<(u32, u32, Hsla, std::ops::Range<usize>)>,
+    /// Where each plug is, and the step after its last.
+    places: Vec<([f32; 4], u32)>,
+    step: u32,
+}
+
+impl Painted {
+    /// Starts a plug that covers these points and so much round them.
+    fn next(&mut self, points: impl Iterator<Item = P2>, round: f32) {
+        self.done();
+        let mut area = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+        for (x, y) in points {
+            area = [
+                area[0].min(x - round),
+                area[1].min(y - round),
+                area[2].max(x + round),
+                area[3].max(y + round),
+            ];
+        }
+        let touches = |o: &[f32; 4]| o[0] < area[2] && area[0] < o[2] && o[1] < area[3] && area[1] < o[3];
+        // On top of all that it may cover.
+        self.step = self.places.iter().filter(|p| touches(&p.0)).map(|p| p.1).max().unwrap_or(0);
+        self.places.push((area, self.step));
+    }
+
+    fn done(&mut self) {
+        if let Some(last) = self.places.last_mut() {
+            last.1 = self.step + 1;
+        }
+    }
+
+    fn step(&mut self) {
+        self.step += 1;
+    }
+
+    fn fill(&mut self, colour: Hsla, points: &[P2]) {
+        let from = self.points.len();
+        self.points.extend_from_slice(points);
+        self.shapes.push((self.step, code(colour), colour, from..self.points.len()));
+    }
+
+    fn line(&mut self, colour: Hsla, a: P2, b: P2, width: f32) {
+        let way = unit((b.0 - a.0, b.1 - a.1));
+        let normal = (-way.1, way.0);
+        let by = width / 2.;
+        self.fill(
+            colour,
+            &[beside(a, normal, by), beside(b, normal, by), beside(b, normal, -by), beside(a, normal, -by)],
+        );
+    }
+
+    fn paint(&mut self, ink: &mut Ink) {
+        self.shapes.sort_by_key(|s| (s.0, s.1));
+        for (.., colour, points) in self.shapes.drain(..) {
+            ink.fill(colour, self.points.get(points).unwrap_or_default());
+        }
+        self.points.clear();
+        self.places.clear();
+        self.step = 0;
     }
 }
 
@@ -810,6 +931,12 @@ fn round_about(points: &mut [P2]) -> Vec<P2> {
         out.pop();
     }
     out
+}
+
+/// The same as if nothing were cut off. The last four are not used.
+fn square(e: &End) -> [P2; 8] {
+    let (w, h) = e.half;
+    [(w, h), (-w, h), (-w, -h), (w, -h), (w, h), (-w, h), (-w, -h), (w, -h)]
 }
 
 /// The corners of one end of a slab, one after the other round it.

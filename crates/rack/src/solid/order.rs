@@ -146,7 +146,26 @@ impl Plane {
 #[derive(Clone, Debug)]
 pub enum Order<T> {
     Cell(Vec<T>),
-    Cut { axis: usize, at: f32, below: Box<Self>, above: Box<Self> },
+    Cut {
+        axis: usize,
+        at: f32,
+        below: Box<Self>,
+        above: Box<Self>,
+    },
+    /// Loose pieces with nothing solid among them: as they are, and cut into layers.
+    Loose {
+        whole: Vec<T>,
+        bounds: Box3,
+        layers: Box<Self>,
+    },
+}
+
+/// What to visit of loose pieces that lie together.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Loose {
+    Nothing,
+    Whole,
+    Layers,
 }
 
 impl<T> Default for Order<T> {
@@ -155,16 +174,23 @@ impl<T> Default for Order<T> {
     }
 }
 
-impl<T: Piece> Order<T> {
+impl<T: Piece + Clone> Order<T> {
     pub fn new(pieces: Vec<T>) -> Self {
-        Self::cut(pieces, 0)
+        Self::cut(pieces, 0, false)
     }
 
-    fn cut(pieces: Vec<T>, depth: usize) -> Self {
+    fn cut(pieces: Vec<T>, depth: usize, loose: bool) -> Self {
         if depth >= MAX_DEPTH {
             return Self::Cell(pieces);
         }
         let solids: Vec<Box3> = pieces.iter().filter(|p| !p.is_loose()).map(Piece::bounds).collect();
+        if solids.is_empty() && !loose {
+            let Some(bounds) = pieces.iter().map(Piece::bounds).reduce(|a, b| a.with(&b)) else {
+                return Self::default();
+            };
+            let layers = Box::new(Self::cut(pieces.clone(), depth, true));
+            return Self::Loose { whole: pieces, bounds, layers };
+        }
         let plane = match solids.as_slice() {
             [] => layer_plane(&pieces),
             [one] => face_plane(one, &pieces),
@@ -188,7 +214,7 @@ impl<T: Piece> Order<T> {
                 }
             }
         }
-        let [below, above] = [below, above].map(|side| Box::new(Self::cut(side, depth + 1)));
+        let [below, above] = [below, above].map(|side| Box::new(Self::cut(side, depth + 1, loose)));
         Self::Cut { axis, at, below, above }
     }
 }
@@ -196,12 +222,22 @@ impl<T: Piece> Order<T> {
 impl<T> Order<T> {
     /// Visits everything so that nothing is hidden by what came before it.
     pub fn back_to_front<'a>(&'a self, eye: V3, visit: &mut impl FnMut(&'a T)) {
+        self.visit(eye, &|_| Loose::Layers, visit);
+    }
+
+    /// The same, where `loose` says from their bounds how to take loose pieces.
+    pub fn visit<'a>(&'a self, eye: V3, loose: &impl Fn(&Box3) -> Loose, visit: &mut impl FnMut(&'a T)) {
         match self {
             Self::Cell(things) => things.iter().for_each(visit),
+            Self::Loose { whole, bounds, layers } => match loose(bounds) {
+                Loose::Nothing => {}
+                Loose::Whole => whole.iter().for_each(visit),
+                Loose::Layers => layers.visit(eye, loose, visit),
+            },
             Self::Cut { axis, at, below, above } => {
                 let (far, near) = if eye.on(*axis) < *at { (above, below) } else { (below, above) };
-                far.back_to_front(eye, visit);
-                near.back_to_front(eye, visit);
+                far.visit(eye, loose, visit);
+                near.visit(eye, loose, visit);
             }
         }
     }
@@ -320,6 +356,34 @@ mod tests {
     #[derive(Clone, Debug)]
     struct Brick(usize, Box3);
 
+    /// The same as something that is cut into layers.
+    #[derive(Clone, Debug)]
+    enum Mixed {
+        Solid(Brick),
+        Soft(Brick),
+    }
+
+    impl Piece for Mixed {
+        fn bounds(&self) -> Box3 {
+            let (Self::Solid(b) | Self::Soft(b)) = self;
+            b.1
+        }
+        fn split(self, axis: usize, at: f32) -> (Option<Self>, Option<Self>) {
+            let (kind, b): (fn(Brick) -> Self, _) = match self {
+                Self::Solid(b) => (Self::Solid, b),
+                Self::Soft(b) => (Self::Soft, b),
+            };
+            let (low, high) = b.split(axis, at);
+            (low.map(kind), high.map(kind))
+        }
+        fn is_loose(&self) -> bool {
+            matches!(self, Self::Soft(_))
+        }
+        fn layer(&self) -> f32 {
+            5.
+        }
+    }
+
     impl Piece for Brick {
         fn bounds(&self) -> Box3 {
             self.1
@@ -401,6 +465,27 @@ mod tests {
             }
         }
         assert!(met > 20_000, "only {met} rays met anything");
+    }
+
+    #[test]
+    fn loose_pieces_are_visited_whole_in_layers_or_not_at_all() {
+        let wall = Mixed::Solid(Brick(0, Box3::new(v3(0., 0., 0.), v3(100., 100., 10.))));
+        let bundle = Mixed::Soft(Brick(1, Box3::new(v3(0., 0., 20.), v3(100., 100., 50.))));
+        let order = Order::new(vec![bundle, wall]);
+        let visited = |how: Loose| {
+            let mut seen = Vec::new();
+            order.visit(v3(50., 50., 300.), &|_| how, &mut |m: &Mixed| {
+                seen.push((matches!(m, Mixed::Soft(_)), m.bounds()));
+            });
+            // The wall is behind the bundle, so it always comes first.
+            assert!(!seen[0].0 && seen[1..].iter().all(|m| m.0), "{seen:?}");
+            seen.split_off(1)
+        };
+        assert!(visited(Loose::Nothing).is_empty());
+        let whole = visited(Loose::Whole);
+        assert_eq!((whole.len(), whole[0].1.min.z, whole[0].1.max.z), (1, 20., 50.));
+        let layers = visited(Loose::Layers);
+        assert!(layers.len() > 2 && layers.windows(2).all(|l| l[0].1.max.z <= l[1].1.min.z + 0.01));
     }
 
     #[test]
