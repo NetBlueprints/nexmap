@@ -248,6 +248,29 @@ mod tests {
         }
     }
 
+    /// On paper: colours as they are, no controls, and the paper turned as the drawing is.
+    #[test]
+    fn it_has_rules_for_paper() {
+        let page = text(&office());
+        let print = page
+            .split("@media print{:root")
+            .nth(1)
+            .expect("rules for paper")
+            .split("</style>")
+            .next()
+            .unwrap();
+        for rule in [
+            "print-color-adjust:exact",
+            "header input,header nav,.tools,aside,#bar,#none{display:none}",
+            "html,body{height:auto}",
+            "max-height:calc(100vh - 48px)",
+            "#sheet{overflow:visible",
+        ] {
+            assert!(print.contains(rule), "{rule}");
+        }
+        assert!(page.contains("@page wide{size:landscape}") && SCRIPT.contains("beforeprint"));
+    }
+
     #[test]
     fn every_device_has_details_without_its_private_fields() {
         let mut d = office();

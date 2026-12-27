@@ -264,6 +264,12 @@
     else if (e.key === '/') { e.preventDefault(); search.focus(); }
     else if (e.key === 'Escape') show(null, false);
   });
+  // On paper all of the drawing is shown, however close one was.
+  document.body.classList.toggle('wide', home.w > home.h);
+  window.addEventListener('beforeprint', function () {
+    svg.setAttribute('viewBox', home.x + ' ' + home.y + ' ' + home.w + ' ' + home.h);
+  });
+  window.addEventListener('afterprint', draw);
   // On a phone one reads. A drawing is for a wide window.
   if (sheet && window.innerWidth < 760) read(true);
 })();
