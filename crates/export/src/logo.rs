@@ -62,6 +62,12 @@ impl Mark {
         })
     }
 
+    /// One of a certain shape.
+    #[cfg(test)]
+    pub(crate) fn plain(href: &str, size: (f64, f64)) -> Self {
+        Self { href: href.into(), size, plate: None }
+    }
+
     /// Room left round it on a plate.
     fn edge(&self, height: f64) -> f64 {
         if self.plate.is_some() { height * 0.14 } else { 0. }
@@ -395,7 +401,7 @@ mod tests {
         let sheet = job(labels::Kind::Cables, Stock::Sheet(labels::sheets()[0]));
         assert!(sheet.without_logo == 0 && logos_on(&sheet.page(0)) > 1);
         let mut narrow = labels::sheets()[0];
-        narrow.width = 20.;
+        narrow.width = 12.;
         let narrow = job(labels::Kind::Cables, Stock::Sheet(narrow));
         assert_eq!(logos_on(&narrow.page(0)), 0);
         assert!(narrow.notes().iter().any(|n| n.contains("no logo")));
