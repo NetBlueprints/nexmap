@@ -57,11 +57,11 @@ pub fn write(path: &Path, bytes: &[u8], replace: bool) -> Result<(), String> {
         nexmap_library::check_replaceable(path).map_err(|e| e.to_string())?;
     }
     // A link is followed to the file it names, rather than replaced.
-    let target = if replace { dunce::canonicalize(path).map_err(&explain)? } else { path.to_owned() };
+    let target = if replace { dunce::canonicalize(path).map_err(explain)? } else { path.to_owned() };
     let permissions = if replace {
         // A rename would get round a read-only mark, so the mark is tried first.
-        fs::OpenOptions::new().write(true).open(&target).map_err(&explain)?;
-        Some(fs::metadata(&target).map_err(&explain)?.permissions())
+        fs::OpenOptions::new().write(true).open(&target).map_err(explain)?;
+        Some(fs::metadata(&target).map_err(explain)?.permissions())
     } else {
         None
     };
@@ -74,12 +74,12 @@ pub fn write(path: &Path, bytes: &[u8], replace: bool) -> Result<(), String> {
         // As for any new file, narrowed by the person's own settings.
         builder.permissions(fs::Permissions::from_mode(0o666));
     }
-    let mut temp = builder.tempfile_in(folder).map_err(&explain)?;
-    temp.write_all(bytes).map_err(&explain)?;
+    let mut temp = builder.tempfile_in(folder).map_err(explain)?;
+    temp.write_all(bytes).map_err(explain)?;
     if let Some(permissions) = permissions {
-        temp.as_file().set_permissions(permissions).map_err(&explain)?;
+        temp.as_file().set_permissions(permissions).map_err(explain)?;
     }
-    temp.as_file().sync_all().map_err(&explain)?;
+    temp.as_file().sync_all().map_err(explain)?;
     if replace { temp.persist(&target) } else { temp.persist_noclobber(&target) }
         .map_err(|e| explain(e.error))?;
     Ok(())
