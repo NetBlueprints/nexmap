@@ -1,0 +1,655 @@
+#![allow(clippy::unwrap_used)]
+
+use std::collections::BTreeSet;
+
+use nexmap_engine::{LengthUnit, health::is_outside};
+use nexmap_model::*;
+use nexmap_plan::{
+    blast::{StressTest, Target},
+    templates::{TEMPLATES, build},
+};
+use nexmap_rack::{Focus, analyse, power::DarkReason, rooms};
+
+use super::*;
+
+fn ask(document: &Document) -> Advice {
+    look(document, Scope::Everything, &|| false, &mut |_| {}).unwrap()
+}
+
+fn layer(document: &Document) -> Id {
+    document.layers.at(0).unwrap().id.clone()
+}
+
+fn add(document: &mut Document, kind: DeviceType, name: &str) -> Id {
+    let device = Device { id: name.into(), name: name.into(), ..Device::new(kind, 0., 0., layer(document)) };
+    document.devices.insert(device);
+    name.into()
+}
+
+fn join(document: &mut Document, a: &str, b: &str) {
+    let link = Link::new(a.into(), b.into(), layer(document));
+    document.links.insert(Link { id: format!("{a}~{b}~{}", document.links.len()).into(), ..link });
+}
+
+/// From "type:name" words and "a>b" links.
+fn design(devices: &str, links: &str) -> Document {
+    let mut document = Document::new("Test");
+    for word in devices.split_whitespace() {
+        let (kind, name) = word.split_once(':').unwrap();
+        add(&mut document, kind.into(), name);
+    }
+    for word in links.split_whitespace() {
+        let (a, b) = word.split_once('>').unwrap();
+        join(&mut document, a, b);
+    }
+    document
+}
+
+fn supply(name: &str) -> (DevicePart, Interface) {
+    let part = DevicePart { id: name.into(), name: Some(name.into()), ..DevicePart::new(PartKind::Supply) };
+    let inlet =
+        Interface { kind: Some("C14 inlet".into()), part_id: Some(name.into()), ..Interface::new(name) };
+    (part, inlet)
+}
+
+/// A unit in rack "r1" with this many supplies, all on feed A unless it says otherwise.
+fn unit(document: &mut Document, name: &str, ru: i32, supplies: usize) {
+    let id = add(document, DeviceType::Server, name);
+    document.devices.update(id.as_str(), |d| {
+        (d.rack_id, d.ru, d.ru_span, d.watts) = (Some("r1".into()), Some(ru), Some(1), Some(200.));
+        for n in 1..=supplies {
+            let (part, inlet) = supply(&format!("{name}-psu{n}"));
+            d.parts.push(part);
+            d.interfaces.push(inlet);
+        }
+    });
+}
+
+fn strip(document: &mut Document, name: &str, feed: PowerFeed, outlets: usize) {
+    let id = add(document, DeviceType::Ups, name);
+    document.devices.update(id.as_str(), |d| {
+        (d.rack_id, d.ru, d.ru_span) = (Some("r1".into()), Some(1), Some(20));
+        (d.mount, d.side) = (Some(Mount::Rail), Some(Face::Rear));
+        d.bay = Some(if feed == PowerFeed::A { Bay::Right } else { Bay::Left });
+        d.power_feed = Some(feed);
+        d.interfaces = (1..=outlets).map(|i| Interface::new(format!("C13-{i}"))).collect();
+    });
+}
+
+fn racked() -> Document {
+    let mut document = Document::new("Rack");
+    document.racks.insert(Rack { id: "r1".into(), ..Rack::new("Rack 1", 24) });
+    document
+}
+
+// ---- what the tests of the app say ----------------------------------------
+
+/// What each feed costs, as "If a feed fails" and then a stress test of what is dark say it.
+fn feeds(document: &Document, stress: &StressTest) -> [(HashSet<Id>, HashSet<Id>); 2] {
+    analyse(document, Focus::default()).failures.map(|failure| {
+        let dark = failure.dark.into_iter().filter(|(_, why)| *why != DarkReason::Unpowered);
+        let dark: HashSet<Id> = dark.map(|(id, _)| id).collect();
+        let cut = match dark.is_empty() {
+            true => HashSet::new(),
+            false => stress.fail(&dark, &Target::AnyExit).isolated,
+        };
+        (dark, cut)
+    })
+}
+
+/// Everything that can fail in a design, one at a time.
+fn troubles(document: &Document) -> Vec<Trouble> {
+    let mut all: Vec<Trouble> = document.devices.ids().cloned().map(Trouble::Device).collect();
+    let mut channels = BTreeSet::new();
+    for link in document.links.iter().filter(|l| l.source_id != l.target_id) {
+        let ends = (
+            link.source_id.clone().min(link.target_id.clone()),
+            link.source_id.clone().max(link.target_id.clone()),
+        );
+        match &link.lacp {
+            Some(name) if channels.insert((ends, name.clone())) => {
+                let same = |l: &&Link| {
+                    l.lacp.as_ref() == Some(name) && l.touches(&link.source_id) && l.touches(&link.target_id)
+                };
+                all.push(Trouble::Links(document.links.iter().filter(same).map(|l| l.id.clone()).collect()));
+            }
+            Some(_) => {}
+            None => all.push(Trouble::Links(vec![link.id.clone()])),
+        }
+    }
+    all
+}
+
+fn lost(document: &Document, stress: &StressTest, trouble: &Trouble) -> HashSet<Id> {
+    match trouble {
+        Trouble::Device(id) => stress.fail([id], &Target::AnyExit).isolated,
+        Trouble::Links(ids) => stress.cut(&ids.iter().cloned().collect(), &Target::AnyExit).isolated,
+        Trouble::Feed(feed) => {
+            let (dark, cut) = feeds(document, stress)[*feed as usize].clone();
+            dark.into_iter().chain(cut).collect()
+        }
+    }
+}
+
+/// Holds an answer against the tests of the app, one failure at a time. Returns how many lines
+/// it had.
+fn hold(document: &Document, what: &str) -> usize {
+    let mut early = Vec::new();
+    let before = document.clone();
+    let advice = look(document, Scope::Everything, &|| false, &mut |a| early.push(a)).unwrap();
+    assert_eq!(*document, before, "{what}: the design is left alone");
+    assert_eq!(advice, ask(document), "{what}: the same answer twice");
+    assert!(advice.lines.len() <= MOST);
+    assert!(!advice.lines.is_empty() || !advice.notes.is_empty(), "{what}: never without a word");
+    let weigh = |ids: &HashSet<Id>| -> usize {
+        ids.iter().filter_map(|id| document.devices.get(id.as_str())).map(|d| weight(&d.device_type)).sum()
+    };
+    let stress = StressTest::new(document);
+    let (all, power) = (troubles(document), feeds(document, &stress));
+    let costs: Vec<HashSet<Id>> = all.iter().map(|t| lost(document, &stress, t)).collect();
+    let drawn = nexmap_engine::health::exits(&document.devices.iter().collect::<Vec<_>>(), &{
+        let graph = nexmap_engine::graph::Graph::new(document);
+        (0..document.devices.len()).map(|i| graph.edges(i).to_vec()).collect::<Vec<_>>()
+    });
+    let clear = all.iter().zip(&costs).all(|(t, lost)| match t {
+        Trouble::Device(id) => {
+            lost.is_empty() || is_outside(&document.devices.get(id.as_str()).unwrap().device_type)
+        }
+        _ => lost.is_empty(),
+    }) && power.iter().all(|(dark, _)| dark.is_empty());
+    assert!(!clear || advice.lines.is_empty(), "{what}: nothing to say about a design without a fault");
+    for line in advice.lines.iter().chain(early.iter().flat_map(|a| &a.lines)) {
+        let what = format!("{what}: {} {}", line.title, line.says);
+        let mut after = document.clone();
+        line.change.apply(&mut after, LengthUnit::Metres);
+        let then = StressTest::new(&after);
+        // What is promised is what the tests say, before and after.
+        let (now, left) = (lost(document, &stress, &line.trouble), lost(&after, &then, &line.trouble));
+        assert_eq!((now.len(), left.len()), (line.before, line.after), "{what}");
+        assert!(
+            !line.saved.is_empty() && line.saved.iter().all(|id| now.contains(id) && !left.contains(id)),
+            "{what}"
+        );
+        // Nothing else costs more than it did.
+        let mut gain = 0;
+        for (trouble, cost) in all.iter().zip(&costs) {
+            let mut left = lost(&after, &then, trouble);
+            left.retain(|id| document.devices.contains(id.as_str()));
+            assert!(weigh(&left) <= weigh(cost) && left.len() <= cost.len(), "{what}: worse if {trouble:?}");
+            gain += weigh(cost) - weigh(&left);
+        }
+        let mut gain_in_power = 0;
+        for ((dark, cut), (left, left_cut)) in power.iter().zip(feeds(&after, &then)) {
+            let all: HashSet<Id> = dark.union(cut).cloned().collect();
+            assert!(
+                left.union(&left_cut).all(|id| all.contains(id) || !document.devices.contains(id.as_str())),
+                "{what}"
+            );
+            gain_in_power += (weigh(dark) + weigh(cut)).saturating_sub(weigh(&left) + weigh(&left_cut));
+        }
+        // And the order goes by what is saved over all of them.
+        match &line.change {
+            Change::Link { from, .. }
+                if document.devices.get(from.as_str()).unwrap().device_type == DeviceType::Switch =>
+            {
+                assert!(drawn.is_empty() || line.worth == gain, "{what}: {} and {gain}", line.worth);
+            }
+            Change::Link { .. } => {
+                assert!(drawn.is_empty() || line.worth <= gain, "{what}: {} and {gain}", line.worth)
+            }
+            Change::Twin(_) => {
+                assert!(drawn.is_empty() || line.worth == gain, "{what}: {} and {gain}", line.worth)
+            }
+            _ => assert_eq!(line.worth, gain_in_power, "{what}"),
+        }
+    }
+    advice.lines.len()
+}
+
+struct Dice(u64);
+
+impl Dice {
+    fn below(&mut self, n: usize) -> usize {
+        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        ((self.0 >> 33) as usize) % n.max(1)
+    }
+
+    fn one_in(&mut self, n: usize) -> bool {
+        self.below(n) == 0
+    }
+}
+
+/// Any network that somebody could draw, sensible or not, with a rack beside it.
+fn random(dice: &mut Dice, case: usize) -> Document {
+    use DeviceType::*;
+    let kinds = [
+        Switch,
+        Switch,
+        Switch,
+        Router,
+        Firewall,
+        Server,
+        Server,
+        Nas,
+        EndUser,
+        Printer,
+        AccessPoint,
+        Isp,
+        Modem,
+        Cloud,
+    ];
+    let mut document = if case.is_multiple_of(3) { racked() } else { Document::new("Random") };
+    let n = 3 + dice.below(24);
+    for i in 0..n {
+        // Some designs draw no way out.
+        let kind = if case.is_multiple_of(5) {
+            [Switch, Server, EndUser][dice.below(3)].clone()
+        } else {
+            kinds[dice.below(kinds.len())].clone()
+        };
+        let id = add(&mut document, kind, &format!("d{i:02}"));
+        let ports = dice.below(5);
+        document.devices.update(id.as_str(), |d| {
+            d.interfaces = (0..ports)
+                .map(|p| Interface { speed: Some("1G".into()), ..Interface::new(format!("Gi{p}")) })
+                .collect();
+        });
+    }
+    for i in 0..n + dice.below(n) {
+        // Mostly a tree, so that things hang on each other.
+        let a = if i < n { i } else { dice.below(n) };
+        let b = if i < n && !dice.one_in(9) { dice.below(i.max(1)) } else { dice.below(n) };
+        join(&mut document, &format!("d{a:02}"), &format!("d{b:02}"));
+        let id = document.links.ids().last().cloned().unwrap();
+        let channel = dice.one_in(6).then(|| "Po1".to_owned());
+        document.links.update(id.as_str(), |l| l.lacp = channel);
+        if dice.one_in(8) {
+            join(&mut document, &format!("d{a:02}"), &format!("d{b:02}"));
+        }
+    }
+    if case.is_multiple_of(3) {
+        if !dice.one_in(4) {
+            strip(&mut document, "PDU-A", PowerFeed::A, 1 + dice.below(8));
+        }
+        if dice.one_in(2) {
+            strip(&mut document, "PDU-B", PowerFeed::B, 1 + dice.below(8));
+        }
+        for i in 0..n.min(2 + dice.below(8)) {
+            let supplies = dice.below(4);
+            let feed =
+                [None, Some(PowerFeed::A), Some(PowerFeed::B), Some(PowerFeed::Both)][dice.below(4)].clone();
+            let bay = dice.one_in(3);
+            document.devices.update(&format!("d{i:02}"), |d| {
+                (d.rack_id, d.ru, d.ru_span, d.watts) =
+                    (Some("r1".into()), Some(i as i32 + 1), Some(1), Some(150.));
+                d.power_feed = feed;
+                for n in 1..=supplies {
+                    let (part, inlet) = supply(&format!("d{i:02}-psu{n}"));
+                    d.parts.push(part);
+                    d.interfaces.push(inlet);
+                }
+                if bay {
+                    d.parts.push(DevicePart { empty: Some(true), ..DevicePart::new(PartKind::Supply) });
+                }
+            });
+        }
+        // Some of the cords are recorded.
+        let ends: Vec<PortRef> = document
+            .devices
+            .iter()
+            .filter(|d| d.id.as_str().starts_with('d'))
+            .flat_map(|d| {
+                d.interfaces
+                    .iter()
+                    .filter(|p| p.part_id.is_some())
+                    .map(|p| PortRef { device_id: d.id.clone(), iface_id: p.id.clone() })
+            })
+            .collect();
+        for (i, end) in ends.into_iter().enumerate().filter(|(i, _)| i % 3 == 0) {
+            let at = ["PDU-A", "PDU-B"][dice.below(2)];
+            let outlet = document.devices.get(at).and_then(|d| d.interfaces.get(i / 3)).map(|p| p.id.clone());
+            if let Some(iface_id) = outlet {
+                document.rack_cables.insert(RackCable::new(
+                    end,
+                    PortRef { device_id: at.into(), iface_id },
+                    "#000",
+                ));
+            }
+        }
+    }
+    document
+}
+
+#[test]
+fn what_is_promised_holds_in_every_ready_made_design() {
+    let mut lines = 0;
+    for template in TEMPLATES {
+        lines += hold(&build(template.key).unwrap(), template.key);
+    }
+    for room in rooms::ready() {
+        lines += hold(&room.document(LengthUnit::Metres), room.key());
+        if let Some(document) = room.on_both_sides(LengthUnit::Metres) {
+            lines += hold(&document, room.key());
+        }
+    }
+    assert!(lines > 20, "{lines}");
+}
+
+#[test]
+fn what_is_promised_holds_in_random_designs() {
+    let mut dice = Dice(20);
+    let mut seen = [0; 5];
+    let mut lines = 0;
+    for case in 0..1500 {
+        let document = random(&mut dice, case);
+        lines += hold(&document, &format!("case {case}"));
+        for line in ask(&document).lines {
+            seen[match line.change {
+                Change::Link { .. } => 0,
+                Change::Twin(_) => 1,
+                Change::Cords { .. } => 2,
+                Change::Supply { .. } => 3,
+                Change::Strip { .. } => 4,
+            }] += 1;
+        }
+    }
+    assert!(seen.iter().all(|n| *n > 20), "every kind of change was tried: {seen:?} of {lines}");
+}
+
+/// Two cores, access switches on one of them, and what hangs on those.
+fn office() -> Document {
+    let mut document = design(
+        "isp:Provider firewall:FW-1 switch:CORE-1 switch:CORE-2 switch:ACC-1 switch:ACC-2 nas:Files",
+        "Provider>FW-1 FW-1>CORE-1 FW-1>CORE-2 CORE-1>CORE-2 CORE-1>ACC-1 CORE-1>ACC-2 CORE-2>ACC-1 ACC-1>Files",
+    );
+    for i in 0..12 {
+        let name = format!("PC-{i}");
+        add(&mut document, DeviceType::EndUser, &name);
+        join(&mut document, "ACC-2", &name);
+    }
+    document
+}
+
+fn titles(advice: &Advice) -> Vec<&str> {
+    advice.lines.iter().map(|l| l.title.as_str()).collect()
+}
+
+#[test]
+fn the_words_say_what_hangs_on_what() {
+    let mut document = office();
+    let advice = ask(&document);
+    assert_eq!(
+        titles(&advice),
+        [
+            "A second firewall beside FW-1",
+            "A second link from ACC-2 to CORE-2",
+            "A second link from Files to ACC-2"
+        ]
+    );
+    assert_eq!(
+        advice.lines[0].says,
+        "Today 17 devices lose the internet if FW-1 fails. With this, none does."
+    );
+    assert_eq!(
+        advice.lines[1].says,
+        "Today ACC-2 and 12 others lose the internet if CORE-1 fails. With this, they keep it."
+    );
+    assert_eq!(advice.lines[1].note.as_deref(), Some("Check first that both have a free port."));
+    assert_eq!(
+        advice.lines[2].says,
+        "Today Files loses the internet if ACC-1 fails. With this, it keeps it."
+    );
+    // Done, it is not said again, and the next one is.
+    advice.lines[1].change.apply(&mut document, LengthUnit::Metres);
+    assert!(!titles(&ask(&document)).contains(&"A second link from ACC-2 to CORE-2"));
+}
+
+#[test]
+fn a_link_is_like_the_one_it_backs_up_and_takes_ports_that_are_free() {
+    let mut document = office();
+    for name in ["ACC-2", "CORE-2"] {
+        document.devices.update(name, |d| {
+            let port =
+                |name: &str, speed: &str| Interface { speed: Some(speed.into()), ..Interface::new(name) };
+            d.interfaces = vec![port("Gi1", "1G"), port("Te1", "10G"), port("mgmt0", "10G")];
+        });
+    }
+    for id in document.links.ids().cloned().collect::<Vec<_>>() {
+        document
+            .links
+            .update(id.as_str(), |l| (l.mode, l.vlan) = (Some(LinkMode::Trunk), Some("10,20".into())));
+    }
+    let line = ask(&document).lines.into_iter().find(|l| l.title.contains("ACC-2 to CORE-2")).unwrap();
+    assert_eq!(line.cost, Cost::OnlyCable);
+    assert_eq!(line.note.as_deref(), Some("Free for it: Te1 on ACC-2 and Te1 on CORE-2."));
+    let added = line.change.apply(&mut document, LengthUnit::Metres);
+    let link = document.links.get(added[0].as_str()).unwrap();
+    assert_eq!((link.mode.as_ref(), link.vlan.as_deref()), (Some(&LinkMode::Trunk), Some("10,20")));
+    let ports = nexmap_rack::joining::link_ports(&document, link).unwrap();
+    assert_eq!((ports.0.device_id.as_str(), ports.1.device_id.as_str()), ("ACC-2", "CORE-2"));
+}
+
+#[test]
+fn nothing_goes_round_a_firewall_or_across_to_another_site() {
+    let document = design(
+        "isp:Provider firewall:OUTER switch:DMZ server:WEB firewall:INNER switch:LAN server:FILES pc:PC",
+        "Provider>OUTER OUTER>DMZ DMZ>WEB DMZ>INNER INNER>LAN LAN>FILES LAN>PC",
+    );
+    for line in ask(&document).lines {
+        if let Change::Link { from, to, .. } = &line.change {
+            let near = |id: &Id| ["LAN", "FILES", "PC"].contains(&id.as_str());
+            let wall = |id: &Id| id.as_str() == "INNER";
+            assert!(near(from) == near(to) || wall(from) || wall(to), "{}", line.title);
+        }
+    }
+    // Two offices on one carrier: neither is the other's way out.
+    let mut sites = design(
+        "cloud:WAN router:R1 switch:S1 server:A1 router:R2 switch:S2 server:A2",
+        "WAN>R1 R1>S1 S1>A1 WAN>R2 R2>S2 S2>A2",
+    );
+    for name in ["R1", "S1", "A1"] {
+        sites.devices.update(name, |d| d.location = Some("North".into()));
+    }
+    let links = ask(&sites).lines.into_iter().filter_map(|l| match l.change {
+        Change::Link { from, to, .. } => Some((from, to)),
+        _ => None,
+    });
+    for (from, to) in links {
+        assert_eq!(from.as_str().ends_with('1'), to.as_str().ends_with('1'), "{from} to {to}");
+    }
+}
+
+#[test]
+fn a_home_is_told_that_one_router_is_normal() {
+    let home = build("home").unwrap();
+    let advice = ask(&home);
+    assert!(advice.lines.is_empty());
+    assert_eq!(
+        advice.notes,
+        ["Nothing needs adding. One router is normal at home, and a second one rarely pays."]
+    );
+}
+
+#[test]
+fn a_rule_that_is_kept_is_not_broken_and_a_locked_layer_not_touched() {
+    let mut document = office();
+    document
+        .custom_rules
+        .insert(CustomRule { ..nexmap_engine::rules::make_rule(RuleKind::Count, "firewall", "", 1) });
+    assert!(titles(&ask(&document)).contains(&"A second firewall beside FW-1"));
+    // Every device has an address, and the rule says so: the second one gets one too.
+    document.subnets.insert(Subnet::new("10.0.0.0/24"));
+    let all: Vec<Id> = document.devices.ids().cloned().collect();
+    for (i, id) in all.iter().enumerate() {
+        document.devices.update(id.as_str(), |d| d.management_ip = Some(format!("10.0.0.{}", i + 10)));
+    }
+    document.invariants.push(nexmap_engine::rules::BuiltIn::EveryDeviceAddressed.id().into());
+    let advice = ask(&document);
+    let line = advice.lines.iter().find(|l| l.title.contains("firewall")).unwrap();
+    let added = line.change.apply(&mut document, LengthUnit::Metres);
+    assert!(document.devices.get(added[0].as_str()).unwrap().management_ip.is_some());
+    let mut locked = office();
+    let only = layer(&locked);
+    locked.layers.update(only.as_str(), |l| l.locked = true);
+    assert!(ask(&locked).lines.is_empty());
+}
+
+#[test]
+fn a_spare_supply_goes_to_the_other_feed() {
+    let mut document = racked();
+    strip(&mut document, "PDU-A", PowerFeed::A, 8);
+    strip(&mut document, "PDU-B", PowerFeed::B, 8);
+    unit(&mut document, "File store", 5, 2);
+    unit(&mut document, "Old box", 7, 1);
+    let advice = look(&document, Scope::Racks, &|| false, &mut |_| {}).unwrap();
+    let line = &advice.lines[0];
+    assert_eq!(line.title, "Plug the second supply of File store into feed B");
+    assert_eq!(line.says, "Today File store goes dark if feed A fails. With this, it stays on.");
+    assert_eq!((line.cost, line.note.as_deref()), (Cost::Nothing, Some("There is a free outlet.")));
+    line.change.apply(&mut document, LengthUnit::Metres);
+    let failures = analyse(&document, Focus::default()).failures;
+    assert!(failures.iter().all(|f| !f.dark.contains_key("File store")));
+    // What is left has one supply, and nobody is told to buy something for it.
+    let advice = look(&document, Scope::Racks, &|| false, &mut |_| {}).unwrap();
+    assert!(advice.lines.is_empty());
+    assert_eq!(
+        advice.notes,
+        [
+            "1 device goes dark if its feed fails, and no single change helps that. Only gear with two power supplies stays on."
+        ]
+    );
+}
+
+#[test]
+fn a_cord_that_is_recorded_is_moved_to_a_free_outlet() {
+    let mut document = racked();
+    strip(&mut document, "PDU-A", PowerFeed::A, 4);
+    strip(&mut document, "PDU-B", PowerFeed::B, 4);
+    unit(&mut document, "HOST", 5, 2);
+    let outlet = |document: &Document, strip: &str, n: usize| PortRef {
+        device_id: strip.into(),
+        iface_id: document.devices.get(strip).unwrap().interfaces[n].id.clone(),
+    };
+    for n in 0..2 {
+        let inlet = document.devices.get("HOST").unwrap().interfaces[n].id.clone();
+        let from = PortRef { device_id: "HOST".into(), iface_id: inlet };
+        let to = outlet(&document, "PDU-A", n);
+        document.rack_cables.insert(RackCable::new(from, to, "#000"));
+    }
+    let advice = ask(&document);
+    assert_eq!(advice.lines[0].cost, Cost::Nothing);
+    advice.lines[0].change.apply(&mut document, LengthUnit::Metres);
+    let on =
+        |strip: &str| document.rack_cables.iter().filter(|c| c.b_end.device_id.as_str() == strip).count();
+    assert_eq!((on("PDU-A"), on("PDU-B")), (1, 1));
+}
+
+#[test]
+fn a_strip_is_told_for_the_feed_that_has_none_and_a_network_that_goes_with_it() {
+    let mut document = racked();
+    strip(&mut document, "PDU-A", PowerFeed::A, 8);
+    unit(&mut document, "FW-1", 5, 2);
+    document.devices.update("FW-1", |d| d.device_type = DeviceType::Firewall);
+    for (kind, name) in
+        [(DeviceType::Isp, "Provider"), (DeviceType::Switch, "SW-1"), (DeviceType::EndUser, "Desk")]
+    {
+        add(&mut document, kind, name);
+    }
+    for (a, b) in [("Provider", "FW-1"), ("FW-1", "SW-1"), ("SW-1", "Desk")] {
+        join(&mut document, a, b);
+    }
+    let advice = look(&document, Scope::Racks, &|| false, &mut |_| {}).unwrap();
+    let line = &advice.lines[0];
+    assert_eq!(line.title, "A power strip on feed B in Rack 1");
+    assert_eq!(
+        line.says,
+        "Today FW-1 goes dark if feed A fails, and SW-1 and Desk lose the internet with it. With this, all of them keep going."
+    );
+    assert_eq!(line.note.as_deref(), Some("The second supply of FW-1 goes in it."));
+}
+
+#[test]
+fn it_stops_when_nobody_waits_any_more() {
+    let document = office();
+    let left = std::cell::Cell::new(0_usize);
+    let mut done = false;
+    for allowed in 0..200 {
+        left.set(allowed);
+        let stop = || left.replace(left.get().saturating_sub(1)) == 0;
+        done |= look(&document, Scope::Everything, &stop, &mut |_| {}).is_some();
+        assert!(allowed > 0 || !done);
+    }
+    assert!(done);
+}
+
+/// A campus of 2,000 devices: two cores, 20 floors with two switches each, and desks. Every
+/// other floor hangs on one core.
+fn campus(devices: usize) -> Document {
+    let mut document = design(
+        "isp:Provider firewall:FW-1 switch:CORE-1 switch:CORE-2",
+        "Provider>FW-1 FW-1>CORE-1 FW-1>CORE-2 CORE-1>CORE-2",
+    );
+    let mut floor = 0;
+    while document.devices.len() < devices {
+        floor += 1;
+        let name = format!("ACC-{floor}");
+        add(&mut document, DeviceType::Switch, &name);
+        join(&mut document, "CORE-1", &name);
+        if floor % 2 == 0 {
+            join(&mut document, "CORE-2", &name);
+        }
+        for i in 0..if floor % 7 == 0 { 3 } else { 40 } {
+            let kind = [DeviceType::EndUser, DeviceType::IpPhone, DeviceType::Server, DeviceType::Camera]
+                [i % 4]
+                .clone();
+            let desk = format!("D{floor}-{i}");
+            add(&mut document, kind, &desk);
+            join(&mut document, &name, &desk);
+        }
+    }
+    document
+}
+
+#[test]
+#[ignore = "only means something in a release build"]
+fn two_thousand_devices_take_less_than_a_second() {
+    for devices in [200, 2000, 5000] {
+        let document = campus(devices);
+        let start = std::time::Instant::now();
+        drop(sums::Sums::new(&document));
+        println!("{devices} devices: today {:.0?}", start.elapsed());
+        let start = std::time::Instant::now();
+        let mut first = None;
+        let advice = look(&document, Scope::Everything, &|| false, &mut |_| {
+            first.get_or_insert_with(|| start.elapsed());
+        });
+        let all = start.elapsed();
+        println!("{devices} devices: first {first:.0?}, all {all:.0?}");
+        for line in advice.unwrap().lines {
+            println!("  {}: {}", line.title, line.says);
+        }
+        assert!(devices > 2000 || all.as_millis() < 1000, "{all:?}");
+    }
+    // A hall of 100 racks, with every spare supply on the wrong feed.
+    let mut hall = Document::new("Hall");
+    for r in 0..100 {
+        let mut one = racked();
+        strip(&mut one, "PDU-A", PowerFeed::A, 48);
+        strip(&mut one, "PDU-B", PowerFeed::B, 48);
+        (0..18).for_each(|u| unit(&mut one, &format!("U{u}"), u + 1, 2));
+        for device in one.devices.iter() {
+            let id: Id = format!("{r}-{}", device.id).into();
+            hall.devices.insert(Device {
+                id,
+                rack_id: Some(format!("r{r}").as_str().into()),
+                ..device.clone()
+            });
+        }
+        let name = format!("r{r}");
+        hall.racks.insert(Rack { id: name.as_str().into(), ..Rack::new(name, 24) });
+    }
+    let start = std::time::Instant::now();
+    let advice = look(&hall, Scope::Everything, &|| false, &mut |_| {}).unwrap();
+    println!("{} devices in 100 racks: {:.0?}", hall.devices.len(), start.elapsed());
+    assert!(!advice.lines.is_empty() && start.elapsed().as_millis() < 1000);
+}

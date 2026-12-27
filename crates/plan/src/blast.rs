@@ -129,6 +129,47 @@ impl StressTest {
     /// Fails `failed` and measures the result. Ids that are not in the design are
     /// ignored, and a target that is gone falls back to any exit.
     pub fn fail<'a>(&self, failed: impl IntoIterator<Item = &'a Id>, target: &Target) -> Blast {
+        self.lose(failed, &self.neighbours, target)
+    }
+
+    /// The same with these links gone and every device up: a cable that is cut, or all of a
+    /// port channel.
+    pub fn cut(&self, links: &HashSet<Id>, target: &Target) -> Blast {
+        // Two devices stay joined by whatever link is left between them.
+        let mut left: HashMap<(usize, usize), Option<usize>> = HashMap::new();
+        let pair = |w: &Wire| w.source.zip(w.target).map(|(a, b)| (a.min(b), a.max(b)));
+        for wire in self.wires.iter().filter(|w| links.contains(&w.id)) {
+            left.extend(pair(wire).map(|pair| (pair, None)));
+        }
+        for (i, wire) in self.wires.iter().enumerate().filter(|(_, w)| !links.contains(&w.id)) {
+            if let Some(found) = pair(wire).and_then(|pair| left.get_mut(&pair)) {
+                found.get_or_insert(i);
+            }
+        }
+        let mut neighbours = self.neighbours.clone();
+        for &(a, b) in left.keys() {
+            for (from, to) in [(a, b), (b, a)] {
+                neighbours[from].retain_mut(|edge| {
+                    let other = (edge.to == to).then(|| left[&(a, b)]);
+                    edge.link = other.flatten().unwrap_or(edge.link);
+                    other != Some(None)
+                });
+            }
+        }
+        let mut blast = self.lose([], &neighbours, target);
+        let cut = self.wires.iter().filter(|w| links.contains(&w.id)).map(|w| &w.id);
+        blast.dead_links.extend(cut.cloned());
+        blast.rerouted.retain(|id| !links.contains(id));
+        blast
+    }
+
+    /// What is lost when these devices are down and what is left is joined like this.
+    fn lose<'a>(
+        &self,
+        failed: impl IntoIterator<Item = &'a Id>,
+        joined: &[Vec<Edge>],
+        target: &Target,
+    ) -> Blast {
         let chosen = match target {
             Target::AnyExit => None,
             Target::Device(id) => self.positions.get(id).copied(),
@@ -141,12 +182,12 @@ impl StressTest {
             }
         }
 
-        let before = self.walk(destinations.iter().copied(), |_| true);
+        let before = self.walk(&self.neighbours, destinations.iter().copied(), |_| true);
         let left = match &self.parts {
-            Some((parts, sizes)) if chosen.is_none() => self.larger_pieces(parts, sizes, &down),
+            Some((parts, sizes)) if chosen.is_none() => self.larger_pieces(joined, parts, sizes, &down),
             _ => destinations.clone(),
         };
-        let after = self.walk_without(&left, &down);
+        let after = self.walk_without(joined, &left, &down);
         let isolated = |i: usize| !down[i] && before.hops[i].is_some() && after.hops[i].is_none();
         let dead = |i: usize| down[i] || isolated(i);
 
@@ -184,14 +225,25 @@ impl StressTest {
         blast
     }
 
-    fn walk(&self, from: impl IntoIterator<Item = usize>, passes: impl Fn(usize) -> bool) -> Tree {
-        graph::walk(self.ids.len(), |i| &self.neighbours[i], from, passes)
+    fn walk(
+        &self,
+        joined: &[Vec<Edge>],
+        from: impl IntoIterator<Item = usize>,
+        passes: impl Fn(usize) -> bool,
+    ) -> Tree {
+        graph::walk(self.ids.len(), |i| &joined[i], from, passes)
     }
 
     /// Where to measure from when there is no way out to measure to: the largest piece left
     /// of each part. One device on its own is no network. Single points of failure are
     /// defined the same way, in `nexmap_engine::health`.
-    fn larger_pieces(&self, parts: &[usize], sizes: &[usize], down: &[bool]) -> Vec<usize> {
+    fn larger_pieces(
+        &self,
+        joined: &[Vec<Edge>],
+        parts: &[usize],
+        sizes: &[usize],
+        down: &[bool],
+    ) -> Vec<usize> {
         let mut largest: Vec<Vec<usize>> = vec![Vec::new(); sizes.len()];
         let mut seen = down.to_vec();
         for start in 0..self.ids.len() {
@@ -200,7 +252,7 @@ impl StressTest {
             while let Some(at) = stack.pop() {
                 if !std::mem::replace(&mut seen[at], true) {
                     piece.push(at);
-                    stack.extend(self.neighbours[at].iter().map(|e| e.to).filter(|&to| !seen[to]));
+                    stack.extend(joined[at].iter().map(|e| e.to).filter(|&to| !seen[to]));
                 }
             }
             let best = &mut largest[parts[start]];
@@ -226,8 +278,8 @@ impl StressTest {
         from
     }
 
-    fn walk_without(&self, destinations: &[usize], down: &[bool]) -> Tree {
-        let mut tree = self.walk(destinations.iter().copied().filter(|&i| !down[i]), |i| !down[i]);
+    fn walk_without(&self, joined: &[Vec<Edge>], destinations: &[usize], down: &[bool]) -> Tree {
+        let mut tree = self.walk(joined, destinations.iter().copied().filter(|&i| !down[i]), |i| !down[i]);
         // A failed device can be arrived at but never passed, so it only needs erasing.
         for (hops, _) in tree.hops.iter_mut().zip(down).filter(|(_, down)| **down) {
             *hops = None;

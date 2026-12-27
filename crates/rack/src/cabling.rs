@@ -398,7 +398,7 @@ pub fn first_free(device: &Device, used: &HashSet<PortRef>, from: Option<Connect
 }
 
 /// Whether a port is on a part for running the device and not for its traffic.
-pub(crate) fn is_service(device: &Device, port: &Interface) -> bool {
+pub fn is_service(device: &Device, port: &Interface) -> bool {
     let part = port.part_id.as_ref().and_then(|id| device.part(id.as_str()));
     part.is_some_and(|p| {
         matches!(p.kind, PartKind::Management | PartKind::Console | PartKind::Usb | PartKind::Stacking)

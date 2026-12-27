@@ -43,7 +43,7 @@ pub const FRAGMENTED_COST: usize = 10;
 pub fn analyze_health(document: &Document) -> HealthReport {
     let graph = Graph::new(document);
     let devices = graph.devices();
-    let bridges = find_cuts(graph.all_edges(), 0..devices.len()).bridges;
+    let bridges = find_cuts(graph.all_edges(), &[], 0..devices.len()).bridges();
 
     let mut issues = Vec::new();
     let points = single_points_in(&graph);
@@ -185,25 +185,55 @@ pub(crate) fn weak_points_without(graph: &Graph, gone: usize) -> usize {
 }
 
 /// How many devices each device cuts off when it fails.
-fn cut_off_by_each(graph: &Graph, mut edges: Vec<Vec<Edge>>) -> Vec<usize> {
-    let exits = exits(graph.devices(), &edges);
-    let (root, drawn) = (graph.devices().len(), !exits.is_empty());
+fn cut_off_by_each(graph: &Graph, edges: Vec<Vec<Edge>>) -> Vec<usize> {
+    losses(graph.devices(), edges, &[]).devices.into_iter().map(|loss| loss.devices).collect()
+}
+
+/// What is cut off when one thing fails: how many devices, and what they weigh together.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Loss {
+    pub devices: usize,
+    pub weight: usize,
+}
+
+/// What every single failure of a device or a link cuts off, worked out in one go.
+#[derive(Clone, Debug, Default)]
+pub struct Losses {
+    /// In the order of the devices. What fails itself is not counted.
+    pub devices: Vec<Loss>,
+    /// Those of the links whose loss cuts something off, by [`Edge::link`].
+    pub links: Vec<(usize, Loss)>,
+}
+
+/// What each device and each link cuts off when it fails, in the sense of [`single_points`].
+/// `weights` says what each device counts for, and is empty when they count alike.
+///
+/// Two links side by side are each other's backup, so whoever sees a port channel as one
+/// thing gives it one edge.
+pub fn losses(devices: &[&Device], mut edges: Vec<Vec<Edge>>, weights: &[usize]) -> Losses {
+    let exits = exits(devices, &edges);
+    let (root, drawn) = (devices.len(), !exits.is_empty());
+    let real = edges.iter().flatten().map(|e| e.link + 1).max().unwrap_or(0);
     // Joining every exit to one extra root turns "cut off from all exits" into
     // the ordinary cut-vertex question.
     edges.push(Vec::with_capacity(exits.len()));
     for (i, exit) in exits.into_iter().enumerate() {
-        let link = graph.links().len() + i;
+        let link = real + i;
         edges[root].push(Edge { to: exit, link });
         edges[exit].push(Edge { to: root, link });
     }
-    let cuts = find_cuts(&edges, std::iter::once(root).chain(0..root));
+    let cuts = find_cuts(&edges, weights, std::iter::once(root).chain(0..root));
     let of = |i: usize| match drawn {
         true if cuts.start[i] == root => cuts.isolates[i],
         // This part had no way out to begin with.
-        true => 0,
+        true => Loss::default(),
         false => cuts.breaks_off[i],
     };
-    (0..root).map(of).collect()
+    let links = cuts.parted.iter().filter(|cut| cut.link < real).filter_map(|cut| match drawn {
+        true => (cuts.start[cut.beyond] == root).then_some((cut.link, cut.isolates)),
+        false => Some((cut.link, cut.breaks_off)),
+    });
+    Losses { devices: (0..root).map(of).collect(), links: links.collect() }
 }
 
 /// Where a design meets the outside world: the devices a way out leads to.
@@ -260,35 +290,73 @@ struct Cuts {
     /// The starting point each device was found from.
     start: Vec<usize>,
     /// Devices cut off from the starting point by losing this one.
-    isolates: Vec<usize>,
+    isolates: Vec<Loss>,
     /// Devices outside the largest part that is left by losing this one.
-    breaks_off: Vec<usize>,
-    /// Links whose loss alone splits the network, in document order.
-    bridges: Vec<usize>,
+    breaks_off: Vec<Loss>,
+    parted: Vec<Parted>,
+}
+
+/// A link whose loss alone splits the network.
+struct Parted {
+    link: usize,
+    /// The device at its far end, seen from the starting point.
+    beyond: usize,
+    /// What the starting point can no longer reach.
+    isolates: Loss,
+    /// The smaller of the two parts.
+    breaks_off: Loss,
+}
+
+impl Cuts {
+    /// In document order.
+    fn bridges(&self) -> Vec<usize> {
+        let mut links: Vec<usize> = self.parted.iter().map(|p| p.link).collect();
+        links.sort_unstable();
+        links
+    }
+}
+
+impl std::ops::AddAssign for Loss {
+    fn add_assign(&mut self, more: Self) {
+        self.devices += more.devices;
+        self.weight += more.weight;
+    }
+}
+
+impl Loss {
+    fn less(self, part: Self) -> Self {
+        Self {
+            devices: self.devices.saturating_sub(part.devices),
+            weight: self.weight.saturating_sub(part.weight),
+        }
+    }
 }
 
 /// Tarjan's low-link search. Keeps its own stack: a long daisy chain would
-/// overflow the real one.
-fn find_cuts(edges: &[Vec<Edge>], starts: impl IntoIterator<Item = usize>) -> Cuts {
+/// overflow the real one. A device without a weight weighs 1.
+fn find_cuts(edges: &[Vec<Edge>], weights: &[usize], starts: impl IntoIterator<Item = usize>) -> Cuts {
     struct Visit {
         device: usize,
         /// The link it was reached by; `usize::MAX` at a start.
         via: usize,
         next: usize,
-        size: usize,
+        size: Loss,
+        /// The first device in it, in document order.
+        first: usize,
     }
     const UNSEEN: usize = usize::MAX;
 
+    let own = |device: usize| Loss { devices: 1, weight: weights.get(device).copied().unwrap_or(1) };
     let mut found = vec![UNSEEN; edges.len()];
     let mut low = vec![UNSEEN; edges.len()];
     let mut cuts = Cuts {
         start: vec![UNSEEN; edges.len()],
-        isolates: vec![0; edges.len()],
-        breaks_off: vec![0; edges.len()],
-        bridges: Vec::new(),
+        isolates: vec![Loss::default(); edges.len()],
+        breaks_off: vec![Loss::default(); edges.len()],
+        parted: Vec::new(),
     };
-    // Of the parts below each device that only it holds on to.
-    let mut largest = vec![0; edges.len()];
+    // Of the parts below each device that only it holds on to, with the first device in it.
+    let mut largest = vec![(Loss::default(), UNSEEN); edges.len()];
     let mut piece = Vec::new();
     let mut time = 0;
     let mut stack: Vec<Visit> = Vec::new();
@@ -300,10 +368,12 @@ fn find_cuts(edges: &[Vec<Edge>], starts: impl IntoIterator<Item = usize>) -> Cu
             found[device] = time;
             low[device] = time;
             time += 1;
-            stack.push(Visit { device, via, next: 0, size: 1 });
+            stack.push(Visit { device, via, next: 0, size: own(device), first: device });
         };
         enter(&mut stack, &mut found, &mut low, start, usize::MAX);
         piece.clear();
+        let parted_before = cuts.parted.len();
+        let mut whole = (Loss::default(), UNSEEN);
         while let Some(visit) = stack.last_mut() {
             let device = visit.device;
             if let Some(edge) = edges[device].get(visit.next) {
@@ -321,27 +391,50 @@ fn find_cuts(edges: &[Vec<Edge>], starts: impl IntoIterator<Item = usize>) -> Cu
             let Some(done) = stack.pop() else { break };
             cuts.start[device] = start;
             piece.push(device);
+            whole = (done.size, done.first);
             let Some(parent) = stack.last_mut() else { break };
             parent.size += done.size;
+            parent.first = parent.first.min(done.first);
             low[parent.device] = low[parent.device].min(low[device]);
             if low[device] > found[parent.device] {
-                cuts.bridges.push(done.via);
+                // Its smaller part is known once all of this piece has been seen.
+                cuts.parted.push(Parted {
+                    link: done.via,
+                    beyond: device,
+                    isolates: done.size,
+                    breaks_off: Loss { devices: done.first, weight: 0 },
+                });
             }
             if low[device] >= found[parent.device] {
                 cuts.isolates[parent.device] += done.size;
-                largest[parent.device] = largest[parent.device].max(done.size);
+                let best = &mut largest[parent.device];
+                if (done.size.devices, best.1) > (best.0.devices, done.first) {
+                    *best = (done.size, done.first);
+                }
             }
         }
+        let (all, first) = whole;
+        for cut in &mut cuts.parted[parted_before..] {
+            let (far, near) = (cut.isolates, all.less(cut.isolates));
+            // Of two parts of one size, the one with the first device goes on.
+            let far_goes_on =
+                far.devices > near.devices || far.devices == near.devices && cut.breaks_off.devices == first;
+            cut.breaks_off = if far_goes_on { near } else { far };
+        }
         for &device in &piece {
-            let others = piece.len() - 1;
-            let left = largest[device].max(others - cuts.isolates[device]);
+            let others = all.less(own(device));
+            let rest = others.less(cuts.isolates[device]);
+            let (below, its_first) = largest[device];
+            let below_goes_on =
+                below.devices > rest.devices || below.devices == rest.devices && its_first == first;
+            let left = if below_goes_on { below } else { rest };
             // One device on its own is no network, so then all have lost it.
-            cuts.breaks_off[device] = if left == 1 && others > 1 { others } else { others - left };
+            let alone = left.devices == 1 && others.devices > 1;
+            cuts.breaks_off[device] = if alone { others } else { others.less(left) };
         }
         // Nothing is cut off from the starting point by itself.
-        cuts.isolates[start] = 0;
+        cuts.isolates[start] = Loss::default();
     }
-    cuts.bridges.sort_unstable();
     cuts
 }
 
@@ -387,7 +480,7 @@ pub fn path_redundancy(document: &Document, from: &str, to: &str) -> PathRedunda
     let mut critical_links = Vec::new();
     if paths == 1 {
         // A link separates the pair exactly when it is on this path and a bridge.
-        let bridges = find_cuts(graph.all_edges(), [from]).bridges;
+        let bridges = find_cuts(graph.all_edges(), &[], [from]).bridges();
         critical_links = first_path
             .iter()
             .filter(|(_, link)| bridges.binary_search(link).is_ok())
