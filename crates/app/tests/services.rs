@@ -940,3 +940,10 @@ fn what_to_do_when_something_goes_wrong_is_written_on_the_sheet(cx: &mut TestApp
     let first = document.devices.at(0).unwrap();
     assert_eq!(first.notes.as_deref(), Some("Restart the box, then call Marie, 0800 000 111"));
 }
+
+#[gpui_kit::test]
+fn containers_go_to_the_only_docker_there_is(cx: &mut TestAppContext) {
+    let (bench, view, cx) = compose(cx, examples::home());
+    let on = view.read_with(cx, |v, _| v.place().map(|p| p.cloned())).flatten().expect("it is chosen");
+    assert_eq!(on.id.as_ref(), Some(&find(&bench.document(cx), "Docker").id));
+}

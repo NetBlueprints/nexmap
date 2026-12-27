@@ -141,7 +141,7 @@ Run **Paste a Compose file**, or choose **Compose file** in the library, and pas
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/servicescompose-dark.webp"><img src="images/servicescompose-light.webp" alt="A Compose file was read: four services with their ports and needs, each with a box to tick, and the machine they run on"></picture>
 
-NexMap shows what it found before anything is added. Untick what you do not want, and say what they run on. If there is one server, or the file names one in its remarks, it is chosen. Passwords, keys and other settings in the file are neither read nor kept.
+NexMap shows what it found before anything is added. Untick what you do not want, and say what they run on. If there is one server or one Docker, or the file names a server in its remarks, that is chosen. Passwords, keys and other settings in the file are neither read nor kept.
 
 - **Folders on a file server** become needs. If a volume is on `192.0.2.20`, the service needs the share of that name on the device with that address. If there is no such device, NexMap says so and joins them once you add it.
 - **The same file again** doubles nothing. What is new in it is added.

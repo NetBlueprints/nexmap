@@ -73,6 +73,7 @@ body.read{grid-template:auto minmax(0,1fr)/minmax(0,1fr)}
 .go{display:inline-block;margin:0 4px 3px 0;padding:0 6px;border-radius:3px;background:var(--wash)}
 summary{cursor:pointer;padding:7px 0;font-weight:600}
 summary .quiet{font-weight:400;float:right}
+summary::after{content:"";display:block;clear:both}
 .ports,.tolls,.plain{margin:0}
 #sheet .ports li{align-items:center;border-radius:0}
 .ports .port{flex:0 0 46px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

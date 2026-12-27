@@ -77,6 +77,8 @@ struct Place {
     /// The machine it is on in the end, and whether that is one for running things.
     machine: SharedString,
     is_server: bool,
+    /// It is there to run containers, such as Docker.
+    is_engine: bool,
 }
 
 /// Everything a service could run on, with where that is, engines for containers first.
@@ -106,6 +108,7 @@ fn places(document: &Document) -> Vec<Place> {
             name: names.join(" › ").into(),
             machine: machine.name.to_string().into(),
             is_server,
+            is_engine: engine,
         };
         out.push(((!is_server, !engine), place));
     }
@@ -177,8 +180,8 @@ impl ComposeView {
         self.is_moved = true;
     }
 
-    /// The machine that the file names, or the only one there is for such things. Among
-    /// several somebody has to say it.
+    /// The machine that the file names, or the only one there is for such things, or the only
+    /// one with Docker. Among several somebody has to say it.
     fn guess(&self, compose: &Compose) -> Option<Option<Target>> {
         let servers: Vec<&Place> = self.places.iter().filter(|p| p.is_server).collect();
         let named = servers.iter().find(|p| compose.names_machine(&p.machine));
@@ -186,9 +189,11 @@ impl ComposeView {
         machines.dedup();
         machines.sort();
         machines.dedup();
+        let engines: Vec<&&Place> = servers.iter().filter(|p| p.is_engine).collect();
         match (named, machines.len()) {
             (Some(place), _) => Some(Some(place.target.clone())),
             (_, 1) => Some(Some(servers[0].target.clone())),
+            _ if engines.len() == 1 => Some(Some(engines[0].target.clone())),
             (_, 0) if self.places.is_empty() => Some(None),
             _ => None,
         }
@@ -423,7 +428,7 @@ impl Render for ComposeView {
         let place = choice(
             "compose-on",
             if asks { "Which machine do they run on?" } else { "They run on" },
-            now.map(Into::into),
+            Some(now.unwrap_or_else(|| "Choose one".into()).into()),
             picks,
             cx,
             move |key, _, cx| {
