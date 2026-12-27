@@ -16,7 +16,7 @@ use nexmap_library::{ActivityKind, Project, Status};
 use nexmap_model::Id;
 
 use super::{
-    data::{Filter, Need, When, ago, count, due_words, grouped, overdue},
+    data::{Filter, Late, Need, When, ago, count, due_words, grouped},
     drawer::Tab,
     next,
     pieces::{SERIES, bars, dot, framed, go, key, mono, nothing, panel, quiet, section, status_tone},
@@ -234,7 +234,8 @@ impl Home {
     fn render_attention(&self, room: f32, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let (projects, today) = (&self.data.projects, self.clock.today);
         let issues: u32 = projects.iter().filter_map(|p| p.open_issues).sum();
-        let with_issues = projects.iter().filter(|p| Need::Issues.of(p, today)).count();
+        let late = Late::of(&self.data, today);
+        let with_issues = projects.iter().filter(|p| Need::Issues.of(p, &late)).count();
         // A protected project's design stays between the person and its file.
         let unknown = projects.iter().filter(|p| p.open_issues.is_none()).count();
         let sealed = projects.iter().filter(|p| p.open_issues.is_none() && p.protected).count();
@@ -244,10 +245,9 @@ impl Home {
         } else {
             format!("Not known yet for {}.", count(unknown, "project"))
         };
-        let late_projects: Vec<&Arc<Project>> = projects.iter().filter(|p| overdue(p, today)).collect();
         let unsaved = self.data.drafts.len();
         let missing = projects.iter().filter(|p| p.missing).count();
-        let latest = late_projects.iter().filter_map(|p| Some((p.due?, &p.name))).min();
+        let only_tasks = late.tasks > 0 && late.milestones + late.own == 0;
         let cards = [
             (
                 "attention-issues",
@@ -275,12 +275,12 @@ impl Home {
                 "attention-overdue",
                 Icon::History,
                 "Overdue",
-                if late_projects.is_empty() { "None".into() } else { count(late_projects.len(), "project") },
-                match latest {
-                    Some((due, name)) => format!("{name}, {}.", due_words(due, today).to_lowercase()),
-                    None => "Every project is on time.".into(),
+                late.how_many().unwrap_or_else(|| "None".into()),
+                match &late.first {
+                    Some((due, name)) => format!("{name}, {}.", due_words(*due, today).to_lowercase()),
+                    None => "No date has passed.".into(),
                 },
-                if late_projects.is_empty() { Tone::Good } else { Tone::Warning },
+                if late.first.is_none() { Tone::Good } else { Tone::Warning },
                 Need::Overdue,
             ),
             (
@@ -355,7 +355,10 @@ impl Home {
                         ),
                 )
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    if bad {
+                    if bad && need == Need::Overdue && only_tasks {
+                        // They stand together there, at the top.
+                        this.show(Page::Tasks, window, cx);
+                    } else if bad {
                         this.show_need(need, window, cx);
                     } else {
                         this.narrow(|f| *f = Filter { sort: f.sort, ..Default::default() }, window, cx);

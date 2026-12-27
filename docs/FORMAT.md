@@ -165,6 +165,7 @@ seals and copies only what it knows. Notes it keeps whole. See
 Beside the shape, the row `design:` also has `warranty`, the days on which warranties end with a few names,
 and `faults`, what the checks found and what to do about it. Each says which `file` it is of, as 0.5.0
 notes a new file in the row and leaves these two behind. Then they do not count until the file is read again.
+`looked` is the file that was looked at for both last, also when there was nothing to note.
 The row `notNow` has what was put away under **Next up**: the `day`, and `lines` with an id and how the thing
 was then. It has no names, and counts on that day only.
 `taskDots` says whether devices with tasks have a dot.

@@ -221,10 +221,11 @@ impl Need {
         }
     }
 
-    pub fn of(self, project: &Project, today: Date) -> bool {
+    /// `late` is what is overdue in the library, as its tasks and milestones count too.
+    pub fn of(self, project: &Project, late: &Late) -> bool {
         match self {
             Self::Issues => project.open_issues.is_some_and(|n| n > 0),
-            Self::Overdue => overdue(project, today),
+            Self::Overdue => late.projects.contains(&project.id),
             Self::Unsaved => project.has_draft,
             Self::Missing => project.missing,
         }
@@ -300,6 +301,64 @@ pub fn overdue(project: &Project, today: Date) -> bool {
     !matches!(project.status, Status::Live | Status::Archived) && project.due.is_some_and(|due| due < today)
 }
 
+/// Everything whose date has passed: tasks, milestones and projects alike, as a person who
+/// reads "overdue" means all of them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Late {
+    pub tasks: usize,
+    pub milestones: usize,
+    /// Projects past a date of their own.
+    pub own: usize,
+    /// Every project that has any of these.
+    pub projects: HashSet<Id>,
+    /// What has waited longest.
+    pub first: Option<(Date, String)>,
+}
+
+impl Late {
+    pub fn of(data: &Snapshot, today: Date) -> Self {
+        let mut late = Self::default();
+        for project in data.projects.iter().filter(|p| overdue(p, today)) {
+            late.own += 1;
+            late.add(project.due, &project.name, &project.id);
+        }
+        // What was archived has had its day, and what is live has passed its milestones.
+        let status = |id: &Id| data.project(id).map(|p| p.status);
+        for task in data.tasks.iter().filter(|t| When::of(t, today) == When::Overdue) {
+            if status(&task.project).is_some_and(|s| s != Status::Archived) {
+                late.tasks += 1;
+                late.add(task.due, &task.title, &task.project);
+            }
+        }
+        for milestone in data.milestones.iter().filter(|m| m.due.is_some_and(|due| due < today)) {
+            if status(&milestone.project).is_some_and(|s| !matches!(s, Status::Archived | Status::Live)) {
+                late.milestones += 1;
+                late.add(milestone.due, &milestone.title, &milestone.project);
+            }
+        }
+        late
+    }
+
+    fn add(&mut self, due: Option<Date>, name: &str, project: &Id) {
+        self.projects.insert(project.clone());
+        let Some(due) = due else { return };
+        if self.first.as_ref().is_none_or(|(first, _)| due < *first) {
+            self.first = Some((due, name.to_owned()));
+        }
+    }
+
+    /// How many there are: "1 task", or "3 things" when they are of several kinds.
+    pub fn how_many(&self) -> Option<String> {
+        let kinds = [(self.tasks, "task"), (self.milestones, "milestone"), (self.own, "project")];
+        let mut there = kinds.into_iter().filter(|(n, _)| *n > 0);
+        match (there.next(), there.next()) {
+            (None, _) => None,
+            (Some((n, kind)), None) => Some(count(n, kind)),
+            _ => Some(count(self.tasks + self.milestones + self.own, "thing")),
+        }
+    }
+}
+
 /// Which projects the list shows, and in what order.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Filter {
@@ -320,6 +379,7 @@ impl Filter {
     }
 
     pub fn apply(&self, data: &Snapshot, today: Date) -> Vec<Arc<Project>> {
+        let late = if self.need == Some(Need::Overdue) { Late::of(data, today) } else { Late::default() };
         let folders = self.folder.as_ref().map(|f| data.within(f));
         let words: Vec<String> = self.words.split_whitespace().map(str::to_lowercase).collect();
         let mut list: Vec<(String, &Arc<Project>)> = data
@@ -329,7 +389,7 @@ impl Filter {
                 folders.as_ref().is_none_or(|f| p.folder.as_ref().is_some_and(|id| f.contains(id)))
                     && self.tag.as_ref().is_none_or(|t| p.tags.contains(t))
                     && self.status.is_none_or(|s| p.status == s)
-                    && self.need.is_none_or(|n| n.of(p, today))
+                    && self.need.is_none_or(|n| n.of(p, &late))
                     && self.kind.is_none_or(|k| Kind::of(p) == Some(k))
             })
             .map(|p| (p.name.to_lowercase(), p))
@@ -577,6 +637,33 @@ mod tests {
         // What is live is finished, so it cannot be late.
         assert_eq!(names(Filter { need: Some(Need::Overdue), ..base.clone() }), ["Harbour office"]);
         assert_eq!(names(Filter { need: Some(Need::Issues), ..base }), ["Clinic"]);
+    }
+
+    #[test]
+    fn overdue_means_tasks_milestones_and_projects_alike() {
+        let past = Some(date!(2026 - 03 - 01));
+        let mut data = Snapshot {
+            projects: vec![project("p", |_| {}), project("Shelf", |p| p.status = Status::Archived)],
+            ..Default::default()
+        };
+        data.reindex();
+        assert_eq!(Late::of(&data, TODAY).how_many(), None);
+        data.tasks = vec![task("Order the firewall", past), task("Today", Some(TODAY))];
+        let put_away = Task { project: "Shelf".into(), ..task("Old", past) };
+        data.tasks.push(put_away);
+        let late = Late::of(&data, TODAY);
+        assert_eq!(late.how_many().as_deref(), Some("1 task"));
+        assert_eq!(late.first.map(|(_, name)| name).as_deref(), Some("Order the firewall"));
+        let filter = Filter { need: Some(Need::Overdue), ..Default::default() };
+        assert_eq!(filter.apply(&data, TODAY).len(), 1, "the project with the task is found");
+        data.milestones = vec![Milestone {
+            id: "m".into(),
+            project: "p".into(),
+            title: "Install day".into(),
+            due: past,
+            done_at: None,
+        }];
+        assert_eq!(Late::of(&data, TODAY).how_many().as_deref(), Some("2 things"));
     }
 
     #[test]

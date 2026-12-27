@@ -28,6 +28,9 @@ const DAYS: usize = 200;
 /// Faults kept with their words. More are only counted.
 const FAULTS: usize = 5;
 
+/// The file that was looked at last.
+const LOOKED: &str = "looked";
+
 /// Devices whose warranty ends on one day.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Warranty {
@@ -95,6 +98,13 @@ pub(crate) fn warranties(document: &Document, now: Millis) -> Vec<Warranty> {
     days.into_values().take(DAYS).collect()
 }
 
+/// Whether the file with this hash has been looked at for all this. 0.5.0 counts the problems
+/// of a file too, and notes only their number.
+pub(crate) fn is_looked_at(text: Option<&str>, hash: &[u8]) -> bool {
+    let row = text.and_then(|text| serde_json::from_str::<Value>(text).ok());
+    row.is_some_and(|row| row[LOOKED].as_str() == Some(&hex(hash)))
+}
+
 pub(crate) fn read(row: &Value, hash: Option<&[u8]>) -> Ahead {
     let file = hash.map(hex);
     let of = |part: &'static str| {
@@ -142,6 +152,7 @@ pub(crate) fn note(
 ) -> Result<()> {
     let mut now = row(conn, project)?;
     let before = now.clone();
+    now[LOOKED] = json!(hex(hash));
     put_warranties(&mut now, warranties, hash);
     if *faults == Faults::default() {
         now.as_object_mut().map(|row| row.remove("faults"));
@@ -208,6 +219,7 @@ mod tests {
         };
         count(&mut library);
         assert_eq!(ahead(&library).faults, found());
+        assert!(library.uncounted().unwrap().is_empty());
 
         // NexMap 0.5.0 saves the file. It notes the new file in this row and leaves the rest.
         let mut row = library.setting(&format!("design:{id}")).unwrap().unwrap();
@@ -219,8 +231,13 @@ mod tests {
         library.conn.execute("UPDATE projects SET file_mtime = 0", []).unwrap();
         library.rescan().unwrap();
         assert_eq!(ahead(&library).warranties.len(), 1);
-        library.begin_counting("anew").unwrap();
+        // It has counted the problems as well. That is no reason not to look for more.
+        let mut row = library.setting(&format!("design:{id}")).unwrap().unwrap();
+        (row["looked"], row["faults"]["file"]) = ("0000000000000000".into(), "0000000000000000".into());
+        library.set_setting(&format!("design:{id}"), &row).unwrap();
+        library.set_open_issues(&id, Some(1)).unwrap();
         count(&mut library);
+        assert_eq!(ahead(&library).faults, found());
 
         let document = opened.document.clone();
         let _ = library.set_password(&mut opened.project, &document, Some("invented words")).unwrap();

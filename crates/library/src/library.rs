@@ -534,19 +534,22 @@ impl Library {
         Ok(())
     }
 
-    /// Projects whose number of problems is not known, though it could be: their file is
-    /// there and has no password. Those opened last come first.
+    /// Projects whose number of problems is not known, or what they are, though it could be:
+    /// their file is there and has no password. Those opened last come first.
     pub fn uncounted(&self) -> Result<Vec<Uncounted>> {
         let mut all = self.conn.prepare_cached(
-            "SELECT id, path, file_hash FROM projects
-             WHERE issues IS NULL AND NOT protected AND NOT missing AND trashed_at IS NULL
-                 AND file_hash IS NOT NULL
-             ORDER BY coalesce(opened_at, added_at) DESC",
+            "SELECT p.id, p.path, p.file_hash, p.issues IS NULL, s.value FROM projects p
+             LEFT JOIN settings s ON s.key = 'design:' || p.id
+             WHERE NOT p.protected AND NOT p.missing AND p.trashed_at IS NULL AND p.file_hash IS NOT NULL
+             ORDER BY coalesce(p.opened_at, p.added_at) DESC",
         )?;
         let rows = all.query_map([], |r| {
-            Ok(Uncounted { project: id(r, 0)?, path: r.get::<_, String>(1)?.into(), hash: r.get(2)? })
+            let of = Uncounted { project: id(r, 0)?, path: r.get::<_, String>(1)?.into(), hash: r.get(2)? };
+            let row = r.get::<_, Option<String>>(4)?;
+            let is_known = !r.get::<_, bool>(3)? && ahead::is_looked_at(row.as_deref(), &of.hash);
+            Ok((!is_known).then_some(of))
         })?;
-        Ok(rows.collect::<Result<_, _>>()?)
+        Ok(rows.filter_map(Result::transpose).collect::<Result<_, _>>()?)
     }
 
     /// Notes how many problems were found in a file [`Self::uncounted`] named. False if the

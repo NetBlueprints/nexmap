@@ -129,7 +129,8 @@ just said about it wins.
    nothing depends on the hour, so the same library on the same day gives the same lines.
 2. What a design says about the days to come, its warranties and what the checks found wrong, is noted by
    [`ahead.rs`](../crates/library/src/ahead.rs) when the file is read for another reason: a save, a scan or the count of
-   open issues. It carries the hash of its file. Whoever notes more there changes `COUNTED_BY` in `store.rs`.
+   open issues. It carries the hash of its file. The row also has `looked`, the file it was noted for,
+   so that a count by 0.5.0, which notes the number alone, is followed by a look of ours.
 3. "Not now" is a row among the settings for one day, with ids and marks and no names. 0.5.0 leaves it alone.
 4. Of a locked project only what the list shows without the password may be in a line.
 

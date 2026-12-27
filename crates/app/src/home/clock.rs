@@ -1,5 +1,7 @@
 //! The time where the person is.
 
+use std::time::Duration;
+
 use jiff::{Timestamp, ZonedDateTime, civil, tz::TimeZone};
 use nexmap_library::Millis;
 use time::{Date, Month};
@@ -43,6 +45,15 @@ impl Clock {
         self.at(millis).map_or_else(String::new, |t| format!("{:02}:{:02}", t.hour(), t.minute()))
     }
 
+    /// How long until the clock shows the next full hour, and a moment more. The day changes
+    /// on one of them.
+    pub fn until_full_hour(&self) -> Duration {
+        let past = self
+            .at(self.now)
+            .map_or(0, |t| u64::from(t.minute().unsigned_abs()) * 60 + u64::from(t.second().unsigned_abs()));
+        Duration::from_secs(3601 - past.min(3599))
+    }
+
     pub fn hour(&self) -> i8 {
         self.at(self.now).map_or(12, |t| t.hour())
     }
@@ -65,6 +76,13 @@ pub fn to_civil(date: Date) -> Option<civil::Date> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_next_full_hour_is_never_further_than_an_hour() {
+        let noon = Clock::at_noon(Date::from_calendar_date(2026, Month::March, 10).expect("a date"));
+        let later = |minutes: i64| Clock { now: noon.now + minutes * 60_000, ..noon.clone() };
+        assert_eq!([0, 1, 59].map(|m| later(m).until_full_hour().as_secs()), [3601, 3541, 61]);
+    }
 
     #[test]
     fn dates_survive_the_trip_to_the_calendar_and_back() {

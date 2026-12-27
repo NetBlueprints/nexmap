@@ -22,7 +22,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - **Not now** puts a line away until tomorrow, or until something about it changes. When nothing
   is waiting, NexMap says so and offers the project you had open last.
 - A project's details have **Next** for that project alone.
-- The figures under **Needs attention** are no longer red.
+- **Overdue** in the overview counts tasks and milestones too, not only projects. The figures under
+  **Needs attention** are no longer red.
 - **You see where things come from and go**, in a tenth to a third of a second. What you add
   settles into its place, what you delete fades, and Undo fades it in again or lets it glide back.
   A link that you draw shows which device it will join. Gear sits down on its rails, and shakes

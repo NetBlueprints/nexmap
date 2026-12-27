@@ -12,6 +12,8 @@ The library is the first screen. It holds every project, with folders, tags, tas
 
 The overview begins with [what is next](#next-up). Below are figures about all your projects, the ones you opened last, and what has happened lately.
 
+**Overdue** counts tasks, milestones and projects whose date has passed.
+
 **Open issues** counts what [Checks](checking-your-design.md) finds in your designs, as they were last saved. It leaves out notes, which are often fine as they are. NexMap counts in the background, so just after an update it can say **Not known yet** for a moment. A [protected](passwords.md) project stays **Not known**: nothing about its design is kept outside its file.
 
 ## Next up
@@ -25,7 +27,7 @@ The overview begins with [what is next](#next-up). Below are figures about all y
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/next-dark.webp"><img src="images/next-light.webp" alt="Next up with five lines: unsaved work to recover, a task for today, two devices that share an address in a project that is due, warranties that end, and a project that needs a date"></picture>
 
-**Not now** puts a line away until tomorrow. It is back sooner if something about it changes, such as its date. **Undo** takes that back, and **Bring back** below the list does so for all you put away today.
+**Not now** puts a line away until tomorrow. The list moves on at midnight, also in a window you leave open. A line is back sooner if something about it changes, such as its date. **Undo** takes that back, and **Bring back** below the list does so for all you put away today.
 
 When nothing is waiting, it says so, and offers the project you had open last.
 
@@ -72,7 +74,7 @@ The picture on a project is its diagram, or its racks if that is all it has. Bel
 
 - Type in **Filter by name or client**.
 - **Kind** shows **Network diagrams**, **Rack designs** or those with **Both together**.
-- **Status**, **Tag** and **Needs** narrow the list. **Needs** has **Open issues**, **Overdue**, **Unsaved work** and **File missing**.
+- **Status**, **Tag** and **Needs** narrow the list. **Needs** has **Open issues**, **Overdue**, **Unsaved work** and **File missing**. A project counts as overdue when its own date has passed, or that of a task or milestone in it.
 - The order can be **Last opened**, **Name**, **Last changed**, **Due date** or **Status**.
 
 ## Folders, tags and status

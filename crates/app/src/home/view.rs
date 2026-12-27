@@ -240,6 +240,7 @@ impl Home {
                 this.reload(cx);
                 this.look_for_files(cx);
                 store.update(cx, |store, cx| store.count_issues(cx));
+                this.follow_the_day(cx);
             }
             None => {
                 this.load = Load::Failed(
@@ -268,12 +269,7 @@ impl Home {
             // Coming back to the window tomorrow, "today" has moved on.
             cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() && !this.still {
-                    let before = std::mem::replace(&mut this.clock, Clock::read());
-                    this.arrange();
-                    if before.today != this.clock.today {
-                        this.reload(cx);
-                    }
-                    cx.notify();
+                    this.turn_to(Clock::read(), cx);
                 }
             }),
         ];
@@ -321,6 +317,37 @@ impl Home {
             overview_scroll: ScrollHandle::new(),
             _events: events,
         }
+    }
+
+    /// Moves the clock on. On another day other things are due, and what was put away is back.
+    pub(super) fn turn_to(&mut self, clock: Clock, cx: &mut Context<Self>) {
+        let before = std::mem::replace(&mut self.clock, clock);
+        self.arrange();
+        if before.today != self.clock.today {
+            self.reload(cx);
+        }
+        cx.notify();
+    }
+
+    /// Turns the page at midnight for a window that is left open. It looks at each full hour
+    /// and not only then: while a computer sleeps, the wait stands still.
+    fn follow_the_day(&self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Clock::read().until_full_hour()).await;
+                let turned = this.update(cx, |this, cx| {
+                    let now = Clock::read();
+                    // Nothing is drawn for an hour that is like the last.
+                    if now.today != this.clock.today && !this.still {
+                        this.turn_to(now, cx);
+                    }
+                });
+                if turned.is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
     }
 
     // ---------- reading ----------

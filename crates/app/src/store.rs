@@ -36,6 +36,8 @@ pub struct Store {
 struct Counting {
     /// Somebody wants the numbers, so they are kept up from now on.
     wanted: bool,
+    /// Numbers from another version have been forgotten.
+    begun: bool,
     /// Something changed while it was under way.
     again: bool,
     /// Runs until every number is known that can be.
@@ -61,9 +63,6 @@ fn number(n: usize) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
 }
 
-/// Who counted, for the list to count again when something else does it. The end is for what
-/// is noted beside the number, and changes with that.
-pub const COUNTED_BY: &str = concat!(env!("CARGO_PKG_VERSION"), " with faults");
 /// Faults that are kept with what to do about them.
 const FAULTS: usize = 5;
 
@@ -209,8 +208,13 @@ impl Store {
             loop {
                 // What is still unknown is asked for again, because more may have come.
                 let Ok(list) = this.update(cx, |this, cx| {
-                    this.read(cx, |library| {
-                        library.begin_counting(COUNTED_BY)?;
+                    // Once is enough. Another version that is open as well counts for itself, and
+                    // the two would go on starting each other from the beginning.
+                    let first = !std::mem::replace(&mut this.counting.begun, true);
+                    this.read(cx, move |library| {
+                        if first {
+                            library.begin_counting(env!("CARGO_PKG_VERSION"))?;
+                        }
                         library.uncounted()
                     })
                 }) else {
