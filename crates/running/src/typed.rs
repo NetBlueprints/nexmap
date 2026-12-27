@@ -30,7 +30,7 @@ mod write;
 pub use write::write;
 
 use plain::kind_in;
-use read::{Line, lines, names_in, unquoted};
+use read::{Line, MOST_CHARS, MOST_LINES, lines, names_in, unquoted};
 
 /// What a line came to be.
 #[derive(Clone, Debug, PartialEq)]
@@ -761,6 +761,23 @@ pub fn enter(document: &mut Document, text: &str) -> Vec<Told> {
     }
     writer.finish();
     writer.told.sort_by_key(|t| t.line);
+    // More than this is not read, and nobody is left to find that out later.
+    if text.lines().nth(MOST_LINES).is_some() || text.len() > MOST_CHARS {
+        let words = format!("Only the first {MOST_LINES} lines are read. Add the rest as another list.");
+        let line = text.lines().count().saturating_sub(1).min(MOST_LINES);
+        let what = What::Device(DeviceType::Generic);
+        let (name, said, kept) = ("The rest of the list".into(), Vec::new(), Vec::new());
+        writer.told.push(Told {
+            line,
+            depth: 0,
+            what,
+            name,
+            is_new: false,
+            said,
+            unclear: Some(words),
+            kept,
+        });
+    }
     writer.told
 }
 
@@ -2020,24 +2037,19 @@ pub fn hardware_lines(device: &Device) -> String {
 /// Reads those lines again. A line that is as it was keeps its id and its kind.
 pub fn set_hardware(device: &mut Device, text: &str) {
     let before = std::mem::take(&mut device.hardware);
-    let made =
-        text.lines().map(str::trim).filter(|l| !l.is_empty()).take(100).enumerate().map(|(n, line)| {
-            if let Some(same) = before.iter().find(|h| h.words() == line) {
-                return same.clone();
+    let made = text.lines().map(str::trim).filter(|l| !l.is_empty()).enumerate().map(|(n, line)| {
+        if let Some(same) = before.iter().find(|h| h.words() == line) {
+            return same.clone();
+        }
+        let own = match hardware(&line.replace('\u{d7}', "x")) {
+            Some(Said::Hardware(kind, count, name, size)) => {
+                Hardware { count: Some(count).filter(|n| *n > 1), size, ..Hardware::new(kind, name) }
             }
-            let own = match hardware(&line.replace('\u{d7}', "x")) {
-                Some(Said::Hardware(kind, count, name, size)) => {
-                    Hardware { count: Some(count).filter(|n| *n > 1), size, ..Hardware::new(kind, name) }
-                }
-                _ => Hardware::new(HardwareKind::from("other"), line),
-            };
-            let was = before.get(n).filter(|w| text.lines().all(|l| l.trim() != w.words()));
-            Hardware {
-                id: was.map_or(own.id, |w| w.id.clone()),
-                notes: was.and_then(|w| w.notes.clone()),
-                ..own
-            }
-        });
+            _ => Hardware::new(HardwareKind::from("other"), line),
+        };
+        let was = before.get(n).filter(|w| text.lines().all(|l| l.trim() != w.words()));
+        Hardware { id: was.map_or(own.id, |w| w.id.clone()), notes: was.and_then(|w| w.notes.clone()), ..own }
+    });
     device.hardware = made.collect();
 }
 
@@ -2052,23 +2064,22 @@ pub fn pool_lines(device: &Device) -> String {
 
 pub fn set_pools(device: &mut Device, text: &str) {
     let before = std::mem::take(&mut device.pools);
-    let made =
-        text.lines().map(str::trim).filter(|l| !l.is_empty()).take(100).enumerate().map(|(n, line)| {
-            let mut parts = line.split(',').map(str::trim).filter(|p| !p.is_empty());
-            let name = parts.next().unwrap_or_default().to_owned();
-            let (sizes, layout): (Vec<&str>, Vec<&str>) = parts
-                .partition(|p| size_in(p).is_some() && !p.chars().next().is_some_and(char::is_alphabetic));
-            // The shares on it know it by its id.
-            let was = before.iter().find(|p| p.name == name).or_else(|| before.get(n));
-            let id = was.map_or_else(Id::new, |p| p.id.clone());
-            Pool {
-                id,
-                layout: filled(&layout.join(", ")),
-                size: filled(&sizes.join(", ")),
-                notes: was.and_then(|p| p.notes.clone()),
-                ..Pool::new(name)
-            }
-        });
+    let made = text.lines().map(str::trim).filter(|l| !l.is_empty()).enumerate().map(|(n, line)| {
+        let mut parts = line.split(',').map(str::trim).filter(|p| !p.is_empty());
+        let name = parts.next().unwrap_or_default().to_owned();
+        let (sizes, layout): (Vec<&str>, Vec<&str>) =
+            parts.partition(|p| size_in(p).is_some() && !p.chars().next().is_some_and(char::is_alphabetic));
+        // The shares on it know it by its id.
+        let was = before.iter().find(|p| p.name == name).or_else(|| before.get(n));
+        let id = was.map_or_else(Id::new, |p| p.id.clone());
+        Pool {
+            id,
+            layout: filled(&layout.join(", ")),
+            size: filled(&sizes.join(", ")),
+            notes: was.and_then(|p| p.notes.clone()),
+            ..Pool::new(name)
+        }
+    });
     let made: Vec<Pool> = made.collect();
     let mut seen = HashSet::new();
     device.pools = made
@@ -2092,7 +2103,7 @@ pub fn set_wifi(document: &mut Document, id: &str, text: &str) {
         document.vlans.iter().map(|v| (v.name.trim().to_lowercase(), v.vlan_id)).collect();
     document.devices.update(id, |d| {
         let before = std::mem::take(&mut d.wifi);
-        let lines = text.lines().map(str::trim).filter(|l| !l.is_empty()).take(100).enumerate();
+        let lines = text.lines().map(str::trim).filter(|l| !l.is_empty()).enumerate();
         d.wifi = lines
             .map(|(n, line)| {
                 let named = line.rsplit_once(" on ").and_then(|(name, net)| {
@@ -2735,6 +2746,27 @@ UPS: 2 ports
         assert!(d.services.is_empty());
         let (d, _) = entered("\"Hall, left\": printer\nfw: firewall");
         assert_eq!(d.devices.at(0).unwrap().name, "Hall, left");
+    }
+
+    /// What somebody writes is kept to its end, or it is said where the reading stops.
+    #[test]
+    fn nothing_is_cut_without_a_word() {
+        let many = |word: &str| (0..150).map(|n| format!("{word} {n}")).collect::<Vec<_>>().join("\n");
+        let mut d = Document::new("Test");
+        let long = "a very long name ".repeat(12).trim().to_owned();
+        enter(&mut d, &format!("nas: NAS\n\"{long}\": server"));
+        assert!(d.devices.iter().any(|d| d.name == long));
+        let id = d.devices.iter().find(|d| d.name == "nas").unwrap().id.clone();
+        d.devices.update(id.as_str(), |d| {
+            set_hardware(d, &many("Card"));
+            set_pools(d, &many("Pool"));
+        });
+        set_wifi(&mut d, id.as_str(), &many("Net"));
+        let own = d.devices.get(id.as_str()).unwrap();
+        assert_eq!((own.hardware.len(), own.pools.len(), own.wifi.len()), (150, 150, 150));
+        let told = enter(&mut Document::new("Test"), &"\n".repeat(5000));
+        assert!(told.last().unwrap().unclear.as_ref().unwrap().contains("first 4000 lines"));
+        assert!(enter(&mut Document::new("Test"), "nas: NAS").iter().all(|t| t.unclear.is_none()));
     }
 
     #[test]

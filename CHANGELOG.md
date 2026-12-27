@@ -87,6 +87,8 @@ What you type in the racks is kept, also when you save or close in the middle of
   goes with the rest, and names and notes are also stored whenever you stop typing for a moment.
 - The same went for a name typed on the diagram itself, for the name of a rack or a room typed where it stands,
   and for a task being renamed in the library.
+- **A note of more than 500 letters lost its end** when it was changed in the details of a rack, a room or gear, also
+  when it had been written on the diagram. It stays whole now.
 
 ## 0.6.0
 

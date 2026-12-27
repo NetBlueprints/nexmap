@@ -650,3 +650,29 @@ fn a_task_still_being_renamed_keeps_its_new_name_when_the_library_is_left(cx: &m
     let tasks = bench.store.read_with(cx, |store, _| store.now(|l| l.tasks(&id))).unwrap();
     assert_eq!(tasks[0].title, "Order cables");
 }
+
+#[gpui_kit::test]
+fn a_long_note_in_the_racks_is_kept_to_its_end_and_the_cursor_stays(cx: &mut TestAppContext) {
+    let mut id = Id::default();
+    let mut design = server_room();
+    let device = design.devices.iter().find(|d| d.rack_id.is_some()).unwrap().id.clone();
+    let long = "Ask at the desk for the key. ".repeat(60).trim_end().to_owned();
+    design.devices.update(device.as_str(), |d| d.notes = Some(long.clone()));
+    let (bench, cx) = open(cx, |l| id = add(l, design));
+    bench.go(&id, Then::Show, cx);
+    let racks = bench.racks(cx);
+    racks.update(cx, |racks, cx| racks.reveal(&device, cx));
+    settle(cx);
+    cx.update(|window, cx| racks.update(cx, |racks, cx| racks.enter_notes(window, cx)));
+    settle(cx);
+    press(cx, "home");
+    for word in ["Mind ", "the step. "] {
+        cx.simulate_input(word);
+        cx.executor().advance_clock(Duration::from_secs(1));
+        settle(cx);
+    }
+    press(cx, "secondary-s");
+    let saved = in_the_file(&bench, cx);
+    let notes = saved.devices.get(device.as_str()).unwrap().notes.clone().unwrap();
+    assert_eq!(notes, format!("Mind the step. {long}"));
+}

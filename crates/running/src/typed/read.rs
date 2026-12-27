@@ -6,8 +6,8 @@ use nexmap_engine::ip::Cidr;
 use super::plain::loosen;
 
 /// Longer than anybody types.
-const MOST_LINES: usize = 4000;
-const MOST_CHARS: usize = 400_000;
+pub const MOST_LINES: usize = 4000;
+pub const MOST_CHARS: usize = 400_000;
 
 pub struct Line {
     pub at: usize,
@@ -382,11 +382,7 @@ pub fn lines(text: &str) -> Vec<Line> {
             let names = split(&head.replace("->", ">").replace('\u{2192}', ">"), &['>']);
             (names, [split(more, &[',', ';']), split(rest, &[',', ';'])].concat())
         };
-        let names: Vec<String> = names
-            .into_iter()
-            .map(|n| n.chars().take(120).collect::<String>())
-            .filter(|n| !n.is_empty())
-            .collect();
+        let names: Vec<String> = names.into_iter().filter(|n| !n.is_empty()).collect();
         if names.is_empty() {
             open.pop();
             continue;

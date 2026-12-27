@@ -168,7 +168,7 @@ fn length(text: &str, unit: LengthUnit) -> Result<Option<f64>, String> {
 
 fn words(text: &str) -> Option<String> {
     let text = text.trim();
-    (!text.is_empty()).then(|| text.chars().take(500).collect())
+    (!text.is_empty()).then(|| text.to_owned())
 }
 
 /// Counts a tag up: "A-0099" gives "A-0100". A tag without a number gets one.
@@ -371,7 +371,16 @@ impl RackDesigner {
 
     /// Puts the cursor in the name field on show. Used by tests.
     pub fn enter_name(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(entry) = self.fields.entries.iter().find(|e| e.field == Field::Name) {
+        self.enter(Field::Name, window, cx);
+    }
+
+    /// Puts the cursor in the notes on show. Used by tests.
+    pub fn enter_notes(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.enter(Field::Notes, window, cx);
+    }
+
+    fn enter(&self, field: Field, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(entry) = self.fields.entries.iter().find(|e| e.field == field) {
             entry.input.update(cx, |input, cx| input.focus(window, cx));
         }
     }
@@ -503,7 +512,7 @@ impl RackDesigner {
                 }
                 self.edit("Edit room", cx, |d| {
                     d.locations.update(id.as_str(), |l| match field {
-                        Field::AreaName => l.name = value.trim().chars().take(120).collect(),
+                        Field::AreaName => l.name = value.trim().to_owned(),
                         _ => l.notes = words(value),
                     });
                 });
