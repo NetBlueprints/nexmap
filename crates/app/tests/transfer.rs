@@ -1170,3 +1170,53 @@ fn the_diagram_puts_a_module_in_and_opens_the_ports_of_a_device(cx: &mut TestApp
     press(cx, "escape");
     assert!(cx.debug_bounds("parts-done").is_none(), "escape closes it");
 }
+
+#[gpui_kit::test]
+fn addresses_are_exported_as_the_screen_shows_them_until_it_is_said_otherwise(cx: &mut TestAppContext) {
+    let address = office().devices.iter().find_map(|d| d.management_ip.clone()).unwrap();
+    let (bench, cx) = open(cx, office());
+    let view = |cx: &mut VisualTestContext| {
+        press(cx, "secondary-e");
+        let view = bench.exporting(cx);
+        view.update(cx, |view, cx| view.set(cx, |c| c.picture = Picture::Svg));
+        settle(cx);
+        view
+    };
+    let drawn = |cx: &mut VisualTestContext, view: &Entity<ExportWindow>| {
+        settle(cx);
+        let file = view.read_with(cx, |v, _| v.file().cloned()).expect("a file");
+        String::from_utf8(file.bytes.clone()).unwrap().contains(&format!(">{address}<"))
+    };
+    let one = view(cx);
+    assert!(drawn(cx, &one), "the screen shows them");
+    // Without names there is no place for them, and no switch to press.
+    button(cx, "names");
+    assert!(!drawn(cx, &one));
+    click(cx, "addresses");
+    assert!(!drawn(cx, &one));
+    button(cx, "names");
+    assert!(drawn(cx, &one), "it was not touched");
+    button(cx, "addresses");
+    assert!(!drawn(cx, &one));
+    press(cx, "escape");
+    // Now it is remembered, whatever the screen shows.
+    let two = view(cx);
+    assert!(!drawn(cx, &two));
+    press(cx, "escape");
+    let list = rusqlite::Connection::open(bench.folder.path().join("data/catalogue.sqlite")).unwrap();
+    let kept: String =
+        list.query_row("SELECT value FROM settings WHERE key = 'export'", [], |row| row.get(0)).unwrap();
+    assert_eq!(kept, r#"{"addresses":false}"#);
+}
+
+#[gpui_kit::test]
+fn a_design_without_addresses_is_not_asked_about_them(cx: &mut TestAppContext) {
+    let mut design = office();
+    let ids: Vec<_> = design.devices.ids().cloned().collect();
+    for id in ids {
+        design.devices.update(id.as_str(), |d| d.management_ip = None);
+    }
+    let (_, cx) = open(cx, design);
+    press(cx, "secondary-e");
+    assert!(cx.debug_bounds("names").is_some() && cx.debug_bounds("addresses").is_none());
+}

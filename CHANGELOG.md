@@ -6,8 +6,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 - **Put a logo on a project**: a picture for light backgrounds and one for dark, or only one of
   them, and the name of the organisation. Choose a file, drop it or paste it. PNG, JPG, WebP
-  and SVG. **Logo…** is in the **…** menu of both designers. It stands on PDFs, rack drawings, install packets, pictures, blueprints, interactive
-  pages and documentation, always in a place of its own. In NexMap it is beside the project's
+  and SVG. **Logo…** is in the **…** menu of both designers. It stands on PDFs, rack drawings,
+  install packets, pictures, blueprints, interactive pages and documentation, always in a place
+  of its own. In NexMap it is beside the project's
   name, on its card and in a presentation.
 - **Logo** in the export window leaves it out. Labels have it only when you ask for it. A safe
   copy never does.
@@ -15,6 +16,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   and **Use the logo of another project** copies one.
 - **Logos are read in a process of their own** that is stopped when it takes too long. Only
   pixels go into the project: no notes, places or scripts.
+- **Addresses** in the export window puts the address of each device under its name, as on the
+  screen, in pictures, PDFs, blueprints, interactive pages, documentation and packages. Until now
+  they were left out without a word. The first time the switch is as the screen is, and then as
+  you left it.
 - The preview of an install packet and of a rack drawing as PDF shows the page as it will be.
 
 ### Fixed

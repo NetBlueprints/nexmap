@@ -214,6 +214,33 @@ mod tests {
             .collect()
     }
 
+    /// What draws the diagram shows the addresses, or does not, in every format.
+    #[test]
+    fn addresses_are_on_every_drawing_or_on_none() {
+        let mut d = office();
+        d.devices.update("core-01", |d| d.management_ip = Some("192.0.2.77".into()));
+        // In a drawing, not in the lists and details beside it.
+        let on = |svg: &str| svg.contains(">192.0.2.77</text>");
+        for addresses in [true, false] {
+            let diagram = DiagramOptions { addresses, ..Default::default() };
+            let html = |export: Export| String::from_utf8(export.bytes).unwrap();
+            assert_eq!(on(&html(crate::viewer::html(&d, &diagram))), addresses);
+            assert_eq!(on(&html(document::html(&d, &diagram))), addresses);
+            for pages in [Pages::One, Pages::Sheets, Pages::Areas] {
+                let page = Page { landscape: true, ..Default::default() };
+                let built = pages::build(&d, &diagram, &PdfOptions { page, pages }).pages;
+                let drawn = built.iter().any(|p| on(&crate::svg::write(p, crate::svg::Fonts::Named)));
+                assert_eq!(drawn, addresses, "{pages:?}");
+            }
+            let options = PackageOptions { diagram, scale: 0.25, configs: false, ..Default::default() };
+            let files = open(&handoff(&d, &options).unwrap());
+            for name in ["diagram.svg", "documentation.html"] {
+                let file = files.iter().find(|f| f.0 == name).unwrap();
+                assert_eq!(on(&String::from_utf8_lossy(&file.1)), addresses, "{name}");
+            }
+        }
+    }
+
     #[test]
     fn a_package_is_the_whole_project_whatever_is_selected() {
         let d = office();

@@ -23,7 +23,7 @@ use nexmap_model::{Document, Id};
 use nexmap_plan::colour::ColourBy;
 
 use super::{
-    Close, Go,
+    Close, Go, addresses,
     bits::{Frame, filling, key, mono, notes, nothing, quiet, working},
     formats::{self, Choices, Drawn, GROUPS, Kind, Picture, Reach, Sealed, Shown, View},
     save::{self, guard},
@@ -160,6 +160,7 @@ impl ExportWindow {
             unit: settings::length_unit(cx),
             by_kind: settings::with(cx, |s| s.cables_by_kind.then(|| s.cable_colours())),
             logo: logo::on_exports(cx),
+            addresses: addresses::shown(cx),
             ..Choices::default()
         };
         if let Some(rack) = start.rack {
