@@ -65,8 +65,8 @@ impl RackDesigner {
             )
             .child(div().text_sm().child(health.biggest_risk().to_owned()))
             .child(div().flex().flex_col().gap_2().pt_1().children(health.parts.iter().map(|part| {
-                let percent = (part.score * 100.).round();
-                let band = Band::of(percent.clamp(0., 100.) as u8);
+                let percent = part.percent();
+                let band = Band::of(percent);
                 div()
                     .flex()
                     .flex_col()
@@ -78,6 +78,9 @@ impl RackDesigner {
                         )
                     })
             })))
+            .when_some(health.unsure.clone(), |el, words| {
+                el.child(div().text_xs().text_color(cx.theme().muted_foreground).child(words))
+            })
             .when(health.untagged > 0, |el| {
                 let who = match health.untagged {
                     1 => "1 device has".into(),

@@ -24,7 +24,7 @@ A tour points at the real thing, one step at a time. Each step is a sentence, an
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/tour-dark.webp"><img src="images/tour-light.webp" alt="A card beside the switch in the library, with a line to try, Drag a switch onto the drawing, and the buttons Show me, Skip the tour, Back and Next"></picture>
 
-- In your first design a tour comes by itself, and another the first time there is something in your racks. Each comes once.
+- In your first design a tour comes by itself, and another the first time there is something in your racks. That one waits until you have put your gear in. Each comes once.
 - **Take the tour** shows it again, for the diagram or the racks, whichever you are in. It is in the menu with three dots, in the **Help** menu on a Mac, and in **Search and commands**.
 - **Tour of what's new** goes through what the newest version brought: tasks that are made of what NexMap finds, and ticked when the design is right. After an update, **Show me** in the window **What's new** does the same.
 

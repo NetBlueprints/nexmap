@@ -28,7 +28,8 @@ jobs:
     outputs:
       to: ${{ steps.old.outputs.to }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
       - name: Get the older packages
         id: old
         run: |
@@ -82,7 +83,7 @@ jobs:
             'BuildArch: noarch' '%description' 'Takes long.' '%pre' 'sleep "$(cat /tmp/slow)"' '%files' >slow.spec
           rpmbuild --quiet -bb --define "_topdir $PWD/slow" slow.spec
           cp slow/RPMS/noarch/*.rpm dist/newer/packages/slow.rpm
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: gathered
           path: |
@@ -111,8 +112,9 @@ jobs:
           - { image: "opensuse/tumbleweed", kind: rpm, name: opensuse }
           - { image: "archlinux:latest", kind: pkg.tar.zst, name: arch }
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with: { name: gathered, path: dist }
       - name: Update it
         env:
@@ -123,6 +125,6 @@ jobs:
           chmod +x dist/driver
           mkdir -m 777 out
           DIST="$PWD/dist" OUT="$PWD/out" sh packaging/linux/update-test/run.sh "$IMAGE" "$KIND"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with: { name: "pictures-${{ matrix.name }}", path: out, retention-days: 7, if-no-files-found: ignore }

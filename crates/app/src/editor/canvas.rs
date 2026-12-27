@@ -152,6 +152,8 @@ pub struct Canvas {
     cursor: Option<Id>,
     space_held: bool,
     space_used: bool,
+    /// A press began here. The second of a double click that opened this design is not one of its own.
+    pressed_here: bool,
     pointer: Option<Point>,
     guides: Vec<Guide>,
     /// What was last fitted to the window. It stays fitted as panels open and close,
@@ -204,6 +206,11 @@ impl Canvas {
             }
             cx.notify();
         });
+        cx.on_release(|this, cx| {
+            this.pictures.borrow_mut().clear(cx);
+            crate::memory::give_back(cx);
+        })
+        .detach();
         settings::observe(cx, |this, cx| {
             (this.minimap, this.grid_snap) = settings::with(cx, |s| (s.minimap, s.snap));
         });
@@ -227,6 +234,7 @@ impl Canvas {
             cursor: None,
             space_held: false,
             space_used: false,
+            pressed_here: false,
             pointer: None,
             guides: Vec::new(),
             filled: None,
@@ -608,6 +616,7 @@ impl Canvas {
         window.prevent_default();
         let at = self.local(event.position);
         let tool = self.session.read(cx).tool;
+        let twice = std::mem::replace(&mut self.pressed_here, true) && event.click_count == 2;
         if event.button != MouseButton::Left || self.space_held || tool == Tool::Pan {
             self.space_used = self.space_held;
             let menu = event.button == MouseButton::Right;
@@ -643,7 +652,7 @@ impl Canvas {
                 && let Some(index) =
                     bends.iter().position(|b| near(self.viewport.to_screen(self.plane.project(*b))))
             {
-                if event.click_count == 2 {
+                if twice {
                     self.remove_bend(&link, index, cx);
                 } else {
                     self.gesture = Gesture::Bend { link, index, before: Some(bends) };
@@ -652,7 +661,7 @@ impl Canvas {
             }
         }
         let hit = self.object_at(at, false);
-        if event.click_count == 2 && matches!(tool, Tool::Select | Tool::Lasso) {
+        if twice && matches!(tool, Tool::Select | Tool::Lasso) {
             match hit.or_else(|| self.object_at(at, true)) {
                 Some(id) => self.edit_text(&id, window, cx),
                 None => self.open_add(at, window, cx),
@@ -1257,6 +1266,18 @@ impl Canvas {
         }
     }
 
+    /// Puts devices in order. When that is all of them, the view shows all of them, clear of
+    /// the tools at the top.
+    fn rearrange(&mut self, edit: fn(&mut Session, &mut Context<Session>) -> bool, cx: &mut Context<Self>) {
+        let whole = self.session.read(cx).selected_devices().count() < 2;
+        if self.session.update(cx, edit) {
+            audio::play(Sound::Place, cx);
+            if whole {
+                self.fit(cx);
+            }
+        }
+    }
+
     /// Deletes the selection. In the editor, the person first sees what rests on it.
     fn delete(&mut self, cx: &mut Context<Self>) {
         let ask = self.chrome;
@@ -1295,6 +1316,11 @@ impl Canvas {
     }
 
     /// Puts a copied picture, such as a floor plan, under the drawing.
+    /// How many pictures have turned out not to be fit to show. For tests.
+    pub fn refused_pictures(&self) -> usize {
+        self.pictures.borrow().refused()
+    }
+
     fn paste_picture(&mut self, at: Point, cx: &mut Context<Self>) {
         let Some(item) = cx.read_from_clipboard() else { return };
         let picture = item.entries().iter().find_map(|e| match e {
@@ -1533,8 +1559,10 @@ impl Render for Canvas {
                     ToggleLock => edit(Session::toggle_lock, Sound::Toggle);
                     BringToFront => edit(|s, cx| s.restack(true, cx), Sound::Press);
                     SendToBack => edit(|s, cx| s.restack(false, cx), Sound::Press);
-                    TidyUp => edit(Session::tidy, Sound::Place);
-                    ArrangeInRows => edit(Session::lay_out, Sound::Place);
+                    TidyUp => |this: &mut Self, cx: &mut Context<Self>| this.rearrange(Session::tidy, cx);
+                    ArrangeInRows => |this: &mut Self, cx: &mut Context<Self>| {
+                        this.rearrange(Session::lay_out, cx);
+                    };
                     AlignLeft => edit(|s, cx| s.align(Edge::Left, cx), Sound::Snap);
                     AlignCentre => edit(|s, cx| s.align(Edge::Centre, cx), Sound::Snap);
                     AlignRight => edit(|s, cx| s.align(Edge::Right, cx), Sound::Snap);
@@ -1683,7 +1711,7 @@ impl Render for Canvas {
                             paint(
                                 &look,
                                 &mut sprites.borrow_mut(),
-                                &mut pictures.borrow_mut(),
+                                &pictures,
                                 bounds,
                                 window,
                                 cx,

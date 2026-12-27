@@ -309,6 +309,53 @@ fn a_picture_that_links_to_a_file_or_a_site_is_never_followed() {
 }
 
 #[test]
+fn pictures_that_ask_for_too_much_are_left_out_of_every_export_and_named() {
+    use base64::Engine as _;
+    let mut d = testing::office();
+    let layer = d.layers.at(0).unwrap().id.clone();
+    let mut add = |file: &str, kind: &str| {
+        let path = format!("{}/../picture/tests/pictures/{file}", env!("CARGO_MANIFEST_DIR"));
+        let data = base64::engine::general_purpose::STANDARD.encode(std::fs::read(path).unwrap());
+        let bounds = nexmap_model::Rect { x: 0., y: 0., width: 400., height: 300. };
+        let href = format!("data:image/{kind};base64,{data}");
+        d.objects.insert(nexmap_model::CanvasObject::image(bounds, href, layer.clone()).unwrap());
+    };
+    for file in ["far-corner.svg", "large-tile.svg", "long-arc.svg", "flat-arc.svg"] {
+        add(file, "svg+xml");
+    }
+    add("first-frame.gif", "gif");
+    let began = std::time::Instant::now();
+    let plain = DiagramOptions::default();
+    for export in [
+        diagram::svg(&d, &plain),
+        diagram::png(&d, &plain, 1.).unwrap(),
+        pages::pdf(&d, &plain, &PdfOptions::default()),
+        viewer::html(&d, &plain),
+    ] {
+        let said = "5 pictures in this design cannot be shown and are left out.";
+        assert!(export.notes.iter().any(|n| n.starts_with(said)), "{:?}", export.notes);
+    }
+    let drawn = text(diagram::svg(&d, &plain));
+    assert!(!drawn.contains("<image") && drawn.contains("This picture cannot be shown"));
+    assert!(began.elapsed().as_secs() < 60, "{:?}", began.elapsed());
+}
+
+#[test]
+fn a_picture_that_moves_is_drawn_as_its_first_frame() {
+    use base64::Engine as _;
+    let gif =
+        std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../picture/tests/pictures/second-frame.gif"));
+    let data = base64::engine::general_purpose::STANDARD.encode(gif.unwrap());
+    let mut d = Document::new("t");
+    let layer = d.layers.at(0).unwrap().id.clone();
+    let bounds = nexmap_model::Rect { x: 0., y: 0., width: 80., height: 80. };
+    let href = format!("data:image/gif;base64,{data}");
+    d.objects.insert(nexmap_model::CanvasObject::image(bounds, href, layer).unwrap());
+    let drawn = text(diagram::svg(&d, &DiagramOptions::default()));
+    assert!(drawn.contains("data:image/png;base64,") && !drawn.contains("image/gif"));
+}
+
+#[test]
 fn files_say_nothing_about_the_computer_they_were_made_on() {
     let d = testing::office();
     let files = package::handoff(&d, &PackageOptions { scale: 0.25, ..Default::default() }).unwrap().bytes;

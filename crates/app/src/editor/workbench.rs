@@ -136,6 +136,8 @@ pub struct Workbench {
     level: Level,
     /// The question of how to tidy by site.
     pub(super) by_site: Option<(Entity<BySite>, [Subscription; 2])>,
+    /// What a tour would point at.
+    pub(super) shown: std::cell::RefCell<super::touring::Shown>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -213,6 +215,7 @@ impl Workbench {
             overview: None,
             level: Level::default(),
             by_site: None,
+            shown: Default::default(),
             canvas,
             library,
             inspector,

@@ -131,6 +131,8 @@ pub struct Text {
     /// Space added after each letter.
     pub tracking: f64,
     pub italic: bool,
+    /// Another typeface, by its name, for letters that its own does not have.
+    pub(crate) family: Option<std::sync::Arc<str>>,
     pub text: String,
 }
 
@@ -145,6 +147,7 @@ impl Text {
             halo: None,
             tracking: 0.,
             italic: false,
+            family: None,
             text: text.into(),
         }
     }

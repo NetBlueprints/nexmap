@@ -10,7 +10,7 @@ use nexmap_engine::{
 };
 use nexmap_model::{
     Device, DeviceType, Document, Face, Id, Interface, Lifecycle, Link, LinkMode, PortRef, RackCable, Subnet,
-    Vlan,
+    Vlan, read_cell,
 };
 
 use crate::{
@@ -382,6 +382,8 @@ impl Table {
         let headings: Vec<String> = cells.remove(0).iter().map(|h| tidy(h, limits::MAX_NAME)).collect();
         let cut = cells.len() > limits::MAX_ROWS;
         cells.truncate(limits::MAX_ROWS);
+        // Exports put a quote mark before what a spreadsheet would take for a formula.
+        cells.iter_mut().flatten().filter(|c| c.contains('\'')).for_each(|c| *c = read_cell(c.trim_start()));
         let kind = TableKind::detect(&headings);
         let columns = guess_columns(kind, &headings);
         Ok(Self { kind, delimiter, headings, rows: cells, columns, cut })
@@ -446,11 +448,6 @@ impl Table {
     /// The raw cell, trimmed; `None` when it is blank or not matched to a column.
     fn cell<'a>(&self, row: &'a [String], field: Field) -> Option<&'a str> {
         let cell = row.get(self.column(field)?)?.trim();
-        // Exports put a quote mark before what a spreadsheet would take for a formula.
-        let cell = match cell.strip_prefix('\'') {
-            Some(rest) if rest.starts_with(['=', '+', '-', '@', '＝', '＋', '－', '＠']) => rest,
-            _ => cell,
-        };
         (!cell.is_empty()).then_some(cell)
     }
 
@@ -1148,6 +1145,15 @@ mod tests {
         assert_eq!(cells("a,b\nR1,\"line1\nline2\"")[1][1], "line1\nline2");
         assert_eq!(cells("a\n\nR1\n\n"), [["a"], ["R1"]]);
         assert!(cells("").is_empty());
+    }
+
+    #[test]
+    fn what_our_own_lists_guard_is_read_as_it_was() {
+        for notes in ["x;=1+1;", "to do:\n- label it\n=1", "-5", "'=1", "it's; 'fine'"] {
+            let guarded = nexmap_model::guard_cell(notes).replace('"', "\"\"");
+            let table = Table::read(&format!("name,notes\n'=core,\"{guarded}\"\n")).unwrap();
+            assert_eq!(table.rows(), [["=core", notes]]);
+        }
     }
 
     #[test]

@@ -229,13 +229,15 @@ pub fn is_rack_ups(device: &Device) -> bool {
     device.device_type == DeviceType::Ups && !is_pdu(device) && !is_power_shelf(device)
 }
 
-/// Whether the unit has a cord to plug into a strip. Passive gear with a power
-/// draw recorded has one too: nothing draws power without a cord.
+/// Whether the unit has a cord to plug into a strip. Passive gear with a power draw or a
+/// supply of its own has one too: nothing draws power without a cord.
 pub fn needs_power_cord(device: &Device) -> bool {
     !is_mounted_on_rail(device)
         && device.device_type != DeviceType::Ups
         && !is_cable_manager(device)
-        && (is_full_depth(&device.device_type) || positive(device.watts).is_some())
+        && (is_full_depth(&device.device_type)
+            || positive(device.watts).is_some()
+            || !crate::parts::supplies_of(device).is_empty())
 }
 
 /// The feeds a unit's cords go to: those of its supplies, where it says what they are.

@@ -7,7 +7,7 @@ use gpui_kit::*;
 use nexmap_model::{DeviceType, Id, PortRef};
 use nexmap_rack::{
     Feed, Side as Face,
-    placement::{Slot, mount_new},
+    placement::{Slot, mount_new, unplaced},
 };
 
 use super::{DIAGRAM, Facts, RACKS, Tour, TourCard, TourEvent, unlike_ports};
@@ -15,11 +15,13 @@ use crate::{
     editor::Tab,
     rack::{PartsEditor, RackDesigner},
     settings,
-    shell::{Shell, Side, Stage},
+    shell::{Design, Shell, Side, Stage},
 };
 
 /// Long enough to see the first design before anything is said about it.
 const PAUSE: Duration = Duration::from_millis(900);
+/// The same while gear waits to be put in the rack. Whoever is doing that comes first.
+const PLACING: Duration = Duration::from_secs(6);
 
 /// The tour that is going on, or about to.
 #[derive(Default)]
@@ -68,12 +70,7 @@ impl Shell {
         let Stage::Design(design) = &self.stage else { return true };
         let about_parts = card.read(cx).step().is_some_and(|step| step.in_parts);
         let covered = if facts.parts_open { !about_parts } else { self.is_covered() };
-        let hands_full = cx.has_active_drag()
-            || match (design.showing, &design.racks) {
-                (Side::Racks, Some(racks)) => racks.read(cx).has_hands_full(),
-                _ => design.diagram.read(cx).has_hands_full(cx),
-            };
-        covered || hands_full || self.presentation().is_some() || self.is_busy(window, cx)
+        covered || hands_full(design, cx) || self.presentation().is_some() || self.is_busy(window, cx)
     }
 
     fn facts(&self, cx: &App) -> Facts {
@@ -131,7 +128,24 @@ impl Shell {
             return;
         }
         self.front.touring.coming = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(PAUSE).await;
+            // Not while the hands are full, nor right after they have done something.
+            let mut before = None;
+            loop {
+                let looked = this.update(cx, |this, cx| {
+                    let facts = this.facts(cx);
+                    let Stage::Design(design) = &this.stage else { return (false, None, PAUSE) };
+                    let waits = design.showing == Side::Racks
+                        && !unplaced(design.session.read(cx).document()).is_empty();
+                    let work = (facts.devices, facts.racked, facts.links, facts.cables);
+                    (hands_full(design, cx), Some(work), if waits { PLACING } else { PAUSE })
+                });
+                let Ok((busy, work, pause)) = looked else { return };
+                if !busy && before == Some(work) {
+                    break;
+                }
+                before = Some(work);
+                cx.background_executor().timer(pause).await;
+            }
             let _ = this.update(cx, |this, cx| {
                 (this.front.touring.due, this.front.touring.coming) = (true, None);
                 cx.notify();
@@ -238,6 +252,15 @@ impl Shell {
         let Stage::Design(design) = &self.stage else { return };
         design.session.update(cx, |s, cx| s.select(id.into_iter().collect::<HashSet<_>>(), false, cx));
     }
+}
+
+/// Whether the person is carrying something, or drawing.
+fn hands_full(design: &Design, cx: &App) -> bool {
+    cx.has_active_drag()
+        || match (design.showing, &design.racks) {
+            (Side::Racks, Some(racks)) => racks.read(cx).has_hands_full(),
+            _ => design.diagram.read(cx).has_hands_full(cx),
+        }
 }
 
 /// What the steps do for someone, and what they open first. Each does nothing when there is

@@ -28,7 +28,8 @@ jobs:
           - { name: macOS, os: macos-15 }
           - { name: Windows, os: windows-2022 }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
       - name: Install Linux packages
         if: runner.os == 'Linux'
         run: |
@@ -39,7 +40,7 @@ jobs:
         run: |
           rustup toolchain install 1.100 --profile minimal --component rustfmt,clippy
           rustup default 1.100
-      - uses: actions/cache@v4
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             ~/.cargo/registry/index

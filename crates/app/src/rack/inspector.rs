@@ -488,8 +488,16 @@ impl RackDesigner {
                 }
                 if field == Field::Span {
                     let span = number.map_or(0, |n| n as i32);
+                    let is_rail = self
+                        .document()
+                        .devices
+                        .get(id.as_str())
+                        .is_some_and(|d| d.mount == Some(Mount::Rail));
                     if span < 1 {
                         return Err("Height is at least 1U.".into());
+                    }
+                    if span > Device::MAX_UNITS && !is_rail {
+                        return Err(format!("Height is at most {}U.", Device::MAX_UNITS));
                     }
                     return self.replace(id, |slot| slot.span = span, cx);
                 }

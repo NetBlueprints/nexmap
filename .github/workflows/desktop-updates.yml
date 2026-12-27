@@ -36,7 +36,8 @@ jobs:
     defaults:
       run: { shell: pwsh }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
       - name: Get the older version
         run: |
           mkdir dist, out | Out-Null
@@ -60,7 +61,7 @@ jobs:
         run: |
           $env:DIST = "$PWD\dist"; $env:OUT = "$PWD\out"
           packaging\windows\update-test\${{ matrix.part }}.ps1
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with: { name: "pictures-${{ matrix.part }}-${{ matrix.os }}", path: out, retention-days: 7, if-no-files-found: ignore }
 
@@ -70,7 +71,8 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
       - name: Get the older version
         run: |
           mkdir dist out
@@ -88,6 +90,6 @@ jobs:
       - name: Try what can go wrong
         if: success() || failure()
         run: DIST="$PWD/dist" OUT="$PWD/out" bash packaging/macos/update-test/cases.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with: { name: pictures-mac, path: out, retention-days: 7, if-no-files-found: ignore }

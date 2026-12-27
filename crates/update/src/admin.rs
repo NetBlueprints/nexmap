@@ -49,6 +49,15 @@ const PATIENCE: Duration = Duration::from_secs(300);
 /// How often it tries while another program is installing something, and how far apart.
 const TRIES: (u32, Duration) = (12, Duration::from_secs(5));
 
+/// Files open at once, and bytes for the stack, as a system usually has them.
+const FILES: u64 = 1024;
+const STACK: u64 = 8 * 1024 * 1024;
+
+/// A limit as it usually is, with at least as much room above it as there was.
+fn usually(now: Rlimit, usual: u64) -> Rlimit {
+    Rlimit { current: Some(usual), maximum: now.maximum.map(|most| most.max(usual)) }
+}
+
 /// The whole program.
 pub fn main() -> ExitCode {
     if std::env::args_os().len() > 1 || !rustix::process::geteuid().is_root() {
@@ -64,6 +73,15 @@ pub fn main() -> ExitCode {
     if limited.into_iter().any(|limit| rustix::process::setrlimit(limit, unlimited).is_err()) {
         println!("This session may not use enough of the computer to install anything.");
         return ExitCode::FAILURE;
+    }
+    // These have a usual size instead: with no limit at all some tools go through every number
+    // that a file could have.
+    for (limit, usual) in [(Resource::Nofile, FILES), (Resource::Stack, STACK)] {
+        let set = usually(rustix::process::getrlimit(limit), usual);
+        if rustix::process::setrlimit(limit, set).is_err() {
+            println!("This session may not use enough of the computer to install anything.");
+            return ExitCode::FAILURE;
+        }
     }
     let _ = std::env::set_current_dir("/");
     static ALL_READ: AtomicBool = AtomicBool::new(false);

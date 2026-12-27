@@ -12,14 +12,19 @@ There is no set limit to the number of devices or links. NexMap is built to stay
 | Undo | 500 steps, until you close the project |
 | Zoom | Up to 800% |
 | Rack height | 1 to 1,000 units |
+| Height of a device | 1 to 100 units. Power strips and cable managers beside the units can be as high as the rack. |
 | Power supplies of a device | 8 |
 | VLAN numbers | 1 to 4094 |
-| A picture in a design | 100 million pixels to open. It is kept at up to 4,096 pixels on the longest side. |
+| A picture in a design | 100 million pixels to open. It is kept at up to 4,096 pixels on the longest side. Of one that moves, the first frame is used. |
+| All pictures of a design together | 200 million pixels on the screen. Where there are many large ones, the later ones are shown less sharp, and the file keeps them as they are. |
+| An SVG picture | It must not reach further than 1,000 million units, be nested very deeply, or take very long to draw. |
 | A logo | 10 MB, 50 million pixels and 16,384 on a side to open. It is kept at up to 2,048 pixels and 512 KB. |
 | All logos of a project together | 20 MB |
 | Rules in a rules file | 500 |
 | Number a rule may ask for | 500 |
 | Overlaps listed by the checks | 1,000 of a kind |
+
+A picture that goes beyond this is not shown. NexMap says so in its place and in what you export, and the project keeps it.
 
 ## The library
 

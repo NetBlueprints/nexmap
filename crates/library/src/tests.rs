@@ -208,6 +208,15 @@ fn full_disk_child() {
     assert!(matches!(error, Error::DiskFull { .. }), "{error:?}");
 }
 
+#[test]
+fn a_full_disk_is_called_that_for_the_list_too() {
+    // Full, and what SQLite says when it cannot make the files beside the list.
+    for code in [13, 10, 10 | (19 << 8)] {
+        let error = Error::from(rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(code), None));
+        assert!(error.to_string().contains("the disk is full"), "{error}");
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn running_out_of_space_leaves_the_old_file() {

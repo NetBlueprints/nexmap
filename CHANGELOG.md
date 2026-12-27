@@ -22,18 +22,70 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   copy never does.
 - **Use for new projects** keeps a logo on this computer until you choose **Stop using it**,
   and **Use the logo of another project** copies one.
-- **Pictures are read in a process of their own** that is stopped when it takes too long. Only
+- **Logos are read in a process of their own** that is stopped when it takes too long. Only
   pixels go into the project: no notes, places or scripts.
 - The preview of an install packet and of a rack drawing as PDF shows the page as it will be.
 
 ### Fixed
 
-- The last column of cards in the library was cut off on Linux, where a window draws its own
-  shadow.
-- The word that a file is a copy of a project stayed in front of dialogs, also after it was put
-  right. It goes by itself now, and the library still offers **Make it separate**.
-- A scrollbar hid the ends of the shortcuts in the **…** menu.
 - Ctrl+Z in the library works while the details of a project are open.
+
+## 0.5.1
+
+A rack that says "No risks" now means it, and files from strangers can do less harm.
+
+### Fixed
+
+- **A rack said "Health 100" and "No risks" while all its gear hung on one power feed**, when nobody had
+  typed what the gear draws. The score, its words and the suggestions now go by the same test as
+  **If a feed fails**, so the score of such racks goes down. NexMap also says when it cannot know,
+  such as with a power strip without a rating.
+- **A project or a picture made to do harm** could close NexMap, keep it busy without end or use up the
+  memory. Such a picture is now left out, with a word in its place, and stays in the file. Nothing could
+  be read or changed that way. Moving pictures show their first frame.
+- **Lists saved as CSV** could still begin a formula inside a cell, in spreadsheets that split at semicolons.
+- **With "Once a day", GitHub was asked at every start**, and the window with what is new never came.
+- **A red word about work that could not be kept** stayed when the disk had room again, even over the next
+  project. It now goes when the work is safe, which NexMap tries again by itself. Leaving a design whose
+  work is not safe asks first.
+
+### Fixed in the diagram
+
+- **Large diagrams are drawn many times faster.** With 2,000 devices, moving about was not smooth.
+- Devices that were pasted or imported landed far off the drawing when the project had gear that is only in
+  a rack. They go under what is drawn.
+- **Tidy up** said "It is tidy already" while a link ran behind a device. It now takes such links round, as
+  **Arrange in rows** does too, and says so if one cannot get round. Both then show the whole drawing.
+- Thousands of devices came in as a ribbon, and **Arrange in rows** put them in one endless row. Both make a
+  block about as wide as high.
+
+### Fixed in the racks
+
+- From behind, a cable that goes to the front was drawn on the wrong side, on the screen and on paper. In 3D
+  it was right already.
+- In half of a screen with a scale of 150%, there was no **Export**, no **Save** and no **…**. They stay, and
+  what there is no room for is in **…**.
+- A device in a file can be at most 100 units high, and gear on the rails as high as its rack.
+
+### Fixed in exports
+
+- Names in several scripts came out as boxes in pictures and PDFs, when a design had an emoji or another
+  letter that few fonts have. Arabic and Hebrew stand in the right order, and emoji are in the PDF as well.
+- The list of what to export said "Rack Rack 1", and **Make and save…** sometimes waited for a second press.
+
+### Fixed everywhere else
+
+- What NexMap has finished with goes back to the system. After work on a large design that came to hundreds
+  of megabytes.
+- Comparing designs with very many places inside each other took minutes.
+- In **All projects**, the last column of cards was cut off at the right on Linux.
+- A double click on a project's card opened the project and **Add a device** as well.
+- The word about a file that is a copy of another stayed, and covered what was opened after it.
+- The keys in the **…** menu were hidden behind its scrollbar.
+- "There is nothing to add" had a green tick, and a full disk was called "disk I/O error" at the start.
+- The tours count, wait and explain better: the one of the racks no longer covers the list one takes gear from.
+- On a small screen with a large scale, **Open my design** was below the edge of the first questions.
+- On KDE, a window put beside another from full size had a gap under it.
 
 ## 0.5.0
 

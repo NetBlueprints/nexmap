@@ -136,6 +136,14 @@ something plain and write it back.
 7. If the upgrade changes anything in an old file, list it in `upgraded` in
    `crates/library/src/corpus.rs`, with the reason.
 
+### Values out of range
+
+A value that cannot be right is limited as the file opens, the person is told, and the original is
+kept (see [Older files](#older-files)). `LoadError` and the rules in
+[`load.rs`](../crates/model/src/load.rs) have the whole list. A rack is at most 1,000 units high
+(`ruHeight`). So is what stands beside the units (`mount` is `rail`). Any other device, and a port
+layout, is at most 100 (`ruSpan`, since 0.5.1; before, all could be 10,000). A place on the diagram is at most 10,000,000 from the middle.
+
 Never remove a field, a word or a step because nothing writes it any more. Something once
 did.
 

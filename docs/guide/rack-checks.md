@@ -11,10 +11,14 @@ Choose a rack and look at **Health**. It is a number from 0 to 100, made of thre
 | Part | It is lower when |
 | --- | --- |
 | **Capacity** | The rack is over its power or weight cap, gear is deeper than the rack, or it is more than 90% full |
-| **Redundancy** | Devices are on one power feed only, the two feeds carry very different loads, or a strip or UPS could not carry on alone |
+| **Redundancy** | Devices go dark if a feed fails, the two feeds carry very different loads, or a strip or UPS could not carry on alone |
 | **Cabling** | There are findings about cables, or cables without a length |
 
 80 and more is good, and below 50 is poor. The line under the number names the largest risk.
+
+Redundancy goes by the same test as [If a feed fails](rack-power.md#see-what-a-feed-failure-does). **No risks** means that nothing in the rack goes dark, whichever feed fails. Gear for which you have not said a feed counts as being on feed A alone. Choose **A and B** if it has two cords. Panels, shelves and other gear without a cord do not count.
+
+If a power strip or a UPS has no rating, or gear does not say what it draws, NexMap cannot tell whether what is left can carry the load. It then says so under the parts, and **No risks found. Not everything is known.** in place of **No risks**.
 
 Devices without an asset tag, or with neither maker nor model, are mentioned under the parts. They do not lower the score.
 

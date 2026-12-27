@@ -34,13 +34,21 @@ impl News {
         for block in &self.blocks {
             if let Block::Heading(spans) = block {
                 let words: String = spans.iter().map(|s| s.text.as_str()).collect();
-                at = usize::from(FIXES.contains(&words.trim().to_lowercase().as_str()));
+                let words = words.trim().to_lowercase();
+                let plain = FIXES.contains(&words.as_str());
+                // Many fixes stand under headings of their own, such as "Fixed in the racks".
+                at = usize::from(plain || words.starts_with("fixed "));
                 // Its own tab says it already.
-                if at == 1 {
+                if plain {
                     continue;
                 }
             }
             parts[at].push(block.clone());
+        }
+        // A version that only puts things right has nothing new to turn to first.
+        if !parts[1].is_empty() && parts[0].iter().all(|block| matches!(block, Block::Paragraph(_))) {
+            let words = std::mem::take(&mut parts[0]);
+            parts[1].splice(0..0, words);
         }
         parts.map(|blocks| Self { version: self.version.clone(), blocks })
     }
@@ -177,6 +185,14 @@ mod tests {
     }
 
     #[test]
+    fn a_version_of_fixes_alone_has_one_side() {
+        let text = "Safer.\n\n### Fixed\n\n- A\n\n### Fixed in the racks\n\n- B\n";
+        let [new, fixed] = News::read("1.0.1", text).parts();
+        assert!(new.blocks.is_empty());
+        assert_eq!(fixed.blocks.len(), 4, "the words, A, the heading and B");
+    }
+
+    #[test]
     fn skipped_versions_are_told_too_and_later_ones_are_not() {
         let since = |before: Option<Version>, now| -> Vec<String> {
             news_since(before.as_ref(), &now).iter().map(|n| n.version.to_string()).collect()
@@ -187,10 +203,10 @@ mod tests {
         assert!(since(Some(v(4, 0)), v(4, 0)).is_empty());
     }
 
-    /// The window after an update has something to say on both sides.
+    /// The window after an update has something to say.
     #[test]
-    fn this_version_says_what_is_new() {
+    fn this_version_says_what_it_brings() {
         let news = news_since(None, &crate::updates::this_version());
-        assert!(!news[0].parts()[0].blocks.is_empty());
+        assert!(news[0].parts().iter().any(|part| !part.blocks.is_empty()));
     }
 }

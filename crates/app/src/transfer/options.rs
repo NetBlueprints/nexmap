@@ -30,6 +30,12 @@ use crate::ui::{Tone, eyebrow};
 /// Something a label can carry: its id, its name, and where it is switched.
 type Printed = (&'static str, &'static str, fn(&mut Fields) -> &mut bool);
 
+/// A rack in a list of other things. Most have a name that says so already, such as "Rack 1".
+fn rack_named(name: &SharedString) -> SharedString {
+    let says_so = name.split(|c: char| !c.is_alphanumeric()).any(|word| word.eq_ignore_ascii_case("rack"));
+    if says_so { name.clone() } else { format!("Rack {name}").into() }
+}
+
 impl ExportWindow {
     pub(super) fn render_options(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut out: Vec<AnyElement> = Vec::new();
@@ -245,9 +251,7 @@ impl ExportWindow {
             picks.push((Reach::Selection, format!("What is selected ({})", self.selected).into()));
         }
         picks.extend(self.areas.iter().map(|(id, name)| (Reach::Area(id.clone()), name.clone())));
-        picks.extend(
-            self.racks.iter().map(|(id, name)| (Reach::Rack(id.clone()), format!("Rack {name}").into())),
-        );
+        picks.extend(self.racks.iter().map(|(id, name)| (Reach::Rack(id.clone()), rack_named(name))));
         let choose = Self::pick(cx, |c, v| {
             c.reach = v;
             c.label.page = 0;
@@ -575,5 +579,16 @@ impl ExportWindow {
                     )
             }))
             .children(problem.map(|p| remark(Tone::Bad, p, cx)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rack_named;
+
+    #[test]
+    fn a_rack_is_called_one_once() {
+        let names = ["Rack 1", "Core rack", "CR1", "Racket"].map(|n| rack_named(&n.into()).to_string());
+        assert_eq!(names, ["Rack 1", "Core rack", "Rack CR1", "Rack Racket"]);
     }
 }

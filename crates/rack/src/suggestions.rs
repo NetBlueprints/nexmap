@@ -16,7 +16,7 @@ use crate::{
     models::{fill_depths, known_depth},
     mounting::{Facing, bracket, is_shut_behind, lift, millimetres, on_wall},
     placement::{Fixing, Slot, Space, mount_new, place},
-    power::{FeedBalance, Load, LoadState, balance_feeds, kilowatts, percent, plan_balance},
+    power::{DarkReason, FeedBalance, Load, LoadState, balance_feeds, kilowatts, percent, plan_balance},
     trace::Comparison,
 };
 
@@ -279,7 +279,7 @@ pub(crate) fn suggest(
         power(&mut list, fleet, report);
         airflow(&mut list, fleet, report);
     }
-    feeds(&mut list, fleet);
+    feeds(&mut list, fleet, reports);
     cabling(&mut list, fleet, findings, comparison, lanes);
     in_focus(&mut list, fleet, reports, focus);
     if list.0.is_empty() {
@@ -596,7 +596,7 @@ fn source(
     (s.rack, s.objects) = (Some(rack.clone()), units.to_vec());
 }
 
-fn feeds(list: &mut List, fleet: &Fleet) {
+fn feeds(list: &mut List, fleet: &Fleet, reports: &[RackReport]) {
     let mut uneven: Vec<(&Id, f64)> = Vec::new();
     for rack in fleet.racks() {
         let gear = fleet.gear_in(rack.id.as_str());
@@ -627,13 +627,30 @@ fn feeds(list: &mut List, fleet: &Fleet) {
         s.count = uneven.len();
         (s.rack, s.objects) = (Some((*worst).clone()), uneven.iter().map(|(id, _)| (*id).clone()).collect());
     }
-    let single: Vec<Id> =
-        fleet.mounted().filter(|d| FeedBalance::of([*d]).single_corded == 1).map(|d| d.id.clone()).collect();
+    // As the test of a feed has it, so the two never disagree.
+    let (mut single, mut few) = (Vec::new(), Vec::new());
+    for (device, reason) in reports.iter().flat_map(|r| r.power.at_risk()) {
+        match reason {
+            DarkReason::SingleCorded => single.push(device),
+            DarkReason::TooFewSupplies => few.push(device),
+            _ => {}
+        }
+    }
     if !single.is_empty() {
         let title = format!("{} on one power feed", plural(single.len(), "device"));
-        let detail = "They go dark if their feed fails.".into();
-        let s = list.add(Severity::Warn, Topic::Power, "single-corded".into(), title, detail);
+        let detail = match single.len() {
+            1 => "It goes dark if its feed fails.",
+            _ => "They go dark if their feed fails.",
+        };
+        let s = list.add(Severity::Warn, Topic::Power, "single-corded".into(), title, detail.into());
         (s.count, s.objects) = (single.len(), single);
+    }
+    if !few.is_empty() {
+        let need = if few.len() == 1 { "needs" } else { "need" };
+        let title = format!("{} {need} more than one feed gives", plural(few.len(), "device"));
+        let detail = "Too few of its supplies are left if a feed fails.".into();
+        let s = list.add(Severity::Warn, Topic::Power, "few-supplies".into(), title, detail);
+        (s.count, s.objects) = (few.len(), few);
     }
 }
 

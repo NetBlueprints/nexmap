@@ -21,6 +21,10 @@ required-features = ["frames"]
 name = "turn"
 required-features = ["frames"]
 
+[[example]]
+name = "moving"
+required-features = ["frames"]
+
 # Makes the short films of the guide.
 [[example]]
 name = "film"
@@ -65,6 +69,7 @@ ttf-parser = "0.25"
 
 [dev-dependencies]
 rusqlite = { version = "0.44.0", features = ["bundled"] }
+base64 = "0.22"
 ring = "0.17.14"
 zip = { version = "9.10", default-features = false, features = ["deflate-flate2"] }
 gpui-kit = { version = "1.1.0", features = ["test-support"] }

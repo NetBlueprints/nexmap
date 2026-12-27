@@ -611,11 +611,21 @@ pub(crate) fn location_chain<'a>(doc: &'a Document, id: &Id) -> Vec<&'a Location
 }
 
 /// A place in full, such as "HQ/Floor 1/Room 4", using short codes where set.
+/// Of one deeper than anything real, only the innermost places are named.
 pub(crate) fn location_path(doc: &Document, id: &Id) -> String {
-    let parts: Vec<&str> = location_chain(doc, id)
-        .into_iter()
-        .map(|l| l.code.as_deref().map(str::trim).filter(|c| !c.is_empty()).unwrap_or(l.name.trim()))
-        .collect();
+    const DEEPEST: usize = 32;
+    let mut parts: Vec<&str> = Vec::new();
+    let mut seen = HashSet::new();
+    let mut next = doc.locations.get(id.as_str());
+    while let Some(l) = next.filter(|l| seen.insert(&l.id)) {
+        if parts.len() == DEEPEST {
+            parts.push("…");
+            break;
+        }
+        parts.push(l.code.as_deref().map(str::trim).filter(|c| !c.is_empty()).unwrap_or(l.name.trim()));
+        next = l.parent_id.as_ref().and_then(|p| doc.locations.get(p.as_str()));
+    }
+    parts.reverse();
     parts.join("/")
 }
 

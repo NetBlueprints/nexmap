@@ -5,18 +5,22 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use nexmap_art::Rgb;
 use nexmap_model::Rect;
+use nexmap_picture::Room;
 use pdf_writer::{
     Content, Filter, Finish, Name, Pdf, Ref, Str, TextStr,
     types::{
         CidFontType, FontFlags, LineCapStyle, LineJoinStyle, SystemInfo, TextRenderingMode, UnicodeCmap,
     },
 };
-use resvg::{tiny_skia::PathSegment, usvg};
+use resvg::{
+    tiny_skia::{PathSegment, Pixmap, Transform},
+    usvg,
+};
 
 use crate::{
     draw::{Affine, Anchor, Drawing, Item, Paint, Seg, Text},
     fonts::{self, Font, zlib},
-    progress, raster, svg,
+    progress, raster, svg, typefaces,
 };
 
 /// What the file says about itself, and how it prints.
@@ -36,11 +40,17 @@ struct Writer {
     /// Opacity in thousandths, as (fill, stroke).
     fades: BTreeSet<(u16, u16)>,
     images: HashMap<String, (usize, Option<raster::Pixels>)>,
+    room: Room,
 }
 
 /// Page after page of drawings.
 pub(crate) fn write(pages: &[Drawing], meta: &Meta) -> Vec<u8> {
-    let mut writer = Writer { glyphs: BTreeMap::new(), fades: BTreeSet::new(), images: HashMap::new() };
+    let mut writer = Writer {
+        glyphs: BTreeMap::new(),
+        fades: BTreeSet::new(),
+        images: HashMap::new(),
+        room: Room::default(),
+    };
     let mut symbols: BTreeMap<&str, Vec<u8>> = BTreeMap::new();
     let mut parts = progress::stage(pages.len());
     let contents: Vec<Vec<u8>> = pages
@@ -304,7 +314,7 @@ impl Writer {
                 let (n, pixels) = self
                     .images
                     .entry(href.to_string())
-                    .or_insert_with(|| (count, raster::decode(href, a.hypot(b), d.hypot(e))));
+                    .or_insert_with(|| (count, raster::decode(href, a.hypot(b), d.hypot(e), &mut self.room)));
                 if pixels.is_none() {
                     return;
                 }
@@ -384,7 +394,7 @@ impl Writer {
     fn outlined(&mut self, c: &mut Content, t: &Text) {
         let size = crate::draw::Drawing {
             view: Rect { x: t.at.x - 1., y: t.at.y - 1., width: 2., height: 2. },
-            items: vec![Item::Text(t.clone())],
+            items: typefaces::split(t).into_iter().map(Item::Text).collect(),
             ..Drawing::default()
         };
         let source = svg::write(&size, svg::Fonts::Named);
@@ -393,16 +403,17 @@ impl Writer {
         c.save_state();
         // The reader moves the view's corner to 0,0.
         c.transform([1., 0., 0., 1., (t.at.x - 1.) as f32, (t.at.y - 1.) as f32]);
-        self.shapes(c, tree.root());
+        self.shapes(c, tree.root(), Transform::identity());
         c.restore_state();
         c.end_marked_content();
     }
 
-    fn shapes(&mut self, c: &mut Content, group: &usvg::Group) {
+    fn shapes(&mut self, c: &mut Content, group: &usvg::Group, place: Transform) {
+        let place = place.pre_concat(group.transform());
         for node in group.children() {
             match node {
-                usvg::Node::Group(group) => self.shapes(c, group),
-                usvg::Node::Text(text) => self.shapes(c, text.flattened()),
+                usvg::Node::Group(group) => self.shapes(c, group, place),
+                usvg::Node::Text(text) => self.shapes(c, text.flattened(), place),
                 usvg::Node::Path(shape) => {
                     let colour = |paint: &usvg::Paint| match paint {
                         usvg::Paint::Color(c) => [c.red, c.green, c.blue],
@@ -418,10 +429,38 @@ impl Writer {
                         self.paint(c, paint, |c| skia_path(c, &data));
                     }
                 }
-                usvg::Node::Image(_) => {}
+                usvg::Node::Image(image) => self.letter(c, image, place),
             }
         }
     }
+
+    /// A letter that is a picture, as emoji in colour are. `place` is where the picture's own
+    /// measures are on the page.
+    fn letter(&mut self, c: &mut Content, image: &usvg::Image, place: Transform) {
+        let usvg::ImageKind::PNG(data) = image.kind() else { return };
+        let area = image.bounding_box();
+        let n = self.images.len();
+        // The same letter is the same picture, however often it is there.
+        let entry = self.images.entry(format!("letter {:x}", fingerprint(data)));
+        let (n, pixels) =
+            entry.or_insert_with(|| (n, Pixmap::decode_png(data).ok().map(|p| raster::Pixels::of(&p))));
+        if pixels.is_none() {
+            return;
+        }
+        let name = image_name(*n);
+        c.save_state();
+        c.transform([place.sx, place.ky, place.kx, place.sy, place.tx, place.ty]);
+        c.transform([area.width(), 0., 0., -area.height(), area.x(), area.y() + area.height()]);
+        c.x_object(Name(name.as_bytes()));
+        c.restore_state();
+    }
+}
+
+fn fingerprint(data: &[u8]) -> u64 {
+    use std::hash::{DefaultHasher, Hash as _, Hasher};
+    let mut hasher = DefaultHasher::new();
+    data.hash(&mut hasher);
+    Hasher::finish(&hasher)
 }
 
 fn skia_path(c: &mut Content, path: &resvg::tiny_skia::Path) {
