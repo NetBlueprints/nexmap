@@ -78,6 +78,8 @@ You have a little money, or one free afternoon. Which one thing would do the mos
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/whathelps-dark.webp"><img src="images/whathelps-light.webp" alt="The list of what helps most under a drawing: a second link from ACC-2 to CORE-2 is chosen, and the drawing shows it in dashes with the devices it would keep going in green"></picture>
 
+**Make a task** beside **Add it** keeps a line for later, on the list of the project. [NexMap ticks it](tasks.md#make-a-task-of-what-nexmap-finds) when the design does what the line promises, whichever way you got there: another cable to another switch counts as well.
+
 On the keyboard, <kbd>Up</kbd> and <kbd>Down</kbd> go from line to line, <kbd>Enter</kbd> adds the one that is chosen, and <kbd>Esc</kbd> closes the list.
 
 A line looks like this: *A second link from ACC-2 to CORE-2. Today ACC-2 and 3 others lose the internet if CORE-1 fails. With this, they keep it.* You can check it yourself: add it, choose **Test**, and fail CORE-1. NexMap has done just that, on a copy, before it says so. For gear in racks it does the same with [If a feed fails](rack-power.md#see-what-a-feed-failure-does).
@@ -88,7 +90,7 @@ Each line says what it takes:
 | --- | --- |
 | **Costs nothing** | A cord that is there goes in an outlet that is there |
 | **Only a cable** | Both ends have a free port, and the line says which |
-| **A cable** | NexMap does not know every port of the two, so look for a free one first |
+| **A cable** | Something else is to be seen to first: the line says whether a module or a converter goes in between, no port is free, or not every port is written down |
 | **A power supply** | One more, for gear with an empty bay |
 | **A power strip** | One more in the rack |
 | **A device** | A second one beside a device that much hangs on |

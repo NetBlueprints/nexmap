@@ -12,7 +12,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use futures::{StreamExt as _, channel::mpsc};
@@ -32,9 +32,11 @@ use nexmap_model::{Device, Document, Id};
 use crate::{
     audio::{self, Sound},
     editor::{Event, Session},
+    motion::{Beat, Motion, Run},
     settings,
     tour::mark,
     ui::{Tone, badge, eyebrow, figures},
+    watch::{self, Watcher, Wish},
 };
 
 /// How long the pointer rests on a line before the drawing moves to it.
@@ -78,6 +80,58 @@ impl Proposed {
     }
 }
 
+/// The changes that are shown, and how clearly: one comes while the last one goes.
+#[derive(Default)]
+pub struct Showing(Vec<Fade>);
+
+struct Fade {
+    what: Arc<Proposed>,
+    from: f32,
+    to: f32,
+    run: Run,
+}
+
+/// What to draw of it now, each with how clear it is.
+pub type Shades = Vec<(Arc<Proposed>, f32)>;
+
+impl Fade {
+    fn at(&self, now: Instant, motion: Motion) -> f32 {
+        self.from + (self.to - self.from) * self.run.way(now, motion)
+    }
+}
+
+impl Showing {
+    /// The one that is shown, or on its way there.
+    pub fn now(&self) -> Option<&Arc<Proposed>> {
+        self.0.iter().find(|fade| fade.to > 0.).map(|fade| &fade.what)
+    }
+
+    /// Shows another one, or none. What was shown fades from where it is.
+    pub fn turn(&mut self, to: Option<Arc<Proposed>>, now: Instant, motion: Motion) {
+        if self.now().map(Arc::as_ptr) == to.as_ref().map(Arc::as_ptr) {
+            return;
+        }
+        self.0.retain(|fade| fade.to > 0. || !fade.run.is_over(now, motion));
+        for fade in self.0.iter_mut().filter(|fade| fade.to > 0.) {
+            let from = fade.at(now, motion);
+            (fade.from, fade.to, fade.run) = (from, 0., Run::new(Beat::Close, now));
+        }
+        self.0.extend(to.map(|what| Fade { what, from: 0., to: 1., run: Run::new(Beat::Link, now) }));
+    }
+
+    /// What to draw now, and whether anything is still on its way.
+    pub fn frame(&self, now: Instant, motion: Motion) -> (Shades, bool) {
+        let shown = |fade: &&Fade| fade.to > 0. || !fade.run.is_over(now, motion);
+        let shades = self.0.iter().filter(shown).map(|fade| (fade.what.clone(), fade.at(now, motion)));
+        (shades.collect(), self.0.iter().any(|fade| !fade.run.is_over(now, motion)))
+    }
+}
+
+/// How clearly a device is in the green, of those that are shown.
+pub fn kept(shades: &Shades, id: &Id) -> f32 {
+    shades.iter().filter(|(shown, _)| shown.saved.contains(id)).map(|(_, clear)| *clear).fold(0., f32::max)
+}
+
 /// What is known so far, for the design as it was when it was asked.
 #[derive(Clone, Default)]
 struct Answer {
@@ -104,6 +158,8 @@ pub enum HelpsEvent {
 
 pub struct Helps {
     session: Entity<Session>,
+    /// The tasks of the project, to make one of a line.
+    tasks: Option<Entity<Watcher>>,
     scope: Scope,
     open: bool,
     answer: Option<Answer>,
@@ -123,6 +179,7 @@ pub struct Helps {
     work: Task<()>,
     focus: FocusHandle,
     scroll: ScrollHandle,
+    told: Option<Subscription>,
     _edits: Subscription,
 }
 
@@ -149,6 +206,7 @@ impl Helps {
         });
         Self {
             session,
+            tasks: None,
             scope,
             open: false,
             answer: None,
@@ -163,8 +221,16 @@ impl Helps {
             work: Task::ready(()),
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
+            told: None,
             _edits: edits,
         }
+    }
+
+    /// Offers to make a task of each line.
+    pub fn follow_tasks(&mut self, tasks: Entity<Watcher>, cx: &mut Context<Self>) {
+        self.told = Some(cx.observe(&tasks, |_, _, cx| cx.notify()));
+        self.tasks = Some(tasks);
+        cx.notify();
     }
 
     pub fn is_open(&self) -> bool {
@@ -291,6 +357,16 @@ impl Helps {
         made
     }
 
+    /// Makes a task of a line, for a picture.
+    #[cfg(feature = "frames")]
+    pub(crate) fn make_task(&mut self, at: usize, cx: &mut Context<Self>) {
+        let line = self.answer.as_ref().and_then(|a| a.advice.lines.get(at));
+        if let Some((line, tasks)) = line.zip(self.tasks.as_ref()) {
+            let wish = Wish::of_help(line);
+            tasks.update(cx, |tasks, cx| tasks.make(wish, cx));
+        }
+    }
+
     fn line(&self, at: usize, line: &Line, cx: &mut Context<Self>) -> Stateful<Div> {
         let theme = cx.theme();
         let (muted, hover) = (theme.muted_foreground, theme.accent);
@@ -312,6 +388,13 @@ impl Helps {
                 this.focus.focus(window, cx);
                 this.add(at, cx);
             }));
+        // Lines about a design that has changed since are not to be made into anything.
+        let task = self.tasks.as_ref().filter(|_| self.fresh).and_then(|tasks| {
+            let wish = Wish::of_help(line);
+            let made = tasks.read(cx).index().same_as(&wish.subject);
+            let id = ElementId::Name(format!("help-task-{at}").into());
+            watch::button(Some(tasks), id, &line.title, made, move |_| wish.clone(), cx)
+        });
         let words = div()
             .flex()
             .flex_col()
@@ -351,9 +434,19 @@ impl Helps {
             }))
             .child(figures((at + 1).to_string()).pt(px(2.)).w(px(12.)).flex_none().text_color(muted))
             .map(|el| match narrow {
-                true => {
-                    el.child(words.child(div().flex().items_center().gap_2().pt_1().child(cost).child(add)))
-                }
+                true => el.child(
+                    words.child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_2()
+                            .pt_1()
+                            .child(cost)
+                            .child(add)
+                            .children(task),
+                    ),
+                ),
                 false => el
                     .child(words)
                     .child(
@@ -366,6 +459,7 @@ impl Helps {
                             .pt(px(1.))
                             .child(cost),
                     )
+                    .children(task)
                     .child(add),
             })
     }
@@ -555,9 +649,43 @@ pub fn sample() -> Document {
 
 #[cfg(test)]
 mod tests {
+    use std::{
+        sync::Arc,
+        time::{Duration, Instant},
+    };
+
     use nexmap_advice::{Scope, look};
 
-    use super::sample;
+    use super::{Proposed, Showing, sample};
+    use crate::motion::{Level, Motion};
+
+    #[test]
+    fn one_change_goes_as_the_next_comes_and_with_off_nothing_is_on_its_way() {
+        let design = sample();
+        let lines = look(&design, Scope::Everything, &|| false, &mut |_| {}).unwrap_or_default().lines;
+        let shown: Vec<Arc<Proposed>> = lines.iter().map(|l| Arc::new(Proposed::of(&design, l))).collect();
+        let (start, full) = (Instant::now(), Motion::at(Level::Full));
+        let later = |ms: u64| start + Duration::from_millis(ms);
+        let clear = |showing: &Showing, ms: u64, motion: Motion| {
+            let (shades, moving) = showing.frame(later(ms), motion);
+            (shades.iter().map(|(_, clear)| *clear).collect::<Vec<_>>(), moving)
+        };
+        let mut showing = Showing::default();
+        showing.turn(Some(shown[0].clone()), start, full);
+        assert_eq!(clear(&showing, 0, full), (vec![0.], true));
+        assert_eq!(clear(&showing, 400, full), (vec![1.], false));
+        showing.turn(Some(shown[1].clone()), later(400), full);
+        let (both, moving) = clear(&showing, 440, full);
+        assert!(moving && both.len() == 2 && both.iter().all(|c| *c > 0. && *c < 1.), "{both:?}");
+        assert_eq!(clear(&showing, 900, full), (vec![1.], false));
+        showing.turn(None, later(900), full);
+        assert_eq!(clear(&showing, 1300, full), (vec![], false));
+        let off = Motion::at(Level::Off);
+        showing.turn(Some(shown[0].clone()), later(1300), off);
+        assert_eq!(clear(&showing, 1300, off), (vec![1.], false));
+        showing.turn(Some(shown[1].clone()), later(1300), off);
+        assert_eq!(clear(&showing, 1300, off), (vec![1.], false));
+    }
 
     #[test]
     fn the_sample_has_something_of_each_kind_to_say() {

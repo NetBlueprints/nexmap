@@ -676,6 +676,10 @@ impl RackDesigner {
             };
             Some((start, to, ok))
         });
+        // The room is one picture that is kept, so there it is simply on or off.
+        let how = if self.space.on { Motion::still() } else { motion };
+        let (helped, helping) = self.proposed.frame(now, how);
+        let helped = if self.failure.is_none() { helped } else { Vec::new() };
         let camera = self.camera.borrow();
         Look {
             view: camera.view,
@@ -705,7 +709,8 @@ impl RackDesigner {
                 // While a feed fails, what that does is what there is to see.
                 None => self.proposed_strip().filter(|_| self.failure.is_none()).into_iter().collect(),
             },
-            helped: self.proposed.clone().filter(|_| self.failure.is_none()),
+            helped,
+            helping,
             lit: self.placing.as_ref().map(|p| {
                 let (span, fixing) = self.shape_in_hand();
                 (span, fixing, p.lit.clone())
@@ -851,7 +856,7 @@ impl RackDesigner {
                                 None => target,
                             };
                         }
-                        let moving = look.sliding.moving || look.traced < 1. || look.failure.is_some_and(|(_, t)| t < 1.);
+                        let moving = look.sliding.moving || look.helping || look.traced < 1. || look.failure.is_some_and(|(_, t)| t < 1.);
                         if moving {
                             motion::go_on(window);
                         }

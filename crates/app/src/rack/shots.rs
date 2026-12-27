@@ -183,7 +183,13 @@ pub fn shots() -> Vec<Shot> {
         }
     });
     add("power", 1440., 900., site, |this, _, cx| this.fail_feed(Some(Feed::A), cx));
-    add("what-helps", 1440., 900., one_feed, |this, window, cx| this.ask_what_helps(window, cx));
+    add("what-helps", 1440., 900., one_feed, |this, window, cx| {
+        let session = this.session.clone();
+        let analysis = cx.new(|cx| crate::editor::Analysis::new(session.clone(), cx));
+        let tasks = cx.new(|cx| crate::watch::Watcher::sample(session, analysis, cx));
+        this.follow_tasks(tasks, cx);
+        this.ask_what_helps(window, cx);
+    });
     add("checks", 1440., 900., site, |this, _, cx| {
         this.show_single(true, cx);
         this.tab = Tab::Checks;

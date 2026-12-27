@@ -10,7 +10,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   fails. With this, they keep it." NexMap has tried each line on a copy first, with the same tests
   that you have. Point at a line to see it on the drawing, and choose **Add it** to do it in one step.
 - It marks what costs nothing, such as a second power supply that only has to go in the other
-  feed. It says so when nothing would help, and that one router is normal at home.
+  feed, and says when a link needs a module in between or finds no free port. It says so when nothing
+  would help, and that one router is normal at home.
+- **Make a task** beside **Add it** keeps a line for later. The task is ticked when the design does
+  what the line promised, whichever way you got there.
 - **You see where things come from and go**, in a tenth to a third of a second. What you add
   settles into its place, what you delete fades, and Undo fades it in again or lets it glide back.
   A link that you draw shows which device it will join. Gear sits down on its rails, and shakes

@@ -36,7 +36,7 @@ use super::{
 };
 use crate::{
     audio::{self, Sound},
-    helps::Proposed,
+    helps::{Proposed, Showing},
     motion::{self, Beat, Motion, Run},
     settings, watch,
 };
@@ -188,8 +188,8 @@ pub struct Canvas {
     /// Devices with tasks that are not done.
     pub(super) tasked: Rc<HashSet<Id>>,
     pub(super) changed: Option<Rc<HashMap<Id, Hsla>>>,
-    /// A change that is proposed, as it would look.
-    pub(super) proposed: Option<Arc<Proposed>>,
+    /// The change that is proposed, as it would look.
+    pub(super) proposed: Showing,
     pub(super) stress: Option<Stress>,
     /// The next device clicked answers a question instead of being selected.
     pub(super) asking: Option<SharedString>,
@@ -271,7 +271,7 @@ impl Canvas {
             marks: Rc::default(),
             tasked: Rc::default(),
             changed: None,
-            proposed: None,
+            proposed: Showing::default(),
             stress: None,
             asking: None,
             editing: None,
@@ -512,7 +512,7 @@ impl Canvas {
                 self.fitted_to = Some(area);
             }
         }
-        self.proposed = proposed;
+        self.proposed.turn(proposed, cx.background_executor().now(), Motion::of(cx));
         cx.notify();
     }
 
@@ -1502,7 +1502,7 @@ impl Canvas {
                 // Notes to oneself, which are not for whoever is shown the design.
                 tasked: if self.chrome && watch::has_dots(cx) { self.tasked.clone() } else { Rc::default() },
                 changed: self.changed.clone(),
-                proposed: self.proposed.clone(),
+                proposed: self.proposed.frame(cx.background_executor().now(), Motion::of(cx)).0,
             },
             blueprint: self.blueprint,
             hidden: Rc::default(),
@@ -1616,7 +1616,7 @@ impl Render for Canvas {
         let ring = self.cursor.as_ref().and_then(|id| self.scene.node(id)).map(|n| n.tile);
         let links = self.route.as_ref().map_or(0, |r| r.links.len());
         let (marks, signing) = self.signs.frame(ring, links, now, motion);
-        if frame.moving || signing {
+        if frame.moving || signing || self.proposed.frame(now, motion).1 {
             motion::go_on(window);
         }
         look.marks = marks;

@@ -8,6 +8,7 @@
 mod change;
 mod network;
 mod power;
+mod promise;
 mod sums;
 mod words;
 
@@ -17,6 +18,7 @@ use nexmap_model::{Document, Id};
 use nexmap_rack::Feed;
 
 pub use change::Change;
+pub use promise::{Promise, Today, When};
 pub use sums::{WEIGHTS, weight};
 
 /// The most lines there are. After one is done the next comes up.
@@ -78,6 +80,8 @@ pub struct Line {
     pub change: Change,
     /// "A second link from ACC-2 to CORE-2".
     pub title: String,
+    /// What happens today, by itself: "ACC-2 loses the internet if CORE-1 fails."
+    pub today: String,
     /// What happens today, and what happens with this.
     pub says: String,
     /// What to look at first, such as which ports are free.
@@ -89,6 +93,8 @@ pub struct Line {
     pub after: usize,
     /// The devices that are lost today and are not with this, as far as it is for them.
     pub saved: Vec<Id>,
+    /// Those of them that go dark themselves, when a feed fails.
+    pub dark: Vec<Id>,
     /// How much less is lost over everything that can fail, by [`weight`].
     pub worth: usize,
 }
@@ -138,6 +144,8 @@ pub fn look(
 pub(crate) struct Tried {
     pub change: Change,
     pub cost: Cost,
+    /// What stands in the way of it, or goes in between.
+    pub note: Option<String>,
     /// The failure it is mainly for.
     pub trouble: Trouble,
     pub worth: usize,

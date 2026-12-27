@@ -71,7 +71,7 @@ impl Shown {
             lit: this.placing.as_ref().map(|p| Known(p.lit.clone())),
             trace: this.trace.as_ref().map(|(.., at)| *at),
             failure: this.failure,
-            proposed: this.proposed.clone().map(Known),
+            proposed: this.proposed.now().cloned().map(Known),
             helps_open: this.helps.read(cx).is_open(),
             selection: this.session.read(cx).selection().clone(),
             found: this.found.clone(),

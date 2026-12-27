@@ -468,8 +468,10 @@ impl Panel {
                     .role(Role::Button)
                     .aria_label(issue.message.clone())
                     .flex()
+                    // In a narrow window the buttons go below the words.
+                    .flex_wrap()
                     .items_center()
-                    .gap_2p5()
+                    .gap_x_2p5()
                     .px_2()
                     .min_h(px(32.))
                     .rounded(px(3.))
@@ -485,7 +487,7 @@ impl Panel {
                             .rounded_full()
                             .bg(tone_of(issue.severity()).colour(cx)),
                     )
-                    .child(div().flex_1().min_w_0().text_sm().child(issue.message.clone()))
+                    .child(div().flex_1().min_w(px(170.)).text_sm().child(issue.message.clone()))
                     .children(watch::button(
                         self.tasks.as_ref(),
                         ElementId::Name(format!("risk-task-{i}").into()),

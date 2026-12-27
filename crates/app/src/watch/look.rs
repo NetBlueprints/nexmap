@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use nexmap_advice::{Change, Line, Promise, Today, When};
 use nexmap_engine::{
     Code, Issue, Key,
     rules::{self, Violation},
@@ -9,7 +10,7 @@ use nexmap_engine::{
 use nexmap_library::{Lost, Sight, Subject, Task, TaskState, Watch};
 use nexmap_model::{Document, Id};
 use nexmap_rack::{
-    Analysis as Racks,
+    Analysis as Racks, Feed,
     suggestions::{self, Suggestion},
 };
 
@@ -53,6 +54,34 @@ impl Wish {
                 ..Subject::default()
             },
             left: 1,
+        }
+    }
+
+    /// A task for a line of what helps most. It watches what the line promises and not what it
+    /// proposes: another way to the same end counts as well.
+    pub fn of_help(line: &Line) -> Self {
+        let Promise { when, keeps } = line.promise();
+        let left = number(keeps.len());
+        let (code, first) = match when {
+            When::Device(id) => (Subject::WHEN_DEVICE, Some(id)),
+            When::AnyLink => (Subject::WHEN_LINK, None),
+            When::Feed(feed) => (Subject::WHEN_FEEDS[feed as usize], None),
+        };
+        let about = match &line.change {
+            Change::Twin(plan) => Some(&plan.device),
+            _ => keeps.first(),
+        };
+        Self {
+            title: line.to_do(),
+            says: line.today.clone(),
+            object: about.cloned(),
+            subject: Subject {
+                kind: Subject::HOLDS.into(),
+                code: code.into(),
+                objects: first.into_iter().chain(keeps).collect(),
+                ..Subject::default()
+            },
+            left,
         }
     }
 
@@ -115,6 +144,7 @@ enum Kind {
     Rule,
     Racks,
     InRacks,
+    Holds,
 }
 
 struct Watched {
@@ -143,6 +173,19 @@ fn key_of(subject: &Subject) -> Option<Key> {
     Some(Key { code, objects: subject.objects.clone(), port, address })
 }
 
+/// What a task about something that is to hold asks of the design. Nothing for one that this
+/// version cannot read.
+fn promise_of(subject: &Subject) -> Option<Promise> {
+    let (first, rest) = subject.objects.split_first()?;
+    let feed = |code: &str| Subject::WHEN_FEEDS.iter().position(|feed| *feed == code);
+    let (when, keeps) = match subject.code.as_str() {
+        Subject::WHEN_DEVICE => (When::Device(first.clone()), rest),
+        Subject::WHEN_LINK => (When::AnyLink, &subject.objects[..]),
+        code => (When::Feed(Feed::BOTH[feed(code)?]), &subject.objects[..]),
+    };
+    (!keeps.is_empty()).then(|| Promise { when, keeps: keeps.to_vec() })
+}
+
 fn kind_of(subject: &Subject) -> Option<Kind> {
     match subject.kind.as_str() {
         Subject::FINDING => Some(Kind::Finding),
@@ -150,6 +193,7 @@ fn kind_of(subject: &Subject) -> Option<Kind> {
         Subject::RULE => Some(Kind::Rule),
         Subject::RACKS => Some(Kind::Racks),
         Subject::IN_RACKS => Some(Kind::InRacks),
+        Subject::HOLDS => Some(Kind::Holds),
         _ => None,
     }
 }
@@ -259,8 +303,10 @@ impl Index {
                 self.pick(at.filter(|at| same(at)).copied())
             }
             None => {
-                let at = self.others.get(&(kind_of(subject)?, subject.code.clone()));
-                self.pick(at.into_iter().flatten().copied())
+                let kind = kind_of(subject)?;
+                let at = self.others.get(&(kind, subject.code.clone())).into_iter().flatten();
+                // Many fail the same way, and each has devices of its own.
+                self.pick(at.filter(|at| kind != Kind::Holds || same(at)).copied())
             }
         }
     }
@@ -294,6 +340,8 @@ impl Index {
             .cloned()
             .collect();
         let settled = |code: Code| code.is_settled(document, &limits);
+        // The tests for these are made once for all of them, and only if there are any.
+        let today = Today::new(document);
         let judge = |at: usize, watch: &Watch| -> Option<Sight> {
             let subject = &watch.subject;
             match kind_of(subject)? {
@@ -330,6 +378,10 @@ impl Index {
                             .then_some(Sight::Left(0)),
                     }
                 }
+                Kind::Holds => Some(match promise_of(subject).map(|promise| today.left(&promise))? {
+                    Some(left) => Sight::Left(number(left)),
+                    None => Sight::Lost(Lost::Gone),
+                }),
                 Kind::InRacks => {
                     let racks = racks.as_ref()?;
                     let device = subject.objects.first()?;

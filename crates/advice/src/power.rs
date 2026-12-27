@@ -99,7 +99,17 @@ fn in_rack(sums: &Sums, at: usize, found: &mut Vec<Tried>) {
     };
     let mut keep = |change: Change, cost, worth, steps, kin: String, name: &str| {
         let trouble = Trouble::Feed(trouble(&change));
-        found.push(Tried { change, cost, trouble, worth, only: None, steps, kin, name: name.to_owned() });
+        found.push(Tried {
+            change,
+            cost,
+            trouble,
+            worth,
+            only: None,
+            note: None,
+            steps,
+            kin,
+            name: name.to_owned(),
+        });
     };
 
     // A cord that only has to be plugged in somewhere else.

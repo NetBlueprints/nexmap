@@ -26,6 +26,7 @@ use super::{
 use crate::{
     audio::{self, Sound},
     helps::Proposed,
+    motion::Motion,
     theme::MONO,
     ui::{Tone, eyebrow},
     watch::{self, Wish},
@@ -281,13 +282,13 @@ impl RackDesigner {
                 self.show_side(side, cx);
             }
         }
-        self.proposed = proposed;
+        self.proposed.turn(proposed, cx.background_executor().now(), Motion::of(cx));
         cx.notify();
     }
 
     /// The strip that a proposed change would add, where it would stand.
     pub(super) fn proposed_strip(&self) -> Option<Ghost> {
-        let shown = self.proposed.as_ref()?;
+        let shown = self.proposed.now()?;
         let device = shown.device.as_ref()?;
         Some(Ghost {
             rack: self.floor.place_of(shown.rack.as_ref()?)?,

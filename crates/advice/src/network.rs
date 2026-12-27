@@ -7,7 +7,7 @@
 use std::collections::{BTreeSet, HashSet, VecDeque};
 
 use nexmap_engine::{
-    fit::{Connector, cable::FOOT, connector, fits_directly, gbps},
+    fit::{self, Answer, Connector, cable::FOOT, connector, fits_directly, gbps},
     health::is_outside,
     iface::is_management,
     topology::display_name,
@@ -113,10 +113,10 @@ fn stem(name: &str) -> &str {
 enum Ports {
     /// Both ends have a free one, and one cable joins them.
     Free(PortRef, PortRef),
-    /// Not every port is written down, or they do not go together as they are.
+    /// Not every port is written down, so somebody has to look.
     Unsure,
-    /// One end is known to be full, or the two are too far apart.
-    None,
+    /// Something is in the way or goes in between, and how much there is to do for it.
+    But(String, usize),
 }
 
 struct Search<'s, 'a> {
@@ -416,10 +416,13 @@ impl<'s, 'a> Search<'s, 'a> {
         if locked || through_air {
             return;
         }
-        let (cost, ports) = match self.ports(one, to) {
-            Ports::None => return,
-            Ports::Free(a, b) => (Cost::OnlyCable, Some((a, b))),
-            Ports::Unsure => (Cost::Cable, None),
+        let (cost, ports, note, steps) = match self.ports(one, to) {
+            Ports::Free(a, b) => {
+                let note = sums.goes_between(&a, &b).map(|way| format!("It takes this: {}.", lower(&way)));
+                (Cost::OnlyCable, Some((a, b)), note, 1)
+            }
+            Ports::Unsure => (Cost::Cable, None, None, 1),
+            Ports::But(note, more) => (Cost::Cable, None, Some(note), 1 + more),
         };
         self.tried += 1;
         let passes_on = comes_in_pairs(self.kind(one));
@@ -438,7 +441,8 @@ impl<'s, 'a> Search<'s, 'a> {
             trouble: trouble.clone(),
             worth,
             only: (!passes_on).then(behind),
-            steps: 1,
+            note,
+            steps,
             kin: if passes_on { format!("link {}", self.id(on)) } else { "own link".into() },
             name: self.name(one).to_owned(),
         });
@@ -478,6 +482,7 @@ impl<'s, 'a> Search<'s, 'a> {
             trouble: trouble.clone(),
             worth,
             only: None,
+            note: None,
             kin: format!("twin {}", self.id(weak)),
             name: self.name(weak).to_owned(),
         });
@@ -509,8 +514,14 @@ impl<'s, 'a> Search<'s, 'a> {
     }
 
     fn ports(&self, a: usize, b: usize) -> Ports {
-        if self.is_full(a) || self.is_full(b) {
-            return Ports::None;
+        let full: Vec<usize> = [a, b].into_iter().filter(|&i| self.is_full(i)).collect();
+        if let Some(&one) = full.first() {
+            let who = if full.len() == 2 {
+                format!("Neither {} nor {} has a free port, so one on each has", self.name(a), self.name(b))
+            } else {
+                format!("{} has no free port, so one has", self.name(one))
+            };
+            return Ports::But(format!("{who} to be freed or added first."), 2);
         }
         let lengths = Lengths::new(&self.fleet, Default::default());
         let far = lengths.between(self.id(a), self.id(b)).map(|feet| feet * FOOT);
@@ -535,7 +546,65 @@ impl<'s, 'a> Search<'s, 'a> {
                 }
             }
         }
-        best.map_or(Ports::Unsure, |(_, a, b)| Ports::Free(a, b))
+        if let Some((_, a, b)) = best {
+            return Ports::Free(a, b);
+        }
+        let (one, two) = (self.name(a), self.name(b));
+        if ours.is_empty() || theirs.is_empty() {
+            // A drawing often lists the ports that are in use and no others.
+            let listed = |i: usize| {
+                let device = self.sums.devices[i];
+                device.interfaces.iter().any(|p| is_for_traffic(device, p))
+            };
+            let taken: Vec<&str> = [(a, &ours), (b, &theirs)]
+                .into_iter()
+                .filter(|(i, free)| free.is_empty() && listed(*i))
+                .map(|(i, _)| self.name(i))
+                .collect();
+            return match taken.as_slice() {
+                [] => Ports::Unsure,
+                who => Ports::But(
+                    format!(
+                        "Every port that is written down for {} is taken, so look for a free one first.",
+                        who.join(" and ")
+                    ),
+                    0,
+                ),
+            };
+        }
+        let metres = far.filter(|m| *m > COPPER_M);
+        let pairs = ours.iter().flat_map(|p| theirs.iter().map(move |q| (p, q)));
+        let mut between: Vec<(String, &str, &str)> = Vec::new();
+        for ((p, ..), (q, ..)) in pairs {
+            let (ends_a, ends_b) = ((self.sums.devices[a], *p), (self.sums.devices[b], *q));
+            if let Answer::Between(found) = fit::answer(ends_a, ends_b)
+                && let Some(way) = found.for_length(far).ways.into_iter().next()
+            {
+                between.push((way.title, &p.name, &q.name));
+            }
+        }
+        match (between.into_iter().next(), metres) {
+            (Some((way, p, q)), _) => Ports::But(
+                format!("Between {p} on {one} and {q} on {two} goes something more: {}.", lower(&way)),
+                1,
+            ),
+            (None, Some(m)) => Ports::But(
+                format!("They are about {m:.0} m apart, and a copper cable reaches {COPPER_M:.0} m."),
+                2,
+            ),
+            (None, None) => Ports::But(format!("No free port of {one} goes with a free port of {two}."), 2),
+        }
+    }
+}
+
+/// "copper module, 1G", for the middle of a sentence. "QSFP" and the like stay as they are.
+fn lower(title: &str) -> String {
+    let mut letters = title.chars();
+    match (letters.next(), letters.clone().next()) {
+        (Some(first), Some(second)) if second.is_lowercase() => {
+            format!("{}{}", first.to_lowercase(), letters.as_str())
+        }
+        _ => title.to_owned(),
     }
 }
 

@@ -244,3 +244,35 @@ fn ten_thousand_tasks_and_two_thousand_devices_take_no_time() {
     // Far more than it takes, for a slow machine and a build that is not optimised.
     assert!(made.as_millis() < 2000 && looked.as_millis() < 2000 && rows.as_millis() < 100);
 }
+
+#[test]
+fn each_line_of_what_helps_most_is_watched_by_what_it_promises() {
+    use nexmap_advice::{Scope, look};
+    let design = crate::helps::sample();
+    let lines = look(&design, Scope::Everything, &|| false, &mut |_| {}).unwrap().lines;
+    let mut titles = Vec::new();
+    for line in &lines {
+        let wish = Wish::of_help(line);
+        assert_eq!(sight(&design, &wish), Some(Sight::Left(wish.left)), "{}", wish.title);
+        let mut after = design.clone();
+        line.change.apply(&mut after, Default::default());
+        assert_eq!(sight(&after, &wish), Some(Sight::Left(0)), "{}", wish.title);
+        // Two that fail alike are two tasks all the same.
+        let index = Index::new(vec![task(0, wish.clone())]);
+        let own = lines.iter().filter(|l| index.same_as(&Wish::of_help(l).subject).is_some());
+        assert_eq!(own.count(), 1);
+        titles.push(wish.title);
+    }
+    assert_eq!(
+        titles,
+        [
+            "Add a second firewall beside FW-1",
+            "Add a second link from ACC-2 to CORE-2",
+            "Plug the second supply of File store into feed B",
+        ]
+    );
+    // One that this version cannot read is a task like any other.
+    let mut later = Wish::of_help(&lines[0]);
+    later.subject.code = "earthquake".into();
+    assert_eq!(sight(&design, &later), None);
+}

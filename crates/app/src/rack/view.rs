@@ -5,7 +5,6 @@ use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     rc::Rc,
-    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -45,7 +44,7 @@ use super::{
 use crate::{
     audio::{self, Sound},
     editor::{Event, Session, Viewport},
-    helps::{Helps, HelpsEvent, Proposed},
+    helps::{Helps, HelpsEvent, Showing},
     motion::Motion,
     ui::Tone,
     watch::{Note, Watcher},
@@ -298,7 +297,7 @@ pub struct RackDesigner {
     pub(super) failure: Option<(Feed, Instant)>,
     /// What would help most, and the change it shows on the racks.
     pub(crate) helps: Entity<Helps>,
-    pub(super) proposed: Option<Arc<Proposed>>,
+    pub(super) proposed: Showing,
     /// Gear on the last bit of its way.
     pub(super) slides: Slides,
     pub(super) lens: Lens,
@@ -446,7 +445,7 @@ impl RackDesigner {
             trace: None,
             failure: None,
             helps,
-            proposed: None,
+            proposed: Showing::default(),
             slides: Slides::default(),
             lens: Lens::Material,
             names: true,
@@ -658,6 +657,7 @@ impl RackDesigner {
     pub fn follow_tasks(&mut self, tasks: Entity<Watcher>, cx: &mut Context<Self>) {
         self._events.push(cx.observe(&tasks, |_, _, cx| cx.notify()));
         self.task_note = Some(cx.new(|cx| Note::new(&tasks, cx)));
+        self.helps.update(cx, |helps, cx| helps.follow_tasks(tasks.clone(), cx));
         self.tasks = Some(tasks);
         cx.notify();
     }

@@ -13,7 +13,7 @@ use gpui_kit::{
 };
 use nexmap_art::Icon;
 use nexmap_engine::Issue;
-use nexmap_library::{Lost, Task, TaskState};
+use nexmap_library::{Lost, Subject, Task, TaskState};
 use nexmap_model::{Document, Id};
 
 use super::{Watcher, Wish};
@@ -183,8 +183,12 @@ pub fn question(task: &Task) -> Option<String> {
     let why = match task.question()? {
         Lost::RuleOff => "The rule is not checked any more.".to_owned(),
         Lost::Gone => {
-            let code = task.watch.as_ref().map(|w| w.subject.code.as_str()).unwrap_or_default();
-            let what = nexmap_engine::Code::from_text(code).and_then(nexmap_engine::Code::subject);
+            let subject = task.watch.as_ref().map(|w| &w.subject);
+            let code = subject.map(|s| s.code.as_str()).unwrap_or_default();
+            let what = match subject.is_some_and(|s| s.kind == Subject::HOLDS) {
+                true => Some("device"),
+                false => nexmap_engine::Code::from_text(code).and_then(nexmap_engine::Code::subject),
+            };
             format!("The {} is gone.", what.unwrap_or("rack or its gear"))
         }
     };

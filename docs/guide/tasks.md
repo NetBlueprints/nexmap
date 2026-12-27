@@ -21,7 +21,7 @@ Write down what is left to do, with each project. NexMap gathers the tasks of al
 
 ## Make a task of what NexMap finds
 
-Every finding can become a task: in **Checks**, **Health** and **Rules** below the drawing, and among the suggestions in the rack designer. Choose **Make a task** beside it. That is all. The task says what to do, such as *Give ACC-1 and ACC-2 different addresses*, and what was found stands below it. Rename it if you like.
+Every finding can become a task: in **Checks**, **Health** and **Rules** below the drawing, and among the suggestions in the rack designer. So can every line of [What helps most?](health-and-tests.md#what-helps-most) Choose **Make a task** beside it. That is all. The task says what to do, such as *Give ACC-1 and ACC-2 different addresses*, and what was found stands below it. Rename it if you like.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/checks-dark.webp"><img src="images/checks-light.webp" alt="The Checks panel. Two findings say In your tasks, the others offer Make a task. The tasks are in the inspector, and the devices they are about have a dot"></picture>
 
@@ -38,6 +38,7 @@ An eye beside a task says that NexMap watches it. Put the design right, and the 
 - **You have the last word.** A task that you tick stays ticked, also while the fault is there. One that you open again stays open, until the fault has come and gone once more.
 - **If you delete the device**, NexMap does not guess. The task asks: *The device is gone. Is this still to do?* Choose **Done** or **Keep**. A rule that you switch off asks the same.
 - Tasks about racks are looked at once you have opened the racks.
+- **A task from What helps most?** is done when what it promises is so, and not only when you did what it says. *Add a second link from ACC-2 to CORE-2* is done as soon as ACC-2 keeps the internet when CORE-1 fails.
 
 NexMap looks only at the project that is open. In the library you see how far each task was then. Rest the pointer on the eye to see when NexMap looked last.
 

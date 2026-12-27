@@ -936,8 +936,9 @@ impl<'a> Artist<'a> {
                 self.shape(*tint, &corners(face, 0., (3. / scale).clamp(9., w)));
             }
         }
-        if let Some(helped) = &scene.look.helped {
-            for (face, _) in near.iter().filter(|(f, _)| id(f).is_some_and(|id| helped.saved.contains(id))) {
+        if !scene.look.helped.is_empty() {
+            let kept = |id: &nexmap_model::Id| crate::helps::kept(&scene.look.helped, id) > 0.;
+            for (face, _) in near.iter().filter(|(f, _)| id(f).is_some_and(kept)) {
                 self.shape(self.c.good.opacity(0.16), &corners(face, 0., face.drawing.width));
                 self.outline(self.c.good, &corners(face, 0., face.drawing.width), 2.);
             }

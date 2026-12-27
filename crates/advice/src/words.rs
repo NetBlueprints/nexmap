@@ -69,9 +69,19 @@ pub(crate) fn tell(sums: &Sums, line: &mut Line) {
                         let port = device(&at.device_id).and_then(|d| d.interface(at.iface_id.as_str()));
                         port.map_or("a port", |p| p.name.as_str()).to_owned()
                     };
-                    format!("Free for it: {} on {} and {} on {}.", port(a), name(from), port(b), name(to))
+                    let free = format!(
+                        "Free for it: {} on {} and {} on {}.",
+                        port(a),
+                        name(from),
+                        port(b),
+                        name(to)
+                    );
+                    line.note.take().map_or(free.clone(), |takes| format!("{free} {takes}"))
                 }
-                None => "Check first that both have a free port.".into(),
+                None => match line.note.take() {
+                    Some(note) => note,
+                    None => "Check first that both have a free port.".into(),
+                },
             });
         }
         Change::Twin(plan) => {
@@ -117,14 +127,16 @@ pub(crate) fn tell(sums: &Sums, line: &mut Line) {
             };
         }
     }
-    line.says = match &line.trouble {
+    let (today, then) = match &line.trouble {
         Trouble::Feed(feed) => feed_words(sums, line, *feed),
         trouble => cut_words(sums, line, trouble),
     };
+    line.says = format!("Today {today}. With this, {then}.");
+    line.today = format!("{today}.");
 }
 
 /// "Today ACC-2 and 13 others lose the internet if CORE-1 fails. With this, they keep it."
-fn cut_words(sums: &Sums, line: &Line, trouble: &Trouble) -> String {
+fn cut_words(sums: &Sums, line: &Line, trouble: &Trouble) -> (String, String) {
     let (one, many, keep_one, keep_many) = match sums.out {
         Out::Internet => ("loses the internet", "lose the internet", "keeps it", "keep it"),
         Out::Edge => ("loses its way out", "lose their way out", "keeps it", "keep it"),
@@ -155,17 +167,17 @@ fn cut_words(sums: &Sums, line: &Line, trouble: &Trouble) -> String {
             1 => "1 does".to_owned(),
             n => format!("{n} do"),
         };
-        return format!("Today {} {lose} if {when}. With this, {then}.", plural(line.before, "device"));
+        return (format!("{} {lose} if {when}", plural(line.before, "device")), then);
     }
     let about = line.change.devices().into_iter().next().unwrap_or_default();
     let saved: Vec<&str> = first(line, &about).into_iter().map(|id| sums.name(id)).collect();
     let (lose, keep) =
         if saved.len() == 1 { (one, format!("it {keep_one}")) } else { (many, format!("they {keep_many}")) };
-    format!("Today {} {lose} if {when}. With this, {keep}.", names(&saved))
+    (format!("{} {lose} if {when}", names(&saved)), keep)
 }
 
 /// "Today File store goes dark if feed A fails. With this, it stays on."
-fn feed_words(sums: &Sums, line: &Line, feed: Feed) -> String {
+fn feed_words(sums: &Sums, line: &Line, feed: Feed) -> (String, String) {
     let now = &sums.feeds[feed as usize];
     let dark: Vec<&str> =
         line.saved.iter().filter(|id| now.dark.contains(*id)).map(|id| sums.name(id)).collect();
@@ -174,7 +186,7 @@ fn feed_words(sums: &Sums, line: &Line, feed: Feed) -> String {
     let goes = if dark.len() == 1 { "goes" } else { "go" };
     let stay = if dark.len() == 1 { "it stays on" } else { "they stay on" };
     if cut.is_empty() {
-        return format!("Today {} {goes} dark if feed {feed} fails. With this, {stay}.", names(&dark));
+        return (format!("{} {goes} dark if feed {feed} fails", names(&dark)), stay.into());
     }
     let lose = match (sums.out, cut.len()) {
         (Out::Internet, 1) => "loses the internet with it",
@@ -184,11 +196,8 @@ fn feed_words(sums: &Sums, line: &Line, feed: Feed) -> String {
         (Out::Nowhere, 1) => "is cut off with it",
         (Out::Nowhere, _) => "are cut off with it",
     };
-    format!(
-        "Today {} {goes} dark if feed {feed} fails, and {} {lose}. With this, all of them keep going.",
-        names(&dark),
-        names(&cut)
-    )
+    let today = format!("{} {goes} dark if feed {feed} fails, and {} {lose}", names(&dark), names(&cut));
+    (today, "all of them keep going".into())
 }
 
 /// The whole answer, with what is worth knowing beside the lines, or why there are none.

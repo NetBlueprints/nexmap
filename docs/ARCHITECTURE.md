@@ -145,7 +145,9 @@ single points of failure, `losses` in `nexmap-engine`, puts hundreds of changes 
 then made on a copy, and `StressTest` and `FeedFailure` say what is lost before and after: the words
 come from that, and a change is dropped if anything else gets worse or a kept rule breaks. A new
 kind of change goes in `Change`, with how it is made in `apply` and how it is said in `words.rs`, and
-the tests hold it against every ready-made design and 2,200 random ones. It never proposes what the
+the tests hold it against every ready-made design and 2,200 random ones. A line can be kept as a
+`Promise`: who goes on when what fails. The watched tasks hold it against each later design (`Subject::HOLDS`), so
+they go by the effect and never by the link or device that was proposed. It never proposes what the
 tests cannot see, such as a UPS, or what nobody knows, such as a second supply that is not written down.
 
 **What is live is documented.** Everything people meet in the app is in the user guide,

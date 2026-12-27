@@ -13,6 +13,7 @@ use std::{
 
 use nexmap_engine::{
     LengthUnit,
+    fit::Answer,
     graph::Edge,
     health::{Loss, Losses, exits, is_outside, losses},
     rules::{Violation, evaluate, newly_broken},
@@ -127,6 +128,17 @@ fn powered(document: &Document) -> Vec<Powered> {
         Powered { rack: rack.id.clone(), dark: dark(&power), power }
     };
     fleet.racks().iter().map(of).collect()
+}
+
+/// Everything that goes dark in the racks when each feed fails.
+pub(crate) fn dark_in(document: &Document) -> [HashSet<Id>; 2] {
+    let mut all: [HashSet<Id>; 2] = Default::default();
+    for rack in powered(document) {
+        for (all, own) in all.iter_mut().zip(rack.dark) {
+            all.extend(own);
+        }
+    }
+    all
 }
 
 /// What goes dark when a feed fails, and what a stress test of just that cuts off.
@@ -268,6 +280,14 @@ impl<'a> Sums<'a> {
         worth
     }
 
+    /// What a cable between two ports has to be, where a plain one does not do.
+    pub fn goes_between(&self, a: &PortRef, b: &PortRef) -> Option<String> {
+        match nexmap_engine::fit::answer_ports(self.document, a, b) {
+            Answer::Between(between) => between.ways.into_iter().next().map(|way| way.title),
+            _ => None,
+        }
+    }
+
     /// A link, with the others of its port channel.
     pub fn cable(&self, link: usize) -> Vec<Id> {
         let own = self.links[link];
@@ -366,12 +386,20 @@ impl<'a> Sums<'a> {
         let mut line = Line {
             change: tried.change.clone(),
             title: String::new(),
+            today: String::new(),
             says: String::new(),
-            note: None,
+            note: tried.note.clone(),
             cost: tried.cost,
             trouble: tried.trouble.clone(),
             before: before.len(),
             after: count,
+            dark: match &tried.trouble {
+                Trouble::Feed(feed) => {
+                    let dark = &self.feeds[*feed as usize].dark;
+                    saved.iter().filter(|id| dark.contains(*id)).cloned().collect()
+                }
+                _ => Vec::new(),
+            },
             saved,
             worth: tried.worth,
         };

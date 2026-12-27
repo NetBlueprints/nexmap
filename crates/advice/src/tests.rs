@@ -170,6 +170,12 @@ fn hold(document: &Document, what: &str) -> usize {
             !line.saved.is_empty() && line.saved.iter().all(|id| now.contains(id) && !left.contains(id)),
             "{what}"
         );
+        // A task that watches it is open today and done with this, and with the reverse undone.
+        let promise = line.promise();
+        let left = |document: &Document| Today::new(document).left(&promise);
+        assert_eq!(left(document), Some(promise.keeps.len()), "{what}: {promise:?}");
+        assert_eq!(left(&after), Some(0), "{what}: {promise:?}");
+        assert!(line.says.starts_with(&format!("Today {}", line.today)), "{what}");
         // Nothing else costs more than it did.
         let mut gain = 0;
         for (trouble, cost) in all.iter().zip(&costs) {
@@ -432,6 +438,119 @@ fn a_link_is_like_the_one_it_backs_up_and_takes_ports_that_are_free() {
     assert_eq!((link.mode.as_ref(), link.vlan.as_deref()), (Some(&LinkMode::Trunk), Some("10,20")));
     let ports = nexmap_rack::joining::link_ports(&document, link).unwrap();
     assert_eq!((ports.0.device_id.as_str(), ports.1.device_id.as_str()), ("ACC-2", "CORE-2"));
+}
+
+#[test]
+fn the_line_says_what_goes_in_between_or_that_no_port_is_free() {
+    // Both in one rack, so that every port they have is known.
+    let with = |own: &[(&str, &str)], theirs: &[(&str, &str)]| {
+        let mut document = office();
+        // Without another switch to go to.
+        document.remove_devices(&["ACC-1", "Files"].map(Id::from).into());
+        document.racks.insert(Rack { id: "r1".into(), ..Rack::new("Rack 1", 24) });
+        for (i, (name, ports)) in [("ACC-2", own), ("CORE-2", theirs)].into_iter().enumerate() {
+            document.devices.update(name, |d| {
+                (d.rack_id, d.ru, d.ru_span) = (Some("r1".into()), Some(i as i32 + 3), Some(1));
+                let port = |(name, kind): &(&str, &str)| Interface {
+                    kind: Some((*kind).into()),
+                    ..Interface::new(*name)
+                };
+                d.interfaces = ports.iter().map(port).collect();
+            });
+        }
+        document
+    };
+    let note = |document: &Document| {
+        let line = ask(document).lines.into_iter().find(|l| l.title.contains("ACC-2 to CORE-2")).unwrap();
+        (line.cost, line.note.unwrap())
+    };
+    assert_eq!(
+        note(&with(&[("Gi1", "RJ45")], &[("Te1", "SFP+")])),
+        (
+            Cost::Cable,
+            "Between Gi1 on ACC-2 and Te1 on CORE-2 goes something more: copper module, 10G.".into()
+        )
+    );
+    assert_eq!(
+        note(&with(&[("Te1", "SFP+")], &[("Te1", "SFP+")])),
+        (
+            Cost::OnlyCable,
+            "Free for it: Te1 on ACC-2 and Te1 on CORE-2. It takes this: direct-attach cable (DAC).".into()
+        )
+    );
+    assert_eq!(
+        note(&with(&[("Gi1", "RJ45")], &[("Q1", "QSFP28")])),
+        (Cost::Cable, "No free port of ACC-2 goes with a free port of CORE-2.".into())
+    );
+    // The one port is taken by the link that is there.
+    let mut full = with(&[("Gi1", "RJ45")], &[("Gi1", "RJ45"), ("Gi2", "RJ45")]);
+    let port = full.devices.get("ACC-2").unwrap().interfaces[0].id.clone();
+    let up = full
+        .links
+        .iter()
+        .find(|l| l.touches(&"CORE-1".into()) && l.touches(&"ACC-2".into()))
+        .unwrap()
+        .id
+        .clone();
+    let there =
+        full.links.iter().find(|l| l.touches(&"CORE-1".into()) && l.touches(&"ACC-2".into())).unwrap();
+    let other = there.source_id.clone();
+    let spare = Interface::new("Gi9");
+    let id = spare.id.clone();
+    full.devices.update(other.as_str(), |d| d.interfaces.push(spare));
+    full.links.update(up.as_str(), |l| (l.source_iface_id, l.target_iface_id) = (Some(id), Some(port)));
+    assert_eq!(
+        note(&full),
+        (Cost::Cable, "ACC-2 has no free port, so one has to be freed or added first.".into())
+    );
+}
+
+#[test]
+fn a_price_is_told_when_the_design_has_one_and_never_made_up() {
+    let mut document = office();
+    let note = |document: &Document| ask(document).lines[0].note.clone().unwrap();
+    assert!(!note(&document).contains('$'));
+    document.devices.update("FW-1", |d| d.price_usd = Some(1250.));
+    assert!(note(&document).ends_with("FW-1 is down for $1250."), "{}", note(&document));
+    for odd in [0., -5., f64::NAN, f64::INFINITY] {
+        document.devices.update("FW-1", |d| d.price_usd = Some(odd));
+        assert!(!note(&document).contains('$'), "{odd}");
+    }
+    // In a rack it says where the second one is safest, and puts it nowhere.
+    document.racks.insert(Rack { id: "r1".into(), ..Rack::new("Rack 1", 24) });
+    document.devices.update("FW-1", |d| (d.rack_id, d.ru) = (Some("r1".into()), Some(3)));
+    let line = &ask(&document).lines[0];
+    assert!(line.note.as_deref().unwrap().contains("It is safest in another rack."));
+    let added = line.change.apply(&mut document, LengthUnit::Metres);
+    assert_eq!(document.devices.get(added[0].as_str()).unwrap().rack_id, None);
+}
+
+#[test]
+fn a_promise_is_kept_by_whatever_has_the_same_effect() {
+    let mut document = office();
+    let line = ask(&document).lines.into_iter().find(|l| l.title.contains("ACC-2 to CORE-2")).unwrap();
+    assert_eq!(line.to_do(), "Add a second link from ACC-2 to CORE-2");
+    assert_eq!(line.today, "ACC-2 and 12 others lose the internet if CORE-1 fails.");
+    let promise = line.promise();
+    let left = |document: &Document| Today::new(document).left(&promise);
+    assert_eq!(left(&document), Some(1));
+    // A second cable to the same core is not it.
+    join(&mut document, "ACC-2", "CORE-1");
+    assert_eq!(left(&document), Some(1));
+    // Another core altogether is.
+    add(&mut document, DeviceType::Switch, "CORE-3");
+    join(&mut document, "CORE-3", "FW-1");
+    join(&mut document, "CORE-3", "ACC-2");
+    assert_eq!(left(&document), Some(0));
+    // Taken off the network it is not kept going, and deleted nobody can say.
+    let mut off = document.clone();
+    off.links.retain(|l| !l.touches(&"ACC-2".into()));
+    assert_eq!(left(&off), Some(1));
+    for gone in ["ACC-2", "CORE-1"] {
+        let mut without = document.clone();
+        without.remove_devices(&[Id::from(gone)].into());
+        assert_eq!(left(&without), None);
+    }
 }
 
 #[test]

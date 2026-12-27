@@ -47,6 +47,15 @@ impl Subject {
     pub const RACKS: &'static str = "racks";
     /// One device of the several that a suggestion for the racks is about.
     pub const IN_RACKS: &'static str = "in-racks";
+    /// Something that is to hold when a thing fails, however that is reached. The code says
+    /// what fails: see [`Subject::WHEN_DEVICE`] and the others. Then come the devices that are
+    /// to go on.
+    pub const HOLDS: &'static str = "holds";
+    /// The first of the objects fails.
+    pub const WHEN_DEVICE: &'static str = "device";
+    /// Any one link of the device itself fails.
+    pub const WHEN_LINK: &'static str = "link";
+    pub const WHEN_FEEDS: [&'static str; 2] = ["feed-a", "feed-b"];
 }
 
 /// Why it cannot be told whether something was put right.
