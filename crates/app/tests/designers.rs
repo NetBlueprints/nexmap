@@ -20,7 +20,7 @@ use nexmap_app::{
     store::Store,
     transfer::{self, Kind as ExportKind},
 };
-use nexmap_library::{Library, NewProject, Places};
+use nexmap_library::{Library, NewProject, NewTask, Places};
 use nexmap_model::{Device, DeviceType, Document, Id};
 use nexmap_plan::templates;
 use nexmap_rack::rooms;
@@ -619,4 +619,33 @@ fn the_name_of_a_rack_still_being_typed_is_saved_with_the_rest(cx: &mut TestAppC
     press(cx, "secondary-s");
     let saved = in_the_file(&bench, cx);
     assert!(saved.racks.iter().any(|rack| rack.name == "Rack nine"));
+}
+
+#[gpui_kit::test]
+fn a_task_still_being_renamed_keeps_its_new_name_when_the_library_is_left(cx: &mut TestAppContext) {
+    let mut id = Id::default();
+    let (bench, cx) = open(cx, |l| {
+        id = add(l, office());
+        l.add_task(&id, &NewTask { title: "Order parts".into(), ..Default::default() }).unwrap();
+    });
+    // Into the details of the only project, and to its tasks.
+    let home = bench.shell.read_with(cx, |shell, _| shell.home()).unwrap();
+    cx.update(|window, cx| {
+        home.update(cx, |home, cx| {
+            home.show(home::Page::Projects, window, cx);
+            home.set_layout(home::Layout::Grid, window, cx);
+        });
+    });
+    settle(cx);
+    press(cx, "right");
+    press(cx, "space");
+    click(cx, "tab-tasks");
+    let row = bounds(cx, "task-Order parts").expect("the task");
+    cx.simulate_click(gpui_kit::point(row.left() + px(80.), row.center().y), Modifiers::default());
+    settle(cx);
+    press(cx, "secondary-a");
+    cx.simulate_input("Order cables");
+    bench.go(&id, Then::Show, cx);
+    let tasks = bench.store.read_with(cx, |store, _| store.now(|l| l.tasks(&id))).unwrap();
+    assert_eq!(tasks[0].title, "Order cables");
 }
