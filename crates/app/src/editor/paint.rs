@@ -33,6 +33,7 @@ use super::{
     viewport::Viewport,
 };
 use crate::{
+    helps::{Proposed, Shades, kept},
     settings,
     theme::{MONO, SANS, Signal},
 };
@@ -65,6 +66,8 @@ pub struct Overlay {
     pub tasked: Rc<HashSet<Id>>,
     /// Things to ring, with the colour of their status: added, changed.
     pub changed: Option<Rc<HashMap<Id, Hsla>>>,
+    /// A change that is proposed: what would be new, and what it would keep going.
+    pub proposed: Shades,
 }
 
 pub struct Look {
@@ -112,6 +115,14 @@ impl Look {
             && !route.hops.is_empty()
         {
             return if self.hop(route, id).is_some() { 0. } else { 0.62 };
+        }
+        if !overlay.proposed.is_empty() {
+            let is_lit = |shown: &Proposed| {
+                let joined = || shown.links.iter().any(|(a, b)| a == id || b == id);
+                shown.saved.contains(id) || shown.about.contains(id) || joined()
+            };
+            let dim = overlay.proposed.iter().filter(|(shown, _)| !is_lit(shown)).map(|(_, clear)| clear);
+            return 0.62 * dim.sum::<f32>().min(1.);
         }
         if let Some(picked) = &overlay.picked {
             return if picked.devices.contains(id) { 0. } else { 0.78 };
@@ -485,6 +496,10 @@ pub fn paint(
 
     paint_wires(&mut pen, look, None, &visible, paper, cx);
 
+    for (shown, clear) in &look.overlay.proposed {
+        paint_proposed(&mut pen, shown, *clear, scene, sprites, paper, cx);
+    }
+
     if let Some((from, to)) = &look.connecting
         && let Some(node) = scene.node(from)
     {
@@ -499,6 +514,7 @@ pub fn paint(
     let plain = look.overlay.colour.is_none()
         && look.overlay.picked.is_none()
         && look.overlay.stress.is_none()
+        && look.overlay.proposed.is_empty()
         && look.overlay.route.is_none();
     let marked = |n: &Node| {
         look.selection.contains(&n.id)
@@ -649,6 +665,13 @@ fn paint_node(
     if let Some(tag) = tag {
         plate(pen, tag, area, paper);
     }
+    let kept = kept(&look.overlay.proposed, &node.id);
+    if kept > 0. {
+        let around = area.dilate(px(3.));
+        pen.window.paint_quad(fill(around, paper.good.opacity(0.14 * kept)).corner_radii(px(5.)));
+        pen.window
+            .paint_quad(outline(around, paper.good.opacity(kept), BorderStyle::Solid).corner_radii(px(5.)));
+    }
     ring(pen, node, look, paper);
     let model = area.inset(area.size.width * ((1. - scale) / 2.));
     // The picture for its full size, so that nothing has to be drawn on the way there.
@@ -666,6 +689,56 @@ fn paint_node(
         words(pen, node, area, tag, look, paper, 1. - veil * 0.7, cx);
     }
     marks(pen, node, area, chosen, look, paper, cx);
+}
+
+/// What a proposed change would add, in dashes: it is not there yet. The devices are drawn over
+/// the ends of its links.
+fn paint_proposed(
+    pen: &mut Pen,
+    shown: &Proposed,
+    clear: f32,
+    scene: &Scene,
+    sprites: &mut Sprites,
+    paper: Paper,
+    cx: &mut App,
+) {
+    let new = shown.device.as_ref().and_then(|device| scene.ghost(device));
+    let middle = |id: &Id| {
+        let node = new.as_ref().filter(|node| node.id == *id).or_else(|| scene.node(id));
+        node.map(|node| node.tile.center())
+    };
+    let ends = shown.links.iter().filter_map(|(a, b)| Some([middle(a)?, middle(b)?]));
+    for line in ends {
+        // Clear of the links that are there and run the same way.
+        pen.line(&line, 7., Dash::Solid, paper.page.opacity(0.8 * clear));
+        pen.line(&line, 2.5, Dash::Dashed, paper.spark.opacity(clear));
+    }
+    let Some(node) = new else { return };
+    let area = pen.rect(node.tile);
+    pen.window.paint_quad(fill(area.dilate(px(3.)), paper.page.opacity(clear)).corner_radii(px(5.)));
+    if let Some(image) = sprites.get(node.art, area.size.width.into(), pen.window, cx) {
+        let _ = pen.window.paint_image(area, area, Corners::default(), image, 0, false);
+    }
+    // Half there, and less while it comes or goes.
+    pen.window
+        .paint_quad(fill(area.dilate(px(3.)), paper.page.opacity(1. - 0.65 * clear)).corner_radii(px(5.)));
+    pen.window.paint_quad(
+        outline(area.dilate(px(3.)), paper.spark.opacity(clear), BorderStyle::Dashed)
+            .border_widths(px(1.5))
+            .corner_radii(px(5.)),
+    );
+    if pen.view.scale >= NAME_SCALE {
+        let size = px((12. * pen.view.scale).clamp(9., 24.) as f32);
+        let style = Type {
+            size,
+            colour: paper.spark.opacity(clear),
+            mono: false,
+            weight: FontWeight::MEDIUM,
+            align: TextAlign::Center,
+            ground: Some(paper.page.opacity(0.88 * clear)),
+        };
+        pen.text(node.name.clone(), point(area.center().x, area.bottom() + px(5.)), style, cx);
+    }
 }
 
 /// The first part of a path, as long as this share of it.

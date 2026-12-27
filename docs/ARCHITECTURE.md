@@ -13,6 +13,7 @@ person has agreed.
 | `nexmap-engine` | Facts about a design: addresses, validation, rules, health | model |
 | `nexmap-plan` | Changes and what-ifs: path check, stress test, layout, addressing, NexText, templates, compare, redact | model, engine |
 | `nexmap-rack` | Rack placement, power, cabling, gear catalogue, rack drawings | model, engine |
+| `nexmap-advice` | What helps most: the few single changes that keep most going when something fails | model, engine, plan, rack |
 | `nexmap-images` | The pipeline for pictures that people bring: taken in, drawn anew, read back | picture |
 | `nexmap-picture` | Floor plans and other pictures on the canvas, made safe to keep and to draw | nothing of ours |
 | `nexmap-import` | Reading other formats and command output | model, engine, picture |
@@ -148,6 +149,17 @@ too, and come first, but nothing hangs on them alone.
 
 It runs as the same person with the same rights: it keeps a picture from taking the app down, and is
 no sandbox. It needs no permission in Flatpak or the Microsoft Store, as a program may start itself.
+
+**Advice promises only what the tests say.** `nexmap-advice` answers "What helps most?" for the
+network and the racks. It has no view of its own about failures. One pass of the search behind
+single points of failure, `losses` in `nexmap-engine`, puts hundreds of changes in order. The best are
+then made on a copy, and `StressTest` and `FeedFailure` say what is lost before and after: the words
+come from that, and a change is dropped if anything else gets worse or a kept rule breaks. A new
+kind of change goes in `Change`, with how it is made in `apply` and how it is said in `words.rs`, and
+the tests hold it against every ready-made design and 2,200 random ones. A line can be kept as a
+`Promise`: who goes on when what fails. The watched tasks hold it against each later design (`Subject::HOLDS`), so
+they go by the effect and never by the link or device that was proposed. It never proposes what the
+tests cannot see, such as a UPS, or what nobody knows, such as a second supply that is not written down.
 
 **What is live is documented.** Everything people meet in the app is in the user guide,
 [docs/guide](guide). Tests in `crates/app/src/guide.rs` read the app's own lists and fail

@@ -102,6 +102,10 @@ pub struct Look {
     /// How far along the run the light has got, from 0 to 1.
     pub traced: f32,
     pub ghosts: Vec<Ghost>,
+    /// What a proposed change would keep going.
+    pub helped: crate::helps::Shades,
+    /// It is still coming or going.
+    pub helping: bool,
     /// The height of what is being placed, with where it fits.
     pub lit: Option<(i32, Fixing, Rc<Lit>)>,
     pub failure: Option<(Feed, f32)>,
@@ -760,6 +764,11 @@ fn gear(
             let band =
                 Bounds { origin: body.origin, size: size(px(4.).min(body.size.width), body.size.height) };
             pen.quad(band, *tint);
+        }
+        let kept = crate::helps::kept(&look.helped, id);
+        if kept > 0. {
+            pen.quad(body, c.good.opacity(0.14 * kept));
+            pen.ring(body, c.good.opacity(kept), 2.);
         }
         if let Some((failure, t)) = &failure {
             // The feed first, and then what hangs on it.
@@ -1857,6 +1866,8 @@ impl Look {
             trace: None,
             traced: 1.,
             ghosts: Vec::new(),
+            helped: Vec::new(),
+            helping: false,
             lit: None,
             failure: None,
             sliding: Sliding::default(),

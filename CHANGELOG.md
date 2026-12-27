@@ -4,6 +4,45 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- **What helps most?** One question, under **Health** and in the suggestions for the racks: which
+  single thing would keep most going when something fails? The answer is a short list, best first,
+  such as "A second link from ACC-2 to CORE-2. Today ACC-2 and 3 others lose the internet if CORE-1
+  fails. With this, they keep it." NexMap has tried each line on a copy first, with the same tests
+  that you have. Point at a line to see it on the drawing, and choose **Add it** to do it in one step.
+- It marks what costs nothing, such as a second power supply that only has to go in the other
+  feed, and says when a link needs a module in between or finds no free port. It says so when nothing
+  would help, and that one router is normal at home.
+- **Make a task** beside **Add it** keeps a line for later. The task is ticked when the design does
+  what the line promised, whichever way you got there.
+- **Next up** in the library now answers "what now?". At most five lines over all your projects,
+  each with what to do, the reason, and one button: "Give ACC-1 and ACC-2 different addresses.
+  Harbour office is due on Tuesday." It knows about unsaved work, due dates, milestones, mistakes
+  that the checks found, projects left alone, and warranties that end. The order is plain and in
+  the guide.
+- **Not now** puts a line away until tomorrow, or until something about it changes. When nothing
+  is waiting, NexMap says so and offers the project you had open last.
+- A project's details have **Next** for that project alone.
+- The figures under **Needs attention** are no longer red.
+- **You see where things come from and go**, in a tenth to a third of a second. What you add
+  settles into its place, what you delete fades, and Undo fades it in again or lets it glide back.
+  A link that you draw shows which device it will join. Gear sits down on its rails, and shakes
+  once when there is no room. The mark slides from one tab or choice to the next, and dialogs
+  come from nearby. A path that you check is followed from end to end, and figures count to their
+  new value. What you do counts at once, also in the middle of it.
+- **Choose how much moves** under **Settings**, **Sound and motion**: **Follow my system**, **Full**,
+  **Subtle**, which only fades, or **Off**, where nothing fades, moves or blinks. A small example
+  shows the difference, and **Turn motion on or off** is a command. If your computer asks for less
+  motion, the first start asks how much you want. What you chose before stays:
+  **Allow** is now called **Full**, and **Reduce** is called **Subtle**.
+- **Tour of what's new**, and **Show me** in **What's new**, go through all three in a small sample.
+
+### Fixed
+
+- In an empty library, the third way to start no longer runs out of a window of usual size.
+- Moving about with hundreds of devices selected is two times as fast.
+
+## 0.6.0
+
 - **Tasks that finish themselves**: choose **Make a task** beside anything NexMap finds, in Checks,
   Health, Rules and the suggestions for the racks. When the design has put it right, the task is
   ticked by itself. A task says what to do, such as "Give ACC-1 and ACC-2 different
@@ -33,34 +72,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   you left it.
 - The preview of an install packet and of a rack drawing as PDF shows the page as it will be.
 
-- **Next up** in the library now answers "what now?". At most five lines over all your projects,
-  each with what to do, the reason, and one button: "Give ACC-1 and ACC-2 different addresses.
-  Harbour office is due on Tuesday." It knows about unsaved work, due dates, milestones, mistakes
-  that the checks found, projects left alone, and warranties that end. The order is plain and in
-  the guide.
-- **Not now** puts a line away until tomorrow, or until something about it changes. When nothing
-  is waiting, NexMap says so and offers the project you had open last.
-- A project's details have **Next** for that project alone.
-- The figures under **Needs attention** are no longer red.
-
-- **You see where things come from and go**, in a tenth to a third of a second. What you add
-  settles into its place, what you delete fades, and Undo fades it in again or lets it glide back.
-  A link that you draw shows which device it will join. Gear sits down on its rails, and shakes
-  once when there is no room. The mark slides from one tab or choice to the next, and dialogs
-  come from nearby. A path that you check is followed from end to end, and figures count to their
-  new value. What you do counts at once, also in the middle of it.
-- **Choose how much moves** under **Settings**, **Sound and motion**: **Follow my system**, **Full**,
-  **Subtle**, which only fades, or **Off**, where nothing fades, moves or blinks. A small example
-  shows the difference, and **Turn motion on or off** is a command. If your computer asks for less
-  motion, the first start asks how much you want. What you chose before stays:
-  **Allow** is now called **Full**, and **Reduce** is called **Subtle**.
-
-- **Tour of what's new**, and **Show me** in **What's new**, go through all this in a small sample.
-
 ### Fixed
 
-- In an empty library, the third way to start no longer runs out of a window of usual size.
-- Moving about with hundreds of devices selected is two times as fast.
 - Ctrl+Z in the library works while the details of a project are open.
 
 ## 0.5.1

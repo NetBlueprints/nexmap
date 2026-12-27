@@ -38,6 +38,7 @@ use super::{
 };
 use crate::{
     assets::icon,
+    helps::{Helps, HelpsEvent},
     motion::{Mark, MarkLook},
     theme::MONO,
     watch::Watcher,
@@ -96,6 +97,8 @@ impl Tab {
 
 pub enum PanelEvent {
     Open,
+    /// It takes at least this much height, if the window has it.
+    Grow(Pixels),
     Close,
     ChooseVersion,
     FocusCanvas,
@@ -136,6 +139,7 @@ pub struct Panel {
     text: text::State,
     compare: compare::State,
     calculator: calculator::State,
+    pub(crate) helps: Entity<Helps>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -150,7 +154,20 @@ impl Panel {
         cx: &mut Context<Self>,
     ) -> Self {
         let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter"));
+        let helps = cx.new(|cx| Helps::new(session.clone(), Default::default(), cx));
         let subscriptions = vec![
+            cx.subscribe_in(&helps, window, |this, _, event, window, cx| {
+                match event {
+                    HelpsEvent::Show { shown, bring } => this.canvas.update(cx, |canvas, cx| {
+                        canvas.propose(shown.clone(), *bring, cx);
+                    }),
+                    HelpsEvent::Closed if this.helps.focus_handle(cx).is_focused(window) => {
+                        this.focus.focus(window, cx);
+                    }
+                    HelpsEvent::Closed => {}
+                }
+                cx.notify();
+            }),
             cx.subscribe(&filter, |this, _, event, cx| {
                 if matches!(event, InputEvent::Change) {
                     this.tables.at = 0;
@@ -176,6 +193,7 @@ impl Panel {
             tables: tables::State::default(),
             checks: checks::State::default(),
             places: places::State::default(),
+            helps,
             session,
             canvas,
             analysis,
@@ -195,6 +213,7 @@ impl Panel {
     /// Shows which findings are in a task.
     pub fn follow_tasks(&mut self, tasks: Entity<Watcher>, cx: &mut Context<Self>) {
         self._subscriptions.push(cx.observe(&tasks, |_, _, cx| cx.notify()));
+        self.helps.update(cx, |helps, cx| helps.follow_tasks(tasks.clone(), cx));
         self.tasks = Some(tasks);
         cx.notify();
     }
@@ -235,6 +254,29 @@ impl Panel {
             self.text.stale = true;
         }
         self.refresh_compare(cx);
+        // What it shows on the drawing goes with it.
+        if !self.is_open(Tab::Health) {
+            self.helps.update(cx, Helps::close);
+        }
+    }
+
+    /// The list of what would help most, open or not.
+    pub fn what_helps(&self) -> &Entity<Helps> {
+        &self.helps
+    }
+
+    /// Opens Health with the list of what would help most.
+    pub fn ask_what_helps(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open(Tab::Health, cx);
+        self.canvas.update(cx, |canvas, cx| {
+            if canvas.is_stress_testing() {
+                canvas.end_stress_test(cx);
+            }
+        });
+        // Three or four lines at a time, where a table is content with less.
+        cx.emit(PanelEvent::Grow(px(320.)));
+        self.helps.update(cx, |helps, cx| helps.ask(window, cx));
+        cx.notify();
     }
 
     fn design_changed(&mut self, cx: &mut Context<Self>) {

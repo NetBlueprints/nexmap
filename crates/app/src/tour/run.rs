@@ -94,12 +94,10 @@ impl Shell {
             logo: document.has_logo(),
             tasks: design.tasks.as_ref().map_or(0, |tasks| tasks.read(cx).index().tasks.len()),
             checks_open: diagram.panel().read(cx).is_open(Tab::Checks),
+            helps_open: diagram.panel().read(cx).helps.read(cx).is_open(),
+            helped: diagram.panel().read(cx).helps.read(cx).made(),
             parts_open: self.front.over().is_some_and(|view| view.downcast::<PartsEditor>().is_ok()),
             settings_open: self.front.over().is_some_and(|view| view.downcast::<SettingsView>().is_ok()),
-            places: document
-                .devices
-                .iter()
-                .fold(0, |sum: i64, d| sum.wrapping_mul(31).wrapping_add(d.x as i64 * 7 + d.y as i64)),
             from_behind: racks.is_some_and(|r| r.side() == Face::Rear),
             feed_failed: racks.is_some_and(|r| r.failed_feed().is_some()),
             key_open: racks.is_some_and(|r| r.key_is_open()),
@@ -290,19 +288,6 @@ pub(super) fn delete_device(shell: &mut Shell, window: &mut Window, cx: Cx) {
     }
 }
 
-pub(super) fn undo(shell: &mut Shell, _: &mut Window, cx: Cx) {
-    if let Stage::Design(design) = &shell.stage {
-        design.session.update(cx, |s, cx| s.undo(cx));
-    }
-}
-
-pub(super) fn tidy(shell: &mut Shell, _: &mut Window, cx: Cx) {
-    shell.choose(None, cx);
-    if let Stage::Design(design) = &shell.stage {
-        design.session.update(cx, |s, cx| s.tidy(cx));
-    }
-}
-
 pub(super) fn open_motion(shell: &mut Shell, window: &mut Window, cx: Cx) {
     shell.open_settings_at(Section::Sound, window, cx);
 }
@@ -345,6 +330,30 @@ fn linked(document: &nexmap_model::Document, a: &Id, b: &Id) -> bool {
 pub(super) fn open_checks(shell: &mut Shell, _: &mut Window, cx: Cx) {
     if let Some(diagram) = shell.diagram() {
         diagram.update(cx, |diagram, cx| diagram.open_tab(Tab::Checks, cx));
+    }
+}
+
+pub(super) fn open_health(shell: &mut Shell, window: &mut Window, cx: Cx) {
+    leave_test(shell, window, cx);
+    if let Some(diagram) = shell.diagram() {
+        diagram.update(cx, |diagram, cx| diagram.open_tab(Tab::Health, cx));
+    }
+}
+
+pub(super) fn ask_what_helps(shell: &mut Shell, window: &mut Window, cx: Cx) {
+    if let Some(diagram) = shell.diagram() {
+        diagram.update(cx, |diagram, cx| diagram.ask_what_helps(window, cx));
+    }
+}
+
+/// Does the first thing on the list.
+pub(super) fn do_what_helps(shell: &mut Shell, window: &mut Window, cx: Cx) {
+    ask_what_helps(shell, window, cx);
+    if let Some(diagram) = shell.diagram() {
+        let helps = diagram.read(cx).panel().read(cx).helps.clone();
+        helps.update(cx, |helps, cx| {
+            helps.add(0, cx);
+        });
     }
 }
 

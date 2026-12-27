@@ -16,6 +16,7 @@ use super::super::{
     paint::Lit,
     view::{Lens, RackDesigner},
 };
+use crate::helps::Proposed;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Which {
@@ -40,6 +41,8 @@ struct Shown {
     lit: Option<Known<Rc<Lit>>>,
     trace: Option<Instant>,
     failure: Option<(Feed, Instant)>,
+    proposed: Option<Known<Arc<Proposed>>>,
+    helps_open: bool,
     selection: HashSet<Id>,
     found: Vec<Id>,
     cable: Option<Id>,
@@ -68,6 +71,8 @@ impl Shown {
             lit: this.placing.as_ref().map(|p| Known(p.lit.clone())),
             trace: this.trace.as_ref().map(|(.., at)| *at),
             failure: this.failure,
+            proposed: this.proposed.now().cloned().map(Known),
+            helps_open: this.helps.read(cx).is_open(),
             selection: this.session.read(cx).selection().clone(),
             found: this.found.clone(),
             cable: this.cable.clone(),

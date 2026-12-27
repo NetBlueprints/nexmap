@@ -46,10 +46,11 @@ pub struct Facts {
     /// The project has a logo.
     pub logo: bool,
     pub checks_open: bool,
+    /// The list of what helps most is open, and how much of it has been done.
+    pub helps_open: bool,
+    pub helped: usize,
     pub parts_open: bool,
     pub settings_open: bool,
-    /// Changes when anything on the diagram stands somewhere else.
-    pub places: i64,
     pub from_behind: bool,
     pub feed_failed: bool,
     pub key_open: bool,

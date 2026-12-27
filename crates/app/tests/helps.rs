@@ -1,0 +1,169 @@
+//! "What helps most?": asked, looked at, done and undone, with the pointer and without it.
+
+#![allow(clippy::unwrap_used)]
+
+use std::time::Duration;
+
+use gpui_kit::{
+    AppContext as _, Entity, Focusable as _, Modifiers, TestAppContext, VisualTestContext, px, size,
+};
+use nexmap_app::{
+    editor::{Session, Tab, Workbench},
+    helps::sample,
+    rack::RackDesigner,
+};
+use nexmap_model::{Document, Id};
+use nexmap_plan::blast::{Target, stress_test};
+use nexmap_rack::{Focus, analyse};
+
+fn init(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        nexmap_app::editor::init(cx);
+        nexmap_app::rack::init(cx);
+        cx.set_reduce_motion(true);
+    });
+}
+
+fn settle(cx: &mut VisualTestContext) {
+    for _ in 0..3 {
+        cx.run_until_parked();
+        cx.update(|window, _| window.refresh());
+    }
+    cx.run_until_parked();
+}
+
+fn press(cx: &mut VisualTestContext, keys: &str) {
+    cx.simulate_keystrokes(keys);
+    settle(cx);
+}
+
+fn click(cx: &mut VisualTestContext, name: &'static str) {
+    let at = cx.debug_bounds(name).unwrap_or_else(|| panic!("{name} is not on screen")).center();
+    cx.simulate_click(at, Modifiers::default());
+    settle(cx);
+}
+
+fn shown(cx: &mut VisualTestContext, name: &'static str) -> bool {
+    cx.debug_bounds(name).is_some()
+}
+
+fn bench(
+    document: Document,
+    cx: &mut TestAppContext,
+) -> (Entity<Workbench>, Entity<Session>, &mut VisualTestContext) {
+    init(cx);
+    let session = cx.new(|_| Session::new(document));
+    let (view, cx) = cx.add_window_view({
+        let session = session.clone();
+        |window, cx| Workbench::new(session, window, cx)
+    });
+    cx.simulate_resize(size(px(1440.), px(900.)));
+    settle(cx);
+    (view, session, cx)
+}
+
+fn named(document: &Document, name: &str) -> Id {
+    document.devices.iter().find(|d| d.name == name).unwrap().id.clone()
+}
+
+#[gpui_kit::test]
+fn a_line_is_done_in_one_step_and_the_next_best_comes_up(cx: &mut TestAppContext) {
+    let (view, session, cx) = bench(sample(), cx);
+    view.update(cx, |b, cx| b.open_tab(Tab::Health, cx));
+    settle(cx);
+    assert!(!shown(cx, "helps-list"));
+    click(cx, "what-helps");
+    assert!(shown(cx, "help-0") && shown(cx, "help-2") && !shown(cx, "help-3"));
+    let before = session.read_with(cx, |s, _| s.document().clone());
+    let lost = |document: &Document| {
+        stress_test(document, [&named(document, "CORE-1")], &Target::AnyExit).isolated.len()
+    };
+    assert_eq!(lost(&before), 4);
+    // The second line is the link that ACC-2 lacks.
+    click(cx, "help-add-1");
+    let after = session.read_with(cx, |s, _| s.document().clone());
+    assert_eq!((after.links.len(), lost(&after)), (before.links.len() + 1, 0));
+    assert!(shown(cx, "help-1") && !shown(cx, "help-2"), "it is not said again");
+    // The keyboard is still on the list, and Enter does the first line.
+    press(cx, "enter");
+    assert_eq!(session.read_with(cx, |s, _| s.document().devices.len()), before.devices.len() + 1);
+    session.update(cx, |s, cx| {
+        assert!(s.undo(cx) && s.undo(cx));
+        assert!(*s.document() == before, "each was one step");
+    });
+    settle(cx);
+    assert!(shown(cx, "help-2"), "and undone, all of it is said again");
+    press(cx, "escape");
+    assert!(!shown(cx, "helps-list") && shown(cx, "what-helps"));
+}
+
+#[gpui_kit::test]
+fn from_the_keyboard_alone_and_with_a_test_the_list_goes(cx: &mut TestAppContext) {
+    let (view, session, cx) = bench(sample(), cx);
+    cx.update(|window, cx| view.focus_handle(cx).focus(window, cx));
+    cx.dispatch_action(nexmap_app::editor::WhatHelps);
+    settle(cx);
+    let before = session.read_with(cx, |s, _| s.document().links.len());
+    press(cx, "down down down up enter");
+    assert_eq!(session.read_with(cx, |s, _| s.document().links.len()), before + 1, "the second of three");
+    view.update(cx, |b, cx| b.canvas().clone().update(cx, |c, cx| c.start_stress_test(cx)));
+    settle(cx);
+    assert!(!shown(cx, "helps-list"));
+}
+
+#[gpui_kit::test]
+fn the_racks_have_the_same_for_their_power(cx: &mut TestAppContext) {
+    init(cx);
+    let session = cx.new(|_| Session::new(sample()));
+    let (view, cx) = cx.add_window_view({
+        let session = session.clone();
+        |window, cx| RackDesigner::new(session, window, cx)
+    });
+    cx.simulate_resize(size(px(1440.), px(900.)));
+    settle(cx);
+    cx.update(|window, cx| view.update(cx, |racks, cx| racks.ask_what_helps(window, cx)));
+    settle(cx);
+    assert!(shown(cx, "help-0") && !shown(cx, "help-1"), "only what is about the racks");
+    let dark = |cx: &mut VisualTestContext| {
+        let document = session.read_with(cx, |s, _| s.document().clone());
+        analyse(&document, Focus::default()).failures.iter().map(|f| f.dark.len()).sum::<usize>()
+    };
+    assert_eq!(dark(cx), 1);
+    click(cx, "help-add-0");
+    assert_eq!(dark(cx), 0);
+    assert!(shown(cx, "helps-list") && !shown(cx, "help-0"), "and says that nothing is left to do");
+    click(cx, "helps-close");
+    assert!(shown(cx, "rack-what-helps"));
+    click(cx, "rack-what-helps");
+    press(cx, "escape");
+    assert!(shown(cx, "rack-what-helps") && !shown(cx, "helps-list"));
+}
+
+#[gpui_kit::test]
+fn edits_begin_it_anew_and_leaving_ends_it(cx: &mut TestAppContext) {
+    let (view, session, cx) = bench(sample(), cx);
+    cx.update(|window, cx| view.update(cx, |b, cx| b.ask_what_helps(window, cx)));
+    settle(cx);
+    let helps = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |b, cx| b.panel().read(cx).what_helps().read(cx).lines())
+    };
+    assert_eq!(helps(cx), Some(3));
+    // Between an edit and its answer nothing can be done with the lines of before.
+    session.update(cx, |s, cx| {
+        let id = named(s.document(), "ACC-2");
+        s.edit("Delete", cx, |d| d.remove_devices(&[id].into()));
+    });
+    cx.update(|_, cx| {
+        let helps = view.read(cx).panel().read(cx).what_helps().clone();
+        assert_eq!(helps.read(cx).lines(), None);
+        assert!(!helps.update(cx, |h, cx| h.add(0, cx)));
+    });
+    settle(cx);
+    assert_eq!(helps(cx), Some(2));
+    view.update(cx, |b, cx| b.open_tab(Tab::Checks, cx));
+    settle(cx);
+    assert_eq!(helps(cx), None);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    settle(cx);
+}

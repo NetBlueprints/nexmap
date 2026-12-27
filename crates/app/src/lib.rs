@@ -9,6 +9,7 @@ pub mod frames;
 #[cfg(test)]
 mod guide;
 pub mod help;
+pub mod helps;
 pub mod history;
 pub mod home;
 pub mod intro;

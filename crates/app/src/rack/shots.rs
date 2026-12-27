@@ -47,6 +47,27 @@ pub(super) fn build(
     }
 }
 
+/// A rack with one power strip, and gear that has a second supply with nowhere to go.
+fn one_feed() -> Document {
+    let mut document = Document::new("Harbour House");
+    let Some(rack) = rack_kind("std-24u-deep").map(|k| k.rack("Rack 1")) else { return document };
+    let id = rack.id.clone();
+    document.racks.insert(nexmap_model::Rack { ru_height: 12, ..rack });
+    for (key, name, ru) in [
+        ("firewall-2u", "fw-01", 10),
+        ("sw-24-up", "sw-01", 8),
+        ("server-1u", "files-01", 5),
+        ("nas-1u", "backup-01", 3),
+    ] {
+        let Some(gear) = gear(key) else { continue };
+        if let Ok(device) = mount_new(&mut document, gear, id.as_str(), &gear.slot(ru, gear.span)) {
+            document.devices.update(device.as_str(), |d| d.name = name.into());
+        }
+    }
+    nexmap_rack::suggestions::add_strip(&mut document, &id, Feed::A);
+    document
+}
+
 /// The devices of the site, before there is a rack.
 fn drawn_only() -> Document {
     let mut document = site();
@@ -162,6 +183,13 @@ pub fn shots() -> Vec<Shot> {
         }
     });
     add("power", 1440., 900., site, |this, _, cx| this.fail_feed(Some(Feed::A), cx));
+    add("what-helps", 1440., 900., one_feed, |this, window, cx| {
+        let session = this.session.clone();
+        let analysis = cx.new(|cx| crate::editor::Analysis::new(session.clone(), cx));
+        let tasks = cx.new(|cx| crate::watch::Watcher::sample(session, analysis, cx));
+        this.follow_tasks(tasks, cx);
+        this.ask_what_helps(window, cx);
+    });
     add("checks", 1440., 900., site, |this, _, cx| {
         this.show_single(true, cx);
         this.tab = Tab::Checks;

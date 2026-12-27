@@ -360,66 +360,66 @@ pub static TASKS: Tour = Tour {
     ],
 };
 
-/// What came with 0.7.0: where things come from and go, how much of that one wants, and what
-/// the library says is next.
+/// What came with 0.7.0: what helps most, what the library says is next, and where things come
+/// from and go, with how much of that one wants.
 pub static MOTION: Tour = Tour {
     key: "news-0.7.0",
     name: "New in 0.7.0",
     side: Side::Diagram,
-    sample: motion_sample,
+    sample: || sample(Some(crate::helps::sample())),
     steps: &[
         Step {
-            at: &["tour-device"],
+            at: &["what-helps"],
             stands: Stands::Beside,
-            title: "See where things go",
+            title: "One thing to add: which helps most?",
             text: "This is a sample to play with, so nothing here touches your own designs.",
             try_it: Some(Try {
-                words: "Click this device and press Delete.",
+                words: "Choose What helps most?",
                 if_full: None,
-                done: |was, now| now.devices < was.devices,
-                act: run::delete_device,
-                reply: "It fades, and its links go with it.",
+                done: |was, now| now.helps_open && !was.helps_open,
+                act: run::ask_what_helps,
+                reply: "Best first, each with what happens today and what happens with it.",
             }),
-            ready: Some(run::choose_nothing),
+            ready: Some(run::open_health),
             in_parts: false,
         },
         Step {
-            at: &["undo"],
+            at: &["help-0"],
             stands: Stands::Beside,
-            title: "Undo shows what it brings back",
-            text: "What was gone comes at its place, so there is no need to look for it.",
+            title: "Look before you add it",
+            text: "On the drawing, dashes are what would be new, and what is green would keep going.",
             try_it: Some(Try {
-                words: "Choose Undo.",
+                words: "Choose Add it beside the line you like best.",
                 if_full: None,
-                done: |was, now| now.devices > was.devices,
-                act: run::undo,
-                reply: "There it is again, with its links.",
+                done: |was, now| now.helped > was.helped,
+                act: run::do_what_helps,
+                reply: "It is in the design, and Undo takes it out. The list has the next best already.",
             }),
-            ready: None,
-            in_parts: false,
-        },
-        Step {
-            at: &["tidy", "tour-stage"],
-            stands: Stands::Beside,
-            title: "A long way is a glide",
-            text: "The design has changed at once, and the picture follows. You never wait for it.",
-            try_it: Some(Try {
-                words: "Choose Tidy up.",
-                if_full: None,
-                done: |was, now| now.places != was.places,
-                act: run::tidy,
-                reply: "You saw which one went where. Undo lets them glide back.",
-            }),
-            ready: Some(run::choose_nothing),
+            ready: Some(run::ask_what_helps),
             in_parts: false,
         },
         Step {
             at: &["to-library"],
             stands: Stands::Beside,
-            title: "The library says what is next",
-            text: "Its overview has the few things most worth doing, each with the reason and one button. Not now puts one away until tomorrow.",
+            title: "What now? The library says",
+            text: "Behind this arrow, Next up has the few things most worth doing, each with the reason and one button. Not now puts one away until tomorrow.",
             try_it: None,
-            ready: Some(run::choose_nothing),
+            ready: Some(run::close_checks),
+            in_parts: false,
+        },
+        Step {
+            at: &["tour-device"],
+            stands: Stands::Beside,
+            title: "See where things go",
+            text: "What you add settles into its place, and what you delete fades.",
+            try_it: Some(Try {
+                words: "Click this device and press Delete.",
+                if_full: None,
+                done: |was, now| now.devices < was.devices,
+                act: run::delete_device,
+                reply: "It fades, and its links go with it. Undo, at the top, brings them back to their place.",
+            }),
+            ready: Some(run::close_checks),
             in_parts: false,
         },
         Step {
@@ -480,18 +480,6 @@ fn tasks_sample() -> Document {
     }
     // With this there is a free address to give.
     document.subnets.insert(Subnet { gateway: Some("10.10.0.1".into()), ..Subnet::new("10.10.0.0/24") });
-    document
-}
-
-/// A small network that somebody has drawn in a hurry.
-fn motion_sample() -> Document {
-    let mut document = sample(templates::build("home"));
-    let ids: Vec<Id> = document.devices.ids().cloned().collect();
-    for (id, (dx, dy)) in
-        ids.iter().zip([(0., 0.), (60., 30.), (-70., 40.), (50., -40.), (-40., 60.)].into_iter().cycle())
-    {
-        document.devices.update(id.as_str(), |d| (d.x, d.y) = (d.x + dx, d.y + dy));
-    }
     document
 }
 

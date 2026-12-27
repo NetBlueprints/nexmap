@@ -226,6 +226,7 @@ commands! {
         "Ports and parts of the device" Port Selection "edit compose power supply card module template layout" => e::EditPorts;
         "Make labels" QrLabel Nothing "print cable port device sticker tape" => e::MakeLabels;
         "Show health" Health Nothing "score resilience redundancy single points of failure" => e::ShowHealth;
+        "What helps most?" Health Nothing "add improve next backup redundancy resilience advice recommend weak safer" => e::WhatHelps;
         "Show the rules" Rule Nothing "promises invariants" => e::ShowRules;
         "Fix what is safe" Validate Nothing "problems checks repair automatic" => e::FixSafe;
         "Fix the rules" Rule Nothing "restore repair broken all" => e::FixRules;
@@ -281,6 +282,7 @@ commands! {
         "Show or hide cables" Cable Nothing "leads" => rack::ToggleCables;
         "Fail power feed A" Power Nothing "what if outage dark" => rack::FailA;
         "Fail power feed B" Power Nothing "what if outage dark" => rack::FailB;
+        "What helps most?" Health Nothing "add improve next power feed redundancy resilience advice recommend safer suggestions" => rack::WhatHelps;
         "Fit to window" Fit Nothing "zoom everything" => rack::Fit;
         "Zoom in" ZoomIn Nothing "bigger" => rack::ZoomIn;
         "Zoom out" ZoomOut Nothing "smaller" => rack::ZoomOut;

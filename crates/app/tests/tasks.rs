@@ -544,3 +544,46 @@ fn how_long_it_takes_with_ten_thousand_tasks(cx: &mut TestAppContext) {
         turned.elapsed()
     );
 }
+
+#[gpui_kit::test]
+fn a_task_of_what_helps_most_is_done_by_any_way_to_the_same_end(cx: &mut TestAppContext) {
+    let (bench, cx) = open(nexmap_app::helps::sample(), cx);
+    let diagram = bench.shell.read_with(cx, |shell, _| shell.diagram()).unwrap();
+    cx.update(|window, cx| diagram.update(cx, |diagram, cx| diagram.ask_what_helps(window, cx)));
+    pass(cx, 1);
+    button(cx, "help-task-1");
+    let task = bench.task(cx);
+    assert_eq!(task.title, "Add a second link from ACC-2 to CORE-2");
+    let watch = task.watch.as_ref().unwrap();
+    assert_eq!(watch.says, "ACC-2 and 3 others lose the internet if CORE-1 fails.");
+    // The same line leads to it now, and makes no second one.
+    button(cx, "help-task-1");
+    assert_eq!(bench.tasks(cx).len(), 1);
+    // Not the link that was proposed: a switch of its own, with a cable to the firewall.
+    let id = |document: &Document, name: &str| {
+        document.devices.iter().find(|d| d.name == name).unwrap().id.clone()
+    };
+    bench.edit(cx, |document| {
+        let layer = document.layers.at(0).unwrap().id.clone();
+        let (firewall, access) = (id(document, "FW-1"), id(document, "ACC-2"));
+        let core =
+            Device { name: "CORE-3".into(), ..Device::new(DeviceType::Switch, 900., 420., layer.clone()) };
+        document.links.insert(Link::new(firewall, core.id.clone(), layer.clone()));
+        document.links.insert(Link::new(core.id.clone(), access, layer));
+        document.devices.insert(core);
+    });
+    pass(cx, 4);
+    assert_eq!(bench.task(cx).state, TaskState::Done);
+    // Taken back, it is to do again.
+    bench.session.update(cx, |s, cx| assert!(s.undo(cx)));
+    pass(cx, 4);
+    assert_eq!(bench.task(cx).state, TaskState::ToDo);
+    // And nobody is told that it is done because CORE-1 is gone.
+    bench.edit(cx, |document| {
+        let core = id(document, "CORE-1");
+        document.remove_devices(&[core].into());
+    });
+    pass(cx, 4);
+    let task = bench.task(cx);
+    assert_eq!((task.state, task.question().is_some()), (TaskState::ToDo, true));
+}

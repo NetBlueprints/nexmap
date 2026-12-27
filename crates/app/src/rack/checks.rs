@@ -1,5 +1,7 @@
 //! Health and what to do about it.
 
+use std::sync::Arc;
+
 use gpui_kit::{
     component::{
         ActiveTheme as _, Disableable as _, Sizable as _,
@@ -12,15 +14,19 @@ use nexmap_library::{Task, VersionReason};
 use nexmap_model::Id;
 use nexmap_rack::{
     health::{Band, Health},
+    placement::Slot,
     suggestions::{self, Severity, Suggestion, apply_safe_fixes},
 };
 
 use super::{
     bits::{bars, meter, section},
+    paint::Ghost,
     view::RackDesigner,
 };
 use crate::{
     audio::{self, Sound},
+    helps::Proposed,
+    motion::Motion,
     theme::MONO,
     ui::{Tone, eyebrow},
     watch::{self, Wish},
@@ -99,6 +105,9 @@ impl RackDesigner {
         let suggestions = &work.analysis.suggestions;
         let safe = suggestions.iter().filter(|s| s.fix.as_ref().is_some_and(|f| f.is_safe())).count();
         let mut out = div().flex().flex_col();
+        if self.helps.read(cx).is_open() {
+            return out.pt_2().child(self.helps.clone());
+        }
         let tasks = watch::list(self.tasks.as_ref(), None, cx);
         if !tasks.is_empty() {
             out = out.child(section("Tasks", cx).children(tasks));
@@ -127,6 +136,19 @@ impl RackDesigner {
                         .tooltip("Fills in what can be worked out, and moves nothing")
                         .on_click(cx.listener(|this, _, _, cx| this.fix_safe(cx))),
                 ),
+        );
+        // About the whole project, so it stands by itself, over what is wrong here and there.
+        out = out.child(
+            div().px_4().pt_2().child(
+                Button::new("rack-what-helps")
+                    .debug_selector(|| "rack-what-helps".into())
+                    .outline()
+                    .small()
+                    .w_full()
+                    .label("What helps most?")
+                    .tooltip("The one thing to plug in or to add that keeps most on when a feed fails")
+                    .on_click(cx.listener(|this, _, window, cx| this.ask_what_helps(window, cx))),
+            ),
         );
         out = out.children(self.render_remembered(cx));
         if suggestions.is_empty() {
@@ -230,6 +252,50 @@ impl RackDesigner {
                 cx.stop_propagation();
                 this.show_schedule(Some(super::view::Schedule::Compare), cx);
             }))
+        })
+    }
+
+    /// Opens the list of what would help most, beside the suggestions.
+    pub fn ask_what_helps(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.tab = super::view::Tab::Checks;
+        self.inspector_open = Some(true);
+        if f32::from(self.root.get().size.width) < super::screen::WIDE {
+            self.library_open = Some(false);
+        }
+        // A feed that has failed would cover what the list shows.
+        if self.failure.is_some() {
+            self.fail_feed(None, cx);
+        }
+        self.helps.update(cx, |helps, cx| helps.ask(window, cx));
+        cx.notify();
+    }
+
+    /// Shows a change on the racks as it would be, or no longer.
+    pub(super) fn propose(&mut self, proposed: Option<Arc<Proposed>>, bring: bool, cx: &mut Context<Self>) {
+        if let Some(shown) = proposed.as_ref().filter(|_| bring)
+            && let Some(rack) = shown.rack.clone()
+        {
+            self.go_to_rack(rack, cx);
+            let slot = shown.device.as_ref().map(Slot::of);
+            // A strip stands at the back as a rule, and is looked at from there.
+            if let Some(side) = slot.map(|s| s.side).filter(|side| *side != self.side && !self.space.on) {
+                self.show_side(side, cx);
+            }
+        }
+        self.proposed.turn(proposed, cx.background_executor().now(), Motion::of(cx));
+        cx.notify();
+    }
+
+    /// The strip that a proposed change would add, where it would stand.
+    pub(super) fn proposed_strip(&self) -> Option<Ghost> {
+        let shown = self.proposed.now()?;
+        let device = shown.device.as_ref()?;
+        Some(Ghost {
+            rack: self.floor.place_of(shown.rack.as_ref()?)?,
+            slot: Slot::of(device),
+            fits: true,
+            label: device.name.clone().into(),
+            reason: None,
         })
     }
 

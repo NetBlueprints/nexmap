@@ -36,6 +36,16 @@ Click a suggestion to go to what it is about. Some have a button, such as **Esti
 
 **Fix all safe** presses the buttons that only fill in blanks: missing lengths, and the depths of known models. It moves nothing.
 
+## What helps most when a feed fails
+
+Choose **What helps most?** above the suggestions. The list has the few things that keep most of your gear on when a power feed fails, the best first: a spare supply that only has to be plugged into the other feed, a strip on the feed that has none, or a second supply for an empty bay.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/rackwhathelps-dark.webp"><img src="images/rackwhathelps-light.webp" alt="The list of what helps most beside a rack: a power strip on feed B, shown on the rack where it would go, with the three devices it keeps on marked in green"></picture>
+
+Each line says what goes dark today and what stays on with it. If something on the network hangs on that gear, it is counted too. Point at a line to see it on the rack, and choose **Add it** to do it, or **Make a task** to do it later. It covers all racks of the project, and goes by the same test as [If a feed fails](rack-power.md#see-what-a-feed-failure-does).
+
+Under **Health** on the diagram, the same button covers the [links and devices of the network](health-and-tests.md#what-helps-most) as well.
+
 ## What is checked about a wall rack
 
 - Its gear weighs more than its **Weight cap**.

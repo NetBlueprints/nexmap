@@ -139,6 +139,7 @@ These work in the network diagram.
 | Ports and parts of the device | - | - |
 | Make labels | - | - |
 | Show health | - | - |
+| What helps most? | - | - |
 | Show the rules | - | - |
 | Fix what is safe | - | - |
 | Fix the rules | - | - |
@@ -193,6 +194,7 @@ These work in the rack designer, in 3D too.
 | Show or hide cables | <kbd>C</kbd> | <kbd>C</kbd> |
 | Fail power feed A | <kbd>A</kbd> | <kbd>A</kbd> |
 | Fail power feed B | <kbd>B</kbd> | <kbd>B</kbd> |
+| What helps most? | - | - |
 | Fit to window | <kbd>Ctrl</kbd>+<kbd>0</kbd> | <kbd>Cmd</kbd>+<kbd>0</kbd> |
 | Zoom in | <kbd>Ctrl</kbd>+<kbd>=</kbd> | <kbd>Cmd</kbd>+<kbd>=</kbd> |
 | Zoom out | <kbd>Ctrl</kbd>+<kbd>-</kbd> | <kbd>Cmd</kbd>+<kbd>-</kbd> |

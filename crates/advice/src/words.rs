@@ -1,0 +1,296 @@
+//! What is said about a change, and what is said when there is none. Every number comes from the
+//! tests of the app: see [`crate::sums::Sums::prove`].
+
+use nexmap_engine::topology::display_name;
+use nexmap_model::{Device, DeviceType, Id};
+use nexmap_rack::Feed;
+
+use crate::{
+    Advice, Change, Cost, Line, Scope, Trouble,
+    network::{SMALL, is_home, only_provider},
+    power::says_its_supplies,
+    sums::{Out, Sums, is_theirs},
+};
+
+/// "1 device", "3 devices".
+fn plural(n: usize, one: &str) -> String {
+    if n == 1 { format!("1 {one}") } else { format!("{n} {one}s") }
+}
+
+/// "A", "A and B", "A and 3 others".
+fn names(names: &[&str]) -> String {
+    match names {
+        [] => String::new(),
+        [a] => (*a).to_owned(),
+        [a, b] => format!("{a} and {b}"),
+        [a, rest @ ..] => format!("{a} and {} others", rest.len()),
+    }
+}
+
+pub(crate) fn and_alike(note: Option<&str>, others: &[&str]) -> String {
+    let same = format!("The same goes for {}.", names(others));
+    note.map_or(same.clone(), |note| format!("{note} {same}"))
+}
+
+/// What a device is called when there is another of it: "firewall", "switch".
+fn kind(device: &Device) -> String {
+    match &device.device_type {
+        DeviceType::SdwanEdge => "SD-WAN edge".into(),
+        DeviceType::WebFirewall => "web firewall".into(),
+        known => known.label().to_lowercase(),
+    }
+}
+
+/// The devices of a line, the one it is for first, then in the order of the drawing.
+fn first<'l>(line: &'l Line, one: &'l Id) -> Vec<&'l Id> {
+    let own = line.saved.iter().filter(|id| *id == one);
+    own.chain(line.saved.iter().filter(|id| *id != one)).collect()
+}
+
+/// Writes the title, the sentence and the note of a line that has been tried.
+pub(crate) fn tell(sums: &Sums, line: &mut Line) {
+    let name = |id: &Id| sums.name(id);
+    let device = |id: &Id| sums.document.devices.get(id.as_str());
+    let rack = |id: &Id| sums.document.racks.get(id.as_str()).map_or("the rack", |r| r.name.as_str());
+    match &line.change {
+        Change::Link { from, to, ports, .. } => {
+            let beside = |id: &Id| {
+                sums.at(id)
+                    .zip(sums.at(from))
+                    .is_some_and(|(to, from)| sums.edges[from].iter().any(|e| e.to == to))
+            };
+            line.title = match beside(to) {
+                true => format!("A second cable from {} to {}", name(from), name(to)),
+                false => format!("A second link from {} to {}", name(from), name(to)),
+            };
+            line.note = Some(match ports {
+                Some((a, b)) => {
+                    let port = |at: &nexmap_model::PortRef| {
+                        let port = device(&at.device_id).and_then(|d| d.interface(at.iface_id.as_str()));
+                        port.map_or("a port", |p| p.name.as_str()).to_owned()
+                    };
+                    let free = format!(
+                        "Free for it: {} on {} and {} on {}.",
+                        port(a),
+                        name(from),
+                        port(b),
+                        name(to)
+                    );
+                    line.note.take().map_or(free.clone(), |takes| format!("{free} {takes}"))
+                }
+                None => match line.note.take() {
+                    Some(note) => note,
+                    None => "Check first that both have a free port.".into(),
+                },
+            });
+        }
+        Change::Twin(plan) => {
+            let own = device(&plan.device);
+            let what = own.map_or("device".into(), kind);
+            line.title = format!("A second {what} beside {}", name(&plan.device));
+            let to: Vec<&str> = plan.neighbours.iter().map(name).collect();
+            let mut note = format!("Joined to {}, as {} is.", names(&to), name(&plan.device));
+            if own.is_some_and(|d| d.rack_id.is_some()) {
+                note += " It is safest in another rack.";
+            }
+            if let Some(price) = own.and_then(|d| d.price_usd).filter(|p| p.is_finite() && *p > 0.) {
+                note += &format!(" {} is down for ${price:.0}.", name(&plan.device));
+            }
+            line.note = Some(note);
+        }
+        Change::Cords { rack: at, feed, devices } => {
+            line.title = match devices.as_slice() {
+                [one] => format!("Plug the second supply of {} into feed {feed}", name(one)),
+                more => format!(
+                    "Plug the second supplies of {} in {} into feed {feed}",
+                    plural(more.len(), "device"),
+                    rack(at)
+                ),
+            };
+            let power = sums.racks.iter().find(|r| r.rack == *at).map(|r| &r.power);
+            if power.is_some_and(|p| !p.strips.is_empty()) {
+                let free =
+                    if devices.len() == 1 { "There is a free outlet." } else { "There are free outlets." };
+                line.note = Some(free.into());
+            }
+        }
+        Change::Supply { feed, device: one, .. } => {
+            line.title = format!("A second power supply in {}, on feed {feed}", name(one));
+            line.note = Some("It has an empty bay for one.".into());
+        }
+        Change::Strip { rack: at, feed, devices } => {
+            line.title = format!("A power strip on feed {feed} in {}", rack(at));
+            line.note = match devices.as_slice() {
+                [] => Some(format!("The cords for feed {feed} have no outlet yet.")),
+                [one] => Some(format!("The second supply of {} goes in it.", name(one))),
+                more => Some(format!("The second supplies of {} go in it.", plural(more.len(), "device"))),
+            };
+        }
+    }
+    let (today, then) = match &line.trouble {
+        Trouble::Feed(feed) => feed_words(sums, line, *feed),
+        trouble => cut_words(sums, line, trouble),
+    };
+    line.says = format!("Today {today}. With this, {then}.");
+    line.today = format!("{today}.");
+}
+
+/// "Today ACC-2 and 13 others lose the internet if CORE-1 fails. With this, they keep it."
+fn cut_words(sums: &Sums, line: &Line, trouble: &Trouble) -> (String, String) {
+    let (one, many, keep_one, keep_many) = match sums.out {
+        Out::Internet => ("loses the internet", "lose the internet", "keeps it", "keep it"),
+        Out::Edge => ("loses its way out", "lose their way out", "keeps it", "keep it"),
+        Out::Nowhere => ("is cut off", "are cut off", "stays connected", "stay connected"),
+    };
+    let when = match trouble {
+        Trouble::Device(id) => format!("{} fails", sums.name(id)),
+        Trouble::Links(ids) => {
+            let link = ids.first().and_then(|id| sums.document.links.get(id.as_str()));
+            let what = if ids.len() > 1 { "links" } else { "link" };
+            let ends = link
+                .map_or(["one end", "the other"], |l| [&l.source_id, &l.target_id].map(|id| sums.name(id)));
+            let verb = if ids.len() > 1 { "fail" } else { "fails" };
+            match &line.change {
+                Change::Link { from, to, .. } if link.is_some_and(|l| l.touches(from) && l.touches(to)) => {
+                    format!("the one cable to {} is cut", sums.name(to))
+                }
+                _ => format!("the {what} between {} and {} {verb}", ends[0], ends[1]),
+            }
+        }
+        Trouble::Feed(feed) => format!("feed {feed} fails"),
+    };
+    // A second device is for all that hang on the first, and so the numbers say it best.
+    if matches!(line.change, Change::Twin(_)) {
+        let lose = if line.before == 1 { one } else { many };
+        let then = match line.after {
+            0 => "none does".to_owned(),
+            1 => "1 does".to_owned(),
+            n => format!("{n} do"),
+        };
+        return (format!("{} {lose} if {when}", plural(line.before, "device")), then);
+    }
+    let about = line.change.devices().into_iter().next().unwrap_or_default();
+    let saved: Vec<&str> = first(line, &about).into_iter().map(|id| sums.name(id)).collect();
+    let (lose, keep) =
+        if saved.len() == 1 { (one, format!("it {keep_one}")) } else { (many, format!("they {keep_many}")) };
+    (format!("{} {lose} if {when}", names(&saved)), keep)
+}
+
+/// "Today File store goes dark if feed A fails. With this, it stays on."
+fn feed_words(sums: &Sums, line: &Line, feed: Feed) -> (String, String) {
+    let now = &sums.feeds[feed as usize];
+    let dark: Vec<&str> =
+        line.saved.iter().filter(|id| now.dark.contains(*id)).map(|id| sums.name(id)).collect();
+    let cut: Vec<&str> =
+        line.saved.iter().filter(|id| now.cut.contains(*id)).map(|id| sums.name(id)).collect();
+    let goes = if dark.len() == 1 { "goes" } else { "go" };
+    let stay = if dark.len() == 1 { "it stays on" } else { "they stay on" };
+    if cut.is_empty() {
+        return (format!("{} {goes} dark if feed {feed} fails", names(&dark)), stay.into());
+    }
+    let lose = match (sums.out, cut.len()) {
+        (Out::Internet, 1) => "loses the internet with it",
+        (Out::Internet, _) => "lose the internet with it",
+        (Out::Edge, 1) => "loses its way out with it",
+        (Out::Edge, _) => "lose their way out with it",
+        (Out::Nowhere, 1) => "is cut off with it",
+        (Out::Nowhere, _) => "are cut off with it",
+    };
+    let today = format!("{} {goes} dark if feed {feed} fails, and {} {lose}", names(&dark), names(&cut));
+    (today, "all of them keep going".into())
+}
+
+/// The whole answer, with what is worth knowing beside the lines, or why there are none.
+pub(crate) fn advice(sums: &Sums, scope: Scope, lines: Vec<Line>) -> Advice {
+    let mut notes = Vec::new();
+    if scope == Scope::Racks {
+        power_notes(sums, lines.is_empty(), &mut notes);
+        return Advice { lines, notes };
+    }
+    if lines.is_empty() {
+        notes.push(nothing(sums));
+        power_notes(sums, false, &mut notes);
+        return Advice { lines, notes };
+    }
+    let switch =
+        |id: &Id| sums.document.devices.get(id.as_str()).is_some_and(|d| d.device_type == DeviceType::Switch);
+    if lines.iter().any(|l| matches!(&l.change, Change::Link { from, to, .. } if switch(from) && switch(to)))
+    {
+        notes.push(
+            "A second way between two switches makes a loop. Switches that are managed cope with that, if spanning tree is on."
+                .into(),
+        );
+    }
+    if lines.iter().any(|l| l.cost == Cost::Device) && sums.joined().count() <= SMALL {
+        notes.push(
+            "Most small networks hang on a box or two, and that is fine. A second one is for what must not stop."
+                .into(),
+        );
+    }
+    if let Some(provider) = only_provider(sums) {
+        notes.push(format!(
+            "All of it still hangs on {}. A second provider is a contract and nothing to draw, so it is not in the list.",
+            display_name(provider)
+        ));
+    }
+    power_notes(sums, false, &mut notes);
+    Advice { lines, notes }
+}
+
+/// What the racks leave open.
+fn power_notes(sums: &Sums, alone: bool, notes: &mut Vec<String>) {
+    let lost: std::collections::BTreeSet<&Id> = sums.feeds.iter().flat_map(|f| &f.dark).collect();
+    if lost.is_empty() {
+        if alone {
+            notes.push("Nothing goes dark here, whichever feed fails. There is nothing to add.".into());
+        }
+        return;
+    }
+    let unknown = lost
+        .iter()
+        .filter_map(|id| sums.document.devices.get(id.as_str()))
+        .filter(|d| !says_its_supplies(d))
+        .count();
+    if alone {
+        let (goes, their) = if lost.len() == 1 { ("goes", "its") } else { ("go", "their") };
+        notes.push(format!(
+            "{} {goes} dark if {their} feed fails, and no single change helps that. Only gear with two power supplies stays on.",
+            plural(lost.len(), "device")
+        ));
+    }
+    if unknown > 0 {
+        let (say, one) = if unknown == 1 { ("does", "it has") } else { ("do", "one of them has") };
+        notes.push(format!(
+            "{} {say} not say how many power supplies there are. If {one} two, choose A and B under Power.",
+            plural(unknown, "device")
+        ));
+    }
+}
+
+/// Why nothing would help, in a sentence.
+fn nothing(sums: &Sums) -> String {
+    if sums.joined().next().is_none() && !sums.document.racks.is_empty() {
+        let mut notes = Vec::new();
+        power_notes(sums, true, &mut notes);
+        return notes.join(" ");
+    }
+    if sums.joined().next().is_none() {
+        return "Nothing is connected yet, so nothing hangs on anything.".into();
+    }
+    if is_home(sums) {
+        return "Nothing needs adding. One router is normal at home, and a second one rarely pays.".into();
+    }
+    let ours = |i: usize| !is_theirs(&sums.devices[i].device_type);
+    let single = sums.base.devices.iter().enumerate().any(|(i, loss)| loss.devices > 0 && ours(i));
+    match only_provider(sums) {
+        _ if single => {
+            "Nothing single would make this safer. What still hangs on one device has one cable by nature, such as a computer, a printer or a camera."
+                .into()
+        }
+        Some(provider) => format!(
+            "Nothing single would make this safer. Only {} is there once, and a second provider is a contract and nothing to draw.",
+            display_name(provider)
+        ),
+        None => "Nothing would make this safer. Whatever single device fails, the others stay connected.".into(),
+    }
+}
