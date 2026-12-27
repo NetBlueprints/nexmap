@@ -564,13 +564,72 @@ fn what_is_written_from_the_export_window_stands_on_the_sheet() {
     assert!(words.contains(&"3".to_owned()) && words.contains(&"devices".to_owned()), "{words:?}");
 }
 
-/// Every text on the first page.
-fn written_on(made: &Made) -> Vec<String> {
-    let texts = made.sheet.pages[0].marks.iter().filter_map(|m| match &m.shape {
+/// The export window says that it is on it, so it is, on the first page and whatever the size.
+#[test]
+fn what_the_export_window_promises_is_on_the_pages_of_every_size() {
+    let (mut one, mut many, mut faults) = (0, 0, Vec::new());
+    for (name, make) in nexmap_running::sizes::ALL {
+        let mut document = make();
+        let Some((id, _)) = super::help(&document) else { continue };
+        super::write_help(&mut document, &id, "Restart the blue box, then call Marie");
+        assert_eq!(super::help(&document), Some((id, true)), "{name}");
+        for paper in [Paper::A3, Paper::A4, Paper::Letter] {
+            for addresses in [true, false] {
+                let options =
+                    SheetOptions { paper, addresses, author: "Robin".into(), ..SheetOptions::default() };
+                let made = super::made(&document, &options);
+                let pages: Vec<Vec<String>> = made.sheet.pages.iter().map(texts_of).collect();
+                let count = pages.len();
+                (one, many) = (one + usize::from(count == 1), many + usize::from(count > 1));
+                let mut need = |good: bool, what: &str| {
+                    if !good {
+                        faults
+                            .push(format!("{name} {paper:?}, addresses {addresses}, {count} pages: {what}"));
+                    }
+                };
+                let first = pages[0].join(" ");
+                need(first.contains("IF SOMETHING GOES WRONG"), "the heading");
+                need(first.contains("Restart the blue box, then call Marie"), "what to do");
+                let all: String = pages.concat().join(" ");
+                need(all.matches("Restart the blue box").count() == 1, "it stands there once");
+                need(pages.iter().all(|p| p.iter().any(|t| t.contains("Robin"))), "who made it");
+                let last = format!("Page {count} of {count}");
+                need(count == 1 || pages[count - 1].contains(&last), "the number of pages");
+                let listed = document.devices.iter().filter_map(|d| d.management_ip.as_deref());
+                let listed = listed.filter(|a| parse_host(a).is_some()).count();
+                need(
+                    !addresses || listed == 0 || all.to_uppercase().contains("FIND AN ADDRESS"),
+                    "the addresses",
+                );
+            }
+        }
+    }
+    assert!(faults.is_empty(), "{} faults:\n{}", faults.len(), faults.join("\n"));
+    assert!(one > 5 && many > 5, "{one} of one page and {many} of more");
+}
+
+#[test]
+fn a_note_that_stands_nowhere_else_is_not_taken_from_its_device() {
+    use nexmap_model::DeviceType;
+    let kinds = [(DeviceType::Isp, "Internet"), (DeviceType::Router, "box"), (DeviceType::Switch, "sw")];
+    let mut document = joined(&kinds, &[("Internet", "box"), ("box", "sw")]);
+    document.devices.update("box", |d| d.notes = Some("If it hangs, restart it".into()));
+    document.devices.update("sw", |d| d.notes = Some("When in doubt, ask Marie".into()));
+    let words = written_on(&laid(&document, Paper::A4)).join(" ");
+    assert!(words.contains("If it hangs") && words.contains("When in doubt"), "{words}");
+}
+
+fn texts_of(page: &PageOf) -> Vec<String> {
+    let texts = page.marks.iter().filter_map(|m| match &m.shape {
         Shape::Text { text, .. } => Some(text.to_string()),
         _ => None,
     });
     texts.collect()
+}
+
+/// Every text on the first page.
+fn written_on(made: &Made) -> Vec<String> {
+    texts_of(&made.sheet.pages[0])
 }
 
 #[test]

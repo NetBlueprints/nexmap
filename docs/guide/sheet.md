@@ -28,7 +28,7 @@ If the sheet lacks something, add it to the design. The details of a machine hav
 
 ## If something goes wrong
 
-At the left the sheet says **If something goes wrong**: what the notes of your router and of the battery (UPS) say to do. If they say nothing, an empty line asks for it. Click it and write what to do and whom to call, such as "Restart the box, wait five minutes, then call the shop on the corner". It is left out where the page has no room for it. You can write it in the export window too, beside the sheet, before you print it.
+At the left the sheet says **If something goes wrong**: what the notes of your router and of the battery (UPS) say to do. If they say nothing, an empty line asks for it. Click it and write what to do and whom to call, such as "Restart the box, wait five minutes, then call the shop on the corner". What you have written is always on the first page, however many there are. The empty line is left out where the page has no room for it. You can write it in the export window too, beside the sheet, before you print it.
 
 ## A design from a template
 

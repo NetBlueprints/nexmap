@@ -1123,8 +1123,8 @@ impl<'a> Lay<'a> {
         }
         let all = self.addresses();
         let legend = self.legend(260.);
-        let has_left = !f.ways.is_empty() || !all.is_empty();
-        self.help_told = has_left && !self.what_to_do().1.is_empty();
+        self.help_told = !self.what_to_do().1.is_empty();
+        let has_left = !f.ways.is_empty() || !all.is_empty() || self.help_told;
         let left = if !has_left {
             0.
         } else if w < 700. {
@@ -1199,6 +1199,9 @@ impl<'a> Lay<'a> {
                 let h = written.h;
                 page.put(written, MARGIN, y);
                 y += h + 10.;
+                if y > bottom {
+                    return None;
+                }
             }
             let read = if legend.h > 0. { legend.h + 22. } else { 0. };
             let room = bottom - y - read - 24.;
@@ -1241,8 +1244,9 @@ impl<'a> Lay<'a> {
 
     /// The notes of a thing, without what stands under "If something goes wrong".
     pub(super) fn notes(&self, gear: usize) -> impl Iterator<Item = &'a str> + use<'a> {
-        let told = self.help_told;
-        self.f.gear[gear].notes.iter().map(String::as_str).filter(move |n| !told || !is_help(n))
+        let told = if self.help_told { self.what_to_do().1 } else { Vec::new() };
+        let notes = self.f.gear[gear].notes.iter().map(String::as_str);
+        notes.filter(move |n| !told.contains(&(gear, *n)))
     }
 
     /// The things whose notes say what to do, the way in first, and what they say.
@@ -1264,7 +1268,7 @@ impl<'a> Lay<'a> {
         for (g, note) in &said {
             let note = note.strip_prefix(IF_WRONG).map_or(*note, str::trim);
             let words = if said.len() > 1 { format!("{}: {note}", f.gear[*g].name) } else { note.to_owned() };
-            y += b.lines((0., y), &words, w, 4, BODY, None) + 2.;
+            y += b.lines((0., y), &words, w, 12, BODY, None) + 2.;
         }
         if said.is_empty() {
             b.text(0., y, "What to do, and whom to call:", w, QUIET, None);
@@ -2255,7 +2259,9 @@ impl Lay<'_> {
             page.put(nets, MARGIN, y);
             y += high + 14.;
         }
-        let left = if f.ways.is_empty() { 0. } else { 266. };
+        // What somebody has written for a bad day is on the first page, whatever else has no room.
+        self.help_told = !self.what_to_do().1.is_empty();
+        let left = if f.ways.is_empty() && !self.help_told { 0. } else { 266. };
         let gap = if left > 0. { 18. } else { 0. };
         let (x, main) = (MARGIN + left + gap, inner - left - gap);
         // The backbone: whatever leads to something that leads on, and every beginning.
@@ -2287,10 +2293,23 @@ impl Lay<'_> {
         let beside = made.first().map_or(0., |b| b.1.h.min(170.));
         let top = y;
         let mut left_end = top;
+        let mut help = self.help(left);
         if left > 0. {
-            let way = self.way_in(left, beside, gap);
-            left_end = top + way.h + 12.;
-            page.put(way, MARGIN, top - 2.);
+            if !f.ways.is_empty() {
+                let way = self.way_in(left, beside, gap);
+                left_end = top + way.h + 12.;
+                page.put(way, MARGIN, top - 2.);
+            }
+            if self.help_told {
+                let written = std::mem::replace(&mut help, Block::sized(left, 0.));
+                if left_end > top {
+                    page.rule(MARGIN, left_end - 4., left);
+                    left_end += 8.;
+                }
+                let high = written.h;
+                page.put(written, MARGIN, left_end);
+                left_end += high + 10.;
+            }
             let outsiders = self.outsiders(left);
             if outsiders.h > 0. && left_end + outsiders.h < bottom {
                 let high = outsiders.h;
@@ -2337,6 +2356,13 @@ impl Lay<'_> {
             let high = block.h;
             page.put(block, x, y);
             y += high + GAP;
+        }
+        // The empty lines, beside what is there anyway.
+        if left > 0. && help.h > 0. && left_end + help.h + 10. <= y {
+            page.rule(MARGIN, left_end - 4., left);
+            let high = help.h;
+            page.put(help, MARGIN, left_end + 8.);
+            left_end += high + 18.;
         }
         // Under both columns, or under the right one alone where the left is much longer.
         let aside = left > 0. && left_end > y + 90.;
