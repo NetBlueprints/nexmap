@@ -38,6 +38,10 @@ pub fn lay(design: &Design, page: (f32, f32)) -> Sheet {
         let mut sheet = Sheet::default();
         let (mut x, mut deepest) = (0., 0f32);
         for (n, own) in columns.iter().enumerate() {
+            // A heading over nothing says nothing.
+            if own.is_empty() {
+                continue;
+            }
             let wide = WIDTHS[n];
             let mut own = own.clone();
             if matches!(n, 1 | 2) {
@@ -77,7 +81,7 @@ pub fn lay(design: &Design, page: (f32, f32)) -> Sheet {
             sheet.titles.push((names[n].into(), [from, 6.], x + wide - from));
             x += wide + GAP;
         }
-        sheet.size = (x - GAP, deepest);
+        sheet.size = ((x - GAP).max(WIDE), deepest.max(ROW));
         let scale = (page.0 / sheet.size.0).min(page.1 / sheet.size.1);
         if best.as_ref().is_none_or(|b| scale > b.0) {
             best = Some((scale, sheet));

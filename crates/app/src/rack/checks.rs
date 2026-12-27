@@ -13,7 +13,8 @@ use gpui_kit::{
 use nexmap_library::{Task, VersionReason};
 use nexmap_model::Id;
 use nexmap_rack::{
-    health::{Band, Health},
+    RackReport,
+    health::Band,
     placement::Slot,
     suggestions::{self, Severity, Suggestion, apply_safe_fixes},
 };
@@ -51,7 +52,19 @@ fn severity(severity: Severity) -> (Tone, &'static str) {
 
 impl RackDesigner {
     /// The score, and what it is made of.
-    pub(super) fn render_health(&self, health: &Health, cx: &App) -> Div {
+    pub(super) fn render_health(&self, report: &RackReport, cx: &App) -> Div {
+        let health = &report.health;
+        // A hundred for nothing at all is no praise.
+        if report.budget.used == 0 {
+            let words = "There is nothing in this rack yet, so there is nothing to judge.";
+            return section("Health", cx).child(
+                div()
+                    .debug_selector(|| "rack-health-none".into())
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(words),
+            );
+        }
         let tone_now = tone(health.band());
         section("Health", cx)
             .child(
@@ -113,7 +126,7 @@ impl RackDesigner {
             out = out.child(section("Tasks", cx).children(tasks));
         }
         if let Some(report) = report {
-            out = out.child(self.render_health(&report.health, cx));
+            out = out.child(self.render_health(report, cx));
         }
         out = out.child(
             div()

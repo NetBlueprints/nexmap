@@ -795,7 +795,7 @@ impl RackDesigner {
                         cx,
                     )),
             );
-            page = page.child(self.render_health(&report.health, cx));
+            page = page.child(self.render_health(report, cx));
         }
         page.child(self.render_whereabouts(id, cx))
             .child(

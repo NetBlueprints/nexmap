@@ -33,6 +33,24 @@ fn device(document: &Document, name: &str) -> Id {
 }
 
 #[test]
+fn a_column_with_nothing_in_it_has_no_heading() {
+    let names = |document: &Document| -> Vec<String> {
+        let sheet = lay(&Design::new(document), Arranged::ByNeed, PAGE);
+        sheet.titles.iter().map(|t| t.0.to_string()).collect()
+    };
+    assert_eq!(names(&examples::home()).len(), 5);
+    let mut document = Document::new("Two");
+    let layer = document.layers.at(0).unwrap().id.clone();
+    let host = Device::new(DeviceType::Server, 0., 0., layer);
+    let mut service = Service::new("Films");
+    service.runs_on = vec![Target::device(host.id.clone())];
+    document.devices.insert(host);
+    document.services.insert(service);
+    assert_eq!(names(&document), ["What that needs", "Where it runs", "Power"]);
+    assert!(names(&Document::new("Nothing")).is_empty());
+}
+
+#[test]
 fn everything_has_one_place_and_nothing_lies_over_another() {
     let designs = [examples::home(), examples::office(), examples::large(200, 600), examples::bare(), {
         let mut empty = Document::new("Empty");

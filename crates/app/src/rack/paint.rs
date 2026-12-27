@@ -1427,8 +1427,8 @@ fn labels(
         let text = text + &notes;
         pen.text(&text, foot + point(px(0.), px(36.)), line);
     }
-    if wide < 48. {
-        // Those of neighbours would run into each other.
+    if wide < 48. || report.budget.used == 0 {
+        // Those of neighbours would run into each other, and an empty rack has none.
         return;
     }
     // Health as signal strength, with the number beside it.
