@@ -1124,7 +1124,7 @@ impl Lay<'_> {
         let here = if self.brief {
             0
         } else {
-            own.up.as_ref().and_then(|u| self.page_of.get(&u.0)).copied().unwrap_or(0)
+            own.up.as_ref().and_then(|u| self.page_of.get(&u.0)).copied().unwrap_or(self.over)
         };
         let to = match self.page_of.get(&gear) {
             Some(page) if *page != here => format!("\u{2192} page {}", page + 1),

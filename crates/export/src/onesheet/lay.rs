@@ -58,6 +58,10 @@ pub struct Lay<'a> {
     elsewhere_told: bool,
     /// What to do when something goes wrong has a place of its own on this page.
     help_told: bool,
+    /// It goes across the page, over everything else.
+    help_wide: bool,
+    /// The page with the overview, which is the first unless that is full of what to do.
+    pub over: usize,
     bands: HashSet<usize>,
     /// Hosts may take several rows, so that more of what hangs there is told one by one.
     pub spread: bool,
@@ -143,6 +147,8 @@ impl<'a> Lay<'a> {
             told: false,
             elsewhere_told: false,
             help_told: false,
+            help_wide: false,
+            over: 0,
             bands: f.bands.iter().copied().collect(),
             doors: doors(f),
             spread: false,
@@ -1121,10 +1127,19 @@ impl<'a> Lay<'a> {
             let h = nets.h;
             page.put(nets, MARGIN, y - h - 14.);
         }
+        self.help_told = !self.what_to_do().1.is_empty();
+        if self.help_wide {
+            let (made, rest) = self.help_across(0, (inner, bottom - y), 1);
+            if !self.help_told || rest.is_some() {
+                return None;
+            }
+            let high = made.h;
+            page.put(made, MARGIN, y);
+            y += high + 10.;
+        }
         let all = self.addresses();
         let legend = self.legend(260.);
-        self.help_told = !self.what_to_do().1.is_empty();
-        let has_left = !f.ways.is_empty() || !all.is_empty() || self.help_told;
+        let has_left = !f.ways.is_empty() || !all.is_empty() || self.help_told && !self.help_wide;
         let left = if !has_left {
             0.
         } else if w < 700. {
@@ -1190,7 +1205,7 @@ impl<'a> Lay<'a> {
             }
             let mut help = self.help(left);
             // What somebody has written for a bad day comes before any list.
-            if self.help_told {
+            if self.help_told && !self.help_wide {
                 if y > top {
                     page.rule(MARGIN, y - 4., left);
                     y += 8.;
@@ -1199,7 +1214,10 @@ impl<'a> Lay<'a> {
                 let h = written.h;
                 page.put(written, MARGIN, y);
                 y += h + 10.;
-                if y > bottom {
+                // However long it is, there is room for where the addresses are and how to read it.
+                let least =
+                    if all.is_empty() { 0. } else { 46. } + if legend.h > 0. { legend.h + 10. } else { 0. };
+                if y + least > bottom {
                     return None;
                 }
             }
@@ -1231,7 +1249,7 @@ impl<'a> Lay<'a> {
                 y += h + 8.;
             }
             // The empty lines: where there is room to spare, and never at the cost of anything else.
-            if help.h > 0. && y + help.h + 16. < bottom {
+            if help.h > 0. && !self.help_told && y + help.h + 16. < bottom {
                 if y > top {
                     page.rule(MARGIN, y - 2., left);
                     y += 10.;
@@ -1244,9 +1262,10 @@ impl<'a> Lay<'a> {
 
     /// The notes of a thing, without what stands under "If something goes wrong".
     pub(super) fn notes(&self, gear: usize) -> impl Iterator<Item = &'a str> + use<'a> {
-        let told = if self.help_told { self.what_to_do().1 } else { Vec::new() };
-        let notes = self.f.gear[gear].notes.iter().map(String::as_str);
-        notes.filter(move |n| !told.contains(&(gear, *n)))
+        let own = &self.f.gear[gear];
+        let is_told = self.help_told && self.what_to_do().1.iter().any(|(g, _)| *g == gear);
+        let before = own.help.as_ref().filter(|_| is_told).map_or(usize::MAX, |h| h.0);
+        own.notes.iter().take(before).map(String::as_str)
     }
 
     /// The things whose notes say what to do, the way in first, and what they say.
@@ -1254,33 +1273,103 @@ impl<'a> Lay<'a> {
         what_to_do(self.f)
     }
 
-    /// What to do and whom to call, out of the notes of the way in and of the batteries. While
-    /// nobody has written it, two lines to write on, with the mouse or with a pen.
-    fn help(&self, w: f64) -> Block {
-        let f = self.f;
-        let mut b = Block::sized(w, 0.);
+    /// What somebody has written for a bad day, in lines as wide as this. All of it: whoever
+    /// stands before it then has nothing else.
+    fn help_lines(&self, w: f64) -> Vec<String> {
+        let said = self.what_to_do().1;
+        let mut out = Vec::new();
+        for (g, words) in &said {
+            let words = words.strip_prefix(IF_WRONG).map_or(*words, str::trim);
+            let words = match said.len() {
+                1 => words.to_owned(),
+                _ => format!("{}: {words}", self.f.gear[*g].name),
+            };
+            out.extend(words.lines().flat_map(|line| broken(line, w, usize::MAX, BODY)));
+        }
+        out
+    }
+
+    /// Where it is written, by pressing it.
+    fn help_spot(&self, b: &mut Block) {
         let (first, said) = self.what_to_do();
         // Pressing it opens the notes that say something already.
         let first = said.first().map(|(g, _)| *g).or(first);
-        let Some(thing) = first.and_then(|g| f.gear[g].thing) else { return b };
+        if let Some(thing) = first.and_then(|g| self.f.gear[g].thing) {
+            let words = "If something goes wrong: what to do, and whom to call. Press to write it.";
+            b.spot(rect(0., 0., b.w, b.h - 4.), What::Help(thing), words);
+        }
+    }
+
+    /// What to do and whom to call, out of the notes of the way in and of the batteries. While
+    /// nobody has written it, two lines to write on, with the mouse or with a pen.
+    fn help(&self, w: f64) -> Block {
+        let mut b = Block::sized(w, 0.);
+        let (first, said) = self.what_to_do();
+        if first.is_none() {
+            return b;
+        }
         b.eyebrow(0., 9., "If something goes wrong", w);
         let mut y = 26.;
-        for (g, note) in &said {
-            let note = note.strip_prefix(IF_WRONG).map_or(*note, str::trim);
-            let words = if said.len() > 1 { format!("{}: {note}", f.gear[*g].name) } else { note.to_owned() };
-            y += b.lines((0., y), &words, w, 12, BODY, None) + 2.;
+        // A hair more room than they were broken for, so that none is found too wide.
+        for line in self.help_lines(w) {
+            b.text(0., y, &line, w + 1., BODY, None);
+            y += BODY.step();
         }
+        y += 2.;
         if said.is_empty() {
-            b.text(0., y, "What to do, and whom to call:", w, QUIET, None);
+            b.text(0., y - 2., "What to do, and whom to call:", w, QUIET, None);
             for n in 1..=2 {
-                b.rule(0., y + 18. * f64::from(n), w);
+                b.rule(0., y - 2. + 18. * f64::from(n), w);
             }
-            y += 42.;
+            y += 40.;
         }
         b.h = y;
-        let words = "If something goes wrong: what to do, and whom to call. Press to write it.";
-        b.spot(rect(0., 0., w, y - 4.), What::Help(thing), words);
+        self.help_spot(&mut b);
         b
+    }
+
+    /// The same across the page in columns, from this line on and in so much room. Says at
+    /// which line the rest begins when that is not all, and on it that there is more.
+    fn help_across(&self, from: usize, (w, room): (f64, f64), next: usize) -> (Block, Option<usize>) {
+        const APART: f64 = 26.;
+        let columns = ((w + APART) / (300. + APART)).floor().max(1.);
+        let cw = (w + APART) / columns - APART;
+        let columns = columns as usize;
+        let lines = self.help_lines(cw);
+        let left = lines.len().saturating_sub(from);
+        let most = ((room - 30.) / BODY.step()).floor().max(2.) as usize;
+        let is_all = left <= most * columns;
+        let rows = if is_all { left.div_ceil(columns) } else { most - 1 }.max(1);
+        let mut b = Block::sized(w, 0.);
+        b.eyebrow(0., 9., "If something goes wrong", w);
+        for (n, line) in lines.iter().skip(from).take(rows * columns).enumerate() {
+            let (x, y) = ((n / rows) as f64 * (cw + APART), (n % rows) as f64 * BODY.step());
+            b.text(x, 26. + y, line, cw + 1., BODY, None);
+        }
+        let mut y = 26. + rows as f64 * BODY.step();
+        if !is_all {
+            let words = format!("This goes on on page {}.", next + 1);
+            b.text_end(w, y, &words, w, NAME, None);
+            y += BODY.step();
+        }
+        b.h = y + 2.;
+        self.help_spot(&mut b);
+        (b, (!is_all).then_some(from + rows * columns))
+    }
+
+    /// Pages of nothing else, where it is longer than what is on the page that was made before.
+    fn help_pages(&self, mut from: Option<usize>, (w, h): (f64, f64), o: &SheetOptions) -> Vec<Block> {
+        let inner = w - 2. * MARGIN;
+        let mut out = Vec::new();
+        while let Some(at) = from {
+            let (made, rest) = self.help_across(at, (inner, h - MARGIN - FOOT - TOP), out.len() + 2);
+            let mut page = Block::sized(w, h);
+            self.page_head(&mut page, "What to do, continued", inner, o);
+            page.put(made, MARGIN, TOP);
+            out.push(page);
+            from = rest;
+        }
+        out
     }
 
     /// What runs on the internet, and what nobody has given a machine.
@@ -1674,7 +1763,7 @@ impl Lay<'_> {
             tiles = self.tiles_of(&drafts, &titles, shown.0);
             index = (joined || !list.is_empty()).then_some(shown.0 + drafts.len() - usize::from(joined));
             self.page_of.clear();
-            self.page_of.extend(self.whole.iter().map(|h| (*h, 0)));
+            self.page_of.extend(self.whole.iter().map(|h| (*h, self.over)));
             for (n, draft) in drafts.iter().enumerate() {
                 self.page_of.extend(draft.hosts.iter().map(|h| (*h, shown.0 + n)));
             }
@@ -2261,7 +2350,22 @@ impl Lay<'_> {
         }
         // What somebody has written for a bad day is on the first page, whatever else has no room.
         self.help_told = !self.what_to_do().1.is_empty();
-        let left = if f.ways.is_empty() && !self.help_told { 0. } else { 266. };
+        let mut left = if f.ways.is_empty() && !self.help_told { 0. } else { 266. };
+        // More than there is room for beside the rest has a page to itself, and more yet several.
+        let ways: f64 = f.ways.iter().map(|w| w.chain.len() as f64 * 60. + 26.).sum();
+        let mut before = Vec::new();
+        if self.help_told && y + ways + self.help(left).h + 30. > bottom {
+            let (made, rest) = self.help_across(0, (inner, bottom - y), 1);
+            page.put(made, MARGIN, y);
+            before.push(std::mem::replace(&mut page, Block::sized(w, h)));
+            before.extend(self.help_pages(rest, (w, h), o));
+            self.page_head(&mut page, "How it hangs together", inner, o);
+            y = TOP;
+            if f.ways.is_empty() {
+                left = 0.;
+            }
+        }
+        self.over = before.len();
         let gap = if left > 0. { 18. } else { 0. };
         let (x, main) = (MARGIN + left + gap, inner - left - gap);
         // The backbone: whatever leads to something that leads on, and every beginning.
@@ -2300,7 +2404,7 @@ impl Lay<'_> {
                 left_end = top + way.h + 12.;
                 page.put(way, MARGIN, top - 2.);
             }
-            if self.help_told {
+            if self.help_told && before.is_empty() {
                 let written = std::mem::replace(&mut help, Block::sized(left, 0.));
                 if left_end > top {
                     page.rule(MARGIN, left_end - 4., left);
@@ -2358,7 +2462,7 @@ impl Lay<'_> {
             y += high + GAP;
         }
         // The empty lines, beside what is there anyway.
-        if left > 0. && help.h > 0. && left_end + help.h + 10. <= y {
+        if left > 0. && help.h > 0. && !self.help_told && left_end + help.h + 10. <= y {
             page.rule(MARGIN, left_end - 4., left);
             let high = help.h;
             page.put(help, MARGIN, left_end + 8.);
@@ -2409,7 +2513,8 @@ impl Lay<'_> {
                 page.put(stops, x, y);
             }
         }
-        First { pages, full }
+        before.append(&mut pages);
+        First { pages: before, full }
     }
 
     /// The same as a list over as many pages as it takes.
@@ -2464,41 +2569,8 @@ pub(super) fn what_to_do(f: &Facts) -> (Option<usize>, Vec<(usize, &str)>) {
             all.push(g);
         }
     }
-    let notes = |g: &usize| {
-        let g = *g;
-        f.gear[g].notes.iter().filter(|n| is_help(n)).map(move |n| (g, n.as_str()))
-    };
-    (all.first().copied(), all.iter().flat_map(notes).take(4).collect())
-}
-
-/// Whether a note says what to do, and not only what something is.
-fn is_help(note: &str) -> bool {
-    const WORDS: &[&str] = &[
-        "call",
-        "ring",
-        "phone",
-        "unplug",
-        "restart",
-        "reboot",
-        "gone",
-        "if",
-        "when",
-        "help",
-        "support",
-        "contact",
-        "ask",
-        "then",
-        "hotline",
-        "emergency",
-        "first",
-    ];
-    let words: Vec<String> =
-        note.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect();
-    // A telephone number is there to be called: "Marie, 0800 000 111".
-    let digits = |n: &str| n.chars().filter(char::is_ascii_digit).count();
-    let number =
-        note.split(|c: char| !c.is_ascii_digit() && !" +-/()".contains(c)).any(|part| digits(part) >= 7);
-    number || words.len() > 2 && words.iter().filter(|w| WORDS.contains(&w.as_str())).count() > 0
+    let notes = |g: &usize| Some((*g, f.gear[*g].help.as_ref()?.1.as_str()));
+    (all.first().copied(), all.iter().filter_map(notes).take(4).collect())
 }
 
 /// "14 services stop and 20 devices are cut off"
@@ -2518,7 +2590,12 @@ pub fn lay(f: &Facts, paper: (f64, f64), o: &SheetOptions, tolls: &Tolls, logo: 
     let mut found: Option<(Block, bool, f64)> = None;
     if f.gear.len() < 400 {
         let at = |lay: &mut Lay, scale: f64, way: (Pairs, Dense)| {
-            let made = lay.single((paper.0 / scale, paper.1 / scale), o, tolls, way);
+            let mut made = None;
+            // Beside the rest, and across the page when it is too long for that.
+            for wide in [false, true] {
+                lay.help_wide = wide;
+                made = made.or_else(|| lay.single((paper.0 / scale, paper.1 / scale), o, tolls, way));
+            }
             made.map(|(block, fits)| (block, fits, scale))
         };
         // With all that is known of each service, or with a line for it, before there is more

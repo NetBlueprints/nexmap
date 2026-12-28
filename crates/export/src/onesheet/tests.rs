@@ -17,7 +17,13 @@ fn draw_every_size() {
     let only = std::env::var("ONLY").unwrap_or_default();
     for (name, make) in nexmap_running::sizes::ALL {
         if name.contains(&only) {
-            draw_to(&make(), &folder, name);
+            let mut document = make();
+            // With a note of so many letters for a bad day.
+            let letters = std::env::var("NOTE").ok().and_then(|n| n.parse().ok());
+            if let (Some(letters), Some((id, _))) = (letters, super::help(&document)) {
+                document.devices.update(id.as_str(), |d| d.notes = Some(long_note(letters)));
+            }
+            draw_to(&document, &folder, name);
         }
     }
 }
@@ -76,38 +82,43 @@ fn meet(a: &Rect, b: &Rect, by: f64) -> bool {
         && b.y + b.height > a.y + by
 }
 
+/// Words that lie on others or leave the page.
+fn misplaced(name: &str, made: &Made, faults: &mut Vec<String>) {
+    let paper = made.options.paper;
+    for (n, page) in made.sheet.pages.iter().enumerate() {
+        let (w, h) = (made.sheet.size.0 / page.scale, made.sheet.size.1 / page.scale);
+        let mut all: Vec<(Rect, &str)> = page
+            .marks
+            .iter()
+            .filter_map(|m| match &m.shape {
+                Shape::Text { text, .. } => Some((room_of(&m.shape)?, text.as_str())),
+                _ => None,
+            })
+            .collect();
+        for (room, text) in &all {
+            let whole = room.x >= 0. && room.x + room.width <= w && room.y >= 0. && room.y + room.height <= h;
+            if !whole {
+                faults.push(format!("{name} {paper:?} page {}: “{text}” leaves the page", n + 1));
+            }
+        }
+        all.sort_by(|a, b| a.0.y.total_cmp(&b.0.y));
+        for (i, (a, first)) in all.iter().enumerate() {
+            for (b, second) in all[i + 1..].iter().take_while(|(b, _)| b.y < a.y + a.height) {
+                if meet(a, b, 0.8) {
+                    faults.push(format!("{name} {paper:?} page {}: “{first}” and “{second}”", n + 1));
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn no_words_lie_on_others_and_none_leave_the_page_in_any_size() {
     let mut faults = Vec::new();
     for (name, make) in nexmap_running::sizes::ALL {
         for paper in PAPERS {
             let made = laid(&make(), paper);
-            for (n, page) in made.sheet.pages.iter().enumerate() {
-                let (w, h) = (made.sheet.size.0 / page.scale, made.sheet.size.1 / page.scale);
-                let mut all: Vec<(Rect, &str)> = page
-                    .marks
-                    .iter()
-                    .filter_map(|m| match &m.shape {
-                        Shape::Text { text, .. } => Some((room_of(&m.shape)?, text.as_str())),
-                        _ => None,
-                    })
-                    .collect();
-                for (room, text) in &all {
-                    let whole =
-                        room.x >= 0. && room.x + room.width <= w && room.y >= 0. && room.y + room.height <= h;
-                    if !whole {
-                        faults.push(format!("{name} {paper:?} page {}: “{text}” leaves the page", n + 1));
-                    }
-                }
-                all.sort_by(|a, b| a.0.y.total_cmp(&b.0.y));
-                for (i, (a, first)) in all.iter().enumerate() {
-                    for (b, second) in all[i + 1..].iter().take_while(|(b, _)| b.y < a.y + a.height) {
-                        if meet(a, b, 0.8) {
-                            faults.push(format!("{name} {paper:?} page {}: “{first}” and “{second}”", n + 1));
-                        }
-                    }
-                }
-            }
+            misplaced(name, &made, &mut faults);
         }
     }
     assert!(faults.is_empty(), "{} faults:\n{}", faults.len(), faults[..faults.len().min(60)].join("\n"));
@@ -730,4 +741,78 @@ fn what_is_on_a_battery_is_the_same_on_the_sheet_as_in_the_racks() {
     assert!(rows.len() == 1 && rows[0].starts_with("0.20 kW"), "{rows:?}");
     assert!(!words.contains(nothing) && words.contains("box, sw"), "{words}");
     assert!(words.contains("are on a UPS 2"), "{words}");
+}
+
+/// Words that are each unlike the others, so that none can be missing unseen.
+fn long_note(letters: usize) -> String {
+    let mut out = String::from("If the internet is gone, call Ines, 0555 0100, or Piotr.");
+    for n in 0.. {
+        if out.chars().count() >= letters {
+            break;
+        }
+        out += &match n {
+            4 => format!(" {}", "Donaudampfschifffahrt".repeat(6)),
+            n if n % 9 == 8 => format!("\nStep {n}: "),
+            n => format!(" word{n}"),
+        };
+    }
+    out.chars().take(letters).collect::<String>().trim().to_owned()
+}
+
+#[test]
+fn a_note_for_a_bad_day_is_printed_to_the_last_letter() {
+    let (mut faults, mut on_more) = (Vec::new(), 0);
+    for (name, make) in nexmap_running::sizes::ALL {
+        let bare = make();
+        let Some((id, _)) = super::help(&bare) else { continue };
+        for letters in [60, 300, 1_000, 3_000, 20_000] {
+            // The largest of all take their time, and are laid out alike.
+            if letters == 3_000 && bare.devices.len() > 400 {
+                continue;
+            }
+            let note = long_note(letters);
+            let mut document = bare.clone();
+            document.devices.update(id.as_str(), |d| d.notes = Some(note.clone()));
+            for paper in [Paper::A3, Paper::A4, Paper::Letter] {
+                let made = laid(&document, paper);
+                let what = format!("{name} {paper:?} {letters} letters");
+                misplaced(&what, &made, &mut faults);
+                let plain = |t: &str| t.chars().filter(|c| !c.is_whitespace()).collect::<String>();
+                let (whole, mut from, mut pages) = (plain(&note), 0, Vec::new());
+                for (n, page) in made.sheet.pages.iter().enumerate() {
+                    let mut here = false;
+                    let end = made.sheet.size.1 / page.scale - lay::MARGIN;
+                    for mark in &page.marks {
+                        let Shape::Text { text, at, .. } = &mark.shape else { continue };
+                        let text = plain(text);
+                        if from < whole.len() && !text.is_empty() && whole[from..].starts_with(&text) {
+                            from += text.len();
+                            here = true;
+                            if at.y > end {
+                                faults.push(format!("{what}: below the page"));
+                            }
+                        }
+                    }
+                    if here {
+                        pages.push(n);
+                    }
+                }
+                if from < whole.len() {
+                    faults.push(format!("{what}: {from} of {} letters, on {pages:?}", whole.len()));
+                }
+                if pages.first() != Some(&0) || letters <= 3_000 && pages.len() > 1 {
+                    faults.push(format!("{what}: on pages {pages:?}"));
+                }
+                if pages.len() > 1 {
+                    on_more += 1;
+                    let first = texts_of(&made.sheet.pages[0]);
+                    if !first.contains(&"This goes on on page 2.".to_owned()) {
+                        faults.push(format!("{what}: the first page does not say that there is more"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(on_more > 5, "{on_more}");
+    assert!(faults.is_empty(), "{} faults:\n{}", faults.len(), faults[..faults.len().min(40)].join("\n"));
 }
