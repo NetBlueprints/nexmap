@@ -441,8 +441,8 @@ impl Scene {
             .map(|(_, w)| w)
     }
 
-    /// The zone whose edge is at a point, or, with `inside`, whose area is.
-    pub fn zone_at(&self, p: Point, reach: f64, inside: bool) -> Option<&Zone> {
+    /// The zone whose edge or name is at a point, or, with `inside`, whose area is.
+    pub fn zone_at(&self, p: Point, reach: f64, scale: f64, inside: bool) -> Option<&Zone> {
         let flat = self.plane.unproject(p);
         self.zones.iter().rev().find(|z| {
             let within = |r: Rect| {
@@ -453,12 +453,9 @@ impl Scene {
                 let (dx, dy) = ((flat.x - c.x) / (r.width / 2.), (flat.y - c.y) / (r.height / 2.));
                 r.width > 0. && r.height > 0. && dx * dx + dy * dy <= 1.
             };
-            within(widen(z.flat, reach)) && (inside || !within(widen(z.flat, -reach)) || self.on_label(z, p))
+            z.name_area(scale).is_some_and(|name| name.contains(p))
+                || within(widen(z.flat, reach)) && (inside || !within(widen(z.flat, -reach)))
         })
-    }
-
-    fn on_label(&self, zone: &Zone, p: Point) -> bool {
-        zone.label_area().contains(p)
     }
 
     /// Where each link's label goes, clear of devices, zone names and other labels.
@@ -529,6 +526,19 @@ impl Zone {
             Point { x: self.corners[0].x + 8., y: self.corners[0].y + 8. }
         };
         Rect { x: at.x, y: at.y, width, height: 18. }
+    }
+
+    /// Where the name is at this size, if it is drawn there. That of a site is worth reading
+    /// from afar, when there is room for it. It is then over the zone, as inside there would
+    /// only be room for it on top of the devices.
+    pub fn name_area(&self, scale: f64) -> Option<Rect> {
+        if scale >= 0.3 {
+            return Some(self.label_area());
+        }
+        let wide = self.label.chars().count() as f64 * 6.;
+        let far = nexmap_plan::sites::is_site_zone(&self.id) && self.area.width * scale > wide + 12.;
+        let (width, height) = (wide / scale, 13. / scale);
+        far.then_some(Rect { x: self.area.x, y: self.area.y - height, width, height })
     }
 }
 
@@ -904,6 +914,34 @@ mod tests {
         assert_eq!(boxes.len(), 2);
         assert!(!boxes[0].intersects(&boxes[1]));
         assert!(scene.nodes.iter().all(|n| boxes.iter().all(|b| !b.intersects(&n.tile))));
+    }
+
+    /// The name of a site is inside its zone close up and over it from afar.
+    #[test]
+    fn the_name_of_a_zone_is_pressed_where_it_is_drawn() {
+        use nexmap_plan::sites;
+        let plan = sites::Plan { level: sites::Level::Site, zones: true };
+        let covers = |d: &Device| Rect { x: d.x - 40., y: d.y - 14., width: d.width + 80., height: 102. };
+        let made = sites::arrange(&sites::example::enterprise(), plan, covers, || true).unwrap();
+        let scene = Scene::new(&made.document, Plane::Flat);
+        assert!(!scene.zones.is_empty());
+        let mut over = 0;
+        for scale in [0.08, 0.15, 0.29, 0.31, 0.6, 1.] {
+            let reach = 5. / scale;
+            for zone in &scene.zones {
+                let at = |p| scene.zone_at(p, reach, scale, false).map(|z| &z.id);
+                let inside = zone.label_area().center();
+                match zone.name_area(scale) {
+                    Some(name) => assert_eq!(at(name.center()), Some(&zone.id), "{} at {scale}", zone.label),
+                    None => over += 1,
+                }
+                if scale < 0.3 && !widen(zone.area, -reach).contains(inside) {
+                    continue;
+                }
+                assert_eq!(at(inside) == Some(&zone.id), scale > 0.3, "{} at {scale}", zone.label);
+            }
+        }
+        assert!(over < scene.zones.len() * 3, "some names are drawn from afar");
     }
 
     #[test]

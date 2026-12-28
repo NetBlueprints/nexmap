@@ -325,6 +325,22 @@ fn calling_off_the_save_dialog_writes_nothing_and_loses_nothing(cx: &mut TestApp
     assert_eq!(fs::read_dir(bench.out("")).unwrap().count(), 0);
 }
 
+/// The reason was that of the last try. The file still waits.
+#[gpui_kit::test]
+fn a_reason_goes_when_the_next_try_is_called_off(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, office());
+    press(cx, "secondary-e");
+    button(cx, "export-save");
+    bench.answer(cx, "gone/Plan.png");
+    assert!(bench.news(cx).contains("was not saved"));
+    button(cx, "export-save");
+    cx.simulate_new_path_selection(|_| None);
+    settle(cx);
+    assert_eq!(bench.news(cx), "");
+    press(cx, "escape");
+    assert!(!bench.is_open(cx) && bench.news(cx).starts_with("Ready"));
+}
+
 #[gpui_kit::test]
 fn a_folder_that_has_gone_is_said_and_can_be_tried_again(cx: &mut TestAppContext) {
     let (bench, cx) = open(cx, office());

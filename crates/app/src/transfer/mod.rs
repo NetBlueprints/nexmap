@@ -569,8 +569,19 @@ impl Transfer {
             };
             let path = match asked.await {
                 Ok(Ok(Some(path))) => path,
-                // Called off. The window is still there to try again from.
-                Ok(Ok(None)) | Err(_) => return,
+                // Called off. The window is still there to try again from, or the card, which
+                // says no more why it did not work the last time.
+                Ok(Ok(None)) | Err(_) => {
+                    let _ = this.update(cx, |this, cx| {
+                        for (_, card) in &mut this.cards {
+                            if matches!(card, Card::Failed { again: Some(f), .. } if is_same(f, &file)) {
+                                *card = Card::Ready(file.clone());
+                            }
+                        }
+                        cx.notify();
+                    });
+                    return;
+                }
                 Ok(Err(error)) => {
                     let _ = this.update(cx, |this, cx| {
                         this.failed(save::no_dialog(&error), file, cx);

@@ -651,7 +651,7 @@ impl Canvas {
         let node = scene.node_at(p, reach).map(|n| &n.id);
         node.or_else(|| scene.card_at(p).filter(|c| !c.picture).map(|c| &c.id))
             .or_else(|| scene.wire_at(p, reach).map(|w| &w.id))
-            .or_else(|| scene.zone_at(p, reach, inside).map(|z| &z.id))
+            .or_else(|| scene.zone_at(p, reach, self.viewport.scale, inside).map(|z| &z.id))
             .or_else(|| if inside { scene.card_at(p).map(|c| &c.id) } else { None })
             .cloned()
     }
