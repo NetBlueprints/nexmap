@@ -31,7 +31,11 @@ The compass at the top right shows where you stand. Click a mark on it to go the
 
 **Row** shows all the racks, and **One** only the one you are working on.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="images/near-dark.webp"><img src="images/near-light.webp" alt="A rack from close by in 3D: coloured cables go from the patch panels through the managers to the switches"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/near-dark.webp"><img src="images/near-light.webp" alt="A rack from close by in 3D: coloured cables come out of the patch panels in their plugs, lie side by side in the managers and go down to the switches"></picture>
+
+Go close, and you see which cable goes into which port. Each ends in a plug of its [kind](rack-cabling.md#kinds-of-cable), and an empty jack shows on which side the latch goes.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/plugs-dark.webp"><img src="images/plugs-light.webp" alt="Switches from very close in 3D: blue, green, yellow and orange cables, each with a plug and its latch in a port, and the cables going through the rings of a manager"></picture>
 
 [Rooms](rack-areas.md) stand side by side, with their names on the floor. Click the floor of one for its details. A rack on a wall hangs on it, and gear in a [vertical bracket](rack-areas.md#vertical-brackets) has its ports where they are in life: tilt the view to look down on those that face up. Seen from behind, walls are only outlines, so that they hide nothing.
 
@@ -41,7 +45,7 @@ Everything works as in the flat view:
 
 - Click gear to see its details. Drag it to another slot. NexMap says where it went, with **Undo** beside it.
 - Choose gear in the library, and the slots where it fits light up.
-- Drag from port to port to cable. Click a port to follow its run.
+- Drag from port to port to cable. Click a port to follow its run, or press <kbd>K</kbd> for the [key of the cables](rack-cabling.md#the-key).
 - Colours, names, cables and a failed feed show here too.
 
 You work on the side you are looking at. Turn round to work on the rear.
@@ -50,7 +54,7 @@ Notes do not show in 3D. Choose **Single** to see them.
 
 ## If it is slow
 
-NexMap draws less detail while you move, and fills it in when you stop. If turning is still not smooth:
+While you move, NexMap leaves out the finest lines of the gear, and fills them in when you stop. Cables stay as they are. If turning is still not smooth:
 
 - Choose **One** instead of **Row**.
 - Turn cables off with <kbd>C</kbd>.

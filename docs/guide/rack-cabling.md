@@ -76,22 +76,23 @@ Others go together by their plugs and still do not work, and NexMap warns you: a
 
 ## Kinds of cable
 
-Each kind has a form of its own, so that you can tell them apart on the screen, in 3D, on paper and without colour.
+Each kind has a form and a plug of its own, so that you can tell them apart on the screen, in 3D, on paper and without colour. The plug sits in its port, so you also see which ports are taken.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/kinds-dark.webp"><img src="images/kinds-light.webp" alt="The back of a rack with stacking cables, power cords, a console cable and others, each drawn differently, and the key that names them"></picture>
 
 | Kind | How it is drawn |
 | --- | --- |
-| **Copper**: Cat 5e, Cat 6, Cat 6A, Cat 8 | Plain, with a clear plug and its latch |
-| **Fibre**: OM3, OM4, OM5, OS2 | Thin, with two small plugs side by side |
+| **Copper**: Cat 5e, Cat 6, Cat 6A, Cat 8 | Plain, with a plug that has a latch |
+| **Fibre**: OM3, OM4, OM5, OS2 | Thin, with a dark line, and two small plugs side by side |
 | **DAC** | Thick, with a light line, and long metal ends |
-| **AOC** | Thin like fibre, with metal ends |
+| **AOC** | Thin like fibre, with a dark line, and metal ends |
 | **Breakout** | Two dark lines, and metal ends |
-| **Stacking** | Wide and flat |
+| **Stacking** | Wide, with a light line along each edge |
 | **Power cord** | The thickest, with a block that says A or B for its [feed](rack-power.md) |
-| **Console** | Dashes along it |
+| **Console** | Dark dashes along it, and a plug with a latch |
 | **Coax** | A light middle and round ends |
-| **USB**, **Telephone** | Thin, with a metal end or a latch |
+| **USB** | Thin, with a metal end |
+| **Telephone** | Thin, with light dashes, and a plug with a latch |
 
 NexMap works the kind out from the two ports. Choose another under **Kind** in the cable's details, or **Work it out from its ends** to go back.
 

@@ -2,6 +2,25 @@
 
 Notable changes, newest first. Versions follow [Semantic Versioning](https://semver.org).
 
+## 0.7.1
+
+Cables and plugs in the racks look like the real ones, from every side.
+
+### Racks
+
+- **Every cable ends in a plug of its own kind**, straight in its port: a latch for copper, two small plugs for
+  fibre, a metal end for a DAC, a block for power. You see them in 3D, in **Row** and **Single**, from the front and
+  the rear, and in the PDF or picture you export.
+- **Cables in 3D are round and bend as cables do.** They lie beside each other and not through each other, and
+  go through the rings of the managers.
+- **They stay the same while you turn the view.** Before, cables and plugs changed their form as soon as it moved.
+- An empty jack shows on which side its latch goes.
+- A cable you are drawing in 3D is as thick as it will be when it is plugged in.
+
+### Fixed
+
+- The dashes of a console cable and a telephone lead were missing in **Row** and **Single**, though the key showed them.
+
 ## 0.7.0
 
 Your whole network on one page, what runs on it, and what helps most.
