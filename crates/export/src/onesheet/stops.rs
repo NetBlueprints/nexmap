@@ -9,13 +9,15 @@ use nexmap_running::{
 };
 
 use super::read::Facts;
-use crate::names::{few, plural, plural_as};
+use crate::names::{few, plural_as};
 
 /// What goes with one piece of gear.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Toll {
     pub thing: usize,
     pub services: usize,
+    /// Devices that stop with it, as those on a UPS do.
+    pub dark: usize,
     /// Devices that lose their way out or each other.
     pub cut: usize,
     /// Which, by the names of some.
@@ -26,12 +28,22 @@ pub struct Toll {
 
 impl Toll {
     pub fn count_words(&self) -> String {
-        if self.services > 0 { format!("{} stop", self.services) } else { format!("{} cut off", self.cut) }
+        // Where no service stops, the devices that do are counted.
+        both(if self.services > 0 { self.services } else { self.dark }, self.cut)
     }
 
     pub fn share(&self, of: &Tolls) -> f64 {
         let part = |n: usize, all: usize| if all == 0 { 0. } else { (n as f64 / all as f64).min(1.) };
         if self.services > 0 { part(self.services, of.services) } else { part(self.cut, of.devices) }
+    }
+}
+
+/// "7 stop, 8 cut off"
+fn both(stop: usize, cut: usize) -> String {
+    match (stop, cut) {
+        (n, 0) => format!("{n} stop"),
+        (0, n) => format!("{n} cut off"),
+        (n, cut) => format!("{n} stop, {cut} cut off"),
     }
 }
 
@@ -49,11 +61,7 @@ pub struct Wide {
 
 impl Wide {
     pub fn count_words(&self) -> String {
-        match (self.services, self.cut) {
-            (0, 0) => "0 stop".into(),
-            (0, n) => format!("{n} cut off"),
-            (n, _) => format!("{n} stop"),
-        }
+        both(self.services, self.cut)
     }
 }
 
@@ -79,7 +87,7 @@ impl Tolls {
     pub fn new(f: &Facts) -> Self {
         let design = &f.design;
         let ways = design.document.as_ref().map(Ways::new);
-        let known: HashMap<usize, (usize, Vec<usize>)> = {
+        let known: HashMap<usize, (usize, usize, Vec<usize>)> = {
             let gear = f.gear.iter().filter(|g| {
                 g.services > 0 || f.batteries.iter().any(|b| f.gear[b.gear].id == g.id) || !g.down.is_empty()
             });
@@ -89,7 +97,7 @@ impl Tolls {
                 let ask = ways.as_ref().map_or(ask.clone(), |w| ask.and_cut(design, w));
                 let (now, later, _) = ask.count(design);
                 let gone = ask.cut.iter().filter_map(|t| f.at(design.things[*t].key.device()?));
-                Some((thing, (now + later, gone.collect())))
+                Some((thing, (now + later, ask.dark(design), gone.collect())))
             };
             things.filter_map(count).collect()
         };
@@ -103,12 +111,12 @@ impl Tolls {
         let lines: HashSet<usize> = f.ways.iter().flat_map(|w| w.chain.clone()).collect();
         for (i, own) in f.gear.iter().enumerate() {
             let Some(thing) = own.thing.filter(|_| !lines.contains(&i)) else { continue };
-            let (services, mut gone) = known.get(&thing).cloned().unwrap_or_default();
+            let (services, dark, mut gone) = known.get(&thing).cloned().unwrap_or_default();
             gone.sort_unstable();
             // What takes one thing with it says little. One of three is much, though.
             let many = services > 1 || gone.len() > 1;
             if many || (services == 1 && out.services < 6) {
-                out.all.push(Toll { thing, services, cut: gone.len(), words: String::new(), gone });
+                out.all.push(Toll { thing, services, dark, cut: gone.len(), words: String::new(), gone });
             }
         }
         let share: Vec<f64> = out.all.iter().map(|t| t.share(&out)).collect();
@@ -165,8 +173,7 @@ impl Tolls {
         if let Some((pair, count)) = pairs.max_by_key(|(_, c)| (c.0, c.1)).filter(|(_, c)| c.0 + c.1 > 1) {
             let words = match count {
                 (0, _) => "Each stands in for the other, so both have to go.".into(),
-                (_, 0) => "Both have to go for that.".into(),
-                (_, n) => format!("Both have to go for that. {n} devices are cut off"),
+                _ => "Both have to go for that.".into(),
             };
             self.wide.push(made(pair.name.clone(), pair.things.clone(), count, words));
         }
@@ -199,10 +206,9 @@ impl Tolls {
 
 fn words_of(f: &Facts, toll: &Toll) -> String {
     let design = &f.design;
-    let cut = match toll.cut {
+    let dark = match toll.dark {
         0 => String::new(),
-        1 => "1 device is cut off".to_owned(),
-        n => format!("{n} devices are cut off"),
+        n => plural_as(n, "device stops with it", "devices stop with it"),
     };
     if toll.services == 0 {
         // All that there is needs no list.
@@ -210,9 +216,10 @@ fn words_of(f: &Facts, toll: &Toll) -> String {
         if toll.gone.len() > 4 && toll.gone.len() + 1 + lines.len() >= f.gear.len() {
             return "Everything else here.".into();
         }
-        return f.those(&toll.gone);
+        let gone = f.those(&toll.gone);
+        return if dark.is_empty() { gone } else { format!("{dark}. Cut off: {gone}") };
     }
-    let Some(ask) = Ask::new(design, &[design.things[toll.thing].key.clone()]) else { return cut };
+    let Some(ask) = Ask::new(design, &[design.things[toll.thing].key.clone()]) else { return dark };
     // Those that most others need are named first.
     let mut lost: Vec<usize> = (0..design.things.len())
         .filter(|i| design.things[*i].is == Is::Service && !ask.is_broken(*i) && ask.end(*i).is_finite())
@@ -220,8 +227,8 @@ fn words_of(f: &Facts, toll: &Toll) -> String {
     lost.sort_by_key(|i| (std::cmp::Reverse(design.users(*i).len()), *i));
     let names: Vec<String> = lost.iter().map(|i| design.things[*i].name.to_string()).collect();
     let mut out = few(&names, 4);
-    if !cut.is_empty() {
-        out += &format!(". {cut}");
+    if !dark.is_empty() {
+        out += &format!(". {}", plural_as(toll.dark, "device stops too", "devices stop too"));
     }
     out
 }
@@ -255,8 +262,7 @@ pub fn cut_words(f: &Facts, battery: usize) -> String {
     let dark = |g: &usize| f.gear[*g].thing.is_some_and(|t| ask.end(t) <= 0.) && !on.contains(g);
     let gone: Vec<usize> = through.into_iter().filter(dark).collect();
     let lasts = match own.minutes {
-        Some(m) if m >= 90. => format!(" for about {:.0} hours", m / 60.),
-        Some(m) => format!(" for about {}", plural(m as usize, "minute")),
+        Some(m) => format!(" for about {}", nexmap_running::lasts::long(m)),
         None => String::new(),
     };
     let some = |all: &[usize]| list(&all.iter().map(name).collect::<Vec<_>>(), 4);

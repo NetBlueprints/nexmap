@@ -482,6 +482,11 @@ fn one_number_for_one_device() {
             let asked = Stops::new(&made.facts, &[made.facts.design.things[toll.thing].key.clone()]).unwrap();
             let (now, later, _) = asked.ask.count(&made.facts.design);
             assert_eq!((toll.services, toll.cut), (now + later, asked.ask.cut.len()), "{name}: the foot");
+            let dark = asked.ask.dark(&made.facts.design);
+            assert_eq!(toll.dark, dark, "{name}: the foot and the Plan");
+            let said = toll.count_words();
+            assert_eq!(said.contains("stop"), now + later + dark > 0 || toll.cut == 0, "{name}: {said}");
+            assert_eq!(said.contains("cut off"), toll.cut > 0, "{name}: {said}");
             // What takes no other gear with it is a question of the cables alone.
             let dark = |g: &read::Gear| g.id != *id && g.thing.is_some_and(|t| asked.ask.end(t) <= 0.);
             if !made.facts.gear.iter().any(dark) {

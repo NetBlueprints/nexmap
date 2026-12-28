@@ -594,7 +594,7 @@ pub fn paint(view: &View, kept: &mut Kept, bounds: Bounds<Pixels>, window: &mut 
                         tags.push(Text {
                             dot: Some(pen.ink(Tone::Warning)),
                             ..Text::name(
-                                format!("{} min", minutes.ceil() as u32),
+                                format!("{} min", nexmap_running::lasts::whole(minutes)),
                                 (x - 6., y - 34.),
                                 1.,
                                 theme,

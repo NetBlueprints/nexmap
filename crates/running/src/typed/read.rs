@@ -2,6 +2,7 @@
 //! what people write anyway, with bullets, tabs or a table, and what they paste from a note.
 
 use nexmap_engine::ip::Cidr;
+use nexmap_model::DeviceType;
 
 use super::{address, device_word, hardware, host_like, plain::loosen, service_word};
 
@@ -161,6 +162,29 @@ fn is_property(key: &str, value: &str) -> bool {
         | "memory" | "disk" | "disks" | "graphics" | "gpu" => !is_thing(),
         _ => true,
     }
+}
+
+/// "wifi: Home, Home guests" below what gives it: the names of networks in the air, and not a remark.
+fn wifi_names(key: &str, value: &str) -> Option<Vec<String>> {
+    let key = key.trim().to_lowercase();
+    if !matches!(key.as_str(), "wifi" | "ssid" | "ssids") || !is_property("wifi", value) {
+        return None;
+    }
+    let says_how = |text: &str| {
+        let text = text.trim().to_lowercase();
+        let starts = text.starts_with(|c: char| c.is_ascii_digit())
+            && (text.ends_with("ghz") || text.starts_with("802.11") || text.len() < 3);
+        starts
+            || matches!(text.as_str(), "yes" | "no" | "on" | "off" | "true" | "false" | "none" | "-" | "n/a")
+    };
+    let all = split(value, &[',', ';']);
+    (!all.is_empty() && !all.iter().any(|name| says_how(name))).then_some(all)
+}
+
+/// Whether networks in the air come from such a thing. A laptop only uses them.
+fn gives_wifi(kind: &DeviceType) -> bool {
+    use DeviceType::{AccessPoint, Firewall, Generic, Modem, Ont, Router};
+    matches!(kind, AccessPoint | Firewall | Generic | Modem | Ont | Router)
 }
 
 /// Whether a line that begins with it would not be read as a thing of this name.
@@ -393,6 +417,11 @@ pub fn lines(text: &str) -> List {
         let of = out.iter().rposition(|l| l.depth < depth || l.is_keyed && l.depth == depth);
         if let (Some(i), Some(last)) = (split_at, of.filter(|_| depth > 0).and_then(|n| out.get_mut(n))) {
             let (key, value) = (&inside[..i], inside[i + 1..].trim());
+            let of = last.said.iter().chain(&last.names).find_map(|t| device_word(t));
+            if let Some(all) = wifi_names(key, value).filter(|_| of.is_none_or(|kind| gives_wifi(&kind))) {
+                last.said.extend(all.iter().map(|name| format!("wifi {name}")));
+                continue;
+            }
             if let Some(word) = key_word(key).filter(|_| !value.is_empty() && is_property(key, value)) {
                 last.said.extend(Some(with_key(word, value)).filter(|t| !t.is_empty()));
                 continue;

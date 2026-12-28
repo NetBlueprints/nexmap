@@ -333,7 +333,7 @@ impl Pen<'_> {
         if let Is::Power(Some(lasts)) = own.is
             && lasts.is_finite()
         {
-            let lasts = Text::new(from, mid + 3.5, 9.6, format!("{lasts:.0} min"))
+            let lasts = Text::new(from, mid + 3.5, 9.6, nexmap_running::lasts::short(lasts))
                 .font(Font::Mono)
                 .colour(self.muted);
             from += lasts.width() + 8.;

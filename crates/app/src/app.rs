@@ -627,6 +627,7 @@ impl Shell {
         let mut shell = Self {
             stage: Stage::Starting,
             front: Front::default(),
+            composed: None,
             ready: true,
             waiting: Vec::new(),
             opening: None,

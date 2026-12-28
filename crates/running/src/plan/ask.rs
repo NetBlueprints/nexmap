@@ -388,7 +388,8 @@ pub fn advice(design: &Design, ask: &Ask) -> Option<String> {
                     machine.name
                 ),
                 (None, Some(minutes)) => format!(
-                    "The first battery is empty after {minutes:.0} minutes. That is the time to shut things down in good order.",
+                    "The first battery is empty after {}. That is the time to shut things down in good order.",
+                    crate::lasts::long(minutes)
                 ),
                 (None, None) => return None,
             }

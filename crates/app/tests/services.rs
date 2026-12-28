@@ -755,8 +755,12 @@ fn containers_go_to_a_server_and_never_to_a_firewall(cx: &mut TestAppContext) {
     let dock = made.devices.iter().find(|d| d.name == "dock").unwrap();
     assert_eq!(made.services.len(), 16);
     assert!(made.services.iter().all(|s| s.runs_on[0].device_id() == Some(&dock.id)));
-    // The same file again, and nothing is doubled.
+    // It is done with, though it is still on the clipboard.
     let view = again(&bench, cx);
+    assert!(view.read_with(cx, |v, _| v.seen()).is_none(), "the window opens empty");
+    // The same file again, and nothing is doubled.
+    press(cx, "secondary-v");
+    settle(cx);
     assert_eq!(view.read_with(cx, |v, _| v.new_ones()), 0);
     click(cx, "compose-add");
     assert!(bench.document(cx) == made);
@@ -1070,6 +1074,24 @@ fn a_compose_file_is_pasted_as_the_window_opens(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("compose-add").is_none());
 }
 
+/// However long the list is.
+#[gpui_kit::test]
+fn what_a_compose_file_leaves_open_is_seen_before_it_is_added(cx: &mut TestAppContext) {
+    let design = lab(&[(DeviceType::Server, "dock", "192.0.2.10"), (DeviceType::Nas, "vault", "192.0.2.20")]);
+    let (bench, cx) = open(cx, design);
+    let mut text = "services:\n".to_owned();
+    for i in 0..40 {
+        text +=
+            &format!("  films-{i}:\n    image: jellyfin/jellyfin\n    volumes: ['/mnt/nas/films:/films']\n");
+    }
+    cx.write_to_clipboard(ClipboardItem::new_string(text));
+    bench.shell.update_in(cx, |s, window, cx| s.open_compose(None, None, window, cx));
+    settle(cx);
+    settle(cx);
+    let question = cx.debug_bounds("compose-elsewhere-0").unwrap();
+    assert!(question.bottom() < cx.debug_bounds("compose-add").unwrap().top(), "{question:?}");
+}
+
 #[gpui_kit::test]
 fn a_folder_under_a_mount_is_only_on_the_nas_when_somebody_says_so(cx: &mut TestAppContext) {
     let text =
@@ -1086,6 +1108,12 @@ fn a_folder_under_a_mount_is_only_on_the_nas_when_somebody_says_so(cx: &mut Test
         bench.shell.update_in(cx, |s, window, cx| s.open_compose(on, None, window, cx));
         settle(cx);
         settle(cx);
+        if told {
+            // The same one a second time is not there by itself.
+            assert!(cx.debug_bounds("compose-elsewhere-0").is_none());
+            press(cx, "secondary-v");
+            settle(cx);
+        }
         assert!(cx.debug_bounds("compose-elsewhere-0").is_some(), "it is asked");
         if told {
             // Of what is there already, too.

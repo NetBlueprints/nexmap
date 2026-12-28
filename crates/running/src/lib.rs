@@ -5,6 +5,7 @@ pub mod batch;
 pub mod cut;
 pub mod examples;
 pub mod guests;
+pub mod lasts;
 pub mod layout;
 pub mod net;
 pub mod page;

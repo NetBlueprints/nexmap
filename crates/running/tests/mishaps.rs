@@ -212,6 +212,21 @@ fn lightning_takes_the_power_and_the_line_and_leaves_the_ups() {
     assert!(!tale.batteries.is_empty() && !down.iter().any(|n| n == "NAS"));
 }
 
+/// What somebody has called their own takes no article, and a word for a thing does.
+#[test]
+fn a_name_that_somebody_gave_has_no_article() {
+    let mut home = Document::new("Home");
+    drop(nexmap_running::typed::enter(
+        &mut home,
+        "Internet\nRouter\n Wi-Fi: access point\n  my phone\n  jonas phone\n  kitchen tablet\n  Vault: server",
+    ));
+    let net = net(&home);
+    let pulled = Mishap::Pulled(lead(&net, "Router", "Wi-Fi", false));
+    let tale = after(&net, pulled).and_cut(&net, &nexmap_running::cut::Ways::new(&home));
+    let then = words(&net, &tale, 60.).then;
+    assert_eq!(then, "Five devices are cut off: the Wi-Fi, my phone, jonas phone and two more.");
+}
+
 /// A shop where nobody has written down who works there.
 #[test]
 fn the_things_say_who_would_notice_when_nobody_is_written_down() {

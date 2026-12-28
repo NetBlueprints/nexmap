@@ -1,6 +1,10 @@
 //! A Docker Compose file, looked at before anything of it is taken in.
 
-use std::{collections::HashSet, path::PathBuf};
+use std::{
+    collections::HashSet,
+    hash::{DefaultHasher, Hash as _, Hasher as _},
+    path::PathBuf,
+};
 
 use gpui_kit::{
     component::{
@@ -70,6 +74,13 @@ impl Focusable for ComposeView {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
         self.text.read(cx).focus_handle(cx)
     }
+}
+
+/// A number for a text, the same however its lines end.
+pub fn mark_of(text: &str) -> Option<u64> {
+    let mut own = DefaultHasher::new();
+    text.trim().lines().for_each(|line| line.trim_end().hash(&mut own));
+    (!text.trim().is_empty()).then(|| own.finish())
 }
 
 /// Something that a service could run on.
@@ -177,6 +188,11 @@ impl ComposeView {
     pub fn set_text(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
         self.text.update(cx, |input, cx| input.set_value(text, window, cx));
         self.look(cx);
+    }
+
+    /// What was pasted or came along, to know it again. Nothing of it is kept but a number.
+    pub fn mark(&self, cx: &App) -> Option<u64> {
+        mark_of(&self.text.read(cx).value()).filter(|_| self.file.is_none())
     }
 
     /// Says that this is where it went, for who pasted it elsewhere.
@@ -628,8 +644,9 @@ impl Render for ComposeView {
                     .child(div().flex_1().min_w_0().child(words))
             }))
             .when(list.is_some(), |el| el.child(place))
-            .children(list)
+            // Above the list, which may be longer than the window.
             .children(questions)
+            .children(list)
             .when(!left.is_empty(), |el| {
                 el.child(
                     div()

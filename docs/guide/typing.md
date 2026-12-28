@@ -42,7 +42,7 @@ UPS
 - **Further in** means that it hangs on the line above. Under a switch it is plugged in, under a server it runs there, and under a UPS it takes its power from it.
 - `A > B > C` joins each to the next.
 - `#` begins a remark.
-- **`wifi: access point` is a thing called wifi.** Words such as `wifi`, `dns`, `gateway` and `storage` are said of the line above only with a value of their kind: `gateway: 10.0.20.1`, `storage: 4x 4 TB`. NexMap says which it took.
+- **`wifi: access point` is a thing called wifi.** Words such as `wifi`, `dns`, `gateway` and `storage` are said of the line above only with a value of their kind: `gateway: 10.0.20.1`, `storage: 4x 4 TB`. NexMap says which it took. Under an access point or a router, `wifi: Home, Home guests` gives the names of its Wi-Fi networks.
 
 Every line that you type is on the right side: as a thing, in what is said of the thing above it, or as one that is not added.
 

@@ -281,7 +281,8 @@ pub fn words(net: &Net, tale: &Tale, clock: f32) -> Words {
     let people = stopped.iter().filter(|(_, n)| matches!(n.kind, Kind::Person(_))).count();
     let mut then = Vec::new();
     for (ups, _, _) in &tale.batteries {
-        let minutes = tale.left(*ups, clock).unwrap_or(0.).ceil() as usize;
+        let minutes = tale.left(*ups, clock).unwrap_or(0.);
+        let minutes = crate::lasts::whole(minutes);
         then.push(format!(
             "{} holds for {} more {}.",
             capital(&lower(*ups)),
@@ -439,13 +440,24 @@ fn lowered(name: &str) -> String {
     }
 }
 
-/// A name as it stands in a sentence. One with a number is a name of its own.
+/// A name as it stands in a sentence. "Router" only says what it is, so that is the router. What
+/// somebody has called their own, such as "my phone", stands as it is written.
 fn named(name: &str) -> String {
-    if name.contains(|c: char| c.is_ascii_digit()) {
-        name.to_owned()
-    } else {
-        format!("the {}", lowered(name))
-    }
+    const WHERE: &[&str] = &[
+        "study", "office", "kitchen", "hall", "attic", "living", "room", "bedroom", "garage", "basement",
+        "cellar", "garden", "front", "back", "main", "core", "spare", "old", "new", "guest", "shop",
+    ];
+    let words: Vec<&str> = name.split_whitespace().collect();
+    let is_word = |text: &str| crate::typed::device_word(text).is_some();
+    // "Study PC", and not "Jonas phone".
+    let placed = match words.as_slice() {
+        [first @ .., last] => {
+            is_word(last) && first.iter().all(|w| WHERE.contains(&w.to_lowercase().as_str()))
+        }
+        [] => false,
+    };
+    let says_what = !name.contains(|c: char| c.is_ascii_digit()) && (placed || is_word(name));
+    if says_what { format!("the {}", lowered(name)) } else { name.to_owned() }
 }
 
 /// Something that would have helped.
@@ -474,9 +486,9 @@ pub fn advice(net: &Net, tale: &Tale) -> Option<Advice> {
     // Only worth saying when it would have gone on.
     let tried = net.moved(device, ups);
     // Without a word about what it draws, nobody can say how long.
-    let minutes = tried.minutes(ups, &tale.upset).map(f32::floor).filter(|m| *m >= 1.);
+    let minutes = tried.minutes(ups, &tale.upset).filter(|m| *m >= 1.).map(crate::lasts::whole);
     let lasts = match minutes {
-        Some(1.) => ", for one minute without power".to_owned(),
+        Some(1) => ", for one minute without power".to_owned(),
         Some(minutes) => format!(", for {minutes} minutes without power"),
         None => " for a while without power".into(),
     };

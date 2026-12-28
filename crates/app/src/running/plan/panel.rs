@@ -49,15 +49,7 @@ const STATES: [(Lifecycle, &str); 4] = [
 const MOST: usize = 7;
 
 fn minutes(end: f32) -> String {
-    if end <= 0. {
-        "at once".into()
-    } else if end < 1. {
-        "1 min".into()
-    } else if end >= 90. {
-        format!("{:.1} h", end / 60.)
-    } else {
-        format!("{end:.0} min")
-    }
+    if end <= 0. { "at once".into() } else { nexmap_running::lasts::short(end) }
 }
 
 fn count(n: usize, one: &str, many: &str) -> String {

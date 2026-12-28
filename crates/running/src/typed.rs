@@ -184,7 +184,7 @@ fn plain(text: &str) -> String {
 }
 
 /// The words people have for a device. The first of each is not said again as what it is for.
-fn device_word(text: &str) -> Option<DeviceType> {
+pub(crate) fn device_word(text: &str) -> Option<DeviceType> {
     use DeviceType::*;
     const WORDS: &[(&[&str], DeviceType)] = &[
         (&["internet", "internetprovider", "provider", "isp", "internetline", "wanline", "ftth"], Isp),
@@ -2978,6 +2978,19 @@ UPS: 2 ports
         assert_eq!(device(&d, "pi").hardware.len(), 1, "a size is what it has");
         assert_eq!(device(&d, "host").management_ip.as_deref(), Some("192.168.1.9"));
         assert!(told.iter().any(|t| t.name == "wifi" && t.kept.iter().any(|k| k.contains("of its own"))));
+    }
+
+    /// Under what gives them, and under nothing that only uses them.
+    #[test]
+    fn names_of_networks_in_the_air_are_no_remark() {
+        let (d, told) = entered(
+            "box: router\n  hall: access point, 192.168.1.2\n    wifi: Hoppel, Hoppel-Guests\n    ssid: Shed\n\
+             ap2: access point\n  wifi: 5 GHz\npad: laptop\n  wifi: Hoppel\n",
+        );
+        let names: Vec<&str> = device(&d, "hall").wifi.iter().map(|w| w.name.as_str()).collect();
+        assert_eq!(names, ["Hoppel", "Hoppel-Guests", "Shed"], "{told:#?}");
+        assert_eq!(device(&d, "hall").notes, None);
+        assert!(device(&d, "ap2").wifi.is_empty() && device(&d, "pad").wifi.is_empty());
     }
 
     /// Every line that was typed is a thing, is said of a named one, or is told not to be either.

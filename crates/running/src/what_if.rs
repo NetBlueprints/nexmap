@@ -163,7 +163,7 @@ impl Outcome {
             } else if *after < 1.5 {
                 "after a minute".to_owned()
             } else {
-                format!("after {} minutes", after.floor())
+                format!("after {} minutes", crate::lasts::whole(*after))
             };
             parts.push(format!("{}{verb} {when}", what.join(" and ")));
         }

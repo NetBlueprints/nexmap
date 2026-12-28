@@ -49,7 +49,7 @@ use crate::{
     running::{
         Face, IsCompose, RunningEvent, RunningView, TypeIn, TypedIn, TypedView, forget_unfinished,
         is_unfinished,
-        plan::{ComposeAdded, ComposeView, looks_like_compose},
+        plan::{ComposeAdded, ComposeView, looks_like_compose, mark_of},
     },
     sandbox,
     settings::{self, PROFILE},
@@ -154,6 +154,8 @@ pub struct Shell {
     pub(crate) stage: Stage,
     /// What is open over the stage.
     pub(crate) front: Front,
+    /// The Compose file that was added last, by its number.
+    pub(crate) composed: Option<u64>,
     /// The opening is over, so files can be opened.
     pub(crate) ready: bool,
     /// Files the system asked for before then.
@@ -261,6 +263,7 @@ impl Shell {
         Self {
             stage: Stage::Starting,
             front: Front::default(),
+            composed: None,
             ready: false,
             waiting: Vec::new(),
             opening: None,
@@ -325,6 +328,7 @@ impl Shell {
         Self {
             stage,
             front: Front::default(),
+            composed: None,
             ready: false,
             waiting: Vec::new(),
             opening: None,
@@ -1512,6 +1516,8 @@ impl Shell {
         let view = cx.new(|cx| ComposeView::new(session, on, window, cx));
         self.show_compose(&view, window, cx);
         let pasted = cx.read_from_clipboard().and_then(|c| c.text()).filter(|t| looks_like_compose(t));
+        // One that has just been added is done with, though it is still on the clipboard.
+        let pasted = pasted.filter(|t| self.composed.is_none() || mark_of(t) != self.composed);
         view.update(cx, |view, cx| match (file, pasted) {
             (Some(file), _) => view.read_file(file, cx),
             // What was copied to be pasted here saves a step.
@@ -1528,7 +1534,8 @@ impl Shell {
     fn show_compose(&mut self, view: &Entity<ComposeView>, window: &mut Window, cx: &mut Context<Self>) {
         let events = vec![
             self.dismisses(view, window, cx),
-            cx.subscribe_in(view, window, |this, _, ComposeAdded(made), window, cx| {
+            cx.subscribe_in(view, window, |this, view, ComposeAdded(made), window, cx| {
+                this.composed = view.read(cx).mark(cx);
                 this.uncover(window, cx);
                 this.turn_to(Side::Services, window, cx);
                 if let Some(running) = this.running() {
