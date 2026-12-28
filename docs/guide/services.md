@@ -11,7 +11,7 @@ In an open project, choose **+ Lifelines** in the bar at the very top. The comma
 You need not write down everything. What you leave open is listed under **Not written down yet** when nothing is chosen.
 
 > [!TIP]
-> If you never want to see this side, switch off **What runs on the machines** in the [settings](settings.md#canvas). Projects that have services keep it.
+> If you never want to see this side, switch off **Lifelines: what runs on the machines** in the [settings](settings.md#canvas). Projects that have services keep it.
 
 If you know most of it already, the quickest way is a list: see [Type in what there is](typing.md).
 

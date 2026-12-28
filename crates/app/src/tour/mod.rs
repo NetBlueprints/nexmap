@@ -119,6 +119,13 @@ pub struct Step {
     pub in_parts: bool,
 }
 
+impl Step {
+    /// Whether it is about something in Lifelines.
+    pub fn is_of_lifelines(&self) -> bool {
+        self.at.iter().any(|id| ["running-faces", "sheet-more"].contains(id))
+    }
+}
+
 pub struct Tour {
     /// What it is called in the settings, once it has been shown. Never changes.
     pub key: &'static str,

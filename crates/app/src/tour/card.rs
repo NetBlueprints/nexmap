@@ -18,6 +18,8 @@ use crate::{
     audio::{self, Sound},
     home::pieces::KitScale,
     motion::{self, Beat, MotionExt as _},
+    settings,
+    shell::Side,
     theme::{SANS, Signal},
     ui::{Tone, eyebrow},
 };
@@ -43,6 +45,7 @@ pub enum TourEvent {
 
 pub struct TourCard {
     tour: &'static Tour,
+    steps: Vec<&'static Step>,
     at: usize,
     /// How things were when the step began.
     before: Option<Facts>,
@@ -71,8 +74,11 @@ impl Focusable for TourCard {
 
 impl TourCard {
     pub fn new(tour: &'static Tour, sample: bool, cx: &mut Context<Self>) -> Self {
+        // Whoever has Lifelines off is not shown it by a tour of something else.
+        let all = tour.side == Side::Services || settings::with(cx, |s| s.services);
         Self {
             tour,
+            steps: tour.steps.iter().filter(|step| all || !step.is_of_lifelines()).collect(),
             at: 0,
             before: None,
             now: Facts::default(),
@@ -96,7 +102,7 @@ impl TourCard {
     }
 
     pub fn step(&self) -> Option<&'static Step> {
-        self.tour.steps.get(self.at)
+        self.steps.get(self.at).copied()
     }
 
     pub fn is_done(&self) -> bool {
@@ -121,7 +127,7 @@ impl TourCard {
             audio::play(Sound::Success, cx);
             // The last one stays: there is no hurry to leave. So does one that opened a list,
             // which is there to be read.
-            if self.at + 1 == self.tour.steps.len() || now.checks_open && !before.checks_open {
+            if self.at + 1 == self.steps.len() || now.checks_open && !before.checks_open {
                 return;
             }
             self.going_on = cx.spawn(async move |this, cx| {
@@ -134,7 +140,7 @@ impl TourCard {
     pub fn go(&mut self, by: isize, cx: &mut Context<Self>) {
         let to = self.at.saturating_add_signed(by);
         self.going_on = Task::ready(());
-        if to >= self.tour.steps.len() {
+        if to >= self.steps.len() {
             return cx.emit(TourEvent::Over);
         }
         if to != self.at {
@@ -278,7 +284,7 @@ impl Render for TourCard {
         if measured.is_some() {
             self.stood = Some(at);
         }
-        let (count, here) = (self.tour.steps.len(), self.at + 1);
+        let (count, here) = (self.steps.len(), self.at + 1);
         let last = here == count;
         let theme = cx.theme();
         let (muted, ring, spark) = (theme.muted_foreground, theme.ring, Signal::of(cx).spark);

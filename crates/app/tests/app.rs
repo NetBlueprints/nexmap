@@ -178,6 +178,26 @@ fn a_search_finds_a_setting_in_any_section(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn lifelines_is_found_in_the_settings_before_its_shortcuts(cx: &mut TestAppContext) {
+    let (_, cx) = open(cx, |_| {});
+    press(cx, "secondary-,");
+    type_in(cx, "lifelines");
+    let first = bounds(cx, "services").expect("the switch");
+    // The first of what is found stands where the one thing found does otherwise.
+    for _ in 0.."lifelines".len() {
+        press(cx, "backspace");
+    }
+    type_in(cx, "minimap");
+    assert!((first.top() - bounds(cx, "minimap").unwrap().top()).abs() < px(30.));
+    for _ in 0.."minimap".len() {
+        press(cx, "backspace");
+    }
+    type_in(cx, "lifelines");
+    click(cx, "services");
+    assert!(!cx.update(|_, cx| settings::get(cx).services));
+}
+
+#[gpui_kit::test]
 fn another_library_folder_moves_no_files(cx: &mut TestAppContext) {
     let (bench, cx) = open(cx, |_| {});
     bench.draw(Document::new("Harbour"), cx);

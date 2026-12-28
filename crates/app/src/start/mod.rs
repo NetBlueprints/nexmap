@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 pub use shots::shots;
 pub use view::{Chosen, Starts, first};
 
-use crate::{keys, store::Store};
+use crate::{keys, settings, store::Store};
 
 actions!(start, [Left, Right, Up, Down, First, Last, Back]);
 
@@ -48,6 +48,13 @@ pub enum Making {
 
 impl Making {
     pub const ALL: [Self; 4] = [Self::Network, Self::Racks, Self::Both, Self::Services];
+
+    /// What there is to choose from. Whoever has Lifelines off in the settings is not asked
+    /// about it.
+    pub fn offered(cx: &App) -> Vec<Self> {
+        let lifelines = settings::with(cx, |s| s.services);
+        Self::ALL.into_iter().filter(|m| lifelines || *m != Self::Services).collect()
+    }
 
     pub fn name(self) -> &'static str {
         match self {

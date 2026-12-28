@@ -31,7 +31,7 @@ Open them with <kbd>Ctrl</kbd>+<kbd>,</kbd> (<kbd>Cmd</kbd>+<kbd>,</kbd> on a Ma
 | **Cable lengths** | Follow my system, Metres, Feet | What the racks, lists, labels and exports show, and what you type. The first goes by your computer's region. |
 | **Colour new cables by kind** | On, off, and a colour for each kind | A new cable gets the colour of its [kind](rack-cabling.md#kinds-of-cable). Press a kind to choose its colour. Cables you have keep theirs. |
 | **Show cables by kind** | On, off | Draws every cable in the racks in the colour of its kind, on the screen and in exports. The design does not change. |
-| **What runs on the machines** | On, off | Offers [that side](services.md) in every project. A project that has services always shows it. |
+| **Lifelines: what runs on the machines** | On, off | Offers [that side](services.md) in every project, for a new one, in the search, and in the tour of what's new. A project that has services always shows it. |
 
 Resetting this section also forgets which [looks](devices.md#choose-a-look) you chose last.
 
