@@ -10,13 +10,15 @@ use nexmap_running::plan::{self, Arranged, Design, Sheet};
 use super::{
     own::Pictures,
     paint::{self, Eye, Kept, Scene},
+    places::Known,
 };
 use crate::editor::sprites::Sprites;
 use crate::running::{Turned, turned};
 
 pub struct PlanSlide {
     design: Design,
-    sheet: Sheet,
+    sheet: Rc<Sheet>,
+    known: Known,
     direction: Arranged,
     eye: Eye,
     fits: bool,
@@ -30,7 +32,8 @@ impl PlanSlide {
     pub fn new(document: &Document, direction: Arranged) -> Self {
         let design = Design::new(document);
         Self {
-            sheet: plan::lay(&design, direction, plan::PAGE),
+            sheet: Rc::new(plan::lay(&design, direction, plan::PAGE)),
+            known: Known::default(),
             design,
             direction,
             eye: Eye { scale: 1., at: (0., 0.) },
@@ -87,7 +90,7 @@ impl Render for PlanSlide {
                 this.update(cx, |this, cx| {
                     let scene = Scene {
                         design: &this.design,
-                        sheet: &this.sheet,
+                        places: &this.known.at(&this.sheet, this.direction, this.eye.scale),
                         direction: this.direction,
                         eye: this.eye,
                         chosen: None,

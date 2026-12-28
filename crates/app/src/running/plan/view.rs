@@ -30,6 +30,7 @@ use super::{
     own::Pictures,
     paint::{Eye, Kept, Ties},
     pick::Picking,
+    places::Known,
     stage::Drag,
 };
 use crate::{
@@ -86,6 +87,7 @@ pub struct Plan {
     /// The state of the document that is of.
     revision: Option<u64>,
     pub(super) sheet: Rc<Sheet>,
+    pub(super) known: Known,
     outline: u64,
     pub(super) direction: Arranged,
     pub(super) eye: Eye,
@@ -204,6 +206,7 @@ impl Plan {
             design: Rc::default(),
             revision: None,
             sheet: Rc::default(),
+            known: Known::default(),
             outline: 0,
             direction: Arranged::ByMachine,
             eye: Eye { scale: 1., at: (0., 0.) },
@@ -427,7 +430,7 @@ impl Plan {
 
     /// Where the service is that the tour points at.
     pub(super) fn tour_mark(&self) -> Div {
-        let at = self.to_show(false).and_then(|key| self.design.at(&key)).and_then(|i| self.sheet.find(i));
+        let at = self.to_show(false).and_then(|key| self.design.at(&key)).and_then(|i| self.places().find(i));
         let at = at.map(|spot| {
             let (x, y) =
                 (spot.at[0] * self.eye.scale + self.eye.at.0, spot.at[1] * self.eye.scale + self.eye.at.1);
@@ -1093,7 +1096,7 @@ impl Plan {
 
     /// The middle of a thing on the drawing, from its corner.
     pub fn place_of(&self, key: &Key) -> Option<(f32, f32)> {
-        let spot = self.sheet.find(self.design.at(key)?)?;
+        let spot = self.places().find(self.design.at(key)?)?;
         Some(self.over(spot.at[0] + (spot.at[2] / 2.).min(60.), spot.at[1] + spot.at[3] / 2.))
     }
 

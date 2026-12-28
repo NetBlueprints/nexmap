@@ -11,7 +11,7 @@ use gpui_kit::{
 };
 use nexmap_art::Icon;
 use nexmap_model::{Service, TargetKind};
-use nexmap_running::plan::{self, Key, Offer, Part, purpose_of};
+use nexmap_running::plan::{self, Key, Offer, purpose_of};
 use nexmap_services::{Kind, find, search};
 
 use super::{
@@ -99,9 +99,7 @@ impl Plan {
     /// The card beside the place where something is added.
     pub(super) fn adding_card(&self, cx: &mut Context<Self>) -> Option<Div> {
         let adding = self.adding.as_ref()?;
-        let spot = self.design.at(&adding.on).and_then(|on| {
-            self.sheet.spots.iter().find(|s| s.thing == on && !matches!(s.part, Part::Case | Part::Head))
-        });
+        let spot = self.design.at(&adding.on).and_then(|on| self.places().find(on));
         let (w, h) = self.size;
         let wide = (w - 24.).clamp(200., 316.);
         let high = 372f32.min(h - 74.).max(120.);
