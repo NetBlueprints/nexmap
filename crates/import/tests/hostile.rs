@@ -225,18 +225,19 @@ fn a_file_over_the_size_limit_is_refused_before_it_is_read() {
 
 #[test]
 fn a_zip_bomb_is_abandoned_at_the_limit() {
-    let started = Instant::now();
     let zeros = vec![b' '; limits::MAX_PART_BYTES as usize + 1_000_000];
     let mut bomb = vsdx::zip(&[("visio/pages/pages.xml", &zeros)]);
     drop(zeros);
     assert!(bomb.len() < 1_000_000);
+    // Making it takes a while as well, and is not what is measured.
+    let started = Instant::now();
     let refused = |bytes: &[u8]| read(bytes, Some("x.vsdx"), &empty()).unwrap_err();
     assert_eq!(refused(&bomb), ImportError::UnpacksTooBig { megabytes: 60 });
     // Claiming to be small does not get it any further.
     let entry = bomb.windows(4).rposition(|w| w == b"PK\x01\x02").unwrap();
     bomb[entry + 24..entry + 28].copy_from_slice(&10_u32.to_le_bytes());
     refused(&bomb);
-    assert!(started.elapsed() < Duration::from_secs(60));
+    assert!(started.elapsed() < Duration::from_secs(60), "{:?}", started.elapsed());
 }
 
 #[test]

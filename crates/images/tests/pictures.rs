@@ -318,11 +318,13 @@ fn sizes_that_are_not_sane_are_refused_before_anything_is_decoded() {
     assert_eq!(take(&with_size(png, 6000, 6000)), Err(ImageError::Damaged));
     assert_eq!(take(&vec![0; MAX_BYTES + 1]), Err(ImageError::TooManyBytes));
     // A bomb: thousands of black pixels to a byte, as many as are allowed.
-    let began = Instant::now();
     let mut bomb = RgbaImage::from_pixel(7000, 7000, Rgba([0, 0, 0, 255]));
     bomb.put_pixel(3500, 3500, Rgba([255; 4]));
-    let _ = take(&packed(&bomb, ImageFormat::Png));
-    assert!(began.elapsed() < Duration::from_secs(60));
+    let bomb = packed(&bomb, ImageFormat::Png);
+    // Making it takes a while as well, and is not what is measured.
+    let began = Instant::now();
+    let _ = take(&bomb);
+    assert!(began.elapsed() < Duration::from_secs(60), "{:?}", began.elapsed());
 }
 
 #[test]
