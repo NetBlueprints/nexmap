@@ -743,6 +743,91 @@ pub fn is_odd(word: &str) -> bool {
     word.split([':', '-']).any(|p| p.len() != 2) || word.len() < 14
 }
 
+/// What a word says about signing in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Account {
+    /// Whoever looks after something: what follows is no name any more.
+    Who,
+    /// What follows may be the name of somebody.
+    Field,
+    /// The same, and the name may stand right after it, as in "login mira:x".
+    Verb,
+}
+
+pub fn account(word: &str) -> Option<Account> {
+    let word = word.trim_end_matches([':', '/']);
+    // Most words are longer or shorter than these, which costs nothing to see.
+    if !(4..=14).contains(&word.len()) {
+        return None;
+    }
+    match word.to_lowercase().as_str() {
+        "admin" | "root" | "administrator" | "administrador" | "administrateur" | "amministratore"
+        | "beheerder" | "superuser" | "sysadmin" => Some(Account::Who),
+        "user" | "username" | "account" | "benutzer" | "benutzername" | "nutzer" | "usuario" | "usuário"
+        | "utilisateur" | "utente" | "gebruiker" | "konto" => Some(Account::Field),
+        "login" | "log-in" | "sign-in" | "signin" => Some(Account::Verb),
+        _ => None,
+    }
+}
+
+/// Whether the one word after an account is more than a word, and no address, port, path,
+/// version or date. `sure` asks for more: capitals and figures, or a sign that no name has.
+pub fn is_told(value: &str, sure: bool) -> bool {
+    let has = |of: fn(char) -> bool| value.chars().any(of);
+    let is_sign = |c: char| !c.is_alphanumeric() && !matches!(c, '-' | '_' | '.' | ',' | '@' | '\'' | '’');
+    if !is_odd(value) || !has(char::is_alphabetic) || has(|c| matches!(c, '/' | '\\' | '<' | '>' | '|')) {
+        return false;
+    }
+    if sure && !(has(char::is_uppercase) && has(char::is_lowercase) && has(char::is_numeric) || has(is_sign))
+    {
+        return false;
+    }
+    let figure = |c: char| c.is_ascii_digit();
+    // "nas:8080", "fe80::1"
+    if value.rsplit_once(':').is_some_and(|(_, port)| !port.is_empty() && port.chars().all(figure))
+        || value.parse::<std::net::Ipv6Addr>().is_ok()
+    {
+        return false;
+    }
+    // "robin2@mail.example", "nas2.lan"
+    let place = value.rsplit_once('@').map_or(value, |(_, place)| place);
+    if let Some((first, last)) = place.rsplit_once('.')
+        && last.len() > 1
+        && last.chars().all(|c| c.is_ascii_lowercase())
+        && !first.is_empty()
+        && first.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.'))
+    {
+        return false;
+    }
+    // "v2.4b1", "7.4.2-rc1"
+    let bare = value.trim_start_matches(['v', 'V']);
+    if bare.starts_with(figure) && bare.contains('.') && !has(is_sign) {
+        return false;
+    }
+    // "27Dec2026", and "server2", "vlan10" or "sda1", as things are called
+    let word = value.trim_matches(|c: char| figure(c) || matches!(c, '-' | '.')).to_lowercase();
+    let count = value.chars().filter(|c| figure(*c)).count();
+    let is_month = count >= 4
+        && word.len() >= 3
+        && ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec", "okt", "dez"]
+            .iter()
+            .any(|m| word.starts_with(m))
+        && word.len() <= 9
+        && bare.starts_with(figure);
+    let is_thing = count <= 4
+        && value.ends_with(figure)
+        && (THINGS.contains(&word.as_str()) || word.len() == 3 && word.starts_with("sd"));
+    !is_month && !is_thing
+}
+
+/// What is called by a word and a number.
+const THINGS: [&str; 44] = [
+    "vlan", "port", "lan", "wan", "eth", "ens", "eno", "enp", "bond", "sw", "switch", "ap", "pc", "nas",
+    "srv", "server", "host", "node", "rack", "room", "floor", "level", "tier", "stage", "team", "group",
+    "web", "db", "vm", "ct", "lxc", "win", "windows", "debian", "ubuntu", "ipv", "iso", "raid", "tls",
+    "http", "smb", "nfs", "user", "admin",
+];
+
 /// Names of one word that are plain enough with a word after them that nobody says.
 pub fn is_plain_weak(name: &str) -> bool {
     matches!(name.to_lowercase().as_str(), "pass" | "authorization" | "cookie")

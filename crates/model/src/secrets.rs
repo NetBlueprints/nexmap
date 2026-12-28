@@ -645,11 +645,45 @@ impl<'a> Reader<'a> {
         if let Some(hit) = self.named(all, since, i, end) {
             return Some(hit);
         }
+        if self.is_strict()
+            && let Some(hit) = self.signs_in(all, i, end)
+        {
+            return Some(hit);
+        }
         // "password - x" has something between them, and "password x" may be anything.
         let parted = all
             .get(i + 1)
             .is_some_and(|w| matches!(w.text, "-" | "–" | "->" | "→" | "=>" | "=") && all.len() == i + 3);
         if self.is_strict() || config || parted { self.spoken(all, i, end, config, indented) } else { None }
+    }
+
+    /// "admin / x", "root: x" and "login mira:x": somebody's name for signing in, and one word
+    /// after it that looks like nothing else.
+    fn signs_in(&self, all: &[Word<'a>], i: usize, end: usize) -> Option<Hit> {
+        use names::Account::{Field, Verb, Who};
+        let whose = names::account(all[i].core())?;
+        let ends = all[i].text.ends_with([':', '/', ',', ';', '.']);
+        let from = i + usize::from(whose == Verb && !ends && !all.get(i + 1)?.text.starts_with([':', '/']));
+        let (name, sign, value, at) = halves(all, from)?;
+        let is_name = |c: char| c.is_alphanumeric() || matches!(c, '-' | '_');
+        if name.is_empty() || !name.chars().all(is_name) {
+            return None;
+        }
+        // "user: Mira82" has the name there, and "docker login reg/films2" the place of an image.
+        let joined = at == from;
+        let sure = match whose {
+            Who => false,
+            Verb if from > i => joined != (sign == ':'),
+            Field | Verb => joined || sign == ':',
+        };
+        let is_secret =
+            |w: &Word| matches!(name_of(w.core()), Some(Name::Strong | Name::Setting | Name::Weak));
+        if !names::is_told(value, sure) || sure && all[at + 1..].iter().take(FAR).any(is_secret) {
+            return None;
+        }
+        let begins = format!("{} …", clip(self.text[all[i].at..all[at].end()].split(value).next()?.trim()));
+        let (to, begins) = self.value_end(all, at, end, true, begins);
+        Some(Hit { from: all[i].at, to, begins, goes_on: false })
     }
 
     fn is_nothing(&self, value: &str) -> bool {
@@ -1216,6 +1250,22 @@ fn short_option(all: &[Word], i: usize) -> Option<Hit> {
         None
     }?;
     Some(Hit::word(all[i].at, to, format!("{} …", &option[..2])))
+}
+
+/// A name and what follows it after a colon or a stroke, close together or apart, and the word
+/// that the latter ends in.
+fn halves<'a>(all: &[Word<'a>], i: usize) -> Option<(&'a str, char, &'a str, usize)> {
+    let word = all.get(i)?.text.trim_start_matches(is_mark);
+    let (name, sign, rest, at) = match word.find([':', '/']) {
+        Some(n) => (&word[..n], word[n..].chars().next()?, &word[n + 1..], i),
+        None => {
+            let next = all.get(i + 1)?.text;
+            let sign = next.chars().next().filter(|c| matches!(c, ':' | '/'))?;
+            (word, sign, &next[1..], i + 1)
+        }
+    };
+    let (value, at) = if rest.is_empty() { (all.get(at + 1)?.text, at + 1) } else { (rest, at) };
+    Some((name.trim_matches(is_mark), sign, value.trim_matches(is_mark), at))
 }
 
 /// Whether more settings follow in the same word, as in `a=x,b=y`.

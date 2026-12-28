@@ -6,7 +6,10 @@ use std::fmt;
 
 use serde::ser::{self, Impossible, Serialize, Serializer};
 
-use super::names::{self, is_odd};
+use super::{
+    is_mark,
+    names::{self, is_odd},
+};
 use crate::load::is_reference;
 
 /// Whether there is surely nothing in any text of it that looks like a password.
@@ -60,7 +63,9 @@ pub(super) fn says_nothing(text: &str) -> bool {
         return text.bytes().all(|c| c.is_ascii_digit() || matches!(c, b'.' | b':' | b'/'));
     }
     // Without a word that announces one, only what speaks for itself is left.
-    !names::may_announce(text) && text.split(' ').all(is_plain_word) && !names::is_config(text)
+    let is_calm =
+        |w: &str| is_plain_word(w) && names::account(w.trim_matches(is_mark)) != Some(names::Account::Verb);
+    !names::may_announce(text) && text.split(' ').all(is_calm) && !names::is_config(text)
 }
 
 fn is_plain_word(word: &str) -> bool {
@@ -294,7 +299,7 @@ mod tests {
         words.sort_unstable();
         words.dedup();
         let more = "core Gi1/0/12 host-4000 10.0.12.1/24 443 48 ports 4711 a1b2 Kx7Qm2 AKIA¦0123456789ABCDEF \
-                    abcdefghijklm Ab3dEf6hIj9kLm2 pw -p -u -a -- --password admin root/x7k9 login / mysql \
+                    abcdefghijklm Ab3dEf6hIj9kLm2 pw -p -u -a -- --password admin root/x7k9 login user Kx7-Qm2x / mysql \
                     enable set user key md5 aws is for of the . , ↔ → 2c RoBiNsOn wpa2 community snmp-server";
         let more = more.replace('¦', "");
         words.extend(more.split_whitespace());

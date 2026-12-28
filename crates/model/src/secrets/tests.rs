@@ -30,7 +30,6 @@ fn bulk_is_looked_at_closely() {
         "Wi-Fi password zebrafinch",
         "password is zebrafinch",
         "password correct horse zebrafinch staple",
-        "admin / Zq7mark",
         "login admin Zq7mark",
         "user pi, Zq7mark",
         "Wi-Fi: Home / Zq7mark",
@@ -452,6 +451,64 @@ fn after_a_comma_only_what_is_known_stays() {
         assert!(!holds(&left) && !left.contains("t=3") && !left.contains("c29t"), "{text} left {left}");
     }
     assert_eq!(left(&format!("x {hash} y"), Care::Strict), "x  y");
+}
+
+/// A name for signing in, a colon or a stroke, and one word that looks like nothing else. A
+/// plain word may be anything, and stays.
+#[test]
+fn a_sign_in_is_known_by_its_two_halves() {
+    let told = ["Tulpen¦feld88", "Geheim¦-1234", "zq7¦mark88", "s0mmer¦!haus"].map(real);
+    for value in &told {
+        for text in [
+            format!("admin / {value}"),
+            format!("router: router, admin / {value}"),
+            format!("Admin: {value}"),
+            format!("root/{value}"),
+            format!("benutzer / {value}"),
+            format!("usuario / {value}"),
+            format!("user / {value}, 10.0.0.5"),
+            format!("login mira:{value}"),
+            format!("Login mira / {value}"),
+            format!("the box (login mira:{value}) upstairs"),
+        ] {
+            let found = secrets(&text, Care::Strict);
+            assert!(!without(&text, &found).contains(value.as_str()), "{text}");
+            assert!(found.iter().all(|s| !s.begins.contains(value.as_str())), "{found:?}");
+            assert!(!text.contains("10.0.0.5") || without(&text, &found).contains("10.0.0.5"));
+        }
+        assert!(secrets(&format!("admin / {value}"), Care::Plain).is_empty(), "typed by hand it stays");
+    }
+    // Where the name itself may follow, it takes more to be sure.
+    assert!(!secrets(&format!("user: {}", told[0]), Care::Strict).is_empty());
+    for text in [
+        "admin / tulip",
+        "admin / read-only",
+        "admin / nas-01",
+        "admin / 10.0.0.5",
+        "admin / 443/tcp",
+        "admin / web2",
+        "admin / v2.4b1",
+        "admin / 7.4.2-rc1",
+        "admin / 27Dec2026",
+        "admin / nas2.lan",
+        "admin / robin2@mail.example",
+        "admin / 10GbE",
+        "admin / fe80::1",
+        "admin / nas:8080",
+        "root / sda1",
+        "root / ~/films2",
+        "user: mira82",
+        "user: robin-2",
+        "login: mira82",
+        "login page / tulip",
+        "docker login reg.example/films2",
+        "docker login reg/films2",
+        "VLAN 20 admin / vlan30",
+        "user/group",
+        "Login: SSO / passkey",
+    ] {
+        assert_eq!(secrets(text, Care::Strict), [], "{text}");
+    }
 }
 
 #[test]
