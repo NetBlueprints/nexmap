@@ -158,6 +158,12 @@ pub fn write_help(document: &mut Document, id: &Id, words: &str) {
     });
 }
 
+/// Whether that, once written, looks like a password.
+pub fn help_looks_secret(words: &str) -> bool {
+    let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+    !nexmap_model::secrets(&format!("{} {words}", lay::IF_WRONG), nexmap_model::Care::Strict).is_empty()
+}
+
 pub fn is_empty(document: &Document) -> bool {
     document.devices.is_empty() && document.services.is_empty()
 }

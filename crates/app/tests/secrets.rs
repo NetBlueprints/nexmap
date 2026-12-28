@@ -660,3 +660,64 @@ fn an_export_says_what_it_holds(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("export-secrets").is_some());
     assert_eq!(bench.session.read_with(cx, |s, _| s.document().clone()), document);
 }
+
+/// What is typed in the export window itself is looked at as well: while it is typed, once it is
+/// written, and again before there is a file.
+#[gpui_kit::test]
+fn what_is_typed_while_exporting_is_looked_through_before_the_file_is_written(cx: &mut TestAppContext) {
+    let field = format!("{}88", "Tulpenfeld");
+    for (words, secret) in
+        [(format!("admin / {field}"), field.as_str()), (format!("Router password: {MARK}"), MARK)]
+    {
+        let mut home = nexmap_running::examples::home();
+        for id in home.devices.ids().cloned().collect::<Vec<_>>() {
+            home.devices.update(id.as_str(), |d| d.notes = None);
+        }
+        let (bench, cx) = open(cx, home);
+        bench.shell.update_in(cx, |s, window, cx| s.turn_to(Side::Services, window, cx));
+        settle(cx);
+        cx.simulate_keystrokes("secondary-shift-2");
+        settle(cx);
+        cx.update(|window, cx| window.dispatch_action(Box::new(nexmap_app::editor::Export), cx));
+        wait(cx, 1);
+        assert!(cx.debug_bounds("export-secrets").is_none());
+        click(cx, "export-help");
+        cx.simulate_input("Call Marie, 555 0100");
+        settle(cx);
+        assert!(cx.debug_bounds("export-help-secret").is_none(), "a telephone number is none");
+        cx.simulate_keystrokes("secondary-a");
+        cx.simulate_input(&words);
+        settle(cx);
+        assert!(cx.debug_bounds("export-help-secret").is_some(), "said while it is typed");
+        // Written and exported in one go.
+        let transfer = bench.shell.read_with(cx, |s, _| s.transfer().clone());
+        let view = transfer.read_with(cx, |t, _| t.export_window().cloned()).unwrap();
+        cx.update(|window, cx| {
+            window.dispatch_keystroke(gpui_kit::Keystroke::parse("enter").unwrap(), cx);
+        });
+        view.update(cx, |view, cx| view.save(cx));
+        wait(cx, 1);
+        assert!(!cx.did_prompt_for_new_path(), "nobody has seen the warning yet");
+        assert!(cx.debug_bounds("export-secrets").is_some());
+        assert!(cx.debug_bounds("export-help-secret").is_some());
+        let holds = |cx: &mut VisualTestContext| {
+            let choices = view.read_with(cx, |v, _| v.choices().clone());
+            let document = bench.session.read_with(cx, |s, _| s.document().clone());
+            let leave_secrets = Some(choices.leaves_secrets());
+            let page = Choices { kind: Kind::Documentation, leave_secrets, ..choices };
+            let made = transfer::make_as(&document, &page).unwrap();
+            String::from_utf8_lossy(&made.bytes).contains(secret)
+        };
+        assert!(holds(cx));
+        let row = cx.debug_bounds("leave-secrets").unwrap();
+        cx.simulate_click(gpui_kit::point(row.right() - px(8.), row.center().y), Default::default());
+        settle(cx);
+        assert!(!holds(cx), "it can be left out");
+        assert!(cx.debug_bounds("export-help-secret").is_none());
+        view.update(cx, |view, cx| view.save(cx));
+        wait(cx, 1);
+        assert!(cx.did_prompt_for_new_path(), "asked again, with the warning on screen");
+        cx.simulate_new_path_selection(|_| None);
+        settle(cx);
+    }
+}

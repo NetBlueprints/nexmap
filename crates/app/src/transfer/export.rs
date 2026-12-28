@@ -109,6 +109,12 @@ pub struct ExportWindow {
     pub(super) help_field: Option<Entity<InputState>>,
     /// Where something in the design looks like a password.
     pub(super) secrets: Vec<SharedString>,
+    /// The design as it is now has been looked through for them.
+    looked: bool,
+    /// A file was asked for, and waits for that.
+    waits: bool,
+    /// What is typed here looks like a password, before it is written and after.
+    pub(super) help_secret: bool,
     /// All of them are shown, and not only the first.
     pub(super) all_secrets: bool,
     /// How many pages the Sheet has on each paper, as far as it is known.
@@ -119,6 +125,8 @@ pub struct ExportWindow {
     decoded: Vec<Arc<Image>>,
     /// Counts changes, so an answer to an old one is known.
     round: u64,
+    /// Counts what was changed in the design from here.
+    changes: u64,
     /// Another page is wanted than the one a view is being made of.
     turned: bool,
     /// A view is being made. Changes meanwhile wait for it, so at most one runs.
@@ -203,11 +211,15 @@ impl ExportWindow {
             help: None,
             help_field: None,
             secrets: Vec::new(),
+            looked: false,
+            waits: false,
+            help_secret: false,
             all_secrets: false,
             sheet_pages: Vec::new(),
             drawn: None,
             decoded: Vec::new(),
             round: 0,
+            changes: 0,
             turned: false,
             busy: false,
             made: Made::Nothing,
@@ -234,20 +246,52 @@ impl ExportWindow {
         }
         this.is_example = !templates::example_addresses(&this.design).0.is_empty();
         let design = this.design.clone();
-        let found = cx.background_spawn(async move {
-            let help = nexmap_export::onesheet::help(&design);
-            (design.secrets(Care::Strict).iter().map(|p| p.to_string().into()).collect(), help)
-        });
+        let help = cx.background_spawn(async move { nexmap_export::onesheet::help(&design) });
         cx.spawn(async move |this, cx| {
-            let (found, help): (Vec<SharedString>, _) = found.await;
+            let help = help.await;
             let _ = this.update(cx, |this, cx| {
-                (this.secrets, this.help) = (found, help);
+                this.help = help;
                 cx.notify();
             });
         })
         .detach();
+        this.look_for_secrets(cx);
         this.refresh(cx);
         this
+    }
+
+    /// Changes the design that is taken away. All of it is looked through again, as no file
+    /// may be written with a password in it that nobody was told of.
+    fn alter(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Document)) {
+        change(&mut self.design);
+        self.looked = false;
+        self.changes += 1;
+        self.look_for_secrets(cx);
+        self.view = None;
+        self.refresh(cx);
+    }
+
+    fn look_for_secrets(&mut self, cx: &mut Context<Self>) {
+        let (design, changes) = (self.design.clone(), self.changes);
+        let found = cx.background_spawn(async move {
+            design.secrets(Care::Strict).iter().map(|p| p.to_string().into()).collect::<Vec<SharedString>>()
+        });
+        cx.spawn(async move |this, cx| {
+            let found = found.await;
+            let _ = this.update(cx, |this, cx| {
+                if changes != this.changes {
+                    return;
+                }
+                let is_news = found.iter().any(|own| !this.secrets.contains(own));
+                (this.secrets, this.looked) = (found, true);
+                // Whoever has asked for the file reads it first, and asks again.
+                if std::mem::take(&mut this.waits) && !is_news {
+                    this.save(cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Finds out whether the project is protected. Its file then goes into a
@@ -459,6 +503,10 @@ impl ExportWindow {
         if self.is_empty() {
             return;
         }
+        if !self.looked {
+            self.waits = true;
+            return;
+        }
         match &mut self.made {
             Made::Ready(file) => {
                 let (file, stay) = (file.clone(), self.choices.kind == Kind::Configs);
@@ -501,11 +549,9 @@ impl ExportWindow {
 
     /// Takes the example's addresses out, here and in the design.
     pub fn take_out_examples(&mut self, cx: &mut Context<Self>) {
-        templates::take_out_examples(&mut self.design);
         self.is_example = false;
         cx.emit(ExportEvent::TakeOutExamples);
-        self.view = None;
-        self.refresh(cx);
+        self.alter(cx, templates::take_out_examples);
     }
 
     /// A field for what to do when something goes wrong.
@@ -516,7 +562,12 @@ impl ExportWindow {
         let field = cx.new(|cx| InputState::new(window, cx).placeholder("Such as: call Marie, 555 0100"));
         self._own.push(cx.subscribe(&field, |this, _, event: &InputEvent, cx| match event {
             InputEvent::PressEnter { .. } => this.write_help(cx),
-            InputEvent::Change => cx.notify(),
+            InputEvent::Change => {
+                let typed = this.help_field.as_ref().map(|f| f.read(cx).value());
+                this.help_secret =
+                    typed.is_some_and(|words| nexmap_export::onesheet::help_looks_secret(&words));
+                cx.notify();
+            }
             _ => {}
         }));
         self.help_field = Some(field);
@@ -528,11 +579,9 @@ impl ExportWindow {
         let (Some(words), Some((id, false))) = (words.filter(|w| !w.is_empty()), self.help.clone()) else {
             return;
         };
-        nexmap_export::onesheet::write_help(&mut self.design, &id, &words);
         self.help = Some((id.clone(), true));
-        cx.emit(ExportEvent::WriteHelp(id, words.into()));
-        self.view = None;
-        self.refresh(cx);
+        cx.emit(ExportEvent::WriteHelp(id.clone(), words.clone().into()));
+        self.alter(cx, |design| nexmap_export::onesheet::write_help(design, &id, &words));
     }
 
     fn is_empty(&self) -> bool {
