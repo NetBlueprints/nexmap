@@ -6,6 +6,7 @@ use crate::{
     Fleet,
     gear::{Side, figure, positive},
     placement::{Fixing, Slot, height_of},
+    power::kilowatts,
 };
 
 /// Pairs too deep to share a unit are listed up to this many per rack.
@@ -16,6 +17,8 @@ pub struct RackBudget {
     pub height: i32,
     /// Units taken on either face. Rail gear takes none.
     pub used: i32,
+    /// How many devices are in it.
+    pub gear: usize,
     pub watts: f64,
     pub weight_kg: f64,
     pub max_watts: Option<f64>,
@@ -45,8 +48,38 @@ impl RackBudget {
         self.max_weight_kg.is_some_and(|max| self.weight_kg > max)
     }
 
+    /// "1.30 kW of 3.00 kW"
+    pub fn power_words(&self) -> String {
+        power_words(self.watts, self.gear, self.max_watts)
+    }
+
+    /// "55 kg of 400 kg"
+    pub fn weight_words(&self) -> String {
+        weight_words(self.weight_kg, self.gear, self.max_weight_kg)
+    }
+
     pub fn over_depth(&self) -> bool {
         !self.too_deep.is_empty() || !self.deep_pairs.is_empty()
+    }
+}
+
+/// What some gear draws together, against the most it may. When none of it says, the sum is
+/// not nothing: it is not known.
+pub fn power_words(watts: f64, gear: usize, most: Option<f64>) -> String {
+    against(watts, gear, most, kilowatts)
+}
+
+/// The same for what it weighs.
+pub fn weight_words(kg: f64, gear: usize, most: Option<f64>) -> String {
+    against(kg, gear, most, |kg| format!("{kg:.0} kg"))
+}
+
+fn against(sum: f64, gear: usize, most: Option<f64>, say: fn(f64) -> String) -> String {
+    match (sum > 0. || gear == 0, most) {
+        (true, Some(most)) => format!("{} of {}", say(sum), say(most)),
+        (true, None) => say(sum),
+        (false, Some(most)) => format!("not known, at most {}", say(most)),
+        (false, None) => "not known".into(),
     }
 }
 
@@ -73,6 +106,7 @@ pub fn rack_budget(rack: &Rack, gear: &[&Device]) -> RackBudget {
     RackBudget {
         height: height_of(rack),
         used: occupied(rack, gear, None).into_iter().filter(|t| *t).count() as i32,
+        gear: gear.len(),
         // Nothing adds up to minus zero, and would be written so.
         watts: gear.iter().map(|d| figure(d.watts)).sum::<f64>() + 0.,
         weight_kg: gear.iter().map(|d| figure(d.weight_kg)).sum::<f64>() + 0.,
@@ -115,6 +149,7 @@ pub struct FleetBudget {
     pub racks: usize,
     pub height: i32,
     pub used: i32,
+    pub gear: usize,
     pub watts: f64,
     /// The power caps that are set, added up. 0 when none is.
     pub max_watts: f64,
@@ -129,6 +164,7 @@ impl FleetBudget {
             racks: sum.racks + 1,
             height: sum.height.saturating_add(b.height),
             used: sum.used.saturating_add(b.used),
+            gear: sum.gear + b.gear,
             watts: sum.watts + b.watts,
             max_watts: sum.max_watts + figure(b.max_watts),
             weight_kg: sum.weight_kg + b.weight_kg,
@@ -183,7 +219,19 @@ mod tests {
         ];
         let b = budget(&rack("r1", 42), &gear);
         assert_eq!((b.watts, b.weight_kg, b.over_watts(), b.over_weight()), (1100., 55., false, false));
+        assert_eq!((b.power_words(), b.weight_words()), ("1.10 kW".into(), "55 kg".into()));
         let capped = Rack { max_watts: Some(1000.), max_weight_kg: Some(50.), ..rack("r1", 42) };
+        let b = budget(&capped, &gear);
+        assert_eq!(
+            (b.power_words(), b.weight_words()),
+            ("1.10 kW of 1.00 kW".into(), "55 kg of 50 kg".into())
+        );
+        // Gear that says nothing does not weigh nothing. An empty rack does.
+        let b = budget(&capped, &[racked("a", Server, 1, 1)]);
+        let words = ("not known, at most 1.00 kW".into(), "not known, at most 50 kg".into());
+        assert_eq!((b.power_words(), b.weight_words()), words);
+        assert_eq!(budget(&rack("r1", 42), &[racked("a", Server, 1, 1)]).power_words(), "not known");
+        assert_eq!(budget(&rack("r1", 42), &[]).power_words(), "0.00 kW");
         let b = budget(&capped, &gear);
         assert!(b.over_watts() && b.over_weight() && FleetBudget::total([&b]).any_over);
     }

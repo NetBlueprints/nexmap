@@ -1413,7 +1413,7 @@ fn labels(
     let Some(report) = work.and_then(|w| w.analysis.rack(rack.id.as_str())) else { return };
     if wide > 56. {
         let line = Style { mono: true, align: TextAlign::Center, most: wide + 20., ..style(10., c.muted) };
-        let text = if wide > 130. {
+        let text = if wide > 130. && report.budget.watts > 0. {
             format!("{}/{}U · {}", report.budget.used, report.budget.height, kilowatts(report.budget.watts))
         } else {
             format!("{}/{}U", report.budget.used, report.budget.height)

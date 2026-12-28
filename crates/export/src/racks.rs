@@ -1100,18 +1100,13 @@ fn area_pages(
         .iter()
         .map(|rack| {
             let budget = rack_budget(rack, fleet.gear_in(rack.id.as_str()));
-            let of = |used: String, most: Option<String>| match most {
-                Some(most) => format!("{used} of {most}"),
-                None => used,
-            };
-            let kg = |n: f64| format!("{} kg", n.round());
             [
                 line(&rack.name, 80),
                 mounting::describe(rack).into(),
                 if on_wall(rack) { format!("Wall, {} up", millimetres(lift(rack))) } else { "Floor".into() },
                 format!("{} of {}", budget.used, budget.height),
-                of(kilowatts(budget.watts), budget.max_watts.map(kilowatts)),
-                of(kg(budget.weight_kg), budget.max_weight_kg.map(kg)),
+                budget.power_words(),
+                budget.weight_words(),
                 rack.depth_mm.filter(|d| d.is_finite()).map_or(String::new(), millimetres),
             ]
             .map(Cell::from)

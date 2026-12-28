@@ -14,6 +14,7 @@ use nexmap_library::{Task, VersionReason};
 use nexmap_model::Id;
 use nexmap_rack::{
     RackReport,
+    budget::{power_words, weight_words},
     health::Band,
     placement::Slot,
     suggestions::{self, Severity, Suggestion, apply_safe_fixes},
@@ -383,35 +384,17 @@ impl RackDesigner {
         Some(match one {
             Some(report) => {
                 let budget = &report.budget;
-                let of = |value: String, most: Option<String>| match most {
-                    Some(most) => format!("{value} of {most}"),
-                    None => value,
-                };
                 line.child(stat("Space", format!("{} of {}U", budget.used, budget.height), false))
-                    .child(stat(
-                        "Power",
-                        of(
-                            nexmap_rack::power::kilowatts(budget.watts),
-                            budget.max_watts.map(nexmap_rack::power::kilowatts),
-                        ),
-                        budget.over_watts(),
-                    ))
-                    .child(stat(
-                        "Weight",
-                        of(
-                            format!("{:.0} kg", budget.weight_kg),
-                            budget.max_weight_kg.map(|w| format!("{w:.0} kg")),
-                        ),
-                        budget.over_weight(),
-                    ))
+                    .child(stat("Power", budget.power_words(), budget.over_watts()))
+                    .child(stat("Weight", budget.weight_words(), budget.over_weight()))
             }
             None => {
                 let fleet = &work.analysis.fleet;
                 let racks = if fleet.racks == 1 { "1".into() } else { fleet.racks.to_string() };
                 line.child(stat("Racks", racks, false))
                     .child(stat("Space", format!("{} of {}U", fleet.used, fleet.height), false))
-                    .child(stat("Power", nexmap_rack::power::kilowatts(fleet.watts), fleet.any_over))
-                    .child(stat("Weight", format!("{:.0} kg", fleet.weight_kg), fleet.any_over))
+                    .child(stat("Power", power_words(fleet.watts, fleet.gear, None), fleet.any_over))
+                    .child(stat("Weight", weight_words(fleet.weight_kg, fleet.gear, None), fleet.any_over))
             }
         })
     }

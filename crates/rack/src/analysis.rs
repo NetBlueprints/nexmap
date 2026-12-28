@@ -8,7 +8,7 @@ use crate::{
     cabling::Lanes,
     checks::{Finding, check_cabling},
     gear::Feed,
-    health::Health,
+    health::{Cables, Health},
     power::{FeedFailure, RackPower},
     suggestions::{Focus, Suggestion, suggest},
     trace::{Comparison, Wiring, compare},
@@ -54,7 +54,7 @@ pub fn analyse(document: &Document, focus: Focus) -> Analysis {
     let cabling = check_cabling(&fleet, &wiring, &circuits);
     let comparison = compare(&fleet, circuits);
     let lanes = Lanes::new(&fleet);
-    let counts = CableCounts::new(&fleet, &cabling);
+    let counts = CableCounts::new(&fleet, &cabling, &comparison);
     let leads = crate::power::leads(document);
 
     let racks: Vec<RackReport> = fleet
@@ -63,8 +63,7 @@ pub fn analyse(document: &Document, focus: Focus) -> Analysis {
         .map(|rack| {
             let gear = fleet.gear_in(rack.id.as_str());
             let (budget, power) = (rack_budget(rack, gear), RackPower::with_leads(rack, gear, &leads));
-            let [findings, cables, unmeasured] = counts.of(&rack.id);
-            let health = Health::new(gear, &budget, &power, findings, cables, unmeasured);
+            let health = Health::new(gear, &budget, &power, counts.of(&rack.id));
             RackReport { rack: rack.id.clone(), budget, power, health }
         })
         .collect();
@@ -74,13 +73,13 @@ pub fn analyse(document: &Document, focus: Focus) -> Analysis {
     Analysis { racks, fleet: budget, failures, cabling, comparison, lanes, suggestions }
 }
 
-/// Findings, cables and cables without a length, for each rack. A run between two
-/// racks counts in both, and a finding once in each rack it touches.
-struct CableCounts<'a>(HashMap<&'a Id, [usize; 3]>);
+/// What there is to say about the cables of each rack. A run or a link between two racks
+/// counts in both, and a finding once in each rack it touches.
+struct CableCounts<'a>(HashMap<&'a Id, Cables>);
 
 impl<'a> CableCounts<'a> {
-    fn new(fleet: &Fleet<'a>, findings: &[Finding]) -> Self {
-        let mut out: HashMap<&Id, [usize; 3]> = HashMap::new();
+    fn new(fleet: &Fleet<'a>, findings: &[Finding], comparison: &Comparison) -> Self {
+        let mut out: HashMap<&Id, Cables> = HashMap::new();
         let rack_of = |device: &Id| {
             fleet.device(device).filter(|d| fleet.is_mounted(d)).and_then(|d| d.rack_id.as_ref())
         };
@@ -89,8 +88,19 @@ impl<'a> CableCounts<'a> {
                 [&cable.a_end, &cable.b_end].into_iter().filter_map(|e| rack_of(&e.device_id)).collect();
             for rack in racks {
                 let counts = out.entry(rack).or_default();
-                counts[1] += 1;
-                counts[2] += usize::from(cable.length_ft.is_none());
+                counts.cables += 1;
+                counts.unmeasured += usize::from(cable.length_ft.is_none());
+            }
+        }
+        let cabled = comparison.cabled.iter().map(|(id, _)| (id, false));
+        for (id, without) in cabled.chain(comparison.not_cabled.iter().map(|(id, _)| (id, true))) {
+            let Some(link) = fleet.document.links.get(id.as_str()) else { continue };
+            let racks: HashSet<&Id> =
+                [&link.source_id, &link.target_id].into_iter().filter_map(rack_of).collect();
+            for rack in racks {
+                let counts = out.entry(rack).or_default();
+                counts.links += 1;
+                counts.uncabled += usize::from(without);
             }
         }
         // A note says what to order or to check, and is no fault of the rack.
@@ -105,13 +115,13 @@ impl<'a> CableCounts<'a> {
                 }
             }
             for rack in racks {
-                out.entry(rack).or_default()[0] += 1;
+                out.entry(rack).or_default().findings += 1;
             }
         }
         Self(out)
     }
 
-    fn of(&self, rack: &Id) -> [usize; 3] {
+    fn of(&self, rack: &Id) -> Cables {
         self.0.get(rack).copied().unwrap_or_default()
     }
 }
@@ -140,6 +150,24 @@ mod tests {
         let analysis = analyse(&doc, Focus::default());
         let cabling = |r: &str| analysis.rack(r).unwrap().health.parts[2].score;
         assert_eq!([cabling("r1"), cabling("r2"), cabling("r3")], [0.75, 0.75, 1.]);
+    }
+
+    /// What the suggestions say of links without a cable, the score says too.
+    #[test]
+    fn a_link_that_no_cable_carries_counts_in_the_racks_at_its_ends() {
+        let unit = |id: &str, rack: &str| Device { rack_id: Some(rack.into()), ..racked(id, Switch, 1, 1) };
+        let mut doc = document(
+            [rack("r1", 42), rack("r2", 42), rack("r3", 42)],
+            [unit("a", "r1"), unit("b", "r2"), unit("c", "r3")],
+            [],
+        );
+        doc.links.insert(link("l", "a", "b"));
+        let analysis = analyse(&doc, Focus::default());
+        assert!(analysis.suggestions.iter().any(|s| s.title.contains("no cabling")));
+        let cabling = |r: &str| analysis.rack(r).unwrap().health.parts[2].clone();
+        assert_eq!((cabling("r1").percent(), cabling("r2").percent()), (0, 0));
+        assert_eq!(cabling("r1").note, "1 link has no cabling.");
+        assert_eq!(cabling("r3").percent(), 100);
     }
 
     /// Holds one document to the promise that the score, the suggestions and the test of a

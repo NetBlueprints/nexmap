@@ -16,7 +16,13 @@ use nexmap_engine::{
 };
 use nexmap_model::{Device, DeviceType, Document, Id, Rack, Subnet};
 use nexmap_plan::colour::parse_vlan_list;
-use nexmap_rack::{Fleet, areas, budget::rack_budget, mounting, power::kilowatts, schedules::Scope};
+use nexmap_rack::{
+    Fleet, areas,
+    budget::{power_words, rack_budget},
+    mounting,
+    power::kilowatts,
+    schedules::Scope,
+};
 
 use crate::{
     Stamp,
@@ -228,7 +234,7 @@ fn rack_summary(document: &Document) -> Section {
         (document.devices.len().to_string(), "Devices".into()),
         (document.rack_cables.len().to_string(), "Cables".into()),
         (format!("{used} of {height}"), "Units used".into()),
-        (kilowatts(watts), "Power".into()),
+        (power_words(watts, budgets.iter().map(|b| b.gear).sum(), None), "Power".into()),
     ];
     section
 }

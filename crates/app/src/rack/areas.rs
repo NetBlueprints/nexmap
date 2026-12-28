@@ -18,6 +18,7 @@ use nexmap_model::{Document, Id, LocationKind, Point, PostType, Rect};
 use nexmap_plan::places;
 use nexmap_rack::{
     areas::{self, AreaRow, NOWHERE},
+    budget::{power_words, weight_words},
     layout::{AISLE_MM, Shown, cabinet_size},
     mounting::{self, Facing, millimetres, on_wall},
     power::kilowatts,
@@ -564,8 +565,14 @@ impl RackDesigner {
                 let facts = match row.racks.len() {
                     0 => "Click it, then add a rack".to_owned(),
                     _ => {
-                        let (power, weight) = (kilowatts(row.watts), row.weight_kg);
-                        format!("{}/{}U · {power} · {weight:.0} kg", row.used, row.height)
+                        let mut facts = vec![format!("{}/{}U", row.used, row.height)];
+                        if row.watts > 0. {
+                            facts.push(kilowatts(row.watts));
+                        }
+                        if row.weight_kg > 0. {
+                            facts.push(weight_words(row.weight_kg, row.gear, None));
+                        }
+                        facts.join(" · ")
                     }
                 };
                 div().w(relative(1. / across)).p_1p5().child(
@@ -1216,11 +1223,11 @@ impl RackDesigner {
             )));
         }
         if !area.racks.is_empty() {
-            let weight = format!("{:.0} kg", area.weight_kg);
+            let weight = weight_words(area.weight_kg, area.gear, None);
             page = page.child(
                 section("Holds", cx)
                     .child(fact("Units in use", format!("{} of {}", area.used, area.height), cx))
-                    .child(fact("Power", kilowatts(area.watts), cx))
+                    .child(fact("Power", power_words(area.watts, area.gear, None), cx))
                     .child(fact("Weight", weight, cx)),
             );
         }

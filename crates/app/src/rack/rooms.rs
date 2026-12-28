@@ -18,12 +18,11 @@ use nexmap_model::{Document, Id, Location, LocationKind, Point};
 use nexmap_plan::places;
 use nexmap_rack::{
     areas::{self, Fate, Holds, NOWHERE},
-    budget::rack_budget,
+    budget::{power_words, rack_budget, weight_words},
     copy::{Copied, Goes},
     layout::Shown,
     mounting::on_wall,
     placement::remove_rack,
-    power::kilowatts,
 };
 
 use super::{
@@ -1549,8 +1548,8 @@ impl RackDesigner {
             .child(
                 section("Together", cx)
                     .child(fact("Units in use", format!("{used} of {height}"), cx))
-                    .child(fact("Power", kilowatts(watts), cx))
-                    .child(fact("Weight", format!("{weight:.0} kg"), cx)),
+                    .child(fact("Power", power_words(watts, devices, None), cx))
+                    .child(fact("Weight", weight_words(weight, devices, None), cx)),
             )
             .child(
                 section("Where they are", cx)

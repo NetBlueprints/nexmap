@@ -274,11 +274,13 @@ impl Table {
                 } else {
                     format!(" · ${:.0}", list.price_usd)
                 };
+                let said =
+                    |known: bool, words: String| if known { format!(" · {words}") } else { String::new() };
                 total = Some(format!(
-                    "{} items · {} · {:.0} kg{price}",
+                    "{} items{}{}{price}",
                     list.quantity,
-                    kilowatts(list.watts),
-                    list.weight_kg
+                    said(list.watts > 0., kilowatts(list.watts)),
+                    said(list.weight_kg > 0., format!("{:.0} kg", list.weight_kg)),
                 ));
                 let priced = list.priced > 0;
                 let small = list.modules.iter().map(|(name, count)| (name.clone(), "Module", *count));

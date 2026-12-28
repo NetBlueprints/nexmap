@@ -125,7 +125,8 @@ fn rack_rows(document: &Document) -> HashMap<Id, RackRow> {
         let gear = fleet.gear_in(rack.id.as_str());
         let budget = rack_budget(rack, gear);
         let place = rack.location_id.as_ref().map(|id| places::path(document, id)).filter(|p| !p.is_empty());
-        let of = |used: String, most: Option<String>| match most {
+        let of = |sum: f64, used: String, most: Option<String>| match most {
+            _ if sum <= 0. && !gear.is_empty() => "not known".into(),
             // The unit is said once: "1.30 of 3.00 kW".
             Some(most) => match (used.rsplit_once(' '), most.rsplit_once(' ')) {
                 (Some((figure, a)), Some((_, b))) if a == b => format!("{figure} of {most}"),
@@ -138,8 +139,9 @@ fn rack_rows(document: &Document) -> HashMap<Id, RackRow> {
             place.or_else(|| rack.site.clone()).unwrap_or_default(),
             format!("{} of {}", budget.used, budget.height),
             gear.len().to_string(),
-            of(kilowatts(budget.watts), budget.max_watts.map(kilowatts)),
+            of(budget.watts, kilowatts(budget.watts), budget.max_watts.map(kilowatts)),
             of(
+                budget.weight_kg,
                 format!("{} kg", whole(budget.weight_kg)),
                 budget.max_weight_kg.map(|w| format!("{} kg", whole(w))),
             ),

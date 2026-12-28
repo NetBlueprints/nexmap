@@ -19,6 +19,7 @@ use nexmap_model::{
 };
 use nexmap_rack::{
     Fleet, Side, Width, areas,
+    budget::power_words,
     catalogue::{RACK_KINDS, RackKind},
     gear::{is_cable_manager, is_full_depth, is_pdu, is_rack_ups, needs_power_cord, passes_through},
     models::{Model, apply_model, models_for},
@@ -770,10 +771,6 @@ impl RackDesigner {
         if let Some(report) = &report {
             let budget = &report.budget;
             let share = |used: f64, most: Option<f64>| most.filter(|m| *m > 0.).map(|m| used / m);
-            let of = |used: String, most: Option<String>| match most {
-                Some(most) => format!("{used} / {most}"),
-                None => used,
-            };
             let tone = |over: bool, share: Option<f64>| match share {
                 _ if over => Tone::Bad,
                 Some(share) if share > 0.8 => Tone::Warning,
@@ -792,17 +789,14 @@ impl RackDesigner {
                     ))
                     .child(meter(
                         "Power",
-                        of(kilowatts(budget.watts), budget.max_watts.map(kilowatts)),
+                        budget.power_words().replace(" of ", " / "),
                         watts,
                         tone(budget.over_watts(), watts),
                         cx,
                     ))
                     .child(meter(
                         "Weight",
-                        of(
-                            format!("{:.0} kg", budget.weight_kg),
-                            budget.max_weight_kg.map(|w| format!("{w:.0} kg")),
-                        ),
+                        budget.weight_words().replace(" of ", " / "),
                         weight,
                         tone(budget.over_weight(), weight),
                         cx,
@@ -1668,8 +1662,12 @@ impl RackDesigner {
             .child(
                 section("Together", cx)
                     .child(fact("Space", format!("{units}U"), cx))
-                    .child(fact("Power", kilowatts(watts), cx))
-                    .child(fact("Weight", format!("{weight:.1} kg"), cx)),
+                    .child(fact("Power", power_words(watts, devices.len(), None), cx))
+                    .child(fact(
+                        "Weight",
+                        if weight > 0. { format!("{weight:.1} kg") } else { "not known".into() },
+                        cx,
+                    )),
             )
             .child(section("Power feed", cx).child(self.feed_choice(ids.to_vec(), feed, true, cx)))
             .child(
