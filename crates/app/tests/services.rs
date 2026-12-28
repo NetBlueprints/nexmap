@@ -1035,6 +1035,72 @@ fn the_wheel_does_the_same_over_the_plan_as_over_the_diagram(cx: &mut TestAppCon
     assert_ne!(close(cx), all, "as it was chosen");
 }
 
+/// Nobody has to click into the field first.
+#[gpui_kit::test]
+fn a_compose_file_is_pasted_as_the_window_opens(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, lab(&[(DeviceType::Server, "dock", "192.0.2.10")]));
+    bench.shell.update_in(cx, |s, window, cx| s.turn_to(Side::Services, window, cx));
+    settle(cx);
+    cx.write_to_clipboard(ClipboardItem::new_string("nothing of the kind".into()));
+    bench.shell.update_in(cx, |s, window, cx| s.open_compose(None, None, window, cx));
+    settle(cx);
+    let view = bench.shell.read_with(cx, |s, _| s.on_top::<nexmap_app::running::plan::ComposeView>());
+    let view = view.expect("the window");
+    cx.write_to_clipboard(ClipboardItem::new_string(COMPOSE.into()));
+    press(cx, "secondary-v");
+    settle(cx);
+    assert_eq!(view.read_with(cx, |v, _| v.new_ones()), 2);
+    // Tab leaves the field as it is, and Escape closes the window.
+    press(cx, "tab");
+    settle(cx);
+    assert_eq!(view.read_with(cx, |v, _| v.new_ones()), 2);
+    press(cx, "escape");
+    settle(cx);
+    assert!(cx.debug_bounds("compose-add").is_none());
+    // With a file there is no field, and the keyboard is still in the window.
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("stack.yml");
+    std::fs::write(&file, STACK).unwrap();
+    bench.shell.update_in(cx, |s, window, cx| s.open_compose(None, Some(file), window, cx));
+    settle(cx);
+    settle(cx);
+    assert!(cx.debug_bounds("compose-add").is_some() && cx.debug_bounds("compose-text").is_none());
+    press(cx, "escape");
+    settle(cx);
+    assert!(cx.debug_bounds("compose-add").is_none());
+}
+
+#[gpui_kit::test]
+fn a_folder_under_a_mount_is_only_on_the_nas_when_somebody_says_so(cx: &mut TestAppContext) {
+    let text =
+        "services:\n  jellyfin:\n    image: jellyfin/jellyfin\n    volumes: ['/mnt/nas/films:/films']\n";
+    let design = lab(&[(DeviceType::Server, "dock", "192.0.2.10"), (DeviceType::Nas, "vault", "192.0.2.20")]);
+    let (bench, cx) = open(cx, design);
+    let id = |bench: &Bench, cx: &mut VisualTestContext, name: &str| {
+        bench.document(cx).devices.iter().find(|d| d.name == name).unwrap().id.clone()
+    };
+    let (dock, vault) = (id(&bench, cx, "dock"), id(&bench, cx, "vault"));
+    for told in [false, true] {
+        cx.write_to_clipboard(ClipboardItem::new_string(text.into()));
+        let on = Some(Target::device(dock.clone()));
+        bench.shell.update_in(cx, |s, window, cx| s.open_compose(on, None, window, cx));
+        settle(cx);
+        settle(cx);
+        assert!(cx.debug_bounds("compose-elsewhere-0").is_some(), "it is asked");
+        if told {
+            // Of what is there already, too.
+            click(cx, "compose-elsewhere-0");
+        }
+        click(cx, "compose-add");
+        settle(cx);
+        let document = bench.document(cx);
+        assert_eq!(document.services.len(), 1);
+        let needs: Vec<_> =
+            document.services.at(0).unwrap().needs.iter().flat_map(|n| n.any_of.clone()).collect();
+        assert_eq!(needs, if told { vec![Target::device(vault.clone())] } else { vec![] });
+    }
+}
+
 #[gpui_kit::test]
 fn a_compose_file_can_be_dropped_on_the_field(cx: &mut TestAppContext) {
     let (bench, cx) = open(cx, lab(&[(DeviceType::Server, "dock", "192.0.2.10")]));

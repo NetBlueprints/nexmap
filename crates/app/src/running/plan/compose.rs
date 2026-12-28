@@ -7,7 +7,7 @@ use gpui_kit::{
         ActiveTheme as _, Disableable as _, Sizable as _,
         button::{Button, ButtonVariants as _},
         checkbox::Checkbox,
-        input::{InputEvent, Textarea, TextareaState},
+        input::{self as keys_of, InputEvent, Textarea, TextareaState},
         scroll::ScrollableElement as _,
     },
     prelude::FluentBuilder as _,
@@ -15,7 +15,7 @@ use gpui_kit::{
 };
 use nexmap_art::Icon;
 pub use nexmap_import::looks_like_compose;
-use nexmap_import::{Compose, ComposePort, read_compose};
+use nexmap_import::{Compose, ComposePort, Mounted, read_compose};
 use nexmap_model::{DeviceType, Document, Id, Protocol, Target, far_words, hidden};
 use nexmap_running::plan::{Design, Is, Key, can_carry};
 
@@ -53,6 +53,8 @@ pub struct ComposeView {
     places: Vec<Place>,
     /// Which of them are in the design already.
     there: Vec<bool>,
+    /// Places such as `/mnt/nas` that somebody has said are on the file server.
+    elsewhere: HashSet<String>,
     /// It was pasted into the list of what there is.
     is_moved: bool,
     focus: FocusHandle,
@@ -65,8 +67,8 @@ impl EventEmitter<Dismissed> for ComposeView {}
 impl EventEmitter<ComposeAdded> for ComposeView {}
 
 impl Focusable for ComposeView {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus.clone()
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.text.read(cx).focus_handle(cx)
     }
 }
 
@@ -76,6 +78,7 @@ struct Place {
     name: SharedString,
     /// The machine it is on in the end, and whether that is one for running things.
     machine: SharedString,
+    device: Option<Id>,
     is_server: bool,
     /// It is there to run containers, such as Docker.
     is_engine: bool,
@@ -107,6 +110,7 @@ fn places(document: &Document) -> Vec<Place> {
             target,
             name: names.join(" › ").into(),
             machine: machine.name.to_string().into(),
+            device: device.map(|d| d.id.clone()),
             is_server,
             is_engine: engine,
         };
@@ -150,7 +154,6 @@ impl ComposeView {
                 this.look(cx);
             }
         });
-        text.update(cx, |text, cx| text.focus(window, cx));
         Self {
             session,
             text,
@@ -161,6 +164,7 @@ impl ComposeView {
             is_said,
             places,
             there: Vec::new(),
+            elsewhere: HashSet::new(),
             is_moved: false,
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
@@ -236,6 +240,7 @@ impl ComposeView {
         self.looking = cx.spawn(async move |this, cx| {
             let found: Result<Compose, SharedString> = work.await;
             let _ = this.update(cx, |this, cx| {
+                this.elsewhere.clear();
                 if let Ok(compose) = &found {
                     let there = compose.there(this.session.read(cx).document());
                     this.there = there.iter().map(Option::is_some).collect();
@@ -283,10 +288,12 @@ impl ComposeView {
         if chosen.is_empty() && !self.there.contains(&true) {
             return;
         }
+        let mut elsewhere = self.mounted(&compose, cx);
+        elsewhere.retain(|m| self.elsewhere.contains(&m.place));
         let mut made = Vec::new();
         let done = self.session.update(cx, |session, cx| {
             session.edit("Add from a Compose file", cx, |document| {
-                made = compose.apply(document, &chosen, on.as_ref());
+                made = compose.apply_with(document, &chosen, on.as_ref(), &elsewhere);
             })
         });
         if done {
@@ -295,6 +302,47 @@ impl ComposeView {
         } else {
             cx.emit(Dismissed);
         }
+    }
+
+    /// Folders that may be on the file server, of what is ticked or there already.
+    fn mounted(&self, compose: &Compose, cx: &App) -> Vec<Mounted> {
+        let on = self.on.as_ref().and_then(Option::as_ref);
+        let on = on.and_then(|on| self.places.iter().find(|p| p.target == *on)?.device.as_ref());
+        let of = |i: usize| self.chosen.contains(&i) || self.there.get(i).copied().unwrap_or_default();
+        compose.mounted(self.session.read(cx).document(), &of, on)
+    }
+
+    /// Asks about each of those, and takes nothing for granted.
+    fn questions(&self, compose: &Compose, cx: &mut Context<Self>) -> Vec<Checkbox> {
+        let ask = |(i, mounted): (usize, Mounted)| {
+            let name = |i: usize| compose.services.get(i).map(|s| hidden(&s.name)).unwrap_or_default();
+            let who = match mounted.used.as_slice() {
+                [(one, _)] => format!("{} uses", name(*one)),
+                [(one, _), (two, _)] => format!("{} and {} use", name(*one), name(*two)),
+                all => format!("{} services use", all.len()),
+            };
+            let device = self.session.read(cx).document().devices.get(mounted.device.as_str());
+            let device = device.map(|d| hidden(d.name.trim())).filter(|n| !n.is_empty());
+            let words = format!(
+                "{who} {}. Is that on {}?",
+                hidden(&mounted.place),
+                device.unwrap_or_else(|| "the file server".into())
+            );
+            Checkbox::new(("compose-elsewhere", i))
+                .debug_selector(move || format!("compose-elsewhere-{i}"))
+                .checked(self.elsewhere.contains(&mounted.place))
+                .accessibility_label(words.clone())
+                .label(words)
+                .on_click(cx.listener(move |this, on: &bool, _, cx| {
+                    if *on {
+                        this.elsewhere.insert(mounted.place.clone())
+                    } else {
+                        this.elsewhere.remove(&mounted.place)
+                    };
+                    cx.notify();
+                }))
+        };
+        self.mounted(compose, cx).into_iter().take(12).enumerate().map(ask).collect()
     }
 
     /// How many are ticked to be added, for tests.
@@ -394,7 +442,11 @@ impl ComposeView {
 }
 
 impl Render for ComposeView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The field goes when a file is read, and the keyboard must not go with it.
+        if self.file.is_some() && self.text.read(cx).focus_handle(cx).is_focused(window) {
+            cx.defer_in(window, |this, window, cx| this.focus.focus(window, cx));
+        }
         let border = cx.theme().border;
         let warning = Signal::of(cx).warning;
         let count = self.chosen.len();
@@ -402,6 +454,10 @@ impl Render for ComposeView {
             Some(Ok(compose)) => (Some(self.list(compose, cx)), compose.left_out.clone(), None),
             Some(Err(why)) => (None, Vec::new(), Some(why.clone())),
             None => (None, Vec::new(), None),
+        };
+        let questions = match &self.found {
+            Some(Ok(compose)) => self.questions(compose, cx),
+            _ => Vec::new(),
         };
         let there = self.there.iter().filter(|t| **t).count();
         let ready = list.is_some() && count + there > 0 && self.on.is_some();
@@ -444,6 +500,7 @@ impl Render for ComposeView {
                         this.places.iter().map(|p| &p.target).find(|t| key_of(t) == key.as_ref()).cloned(),
                     );
                     this.is_said = true;
+                    this.elsewhere.clear();
                     cx.notify();
                 });
             },
@@ -514,6 +571,15 @@ impl Render for ComposeView {
                             div()
                                 .debug_selector(|| "compose-text".into())
                                 .relative()
+                                // A file is pasted here and not written, so Tab goes on.
+                                .capture_action(cx.listener(|_, _: &keys_of::IndentInline, window, cx| {
+                                    cx.stop_propagation();
+                                    window.focus_next(cx);
+                                }))
+                                .capture_action(cx.listener(|_, _: &keys_of::OutdentInline, window, cx| {
+                                    cx.stop_propagation();
+                                    window.focus_prev(cx);
+                                }))
                                 .child(
                                     Textarea::new(&self.text)
                                         .h(px(if list.is_some() { 120. } else { 190. }))
@@ -563,6 +629,7 @@ impl Render for ComposeView {
             }))
             .when(list.is_some(), |el| el.child(place))
             .children(list)
+            .children(questions)
             .when(!left.is_empty(), |el| {
                 el.child(
                     div()

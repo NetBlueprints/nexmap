@@ -1,7 +1,7 @@
 //! Pictures of Plan, in both arrangements.
 
 use gpui_kit::{AnyView, App, AppContext as _, Context, Entity, Window};
-use nexmap_model::Document;
+use nexmap_model::{Device, DeviceType, Document};
 use nexmap_running::{
     examples,
     plan::{Arranged, Ask, Key, add_service},
@@ -236,8 +236,14 @@ fn typed(window: &mut Window, cx: &mut App) -> AnyView {
 
 /// A Compose file with a password in it, looked at.
 fn compose(window: &mut Window, cx: &mut App) -> AnyView {
-    const TEXT: &str = "name: paperless\nservices:\n  paperless:\n    image: ghcr.io/paperless-ngx/paperless-ngx:2.14\n    depends_on: [db, broker]\n    ports: [\"8000:8000\"]\n    volumes: [\"/srv/paper:/usr/src/paperless/media\"]\n    environment:\n      PAPERLESS_DBPASS: not-kept\n  db:\n    image: postgres:17\n    volumes: [\"/srv/db:/var/lib/postgresql/data\"]\n  broker:\n    image: redis:7\n  scan-watch:\n    image: registry.example.net/tools/scan-watch:1\n    depends_on: [paperless]\n";
-    let shell = cx.new(|cx| Shell::over(examples::home(), window, cx));
+    const TEXT: &str = "name: paperless\nservices:\n  paperless:\n    image: ghcr.io/paperless-ngx/paperless-ngx:2.14\n    depends_on: [db, broker]\n    ports: [\"8000:8000\"]\n    volumes: [\"/mnt/nas/paper:/usr/src/paperless/media\"]\n    environment:\n      PAPERLESS_DBPASS: not-kept\n  db:\n    image: postgres:17\n    volumes: [\"/srv/db:/var/lib/postgresql/data\"]\n  broker:\n    image: redis:7\n  scan-watch:\n    image: registry.example.net/tools/scan-watch:1\n    depends_on: [paperless]\n";
+    // With a file server, on which a folder of the file may be.
+    let mut home = examples::home();
+    if let Some(layer) = home.layers.at(0).map(|l| l.id.clone()) {
+        let nas = Device::new(DeviceType::Nas, 900., 500., layer);
+        home.devices.insert(Device { name: "NAS".into(), ..nas });
+    }
+    let shell = cx.new(|cx| Shell::over(home, window, cx));
     shell.update(cx, |shell, cx| shell.turn_to(Side::Services, window, cx));
     let later = shell.clone();
     window.defer(cx, move |window, cx| {

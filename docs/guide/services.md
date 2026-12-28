@@ -140,11 +140,12 @@ The details of a service have a place for what is usually in one person's head:
 
 Run **Paste a Compose file**, or choose **Compose file** in the library, and paste the text, choose the file or drop it. **Import** takes it too, and opens the same window.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="images/servicescompose-dark.webp"><img src="images/servicescompose-light.webp" alt="A Compose file was read: four services with their ports and needs, each with a box to tick, and the machine they run on"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/servicescompose-dark.webp"><img src="images/servicescompose-light.webp" alt="A Compose file was read: four services with their ports and needs, each with a box to tick, the machine they run on, and a question whether a folder is on the NAS"></picture>
 
 NexMap shows what it found before anything is added. Untick what you do not want, and say what they run on. If there is one server or one Docker, or the file names a server in its remarks, that is chosen. Its environment, secrets, labels and command options are not read.
 
 - **Folders on a file server** become needs. If a volume is on `192.0.2.20`, the service needs the share of that name on the device with that address. If there is no such device, NexMap says so and joins them once you add it.
+- **A folder such as `/mnt/nas/films`** may be on your NAS, but the file does not say so. NexMap asks: *jellyfin uses /mnt/nas/films. Is that on vault?* Tick it, and the service needs the share of that name, or the NAS. With several file servers it asks about the one that is called like the folder.
 - **The same file again** doubles nothing. What is new in it is added.
 - A part of a file is enough, also with other words before it or with its spaces gone. Pasted into [Type in what there is](typing.md), it opens here.
 
