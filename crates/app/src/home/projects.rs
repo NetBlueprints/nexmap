@@ -161,6 +161,9 @@ impl Home {
         };
         let by_kind = {
             let (home, now) = (home.clone(), self.filter.kind);
+            // Whoever has Lifelines off finds it here only for the projects that are about it.
+            let lifelines = crate::settings::with(cx, |s| s.services)
+                || self.data.projects.iter().any(|p| Kind::of(p) == Some(Kind::Services));
             Button::new("filter-kind")
                 .label(now.map_or("Kind", Kind::label))
                 .selected(now.is_some())
@@ -172,7 +175,8 @@ impl Home {
                         })
                         .checked(now.is_none()),
                     );
-                    Kind::ALL.into_iter().fold(menu, |menu, kind| {
+                    let kinds = Kind::ALL.into_iter().filter(|kind| lifelines || *kind != Kind::Services);
+                    kinds.fold(menu, |menu, kind| {
                         menu.item(
                             menu::item(kind.label(), &home, move |home, window, cx| {
                                 home.narrow(|f| f.kind = Some(kind), window, cx);

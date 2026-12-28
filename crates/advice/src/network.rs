@@ -13,7 +13,7 @@ use nexmap_engine::{
     topology::display_name,
 };
 use nexmap_model::{Device, DeviceType, Id, PortRef};
-use nexmap_plan::resilience::TwinPlan;
+use nexmap_plan::resilience::{TwinPlan, single_points};
 use nexmap_rack::{
     Fleet,
     cabling::{Lengths, is_service},
@@ -22,6 +22,7 @@ use nexmap_rack::{
 use crate::{
     Change, Cost, Tried, Trouble, natural,
     sums::{Out, Sums, is_theirs},
+    words,
 };
 
 /// Failures that are looked at, the worst first.
@@ -45,7 +46,7 @@ const COPPER_M: f64 = 100.;
 type Tell<'t> = &'t mut dyn FnMut(Vec<Tried>, &dyn Fn() -> bool) -> Option<()>;
 
 /// Network gear, and what is made to be joined twice.
-fn takes_two(kind: &DeviceType) -> bool {
+pub(crate) fn takes_two(kind: &DeviceType) -> bool {
     use DeviceType::*;
     matches!(
         kind,
@@ -66,7 +67,7 @@ fn takes_two(kind: &DeviceType) -> bool {
 }
 
 /// What is bought in pairs.
-fn comes_in_pairs(kind: &DeviceType) -> bool {
+pub(crate) fn comes_in_pairs(kind: &DeviceType) -> bool {
     use DeviceType::*;
     matches!(kind, Router | Switch | Firewall | WirelessController | LoadBalancer | SdwanEdge | WebFirewall)
 }
@@ -159,6 +160,30 @@ pub(crate) fn find(sums: &Sums, stop: &dyn Fn() -> bool, tell: Tell) -> Option<(
     tell(search.found, stop)
 }
 
+/// Second devices for the little that hangs on one, for a design in which nothing keeps more.
+pub(crate) fn small(sums: &Sums) -> Vec<Tried> {
+    if is_home(sums) {
+        return Vec::new();
+    }
+    let mut search = Search::new(sums);
+    for weak in weak_points(sums).into_iter().take(MOST_PARTS) {
+        search.twin(weak, &Trouble::Device(sums.devices[weak].id.clone()), true);
+    }
+    search.found
+}
+
+/// The devices that others hang on, the worst first, as Health has them. What belongs to the
+/// provider is not among them.
+pub(crate) fn weak_points(sums: &Sums) -> Vec<usize> {
+    let ours = single_points(sums.document).into_iter().filter_map(|weak| sums.at(&weak.device));
+    ours.filter(|&i| !is_theirs(&sums.devices[i].device_type)).collect()
+}
+
+/// Whether nothing is to be changed about a device.
+pub(crate) fn is_locked(sums: &Sums, i: usize) -> bool {
+    sums.document.layers.get(sums.devices[i].layer_id.as_str()).is_some_and(|l| l.locked)
+}
+
 #[derive(Clone, Copy)]
 enum Weak {
     Device(usize),
@@ -249,7 +274,7 @@ impl<'s, 'a> Search<'s, 'a> {
         let sums = self.sums;
         let mut cut = vec![false; sums.devices.len()];
         sums.lost(trouble).iter().filter_map(|id| sums.at(id)).for_each(|i| cut[i] = true);
-        self.twin(weak, trouble);
+        self.twin(weak, trouble, false);
         let mut parts: Vec<Vec<usize>> = Vec::new();
         let mut seen = vec![false; cut.len()];
         for edge in &sums.edges[weak] {
@@ -442,6 +467,7 @@ impl<'s, 'a> Search<'s, 'a> {
             worth,
             only: (!passes_on).then(behind),
             note,
+            small: false,
             steps,
             kin: if passes_on { format!("link {}", self.id(on)) } else { "own link".into() },
             name: self.name(one).to_owned(),
@@ -449,43 +475,79 @@ impl<'s, 'a> Search<'s, 'a> {
     }
 
     /// Tries a second one of a device, joined to those of its neighbours that take a second
-    /// link. The desks on a switch have one cable each, and stay with it.
-    fn twin(&mut self, weak: usize, trouble: &Trouble) {
+    /// link. The desks on a switch have one cable each, and stay with it. A `small` one is for
+    /// whatever little hangs on the device.
+    fn twin(&mut self, weak: usize, trouble: &Trouble, small: bool) {
         let sums = self.sums;
         let kind = self.kind(weak);
-        let locked = |d: &Device| sums.document.layers.get(d.layer_id.as_str()).is_some_and(|l| l.locked);
         // Where there are two already, what is missing is a link to the other one.
-        if self.has_peer(weak, trouble) {
+        if !small && self.has_peer(weak, trouble) {
             return;
         }
-        if !comes_in_pairs(kind) || locked(sums.devices[weak]) || self.tried >= MOST_TRIED {
+        if !comes_in_pairs(kind) || is_locked(sums, weak) || self.tried >= MOST_TRIED {
             return;
         }
         let beside: BTreeSet<usize> = sums.edges[weak].iter().map(|e| e.to).collect();
-        let beside: Vec<usize> = beside
-            .into_iter()
-            .filter(|&i| takes_two(self.kind(i)) || is_theirs(self.kind(i)))
-            .filter(|&i| !self.is_full(i))
-            .collect();
-        if beside.len() < 2 {
+        let beside: Vec<usize> =
+            beside.into_iter().filter(|&i| takes_two(self.kind(i)) || is_theirs(self.kind(i))).collect();
+        // What is a way out by itself is one with a single neighbour too.
+        if beside.len() < if self.hops[weak] == 0 { 1 } else { 2 } {
             return;
         }
         self.tried += 1;
-        let Some(worth) = sums.worth(&[], Some((weak, &beside))).filter(|worth| *worth >= LEAST) else {
-            return;
+        let least = if small { 1 } else { LEAST };
+        let worth = |to: &[usize]| sums.worth(&[], Some((weak, to))).filter(|worth| *worth >= least);
+        let Some(worth_all) = worth(&beside) else { return };
+        // Those without a free port are left as they are, unless it helps less without them.
+        let (full, free): (Vec<usize>, Vec<usize>) = beside.iter().partition(|&&i| self.is_full(i));
+        let (beside, full) = match !full.is_empty() && worth(&free) == Some(worth_all) {
+            true => (free, Vec::new()),
+            false => (beside, full),
         };
         let neighbours: Vec<Id> = beside.iter().map(|&i| self.id(i).clone()).collect();
         self.found.push(Tried {
-            steps: 1 + neighbours.len(),
+            steps: 1 + neighbours.len() + full.len(),
             change: Change::Twin(TwinPlan { device: self.id(weak).clone(), neighbours }),
             cost: Cost::Device,
             trouble: trouble.clone(),
-            worth,
+            worth: worth_all,
             only: None,
-            note: None,
+            note: self.about_full(&full, weak),
+            small,
             kin: format!("twin {}", self.id(weak)),
             name: self.name(weak).to_owned(),
         });
+    }
+
+    /// What to do about neighbours without a free port. One that has two cables to the first
+    /// device can give one of them to the second.
+    fn about_full(&self, full: &[usize], weak: usize) -> Option<String> {
+        let two = |i: &usize| {
+            let ends = [self.id(*i), self.id(weak)];
+            self.sums.links.iter().filter(|l| ends.iter().all(|end| l.touches(end))).count() > 1
+        };
+        let (twice, once): (Vec<usize>, Vec<usize>) = full.iter().partition(|i| two(i));
+        let name = |all: &[usize]| words::names(&all.iter().map(|&i| self.name(i)).collect::<Vec<_>>());
+        let has = |all: &[usize]| if all.len() == 1 { "has" } else { "have" };
+        let mut says = Vec::new();
+        if !twice.is_empty() {
+            says.push(format!(
+                "{} {} no free port, but two cables to {}{}: one of them can go to the second device instead.",
+                name(&twice),
+                has(&twice),
+                self.name(weak),
+                if twice.len() == 1 { "" } else { " each" }
+            ));
+        }
+        if !once.is_empty() {
+            let ports = if once.len() == 1 { "one has" } else { "one on each has" };
+            says.push(format!(
+                "{} {} no free port, so {ports} to be freed or added first.",
+                name(&once),
+                has(&once)
+            ));
+        }
+        (!says.is_empty()).then(|| says.join(" "))
     }
 
     /// Whether every port of a device is written down: gear in a rack, or with parts, has them
@@ -623,15 +685,16 @@ fn is_for_traffic(device: &Device, port: &nexmap_model::Interface) -> bool {
         )
 }
 
-/// The provider or carrier that everything goes through, if its failure cuts all off.
-pub(crate) fn only_provider<'a>(sums: &Sums<'a>) -> Option<&'a Device> {
+/// The providers and carriers, and their boxes, whose failure cuts others off, the worst first.
+pub(crate) fn only_providers<'a>(sums: &Sums<'a>) -> Vec<&'a Device> {
     if sums.out == Out::Nowhere {
-        return None;
+        return Vec::new();
     }
-    let worst =
-        sums.base.devices.iter().enumerate().filter(|(i, _)| is_theirs(&sums.devices[*i].device_type));
-    worst
-        .filter(|(_, loss)| loss.devices > 0)
-        .max_by_key(|(_, loss)| loss.weight)
-        .map(|(i, _)| sums.devices[i])
+    let all = sums.base.devices.iter().enumerate();
+    let mut all: Vec<(usize, &Device)> = all
+        .filter(|(i, loss)| loss.devices > 0 && is_theirs(&sums.devices[*i].device_type))
+        .map(|(i, loss)| (loss.weight, sums.devices[i]))
+        .collect();
+    all.sort_by_key(|(weight, _)| std::cmp::Reverse(*weight));
+    all.into_iter().map(|(_, device)| device).collect()
 }

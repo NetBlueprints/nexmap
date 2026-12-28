@@ -359,8 +359,9 @@ impl Intro {
             at.unwrap_or(0).saturating_add_signed(by).min(count.saturating_sub(1))
         };
         if self.question == 0 {
-            let at = Making::ALL.iter().position(|m| *m == self.choices.making);
-            self.choices.making = Making::ALL[beside(at, Making::ALL.len())];
+            let all = Making::offered(cx);
+            let at = all.iter().position(|m| *m == self.choices.making);
+            self.choices.making = all[beside(at, all.len())];
         } else if self.question == 2 {
             let at = MOTION.iter().position(|(m, ..)| *m == self.choices.motion);
             self.choices.motion = MOTION[beside(at, MOTION.len())].0;
@@ -426,10 +427,10 @@ impl Intro {
             0 => self
                 .options(
                     title,
-                    Making::ALL.map(|m| (making_words(m), self.choices.making == m)),
+                    Making::offered(cx).into_iter().map(|m| (making_words(m), self.choices.making == m)),
                     low,
                     cx,
-                    |this, i| this.choices.making = Making::ALL[i],
+                    |this, i, cx| this.choices.making = Making::offered(cx)[i],
                 )
                 .into_any_element(),
             2 => self
@@ -438,7 +439,7 @@ impl Intro {
                     MOTION.map(|(m, name, detail)| ((name, detail), self.choices.motion == m)),
                     low,
                     cx,
-                    |this, i| this.choices.motion = MOTION[i].0,
+                    |this, i, _| this.choices.motion = MOTION[i].0,
                 )
                 .into_any_element(),
             _ => self
@@ -447,7 +448,7 @@ impl Intro {
                     Place::ALL.map(|p| (p.words(self.choices.making), self.choices.place == p)),
                     low,
                     cx,
-                    |this, i| this.choices.place = Place::ALL[i],
+                    |this, i, _| this.choices.place = Place::ALL[i],
                 )
                 .into_any_element(),
         };
@@ -510,13 +511,13 @@ impl Intro {
             )
     }
 
-    fn options<const N: usize>(
+    fn options(
         &self,
         question: &'static str,
-        options: [((&'static str, &'static str), bool); N],
+        options: impl IntoIterator<Item = ((&'static str, &'static str), bool)>,
         low: bool,
         cx: &mut Context<Self>,
-        choose: fn(&mut Self, usize),
+        choose: fn(&mut Self, usize, &App),
     ) -> impl IntoElement {
         let group = div().id("intro-options").role(Role::RadioGroup).aria_label(question);
         let group = group.flex().flex_col().map(|el| if low { el.gap(px(3.)) } else { el.gap_1p5() });
@@ -547,7 +548,7 @@ impl Intro {
                 .child(div().ml_auto().min_w_0().truncate().text_sm().text_color(rgb(0x8a8a8a)).child(detail))
                 // Pressing an answer is an answer.
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    choose(this, i);
+                    choose(this, i, cx);
                     audio::play(Sound::Select, cx);
                     this.advance(window, cx);
                 }))

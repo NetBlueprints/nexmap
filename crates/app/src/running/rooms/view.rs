@@ -38,6 +38,7 @@ use nexmap_running::{
 
 use super::{
     super::{self as act, Face, faces},
+    outline::{Loose, Outlines, PLAIN, Under},
     paint::{self, Eye, Kept, View},
 };
 use crate::running::{Turned, turned};
@@ -66,6 +67,8 @@ pub enum RoomsEvent {
 /// How large the drawing is, from the whole of it to a close look at a port.
 const MOST: f32 = 14.;
 const LEAST: f32 = 0.12;
+/// From here on everything is drawn with all there is to it.
+const CLOSE: f32 = 2.2;
 
 pub struct Rooms {
     session: Entity<Session>,
@@ -81,6 +84,7 @@ pub struct Rooms {
     /// Drawn for a look at the whole, and for a close one, which is made when it is needed.
     pub(super) scene: Rc<Scene>,
     fine: Option<Rc<Scene>>,
+    outlines: RefCell<Option<Rc<Outlines>>>,
     tale: Rc<Tale>,
     since: Instant,
     opened: Instant,
@@ -148,6 +152,7 @@ impl Rooms {
             net: Rc::new(net),
             ways: Rc::new(Ways::new(&Document::new(""))),
             fine: None,
+            outlines: RefCell::default(),
             since: now,
             opened: now,
             frozen: None,
@@ -519,40 +524,63 @@ impl Rooms {
         (p.x.into(), p.y.into())
     }
 
-    fn aim(&self, at: Point<Pixels>) -> Option<Aim> {
+    /// The drawing that is shown at this size. Close up things have a little more to them.
+    fn seen(&self) -> &Rc<Scene> {
+        self.fine.as_ref().filter(|_| self.eye.scale > CLOSE).unwrap_or(&self.scene)
+    }
+
+    /// The outlines of that, which are kept until another is shown.
+    fn outlines(&self) -> Rc<Outlines> {
+        let (scene, plain) = (self.seen(), self.eye.scale < PLAIN);
+        let mut known = self.outlines.borrow_mut();
+        match known.as_ref().filter(|o| Rc::ptr_eq(&o.scene, scene) && o.plain == plain) {
+            Some(outlines) => outlines.clone(),
+            None => known.insert(Rc::new(Outlines::new(scene, plain))).clone(),
+        }
+    }
+
+    /// The cable that was pulled, as it hangs in the end.
+    fn loose(&self) -> Option<Loose> {
+        let Some(Mishap::Pulled(lead)) = self.tale.mishap else { return None };
+        let run = self.seen().runs.iter().position(|w| w.lead == lead)?;
+        Some(Loose { lead, shapes: self.seen().hanging(run, 1., 0.).shapes })
+    }
+
+    /// What is drawn under the pointer.
+    fn under(&self, at: Point<Pixels>) -> Option<Under> {
         let p = self.eye.back(self.local(at));
-        let near = 7. / self.eye.scale;
-        let mut best: Option<(f32, usize)> = None;
-        for way in &self.scene.runs {
-            let lead = way.lead;
-            for pair in way.points.windows(2) {
-                let (a, b) = (project(pair[0]), project(pair[1]));
-                let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-                let t =
-                    (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy).max(1e-4)).clamp(0., 1.);
-                let far = (p[0] - a[0] - dx * t).hypot(p[1] - a[1] - dy * t);
-                if far < near && best.is_none_or(|b| far < b.0) {
-                    best = Some((far, lead));
-                }
-            }
+        self.outlines().meant(p, self.eye.scale, 7. / self.eye.scale, self.loose().as_ref())
+    }
+
+    /// What a press there would unplug, or plug in again. That is framed before.
+    fn aim(&self, at: Point<Pixels>) -> Option<Aim> {
+        match self.under(at)? {
+            Under::Node(node) => self.lead_of(node).map(|_| Aim::Node(node)),
+            Under::Lead(lead) => Some(Aim::Lead(lead)),
+            Under::Other => None,
         }
-        // The smallest thing under the pointer is what is meant.
-        let area = |b: &[f32; 4]| (b[2] - b[0]) * (b[3] - b[1]);
-        let spot = self
-            .scene
-            .spots
-            .iter()
-            .filter(|(node, b)| {
-                p[0] > b[0] && p[0] < b[2] && p[1] > b[1] && p[1] < b[3] && self.lead_of(*node).is_some()
-            })
-            .min_by(|a, b| area(&a.1).total_cmp(&area(&b.1)));
-        match (best, spot) {
-            (Some((far, lead)), None) if far < near => Some(Aim::Lead(lead)),
-            (Some((far, lead)), Some(_)) if far < near * 0.4 => Some(Aim::Lead(lead)),
-            (_, Some((node, _))) => Some(Aim::Node(*node)),
-            (Some((_, lead)), None) => Some(Aim::Lead(lead)),
-            _ => None,
+    }
+
+    fn point_at(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        let aim = self.aim(at);
+        if aim != self.hover {
+            self.hover = aim;
+            cx.notify();
         }
+    }
+
+    /// A line along both sides of a cable, wherever it is now.
+    fn round_lead(&self, lead: usize) -> Vec<Vec<Pt>> {
+        let wide = |own: f32| own + 6. / self.eye.scale;
+        if let Some(loose) = self.loose().filter(|l| l.lead == lead) {
+            return loose.shapes.into_iter().map(|s| s.points).collect();
+        }
+        let own = self.seen().runs.iter().filter(|w| w.lead == lead);
+        own.map(|w| {
+            let line: Vec<Pt> = w.points.iter().map(|p| project(*p)).collect();
+            stroke(&through(&line), |_| wide(2.))
+        })
+        .collect()
     }
 
     /// The cord to pull for a machine.
@@ -585,18 +613,19 @@ impl Rooms {
 
     /// Goes to the plan, to what the pointer is on.
     fn show_in_plan(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
-        let p = self.eye.back(self.local(at));
-        let area = |b: &[f32; 4]| (b[2] - b[0]) * (b[3] - b[1]);
-        let on =
-            self.scene.spots.iter().filter(|(_, b)| p[0] > b[0] && p[0] < b[2] && p[1] > b[1] && p[1] < b[3]);
-        let node = on.min_by(|a, b| area(&a.1).total_cmp(&area(&b.1))).map(|s| s.0);
-        if let Some(key) = node.and_then(|n| key_of(&self.design, n)) {
+        let Some(Under::Node(node)) = self.under(at) else { return };
+        if let Some(key) = key_of(&self.design, node) {
             cx.emit(RoomsEvent::Plan(Some(key)));
         }
     }
 
+    /// Pulls what is framed, and nothing that has only just come under the pointer.
     fn press(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
-        self.pull(self.aim(at), cx);
+        let framed = self.hover;
+        self.point_at(at, cx);
+        if framed == self.hover {
+            self.pull(framed, cx);
+        }
     }
 
     fn pull(&mut self, aim: Option<Aim>, cx: &mut Context<Self>) {
@@ -646,7 +675,8 @@ impl Rooms {
             .when(self.hover.is_some(), |el| el.cursor(CursorStyle::PointingHand))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, event: &MouseDownEvent, _, _| {
+                cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                    this.point_at(event.position, cx);
                     this.held = Some((event.position, this.eye.at, false));
                 }),
             )
@@ -664,11 +694,7 @@ impl Rooms {
                     }
                     return;
                 }
-                let aim = this.aim(event.position);
-                if aim != this.hover {
-                    this.hover = aim;
-                    cx.notify();
-                }
+                this.point_at(event.position, cx);
             }))
             .on_mouse_up(
                 MouseButton::Left,
@@ -682,7 +708,10 @@ impl Rooms {
                 MouseButton::Right,
                 cx.listener(|this, event: &MouseDownEvent, _, cx| this.show_in_plan(event.position, cx)),
             )
-            .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| this.scroll(event, cx)))
+            .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
+                this.scroll(event, cx);
+                this.point_at(event.position, cx);
+            }))
             .child(
                 canvas(
                     {
@@ -700,7 +729,7 @@ impl Rooms {
                                         cx.defer(move |cx| again.update(cx, |_, cx| cx.notify()));
                                     }
                                 }
-                                if this.eye.scale > 2.2
+                                if this.eye.scale > CLOSE
                                     && this.fine.is_none()
                                     && let Some(document) = &this.design.document
                                 {
@@ -713,23 +742,31 @@ impl Rooms {
                         }
                     },
                     move |bounds, (), window, cx| {
-                        let (scene, net, tale, eye, moves, kept, hover) = this.read_with(cx, |this, _| {
-                            let close = this.fine.clone().filter(|_| this.eye.scale > 2.2);
-                            let kept = if close.is_some() { this.close.clone() } else { this.kept.clone() };
-                            let hover = match this.hover {
-                                Some(Aim::Node(node)) => Some(node),
-                                _ => None,
-                            };
-                            (
-                                close.unwrap_or_else(|| this.scene.clone()),
-                                this.net.clone(),
-                                this.tale.clone(),
-                                this.eye,
-                                this.is_moving(),
-                                kept,
-                                hover,
-                            )
-                        });
+                        let (scene, net, tale, eye, moves, kept, (hover, frame)) =
+                            this.read_with(cx, |this, _| {
+                                let scene = this.seen().clone();
+                                let kept = if !Rc::ptr_eq(&scene, &this.scene) {
+                                    this.close.clone()
+                                } else {
+                                    this.kept.clone()
+                                };
+                                let (hover, frame) = match this.hover {
+                                    Some(Aim::Node(node)) => {
+                                        (Some(node), this.outlines().round(node, 4. / this.eye.scale))
+                                    }
+                                    Some(Aim::Lead(lead)) => (None, this.round_lead(lead)),
+                                    None => (None, Vec::new()),
+                                };
+                                (
+                                    scene,
+                                    this.net.clone(),
+                                    this.tale.clone(),
+                                    this.eye,
+                                    this.is_moving(),
+                                    kept,
+                                    (hover, frame),
+                                )
+                            });
                         let view = View {
                             scene: &scene,
                             net: &net,
@@ -740,6 +777,7 @@ impl Rooms {
                             eye,
                             moves,
                             hover,
+                            frame: &frame,
                         };
                         paint::paint(&view, &mut kept.borrow_mut(), bounds, window, cx);
                     },
@@ -1342,5 +1380,263 @@ impl Render for Rooms {
                     .children(nothing),
             )
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use std::collections::HashMap;
+
+    // By name, as all of it would bring another `test` along.
+    use gpui_kit::{
+        AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext, component::ThemeMode, point,
+        px, size,
+    };
+    use nexmap_art::{Pt, solid::project};
+    use nexmap_model::Document;
+    use nexmap_plan::templates;
+    use nexmap_running::{
+        examples,
+        page::{NOBODY, Shape, Tone as Hue},
+        people::person,
+        scene::{What, cable_at},
+        services::{Models, Piece, shelf},
+        sizes,
+        tale::Mishap,
+    };
+
+    use super::{
+        super::{outline::Under, paint::Eye},
+        Aim, Rooms,
+    };
+    use crate::editor::Session;
+
+    fn open(cx: &mut TestAppContext, design: Document) -> (Entity<Rooms>, &mut VisualTestContext) {
+        let (rooms, cx) = cx.add_window_view(|_, cx| {
+            let session = cx.new(|_| Session::new(design));
+            Rooms::new(session, cx)
+        });
+        cx.simulate_resize(size(px(1280.), px(800.)));
+        draw(cx);
+        (rooms, cx)
+    }
+
+    fn init(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::init(ThemeMode::Dark, cx);
+            cx.set_reduce_motion(true);
+        });
+    }
+
+    fn draw(cx: &mut VisualTestContext) {
+        cx.run_until_parked();
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+    }
+
+    /// Paints everything from back to front on squares of a few pixels, as the screen does, and
+    /// says whose the last paint on each is. Knows nothing of how the pointer looks for it.
+    fn painted(rooms: &Rooms) -> HashMap<(i32, i32), Under> {
+        const STEP: f32 = 5.;
+        let (scene, eye) = (rooms.seen(), rooms.eye);
+        let mut out: HashMap<(i32, i32), Under> = HashMap::new();
+        let mut models = Models::default();
+        for item in &scene.items {
+            let shapes: Vec<(Shape, Option<Under>)> = match &item.what {
+                What::Still(solid) => {
+                    let whose = |s: &Shape| match (s.owner, s.tone) {
+                        // A thin cord in a rack. It is not said whose that is.
+                        (NOBODY, Hue::Own(_)) => None,
+                        (NOBODY, _) => Some(Under::Other),
+                        (node, _) => Some(Under::Node(usize::from(node))),
+                    };
+                    solid.shapes.iter().map(|s| (s.clone(), whose(s))).collect()
+                }
+                What::Person(who) => {
+                    let (own, at, figure) = &scene.setting.people[*who];
+                    let node = Under::Node(scene.people[*own].node);
+                    let shapes = person(*at, figure, 0., 0.).shapes;
+                    shapes.into_iter().map(|s| (s, Some(node))).collect()
+                }
+                What::Shelf(index) => {
+                    let own = &scene.shelves[*index];
+                    let node = own.node as u16;
+                    let pieces: Vec<Piece> =
+                        own.stacks.iter().map(|s| Piece { look: s.look, level: 1., owner: node }).collect();
+                    let plain = eye.scale < 0.75;
+                    let shapes = shelf(&mut models, own.place(), own.under, &pieces, (node, 1.), plain);
+                    // Its dotted lines are looked through.
+                    let whose = |s: &Shape| (s.tone != Hue::Muted).then_some(Under::Node(own.node));
+                    shapes.into_iter().map(|s| (s.clone(), whose(&s))).collect()
+                }
+                What::Cable { run, from, to } => {
+                    let way = &scene.runs[*run];
+                    let shapes = cable_at(&way.points[*from..=*to], way.look, 1., eye.scale);
+                    shapes.into_iter().map(|s| (s, Some(Under::Lead(way.lead)))).collect()
+                }
+                What::Guest | What::Digger | What::Coffee => Vec::new(),
+            };
+            for (shape, whose) in shapes {
+                let clear = shape.opacity < 0.5 && !matches!(whose, Some(Under::Lead(_)));
+                let Some(whose) = whose.filter(|_| shape.fill && !clear) else { continue };
+                let line: Vec<(f32, f32)> = shape.points.iter().map(|p| eye.place(*p)).collect();
+                let (lo, hi) = line.iter().fold((f32::MAX, f32::MIN), |(l, h), p| (l.min(p.1), h.max(p.1)));
+                let mut row = (lo.max(0.) / STEP).ceil() as i32;
+                while row as f32 * STEP <= hi.min(rooms.size.1) {
+                    let y = row as f32 * STEP;
+                    // Where the outline crosses this row, and which way.
+                    let mut ends: Vec<(f32, i32)> = Vec::new();
+                    for (i, a) in line.iter().enumerate() {
+                        let b = line[(i + 1) % line.len()];
+                        if (a.1 <= y) != (b.1 <= y) {
+                            let x = a.0 + (y - a.1) * (b.0 - a.0) / (b.1 - a.1);
+                            ends.push((x, if b.1 > a.1 { 1 } else { -1 }));
+                        }
+                    }
+                    ends.sort_by(|a, b| a.0.total_cmp(&b.0));
+                    let mut turns = 0;
+                    for pair in ends.windows(2) {
+                        turns += pair[0].1;
+                        let first = (pair[0].0.max(0.) / STEP).ceil() as i32;
+                        let last = (pair[1].0.min(rooms.size.0) / STEP).floor() as i32;
+                        if turns != 0 {
+                            out.extend((first..=last).map(|column| ((column, row), whose)));
+                        }
+                    }
+                    row += 1;
+                }
+            }
+        }
+        let all = out.into_iter().map(|((x, y), whose)| ((x * STEP as i32, y * STEP as i32), whose));
+        // The very edge belongs to what is beside the drawing.
+        all.filter(|((x, y), _)| (*x as f32) < rooms.size.0 - 1. && (*y as f32) < rooms.size.1 - 1.).collect()
+    }
+
+    fn look(rooms: &Entity<Rooms>, scale: Option<f32>, cx: &mut VisualTestContext) {
+        rooms.update(cx, |rooms, cx| {
+            rooms.fits = scale.is_none();
+            if let Some(scale) = scale {
+                // What stands on shelves in the middle, or else all of it.
+                let b = rooms.scene.bounds;
+                let mid = rooms
+                    .scene
+                    .shelves
+                    .first()
+                    .map_or([(b[0] + b[2]) / 2., (b[1] + b[3]) / 2.], |s| project(s.mid));
+                let (w, h) = rooms.size;
+                rooms.eye = Eye { scale, at: (w / 2. - mid[0] * scale, h / 2. - mid[1] * scale) };
+            }
+            cx.notify();
+        });
+        draw(cx);
+    }
+
+    fn check(name: &str, design: Document, cx: &mut TestAppContext) {
+        let (rooms, cx) = open(cx, design);
+        let looks = rooms.read_with(cx, |rooms, _| rooms.blocks.len());
+        for block in 0..looks.min(4) {
+            rooms.update(cx, |rooms, cx| rooms.go(block, cx));
+            for scale in [None, Some(0.55), Some(1.1), Some(3.)] {
+                look(&rooms, scale, cx);
+                let all = rooms.read_with(cx, |rooms, _| painted(rooms));
+                let mut nodes: HashMap<usize, Vec<(i32, i32)>> = HashMap::new();
+                rooms.read_with(cx, |rooms, _| {
+                    for (at, whose) in &all {
+                        let p = rooms.origin + point(px(at.0 as f32), px(at.1 as f32));
+                        if *whose != Under::Other {
+                            // On the very line between two things it may be either.
+                            let by = [(0., 0.), (0.2, 0.), (-0.2, 0.), (0., 0.2), (0., -0.2)];
+                            let found = by.map(|(x, y)| rooms.under(p + point(px(x), px(y))));
+                            assert!(
+                                found.contains(&Some(*whose)),
+                                "{name}, {scale:?}, at {at:?}: {found:?}, not {whose:?}"
+                            );
+                        }
+                        if let Under::Node(node) = whose {
+                            nodes.entry(*node).or_default().push(*at);
+                        }
+                    }
+                });
+                // With the pointer: it is framed, and that is what is pulled.
+                let mut nodes: Vec<_> = nodes.into_iter().collect();
+                nodes.sort_by_key(|n| n.0);
+                for (node, mut points) in nodes.into_iter().take(5) {
+                    points.sort_unstable();
+                    let at = points[points.len() / 2];
+                    let p = rooms.read_with(cx, |r, _| r.origin + point(px(at.0 as f32), px(at.1 as f32)));
+                    cx.simulate_mouse_move(p, None, Modifiers::default());
+                    let lead = rooms.read_with(cx, |rooms, _| {
+                        let lead = rooms.lead_of(node);
+                        assert_eq!(rooms.hover, lead.map(|_| Aim::Node(node)), "{name}");
+                        // The frame is round the very place that is pressed.
+                        let lines = rooms.outlines().round(node, 4. / rooms.eye.scale);
+                        let on = rooms.eye.back((at.0 as f32, at.1 as f32));
+                        let round = |line: &Vec<Pt>| {
+                            line.iter().enumerate().all(|(i, a)| {
+                                let b = line[(i + 1) % line.len()];
+                                (b[0] - a[0]) * (on[1] - a[1]) - (b[1] - a[1]) * (on[0] - a[0]) >= 0.
+                            })
+                        };
+                        assert!(lead.is_none() || lines.iter().any(round), "{name}");
+                        lead
+                    });
+                    cx.simulate_click(p, Modifiers::default());
+                    let mishap = rooms.read_with(cx, |rooms, _| rooms.tale.mishap);
+                    assert_eq!(mishap, lead.map(Mishap::Pulled), "{name}, {scale:?}");
+                    rooms.update(cx, |rooms, cx| rooms.mend(cx));
+                    draw(cx);
+                    look(&rooms, scale, cx);
+                }
+            }
+        }
+    }
+
+    #[gpui_kit::test]
+    fn every_bit_that_is_seen_is_pressed_in_the_samples(cx: &mut TestAppContext) {
+        init(cx);
+        for (name, design) in [
+            ("home", examples::home()),
+            ("office", examples::office()),
+            ("bare", examples::bare()),
+            ("large", examples::large(60, 540)),
+            ("larger", examples::large(200, 600)),
+            ("small office", sizes::small_office()),
+            ("lab", sizes::lab()),
+            ("larger lab", sizes::larger_lab()),
+            ("an office", sizes::office()),
+            ("three sites", sizes::three_sites()),
+        ] {
+            check(name, design, cx);
+        }
+    }
+
+    #[gpui_kit::test]
+    fn every_bit_that_is_seen_is_pressed_in_the_templates(cx: &mut TestAppContext) {
+        init(cx);
+        for template in templates::TEMPLATES {
+            check(template.key, templates::build(template.key).unwrap(), cx);
+        }
+    }
+
+    /// Whatever has come under the pointer without being framed is framed first.
+    #[gpui_kit::test]
+    fn nothing_is_pulled_that_was_not_framed(cx: &mut TestAppContext) {
+        init(cx);
+        let (rooms, cx) = open(cx, examples::office());
+        rooms.update(cx, |rooms, cx| {
+            let all = painted(rooms);
+            let mut all: Vec<_> = all.into_iter().filter(|a| matches!(a.1, Under::Lead(_))).collect();
+            all.sort_by_key(|a| a.0);
+            let ((x, y), whose) = all[all.len() / 2];
+            let p = rooms.origin + point(px(x as f32), px(y as f32));
+            rooms.press(p, cx);
+            assert!(rooms.is_calm() && rooms.hover.is_some());
+            rooms.press(p, cx);
+            let Under::Lead(lead) = whose else { unreachable!() };
+            assert_eq!(rooms.tale.mishap, Some(Mishap::Pulled(lead)));
+            assert!(!rooms.round_lead(lead).is_empty());
+        });
     }
 }

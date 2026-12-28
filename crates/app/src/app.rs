@@ -233,6 +233,7 @@ impl Shell {
             document: Some(session.document().clone()),
             selection: session.selection().clone(),
             alone: self.alone(cx),
+            without_lifelines: !self.has_services(cx).1,
             current: design.project.as_ref().map(|p| p.read(cx).id().clone()),
             ..Around::new(self.scope())
         };

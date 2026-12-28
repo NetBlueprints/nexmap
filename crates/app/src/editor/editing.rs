@@ -196,7 +196,7 @@ impl Canvas {
             return Some(around(self.viewport.to_screen(at), 170.));
         }
         if let Some(zone) = self.scene.zones.iter().find(|z| z.id == *id) {
-            let label = screen(zone.label_area());
+            let label = screen(zone.name_area(self.viewport.scale).unwrap_or(zone.label_area()));
             return Some(Rect { x: label.x - 6., y: label.y - 6., width: 190., height: 26. });
         }
         let card = screen(self.scene.cards.iter().find(|c| c.id == *id)?.area);

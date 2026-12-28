@@ -1450,3 +1450,68 @@ impl Render for SheetView {
             .into_any_element()
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    // By name, as all of it would bring another `test` along.
+    use gpui_kit::{AppContext as _, TestAppContext, component::ThemeMode, point, px, size};
+    use nexmap_export::onesheet::{What, marks::Shape};
+    use nexmap_model::Rect;
+    use nexmap_running::{examples, sizes};
+
+    use super::SheetView;
+    use crate::editor::Session;
+
+    #[gpui_kit::test]
+    fn every_picture_on_the_pages_is_pressed_where_it_is_drawn(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::init(ThemeMode::Dark, cx);
+        });
+        let mut pressed = 0;
+        for design in [examples::home(), examples::office(), sizes::office(), examples::large(60, 540)] {
+            let session = cx.new(|_| Session::new(design));
+            let (view, cx) = cx.add_window_view(|window, cx| SheetView::new(session, window, cx));
+            cx.simulate_resize(size(px(1280.), px(800.)));
+            cx.run_until_parked();
+            view.update(cx, |view, _| {
+                assert!(!view.made.sheet.pages.is_empty());
+                for scale in [0.1, 0.3, 0.45, 0.8, 1., 2.5] {
+                    view.eye.scale = scale;
+                    for (p, page) in view.made.sheet.pages.iter().enumerate() {
+                        for mark in &page.marks {
+                            let (Some(owner), Shape::Model { at, side, .. } | Shape::Symbol { at, side, .. }) =
+                                (mark.owner, &mark.shape)
+                            else {
+                                continue;
+                            };
+                            let area = Rect { x: at.x, y: at.y, width: *side, height: *side };
+                            let [x, y, w, h] = view.made.places.on(p, page.scale, &area);
+                            let middle = point(
+                                px((x + w / 2.) * scale + view.eye.at.0),
+                                px((y + h / 2.) * scale + view.eye.at.1),
+                            );
+                            let found = view.aim(view.origin + middle).and_then(|at| view.spot(at));
+                            let right = found.is_some_and(|spot| match spot.what {
+                                What::Thing(thing) => thing == owner,
+                                What::Group(group) => view.made.sheet.groups[group].contains(&owner),
+                                // A whole room on the first page is a way to its own page.
+                                What::Page(_) => !page.spots.iter().any(|s| {
+                                    let (across, down) = (at.x + side / 2. - s.at.x, at.y + side / 2. - s.at.y);
+                                    s.what == What::Thing(owner)
+                                        && (0. ..s.at.width).contains(&across)
+                                        && (0. ..s.at.height).contains(&down)
+                                }),
+                                What::Help(_) => false,
+                            });
+                            assert!(right, "thing {owner} on page {p} at {scale}: {found:?}");
+                            pressed += 1;
+                        }
+                    }
+                }
+            });
+        }
+        assert!(pressed > 1000, "{pressed}");
+    }
+}

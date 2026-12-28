@@ -11,6 +11,7 @@ mod own;
 mod paint;
 mod panel;
 mod pick;
+mod places;
 mod screen;
 #[cfg(feature = "frames")]
 mod sheet;

@@ -103,11 +103,11 @@ struct Group {
     choices: Vec<Choice>,
 }
 
-fn groups(step: Option<Making>) -> Vec<Group> {
+fn groups(step: Option<Making>, offered: Vec<Making>) -> Vec<Group> {
     let group = |title, choices| Group { title, choices };
     match step {
         None => {
-            vec![group(None, Making::ALL.map(Choice::Make).into_iter().chain([Choice::Guided]).collect())]
+            vec![group(None, offered.into_iter().map(Choice::Make).chain([Choice::Guided]).collect())]
         }
         Some(Making::Network) => {
             let ready = templates::TEMPLATES.iter().map(Choice::Template);
@@ -185,12 +185,13 @@ impl Starts {
     fn lay_out(&mut self, step: Option<Making>, cx: &mut Context<Self>) {
         let came_from = self.step;
         self.step = step;
-        self.groups = groups(step);
+        let offered = Making::offered(cx);
+        self.groups = groups(step, offered.clone());
         self.handles = self.choices().map(|_| cx.focus_handle().tab_stop(true)).collect();
         // Going back lands on what was chosen. The first time, it is what was made last.
         let first = came_from.unwrap_or_else(|| last(cx));
         self.at = match step {
-            None => Making::ALL.iter().position(|m| *m == first).unwrap_or(0),
+            None => offered.iter().position(|m| *m == first).unwrap_or(0),
             Some(_) => 0,
         };
         self.scroll = ScrollHandle::new();
@@ -310,7 +311,10 @@ impl Starts {
     }
 
     fn render_question(&mut self, window: &Window, cx: &mut Context<Self>) -> Div {
-        self.rows = vec![vec![0, 1], vec![2], vec![3], vec![4]];
+        // The two large ones side by side, and a row for each of the others.
+        let count = self.choices().count();
+        self.rows = std::iter::once(vec![0, 1]).chain((2..count).map(|i| vec![i])).collect();
+        let lifelines = self.choices().position(|c| matches!(c, Choice::Make(Making::Services)));
         let size = window.viewport_size();
         let small = size.width < px(960.) || size.height < px(700.);
         let tall = (f32::from(size.height) - 536.).clamp(110., 270.);
@@ -383,27 +387,28 @@ impl Starts {
             .child(div().flex_none().font_weight(FontWeight::MEDIUM).child(Making::Both.name()))
             .child(quiet(Making::Both.about(), cx).flex_1().min_w_0())
             .child(icon(Icon::ArrowRight).size(px(14.)).text_color(muted));
-        let services = self
-            .card(3, Choice::Make(Making::Services), window, cx)
-            .flex()
-            .items_center()
-            .gap_3()
-            .px_5()
-            .py_3()
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .justify_center()
-                    .w(px(57.))
-                    .text_color(muted)
-                    .child(icon(Icon::Isometric).size(px(17.))),
-            )
-            .child(div().flex_none().font_weight(FontWeight::MEDIUM).child(Making::Services.name()))
-            .child(quiet(Making::Services.about(), cx).flex_1().min_w_0())
-            .child(icon(Icon::ArrowRight).size(px(14.)).text_color(muted));
+        let services = lifelines.map(|at| {
+            self.card(at, Choice::Make(Making::Services), window, cx)
+                .flex()
+                .items_center()
+                .gap_3()
+                .px_5()
+                .py_3()
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .justify_center()
+                        .w(px(57.))
+                        .text_color(muted)
+                        .child(icon(Icon::Isometric).size(px(17.))),
+                )
+                .child(div().flex_none().font_weight(FontWeight::MEDIUM).child(Making::Services.name()))
+                .child(quiet(Making::Services.about(), cx).flex_1().min_w_0())
+                .child(icon(Icon::ArrowRight).size(px(14.)).text_color(muted))
+        });
         let guided = self
-            .card(4, Choice::Guided, window, cx)
+            .card(count - 1, Choice::Guided, window, cx)
             .flex()
             .items_center()
             .gap_3()
@@ -428,7 +433,7 @@ impl Starts {
             .gap_4()
             .child(div().flex().gap_4().child(network).child(racks))
             .child(both)
-            .child(services)
+            .children(services)
             .child(guided)
     }
 

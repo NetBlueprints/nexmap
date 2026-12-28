@@ -135,7 +135,12 @@ pub fn look(
         }
         Some(())
     })?;
-    let lines = settle(&sums, &found, stop)?;
+    let mut lines = settle(&sums, &found, stop)?;
+    if !lines.iter().any(|line| matches!(line.change, Change::Link { .. } | Change::Twin(_))) {
+        // Better a small step than none, where something hangs on one device all the same.
+        found.extend(network::small(&sums));
+        lines = settle(&sums, &found, stop)?;
+    }
     Some(words::advice(&sums, scope, lines))
 }
 
@@ -151,6 +156,8 @@ pub(crate) struct Tried {
     pub worth: usize,
     /// The devices it is for, where the test would count others in that gain nothing by it.
     pub only: Option<HashSet<Id>>,
+    /// It keeps little, and is only told where nothing keeps more.
+    pub small: bool,
     /// Things to do: fewer is better among equals.
     pub steps: usize,
     /// Changes alike have the same word, and only the best of them is told.

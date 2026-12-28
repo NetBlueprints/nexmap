@@ -189,6 +189,26 @@ fn every_step_points_at_something_that_is_there(cx: &mut TestAppContext) {
     }
 }
 
+/// Whoever has Lifelines off in the settings is not shown it by the tour of what is new. Its
+/// own tour is there for whoever has a design with services.
+#[gpui_kit::test]
+fn a_tour_leaves_out_lifelines_where_it_is_off(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, |_| {});
+    cx.update(|_, cx| nexmap_app::settings::change(cx, |s| s.services = false));
+    bench.take(tour::LATEST, cx);
+    let mut steps = 0;
+    while let Some(card) = bench.card(cx) {
+        let of_lifelines = card.read_with(cx, |card, _| card.step().unwrap().is_of_lifelines());
+        assert!(!of_lifelines && pointed_at(&bench, cx).is_some(), "step {steps}");
+        assert_eq!(bench.shell.read_with(cx, |s, _| s.showing()), Some(Side::Diagram), "step {steps}");
+        click(cx, "tour-next");
+        steps += 1;
+    }
+    assert_eq!(steps, tour::LATEST.steps.len() - 2);
+    bench.take(&tour::SERVICES, cx);
+    assert!(bench.card(cx).is_some());
+}
+
 #[gpui_kit::test]
 fn every_step_can_be_done_and_goes_on_by_itself(cx: &mut TestAppContext) {
     let (bench, cx) = open(cx, |_| {});

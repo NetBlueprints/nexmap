@@ -7,22 +7,22 @@ use std::{
 };
 
 use gpui_kit::{
-    App, BorderStyle, Bounds, ContentMask, Corners, Font, FontWeight, Hsla, PathBuilder, Pixels, Point,
-    SharedString, TextAlign, TextRun, TransformationMatrix, Window, component::ActiveTheme as _, fill, font,
-    outline, point, px, quad, size,
+    App, BorderStyle, Bounds, ContentMask, Corners, Edges, Font, FontWeight, Hsla, PathBuilder, Pixels,
+    Point, SharedString, TextAlign, TextRun, TransformationMatrix, Window, component::ActiveTheme as _, fill,
+    font, outline, point, px, quad, size,
 };
 
-use nexmap_running::plan::{Arranged, Ask, Design, Is, Part, Sheet, Spot, Thing, heading, kind_name};
+use nexmap_running::plan::{Arranged, Ask, Design, Is, Part, Spot, Thing, heading, kind_name};
 
-use super::own::Pictures;
+use super::{
+    own::Pictures,
+    places::{NAMED, PEOPLE, Places},
+};
 use crate::{
     assets::service_paths,
     editor::sprites::{Finish, Sprites},
     theme::{MONO, SANS, Signal},
 };
-
-/// Below this, services are shown by their symbols alone.
-const NAMED: f32 = 0.46;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Eye {
@@ -45,7 +45,7 @@ pub struct Ties {
 
 pub struct Scene<'a> {
     pub design: &'a Design,
-    pub sheet: &'a Sheet,
+    pub places: &'a Places,
     pub direction: Arranged,
     pub eye: Eye,
     /// The one that is looked at, and any others that are chosen with it.
@@ -78,6 +78,9 @@ type Cut = HashMap<(SharedString, u32, u32, bool, bool), (SharedString, f32)>;
 pub struct Kept {
     cut: Cut,
     svgs: HashMap<(&'static str, &'static str), [SharedString; 2]>,
+    /// What the last frame has shown and where, from the corner of the drawing.
+    #[cfg(test)]
+    pub drawn: Vec<(usize, [f32; 4])>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -201,6 +204,17 @@ impl Pen<'_, '_> {
         }
     }
 
+    /// Notes down what is shown where, for tests.
+    #[cfg_attr(not(test), allow(unused_variables, clippy::unused_self))]
+    fn drew(&mut self, thing: usize, area: Bounds<Pixels>) {
+        #[cfg(test)]
+        {
+            let at = area.origin - self.origin;
+            let (x, y) = (at.x.into(), at.y.into());
+            self.kept.drawn.push((thing, [x, y, area.size.width.into(), area.size.height.into()]));
+        }
+    }
+
     fn icon(&mut self, icon: nexmap_art::Icon, area: Bounds<Pixels>, ink: Hsla) {
         let path = format!("signal/{}.svg", icon.slug()).into();
         let _ = self.window.paint_svg(area, path, None, TransformationMatrix::unit(), ink, self.cx);
@@ -269,6 +283,8 @@ pub fn paint(
     sprites.begin(finish, window, cx);
     let pictures = &mut *pictures.borrow_mut();
     let kept = &mut *kept.borrow_mut();
+    #[cfg(test)]
+    kept.drawn.clear();
     if kept.cut.len() > 6000 {
         kept.cut.clear();
     }
@@ -293,7 +309,7 @@ pub fn paint(
             let area = pen.area(at);
             area.intersects(&bounds.dilate(px(8.)))
         };
-        let spots: Vec<Spot> = scene.sheet.spots.iter().filter(|s| seen(s.at)).copied().collect();
+        let spots: Vec<Spot> = scene.places.spots().iter().filter(|s| seen(s.at)).copied().collect();
         joins(scene, &mut pen);
         ground(scene, &spots, &mut pen);
         for spot in &spots {
@@ -311,13 +327,13 @@ pub fn paint(
             }
         }
         ties(scene, &mut pen);
-        if scene.eye.scale < NAMED {
+        if scene.places.is_afar() {
             from_afar(scene, &spots, &mut pen);
         } else {
-            for [x0, y0, x1, y1] in &scene.sheet.rules {
+            for [x0, y0, x1, y1] in &scene.places.sheet.rules {
                 pen.line(&[(*x0, *y0), (*x1, *y1)], 1., border);
             }
-            for (host, x, from, to) in &scene.sheet.guides {
+            for (host, x, from, to) in &scene.places.sheet.guides {
                 let show = scene.shows(*host);
                 pen.line(&[(*x, *from), (*x, *to - 4.)], 1., pen.strong.opacity(0.7 * show));
             }
@@ -325,7 +341,7 @@ pub fn paint(
                 row(scene, spot, &mut pen);
             }
         }
-        for (title, at, wide) in &scene.sheet.titles {
+        for (title, at, wide) in &scene.places.sheet.titles {
             if at[1] * scene.eye.scale + scene.eye.at.1 < -20. {
                 continue;
             }
@@ -339,22 +355,18 @@ pub fn paint(
                 pen.line(&[(at[0], at[1] + 14.), (at[0] + wide, at[1] + 14.)], 1., border);
             }
         }
-        if let Some(chosen) = scene.chosen.filter(|_| scene.ask.is_none()) {
-            // From afar a service is only its symbol, which has its ring already.
-            let small = |s: &Spot| scene.eye.scale < NAMED && matches!(s.part, Part::Row(_) | Part::Host(_));
-            for spot in spots
-                .iter()
-                .filter(|s| s.thing == chosen && !matches!(s.part, Part::Case | Part::Head) && !small(s))
-            {
-                ring(spot, &mut pen, signal.spark);
+        for thing in scene.chosen.iter().chain(scene.also).filter(|_| scene.ask.is_none()) {
+            // A symbol has its ring already.
+            let symbol = |s: &Spot| scene.places.is_afar() && matches!(s.part, Part::Row(_));
+            let own = |s: &&Spot| s.thing == *thing && !matches!(s.part, Part::Case | Part::Head);
+            spots.iter().filter(own).filter(|s| !symbol(s)).for_each(|s| ring(s, &mut pen, signal.spark));
+            // What has no place of its own from afar is in the frame of its machine.
+            if let Some(frame) = scene.places.find(*thing).filter(|s| s.part == Part::Case) {
+                ring(&frame, &mut pen, signal.spark);
             }
         }
-        for also in scene.also.iter().filter(|_| scene.ask.is_none()) {
-            let own = |s: &&Spot| s.thing == *also && !matches!(s.part, Part::Case | Part::Head);
-            spots.iter().filter(own).for_each(|spot| ring(spot, &mut pen, signal.spark));
-        }
         if let Some(drop) = scene.drop {
-            landing(drop, &spots, &mut pen, signal.spark);
+            landing(drop, &spots, scene.places.is_afar(), &mut pen, signal.spark);
         }
         if let Some([from, to]) = scene.joining {
             let bend = ((to.0 - from.0) / 2.).clamp(-120., 120.);
@@ -377,8 +389,8 @@ fn quiet(pen: &Pen, size: f32, room: f32) -> Words {
     Words { size, weight: FontWeight::NORMAL, mono: false, colour: pen.muted, room, right: false }
 }
 
-/// Shows where something would go: a frame round what takes it in, or a line in front of a row.
-fn landing(drop: Drop, spots: &[Spot], pen: &mut Pen, colour: Hsla) {
+/// Shows where something would go: a frame round what takes it in, or a line in front of a row or a symbol.
+fn landing(drop: Drop, spots: &[Spot], afar: bool, pen: &mut Pen, colour: Hsla) {
     let (thing, before) = match drop {
         Drop::On(thing) => (thing, false),
         Drop::Before(thing) => (thing, true),
@@ -387,7 +399,12 @@ fn landing(drop: Drop, spots: &[Spot], pen: &mut Pen, colour: Hsla) {
     let part = |s: &&Spot| s.thing == thing && !matches!(s.part, Part::Head);
     let Some(spot) = spots.iter().find(whole).or_else(|| spots.iter().find(part)) else { return };
     let area = pen.area(spot.at);
-    if before {
+    if before && afar {
+        // Symbols stand side by side.
+        let at = area.origin - point(px(2.), px(1.));
+        let line = Bounds { origin: at, size: size(px(2.), area.size.height + px(2.)) };
+        pen.window.paint_quad(fill(line, colour).corner_radii(px(1.)));
+    } else if before {
         let line = Bounds { size: size(area.size.width, px(2.)), ..area };
         pen.window.paint_quad(fill(line, colour).corner_radii(px(1.)));
     } else {
@@ -399,6 +416,9 @@ fn ring(spot: &Spot, pen: &mut Pen, colour: Hsla) {
     let area = pen.area(spot.at);
     let area = if spot.part == Part::Beam {
         Bounds { size: size(px(126. * pen.eye.scale), area.size.height), ..area }
+    } else if spot.part == Part::People && spot.at[3] >= PEOPLE {
+        // Their name is higher than their sign from afar.
+        area.extend(Edges { top: px(9. * pen.eye.scale), bottom: px(9. * pen.eye.scale), ..Edges::default() })
     } else {
         area
     };
@@ -481,6 +501,7 @@ fn row(scene: &Scene, spot: &Spot, pen: &mut Pen) {
     let off = matches!(state, State::Off | State::Broken);
     let area = pen.area([left, mid - side / 2., side, side]);
     pen.picture(own, area, symbol, node, off);
+    pen.drew(spot.thing, area);
     let text = left + side + 7.;
     let end = x + w - 8.;
     let show = scene.shows(spot.thing);
@@ -553,6 +574,7 @@ fn machine(scene: &Scene, spot: &Spot, sprites: &mut Sprites, pen: &mut Pen) {
         pen.line(&[(x, y), (x + w, y)], 1., pen.border);
     }
     let area = pen.area([left, y + if alone { 0. } else { (h - side) / 2. }, side, side]);
+    pen.drew(spot.thing, area);
     if let Some(image) = sprites.get(look, area.size.width.into(), pen.window, pen.cx) {
         let _ = pen.window.paint_image(area, area, Corners::default(), image, 0, false);
         let veil = if matches!(state, State::Off | State::Broken) { 0.6 } else { 0.85 * (1. - show) };
@@ -661,14 +683,11 @@ fn people(scene: &Scene, spot: &Spot, pen: &mut Pen) {
         _ if off => pen.signal.bad,
         _ => pen.muted.opacity(show),
     };
-    let far = if pen.eye.scale < NAMED && scene.direction == Arranged::ByMachine {
-        (0.72 / pen.eye.scale).clamp(1., 2.4)
-    } else {
-        1.
-    };
-    let side = 30. * if far > 1. { 1.7 } else { 1. };
+    let far = if scene.places.is_afar() { (0.72 / pen.eye.scale).clamp(1., 2.4) } else { 1. };
+    let side = if scene.places.is_afar() { PEOPLE } else { 30. };
     let mid = y + h / 2.;
     let round = pen.area([x, mid - side / 2., side, side]);
+    pen.drew(spot.thing, round);
     let ring = if off { pen.signal.bad.opacity(0.7) } else { pen.strong.opacity(show) };
     let ground = pen.cx.theme().muted;
     pen.window.paint_quad(quad(round, round.size.width / 2., ground, px(1.), ring, BorderStyle::Solid));
@@ -709,8 +728,8 @@ fn beam(scene: &Scene, spot: &Spot, pen: &mut Pen) {
     let (name, symbol, node) = inks(scene, spot.thing, pen);
     let ink = beam_ink(scene, spot.thing, pen);
     let mid = y + h / 2.;
-    // From afar the name is above its beam, and as large as one can read.
-    let far = pen.eye.scale < NAMED && scene.direction == Arranged::ByMachine;
+    pen.drew(spot.thing, pen.area(spot.at));
+    let far = scene.places.is_afar();
     if far {
         pen.line(&[(x, mid), (x + w, mid)], 1., ink);
         return;
@@ -750,7 +769,7 @@ fn beam(scene: &Scene, spot: &Spot, pen: &mut Pen) {
 
 fn ground(scene: &Scene, spots: &[Spot], pen: &mut Pen) {
     let seen: HashSet<usize> = spots.iter().map(|s| s.thing).collect();
-    for leg in scene.sheet.legs.iter().filter(|l| seen.contains(&l.machine)) {
+    for leg in scene.places.sheet.legs.iter().filter(|l| seen.contains(&l.machine)) {
         let ink = beam_ink(scene, leg.beam, pen).opacity(scene.shows(leg.machine));
         let wide = (1.4 * pen.eye.scale.sqrt()).max(1.);
         pen.line(&[(leg.x, leg.from), (leg.x, leg.to)], wide, ink);
@@ -770,19 +789,19 @@ fn curve(pen: &mut Pen, from: (f32, f32), to: (f32, f32), bend: (f32, f32), wide
 
 /// The lines that are always there, in the direction that reads from left to right.
 fn joins(scene: &Scene, pen: &mut Pen) {
-    if scene.sheet.joins.is_empty() {
+    if scene.places.sheet.joins.is_empty() {
         return;
     }
     let mut place: HashMap<usize, [f32; 4]> = HashMap::new();
-    for spot in scene.sheet.spots.iter().filter(|s| s.part != Part::Head) {
+    for spot in scene.places.spots().iter().filter(|s| s.part != Part::Head) {
         place.insert(spot.thing, spot.at);
     }
     // So many at once say nothing. Then only those of the thing that is asked about are drawn.
-    let crowded = scene.sheet.joins.len() > 260;
+    let crowded = scene.places.sheet.joins.len() > 260;
     let known = |i: &usize| {
         scene.chosen == Some(*i) || scene.ties.is_some_and(|t| t.down.contains(i) || t.up.contains(i))
     };
-    for (from, to) in &scene.sheet.joins {
+    for (from, to) in &scene.places.sheet.joins {
         let (Some(a), Some(b)) = (place.get(from), place.get(to)) else { continue };
         let lit = scene.chosen.is_some() && known(from) && known(to) && scene.ask.is_none();
         if crowded && !lit && scene.ask.is_none() {
@@ -824,7 +843,7 @@ fn ties(scene: &Scene, pen: &mut Pen) {
     let (Some(chosen), Arranged::ByMachine, None) = (scene.chosen, scene.direction, scene.ask) else {
         return;
     };
-    let Some(own) = scene.sheet.find(chosen).copied() else { return };
+    let Some(own) = scene.places.find(chosen) else { return };
     let design = scene.design;
     let needs = design.things[chosen].needs.iter().flat_map(|n| {
         let one_of = n.any.len() > 1;
@@ -833,16 +852,16 @@ fn ties(scene: &Scene, pen: &mut Pen) {
     let users = design.users(chosen).iter().map(|i| (*i, false, false));
     let ends: Vec<_> = needs.chain(users).collect();
     for (other, down, one_of) in ends {
-        let Some(spot) = scene.sheet.find(other).copied() else { continue };
+        let Some(spot) = scene.places.find(other) else { continue };
         let near = design.machine(other) == design.machine(chosen);
-        // From afar only machines have a place of their own.
-        let far = pen.eye.scale < NAMED;
+        // From afar lines go from machine to machine.
+        let far = scene.places.is_afar();
         if far && near {
             continue;
         }
         let whole = |i: usize, spot: Spot| {
             let machine = design.machine(i);
-            let case = scene.sheet.spots.iter().find(|s| s.part == Part::Case && s.thing == machine);
+            let case = scene.places.spots().iter().find(|s| s.part == Part::Case && s.thing == machine);
             case.filter(|_| far).copied().unwrap_or(spot)
         };
         let (own, spot) = (whole(chosen, own), whole(other, spot));
@@ -861,7 +880,7 @@ fn ties(scene: &Scene, pen: &mut Pen) {
             // Between a frame and the people, who stand on top of it all.
             let (inside, who, at) = if own.part == Part::People { (other, a, b) } else { (chosen, b, a) };
             let machine = design.machine(inside);
-            let frame = scene.sheet.spots.iter().find(|s| s.part == Part::Case && s.thing == machine);
+            let frame = scene.places.spots().iter().find(|s| s.part == Part::Case && s.thing == machine);
             let top = frame.map_or(at[1], |f| f.at[1]);
             let (from, to) = ((at[0] + at[2] / 2., top), (who[0] + 15., who[1] + who[3] - 3.));
             let mut path = PathBuilder::stroke(px(wide));
@@ -904,48 +923,17 @@ fn ties(scene: &Scene, pen: &mut Pen) {
 
 /// Every machine as the symbols of what is on it, when names would be too small to read.
 fn from_afar(scene: &Scene, spots: &[Spot], pen: &mut Pen) {
-    let rows = |case: &Spot| {
-        let [x, y, w, h] = case.at;
-        spots.iter().filter(move |s| {
-            matches!(s.part, Part::Row(_))
-                && s.at[0] >= x
-                && s.at[0] < x + w
-                && s.at[1] >= y
-                && s.at[1] < y + h
-        })
-    };
-    let cases: Vec<Spot> = spots.iter().filter(|s| s.part == Part::Case).copied().collect();
-    if scene.direction == Arranged::ByNeed {
-        for spot in spots.iter().filter(|s| matches!(s.part, Part::Row(_))) {
-            row(scene, spot, pen);
+    for spot in spots.iter().filter(|s| matches!(s.part, Part::Row(_))) {
+        let own = &scene.design.things[spot.thing];
+        let (_, symbol, node) = inks(scene, spot.thing, pen);
+        let place = pen.area(spot.at);
+        if scene.chosen == Some(spot.thing) || scene.ask.is_none() && scene.also.contains(&spot.thing) {
+            let ring = pen.signal.spark;
+            pen.window
+                .paint_quad(outline(place.dilate(px(2.)), ring, BorderStyle::Solid).corner_radii(px(3.)));
         }
-        return;
-    }
-    for case in cases {
-        let all: Vec<Spot> = rows(&case).copied().collect();
-        let [x, y, w, h] = case.at;
-        let area = pen.area([x + 6., y + 6., w - 12., h - nexmap_running::plan::FOOT - 10.]);
-        let (wide, high) = (f32::from(area.size.width), f32::from(area.size.height));
-        let mut cell = 26f32;
-        while cell > 5. && (wide / cell).floor() * (high / cell).floor() < all.len() as f32 {
-            cell -= 0.5;
-        }
-        let across = (wide / cell).floor().max(1.) as usize;
-        let step = (wide / across as f32).min(cell * 1.15);
-        for (i, spot) in all.iter().enumerate() {
-            let own = &scene.design.things[spot.thing];
-            let (_, symbol, node) = inks(scene, spot.thing, pen);
-            let at = area.origin + point(px((i % across) as f32 * step), px((i / across) as f32 * cell));
-            let side = px(cell * 0.78);
-            let place =
-                Bounds { origin: at + point(px(cell * 0.11), px(cell * 0.11)), size: size(side, side) };
-            if scene.chosen == Some(spot.thing) {
-                let ring = pen.signal.spark;
-                pen.window
-                    .paint_quad(outline(place.dilate(px(2.)), ring, BorderStyle::Solid).corner_radii(px(3.)));
-            }
-            let off = matches!(scene.state(spot.thing), State::Off | State::Broken);
-            pen.picture(own, place, symbol, node, off);
-        }
+        let off = matches!(scene.state(spot.thing), State::Off | State::Broken);
+        pen.picture(own, place, symbol, node, off);
+        pen.drew(spot.thing, place);
     }
 }

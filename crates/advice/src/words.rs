@@ -1,13 +1,19 @@
 //! What is said about a change, and what is said when there is none. Every number comes from the
 //! tests of the app: see [`crate::sums::Sums::prove`].
 
+use std::collections::BTreeSet;
+
 use nexmap_engine::topology::display_name;
 use nexmap_model::{Device, DeviceType, Id};
+use nexmap_plan::{
+    blast::{StressTest, Target},
+    resilience::{TwinPlan, add_twins, single_points},
+};
 use nexmap_rack::Feed;
 
 use crate::{
     Advice, Change, Cost, Line, Scope, Trouble,
-    network::{SMALL, is_home, only_provider},
+    network::{SMALL, comes_in_pairs, is_home, is_locked, only_providers, takes_two, weak_points},
     power::says_its_supplies,
     sums::{Out, Sums, is_theirs},
 };
@@ -18,7 +24,7 @@ fn plural(n: usize, one: &str) -> String {
 }
 
 /// "A", "A and B", "A and 3 others".
-fn names(names: &[&str]) -> String {
+pub(crate) fn names(names: &[&str]) -> String {
     match names {
         [] => String::new(),
         [a] => (*a).to_owned(),
@@ -37,6 +43,9 @@ fn kind(device: &Device) -> String {
     match &device.device_type {
         DeviceType::SdwanEdge => "SD-WAN edge".into(),
         DeviceType::WebFirewall => "web firewall".into(),
+        DeviceType::AccessPoint => "access point".into(),
+        // "NAS" stays as it is.
+        known if known.label().chars().all(char::is_uppercase) => known.label().to_owned(),
         known => known.label().to_lowercase(),
     }
 }
@@ -95,6 +104,9 @@ pub(crate) fn tell(sums: &Sums, line: &mut Line) {
             }
             if let Some(price) = own.and_then(|d| d.price_usd).filter(|p| p.is_finite() && *p > 0.) {
                 note += &format!(" {} is down for ${price:.0}.", name(&plan.device));
+            }
+            if let Some(ports) = line.note.take() {
+                note += &format!(" {ports}");
             }
             line.note = Some(note);
         }
@@ -212,6 +224,11 @@ pub(crate) fn advice(sums: &Sums, scope: Scope, lines: Vec<Line>) -> Advice {
         power_notes(sums, false, &mut notes);
         return Advice { lines, notes };
     }
+    if !lines.iter().any(|l| matches!(l.change, Change::Link { .. } | Change::Twin(_)))
+        && let Some(left) = what_hangs(sums)
+    {
+        notes.push(left);
+    }
     let switch =
         |id: &Id| sums.document.devices.get(id.as_str()).is_some_and(|d| d.device_type == DeviceType::Switch);
     if lines.iter().any(|l| matches!(&l.change, Change::Link { from, to, .. } if switch(from) && switch(to)))
@@ -227,7 +244,7 @@ pub(crate) fn advice(sums: &Sums, scope: Scope, lines: Vec<Line>) -> Advice {
                 .into(),
         );
     }
-    if let Some(provider) = only_provider(sums) {
+    if let Some(provider) = only_providers(sums).first() {
         notes.push(format!(
             "All of it still hangs on {}. A second provider is a contract and nothing to draw, so it is not in the list.",
             display_name(provider)
@@ -278,19 +295,74 @@ fn nothing(sums: &Sums) -> String {
         return "Nothing is connected yet, so nothing hangs on anything.".into();
     }
     if is_home(sums) {
-        return "Nothing needs adding. One router is normal at home, and a second one rarely pays.".into();
+        // A modem is the provider's, and is named where nothing else is there once.
+        let theirs = || single_points(sums.document).first().and_then(|weak| sums.at(&weak.device));
+        return match weak_points(sums).first().copied().or_else(theirs) {
+            Some(weak) => format!(
+                "Nothing needs adding. That so much hangs on {} is normal at home, and a second one rarely pays.",
+                display_name(sums.devices[weak])
+            ),
+            None => {
+                "Nothing needs adding. One router is normal at home, and a second one rarely pays.".into()
+            }
+        };
     }
-    let ours = |i: usize| !is_theirs(&sums.devices[i].device_type);
-    let single = sums.base.devices.iter().enumerate().any(|(i, loss)| loss.devices > 0 && ours(i));
-    match only_provider(sums) {
-        _ if single => {
-            "Nothing single would make this safer. What still hangs on one device has one cable by nature, such as a computer, a printer or a camera."
-                .into()
+    if let Some(left) = what_hangs(sums) {
+        return format!("Nothing single would make this safer. {left}");
+    }
+    // Both the provider and its box, where each of them is there once.
+    let theirs = only_providers(sums);
+    match theirs.as_slice() {
+        [] => {
+            "Nothing would make this safer. Whatever single device fails, the others stay connected.".into()
         }
-        Some(provider) => format!(
-            "Nothing single would make this safer. Only {} is there once, and a second provider is a contract and nothing to draw.",
-            display_name(provider)
+        all => format!(
+            "Nothing single would make this safer. Only {} {} there once, and a second provider is a contract and nothing to draw.",
+            all.iter().map(|d| display_name(d)).collect::<Vec<_>>().join(" and "),
+            if all.len() == 1 { "is" } else { "are" }
         ),
-        None => "Nothing would make this safer. Whatever single device fails, the others stay connected.".into(),
     }
+}
+
+/// What still hangs on the device that most hangs on, and why no single change keeps it.
+/// `None` when nothing hangs on one device.
+fn what_hangs(sums: &Sums) -> Option<String> {
+    let weak = *weak_points(sums).first()?;
+    let own = sums.devices[weak];
+    let (name, what) = (display_name(own), kind(own));
+    let lost = sums.lost(&Trouble::Device(own.id.clone()));
+    // In the order of the document, so that it is always the same.
+    let cut: Vec<&Device> = sums.devices.iter().copied().filter(|d| lost.contains(&d.id)).collect();
+    let all = names(&cut.iter().map(|d| display_name(d)).collect::<Vec<_>>());
+    let hang = if cut.len() == 1 { "hangs" } else { "hang" };
+    let (it, has) = if cut.len() == 1 { ("It", "has") } else { ("Each of them", "has") };
+    let twice = |i: &usize| takes_two(&sums.devices[*i].device_type);
+    let beside: BTreeSet<usize> = sums.edges[weak].iter().map(|e| e.to).collect();
+    let direct: Vec<usize> = beside.iter().copied().filter(|&i| lost.contains(&sums.devices[i].id)).collect();
+    let why = if !cut.iter().any(|d| takes_two(&d.device_type)) {
+        format!("{it} {has} one cable by nature.")
+    } else if is_locked(sums, weak) {
+        format!("{name} is on a layer that is locked, so nothing is added beside it.")
+    } else if !comes_in_pairs(&own.device_type) {
+        format!("A second {what} does not take over from {name} by a cable alone.")
+    } else if !direct.iter().any(twice) {
+        let through: Vec<&str> = direct.iter().map(|&i| display_name(sums.devices[i])).collect();
+        let has = if through.len() == 1 { "has" } else { "have" };
+        format!("The way there goes through {}, which {has} one cable by nature.", names(&through))
+    } else {
+        // What a second one would keep, by the test that people have in the app.
+        let neighbours = beside.iter().filter(|i| twice(i) || is_theirs(&sums.devices[**i].device_type));
+        let neighbours = neighbours.map(|&i| sums.devices[i].id.clone()).collect();
+        let mut with = sums.document.clone();
+        add_twins(&mut with, &[TwinPlan { device: own.id.clone(), neighbours }]);
+        let left = StressTest::new(&with).fail([&own.id], &Target::AnyExit).isolated;
+        match cut.iter().filter(|d| !left.contains(&d.id)).count() {
+            0 => format!("A second {what} beside it would keep none of them."),
+            kept if kept < cut.len() => format!("A second {what} beside it would keep only {kept} of them."),
+            _ => format!(
+                "A second {what} beside it would keep them, but something else would get worse, or a rule that holds today would be broken."
+            ),
+        }
+    };
+    Some(format!("{all} still {hang} on {name}. {why}"))
 }

@@ -46,7 +46,7 @@ Your whole network on one page, what runs on it, and what helps most.
   network may reach, and from where a service is reached.
 - **On a phone**: the interactive page has the sheet in one column, with search and what stops, in one file
   that needs no connection.
-- A switch in the settings hides all of Lifelines.
+- A switch in the settings hides all of Lifelines. A project that has services still shows it.
 
 ### What helps most?
 

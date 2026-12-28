@@ -206,6 +206,44 @@ fn new_project_asks_what_to_make_and_then_where_to_begin(cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
+fn whoever_has_lifelines_off_is_not_offered_it_for_something_new(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, |l| l.set_setting("start", &json!({ "making": "services" })).unwrap());
+    let switch = |on: bool, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| nexmap_app::settings::change(cx, |s| s.services = on));
+        settle(cx);
+    };
+    switch(false, cx);
+    press(cx, "secondary-n");
+    assert!(!shown(cx, "make-services") && shown(cx, "make-both") && shown(cx, "start-guided"));
+    // The arrow keys go down to the last one that is there. What was made last is gone, so they
+    // begin at the first.
+    for _ in 0..4 {
+        press(cx, "down");
+    }
+    enter(cx);
+    assert_eq!(bench.showing(cx), Some(Side::Diagram));
+    // Neither the palette nor the menu has a word of it, unless the design has services.
+    let found = |cx: &mut VisualTestContext| {
+        ["new project of what runs", "go to what runs here"].map(|title| {
+            press(cx, "secondary-k");
+            type_in(cx, title);
+            let found = shown(cx, "choice-0");
+            press(cx, "escape");
+            found
+        })
+    };
+    assert_eq!(found(cx), [false, false]);
+    bench.session(cx).update(cx, |s, cx| {
+        s.edit("Add", cx, |d| drop(d.services.insert(nexmap_model::Service::new("Films"))));
+    });
+    settle(cx);
+    assert_eq!(found(cx), [true, true]);
+    switch(true, cx);
+    press(cx, "secondary-n");
+    assert!(shown(cx, "make-services"));
+}
+
+#[gpui_kit::test]
 fn everything_can_be_started_from_the_keyboard_and_the_last_choice_comes_first(cx: &mut TestAppContext) {
     let (bench, cx) = open(cx, |_| {});
     press(cx, "secondary-n");

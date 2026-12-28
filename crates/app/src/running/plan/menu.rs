@@ -147,7 +147,7 @@ impl Plan {
 
     /// Opens it beside what is chosen, for the keyboard.
     pub(super) fn open_menu_here(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let spot = self.chosen.and_then(|i| self.sheet.find(i)).copied();
+        let spot = self.chosen.and_then(|i| self.places().find(i));
         let at = spot.map_or((self.size.0 / 2., self.size.1 / 2.), |s| {
             self.over(s.at[0] + s.at[2].min(120.), s.at[1] + s.at[3])
         });

@@ -1,5 +1,7 @@
 //! The drawing, and what the pointer and the arrow keys do on it.
 
+use std::rc::Rc;
+
 use gpui_kit::{component::ActiveTheme as _, prelude::FluentBuilder as _, *};
 use nexmap_model::Id;
 use nexmap_running::plan::{Is, Key, Part, Spot, can_carry};
@@ -7,6 +9,7 @@ use nexmap_services::Kind;
 
 use super::{
     paint::{self, Drop, Eye, Scene},
+    places::Places,
     view::{Plan, PlanEvent, Tool},
 };
 use crate::audio::{self, Sound};
@@ -134,14 +137,17 @@ impl Plan {
     /// Slides just so far that what is chosen is in sight, and comes closer when it could
     /// not be read there.
     fn bring_into_sight(&mut self) {
-        let Some(spot) = self.chosen.and_then(|i| self.sheet.find(i)).copied() else { return };
+        let Some(chosen) = self.chosen else { return };
         if self.fits && self.eye.scale >= 0.5 {
             return;
         }
         let (w, h) = self.size;
+        // Where it is once it can be read, which from afar is somewhere else.
+        let near = if self.eye.scale < 0.5 { 0.85 } else { self.eye.scale };
+        let Some(spot) = self.known.at(&self.sheet, self.direction, near).find(chosen) else { return };
         let [x, y, sw, sh] = spot.at;
-        if self.eye.scale < 0.5 {
-            let scale = 0.85;
+        if near != self.eye.scale {
+            let scale = near;
             self.eye = Eye { scale, at: (w / 2. - (x + sw / 2.) * scale, h / 2. - (y + sh / 2.) * scale) };
         } else {
             let (left, top) = self.over(x, y);
@@ -171,23 +177,23 @@ impl Plan {
         (p.x.into(), p.y.into())
     }
 
-    fn spot_at(&self, at: Point<Pixels>) -> Option<Spot> {
-        let (x, y) = self.eye.back(self.local(at));
-        let under = self.sheet.spots.iter().filter(|s| {
-            let [left, top, w, h] = s.at;
-            s.part != Part::Head && x >= left && x < left + w && y >= top && y < top + h
-        });
-        under.min_by(|a, b| (a.at[2] * a.at[3]).total_cmp(&(b.at[2] * b.at[3]))).copied()
+    /// Where everything is, as it is drawn now.
+    pub(super) fn places(&self) -> Rc<Places> {
+        self.known.at(&self.sheet, self.direction, self.eye.scale)
     }
 
-    fn aim(&self, at: Point<Pixels>) -> Option<usize> {
+    fn spot_at(&self, at: Point<Pixels>) -> Option<Spot> {
+        self.places().hit(self.eye.back(self.local(at)))
+    }
+
+    pub(super) fn aim(&self, at: Point<Pixels>) -> Option<usize> {
         self.spot_at(at).map(|s| s.thing)
     }
 
     // ---- dropping -------------------------------------------------------------
 
     /// Where a service that is let go here would run. `moving` are not in front of themselves.
-    fn landing_at(&self, at: Point<Pixels>, moving: bool) -> Option<Drop> {
+    pub(super) fn landing_at(&self, at: Point<Pixels>, moving: bool) -> Option<Drop> {
         let spot = self.spot_at(at)?;
         let thing = self.design.get(spot.thing)?;
         match (spot.part, thing.is) {
@@ -257,12 +263,13 @@ impl Plan {
     pub(super) fn step(&mut self, (dx, dy): (f32, f32), extend: bool, cx: &mut Context<Self>) {
         let mid = |s: &Spot| (s.at[0] + (s.at[2] / 2.).min(40.), s.at[1] + s.at[3] / 2.);
         let shown = |s: &&Spot| !matches!(s.part, Part::Head | Part::Case);
-        let next = match self.chosen.and_then(|i| self.sheet.find(i)) {
-            None => self.sheet.spots.iter().filter(shown).min_by(|a, b| {
+        let places = self.places();
+        let next = match self.chosen.and_then(|i| places.find(i)) {
+            None => places.spots().iter().filter(shown).min_by(|a, b| {
                 (a.at[1], a.at[0]).partial_cmp(&(b.at[1], b.at[0])).unwrap_or(std::cmp::Ordering::Equal)
             }),
             Some(from) => {
-                let at = mid(from);
+                let at = mid(&from);
                 let far = |s: &&Spot| {
                     let to = mid(s);
                     let (along, aside) = if dx != 0. {
@@ -272,7 +279,7 @@ impl Plan {
                     };
                     (along > 2.).then_some(along + aside * 2.6)
                 };
-                let others = self.sheet.spots.iter().filter(shown).filter(|s| Some(s.thing) != self.chosen);
+                let others = places.spots().iter().filter(shown).filter(|s| Some(s.thing) != self.chosen);
                 others.filter_map(|s| Some((far(&s)?, s))).min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, s)| s)
             }
         };
@@ -517,12 +524,13 @@ impl Plan {
                                 // While something comes over from the library.
                                 let over = cx.has_active_drag().then(|| window.mouse_position());
                                 this.update(cx, |this, cx| {
+                                    let places = this.places();
                                     let drop = this.drop_now().or_else(|| {
                                         this.landing_at(over?, false).filter(|_| this.drag.is_none())
                                     });
                                     let joining = match &this.drag {
                                         Some(Drag::Joining { from, at }) => {
-                                            this.design.at(from).and_then(|i| this.sheet.find(i)).map(|s| {
+                                            this.design.at(from).and_then(|i| places.find(i)).map(|s| {
                                                 let from = (s.at[0] + s.at[2] / 2., s.at[1] + s.at[3] / 2.);
                                                 [from, this.eye.back(this.local(*at))]
                                             })
@@ -531,7 +539,7 @@ impl Plan {
                                     };
                                     let scene = Scene {
                                         design: &this.design,
-                                        sheet: &this.sheet,
+                                        places: &places,
                                         direction: this.direction,
                                         eye: this.eye,
                                         chosen: this.chosen,

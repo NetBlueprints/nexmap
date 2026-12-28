@@ -78,6 +78,8 @@ For printing or sending. Choose the **Paper** (A4, A3 or Letter), **Landscape** 
 
 The preview shows each page. Turn them with the arrows below it, or with <kbd>Left</kbd> and <kbd>Right</kbd> once an arrow has the keyboard. Under the title it says how large names will be on paper. Under 6 points they are too small to read. NexMap then says so, and **Show it** goes to such a page. Larger paper helps, and so does splitting more finely.
 
+Names in Latin and Cyrillic letters are text in the file, so they can be searched and copied. Greek, Arabic, Hebrew, Chinese, Japanese, Korean and other scripts are drawn as shapes, and so are names with emoji in them. They look right, but most readers cannot find or copy them. That goes for every PDF that NexMap makes.
+
 If the diagram has gear that belongs only in a rack, **Rack-only gear** says whether it is drawn. It is, unless you turn that off here. Hiding it in the drawing makes no difference to a file.
 
 #### A page for each site

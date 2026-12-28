@@ -188,6 +188,8 @@ pub struct Around {
     pub selection: HashSet<Id>,
     /// The side the design is about, while it has only that one.
     pub alone: Option<Side>,
+    /// Lifelines is off in the settings, and this design has nothing there.
+    pub without_lifelines: bool,
     pub current: Option<Id>,
 }
 
@@ -200,6 +202,7 @@ impl Around {
             document: None,
             selection: HashSet::new(),
             alone: None,
+            without_lifelines: false,
             current: None,
         }
     }
@@ -212,8 +215,12 @@ impl Around {
 
     fn offers(&self, command: &Command) -> bool {
         // What joins the two sides says nothing to a design that has one.
+        const LIFELINES: [&str; 2] = ["app::NewServices", "app::OpenServices"];
         const JOINING: [&str; 3] = ["app::AddRackGear", "rack::PatchFromDiagram", "rack::ShowCompare"];
         if self.alone.is_some() && JOINING.contains(&command.name()) {
+            return false;
+        }
+        if self.without_lifelines && LIFELINES.contains(&command.name()) {
             return false;
         }
         let here = command.scope == Scope::Everywhere || command.scope == self.scope;

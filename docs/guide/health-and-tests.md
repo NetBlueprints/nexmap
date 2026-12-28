@@ -118,7 +118,9 @@ Not everything counts the same:
 - **A UPS.** It bridges a short cut in the power. When a feed is gone for good, the UPS on it goes too, so by this test it saves nothing.
 - **What nobody has said.** If gear does not say how many power supplies it has, NexMap does not promise that there is a second one.
 
-If nothing would help, it says so, and why. When it takes a while, with thousands of devices, the first lines are there early, and it says that it is still looking.
+If one second device joined to everything is the step, the line says which of those have no free port. One that has two cables to the first device can give one of them to the second.
+
+If nothing would help, it says so, names what still hangs on which device, and says why. When it takes a while, with thousands of devices, the first lines are there early, and it says that it is still looking.
 
 > [!NOTE]
 > A second way between two switches makes a loop. Switches that are managed cope with that, if spanning tree is on. Simple ones do not.

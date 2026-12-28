@@ -1327,11 +1327,9 @@ fn paint_zone(pen: &mut Pen, zone: &Zone, look: &Look, paper: Paper, cx: &mut Ap
     } else {
         pen.line(&points, if chosen { 1.75 } else { 1.25 }, Dash::Dashed, line);
     }
-    // The name of a site is worth reading from afar, when there is room for it.
-    let scale = pen.view.scale;
-    let far = nexmap_plan::sites::is_site_zone(&zone.id)
-        && zone.area.width * scale > zone.label.chars().count() as f64 * 6. + 12.;
-    if (scale >= 0.3 || far) && look.editing.as_ref() != Some(&zone.id) {
+    if let Some(place) = zone.name_area(pen.view.scale)
+        && look.editing.as_ref() != Some(&zone.id)
+    {
         let size = px((11.5 * pen.view.scale).clamp(9., 20.) as f32);
         let style = Type {
             size,
@@ -1341,12 +1339,7 @@ fn paint_zone(pen: &mut Pen, zone: &Zone, look: &Look, paper: Paper, cx: &mut Ap
             align: TextAlign::Left,
             ground: None,
         };
-        let mut at = pen.rect(zone.label_area()).origin;
-        if scale < 0.3 {
-            // Inside there would only be room for it on top of the devices.
-            at = pen.rect(zone.area).origin - point(px(0.), px(13.));
-        }
-        pen.text(zone.label.clone(), at, style, cx);
+        pen.text(zone.label.clone(), pen.rect(place).origin, style, cx);
     }
 }
 
