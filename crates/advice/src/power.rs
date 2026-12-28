@@ -100,6 +100,7 @@ fn in_rack(sums: &Sums, at: usize, found: &mut Vec<Tried>) {
     let mut keep = |change: Change, cost, worth, steps, kin: String, name: &str| {
         let trouble = Trouble::Feed(trouble(&change));
         found.push(Tried {
+            small: false,
             change,
             cost,
             trouble,

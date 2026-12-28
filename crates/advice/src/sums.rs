@@ -329,7 +329,7 @@ impl<'a> Sums<'a> {
     /// Makes a change on a copy, and says what comes of it. `None` when it does not do what it
     /// is for, costs something elsewhere, or breaks a rule that is kept.
     pub fn prove(&self, tried: &Tried) -> Option<Line> {
-        let key = format!("{:?}", tried.change);
+        let key = format!("{:?} {}", tried.change, tried.small);
         if let Some(known) = self.proven.borrow().get(&key) {
             return known.clone();
         }
@@ -362,7 +362,8 @@ impl<'a> Sums<'a> {
             self.feeds.iter().zip(&feeds).all(|(now, then)| now.all().is_superset(&old(then.all())));
         // Nobody buys a second device for the one server that would gain by it.
         let kept = before.len().saturating_sub(after.len());
-        let pays = !matches!(tried.change, Change::Twin(_)) || kept >= LEAST_KEPT && kept * 2 >= before.len();
+        let least = if tried.small { 1 } else { LEAST_KEPT };
+        let pays = !matches!(tried.change, Change::Twin(_)) || kept >= least && kept * 2 >= before.len();
         if !pays || !feeds_hold || after.len() >= before.len() || !after.is_subset(&before) {
             return None;
         }

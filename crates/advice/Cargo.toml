@@ -14,3 +14,6 @@ nexmap-engine.workspace = true
 nexmap-model.workspace = true
 nexmap-plan.workspace = true
 nexmap-rack.workspace = true
+
+[dev-dependencies]
+nexmap-running.workspace = true

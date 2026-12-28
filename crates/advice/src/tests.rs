@@ -9,6 +9,7 @@ use nexmap_plan::{
     templates::{TEMPLATES, build},
 };
 use nexmap_rack::{Focus, analyse, power::DarkReason, rooms};
+use nexmap_running::{examples, sizes};
 
 use super::*;
 
@@ -590,7 +591,9 @@ fn a_home_is_told_that_one_router_is_normal() {
     assert!(advice.lines.is_empty());
     assert_eq!(
         advice.notes,
-        ["Nothing needs adding. One router is normal at home, and a second one rarely pays."]
+        [
+            "Nothing needs adding. That so much hangs on Home router is normal at home, and a second one rarely pays."
+        ]
     );
 }
 
@@ -783,4 +786,108 @@ fn two_thousand_devices_take_less_than_a_second() {
     let advice = look(&hall, Scope::Everything, &|| false, &mut |_| {}).unwrap();
     println!("{} devices in 100 racks: {:.0?}", hall.devices.len(), start.elapsed());
     assert!(!advice.lines.is_empty() && start.elapsed().as_millis() < 1000);
+}
+
+/// Every design there is to ask about: templates, rooms, and what somebody could draw.
+fn designs() -> Vec<(String, Document)> {
+    let mut all: Vec<(String, Document)> =
+        TEMPLATES.iter().map(|t| (t.key.to_owned(), build(t.key).unwrap())).collect();
+    for room in rooms::ready() {
+        all.push((room.key().to_owned(), room.document(LengthUnit::Metres)));
+        let both = room.on_both_sides(LengthUnit::Metres);
+        all.extend(both.map(|document| (format!("{} on both sides", room.key()), document)));
+    }
+    let samples = [
+        ("home", examples::home as fn() -> Document),
+        ("office", examples::office),
+        ("bare", examples::bare),
+        ("three devices", sizes::three_devices),
+        ("a home", sizes::home),
+        ("small office", sizes::small_office),
+        ("lab", sizes::lab),
+        ("larger lab", sizes::larger_lab),
+        ("an office", sizes::office),
+        ("three sites", sizes::three_sites),
+        ("data hall", sizes::data_hall),
+        ("awkward", sizes::awkward),
+        ("one network", sizes::one_network),
+        ("forty networks", sizes::forty_networks),
+    ];
+    all.extend(samples.map(|(name, make)| (format!("sample {name}"), make())));
+    let mut dice = Dice(41);
+    all.extend((0..800).map(|case| (format!("case {case}"), random(&mut dice, case))));
+    all
+}
+
+#[test]
+fn what_health_calls_a_single_point_gets_a_step_or_is_named() {
+    let (mut steps, mut named) = (0, 0);
+    for (what, document) in designs() {
+        let advice = ask(&document);
+        // The provider's box is not ours to buy twice.
+        let ours = |id: &Id| !sums::is_theirs(&document.devices.get(id.as_str()).unwrap().device_type);
+        let weak = nexmap_plan::resilience::single_points(&document);
+        let Some(worst) = weak.iter().find(|w| ours(&w.device)).or(weak.first()) else { continue };
+        let on_network = |line: &&Line| matches!(line.change, Change::Link { .. } | Change::Twin(_));
+        if advice.lines.iter().any(|line| on_network(&line)) {
+            steps += 1;
+            continue;
+        }
+        named += 1;
+        let words = advice.notes.join(" ");
+        let named = |id: &Id| words.contains(&document.devices.get(id.as_str()).unwrap().name);
+        let right =
+            if ours(&worst.device) { named(&worst.device) } else { weak.iter().any(|w| named(&w.device)) };
+        assert!(right, "{what}: {worst:?}\n{words}");
+    }
+    assert!(steps > 100 && named > 20, "{steps} and {named}");
+}
+
+#[test]
+fn a_second_core_is_for_machines_without_a_free_port_too() {
+    let room = rooms::ready().into_iter().find(|r| r.key() == "server-room").unwrap();
+    let document = room.on_both_sides(LengthUnit::Metres).unwrap();
+    let advice = ask(&document);
+    assert_eq!(titles(&advice), ["A second switch beside core-01"]);
+    let line = &advice.lines[0];
+    assert_eq!(line.says, "Today 5 devices lose their way out if core-01 fails. With this, none does.");
+    let note = line.note.as_deref().unwrap();
+    assert!(
+        note.ends_with(
+            "esxi-01 and 2 others have no free port, but two cables to core-01 each: one of them can go to the second device instead."
+        ),
+        "{note}"
+    );
+    // It is what Health does, and takes the weak point away.
+    let mut after = document.clone();
+    line.change.apply(&mut after, LengthUnit::Metres);
+    assert_eq!(nexmap_plan::resilience::single_points(&after), []);
+}
+
+#[test]
+fn a_small_step_is_told_where_there_is_no_better_one() {
+    // The router is the way out by itself, and has one neighbour.
+    let document = design("router:R switch:SW server:S1 server:S2", "R>SW SW>S1 SW>S2");
+    assert_eq!(titles(&ask(&document))[0], "A second router beside R");
+    let room = rooms::ready().into_iter().find(|r| r.key() == "home-lab").unwrap();
+    let advice = ask(&room.on_both_sides(LengthUnit::Metres).unwrap());
+    assert_eq!(titles(&advice)[0], "A second router beside edge-rtr", "{advice:#?}");
+}
+
+#[test]
+fn the_reason_why_nothing_helps_is_that_of_the_design() {
+    let notes = |document: &Document| ask(document).notes.join(" ");
+    let desks = design(
+        "isp:Provider switch:SW end-user:PC phone:Phone server:S point-of-sale:Till",
+        "Provider>SW SW>PC SW>Phone Provider>S SW>Till",
+    );
+    assert_eq!(
+        notes(&desks),
+        "Nothing single would make this safer. PC and 2 others still hang on SW. Each of them has one cable by nature."
+    );
+    let host = design("isp:Provider server:Host server:S1 server:S2", "Provider>Host Host>S1 Host>S2");
+    assert_eq!(
+        notes(&host),
+        "Nothing single would make this safer. S1 and S2 still hang on Host. A second server does not take over from Host by a cable alone."
+    );
 }
