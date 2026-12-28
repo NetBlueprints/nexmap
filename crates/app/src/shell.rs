@@ -1981,6 +1981,7 @@ impl Shell {
                 if let Some(racks) = &design.racks {
                     racks.update(cx, |racks, cx| racks.keep_typed(window, cx));
                 }
+                self.transfer.update(cx, |transfer, cx| transfer.keep_typed(cx));
             }
             Stage::Home { view, .. } => view.update(cx, |home, cx| home.keep_typed(window, cx)),
             _ => {}

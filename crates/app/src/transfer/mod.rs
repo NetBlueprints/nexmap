@@ -232,7 +232,36 @@ impl Transfer {
         }
     }
 
+    /// What was typed into the export window counts, also when it closes before anybody pressed
+    /// Enter. Call it before the design is saved or left.
+    pub(crate) fn keep_typed(&mut self, cx: &mut Context<Self>) {
+        self.take_over(true, cx);
+    }
+
+    /// The same. A window that `stays` draws it, too.
+    fn take_over(&mut self, stays: bool, cx: &mut Context<Self>) {
+        let Some(view) = self.export_window().cloned() else { return };
+        let typed = view.update(cx, |view, cx| {
+            let typed = view.take_typed(cx)?;
+            if stays {
+                view.write(&typed, cx);
+            }
+            Some(typed)
+        });
+        if let Some((id, words)) = typed {
+            self.write_help(&id, &words, cx);
+        }
+    }
+
+    fn write_help(&self, id: &Id, words: &str, cx: &mut Context<Self>) {
+        let Some(place) = &self.place else { return };
+        place.session.update(cx, |s, cx| {
+            s.edit("Write what to do", cx, |d| nexmap_export::onesheet::write_help(d, id, words))
+        });
+    }
+
     fn show(&mut self, open: Open, heard: Subscription, window: &mut Window, cx: &mut Context<Self>) {
+        self.take_over(false, cx);
         if self.open.is_none() {
             self.before = window.focused(cx);
         }
@@ -249,6 +278,7 @@ impl Transfer {
     }
 
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.take_over(false, cx);
         if self.open.take().is_some() {
             if let Some(before) = self.before.take() {
                 before.focus(window, cx);
@@ -287,13 +317,7 @@ impl Transfer {
                 }
                 ExportEvent::Password => this.password(window, cx),
                 ExportEvent::WriteHelp(id, words) => {
-                    let Some(place) = &this.place else { return };
-                    let (id, words) = (id.clone(), words.clone());
-                    place.session.update(cx, |s, cx| {
-                        s.edit("Write what to do", cx, |d| {
-                            nexmap_export::onesheet::write_help(d, &id, &words);
-                        })
-                    });
+                    this.write_help(id, words, cx);
                     audio::play(Sound::Success, cx);
                 }
                 ExportEvent::TakeOutExamples => {

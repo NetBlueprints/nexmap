@@ -266,6 +266,8 @@ impl ExportWindow {
         change(&mut self.design);
         self.looked = false;
         self.changes += 1;
+        // A file that was asked for is made again, with this in it.
+        self.waits |= matches!(self.made, Made::Making { asked: true, .. });
         self.look_for_secrets(cx);
         self.view = None;
         self.refresh(cx);
@@ -500,6 +502,8 @@ impl ExportWindow {
 
     /// Saves the file, making it first if need be.
     pub fn save(&mut self, cx: &mut Context<Self>) {
+        // What stands in the field counts, also when nobody has pressed Enter.
+        self.write_help(cx);
         if self.is_empty() {
             return;
         }
@@ -575,13 +579,25 @@ impl ExportWindow {
 
     /// Writes it on the Sheet, here and in the design.
     pub(super) fn write_help(&mut self, cx: &mut Context<Self>) {
-        let words = self.help_field.as_ref().map(|f| f.read(cx).value().trim().to_owned());
-        let (Some(words), Some((id, false))) = (words.filter(|w| !w.is_empty()), self.help.clone()) else {
-            return;
-        };
-        self.help = Some((id.clone(), true));
-        cx.emit(ExportEvent::WriteHelp(id.clone(), words.clone().into()));
-        self.alter(cx, |design| nexmap_export::onesheet::write_help(design, &id, &words));
+        let Some(typed) = self.take_typed(cx) else { return };
+        self.write(&typed, cx);
+        cx.emit(ExportEvent::WriteHelp(typed.0, typed.1));
+    }
+
+    /// Here alone, and not in the design it came from.
+    pub(super) fn write(&mut self, (id, words): &(Id, SharedString), cx: &mut Context<Self>) {
+        self.alter(cx, |design| nexmap_export::onesheet::write_help(design, id, words));
+    }
+
+    /// What stands in the field and is not in the design yet, and for whose notes it is. It is
+    /// given once: whoever takes it writes it.
+    pub(super) fn take_typed(&mut self, cx: &App) -> Option<(Id, SharedString)> {
+        let words = self.help_field.as_ref()?.read(cx).value().trim().to_owned();
+        let (id, is_written) = self.help.as_mut()?;
+        if words.is_empty() || std::mem::replace(is_written, true) {
+            return None;
+        }
+        Some((id.clone(), words.into()))
     }
 
     fn is_empty(&self) -> bool {
