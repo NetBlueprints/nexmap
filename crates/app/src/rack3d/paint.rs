@@ -1442,10 +1442,14 @@ impl<'a> Artist<'a> {
                 .collect();
             spots(&points)
         };
-        self.tube(self.c.spark.opacity(0.3), curve(3.6).as_slice().into(), Across::At(0.), |_| 1., 0.);
-        self.tube(scene.look.wire_colour, curve(1.6).as_slice().into(), Across::At(0.), |_| 1., 0.);
+        // As thick as it will be in the port, but never too thin to follow.
+        let scale = at(from).map_or(0., |at| self.frame.scale_at(self.frame.look(at).z));
+        let half = (2.2 * scale).clamp(1.6, 7.);
+        let (light, cable) = (curve(half + 2.), curve(half));
+        self.tube(self.c.spark.opacity(0.3), light.as_slice().into(), Across::At(0.), |_| 1., 0.);
+        self.whole(scene.look.wire_colour, cable.as_slice().into());
         for at in [start, end] {
-            self.round(self.c.spark, at, 4.5);
+            self.round(self.c.spark, at, half + 2.9);
         }
     }
 }

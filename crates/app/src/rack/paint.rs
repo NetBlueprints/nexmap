@@ -969,11 +969,7 @@ fn cables(pen: &mut Pen, floor: &Floor, look: &Look, work: &Work, c: &Palette, v
         leaving(pen, floor, look, &near, cabinet, c);
     }
     let (bounds, view) = (pen.bounds, pen.view);
-    let cx = &mut *pen.cx;
-    pen.window.with_content_mask(Some(ContentMask { bounds: clip.unwrap_or(bounds) }), |window| {
-        draw_cables(&mut Pen { bounds, view, window, cx }, look, &near, width, busy, round, c);
-    });
-    // Boxes in the layer of the lines would lie under them.
+    // Boxes in the layer of the lines would lie under them, so plugs and signs have their own.
     let mask = Some(ContentMask { bounds: clip.unwrap_or(bounds) });
     let cx = &mut *pen.cx;
     pen.window.paint_layer(|window| {
@@ -981,10 +977,28 @@ fn cables(pen: &mut Pen, floor: &Floor, look: &Look, work: &Work, c: &Palette, v
             let pen = &mut Pen { bounds, view, window, cx };
             for one in &near {
                 let live = is_live(look, one);
-                // Where one goes through to the other side shows at any size.
-                let crossed = one.path.is_crossed() && !busy && one.shown == Shown::Full;
-                if live || crossed || width > 2. && !busy && one.shown == Shown::Full {
-                    plugs(pen, look, one, width.max(if live { 2. } else { 0. }), c);
+                if live || width > 2. || round {
+                    let faint = !live && (busy || one.shown != Shown::Full);
+                    plugs(pen, look, one, width.max(if live { 2. } else { 0. }), faint, c);
+                }
+            }
+        });
+    });
+    let cx = &mut *pen.cx;
+    pen.window.paint_layer(|window| {
+        window.with_content_mask(mask, |window| {
+            draw_cables(&mut Pen { bounds, view, window, cx }, look, &near, width, busy, round, c);
+        });
+    });
+    let cx = &mut *pen.cx;
+    pen.window.paint_layer(|window| {
+        window.with_content_mask(mask, |window| {
+            let pen = &mut Pen { bounds, view, window, cx };
+            // Where one goes through to the other side shows at any size.
+            for one in near.iter().filter(|n| n.path.is_crossed()) {
+                let live = is_live(look, one);
+                if live || !busy && one.shown == Shown::Full {
+                    ring(pen, look, one, width.max(if live { 2. } else { 0. }), c);
                 }
             }
             signs(pen, look, &near, width, busy, c);
@@ -1140,7 +1154,7 @@ fn stripes(
         match stripe.dash {
             Some((long, gap)) => {
                 let dash = [long, gap].map(|d| px((d as f32 * width).max(1.5)));
-                dashed(pen, &own, wide, ink, &dash);
+                dashed(pen, &own, wide, ink, &dash, round);
             }
             None if round => stroke(pen, &own, wide, ink, 1.),
             None => own.iter().for_each(|p| boxes(pen, p, &p.points, wide, ink)),
@@ -1148,9 +1162,11 @@ fn stripes(
     }
 }
 
-/// Dashes along the straight stretches of cables, as boxes.
-fn dashed(pen: &mut Pen, paths: &[&CablePath], width: f32, colour: Hsla, dash: &[Pixels; 2]) {
+/// Dashes along the straight stretches of cables, as boxes. Boxes of their own would lie
+/// under `round` lines, so there they are one shape.
+fn dashed(pen: &mut Pen, paths: &[&CablePath], width: f32, colour: Hsla, dash: &[Pixels; 2], round: bool) {
     let half = px(width / 2.);
+    let mut shape = round.then(PathBuilder::fill);
     let window = pen.bounds;
     for path in paths {
         for (i, pair) in path.points.windows(2).enumerate() {
@@ -1172,10 +1188,20 @@ fn dashed(pen: &mut Pen, paths: &[&CablePath], width: f32, colour: Hsla, dash: &
                     true => Bounds::from_corners(point(at, a.y - half), point(end, a.y + half)),
                     false => Bounds::from_corners(point(a.x - half, at), point(a.x + half, end)),
                 };
-                pen.quad(area, colour);
+                match &mut shape {
+                    Some(shape) => {
+                        let corners =
+                            [area.origin, area.top_right(), area.bottom_right(), area.bottom_left()];
+                        shape.add_polygon(&corners, true);
+                    }
+                    None => pen.quad(area, colour),
+                }
                 at += step;
             }
         }
+    }
+    if let Some(Ok(path)) = shape.map(PathBuilder::build) {
+        pen.window.paint_path(path, colour);
     }
 }
 
@@ -1232,21 +1258,36 @@ fn length(path: &CablePath) -> f64 {
     path.points.windows(2).map(|p| (p[1].x - p[0].x).abs() + (p[1].y - p[0].y).abs()).sum()
 }
 
-fn plugs(pen: &mut Pen, look: &Look, one: &Near, width: f32, c: &Palette) {
-    let points = &one.path.points;
-    let ends = [(points.first(), points.get(1)), (points.last(), points.iter().rev().nth(1))];
-    for ((at, next), seen) in ends.into_iter().zip(one.path.sides) {
-        let (Some(at), Some(next)) = (at, next.or(at)) else { continue };
-        if seen == look.side {
-            kinds::plug(pen, *at, *next, &one.mark, width, one.colour, c);
-        } else if !one.path.points.is_empty() {
-            // A ring: here it goes through to the other side of the rack.
+/// The plugs of a cable on this side, for it to be drawn over them.
+fn plugs(pen: &mut Pen, look: &Look, one: &Near, width: f32, faint: bool, c: &Palette) {
+    for (i, (at, next)) in ends(one).into_iter().enumerate() {
+        let (Some(at), Some(seat), true) = (at, one.path.seats.get(i), one.path.sides[i] == look.side) else {
+            continue;
+        };
+        if faint {
+            kinds::silhouette(pen, *at, seat, &one.mark, one.colour.opacity(0.3));
+        } else {
+            kinds::seated(pen, [*at, *next.unwrap_or(at)], seat, &one.mark, width, one.colour, c);
+        }
+    }
+}
+
+/// A ring where a cable goes through to the other side of the rack.
+fn ring(pen: &mut Pen, look: &Look, one: &Near, width: f32, c: &Palette) {
+    for ((at, _), side) in ends(one).into_iter().zip(one.path.sides) {
+        if let (Some(at), true) = (at, side != look.side) {
             let across = px((width * 2.6).max(5.));
             let ring = Bounds::centered_at(pen.at(*at), size(across, across));
             let ring = fill(ring, c.page).corner_radii(across / 2.);
             pen.window.paint_quad(ring.border_widths(px((width * 0.6).max(1.))).border_color(one.colour));
         }
     }
+}
+
+/// The first and the last point of a cable, each with the one beside it.
+fn ends<'a>(one: &'a Near) -> [(Option<&'a Point>, Option<&'a Point>); 2] {
+    let points = &one.path.points;
+    [(points.first(), points.get(1)), (points.last(), points.iter().rev().nth(1))]
 }
 
 /// Draws paths of one colour as one shape, with their corners rounded. `share`

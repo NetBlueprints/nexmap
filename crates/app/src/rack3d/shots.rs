@@ -1,6 +1,7 @@
 //! Pictures of the racks in the round.
 
 use gpui_kit::{App, AppContext as _, Context, Entity, Window};
+use nexmap_engine::fit::cable::Family;
 use nexmap_model::{Document, Id, PortRef};
 use nexmap_rack::{
     Feed,
@@ -9,6 +10,7 @@ use nexmap_rack::{
 
 use super::super::{
     floor::Hit,
+    kinds::Shown,
     shots::{
         Set, bracket_hall, brackets, build, coloured, company, every_gear, every_plug, full, full_of_parts,
         named, only_a_room, select, shop, site, warehouse, with_spare,
@@ -187,6 +189,38 @@ pub fn shots() -> Vec<Shot> {
             shots.extend(Shot::both(&format!("rack3d-{name}-{angle}"), 1440., 900., build(document, set)));
         }
     }
+    // What is done with them there: one followed, some faint and some away, and one in the hand.
+    let mut add = |name: &str, set: Set| {
+        shots.extend(Shot::both(&format!("rack3d-look-{name}"), 1440., 900., build(every_plug, set)));
+    };
+    fn near(this: &mut RackDesigner, cx: &mut Context<RackDesigner>) {
+        row(this, cx);
+        aim(this, (280., 1240., 0.), 0.5, 0.2, 620.);
+    }
+    add("trace", |this, _, cx| {
+        near(this, cx);
+        let console = this.document().rack_cables.iter().last().map(|c| c.id.clone());
+        if let Some(cable) = console {
+            this.choose_cable(cable, cx);
+        }
+    });
+    add("faint", |this, _, cx| {
+        near(this, cx);
+        this.show_kind(Family::Coax, Shown::Faint, cx);
+        this.show_kind(Family::Phone, Shown::Faint, cx);
+        this.show_kind(Family::Breakout, Shown::Hidden, cx);
+    });
+    add("hand", |this, _, cx| {
+        near(this, cx);
+        let id = named(this.document(), "Console cable 1");
+        let port = this.floor.device(&id).and_then(|d| d.interfaces.get(12)).map(|p| p.id.clone());
+        this.pick_port(PortRef { device_id: id, iface_id: port.unwrap_or_default() }, cx);
+        this.pointer = this.camera.borrow().bounds.center();
+    });
+    add("kinds", |this, _, cx| {
+        near(this, cx);
+        this.colour_cables_by_kind(true, cx);
+    });
     shots
 }
 

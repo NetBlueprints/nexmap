@@ -163,6 +163,10 @@ pub fn shots() -> Vec<Shot> {
         this.show_single(true, cx);
         this.show_side(Side::Rear, cx);
     });
+    add("plugs", 1440., 900., every_plug, |this, _, cx| {
+        this.show_single(true, cx);
+        this.zoom(3., Some(nexmap_model::Point { x: 330., y: 230. }), cx);
+    });
     add("close", 1440., 900., site, |this, _, cx| {
         this.show_single(true, cx);
         this.zoom(3.2, Some(nexmap_model::Point { x: 300., y: 130. }), cx);

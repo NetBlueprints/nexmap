@@ -985,12 +985,7 @@ impl Room {
         Some(PortPlace {
             at: face.port(&at.iface_id)?,
             out: if face.side == Side::Front { 1. } else { -1. },
-            seat: Seat {
-                socket: drawn.socket,
-                width: drawn.rect.width as f32 * face.across.length(),
-                height: drawn.rect.height as f32,
-                latch: if drawn.latch_up { 1. } else { -1. },
-            },
+            seat: Seat { width: drawn.rect.width as f32 * face.across.length(), ..Seat::of(drawn) },
             side: face.side,
             rack: unit.rack as usize,
             face: number,

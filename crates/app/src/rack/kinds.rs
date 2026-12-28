@@ -22,6 +22,7 @@ use nexmap_rack::{
     cable_look::{Plug, Stripe, form},
     faceplate::Material,
     joining::{Colours, Mark},
+    solid::{self, Seat, Skin},
 };
 
 use super::{
@@ -108,17 +109,90 @@ pub fn stripe_colour(stripe: &Stripe, colour: Hsla) -> Hsla {
     out
 }
 
-/// Draws the plug at an end, along the way the cable leaves it. `width` is that of a patch
-/// cable, in pixels.
-pub(super) fn plug(
+/// Draws the plug in a port from in front, the same as it is in the round, for the cable to
+/// be drawn over it. `width` is that of a patch cable, in pixels.
+pub(super) fn seated(
     pen: &mut Pen,
-    at: Point,
-    towards: Point,
+    [at, towards]: [Point; 2],
+    seat: &Seat,
     mark: &Mark,
     width: f32,
     colour: Hsla,
     c: &Palette,
 ) {
+    let (middle, scale) = (pen.at(at), pen.view.scale as f32);
+    let cable = width * form(mark.family).width as f32;
+    let plug = solid::Plug::new(mark.family, seat, cable / 2. / scale);
+    let lighter = |by: f32| Hsla { l: (colour.l + by).clamp(0., 1.), ..colour };
+    if width <= 2. {
+        return silhouette(pen, at, seat, mark, colour);
+    }
+    let edge = c.deep.opacity(0.75);
+    let line = (scale * 0.35).clamp(0.6, 1.2);
+    for part in plug.front() {
+        let r = part.rect;
+        let from = middle + point(px(r.x as f32 * scale), px(r.y as f32 * scale));
+        let area = Bounds::new(from, size(px(r.width as f32 * scale), px(r.height as f32 * scale)));
+        let radius = part.radius as f32 * scale;
+        let skin = match part.skin {
+            Skin::Clear => lighter(0.16),
+            Skin::Metal => c.material(Material::Cage),
+            Skin::Body => colour,
+            Skin::Boot => lighter(-0.04),
+        };
+        pen.window.paint_quad(fill(area, edge).corner_radii(px(radius)));
+        if area.size.width > px(3. * line) && area.size.height > px(3. * line) {
+            let inner = area.dilate(px(-line));
+            pen.window.paint_quad(fill(inner, skin).corner_radii(px((radius - line).max(0.))));
+        }
+    }
+    // The cable starts round.
+    for (across, colour) in [(cable + 1.2, edge), (cable, colour.opacity(0.92))] {
+        let area = Bounds::centered_at(middle, size(px(across), px(across)));
+        pen.window.paint_quad(fill(area, colour).corner_radii(px(across / 2.)));
+    }
+    if let (Some(feed), Some(body)) = (mark.feed, plug.slabs.first()) {
+        // Beside the cable, on the side it does not go to.
+        let half = body.from.half.0 * scale;
+        let room = half - cable / 2.;
+        let aside = (half + cable / 2.) / 2.;
+        let aside = if towards.x > at.x { -aside } else { aside };
+        let high = body.from.half.1 * scale;
+        sign(pen, feed, middle + point(px(aside), px(0.)), room.min(high * 1.6), colour);
+    }
+}
+
+/// The shape of a plug in a port, for where its parts are too small or do not matter, so that
+/// nobody takes the port for a free one.
+pub(super) fn silhouette(pen: &mut Pen, at: Point, seat: &Seat, mark: &Mark, colour: Hsla) {
+    let half = solid::Plug::new(mark.family, seat, 1.).outline[0].half;
+    let [wide, high] = [half.0, half.1].map(|h| px(2. * h * pen.view.scale as f32));
+    pen.quad(Bounds::centered_at(pen.at(at), size(wide, high)), colour);
+}
+
+/// The letter of a feed, or where that would be too small one line for A and two for B.
+fn sign(pen: &mut Pen, feed: Feed, middle: gpui_kit::Point<Pixels>, high: f32, colour: Hsla) {
+    let ink = if colour.l > 0.55 { black() } else { white() };
+    if high >= 6.5 {
+        let text = super::paint::Style {
+            mono: true,
+            weight: FontWeight::BOLD,
+            align: TextAlign::Center,
+            ..style(high, ink)
+        };
+        pen.text(if feed == Feed::A { "A" } else { "B" }, middle, text);
+        return;
+    }
+    let lines: &[f32] = if feed == Feed::A { &[0.] } else { &[-0.22, 0.22] };
+    for at in lines {
+        let line = size(px(high * 0.18), px(high * 0.9));
+        pen.quad(Bounds::centered_at(middle + point(px(at * high), px(0.)), line), ink);
+    }
+}
+
+/// Draws the plug at an end of a sample from the side, along the way the cable leaves it.
+/// `width` is that of a patch cable, in pixels.
+fn plug(pen: &mut Pen, at: Point, towards: Point, mark: &Mark, width: f32, colour: Hsla, c: &Palette) {
     let from = pen.at(at);
     let to = pen.at(towards);
     let (dx, dy) = (f32::from(to.x - from.x), f32::from(to.y - from.y));
@@ -177,24 +251,7 @@ pub(super) fn plug(
             draw(area(-1.6 * w, 4. * w, 0., 3.6 * w), edge, 1.8);
             draw(area(-1.6 * w + 0.7, 4. * w - 1.4, 0., 3.6 * w - 1.4), colour, 1.4);
             if let Some(feed) = mark.feed {
-                let middle = area(-1.6 * w, 4. * w, 0., 3.6 * w).center();
-                let ink = if colour.l > 0.55 { black() } else { white() };
-                let size = 2.7 * w;
-                if size >= 6.5 {
-                    let text = super::paint::Style {
-                        mono: true,
-                        weight: FontWeight::BOLD,
-                        align: TextAlign::Center,
-                        ..style(size, ink)
-                    };
-                    pen.text(if feed == Feed::A { "A" } else { "B" }, middle, text);
-                } else {
-                    // Too small for a letter: one line for A and two for B.
-                    let lines: &[f32] = if feed == Feed::A { &[0.] } else { &[-0.6, 0.6] };
-                    for at in lines {
-                        draw_on(pen, area(0.1 * w + at * w, 0.5 * w, 0., 2.6 * w), ink);
-                    }
-                }
+                sign(pen, feed, area(-1.6 * w, 4. * w, 0., 3.6 * w).center(), 2.7 * w, colour);
             }
         }
         Plug::Round => {
@@ -203,10 +260,6 @@ pub(super) fn plug(
             draw(area(-0.4 * w, 0.8 * w, 0., 0.8 * w), colour, 0.4 * w);
         }
     }
-}
-
-fn draw_on(pen: &mut Pen, area: Bounds<Pixels>, colour: Hsla) {
-    pen.window.paint_quad(fill(area, colour));
 }
 
 /// A short piece of a cable of one kind, for the key and for lists.

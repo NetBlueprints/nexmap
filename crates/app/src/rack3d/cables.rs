@@ -197,7 +197,13 @@ impl<'s> From<&'s [Spot]> for Stretch<'s> {
     }
 }
 
-impl Stretch<'_> {
+impl<'s> Stretch<'s> {
+    /// Its points without those that are part of the pieces beside it.
+    fn own(&self) -> &'s [Spot] {
+        let [from, to] = self.lead.map(|l| usize::from(l != Joint::None));
+        self.spots.get(from..self.spots.len().saturating_sub(to)).unwrap_or_default()
+    }
+
     /// The place where it meets the piece before it or after it, and the ways into and out of
     /// there, if it turns sharply at that place.
     fn turn(&self, end: usize) -> Option<(P2, (P2, P2))> {
@@ -528,25 +534,7 @@ impl<'a> Artist<'a> {
             if !thick {
                 continue;
             }
-            // The lines along each that say what it is.
-            for stripe in form(what.0).stripes {
-                let ink = stripe_colour(stripe, colour);
-                let share = stripe.share as f32;
-                let wide = |half: f32| share.min(inside(half)) * grown(half * 2. * share, 0.7, 1.4);
-                for run in these.iter().filter(|r| of(r).spots.iter().any(|s| wide(s.half) > 0.)) {
-                    let across = Across::At(stripe.aside as f32);
-                    match stripe.dash {
-                        Some(dash) => self.dashes(ink, of(run), dash, across, wide),
-                        None => self.tube(ink, of(run), across, wide, 2.),
-                    }
-                }
-            }
-            // A thin line of light along the upper side of each.
-            let light = shift(colour, 0.16);
-            let wide = |half: f32| 0.16 * grown(half, 2.4, 4.);
-            for run in these.iter().filter(|r| of(r).spots.iter().any(|s| wide(s.half) > 0.)) {
-                self.tube(light, of(run), Across::Lit, wide, 2.);
-            }
+            self.lines(what.0, colour, these.iter().map(of));
         }
         live.sort_by_key(|r| r.cord);
         for piece in live {
@@ -555,8 +543,37 @@ impl<'a> Artist<'a> {
             let bold: Vec<Spot> = spots.iter().map(|s| Spot { half: s.half.max(1.1), ..*s }).collect();
             let run = Stretch { spots: &bold, lead };
             self.glow(run, (reach - piece.before) / piece.own.max(1.));
-            self.tube(self.edge(colour), run, Across::At(0.), |_| 1., 0.5);
-            self.tube(colour, run, Across::At(0.), |_| 0.7, 1.2);
+            self.whole(colour, run);
+            self.lines(self.kind(piece.cord).0, colour, std::iter::once(run));
+        }
+    }
+
+    /// Draws a cable that has its darker edge however thin it is.
+    pub(super) fn whole(&mut self, colour: Hsla, run: Stretch) {
+        self.tube(self.edge(colour), run, Across::At(0.), |_| 1., 0.5);
+        self.tube(colour, run, Across::At(0.), |half| inside(half).min(0.8), 1.2);
+    }
+
+    /// Draws the lines along cables of one kind and colour that say what they are, and the
+    /// light on them.
+    fn lines<'s>(&mut self, kind: Family, colour: Hsla, runs: impl Iterator<Item = Stretch<'s>> + Clone) {
+        for stripe in form(kind).stripes {
+            let ink = stripe_colour(stripe, colour);
+            let share = stripe.share as f32;
+            let wide = |half: f32| share.min(inside(half)) * grown(half * 2. * share, 0.7, 1.4);
+            for run in runs.clone().filter(|r| r.spots.iter().any(|s| wide(s.half) > 0.)) {
+                let across = Across::At(stripe.aside as f32);
+                match stripe.dash {
+                    Some(dash) => self.dashes(ink, run, dash, across, wide),
+                    None => self.tube(ink, run, across, wide, 2.),
+                }
+            }
+        }
+        // A thin line of light along the upper side of each.
+        let light = shift(colour, 0.16);
+        let wide = |half: f32| 0.16 * grown(half, 2.4, 4.);
+        for run in runs.filter(|r| r.spots.iter().any(|s| wide(s.half) > 0.)) {
+            self.tube(light, run, Across::Lit, wide, 2.);
         }
     }
 
@@ -570,8 +587,7 @@ impl<'a> Artist<'a> {
         across: Across,
         share: impl Fn(f32) -> f32,
     ) {
-        let [from, to] = cable.lead.map(|l| usize::from(l != Joint::None));
-        let Some(spots) = cable.spots.get(from..cable.spots.len() - to) else { return };
+        let spots = cable.own();
         let (Some(first), Some(last)) = (spots.first(), spots.last()) else { return };
         let (long, step) = (long as f32, (long + gap) as f32);
         // One that is cut goes on in the piece beside this one.
@@ -622,11 +638,13 @@ impl<'a> Artist<'a> {
         if share <= 0. {
             return;
         }
+        // Not over the pieces beside it.
+        let spots = run.own();
         let step = |p: &[Spot]| (p[1].at.0 - p[0].at.0).hypot(p[1].at.1 - p[0].at.1);
-        let mut left = run.spots.windows(2).map(step).sum::<f32>() * share.min(1.);
-        let mut glow: Vec<Spot> = Vec::with_capacity(run.spots.len());
-        glow.extend(run.spots.first());
-        for pair in run.spots.windows(2) {
+        let mut left = spots.windows(2).map(step).sum::<f32>() * share.min(1.);
+        let mut glow: Vec<Spot> = Vec::with_capacity(spots.len());
+        glow.extend(spots.first());
+        for pair in spots.windows(2) {
             let long = step(pair).max(1e-4);
             let t = (left / long).min(1.);
             let at = |a: f32, b: f32| a + (b - a) * t;
@@ -1077,6 +1095,18 @@ fn corners(e: &End) -> [P2; 8] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Light and dashes keep off the pieces beside it, however short this one is.
+    #[test]
+    fn a_piece_has_its_own_points_without_those_of_its_neighbours() {
+        let spot = |x: f32| Spot { at: (x, 0.), half: 2., way: (1., 0.), gone: x };
+        let spots = [spot(0.), spot(1.), spot(2.), spot(3.)];
+        let own = |lead| Stretch { spots: &spots, lead }.own().iter().map(|s| s.gone).collect::<Vec<_>>();
+        assert_eq!(own([Joint::None; 2]), [0., 1., 2., 3.]);
+        assert_eq!(own([Joint::Under, Joint::None]), [1., 2., 3.]);
+        assert_eq!(own([Joint::Over, Joint::Under]), [1., 2.]);
+        assert!(Stretch { spots: &spots[..1], lead: [Joint::Under; 2] }.own().is_empty());
+    }
 
     /// A dash is where it is on the cable, also where that goes away from the eye.
     #[test]

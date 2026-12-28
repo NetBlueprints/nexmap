@@ -7,10 +7,11 @@
 use std::sync::Arc;
 
 use nexmap_engine::fit::cable::Family;
+use nexmap_model::Rect;
 
 use crate::{
     cable_look::{Plug as Look, form},
-    faceplate::Socket,
+    faceplate::{Port, Socket},
 };
 
 /// What a slab is made of.
@@ -73,6 +74,27 @@ pub struct Seat {
     /// 1 when the latch is on the upper side, where a finger can reach it, and -1 when it is
     /// on the lower.
     pub latch: f32,
+}
+
+impl Seat {
+    pub fn of(port: &Port) -> Self {
+        Self {
+            socket: port.socket,
+            width: port.rect.width as f32,
+            height: port.rect.height as f32,
+            latch: if port.latch_up { 1. } else { -1. },
+        }
+    }
+}
+
+/// A part of a plug as it is seen from straight in front.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Front {
+    /// Where it is, from the middle of the socket.
+    pub rect: Rect,
+    /// How round its corners are.
+    pub radius: f64,
+    pub skin: Skin,
 }
 
 fn end(out: f32, half: (f32, f32), cut: f32) -> End {
@@ -214,6 +236,33 @@ impl Plug {
             slabs: slabs.into(),
         }
     }
+
+    /// The same plug from straight in front, from back to front.
+    pub fn front(&self) -> Vec<Front> {
+        let part = |s: &Slab, e: &End| {
+            let ((x, y), (w, h)) = (s.at, e.half);
+            let [x, y, w, h] = [x, y, w, h].map(f64::from);
+            // Something with this much cut off its corners is meant to be round.
+            let round = f64::from(e.cut) > w.min(h) * 0.58;
+            Front {
+                rect: Rect { x: x - w, y: -y - h, width: 2. * w, height: 2. * h },
+                radius: if round { w.min(h) } else { f64::from(e.cut) },
+                skin: s.skin,
+            }
+        };
+        let (aside, trunk): (Vec<&Slab>, Vec<&Slab>) =
+            self.slabs.iter().filter(|s| s.aside || !s.fine).partition(|s| s.aside);
+        let last = trunk.last().map(|s| part(s, &s.to));
+        let all = aside.into_iter().chain(trunk).map(|s| part(s, &s.from)).chain(last);
+        let mut out: Vec<Front> = Vec::new();
+        for front in all {
+            // One that starts as wide as the last ends is no more to be seen.
+            if out.last().is_none_or(|last| last.rect != front.rect || last.skin != front.skin) {
+                out.push(front);
+            }
+        }
+        out
+    }
 }
 
 #[cfg(test)]
@@ -252,6 +301,31 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// From in front as from the side it stays in its socket, and the cable comes out last.
+    #[test]
+    fn a_plug_from_in_front_covers_no_more_than_its_socket() {
+        for family in Family::ALL {
+            for (socket, width, height) in SEATS {
+                let seat = Seat { socket, width, height, latch: 1. };
+                let front = Plug::new(family, &seat, 2.).front();
+                assert!(front.len() > 1, "{family:?}");
+                for part in &front {
+                    let r = part.rect;
+                    assert!(
+                        r.width > 0. && r.height > 0. && part.radius <= r.width.min(r.height) / 2. + 1e-6
+                    );
+                    assert!(r.x.abs().max((r.x + r.width).abs()) <= f64::from(width) / 2. + 1e-3);
+                    assert!(r.y.abs().max((r.y + r.height).abs()) <= f64::from(height) / 2. + 1e-3);
+                }
+                let last = front.last().unwrap().rect;
+                assert!(last.contains(nexmap_model::Point::default()));
+            }
+        }
+        // The latch is where it is up in the room, and so high in the drawing.
+        let seat = Seat { socket: Socket::Copper, width: 13.2, height: 11.6, latch: 1. };
+        assert!(Plug::new(Family::Copper, &seat, 2.).front()[0].rect.y < -4.);
     }
 
     /// One slab begins where another ends, from the socket to where the cable comes out.

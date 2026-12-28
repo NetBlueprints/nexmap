@@ -20,6 +20,7 @@ use crate::{
     layout::{CHANNEL_MM, Row, UNIT_MM, slot_rect},
     parts::own_side,
     placement::{Fixing, Slot},
+    solid::Seat,
     trace::Wiring,
 };
 
@@ -500,6 +501,8 @@ pub struct CablePath {
     /// The side of the rack each end is on. An end on the other side from the
     /// viewer is behind the gear.
     pub sides: [Side; 2],
+    /// The sockets at its ends.
+    pub seats: [Seat; 2],
     /// Leaves its rack and runs overhead.
     pub overhead: bool,
     /// For a cable to another area: which of its points is where it leaves the one. The
@@ -549,6 +552,7 @@ struct End<'a> {
     device: &'a Device,
     rack: usize,
     port: Point,
+    seat: Seat,
     side: Side,
     /// Where the cord leaves the front of the gear: in its manager, or just
     /// under the unit.
@@ -558,12 +562,15 @@ struct End<'a> {
     channel: Option<Width>,
 }
 
+/// Where the ports of a face are, and what is there for a plug.
+type Sockets = HashMap<Id, (Point, Seat)>;
+
 /// Works out the path of every cable with both ends in a rack: out of the port,
 /// along the manager or the gap under the unit, down a side channel, and back in
 /// at the other end. A run to another rack goes overhead.
 pub fn cable_paths(fleet: &Fleet, row: &Row) -> Vec<CablePath> {
     let managers = Managers::new(fleet);
-    let mut faces: HashMap<(&Id, Side), HashMap<Id, Point>> = HashMap::new();
+    let mut faces: HashMap<(&Id, Side), Sockets> = HashMap::new();
     let mut lanes: HashMap<(usize, bool), usize> = HashMap::new();
     let mut overhead = 0usize;
     let mut out = Vec::new();
@@ -587,9 +594,9 @@ pub fn cable_paths(fleet: &Fleet, row: &Row) -> Vec<CablePath> {
             let own_side = own_side(device, port);
             let ports = faces.entry((&device.id, own_side)).or_insert_with(|| {
                 let ports = face(device, own_side, Detail::Full).ports;
-                ports.into_iter().map(|p: Port| (p.id.clone(), p.centre())).collect()
+                ports.into_iter().map(|p: Port| (p.id.clone(), (p.centre(), Seat::of(&p)))).collect()
             });
-            let centre = ports.get(&port.id)?;
+            let (centre, seat) = *ports.get(&port.id)?;
             // The managers on the other side of the rack hold nothing from here.
             let [level, upright] = if side == slot.side { managers.beside(device) } else { [None, None] };
             let stagger = (index % 7) as f64 - 3.;
@@ -604,6 +611,7 @@ pub fn cable_paths(fleet: &Fleet, row: &Row) -> Vec<CablePath> {
                 device,
                 rack,
                 port: Point { x: left + centre.x, y: top + centre.y },
+                seat,
                 side,
                 exit,
                 manager: level.map(|m| &m.id),
@@ -696,6 +704,7 @@ pub fn cable_paths(fleet: &Fleet, row: &Row) -> Vec<CablePath> {
             cable: cable.id.clone(),
             points,
             sides: [a.side, b.side],
+            seats: [a.seat, b.seat],
             overhead: !same_rack,
             gap,
             lanes: channels,
@@ -722,7 +731,7 @@ mod tests {
     use nexmap_engine::LengthUnit::Feet;
 
     use super::*;
-    use crate::testing::*;
+    use crate::{faceplate::Socket, testing::*};
 
     fn gear(id: &str, ru: i32) -> Device {
         with_ports(racked(id, Switch, ru, 1), 48)
@@ -891,6 +900,10 @@ mod tests {
         let rect = slot_rect(fleet.racks()[0], &Slot::of(a));
         let centre = face(a, Side::Front, Detail::Full).ports[0].centre();
         assert_eq!(first.points[0], Point { x: rect.x + centre.x, y: rect.y + centre.y });
+        let sockets = |p: &CablePath| p.seats.map(|s| s.socket);
+        assert_eq!(sockets(first), [Socket::Copper; 2]);
+        let power = paths.iter().find(|p| p.cable == "power".into()).unwrap();
+        assert_eq!(sockets(power)[0], Socket::C13, "each end has a plug for its own socket");
         let lane = |i: usize| paths[i].points[2].x;
         assert_ne!(lane(0), lane(1), "cables side by side do not share a line");
     }

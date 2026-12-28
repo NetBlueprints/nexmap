@@ -8,6 +8,7 @@ use nexmap_rack::{
     Feed,
     cable_look::{Plug, beside, form},
     joining::Mark,
+    solid::{self, Seat, Skin},
 };
 
 use crate::{
@@ -26,7 +27,9 @@ fn is_light([r, g, b]: Rgb) -> bool {
 /// How an end of a cable is drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum End {
-    /// In a port.
+    /// In a port, whose plug is drawn already.
+    Seated,
+    /// With its plug from the side, for the key.
     Plugged,
     /// It goes on, on the other side of the rack.
     Through,
@@ -56,6 +59,8 @@ pub fn cable(points: &[Point], mark: &Mark, hue: Rgb, ends: [End; 2]) -> Vec<Ite
         items.push(Item::line(&beside(points, stripe.aside * body / 2.), paint));
     }
     let mut end = |at: Point, next: Point, end: End| match end {
+        // Over the cable, where a print has room to have it large.
+        End::Seated => items.extend(mark.feed.map(|feed| letter(feed, at, hue))),
         End::Plugged => items.extend(plug(at, next, mark, hue)),
         End::Through => items.push(through(at, hue)),
     };
@@ -68,7 +73,37 @@ pub fn cable(points: &[Point], mark: &Mark, hue: Rgb, ends: [End; 2]) -> Vec<Ite
     items
 }
 
-/// The plug at one end, along the way the cable leaves it.
+/// The letter of a feed on a power cord.
+fn letter(feed: Feed, at: Point, hue: Rgb) -> Item {
+    let text = Text::new(at.x, at.y + 3.9, 11., if feed == Feed::A { "A" } else { "B" });
+    let ink = if is_light(hue) { BLACK } else { WHITE };
+    Item::Text(text.font(Font::MonoSemi).colour(ink).anchor(Anchor::Middle))
+}
+
+/// The plug in a port from in front, as the app shows it. The cables go over it.
+pub fn seated(at: Point, seat: &Seat, mark: &Mark, hue: Rgb) -> Vec<Item> {
+    let cable = WIDE * form(mark.family).width / 2.;
+    let plug = solid::Plug::new(mark.family, seat, cable as f32);
+    // What is nearly black has a lighter edge, or it would have none.
+    let dark = hue.iter().all(|c| *c < 0x48);
+    let shade = if dark { mix(hue, WHITE, 0.4) } else { mix(hue, BLACK, 0.55) };
+    let part = |part: solid::Front| {
+        let skin = match part.skin {
+            Skin::Clear => mix(hue, WHITE, 0.4),
+            Skin::Metal => [0xc9; 3],
+            Skin::Body => hue,
+            Skin::Boot => mix(hue, BLACK, 0.1),
+        };
+        // The line is on the edge of its box, and half of it must not reach out.
+        let r = part.rect;
+        let rect =
+            Rect { x: at.x + r.x + 0.3, y: at.y + r.y + 0.3, width: r.width - 0.6, height: r.height - 0.6 };
+        Item::Rect { rect, radius: part.radius, paint: Paint::fill(skin).edge(shade, 0.6) }
+    };
+    plug.front().into_iter().map(part).collect()
+}
+
+/// The plug at one end from the side, along the way the cable leaves it.
 fn plug(at: Point, towards: Point, mark: &Mark, hue: Rgb) -> Vec<Item> {
     let (dx, dy) = (towards.x - at.x, towards.y - at.y);
     let upright = dy.abs() >= dx.abs();
@@ -111,17 +146,7 @@ fn plug(at: Point, towards: Point, mark: &Mark, hue: Rgb) -> Vec<Item> {
         ],
         Plug::Block => {
             let block = area(-1.6 * w, 4. * w, 0., 3.6 * w);
-            let letter = mark.feed.map(|feed| {
-                let ink = if is_light(hue) { BLACK } else { WHITE };
-                let middle = block.center();
-                let text = if feed == Feed::A { "A" } else { "B" };
-                Item::Text(
-                    Text::new(middle.x, middle.y + 3.9, 11., text)
-                        .font(Font::MonoSemi)
-                        .colour(ink)
-                        .anchor(Anchor::Middle),
-                )
-            });
+            let letter = mark.feed.map(|feed| letter(feed, block.center(), hue));
             std::iter::once(edged(block, hue, 1.8)).chain(letter).collect()
         }
         Plug::Round => vec![

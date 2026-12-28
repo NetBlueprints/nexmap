@@ -20,6 +20,7 @@ use nexmap_rack::{
     placement::{Fixing, Slot},
     power::kilowatts,
     schedules::{self, Scope},
+    solid::Seat,
 };
 
 use crate::{
@@ -156,6 +157,7 @@ struct Run {
     mark: Mark,
     hue: Rgb,
     ends: [End; 2],
+    seats: [Seat; 2],
 }
 
 /// Where every cable runs and what it is, worked out once for all racks.
@@ -189,20 +191,27 @@ impl Cables {
             let mark = *self.marks.get(&path.cable)?;
             let points = path.points.iter().map(|p| Point { x: p.x - home.x, y: p.y - home.y }).collect();
             Some(Run {
+                seats: path.seats,
                 points,
                 mark,
                 hue: cables::hue(&cable.color, &mark, self.by_kind.as_ref()),
-                ends: sides.map(|s| if s == view { End::Plugged } else { End::Through }),
+                ends: sides.map(|s| if s == view { End::Seated } else { End::Through }),
             })
         };
         self.paths.iter().filter_map(one).collect()
     }
 
     fn lines(&self, fleet: &Fleet, rack: &Rack, view: Side) -> Vec<Item> {
-        self.on(fleet, rack, view)
-            .iter()
-            .flat_map(|run| cables::cable(&run.points, &run.mark, run.hue, run.ends))
-            .collect()
+        let runs = self.on(fleet, rack, view);
+        let plugs = runs.iter().flat_map(|run| {
+            let ends = [run.points.first(), run.points.last()];
+            ends.into_iter().zip(run.ends).zip(&run.seats).flat_map(|((at, end), seat)| {
+                let at = at.filter(|_| end == End::Seated)?;
+                Some(cables::seated(*at, seat, &run.mark, run.hue))
+            })
+        });
+        let lines = runs.iter().map(|run| cables::cable(&run.points, &run.mark, run.hue, run.ends));
+        plugs.chain(lines).flatten().collect()
     }
 }
 
@@ -1463,6 +1472,45 @@ mod tests {
         };
         // Two uplinks and no server cables in the first rack, the reverse in the second.
         assert_eq!((seen("ra"), seen("rb")), ([2, 0], [0, 2]));
+    }
+
+    /// Every plug is in its port, with the letter of its feed, and under every cable.
+    #[test]
+    fn plugs_lie_under_the_cables() {
+        let mut d = office();
+        d.devices.update("core-01", |x| {
+            for name in ["PSU 1", "PSU 2"] {
+                let mut port = x.interfaces[0].clone();
+                (port.id, port.name, port.side) = (name.into(), name.into(), Some(nexmap_model::Face::Rear));
+                x.interfaces.push(port);
+            }
+        });
+        for (inlet, strip) in ["PSU 1", "PSU 2"].map(Id::from).iter().zip(["pdu-a-a", "pdu-a-b"]) {
+            let at = |device: &str, port: &Id| nexmap_model::PortRef {
+                device_id: device.into(),
+                iface_id: port.clone(),
+            };
+            let outlet = d.devices.get(strip).unwrap().interfaces[3].id.clone();
+            d.rack_cables.insert(nexmap_model::RackCable::new(
+                at(strip, &outlet),
+                at("core-01", inlet),
+                "#262626",
+            ));
+        }
+        let fleet = Fleet::new(&d);
+        let cables = Cables::new(&fleet, None);
+        let items = cables.lines(&fleet, d.racks.get("ra").unwrap(), Side::Rear);
+        let letters: Vec<&str> = items
+            .iter()
+            .filter_map(|i| match i {
+                Item::Text(t) => Some(t.text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(letters, ["A", "A", "B", "B"]);
+        let last = items.iter().rposition(|i| matches!(i, Item::Rect { .. })).unwrap();
+        let first = items.iter().position(|i| matches!(i, Item::Path { .. })).unwrap();
+        assert!(last < first);
     }
 
     #[test]
