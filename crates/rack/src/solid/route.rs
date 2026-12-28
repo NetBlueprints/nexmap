@@ -243,24 +243,29 @@ struct Bed {
     radius: f32,
 }
 
-/// The cables of each rack that have their place, so that the next one lies beside them.
+/// The cables that have their place, so that the next one lies beside them.
 #[derive(Default)]
-struct Beds(HashMap<usize, Vec<Bed>>);
+struct Beds(Vec<Bed>);
 
 impl Bed {
+    /// Whether the boxes round two are clear of each other.
+    fn apart(&self, o: &Self) -> bool {
+        let both = self.radius + o.radius;
+        (0..3).any(|axis| {
+            let ends = |b: &Self| (b.from.on(axis).min(b.to.on(axis)), b.from.on(axis).max(b.to.on(axis)));
+            let ((a, b), (c, d)) = (ends(self), ends(o));
+            a >= d + both || c >= b + both
+        })
+    }
+
     /// How much two run through each other.
     fn meets(&self, o: &Self) -> f32 {
         /// Two that cross count as if they did so for this long.
         const CROSSING: f32 = 40.;
-        let both = self.radius + o.radius;
-        let beyond = |axis: usize| {
-            let ends = |b: &Self| (b.from.on(axis).min(b.to.on(axis)), b.from.on(axis).max(b.to.on(axis)));
-            let ((a, b), (c, d)) = (ends(self), ends(o));
-            a >= d + both || c >= b + both
-        };
-        if (0..3).any(beyond) {
+        if self.apart(o) {
             return 0.;
         }
+        let both = self.radius + o.radius;
         let (u, v, between) = (self.to - self.from, o.to - o.from, o.from - self.from);
         let (long, way) = (u.length(), u.unit());
         if way.cross(v.unit()).length() < 0.1 {
@@ -279,12 +284,21 @@ impl Bed {
 }
 
 impl Beds {
-    fn crowd(&self, rack: usize, bed: &Bed) -> f32 {
-        self.0.get(&rack).map_or(0., |all| all.iter().map(|o| bed.meets(o)).sum())
+    fn crowd(&self, beds: &[Bed]) -> f32 {
+        beds.iter().map(|bed| self.0.iter().map(|o| bed.meets(o)).sum::<f32>()).sum()
     }
 
-    fn put(&mut self, rack: usize, bed: Bed) {
-        self.0.entry(rack).or_default().push(bed);
+    /// Those that any of some beds can meet. There are many cables and many ways to try for
+    /// each, so the ones far off are left out once and not every time.
+    fn near(&self, tried: impl IntoIterator<Item = Bed>) -> Self {
+        let mut radius = 0_f32;
+        let points = tried.into_iter().flat_map(|bed| {
+            radius = radius.max(bed.radius);
+            [bed.from, bed.to]
+        });
+        let Some(all) = Box3::round(points) else { return Self::default() };
+        let all = Bed { from: all.min, to: all.max, radius };
+        Self(self.0.iter().filter(|o| !all.apart(o)).copied().collect())
     }
 }
 
@@ -343,7 +357,7 @@ pub(super) fn routes(
     // The thick ones lie down first, and of each kind the oldest. So a new cable finds a place
     // beside the others, and they stay where they are.
     cables.sort_by(|a, b| b.4.total_cmp(&a.4));
-    let mut beds = Beds::default();
+    let mut beds: HashMap<usize, Beds> = HashMap::new();
     let mut out = Vec::with_capacity(cables.len());
     for (index, cable, [a, b], family, radius) in cables {
         let on_rail = |e: &End| e.unit.slot.fixing == Fixing::Rail;
@@ -404,8 +418,7 @@ pub(super) fn routes(
         };
         // A free place is as good as another, but the nearest looks best.
         let leaving = |beds: &Beds, e: &End, y: f32, z: f32, x: f32| {
-            let crowd: f32 = takes(e, y, z, x).iter().map(|bed| beds.crowd(e.place.rack, bed)).sum();
-            crowd + (y - e.place.at.y).abs() * 0.02
+            beds.crowd(&takes(e, y, z, x)) + (y - e.place.at.y).abs() * 0.02
         };
         let deeper = |layer: usize| layer as f32 * 0.3;
         // From the rack as it is built to the room.
@@ -421,13 +434,14 @@ pub(super) fn routes(
                 let ([out_a, down_a, _], [out_b, down_b, _]) = (takes(&a, ya, z, xb), takes(&b, yb, z, xa));
                 [out_a, down_a, out_b, down_b, bed((v3(xa, ya, z), v3(xb, ya, z)))]
             };
+            let beds = beds.entry(rack).or_default();
+            let near = beds.near(ways.clone().flat_map(taken));
             let cost = |way: &(usize, f32, f32)| {
-                let near = (way.1 - a.place.at.y).abs().min((way.2 - b.place.at.y).abs());
-                let crowd: f32 = taken(*way).iter().map(|bed| beds.crowd(rack, bed)).sum();
-                crowd + near * 0.02 + deeper(way.0)
+                let far = (way.1 - a.place.at.y).abs().min((way.2 - b.place.at.y).abs());
+                near.crowd(&taken(*way)) + far * 0.02 + deeper(way.0)
             };
             let Some((_, way)) = cheapest(ways, cost) else { continue };
-            taken(way).into_iter().for_each(|bed| beds.put(rack, bed));
+            beds.0.extend(taken(way));
             let (layer, ya, yb) = way;
             let z = depth(&a, layer);
             points = leave(&a, ya, z, xb);
@@ -457,12 +471,20 @@ pub(super) fn routes(
                     }
                     all
                 };
+                let beds = beds.entry(rack).or_default();
+                let near: Vec<Beds> = ends
+                    .iter()
+                    .map(|e| {
+                        let ways = layers.clone().flat_map(|l| e.exits.iter().map(move |y| (l, *y)));
+                        beds.near(ways.flat_map(|(layer, y)| takes(e, y, depth(e, layer), middle)))
+                    })
+                    .collect();
                 let ways = layers.clone().filter_map(|layer| {
                     let mut cost = deeper(layer);
                     let mut ys = Vec::with_capacity(2);
-                    for e in ends {
+                    for (e, near) in ends.iter().zip(&near) {
                         let z = depth(e, layer);
-                        let of = |y: &f32| leaving(&beds, e, *y, z, middle);
+                        let of = |y: &f32| leaving(near, e, *y, z, middle);
                         let (more, y) = cheapest(e.exits.iter().copied(), of)?;
                         cost += more;
                         ys.push(y);
@@ -471,17 +493,16 @@ pub(super) fn routes(
                     let places = to.iter().enumerate().flat_map(|(row, to)| {
                         xs.iter().enumerate().map(move |(i, x)| ((row + i) as f32 * 0.1, *x, *to))
                     });
-                    let of = |(far, x, to): &(f32, f32, f32)| {
-                        far + along(&ys, layer, *x, *to).iter().map(|bed| beds.crowd(rack, bed)).sum::<f32>()
-                    };
+                    let near = beds.near(places.clone().flat_map(|(_, x, to)| along(&ys, layer, x, to)));
+                    let of = |(far, x, to): &(f32, f32, f32)| far + near.crowd(&along(&ys, layer, *x, *to));
                     let (more, (_, x, to)) = cheapest(places, of)?;
                     Some((cost + more, layer, ys, x, to))
                 });
                 let (_, layer, ys, x, to) = ways.min_by(|a, b| a.0.total_cmp(&b.0))?;
                 for (e, y) in ends.iter().zip(&ys) {
-                    takes(e, *y, depth(e, layer), x).into_iter().for_each(|bed| beds.put(rack, bed));
+                    beds.0.extend(takes(e, *y, depth(e, layer), x));
                 }
-                along(&ys, layer, x, to).into_iter().for_each(|bed| beds.put(rack, bed));
+                beds.0.extend(along(&ys, layer, x, to));
                 Some((layer, ys, x, to))
             };
             let left_a =
@@ -538,14 +559,19 @@ pub(super) fn routes(
                 // Beside the others over there, and clear of those that come up.
                 let ups = |y: f32| [(xa, za), (xb, zb)].map(|(x, z)| bed((v3(x, tray, z), v3(x, y, z))));
                 let across = |y: f32| bed((v3(xa, y, za), v3(xb, y, za)));
-                let of = |y: &f32| {
-                    let [up, down] = ups(*y);
-                    [across(*y), up, down].iter().map(|bed| beds.crowd(OVERHEAD, bed)).sum::<f32>()
-                        + (y - tray) * 0.01
+                let takes = |y: f32| {
+                    let [up, down] = ups(y);
+                    [across(y), up, down]
                 };
                 let heights = (0..LANES).map(|i| tray + 5. + i as f32 * LAYER);
+                let beds = beds.entry(OVERHEAD).or_default();
+                let near = [0, 1, 2].map(|i| beds.near(heights.clone().map(|y| takes(y)[i])));
+                let of = |y: &f32| {
+                    let crowd: f32 = near.iter().zip(takes(*y)).map(|(near, bed)| near.crowd(&[bed])).sum();
+                    crowd + (y - tray) * 0.01
+                };
                 let y = cheapest(heights, of).map_or(tray, |(_, y)| y);
-                ups(y).into_iter().chain([across(y)]).for_each(|bed| beds.put(OVERHEAD, bed));
+                beds.0.extend(takes(y));
                 points.extend([v3(xa, y, za), v3(xb, y, za)]);
                 if (za - zb).abs() > 0.1 {
                     // Changes layer, or side, above the others.

@@ -354,6 +354,7 @@ mod tests {
         let fleet = Fleet::new(&doc);
         let row = crate::layout::Row::new(&fleet);
         time("cable paths", Box::new(|| drop(crate::cabling::cable_paths(&fleet, &row))));
+        time("the room", Box::new(|| drop(crate::solid::Room::new(&doc, None))));
         for detail in [crate::faceplate::Detail::Full, crate::faceplate::Detail::Low] {
             let draw = || {
                 doc.devices.iter().for_each(|d| drop(crate::faceplate::face(d, crate::Side::Front, detail)))
