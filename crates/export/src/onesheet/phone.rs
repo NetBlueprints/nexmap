@@ -31,7 +31,7 @@ const DARK: nexmap_art::Rgb = [0x0a; 3];
 /// else with them.
 const ASKED: usize = 600;
 
-fn e(text: &str) -> String {
+pub(super) fn e(text: &str) -> String {
     escape(&line(text, 400))
 }
 
@@ -680,6 +680,8 @@ impl Page<'_> {
         self.out.push_str("<div id=\"answers\" hidden>");
         let list = |all: Vec<usize>| all.iter().map(usize::to_string).collect::<Vec<_>>().join(" ");
         let mut left = ASKED;
+        // What is named in some order to bring things back.
+        let mut named = std::collections::BTreeSet::new();
         for thing in 0..design.things.len() {
             let own = &design.things[thing];
             if own.folded.is_some() || matches!(own.is, Is::People(_)) || left == 0 {
@@ -708,14 +710,20 @@ impl Page<'_> {
             }
             left -= 1;
             let (first, rest) = stops.words(f);
+            let back = stops.ask.back(design);
+            named.extend(back.iter().copied());
             let _ = write!(
                 self.out,
-                "<p data-of=\"{thing}\" data-off=\"{}\" data-cut=\"{}\"><b>{}</b>: {}</p>",
+                "<p data-of=\"{thing}\" data-off=\"{}\" data-cut=\"{}\" data-back=\"{}\"><b>{}</b>: {}</p>",
                 list(off),
                 list(cut),
+                list(back),
                 e(&first),
                 e(&rest)
             );
+        }
+        for thing in named {
+            let _ = write!(self.out, "<i data-n=\"{thing}\">{}</i>", e(&design.things[thing].name));
         }
         self.out.push_str("</div>");
     }

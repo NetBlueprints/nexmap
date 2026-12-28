@@ -2,6 +2,7 @@
 //! who uses it, and what stops when something fails.
 
 pub mod batch;
+pub mod cut;
 pub mod examples;
 pub mod guests;
 pub mod layout;

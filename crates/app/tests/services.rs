@@ -446,6 +446,30 @@ fn the_sheet_draws_itself_follows_the_design_and_says_what_stops(cx: &mut TestAp
     assert_eq!(bench.picked(cx), ["Our photos"]);
 }
 
+/// The panel shows the first of a long order, and the rest where one asks for it.
+#[gpui_kit::test]
+fn the_whole_order_to_bring_things_back_opens_in_its_place(cx: &mut TestAppContext) {
+    let (bench, cx) = open(cx, sizes::lab());
+    bench.shell.update_in(cx, |s, window, cx| s.turn_to(Side::Services, window, cx));
+    settle(cx);
+    press(cx, "w");
+    settle(cx);
+    let plan = bench.plan(cx);
+    let (all, _) = cx.update(|_, cx| plan.read(cx).to_bring_back());
+    assert!(all > 6, "{all}");
+    let shown = |cx: &mut VisualTestContext| cx.update(|_, cx| plan.read(cx).to_bring_back().1);
+    assert_eq!(shown(cx), 6);
+    plan.update(cx, |p, cx| p.show_whole("back", cx));
+    settle(cx);
+    assert_eq!(shown(cx), all);
+    assert!(bounds(cx, "plan-rest-back").is_none(), "nothing is left to open");
+    // Another question begins with the first few again.
+    press(cx, "escape");
+    press(cx, "w");
+    settle(cx);
+    assert_eq!(shown(cx), 6);
+}
+
 /// A whole small lab, by the keyboard alone, with the step in and out of a list.
 #[gpui_kit::test]
 fn a_lab_is_typed_as_a_list(cx: &mut TestAppContext) {

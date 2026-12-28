@@ -322,6 +322,9 @@ impl Plan {
         if later > 0 {
             text = format!("{now} stopped · {later} will stop · {on} go on");
         }
+        if !ask.cut.is_empty() {
+            text += &format!(" · {} cut off", ask.cut.len());
+        }
         // Something is known to be missing, so it may well be more.
         if self.design.missing().is_some() {
             text = format!("At least {text}");

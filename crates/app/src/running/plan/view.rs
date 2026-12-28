@@ -130,6 +130,8 @@ pub struct Plan {
     pub(super) open: HashSet<&'static str>,
     /// Sections of the panel that are closed.
     pub(super) shut: HashSet<&'static str>,
+    /// Lists of which all is shown, and not the first few.
+    pub(super) whole: HashSet<&'static str>,
     pub(super) library_open: Option<bool>,
     pub(super) panel_open: Option<bool>,
     pub(super) weights: Rc<Weights>,
@@ -236,6 +238,7 @@ impl Plan {
             found_at: usize::MAX,
             open: HashSet::new(),
             shut: HashSet::new(),
+            whole: HashSet::new(),
             library_open: None,
             panel_open: None,
             weights: Rc::default(),
@@ -276,7 +279,7 @@ impl Plan {
         self.hover = None;
         if let Some(ask) = &self.ask {
             let minute = ask.minute;
-            self.ask = Ask::new(&self.design, &ask.broken).map(|ask| Ask { minute, ..ask });
+            self.ask = Ask::whole(&self.design, &ask.broken).map(|ask| Ask { minute, ..ask });
         }
         if let Some(adding) = &self.adding
             && self.design.at(&adding.on).is_none()
@@ -473,7 +476,8 @@ impl Plan {
 
     pub(super) fn ask_keys(&mut self, keys: Vec<Key>, cx: &mut Context<Self>) {
         (self.adding, self.picking) = (None, None);
-        self.ask = Ask::new(&self.design, &keys);
+        self.ask = Ask::whole(&self.design, &keys);
+        self.whole.clear();
         if self.ask.is_some() {
             self.panel_scroll.set_offset(Point::default());
             self.picked = keys;
@@ -558,6 +562,24 @@ impl Plan {
     pub(super) fn refuse(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
         audio::play(Sound::Error, cx);
         self.say(text, Tone::Warning, cx);
+    }
+
+    /// Shows all of a list, and not only its first few.
+    pub fn show_whole(&mut self, list: &'static str, cx: &mut Context<Self>) {
+        self.whole.insert(list);
+        cx.notify();
+    }
+
+    /// How much there is to bring back, and how much of it the panel shows. Used by tests.
+    pub fn to_bring_back(&self) -> (usize, usize) {
+        let all = self.ask.as_ref().map_or(0, |a| a.back(&self.design).len());
+        (all, self.first_of("back", all, 6))
+    }
+
+    /// How many of a list are shown: the first few, or all of them.
+    pub(super) fn first_of(&self, list: &str, all: usize, few: usize) -> usize {
+        // One more takes no more room than to say that there is one.
+        if self.whole.contains(list) || all <= few + 1 { all } else { few }
     }
 
     /// What is said at the foot of the drawing. Used by tests.

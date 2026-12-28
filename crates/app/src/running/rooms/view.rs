@@ -26,6 +26,7 @@ use nexmap_art::{
 use nexmap_model::Document;
 use nexmap_rack::solid::Room;
 use nexmap_running::{
+    cut::Ways,
     guests,
     layout::{Block, blocks, key_of, set_out},
     net::{Kind, Net},
@@ -76,6 +77,7 @@ pub struct Rooms {
     at: usize,
     /// As the design says, or as somebody tries it.
     net: Rc<Net>,
+    ways: Rc<Ways>,
     /// Drawn for a look at the whole, and for a close one, which is made when it is needed.
     pub(super) scene: Rc<Scene>,
     fine: Option<Rc<Scene>>,
@@ -144,6 +146,7 @@ impl Rooms {
             tale: Rc::new(Tale::calm(&net)),
             scene: Rc::new(Scene::new(&Document::new(""), &net, &Room::default(), Default::default(), false)),
             net: Rc::new(net),
+            ways: Rc::new(Ways::new(&Document::new(""))),
             fine: None,
             since: now,
             opened: now,
@@ -227,6 +230,7 @@ impl Rooms {
         let setting =
             self.blocks.get(self.at).map(|b| set_out(&self.design, b, &self.room)).unwrap_or_default();
         self.scene = Rc::new(Scene::new(document, &self.net, &self.room, setting, false));
+        self.ways = Rc::new(Ways::new(document));
         self.tale = Rc::new(Tale::calm(&self.net));
         (self.fine, self.hover, self.tried) = (None, None, None);
         self.kept.borrow_mut().clear();
@@ -293,7 +297,8 @@ impl Rooms {
     pub(super) fn happen(&mut self, mishap: Mishap, cx: &mut Context<Self>) {
         let clock = self.clock();
         self.untry();
-        self.tale = Rc::new(Tale::happen(&self.net, mishap, clock, &self.tale));
+        self.tale =
+            Rc::new(Tale::happen(&self.net, mishap, clock, &self.tale).and_cut(&self.net, &self.ways));
         self.start();
         self.say(
             match mishap {
@@ -336,7 +341,7 @@ impl Rooms {
         self.net = Rc::new(self.net.moved(device, to));
         self.tried = Some((device, to));
         let calm = Tale::calm(&self.net);
-        self.tale = Rc::new(Tale::happen(&self.net, mishap, 0., &calm));
+        self.tale = Rc::new(Tale::happen(&self.net, mishap, 0., &calm).and_cut(&self.net, &self.ways));
         self.start();
         self.say(Sound::Connect, cx);
         cx.notify();
@@ -422,7 +427,7 @@ impl Rooms {
         if self.frozen.is_none()
             && let Some(tale) = self.tale.runs_out(&self.net, clock)
         {
-            self.tale = Rc::new(tale);
+            self.tale = Rc::new(tale.and_cut(&self.net, &self.ways));
             self.start();
             cx.notify();
         }
@@ -989,7 +994,8 @@ impl Rooms {
         let people = net.nodes.iter().enumerate().filter_map(|(i, node)| {
             let Kind::Person(who) = node.kind else { return None };
             let who = net.people.get(who)?;
-            let on = self.tale.level(i, clock) > 0.5;
+            let on = self.tale.goes_on(i, clock);
+            let is_cut = self.tale.cut_people.contains(&i);
             Some(
                 div()
                     .flex()
@@ -997,13 +1003,19 @@ impl Rooms {
                     .gap_2p5()
                     .text_sm()
                     .child(dot(if on { Tone::Good.colour(cx) } else { Tone::Bad.colour(cx) }, 7.))
-                    .child(div().flex_1().min_w_0().child(
-                        div().when(on, |el| el.text_color(muted)).child(format!(
+                    .child(div().flex_1().min_w_0().child(div().when(on, |el| el.text_color(muted)).child(
+                        format!(
                             "{}{}.",
                             who.name,
-                            if on { who.content.clone() } else { lost(i) }
-                        )),
-                    )),
+                            if on {
+                                who.content.clone()
+                            } else if is_cut {
+                                " cannot reach the rest".into()
+                            } else {
+                                lost(i)
+                            }
+                        ),
+                    ))),
             )
         });
         let people: Vec<_> = people.collect();

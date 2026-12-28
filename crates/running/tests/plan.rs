@@ -498,3 +498,70 @@ fn a_battery_in_a_rack_carries_what_somebody_says_it_does() {
     document.devices.update("battery", |d| d.power_feed = Some(PowerFeed::B));
     assert_eq!(lasts(&document), 0.);
 }
+
+/// A switch takes no service with it, and still a good deal: the Plan, Rooms and the numbers of
+/// both name the same devices, in designs of every size.
+#[test]
+fn what_a_switch_cuts_off_is_the_same_wherever_it_is_said() {
+    use nexmap_running::{
+        cut::Ways,
+        net::Net,
+        tale::{Mishap, Tale, words},
+    };
+    let mut document = Document::new("Joined");
+    drop(nexmap_running::typed::enter(
+        &mut document,
+        "Internet\nRouter\n dist-1: switch\n  Till\n  Printer\n  Camera\n  Office computer\n  Back room computer",
+    ));
+    let at = |document: &Document, name: &str| {
+        document.devices.iter().find(|d| d.name == name).unwrap().id.clone()
+    };
+    let office = at(&document, "Office computer");
+    let own = Person { devices: vec![office], ..Person::new("Marie", PersonKind::Person) };
+    let marie = Key::Person(own.id.clone());
+    document.people.insert(own);
+    let design = Design::new(&document);
+    let ask = Ask::whole(&design, &[Key::Device(at(&document, "dist-1"))]).unwrap();
+    // The camera has its power from the switch.
+    assert_eq!(ask.sentence(&design), "One device stops with it, and 4 devices are cut off.");
+    assert!(ask.notices(design.at(&marie).unwrap()), "she sits at one of them");
+    let ask = Ask::whole(&design, &[Key::Device(at(&document, "Till"))]).unwrap();
+    assert!(ask.sentence(&design).starts_with("Nothing else stops"), "{}", ask.sentence(&design));
+    let net = Net::new(&document);
+    let node = net.named("dist-1").unwrap();
+    let calm = Tale::calm(&net);
+    let tale = Tale::happen(&net, Mishap::Coffee(node), 0., &calm).and_cut(&net, &Ways::new(&document));
+    let said = words(&net, &tale, 60.);
+    assert!(said.then.contains("he till, the printer") && !said.then.contains("Nothing"), "{}", said.then);
+    assert!(!tale.goes_on(net.people[0].node, 60.));
+
+    let mut some = 0;
+    for (name, make) in nexmap_running::sizes::ALL.iter().filter(|s| !s.0.starts_with('8')) {
+        let document = make();
+        let (design, net, ways) = (Design::new(&document), Net::new(&document), Ways::new(&document));
+        let calm = Tale::calm(&net);
+        for (node, own) in net.nodes.iter().enumerate().take(120) {
+            let Some(id) = own.device.clone() else { continue };
+            let Some(ask) = Ask::new(&design, &[Key::Device(id)]) else { continue };
+            let ask = ask.and_cut(&design, &ways);
+            let tale = Tale::happen(&net, Mishap::Coffee(node), 0., &calm).and_cut(&net, &ways);
+            let ids = |all: Vec<Option<nexmap_model::Id>>| {
+                let mut all: Vec<_> = all.into_iter().flatten().collect();
+                all.sort();
+                all
+            };
+            let plan = ids(ask.cut.iter().map(|i| design.things[*i].key.device().cloned()).collect());
+            let rooms = ids(tale.cut.iter().map(|i| net.nodes[*i].device.clone()).collect());
+            // What stands in the plan and in no room, such as a patch panel, is left out there.
+            assert!(
+                rooms.iter().all(|r| plan.contains(r) || design.at(&Key::Device(r.clone())).is_none()),
+                "{name}: {}",
+                own.name
+            );
+            let known = plan.iter().filter(|p| net.nodes.iter().any(|n| n.device.as_ref() == Some(p)));
+            assert!(known.clone().all(|p| rooms.contains(p)), "{name}: {}", own.name);
+            some += usize::from(!plan.is_empty());
+        }
+    }
+    assert!(some > 20, "{some}");
+}

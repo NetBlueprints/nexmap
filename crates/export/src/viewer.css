@@ -98,6 +98,8 @@ em.open{background:var(--spark);border-color:var(--spark);color:var(--page)}
 #bar.asked{border-color:var(--bad)}
 #said{flex:1;min-width:0;max-height:30vh;overflow:auto}
 #bar button{flex:none;min-height:36px}
+#said button{display:block;margin-top:8px}
+#said ol{margin:8px 0 0;padding-left:28px;outline:0}
 @media (max-width:760px){body{grid-template:auto minmax(0,1fr) minmax(0,42vh)/minmax(0,1fr)}aside{width:auto;border-left:0;border-top:1px solid var(--edge)}.count{display:none}header{flex-wrap:wrap;gap:8px 12px;padding:10px 14px}input{width:100%;font-size:16px;padding:8px 12px}nav button{min-height:36px}#sheet .columns{columns:auto}#sheet{padding:14px 14px 110px;font-size:15px}#sheet .thing{padding-top:8px;padding-bottom:8px}#bar{flex-wrap:wrap}#said{flex-basis:100%}.read h1{font-size:19px}#sheet .big{display:none}}
 @page{margin:10mm}
 @page wide{size:landscape}

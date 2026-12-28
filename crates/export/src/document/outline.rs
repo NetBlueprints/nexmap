@@ -443,6 +443,14 @@ fn running(document: &Document) -> Option<Section> {
             ..Section::new("Who uses it")
         });
     }
+    let back = services::after_a_power_cut(document);
+    if back.len() > 1 {
+        section.sections.push(Section {
+            intro: "Start these in this order. What others wait for comes first, and nothing before what it needs.".into(),
+            table: Table::new(&["Order", "Start", "On"], back),
+            ..Section::new("After a power cut")
+        });
+    }
     let heavy = services::heaviest(document, 10);
     if !heavy.is_empty() {
         section.sections.push(Section {

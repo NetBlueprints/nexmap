@@ -10,6 +10,7 @@ use std::{
 
 use super::design::{Design, Is, Key};
 use crate::{
+    cut::Ways,
     net::Upset,
     what_if::{Fate, Outcome, what_if},
 };
@@ -29,6 +30,10 @@ pub struct Ask {
     /// Batteries that are used, and how many minutes each lasts.
     pub batteries: Vec<(usize, f32)>,
     pub minute: f32,
+    /// What runs on at once and has lost its way out or to the rest. See [`Self::and_cut`].
+    pub cut: Vec<usize>,
+    /// People who notice only that.
+    pub cut_people: Vec<usize>,
 }
 
 /// A moment at which something stops.
@@ -93,7 +98,78 @@ impl Ask {
             ends,
             at,
             minute: 0.,
+            cut: Vec::new(),
+            cut_people: Vec::new(),
         })
+    }
+
+    /// The same, with what is cut off by it.
+    pub fn and_cut(mut self, design: &Design, ways: &Ways) -> Self {
+        // What stops with it passes nothing on either.
+        let down = design.things.iter().enumerate().filter(|(i, _)| self.end(*i) <= 0.);
+        let cut = ways.without(down.filter_map(|(_, t)| t.key.device()), &HashSet::new());
+        let at = |key: Key| design.at(&key).filter(|i| self.end(*i) > 0.);
+        let mut devices: Vec<usize> = cut.devices.into_iter().filter_map(|id| at(Key::Device(id))).collect();
+        let people = cut.people.into_iter().filter_map(|id| at(Key::Person(id)));
+        let mut people: Vec<usize> = people.filter(|i| !self.end(*i).is_finite()).collect();
+        for all in [&mut devices, &mut people] {
+            all.sort_unstable();
+            all.dedup();
+        }
+        (self.cut, self.cut_people) = (devices, people);
+        self
+    }
+
+    /// Asks with all of that at once, for a design that is asked about once.
+    pub fn whole(design: &Design, broken: &[Key]) -> Option<Self> {
+        let ask = Self::new(design, broken)?;
+        Some(match &design.document {
+            Some(document) => ask.and_cut(design, &Ways::new(document)),
+            None => ask,
+        })
+    }
+
+    /// Whether somebody cannot go on, or sits at something that is cut off.
+    pub fn notices(&self, person: usize) -> bool {
+        self.end(person).is_finite() || self.cut_people.contains(&person)
+    }
+
+    /// Devices that stop as well, sooner or later.
+    pub fn dark(&self, design: &Design) -> usize {
+        let all = design.things.iter().enumerate().filter(|(i, _)| !self.is_broken(*i));
+        all.filter(|(i, t)| matches!(t.is, Is::Machine(_)) && self.end(*i).is_finite()).count()
+    }
+
+    /// "5 services and one device stop with it, and 3 devices are cut off." Whoever says it in a
+    /// sentence takes it from here.
+    pub fn sentence(&self, design: &Design) -> String {
+        let (now, later, _) = self.count(design);
+        let (services, dark, cut) = (now + later, self.dark(design), self.cut.len());
+        let some = |n: usize, one: &str| match n {
+            0 => None,
+            1 => Some(format!("one {one}")),
+            n => Some(format!("{n} {one}s")),
+        };
+        let missing = design.missing();
+        let what: Vec<String> =
+            [some(services, "service"), some(dark, "device")].into_iter().flatten().collect();
+        let mut said = String::new();
+        if !what.is_empty() {
+            let least = if missing.is_some() { "at least " } else { "" };
+            let verb = if services + dark == 1 { "stops" } else { "stop" };
+            let with = if self.at.len() == 1 { "it" } else { "them" };
+            said = format!("{least}{} {verb} with {with}", what.join(" and "));
+            said[..1].make_ascii_uppercase();
+        }
+        let is = if cut == 1 { "is" } else { "are" };
+        said = match (said.is_empty(), some(cut, "device")) {
+            (true, None) if missing.is_some() => "Nothing else stops, as far as is written down.".into(),
+            (true, None) => "Nothing else stops.".into(),
+            (true, Some(cut)) => format!("Nothing stops, but {cut} {is} cut off."),
+            (false, None) => format!("{said}."),
+            (false, Some(cut)) => format!("{said}, and {cut} {is} cut off."),
+        };
+        missing.map_or(said.clone(), |why| format!("{said} {why}"))
     }
 
     /// Whether a thing is asked about itself.

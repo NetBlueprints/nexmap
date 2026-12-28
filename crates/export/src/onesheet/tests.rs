@@ -467,7 +467,15 @@ fn one_number_for_one_device() {
         for toll in &made.tolls.all {
             let id = made.facts.design.things[toll.thing].key.device().unwrap();
             let lost = test.fail([id], &Target::default()).isolated.len();
-            assert_eq!(toll.cut, lost, "{name}: the sheet and the stress test");
+            // The foot, and what one is told who presses it.
+            let asked = Stops::new(&made.facts, &[made.facts.design.things[toll.thing].key.clone()]).unwrap();
+            let (now, later, _) = asked.ask.count(&made.facts.design);
+            assert_eq!((toll.services, toll.cut), (now + later, asked.ask.cut.len()), "{name}: the foot");
+            // What takes no other gear with it is a question of the cables alone.
+            let dark = |g: &read::Gear| g.id != *id && g.thing.is_some_and(|t| asked.ask.end(t) <= 0.);
+            if !made.facts.gear.iter().any(dark) {
+                assert_eq!(toll.cut, lost, "{name}: the sheet and the stress test");
+            }
             assert_eq!(points.get(id).copied().unwrap_or(0), lost, "{name}: Health and the stress test");
             // And the card that is called by it.
             for (part, count) in made.facts.parts.iter().zip(&made.tolls.parts) {
@@ -654,4 +662,38 @@ fn a_server_on_the_line_itself_is_joined_to_something() {
         (names(&made.facts.bands), names(&made.facts.loose)),
         (vec!["one".into()], vec!["two".into()])
     );
+}
+
+/// The panel of the plan shows it by and by. On paper and on the page to send it is whole.
+#[test]
+fn the_order_to_bring_things_back_is_whole_where_it_is_given_away() {
+    let document = nexmap_running::sizes::lab();
+    let design = nexmap_running::plan::Design::new(&document);
+    let ask = nexmap_running::plan::Ask::new(&design, &[nexmap_running::plan::Key::Mains]).unwrap();
+    let names: Vec<String> = ask.back(&design).iter().map(|i| design.things[*i].name.to_string()).collect();
+    assert!(names.len() > 12, "{names:?}");
+    let words = String::from_utf8(crate::document::markdown(&document, "2026-12-27").bytes).unwrap();
+    let own = &words[words.find("After a power cut").expect("the heading")..];
+    let mut from = 0;
+    for (n, name) in names.iter().enumerate() {
+        let row = format!("| {} | {name} |", n + 1);
+        let at = own[from..].find(&row).unwrap_or_else(|| panic!("{row} in its place"));
+        from += at;
+    }
+    let page = super::column(&document).html;
+    let answers = &page[page.find("id=\"answers\"").unwrap()..];
+    let orders: Vec<Vec<&str>> = answers
+        .split("data-back=\"")
+        .skip(1)
+        .map(|a| a[..a.find('"').unwrap()].split(' ').collect())
+        .collect();
+    let longest = orders.iter().map(Vec::len).max();
+    assert!(longest > Some(12), "{longest:?}");
+    for id in orders.iter().flatten().filter(|id| !id.is_empty()) {
+        let name = format!(
+            "<i data-n=\"{id}\">{}</i>",
+            super::phone::e(&design.things[id.parse::<usize>().unwrap()].name)
+        );
+        assert!(answers.contains(&name), "{name}");
+    }
 }

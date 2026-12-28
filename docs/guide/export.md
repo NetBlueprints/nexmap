@@ -96,11 +96,11 @@ One web page that anyone can open, pan, zoom and search, without NexMap and with
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/phone-dark.webp"><img src="images/phone-light.webp" alt="The page on a phone, three times: the top of the sheet, a search that finds a service and the machine it runs on, and a list where ten services are struck through because the file server is off"></picture>
 
-The page also has the [sheet](sheet.md) in one column, and shows it first on a phone. Find a name, an address or a port at the top. Tap anything, and then **What stops without it?** to see on the same page what goes with it. It all works without a connection. Print it from the browser and you get what you see, in colour and without the buttons: the drawing on one page, or the sheet in three columns. Without **Names and labels**, or if you export only a part, the sheet is left out.
+The page also has the [sheet](sheet.md) in one column, and shows it first on a phone. Find a name, an address or a port at the top. Tap anything, and then **What stops without it?** to see on the same page what goes with it, and in which order to bring it back. It all works without a connection. Print it from the browser and you get what you see, in colour and without the buttons: the drawing on one page, or the sheet in three columns. Without **Names and labels**, or if you export only a part, the sheet is left out.
 
 ### Documentation
 
-The design as built: the [sheet](#sheet) as a drawing, inventory, what runs here, addresses, ports, racks, rules and findings. As a web page, which also prints well, or as Markdown for a wiki.
+The design as built: the [sheet](#sheet) as a drawing, inventory, what runs here and in which order to start it after a power cut, addresses, ports, racks, rules and findings. As a web page, which also prints well, or as Markdown for a wiki.
 
 ### Install packet
 
