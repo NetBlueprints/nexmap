@@ -6,7 +6,7 @@ use nexmap_model::Device;
 
 use crate::{
     budget::RackBudget,
-    gear::{is_rack_ups, plural, positive},
+    gear::{carries_a_feed, is_rack_ups, plural, positive},
     power::{DarkReason, FeedBalance, RackPower, percent},
 };
 
@@ -198,6 +198,14 @@ fn unsure(gear: &[&Device], power: &RackPower) -> Option<String> {
         return None;
     }
     let strips = power.strips.iter().filter(|s| s.load.rated.is_none() && s.outlets_used > 0).count();
+    let unsaid = gear.iter().filter(|d| is_rack_ups(d) && !carries_a_feed(d)).count();
+    if unsaid > 0 {
+        let (does, it) = if unsaid == 1 { ("does", "it") } else { ("do", "them") };
+        let who = plural(unsaid, "UPS unit");
+        return Some(format!(
+            "{who} {does} not say which feed is on {it}, so nothing counts as being there."
+        ));
+    }
     let ups = |d: &&&Device| is_rack_ups(d) && !power.ups.iter().any(|u| u.units.contains(&d.id));
     let ups = gear.iter().filter(ups).count();
     let sources = match (strips, ups) {
@@ -365,6 +373,12 @@ mod tests {
         let mut gear: Vec<Device> = sources.into_iter().map(rated).collect();
         gear.push(healthy("s", 5));
         assert_eq!(health(&r1(), &gear, (0, 0, 0)).unsure, None);
+        let battery = Device { rated_watts: Some(900.), ..racked("u", Ups, 1, 2) };
+        let mut backed = vec![battery, healthy("s", 5)];
+        let words = "1 UPS unit does not say which feed is on it, so nothing counts as being there.";
+        assert_eq!(health(&r1(), &backed, (0, 0, 0)).unsure.as_deref(), Some(words));
+        backed[0].power_feed = Some(PowerFeed::A);
+        assert_eq!(health(&r1(), &backed, (0, 0, 0)).unsure, None);
         gear[2].watts = None;
         let words = "1 device does not say what it draws, so the load is higher than it seems.";
         assert_eq!(health(&r1(), &gear, (0, 0, 0)).unsure.as_deref(), Some(words));

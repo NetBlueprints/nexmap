@@ -38,6 +38,8 @@ pub struct Dropped {
     pub rules: usize,
     /// What runs on the machines says more about somebody than the machines do.
     pub services: usize,
+    /// Machines within machines.
+    pub hosts: usize,
     pub people: usize,
 }
 
@@ -415,9 +417,11 @@ pub fn redact(doc: &Document, options: RedactOptions) -> Redacted {
         });
     }
 
+    let runs = doc.tally();
     let mut dropped = Dropped {
         rules: doc.invariants.len() + doc.custom_rules.len(),
-        services: doc.services.len(),
+        services: runs.services,
+        hosts: runs.hosts,
         people: doc.people.len(),
         ..Dropped::default()
     };

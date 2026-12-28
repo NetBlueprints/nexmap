@@ -137,7 +137,7 @@ impl Outcome {
             }
             if let Some((_, gear, services)) = moments.last_mut() {
                 match net.nodes[node].kind {
-                    Kind::Service(_) => *services += 1,
+                    Kind::Service(_) => *services += usize::from(net.counts_as_service(node)),
                     Kind::Person(_) => {}
                     _ => *gear += 1,
                 }

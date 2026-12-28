@@ -8,7 +8,7 @@ use nexmap_model::{
 };
 use nexmap_rack::{
     Fleet,
-    gear::{Feed, feed_of_source, is_pdu, is_power_port, is_rack_ups},
+    gear::{Feed, carries_a_feed, feed_of_source, is_pdu, is_power_port, is_rack_ups},
     parts::supplies_needed,
     power::{RackPower, leads},
     trace::wired_through,
@@ -40,16 +40,15 @@ impl Net {
             *cords.entry(to).or_default() += 1;
         }
         // In a rack, a UPS carries the strips on its feed, and the strips carry the gear. Which
-        // feed that is somebody has to say: that it stands there says nothing of its cords.
+        // feed that is somebody has to say: that it stands there says nothing of its cords. Once
+        // it is said, all is on it that the racks count there.
         let recorded = leads(document);
         for rack in fleet.racks() {
             let gear = fleet.gear_in(rack.id.as_str());
             let power = RackPower::with_leads(rack, gear, &recorded);
             let backing = |feed| -> Vec<usize> {
                 let on = |d: &&&Device| {
-                    is_rack_ups(d)
-                        && d.power_feed.is_some()
-                        && (d.power_feed == Some(PowerFeed::Both) || feed_of_source(d) == feed)
+                    carries_a_feed(d) && (d.power_feed == Some(PowerFeed::Both) || feed_of_source(d) == feed)
                 };
                 gear.iter().filter(on).filter_map(|d| self.of(&d.id)).collect()
             };
@@ -75,8 +74,7 @@ impl Net {
                     // With no outlet left it is in the same strip as the others, somehow.
                     let strip = cord.plug.as_ref().and_then(|p| self.of(&p.strip));
                     let strip = strip.or_else(|| strips.iter().find(|s| s.0 == cord.feed).map(|s| s.1));
-                    let said = device.power_feed.is_some() || cord.supply.is_some();
-                    let ups = || behind(cord.feed).first().copied().filter(|_| said);
+                    let ups = || behind(cord.feed).first().copied();
                     let from = strip.or_else(ups).unwrap_or(0);
                     count += 1;
                     let supply = cord.supply.clone().or_else(|| (count > 1).then(|| Id::from("second")));

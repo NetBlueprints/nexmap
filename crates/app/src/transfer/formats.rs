@@ -1170,8 +1170,11 @@ fn contents(design: &Document, choices: &Choices) -> Vec<(SharedString, SharedSt
         files.push(("links.csv".into(), count(design.links.len(), "link", "links").into()));
     }
     if !design.services.is_empty() {
-        let services = count(design.services.len(), "service", "services");
-        files.push(("services.csv, .svg, .pdf".into(), format!("{services}: a list and the plan").into()));
+        let runs = design.tally();
+        let services = (runs.services > 0).then(|| count(runs.services, "service", "services"));
+        let hosts = (runs.hosts > 0).then(|| count(runs.hosts, "host", "hosts"));
+        let what = services.into_iter().chain(hosts).collect::<Vec<_>>().join(" and ");
+        files.push(("services.csv, .svg, .pdf".into(), format!("{what}: a list and the plan").into()));
     }
     if !design.invariants.is_empty() || !design.custom_rules.is_empty() {
         files.push(("rules.csv".into(), "Your rules, and whether each holds".into()));
@@ -1327,6 +1330,16 @@ mod tests {
         let made = make(&design, &Choices { kind: Kind::SafeCopy, ..Default::default() }).unwrap();
         assert!(!made.file_name.contains("Harbour"));
         assert!(!String::from_utf8(made.bytes).unwrap().contains("Harbour"));
+    }
+
+    #[test]
+    fn a_package_says_as_many_services_as_the_plan() {
+        let design = nexmap_running::examples::office();
+        let tally = design.tally();
+        assert!(tally.services > 1 && tally.hosts > 1);
+        let listed = contents(&design, &Choices { kind: Kind::Package, ..Default::default() });
+        let words = format!("{} services and {} hosts: a list and the plan", tally.services, tally.hosts);
+        assert!(listed.iter().any(|(_, what)| what.as_ref() == words), "{listed:?}");
     }
 
     #[test]

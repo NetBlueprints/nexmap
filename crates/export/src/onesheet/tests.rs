@@ -697,3 +697,37 @@ fn the_order_to_bring_things_back_is_whole_where_it_is_given_away() {
         assert!(answers.contains(&name), "{name}");
     }
 }
+
+/// The install packet and the sheet know the same of a battery in a rack: nothing until
+/// somebody says which feed it carries, and then everything that is on that feed.
+#[test]
+fn what_is_on_a_battery_is_the_same_on_the_sheet_as_in_the_racks() {
+    use nexmap_model::{DeviceType, PowerFeed, Rack};
+    use nexmap_rack::schedules::{Scope, power_source_rows};
+    let kinds = [(DeviceType::Router, "box"), (DeviceType::Switch, "sw"), (DeviceType::Ups, "battery")];
+    let mut document = joined(&kinds, &[("box", "sw")]);
+    let rack = Rack::new("R1", 24);
+    let rack_id = rack.id.clone();
+    document.racks.insert(rack);
+    for (n, (_, name)) in kinds.iter().enumerate() {
+        document.devices.update(name, |d| {
+            (d.rack_id, d.ru, d.watts) = (Some(rack_id.clone()), Some(1 + 3 * n as i32), Some(100.));
+        });
+    }
+    document.devices.update("battery", |d| (d.watts, d.rated_watts) = (None, Some(1000.)));
+    let nothing = "nothing is written down as being on it";
+    let read = |document: &Document| {
+        let rows = power_source_rows(document, Scope::All);
+        (
+            rows.iter().map(|r| r.load.clone()).collect::<Vec<_>>(),
+            written_on(&laid(document, Paper::A3)).join(" "),
+        )
+    };
+    let (rows, words) = read(&document);
+    assert!(rows.is_empty() && words.contains(nothing), "{rows:?} {words}");
+    document.devices.update("battery", |d| d.power_feed = Some(PowerFeed::A));
+    let (rows, words) = read(&document);
+    assert!(rows.len() == 1 && rows[0].starts_with("0.20 kW"), "{rows:?}");
+    assert!(!words.contains(nothing) && words.contains("box, sw"), "{words}");
+    assert!(words.contains("are on a UPS 2"), "{words}");
+}

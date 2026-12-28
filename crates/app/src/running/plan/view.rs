@@ -551,6 +551,11 @@ impl Plan {
     }
 
     /// Says what was done, with a way to undo it.
+    /// What was said last, while it is there to read.
+    pub fn told(&self) -> Option<SharedString> {
+        self.said.as_ref().map(|s| s.text.clone())
+    }
+
     pub(super) fn say_done(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.say(text, Tone::Good, cx);
         let now = self.session.read(cx).editor().revision();
@@ -886,7 +891,12 @@ impl Plan {
         cx: &mut Context<Self>,
     ) {
         let names: Vec<SharedString> = self.picked.iter().map(|k| self.name_of(k)).collect();
-        let before = self.document(cx).services.len();
+        let chosen = |d: &Document| {
+            let running = nexmap_model::Running::new(d);
+            d.services.iter().filter(|s| services.contains(&s.id) && !running.is_host(s)).count()
+        };
+        let document = self.document(cx);
+        let (before, own) = (document.tally(), chosen(document));
         let done = self.change("Delete", cx, |document| {
             document.remove_services(services);
             if !devices.is_empty() {
@@ -899,12 +909,16 @@ impl Plan {
             return;
         }
         audio::play(Sound::Delete, cx);
-        let more = before.saturating_sub(self.document(cx).services.len()).saturating_sub(services.len());
+        // The virtual machine or the engine that they ran in is not one of the services.
+        let after = self.document(cx).tally();
+        let more = before.services.saturating_sub(after.services + own);
+        let hosts = before.hosts > after.hosts && services.is_empty();
         let what = match names.as_slice() {
             [one] => one.to_string(),
             many => format!("{} things", many.len()),
         };
         let with = match more {
+            0 if hosts => ", and what ran there".into(),
             0 => String::new(),
             1 => ", and a service that ran there".into(),
             n => format!(", and {n} services that ran there"),

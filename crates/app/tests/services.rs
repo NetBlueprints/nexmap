@@ -1129,3 +1129,31 @@ fn the_addresses_of_an_example_are_offered_to_go_before_it_is_printed(cx: &mut T
     press(cx, "secondary-z");
     assert!(count(&bench.document(cx)) > 3, "one step to take back");
 }
+
+/// The foot of the plan, what is said after deleting, and what a safe copy leaves out say the
+/// same number. The engine that everything runs in is a host, and none of the services.
+#[gpui_kit::test]
+fn every_place_says_the_same_number_of_services(cx: &mut TestAppContext) {
+    let mut design = Document::new("Flat");
+    drop(nexmap_running::typed::enter(
+        &mut design,
+        "Router\n mini: server, Proxmox VE\n  Films\n  Photos\n  Recipes\n pi: server, docker\n  Names\n  Door\n",
+    ));
+    let tally = design.tally();
+    assert_eq!((tally.services, tally.hosts), (5, 2), "{:?}", design.services);
+    let safe = nexmap_plan::redact::redact(&design, Default::default()).dropped;
+    assert_eq!((safe.services, safe.hosts), (5, 2));
+    let (bench, cx) = open(cx, design);
+    bench.shell.update_in(cx, |s, window, cx| s.turn_to(Side::Services, window, cx));
+    settle(cx);
+    let plan = bench.plan(cx);
+    assert_eq!(cx.update(|_, cx| plan.read(cx).counted(cx)), "5 services \u{b7} 2 hosts \u{b7} 3 devices");
+    let at = bench.at(cx, "mini");
+    cx.simulate_click(at, Modifiers::default());
+    settle(cx);
+    press(cx, "delete");
+    click(cx, "confirm-go");
+    let told = cx.update(|_, cx| plan.read(cx).told()).unwrap();
+    assert_eq!(told, "Deleted mini, and 3 services that ran there.");
+    assert_eq!(cx.update(|_, cx| plan.read(cx).counted(cx)), "2 services \u{b7} 1 host \u{b7} 2 devices");
+}

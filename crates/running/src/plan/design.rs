@@ -188,36 +188,6 @@ pub fn purpose_of(need: &nexmap_model::Need, document: &Document) -> String {
     }
 }
 
-/// Systems that a machine is run by: with one of them by itself on a machine, the rest runs on it.
-const SYSTEMS: [&str; 19] = [
-    "proxmox-ve",
-    "vmware-esxi",
-    "hyper-v",
-    "xcp-ng",
-    "hypervisor",
-    "kvm-libvirt",
-    "incus",
-    "linux-server",
-    "windows-server",
-    "macos-server",
-    "nas",
-    "truenas",
-    "synology-dsm",
-    "qnap-qts",
-    "unraid",
-    "openmediavault",
-    "opnsense",
-    "pfsense",
-    "openwrt",
-];
-
-/// Whether others usually run on a kind, so that it is shown as a place for them also while
-/// it is empty.
-fn is_host(slug: &str) -> bool {
-    SYSTEMS.contains(&slug)
-        || ["virtual-machine", "container", "docker", "podman", "kubernetes", "k3s"].contains(&slug)
-}
-
 fn port_of(service: &Service) -> String {
     service.ports.iter().find_map(|p| p.port).map(|p| format!(":{p}")).unwrap_or_default()
 }
@@ -315,7 +285,7 @@ impl Making<'_> {
             }
             let made = self.service(service, on);
             let own = running.on_service(&service.id);
-            if !own.is_empty() || is_host(self.out.things[made].slug) {
+            if running.is_host(service) {
                 self.out.things[made].is = Is::Host;
             }
             next.extend(own.iter().rev().map(|s| (made, *s)));
@@ -552,7 +522,7 @@ impl Design {
         }
         for at in 0..count {
             if let (Is::Machine(_), [only]) = (self.things[at].is, direct[at].as_slice())
-                && SYSTEMS.contains(&self.things[*only].slug)
+                && nexmap_model::SYSTEMS.contains(&self.things[*only].slug)
                 && !self.things[*only].suggested
             {
                 self.things[at].system = Some(*only);

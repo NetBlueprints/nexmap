@@ -491,9 +491,8 @@ fn a_battery_in_a_rack_carries_what_somebody_says_it_does() {
         Ask::new(&design, &[Key::Mains]).unwrap().end(at(&design, "switch"))
     };
     assert_eq!(lasts(&document), 0., "nobody has said that it is on it");
-    for name in ["battery", "switch"] {
-        document.devices.update(name, |d| d.power_feed = Some(PowerFeed::A));
-    }
+    // The racks count what says nothing of itself on feed A, and so does all the rest.
+    document.devices.update("battery", |d| d.power_feed = Some(PowerFeed::A));
     assert!(lasts(&document) > 5., "{}", lasts(&document));
     document.devices.update("battery", |d| d.power_feed = Some(PowerFeed::B));
     assert_eq!(lasts(&document), 0.);
@@ -564,4 +563,33 @@ fn what_a_switch_cuts_off_is_the_same_wherever_it_is_said() {
         }
     }
     assert!(some > 20, "{some}");
+}
+
+/// Whoever says how much runs there says the same number: the plan, the rooms, the sentence of
+/// the test and the count of the design. A machine inside a machine is a host.
+#[test]
+fn a_design_has_as_many_services_wherever_they_are_counted() {
+    use nexmap_running::{net::Net, plan::Is};
+    let mut folded = 0;
+    for (name, make) in nexmap_running::sizes::ALL {
+        let document = make();
+        let tally = document.tally();
+        assert_eq!(tally.services + tally.hosts, document.services.len(), "{name}");
+        let design = Design::new(&document);
+        assert_eq!(design.count(|is| *is == Is::Service), tally.services, "{name}");
+        // The system of a machine is drawn as the machine, and is a host all the same.
+        let hosts = design.things.iter().filter(|t| t.is == Is::Host).count();
+        folded += hosts - design.count(|is| *is == Is::Host);
+        assert_eq!(hosts, tally.hosts, "{name}");
+        let net = Net::new(&document);
+        assert_eq!(
+            (0..net.nodes.len()).filter(|n| net.counts_as_service(*n)).count(),
+            tally.services,
+            "{name}"
+        );
+        let ask = Ask::new(&design, &[Key::Mains]).unwrap();
+        let (now, later, on) = ask.count(&design);
+        assert_eq!(now + later + on, tally.services, "{name}");
+    }
+    assert!(folded > 1, "{folded}");
 }

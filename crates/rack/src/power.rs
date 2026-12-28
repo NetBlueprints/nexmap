@@ -9,8 +9,8 @@ use nexmap_model::{Device, Document, Id, Interface, PowerFeed, Rack};
 use crate::{
     Fleet,
     gear::{
-        Feed, feed_of_source, feeds_of, figure, is_pdu, is_rack_ups, needs_power_cord, plural, positive,
-        span_of,
+        Feed, carries_a_feed, feed_of_source, feeds_of, figure, is_pdu, is_rack_ups, needs_power_cord,
+        plural, positive, span_of,
     },
     parts::{supplies_needed, supplies_of},
 };
@@ -376,7 +376,7 @@ impl RackPower {
                     outlets: device.interfaces.iter().filter(|p| is_outlet(device, p)).count(),
                     outlets_used: 0,
                 });
-            } else if is_rack_ups(device)
+            } else if carries_a_feed(device)
                 && device.power_feed != Some(PowerFeed::Both)
                 && let Some(output) = positive(device.rated_watts)
             {

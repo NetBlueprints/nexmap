@@ -277,7 +277,7 @@ pub fn words(net: &Net, tale: &Tale, clock: f32) -> Words {
         .filter(|(_, n)| matches!(n.kind, Kind::Gear { .. } | Kind::Ups { .. }))
         .map(|(i, _)| lower(*i))
         .collect();
-    let services = stopped.iter().filter(|(_, n)| matches!(n.kind, Kind::Service(_))).count();
+    let services = stopped.iter().filter(|(i, _)| net.counts_as_service(*i)).count();
     let people = stopped.iter().filter(|(_, n)| matches!(n.kind, Kind::Person(_))).count();
     let mut then = Vec::new();
     for (ups, _, _) in &tale.batteries {
@@ -293,7 +293,17 @@ pub fn words(net: &Net, tale: &Tale, clock: f32) -> Words {
     // Where nobody is written down, the things say who would notice.
     let offline = || offline_words(net, tale).filter(|_| people == 0 && clock >= ARRIVES);
     let offline = cut_words(net, tale).filter(|_| clock >= ARRIVES).or_else(offline);
+    let hosts: Vec<String> = stopped
+        .iter()
+        .filter(|(i, n)| matches!(n.kind, Kind::Service(_)) && !net.counts_as_service(*i))
+        .map(|(i, _)| lower(*i))
+        .collect();
     match (gear.len(), services) {
+        (0, 0) if (1..=3).contains(&hosts.len()) => then.push(format!(
+            "{} {}.",
+            capital(&list(&hosts)),
+            if hosts.len() == 1 { "stops" } else { "stop" }
+        )),
         (0, 0) if tale.batteries.is_empty() && offline.is_some() => {}
         (0, 0) if people == 0 && tale.batteries.is_empty() => then.push("Nothing has stopped yet.".into()),
         (0, 0) if people > 0 && mishap == Mishap::Digger => then.push("Everything inside goes on.".into()),
@@ -404,8 +414,7 @@ fn woken(net: &Net, tale: &Tale) -> String {
         .filter(|n| matches!(n.kind, Kind::Gear { .. } | Kind::Ups { .. } | Kind::Line))
         .map(|n| named(&n.name))
         .collect();
-    let services =
-        back.iter().filter_map(|(_, i)| of(*i)).filter(|n| matches!(n.kind, Kind::Service(_))).count();
+    let services = back.iter().filter(|(_, i)| net.counts_as_service(*i)).count();
     let first = match gear.len() {
         0 => return "Whoever noticed goes on where they were.".into(),
         1..=3 => list(&gear),

@@ -464,9 +464,6 @@ impl Plan {
             0 => (Tone::Good, "All written down".to_owned()),
             n => (Tone::Warning, format!("{n} to write down")),
         };
-        let count = |n: usize, one: &str, more: &str| format!("{n} {}", if n == 1 { one } else { more });
-        let services = self.design.count(|i| *i == Is::Service);
-        let hosts = self.design.count(|i| *i == Is::Host);
         let mark = |tone: Tone, text: SharedString| {
             div().flex().items_center().gap_1p5().child(dot(tone.colour(cx), 6.)).child(text)
         };
@@ -485,12 +482,19 @@ impl Plan {
             .child(mark(saved, words))
             .child(mark(tone, said.into()))
             .child(div().flex_1())
-            .child(div().font_family(MONO).child(format!(
-                "{} · {} · {}",
-                count(services, "service", "services"),
-                count(hosts, "host", "hosts"),
-                count(self.document(cx).devices.len(), "device", "devices")
-            )))
+            .child(div().font_family(MONO).child(self.counted(cx)))
+    }
+
+    /// How much there is, as it stands at the foot.
+    pub fn counted(&self, cx: &App) -> String {
+        let count = |n: usize, one: &str, more: &str| format!("{n} {}", if n == 1 { one } else { more });
+        let (document, runs) = (self.document(cx), self.document(cx).tally());
+        format!(
+            "{} · {} · {}",
+            count(runs.services, "service", "services"),
+            count(runs.hosts, "host", "hosts"),
+            count(document.devices.len(), "device", "devices")
+        )
     }
 
     /// Whether the ways to begin are shown over the drawing.

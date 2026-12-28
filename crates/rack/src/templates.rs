@@ -11,7 +11,7 @@ use crate::{
     areas,
     cabling::fill_lengths,
     catalogue::{gear, rack_kind},
-    gear::{Feed, Names, Side, Width, home_layer, is_pdu, needs_power_cord, passes_through},
+    gear::{Feed, Names, Side, Width, home_layer, is_pdu, is_rack_ups, needs_power_cord, passes_through},
     placement::next_strip_feed,
     trace::{wire_panel, wired_through},
 };
@@ -402,6 +402,8 @@ impl Template {
                 None if two_feeds && needs_power_cord(&device) => {
                     Some(crate::backs::as_built(&device, &mut turn))
                 }
+                // Who builds it like this has the gear on its UPS.
+                None if is_rack_ups(&device) => Some(PowerFeed::A),
                 None => None,
             };
             crate::backs::on_feeds(&mut device, feed);

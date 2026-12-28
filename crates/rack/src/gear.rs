@@ -229,6 +229,12 @@ pub fn is_rack_ups(device: &Device) -> bool {
     device.device_type == DeviceType::Ups && !is_pdu(device) && !is_power_shelf(device)
 }
 
+/// Whether it is said which feed a UPS in the rack carries. Until then nothing counts as being
+/// on it, neither here nor on the sheet.
+pub fn carries_a_feed(device: &Device) -> bool {
+    is_rack_ups(device) && device.power_feed.is_some()
+}
+
 /// Whether the unit has a cord to plug into a strip. Passive gear with a power draw or a
 /// supply of its own has one too: nothing draws power without a cord.
 pub fn needs_power_cord(device: &Device) -> bool {

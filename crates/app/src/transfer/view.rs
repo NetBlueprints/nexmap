@@ -783,6 +783,7 @@ impl ExportWindow {
             (dropped.pictures, "picture", "pictures"),
             (dropped.rules, "rule", "rules"),
             (dropped.services, "service", "services"),
+            (dropped.hosts, "host", "hosts"),
             (dropped.people, "person or team", "people and teams"),
             (dropped.unknown, "object from a newer NexMap", "objects from a newer NexMap"),
         ] {

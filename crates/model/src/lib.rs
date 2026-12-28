@@ -29,7 +29,7 @@ pub use logo::{LogoSide, Logos};
 pub use looks::Look;
 pub use origin::{MADE_WITH, MADE_WITH_WEB, MadeHere, Origin};
 pub use pictures::{MOST_PICTURES, Picture, TooManyPictures};
-pub use running::{GoesWith, Loose, LooseEnd, Running, far_words};
+pub use running::{GoesWith, Loose, LooseEnd, Running, SYSTEMS, Tally, carries_others, far_words};
 pub use secrets::{
     Care, Found, Place, Secret, blanked, clear, hidden, is_secret_name, left_out, look_like, secrets,
     secrets_in, without,
