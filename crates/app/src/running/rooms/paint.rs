@@ -52,6 +52,8 @@ pub struct View<'a> {
     /// It is being moved or made larger right now.
     pub moves: bool,
     pub hover: Option<usize>,
+    /// The lines round what a press would unplug.
+    pub frame: &'a [Vec<Pt>],
 }
 
 type Drawn = Vec<(Path, Hsla)>;
@@ -524,7 +526,7 @@ pub fn paint(view: &View, kept: &mut Kept, bounds: Bounds<Pixels>, window: &mut 
                 let mut state = vec![fine(host.1, 24.), fine(night, 24.)];
                 state.extend(pieces.iter().map(|p| fine(p.level, 24.)));
                 let models = &mut kept.models;
-                let plain = eye.scale < 0.75;
+                let plain = eye.scale < super::outline::PLAIN;
                 state.push(u32::from(plain));
                 let make = || shelf(models, own.place(), own.under, &pieces, host, plain);
                 layers.push(kept.moving.get(&brush, i, state, &mood, make));
@@ -652,28 +654,12 @@ pub fn paint(view: &View, kept: &mut Kept, bounds: Bounds<Pixels>, window: &mut 
         let left = room.hi[1] >= scene.setting.house[1];
         tags.push(Text { left, colour: muted, rank: 1, size: 12., ..text });
     }
-    if let Some(node) = view.hover {
-        for (_, b) in scene.spots.iter().filter(|(n, _)| *n == node) {
-            let around = Shape::new(
-                nexmap_art::solid::round_rect(
-                    b[0] - 5.,
-                    b[1] - 5.,
-                    b[2] - b[0] + 10.,
-                    b[3] - b[1] + 10.,
-                    6.,
-                    5,
-                ),
-                Tone::Live,
-            );
-            let ring: Vec<Pt> = around.points.iter().chain(around.points.first()).copied().collect();
-            let mut out = Vec::new();
-            brush.fresh(
-                &[Shape::new(stroke(&ring, |_| 1.5 / eye.scale), Tone::Live)],
-                &|_| Mood::DAY,
-                &mut out,
-            );
-            layers.push(Rc::new(out));
-        }
+    for line in view.frame.iter().filter(|line| line.len() > 2) {
+        let ring: Vec<Pt> = line.iter().chain(line.first()).copied().collect();
+        let mut out = Vec::new();
+        let ring = Shape::new(stroke(&ring, |_| 1.5 / eye.scale), Tone::Live);
+        brush.fresh(&[ring], &|_| Mood::DAY, &mut out);
+        layers.push(Rc::new(out));
     }
     window.with_content_mask(Some(ContentMask { bounds }), |window| {
         window.paint_layer(|window| layers.iter().for_each(|layer| paint_all(layer, window)));
