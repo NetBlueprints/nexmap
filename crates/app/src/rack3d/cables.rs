@@ -26,6 +26,8 @@ pub(super) struct Spot {
     pub half: f32,
     /// Which way it goes there.
     pub way: P2,
+    /// How much of the cable comes before it, by the cable's width.
+    pub gone: f32,
 }
 
 impl Spot {
@@ -43,6 +45,23 @@ impl Spot {
         let long = dx.hypot(dy);
         (from_here > 0. && from_there > 0. && from_here < long && from_there < long)
             .then(|| beside(self.at, self.way, from_here))
+    }
+
+    /// The place on the way to another where so much of the cable has gone by.
+    fn on(&self, to: &Self, gone: f32) -> Self {
+        let share = ((gone - self.gone) / (to.gone - self.gone).max(1e-3)).clamp(0., 1.);
+        // What is farther away is shorter in the picture, as it is thinner.
+        let t = share * self.half / (to.half + share * (self.half - to.half));
+        let lerp = |a: f32, b: f32| a + (b - a) * t;
+        let between = |a: P2, b: P2| (lerp(a.0, b.0), lerp(a.1, b.1));
+        let by = self.bend(to).unwrap_or_else(|| between(self.at, to.at));
+        let (a, b) = (between(self.at, by), between(by, to.at));
+        let way = match self.bend(to) {
+            Some(_) => unit((b.0 - a.0, b.1 - a.1)),
+            None => unit((to.at.0 - self.at.0, to.at.1 - self.at.1)),
+        };
+        let at = if self.bend(to).is_some() { between(a, b) } else { by };
+        Self { at, half: lerp(self.half, to.half), way, gone }
     }
 
     /// Whether the cable looks the same without it, a part of a pixel aside.
@@ -82,7 +101,7 @@ pub(super) fn spots(points: &[(f32, f32, f32)]) -> Vec<Spot> {
         .map(|i| {
             let (a, b) = (points[i.saturating_sub(1)], points[(i + 1).min(points.len() - 1)]);
             let (x, y, half) = points[i];
-            Spot { at: (x, y), half, way: unit((b.0 - a.0, b.1 - a.1)) }
+            Spot { at: (x, y), half, way: unit((b.0 - a.0, b.1 - a.1)), gone: 0. }
         })
         .collect()
 }
@@ -116,6 +135,8 @@ struct Tail<'l> {
     /// The same as the camera has it.
     looked: V3,
     way: V3,
+    /// How much of the cable comes before it, in millimetres.
+    gone: f32,
     /// It is too close to the point before to be one of its own.
     skipped: bool,
     /// Part of a run. Otherwise it is hidden, by the same as what comes before it.
@@ -148,6 +169,18 @@ pub(super) enum Joint {
     /// It goes on in one that is farther, and as good as stops there. Where it reaches over
     /// that, it shows on whatever else is over it.
     Over,
+}
+
+impl Joint {
+    /// How far a line on the cable reaches past the cut, where so much is enough under another.
+    fn lap(self, under: f32) -> f32 {
+        match self {
+            Self::Under => under,
+            // Enough to close the seam, and only inside its darker edge.
+            Self::Over => (under - 0.5).clamp(0., 0.3),
+            Self::None => 0.,
+        }
+    }
 }
 
 /// Points along a cable. The first and the last of them are part of the pieces beside it,
@@ -276,14 +309,17 @@ impl<'a> Artist<'a> {
             if !joins {
                 self.end(&mut drawn, &mut spots, last.take());
             }
+            let (mut gone, mut before) = (line.from, points.first().copied().unwrap_or_default());
             for (point, way) in points.iter().zip(ways) {
+                gone += (*point - before).length();
+                before = *point;
                 let looked = self.frame.look(*point);
                 if looked.z < NEAR {
                     continue;
                 }
                 let cover = if lit { None } else { self.hidden_by(*point, line.radius * 1.5 + 2.) };
                 let mut tail =
-                    Tail { line, at: *point, looked, way: *way, skipped: true, open: false, cover };
+                    Tail { line, at: *point, looked, way: *way, gone, skipped: true, open: false, cover };
                 // Between two places that one thing hides nothing is seen of it.
                 if cover.is_some() && last.as_ref().is_some_and(|before| before.cover == cover) {
                     self.end(&mut drawn, &mut spots, last.take());
@@ -295,8 +331,10 @@ impl<'a> Artist<'a> {
                     let mut lead = [Joint::None; 2];
                     match &last {
                         // It comes out from behind something.
-                        Some(hidden) => spots.push(self.spot(hidden.line, hidden.looked, hidden.way)),
-                        None => lead[0] = self.lead(line, 0, &mut spots),
+                        Some(hidden) => {
+                            spots.push(self.spot(hidden.line, hidden.looked, hidden.way, hidden.gone))
+                        }
+                        None => lead[0] = self.lead(line, 0, line.from, &mut spots),
                     }
                     let (cord, before, layer) = (line.cord, line.from, f32::INFINITY);
                     drawn.push(Run {
@@ -325,9 +363,9 @@ impl<'a> Artist<'a> {
                     if let Some(before) = last.as_ref().filter(|b| b.open && b.skipped)
                         && (*point - before.at).length() > 40.
                     {
-                        add(&mut spots, from, self.spot(before.line, before.looked, before.way));
+                        add(&mut spots, from, self.spot(before.line, before.looked, before.way, before.gone));
                     }
-                    add(&mut spots, from, self.spot(line, looked, *way));
+                    add(&mut spots, from, self.spot(line, looked, *way, gone));
                 }
                 last = Some(tail);
             }
@@ -381,35 +419,36 @@ impl<'a> Artist<'a> {
         let (Some(run), Some(tail)) = (drawn.last_mut(), tail.filter(|t| t.open)) else { return };
         let from = run.from + usize::from(run.lead[0] != Joint::None);
         if tail.skipped {
-            add(spots, from, self.spot(tail.line, tail.looked, tail.way));
+            add(spots, from, self.spot(tail.line, tail.looked, tail.way, tail.gone));
         }
         let whole = tail.line.points.last().is_some_and(|p| (*p - tail.at).length() < 0.5);
         if whole {
-            run.lead[1] = self.lead(tail.line, 1, spots);
+            run.lead[1] = self.lead(tail.line, 1, tail.gone, spots);
         }
         run.to = spots.len();
     }
 
     /// A point of a cable in the picture, from where it is in front of the camera.
-    fn spot(&self, line: &Line, p: V3, way: V3) -> Spot {
+    fn spot(&self, line: &Line, p: V3, way: V3, gone: f32) -> Spot {
         let d = self.frame.turn(way);
         let half = (line.radius * self.frame.scale_at(p.z)).max(0.55);
         // How the place in the picture changes along the cable, so that two pieces that meet
         // agree on it however few points each has.
         let way = unit((d.x * p.z - p.x * d.z, d.y * p.z - p.y * d.z));
-        Spot { at: self.frame.place(p), half, way }
+        Spot { at: self.frame.place(p), half, way, gone: gone / (2. * line.radius) }
     }
 
     /// Adds the point where a cable goes on beyond an end that was cut. In a thin one no seam
     /// shows.
-    fn lead(&self, line: &Line, end: usize, spots: &mut Vec<Spot>) -> Joint {
+    fn lead(&self, line: &Line, end: usize, gone: f32, spots: &mut Vec<Spot>) -> Joint {
         let from = if end == 0 { line.points.first() } else { line.points.last() };
         let (Some(lead), Some(from)) = (line.lead[end], from.copied()) else { return Joint::None };
         let p = self.frame.look(lead.at);
         if p.z < NEAR || line.radius * self.frame.scale_at(p.z) <= EDGED {
             return Joint::None;
         }
-        spots.push(self.spot(line, p, if end == 0 { from - lead.at } else { lead.at - from }));
+        let (way, by) = if end == 0 { (from - lead.at, -1.) } else { (lead.at - from, 1.) };
+        spots.push(self.spot(line, p, way, gone + by * way.length()));
         if (self.frame.eye - from).dot(lead.out) > 0. { Joint::Under } else { Joint::Over }
     }
 
@@ -492,11 +531,14 @@ impl<'a> Artist<'a> {
             // The lines along each that say what it is.
             for stripe in form(what.0).stripes {
                 let ink = stripe_colour(stripe, colour);
-                // Drawn without its dashes it must leave the cable's own colour to be seen.
-                let share = stripe.share.min(0.5) as f32;
-                let wide = |half: f32| share * grown(half * 2. * share, 0.7, 1.4);
+                let share = stripe.share as f32;
+                let wide = |half: f32| share.min(inside(half)) * grown(half * 2. * share, 0.7, 1.4);
                 for run in these.iter().filter(|r| of(r).spots.iter().any(|s| wide(s.half) > 0.)) {
-                    self.tube(ink, of(run), Across::At(stripe.aside as f32), wide, 2.);
+                    let across = Across::At(stripe.aside as f32);
+                    match stripe.dash {
+                        Some(dash) => self.dashes(ink, of(run), dash, across, wide),
+                        None => self.tube(ink, of(run), across, wide, 2.),
+                    }
                 }
             }
             // A thin line of light along the upper side of each.
@@ -515,6 +557,63 @@ impl<'a> Artist<'a> {
             self.glow(run, (reach - piece.before) / piece.own.max(1.));
             self.tube(self.edge(colour), run, Across::At(0.), |_| 1., 0.5);
             self.tube(colour, run, Across::At(0.), |_| 0.7, 1.2);
+        }
+    }
+
+    /// Fills dashes along a cable. They stay where they are on it, wherever it is cut and
+    /// however it is looked at.
+    fn dashes(
+        &mut self,
+        colour: Hsla,
+        cable: Stretch,
+        (long, gap): (f64, f64),
+        across: Across,
+        share: impl Fn(f32) -> f32,
+    ) {
+        let [from, to] = cable.lead.map(|l| usize::from(l != Joint::None));
+        let Some(spots) = cable.spots.get(from..cable.spots.len() - to) else { return };
+        let (Some(first), Some(last)) = (spots.first(), spots.last()) else { return };
+        let (long, step) = (long as f32, (long + gap) as f32);
+        // One that is cut goes on in the piece beside this one.
+        let laps = cable.lead.map(|joint| joint.lap(1.2));
+        let place = |a: &Spot, b: &Spot, gone: f32| {
+            let spot = a.on(b, gone);
+            let by =
+                if gone <= first.gone { -laps[0] } else { 0. } + if gone >= last.gone { laps[1] } else { 0. };
+            Spot { at: beside(spot.at, spot.way, by), ..spot }
+        };
+        let (w, h) = (self.frame.width, self.frame.height);
+        let mut dash: Vec<Spot> = Vec::new();
+        for (a, b) in spots.iter().zip(&spots[1..]) {
+            // Only what is in the picture.
+            let out = |k: fn(&Spot) -> f32, most: f32| {
+                let round = a.half.max(b.half);
+                k(a).max(k(b)) < -round || k(a).min(k(b)) > most + round
+            };
+            let seen = !out(|s| s.at.0, w) && !out(|s| s.at.1, h);
+            let mut at = (a.gone / step).floor() * step;
+            while at < b.gone {
+                let (start, end) = (at.max(first.gone), (at + long).min(last.gone));
+                at += step;
+                if seen && start < b.gone && end > a.gone {
+                    if start >= a.gone {
+                        dash.clear();
+                        dash.push(place(a, b, start));
+                    } else if dash.is_empty() {
+                        dash.push(*a);
+                    }
+                    if end > b.gone {
+                        dash.push(*b);
+                        continue;
+                    }
+                    dash.push(place(a, b, end));
+                    self.tube(colour, dash.as_slice().into(), across, &share, 0.);
+                }
+                dash.clear();
+            }
+            if !seen {
+                dash.clear();
+            }
         }
     }
 
@@ -567,12 +666,7 @@ impl<'a> Artist<'a> {
             // The same place whichever way the cable runs, and it does not jump in a bend.
             Across::Lit => (way.0 * LIGHT.1 - way.1 * LIGHT.0) * 0.4 * half,
         };
-        let laps = lead.map(|joint| match joint {
-            Joint::Under => lap,
-            // Enough to close the seam, and only inside its darker edge.
-            Joint::Over => (lap - 0.5).clamp(0., 0.3),
-            Joint::None => 0.,
-        });
+        let laps = lead.map(|joint| joint.lap(lap));
         // Its middle, and from there its two sides, each with the point it bends towards.
         let mut line = std::mem::take(&mut self.line);
         let (mut left, mut right) = std::mem::take(&mut self.sides);
@@ -593,7 +687,7 @@ impl<'a> Artist<'a> {
             let ahead = |a: P2, b: P2, way: P2| (b.0 - a.0) * way.0 + (b.1 - a.1) * way.1 > 0.;
             let Some((before, was)) = last else {
                 last = Some((spot, now));
-                line.push(Spot { at, half, way });
+                line.push(Spot { at, half, way, gone: 0. });
                 left.push((now[1], now[1]));
                 right.push((now[2], now[2]));
                 continue;
@@ -615,7 +709,7 @@ impl<'a> Artist<'a> {
             // Neither side may run back over itself. In a thin line nobody sees that.
             let on = |k: usize| ahead(was[k], by[k], before.way) && ahead(by[k], now[k], way);
             gentle &= half < 1.2 || turn > -0.2 && on(1) && on(2);
-            line.push(Spot { at, half, way });
+            line.push(Spot { at, half, way, gone: 0. });
             left.push((by[1], now[1]));
             right.push((by[2], now[2]));
             last = Some((spot, now));
@@ -978,4 +1072,21 @@ fn square(e: &End) -> [P2; 8] {
 fn corners(e: &End) -> [P2; 8] {
     let ((w, h), c) = (e.half, e.cut);
     [(w, h - c), (w - c, h), (c - w, h), (-w, h - c), (-w, c - h), (c - w, -h), (w - c, -h), (w, c - h)]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A dash is where it is on the cable, also where that goes away from the eye.
+    #[test]
+    fn a_place_between_two_is_found_by_how_much_of_the_cable_has_gone_by() {
+        let spot = |x: f32, half: f32, gone: f32| Spot { at: (x, 0.), half, way: (1., 0.), gone };
+        let (near, far) = (spot(0., 4., 10.), spot(90., 2., 30.));
+        assert_eq!(near.on(&far, 10.).at, near.at);
+        assert_eq!(near.on(&far, 30.).at, far.at);
+        // Twice as far away it is half as long, so the first half takes two thirds.
+        let middle = near.on(&far, 20.);
+        assert!((middle.at.0 - 60.).abs() < 0.01 && (middle.half - 8. / 3.).abs() < 0.01);
+    }
 }

@@ -278,19 +278,6 @@ fn mid(face: &Faceplate) -> Vec<Layer> {
 }
 
 impl Drawing {
-    /// Whether there is a port right under this one, and none right above. The latch of a
-    /// plug is on the side where nothing is in the way.
-    fn stands_on(&self, port: &Port) -> bool {
-        let r = port.rect;
-        let next_to = |above: bool| {
-            self.ports.iter().any(|p| {
-                let gap = if above { r.y - p.rect.y - p.rect.height } else { p.rect.y - r.y - r.height };
-                (p.rect.x - r.x).abs() < 2. && gap > -1. && gap < 5.
-            })
-        };
-        next_to(false) && !next_to(true)
-    }
-
     pub fn new(full: Faceplate, low: Faceplate) -> Self {
         let ports = full.ports.iter().flat_map(Port::parts);
         Self {
@@ -1002,7 +989,7 @@ impl Room {
                 socket: drawn.socket,
                 width: drawn.rect.width as f32 * face.across.length(),
                 height: drawn.rect.height as f32,
-                latch: if face.drawing.stands_on(drawn) { 1. } else { -1. },
+                latch: if drawn.latch_up { 1. } else { -1. },
             },
             side: face.side,
             rack: unit.rack as usize,

@@ -184,6 +184,9 @@ pub struct Port {
     pub socket: Socket,
     /// What a module in it shows.
     pub module: Option<InPort>,
+    /// The latch of its plug is on the upper side, where nothing is in the way, and not on
+    /// the lower. The contacts are on the other.
+    pub latch_up: bool,
 }
 
 /// The face of a module in a cage.
@@ -227,12 +230,16 @@ impl Port {
             radius: 0.,
         };
         let body = |material, radius: f64| Part { rect: r, material, radius: radius.min(r.height / 4.) };
+        // Something that stands on its head when the latch is on the upper side.
+        let turned = |x: f64, y: f64, w: f64, h: f64, material| {
+            inner(x, if self.latch_up { 1. - y - h } else { y }, w, h, material)
+        };
         match self.module {
             Some(InPort::Copper) => {
                 return [
                     body(Material::Cage, 0.5),
-                    inner(0.14, 0.12, 0.72, 0.8, Material::Recess),
-                    inner(0.26, 0.12, 0.48, 0.16, Material::Contact),
+                    turned(0.14, 0.12, 0.72, 0.8, Material::Recess),
+                    turned(0.26, 0.12, 0.48, 0.16, Material::Contact),
                 ];
             }
             Some(InPort::Light(mode)) => {
@@ -255,13 +262,13 @@ impl Port {
         match self.socket {
             Socket::Copper | Socket::Keystone => [
                 body(Material::Jack, 1.),
-                inner(0.12, 0.2, 0.76, 0.68, Material::Recess),
-                inner(0.24, 0.2, 0.52, 0.14, Material::Contact),
+                turned(0.12, 0.2, 0.76, 0.68, Material::Recess),
+                turned(0.24, 0.2, 0.52, 0.14, Material::Contact),
             ],
             Socket::Cage | Socket::WideCage => [
                 body(Material::Cage, 0.5),
                 inner(0.07, 0.16, 0.86, 0.68, Material::Recess),
-                inner(0.18, 0.66, 0.64, 0.1, Material::Contact),
+                turned(0.18, 0.24, 0.64, 0.1, Material::Contact),
             ],
             Socket::Fibre => [
                 body(Material::Coupler, 0.8),
@@ -353,6 +360,21 @@ pub struct Tag {
 }
 
 impl Faceplate {
+    /// Turns the ports that have another right under them and none right above: in two rows
+    /// the latches are on the outer sides, where a finger can reach them.
+    fn latched(mut self) -> Self {
+        let next_to = |r: &Rect, above: bool| {
+            self.ports.iter().any(|p| {
+                let gap = if above { r.y - p.rect.y - p.rect.height } else { p.rect.y - r.y - r.height };
+                (p.rect.x - r.x).abs() < 2. && gap > -1. && gap < 5.
+            })
+        };
+        let up: Vec<bool> =
+            self.ports.iter().map(|p| next_to(&p.rect, false) && !next_to(&p.rect, true)).collect();
+        self.ports.iter_mut().zip(up).for_each(|(port, up)| port.latch_up = up);
+        self
+    }
+
     /// The port under a point.
     pub fn port_at(&self, point: Point) -> Option<&Port> {
         self.ports.iter().find(|p| p.rect.contains(point))
@@ -846,7 +868,7 @@ impl<'a> Painter<'a> {
             let cell = Rect { x: centre.x - width / 2., y: centre.y - height / 2., width, height };
             self.face.ports.push({
                 let module = InPort::of(self.device, port, socket);
-                Port { id: port.id.clone(), rect: cell, socket, module }
+                Port { id: port.id.clone(), rect: cell, socket, module, latch_up: false }
             });
         }
     }
@@ -908,7 +930,7 @@ fn draw(device: &Device, side: Side, detail: Detail, guess: bool) -> Faceplate {
     let mut area = Area(inset(whole, 2.));
     if let Some(arranged) = arranged.filter(|a| !a.parts.is_empty()) {
         composed(&mut p, area, style, side, slot, arranged.parts);
-        return p.face;
+        return p.face.latched();
     }
     match (style, side) {
         (Style::Strip, _) => strip(&mut p, area),
@@ -921,7 +943,7 @@ fn draw(device: &Device, side: Side, detail: Detail, guess: bool) -> Faceplate {
         }
         (_, Side::Rear) => rear(&mut p, area, style),
     }
-    p.face
+    p.face.latched()
 }
 
 /// Room the ports of a part need, side by side at their real size.
@@ -1784,7 +1806,7 @@ fn strip(p: &mut Painter, mut area: Area) {
             height,
         };
         let module = InPort::of(p.device, port, socket);
-        p.face.ports.push(Port { id: port.id.clone(), rect, socket, module });
+        p.face.ports.push(Port { id: port.id.clone(), rect, socket, module, latch_up: false });
     }
 }
 
@@ -2027,5 +2049,19 @@ mod tests {
         }
         assert_eq!(detail, Detail::Low);
         assert_eq!(detail.for_zoom(12.), Detail::Full);
+    }
+
+    /// In two rows the latches are on the outer sides, and the contacts in between.
+    #[test]
+    fn jacks_in_two_rows_stand_foot_to_foot() {
+        let contact = |p: &Port| p.parts()[2].rect.center().y - p.rect.center().y;
+        let full = face(&with_ports(racked("sw", Switch, 1, 1), 48), Side::Front, Detail::Full);
+        let middle = full.ports.iter().map(|p| p.rect.y).sum::<f64>() / 48.;
+        for port in &full.ports {
+            assert_eq!(port.latch_up, port.rect.y < middle);
+            assert_eq!(contact(port) > 0., port.latch_up);
+        }
+        let single = face(&with_ports(racked("sw", Switch, 1, 1), 4), Side::Front, Detail::Full);
+        assert!(single.ports.iter().all(|p| !p.latch_up && contact(p) < 0.));
     }
 }
