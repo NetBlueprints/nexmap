@@ -131,6 +131,22 @@ impl Bench {
         settle(cx);
     }
 
+    /// A new design with a rack, and five switches that have no place in it yet.
+    fn racks_with_gear_waiting(&self, cx: &mut VisualTestContext) {
+        let mut document = rooms::room("home-lab").unwrap().document(Default::default());
+        let layer = document.layers.at(0).unwrap().id.clone();
+        for i in 0..5 {
+            let device = nexmap_model::Device::new(nexmap_model::DeviceType::Switch, 0., 0., layer.clone());
+            document.devices.insert(nexmap_model::Device { name: format!("Switch {i}"), ..device });
+        }
+        cx.update(|window, cx| {
+            self.shell.update(cx, |s, cx| {
+                s.create_as(document, Some(nexmap_app::start::Making::Racks), window, cx);
+            })
+        });
+        settle(cx);
+    }
+
     fn projects(&self, cx: &mut VisualTestContext) -> usize {
         self.store.read_with(cx, |store, _| store.now(|l| l.projects(&Default::default()))).unwrap().len()
     }
@@ -421,45 +437,70 @@ fn gear_that_waited_for_a_place_counts_and_a_full_rack_is_no_dead_end(cx: &mut T
     session.read_with(cx, |s, _| assert_eq!(s.document().racks.len(), 2));
 }
 
-/// Whoever is putting gear in a rack is not interrupted, and what they take it from stays in
-/// sight when the tour does come.
+/// It comes as the racks open or not at all, and the list of what waits stays in sight.
 #[gpui_kit::test]
-fn the_tour_of_the_racks_waits_for_the_hands_and_leaves_the_list_free(cx: &mut TestAppContext) {
+fn the_tour_of_the_racks_comes_as_they_open_and_leaves_the_list_free(cx: &mut TestAppContext) {
     let (bench, cx) = open_as(cx, true, |_| {});
     press(cx, "enter enter enter");
-    let mut document = rooms::room("home-lab").unwrap().document(Default::default());
-    let layer = document.layers.at(0).unwrap().id.clone();
-    for i in 0..5 {
-        let device = nexmap_model::Device::new(nexmap_model::DeviceType::Switch, 0., 0., layer.clone());
-        document.devices.insert(nexmap_model::Device { name: format!("Switch {i}"), ..device });
+    bench.racks_with_gear_waiting(cx);
+    assert!(shown(cx, "rack-unplaced"), "gear waits");
+    wait(cx, 1_000);
+    let card = cx.debug_bounds("tour-card").expect("the tour");
+    let list = cx.debug_bounds("rack-unplaced").unwrap();
+    assert!(!card.intersects(&list), "{card:?} covers {list:?}");
+}
+
+#[gpui_kit::test]
+fn no_tour_comes_after_the_first_thing_somebody_does(cx: &mut TestAppContext) {
+    let (bench, cx) = open_as(cx, true, |_| {});
+    press(cx, "enter enter enter");
+    let none = |bench: &Bench, cx: &mut VisualTestContext, after: &str| {
+        for _ in 0..8 {
+            wait(cx, 3_000);
+            assert!(bench.card(cx).is_none(), "in the middle of work, after {after}");
+        }
+    };
+    let session = |bench: &Bench, cx: &mut VisualTestContext| {
+        bench.shell.read_with(cx, |s, cx| s.diagram().unwrap().read(cx).session().clone())
+    };
+    // Something is put in the rack at once.
+    bench.racks_with_gear_waiting(cx);
+    session(&bench, cx).update(cx, |s, cx| {
+        s.edit("Place", cx, |d| {
+            let rack = d.racks.ids().next().cloned();
+            let next = d.devices.iter().find(|d| d.rack_id.is_none()).map(|d| d.id.clone()).unwrap();
+            d.devices.update(next.as_str(), |d| (d.rack_id, d.ru) = (rack, Some(1)));
+        });
+    });
+    settle(cx);
+    none(&bench, cx, "an edit");
+    // Over to the diagram and back, which opens nothing new.
+    for side in [Side::Diagram, Side::Racks] {
+        bench.shell.update_in(cx, |s, window, cx| s.turn_to(side, window, cx));
+        settle(cx);
+        none(&bench, cx, "a look at the other side");
     }
+    // Something is chosen, and nothing changed.
+    bench.racks_with_gear_waiting(cx);
+    session(&bench, cx).update(cx, |s, cx| {
+        let first = s.document().devices.ids().next().cloned();
+        s.select(first.into_iter().collect(), false, cx);
+    });
+    settle(cx);
+    none(&bench, cx, "a click");
+    // The first gear in racks that were empty.
+    let empty = nexmap_model::Document::new("Lab");
     cx.update(|window, cx| {
         bench.shell.update(cx, |s, cx| {
-            s.create_as(document, Some(nexmap_app::start::Making::Racks), window, cx);
+            s.create_as(empty, Some(nexmap_app::start::Making::Racks), window, cx);
         })
     });
     settle(cx);
-    assert!(shown(cx, "rack-unplaced"), "gear waits");
-    let session = bench.shell.read_with(cx, |s, cx| s.diagram().unwrap().read(cx).session().clone());
-    // One after another, a few seconds apart.
-    for _ in 0..3 {
-        wait(cx, 3_000);
-        assert!(bench.card(cx).is_none(), "in the way of what is being done");
-        session.update(cx, |s, cx| {
-            s.edit("Place", cx, |d| {
-                let rack = d.racks.ids().next().cloned();
-                let next = d.devices.iter().find(|d| d.rack_id.is_none()).map(|d| d.id.clone()).unwrap();
-                d.devices.update(next.as_str(), |d| (d.rack_id, d.ru) = (rack, Some(1)));
-            });
-        });
-        settle(cx);
-    }
-    for _ in 0..3 {
-        wait(cx, 6_100);
-    }
-    let card = cx.debug_bounds("tour-card").expect("now there is time for it");
-    let list = cx.debug_bounds("rack-unplaced").unwrap();
-    assert!(!card.intersects(&list), "{card:?} covers {list:?}");
+    session(&bench, cx).update(cx, |s, cx| {
+        s.edit("First", cx, |d| *d = rooms::room("home-lab").unwrap().document(Default::default()));
+    });
+    settle(cx);
+    none(&bench, cx, "the first device");
 }
 
 #[gpui_kit::test]
@@ -476,8 +517,8 @@ fn no_tour_begins_over_a_window_in_use(cx: &mut TestAppContext) {
     wait(cx, 5_000);
     assert!(bench.card(cx).is_none(), "a rack is being chosen");
     press(cx, "escape");
-    wait(cx, 1_000);
-    assert_eq!(bench.card(cx).unwrap().read_with(cx, |c, _| c.tour().key), RACKS.key);
+    wait(cx, 5_000);
+    assert!(bench.card(cx).is_none(), "and whoever did that is at work");
 }
 
 /// A screen of 1280 by 800 with a scale of 150%, less the bar of the desktop.

@@ -106,6 +106,8 @@ pub(crate) struct Design {
     logo: Box<Followed>,
     /// Made here and not opened from somewhere, so someone new may be shown round in it.
     pub begun_here: bool,
+    /// Something has been done in it since it was opened, so nobody is shown round by itself.
+    pub worked_in: bool,
     /// What comes back once this one, a sample to try things on, is done with.
     pub behind: Option<Box<Stage>>,
     _events: Vec<Subscription>,
@@ -363,6 +365,7 @@ impl Shell {
             design.diagram.update(cx, |diagram, cx| diagram.start_lesson(window, cx));
         }
         self.tell_sides(cx);
+        self.expect_tour(cx);
         match Store::global(cx) {
             Some(store) => self.put_in_file(None, store, window, cx),
             None => warn(
@@ -1326,7 +1329,12 @@ impl Shell {
                 &session,
                 window,
                 |this, session, event: &editor::Event, window, cx| match event {
-                    editor::Event::Edited => this.tell_sides(cx),
+                    editor::Event::Edited => {
+                        if let Stage::Design(design) = &mut this.stage {
+                            design.worked_in = true;
+                        }
+                        this.tell_sides(cx);
+                    }
                     editor::Event::Going { gone, words, rules } => {
                         ask_going(session.clone(), gone.clone(), words, *rules, window, cx);
                     }
@@ -1378,6 +1386,7 @@ impl Shell {
             given_up: None,
             logo: Box::default(),
             begun_here: false,
+            worked_in: false,
             behind: None,
             _events: events,
         }));
@@ -1458,6 +1467,7 @@ impl Shell {
         }
         self.note_side(cx);
         self.tell_sides(cx);
+        self.expect_tour(cx);
         self.show_state(window, cx);
         cx.notify();
     }
@@ -1618,7 +1628,6 @@ impl Shell {
         if let Some(racks) = &design.racks {
             racks.update(cx, |racks, cx| racks.set_alone(alone == Some(Side::Racks), cx));
         }
-        self.expect_tour(cx);
     }
 
     /// Goes to the other side because the person wants something there. From now on the
